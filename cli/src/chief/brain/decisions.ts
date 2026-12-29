@@ -39,6 +39,8 @@ export interface Decisions {
   /** The person's call, `how` said once an agent took it. With none that did it still waits, with the call and what went wrong on
    *  it. Those of its agents that did not take it, or were not sent it, go on waiting as one of their own. */
   called(id: string, call: Pick<Decision, 'call' | 'words' | 'reason' | 'sent'>): Decision | undefined
+  /** The answer that [agent] was to get when its turn ended never reached it: it waits again, as one of its own, with what they said. */
+  lost(id: string, agent: string): Decision | undefined
   /** It no longer waits. [why], for whoever watches. `call`: which option it was, when that is known; also for one closed as typed before it was. */
   close(id: string, how: 'typed' | 'later' | 'moved_on', settled?: Pick<Decision, 'call' | 'words' | 'outcome' | 'until'>, why?: string): Decision | undefined
   /** [agent] has its answer, or needs none any more. The others that asked the same still wait for theirs. */
@@ -460,6 +462,14 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       if (waits && tried.length) save({ ...waits, ...answer, sent: tried })
       tell()
       return made
+    },
+    lost(id, agent) {
+      const d = decisions.get(id), side = d && sides(d).find((one) => one.agent === agent)
+      if (!d || d.how !== 'said' || !side || d.words === undefined) return undefined
+      const waits = waitOn(d, [side], 'the answer to it never reached its agent')
+      const again = waits && save({ ...waits, call: d.call ?? null, words: d.words, ...(d.reason && { reason: d.reason }), sent: [{ agent, ok: false }] })
+      tell()
+      return again
     },
     close,
     busy,

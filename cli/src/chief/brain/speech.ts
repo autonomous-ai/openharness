@@ -277,6 +277,11 @@ export function crowdSaid(n: number, order: string, tongue: Tongue): string {
 }
 /** The agent that may know, offered: a yes to this asks it. */
 export const askSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `Hỏi ${who} nhé?` : `Shall I ask ${who}?`
+/** Words of theirs that were held for a busy agent and never got there. [isAnswer]: to a question of its. */
+export function lostSaid(who: string[], isAnswer: boolean, tongue: Tongue): string {
+  const names = list([...new Set(who)], tongue === 'vi' ? 'và' : 'and')
+  return tongue === 'vi' ? `[sorry] ${isAnswer ? 'Câu trả lời' : 'Lời nhắn'} cho ${names} chưa tới nơi. Gửi lại nhé?` : `[sorry] Your ${isAnswer ? 'answer' : 'word'} to ${names} did not arrive. Send it again?`
+}
 /** Whether they want that told to [who], in their own words where those are short. */
 export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = words.replace(/[.!?…]+$/, ''), short = what.length <= 60 ? `: ${what}` : ''; return tongue === 'vi' ? `[curious] Nói ${who}${short} nhé?` : `[curious] Shall I tell ${who}${short}?` }
 const VERB = /^(?:add|allow|ask|begin|bring|build|buy|change|check|clean|close|continue|copy|cut|delay|delete|deploy|do|double|drop|finish|fix|give|go|hold|keep|leave|let|make|merge|move|open|pause|pay|pick|play|post|publish|put|raise|remove|rename|replace|restart|run|save|send|set|share|ship|show|skip|start|stay|stop|swap|switch|take|test|try|turn|use|wait|write)(?= |$)/i

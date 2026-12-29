@@ -323,6 +323,57 @@ describe('which of what waits', () => {
   })
 })
 
+describe('words that were held for a busy agent and never got there', () => {
+  const heldFor = (id: string): void => { devices.taking = async () => ({ ok: true, held: true, id }) as never }
+  it('are asked about once, as Chief begins, and go again word for word with a yes alone', async () => {
+    const [camera] = await there('Camera prices')
+    heldFor('h1')
+    talk.line({ touch: 'next', decision: camera.id })
+    await pass(50)
+    expect(await say('yes, but not on a Friday')).toMatch(/is busy, and gets it when it finishes/)
+    talk.line({ over: 'silence' })
+    await pass(5 * 60_000)
+    // Chief started again in between: its files know.
+    await talk.close()
+    await start()
+    talk.line({ sent: { id: 'h1', agentId: camera.agent, ok: false, reason: 'closed' } })
+    await pass(21_000)
+    expect(last()).toBe('Your answer to Site did not arrive. Send it again?')
+    expect(devices.sends).toHaveLength(1)
+    devices.taking = async () => ({ ok: true })
+    expect(await say('yes please')).toMatch(/^(?:Sent|Done|It is with|They have)/)
+    expect(devices.sends).toHaveLength(2)
+    expect(devices.sends[1]).toEqual(devices.sends[0])
+    expect(decisions.open()).toEqual([])
+    talk.line({ over: 'silence' })
+    const clips = devices.clips.length
+    await pass(3 * 60 * 60_000)
+    expect(devices.clips).toHaveLength(clips)
+  })
+
+  it('are told at once in a talk, stay in the list with a no, and one that arrived is nothing to say', async () => {
+    const [camera, lamp] = await there('Camera prices', 'Lamp arms')
+    heldFor('h1')
+    talk.line({ touch: 'next', decision: camera.id })
+    await pass(50)
+    await say('no')
+    heldFor('h2')
+    talk.line({ touch: 'next', decision: lamp.id })
+    await pass(50)
+    await say('yes')
+    const clips = devices.clips.length
+    talk.line({ sent: { id: 'h2', agentId: lamp.agent, ok: true } })
+    await pass(50)
+    expect(devices.clips).toHaveLength(clips)
+    talk.line({ sent: { id: 'h1', agentId: camera.agent, ok: false } })
+    await pass(50)
+    expect(last()).toBe('Your answer to Site did not arrive. Send it again?')
+    expect(await say('no')).toBe('Okay.')
+    expect(devices.sends).toHaveLength(2)
+    expect(decisions.open().map((d) => d.topic)).toEqual(['Camera prices'])
+  })
+})
+
 describe('the talk', () => {
   it('ends with a goodbye, and goes on after thanks', async () => {
     talk.line({ touch: 'talk' })

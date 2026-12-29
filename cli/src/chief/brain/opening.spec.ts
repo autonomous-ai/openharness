@@ -9,10 +9,10 @@ const waits = (): Waits[] => open.map((id) => ({ id, topic: topics[id], agent: i
 const start = (): Opening => opening = openOpening({
   waits, isUrgent: (id) => urgent.has(id), around: () => around, begun: () => begun as Begun,
   begin: async (ids, back) => {
-    if (!isTaken) return false
+    if (!isTaken) return undefined
     said.push({ ids, ...(back && { back }) })
     begun = { ...begun, asked: new Set([...begun.asked, ...ids]), at: Date.now(), times: begun.times + 1 }
-    return true
+    return ids
   },
   held: (id, why) => { held.push(`${id}: ${why}`) },
 })

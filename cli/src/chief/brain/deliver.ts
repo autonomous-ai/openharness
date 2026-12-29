@@ -7,7 +7,7 @@
 import type { ChiefAgent, Decision, Devices, Reader, Saw, Trace } from '../types.js'
 import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
-import { against, agrees, chooses, clauses, content, doubts, forbidden, isBare, isNo, isPlainYes, isRetry, isSameWay, isYesOrNo, misheard, nearest, optionOf, ordersIt, plain, readsAsAnswer, restates, saysAll, saysEachOf, saysEveryone, saysTheRest, saysWhat, shares, tellsWhat, theirWords, understood, within, type Put } from './heard.js'
+import { against, agrees, chooses, clauses, content, doubts, forbidden, isBare, isNo, isPlainYes, isRetry, isSameWay, isYesOrNo, misheard, nearest, optionOf, ordersIt, plain, readsAsAnswer, restates, saysAll, saysEachOf, saysEveryone, saysTheRest, saysWhat, shares, takenBack, tellsWhat, theirWords, understood, within, type Put } from './heard.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
 import { questionsIn, takesYes } from './speech.js'
 import { untraced } from './steps.js'
@@ -22,6 +22,8 @@ export interface Sent {
   held?: boolean
   /** Nobody knows whether it arrived. */
   unknown?: true
+  /** Its end is still to come, and is told under this. */
+  id?: string
   reason?: string
   /** The person did not name this agent's question as they were asked it: they are told who got their words. */
   name?: true
@@ -127,8 +129,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
     // Listen will read these words as the person's own; they are, but not typed.
     decisions.sending(agent, text)
     const machine = reader.agent(agent)?.machine
-    const answer = await devices.send({ agentId: agent, text, ...(machine && { machine }), ...(decision && { decision }) }).catch(() => ({ ok: false, reason: undefined, held: undefined, unknown: undefined }))
-    const sent: Sent = { agent, text, ...(decision && { decision }), ok: answer.ok === true, ...(answer.ok && answer.held && { held: true }), ...(!answer.ok && answer.unknown && { unknown: true as const }), ...(!answer.ok && answer.reason && { reason: answer.reason }), ...(name && { name }) }
+    const answer = await devices.send({ agentId: agent, text, ...(machine && { machine }), ...(decision && { decision }) }).catch(() => ({ ok: false, reason: undefined, held: undefined, unknown: undefined, id: undefined }))
+    const sent: Sent = { agent, text, ...(decision && { decision }), ok: answer.ok === true, ...(answer.ok && answer.held && { held: true }), ...(!answer.ok && answer.unknown && { unknown: true as const }), ...(answer.id && { id: answer.id }), ...(!answer.ok && answer.reason && { reason: answer.reason }), ...(name && { name }) }
     turn.sent.push(sent)
     trace({
       id: step, ms: Date.now() - since, title: sent.held ? `${who} is busy, and gets it when its turn ends` : sent.ok ? `${who} took it` : `${who} did not take it`,
@@ -139,6 +141,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
   /** Why nothing may be sent now, or the person's own words for it. */
   const theirs = (turn: Turn | undefined, words: string): { ok: true; turn: Turn; words: string } | { ok: false; why: string } => {
     if (!turn || turn.signal.aborted) return { ok: false, why: 'Nobody is talking to you now, so nothing was sent.' }
+    if (takenBack(turn.heard)) return { ok: false, why: `They took it back: "${turn.heard}". Nothing was sent.` }
     const quoted = theirWords(turn.heard, words) ?? (turn.earlier ? theirWords(turn.earlier, words) : undefined)
     return quoted === undefined ? { ok: false, why: `They did not say that, so nothing was sent. words is a part of what they just said: "${turn.heard}"` } : { ok: true, turn, words: quoted }
   }
@@ -199,7 +202,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       // "Yes, but not on Friday" goes in their own words, and is the yes all the same to who counts what they chose.
       const led = picked === null && asked ? /^\s*(\p{L}+)[\s,.!–-]/u.exec(heard)?.[1] : undefined, choice = led && isYesOrNo(led) ? understood(d, led, turn.put, turn.before, turn.isBack) : undefined
       const call = picked ?? (typeof choice === 'object' && choice.sure ? choice.option : null)
-      decisions.called(d.id, { call, words: heard, ...(reason && { reason }), sent: sent.map(({ name: _, text: __, decision: ___, ...one }) => one) })
+      decisions.called(d.id, { call, words: heard, ...(reason && { reason }), sent: sent.map(({ name: _, text: __, decision: ___, id: ____, ...one }) => one) })
       turn.onSent?.(words)
       return { ok: true, sent }
     } finally { release() }

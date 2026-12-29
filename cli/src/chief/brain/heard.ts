@@ -69,8 +69,10 @@ const ENDS_ASKING = /(?: (?:không|chưa|gì|sao|nào|thế nào|bao nhiêu|mấ
 export function isQuestion(text: string): boolean {
   if (/\?\s*$/.test(text)) return true
   const said = meant(text).join(' ')
-  return ASKS.test(said) || (said.split(' ').length >= 3 && ENDS_ASKING.test(` ${said}`))
+  return ASKS.test(said) || YET.test(said) || (said.split(' ').length >= 3 && ENDS_ASKING.test(` ${said}`))
 }
+/** "Have Docs run yet": a question that a transcriber wrote without its mark. */
+const YET = /^(?:has|have|did|is|are|was|were|do|does|had) .* (?:yet|already)$/u
 
 const YES = HUM_YES + '|yes|yeah|yep|yup|sure|sure thing|ok|okay|oke|absolutely|definitely|please do|do it|do that|go|go ahead|go for it|approve|approved|approve it|agreed|sounds good|let s do it|let s go|có|có chứ|vâng|được|được rồi|đồng ý|duyệt|duyệt đi|chốt|làm đi|làm luôn(?: đi)?|ok đi'
 const NO = 'no|nope|nah|no no|no thanks|no thank you|don t|do not|don t do it|please don t|không|không không|không nhé|không được|dạ không|đừng|đừng làm|chưa|chưa được|hold off|not yet'
@@ -311,6 +313,9 @@ export function isAnswer(d: Pick<Decision, 'options'>, text: string): boolean {
   if (UNSURE.test(said)) return false
   return FIRST_YES.test(said) || FIRST_NO.test(said) || HAS_NTH.test(said) || shares(text, d.options.join(' '))
 }
+const TAKEN_BACK = /(?:^| )(?:just kidding|i m kidding|kidding|just joking|i m joking|never ?mind(?: that)?|forget (?:it|that|about it)|scratch that|strike that|cancel that|no wait|wait no|actually no|on second thought(?: no)?|i take that back|đùa(?: thôi| đấy| tí| chút)?|nói chơi thôi|à không|à thôi|thôi khỏi|thôi bỏ đi|quên đi)$/u
+/** They take back in the same breath what they said: nothing of it goes to anyone. */
+export const takenBack = (words: string): boolean => plain(words).split(' ').length > 2 && TAKEN_BACK.test(plain(words))
 const NEGATES = has('not|never|no|nor|none|nothing|nobody|without|cannot|(?:don|doesn|didn|won|wouldn|isn|aren|wasn|shouldn|mustn|needn|can|couldn) t|không|đừng|chưa|chẳng|chả|khỏi|cấm')
 /** What is said after a yes or a no that stands by itself: "No, keep it closed" does not say not to. */
 const bared = (text: string): string => text.normalize('NFC').replace(/^(?:\s*(?:yes|yeah|yep|ok|okay|sure|no|nope|nah|có|không|ừ|vâng|dạ|được|rồi)\s*[,:;.!–-]+\s*)+(?=\S)/iu, '')

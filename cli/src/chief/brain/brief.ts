@@ -39,7 +39,8 @@ export interface Exchange {
   heard: string
   said: string
   table?: string
-  sent?: Array<{ agent: string; ok: boolean; held?: boolean }>
+  /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. */
+  sent?: Array<{ agent: string; ok: boolean; held?: boolean; id?: string; text?: string; decision?: string }>
   ms?: number
   view?: true
   /** What their next words are to, on whichever computer they say them. */

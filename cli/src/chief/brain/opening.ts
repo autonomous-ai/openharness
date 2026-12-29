@@ -54,8 +54,8 @@ export function openOpening({ waits, isUrgent, around, begun, begin, held, now =
   isUrgent: (id: string) => boolean
   around: () => Around
   begun: () => Begun
-  /** Says it. False: it was not taken, and nothing was said. */
-  begin: (ids: string[], back?: { finished: number }) => Promise<boolean>
+  /** Says it, and tells for which of these. Undefined: it was not taken, and nothing was said. */
+  begin: (ids: string[], back?: { finished: number }) => Promise<string[] | undefined>
   /** A decision came and began no talk, for this reason. */
   held: (id: string, why: string) => void
   now?: () => number
@@ -100,14 +100,14 @@ export function openOpening({ waits, isUrgent, around, begun, begin, held, now =
       return no.until === undefined ? undefined : wait(no.until - now())
     }
     isBeginning = true
-    const taken = await begin(ids, returned).catch(() => false)
+    const told = await begin(ids, returned).catch(() => undefined)
     isBeginning = false
-    if (!taken) {
+    if (!told) {
       for (const id of ids) held(id, 'the Pro did not take it')
       return wait(AGAIN_MS)
     }
-    fresh.clear()
-    returned = undefined
+    for (const id of told) fresh.delete(id)
+    if (told.length === ids.length) returned = undefined
   }
 
   return {
