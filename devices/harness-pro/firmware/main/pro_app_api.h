@@ -157,6 +157,8 @@ uint32_t pro_app_chief_played(bool *ok);
 void pro_app_chief_end(bool missed);
 // chief.sent: an agent took the person's words.
 void pro_app_chief_sent(void);
+// chief.control volume: how loud Chief's words play from the next clip on, 0 to 100.
+void pro_app_chief_volume(int percent);
 // The session with Chief ended: its clip, a recording and a touch under way end with it.
 void pro_app_chief_disconnect(void);
 

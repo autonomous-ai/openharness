@@ -98,6 +98,7 @@ bool config_load_muted(void) { return true; }
 bool pro_settings_muted(void) { return true; }
 bool audio_speak(const int16_t *samples, uint32_t count) { return samples && count; }
 void audio_silence(void) {}
+void audio_speech_volume(unsigned percent) { (void)percent; }
 bool audio_speaking(void) { return false; }
 bool audio_played(void) { return true; }
 unsigned audio_speech_level(void) { return 0; }

@@ -5,9 +5,11 @@
 #include "audio/beep_tone.h"
 
 #include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "board/board_i2c.h"
+#include "board/power.h"
 #include "board_pins.h"
 #include "sys/last_words.h"
 #include "task_stacks.h"
@@ -123,8 +125,17 @@ bool audio_capture_init(void)
 // bus with the microphone.
 #define TONE_BLOCK_SAMPLES (AUDIO_SAMPLE_RATE / 50)
 // Below full scale: board V3 lost all power ~175 ms into a beep at volume 100 (2026-12-07), as the amp's draw grows
-// with the volume. The value is to be tuned on the bench.
+// with the volume. That beep was a full-scale square wave that started at full amplitude.
+// In dB: esp_codec_dev's curve is volume / 2 - 50, and the ES8311 driver adds 3.6 for the hw_gain nobody sets (a 3.3 V DAC
+// before a 5 V amplifier). So at the DAC 60 is -16.5, 90 is -1.5, 93 is full scale and 100 is +3.5, where the peaks of a
+// loud clip are cut.
 #define BEEP_VOLUME 60
+// Chief's words have a volume of their own, which the computer sets. Speech may use all of it: its average is far under its
+// peaks, and it fades in.
+#define SPEECH_VOLUME 90
+#define FADE_SAMPLES (AUDIO_SAMPLE_RATE / 100)   // 10 ms
+static atomic_uint s_speech_volume = SPEECH_VOLUME;
+void audio_speech_volume(unsigned percent) { atomic_store(&s_speech_volume, percent > 100 ? 100 : percent); }
 static int16_t s_tone[TONE_BLOCK_SAMPLES];
 
 // The amplifier is ours, not the codec driver's (#4851: the first beep after a new image once hung the V3 Pro inside
@@ -153,20 +164,64 @@ bool audio_speak(const int16_t *samples, uint32_t count)
     return true;
 }
 
+// A clip's highest sample and its rms, of 32768.
+static void loudness(const int16_t *pcm, unsigned count, unsigned *peak, unsigned *rms)
+{
+    uint64_t sum = 0;
+    unsigned top = 0;
+    for (unsigned i = 0; i < count; i++) {
+        const int sample = pcm[i];
+        const unsigned size = (unsigned)(sample < 0 ? -sample : sample);
+        if (size > top) top = size;
+        sum += (uint64_t)size * size;
+    }
+    const uint64_t mean = sum / count;
+    unsigned root = 0;
+    for (unsigned bit = 1u << 15; bit; bit >>= 1)
+        if ((uint64_t)(root + bit) * (root + bit) <= mean) root += bit;
+    *peak = top;
+    *rms = root;
+}
+
+// The supply while the amplifier draws, read every 40 ms on the speaker's own task (about 1 ms on the I2C bus; the DMA ring
+// holds 120 ms of sound). A chip that does not answer is left alone for the rest of the clip.
+typedef struct { unsigned vbus_mv, vsys_mv, limited, reads; bool lost; } supply_low_t;
+static void supply_watch(supply_low_t *low)
+{
+    unsigned vbus, vsys;
+    bool limited;
+    if (low->lost) return;
+    if (!power_supply(&vbus, &vsys, &limited)) { low->lost = true; return; }
+    if (!low->reads || vbus < low->vbus_mv) low->vbus_mv = vbus;
+    if (!low->reads || vsys < low->vsys_mv) low->vsys_mv = vsys;
+    low->limited += limited;
+    low->reads++;
+}
+
 static bool play_tone(unsigned speech)
 {
     esp_codec_dev_sample_info_t fs = { .sample_rate = AUDIO_SAMPLE_RATE, .channel = 1, .bits_per_sample = 16 };
+    const unsigned volume = speech ? atomic_load(&s_speech_volume) : BEEP_VOLUME;
+    unsigned peak = 0, rms = 0;
+    supply_low_t low = {0};
+    char crumb[12] = "beep.write";
+    if (speech) {
+        // Said before a sample leaves, and the volume kept in the crumb: a power loss then names its cause.
+        loudness(s_clip, speech, &peak, &rms);
+        ESP_LOGI(TAG, "chief plays volume=%u peak=%u rms=%u ms=%u", volume, peak, rms, speech / (AUDIO_SAMPLE_RATE / 1000));
+        snprintf(crumb, sizeof crumb, "say.v%u", volume > 100 ? 100 : volume);
+    }
     last_words_phase(LW_VOICE, "beep.open");   // the I2S and ES8311 bring-up, and the volume
     if (esp_codec_dev_open(s_spk, &fs) != ESP_OK) {
         ESP_LOGW(TAG, "spk open failed");
         last_words_phase(LW_VOICE, "beep.done");
         return false;
     }
-    bool ok = esp_codec_dev_set_out_vol(s_spk, BEEP_VOLUME) == ESP_CODEC_DEV_OK;
+    bool ok = esp_codec_dev_set_out_vol(s_spk, (int)volume) == ESP_CODEC_DEV_OK;
     last_words_phase(LW_VOICE, "beep.pa_on");
     if (ok) ok = gpio_set_level(BSP_PA_IO, 1) == ESP_OK;
     if (!ok) ESP_LOGW(TAG, "spk enable failed");
-    last_words_phase(LW_VOICE, "beep.write");   // once for the whole tone, not per 20 ms block
+    last_words_phase(LW_VOICE, crumb);   // once for the whole tone, not per 20 ms block
     const size_t total = speech ? speech : beep_tone_samples();
     // A successful write only queues PCM. Keep the amp on through one DMA ring of
     // silence plus a block for the final partial descriptor and the I2S FIFO.
@@ -181,10 +236,11 @@ static bool play_tone(unsigned speech)
             memset(s_tone, 0, sizeof s_tone);
             atomic_store(&s_speech_level, 0);
         } else if (speech) {
-            // Use the full signed PCM range at the same hardware level as the shipped chime.
+            // The clip as it is, but for its first 10 ms.
             unsigned energy = 0;
             for (size_t i = 0; i < count; i++) {
-                const int sample = s_clip[offset+i];
+                int sample = s_clip[offset+i];
+                if (offset + i < FADE_SAMPLES) sample = sample * (int)(offset + i) / FADE_SAMPLES;
                 s_tone[i] = (int16_t)sample;
                 energy += (unsigned)(sample<0 ? -sample : sample);
             }
@@ -194,6 +250,7 @@ static bool play_tone(unsigned speech)
             atomic_store(&s_speech_level, level<tail ? tail : level>100 ? 100 : level);
         } else beep_tone_render(s_tone, offset, count);
         if (esp_codec_dev_write(s_spk, s_tone, (int)(count * sizeof s_tone[0])) != ESP_CODEC_DEV_OK) { ESP_LOGW(TAG, "spk write failed"); break; }
+        if (speech && offset < total && offset / TONE_BLOCK_SAMPLES % 2) supply_watch(&low);
         offset += count;
     }
     last_words_phase(LW_VOICE, "beep.pa_off");
@@ -202,7 +259,10 @@ static bool play_tone(unsigned speech)
     if (esp_codec_dev_close(s_spk) != ESP_CODEC_DEV_OK) ok = false;
     last_words_phase(LW_VOICE, "beep.done");
     ok = ok && offset == end && !s_open && (!speech || !atomic_load(&s_silenced));
-    if (speech) ESP_LOGI(TAG, "chief played=%u total=%u ok=%d", (unsigned)(offset < total ? offset : total), speech, ok);
+    if (speech)
+        ESP_LOGI(TAG, "chief played=%u total=%u ok=%d volume=%u peak=%u rms=%u vbus_min_mv=%u vsys_min_mv=%u limited=%u reads=%u lost=%d",
+                 (unsigned)(offset < total ? offset : total), speech, ok, volume, peak, rms, low.vbus_mv, low.vsys_mv, low.limited,
+                 low.reads, low.lost);
     else ESP_LOGI(TAG, "beep");
     return ok;
 }

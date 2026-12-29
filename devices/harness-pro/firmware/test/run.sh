@@ -217,8 +217,9 @@ cc "${cc_flags[@]}" -I"$fw/main/app" -I"$fw/main/display" -o "$out/test_pro_touc
 cc "${cc_flags[@]}" -o "$out/test_beep_tone" "$here/test_beep_tone.c" "$fw/main/audio/beep_tone.c" -lm
 "$out/test_beep_tone"
 # audio_capture.c's speaker path (#4851): the amplifier pin low before it is an output, the codec given none, and the pin
-# high only between the codec's open and close on every path, each step's crumb before the step.
-cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_audio_beep" "$here/test_audio_beep.c" "$fw/main/audio/beep_tone.c" -lm
+# high only between the codec's open and close on every path, each step's crumb before the step. And Chief's words: their
+# volume, the fade in, and the lines that say what they drew.
+cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -I"$fw/main/board" -o "$out/test_audio_beep" "$here/test_audio_beep.c" "$fw/main/audio/beep_tone.c" -lm
 "$out/test_audio_beep"
 # pro_button_filter.h: the side button's active level, then the debounce.
 cc "${cc_flags[@]}" -o "$out/test_pro_button" "$here/test_pro_button.c"

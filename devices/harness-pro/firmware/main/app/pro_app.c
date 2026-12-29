@@ -548,6 +548,8 @@ void pro_app_chief_sent(void)
     pro_app_unlock();
 }
 
+void pro_app_chief_volume(int percent) { audio_speech_volume((unsigned)percent); }
+
 void pro_app_chief_disconnect(void)
 {
     // The board survives a short unplug. Recordings and delayed taps belong to the session that opened them, even when

@@ -17,7 +17,7 @@
 #include "power.h"
 
 #define MAX_EVENTS 16
-#define MAX_XFERS 64
+#define MAX_XFERS 96
 #define MAX_LOGS 16
 
 // power_pro.c's ESP_LOGI lines (run.sh builds it with HOST_ESP_LOG_HOOK).
@@ -302,6 +302,16 @@ int main(void)
     s_reg[0x3B] = 0x8E;
     s_reg[0x3C] = 0x1A;   // die raw 6894: 41 °C
     s_reg[0x3D] = 0xEE;
+
+    // The speaker reads the same supply while it plays, on its own task and outside the minute's counts.
+    unsigned vbus = 0, vsys = 0;
+    bool limited = false;
+    s_beep = true;
+    assert(power_supply(&vbus, &vsys, &limited) && vbus == 5000 && vsys == 4750 && limited);
+    s_fail_read = 0x3A;
+    assert(!power_supply(&vbus, &vsys, &limited));
+    s_fail_read = -1;
+    s_beep = false;
 
     // While a recording is open, and while a beep plays, the bus is left alone and the minute counted as skipped.
     int before = s_xfers, at = s_nlog;

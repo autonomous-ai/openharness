@@ -336,6 +336,8 @@ bool audio_speak(const int16_t *samples, uint32_t count)
 }
 void audio_silence(void) { if (audio_speaking()) g_speech_end = 0; }
 unsigned audio_speech_level(void) { return 0; }
+static unsigned g_volume = 90;
+void audio_speech_volume(unsigned percent) { g_volume = percent; }
 bool audio_beep_active(void) { return audio_speaking() || g_now_ms < g_chime_end; }
 void audio_beep(void) { if (!audio_beep_active() && !g_rec.recording) g_chime_end = g_now_ms + beep_tone_samples() * 1000LL / AUDIO_SAMPLE_RATE; }
 
@@ -658,8 +660,8 @@ static void put_screen(void)
     const struct pod_chief *c = &m->chief;
     const bool mic = c->recording && !c->sending;
     // What Chief's light does, on the glass or under Live, and the page over it.
-    fprintf(g_out, "{\"mic\":%s,\"light\":\"%s\",\"page\":\"%s\",\"stack\":[", mic ? "true" : "false",
-            mic ? "listens" : c->thinking ? "thinks" : c->speaking ? "speaks" : "rests", pod_ui_screen_name(u));
+    fprintf(g_out, "{\"mic\":%s,\"light\":\"%s\",\"page\":\"%s\",\"volume\":%u,\"stack\":[", mic ? "true" : "false",
+            mic ? "listens" : c->thinking ? "thinks" : c->speaking ? "speaks" : "rests", pod_ui_screen_name(u), g_volume);
     for (int i = 0; i < u->nav.depth; i++) {
         const pod_frame_t *f = &u->nav.stack[i];
         fprintf(g_out, "%s{\"view\":\"%s\"", i ? "," : "", NAME_OF(VIEW, f->view));

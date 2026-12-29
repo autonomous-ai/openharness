@@ -1,9 +1,11 @@
 // audio_capture.c's speaker path (#4851): the NS4150B enable (GPIO54) is driven low before it becomes an output, the
 // ES8311 gets no amplifier pin and no GPIO interface, and play_beep raises the pin only between esp_codec_dev_open and
 // esp_codec_dev_close on every path (a failed open, a failed write, a recording that opens mid-beep), with each step's
-// crumb written before the step. The source is included so its static play_beep can be driven; every IDF call is a
+// crumb written before the step. And Chief's words: their own volume, the fade they start with, and what is said of them
+// and of the supply while they play. The source is included so its static play_beep can be driven; every IDF call is a
 // recording stub.
 #include <assert.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,6 +23,30 @@ static int s_fail_write_at;   // the block whose write fails (1-based; 0: none)
 static int s_record_at;       // the block during whose write a recording opens (1-based; 0: none)
 static int s_silence_at, s_speech_bytes;
 static bool s_fail_open, s_fail_close;
+static int s_volume = SPEECH_VOLUME;   // what the next clip must play at; a beep always at its own
+static int16_t s_heard[AUDIO_SAMPLE_RATE * 2];   // what reached the codec of a clip, its silent end included
+static size_t s_heard_n;
+// The supply, one entry a read, the last one held; and the read that gets no answer (1-based; 0: none).
+static struct { unsigned vbus, vsys; bool limited; } s_supply[4] = {{5000, 4900, false}};
+static int s_supply_n = 1, s_supply_reads, s_supply_fails_at;
+bool power_supply(unsigned *vbus_mv, unsigned *vsys_mv, bool *limited)
+{
+    CHECK(audio_speaking() && audio_beep_active());   // only while Chief's words play
+    const int i = s_supply_reads < s_supply_n ? s_supply_reads : s_supply_n - 1;
+    if (++s_supply_reads == s_supply_fails_at) return false;
+    *vbus_mv = s_supply[i].vbus; *vsys_mv = s_supply[i].vsys; *limited = s_supply[i].limited;
+    return true;
+}
+static char s_lines[4][256];   // ESP_LOGI, since the log was cleared
+static int s_nlines;
+void host_esp_logi(const char *tag, const char *fmt, ...)
+{
+    (void)tag;
+    va_list ap;
+    va_start(ap, fmt);
+    if (s_nlines < 4) vsnprintf(s_lines[s_nlines++], sizeof s_lines[0], fmt, ap);
+    va_end(ap);
+}
 // The codec calls that put the ES8311 on the I2C bus, and how many of them saw audio_beep_active() false (#5474).
 static int s_codec_calls, s_codec_calls_idle;
 
@@ -49,6 +75,8 @@ static void clear(void)
     s_log[0] = '\0';
     s_writes = s_fail_write_at = s_record_at = 0;
     s_silence_at = s_speech_bytes = 0;
+    s_heard_n = 0;
+    s_supply_reads = s_nlines = 0;
     s_fail_open = s_fail_close = false;
     s_open = false;
     s_codec_calls = s_codec_calls_idle = 0;
@@ -127,7 +155,7 @@ int esp_codec_dev_open(esp_codec_dev_handle_t dev, esp_codec_dev_sample_info_t *
 }
 int esp_codec_dev_set_out_vol(esp_codec_dev_handle_t dev, int volume)
 {
-    CHECK(dev == &s_spk_tok && volume == BEEP_VOLUME);
+    CHECK(dev == &s_spk_tok && volume == (audio_speaking() ? s_volume : BEEP_VOLUME));
     note("vol");
     codec_call();
     return ESP_CODEC_DEV_OK;
@@ -140,11 +168,13 @@ int esp_codec_dev_write(esp_codec_dev_handle_t dev, void *data, int len)
     s_writes++;
     if (audio_speaking() && s_writes==1) {
         CHECK(!audio_played());
-        CHECK(audio_speech_level()>0);
-        CHECK(s_tone[0]==-4500 && s_tone[1]==4500);
+        CHECK(!s_clip[0] || audio_speech_level()>0);
+        CHECK(s_nlines == 1 && !strncmp(s_lines[0], "chief plays volume=", 19));   // said before a sample leaves
     }
     if (audio_speaking()) {
-        if (s_speech_bytes >= 700 * 2) {
+        if (s_heard_n + (size_t)len / 2 <= sizeof s_heard / sizeof s_heard[0]) memcpy(s_heard + s_heard_n, data, (size_t)len);
+        s_heard_n += (size_t)len / 2;
+        if (s_speech_bytes >= (int)atomic_load(&s_samples) * 2) {
             static const int16_t silence[TONE_BLOCK_SAMPLES];
             CHECK(!memcmp(data, silence, (size_t)len));
         }
@@ -189,6 +219,92 @@ const char *esp_err_to_name(esp_err_t code) { (void)code; return "err"; }
 // A whole beep: each crumb before its step, the amplifier on only between the open and the close, and off at the end.
 static const char *const BEEP = "crumb:beep.open open vol crumb:beep.pa_on pa=1 crumb:beep.write write "
                                 "crumb:beep.pa_off pa=0 crumb:beep.close close crumb:beep.done";
+// Chief's words: the same, with their volume in the crumb.
+static const char *const WORDS = "crumb:beep.open open vol crumb:beep.pa_on pa=1 crumb:say.v90 write "
+                                 "crumb:beep.pa_off pa=0 crumb:beep.close close crumb:beep.done";
+
+// A clip at each volume the computer may set: the codec gets it, the chime after it keeps its own, more than all is all.
+static void words_have_their_own_volume(const int16_t *pcm, unsigned count)
+{
+    static const struct { unsigned told; int plays; const char *crumb; } v[] = {
+        {0, 0, "crumb:say.v0 "}, {42, 42, "crumb:say.v42 "}, {100, 100, "crumb:say.v100 "}, {101, 100, "crumb:say.v100 "}, {90, 90, "crumb:say.v90 "}};
+    for (size_t i = 0; i < sizeof v / sizeof v[0]; i++) {
+        audio_speech_volume(v[i].told);
+        s_volume = v[i].plays;
+        for (int again = 0; again < 2; again++) {   // kept until the next one
+            clear();
+            CHECK(audio_speak(pcm, count));
+            play_beep();
+            CHECK(audio_played() && strstr(s_log, v[i].crumb));
+            clear();
+            play_beep();
+            CHECK(!strcmp(s_log, BEEP));
+        }
+    }
+}
+
+// Full scale from the first sample to the last, a square wave: it starts at nothing, is itself after 10 ms, and is never
+// louder than it was made. A clip shorter than the fade is only quieter.
+static void words_fade_in(void)
+{
+    static int16_t loud[1000];
+    for (int i = 0; i < 1000; i++) loud[i] = i / 8 % 2 ? INT16_MAX : INT16_MIN;
+    clear();
+    CHECK(audio_speak(loud, 1000));
+    play_beep();
+    CHECK(audio_played() && s_heard_n > 1000 && s_heard[0] == 0);
+    for (int i = 0; i < 160; i++) {
+        const int want = loud[i] * i / 160;
+        CHECK(s_heard[i] == want && abs(s_heard[i]) <= 32768 * i / 160);
+    }
+    CHECK(!memcmp(s_heard + 160, loud + 160, 840 * sizeof loud[0]));
+    for (size_t i = 1000; i < s_heard_n; i++) CHECK(!s_heard[i]);
+    clear();
+    CHECK(audio_speak(loud, 3));
+    play_beep();
+    CHECK(audio_played() && s_heard[0] == 0 && s_heard[1] == -204 && s_heard[2] == -409 && s_heard[3] == 0);
+}
+
+// The line before the clip and the one after it: volume, peak and rms, and the lowest the supply was read at meanwhile.
+static void words_say_what_they_drew(void)
+{
+    static int16_t half[AUDIO_SAMPLE_RATE / 2];   // half a second: 25 blocks, every other one read
+    for (int i = 0; i < AUDIO_SAMPLE_RATE / 2; i++) half[i] = i % 2 ? 3000 : -4000;   // rms 3535
+    half[77] = -32768;
+    s_supply[0].vbus = 5010; s_supply[0].vsys = 4890; s_supply[0].limited = false;
+    s_supply[1].vbus = 4400; s_supply[1].vsys = 4700; s_supply[1].limited = true;
+    s_supply[2].vbus = 4600; s_supply[2].vsys = 4650; s_supply[2].limited = true;
+    s_supply[3].vbus = 5000; s_supply[3].vsys = 4880; s_supply[3].limited = false;
+    s_supply_n = 4;
+    clear();
+    CHECK(audio_speak(half, AUDIO_SAMPLE_RATE / 2));
+    play_beep();
+    CHECK(s_nlines == 2 && !strcmp(s_lines[0], "chief plays volume=90 peak=32768 rms=3554 ms=500"));
+    CHECK(!strcmp(s_lines[1], "chief played=8000 total=8000 ok=1 volume=90 peak=32768 rms=3554 vbus_min_mv=4400 vsys_min_mv=4650 "
+                              "limited=2 reads=12 lost=0"));
+    // A chip that stops answering is left alone, and the clip plays on.
+    clear();
+    s_supply_fails_at = 3;
+    CHECK(audio_speak(half, AUDIO_SAMPLE_RATE / 2));
+    play_beep();
+    CHECK(audio_played() && s_supply_reads == 3 && strstr(s_lines[1], " vbus_min_mv=4400 vsys_min_mv=4700 limited=1 reads=2 lost=1"));
+    // A chime reads nothing.
+    clear();
+    play_beep();
+    CHECK(!s_supply_reads && s_nlines == 1 && !strcmp(s_lines[0], "beep"));
+    s_supply_fails_at = 0;
+    // Silence, and full scale throughout.
+    static int16_t flat[320];
+    clear();
+    CHECK(audio_speak(flat, 320));
+    play_beep();
+    CHECK(!strcmp(s_lines[0], "chief plays volume=90 peak=0 rms=0 ms=20"));
+    for (int i = 0; i < 320; i++) flat[i] = INT16_MIN;
+    clear();
+    CHECK(audio_speak(flat, 320));
+    play_beep();
+    CHECK(!strcmp(s_lines[0], "chief plays volume=90 peak=32768 rms=32768 ms=20"));
+}
 
 int main(void)
 {
@@ -243,7 +359,7 @@ int main(void)
     CHECK(audio_speak(spoken, 700) && audio_speaking());
     CHECK(!audio_speak(spoken, 700));
     play_beep();
-    CHECK(!audio_speaking() && audio_played() && !strcmp(s_log, BEEP));
+    CHECK(!audio_speaking() && audio_played() && !strcmp(s_log, WORDS));
     CHECK(s_speech_bytes >= (700 + 12 * 160) * 2);
     CHECK(audio_speech_level()==0);
     const int last = s_writes;
@@ -282,6 +398,9 @@ int main(void)
     audio_silence();
     play_beep();
     CHECK(!audio_speaking() && !audio_played() && s_writes == 0);
+    words_have_their_own_volume(spoken, 700);
+    words_fade_in();
+    words_say_what_they_drew();
     // A recording already open: nothing at all, not even a crumb.
     clear();
     s_open = true;

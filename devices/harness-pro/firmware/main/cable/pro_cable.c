@@ -1313,6 +1313,11 @@ static void handle_chief(const char *t, const cJSON *p)
         pro_app_chief_sent();
     } else if (!strcmp(t, "chief.keys")) {
         handle_chief_keys(p);
+    } else if (!strcmp(t, "chief.control")) {   // the one thing the computer sets on the Pro
+        const char *op = str_of(p, "op");
+        if (!op || strcmp(op, "volume")) s_unknown++;
+        else if (whole_number(p, "volume", 0, 100, &n)) pro_app_chief_volume((int)n);
+        else s_bad++;
     } else {
         s_unknown++;
     }

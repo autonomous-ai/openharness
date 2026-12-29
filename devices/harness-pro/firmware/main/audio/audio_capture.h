@@ -31,6 +31,8 @@ void audio_beep(void);
 
 // Caller retains this mono 16 kHz clip until audio_speaking() clears. A touch cuts it short.
 bool audio_speak(const int16_t *samples, uint32_t count);
+// How loud the next clips play, 0 to 100 (90 until told): the computer sets it, and the chime keeps its own.
+void audio_speech_volume(unsigned percent);
 bool audio_speaking(void);
 // After audio_speaking() clears, true only if the last accepted clip finished. Chimes leave it alone.
 bool audio_played(void);

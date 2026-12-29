@@ -106,6 +106,17 @@ void power_report(void)
     ESP_LOGI(TAG, "%s", s_power);
 }
 
+bool power_supply(unsigned *vbus_mv, unsigned *vsys_mv, bool *limited)
+{
+    const axp_bus_t axp = {.read = axp_read, .write = axp_write, .ctx = s_axp};
+    axp_supply_t s;
+    if (!s_axp || !axp2101_supply_read(&axp, &s)) return false;
+    *vbus_mv = s.vbus_mv;
+    *vsys_mv = s.vsys_mv;
+    *limited = s.ilim_active;
+    return true;
+}
+
 void power_read_supply(void)
 {
     // A recording opens and closes the ES7210, a beep the ES8311, over this bus; and a beep is the board's peak draw,
