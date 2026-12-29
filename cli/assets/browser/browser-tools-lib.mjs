@@ -150,18 +150,35 @@ const TABS_MAX = 32
  * in a padded bar) measured about 48 px at the default font; the margin covers its shadow and a larger font.
  */
 const FIND_STRIP = 64
+/**
+ * How much narrower than its window the page may be: a frame's border on each side. Split view, a side panel or
+ * DevTools docked at the side take far more.
+ */
+const BORDERS = 16
+/**
+ * How tall the bars above the page may be: Chrome's three rows at most (the tab strip, the toolbar and the bookmarks
+ * bar), each no taller than the find box's 48 px that FIND_STRIP covers. DevTools docked below adds its own height,
+ * as do an infobar and a download bar: refused, the text goes as keys.
+ */
+const TOOLBARS_MAX = 3 * 48
 
 /**
  * Run in the tab's isolated world, where nothing the page defines reaches: how tall Chrome's toolbars are above the
- * page, in screen pixels, and whether the focus is in a field a person types into, through open shadow roots. A
- * field inside a frame is not seen from here.
+ * page, in screen pixels, or null unless the page is the whole width of its window under bars Chrome's own could be
+ * (a size it cannot tell is null too); and whether the focus is in a field a person types into, through open shadow
+ * roots. A field inside a frame is not seen from here.
  */
 const LOOK = `(() => {
   let e = document.activeElement
   while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement
   const field = !!e && (e.isContentEditable || e.localName === 'textarea'
     || (e.localName === 'input' && ['text', 'search', 'email', 'url', 'tel', 'password'].includes(e.type)))
-  return { toolbars: outerHeight - Math.round(innerHeight * devicePixelRatio), field }
+  const width = Math.round(innerWidth * devicePixelRatio)
+  const height = Math.round(innerHeight * devicePixelRatio)
+  const told = [outerWidth, outerHeight, width, height].every(size => Number.isFinite(size) && size > 0)
+  const toolbars = outerHeight - height
+  const whole = told && outerWidth - width >= 0 && outerWidth - width <= ${BORDERS} && toolbars >= 0 && toolbars <= ${TOOLBARS_MAX}
+  return { toolbars: whole ? toolbars : null, field }
 })()`
 
 /**
@@ -173,7 +190,8 @@ const LOOK = `(() => {
  * `at` is where the person last pressed, whether a Tab came since, and whether the find box is open (rfbShaper.ts). It
  * is refused unless that press was in the tab's page, below Chrome's toolbars and, with the find box open, not where the
  * box stands, and, after a Tab, unless the focus is in a field: a Tab past a page's last field hands the focus to
- * Chrome's bar and clears the page's.
+ * Chrome's bar and clears the page's. It is refused too unless the page fills its window below the bars (LOOK): in
+ * split view the first page of the list is the one shown last, not the pane pressed.
  *
  * The tab in front is the first page of `targets()`, Chrome's /json/list, which DevToolsHttpHandler sorts by each
  * WebContents' last active time; only a WebContents that is shown takes one (WebContentsImpl::
@@ -223,7 +241,7 @@ export function typeWithin({ targets, pages, open }, text, at, ms) {
         const { result } = await send(tab, 'Runtime.evaluate', { expression: LOOK, contextId: world.executionContextId, returnByValue: true })
         return { bounds: windows[0].bounds, ...result.value }
       })())
-      if (!seen) return 'refused'
+      if (!seen || seen.toolbars === null) return 'refused'
       const { bounds: b, toolbars, field } = seen
       const inPage = at.x >= b.left && at.x < b.left + b.width && at.y >= b.top + toolbars && at.y < b.top + b.height
       const inFind = at.findOpen && at.y < b.top + toolbars + FIND_STRIP
