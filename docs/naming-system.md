@@ -25,6 +25,7 @@ applicable design system, including the [desktop Design System](../desktop/desig
 | Web interface | **Harness** | Use descriptors such as “Harness in your browser.” |
 | Compute hardware | **Autonomous Computer** | The physical computer. “Personal AI computer” can describe it. |
 | Optional companion controller | **Harness device** | The input and status device connected to the computer. |
+| Chief of staff on the Harness Pro | **Chief** | “Ask Chief.” One word, no article: never “the Chief app”, “assistant” or “bot”. What the Pro shows of it is “the light”. |
 | Menu-bar app for the round dial | **Harness Device** | The small app in the menu bar that keeps the dial's line to Harness: its status, sign-in, Sound, Notifications and Voice language. It is named Harness Device everywhere a person sees it, and its menu opens the desktop app as **Open Tim**; its code name is `device-app`. On Windows and Linux it sits in the tray. In its copy the hardware is the **device**; outside the app, as on the website, it is the **Harness device**. |
 | Optional inference network | **Grid** | Routes model requests to the computers serving them. |
 | Open source project and repository | **OpenHarness** | Use for the source project and repository identity; the product interface says Harness. |
