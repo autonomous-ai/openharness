@@ -218,7 +218,7 @@ export class ChiefPro {
     if (this.wishes()) return
     this.seen()
     if (this.clip?.began) this.cut()
-    else if (this.mic) this.shutsIt()
+    else if (this.isOpen) this.shutsIt()
     else if (this.thinking && Date.now() - this.paused < LATE_TAP_MS) this.last('tap')
     else if (this.talk) this.ends('tap')
     else {
@@ -231,6 +231,7 @@ export class ChiefPro {
       }, LEAD_MS)
     }
   }
+  private get isOpen(): boolean { return this.mic !== null }
   private shutsIt(): void { if (this.mic?.isHeard) this.last('tap'); else this.ends('tap') }
   /** The microphone is shut for good: what they said is answered, only that opens it again, and with no answer the talk is over. */
   private last(by: Over): void {
