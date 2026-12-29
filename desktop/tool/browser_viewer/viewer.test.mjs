@@ -757,6 +757,30 @@ for (const im of ['ibus', 'Fcitx5']) {
   }
 }
 
+// An input method that commits with no preedit (Fcitx5 Pinyin's '，' and
+// '……'): WebKitGTK gives the commit the shape of the repeated word above, with
+// no compositionstart, but the pane was never left.
+test('a commit with no composition while the pane has the focus still arrives', () => {
+  const p = page({ mac: false });
+  compose(p, 'compositionstart', '');
+  fromComposition(p, '你好', '你好');
+  compose(p, 'compositionend', '你好');
+  for (const [value, mark] of [['你好，', '，'], ['你好，……', '……']]) {
+    deliver(p, 'keydown', { key: 'Process', code: '', keyCode: 229 });
+    fromComposition(p, value, mark);
+    compose(p, 'compositionend', mark);
+  }
+  assert.deepEqual(p.rfb.log, typed(0x1004f60, 0x100597d, 0x100ff0c, 0x1002026, 0x1002026));
+  // Left and back: the same holds once the window has the focus again.
+  p.win.dispatchEvent(new Event('blur'));
+  p.win.dispatchEvent(new Event('focus'));
+  p.rfb.log.length = 0;
+  deliver(p, 'keydown', { key: 'Process', code: '', keyCode: 229 });
+  fromComposition(p, '你好，……。', '。');
+  compose(p, 'compositionend', '。');
+  assert.deepEqual(p.rfb.log, typed(0x1003002));
+});
+
 test('a press elsewhere in the page that commits an empty text first, then the word, sends the word once', () => {
   // WebKitGTK: compositionend "" as the textarea loses focus, then the real
   // text with no compositionstart.
