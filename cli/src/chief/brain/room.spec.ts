@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest'
+import type { ChiefAgent, Decision } from '../types.js'
+import { forWhom, type Stood } from './room.js'
+
+const agents = ['Shelf', 'Porch', 'Kettle', 'Marble PM', 'Shop planner', 'Pumps'].map((name): ChiefAgent => ({ id: name, machine: 'm', machineName: 'Desk', name, engine: 'Claude Code', folder: `/work/${name}`, state: 'idle', last: 1, answered: 0, person: 0, personAt: '', at: '' }))
+const waits = ['Phone prices', 'Button size', 'Menu layout'].map((topic, i) => ({ id: `d${i}`, topic, agent: agents[i].name }))
+/** Nothing was asked: Chief has said something, and hears the room for a while. */
+const QUIET: Stood = { agents, waits, before: 'Shelf has the new list.' }
+const asked: Pick<Decision, 'options' | 'spoken' | 'question'> = { options: ['Print it on thick paper', 'Keep the thin one'], question: 'Which paper for the menu?', spoken: 'The menu is ready. Print it on thick paper, or keep the thin one?' }
+const ASKED: Stood = { agents, waits, asked, before: asked.spoken }
+const to = (heard: string, stood = QUIET): string => forWhom(heard, stood).to
+
+/** Said in an office, made up: to each other, on the phone, by a device that talks. */
+const ROOM = [
+  "it's right here, on your desk", 'the keys are in the top drawer', 'partly cloudy with a high of thirty one', 'there is a forty percent chance of rain this afternoon', 'do you want noodles or rice today', 'who took my coffee', 'hello yes this is Robert speaking', 'could you put me through to Robert', 'half past three', "it's ten to nine", 'Peter, did you lock the door', 'hey guys the pizza is here',
+  'turn left in two hundred meters', 'now playing your morning mix', 'you have arrived at your destination', 'and then he goes and the', 'the one over there next to the plant', 'happy birthday Anna', 'my wife is picking up the kids', "close the window please it's cold", 'did you watch the game last night', 'traffic was terrible this morning', "I'll call you back, you're breaking up", 'is there any milk left in the fridge',
+  'your parcel is at the reception', 'the taxi is here', 'that movie was so boring', 'nice shirt', 'bless you', 'thanks for the lift', 'could somebody open the door', 'hello is that the dentist', 'the elevator is broken', 'have you seen my glasses',
+  'trời sắp mưa rồi', 'hôm nay ba mươi hai độ, nắng nóng', 'trưa nay ăn gì', 'ai uống cà phê không', 'anh Tuấn ơi có khách', 'chìa khoá trên bàn kìa', 'để anh gọi lại sau nha chị', 'alo dạ em nghe chị ơi', 'mẹ ơi con về rồi', 'ba giờ rưỡi', 'cái này để ở đằng kia', 'kẹt xe quá trời', 'đóng cửa giùm cái lạnh quá', 'cuối tuần đi đá banh không', 'máy lạnh hư rồi', 'quán bún dưới nhà ngon lắm', 'anh Minh ơi xuống nhận hàng', 'ai để xe trước cửa vậy', 'mua giùm ly trà đá', 'em mới cắt tóc hả', 'hôm qua đi coi phim vui ghê',
+]
+/** Said to Chief, or it may be: silence would be wrong. */
+const OURS = [
+  'how is Shelf doing', 'tell Porch to stop until tomorrow', "what's waiting", 'chief are you there', 'hey chief', "sorry I didn't catch that", 'can you hear me', 'the phone prices', 'button size first', 'what did you say', 'say that again', 'next', 'louder', 'thanks', "that's all", 'why does it need me', 'show me what changed', 'what is new', 'is the beta ready', 'how are the tests', 'did the build pass', 'which agent is stuck', 'Marble PM', 'ask Kettle about the rain numbers', 'did Pumps finish', 'what about the menu',
+  // What they do meanwhile, and what is to be done.
+  "I'm going to lunch, do the rest without me", "I'm hungry, make it quick", "I'm in the car, read it to me", "it's raining here so I'm late, tell Porch to wait", 'anh đi ăn đây, làm tiếp đi', 'đang lái xe, đọc cho anh nghe',
+  'đang có gì chờ', 'Shelf sao rồi', 'bảo Porch dừng lại', 'chief ơi', 'nói lại đi', 'có gì mới không', 'test qua chưa', 'giải thích thêm', 'con Kettle xong chưa', 'giá điện thoại sao rồi', 'to lên',
+]
+const ANSWERS = ['yes', 'no', 'the second one', 'thick paper', 'keep the thin one', 'the thin one please', 'both', 'not now', 'tomorrow at nine', 'hold off until Monday', 'I like the first one more', 'print it', 'what does it cost', 'mm-hmm', "I don't know", 'whatever you think', 'use the thick paper but only for the menu', 'cái thứ hai đi', 'để mai', 'chưa', 'giấy dày đi', 'ừ']
+
+describe('words in the room', () => {
+  it.each(ROOM)('"%s" is not to Chief', (heard) => { expect(forWhom(heard, QUIET)).toMatchObject({ to: 'room', why: expect.stringMatching(/\w/) }) })
+  it.each(ROOM)('"%s" is not to Chief either while a question is open', (heard) => { expect(to(heard, ASKED)).toBe('room') })
+  it.each(OURS)('"%s" is never the room\'s', (heard) => { for (const stood of [QUIET, ASKED]) expect(forWhom(heard, stood).to, forWhom(heard, stood).why).not.toBe('room') })
+  it.each(ANSWERS)('"%s" is to Chief, after its question', (heard) => { expect(to(heard, ASKED)).toBe('chief') })
+})
+
+describe('what it goes by', () => {
+  it('is no answer for being short', () => {
+    for (const heard of ['nice shirt', 'you look tired', 'mind the step', 'the taxi is here', 'do you take cards', 'bên ngoài ồn quá']) expect(to(heard, ASKED), heard).not.toBe('chief')
+    for (const heard of ['start over', 'wait what', 'who asked for that', 'is it done', 'which one is faster', 'do it tonight', 'nói ngắn thôi', 'bỏ cái đó đi', 'chờ anh xem đã']) expect(to(heard, ASKED), heard).toBe('chief')
+  })
+  it('is for Chief where it is an order for an agent, a topic that waits, or says its name', () => {
+    for (const heard of ['tell Porch to stop until tomorrow', 'phone prices', "let's do the button size", 'hey chief', 'chief, what is new', "what's waiting", 'how is Shelf doing', 'bảo Porch dừng lại']) expect(to(heard), heard).toBe('chief')
+  })
+  it('is what was asked: a place, a time or a number answers where, when and how many', () => {
+    const after = (before: string): Stood => ({ ...QUIET, before })
+    expect(to('at the door', after('Where should the sign go?'))).toBe('chief')
+    expect(to('half past three', after('When should it open?'))).toBe('chief')
+    expect(to('three', after('How many colours?'))).toBe('chief')
+    expect(to('half past three', after('The sign is up.'))).toBe('room')
+  })
+  it('knows a topic of theirs, whatever it is about', () => {
+    const food: Stood = { ...QUIET, waits: [...waits, { id: 'd9', topic: 'Lunch menu', agent: 'Porch' }, { id: 'd8', topic: 'Weather widget', agent: 'Kettle' }] }
+    for (const heard of ['the lunch menu', 'what about lunch', 'the weather widget is too big', 'make the rain blue in the weather widget']) expect(to(heard, food), heard).not.toBe('room')
+    for (const heard of ['did you have lunch', 'is it going to rain']) expect(to(heard), heard).toBe('room')
+  })
+  it('leaves to the model what may be either', () => {
+    for (const heard of ['the meeting about the release is at three', 'send me the file', 'can you open it', 'that is too expensive', 'I think the blue one is better', 'did you push the branch', 'gửi cho anh cái đó', 'cái này đẹp hơn']) expect(to(heard), heard).toBe('unsure')
+    // An agent works on what they speak of.
+    expect(to('how much rain fell in the garden', { ...QUIET, isNear: true })).toBe('unsure')
+  })
+  it('gives its reason', () => {
+    expect(forWhom('there is a chance of rain today', QUIET).why).toBe('it speaks of the weather, and names nothing of theirs')
+    expect(forWhom('tell Porch to stop', QUIET).why).toBe('it is an order for an agent of theirs')
+    expect(forWhom('can you open it', QUIET).why).toBe('nothing in it tells')
+  })
+})

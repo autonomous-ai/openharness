@@ -1,0 +1,106 @@
+/**
+ * Whether words are to Chief at all. For twenty seconds after it speaks it hears the room: people who talk to each other, a
+ * phone, a device that tells the weather. Code knows most of these before any model is asked.
+ *
+ * To be passed over is worse for the person than an answer to words that were not for Chief. So words are the room's only where
+ * something in them says so and nothing speaks for Chief; what may be either is unsure, and the model has it.
+ */
+import type { ChiefAgent, Decision } from '../types.js'
+import { asksBackground, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, isForChief, isHum, isQuestion, isYesOrNo, leavesIt, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
+import { mentioned, NAMED, SURE } from './names.js'
+import { pick, type Waits } from './picking.js'
+import { order } from './plain.js'
+
+/** What the talk stands on, as far as it tells whom words are for. */
+export interface Stood {
+  agents: ChiefAgent[]
+  /** What waits for them. */
+  waits: readonly Waits[]
+  /** What they were just asked. */
+  asked?: Pick<Decision, 'options' | 'spoken' | 'question'>
+  /** Chief's last words, while they may be answered. */
+  before?: string
+  /** An agent works on something that they speak of (brief.ts `near`). */
+  isNear?: boolean
+}
+export interface Whom { to: 'chief' | 'room' | 'unsure'; why: string }
+
+const has = (words: string): RegExp => new RegExp(`(?:^| )(?:${words})(?= |$)`, 'u')
+const whole = (words: string): RegExp => new RegExp(`^(?:${words})$`, 'u')
+
+const N = '(?:\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|mười một|mười hai)'
+const CLOCK = whole(`(?:(?:it s|it is|at|about|around|by|exactly|almost|nearly|already|now) )*(?:(?:half|quarter|a quarter|${N}) (?:past|to) )?${N}(?: (?:\\d\\d|thirty|fifteen|forty five|o clock|oclock|sharp|am|pm|a m|p m|in the (?:morning|afternoon|evening)))*|(?:(?:bây giờ|mới|đã|gần|khoảng|lúc|là) )*${N} giờ(?: (?:rưỡi|kém|phút|sáng|trưa|chiều|tối|rồi|đúng|${N}))*`)
+const IN_THE_ROOM = has('right here|over (?:here|there)|on (?:your|his|her) (?:desk|table|chair|shelf|left|right)|behind (?:you|me)|next to (?:you|me|him|her|the)|(?:up|down)stairs|next door|đằng (?:kia|này|đó)|ở (?:kia|kìa|đây nè)|trên (?:bàn|kệ|lầu)|dưới (?:nhà|bàn|đất|lầu)|ngoài (?:cửa|sân|đường)|trong (?:tủ|bếp|phòng|túi)|trước cửa|bên cạnh|kìa')
+const PLACE = has('in the (?:\\p{L}+ )?(?:kitchen|room|hallway|drawer|fridge|car|garage|bag|box|cupboard|office|corner|back)|at the (?:\\p{L}+ )?(?:door|gate|front|back|reception|entrance|corner)|on the (?:\\p{L}+ )?(?:desk|table|chair|shelf|floor|counter|wall|left|right|door)|under the|outside|inside|tầng|chỗ (?:này|kia|đó)|ở đây|ở trên|ở dưới')
+/** What people in a room, a phone or a device speak of. 2: that alone says so. */
+const AGAINST: Array<[weight: 1 | 2, sign: RegExp, is: string]> = [
+  [2, has('weather|forecast|rain|rains|raining|rainy|sunny|cloudy|snow|snowing|humid|humidity|windy|storms?|thunderstorms?|celsius|fahrenheit|umbrella|(?:it s |so |too )?(?:hot|cold|freezing) (?:today|outside|in here)|trời|mưa|nắng|bão|giông|thời tiết|nhiệt độ|độ ẩm'), 'speaks of the weather'],
+  [2, has('lunch|dinner|breakfast|coffee|tea|pizza|noodles?|rice|sandwich|sandwiches|burgers?|salad|soup|hungry|thirsty|eat|eating|ate|snacks?|milk|sugar|beer|wine|restaurant|delicious|leftovers|fridge|ăn|uống|cơm|phở|bún|bánh|cà phê|trà|trà sữa|bia|đói|khát|nhậu|quán'), 'speaks of food'],
+  [2, has('i ll call (?:you|him|her|them)(?: back)?|call (?:you|me) back|who(?: s| is) (?:calling|speaking)|this is \\p{L}+(?: \\p{L}+)? (?:speaking|calling|from)|\\p{L}+ speaking|wrong number|leave a message|you re breaking up|put (?:me|you|him|her) through|voicemail|on the other line|gọi lại(?: sau)?|nghe máy|cúp máy|mất sóng|số điện thoại|ai đầu dây|alo (?:dạ|anh|chị|em|ai)'), 'is said on a phone'],
+  [2, has('hey siri|siri|alexa|(?:ok|okay|hey) google|now playing|playing (?:your|the|music)|(?:turn|keep|bear) (?:left|right)|in \\p{L}+(?: \\p{L}+)? (?:meters|metres|feet|kilometers|kilometres|miles)|you have arrived|your destination|battery (?:is )?low|bluetooth|breaking news|subscribe|rẽ (?:trái|phải)|đi thẳng'), 'is what a device says'],
+  [2, has('guys|dude|bro|mate|honey|babe|sweetie|mom|mum|dad|mommy|daddy|sir|madam|(?:mẹ|ba|bố|má|con|chị|cô|chú|bác|dì|cậu|ông|bà|anh em|mọi người|mấy đứa) (?:ơi|à)|(?:con|bác|dì|cậu) (?:về|đi) (?:rồi|nha|đây)'), 'is said to somebody else'],
+  [2, has('(?:close|open|lock|shut) the (?:window|door|gate|blinds|curtains?)|(?:turn|switch) (?:on|off|up|down) the (?:light|lights|heating|heater|fan|aircon|air con|ac|tv)|(?:đóng|mở|khoá|khóa) (?:cửa|cổng|rèm)|(?:bật|tắt) (?:đèn|quạt|máy lạnh|điều hoà|tivi)|lock(?:ed)? the (?:door|car|gate)|máy lạnh|điều hoà|điều hòa|aircon|air con'), 'is about the room itself'],
+  [2, has('(?:my|your|his|her|our) (?:wife|husband|kids?|son|daughter|mother|father|boss|girlfriend|boyfriend|car|bike|keys|desk|jacket|shoes|hair|wallet|glasses)|the (?:kids|baby|dog|cat|toilet|bathroom|elevator|lift)|birthday|weekend|gym|doctor|dentist|hospital|traffic|parking|the (?:football |last )?(?:game|match) (?:last night|tonight|yesterday)|watch(?:ed)? the (?:game|match|movie)|football|kẹt xe|sinh nhật|cuối tuần|đá banh|bóng đá|vợ|chồng|bác sĩ|bệnh viện|đón con|có khách|(?:the|a|my|your) (?:taxi|bus|train|flight|elevator|parcel|package|movie|film|jacket|coat|shirt)|that movie|haircut|coi phim|xem phim|cắt tóc|giao hàng|nhận hàng|để xe|giữ xe'), 'is about their day, or somebody\'s'],
+  [2, whole('(?:excuse me|bless you|after you|well done|congratulations|nice (?:shirt|shoes|hair|car|to (?:see|meet) you)|you look (?:\\p{L}+ )?\\p{L}+|thanks for the (?:lift|coffee|help|ride)|see you(?: \\p{L}+){0,5}|have a (?:nice|good|great) (?:day|weekend|evening|trip)|good luck|welcome back)'), 'is a courtesy'],
+  [2, IN_THE_ROOM, 'points at something in the room'],
+  [1, PLACE, 'names a place'],
+  [1, has('keys|key|umbrella|charger|scissors|stapler|chìa khoá|chìa khóa|cục sạc'), 'names a thing that lies about'],
+  [1, has('he|she|him|her|his|hers|cô ấy|anh ấy|chị ấy|ông ấy|thằng đó|con nhỏ'), 'speaks of a he or a she'],
+  [1, /(?:^| )(?:the|a|an|and|but|of|with|for|to|because|when|is|are|was|so|like|then|và|với|của|thì|mà|là|để|nhưng|vì)$/u, 'breaks off'],
+]
+/** Their work, as an office has it too: it may be for a colleague, and may be for Chief. */
+const WORK = has('agents?|builds?|tests?|branch|merge|deploy|release|ship|launch|beta|pages?|app|versions?|bugs?|fix|code|repo|commit|pull request|design|draft|firmware|server|database|errors?|logs?|tasks?|reports?|project|decisions?|pro|harness|model|tokens?|limits?|accounts?|script|website|prototype|bản (?:thử|mới|cũ|nháp)|trang|lỗi|chạy thử|kiểm thử|phát hành|ra mắt|dự án|duyệt|quyết định|báo cáo|giao diện')
+const LOUD = has('louder|quieter|volume|to lên|nhỏ (?:lại|xuống)|âm lượng')
+/** Something is to be done, whatever is told beside it: "I'm hungry, make it quick". */
+const TO_DO = has('(?:do|make|keep|stop|start|read|finish|hold|send|show|tell|skip|leave|drop|use|take|change|move|put|give|let) (?:it|them|the rest|everything|going|all of it)|(?:read|show|tell|give|send|let|remind) me|go on|carry on|(?:làm|chạy|dừng|gửi|nói|bỏ|xong) (?:tiếp|lại|luôn|hết|nó|cái đó)|đọc cho|kể cho')
+/** "Hey Chief", "what is new, Chief", "chief ơi". "The chief of" is another's. */
+const NAMES_CHIEF = /^(?:(?:hey|hi|hello|yo|ok|okay|oh|so|and|no|yes|yeah|thanks|alo|này|ê) )*chief(?= |$)(?! (?:of|said|says|is|was|has))|(?<!the)(?<!our)(?<!your) chief$/u
+const DAY = has('tomorrow|tonight|today|later|(?:on |until |till |next |this )(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|week|month)|để (?:mai|sau)|mai|tuần sau|thứ (?:hai|ba|tư|năm|sáu|bảy)|lát nữa')
+/** What a question of Chief's asks for, and what answers that. */
+const ASKS_FOR: Array<[RegExp, RegExp]> = [
+  [has('where|which side|ở đâu|chỗ nào|bên nào'), new RegExp(`${IN_THE_ROOM.source}|${PLACE.source}`, 'u')], [has('when|what time|khi nào|mấy giờ|lúc nào|bao giờ'), new RegExp(`${CLOCK.source}|${DAY.source}`, 'u')], [has('how (?:many|much|long|big|high)|bao nhiêu|mấy|bao lâu'), has(`${N}|\\d+|none|all|half|vài|không`)],
+]
+/** One of those they were told of. */
+const NTH = has('(?:the )?(?:first|second|third|last|other|former|latter|left|right)(?: (?:one|option|way))|(?:cái|phương án|lựa chọn|số) (?:đầu(?: tiên)?|thứ \\p{L}+|cuối|kia|một|hai|ba)')
+/** So few words, twice at most, are an answer; more tell something. */
+const SHORT = 4
+
+/** Somebody is spoken to by a name that is no agent's: "Peter, did you …", "happy birthday Anna", "anh Tuấn ơi". */
+function namesSomebody(heard: string, agents: ChiefAgent[]): boolean {
+  const said = heard.normalize('NFC').trim(), found = /^(?:(?:hey|hi|yo|ok|okay|oh|no|yes|yeah|thanks|sorry|hello),? )?(\p{Lu}\p{Ll}+),/iu.exec(said)?.[1] ?? /(?:^|\s)(?:anh|chị|em|cô|chú|bác|ông|bà|bạn) (\p{Lu}\p{Ll}+)(?= ơi| à|,|$)/u.exec(said)?.[1]
+  return found !== undefined && /^\p{Lu}/u.test(found) && !NO_PERSON.has(found.toLowerCase()) && !mentioned(agents, `tell ${found}`).some(({ score }) => score >= SURE)
+}
+const NO_PERSON = new Set('chief yes no ok okay well so and now right sure thanks sorry please actually maybe hello hi hey great good fine today tomorrow first second third also then oh wait listen look honestly basically alright cool perfect nope yeah later again next stop anyway but because if when monday tuesday wednesday thursday friday saturday sunday'.split(' '))
+
+/** Whom [heard] is for, and by what. */
+export function forWhom(heard: string, { agents, waits, asked, before = '', isNear = false }: Stood): Whom {
+  const said = plain(heard), words = said.split(' ').filter(Boolean)
+  const chief = (why: string): Whom => ({ to: 'chief', why })
+  const signs = AGAINST.filter(([, sign]) => sign.test(said)).map(([weight, , is]) => ({ weight: weight as number, is }))
+  if (CLOCK.test(said)) signs.push({ weight: 2, is: 'is a time and nothing more' })
+  if (namesSomebody(heard, agents)) signs.push({ weight: 2, is: 'is said to somebody by name' })
+  const against = signs.reduce((sum, { weight }) => sum + weight, 0)
+
+  if (NAMES_CHIEF.test(said)) return chief('it names Chief')
+  if (order(heard, agents)) return chief('it is an order for an agent of theirs')
+  // What they were just asked is answered: by a yes or a no, by a choice, in a few words, or with what it asked for.
+  if (before.trim().endsWith('?')) {
+    if (isYesOrNo(heard) || isHum(heard)) return chief('it answers what they were just asked')
+    if (ASKS_FOR.some(([asks, gives]) => asks.test(plain(before)) && gives.test(said) && words.length <= 2 * SHORT)) return chief('it says where, when or how many, as they were asked')
+    if (against < 2 && (understood({ options: [], ...asked, spoken: asked?.spoken ?? before }, heard) || doubts(heard) || leavesIt(heard) || asksOptions(heard) || shortOf(heard) || NTH.test(said) || (DAY.test(said) && words.length <= 2 * SHORT))) return chief('it answers what they were just asked')
+    // As an answer or an order begins, or a question about it.
+    if (against === 0 && (words.length <= SHORT ? readsAsAnswer(heard, '') === 'plain' || /(?:^| )(?:đi|nhé|nha|thôi|đã)$/u.test(said) : false)) return chief('it reads as an answer to what they were just asked')
+    if (against === 0 && isQuestion(heard) && words.length <= 2 * SHORT && has('it|that|this|they|them|one|nó|cái (?:đó|này)').test(said)) return chief('it asks about what they were just asked')
+    if (against < 2 && asked && content(heard).filter((word) => content(`${asked.question} ${asked.spoken} ${asked.options.join(' ')}`).includes(word)).length >= 2) return chief('it speaks of what they were just asked')
+  }
+  const picked = pick(heard, waits, { queue: [] }, 0), named = mentioned(agents, heard).filter(({ score }) => score >= NAMED)
+  // "The kettle" may be a kettle.
+  const isNamed = named.some(({ heard: name, score }) => score >= SURE && (name.includes(' ') || !new RegExp(`(?:^| )(?:the|a|my|your|our) ${name}(?= |$)`, 'u').test(said)))
+  if (against < 2 && picked) return chief('it is about what waits for them')
+  if (against < 2 && isNamed) return chief('it names an agent of theirs')
+
+  const isOurs = picked !== null || named.length > 0 || isNear || waits.some(({ topic }) => shares(heard, topic)) || (asked !== undefined && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`))
+    || WORK.test(said) || LOUD.test(said) || TO_DO.test(said) || isForChief(heard) || [asksPicture, asksStatus, asksView, wantsMore, asksBackground, asksDecided, saysBye, saysThanks].some((asks) => asks(heard)) || shortOf(heard) !== undefined
+  if (against >= 2 && !isOurs) return { to: 'room', why: `it ${signs.map(({ is }) => is).join(' and ')}, and names nothing of theirs` }
+  return { to: 'unsure', why: against && isOurs ? `it ${signs[0].is}, and may be about something of theirs` : isOurs ? 'it may be about something of theirs' : 'nothing in it tells' }
+}
