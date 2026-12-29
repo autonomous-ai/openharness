@@ -242,13 +242,13 @@ describe('the voice', () => {
   const never = new AbortController().signal
   const voice = async (accessToken: AccessToken = async () => 'access-1') => (await voiceAccess(log, accessToken))!
 
-  it('is the relay\'s with a key file, as the relay is asked', async () => {
+  it('is the relay\'s with a key file, as the relay is asked, with the feeling that is tagged in the words', async () => {
     relay.reply = sound
     keyFile(JSON.stringify({ key: 'Lamp_abc', url: relay.url }))
-    expect((await all((await voice()).speak('Đúng. Yes.', never))).equals(pcm)).toBe(true)
+    expect((await all((await voice()).speak('[happy] Đúng. Yes.', never))).equals(pcm)).toBe(true)
     expect(relay.asked[0]).toMatchObject({
-      path: '/elevenlabs/text-to-speech/g7LVvkPWALzPxOQbF6OE/stream?output_format=pcm_16000', headers: { 'xi-api-key': 'Lamp_abc' },
-      body: { text: 'Đúng. Yes.', model_id: 'eleven_v4_turbo', voice_settings: { speed: 1.04 } },
+      path: '/elevenlabs/text-to-speech/cgSgspJ2msm6clMCkdW9/stream?output_format=pcm_16000', headers: { 'xi-api-key': 'Lamp_abc' },
+      body: { text: '[happy] Đúng. Yes.', model_id: 'eleven_v4_turbo', voice_settings: { speed: 1.04, stability: 0.35 } },
     })
   })
 

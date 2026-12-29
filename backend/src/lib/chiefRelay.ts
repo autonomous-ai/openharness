@@ -11,9 +11,11 @@ import { env } from '../config/env.js'
  */
 
 export const CHIEF_MODEL = 'qwen/qwen4-35b-a3b'
-const VOICE = 'g7LVvkPWALzPxOQbF6OE'
+/** Jessica, one of ElevenLabs' own voices, which plays a tag in the text ("[cheerful]") and does not say it. The CLI's is the
+ *  same (cli/src/chief/model.ts). */
+const VOICE = 'cgSgspJ2msm6clMCkdW9'
 const VOICE_MODEL = 'eleven_v4_turbo'
-const VOICE_SPEED = 1.04
+const VOICE_SETTINGS = { speed: 1.04, stability: 0.35 }
 
 export const chiefRelayConfigured = (): boolean => !!env.CHIEF_RELAY_URL && !!env.CHIEF_RELAY_KEY
 
@@ -36,7 +38,7 @@ export const askVoice = (text: string, signal: AbortSignal): Promise<Response> =
   fetch(relay(`/elevenlabs/text-to-speech/${VOICE}/stream?output_format=pcm_16000&enable_logging=false`), {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/json', 'xi-api-key': env.CHIEF_RELAY_KEY },
-    body: JSON.stringify({ text, model_id: VOICE_MODEL, voice_settings: { speed: VOICE_SPEED } }),
+    body: JSON.stringify({ text, model_id: VOICE_MODEL, voice_settings: VOICE_SETTINGS }),
   })
 
 /** Why the relay said no: the request is too long or not one it takes, it is busy, it does not take our key, or it failed. */

@@ -392,20 +392,20 @@ describe('POST /api/chief/speech', () => {
   const speak = (token: string | undefined, text: unknown, signal?: AbortSignal) => post('/api/chief/speech', token, { text }, {}, signal)
   const pcm = Buffer.from(Array.from({ length: 40_000 }, (_, i) => i % 251))
 
-  it('says the words in the one voice, streamed as it is made', async () => {
+  it('says the words in the one voice, with the feeling that is tagged in them, streamed as it is made', async () => {
     const heard = gate()
     relay.answer = async (res) => { res.writeHead(200, { 'content-type': 'audio/pcm' }); res.write(pcm.subarray(0, 999)); await heard.opened; res.end(pcm.subarray(999)) }
-    const answer = await speak(signIn().token, `  ${SPOKEN}. Đúng.  `)
+    const answer = await speak(signIn().token, `  [cheerful] ${SPOKEN}. Đúng.  `)
     expect([answer.status, answer.headers.get('content-type')]).toEqual([200, 'audio/pcm'])
     const reader = answer.body!.getReader(), pieces: Uint8Array[] = [(await reader.read()).value!]
     heard.open()
     for (;;) { const { done, value } = await reader.read(); if (done) break; pieces.push(value) }
     expect(Buffer.concat(pieces).equals(pcm)).toBe(true)
     const [asked] = relay.asked
-    expect(asked!.url).toBe('/root/elevenlabs/text-to-speech/g7LVvkPWALzPxOQbF6OE/stream?output_format=pcm_16000&enable_logging=false')
+    expect(asked!.url).toBe('/root/elevenlabs/text-to-speech/cgSgspJ2msm6clMCkdW9/stream?output_format=pcm_16000&enable_logging=false')
     expect(asked!.headers['xi-api-key']).toBe(KEY)
-    expect(JSON.parse(asked!.body)).toEqual({ text: `${SPOKEN}. Đúng.`, model_id: 'eleven_v4_turbo', voice_settings: { speed: 1.04 } })
-    expect(today('characters')).toBe(`${SPOKEN}. Đúng.`.length)
+    expect(JSON.parse(asked!.body)).toEqual({ text: `[cheerful] ${SPOKEN}. Đúng.`, model_id: 'eleven_v4_turbo', voice_settings: { speed: 1.04, stability: 0.35 } })
+    expect(today('characters')).toBe(`[cheerful] ${SPOKEN}. Đúng.`.length)
   })
 
   it('takes a phone\'s sign-in too, and nobody\'s', async () => {

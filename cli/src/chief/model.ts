@@ -27,7 +27,7 @@ export const KEY_COMMAND = '__chief-key'
 
 /** The relay's names for what the backend names behind the sign-in (backend/src/lib/chiefRelay.ts). */
 const MODEL = 'qwen/qwen4-35b-a3b'
-const VOICE = { path: '/elevenlabs/text-to-speech/g7LVvkPWALzPxOQbF6OE/stream?output_format=pcm_16000', model: 'eleven_v4_turbo', speed: 1.04 }
+const VOICE = { path: '/elevenlabs/text-to-speech/cgSgspJ2msm6clMCkdW9/stream?output_format=pcm_16000', model: 'eleven_v4_turbo', settings: { speed: 1.04, stability: 0.35 } }
 
 /** Claude Code says so after 10 s of its helper. */
 const TOKEN_WAIT_MS = 10_000
@@ -75,7 +75,7 @@ export async function voiceAccess(log: Log, accessToken: AccessToken): Promise<V
     if (file) {
       return { speak: (text, signal) => spoken(signal, (over) => fetch(`${file.url}${VOICE.path}`, {
         method: 'POST', redirect: 'error', signal: over, headers: { 'content-type': 'application/json', 'xi-api-key': file.key },
-        body: JSON.stringify({ text, model_id: VOICE.model, voice_settings: { speed: VOICE.speed } }),
+        body: JSON.stringify({ text, model_id: VOICE.model, voice_settings: VOICE.settings }),
       })) }
     }
     // Asked for what it says, not for the token.

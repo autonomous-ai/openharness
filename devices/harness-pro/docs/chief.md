@@ -363,7 +363,8 @@ server has it until a release.
   key is refused, and goes on in the same conversation. Chief's own process holds one in memory (`ModelAccess.key`). A key
   file goes the same two ways.
 - **The server chooses** the model and the voice, and alone holds the relay's address and key (`CHIEF_RELAY_URL`,
-  `CHIEF_RELAY_KEY`).
+  `CHIEF_RELAY_KEY`). The voice is Jessica, one of ElevenLabs' own, with a key file too. A feeling is a tag in the words
+  (`[cheerful]`): she plays it and does not say it.
 
 **What leaves the computer, where it goes, how long it is kept**
 
