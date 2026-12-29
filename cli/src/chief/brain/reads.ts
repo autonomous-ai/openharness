@@ -10,9 +10,9 @@ import { chancesOf, type LookAccess } from './reason.js'
 
 /** What was put to them, what Chief said last, and what they said to it. */
 export interface Heard { d: Pick<Decision, 'question' | 'options' | 'spoken'>; before: string; heard: string }
-/** Beside the options, by their place: something of their own that they want done with it; time for it; not needed any more; for something
- *  else of Chief's; none of these. */
-const WAYS = ['own', 'later', 'over', 'chief', 'else'] as const
+/** Beside the options, by their place: something of their own that they want done with it; time for it; not needed any more; none of these.
+ *  What was to something else of Chief's had a word of its own, and most that was read wrong was that one (measured on the real model). */
+const WAYS = ['own', 'later', 'over', 'else'] as const
 export type Way = (typeof WAYS)[number]
 /** How likely each is, of all that it could be, 0 to 1. */
 export interface Reading { options: number[]; ways: Record<Way, number> }
@@ -49,6 +49,6 @@ export function isSame(reading: Reading, goes: number | 'own' | 'over'): boolean
 }
 /** For whoever watches: what it read, and how sure it was. */
 export const readingSaid = (reading: Reading, options: string[]): string => {
-  const most = mostly(reading), [what, chance] = typeof most === 'number' ? [`"${options[most]}"`, reading.options[most]!] : [{ own: 'something of their own that they want done', later: 'that they want time for it', over: 'that it is not needed any more', chief: 'an answer to something else of Chief\'s', else: 'none of the ways to answer it' }[most], reading.ways[most]]
+  const most = mostly(reading), [what, chance] = typeof most === 'number' ? [`"${options[most]}"`, reading.options[most]!] : [{ own: 'something of their own that they want done', later: 'that they want time for it', over: 'that it is not needed any more', else: 'none of the ways to answer it' }[most], reading.ways[most]]
   return `${what}, ${Math.round(chance * 100)} in 100`
 }

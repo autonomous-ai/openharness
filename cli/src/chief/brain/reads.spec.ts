@@ -12,8 +12,8 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 /** A reading that is sure of [is]. */
 const reading = (is: number | Way, chance = 0.9): Reading => {
-  const rest = (1 - chance) / 6, of = (one: number | Way): number => (one === is ? chance : rest)
-  return { options: [of(0), of(1)], ways: { own: of('own'), later: of('later'), over: of('over'), chief: of('chief'), else: of('else') } }
+  const rest = (1 - chance) / 5, of = (one: number | Way): number => (one === is ? chance : rest)
+  return { options: [of(0), of(1)], ways: { own: of('own'), later: of('later'), over: of('over'), else: of('else') } }
 }
 
 describe('the question to the model', () => {
@@ -90,7 +90,7 @@ describe('in a talk', () => {
   })
   it.each([
     ['a remark', 'else', /^Shall I tell Bakery: print the new menu tomorrow\?$/], ['the other way', 1, /^Print it, or wait with it\?$/], ['time for it', 'later', /^Leave it for later\?$/],
-    ['not needed', 'over', /not needed any more\?$/], ['something of Chief\'s', 'chief', /^Shall I tell Bakery: print the new menu tomorrow\?$/], ['a way of their own', 'own', /^Shall I tell Bakery: print the new menu tomorrow\?$/],
+    ['not needed', 'over', /not needed any more\?$/], ['a way of their own', 'own', /^Shall I tell Bakery: print the new menu tomorrow\?$/],
   ] as const)('what the second takes for %s does not: they are asked, by code or with a model that would send it', async (_, is, said) => {
     reads = async () => reading(is)
     expect(await say(PRINTS)).toMatch(said)
@@ -141,5 +141,19 @@ describe('in a talk', () => {
   it('and with no word from the second reader it is as before', async () => {
     expect(await say(PRINTS)).toMatch(/Sent|Done|have it/)
     expect(sends()).toEqual(['Yes, print it'])
+  })
+  // The second reader takes each of these for a plain yes (measured with the real model): the how in it reaches the agent all the same.
+  it.each([
+    'yes, but only twenty of them', 'tomorrow at nine', 'on Friday, after lunch', 'print it on the thick paper', 'I need to look at it first', 'print it next week', 'print it on Monday, not on Sunday',
+    'yes, for the front room', 'print two of them', 'yes but not the back page',
+  ])('the agent has their words, whichever way it goes and whoever takes it for the option: "%s"', async (words) => {
+    mind = decides('Yes, print it')
+    reads = async () => reading(0, 0.95)
+    const said = await say(words)
+    if (/\?$/.test(said)) { expect(sends()).toEqual([]); return }
+    // Put off, or with the agent: then their words are in it, whole.
+    if (decisions.get(menu.id)!.how === 'later') return
+    expect(devices.sends).toHaveLength(1)
+    expect(devices.sends[0]!.text.toLowerCase()).toContain(words.toLowerCase())
   })
 })

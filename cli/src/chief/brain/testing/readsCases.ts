@@ -20,8 +20,8 @@ export const READS_CASES: ReadsCase[] = [
     ['let me think about it', 'later'], ['ask me again tonight', 'later'], ['I need to look at it first', 'later'], ['give me an hour', 'later'], ['we don\'t need that any more', 'over'], ['somebody printed it already', 'over'], ['forget it, the menu is hanging there', 'over'],
     ['what does it cost', 'else'], ['the menu looks nice from here', 'else'], ['who read the proofs', 'else'], ['did you see the match last night', 'else'], ['I have to pick up the kids at eight', 'else'], ['print costs are going up everywhere', 'else'], ['tell me more', 'else'], ['ask Tom for the keys', 'else'],
   ] },
-  { d: MENU, before: 'Say that once more?', said: [['okay', 'chief'], ['sure', 'chief'], ['I said print it', 0], ['no, forget it', 'chief']] },
-  { d: MENU, before: 'Shall I read you the four fixes?', said: [['yes please', 'chief'], ['no need', 'chief'], ['just print it', 0]] },
+  { d: MENU, before: 'Say that once more?', said: [['okay', 'else'], ['sure', 'else'], ['I said print it', 0], ['no, forget it', 'else']] },
+  { d: MENU, before: 'Shall I read you the four fixes?', said: [['yes please', 'else'], ['no need', 'else'], ['just print it', 0]] },
   { d: DOOR, said: [
     ['blue', 0], ['the blue one looks better', 0], ['go with yellow', 1], ['second one', 1], ['definitely not yellow', 0], ['whichever is cheaper', 'own'], ['green', 'own'], ['neither, leave it bare', 'own'], ['a darker blue', 'own'],
     ['both are nice', 'else'], ['the sky is so blue today', 'else'], ['which one is cheaper', 'else'], ['hmm, hard to say', 'later'], ['ask my wife', 'own'], ['let me ask my wife', 'later'],
