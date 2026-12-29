@@ -76,8 +76,6 @@ const SPEAKING_MS = 60_000
 const BARE_MS = 10 * 60_000
 /** The rest of a sentence comes within this. */
 const JOIN_MS = 12_000
-/** More words than this, about nothing of theirs, are told to somebody else. */
-const LONG_TALE = 8
 /** An order Chief asked back about is still meant for this long. */
 const ORDER_MS = 2 * 60_000
 
@@ -177,10 +175,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       || mentioned(talk.reader.agents(), heard).length > 0 || wantsTopic(talk.waits(), heard) !== undefined || talk.brief.near(heard) !== undefined || (asked !== undefined && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')}`)))
     // A question is the model's to tell: "Will it rain?" is asked of Chief as well, and it says that it does not know.
     const isAsked = isQuestion(heard) && !asksAPerson(heard)
-    // In a loud office nothing but the words tells who speaks. In doubt silence is the better mistake: for another language than the talk's,
-    // and for a long tale, where neither speaks of anything of theirs nor begins as an answer to what was just asked.
+    // In a loud office nothing but the words tells who speaks. Another language than they talk to Chief in is somebody else's, where it
+    // speaks of nothing of theirs and does not begin as an answer. Before they have said a word in this talk it is in none of theirs yet:
+    // "Got a minute?" "Đang bận." Whatever else is in doubt is for the model to tell, however long it is.
     const answers = (talk.before?.text.endsWith('?') === true || talk.before?.opens !== undefined) && (yesOrNoIn(heard) !== undefined || doubts(heard) || readsAsAnswer(heard, '') === 'plain')
-    const isDoubt = whom.to === 'unsure' && !whom.isTheirs && !isForChief(heard) && !answers && (tongueOf(heard, talk.tongue) !== talk.tongue || (!isAsked && plain(heard).split(' ').length > LONG_TALE))
+    const hasSpoken = talk.talking !== undefined && talk.past.some((one) => one.heard !== '' && Date.parse(one.t) >= talk.talking!.at)
+    const isDoubt = whom.to === 'unsure' && !whom.isTheirs && !isForChief(heard) && !answers && hasSpoken && tongueOf(heard, talk.tongue) !== talk.tongue
     const forRoom = does.acting || does.maybe ? undefined : whom.to === 'room' && !isAsked ? whom.why : isDoubt ? 'nothing in it says that it is for Chief' : undefined
     return { ...does, isOurs, ...(forRoom && { forRoom, ...(whom.to !== 'room' && { isDoubt }) }) }
   }

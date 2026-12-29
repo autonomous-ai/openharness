@@ -446,7 +446,7 @@ export function answersIt(words: string, d: Pick<Decision, 'question' | 'spoken'
   if (tongueOf(words) !== tongueOf(d.spoken)) return undefined
   const yes = understood(d, 'yes'), said = plain(words)
   // "Wait until Monday", and not "the meeting moved to Tuesday".
-  return typeof yes === 'object' && yes.sure && (LED_BY.test(said) || ONLY.test(said) || (TIME.test(said) && said.replace(new RegExp(TIME, 'gu'), ' ').replace(AROUND_TIME, ' ').trim() === ''))
+  return typeof yes === 'object' && yes.sure && (LED_BY.test(said) || isNo(clauses(words)[0] ?? '') || ONLY.test(said) || (TIME.test(said) && said.replace(new RegExp(TIME, 'gu'), ' ').replace(AROUND_TIME, ' ').trim() === ''))
 }
 /** They begin as what somebody wants does, whatever it is about. */
 export const readsAsWish = (words: string): boolean => readsAsAnswer(words, '') === 'plain' || ONLY.test(plain(words))
@@ -485,10 +485,12 @@ const AS_ONE = '(?:one|thing|question|decision|page|part|agent)', OF = '(?:for|o
 const IT_FIRST = new RegExp(`^\\s*(?:(?:and|ok|okay|so|then|now)[,\\s]+)*(${OF}\\s+)?((?:${A_THE}\\s+)?[^,:;.!?]{1,40}?)(?:(\\s+${AS_ONE})\\s*[,:;–-]?|\\s*[,:;–-])\\s+(\\S.*)$`, 'iu')
 const IT_LAST = new RegExp(`^(.*\\S)[,\\s]+(?:for|cho)\\s+((?:${A_THE}\\s+)?[^,:;.!?]{1,40}?)(\\s+${AS_ONE})?\\s*[.!]*$`, 'iu')
 /** [words] speak of what is asked: half at least of the things they name are in it, or, where they name none, what is to be done.
- *  "Keep an eye on Site" has a word of "Keep it closed", and is about something else. */
+ *  "Keep an eye on Site" has a word of "Keep it closed", and is about something else. Another time, and a "not", are no things: "open it
+ *  tomorrow" and "don't open it" are about "Open it tonight?", and so is all that they want with its own verb and "it". */
 export function isAbout(words: string, asks: string): boolean {
-  const known = new Set(content(asks)), all = meant(words).filter((word) => content(word).length > 0), things = all.filter((word) => !BEGINS.has(word))
-  const has = (word: string): boolean => known.has(content(word)[0]!)
+  const known = new Set(content(asks)), said = plain(words), has = (word: string): boolean => content(word).some((one) => known.has(one))
+  if (said.split(' ').some((word, at, all_) => BEGINS.has(word) && has(word) && /^(?:it|this|that|them|these|those|only|nó|đi|luôn|cho|ngay)$/u.test(all_[at + 1] ?? ''))) return true
+  const all = meant(said.replace(new RegExp(NEGATES, 'gu'), ' ').replace(new RegExp(TIME, 'gu'), (time) => (has(time) ? time : ' '))).filter((word) => content(word).length > 0 && !/^\d+$/.test(word)), things = all.filter((word) => !BEGINS.has(word))
   return things.length ? things.filter(has).length * 2 >= things.length : all.length > 0 && all.every(has)
 }
 /**

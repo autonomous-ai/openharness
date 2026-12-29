@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { against, agrees, asksAgain, asksAPerson, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAbout, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, letsItBe, misheard, readsAsAnswer, optionOf, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put } from './heard.js'
+import { answersIt, against, agrees, asksAgain, asksAPerson, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAbout, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, letsItBe, misheard, readsAsAnswer, optionOf, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -310,4 +310,15 @@ it('a yes or a no to a view that nobody can place chooses nothing by code', () =
   for (const words of ['yes', 'okay, do that', 'sure', 'no']) expect(understood(sign, words, { how: 'view' }), words).toBeUndefined()
   // What names one is that one all the same.
   expect(understood(sign, 'leave it off', { how: 'view' })).toEqual({ option: 1, sure: true })
+})
+
+it('the question\'s own verb is about it, with a time, a "not" or a limit of theirs as well', () => {
+  const beta = { question: 'Open the beta tonight?', options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it tonight?', yes: 0, no: 1, topic: 'Beta', facts: [] }
+  for (const words of ['open it tomorrow', "don't open it", 'open it on Monday', 'open it tomorrow morning', 'open it but not in Europe', 'open it to everyone', 'move the beta launch to Friday', 'hold the beta launch until Friday', 'keep it closed for now', 'keep it closed until the euros are tested', 'do not open it before Friday', "don't, wait for the euros", 'only for the US', 'wait until Monday', 'not before nine', 'yes, but not in Europe'])
+    expect(answersIt(words, beta), words).toBe(true)
+  for (const words of ['let me ask my wife first', 'let me finish this first', "don't tell me", 'open the window', 'keep the change', 'keep the thin one', 'keep an eye on Site', 'close the door', 'the meeting moved to Tuesday', 'use the birds', 'not blue', 'go to the shop', "don't touch that", 'hold the door for me', 'leave the video in', 'change it to yellow', 'put them online tomorrow'])
+    expect(answersIt(words, beta), words).toBe(false)
+  const vi = { ...beta, question: 'Mở bản thử tối nay?', options: ['Có, mở đi', 'Chưa mở'], spoken: 'Bản thử xong rồi. Mở tối nay không?' }
+  for (const words of ['mở đi', 'đừng mở', 'mai mở', 'mở đi nhưng đừng mở cho châu Âu']) expect(answersIt(words, vi), words).toBe(true)
+  for (const words of ['mở cửa đi', 'để anh hỏi vợ đã']) expect(answersIt(words, vi), words).toBe(false)
 })

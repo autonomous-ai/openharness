@@ -81,6 +81,17 @@ it('people who speak to each other get nothing, in either language, and the talk
   expect(await say('what does Shelf wait for')).toBe('Shelf waits for the oak.')
 })
 
+it.each(['đang bận', 'lúc khác nhé', 'mười phút nữa', 'sau bữa trưa đi'])('before they have said a word the talk is in no language of theirs, and what they say first is heard in either: "%s"', async (words) => {
+  mind = () => '<say>[calm] Ừ, để sau nhé.</say>'
+  expect(await say(words)).not.toBe('')
+})
+
+it('what is long is not dropped for that: the model tells whom it is for', async () => {
+  await say('what is Shelf doing')
+  mind = () => '<say></say>'
+  for (const words of ['from now on nothing goes out to anybody on a Friday', 'so I told him it was on the second floor and he went up']) { await say(words); expect(asked).toContain(words) }
+})
+
 it('the question is put again once in a talk at most, and never for words that were no answer to it', async () => {
   mind = () => '<say>[curious] They come at nine. Paste them a note about it?</say>'
   expect(await say('when do the painters come')).toBe('They come at nine. Paste them a note about it?')
