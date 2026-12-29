@@ -152,6 +152,15 @@ describe('reading', () => {
     expect(talk).toContain('#63 ')
   })
 
+  // The sentence for "nothing" had changed, and a search that found nothing counted as a find: then it is never said that nothing was seen.
+  it('knows what was found, a part of it too, from nothing at all', async () => {
+    reader.write(site, 'agent', 'The yen prices are in the table.')
+    saying('what about the yen')
+    await use('talk', 'search', { words: 'zebra' })
+    expect(turn!.hasFound).toBeUndefined()
+    await use('talk', 'search', { words: 'yen zebra' })
+    expect(turn!.hasFound).toBe(true)
+  })
   it('finds words in every agent the person has, and says when there are none', async () => {
     reader.write(site, 'agent', `${'x '.repeat(400)} the euro prices are untested ${'y '.repeat(400)}`)
     const { text } = await use('talk', 'search', { words: 'euro untested' })

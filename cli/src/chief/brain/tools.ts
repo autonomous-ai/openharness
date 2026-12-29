@@ -336,7 +336,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       const end = looksNoMore(turn) ? `\n\n${ANSWER_NOW}` : ''
       try {
         const found = await tool.run(input)
-        if (!/^No message has all of|Nothing was written/.test(found)) turn.hasFound = true
+        if (!/^Nobody has written of|Nothing was written/.test(found)) turn.hasFound = true
         return `${found}${end}`
       } catch (error) { throw error instanceof Refused ? new Refused(`${error.message}${end}`) : error }
     },
