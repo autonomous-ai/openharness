@@ -271,10 +271,14 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     it.pro.tap()
     await it.pro.dial.next((m) => m.t === 'chief.gone', 30_000, 'chief.gone', frames)
     await rested(it, 5_000)
-    // They touch it all the same: nothing thinks, and nothing is sent.
-    const later = it.pro.dial.messages.length
-    it.pro.swipe('live')
-    await new Promise((done) => setTimeout(done, 12_000))
+    // They touch it all the same: they hear so, in a voice that is kept here, once in a minute, and no talk begins.
+    const later = it.pro.dial.messages.length, talks = it.pro.talks.length
+    for (let n = 0; n < 4; n++) {
+      it.pro.tap()
+      await new Promise((done) => setTimeout(done, 4_000))
+    }
+    expect(it.pro.heard.filter(({ text }) => /lost my connection/i.test(text)).length, 'how often it said so').toBe(1)
+    expect(it.pro.talks).toHaveLength(talks)
     expect(it.pro.dial.messages.slice(later).filter(({ t }) => t === 'chief.ready'), 'there, with no voice').toEqual([])
     it.relay.voice.status = 200
     await it.pro.dial.next((m) => m.t === 'chief.ready', 45_000, 'chief.ready', later)

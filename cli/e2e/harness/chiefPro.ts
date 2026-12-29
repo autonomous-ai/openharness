@@ -47,6 +47,8 @@ const LATE_TAP_MS = 1_000
  *  way. */
 const LISTS = new Set(['machines.begin', 'machine', 'machines.end', 'machine.updated', 'swarms', 'agents.begin', 'agent', 'agents.end', 'apps', 'notif.replace', 'needs', 'clock'])
 const ON_ITS_WAY_MS = 2_000
+/** A tap while Chief is away is a wish to know: for so long after it one sentence may come. */
+const WISH_MS = 10_000
 /** The most rows of DECISIONS a frame has, the most there are, and what a row holds, in bytes. */
 const ROWS = { page: 12, most: 49, id: 24, words: 48 }
 
@@ -208,6 +210,7 @@ export class ChiefPro {
 
   /** A tap on a light, the big one or the small one at the top of another screen: what it does goes by what is on. */
   touch(): void {
+    if (this.wishes()) return
     this.seen()
     if (this.clip?.began) this.cut()
     else if (this.mic?.isHeard) {
@@ -258,6 +261,7 @@ export class ChiefPro {
   }
   /** A tap on the row of [decision]. */
   pick(decision: string): void {
+    if (this.wishes()) return
     this.seen()
     if (this.clip?.began) this.dial.send({ t: 'chief.played', id: this.clip.id, ok: false })
     this.drop()
@@ -276,11 +280,20 @@ export class ChiefPro {
     this.screen = screen
     this.seen()
   }
+  private get isThere(): boolean { return this.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' }
+  private wish = 0
+  /** A tap while Chief is away begins nothing, and is told each time. */
+  private wishes(): boolean {
+    if (!this.isTalker || this.isThere) return false
+    this.dial.send({ t: 'chief.control', op: 'seen', id: 0 })
+    this.wish = Date.now() + WISH_MS
+    return true
+  }
   /** So much later, by the clock of the world it is in. */
   passes(ms: number): void { this.seenAt -= Math.max(0, ms) }
   /** They touched it: told once in half a minute. */
   private seen(): void {
-    if (!this.isTalker || Date.now() - this.seenAt < 30_000) return
+    if (!this.isTalker || !this.isThere || Date.now() - this.seenAt < 30_000) return
     this.seenAt = Date.now()
     this.dial.send({ t: 'chief.control', op: 'seen', id: 0 })
   }
@@ -498,6 +511,10 @@ export class ChiefPro {
       this.dial.send({ t: 'chief.ack', id: id as number, offset: -1 })
     }
     if (this.over.has(id as number)) return refuse('that clip is over')
+    if (this.isTalker && !this.isThere) {
+      if (answer || message.ends !== true || Date.now() > this.wish) return refuse('Chief is away')
+      this.wish = 0
+    }
     // One of which nothing was said yet gives way to the next; one that is being said does not (firmware/main/app/pro_app.c).
     if (this.clip?.began) return refuse('already speaking')
     if (this.recording || this.mic?.isHeard) return refuse('the person is talking')
@@ -620,7 +637,7 @@ export class ChiefPro {
         clearTimeout(this.silence)
         this.thinking = null
         this.lit = clip.about ?? null
-        if (!this.talk) this.begins('chief')
+        if (!this.talk && this.isThere) this.begins('chief')
       }
     }
     clip.still += Math.max(0, now - clip.lasts)
@@ -638,7 +655,7 @@ export class ChiefPro {
   private play(clip: Clip): void {
     this.heard.push({ id: clip.id, text: wordsIn(Buffer.concat(clip.parts)), answer: clip.answer, listen: clip.listen, bytes: clip.total, began: clip.began, still: Math.round(clip.still) })
     this.dial.send({ t: 'chief.played', id: clip.id, ok: true })
-    if (!this.isTalker) return
+    if (!this.isTalker || !this.talk) return
     if (clip.listen) this.goesOn(TALK_MS)
     else this.ends('end')
   }
