@@ -1895,6 +1895,53 @@ void main() {
       expect(await s.pasteImage(Uint8List(0)), UploadEnd.notSent);
     });
 
+    for (final marks in [true, false]) {
+      test(
+        'a file\'s path is followed by one space, so that what comes after '
+        'it stands apart${marks ? '' : ', on an older computer too'}',
+        () async {
+          final (s, _) = await live(marks: marks);
+          List<(TerminalBinaryKind, String)> puts() => [
+            for (final f in wire.binaries)
+              if (f.kind != TerminalBinaryKind.pasteFile)
+                (f.kind, utf8.decode(f.bytes)),
+          ];
+
+          final pasting = s.pasteFile(
+            'notes.txt',
+            Uint8List.fromList([1, 2]),
+            app: true,
+          );
+          await Future<void>.delayed(Duration.zero);
+          await answer(s, 'terminal_chunked_upload_begin_result', {
+            'accepted': true,
+          });
+          await Future<void>.delayed(Duration.zero);
+          expect(puts(), isEmpty);
+          await answer(s, 'terminal_paste_file_result');
+          expect(await pasting, UploadEnd.pasted);
+
+          expect(puts(), [
+            (
+              marks ? TerminalBinaryKind.appPaste : TerminalBinaryKind.paste,
+              ' ',
+            ),
+          ]);
+        },
+      );
+    }
+
+    test('a file that was not pasted is followed by nothing', () async {
+      final (s, _) = await live();
+      final pasting = s.pasteFile('notes.txt', Uint8List(2), app: true);
+      await Future<void>.delayed(Duration.zero);
+      await answer(s, 'terminal_chunked_upload_begin_result', {
+        'accepted': false,
+      });
+      expect(await pasting, UploadEnd.notSent);
+      expect(wire.binaries, isEmpty);
+    });
+
     test('a refused announcement ends it', () async {
       final (s, _) = await live();
 

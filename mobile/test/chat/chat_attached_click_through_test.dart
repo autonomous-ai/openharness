@@ -2225,6 +2225,23 @@ void main() {
       await phone.close();
     });
 
+    testWidgets('stands apart in the prompt from what comes after it: another '
+        'file, and the words', (tester) async {
+      final phone = await open(tester);
+      for (final (i, name) in ['notes.txt', 'more.txt'].indexed) {
+        await phone.pickFile(name);
+        await phone.begins(i + 1);
+        await phone.accepts();
+        await phone.pastes();
+        await tester.pump(const Duration(seconds: 1));
+      }
+      await phone.type('look');
+      await phone.tapSend();
+      expect(phone.sentTexts, ['look']);
+      expect(phone.prompt, '/drops/notes.txt /drops/more.txt look');
+      await phone.close();
+    });
+
     testWidgets('has the paper clip, and in its place the spinner, then the '
         'arrow, with the cross on the card\'s corner', (tester) async {
       final phone = await open(tester);
