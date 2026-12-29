@@ -83,17 +83,18 @@ describe('whether Chief has a voice', () => {
     does = [refused]
     await say(one).catch(() => {})
     asked = []
-    one.look()
-    one.look()
+    let looked = 0
+    for (const _ of [1, 2]) void one.look().then(() => { looked++ })
+    expect(looked).toBe(0)
     await vi.advanceTimersByTimeAsync(0)
-    expect(asked).toHaveLength(1)
+    expect([asked.length, looked]).toEqual([1, 2])
     does = ['sound']
-    one.look()
+    void one.look()
     await vi.advanceTimersByTimeAsync(0)
     expect(changes).toEqual([true, false])
     // Nothing to look for while it is there.
     asked = []
-    one.look()
+    void one.look()
     await vi.advanceTimersByTimeAsync(0)
     expect(asked).toEqual([])
   })
@@ -108,7 +109,7 @@ describe('whether Chief has a voice', () => {
     expect(asked).toEqual([])
     isWanted = true
     does = ['sound']
-    one.look()
+    void one.look()
     await vi.advanceTimersByTimeAsync(0)
     expect(changes).toEqual([true, false])
   })

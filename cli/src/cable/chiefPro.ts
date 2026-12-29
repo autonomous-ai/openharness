@@ -41,9 +41,16 @@ const NEXT_MS = 25_000
 /** A Pro whose cable went in the middle of a talk goes on with it when it is back within this. It is after four seconds, as its USB
  *  block resets it (#4851). */
 const BACK_MS = 15_000
-/** What it says then, by a number that none of Chief's own clips has: Chief knows of no such clip, and keeps the talk as it was. */
+/** What the devices say by themselves, by numbers that none of Chief's own clips has: Chief is told of no such clip. */
 const BACK_ID = 0x7fffffff
+const OUT_ID = 0x7ffffffe
+const isOwn = (id: number): boolean => id === BACK_ID || id === OUT_ID
 export const backSaid = (lang: string): string => lang === 'vi' ? 'Xin lỗi, vừa mất kết nối một chút. Nói tiếp nhé.' : 'Sorry, I dropped out for a second. Go on.'
+/** With its voice service away: from the sound this computer keeps (chiefKept.ts). */
+export const outSaid = (lang: string): string => lang === 'vi' ? '[sorry] Mất kết nối rồi. Có lại là báo ngay nhé.' : "[sorry] I've lost my connection. I'll tell you when I'm back."
+/** They touch a Pro whose Chief is out: it may be back by then, and they may touch it again and again. */
+const LOOK_MS = 1_000
+const OUT_AGAIN_MS = 60_000
 /** A Pro set quiet says so after each `chief.ready`, at once. One that has not by then is not: it started again. */
 const QUIET_SAID_MS = 2_000
 /** The most decisions a Pro holds, and how many go in a frame, which takes 8 KB. */
@@ -103,8 +110,8 @@ export interface ChiefDeskDeps {
   left(): void
   /** Lights this computer's display. It stays locked. */
   wakeDisplay(): void
-  /** They touched a Pro while Chief is out: whether its voice is back is looked into at once. */
-  look(): void
+  /** They touched a Pro while Chief is out: whether its voice is back is looked into at once. Resolves once that is known. */
+  look(): Promise<void>
 }
 
 /** Every Pro with Chief on this computer, and what Chief last showed on them. */
@@ -242,7 +249,8 @@ export class ChiefDesk {
     if (since === undefined) {
       this.outSince = new Date().toISOString()
       this.tell({ out: this.outSince })
-      this.went()
+      // Why its model is out Chief has said itself.
+      for (const pro of this.pros) pro.gone(what === 'voice')
     } else {
       this.outSince = undefined
       this.tell({ back: since })
@@ -251,15 +259,18 @@ export class ChiefDesk {
     this.changed()
   }
 
-  /** They touched a Pro meanwhile: they wish to know. */
-  looks(): void {
+  /** They touched a Pro meanwhile: they wish to know. Whether it is out still, as far as a second tells: Chief's process looks after
+   *  its model itself. */
+  async looks(): Promise<boolean> {
     this.tell({ seen: true })
-    this.deps.look()
+    const second = new Promise<void>((done) => { setTimeout(done, LOOK_MS).unref() })
+    await (this.outs.has('model') ? second : Promise.race([this.deps.look(), second]))
+    return this.outSince !== undefined
   }
 
   /** It went: nobody answers, so the light is dim until it is back. */
   went(): void {
-    for (const pro of this.pros) pro.gone()
+    for (const pro of this.pros) pro.gone(false)
   }
 
   get there(): boolean { return this.deps.lines.isOpen() && this.outSince === undefined }
@@ -303,6 +314,8 @@ interface Clip {
   ends: boolean
   /** Its last piece came. */
   isWhole: boolean
+  /** The Pro's light thinks, and it is what that waits for. */
+  isAnswer: boolean
   /** It answers what they may still go on with: it is made, and not said before `go`. */
   waits: boolean
   go(): void
@@ -321,6 +334,9 @@ interface Talk { began: 'they' | 'Chief'; at: number; turns: number; still?: Nod
 export class ChiefPro {
   asleep: boolean
   quiet = false
+  /** Its light is out, as it was told. */
+  private isGone = false
+  private outSaidAt = -Infinity
   /** What the light thinks about: a note, by its id, or a touch (none). */
   private thinking: { note?: string; timer: NodeJS.Timeout } | undefined
   private clip: Clip | undefined
@@ -359,6 +375,7 @@ export class ChiefPro {
    *  quiet only if it is. Never while Chief is not there: its light would take a touch that nobody answers. */
   async ready(): Promise<void> {
     if (!this.desk.there) return
+    this.isGone = false
     clearTimeout(this.quietSaid)
     this.quietSaid = setTimeout(() => this.setQuiet(false), QUIET_SAID_MS).unref()
     // First, so that nothing is said before it.
@@ -373,9 +390,22 @@ export class ChiefPro {
   }
 
   /** Chief's process went: what it was saying or was asked is over. */
-  gone(): void {
+  gone(says: boolean): void {
+    const isTalking = this.talk !== undefined, isAnswer = this.thinking !== undefined
     this.over('lost')
+    // The light goes once it was said, or could not be.
+    if (!says || !isTalking || !this.saysOut(isAnswer)) this.leavesLight()
+  }
+
+  private leavesLight(): void {
+    this.isGone = true
     void this.port.send({ t: 'chief.gone' })
+  }
+
+  private saysOut(isAnswer: boolean): boolean {
+    const says = this.say({ id: OUT_ID, text: outSaid(this.port.lang()), ends: true }, isAnswer)
+    if (says) this.outSaidAt = performance.now()
+    return says
   }
 
   get its(): string { return digestOf(this.port.mac) }
@@ -580,7 +610,11 @@ export class ChiefPro {
   private touched({ op, decision, by }: Frame): void {
     if (op === 'talk' || op === 'next' || op === 'stop' || op === 'seen') {
       this.here()
-      if (this.desk.outSince !== undefined) return this.desk.looks()
+      if (this.desk.outSince !== undefined) {
+        if (op === 'stop') this.cut()
+        void this.desk.looks().then((isOut) => { if (isOut && performance.now() - this.outSaidAt >= OUT_AGAIN_MS) this.saysOut(false) })
+        return
+      }
     }
     switch (op) {
       case 'talk':
@@ -675,11 +709,12 @@ export class ChiefPro {
 
   // ── the clip ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** Takes a clip the Pro would take now, or its first piece. What came of it all is told on Chief's line, once. */
-  say(clip: ChiefClip): boolean {
+  /** Takes a clip the Pro would take now, or its first piece. What came of it all is told on Chief's line, once. [isAnswer]: the
+   *  light thinks still, though nothing is thought here any more. */
+  say(clip: ChiefClip, isAnswer = false): boolean {
     if (!clip.text || !this.takes(clip)) return false
     const pieces: Array<[text: string, isLast: boolean]> = []
-    const mine: Clip = { id: clip.id, stop: new AbortController(), ends: false, isWhole: false,
+    const mine: Clip = { id: clip.id, stop: new AbortController(), ends: false, isWhole: false, isAnswer,
       waits: clip.answers !== undefined && clip.answers === this.perhaps?.id, go: () => { mine.waits = false },
       add: (...piece) => { pieces.push(piece) }, acked: () => {}, played: () => {}, told: (ok) => {
         mine.told = () => {}
@@ -688,7 +723,8 @@ export class ChiefPro {
           // An answer that was not heard leaves the light thinking, or holding half a clip: both end with this.
           if (!ok) this.end()
         }
-        if (clip.id !== BACK_ID) this.desk.tell({ said: { id: clip.id, ok } })
+        if (!isOwn(clip.id)) this.desk.tell({ said: { id: clip.id, ok } })
+        else if (clip.id === OUT_ID && this.desk.outSince !== undefined && !this.isGone) this.leavesLight()
       } }
     this.clip = mine
     this.add(clip)
@@ -729,7 +765,7 @@ export class ChiefPro {
   /** Whether all of it was heard. Never rejects. */
   private async speak(clip: Clip, about: string | undefined, pieces: ReadonlyArray<[text: string, isLast: boolean]>): Promise<boolean> {
     const { signal } = clip.stop
-    const answer = this.thinking !== undefined || clip.waits
+    const answer = this.thinking !== undefined || clip.waits || clip.isAnswer
     const asked = performance.now()
     const since = (at: number): number => Math.round(at - asked)
     try {
@@ -748,10 +784,12 @@ export class ChiefPro {
       let first: number | undefined
       const played = await this.play(clip, speech, { answer, about }, (more) => { grew = more }, () => {
         first = performance.now()
+        // One that says that it is out begins no talk.
+        if (clip.id === OUT_ID) return
         const talk = this.goes('Chief')
         talk.turns++
         talk.about = about ?? talk.about
-        if (clip.id !== BACK_ID) this.desk.tell({ speaks: { id: clip.id, voice: since(speech.began ?? first), began: since(first) } })
+        if (!isOwn(clip.id)) this.desk.tell({ speaks: { id: clip.id, voice: since(speech.began ?? first), began: since(first) } })
       }).finally(() => clearTimeout(next))
       if (speech.fault !== undefined && !signal.aborted) this.port.log(`chief: not all said · ${errorKind(speech.fault)}`)
       this.port.log(`chief: clip ${(speech.length / 32_000).toFixed(1)}s${speech.isWhole ? '' : ' · not all of it'}${first === undefined ? '' : ` · voice ${since(speech.began ?? first)}ms, there ${since(first)}ms`} · ${played}`)

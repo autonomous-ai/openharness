@@ -33,9 +33,8 @@ describe('One talk on two Pros at two computers', () => {
     const env = (path: string) => ({ CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: path, HARNESSD_TEST_FAULTS: 'chief.process' })
     fleet = await startFleet({ mutual: true, envA: env(dials[0]!), envB: env(dials[1]!) });
     [studio, laptop] = await Promise.all([fleet.a, fleet.b].map(async ({ daemon }, at): Promise<Desk> => {
-      const config = join(daemon.env.HOME!, '.config', 'harness'), told: Desk['told'] = []
-      mkdirSync(config, { recursive: true, mode: 0o700 })
-      writeFileSync(join(config, 'pro-relay.key'), relay.keyFile, { mode: 0o600 })
+      const told: Desk['told'] = []
+      relay.serves(daemon.env.HOME!)
       const pro = await ChiefPro.open({ mac: `e2:e0:00:00:00:0${at + 1}` })
       writeFileSync(dials[at]!, JSON.stringify([{ serial: `E2E-PRO-${at}`, path: pro.path }]))
       pro.dial.keepGreeting()

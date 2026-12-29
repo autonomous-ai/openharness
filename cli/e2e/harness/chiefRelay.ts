@@ -9,7 +9,9 @@
  *
  * Both answer at once, or at a `pace`, as real ones take their time.
  */
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 export interface ModelTool { name: string; input_schema?: Record<string, unknown> }
@@ -91,6 +93,12 @@ export class ChiefRelay {
   }
   /** The key file of a tester whose relay is this one. The key is a shape, not a key. */
   get keyFile(): string { return JSON.stringify({ key: KEY, url: this.url }) }
+  /** Chief has its model and its voice from here on the computer whose home folder is [home]. */
+  serves(home: string): void {
+    const config = join(home, '.config', 'harness')
+    mkdirSync(config, { recursive: true, mode: 0o700 })
+    writeFileSync(join(config, 'pro-relay.key'), this.keyFile, { mode: 0o600 })
+  }
   of(session: Session): Look[] { return this.looks.filter((look) => look.session === session) }
 
   async close(): Promise<void> {

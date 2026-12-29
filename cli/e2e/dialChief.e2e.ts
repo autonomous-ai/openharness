@@ -51,9 +51,7 @@ describe('Chief on a Harness Pro\'s cable', () => {
     backend.addMachine(MACHINE)
     // Chief is this test: its own process is not started.
     daemon = await signedInDaemon(backend, MACHINE, { CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: dials, HARNESSD_TEST_FAULTS: 'chief.process' })
-    const config = join(daemon.env.HOME!, '.config', 'harness')
-    mkdirSync(config, { recursive: true, mode: 0o700 })
-    writeFileSync(join(config, 'pro-relay.key'), relay.keyFile, { mode: 0o600 })
+    relay.serves(daemon.env.HOME!)
     await daemon.start()
     window = await LocalClient.connect(daemon, { machineId: MACHINE.machineId })
     pro = await ChiefPro.open()
@@ -221,6 +219,29 @@ describe('Chief on a Harness Pro\'s cable', () => {
     await window.waitFor((f) => f.type === 'turn_started' && f.agentId === agent && f.payload?.userMessage === 'And the changelog.', 45_000, 'the note', frames)
     expect(overs()).toHaveLength(ends)
     expect(lines.slice(since).some((line) => 'heard' in line)).toBe(false)
+  })
+
+  it('a voice that is refused takes Chief off the Pro, which says so from the sound this computer kept, and both are back by themselves', async () => {
+    await until('the kept sentences', () => /\[chief\] kept sentences · \d+ of \d+/.test(daemon.log()) || null, 30_000, 100)
+    const since = lines.length, before = pro.heard.length, frames = pro.dial.messages.length
+    relay.isKeyRefused = true
+    backend.speech = 'What waits on me about the zebra?'
+    pro.touch()
+    pro.speak()
+    const { heard: note } = await hears('Chief to hear the note', (line) => 'heard' in line, since) as { heard: { id: string } }
+    const id = ++clips
+    expect(await chief.say({ id, text: 'One thing, the phone prices.', answers: note.id })).toBe(true)
+    expect(await pro.says(before)).toMatchObject({ text: "I've lost my connection. I'll tell you when I'm back.", answer: true, listen: false })
+    await pro.dial.next((m) => m.t === 'chief.gone', 15_000, 'chief.gone', frames)
+    expect(pro.dial.messages.slice(frames).filter(({ t }) => t === 'chief.say')).toHaveLength(1)
+    const refused = Date.now(), ready = pro.dial.messages.length
+    relay.isKeyRefused = false
+    await pro.dial.next((m) => m.t === 'chief.ready', 30_000, 'chief.ready', ready)
+    console.log(`the light was back ${Date.now() - refused} ms after the voice was`)
+    await pro.dial.next((m) => m.t === 'chief.list' && m.total === 2, 15_000, 'its list', ready)
+    // What Chief hears of it: since when, that its clip was not said, and that the talk is over. Of that sentence nothing.
+    const told = lines.slice(lines.findIndex((line) => 'out' in line)).filter((line) => 'out' in line || 'back' in line || 'said' in line || 'over' in line)
+    expect(told).toEqual([{ out: expect.any(String) }, { said: { id, ok: false } }, { over: 'lost' }, { back: (told[0] as { out: string }).out }])
   })
 
   it('Chief gone, the Pro is told, and again when it is back', async () => {

@@ -12,6 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFailed } f
 import type { ChiefLine } from '../src/chief/types.js'
 import { createChiefClient, type ChiefClient } from '../src/devices/chiefClient.js'
 import { ChiefPro } from './harness/chiefPro.js'
+import { ChiefRelay } from './harness/chiefRelay.js'
 import { LocalClient, type Frame } from './harness/client.js'
 import { until } from './harness/daemon.js'
 import { startFleet, type Fleet } from './harness/fleet.js'
@@ -21,6 +22,7 @@ interface Row { id: string; sessionId?: string; createdAt: string; status?: stri
 describe('Chief sends to an agent on any computer', () => {
   let folder = ''
   let fleet: Fleet
+  let relay: ChiefRelay
   /** The windows of the first computer, the Pro's, and of the second. */
   let here: LocalClient, there: LocalClient
   let pro: ChiefPro
@@ -35,6 +37,9 @@ describe('Chief sends to an agent on any computer', () => {
     const dials = join(folder, 'dials.json')
     writeFileSync(dials, '[]')
     fleet = await startFleet({ mutual: true, envA: { CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: dials, HARNESSD_TEST_FAULTS: 'chief.process' } })
+    // Its voice: a Pro with none has no Chief.
+    relay = await ChiefRelay.start()
+    relay.serves(fleet.a.daemon.env.HOME!)
     here = await LocalClient.connect(fleet.a.daemon, { machineId: fleet.a.machineId })
     there = await LocalClient.connect(fleet.b.daemon, { machineId: fleet.b.machineId })
     pro = await ChiefPro.open()
@@ -55,6 +60,7 @@ describe('Chief sends to an agent on any computer', () => {
     there?.close()
     await pro?.close()
     await fleet?.close()
+    await relay?.close()
     rmSync(folder, { recursive: true, force: true })
   })
 

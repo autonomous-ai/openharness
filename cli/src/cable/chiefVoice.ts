@@ -73,14 +73,14 @@ export class VoiceWatch {
 
   private wait(): void {
     clearTimeout(this.next)
-    if (!this.isStopped) this.next = setTimeout(() => this.look(), TRY_MS[Math.min(this.tries++, TRY_MS.length - 1)]).unref()
+    if (!this.isStopped) this.next = setTimeout(() => void this.look(), TRY_MS[Math.min(this.tries++, TRY_MS.length - 1)]).unref()
   }
 
-  /** Tries it now, where it is out: with no Pro there it waits for one. */
-  look(): void {
+  /** Tries it now, where it is out: with no Pro there it waits for one. Resolves once that is known, never rejects. */
+  async look(): Promise<void> {
     if (this.outAt === undefined || !this.deps.wanted()) return
     clearTimeout(this.next)
-    this.trying ??= this.try().catch(() => this.wait()).finally(() => { this.trying = undefined })
+    await (this.trying ??= this.try().catch(() => this.wait()).finally(() => { this.trying = undefined }))
   }
 
   private async try(): Promise<void> {

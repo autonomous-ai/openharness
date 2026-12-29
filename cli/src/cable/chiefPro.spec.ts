@@ -138,7 +138,7 @@ function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
     connected: vi.fn(),
     left: vi.fn(),
     wakeDisplay: vi.fn(),
-    look: vi.fn(),
+    look: vi.fn(async () => {}),
     soon: vi.fn(),
     here: vi.fn<() => void>(),
     talking: vi.fn<(is: boolean) => void>(),
@@ -996,7 +996,7 @@ describe('a voice or a model that is out', () => {
     pros[0]!.control('talk')
     for (const pro of pros) pro.frames.length = 0
     lines.length = 0
-    desk.isOut('voice', true)
+    desk.isOut('model', true)
     await settled()
     expect(pros.map(({ frames }) => frames)).toEqual([[{ t: 'chief.gone' }], [{ t: 'chief.gone' }]])
     expect(lines).toEqual([{ out: ISO }, { over: 'lost' }])
@@ -1007,11 +1007,11 @@ describe('a voice or a model that is out', () => {
     desk.keys(['a1'])
     const late = plug()
     await late.pro.ready()
-    desk.isOut('model', true)
-    desk.isOut('voice', false)
+    desk.isOut('voice', true)
+    desk.isOut('model', false)
     await settled()
     expect([pros[0]!.frames.length, late.frames]).toEqual([1, []])
-    desk.isOut('model', false)
+    desk.isOut('voice', false)
     await settled()
     for (const pro of [...pros, late]) expect(pro.frames.slice(-4)).toEqual([VOLUME, { t: 'chief.ready' }, ...shown(1), { t: 'chief.keys', ids: ['a1'] }])
     // Since the first of the two went.
@@ -1034,6 +1034,107 @@ describe('a voice or a model that is out', () => {
     // Its own switches stay its own.
     pro.control('quiet')
     expect(pro.pro.quiet).toBe(true)
+  })
+
+  describe('is said by itself, from the sound this computer keeps', () => {
+    const OUT = "[sorry] I've lost my connection. I'll tell you when I'm back."
+    const texts = (deps: ChiefDeskDeps) => { const said: string[] = []; vi.mocked(deps.voice).mockImplementation(async () => ({ speak: (text, signal) => { said.push(text); return voiceOf().speak(text, signal) } })); return said }
+
+    it('to those who talk to it, before the light goes; Chief hears of no clip it does not know', async () => {
+      const { desk, deps, lines, plug } = deskOf()
+      const spoke = texts(deps), pro = plug(), other = plug()
+      pro.control('talk')
+      pro.pro.begun()
+      pro.note('What waits?')
+      for (const one of [pro, other]) one.frames.length = 0
+      lines.length = 0
+      desk.isOut('voice', true)
+      expect(other.frames).toEqual([{ t: 'chief.gone' }])
+      await pass(100)
+      expect(pro.frames).toEqual([{ t: 'chief.say', id: expect.any(Number), answer: true, ends: true }, { t: 'chief.gone' }])
+      expect(spoke).toEqual([OUT])
+      expect(lines).toEqual([{ out: ISO }, { over: 'lost' }])
+      // The Pro's own word that the talk is over with it.
+      pro.control('over', { by: 'end' })
+      expect(lines).toHaveLength(2)
+    })
+
+    it('and at a touch while it is out, once a minute at most', async () => {
+      const { desk, deps, plug } = deskOf()
+      const spoke = texts(deps), pro = plug()
+      desk.isOut('model', true)
+      await pass(1_000)
+      // Its model's part Chief said itself.
+      expect(spoke).toEqual([])
+      const says = async () => { pro.control('seen'); await pass(3_000); return spoke.length }
+      expect([await says(), await says()]).toEqual([1, 1])
+      expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: expect.any(Number), answer: false, ends: true }])
+      await pass(60_000)
+      expect(await says()).toBe(2)
+      expect(pro.sentOf('chief.gone')).toHaveLength(1)
+      expect(pro.pro.talks).toBe(false)
+    })
+
+    it('at a touch only once it was looked into, a second at most: it may be back by then', async () => {
+      for (const [what, looks, saidAfter] of [['voice', 300, 300], ['voice', 5_000, 1_000], ['model', 0, 1_000]] as const) {
+        const { desk, deps, plug } = deskOf()
+        const spoke = texts(deps), pro = plug()
+        vi.mocked(deps.look).mockImplementation(() => new Promise((done) => setTimeout(done, looks)))
+        desk.isOut(what, true)
+        pro.control('seen')
+        await pass(saidAfter - 1)
+        expect(spoke).toEqual([])
+        await pass(1)
+        expect(spoke).toEqual([OUT])
+      }
+      const { desk, deps, plug } = deskOf()
+      const spoke = texts(deps), pro = plug()
+      vi.mocked(deps.look).mockImplementation(async () => { desk.isOut('voice', false) })
+      desk.isOut('voice', true)
+      pro.control('seen')
+      await pass(3_000)
+      expect([spoke, pro.frames.at(-1)]).toEqual([[], expect.objectContaining({ t: 'chief.keys' })])
+    })
+
+    it('is cut by a touch, and the light goes with it', async () => {
+      for (const touch of [{ op: 'stop' }, { op: 'over', by: 'tap' }]) {
+        const { desk, deps, plug } = deskOf()
+        const spoke = texts(deps), pro = plug()
+        pro.plays = false
+        pro.control('talk')
+        pro.pro.begun()
+        pro.note('What waits?')
+        desk.isOut('voice', true)
+        await pass(100)
+        expect(pro.sentOf('chief.gone')).toEqual([])
+        pro.control(touch.op, touch)
+        await pass(0)
+        expect(pro.sentOf('chief.gone')).toHaveLength(1)
+        expect(spoke).toEqual([OUT])
+      }
+    })
+
+    it('not over what they are saying, nor where it is back by then', async () => {
+      const { desk, deps, plug } = deskOf()
+      const spoke = texts(deps), pro = plug()
+      pro.control('talk')
+      pro.pro.begun()
+      pro.talks = 'chief'
+      desk.isOut('voice', true)
+      await pass(100)
+      expect([spoke, pro.sentOf('chief.gone').length]).toEqual([[], 1])
+
+      const again = deskOf(), back = again.plug()
+      back.plays = false
+      back.control('talk')
+      back.note('What waits?')
+      again.desk.isOut('voice', true)
+      await pass(100)
+      again.desk.isOut('voice', false)
+      await pass(30_000)
+      expect(back.sentOf('chief.gone')).toEqual([])
+      expect(back.sentOf('chief.ready')).toHaveLength(1)
+    })
   })
 
   it('is told to a Chief that starts meanwhile, and its Pro stays dark', async () => {

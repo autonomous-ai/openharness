@@ -11,6 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFailed } f
 import type { ChiefLine } from '../src/chief/types.js'
 import { createChiefClient, type ChiefClient } from '../src/devices/chiefClient.js'
 import { ChiefPro } from './harness/chiefPro.js'
+import { ChiefRelay } from './harness/chiefRelay.js'
 import { LocalClient, type Frame } from './harness/client.js'
 import { until } from './harness/daemon.js'
 import { startFleet, type Fleet } from './harness/fleet.js'
@@ -22,6 +23,7 @@ const DRAFT = 'half a thought of the person'
 describe('an answer that was held as Harness started again', () => {
   let folder = ''
   let fleet: Fleet
+  let relay: ChiefRelay
   const windows = {} as Record<Side, LocalClient>
   let pro: ChiefPro
   let chief: ChiefClient
@@ -36,6 +38,9 @@ describe('an answer that was held as Harness started again', () => {
     const dials = join(folder, 'dials.json')
     writeFileSync(dials, '[]')
     fleet = await startFleet({ mutual: true, envA: { CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: dials, HARNESSD_TEST_FAULTS: 'chief.process' } })
+    // Its voice: a Pro with none has no Chief.
+    relay = await ChiefRelay.start()
+    relay.serves(fleet.a.daemon.env.HOME!)
     await Promise.all([open('here'), open('there')])
     pro = await ChiefPro.open()
     writeFileSync(dials, JSON.stringify([{ serial: 'E2E-PRO', path: pro.path }]))
@@ -51,6 +56,7 @@ describe('an answer that was held as Harness started again', () => {
     for (const window of Object.values(windows)) window.close()
     await pro?.close()
     await fleet?.close()
+    await relay?.close()
     rmSync(folder, { recursive: true, force: true })
   })
   beforeEach(() => {
