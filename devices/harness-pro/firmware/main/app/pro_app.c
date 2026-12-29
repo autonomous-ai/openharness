@@ -527,8 +527,7 @@ static void clip_end(bool played)
 {
     struct pod_chief *c = &s_pod.model.chief;
     s_clip.ok = played && !s_clip.cut;
-    if (c->speaking) c->spoke_at = stamp();
-    c->speaking = false;
+    pod_ui_spoke(&s_pod);
     atomic_store(&s_clip_at, CLIP_ENDED);
     if (!s_clip.cut && c->talk && !to_chief()) {   // an open microphone goes on as it is
         if (s_clip.ends) {
@@ -563,7 +562,7 @@ uint32_t pro_app_chief_played(bool *ok, const char **over)
     uint32_t id = 0;
     if (atomic_load(&s_clip_at) == CLIP_READY) {
         // A sound that may be their first word, or a note whose tile still says Sent: he begins after it.
-        if (!s_clip.cut && (doubt(ms()) || (!c->talk && c->sent_until && (int32_t)(c->sent_until - ms()) > POD_SENT_MS - POD_SENT_SEEN_MS))) {
+        if (!s_clip.cut && (doubt(ms()) || (!c->talk && c->sent_until && (int32_t)(c->sent_until - ms()) > POD_TILE_SENT_MS - POD_TILE_SEEN_MS))) {
             leave();
             return 0;
         }

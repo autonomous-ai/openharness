@@ -759,6 +759,7 @@ static void chief_update_gate(void) {
     tap(POD_A_CHIEF, 0);
     CHECK(!pro_voice_open() && !REC.starts && !pod_ui_talking(&U) && !U.model.chief.talk);   // the light shows no words
     pro_app_end_update_gate();
+    now += 500;   // a tap right after the end of a talk would still mean that one
     tap(POD_A_CHIEF, 0);
     CHECK(recording_for("@chief") && !pro_app_begin_update_gate());
     mic_opens();

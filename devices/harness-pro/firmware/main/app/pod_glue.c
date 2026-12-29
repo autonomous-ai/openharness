@@ -293,10 +293,24 @@ static bool hears_chief(const struct pod_chief *c) { return c->recording && !c->
 
 static uint32_t clock_of(const pod_ui_t *u) { return u->model.clock_ms ? u->model.clock_ms : 1; }   // 0 is "never"
 
+static void ended(pod_ui_t *u, uint32_t late_ms)
+{
+    struct pod_chief *c = &u->model.chief;
+    const uint32_t now = clock_of(u), gone = now - c->ended_at;
+    if (gone < c->late_ms && c->late_ms - gone > late_ms) return;   // his goodbye, and the talk with it
+    c->ended_at = now;
+    c->late_ms = late_ms;
+}
+
+void pod_ui_spoke(pod_ui_t *u)
+{
+    if (u->model.chief.speaking) ended(u, POD_SPOKE_MS);
+    u->model.chief.speaking = false;
+}
+
 static void hush(pod_ui_t *u)   // Chief stops, and what is still to come of that clip is refused
 {
-    if (u->model.chief.speaking) u->model.chief.spoke_at = clock_of(u);
-    u->model.chief.speaking = false;
+    pod_ui_spoke(u);
     u->cut = true;
 }
 
@@ -322,6 +336,7 @@ void pod_ui_talk_over(pod_ui_t *u, const char *by)
     struct pod_chief *c = &u->model.chief;
     const bool on = c->talk;
     c->over_at = on && hears_chief(c) ? clock_of(u) : 0;
+    if (on) ended(u, POD_SAW_MS);
     pod_ui_shut(u);
     hush(u);
     c->talk = c->thinking = c->led = false;
@@ -403,7 +418,7 @@ enum { LIGHT_SAID_MS = 1000, LIGHT_HOLD_MS = 550 };
 static void light_tap(pod_ui_t *u, uint32_t now)
 {
     struct pod_chief *c = &u->model.chief;
-    if (c->spoke_at && u->down_ms - c->spoke_at < POD_SAW_MS) return;   // it was meant for Chief's words, and they are over
+    if (u->down_ms - c->ended_at < c->late_ms) return;
     switch (u->down_light) {
     case POD_LIGHT_RESTS:
         if (!c->talk) begin_talk(u, now);
@@ -606,7 +621,7 @@ void pod_ui_note_over(pod_ui_t *u, bool sent, uint32_t now_ms)
 {
     struct pod_chief *c = &u->model.chief;
     c->recording = c->sending = false;
-    c->sent_until = sent ? now_ms + POD_SENT_MS : 0;
+    c->sent_until = sent ? now_ms + POD_TILE_SENT_MS : 0;
     // The talk that waited goes on: with Chief's words where the light waits for them, else with theirs.
     if (c->talk && !c->thinking) pod_ui_turn_over(u, true, now_ms);
 }

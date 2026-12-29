@@ -24,8 +24,8 @@ typedef struct { const char *id, *name, *engine, *machine, *host; uint8_t caps_o
 // What Chief's light did as a finger came down on the glass.
 typedef enum { POD_LIGHT_RESTS, POD_LIGHT_LISTENS, POD_LIGHT_THINKS, POD_LIGHT_SPEAKS } pod_light_t;
 
-enum { POD_SAW_MS = 400 };        // from the eye to the finger on the glass
-enum { POD_SENT_MS = 1800, POD_SENT_SEEN_MS = 1000 };   // a note's tile says Sent; and is seen to, before a talk begins
+enum { POD_SAW_MS = 400, POD_SPOKE_MS = 700 };   // from the eye to the finger on the glass; and from Chief's last word, as the light listens 0.3 s later
+enum { POD_TILE_SENT_MS = 1800, POD_TILE_SEEN_MS = 1000 };   // a note's tile says Sent; and is seen to, before a talk begins
 
 typedef struct {
     pod_model_t model;
@@ -185,6 +185,8 @@ void pod_ui_touched(pod_ui_t *, uint32_t now_ms);
 bool pod_ui_voice_out(pod_ui_t *, bool out);
 
 // ---- one talk (docs/chief.md) -------------------------------------------------------------------------------
+// Chief's words are over, or were stopped.
+void pod_ui_spoke(pod_ui_t *);
 // It is over: by `silence`, a `tap` or its `end`, which the computer is told, or NULL, as it knows.
 void pod_ui_talk_over(pod_ui_t *, const char *by);
 // Chief has said his part, or says nothing to what he heard: the microphone opens. `renews`: 20 s from now, else what is

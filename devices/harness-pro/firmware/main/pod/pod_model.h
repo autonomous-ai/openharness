@@ -157,7 +157,7 @@ typedef struct {
         bool noise;                      // there was a sound in it at least: a tap sends it
         bool hushed;                     // the computer was told of a pause in what they say
         uint32_t said_at;                // when what they said ended, by a pause or a tap
-        uint32_t spoke_at;               // when Chief's words did, or were stopped
+        uint32_t ended_at, late_ms;      // Chief's words or a talk ended: a finger that comes down so soon after was meant for them
         const char *shut_by;             // the microphone is shut for good, by a tap or the silence: without an answer the talk is over by that
         bool led;                        // they began the talk and nothing is heard yet
         uint32_t turn_at;                // when the last turn was: the 20 s run from here, over all recordings

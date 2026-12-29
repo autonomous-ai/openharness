@@ -452,7 +452,7 @@ static bool until(bool (*met)(void), const char *what)
 // No sleep between the two: on a busy machine it could last long enough to be a hold.
 static void tap(void) { (void)pro_app_touch(true, 360, 330); (void)pro_app_touch(false, 360, 330); }
 #define C (pro_app_test_pod()->model.chief)
-static bool rests(void) { return C.ready && pro_app_test_pod()->nav.screen == POD_LIGHT && !C.talk && !C.recording && !C.thinking && !C.speaking && !pro_voice_open() && !atomic_load(&g_mic) && !audio_beep_active(); }
+static bool rests(void) { return C.ready && pro_app_test_pod()->nav.screen == POD_LIGHT && pro_app_test_pod()->back == POD_LIGHT && !C.talk && !C.recording && !C.thinking && !C.speaking && !pro_voice_open() && !atomic_load(&g_mic) && !audio_beep_active(); }
 static bool listens(void) { return C.recording && atomic_load(&g_mic); }
 static bool hears(void) { return C.heard_at || C.thinking; }
 static bool thinks(void) { return C.thinking && pro_voice_waiting(); }
@@ -487,11 +487,10 @@ int main(int argc, char **argv)
     if (pro_app_asleep()) pro_app_wake(PRO_WAKE_TOUCH);
     (void)pro_app_chief_ready();
     if (C.quiet) contact(360, 350, 360, 350, 700);
-    // From wherever they are to the light; a talk is over by it, and then the glass may go back to where that began.
-    for (int i = 0; i < 6; i++) {
+    // From wherever they are to the light; a talk is over by it, and then the glass goes back to where that began.
+    for (int i = 0; i < 6 && !rests(); i++) {
         pro_app_button_press();
-        for (int k = 0; k < 700; k++) { (void)pro_app_render_pass(); nap(1000); }
-        if (rests()) break;
+        for (int k = 0; k < 700 && !rests(); k++) { (void)pro_app_render_pass(); nap(1000); }
     }
     CHECK(until(rests, "the light does not rest"));
     tap();
