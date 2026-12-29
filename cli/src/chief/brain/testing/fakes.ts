@@ -70,6 +70,8 @@ export class FakeDevices implements Devices {
   readonly clips: ChiefClip[] = []
   readonly sends: Array<{ agentId: string; text: string }> = []
   ends = 0
+  /** Ends that said nothing was made of what was heard. */
+  missed = 0
   /** What the agent does with words: takes them, unless a spec says otherwise. */
   taking: (to: { agentId: string; text: string }) => Promise<{ ok: boolean; held?: boolean; reason?: string }> = async () => ({ ok: true })
   private waiting: Array<() => void> = []
@@ -77,7 +79,7 @@ export class FakeDevices implements Devices {
 
   async light(waiting: number): Promise<void> { this.lights.push(waiting); this.wake() }
   async say(clip: ChiefClip): Promise<boolean> { this.clips.push(clip); this.wake(); return true }
-  async end(): Promise<void> { this.ends++; this.wake() }
+  async end(missed = false): Promise<void> { this.ends++; if (missed) this.missed++; this.wake() }
   async send(to: { agentId: string; text: string }): Promise<{ ok: boolean; held?: boolean; reason?: string }> {
     this.sends.push(to)
     return this.taking(to)

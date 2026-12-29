@@ -2,7 +2,7 @@ import { appendFileSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefAgent, Decision } from '../types.js'
-import { LATER_MS, openDecisions, optionOf, type Decisions } from './decisions.js'
+import { LATER_MS, openDecisions, type Decisions } from './decisions.js'
 import { FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, decisions: Decisions, dir: string, site: ChiefAgent, docs: ChiefAgent
@@ -190,11 +190,12 @@ describe('an answer through Chief', () => {
     expect(decisions.get(beta.id)).not.toHaveProperty('words')
   })
 
-  it('is no call while no agent took it', () => {
+  it('still waits while no agent took it, with their call on it', () => {
     const beta = ask(site, 'Open the beta?')
     decisions.called(beta.id, { call: 0, words: 'yes', sent: [{ agent: site.id, ok: false, reason: 'It has stopped.' }] })
     expect(decisions.open()).toHaveLength(1)
-    expect(decisions.get(beta.id)).not.toHaveProperty('call')
+    expect(decisions.get(beta.id)).toMatchObject({ call: 0, words: 'yes', sent: [{ ok: false }] })
+    expect(decisions.get(beta.id)!.how).toBeUndefined()
   })
 })
 
@@ -224,12 +225,4 @@ describe('put off', () => {
     await vi.advanceTimersByTimeAsync(120_000)
     expect(decisions.open()).toEqual([])
   })
-})
-
-it('knows an option only when the words are exactly that one', () => {
-  expect(optionOf(['Yes', 'Keep it closed'], 'keep it closed.')).toBe(1)
-  expect(optionOf(['Yes', 'Keep it closed'], 'yes but later')).toBeUndefined()
-  expect(optionOf(['Bản xanh', 'Bản trắng'], 'bản xanh')).toBe(0)
-  expect(optionOf(['Yes', 'yes'], 'yes')).toBeUndefined()
-  expect(optionOf(['Yes', '…'], '…')).toBeUndefined()
 })

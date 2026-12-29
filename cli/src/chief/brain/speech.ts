@@ -3,31 +3,20 @@
  * delivery answered; a sentence of the model's that says so is taken out (it once said "I'm sending PM the go-ahead" with
  * no tool to send with).
  */
-import { plain } from './decisions.js'
-
-export type Tongue = 'en' | 'vi'
+import type { Tongue } from './heard.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
 export interface Told { who: string; ok: boolean; held?: boolean; reason?: string; name?: true }
 
-const VIETNAMESE = /[ăâđêôơưàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ]/iu
-/** Said without a mark in both languages, or in neither: the last language goes on. */
-const EITHER = /^(?:ok|okay|oke|yes|no|chief|hey|hello|hi)$/
-
-/** The language of [text], or [before] when the words are of both. */
-export function tongueOf(text: string, before: Tongue = 'en'): Tongue {
-  const said = text.normalize('NFC')
-  if (VIETNAMESE.test(said)) return 'vi'
-  return plain(said).split(' ').every((word) => !word || EITHER.test(word)) ? before : 'en'
-}
-
-/** 16 s is the longest clip the Pro has room for, and a voice slows down on numbers. */
-const SECONDS = 14
-/** Letters a second: measured on the Pro's voice, English and Vietnamese alike within a tenth. */
-const LETTERS_A_SECOND = 15
-export const MOST_LETTERS = SECONDS * LETTERS_A_SECOND
+/** 16 s is the longest clip the Pro has room for: 14 of them at 15 letters a second, as check.ts counts what is spoken. */
+export const MOST_LETTERS = 14 * 15
 
 const sentences = (text: string): string[] => text.match(/[^.!?…]+(?:[.!?…]+(?=\s|$)|[.!?…]+(?=\S)[^.!?…]*)*[.!?…]*/gu)?.map((one) => one.trim()).filter(Boolean) ?? []
+
+/** What only a computer calls a thing: groups of letters and digits held together (lamp-4ace, SN-2024-0012, e2:e0:00:0c), a
+ *  long number, a hash. A model or a version (claude-opus-5-6, UTF-8) is not one. */
+const ID = /\b(?:(?:[\p{L}\p{N}]+[-_:])+(?:[\p{L}\p{N}]*\d[\p{L}\p{N}]*\p{L}[\p{L}\p{N}]*|\p{L}[\p{L}\p{N}]*\d[\p{L}\p{N}]{2,}|\d{3,})(?:[-_:][\p{L}\p{N}]+)*|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}|\d{7,})\b/giu
+const nameless = (id: string): string => { const kind = /^\p{L}{3,}(?=[-_:])/u.exec(id)?.[0]; return kind ? `one ${kind}` : '' }
 
 /** [text] as it can be said: no marks, no links, no ids, whole sentences, no longer than a clip. */
 export function sayable(text: string, most = MOST_LETTERS): string {
@@ -38,6 +27,7 @@ export function sayable(text: string, most = MOST_LETTERS): string {
     .replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, '')
     .replace(/[*_`#>|~]+/g, '')
     .replace(/\s*\((?:d\d+|#\d+)\)|\bd\d+\b[:,]?\s?/g, ' ')
+    .replace(ID, nameless)
     .replace(/\s+/g, ' ').replace(/ (?=[.,!?;:](?:\s|$))/g, '').trim()
   if (bare.length <= most) return bare
   let kept = ''
@@ -48,27 +38,51 @@ export function sayable(text: string, most = MOST_LETTERS): string {
   return kept || `${bare.slice(0, most - 1).replace(/\s+\S*$/, '')}…`
 }
 
-const DID = '(?:sen[dt]|sending|told|tell|telling|pass(?:ed|ing)?|let(?:ting)?|relay(?:ed|ing)?|forward(?:ed|ing)?|notif(?:y|ied|ying)|inform(?:ed|ing)?|deliver(?:ed|ing)?|messag(?:e|ed|ing)|instruct(?:ed|ing)?|record(?:ed|ing)?|answer(?:ed|ing)?|repl(?:y|ied|ying))'
-const LEAD = '^(?:(?:ok(?:ay)?|sure|got it|right|alright|great|perfect|yes|yep|fine|understood|will do|dạ|vâng|rồi|được|được rồi)[,.!; –-]+)*'
-/** "I've told Site", "Sending it now", "It's on its way", "Done": that words went to an agent. "I told you" is not. */
-const CLAIMS = [
-  new RegExp(`${LEAD}(?:i|we)(?:['’](?:ve|m|ll|re)| have| am| will| are|['’]d| just| already| now)*\\s+(?:just |now |already |gone ahead and |going to )*${DID}\\b(?!\\s+(?:you|me)\\b)`, 'iu'),
-  new RegExp(`${LEAD}(?:it|that|this|they|the (?:message|answer|decision|word|order)|your (?:message|answer|decision|word|order|call)|message|answer)?(?:['’]s|['’]ve| is| has| have| was| are)?(?: now| just| been| already)*\\s*(?:sent|sending|told|passed (?:on|along)|delivered|relayed|forwarded|notified|informed|on (?:its|the|their) way|recorded|noted)\\b(?!\\s+(?:you|me)\\b)`, 'iu'),
-  new RegExp(`${LEAD}(?:all )?done\\b[.!, ]*`, 'iu'),
-  /^(?:will do|on it|consider it done)\b/iu,
-  /^[\p{Lu}][\p{L}\p{N} '’-]{0,40}? (?:has|have|had) (?:now |just |already )?(?:been (?:told|notified|informed|given)|got (?:it|your)|received (?:it|your))\b/u,
-  /^[\p{Lu}][\p{L}\p{N} '’-]{0,40}? (?:now )?(?:has|have|got|knows|know) (?:now )?(?:your|the) (?:answer|message|word|order|decision|call|go-ahead)\b/u,
-  new RegExp(`${LEAD}(?:(?:em|tôi|mình|chief|tớ)\\s+)?(?:đã|vừa|đang|sẽ|mới|vừa mới)\\s+(?:gửi|báo|nhắn|chuyển|truyền|thông báo|nói với|bảo|trả lời)`, 'iu'),
-  new RegExp(`${LEAD}(?:gửi|báo|nhắn|chuyển)\\s+(?:rồi|xong|đi rồi)`, 'iu'),
-  new RegExp(`${LEAD}xong(?: rồi)?\\s*(?:[.!,]|$)`, 'iu'),
+const TELLS = '(?:sen[dt]|told|tell|pass(?:ed)?|let|relay(?:ed)?|forward(?:ed)?|notif(?:y|ied)|inform(?:ed)?|deliver(?:ed)?|messaged?|instruct(?:ed)?|record(?:ed)?|answer(?:ed)?|repl(?:y|ied)|asked|g[ai]ven?|approved?|put)'
+const TELLING = '(?:sending|telling|passing|letting|relaying|forwarding|notifying|informing|delivering|messaging|instructing|recording|answering|replying|asking|giving|approving)'
+const DONE = '(?:sent|told|passed (?:on|along)|delivered|relayed|forwarded|notified|informed|on (?:its|the|their) way|recorded|noted|taken care of|handled|approved|confirmed)'
+const WORD = '(?:message|answer|order|decision|word|call|go-ahead|request|instruction|reply)s?'
+const LEAD = '^(?:(?:ok(?:ay)?|oke|sure|got it|right|alright|great|perfect|yes|yep|fine|understood|will do|dạ|vâng|rồi|được|được rồi|có)[,.!; –-]+)*'
+const ME = '(?:(?:em|tôi|mình|chief|tớ) )?'
+const GUI = '(?:gửi|báo|nhắn|chuyển|truyền|thông báo|nói với|bảo|trả lời|nói lại)'
+const claim = (pattern: string): RegExp => new RegExp(LEAD + pattern, 'iu')
+/** "I'm sending it", "I'll tell Site", "On it": no model ever sends, so this is never so. "I told you" is not one of them. */
+const WILL = [
+  claim(`(?:i|we)(?:['’]m|['’]re| am| are) (?:just |now |also |already )*${TELLING}\\b(?! (?:you|me|because)\\b)`),
+  claim(`(?:i|we)(?:['’]ll| will| can| am going to|['’]m going to) (?:just |now |also |go ahead and )*(?:${TELLS}|do|make|start|stop|open|close|publish|deploy|merge|delete|cancel|pause|run|fix|have)\\b(?! (?:you|me)\\b)`),
+  claim(`${TELLING} (?:it|that|this|them|your|the)\\b(?! (?:is|was|would|could|means|needs)\\b)`),
+  claim('(?:will do|on it|consider it done)\\b'),
+  claim(`${ME}(?:đang|sẽ) ${GUI}`), claim(`để (?:em|tôi|mình|chief|tớ) ${GUI}`),
+]
+/** "Sent.", "I told Site", "Site has your answer": so only when code says it, or when they ask about what was sent before. */
+const DID = [
+  claim(`(?:i|we)(?:['’]ve| have)? (?:just |now |already |also |gone ahead and )*${TELLS}\\b(?! (?:you|me)\\b)`),
+  claim(`${DONE}\\b(?! (?:you|me)\\b)`), claim('(?:all )?done(?: and dusted)?[.! ]*$'),
+  claim(`(?:it|that|this|they|both|(?:your|the|my) ${WORD})(?:['’]s|['’]ve| is| are| has| have)(?: now| just| been| being| already| all)* ${DONE}\\b(?! (?:you|me)\\b)`),
+  claim(`(?:your|the) ${WORD} (?:went|goes|is going|has gone|got) (?:out |over |through )?to\\b`),
+  /^\p{Lu}[\p{L}\p{N} '’-]{0,40}? (?:(?:now|already|just) )?(?:has|have|got|knows?)(?: (?:now|already|just))? (?:(?:been (?:told|notified|informed|given)|received (?:it|your|the))\b|(?:your|the) (?:message|answer|order|decision|word|call|go-ahead|request|instruction|reply)\b)/u,
+  claim(`${ME}(?:đã|vừa|mới|vừa mới) ${GUI}`), claim(`${GUI} (?:rồi|xong|đi rồi)`), claim('(?:đã )?xong(?: rồi)?[.! ]*$'),
+]
+/** Said on its own after an order or an answer: that it is done, when an agent was only told. */
+const ACTED = [
+  claim('(?:all set|approved|confirmed|noted|copy that|scheduled|cancell?ed|started|stopped|paused|opened|closed|published|deployed|merged|deleted|launched|updated|fixed)\\b'),
+  claim('(?:now )?\\p{L}+ing (?:it|that|this|them|those|both|everything)\\b(?! (?:is|was|would|could|means|needs)\\b)'),
+  claim(`(?:it|that|this|(?:the|your) \\p{L}+)(?:['’]s| is| are)(?: now| all)* (?:approved|confirmed|scheduled|cancell?ed|started|stopped|paused|opened|published|deployed|merged|deleted|launched)\\b`),
+  claim(`${ME}(?:đã|vừa|đang|sẽ) (?:duyệt|dừng|mở|đóng|xoá|xóa|huỷ|hủy|đăng|bật|tắt|hoãn|dời|lưu|ghi nhận|triển khai|xử lý|làm|cho)\\b`), claim('(?:mở|dừng|đóng|xoá|xóa|đăng|làm|duyệt|hoãn)(?: \\p{L}+){0,2} (?:luôn|ngay|liền)\\b'),
 ]
 
-/** [text] without the sentences that say something was sent, and whether there were any. */
-export function withoutClaims(text: string): { text: string; claimed: boolean } {
+/**
+ * [text] without the sentences that say something was sent or done for them, and whether there were any. `acting`: they gave an
+ * order or an answer in this turn. `sentBefore`: they ask, and something was sent of late, so "I told Site at ten" may be so.
+ */
+export function withoutClaims(text: string, { acting = false, sentBefore = false }: { acting?: boolean; sentBefore?: boolean } = {}): { text: string; claimed: boolean } {
+  const no = [...WILL, ...(sentBefore ? [] : DID), ...(acting ? ACTED : [])]
   const all = sentences(text)
-  const kept = all.filter((one) => !CLAIMS.some((claim) => claim.test(one)))
+  const kept = all.filter((one) => one.endsWith('?') || !no.some((claimed) => claimed.test(one)))
   return { text: kept.join(' '), claimed: kept.length < all.length }
 }
+/** Only what [text] asks them. */
+export const questionsIn = (text: string): string => sentences(text).filter((one) => one.endsWith('?')).join(' ')
 
 const list = (names: string[], and: string): string => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${and} ${names.at(-1)}`
 const some = (names: string[], and: string, others: (n: number) => string): string =>
@@ -101,6 +115,11 @@ export function outcomeSaid(told: Told[], tongue: Tongue): string {
   return out.join(' ')
 }
 
+/** How many decisions wait for them, as the start of an answer. */
+export const countSaid = (n: number, tongue: Tongue): string => tongue === 'vi' ? (n === 0 ? 'Không có gì cần quyết.' : `Có ${n} việc cần quyết.`)
+  : n === 0 ? 'Nothing needs you.' : n === 1 ? 'One decision waits for you.' : `${n} decisions wait for you.`
+export const firstSaid = (n: number, tongue: Tongue): string => tongue === 'vi' ? (n === 1 ? 'Có một việc.' : `Có ${n} việc. Đầu tiên:`) : n === 1 ? 'One thing.' : `${n} things. First:`
+
 /** What is said when there is no answer to give. */
 export const SAID = {
   nothing: { en: 'Nothing needs you right now.', vi: 'Hiện không có gì cần quyết.' },
@@ -112,32 +131,3 @@ export const SAID = {
   down: { en: 'I cannot think right now. Try again in a minute.', vi: 'Giờ chưa trả lời được. Thử lại sau một phút nhé.' },
   missing: { en: 'I need Claude Code on this computer to answer.', vi: 'Máy này cần có Claude Code thì mới trả lời được.' },
 } as const satisfies Record<string, Record<Tongue, string>>
-
-const ASKS_VIEW = [
-  /\bwhat (?:would you|should (?:i|we)|(?:do|did) you (?:think|recommend|suggest|prefer|advise|say|reckon|make of))\b/i, /\b(?:which|how) (?:one |option )?(?:would|do|should) (?:you|i|we)\b/i,
-  /\byour (?:own )?(?:pick|choice|call|view|opinion|advice|take|recommendation|suggestion|thoughts?|gut|preference)\b/i,
-  /\byou(?:['’]d| would)? (?:think|recommend|suggest|prefer|advise|pick|choose|go with)\b/i, /\b(?:any|a) (?:advice|recommendation|suggestion|thoughts)\b/i,
-  /\bshould (?:i|we)\b/i, /\bif you were (?:me|i)\b/i, /\bhelp me (?:decide|choose|pick)\b/i, /\bwhat(?:['’]s| is) (?:best|better|the best|the right)\b/i,
-  /nghĩ (?:sao|gì|thế nào|như thế nào|ra sao|nên)/i, /thấy (?:sao|thế nào|nên)/i, /theo (?:em|bạn|mày|ý|chief|cậu|chú)/i,
-  /\bnên\s.*(?:không|gì|nào|sao|\?)/i, /(?:ý kiến|khuyên|đề xuất|gợi ý|tư vấn)/i, /chọn (?:gì|cái nào|cái gì|giúp|bên nào)/i,
-]
-/** They ask what Chief would do: only then is it told its own pick. */
-export const asksView = (text: string): boolean => { const said = text.normalize('NFC'); return ASKS_VIEW.some((one) => one.test(said)) }
-
-/** Said to Chief alone, and answered with no model: the whole of what they said is one of these. */
-export type Short = 'next' | 'later' | 'again' | 'nothing'
-const SHORT: Record<Short, RegExp> = {
-  next: /^(?:next|next one|next please|(?:and |so )?what(?: s| is) next|the next one|go on|keep going|continue|what else|anything else|tiếp|tiếp đi|tiếp theo|tiếp tục|cái tiếp|cái tiếp theo|cái khác|còn gì nữa|còn gì nữa không|gì nữa|what needs me|what do you need|what do you need from me|có gì cần quyết không|có gì không)$/,
-  later: /^(?:later|not now|maybe later|ask me later|remind me later|skip|skip it|skip this|skip that|do it later|let s do it later|để sau|để sau đi|để sau nhé|lát nữa|lát nữa đi|chút nữa|khi khác|bỏ qua|hỏi sau|hỏi lại sau)$/,
-  again: /^(?:again|repeat|repeat that|repeat it|say that again|say it again|come again|what was that|what did you say|sorry what|pardon|nói lại|nói lại đi|nhắc lại|nhắc lại đi|gì cơ|hả|nói lại xem)$/,
-  nothing: /^(?:never mind|nevermind|nothing|forget it|forget that|cancel|cancel that|thôi|thôi khỏi|không có gì|khỏi|bỏ đi)$/,
-}
-const FILLER = new Set('chief hey hi ok okay oke um uh er so well please thanks thank you yeah then now just nhé nha ạ ơi đi à ừm ờ dạ này thì'.split(' '))
-/** The words of [text] that say something, in order. */
-export const meant = (text: string): string[] => plain(text).split(' ').filter((word) => word && !FILLER.has(word))
-
-export function shortOf(text: string): Short | undefined {
-  const whole = plain(text)
-  const bare = whole.replace(/^(?:(?:chief|hey|ok|okay|oke|um|uh|so|well|yeah)\s+)+/, '').replace(/(?:\s+(?:chief|please|thanks|thank you|then|nhé|nha|ạ))+$/, '')
-  return (Object.keys(SHORT) as Short[]).find((kind) => SHORT[kind].test(whole) || SHORT[kind].test(bare))
-}

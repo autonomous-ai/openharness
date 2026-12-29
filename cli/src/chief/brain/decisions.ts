@@ -10,6 +10,7 @@ import { readState } from '../../lib/secureState.js'
 import { redact } from '../listen/redact.js'
 import type { ChiefAgent, Decision, Log, Reader } from '../types.js'
 import { isOpen } from './check.js'
+import { optionOf, plain } from './heard.js'
 
 /** What opens one: the rest is the store's. */
 export type NewDecision = Omit<Decision, 'id' | 't' | 'by' | 'machine' | 'screen' | 'until' | 'call' | 'words' | 'reason' | 'how' | 'called' | 'sent' | 'outcome'>
@@ -25,7 +26,7 @@ export interface Decisions {
   answering(id: string): () => void
   /** Words Chief is about to send [agent] for the person: when Listen reads them there, the person did not type them. */
   sending(agent: string, text: string): void
-  /** The person's call, `how` said once an agent took it. With none that did, it still waits, and what went wrong is on it. */
+  /** The person's call, `how` said once an agent took it. With none that did it still waits, with the call and what went wrong on it. */
   called(id: string, call: Pick<Decision, 'call' | 'words' | 'reason' | 'sent'>): Decision | undefined
   /** It no longer waits. `call`: which option it was, when that is known; also for one closed as typed before it was. */
   close(id: string, how: 'typed' | 'later' | 'moved_on', settled?: Pick<Decision, 'call' | 'words' | 'outcome' | 'until'>): Decision | undefined
@@ -47,41 +48,6 @@ const AWAY_MS = 24 * 60 * 60_000
 /** How long after Chief sent words they may turn up in the agent's conversation: a turn can hold them that long. */
 const OURS_MS = 6 * 60 * 60_000
 const WORDS_CHARS = 500
-
-/** One line of text as two people would say it is the same. */
-export const plain = (text: string): string => text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim()
-
-/** The option [words] are, when they are exactly one. */
-export function optionOf(options: string[], words: string): number | undefined {
-  const said = plain(words)
-  return only(options, (option) => said !== '' && option === said)
-}
-const only = (options: string[], is: (option: string) => boolean): number | undefined => {
-  const found = options.flatMap((option, index) => (is(plain(option)) ? [index] : []))
-  return found.length === 1 ? found[0] : undefined
-}
-
-const YES = /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|oke|absolutely|definitely|please do|do it|go ahead|go for it|approve|approved|sounds good|có|ừ|ừm|được|được rồi|đồng ý|duyệt|làm đi|làm luôn|ok đi) ?)+$/u
-const NO = /^(?:no|nope|nah|no no|no thanks|no thank you|don t|do not|don t do it|please don t|không|không không|không nhé|không được|đừng|đừng làm|chưa|chưa được)$/u
-const NTH = [/^(?:the )?(?:first|1st|number one)(?: one| option)?$|^(?:cái |phương án )?(?:đầu tiên|đầu|thứ nhất|số một|số 1)$/u, /^(?:the )?(?:second|2nd|number two)(?: one| option)?$|^(?:cái |phương án )?(?:thứ hai|thứ 2|số hai|số 2)$/u, /^(?:the )?(?:third|3rd|number three)(?: one| option)?$|^(?:cái |phương án )?(?:thứ ba|thứ 3|số ba|số 3)$/u]
-const MANNERS = /(?: (?:please|thanks|thank you|chief|then|nhé|nha|đi|ạ|luôn))+$/u
-
-/**
- * The option they chose of a decision they were just asked, when code can tell: its own words, a yes or a no where one option
- * begins so, "the second one" where they heard the options in that order. Anything more is for the model.
- */
-export function choiceOf(d: Pick<Decision, 'options' | 'spoken'>, words: string): number | undefined {
-  const exact = optionOf(d.options, words)
-  if (exact !== undefined) return exact
-  const said = plain(words).replace(/^(?:(?:chief|um|uh|well|so|oh) )+/, '')
-  const bare = said.replace(MANNERS, '')
-  const is = (one: RegExp): boolean => one.test(said) || one.test(bare)
-  if (is(YES)) return only(d.options, (option) => /^(?:yes|có|đồng ý)(?= |$)/u.test(option))
-  if (is(NO)) return only(d.options, (option) => /^(?:no|không)(?= |$)/u.test(option))
-  const nth = NTH.findIndex(is)
-  const heard = d.options.map((option) => plain(d.spoken).indexOf(plain(option)))
-  return nth >= 0 && nth < d.options.length && heard.every((at, i) => at >= 0 && (i === 0 || at > heard[i - 1])) ? nth : undefined
-}
 
 function lines(text: string): { decisions: Map<string, Decision>; broken: number } {
   const decisions = new Map<string, Decision>()
@@ -264,9 +230,10 @@ export async function openDecisions({ folder, reader, model, log, now = Date.now
     called(id, { call, words, reason, sent = [] }) {
       const d = decisions.get(id)
       if (!d || !isOpen(d)) return undefined
-      if (!sent.some((one) => one.ok)) return save({ ...d, sent: [...d.sent ?? [], ...sent] })
       const { until: _, ...rest } = d
-      const made = save({ ...rest, call: call ?? null, ...(words && { words }), ...(reason && { reason }), how: 'said', called: new Date(now()).toISOString(), sent: [...d.sent ?? [], ...sent] })
+      const answered = { ...rest, call: call ?? null, ...(words && { words }), ...(reason && { reason }), sent: [...d.sent ?? [], ...sent] }
+      if (!sent.some((one) => one.ok)) return save(answered)
+      const made = save({ ...answered, how: 'said', called: new Date(now()).toISOString() })
       answering.delete(id)
       tell()
       return made

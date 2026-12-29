@@ -1,20 +1,30 @@
 import { describe, expect, it } from 'vitest'
-import { asksView, MOST_LETTERS, outcomeSaid, sayable, shortOf, tongueOf, withoutClaims } from './speech.js'
+import { MOST_LETTERS, outcomeSaid, questionsIn, sayable, withoutClaims } from './speech.js'
 
 describe('what an agent took is said by code alone', () => {
-  it.each([
-    "I'm sending PM the go-ahead.", 'Sent.', 'Sent to Site.', "I've told Site to wait.", 'I told Site.', 'Okay, I have passed that on to Docs.', "I'll let the team know.",
-    "It's on its way.", 'Done.', 'Done!', 'All done.', 'Got it, sending it now.', 'Your answer has been sent.', 'That is sent.', 'Message delivered.', 'Site has been told.',
-    'Site now has your answer.', 'Will do.', 'Consider it done.', 'I just forwarded it.', 'Recorded.', 'I am telling Docs now.', "Sure, I'll tell them.",
-    'Đã gửi.', 'Em đã gửi cho Site rồi.', 'Đang báo cho Docs.', 'Gửi rồi.', 'Xong.', 'Vâng, sẽ nhắn cho Site.', 'Được rồi, đã báo Site.',
-  ])('takes out "%s"', (claim) => {
-    expect(withoutClaims(`${claim} The site is live.`)).toEqual({ text: 'The site is live.', claimed: true })
+  const always = ["I'm sending PM the go-ahead.", "I'll let the team know.", 'Got it, sending it now.', 'Will do.', 'Consider it done.', 'I am telling Docs now.', "Sure, I'll tell them.", "I'll stop it now.",
+    'Đang báo cho Docs.', 'Vâng, sẽ nhắn cho Site.', 'Để em gửi cho Site.']
+  const unlessSent = ['Sent.', 'Sent to Site.', "I've told Site to wait.", 'I told Site.', 'Okay, I have passed that on to Docs.', "It's on its way.", 'Done.', 'Done!', 'All done.', 'Your answer has been sent.', 'That is sent.',
+    'Site has been told.', 'Site now has your answer.', 'I just forwarded it.', 'Recorded.', 'Your answer went to Site.', 'Site has your answer.', 'I gave Site the go-ahead.', 'Docs knows your decision.',
+    'Đã gửi.', 'Em đã gửi cho Site rồi.', 'Gửi rồi.', 'Xong.', 'Được rồi, đã báo Site.']
+  const acting = ['Okay, opening it now.', 'Approved.', 'All set.', 'Ok, mở luôn tối nay.', 'Đã duyệt.', 'Đã dừng việc dọn dẹp đến mai.', 'The cleaning is stopped until tomorrow.', 'Opening it tonight.'.replace('it tonight', 'it now')]
+  const clean = { text: 'The site is live.', claimed: true }
+
+  it.each([...always, ...unlessSent])('takes out "%s"', (claim) => {
+    expect(withoutClaims(`${claim} The site is live.`)).toEqual(clean)
+  })
+  it.each([...always, ...unlessSent, ...acting])('takes out "%s" after an order or an answer', (claim) => {
+    expect(withoutClaims(`${claim} The site is live.`, { acting: true })).toEqual(clean)
+  })
+  it('leaves what was sent before when that is what they ask, and never what is to come', () => {
+    expect(withoutClaims('I told Site at ten. It has said nothing since.', { sentBefore: true })).toEqual({ text: 'I told Site at ten. It has said nothing since.', claimed: false })
+    for (const claim of always) expect(withoutClaims(claim, { sentBefore: true }).text, claim).toBe('')
   })
 
   it.each([
-    'I told you this morning: the beta is ready.', 'Site sent the invoice to the client yesterday.', 'The docs agent finished the page.', 'It says the tests pass.',
-    'Nobody has said yet.', 'Two things need you.', 'Site is done with the sign-in.', 'The deploy is not done yet.', 'Do you want it sent to Site?',
-    'Bản beta xong rồi, đang chờ quyết định.', 'Site báo là test đã qua.', 'Chưa ai nói gì.', 'Later, then.', 'Got it, nothing on Fridays.',
+    'I told you this morning: the beta is ready.', 'Site sent the invoice to the client yesterday.', 'The docs agent finished the page.', 'It says the tests pass.', 'They told the customer on Monday.',
+    'Nobody has said yet.', 'Two things need you.', 'Site is done with the sign-in.', 'The deploy is not done yet.', 'Do you want it sent to Site?', 'Opening it tonight is a risk: euros are untested.', 'I would keep it closed.',
+    'Bản beta xong rồi, đang chờ quyết định.', 'Xong rồi, bản beta đã lên.', 'Site báo là test đã qua.', 'Chưa ai nói gì.', 'Đang sửa trang giá.', 'Got it, nothing on Fridays.', 'Site has your logo on the new page.', 'I have two things for you.',
   ])('leaves "%s"', (fact) => {
     expect(withoutClaims(fact)).toEqual({ text: fact, claimed: false })
   })
@@ -46,6 +56,13 @@ describe('what is said aloud', () => {
     expect(sayable('**Site** is live at https://example.com/x (d12).\n- `npm test` passes\n1. [Docs](http://a.b) next')).toBe('Site is live at. npm test passes Docs next')
     expect(sayable('d12: the beta is ready')).toBe('the beta is ready')
   })
+  it('calls a thing what a person does, not its number', () => {
+    expect(sayable('Restart lamp-4ace tonight?')).toBe('Restart one lamp tonight?')
+    expect(sayable('The board SN-2024-0012-77 is dead.')).toBe('The board is dead.')
+    expect(sayable('Its address is e2:e0:00:00:00:0c.')).toBe('Its address is.')
+    expect(sayable('It is in commit 3f9ab21c now.')).toBe('It is in commit now.')
+    for (const text of ['Use claude-opus-5-6 for it.', 'Mood 2 is done.', 'It is UTF-8.', 'Version 1.2 is out in 2026.', 'All 31 checks pass on the T480.', 'The sign-in page is up.', '12,000 people use it.']) expect(sayable(text)).toBe(text)
+  })
   it('is whole sentences, no longer than a clip', () => {
     const long = Array.from({ length: 30 }, (_, i) => `Sentence number ${i} is here.`).join(' ')
     expect(sayable(long).length).toBeLessThanOrEqual(MOST_LETTERS)
@@ -53,32 +70,8 @@ describe('what is said aloud', () => {
     expect(sayable('word '.repeat(200)).length).toBeLessThanOrEqual(MOST_LETTERS)
     expect(sayable('Version 1.2 is out. Site has it.', 20)).toBe('Version 1.2 is out.')
   })
-  it('is in the language they spoke', () => {
-    expect(tongueOf('mở bản beta đi')).toBe('vi')
-    expect(tongueOf('open the beta', 'vi')).toBe('en')
-    expect(tongueOf('OK', 'vi')).toBe('vi')
-    expect(tongueOf('ok')).toBe('en')
-  })
-})
-
-describe('what they asked for', () => {
-  it.each(['what would you do', 'What do you think?', "what's your pick", 'which one would you choose', 'should we open it', 'any advice?', 'what do you recommend',
-    'theo em thì sao', 'em nghĩ sao', 'nên chọn cái nào', 'có nên mở không?', 'cho xin ý kiến'])('hears "%s" as a call for its own view', (text) => {
-    expect(asksView(text)).toBe(true)
-  })
-  it.each(['yes', 'open it', "what's Site doing", 'what do you need from me', 'what do you know about the site', 'how many checks passed', 'mở đi', 'Site tới đâu rồi', 'tell Docs to wait'])('does not hear one in "%s"', (text) => {
-    expect(asksView(text)).toBe(false)
-  })
-  it('knows the few words that need no model, and only when they are all there is', () => {
-    expect(shortOf('Next.')).toBe('next')
-    expect(shortOf("Okay Chief, what's next?")).toBe('next')
-    expect(shortOf('tiếp theo đi')).toBeUndefined()
-    expect(shortOf('Tiếp theo')).toBe('next')
-    expect(shortOf('Later, please')).toBe('later')
-    expect(shortOf('để sau nhé')).toBe('later')
-    expect(shortOf('say that again')).toBe('again')
-    expect(shortOf('never mind')).toBe('nothing')
-    expect(shortOf('next week is fine')).toBeUndefined()
-    expect(shortOf('do the docs later')).toBeUndefined()
+  it('is only a question when that is all that may be said', () => {
+    expect(questionsIn('Opening it now. For everyone, or only the US?')).toBe('For everyone, or only the US?')
+    expect(questionsIn('Opening it now.')).toBe('')
   })
 })

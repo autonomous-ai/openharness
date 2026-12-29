@@ -6,7 +6,7 @@ import { openSession, SessionFailed, type Session, type SessionOptions } from '.
 import { folder } from './testing/fakes.js'
 
 const CLAUDE = fileURLToPath(new URL('./testing/fakeClaude.mjs', import.meta.url))
-const model = { baseUrl: 'https://models.example/qwen', model: 'qwen/qwen4', keyHelper: 'print-key' }
+const model = { baseUrl: 'https://models.example/qwen', model: 'qwen/qwen4', keyHelper: 'print-key', key: async () => 'k' }
 let session: Session, dir: string, fresh: number, logged: string[]
 
 const open = (more: Partial<SessionOptions> = {}): Session => session = openSession({

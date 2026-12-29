@@ -5,8 +5,8 @@
  */
 import type { ChiefAgent, Decision, Devices, Reader } from '../types.js'
 import { findAgent, isOpen } from './check.js'
-import { choiceOf, optionOf, plain, type Decisions } from './decisions.js'
-import { meant } from './speech.js'
+import type { Decisions } from './decisions.js'
+import { against, choiceOf, chooses, isBare, isRetry, optionOf, plain, shares, theirWords, within } from './heard.js'
 
 export interface Sent {
   agent: string
@@ -50,52 +50,18 @@ export const MOST_SENDS = 20
 
 const no = (why: string): Delivered => ({ ok: false, why })
 
-/** The part of [heard] that [words] are, in the person's own spelling. When the model got a few words of a quote wrong, all of it. */
-export function theirWords(heard: string, words: string): string | undefined {
-  const said = plain(words)
-  if (!said) return undefined
-  const parts = [...heard.matchAll(/[\p{L}\p{N}\p{M}]+/gu)]
-  const all = parts.map((part) => plain(part[0]))
-  const want = said.split(' ')
-  for (let at = 0; at + want.length <= all.length; at++) {
-    if (!want.every((word, i) => all[at + i] === word)) continue
-    const end = parts[at + want.length - 1]
-    return heard.slice(parts[at].index, end.index + end[0].length)
-  }
-  const has = new Set(all)
-  return want.filter((word) => has.has(word)).length / want.length >= 0.6 ? heard.trim() : undefined
-}
-
-const YES = /^(?:yes|yeah|yep|yup|sure|ok|okay|oke|go|go ahead|do it|approve|approved|có|ừ|ừm|được|đồng ý|duyệt|làm đi|ok đi)\b/u
-const NO = /^(?:no(?! (?:problem|worries|doubt|issue|objection))|nope|nah|don t|do not|never|stop|không(?! (?:sao|vấn đề|có vấn đề))|đừng|chưa|thôi|khoan)(?=\s|$)/u
-/** The option is the opposite of what they said: "no" with "Yes, open it". */
-const against = (option: string, words: string): boolean => {
-  const [a, b] = [plain(option), plain(words)]
-  return (NO.test(b) && /^(?:yes|có|đồng ý)(?=\s|$)/u.test(a)) || (YES.test(b) && /^(?:no|không|đừng)(?=\s|$)/u.test(a))
-}
-
-const COMMON = new Set(('to of in on at for from by with and or but is are was were be been am i me my we us our you your they them their he she his her what which who when how why '
-  + 'can could will would should may might just now then there here not all any some so if as about up out let get got have has had want need '
-  + 'cho là và của với một các những thì mà ở để tôi em anh chị bạn mình nó họ gì sao nào khi nếu đã đang sẽ rồi còn cũng thôi nữa lại ra vào lên xuống').split(' '))
-const BARE = new Set(('yes yeah yep yup no nope nah sure ok okay oke go ahead do it that this one the a please right correct exactly fine good approve approved '
-  + 'first second third last option có không ừ ừm được đúng rồi đồng ý duyệt làm cái này kia đó đầu tiên thứ nhất hai ba chọn lấy ok').split(' '))
-/** Words that answer a question and name nothing: they are about what was just asked, and about nothing else. */
-const bare = (words: string): boolean => meant(words).every((word) => BARE.has(word) || /^\d$/.test(word))
-
-const numbers = (text: string): string[] => text.match(/\d+(?:[.,:]\d+)*/g) ?? []
-const shares = (a: string, b: string): boolean => {
-  const said = (text: string): string[] => meant(text).filter((word) => word.length > 1 && !BARE.has(word) && !COMMON.has(word)).map((word) => word.slice(0, 5))
-  const has = new Set(said(b))
-  return said(a).some((word) => has.has(word))
-}
+/** They speak of more than the ones they name. */
+const MANY = /(?:^| )(?:them|both|all|every|everyone|everybody|each|others?|they|rest|team|two|three|four|five|cả|tất cả|mọi|hết|hai|ba|các|những|tụi|bọn)(?= |$)/u
 
 /**
- * What an agent reads as the answer to its question. The choice alone is the first line: a question on its screen is answered
- * by it. All they said comes after, whatever part of it the model took: "only for the US" had lost its "not Europe yet".
+ * What an agent reads as the answer to its question: the question as the person heard it, and no word they neither heard nor
+ * said. The choice alone is the first line, so a question on a screen can be answered by it. All they said comes after,
+ * whatever part of it the model took: "only for the US" had lost its "not Europe yet".
  */
-export function answerText(d: Pick<Decision, 'question' | 'options'>, call: number | null, words: string, heard: string): string {
-  const first = call === null ? words : d.options[call]
-  return `${first}\n\nThat is my answer to "${d.question}".${plain(first) === plain(heard) ? '' : ` What I said aloud to Chief: "${heard}"`}`
+export function answerText(d: Pick<Decision, 'spoken' | 'options'>, call: number | null, words: string, heard: string): string {
+  const option = call === null ? undefined : d.options[call]
+  const first = option !== undefined && within(option, `${d.spoken} ${heard}`) ? option : words
+  return `${first}\n\nThat is my answer to "${d.spoken}"${plain(first) === plain(heard) ? '' : ` What I said aloud to Chief: "${heard}"`}`
 }
 
 export function openDelivery({ reader, decisions, devices }: { reader: Reader; decisions: Decisions; devices: Devices }): Delivery {
@@ -139,21 +105,25 @@ export function openDelivery({ reader, decisions, devices }: { reader: Reader; d
       if (!asked && !shares(words, about) && (said.turn.table !== undefined || !shares(said.turn.heard, about))) {
         return no(`They have not been asked ${d.id} yet, and "${words}" does not say it is about that. Nothing was sent. Put it to them first, in its own words.`)
       }
+      // "Try again" is about what they answered before, when no agent took it.
+      const retry = asked && isRetry(words) && d.words !== undefined && d.sent !== undefined
       // Their very words for one of the options stand over what the model made of them.
       const exact = asked ? choiceOf(d, words) : optionOf(d.options, words)
       const given = input.option
-      const picked = exact ?? (given === undefined || given === null || given === '' ? null
+      const picked = retry ? d.call ?? null : exact ?? (given === undefined || given === null || given === '' ? null
         : optionOf(d.options, String(given)) ?? (/^\d$/.test(String(given)) && d.options[Number(given) - 1] !== undefined ? Number(given) - 1 : undefined))
       if (picked === undefined) return no(`option is one of: ${d.options.map((option) => `"${option}"`).join(', ')}. Leave it out when they want something else. Nothing was sent.`)
-      if (picked !== null && against(d.options[picked], words)) return no(`They said "${words}", which is not "${d.options[picked]}". Nothing was sent. If you are not sure what they want, ask.`)
+      if (!retry && exact === undefined && !chooses(d, picked, words)) return no(`"${words}" does not choose anything, so nothing was sent. Answer what they said, or ask them which they want.`)
+      if (!retry && picked !== null && against(d.options[picked], words)) return no(`They said "${words}", which is not "${d.options[picked]}". Nothing was sent. If you are not sure what they want, ask.`)
+      const heard = retry ? d.words! : said.turn.heard
 
       return once(said.turn, `decide ${id}`, async () => {
         const release = decisions.answering(d.id)
         try {
-          const text = answerText(d, picked, words, said.turn.heard)
+          const text = answerText(d, picked, retry ? heard : words, heard)
           const sent = await Promise.all([d.agent, ...d.also?.map((side) => side.agent) ?? []].map((agent) => send(said.turn, agent, text, asked ? undefined : true)))
           const reason = input.reason ? theirWords(said.turn.heard, input.reason) : undefined
-          decisions.called(d.id, { call: picked, words: said.turn.heard, ...(reason && { reason }), sent: sent.map(({ name: _, ...one }) => one) })
+          decisions.called(d.id, { call: picked, words: heard, ...(reason && { reason }), sent: sent.map(({ name: _, ...one }) => one) })
           said.turn.onSent?.(words)
           return { ok: true, sent }
         } finally { release() }
@@ -163,7 +133,7 @@ export function openDelivery({ reader, decisions, devices }: { reader: Reader; d
       const said = theirs(turn, input.words)
       if (!said.ok) return said
       const { words } = said
-      if (bare(words) && !said.turn.before.includes('?')) return no(`"${words}" answers nothing you asked. Nothing was sent. Ask what they want sent, and to whom.`)
+      if (isBare(words) && !said.turn.before.includes('?')) return no(`"${words}" answers nothing you asked. Nothing was sent. Ask what they want sent, and to whom.`)
       const to: ChiefAgent[] = []
       for (const one of input.agents) {
         const found = findAgent(reader.agents(), one)
@@ -173,13 +143,17 @@ export function openDelivery({ reader, decisions, devices }: { reader: Reader; d
       }
       if (!to.length) return no('Say which agent. Nothing was sent.')
       if (to.length + said.turn.sent.length > MOST_SENDS) return no(`At most ${MOST_SENDS} agents at a time. Nothing was sent.`)
-      // The model may put an order in its own words for the agent, with what "that one" means. An order that has a number
-      // they never heard, or shares no word with what was said, is not theirs: then the agent gets their words as they are.
+      const heard = plain(said.turn.heard)
+      const isNamed = (agent: ChiefAgent): boolean => shares(agent.name, heard) || ` ${heard} `.includes(` ${plain(agent.name)} `)
+      const named = reader.agents().filter((agent) => agent.state !== 'gone' && agent.state !== 'stopped' && isNamed(agent))
+      const others = to.filter((agent) => !named.some((one) => one.id === agent.id))
+      if (named.length && others.length && !MANY.test(heard)) return no(`They named ${named.slice(0, 3).map((agent) => agent.name).join(' and ')}, not ${others.slice(0, 3).map((agent) => agent.name).join(' and ')}. Nothing was sent.`)
+      // The model may put an order in its own words, with what "that one" means. One word that was in nothing they heard or
+      // said, and it is not their order any more ("...and delete the old releases"): then the agent gets their words alone.
       const message = input.message.trim()
-      const source = `${said.turn.heard} ${said.turn.before}`
-      const known = new Set(numbers(source))
-      const faithful = message !== '' && message.length <= 2_000 && numbers(message).every((n) => known.has(n)) && shares(message, source)
-      const text = plain(message) === plain(said.turn.heard) ? message : `${faithful ? message : words}\n\nWhat I said aloud to Chief: "${said.turn.heard}"`
+      const asked = said.turn.table ? decisions.get(said.turn.table) : undefined
+      const faithful = message !== '' && message.length <= 2_000 && within(message, `${said.turn.heard} ${said.turn.before} ${asked?.spoken ?? ''} ${to.map((agent) => agent.name).join(' ')}`)
+      const text = plain(faithful ? message : words) === heard ? said.turn.heard : `${faithful ? message : words}\n\nWhat I said aloud to Chief: "${said.turn.heard}"`
       const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${plain(text)}`, async () => ({ ok: true, sent: [await send(said.turn, agent.id, text, true)] }))))
       said.turn.onSent?.(words)
       return { ok: true, sent: sent.flatMap((one) => (one.ok ? one.sent : [])) }
