@@ -67,6 +67,8 @@ class Night(unittest.TestCase):
         return subprocess.Popen(
             [Path(__file__).with_name("night.sh"), *(arguments or [f"root@server:{self.server}"])],
             env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+            # A script's background job ignores this signal, and all it starts with it: then nothing here could be stopped.
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
         )
 
     def night(self, how, *arguments):
