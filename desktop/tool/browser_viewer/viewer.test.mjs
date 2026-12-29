@@ -639,6 +639,22 @@ test('composed text goes once whichever order the webview fires compositionend a
   input(twice, '', false);
   input(twice, '日本', false);
   assert.deepEqual(twice.rfb.log, typed(0x10065e5, 0x100672c));
+
+  // WebKit naming those inputs, in either order around compositionend.
+  const after = page({ mac: true });
+  compose(after, 'compositionstart', '');
+  input(after, '日', true);
+  compose(after, 'compositionend', '日本');
+  keyTarget(after).value = '';
+  keyTarget(after).dispatchEvent(Object.assign(new Event('input'), { inputType: 'deleteCompositionText', isComposing: false }));
+  fromComposition(after, '日本', '日本');
+  assert.deepEqual(after.rfb.log, typed(0x10065e5, 0x100672c));
+  const before = page({ mac: true });
+  compose(before, 'compositionstart', '');
+  input(before, '日', true);
+  fromComposition(before, '日本', '日本');
+  compose(before, 'compositionend', '日本');
+  assert.deepEqual(before.rfb.log, typed(0x10065e5, 0x100672c));
 });
 
 test('a key that commits a composition and is left to the field still arrives', () => {

@@ -43,13 +43,18 @@ export function createKeyTarget(win, sendKey, sendText) {
   let composing = false;
   // A composition whose text has not been sent. Its first non-empty commit
   // closes it; an empty one (a press elsewhere commits "" before the text)
-  // leaves it open. A commit with none open is dropped: WebKitGTK commits a
-  // word cut short by leaving the pane, then the input method commits it
-  // again with no compositionstart. The remote going away closes it unsent.
+  // leaves it open.
   let open = false;
-  // The textarea already holds the text of the compositionend to come: an
-  // insertFromComposition put it there.
-  let inserted = false;
+  // The window has lost the focus. WebKitGTK commits a word cut short by
+  // leaving the pane, then the input method commits it again with no
+  // compositionstart: a commit with none open is dropped while away. With the
+  // focus, it is the input method committing with no preedit (Pinyin's '，').
+  let away = false;
+  // The remote went away during this composition: its text goes nowhere.
+  let gone = false;
+  // The text an insertFromComposition committed and put in the textarea, ahead
+  // of its compositionend ('' when it carried none); null with none to come.
+  let inserted = null;
   // After a compositionend, until the textarea holds the text just sent: WebKit
   // fires input events on its way there (the composition removed, then its
   // text), which send nothing. Text past it (a space the input method left to
@@ -74,9 +79,11 @@ export function createKeyTarget(win, sendKey, sendText) {
     for (const character of text) press(keysymOf(character.codePointAt(0)));
   }
   function commit(text) {
-    if (!open || !text) return;
+    if (!text) return;
+    const repeated = !open && away;
     open = false;
-    type(text);
+    if (gone) gone = false;
+    else if (!repeated) type(text);
   }
   function empty() {
     area.value = '';
@@ -103,7 +110,8 @@ export function createKeyTarget(win, sendKey, sendText) {
   area.addEventListener('compositionstart', () => {
     composing = true;
     open = true;
-    inserted = false;
+    gone = false;
+    inserted = null;
     settling = false;
   });
   // Whatever the webview commits goes once, also when Esc, a press or a lost
@@ -111,11 +119,13 @@ export function createKeyTarget(win, sendKey, sendText) {
   area.addEventListener('compositionend', (e) => {
     composing = false;
     const text = e.data || '';
-    commit(text);
-    if (inserted) {
-      inserted = false;
+    if (inserted !== null) {
+      // Its input committed it already, unless that carried no text.
+      if (!inserted) commit(text);
+      inserted = null;
       return;
     }
+    commit(text);
     last += text;
     settling = true;
   });
@@ -125,8 +135,11 @@ export function createKeyTarget(win, sendKey, sendText) {
   area.addEventListener('input', (e) => {
     // A commit, never a difference: what it put in the textarea is accounted for.
     if (e.inputType === 'insertFromComposition') {
-      commit(e.data || '');
-      inserted = true;
+      // Settling: a WebKit that fires it after its compositionend, which sent it.
+      if (!settling) {
+        inserted = e.data || '';
+        commit(inserted);
+      }
       settling = false;
       last = area.value;
       return;
@@ -144,6 +157,13 @@ export function createKeyTarget(win, sendKey, sendText) {
     for (let i = same; i < before.length; i++) press(XK_BackSpace);
     type(after.slice(same).join(''));
     last = area.value;
+  });
+
+  win.addEventListener('blur', () => {
+    away = true;
+  });
+  win.addEventListener('focus', () => {
+    away = false;
   });
 
   // A press ends a composition where it was typed (the webview commits or
@@ -173,7 +193,7 @@ export function createKeyTarget(win, sendKey, sendText) {
     // it is a difference to send.
     remoteGone() {
       claimed.clear();
-      open = false;
+      gone = open;
       if (!composing) empty();
     },
   };
