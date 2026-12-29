@@ -77,6 +77,8 @@ let more = false
 let asking = 0
 let unseen = 0
 let opened = ''
+/** Until what they type is looked for. */
+let typing
 /** The marks are shown in place of the stream: what comes meanwhile is there when they go back. */
 let isMarks = false
 const filter = { only: '', agent: '', words: '' }
@@ -111,7 +113,8 @@ function thought(event) {
   const said = event.thoughts.filter((one) => one.text && !one.failed)
   const first = said.find((one) => one.bring) ?? said[0]
   if (!first && WHY.test(event.did[0]?.text ?? '')) return h('.cell', h('p', event.did[0].text.replace(WHY, '').replace(/^./, (letter) => letter.toUpperCase())))
-  const ms = event.thoughts.reduce((sum, one) => sum + (one.ms ?? 0), 0), votes = first?.bring
+  // Of a turn of a talk the last line says it, with the rest of the wait.
+  const ms = event.took ? 0 : event.thoughts.reduce((sum, one) => sum + (one.ms ?? 0), 0), votes = first?.bring
   if (!first && event.in.who === 'you' && event.did.some((one) => one.what === 'closed')) return h('.cell', h('p', 'You answered it there yourself.'))
   return h('.cell', first && h('p', first.text, first.more && ` ${count(first.more, 'agent')} more.`),
     !first && event.thoughts.some((one) => one.failed) && h('p', 'The model gave no answer.'),
@@ -127,7 +130,7 @@ function did(event) {
     const lost = one.what === 'sent' && one.arrived === false
     const tag = one.what === 'sent' ? `${lost ? 'Did not reach' : one.arrived ? 'Sent to' : 'On its way to'} ${one.agent ?? 'the agent'}` : TAGS[one.what]
     return h(`.did.${lost ? 'failed' : one.what}`, tag && h(`span.tag.${lost ? 'failed' : one.what}`, tag), h('p', one.what === 'said' || one.what === 'sent' || one.what === 'brought' ? `“${one.text}”` : one.text))
-  }))
+  }), event.took && h('.meta.took', event.took.map(({ what, ms, slow }, i) => [i > 0 && '· ', h(slow ? 'span.slow' : 'span', `${what} ${took(ms)}`)])))
 }
 
 const ENDS = { silence: 'It ended: nobody spoke for 20 s.', goodbye: 'It ended with a goodbye.', tap: 'It ended with a tap.', lost: 'It ended as your Pro went away.' }
@@ -233,10 +236,16 @@ async function about() {
   return h('.about', h('b', nameOf(filter.agent)), answer.agent && [': ', answer.agent.why.text, answer.agent.why.because && ` ${answer.agent.why.because}`], ' ', h('button.link', { onclick: () => choose({ agent: '' }) }, 'Show every agent'))
 }
 
+/** The page goes elsewhere: nothing is open, and a search that has not begun does not begin. */
+function leave() {
+  clearTimeout(typing)
+  opened = ''
+  history.replaceState(null, '', location.pathname)
+}
 function choose(change) {
+  leave()
   isMarks = false
   Object.assign(filter, change)
-  opened = ''
   $('words').value = filter.words
   drawWhich()
   $('stream').scrollTop = 0
@@ -251,6 +260,12 @@ const drawWhich = () => $('which').replaceChildren(...[['', 'Everything'], ['you
 function modelLine({ is, since, what, now: takes, usual }) {
   const s = (ms) => ms < 9_950 ? Math.round(ms / 100) / 10 : Math.round(ms / 1_000)
   return is === 'silent' ? `The model does not answer. Since ${clock(since).slice(0, 5)}.` : `The model is slow: ${what === 'first' ? 'first words' : 'an answer'} after ${s(takes)} s, usually ${s(usual)}.`
+}
+
+/** From the top to the rows of a talk, whatever the page shows. */
+async function toTalk(id) {
+  if (isMarks || filter.only || filter.agent || filter.words) { leave(); isMarks = false; Object.assign(filter, { only: '', agent: '', words: '' }); $('words').value = ''; drawWhich(); await load() }
+  $('stream').querySelector(`[data-talk="${CSS.escape(id)}"]`)?.scrollIntoView()
 }
 
 function drawNow() {
@@ -269,6 +284,7 @@ function drawNow() {
   document.title = waits.length && now.chief === 'ready' ? `(${waits.length}) Chief` : 'Chief'
   top.replaceChildren(h(`.light.${light}`), h('div', h('h1', title),
     h('p', { title: waits.map((one) => one.question).join('\n') }, line !== undefined ? line : waits.length ? [h('span.count', `${count(waits.length, 'decision waits', 'decisions wait')} for you: `), waits.map((one) => one.topic ?? one.question).join(' · ')] : 'Nothing waits for you.'),
+    now.talk && now.chief === 'ready' && link !== 'over' && h('p.talked', h('button.link', { onclick: () => void toTalk(now.talk.id) }, `You talked with Chief at ${clock(now.talk.at).slice(0, 5)}: ${count(now.talk.turns, 'turn')}${now.talk.sent ? `, ${number(now.talk.sent)} sent` : ''}.`)),
     now.model && now.chief === 'ready' && link !== 'over' && h('p.model', { role: 'status' }, modelLine(now.model)),
     now.back && now.chief === 'ready' && link !== 'over' && h('p.back', `Looking back: ${now.back.looked} of ${now.back.of}`)))
 }
@@ -486,7 +502,7 @@ function judge(step) {
 
 async function marks() {
   const all = await ask({ get: 'marks' })
-  opened = ''
+  leave()
   isMarks = true
   more = false
   events.clear()
@@ -504,8 +520,7 @@ $('stream').addEventListener('scroll', () => {
   if (stream.scrollTop < 60 && unseen) { unseen = 0; $('fresh').hidden = true }
   if (more && stream.scrollTop + stream.clientHeight > stream.scrollHeight - 600) { more = false; void load(true) }
 }, { passive: true })
-let typing
-$('words').addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { isMarks = false; filter.words = $('words').value.trim(); opened = ''; void load() }, 250) })
+$('words').addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { isMarks = false; leave(); filter.words = $('words').value.trim(); void load() }, 250) })
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && opened) toggle(opened) })
 // Loaded again with an event open, as after an update: it is open again.
 opened = decodeURIComponent(location.hash.slice(1))

@@ -6,7 +6,8 @@
 import { aloud } from '../brain/speech.js'
 import type { Decision } from '../types.js'
 import { lastOf, nearest, plain, pointOf, short } from './plain.js'
-import type { Brief, ChiefEvent } from './protocol.js'
+import type { Brief, ChiefEvent, Now } from './protocol.js'
+import { partsOf, tookFrom } from './time.js'
 
 /** What is said of an agent within this of its own words came of them, where it names nothing. */
 const SOON_MS = 2 * 60_000
@@ -31,6 +32,13 @@ const listed = (names: string[], most = 3): { text: string; more: number } => {
 /** "Later" is a goodbye, and a talk taken over at another Pro is lost to this one. */
 const ENDS = { silence: 'silence', goodbye: 'goodbye', later: 'goodbye', touch: 'tap', lost: 'lost', elsewhere: 'lost' } as const satisfies Record<NonNullable<Brief['ended']>, ChiefEvent['talkEnds']>
 
+/** What a middle is of, from how many it is one, and what a person feels of a wait. */
+const LAST_SAID = 50
+const ENOUGH = 4
+const FELT_MS = 300
+/** They open the page right after a talk. */
+const JUST_MS = 2 * 60_000
+
 export interface Known {
   brief(step: string): Brief | undefined
   decision(id: string): Decision | undefined
@@ -53,11 +61,14 @@ export class Events {
   private readonly before = new Map<string, string>()
   /** The events of each talk, by time. */
   private readonly talks = new Map<string, string[]>()
+  /** What Chief said, by time. */
+  private said: string[] = []
 
   constructor(private readonly known: Known) {}
 
   clear(): void {
     for (const map of [this.eventOf, this.stepsOf, this.wrote, this.opened, this.pages, this.before, this.talks]) map.clear()
+    this.said = []
     this.order = []
   }
 
@@ -87,9 +98,31 @@ export class Events {
       if (last !== undefined) this.before.set(step.id, last)
       this.pages.set(step.title.toLowerCase(), step.id)
     }
+    if (step.kind === 'said') this.said.push(step.id)
     if (step.kind === 'message' && step.agent) this.wrote.set(step.agent, id)
     if (step.kind === 'decision' && step.decision && ['opened', 'back'].includes(actOf(step.title))) this.opened.set(step.decision, id)
     return id
+  }
+
+  /** Of the answer in [steps]: its parts, each beside the middle of the last answers but it. */
+  private tookIn(steps: Brief[]): ChiefEvent['took'] {
+    const partsIn = (said: Brief | undefined): ReturnType<typeof partsOf> => (said && !said.title.startsWith('Not said') ? partsOf(tookFrom(said, (id) => this.known.brief(id))) : undefined)
+    const own = steps.find((step) => step.kind === 'said' && partsIn(step)), parts = partsIn(own)
+    if (!parts) return undefined
+    const others = this.said.slice(-LAST_SAID).flatMap((id) => (id === own!.id ? [] : partsIn(this.known.brief(id)) ?? []))
+    return (['heard', 'thought', 'voice'] as const).map((what) => {
+      const ms = parts[what], middle = others.map((one) => one[what]).sort((a, b) => a - b)[others.length >> 1] ?? 0
+      return { what, ms, ...(others.length >= ENOUGH && ms > middle * 2 && ms - middle >= FELT_MS ? { slow: true as const } : {}) }
+    })
+  }
+
+  /** The newest talk, while it is on under the Chief that runs [since], or for a while after; none in which they said nothing. */
+  talk(since: string): Now['talk'] {
+    const talk = [...this.talks.keys()].flatMap((id) => this.known.brief(id) ?? []).reduce<Brief | undefined>((last, one) => (!last || one.at > last.at ? one : last), undefined)
+    if (!talk || (talk.ended === undefined ? talk.at < since : this.known.now() - Date.parse(talk.at) - (talk.ms ?? 0) > JUST_MS)) return undefined
+    const steps = this.talks.get(talk.id)!.flatMap((event) => this.steps(event)).flatMap((step) => this.known.brief(step) ?? [])
+    const turns = steps.filter((step) => step.kind === 'heard' && step.words !== undefined).length
+    return turns ? { id: talk.id, at: talk.at, turns, sent: steps.filter((step) => step.kind === 'sent' && !/\bnot\b/.test(step.title)).length } : undefined
   }
 
   private inTalk(step: Brief, event: string): void {
@@ -230,6 +263,8 @@ export class Events {
       const why = /wrote to it last/.test(root.code ?? '') ? 'Nothing: someone had answered it already.' : /is closed/.test(root.code ?? '') ? 'Nothing: it is closed.' : /reads its answer/.test(root.code ?? '') ? 'Nothing: another agent gave it this work and reads the answer.' : root.kind === 'heard' ? 'Nothing: it was not for Chief.' : 'Nothing you need to decide.'
       event.did.push({ what: 'nothing', text: why, step: looked.id, at: looked.at })
     }
+    const spent = this.tookIn(steps)
+    if (spent) event.took = spent
     const talk = root.kind === 'conversation' ? root.id : steps.find((step) => step.talk)?.talk
     if (talk) {
       event.talk = talk

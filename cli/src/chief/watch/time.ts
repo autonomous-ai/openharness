@@ -3,6 +3,33 @@ import type { Brief, Took } from './protocol.js'
 
 const sum = (parts: ReadonlyArray<{ ms: number }>): number => parts.reduce((all, one) => all + one.ms, 0)
 
+/** The words of the person that [said] answers, and each time the model was asked on the way. */
+export function answerOf(said: Brief, brief: (id: string) => Brief | undefined): { heard?: Brief; talks: Brief[] } {
+  const talks: Brief[] = []
+  let at: Brief | undefined = said
+  for (let hops = 0; at && at.kind !== 'heard' && hops < 10; hops += 1) {
+    const from: Brief[] = (at.from ?? []).flatMap((id) => brief(id) ?? [])
+    at = from.find((one) => one.kind === 'talk') ?? from.find((one) => one.kind === 'heard')
+    if (at?.kind === 'talk') talks.unshift(at)
+  }
+  return { ...(at?.words !== undefined ? { heard: at } : {}), talks }
+}
+
+export function tookFrom(said: Brief, brief: (id: string) => Brief | undefined): Took | null {
+  const { heard, talks } = answerOf(said, brief)
+  return heard ? tookOf(heard, talks, said) : null
+}
+
+type Part = 'heard' | 'thought' | 'voice'
+const PARTS = new Map<string, Part>([['Your words made out', 'heard'], ['Its voice made', 'voice'], ['Sent to the Pro', 'voice']])
+/** The same in three parts, which are all of the person's wait. Undefined for a step from before its voice was timed. */
+export function partsOf(took: Took | null): Record<Part, number> | undefined {
+  if (!took || took.without) return undefined
+  const all = { heard: 0, thought: 0, voice: 0 }
+  for (const { what, ms } of took.parts) all[PARTS.get(what) ?? 'thought'] += ms
+  return all
+}
+
 /** [talks]: each time the model was asked on the way. Null while Chief has not begun to say it. */
 export function tookOf(heard: Brief, talks: Brief[], said: Brief): Took | null {
   const [first, ...rest] = heard.spent ?? []

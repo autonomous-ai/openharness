@@ -48,7 +48,7 @@ describe.skipIf(!path)('the page', () => {
     // Side by side, not under one another.
     expect(await page.run(`new Set([...document.querySelectorAll('${loud} > .row > .cell')].map((one) => one.getBoundingClientRect().top)).size`)).toBe(1)
     // The headings stand over them.
-    expect(await page.run(`[...document.querySelectorAll('#heads span')].slice(1).map((one, i) => Math.round(one.getBoundingClientRect().left - document.querySelectorAll('${loud} > .row > .cell')[i].getBoundingClientRect().left)).join()`)).toBe('0,0,0')
+    await page.until(`[...document.querySelectorAll('#heads span')].slice(1).map((one, i) => Math.round(one.getBoundingClientRect().left - document.querySelectorAll('${loud} > .row > .cell')[i].getBoundingClientRect().left)).join() === '0,0,0'`)
     await page.click('#which button', 'What reached you')
     await page.until("document.querySelector('.event') && !document.querySelector('.event.quiet')")
     await all()
@@ -99,7 +99,8 @@ describe.skipIf(!path)('the page', () => {
 
   it('shows what was said apart from what was thought, without its tone, and nothing of a pause that was dropped', async () => {
     const [quick, slow] = [made.steps.find((step) => step.in === 'Are you online?')!.id, made.steps.find((step) => step.in?.startsWith('What is going on with the French'))!.id]
-    expect(await columns(quick)).toEqual([expect.stringMatching(/^You\n+“Are you online\?”/), expect.stringMatching(/^They ask whether I run\./), expect.stringMatching(/^Said\n+“I am, and all twenty four agents answer\.”$/)])
+    expect(await columns(quick)).toEqual([expect.stringMatching(/^You\n+“Are you online\?”/), expect.stringMatching(/^They ask whether I run\./), expect.stringMatching(/^Said\n+“I am, and all twenty four agents answer\.”\n+heard 0\.5 s\s+·\s+thought \d\.\d s\s+·\s+voice 0\.8 s$/)])
+    expect((await columns(quick))[1]).toBe('They ask whether I run.')
     expect(await text('#stream')).not.toMatch(/<say>|\[cheerful\]|Dropped/)
     await page.click(`${is(slow)} .time`)
     await page.until(`document.querySelector('${is(slow)} .whole .judge')`)
@@ -107,6 +108,21 @@ describe.skipIf(!path)('the page', () => {
     expect(whole).toMatch(/It came to this[\s\S]*Nobody has said yet\. Shall I ask docs links\?[\s\S]*Every word it thought/)
     expect(whole).toMatch(/6\.8 s from your last word to its first[\s\S]*To the model's first word\s+4\.3 s[\s\S]*Its voice made\s+0\.6 s/)
     await page.key('Escape')
+  })
+
+  it('says at its top that you just talked, and a click goes to its rows, from wherever the page is', async () => {
+    append({ id: 'just', at: at(30_000), kind: 'conversation', title: 'They began to talk', began: 'person' },
+      { id: 'just-h', at: at(29_000), kind: 'heard', title: 'They said: tell docs links to go on', in: 'tell docs links to go on', ms: 900, talk: 'just' },
+      { id: 'just-x', at: at(28_000), kind: 'sent', title: 'Sent to docs links', in: 'Go on.', agent: 'agent-4', from: ['just-h'], talk: 'just', ms: 5 },
+      { id: 'just-h2', at: at(20_000), kind: 'heard', title: 'They said: thank you', in: 'thank you', ms: 900, talk: 'just' })
+    await page.until("/^You talked with Chief at \\d\\d:\\d\\d: 2 turns, 1 sent\\.$/.test(document.querySelector('#now .talked')?.innerText)")
+    await page.click('#marks')
+    await page.until("!document.querySelector('.event')")
+    await page.click('#now .talked button')
+    await page.until("(() => { const one = document.querySelector('[data-talk=just]')?.getBoundingClientRect(), top = document.querySelector('#stream').getBoundingClientRect(); return one && one.top >= top.top - 2 && one.top < top.bottom })()")
+    append({ id: 'just', ended: 'silence', ms: 29_000 })
+    await reads('just-h2', /It ended: nobody spoke for 20 s\./)
+    await all()
   })
 
   it('draws one line down a talk: who began it and why, its rows together, and how it ended', async () => {
@@ -219,6 +235,11 @@ describe.skipIf(!path)('the page', () => {
     await page.run("(() => { const one = document.querySelector('#words'); one.value = 'quagga'; one.dispatchEvent(new Event('input')) })()")
     await page.click('.empty .link', 'Show everything')
     await page.until("document.querySelectorAll('.event').length > 20 && document.querySelector('#words').value === ''")
+    // Left before it looked: what they open next stays open.
+    await page.run(`(() => { const one = document.querySelector('#words'); one.value = 'q'; one.dispatchEvent(new Event('input')); document.querySelector('#which button').click(); document.querySelector('.event .time').click(); setTimeout(() => { window.looked = true }, 600) })()`)
+    await page.until("window.looked && document.querySelector('.whole .judge')")
+    await page.key('Escape')
+    await page.until("!document.querySelector('.whole') && location.hash === ''")
   })
 
   it('never runs what an agent wrote', async () => {

@@ -302,6 +302,9 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
 - **A thought is seen as it is written** (`live.ts`): the page's side opens a door on 127.0.0.1 and leaves its port and key in
   `watching/` while a page is open; Chief looks there as it asks the model, and tells the last 600 letters four times a second
   at most, in memory alone, once each has shown that it has the key. With nobody watching it asks the model as ever.
+- **Right after a talk** the page's top names it for two minutes, `You talked with Chief at 13:20: 4 turns, 2 sent.`, and a click goes to
+  its rows. Each turn ends with where the person's wait went, `heard 0.3 s · thought 2.1 s · voice 0.3 s`: `thought` is all from
+  their words made out to its first word. A part that took more than twice the middle of their last 50 answers, and 0.3 s more, stands out.
 - **When the model is slow** the page says so at its top, and Chief's log once as it begins and as it ends (`pace.ts`): the last ten
   calls, letter for letter, take 2.5 times the middle of that kind of call that day. It says that the model does not answer once
   three calls of two steps in a row had none. What was slow is no part of what is usual.
