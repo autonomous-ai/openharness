@@ -208,6 +208,19 @@ export function openSession(options: SessionOptions): Session {
   let closed = false
   let missing = false
 
+  /** Those told to end that have not yet. One that is stuck hears no SIGTERM. */
+  const ending = new Set<Promise<void>>()
+  const end = (child: ChildProcess): void => {
+    if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return
+    const ended = new Promise<void>((done) => {
+      const kill = setTimeout(() => child.kill('SIGKILL'), CLOSE_MS)
+      child.once('exit', () => { clearTimeout(kill); done() })
+      child.stdin?.end()
+      child.kill()
+    }).finally(() => { ending.delete(ended) })
+    ending.add(ended)
+  }
+
   const write = (to: Claude, line: unknown): void => { to.child.stdin?.write(`${JSON.stringify(line)}\n`) }
 
   const start = (): boolean => {
@@ -263,7 +276,7 @@ export function openSession(options: SessionOptions): Session {
   const replace = (): void => {
     const old = claude
     claude = null
-    old?.child.kill()
+    if (old) end(old.child)
     start()
     onFresh?.()
   }
@@ -409,15 +422,9 @@ export function openSession(options: SessionOptions): Session {
       clearTimeout(stuck)
       turn?.settle('closed')
       for (const asked of waiting.splice(0)) asked.settle('closed')
-      const child = claude?.child
+      if (claude) end(claude.child)
       claude = null
-      if (!child || child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return
-      await new Promise<void>((done) => {
-        const kill = setTimeout(() => child.kill('SIGKILL'), CLOSE_MS)
-        child.once('exit', () => { clearTimeout(kill); done() })
-        child.stdin?.end()
-        child.kill()
-      })
+      await Promise.all(ending)
     },
   }
 }
