@@ -244,12 +244,14 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
       expect(text).not.toMatch(/^Sent/)
       expect(it.pro.greens).toBe(0)
     } finally { for (const pid of asleep) signal(pid, 'SIGCONT') }
-    await until('the agent to be asked again, or to have had it', () => it.pro.waiting === 1 || it.allGiven(far, second).some((words) => words.includes(YES)) || null, 90_000, 200)
-    if (!it.allGiven(far, second).some((words) => words.includes(YES))) {
+    // Awake again, it takes a moment to be reached. The person says it until it is said to be sent, and no more.
+    for (let tries = 0; !it.pro.greens; tries++) {
+      expect(tries, 'times it was said to a computer that is awake').toBeLessThan(12)
+      await new Promise((done) => setTimeout(done, 5_000))
       await hear(it)
       since = it.pro.heard.length
       it.tell(YES)
-      await it.given(far, YES, second, 90_000)
+      await it.pro.says(since, 60_000)
     }
     await it.pro.light(0, 90_000)
     await new Promise((done) => setTimeout(done, 3_000))

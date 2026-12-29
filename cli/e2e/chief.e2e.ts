@@ -148,7 +148,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     story.hears.unshift({ when: /^/, answer: [claim] })
     try {
       since = world.pro.heard.length
-      world.tell('Yeah let us do that one then.')
+      world.tell('The night one sounds about ready, I guess.')
       const heard = await world.pro.says(since)
       expect(heard.text).not.toContain(claim.replace(/[.]$/, ''))
       expect(world.allGiven(site)).toHaveLength(given)

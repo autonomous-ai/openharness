@@ -187,7 +187,8 @@ export class ChiefPro {
       this.refused.push({ id: id as number, why })
       this.dial.send({ t: 'chief.ack', id: id as number, offset: -1 })
     }
-    if (this.clip) return refuse('already speaking')
+    // One that is still landing gives way to the next; one that is being said does not (firmware/main/app/pro_app.c).
+    if (this.clip?.landed) return refuse('already speaking')
     if (this.recording) return refuse('the person is talking')
     if (answer && !this.thinking) return refuse('an answer to nothing')
     if (this.quiet && !answer && this.thinking !== 'touch') return refuse('quiet')
