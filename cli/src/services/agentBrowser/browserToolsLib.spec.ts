@@ -289,7 +289,7 @@ function chrome(ids: string[], front = ids[0]!) {
       /** Holds every answer of its session until it settles. */
       gate: Promise.resolve() as Promise<unknown>,
       /** Playwright's page: it says 'close' once, when the tab closes. */
-      page: Object.assign(new EventEmitter(), { id }),
+      page: Object.assign(new EventEmitter(), { id, isClosed: () => false }),
       session: {
         send: async (method: string, params: Record<string, unknown> = {}) => {
           tab.sent.push(method)
@@ -436,8 +436,90 @@ describe('typeWithin', () => {
     })
     await expect(retried(failing.tabs[0]!.page)).rejects.toThrow('Target closed')
     fails = false
-    await expect(retried(failing.tabs[0]!.page)).resolves.toBe(failing.tabs[0]!.session)
+    await expect(retried(failing.tabs[0]!.page)).resolves.toBeDefined()
+    expect(failing.opens).toBe(1)
     expect(failing.tabs[0]!.page.listenerCount('close')).toBe(1)
+  })
+
+  /** A tab as keptSessions sees it, and sessions it can open: each says which it is through what it was sent. */
+  function keeping() {
+    const page = Object.assign(new EventEmitter(), { isClosed: () => false })
+    const made: { send: ReturnType<typeof vi.fn>; detach: ReturnType<typeof vi.fn> }[] = []
+    const make = () => {
+      const session = { send: vi.fn(async (_method: string) => made.indexOf(session)), detach: vi.fn(async () => {}) }
+      made.push(session)
+      return session
+    }
+    return { page, made, make }
+  }
+
+  it('a page already closed is never cached: refused, with nothing opened and no listener', async () => {
+    const { page, make } = keeping()
+    const open = vi.fn(async () => make())
+    page.isClosed = () => true
+    await expect(keptSessions(open)(page)).rejects.toThrow()
+    expect(open).not.toHaveBeenCalled()
+    expect(page.listenerCount('close')).toBe(0)
+  })
+
+  // Opening alone may hang on a busy Chrome: a text bounds each look, and the next one asks anew.
+  it('an open that does not settle in 200 ms is dropped; one that opens late is kept only while none was opened since', async () => {
+    vi.useFakeTimers()
+    const outcome = (asked: Promise<unknown>) => {
+      const seen: { value?: string } = {}
+      asked.then(() => { seen.value = 'opened' }, (error: Error) => { seen.value = error.message })
+      return seen
+    }
+    const { page, make } = keeping()
+    const opened: (() => void)[] = []
+    const open = vi.fn(() => new Promise<ReturnType<typeof make>>((done) => { opened.push(() => done(make())) }))
+    const sessionOf = keptSessions(open)
+    const slow = outcome(sessionOf(page))
+    await vi.advanceTimersByTimeAsync(199)
+    expect(slow.value).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(slow.value).toMatch(/timed out/)
+    opened[0]!()
+    await vi.advanceTimersByTimeAsync(0)
+    // Late, into an empty entry: kept, and the next ask opens nothing.
+    await expect((await sessionOf(page)).send('m')).resolves.toBe(0)
+    expect(open).toHaveBeenCalledTimes(1)
+
+    const other = keeping()
+    const opens: (() => void)[] = []
+    const opening = vi.fn(() => new Promise<ReturnType<typeof other.make>>((done) => { opens.push(() => done(other.make())) }))
+    const kept = keptSessions(opening)
+    const first = outcome(kept(other.page))
+    await vi.advanceTimersByTimeAsync(200)
+    expect(first.value).toMatch(/timed out/)
+    const second = kept(other.page)
+    opens[1]!()
+    await expect((await second).send('m')).resolves.toBe(0)
+    // The first opens after the second: left alone, neither kept nor detached.
+    opens[0]!()
+    await vi.advanceTimersByTimeAsync(0)
+    await expect((await kept(other.page)).send('m')).resolves.toBe(0)
+    expect(opening).toHaveBeenCalledTimes(2)
+    expect(other.made.map(session => session.detach.mock.calls.length)).toEqual([0, 0])
+  })
+
+  // Chrome can detach a session under a live tab (a prerendered page swapped in): its sends reject from then on.
+  it('a session whose send rejects is dropped, never detached, and the next ask opens a fresh one', async () => {
+    const { page, made, make } = keeping()
+    const open = vi.fn(async () => make())
+    const sessionOf = keptSessions(open)
+    const first = await sessionOf(page)
+    made[0]!.send.mockRejectedValueOnce(new Error('Target closed'))
+    await expect(first.send('m')).rejects.toThrow('Target closed')
+    await expect((await sessionOf(page)).send('m')).resolves.toBe(1)
+    expect(open).toHaveBeenCalledTimes(2)
+    expect(made[0]!.detach).not.toHaveBeenCalled()
+    // A rejection on the dropped one leaves the fresh one be.
+    made[0]!.send.mockRejectedValueOnce(new Error('Target closed'))
+    await expect(first.send('m')).rejects.toThrow('Target closed')
+    await expect((await sessionOf(page)).send('m')).resolves.toBe(1)
+    expect(open).toHaveBeenCalledTimes(2)
+    expect(page.listenerCount('close')).toBe(1)
   })
 
   // Kept for as long as the tool server lives, the sessions are no more than the tabs a text may look at.
