@@ -623,6 +623,24 @@ describe('the lists, and a Pro whose USB takes no burst', () => {
     expect(listed(port)).toEqual(['machines.begin', 'machine', 'machines.end', 'swarms', 'agents.begin', 'agent', 'agent', 'agent', 'agent', 'agents.end', 'notif.replace'])
   })
 
+  it('nor does an agent\'s line go into a talk, read every few seconds while it works', async () => {
+    const activityText = vi.fn(async () => 'Reading notes.md')
+    const { port, session } = await shown({ activityText } as Partial<CableHost>)
+    await session.focusAgent('a1')
+    session['desiredFocus'] = 'a1'
+    port.sent.length = 0
+    activityText.mockClear()
+    port.say({ t: 'chief.control', op: 'talk' })
+    await settle()
+    await session['refreshFocusedActivity']()
+    await session.turnStep('a1', 'Read · notes.md')
+    expect([activityText.mock.calls.length, port.sent.filter(({ t }) => String(t).startsWith('turn.'))]).toEqual([0, []])
+    port.say({ t: 'chief.control', op: 'over', by: 'silence' })
+    await settle()
+    await session['refreshFocusedActivity']()
+    expect(port.sent.filter(({ t }) => String(t).startsWith('turn.')).map(({ t }) => t)).toEqual(['turn.started', 'turn.activity'])
+  })
+
   it('go after a talk as far as they were lost in it; where the Pro names nothing, a ping has it see what is missing', async () => {
     const { port, session } = await shown()
     await session.syncSwarms(true)

@@ -5040,7 +5040,7 @@ export class CableSession {
     const agentId = this.desiredFocus
     const link = this.link
     const now = Date.now()
-    if (this.stopped || !this.isConnected || !agentId || !this.canReadActivity()
+    if (this.stopped || !this.isConnected || this.chief?.talks || !agentId || !this.canReadActivity()
         || this.activityRefreshPending || this.activityReads.has(agentId)
         || now - (this.activityEndedAt.get(agentId) ?? -Infinity) < 3_000
         || (this.activityRefreshAgent === agentId && now - this.activityRefreshAt < 3_000)) return
