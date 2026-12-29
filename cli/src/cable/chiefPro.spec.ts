@@ -1456,6 +1456,18 @@ describe('a room that is never quiet', () => {
     expect(pro.sentOf('chief.heard')).toHaveLength(4)
   })
 
+  it('and none of its words is sure then: no ear says that they are silent', () => {
+    const { lines, pro } = begun()
+    known(pro, 'Yes.', 2, true)
+    known(pro, 'Yes.', 3, true)
+    expect(guesses(lines)).toEqual(['Yes.'])
+    pro.thinking = true
+    pro.pro.recorded(true)
+    expect(pro.pro.ended()).toBeUndefined()
+    pro.pro.heard('Yes. But not Europe.', 300)
+    expect(lines.flatMap((line) => 'heard' in line ? [line.heard.text] : [])).toEqual(['Yes. But not Europe.'])
+  })
+
   it('a second later when their voice is in it again by then: a word may be on its way', async () => {
     const { lines, pro } = begun()
     known(pro, 'Sure.', 2)
@@ -1525,11 +1537,14 @@ describe('a room that is never quiet', () => {
     lines.length = 0
     known(back, 'Take the lower one.', 3)
     expect(guesses(lines)).toEqual(['Take the lower one.'])
-    await answered(back, desk, lines, 'Take the lower one.')
+    // A pause now and then, and the next voice: as loud as before.
     back.control('pause')
     back.control('resume')
-    lines.length = 0
-    known(back, 'And tell them today.', 3)
+    known(back, 'Take the lower one. Today.', 4)
+    expect(guesses(lines)).toEqual(['Take the lower one.', 'Take the lower one. Today.'])
+    // A whole recording that a pause ended.
+    await answered(back, desk, lines, 'Take the lower one. Today.')
+    known(back, 'And tell them.', 3)
     expect(guesses(lines)).toEqual([])
   })
 })
@@ -1747,10 +1762,11 @@ describe('a pause in what they say to Chief', () => {
     more.desk.say(clip({ answers: id }))
     await settled()
     more.pro.control('resume')
+    more.pro.words = { text: 'Yes but not Europe', behindMs: 450, listenedMs: 0, isFinal: false, unsure: [] }
+    more.pro.pro.listened()
     await settled()
     expect(more.lines.slice(-2)).toEqual([{ said: { id: 7, ok: false } }, { speaking: true }])
     expect(more.desk.say(clip({ id: 8, answers: id }))).toBe(false)
-    more.pro.words = { text: 'Yes but not Europe', behindMs: 450, listenedMs: 0, isFinal: false, unsure: [] }
     more.pro.control('pause')
     expect(perhaps(more.lines).map(({ text }) => text)).toEqual(['Yes', 'Yes but not Europe'])
     ends(more.pro, 'Yes, but not Europe yet.')
@@ -1762,6 +1778,38 @@ describe('a pause in what they say to Chief', () => {
     early.lines.length = 0
     early.pro.control('resume')
     expect(early.lines).toEqual([])
+  })
+
+  // The Pro says that they speak on when it was somebody at another desk: what Chief had begun was dropped, and it thought anew.
+  it('that a voice in the room ends takes nothing from what was begun, and its words are sure no more: the last look tells', async () => {
+    const { desk, lines, pro } = paused('Yes.', { isFinal: true })
+    const { id } = perhaps(lines)[0]!
+    expect(desk.say(clip({ answers: id }))).toBe(true)
+    await settled()
+    pro.control('resume')
+    pro.pro.listened()
+    expect(said(lines)).toEqual([])
+    const known = ends(pro)
+    expect([known, heard(lines)]).toEqual([undefined, []])
+    pro.pro.heard('Yes.', 300, known)
+    await settled()
+    expect([heard(lines).length, said(lines)]).toEqual([1, [{ said: { id: 7, ok: true } }]])
+  })
+
+  it('has sure words only where every sound before it was listened to: "yes" may go on "but not Europe"', async () => {
+    const { desk, lines, pro } = paused('Yes.', { isFinal: true })
+    desk.say(clip({ answers: perhaps(lines)[0]!.id }))
+    await settled()
+    pro.control('resume')
+    // The next pause, with what they said before it still on its way.
+    pro.words = { text: 'Yes.', behindMs: 900, listenedMs: 0, isFinal: true, unsure: [] }
+    pro.control('pause')
+    const known = ends(pro)
+    expect([known, heard(lines)]).toEqual([undefined, []])
+    pro.pro.heard('Yes. But not Europe.', 300, known)
+    await settled()
+    expect(heard(lines).map(({ text }) => text)).toEqual(['Yes. But not Europe.'])
+    expect(said(lines)).toEqual([{ said: { id: 7, ok: false } }])
   })
 
   it('is told once every word before it is there, and no sooner', async () => {
@@ -1785,6 +1833,15 @@ describe('a pause in what they say to Chief', () => {
     other.words = { text: 'What', behindMs: 0, listenedMs: 0, isFinal: true, unsure: [] }
     other.pro.listened()
     expect(perhaps(talking.lines)).toEqual([])
+  })
+
+  // In an office the Pro hears the pause a second late, and the recognizer says nothing more once it has closed a sentence.
+  it('is thought about where the recognizer has closed a whole sentence, though it may have listened no further; sure it is not', () => {
+    const { lines, pro } = paused('Sure. What is the issue?', { behind: 900, isFinal: true })
+    expect(perhaps(lines).map(({ text }) => text)).toEqual(['Sure. What is the issue?'])
+    expect(ends(pro)).toBeUndefined()
+    expect(perhaps(paused('Sure. What is', { behind: 900, isFinal: true }).lines)).toEqual([])
+    expect(perhaps(paused('Sure.', { behind: 900 }).lines)).toEqual([])
   })
 
   it('in a note that is taken back, or on a Pro that goes, comes to nothing', async () => {
