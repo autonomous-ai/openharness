@@ -118,7 +118,9 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   return joined
 }
 
-interface Waiting { text: string; held: Uint8Array[]; heldBytes: number; asked: boolean }
+/** A message held behind a text, with when it came: a held text's wait counts from then. */
+interface Held { message: Uint8Array; at: number }
+interface Waiting { text: string; held: Held[]; heldBytes: number; asked: boolean }
 
 export class RfbShaper {
   private profile: StreamProfile
@@ -209,9 +211,9 @@ export class RfbShaper {
     this.pending = this.pending.slice(at)
   }
 
-  private handle(message: Uint8Array): void {
-    if (this.waiting) return this.hold(message)
-    if (message[0] === TEXT) return this.text(message)
+  private handle(message: Uint8Array, at = this.now()): void {
+    if (this.waiting) return this.hold({ message, at })
+    if (message[0] === TEXT) return this.text(message, at)
     if (message[0] === 2) {
       const view = new DataView(message.buffer, message.byteOffset, message.byteLength)
       const encodings: number[] = []
@@ -236,8 +238,8 @@ export class RfbShaper {
     if (pointer) this.buttons = message[1]
   }
 
-  /** Hands the text on and holds what follows until it is typed, or sent as keys. */
-  private text(message: Uint8Array): void {
+  /** Hands the text on and holds what follows until it is typed, or sent as keys. `at`: when it came. */
+  private text(message: Uint8Array, at: number): void {
     let text: string
     try {
       text = new TextDecoder('utf-8', { fatal: true }).decode(message.subarray(4))
@@ -248,7 +250,10 @@ export class RfbShaper {
     this.waiting = waiting
     // Whatever answers first ends the wait; a later answer finds it over and does nothing.
     const done = (outcome: TextOutcome) => { if (this.waiting === waiting) this.release(outcome) }
-    this.schedule(TEXT_WAIT_MS, () => done(waiting.asked ? 'unknown' : 'refused'))
+    const left = at + TEXT_WAIT_MS - this.now()
+    // Its time ran out while it waited behind another text: never asked, so it goes as keys.
+    if (left <= 0) return done('refused')
+    this.schedule(left, () => done(waiting.asked ? 'unknown' : 'refused'))
     const ask = () => {
       if (this.waiting !== waiting) return
       let asked: Promise<TextOutcome>
@@ -266,10 +271,10 @@ export class RfbShaper {
     else ask()
   }
 
-  private hold(message: Uint8Array): void {
+  private hold(held: Held): void {
     const waiting = this.waiting!
-    waiting.held.push(message)
-    waiting.heldBytes += message.length
+    waiting.held.push(held)
+    waiting.heldBytes += held.message.length
     if (waiting.held.length > HELD_MESSAGES_MAX || waiting.heldBytes > HELD_BYTES_MAX) this.release(waiting.asked ? 'unknown' : 'refused')
   }
 
@@ -288,12 +293,12 @@ export class RfbShaper {
       this.keyAt = this.now()
     }
     for (let next = held.shift(); next && !this.closed; next = held.shift()) {
-      this.handle(next)
+      this.handle(next.message, next.at)
       // handle() may have started another wait: TypeScript cannot see it.
       const again = this.waiting as Waiting | undefined
       if (again) {
         again.held.push(...held)
-        again.heldBytes += held.reduce((sum, message) => sum + message.length, 0)
+        again.heldBytes += held.reduce((sum, rest) => sum + rest.message.length, 0)
         return
       }
     }
