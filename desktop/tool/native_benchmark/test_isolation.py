@@ -131,7 +131,7 @@ class IsolationTests(unittest.TestCase):
         install = '    ConnectedResourceHost.install(window: self, messenger: flutterViewController.engine.binaryMessenger)\n'
         self.assertEqual(code.count(install), 1)
         self.assertIn(install + '    super.awakeFromNib()', code)
-        self.assertIn('    ConnectedResourceHost.validateEnvironment()\n    let flutterViewController = FlutterViewController()',
+        self.assertIn('    ConnectedResourceHost.validateEnvironment()\n    let flutterViewController = HarnessFlutterViewController()',
                       code)
         self.assertTrue(code.startswith(window[:window.index('    let flutterViewController')]))
 
@@ -147,7 +147,7 @@ class IsolationTests(unittest.TestCase):
     def test_changed_insertion_points_fail_closed(self):
         window = (RUNNER / 'MainFlutterWindow.swift').read_text()
         for broken in (window.replace('    super.awakeFromNib()', ''),
-                       window.replace('    let flutterViewController = FlutterViewController()', '')):
+                       window.replace('    let flutterViewController = HarnessFlutterViewController()', '')):
             with self.subTest(), self.assertRaises(RuntimeError):
                 native_host_code(broken, connected=True, tool=TOOL)
 

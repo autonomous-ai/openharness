@@ -570,6 +570,58 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   }
 }
 
+/// Where a key goes that a page left unhandled while it holds the keyboard.
+enum PageKeyRoute: Equatable {
+  /// To Flutter, as every key goes while Flutter's own input has the keyboard.
+  case flutter
+  /// To the page, as the Edit menu's item would send it; those items have no key of their own.
+  case page(Selector)
+  /// Nowhere: Flutter would hand it to the terminal or box that still has its focus (#6414).
+  case drop
+
+  private static let editKeys: [String: Selector] = [
+    "c": #selector(NSText.copy(_:)), "x": #selector(NSText.cut(_:)),
+    "v": #selector(NSText.paste(_:)), "a": #selector(NSText.selectAll(_:)),
+  ]
+
+  /// Only Cmd with a character key reaches Flutter, for Harness's own shortcuts: those type
+  /// nothing. Letters, Enter, Esc, arrows and Ctrl chords would type into the terminal.
+  static func of(_ event: NSEvent, holder: NSResponder?) -> PageKeyRoute {
+    guard MainFlutterWindow.pageHolds(holder) else { return .flutter }
+    let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
+    guard mods.contains(.command), !mods.contains(.control), event.specialKey == nil else { return .drop }
+    if mods == .command, let edit = editKeys[event.charactersIgnoringModifiers?.lowercased() ?? ""] {
+      return .page(edit)
+    }
+    return .flutter
+  }
+}
+
+/// Keys a page leaves unhandled climb the responder chain to here (#6414).
+final class HarnessFlutterViewController: FlutterViewController {
+  /// Keys whose press Flutter got, so it gets their release too and none sticks.
+  private var pressed = Set<UInt16>()
+
+  override func keyDown(with event: NSEvent) {
+    switch PageKeyRoute.of(event, holder: view.window?.firstResponder) {
+    case .flutter:
+      pressed.insert(event.keyCode)
+      super.keyDown(with: event)
+    case .page(let action):
+      NSApp.sendAction(action, to: nil, from: self)
+    case .drop:
+      break
+    }
+  }
+
+  override func keyUp(with event: NSEvent) {
+    let flutters = pressed.remove(event.keyCode) != nil
+    if flutters || !MainFlutterWindow.pageHolds(view.window?.firstResponder) {
+      super.keyUp(with: event)
+    }
+  }
+}
+
 /// The app menu, named Tim, in the order people act on it: what they came to do
 /// first, then keeping it current, and About — which holds nothing to act on —
 /// last of those; then the system's own rows.
@@ -688,58 +740,6 @@ enum ClipboardPicture {
 
 /// Pass a retargeted Edit command on only when its original target can act.
 /// AppKit validates the menu's new action, so ask again about copy: or paste:.
-/// Where a key goes that a page left unhandled while it holds the keyboard.
-enum PageKeyRoute: Equatable {
-  /// To Flutter, as every key goes while Flutter's own input has the keyboard.
-  case flutter
-  /// To the page, as the Edit menu's item would send it; those items have no key of their own.
-  case page(Selector)
-  /// Nowhere: Flutter would hand it to the terminal or box that still has its focus (#6414).
-  case drop
-
-  private static let editKeys: [String: Selector] = [
-    "c": #selector(NSText.copy(_:)), "x": #selector(NSText.cut(_:)),
-    "v": #selector(NSText.paste(_:)), "a": #selector(NSText.selectAll(_:)),
-  ]
-
-  /// Only Cmd with a character key reaches Flutter, for Harness's own shortcuts: those type
-  /// nothing. Letters, Enter, Esc, arrows and Ctrl chords would type into the terminal.
-  static func of(_ event: NSEvent, holder: NSResponder?) -> PageKeyRoute {
-    guard MainFlutterWindow.pageHolds(holder) else { return .flutter }
-    let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
-    guard mods.contains(.command), !mods.contains(.control), event.specialKey == nil else { return .drop }
-    if mods == .command, let edit = editKeys[event.charactersIgnoringModifiers?.lowercased() ?? ""] {
-      return .page(edit)
-    }
-    return .flutter
-  }
-}
-
-/// Keys a page leaves unhandled climb the responder chain to here (#6414).
-final class HarnessFlutterViewController: FlutterViewController {
-  /// Keys whose press Flutter got, so it gets their release too and none sticks.
-  private var pressed = Set<UInt16>()
-
-  override func keyDown(with event: NSEvent) {
-    switch PageKeyRoute.of(event, holder: view.window?.firstResponder) {
-    case .flutter:
-      pressed.insert(event.keyCode)
-      super.keyDown(with: event)
-    case .page(let action):
-      NSApp.sendAction(action, to: nil, from: self)
-    case .drop:
-      break
-    }
-  }
-
-  override func keyUp(with event: NSEvent) {
-    let flutters = pressed.remove(event.keyCode) != nil
-    if flutters || !MainFlutterWindow.pageHolds(view.window?.firstResponder) {
-      super.keyUp(with: event)
-    }
-  }
-}
-
 enum MenuBarEdit {
   /// `target` nil is the first responder's chain, as for `NSApp.sendAction`.
   static func send(to target: Any? = nil, from sender: Any?, action: String = "copy:") {
