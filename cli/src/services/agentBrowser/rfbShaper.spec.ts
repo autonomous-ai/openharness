@@ -519,6 +519,11 @@ describe('RfbShaper', () => {
           [keyEvent(1, alt), keyEvent(0, alt)], // Alt alone, the menu
           ...[0x44, 0x50, 0x4d].map(letter => [keyEvent(1, ctrl), keyEvent(1, shift), ...keysOf([letter]), keyEvent(0, shift), keyEvent(0, ctrl)]), // Ctrl+Shift+D, P, M
           ...[0x41, 0x42, 0x44, 0x49, 0x4e, 0x52].map(letter => [keyEvent(1, alt), keyEvent(1, shift), ...keysOf([letter]), keyEvent(0, shift), keyEvent(0, alt)]), // Alt+Shift+A, B, D, I, N, R
+          // A key of another script or Latin-1 that Chrome reads by its place: on a Russian layout Ctrl+д is Ctrl+L.
+          [keyEvent(1, ctrl), ...keysOf([0x6c4]), keyEvent(0, ctrl)], // Ctrl+д
+          [keyEvent(1, alt), ...keysOf([0x6d7]), keyEvent(0, alt)], // Alt+в
+          [keyEvent(1, ctrl), ...keysOf([0xe9]), keyEvent(0, ctrl)], // Ctrl+é
+          [keyEvent(1, ctrl), keyEvent(1, shift), ...keysOf([0x7e1]), keyEvent(0, shift), keyEvent(0, ctrl)], // Ctrl+Shift+α
         ]
         for (const chord of chords) {
           const r = pressed()
@@ -538,6 +543,10 @@ describe('RfbShaper', () => {
         r.push(keyEvent(1, 0xffe9), ...keysOf([0xff51]), keyEvent(0, 0xffe9))
         // Shift, BackSpace, Delete, the arrows, Home, End, Page Up and Down, Escape and plain letters.
         r.push(...keysOf([0xffe1, 0xff08, 0xffff, 0xff51, 0xff52, 0xff53, 0xff54, 0xff50, 0xff57, 0xff55, 0xff56, 0xff1b, 0x61]))
+        // Ctrl with an edit key or ASCII sign: Chrome reads those by their keysym, and none leaves the page.
+        for (const sym of [0xff08, 0xff51, 0xff53, 0xff0d, 0x2d, 0x3d, 0x2f]) r.push(keyEvent(1, ctrl), ...keysOf([sym]), keyEvent(0, ctrl))
+        // Another script typed plainly, or with Shift.
+        r.push(...keysOf([0x6c4]), keyEvent(1, 0xffe1), ...keysOf([0x6e4]), keyEvent(0, 0xffe1))
         r.push(textMessage('你'))
         expect(r.texts.map(({ at }) => at)).toEqual([{ x: 500, y: 400, tabbed: false }])
       })
