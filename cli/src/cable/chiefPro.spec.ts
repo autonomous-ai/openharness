@@ -311,13 +311,13 @@ describe('what Chief shows', () => {
     expect(pros[0]!.frames.slice(-1)).toEqual(shown(0))
   })
 
-  it('a row is one line, cut at a word to what it holds, and says by when where it is urgent', async () => {
+  it('a row is one line, cut at a word to what it holds, with since when it waits, and by when where it is urgent', async () => {
     const { desk, plug } = deskOf()
     const pro = plug()
-    desk.list([{ id: 'd1', topic: 'Giá của  cái ghế\nở châu Âu và ở Mỹ cho năm sau', agent: 'a'.repeat(90), urgent: 'by 18:00' }, { id: 'd2', topic: 'Phone prices', agent: 'desk plants', urgent: 'by 9:00 tomorrow' }])
+    desk.list([{ id: 'd1', topic: 'Giá của  cái ghế\nở châu Âu và ở Mỹ cho năm sau', agent: 'a'.repeat(90), since: 1_798_000_000, urgent: 'by 18:00' }, { id: 'd2', topic: 'Phone prices', agent: 'desk plants', urgent: 'by 9:00 tomorrow' }])
     await settled()
     const items = pro.sentOf('chief.list')[0]!.items as ChiefRow[]
-    expect(items).toEqual([{ id: 'd1', topic: 'Giá của cái ghế ở châu Âu và ở…', agent: expect.stringMatching(/^by 18:00 · a+…$/), urgent: true }, { id: 'd2', topic: 'Phone prices', agent: 'by 9:00 tomorrow · desk plants', urgent: true }])
+    expect(items).toEqual([{ id: 'd1', topic: 'Giá của cái ghế ở châu Âu và ở…', agent: expect.stringMatching(/^by 18:00 · a+…$/), since: 1_798_000_000, urgent: true }, { id: 'd2', topic: 'Phone prices', agent: 'by 9:00 tomorrow · desk plants', urgent: true }])
     for (const text of Object.values(items[0]!)) expect(Buffer.byteLength(String(text))).toBeLessThanOrEqual(48)
   })
 

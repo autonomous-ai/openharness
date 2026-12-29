@@ -13,6 +13,7 @@ enum { DEC_REST_MS = 8000 };       // untouched this long, and no talk on: the l
 
 typedef struct {
     char id[DEC_ID_MAX], topic[DEC_TEXT_MAX], agent[DEC_TEXT_MAX];
+    uint32_t since;       // when it opened, in seconds since 1970; 0 not known
     bool urgent;          // an agent stands still on it, and its time is within the hour
 } decision_t;
 
@@ -27,6 +28,7 @@ typedef struct {
     decision_t list[DEC_MAX];          // as the computer last said, in its order
     decision_row_t row[DEC_MAX + 8];   // as they stand on the glass; those that go are in both until they are gone
     uint8_t count, rows;
+    bool known;                        // a list has come: with no rows, nothing waits
     char lit[DEC_ID_MAX];              // the one that is talked about, "" none
     bool show;                         // … is not in sight yet
     int offset;                        // how far the rows are scrolled, in px
@@ -38,7 +40,7 @@ typedef struct {
     bool rested;     // nobody has touched it for DEC_REST_MS, and no talk is on
 } decisions_eye_t;
 
-// The computer's whole list. The rows follow at the next step.
+// The computer's whole list, NULL while there is none to know of. The rows follow at the next step.
 void decisions_set(decisions_t *, const decision_t *list, int count);
 // An agent took what they decided on this one: green, then it goes.
 void decisions_green(decisions_t *, const char *id, uint32_t now_ms);

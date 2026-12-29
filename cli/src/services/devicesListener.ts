@@ -1231,9 +1231,11 @@ const CHIEF_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/
 const isDecisionId = (id: unknown): id is string => typeof id === 'string' && /^[\w-]{1,24}$/.test(id)
 /** Cut to what a row holds where it is shown. */
 const isRowText = (text: unknown, max = CHIEF_ROW_TEXT_MAX): text is string => typeof text === 'string' && text.trim() !== '' && text.length <= max
+/** Seconds since 1970, as a Pro holds them. */
+const isSecond = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0 && value < 2 ** 32
 const isChiefRow = (row: unknown): row is ChiefRow => {
-  const { id, topic, agent, urgent, options } = (row ?? {}) as Record<string, unknown>
-  return isDecisionId(id) && isRowText(topic) && isRowText(agent) && (urgent === undefined || isRowText(urgent))
+  const { id, topic, agent, since, urgent, options } = (row ?? {}) as Record<string, unknown>
+  return isDecisionId(id) && isRowText(topic) && isRowText(agent) && (since === undefined || isSecond(since)) && (urgent === undefined || isRowText(urgent))
     && (options === undefined || (Array.isArray(options) && options.length <= CHIEF_OPTIONS_MAX && options.every((one) => isRowText(one, CHIEF_OPTION_MAX))))
 }
 const isChiefText = (text: unknown): text is string => typeof text === 'string' && text.trim() !== '' && text.length <= CHIEF_TEXT_MAX
@@ -1248,7 +1250,7 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay'
       perSecond,
       handle: ({ rows }) => {
         if (!Array.isArray(rows) || rows.length > CHIEF_ROWS_MAX || !rows.every(isChiefRow)) return REFUSED
-        chief.list(rows.map(({ id, topic, agent, urgent, options }) => ({ id, topic, agent, ...(urgent && { urgent }), ...(options && { options }) })))
+        chief.list(rows.map(({ id, topic, agent, since, urgent, options }) => ({ id, topic, agent, ...(since && { since }), ...(urgent && { urgent }), ...(options && { options }) })))
       },
     },
     chiefSay: {

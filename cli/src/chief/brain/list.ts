@@ -43,6 +43,6 @@ export function rowsOf(open: Decision[], reader: Pick<Reader, 'agents' | 'agent'
     const urgent = isUrgent(d, agentOf, now)
     const why = urgent ? `its agent stands still, and it has to be settled by ${stamp(d.due!)}` : standsStill(d, agentOf) ? 'its agent stands still on it' : 'its agent works on beside it'
     const agent = names.get(d.agent) ?? reader.agent(d.agent)?.name ?? ''
-    return { id: d.id, topic: topicFor(d, agent), agent, ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), why: `${why}, open since ${stamp(d.t)}` }
+    return { id: d.id, topic: topicFor(d, agent), agent, since: Math.floor(Date.parse(d.t) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), why: `${why}, open since ${stamp(d.t)}` }
   })
 }

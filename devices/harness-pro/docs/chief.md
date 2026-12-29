@@ -83,8 +83,9 @@ biggest feature"). `brain/opening.ts`:
 - To whoever did something at any of their computers within the hour. After ten minutes without a word to an agent they were
   "away", so whoever sat at their desk with other work was never called. What is said to an empty room is not lost.
 - Never while they speak, record or are in a talk, nor within 60 s of one; never quiet, asleep or with the computer locked.
-  Once in ten minutes at most, but for a time that they said, as they come back, or when an agent stands still on it with a
-  time within the hour.
+  A decision they never heard of is said as it comes, however short the last talk is ago. What they have heard of, and news, once
+  in ten minutes at most, but for a time that they said, as they come back, or when an agent stands still on it with a time
+  within the hour.
 
 **Chief reports back** (`brain/report.ts`): what came of an order that went through it, or of an answer, in one sentence:
 "Shelf is done: the new photo is up.", or "Shelf could not do it: none of the sizes fits." So nobody goes from terminal to
@@ -115,16 +116,16 @@ terminal to see.
 - All talk is on the light. A tap on a row of DECISIONS brings it, and so does Chief who begins; once the talk is over the
   glass goes back to the screen it came from, as that was. Who swipes away in the middle of a talk stays where they went: a
   small light at the top, there for a talk alone, leads back.
-- DECISIONS is a list to pick from: a row for each, its topic in two to four words, its agent under it, the most pressing
-  first. Amber is urgent, and says by when. A tap on a row: Chief says that one. Decided: it turns green and goes. Put off: it
-  goes until its time.
+- DECISIONS is a list to pick from: a row for each, its topic in two to four words, its agent under it, at the right how long
+  ago it opened ("9m", "1h", "2d"), the most pressing first. Amber is urgent, and says by when. A tap on a row: Chief says that one. Decided: it turns green and goes. Put off: it
+  goes until its time. Its title is always at the top. When nothing waits it says so: "Well done", "No outstanding decisions".
 - LIVE is the agents. A tap on a tile records a note to that agent, amber or not; it never talks with Chief, nor leaves LIVE.
 - Nothing else changes the screen but a swipe, or the side button, to the light.
 
 ## On the cable
 
 The Pro's hello says `"chief":"v5"`. A computer without Chief never sends `chief.ready`: the light is dim and
-still, a touch on it gets the small "no" movement, DECISIONS is empty, and Live works in full.
+still, a touch on it gets the small "no" movement, DECISIONS is its title alone, and Live works in full.
 
 Computer to Pro:
 
@@ -132,7 +133,7 @@ Computer to Pro:
 |---|---|
 | `chief.ready {}` | After the welcome: this computer runs Chief. Home is the light. `chief.list` and `chief.keys` follow it each time: a new session starts from nothing. |
 | `chief.gone {}` | Chief's process ended, or its voice or its model is out (`out`, [below](#at-the-devices-listener)): the light is dim and still until the next `chief.ready`, and the decisions stay as they are. A tap then, on the light or on one of them, begins no talk: `chief.control seen` comes at each, and for 10 s after it the Pro takes one `chief.say` with `answer` false and `ends`, says it, and opens no microphone (from firmware 0.1.6417). |
-| `chief.list {total, at, items:[{id, topic, agent, urgent}]}` | DECISIONS, the most pressing first, whole each time it changes: 12 rows a frame at most, `at` the place of the first of them, `total` all there are; with none one frame, `total` 0. Drawn once the last has come, and never under a finger. `id` (24 bytes at most) is the same in every list. `topic` and `agent` are cut to what a row holds, 48 bytes each at most. `urgent` only when it is, and then `agent` begins with why: "by 18:00 · desk plants". |
+| `chief.list {total, at, items:[{id, topic, agent, since, urgent}]}` | DECISIONS, the most pressing first, whole each time it changes: 12 rows a frame at most, `at` the place of the first of them, `total` all there are; with none one frame, `total` 0. Drawn once the last has come, and never under a finger. `id` (24 bytes at most) is the same in every list. `topic` and `agent` are cut to what a row holds, 48 bytes each at most. `since`: when it opened, in seconds since 1970; the Pro counts from there with its own clock, so that no list comes only because time goes by (from firmware 0.1.6418). `urgent` only when it is, and then `agent` begins with why: "by 18:00 · desk plants". |
 | `chief.say {id, answer, about, ends}` | A clip follows, spoken on whichever screen they are. `answer`: the reply to what was just said, or to a row they tapped; taken only while the light thinks. Not an answer: Chief begins a talk, refused while the person talks or touches, or has set it quiet; or it goes on in one (the next decision, or the first after `nothing`), taken while the open microphone has heard nothing yet: that recording is dropped (`voice.abort`) once the clip can begin, so the person who begins to speak before that is heard and the clip is not. `about`: the decision it is about, whose row is lit from this clip on, until a clip about another or about none, or the talk's end. The microphone opens after it, for 20 s, but for one that `ends` the talk: a goodbye. The same `id` once more, before the last frame of its sound: only `ends` is new, as that may be known with its last sentence. |
 | speech bytes, type `CABLE_TYPE_PCM` | `u32 id, u32 offset, u32 total` little-endian, then at most 4,096 bytes of 16 kHz mono PCM16, sent as the voice makes them. `total` is 0 while the length is not known; the last frame has it, and may have no sound with it. The Pro plays from 8,000 bytes (250 ms) in hand, or from the last frame if that comes first. Run dry, the clip is still on: the light thinks, a tap stops it as while it speaks, no microphone opens, and it goes on as more comes (a slow model has Chief say "One moment." first); after 25 s dry it is over, `chief.played` with `ok` false. At most 16 s a clip: a sentence that would pass them is not begun. |
 | `chief.heard {}` | Optional, in a recording to Chief that is still open: its live stream made out a word, and again each time it made out more. The Pro takes it for a voice from then on, whatever its own ear says, and the pause that ends it runs from the last, as the 20 s do. |
@@ -198,7 +199,7 @@ Chief to devices:
 
 | Message | Answer |
 |---|---|
-| `{"type":"chiefList","rows":[{"id":"d142-k3f","topic":"Phone prices","agent":"button edge","urgent":true,"options":["Take them","Ask for less"]}]}` | DECISIONS as it is now, whole, the most pressing first, 49 at most. `options`: their own words, without a yes or no before them, 8 of 100 letters at most, so that they are [heard right](#heard-right); the Pro gets none. |
+| `{"type":"chiefList","rows":[{"id":"d142-k3f","topic":"Phone prices","agent":"button edge","since":1798000000,"urgent":"by 18:00","options":["Take them","Ask for less"]}]}` | DECISIONS as it is now, whole, the most pressing first, 49 at most. `since`: when it opened, in seconds since 1970. `options`: their own words, without a yes or no before them, 8 of 100 letters at most, so that they are [heard right](#heard-right); the Pro gets none. |
 | `{"type":"chiefSay","id":7,"text":"…","answers":"<voice>","about":"d142-k3f","ends":true,"more":true}` | Whole sentences, spoken from the first on. The microphone opens after it, unless it `ends` the talk. `about`: the decision it is about, whose row is lit. With `more` the clip goes on: the next `chiefSay` under the same `id` adds to it, and the last, without `more`, may have no text; its `ends` is the one that counts. A clip that is over (cut, refused, failed) takes what was still to come with it: 409. 200 taken, and one `said` line tells what came of it all; 409 no Pro, asleep or already speaking. No `answers`: Chief begins a talk, 409 while quiet, where they were not last or while one is on at another computer, or goes on in one. With it, 409 once the person said something newer. One that comes while the Pro hears a voice, theirs or the room's, waits for the end of that recording: it is said then where no word of it shows, and is over where one does. `id` from 1 to 2147483647. |
 | `{"type":"chiefEnd","renews":true}` | Nothing is said to what was heard, and Chief listens on. `renews` when it was for Chief: 20 s anew. Without it, for what was only a sound, or for somebody else, what is left of them. |
 | `{"type":"chiefKeys","ids":["…"]}` | Live's order, the agent the person wrote to last first, on any computer: 100 at most, as a Pro holds. One spoken to from the Pro goes first at once. |

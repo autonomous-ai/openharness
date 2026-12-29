@@ -10,6 +10,7 @@ static int listed(const decisions_t *l, const char *id)
 
 void decisions_set(decisions_t *l, const decision_t *list, int count)
 {
+    l->known = list != NULL;
     l->count = 0;
     for (int i = 0; i < count && l->count < DEC_MAX; i++)
         if (listed(l, list[i].id) < 0) l->list[l->count++] = list[i];   // one twice in a list is one

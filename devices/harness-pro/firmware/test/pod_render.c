@@ -132,7 +132,7 @@ static void note(const char *screen, const char *id)
 static void decisions(const char *screen)
 {
     static const struct { const char *topic, *agent; } ROWS[] = {
-        {"Open the beta", "site"}, {"Old or new video", "docs"}, {"Price in Europe", "shop"}, {"Refund for March", "billing"},
+        {"Open the beta", "by 18:00 \u00b7 site"}, {"Old or new video", "docs"}, {"Price in Europe", "shop"}, {"Refund for March", "billing"},
         {"Release 1.4 today", "mobile"}, {"Printer contract", "legal"}, {"Name of the app", "brand"}, {"Blue or green", "site"},
         {"Old backups", "infra"}, {"Answer a review", "support"}, {"Free plan limits", "shop"}, {"Who gets access", "backend"},
         {"French or Spanish", "docs"}, {"Longer trial", "billing"}, {"New icon", "brand"}, {"Test on tablets", "mobile"},
@@ -143,6 +143,9 @@ static void decisions(const char *screen)
       VIET[] = {{"M\u1edf b\u1ea3n th\u1eed", "trang web"}, {"Gi\u00e1 b\u00e1n \u1edf ch\u00e2u \u00c2u", "c\u1eeda h\u00e0ng"},
         {"H\u1ee3p \u0111\u1ed3ng m\u00e1y in", "ph\u00e1p l\u00fd"}, {"T\u00ean c\u1ee7a \u1ee9ng d\u1ee5ng", "th\u01b0\u01a1ng hi\u1ec7u"},
         {"Tr\u1ea3 l\u1ea1i ti\u1ec1n th\u00e1ng Ba", "k\u1ebf to\u00e1n"}};
+    static const uint32_t AGES[] = {9 * 60 + 20, 25 * 60, 3700, 3 * 3600 + 900, 26 * 3600, 3 * 86400 + 900};   // the older under the newer, as it may be
+    enum { EPOCH = 1798000000 };
+    pod_model_wall(&M, EPOCH, 420, 0);
     decisions_t *l = &M.decisions;
     const bool vi = has(screen, ":viet"), big = has(screen, ":long");
     int n = has(screen, ":none") ? 0 : has(screen, ":1") ? 1 : has(screen, ":3") ? 3 : has(screen, ":6") ? 6 : has(screen, ":49") ? 49 : vi || big ? 5 : 20;
@@ -152,8 +155,10 @@ static void decisions(const char *screen)
         snprintf(d->topic, sizeof d->topic, "%s", vi ? VIET[i % 5].topic : big ? LONG[i % 5].topic : ROWS[i % 20].topic);
         snprintf(d->agent, sizeof d->agent, "%s", vi ? VIET[i % 5].agent : big ? LONG[i % 5].agent : ROWS[i % 20].agent);
         d->urgent = i == 0 && n > 1 && !has(screen, ":calm");
+        d->since = EPOCH - AGES[i % 6];
     }
     l->rows = (uint8_t)n;
+    l->known = true;
     if (has(screen, ":lit")) snprintf(l->lit, sizeof l->lit, "d1");
     if (has(screen, ":green")) l->row[1].green_ms = 1;
     if (has(screen, ":down")) l->offset = 7 * DEC_PITCH;

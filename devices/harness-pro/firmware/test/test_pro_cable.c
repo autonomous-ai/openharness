@@ -3384,10 +3384,10 @@ static void chief_list_in(void)
     chief_session();
     feed("{\"t\":\"chief.list\",\"total\":0,\"at\":0,\"items\":[]}");
     CHECK(nev == 1 && is_chief(0, "list") && !evs[0].n1 && !evs[0].n2 && !evs[0].n3);
-    feed("{\"t\":\"chief.list\",\"total\":14,\"at\":12,\"items\":[{\"id\":\"d142-k3f\",\"topic\":\"Open the beta\",\"agent\":\"site\",\"urgent\":true},{\"id\":\"123456789012345678901234\",\"topic\":\"x\"}]}");
+    feed("{\"t\":\"chief.list\",\"total\":14,\"at\":12,\"items\":[{\"id\":\"d142-k3f\",\"topic\":\"Open the beta\",\"agent\":\"site\",\"since\":1798000000,\"urgent\":true},{\"id\":\"123456789012345678901234\",\"topic\":\"x\",\"since\":\"9m\"}]}");
     CHECK(nev == 2 && evs[1].n1 == 14 && evs[1].n2 == 12 && evs[1].n3 == 2);
-    CHECK(!strcmp(chief_rows[0].id, "d142-k3f") && !strcmp(chief_rows[0].topic, "Open the beta") && !strcmp(chief_rows[0].agent, "site") && chief_rows[0].urgent);
-    CHECK(!strcmp(chief_rows[1].id, "123456789012345678901234") && !chief_rows[1].agent[0] && !chief_rows[1].urgent);
+    CHECK(!strcmp(chief_rows[0].id, "d142-k3f") && !strcmp(chief_rows[0].topic, "Open the beta") && !strcmp(chief_rows[0].agent, "site") && chief_rows[0].urgent && chief_rows[0].since == 1798000000);
+    CHECK(!strcmp(chief_rows[1].id, "123456789012345678901234") && !chief_rows[1].agent[0] && !chief_rows[1].urgent && !chief_rows[1].since);
     feed("{\"t\":\"chief.list\",\"total\":1,\"at\":0,\"items\":[{\"id\":\"v\",\"topic\":\"\u0110\u1eb7t ph\u00f2ng kh\u00e1ch s\u1ea1n \u0110\u00e0 N\u1eb5ng cho c\u1ea3 nh\u00e0\",\"agent\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}");
     CHECK(nev == 3 && strlen(chief_rows[0].topic) <= 48 && strlen(chief_rows[0].topic) >= 45 && strlen(chief_rows[0].agent) == 48);
     for (const unsigned char *p = (const unsigned char *)chief_rows[0].topic; *p; p++)   // whole letters only

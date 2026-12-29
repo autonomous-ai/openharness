@@ -1311,6 +1311,8 @@ static void handle_chief_list(const cJSON *p)
         copy_cut(d->topic, sizeof d->topic, topic);
         copy_cut(d->agent, sizeof d->agent, agent ? agent : "");
         d->urgent = flag(row, "urgent");
+        double since;
+        d->since = whole_number(row, "since", 0, UINT32_MAX, &since) ? (uint32_t)since : 0;
     }
     pro_app_chief_list((int)total, (int)at, rows, n);
 }

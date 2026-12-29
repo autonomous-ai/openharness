@@ -218,10 +218,10 @@ export interface ChiefClip {
   more?: true
 }
 
-/** A row of DECISIONS. [topic]: two to four words. It is cut to what a row holds. [urgent]: the time that makes it so, as the
- *  row says it: "by 18:00". [options]: their own words, without a yes or
+/** A row of DECISIONS. [topic]: two to four words. It is cut to what a row holds. [since]: when it opened, in seconds since 1970:
+ *  the row says how long ago that is. [urgent]: the time that makes it so, as the row says it: "by 18:00". [options]: their own words, without a yes or
  *  no before them, so that the person is heard right when they say one: no Pro shows them. */
-export interface ChiefRow { id: string; topic: string; agent: string; urgent?: string; options?: string[] }
+export interface ChiefRow { id: string; topic: string; agent: string; since?: number; urgent?: string; options?: string[] }
 
 /** The devices process, as the brain uses it. */
 export interface Devices {

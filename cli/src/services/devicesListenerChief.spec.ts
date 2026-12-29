@@ -165,13 +165,13 @@ describe('Chief\'s messages', () => {
   it('the decisions are rows with an id a Pro takes, each handed on as its fields alone', () => {
     const { did, handlers } = acts()
     const row: ChiefRow = { id: 'd142-k3f', topic: 'Phone prices', agent: 'button edge' }
-    const longest = Array.from({ length: CHIEF_ROWS_MAX }, (_, i) => ({ id: `${i}`.padStart(24, 'd'), topic: '\u0001'.repeat(CHIEF_ROW_TEXT_MAX - 1) + 'x', agent: 'a'.repeat(CHIEF_ROW_TEXT_MAX), urgent: 'a'.repeat(CHIEF_ROW_TEXT_MAX),
+    const longest = Array.from({ length: CHIEF_ROWS_MAX }, (_, i) => ({ id: `${i}`.padStart(24, 'd'), topic: '\u0001'.repeat(CHIEF_ROW_TEXT_MAX - 1) + 'x', agent: 'a'.repeat(CHIEF_ROW_TEXT_MAX), since: 2 ** 32 - 1, urgent: 'a'.repeat(CHIEF_ROW_TEXT_MAX),
       options: Array.from({ length: CHIEF_OPTIONS_MAX }, () => '\u0001'.repeat(CHIEF_OPTION_MAX - 1) + 'x') }))
-    for (const rows of [[], [{ ...row, why: 'x' }, { ...row, urgent: 'by 18:00' }], longest]) expect(handle(handlers.chiefList, { type: 'chiefList', rows })).toBeUndefined()
-    expect(did.list.mock.calls).toEqual([[[]], [[row, { ...row, urgent: 'by 18:00' }]], [longest]])
+    for (const rows of [[], [{ ...row, why: 'x' }, { ...row, since: 1_798_000_000, urgent: 'by 18:00' }], longest]) expect(handle(handlers.chiefList, { type: 'chiefList', rows })).toBeUndefined()
+    expect(did.list.mock.calls).toEqual([[[]], [[row, { ...row, since: 1_798_000_000, urgent: 'by 18:00' }]], [longest]])
     expect(Buffer.byteLength(JSON.stringify({ type: 'chiefList', rows: longest }))).toBeLessThanOrEqual(handlers.chiefList.maxBytes)
     for (const bad of [undefined, 7, [...longest, row], [null], [{ ...row, id: 'd'.repeat(25) }], [{ ...row, id: 'd 1' }], [{ ...row, topic: ' ' }], [{ ...row, topic: undefined }],
-      [{ ...row, agent: 'a'.repeat(CHIEF_ROW_TEXT_MAX + 1) }], [{ ...row, urgent: true }],
+      [{ ...row, agent: 'a'.repeat(CHIEF_ROW_TEXT_MAX + 1) }], [{ ...row, urgent: true }], [{ ...row, since: '9m' }], [{ ...row, since: -1 }], [{ ...row, since: 1.5 }], [{ ...row, since: 2 ** 32 }],
       [{ ...row, options: 'Yes' }], [{ ...row, options: [' '] }], [{ ...row, options: [7] }], [{ ...row, options: ['a'.repeat(CHIEF_OPTION_MAX + 1)] }],
       [{ ...row, options: Array.from({ length: CHIEF_OPTIONS_MAX + 1 }, () => 'x') }]]) expect(handle(handlers.chiefList, { type: 'chiefList', rows: bad })).toBe(REFUSED)
     expect(did.list).toHaveBeenCalledTimes(3)

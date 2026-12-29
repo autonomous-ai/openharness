@@ -51,7 +51,7 @@ static void fresh(void)
 }
 
 // Chief's light in every state it has, at every moment of its movement: no word on it, and the whole middle for a finger. On
-// the two screens beside it the same light is small, at the top, and shows no word either.
+// the two screens beside it the same light is small, at the top, and has no word either.
 static void the_light_has_no_words(void)
 {
     static const pod_screen_t screens[] = {POD_LIGHT, POD_DECISIONS, POD_LIVE};
@@ -66,7 +66,7 @@ static void the_light_has_no_words(void)
             F.mic_level = state % 101; F.speech_level = state % 101;
             for (uint32_t t = 0; t < 2000; t += 331) {
                 render(NOW + t);
-                CHECK(texts() == 0);
+                CHECK(texts() == (N.screen == POD_DECISIONS));   // its title: no list has come, so nobody says that nothing waits
                 int lights = 0;
                 for (int i = 0; i < F.hit_count; i++) lights += F.hits[i].action == POD_A_CHIEF;
                 CHECK(lights == (N.screen == POD_LIGHT ? C->ready || C->speaking : C->talk));   // the small one is there for a talk alone
@@ -89,8 +89,10 @@ static void decisions_keep_to_their_rows(void)
             snprintf(list[i].topic, sizeof list[i].topic, "%s", words[i % 5]);
             snprintf(list[i].agent, sizeof list[i].agent, "%s", words[(i + 2) % 5]);
             list[i].urgent = i % 3 == 0;
+            list[i].since = 1798000000 - (uint32_t)i * 4000;
         }
         fresh();
+        pod_model_wall(&M, 1798000000, 420, NOW);
         N.screen = POD_DECISIONS;
         C->ready = true;
         decisions_t *l = &M.decisions;
@@ -116,6 +118,53 @@ static void decisions_keep_to_their_rows(void)
             for (int i = 0; i < S.count; i++) {
                 const ht_run_t *r = &S.runs[i];
                 if (r->pro_kind == K_TEXT) CHECK(r->x >= 24 + 20 && r->x + ht_pro_width(r->pro_font, r->text) <= POD_W - 24 - 20);
+            }
+        }
+    }
+}
+
+// Its title is always there. That nothing waits is said once a list said so, while Chief is there to know, and never beside a row.
+static void decisions_say_when_none_waits(void)
+{
+    static const decision_t one = {.id = "d1", .topic = "Price in Europe", .agent = "shop"};
+    for (int state = 0; state < 8; state++) {
+        const bool ready = state & 1, listed = state & 2, waits = state & 4;
+        fresh();
+        N.screen = POD_DECISIONS;
+        C->ready = ready;
+        decisions_set(&M.decisions, listed ? &one : NULL, listed && waits);
+        (void)decisions_step(&M.decisions, (decisions_eye_t){0}, NOW);
+        render(NOW);
+        CHECK(drawn("Decisions"));
+        CHECK(drawn("Well done") == (ready && listed && !waits) && drawn("No outstanding decisions") == drawn("Well done"));
+        CHECK(drawn("Price in Europe") == (listed && waits));
+    }
+}
+
+// How long ago it opened stands at the right of each row, clear of its topic and its agent however long they are. Nobody guesses
+// it: not without the hour, nor for a row that came without its time.
+static void decisions_say_since_when(void)
+{
+    enum { EPOCH = 1798000000 };
+    static const struct { int ago; const char *says; } ages[] = {{-90, "now"}, {0, "now"}, {59, "now"}, {60, "1m"}, {540, "9m"},
+        {3599, "59m"}, {3600, "1h"}, {86399, "23h"}, {172800, "2d"}};
+    decision_t one = {.id = "d1", .topic = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .agent = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"};
+    for (size_t i = 0; i < sizeof ages / sizeof ages[0]; i++) {
+        for (int known = 0; known < 3; known++) {
+            fresh();
+            N.screen = POD_DECISIONS;
+            C->ready = true;
+            if (known) pod_model_wall(&M, EPOCH, 420, NOW - 5000);
+            one.since = known == 1 ? 0 : (uint32_t)(EPOCH + 5 - ages[i].ago);
+            decisions_set(&M.decisions, &one, 1);
+            (void)decisions_step(&M.decisions, (decisions_eye_t){0}, NOW);
+            render(NOW);
+            CHECK(drawn(ages[i].says) == (known == 2) && texts() == (known == 2 ? 4 : 3));
+            for (int k = 0; k < S.count && known == 2; k++) {
+                const ht_run_t *r = &S.runs[k];
+                if (r->pro_kind != K_TEXT || !strcmp(r->text, "Decisions")) continue;
+                const int from = r->x, to = r->x + ht_pro_width(r->pro_font, r->text), at = 24 + 672 - 30 - ht_pro_width(&ph_sb_26, ages[i].says);
+                CHECK(!strcmp(r->text, ages[i].says) ? from == at : to < at - 12);
             }
         }
     }
@@ -291,6 +340,8 @@ int main(void)
 {
     the_light_has_no_words();
     decisions_keep_to_their_rows();
+    decisions_say_when_none_waits();
+    decisions_say_since_when();
     live_keeps_to_its_tiles();
     a_note_is_its_tiles();
     a_closer_look_ends_before_its_edge();
