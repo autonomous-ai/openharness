@@ -248,6 +248,7 @@ export function findAgent(agents: ChiefAgent[], said: unknown): { ok: true; agen
 
 /** Those of [agents] that [said] fits best: one, or some that fit about equally, or none. */
 function nearest(agents: ChiefAgent[], names: Map<string, Name>, weigh: (word: string) => number, said: string): ChiefAgent[] {
+  if (isNobody(tokens(said))) return []
   const all = agents.map((agent) => ({ agent, score: fits(said, names.get(agent.id)!, weigh) })).sort((a, b) => b.score - a.score)
   if (!all.length) return []
   const [best, next] = all
@@ -257,6 +258,9 @@ function nearest(agents: ChiefAgent[], names: Map<string, Name>, weigh: (word: s
 
 /** Right before an agent's name, with or without "the": "tell dogs to wait". Not "to": that is before what it should do. */
 const BEFORE_A_NAME = new Set('tell ask is has does did about with how s from remind and or bảo nhắn với của hỏi kêu nhờ cho và hoặc'.split(' '))
+/** Whoever else is spoken of. By its sound alone none of these is a name: "tell them to wait" went to Theme. */
+const NOBODY = new Set('them they team everyone everybody all him her he she it its us we me you i anyone anybody someone somebody nobody people guys folks others other both who nó họ tụi bọn mấy đứa tất cả mọi người ai mình'.split(' '))
+const isNobody = (words: string[]): boolean => words.every((word) => NOBODY.has(word) || FUNCTION.has(word))
 const AN_AGENT = new Set('agent agents one session harness guy bot thread'.split(' '))
 const AN_AGENT_IS = new Set('agent con thằng đứa bên'.split(' '))
 const DETERMINERS = new Set('the my our that this'.split(' '))
@@ -267,6 +271,8 @@ export interface Mention {
   heard: string
   /** 1: its name, where a name stands. Under SURE it may be a word like any other ("until tomorrow", "Tomorrow list"). */
   score: number
+  /** Each of those words is one of its name as that is written, and not only heard alike. */
+  isWritten: boolean
 }
 export const SURE = 0.8
 /** The name itself was said, where a name need not stand. */
@@ -282,9 +288,11 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   const names = namesOf(agents)
   const weigh = weigher(names)
   const best = new Map<string, Mention>()
-  const take = (agent: ChiefAgent, heard: string, score: number): void => {
+  const take = (agent: ChiefAgent, heard: string, score: number, isWhole = false): void => {
     const had = best.get(agent.id)
-    if (!had || score > had.score || (score === had.score && heard.length > had.heard.length)) best.set(agent.id, { agent, heard, score })
+    if (had && score <= had.score && (score < had.score || heard.length <= had.heard.length)) return
+    const { say, full: whole } = names.get(agent.id)!, its = new Set(tokens(`${say} ${whole}`).map(counted))
+    best.set(agent.id, { agent, heard, score, isWritten: isWhole || heard.split(' ').every((word) => its.has(counted(word))) })
   }
   /** A name stands at [at]: after "tell", "tell the". */
   const stands = (at: number): boolean => { const before = DETERMINERS.has(words[at - 1]) ? words[at - 2] : words[at - 1]; return before !== undefined && BEFORE_A_NAME.has(before) }
@@ -298,16 +306,19 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
     for (const agent of nearest(alive, names, weigh, phrase.join(' '))) take(agent, phrase.join(' '), 0.95)
   }
   /** So many words from a place on, as they are compared: the same for every name. */
-  const windows = words.map(() => [] as Array<{ said: string; heard: string }>)
-  const windowAt = (from: number, length: number): { said: string; heard: string } => windows[from][length] ??= { said: words.slice(from, from + length).map(counted).join(''), heard: words.slice(from, from + length).join(' ') }
+  type Window = { said: string; heard: string; isNobody: boolean }
+  const windows = words.map(() => [] as Window[])
+  const windowOf = (some: string[]): Window => ({ said: some.map(counted).join(''), heard: some.join(' '), isNobody: isNobody(some) })
+  const windowAt = (from: number, length: number): Window => windows[from][length] ??= windowOf(words.slice(from, from + length))
   for (const agent of alive) {
     const name = names.get(agent.id)!
     for (const form of new Set([name.say, name.full])) {
       const whole = joined(form), size = tokens(form).length
       for (let from = 0; from < words.length; from++) for (let length = 1; length <= Math.min(size + 2, words.length - from); length++) {
-        const { said, heard } = windowAt(from, length)
+        const { said, heard, isNobody } = windowAt(from, length)
         // A name of one word may be a word like any other: "do not touch it".
-        if (said === whole) take(agent, heard, size > 1 || stands(from) || words[from + length] === 's' ? 1 : 0.7)
+        if (said === whole) take(agent, heard, size > 1 || stands(from) || words[from + length] === 's' ? 1 : 0.7, true)
+        else if (isNobody) continue
         else if (whole.length >= 6 && Math.abs(said.length - whole.length) <= whole.length * 0.35) {
           const alike = alikeWhole(said, whole, 0.64)
           if (alike >= 0.78 || (alike >= 0.64 && length > 1 && stands(from) && sound(said)[0] === sound(whole)[0])) take(agent, heard, SURE + alike * 0.15)
@@ -316,7 +327,7 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
       // Two of its words, one of them its own; or that one alone, where a name stands.
       const own = telling(form)
       if (own.length < 2) continue
-      const there = words.flatMap((word, at) => (own.some((one) => sameWord(word, one)) ? [{ word, at }] : []))
+      const there = words.flatMap((word, at) => (own.some((one) => one === word || (!NOBODY.has(word) && sameWord(word, one))) ? [{ word, at }] : []))
       const rare = there.filter(({ word }) => weigh(word) === 1)
       if (rare.length && there.length >= 2 && there.length / Math.min(own.length, 3) >= 0.6) take(agent, there.map(({ word }) => word).join(' '), SURE)
       else if (rare.length) take(agent, rare[0].word, rare.some(({ word, at }) => word.length >= 4 && stands(at)) ? SURE : 0.5)
