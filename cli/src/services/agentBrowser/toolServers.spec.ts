@@ -508,6 +508,33 @@ describe('ToolServers', () => {
       await expect(exited).resolves.toBe('unknown')
     })
 
+    // Two texts of one agent never race in its tab: the later one goes as keys after the first, in the shaper's order.
+    it('one at a time per agent: another while one is unanswered is refused at once, with nothing written', async () => {
+      const { servers, children } = harness()
+      const first = track(servers.typeText('a1', '你', AT))
+      await settle()
+      const child = children[0]!
+      const second = track(servers.typeText('a1', '好', AT))
+      await settle()
+      expect(second.value).toBe('refused')
+      expect(child.lines).toHaveLength(1)
+      // Another agent's text is its own.
+      void servers.typeText('a2', '好', AT)
+      await settle()
+      expect(children[1]!.lines).toHaveLength(1)
+      await reply(child, child.lines[0]!.id, { result: 'typed' })
+      expect(first.value).toBe('typed')
+      // Answered, or given up on at TEXT_MS, the next is written.
+      const third = track(servers.typeText('a1', '好', AT))
+      await settle()
+      expect(child.lines).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(TEXT_MS)
+      expect(third.value).toBe('unknown')
+      void servers.typeText('a1', '好', AT)
+      await settle()
+      expect(child.lines).toHaveLength(3)
+    })
+
     // Each text would start another `podman exec`; one that could not start once is not tried for every key the person types.
     it('after a tool server that exits without ever answering, texts are refused for 5 s, starting none', async () => {
       const { servers, children, spawn } = harness()
