@@ -169,16 +169,31 @@ it('found by a look, in the middle of a talk between two turns, the Pro is told 
   expect(devices.outs).toEqual([true])
 })
 
-it('a new version says so once it can think, by itself and once, and the one after it as well', async () => {
+it('a new version says so once it can think, and once, and the one after it as well', async () => {
   const kept: string[] = []
-  waits('van colour')
   for (const version of ['0.1.6-dev.aaa', '0.1.6-dev.bbb']) {
     talk.isNew(version, () => { kept.push(version) })
     await pass(30_000)
     talk.line({ over: 'silence' })
     await pass(2 * 60_000)
   }
-  expect(devices.clips.map((clip) => clip.text).filter((text) => /new version/.test(text))).toEqual(Array(2).fill('The new version is on. Ready when you are.'))
+  expect(devices.clips.map((clip) => clip.text)).toEqual(Array(2).fill('The new version is on. Ready when you are.'))
   expect(kept).toEqual(['0.1.6-dev.aaa', '0.1.6-dev.bbb'])
   void site
+})
+
+it('a new version brings what waits in the same breath, and a yes opens it', async () => {
+  waits('van colour')
+  const roof = waits('roof garden')
+  talk.isNew('0.1.6-dev.aaa', () => {})
+  await pass(21_000)
+  expect(devices.clips.map((clip) => clip.text)).toEqual(['The new version is on. And two things need you, the van colour first. Got a minute?'])
+  heard()
+  expect(await say('yes')).toMatch(/^The van colour/)
+  // Both were brought: nothing else is begun with them while they talk, or right after it.
+  heard()
+  talk.line({ over: 'silence' })
+  await pass(9 * 60_000)
+  expect(devices.clips).toHaveLength(2)
+  expect(decisions.get(roof.id)?.how).toBeUndefined()
 })

@@ -7,7 +7,7 @@
 import type { Turn } from '../deliver.js'
 import { asksPicture, asksStatus, isForChief, isQuestion, type Tongue } from '../heard.js'
 import { namedIn } from '../names.js'
-import { isNear } from '../opening.js'
+import { isNear, newsAndSaid } from '../opening.js'
 import { inWords } from '../picking.js'
 import { aloud, backSaid_, SAID, saysUnseen, sayable, withoutClaims } from '../speech.js'
 import type { Stands } from '../brief.js'
@@ -106,14 +106,17 @@ export function openSelf(talk: Talking): Self {
     isNew(name, done) { version = { id: `version:${name}`, done }; talk.opening.changed() },
     own() {
       if (back && talk.now() - backAt > (late ? OLD_MS : NEWS_MS)) back = late = undefined
+      const rows = back || version ? talk.waits() : [], ids = rows.map(({ id }) => id)
       if (back) {
-        const rows = talk.waits(), ids = rows.map(({ id }) => id), agent = late && namedIn(talk.reader.agents(), late.heard)[0], tongue = late?.tongue ?? talk.tongue
+        const agent = late && namedIn(talk.reader.agents(), late.heard)[0], tongue = late?.tongue ?? talk.tongue
         return {
           id: back, text: backSaid_(late && { ...late, who: agent && talk.nameOf(agent.id) }, rows.map(({ topic }) => inWords(topic, tongue)), tongue),
           stands: late || !ids.length ? { tells: true } : { opens: ids }, ids: late ? [] : ids,
         }
       }
-      return version && { id: version.id, text: SAID.isNew[talk.tongue], stands: { tells: true }, ids: [], done: version.done }
+      // With what waits in the same breath: by itself "Ready when you are" led nowhere, and the decisions came ten minutes later.
+      const isOn = SAID.isNew[talk.tongue]
+      return version && { id: version.id, text: ids.length ? newsAndSaid(isOn, rows, { tongue: talk.tongue }) : `${isOn} ${SAID.isReady[talk.tongue]}`, stands: ids.length ? { opens: ids } : { tells: true }, ids, done: version.done }
     },
     ownTold(id) {
       if (id === back) back = late = undefined
