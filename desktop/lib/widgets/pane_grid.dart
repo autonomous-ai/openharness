@@ -2213,10 +2213,11 @@ class _PaneCell extends StatelessWidget {
         behavior: HitTestBehavior.translucent,
         onPointerDown: (_) {
           notifier.focusPane(pane.id);
-          // The keys typed right behind the click are this pane's: Linux may hand them on before
-          // Flutter's microtask would move the focus, and macOS keeps letters on their way by the
-          // click's time as it moves (#6298). Windows hands on a key only once the last is typed.
-          if (defaultTargetPlatform != TargetPlatform.windows) {
+          // The keys typed right behind the click are this pane's on macOS, which keeps letters
+          // on their way by the click's time as it moves. On Linux, opening the new input at once
+          // typed letters still on their way into the new pane, so the focus moves at Flutter's
+          // microtask (#6298).
+          if (defaultTargetPlatform == TargetPlatform.macOS) {
             FocusManager.instance.applyFocusChangesIfNeeded();
           }
         },

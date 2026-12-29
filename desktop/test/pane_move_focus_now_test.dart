@@ -109,28 +109,6 @@ void main() {
   }
 
   testWidgets(
-    'keys typed right behind the move-pane key go to the pane it moved to',
-    (tester) async {
-      final (app, panes, input) = await twoPanes(tester);
-
-      _press(
-        LogicalKeyboardKey.arrowRight,
-        modifier: LogicalKeyboardKey.altLeft,
-      );
-      _typeLetterAndReturn(tester);
-      await tester.pump();
-
-      expect(app.focusedPaneId, panes[1].id);
-      expect(_typed(input[1]), allOf(contains('a'), endsWith('\r')));
-      // A Return left in the old pane would send its line to that agent.
-      expect(input[0], isEmpty);
-      await _settleAndDispose(tester, app);
-    },
-    // Alt and an arrow: Linux's chord.
-    variant: TargetPlatformVariant.only(TargetPlatform.linux),
-  );
-
-  testWidgets(
     'keys typed right behind a click on another pane go to that pane',
     (tester) async {
       final (app, panes, input) = await twoPanes(tester);
@@ -152,6 +130,8 @@ void main() {
       expect(input[0], isEmpty);
       await _settleAndDispose(tester, app);
     },
+    // macOS moves the keyboard at the click; Linux at Flutter's microtask, as on 1.5.2.
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
   // Linux types as Desktop 1.5.2 did: the keyboard moves at Flutter's microtask, so a letter
@@ -257,5 +237,5 @@ void main() {
     expect(_typed(input[1]), endsWith('\r'));
     expect(input[0], isEmpty);
     await _settleAndDispose(tester, app);
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 }

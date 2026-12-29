@@ -21,10 +21,8 @@ import 'package:flutter_test/flutter_test.dart';
 ///
 /// An input method types at the caret, and deletes before it only.
 class EngineInput {
-  /// [oneKeyAtATime] defaults to the engine's own for [os]; a test of keys that reach the app
-  /// before their text, with another platform's chords, turns it off.
-  EngineInput(this.tester, this.os, {bool? oneKeyAtATime})
-    : oneKeyAtATime = oneKeyAtATime ?? (os == 'macos' || os == 'windows') {
+  EngineInput(this.tester, this.os)
+    : oneKeyAtATime = os == 'macos' || os == 'windows' {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.allMessagesHandler = (channel, handler, message) {
       if (channel == SystemChannels.textInput.name && message != null) {
@@ -34,8 +32,6 @@ class EngineInput {
           final text = args['text'] as String;
           final caret = args['selectionExtent'] as int? ?? -1;
           _queue.add(_Set(text, caret < 0 ? text.length : caret));
-          setsSent++;
-          if (text.contains(sign)) setsWithSign++;
         } else if (call.method == 'TextInput.setClient' ||
             call.method == 'TextInput.clearClient') {
           if (call.method == 'TextInput.setClient') clientsSet++;
@@ -52,8 +48,6 @@ class EngineInput {
           return Future.value(
             SystemChannels.textInput.codec.encodeSuccessEnvelope(null),
           );
-        } else if (call.method == 'TextInput.hide' && os == 'linux') {
-          _queue.add(_FocusOut());
         } else if (!_known.contains(call.method)) {
           final answer = Completer<ByteData?>();
           _queue.add(_Question(answer));
@@ -80,26 +74,11 @@ class EngineInput {
   int caret = 0;
   TextRange marked = TextRange.empty;
 
-  /// The buffer as a person would read it: without the app's signs, which stay after the caret.
-  String get buffer => text.replaceAll(sign, '');
-
   /// What the buffer holds after the caret: nothing a key types or deletes.
   String get _after => text.substring(caret);
 
-  /// An input method that takes every key itself before the app sees it (IBus with Unikey): a
-  /// letter is typed by it alone, and any other key reaches the app only when its turn comes, after
-  /// the letters pressed before it. The app never hears of a letter's key.
-  bool imTakesKeys = false;
-
-  /// Buffers the app set, those that reached the platform while it marked a word, and those
-  /// with the zero-width sign that tells which pane a value was typed for (#6298).
-  int setsSent = 0;
-
   /// The inputs the app attached.
   int clientsSet = 0;
-  int setsWhileMarked = 0;
-  int setsWithSign = 0;
-  static const sign = '\u200b';
 
   /// Whether the platform has a text client: with none, a key types nothing.
   bool hasClient = true;
@@ -107,11 +86,6 @@ class EngineInput {
   /// The text client the platform has, once the app's turn to it comes up. Until the first, the
   /// one the app had when this began: -1, which Flutter lets through to the app's current client.
   int? _client = -1;
-
-  /// What a Linux input method does with a word it marked when the app hides the input (GTK's
-  /// focus out): IBus and Fcitx commit it or clear it, each by its own setting; XIM and GTK's own
-  /// compose keep it, and finish it with a later key.
-  WordOnFocusOut wordOnFocusOut = WordOnFocusOut.commit;
 
   /// While the app is busy it hears several inputs before the platform does anything.
   bool _busy = false;
@@ -136,8 +110,7 @@ class EngineInput {
 
   /// Presses [key]. A key the app leaves to the platform is typed when its answer comes up: as
   /// [character] after the buffer, or as [types] makes the buffer (an input method's work; null
-  /// when it types nothing), or as the values [typesEach] gives, one after another (a dead key's
-  /// letter). On macOS a Backspace left to it comes back as `deleteBackward:`,
+  /// when it types nothing). On macOS a Backspace left to it comes back as `deleteBackward:`,
   /// which the test framework sends itself as the key goes.
   /// Returns whether the app answered the key itself. A key pressed [at] a time carries it, as
   /// the engine's do; without one it carries none.
@@ -145,20 +118,15 @@ class EngineInput {
     LogicalKeyboardKey key, {
     String? character,
     TextEditingValue? Function(EngineInput platform)? types,
-    List<TextEditingValue> Function(EngineInput platform)? typesEach,
     Duration? at,
   }) async {
-    if (imTakesKeys) {
-      _queue.add(_Taken(key, character, types, typesEach));
-      return false;
-    }
     final handled = at == null
         ? await tester.sendKeyEvent(key, character: character, platform: os)
         : await _keyAt(key, character, at, down: true) |
               await _keyAt(key, character, at, down: false);
     final selector = os == 'macos' && key == LogicalKeyboardKey.backspace;
     if (!handled && !selector) {
-      _queue.add(_Type(key, character, types, typesEach));
+      _queue.add(_Type(key, character, types));
     }
     if (oneKeyAtATime && !_busy) await run();
     return handled;
@@ -172,22 +140,6 @@ class EngineInput {
       _queue.add(_Delete());
     }
     await KeyEventSimulator.simulateKeyUpEvent(key, platform: os);
-    if (oneKeyAtATime && !_busy) await run();
-  }
-
-  /// Holds Return down through one repeat: the platform acts on each press the app left it, the
-  /// first after [types].
-  Future<void> holdReturn({
-    TextEditingValue? Function(EngineInput platform)? types,
-  }) async {
-    const key = LogicalKeyboardKey.enter;
-    if (!await tester.sendKeyDownEvent(key, platform: os)) {
-      _queue.add(_Type(key, null, types, null));
-    }
-    if (!await tester.sendKeyRepeatEvent(key, platform: os)) {
-      _queue.add(_Type(key, null, null, null));
-    }
-    await tester.sendKeyUpEvent(key, platform: os);
     if (oneKeyAtATime && !_busy) await run();
   }
 
@@ -242,7 +194,7 @@ class EngineInput {
         ),
       );
     }
-    _queue.add(_Type(key, letter, null, null));
+    _queue.add(_Type(key, letter, null));
   }
 
   Future<bool> _keyAt(
@@ -287,18 +239,7 @@ class EngineInput {
   Future<void> typesNow(
     String letter, {
     TextEditingValue? Function(EngineInput platform)? types,
-  }) => _type(_Type(_keyOf(letter), letter, types, null));
-
-  /// The platform types [letter] right after it answers the last question queued now: Linux's
-  /// engine puts a key the app left to it back in GTK's queue, so it can be typed after a buffer
-  /// and a question the app sent later.
-  void typesAfterLastQuestion(String letter) {
-    final at = _queue.lastIndexWhere((task) => task is _Question);
-    _queue.insert(at + 1, _Type(_keyOf(letter), letter, null, null));
-  }
-
-  /// Whether the platform has anything left to do.
-  bool get idle => _queue.isEmpty;
+  }) => _type(_Type(_keyOf(letter), letter, types));
 
   /// The platform works through what is queued, the answers it queues behind included.
   Future<void> run() async {
@@ -315,58 +256,17 @@ class EngineInput {
       switch (task) {
         case _Type():
           await _type(task);
-        case _Taken(:final key, :final character):
-          final letter =
-              character != null &&
-              character.runes.every((rune) => rune >= 0x20);
-          if (letter) {
-            await _type(_Type(key, character, task.types, task.typesEach));
-          } else if (!await tester.sendKeyEvent(key, platform: os) &&
-              key == LogicalKeyboardKey.enter) {
-            await _type(_Type(key, character, task.types, null));
-          }
         case _Set(:final text, :final caret):
-          if (!marked.isCollapsed) setsWhileMarked++;
-          // On Linux the input method keeps its word: its next change marks it at the caret.
-          final word = os == 'linux' && !marked.isCollapsed
-              ? marked.textInside(this.text)
-              : '';
-          this.text = text.replaceRange(caret, caret, word);
-          this.caret = caret + word.length;
-          marked = word.isEmpty
-              ? TextRange.empty
-              : TextRange(start: caret, end: caret + word.length);
+          this.text = text;
+          this.caret = caret;
+          marked = TextRange.empty;
         case _Client(:final handler, :final message, :final set, :final id):
           await handler?.call(message);
           hasClient = set;
           _client = id;
-          // Linux's engine leaves its input method alone: a word it marks goes on in the next
-          // client's buffer.
-          final word = os == 'linux' && !marked.isCollapsed
-              ? marked.textInside(text)
-              : '';
-          text = word;
-          caret = word.length;
-          marked = word.isEmpty
-              ? TextRange.empty
-              : TextRange(start: 0, end: word.length);
-        case _FocusOut():
-          if (!marked.isCollapsed && hasClient) {
-            final value = switch (wordOnFocusOut) {
-              WordOnFocusOut.commit => TextEditingValue(
-                text: text,
-                selection: TextSelection.collapsed(offset: marked.end),
-              ),
-              WordOnFocusOut.clear => TextEditingValue(
-                text: text.replaceRange(marked.start, marked.end, ''),
-                selection: TextSelection.collapsed(offset: marked.start),
-              ),
-              WordOnFocusOut.keep => null,
-            };
-            if (value == null) break;
-            _take(value);
-            tester.testTextInput.updateEditingValue(value);
-          }
+          text = '';
+          caret = 0;
+          marked = TextRange.empty;
         case _Delete():
           final client = _client;
           if (client == null) break;
@@ -399,13 +299,6 @@ class EngineInput {
         tester.testTextInput.updateEditingValue(value);
       }
       await tester.testTextInput.receiveAction(TextInputAction.newline);
-      return;
-    }
-    if (task.typesEach != null) {
-      for (final value in task.typesEach!(this)) {
-        _take(value);
-        tester.testTextInput.updateEditingValue(value);
-      }
       return;
     }
     if (task.types != null) {
@@ -449,17 +342,6 @@ class EngineInput {
     );
   }
 
-  /// The buffer with the last [count] signs before the caret replaced by [by]: Telex reshaping a
-  /// word. A delete past the buffer's start deletes what there is, as GTK's does.
-  TextEditingValue reshape(int count, String by) {
-    final cut = count < caret ? caret - count : 0;
-    final before = '${text.substring(0, cut)}$by';
-    return TextEditingValue(
-      text: '$before$_after',
-      selection: TextSelection.collapsed(offset: before.length),
-    );
-  }
-
   static LogicalKeyboardKey _keyOf(String letter) => switch (letter) {
     ' ' => LogicalKeyboardKey.space,
     _ => LogicalKeyboardKey(
@@ -469,24 +351,11 @@ class EngineInput {
 }
 
 class _Type {
-  _Type(this.key, this.character, this.types, this.typesEach);
+  _Type(this.key, this.character, this.types);
   final LogicalKeyboardKey key;
   final String? character;
   final TextEditingValue? Function(EngineInput platform)? types;
-  final List<TextEditingValue> Function(EngineInput platform)? typesEach;
 }
-
-enum WordOnFocusOut { commit, clear, keep }
-
-class _Taken {
-  _Taken(this.key, this.character, this.types, this.typesEach);
-  final LogicalKeyboardKey key;
-  final String? character;
-  final TextEditingValue? Function(EngineInput platform)? types;
-  final List<TextEditingValue> Function(EngineInput platform)? typesEach;
-}
-
-class _FocusOut {}
 
 class _Set {
   _Set(this.text, this.caret);
