@@ -31,7 +31,7 @@
 //     normalizers, turn lifecycle, chips and attach read are exercised for real.
 //
 // A prompt can carry directives that script the turn: `!slow <ms>` holds the answer back, `!until <name>` until the
-// test writes `<name>.release` in the root (a minute at most), as an agent's turn goes on while a command it runs works,
+// test writes `<name>.release` in the root (a minute at most, or `!until <name> <seconds>`), as an agent's turn goes on while a command it runs works,
 // and answers with that file's text when it holds any, so a test can give the turn's exact last answer; while it
 // holds, `<name>.permit` asks permission to run that file's command at once, its Notification without the 6 s wait, as
 // a dialog the person has left (a scenario's needs-input step), and once it is answered the turn goes on until its
@@ -886,10 +886,11 @@ export async function run(engine, config = {}, { native = false } = {}) {
     const titled = setTimeout(() => process.stdout.write(`\x1b]0;✳ ${config.graphicsQuery.title}\x07`), config.graphicsQuery.titleAfterMs)
     titled.unref?.()
   }
-  /** Until the test writes `file` (or [other]), for at most a minute: a test that failed first does not leave this waiting. */
-  const released = async (file, other) => {
+  /** Until the test writes `file` (or [other]), for at most a minute, or [seconds]: a test that failed first does not leave this waiting.
+   *  By the clock that a test cannot move on (clockShift.mjs): an agent works for hours in one that does. */
+  const released = async (file, other, seconds = 60) => {
     const written = () => existsSync(file) || (other !== undefined && existsSync(other))
-    for (const end = Date.now() + 60_000; !written() && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 20))
+    for (const end = performance.now() + seconds * 1_000; !written() && performance.now() < end;) await new Promise((resolve) => setTimeout(resolve, 20))
   }
   // `lateTranscript` (Claude Code): the new conversation whose transcript is not created yet, and its records kept back.
   const lateTranscript = engine === 'claude' && config.lateTranscript === true
@@ -3170,9 +3171,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
       if (!open) return
     }
     if (directive?.[1] === 'until') {
-      const release = join(config.root, `${directive[2]}.release`)
-      const permit = join(config.root, `${directive[2]}.permit`)
-      await released(release, permit)
+      const [gate, seconds] = directive[2].split(' ')
+      const release = join(config.root, `${gate}.release`)
+      const permit = join(config.root, `${gate}.permit`)
+      await released(release, permit, Number(seconds) || undefined)
       if (!open) return
       // A turn that asked goes on once answered, as one whose command ran works on, until its release file.
       let said

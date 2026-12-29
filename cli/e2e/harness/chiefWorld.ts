@@ -205,7 +205,7 @@ export class ChiefWorld {
   async works(agentId: string, desk: Desk = this.desk): Promise<(text: string) => Promise<void>> {
     const gate = `says-${++this.words}`
     const since = desk.window.frames.length
-    desk.window.send('message', { agentId, content: `!until ${gate}` })
+    desk.window.send('message', { agentId, content: `!until ${gate} 240` })
     await desk.window.waitFor(isTurn('turn_started', agentId), 45_000, `${agentId}'s turn`, since)
     return async (text) => {
       // Whole or not at all: the engine looks for it many times a second, and takes an empty one for no words.
