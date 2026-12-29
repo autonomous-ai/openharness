@@ -264,16 +264,23 @@ final class WebViewKeyboardTests: XCTestCase {
     override var acceptsFirstResponder: Bool { true }
   }
 
-  /// Flutter's view where it draws over the page (a menu, a dialog): it takes no keyboard at a press.
-  private final class FlutterDrawing: NSView {
+  /// Flutter's view, holding the page as the engine lays it in. Where Flutter draws over the page (a
+  /// menu, a dialog) its hit test answers with itself, as the engine's ignore regions make it.
+  private final class FlutterView: NSView {
+    var drawnOver: NSRect?
     override var acceptsFirstResponder: Bool { false }
     override func mouseDown(with event: NSEvent) {}
+    override func hitTest(_ point: NSPoint) -> NSView? {
+      if let drawnOver, drawnOver.contains(convert(point, from: superview)) { return self }
+      return super.hitTest(point)
+    }
   }
 
   private struct Rig {
     let window: MainFlutterWindow
     let page: Page
     let input: FlutterInput
+    let flutter: FlutterView
   }
 
   private func rig() -> Rig {
@@ -283,10 +290,14 @@ final class WebViewKeyboardTests: XCTestCase {
     window.contentView = content
     let input = FlutterInput(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
     let page = Page(frame: NSRect(x: 400, y: 0, width: 400, height: 400))
-    content.addSubview(input)
-    content.addSubview(page)
+    let flutter = FlutterView(frame: content.bounds)
+    flutter.addSubview(input)
+    flutter.addSubview(page)
+    content.addSubview(flutter)
+    // desktop_drop's drop target: a bare view over the whole window that every press hit-tests to.
+    content.addSubview(NSView(frame: content.bounds))
     window.makeFirstResponder(input)
-    return Rig(window: window, page: page, input: input)
+    return Rig(window: window, page: page, input: input, flutter: flutter)
   }
 
   private func press(_ rig: Rig, at point: NSPoint, _ type: NSEvent.EventType = .leftMouseDown) {
@@ -325,7 +336,7 @@ final class WebViewKeyboardTests: XCTestCase {
 
   func testAPressOnFlutterDrawnOverThePageLeavesTheKeyboard() {
     let rig = rig()
-    rig.window.contentView!.addSubview(FlutterDrawing(frame: NSRect(x: 500, y: 100, width: 200, height: 200)))
+    rig.flutter.drawnOver = NSRect(x: 500, y: 100, width: 200, height: 200)
     press(rig, at: NSPoint(x: 600, y: 200))
     XCTAssertTrue(rig.window.firstResponder === rig.input, "the press was on the menu, not the page")
   }
