@@ -1742,13 +1742,18 @@ check(ops().count("seen") == asked + 1 and not talk() and not mic(), f"the compu
 check(say(21700, 230, ends=True, ms=400), "and he says why")
 sim.cmd({"at": 22600})
 check(played()[-1] == (230, True) and page() == "off" and not talk() and not mic(), "which is all")
+sim.rx(23000, READY)
+sim.cmd({"at": 23100})
+check(page() == "chief" and not talk() and not mic() and light() == "rests", "also when he comes soon after: that tap had its answer")
+sim.rx(23200, [dict(t="chief.gone")])
 sim.cmd({"at": 23600, "button": "hold"})
 sim.cmd({"at": 24600, "button": "press"})
 press(25200)
 check(page() == "off" and ops().count("seen") == asked + 2, f"dark in between, it still does: {ops()}")
 ends("not there")
 
-# They plug it in and tap before the computer has said that Chief is there. One tap on the light waits three seconds for him.
+# They plug it in and tap before the computer has said that Chief is there. One tap on the light waits ten seconds for him: the first time
+# ever he takes as long as 9 s (2026-12-29).
 def plugged(what, *touches, at=3500, frames=()):   # `chief.ready` comes at [at]
     global sim
     sim = Sim("early")
@@ -1770,9 +1775,12 @@ ends("a tap before he is there")
 plugged("two taps", lambda: press(1000), lambda: press(1700))
 talks("two taps")
 ends("two taps before he is there")
-plugged("longer ago", lambda: press(300))
+plugged("the first time", lambda: press(1000), at=9900)
+talks("the first time")
+ends("the first time")
+plugged("longer ago", lambda: press(300), at=10500)
 stays("longer ago")
-press(4000)
+press(11000)
 check(mic() and ops() == ["seen", "talk"], "and a tap is a tap")
 ends("a tap too long before")
 for what, touch in (("a hold", lambda: hold_light(1500)), ("a stroke", lambda: stroke_up(2000)), ("on Live", lambda: (press(1500), slide(2000, True)))):

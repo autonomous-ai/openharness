@@ -176,7 +176,7 @@ class Day:
             self.rx({"t": "sleep"})
         if R.random() < .5:
             self.rx({"t": "chief.gone"})   # not there yet
-        self.at(R.randint(10, 4000), self.chief_ready)
+        self.at(R.randint(10, 12000), self.chief_ready)
 
     def restart(self):   # Harness starts again: it knows nothing of the session before, numbers nothing yet, and asks who is there
         if self.host and not self.held:
