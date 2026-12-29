@@ -41,17 +41,21 @@ void main() {
   late List<(String, Map<String, dynamic>)> sent;
   late List<String> reports;
   late TerminalSession session;
+
+  /// How many of the frames of bytes go; those after are refused by the line.
+  late int goes;
   late Future<XFile?> Function() restore;
 
   setUp(() {
     sent = [];
     reports = [];
+    goes = 1 << 30;
     session = controllingSession(
       send: (type, payload) async {
         sent.add((type, payload));
         return true;
       },
-      sendBinary: (_) async => true,
+      sendBinary: (_) async => goes-- > 0,
     );
     restore = pickTerminalFile;
   });
@@ -87,6 +91,34 @@ void main() {
     expect(begin.$2['totalBytes'], 3);
     expect(reports, isEmpty);
   });
+
+  for (final (what, frames, said) in [
+    ('its path in, and the space after it', 2, <String>[]),
+    (
+      'its path in, and the space not',
+      1,
+      [
+        "The file may still be in the agent's prompt. Check before adding it again.",
+      ],
+    ),
+  ]) {
+    test(what, () async {
+      goes = frames;
+      final sending = sendPicked(
+        _File('report.pdf', content: Uint8List.fromList([1, 2, 3])),
+      );
+      await pumpEventQueue();
+      final streamId = session.streamId;
+      session.handleFrame('terminal_chunked_upload_begin_result', {
+        'streamId': streamId,
+        'accepted': true,
+      });
+      await pumpEventQueue();
+      session.handleFrame('terminal_paste_file_result', {'streamId': streamId});
+      await sending;
+      expect(reports, said);
+    });
+  }
 
   test('backing out of the picker says nothing and sends nothing', () async {
     await sendPicked(null);

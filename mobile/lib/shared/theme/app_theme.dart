@@ -1286,7 +1286,11 @@ ThemeData buildAppTheme({Brightness brightness = Brightness.light}) {
       width: 520,
       // A snackbar floats over everything, so it takes the panel fill.
       backgroundColor: panelFill,
+      // In the app's own face, as a snack bar's words take no family from the text theme: else the person's chosen face
+      // in Appearance never reaches them.
       contentTextStyle: TextStyle(
+        fontFamily: AppFont.sans,
+        fontFamilyFallback: AppFont.sansFallback,
         color: scheme.onSurface,
         fontSize: 13.5,
         fontWeight: FontWeight.w600,

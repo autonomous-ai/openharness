@@ -7,7 +7,7 @@ import 'package:harness_mobile/viewer/link_words.dart';
 import 'phone_sheet.dart';
 
 /// The one question before a computer leaves the account, wherever its Remove is: Settings ▸
-/// Computers, its device page, and the page of one that needs a new sign-in. What a yes does is
+/// Computers and the page of one that can't be opened (in Your devices a key goes alone). What a yes does is
 /// [AppNotifier.deleteMachine]: its key off the account's list, then its machine record.
 ///
 /// ⚠️ **Not "Unlink this phone".** Unlinking drops this phone's own pin and leaves the computer as

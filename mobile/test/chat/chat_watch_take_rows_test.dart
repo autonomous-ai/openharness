@@ -46,6 +46,9 @@ class _Computer extends WatchComputer {
     Map<String, dynamic>? Function(String, Map<String, dynamic>) respond,
   ) : super(screen: '❯ ', answers: answers, respond: respond);
 
+  /// What was pasted that is no upload, as it went in.
+  String put = '';
+
   /// Set, an upload's bytes don't go: the line drops them.
   bool pasteFails = false;
 
@@ -139,6 +142,11 @@ class _Computer extends WatchComputer {
         } else {
           unawaited(_pasted(frame.streamId, frame.kind));
         }
+      case TerminalBinaryKind.paste || TerminalBinaryKind.appPaste:
+        // It takes the computer a moment to put in, and is dropped where its stream closed meanwhile.
+        Timer(const Duration(milliseconds: 100), () {
+          if (frame.streamId == streamId) put += utf8.decode(frame.bytes);
+        });
       default:
     }
     return true;
@@ -532,6 +540,7 @@ void main() {
     await frames(tester);
 
     expect(phone.computer.steps, ['watch', 'take', 'paste', 'watch']);
+    expect(phone.computer.put, ' ', reason: 'in before it lets go');
     final begin = phone.computer.frames
         .where((frame) => frame.$1 == 'terminal_chunked_upload_begin')
         .single

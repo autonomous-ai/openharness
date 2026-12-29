@@ -3260,6 +3260,8 @@ class AppNotifier extends ChangeNotifier {
     final machine = machineStates[machineId];
     if (_disposed || machine == null) return;
     final open = !machine.needsLink;
+    // What was said of the key before this one is over.
+    if (open) machine.linkAsk = null;
     // Flagged before its socket goes, as [unlinkMachine] does.
     machine
       ..takenOut = true
@@ -4463,6 +4465,7 @@ class AppNotifier extends ChangeNotifier {
         devicesRevision++;
         unawaited(_syncPendingDevices());
         unawaited(_redialNewlyTrusted());
+        unawaited(_sayRemovedWhileDown());
         if (!_disposed) notifyListeners();
       },
       onTakenOut: _machineTakenOut,
@@ -4654,6 +4657,13 @@ class AppNotifier extends ChangeNotifier {
         continue;
       }
       if (_trustWakes[machineId] case final wake? when !wake.isCompleted) {
+        // Its new key is here: it is dialled by the settling, which may not get through.
+        if (state.linkAsk == LinkAsk.removed) {
+          state
+            ..needsLink = false
+            ..linkAsk = null
+            ..agentLoadStatus = AgentLoadStatus.idle;
+        }
         wake.complete();
         continue;
       }
@@ -4716,7 +4726,7 @@ class AppNotifier extends ChangeNotifier {
       const DeviceLogHistory(rows: [], complete: false);
 
   /// The removals asked for here that nobody answered for, by key, each with its computer's id ('' for
-  /// an app), until the list settles them ([_settleAsked]).
+  /// an app, or a key whose computer is linked here with another), until the list settles them ([_settleAsked]).
   final Map<String, String> _removalsAsked = {};
 
   /// Whether [machineId]'s removal was asked for and is not confirmed yet.
@@ -4741,7 +4751,7 @@ class AppNotifier extends ChangeNotifier {
 
   /// Take [pub] out of the account on every device. Null when done, else why not: `UNCONFIRMED` when it
   /// was asked for and may be done yet ([removalAskedLine]).
-  /// [machineId]: the computer it is the key of; '' for an app.
+  /// [machineId]: the computer that is reached by it; '' for an app, or while it is linked here with another.
   Future<String?> removeDevice(String pub, {String machineId = ''}) async {
     final log = _deviceLog;
     final revision = _authRevision;
@@ -5137,6 +5147,38 @@ class AppNotifier extends ChangeNotifier {
       dial.add(state);
     }
     unawaited(_connectAfterDeviceLog(dial, load: true));
+    unawaited(_sayRemovedWhileDown());
+  }
+
+  /// Has the computers that are off and whose key the log took out say so: not dialled, no refusal
+  /// tells it of them. One this phone holds a key for is asked nothing.
+  Future<void> _sayRemovedWhileDown() async {
+    final log = _deviceLog;
+    for (final machine in [...machineStates.values]) {
+      final machineId = machine.machine.machineId;
+      if (log == null || machine.needsLink || machine.nodeOnline != false) {
+        continue;
+      }
+      try {
+        if (await _holdsMachineKey(machineId) ||
+            await log.linkAsk(machineId) != LinkAsk.removed ||
+            await _holdsMachineKey(machineId)) {
+          continue;
+        }
+      } catch (_) {
+        continue;
+      }
+      if (_disposed ||
+          machine.needsLink ||
+          !identical(machineStates[machineId], machine)) {
+        continue;
+      }
+      machine
+        ..needsLink = true
+        ..agentLoadStatus = AgentLoadStatus.needsLink;
+      _setLinkAsk(machine, LinkAsk.removed);
+      notifyListeners();
+    }
   }
 
   /// Dial [states]: at once a machine this phone holds a key for, one already locked
@@ -14283,8 +14325,8 @@ class AppNotifier extends ChangeNotifier {
   /// [deafMachineListInterval] otherwise — one that is on but not connected (still connecting, or
   /// locked). A minute after the window ([_machineReadEvery]).
   ///
-  /// "Asleep" is what its row on the Computers screen says (`phoneMachineStatusOf`): the machine
-  /// reported off. A machine with no state yet counts as not asleep — the slower, safer interval.
+  /// "Asleep" is what its row on the Computers screen calls offline (`phoneMachineStatusOf`): the machine
+  /// reported off, its key not removed. A machine with no state yet counts as not asleep — the slower, safer interval.
   Duration _deafPollIntervalNow() => _machineReadEvery(_deafPollFastBeat());
 
   Duration _deafPollFastBeat() {

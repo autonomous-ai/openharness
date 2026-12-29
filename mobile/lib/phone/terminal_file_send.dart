@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import 'package:harness_mobile/terminal/terminal_binary.dart'
     show terminalLocalPasteFileMaxPayloadBytes;
+import 'package:harness_mobile/state/sent_message_words.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 
 /// Opens the system's document picker for one file — Files on iOS, the Storage Access Framework on
@@ -41,8 +42,8 @@ Future<void> sendFileToTerminal({
   required TerminalSession session,
   required bool Function() stillShowing,
   required void Function(String message) report,
-  required Future<bool?> Function(
-    Future<bool?> Function(TerminalSession session) paste,
+  required Future<UploadEnd?> Function(
+    Future<UploadEnd?> Function(TerminalSession session) paste,
   )
   onTerminal,
 }) async {
@@ -62,21 +63,21 @@ Future<void> sendFileToTerminal({
     return;
   }
   final name = picked.name;
-  final sent = await onTerminal(
+  final end = await onTerminal(
     // Picked here, so the app's own put (#6217).
     (taken) async => stillOwnsSend(taken)
-        ? await taken.pasteFile(
-                name.isEmpty ? 'file' : name,
-                bytes,
-                app: true,
-              ) ==
-              UploadEnd.pasted
+        ? await taken.attachFile(name.isEmpty ? 'file' : name, bytes)
         : null,
   );
-  if (sent == null) {
-    report(fileSendChangedMessage);
-  } else if (!sent) {
-    report('The file could not be sent.');
+  switch (end) {
+    case UploadEnd.pasted:
+      break;
+    case null:
+      report(fileSendChangedMessage);
+    case UploadEnd.notSent:
+      report('The file could not be sent.');
+    case UploadEnd.unknown:
+      report(attachedLeft(Attached.file));
   }
 }
 

@@ -42,9 +42,7 @@ Future<UploadEnd> pasteAttached(
     final bytes = await readFileToSend(file, report);
     if (bytes == null) return UploadEnd.notSent;
     // Picked in the message box, so the app's own put: its message goes in with it (#6217).
-    return await onTerminal(
-          (session) => session.pasteFile(name, bytes, app: true),
-        ) ??
+    return await onTerminal((session) => session.attachFile(name, bytes)) ??
         UploadEnd.notSent;
   }
   final Uint8List bytes;

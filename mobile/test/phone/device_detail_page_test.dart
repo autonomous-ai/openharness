@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/core/relative_time.dart';
 import 'package:harness_mobile/phone/device_detail_page.dart';
 import 'package:harness_mobile/phone/fingerprint_text.dart';
@@ -80,15 +81,25 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  for (final (waits, otherKey, name) in [
-    (true, false, 'set up again: what it waits for, and no It’s mine'),
-    (true, true, 'linked with another key: says so, and no It’s mine'),
-    (false, false, 'that came in: new, with It’s mine'),
+  for (final (waits, otherKey, listed, name) in [
+    (true, false, true, 'set up again: what it waits for, and no It’s mine'),
+    (true, false, false, 'set up again, not in Settings: no way there'),
+    (true, true, true, 'linked with another key: says so, and no It’s mine'),
+    (false, false, true, 'that came in: new, with It’s mine'),
   ]) {
     testWidgets('a computer $name', (tester) async {
       final notifier = DevicesApp();
       addTearDown(notifier.dispose);
       final was = computer();
+      if (listed) {
+        notifier.machines = [
+          Machine(
+            machineId: was.member.machineId,
+            authMode: MachineAuthMode.remote,
+            name: 'Old Mac',
+          ),
+        ];
+      }
       await pump(
         tester,
         notifier,
@@ -102,11 +113,12 @@ void main() {
           heldBy: waits ? 'Phone' : null,
         ),
       );
-      const check =
-          'Check your devices, then remove mbp and sign in on it again.';
+      // Settings has its own name for it.
+      final check =
+          'Check your devices, then remove ${listed ? 'Old Mac in Settings ▸ Computers' : 'mbp'} and sign in on it again.';
       expect(
         find.text('mbp needs a new sign-in'),
-        waits ? findsOneWidget : findsNothing,
+        waits && !otherKey ? findsOneWidget : findsNothing,
       );
       expect(
         find.text(
@@ -115,7 +127,11 @@ void main() {
         waits && !otherKey ? findsOneWidget : findsNothing,
       );
       expect(
-        find.text('Another key holds mbp’s place on your account. $check'),
+        find.text('mbp is linked here with another key.'),
+        otherKey ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text('If this is its old key, or one you don’t know, remove it.'),
         otherKey ? findsOneWidget : findsNothing,
       );
       expect(
@@ -125,6 +141,61 @@ void main() {
       expect(find.byKey(const Key('device-detail-remove')), findsOneWidget);
     });
   }
+
+  testWidgets('a computer with no name is this computer, never this device', (
+    tester,
+  ) async {
+    final notifier = DevicesApp();
+    addTearDown(notifier.dispose);
+    await pump(
+      tester,
+      notifier,
+      DeviceLogRow(
+        member(
+          pubOf(1),
+          label: '',
+          kind: 'machine',
+          machineId: 'abcdef12',
+          addedAt: 1000,
+        ),
+        fingerprint: fpOf(pubOf(1)),
+        self: false,
+        pending: true,
+        waits: true,
+        otherKey: true,
+      ),
+    );
+    expect(
+      find.text('This computer is linked here with another key.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a computer set up again, who took its old key out confirmed '
+      'since: the one step', (tester) async {
+    final notifier = DevicesApp();
+    addTearDown(notifier.dispose);
+    final was = computer();
+    await pump(
+      tester,
+      notifier,
+      DeviceLogRow(
+        was.member,
+        fingerprint: was.fingerprint,
+        self: false,
+        pending: true,
+        waits: true,
+        heldByKnown: true,
+      ),
+    );
+    expect(
+      find.text(
+        'Its old key was removed, and another holds its place. Open mbp’s page and scan its code.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('haven’t confirmed'), findsNothing);
+  });
 
   testWidgets('a computer: its facts, its whole key code, and how to check it '
       'there', (tester) async {
@@ -284,44 +355,60 @@ void main() {
     expect(find.byType(DeviceDetailPage), findsOneWidget);
   });
 
-  testWidgets(
-    'a computer: Remove asks as everywhere for a computer, and takes its record too',
-    (tester) async {
-      final notifier = DevicesApp();
-      addTearDown(notifier.dispose);
-      final r = computer();
-      await pump(tester, notifier, r);
-      Future<void> remove() async {
-        await tester.tap(find.byKey(const Key('device-detail-remove')));
-        await tester.pumpAndSettle();
-        expect(find.text('Remove mbp?'), findsOneWidget);
+  for (final otherKey in [false, true]) {
+    testWidgets(
+      'a computer${otherKey ? ' linked with another key' : ''}: Remove asks for the key, takes it alone, and says so when it can’t',
+      (tester) async {
+        final notifier = DevicesApp();
+        addTearDown(notifier.dispose);
+        final was = computer();
+        final r = DeviceLogRow(
+          was.member,
+          fingerprint: was.fingerprint,
+          self: false,
+          waits: otherKey,
+          otherKey: otherKey,
+        );
+        notifier.rows = [r];
+        await pump(tester, notifier, r);
+        Future<void> remove() async {
+          await tester.tap(find.byKey(const Key('device-detail-remove')));
+          await tester.pumpAndSettle();
+          expect(find.text('Remove this key?'), findsOneWidget);
+          expect(
+            find.text(
+              'Only this key goes. If mbp still uses it, mbp is signed out.',
+            ),
+            findsOneWidget,
+          );
+          await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+          await tester.pumpAndSettle();
+        }
+
+        notifier.removeError = 'UNAVAILABLE';
+        await remove();
         expect(
-          find.text(
-            'It leaves your tabs and shares. To use it again, sign in to Harness on mbp itself. '
-            'When it’s back, compare its code.',
-          ),
+          find.text('Couldn’t remove this key. Try again.'),
           findsOneWidget,
         );
-        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        await tester.pumpAndSettle();
-        expect(find.text('Remove mbp?'), findsOneWidget);
-        await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
-        await tester.pumpAndSettle();
-      }
-
-      notifier.deleteError = 'Couldn’t read your devices. Nothing was removed.';
-      await remove();
-      expect(find.text(notifier.deleteError!), findsOneWidget);
-      expect(find.byType(DeviceDetailPage), findsOneWidget);
-
-      notifier.deleteError = null;
-      await remove();
-      expect(notifier.deleted, [r.member.machineId, r.member.machineId]);
-      // The key goes with it, in the one act: never alone from here.
-      expect(notifier.removed, isEmpty);
-      expect(find.byType(DeviceDetailPage), findsNothing);
-    },
-  );
+        notifier.removeError = 'UNCONFIRMED';
+        await remove();
+        expect(
+          find.text('Asked to remove this key. Not confirmed yet.'),
+          findsOneWidget,
+        );
+        notifier.removeError = null;
+        await remove();
+        expect(notifier.removed, [r.member.pub, r.member.pub, r.member.pub]);
+        // Linked with another key, the computer itself isn't going.
+        expect(notifier.removedOf.toSet(), {
+          otherKey ? '' : r.member.machineId,
+        });
+        expect(notifier.deleted, isEmpty);
+        expect(find.byType(DeviceDetailPage), findsNothing);
+      },
+    );
+  }
 
   testWidgets('confirming Remove removes that device and closes', (
     tester,

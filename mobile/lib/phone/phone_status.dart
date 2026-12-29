@@ -1,5 +1,6 @@
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/viewer/device_log_sync.dart' show LinkAsk;
 
 /// How a phone status line is coloured. The widgets turn this into a palette colour, so the
 /// rules below stay testable without a theme.
@@ -10,8 +11,8 @@ typedef PhoneSummary = ({String label, PhoneTone tone});
 
 /// What a machine's row says, and so where a tap on it goes.
 enum PhoneMachineStatus {
-  /// Reachable, but this device can't open it. A tap says why, and what to do
-  /// (`welcome/unlock_computer.dart`).
+  /// This device can't open it: it is reachable, or its key was removed, off or not. A tap says why,
+  /// and what to do (`welcome/unlock_computer.dart`).
   needsPassword,
 
   /// Harness is not running there, so none of its agents can be reached until it is.
@@ -25,7 +26,11 @@ enum PhoneMachineStatus {
 }
 
 PhoneMachineStatus phoneMachineStatusOf(MachineState machine) {
-  // ⚠️ Offline FIRST. A machine that is switched off is almost always also unlinked from here — the
+  // Before offline: turning on a computer whose key was removed does not bring it back, a sign-in does.
+  if (machine.needsLink && machine.linkAsk == LinkAsk.removed) {
+    return PhoneMachineStatus.needsPassword;
+  }
+  // ⚠️ Offline before the link. A machine that is switched off is almost always also unlinked from here — the
   // relay refuses the dial before the other computer is ever reached — so asking about the link
   // first called a powered-down machine locked and offered a page that could only
   // fail. The link is worth asking about once there is something to link to, which is what the

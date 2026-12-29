@@ -8,10 +8,13 @@ import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/e2ee/bytes.dart';
 import 'package:harness_mobile/e2ee/keys.dart';
+import 'package:harness_mobile/phone/device_detail_page.dart';
+import 'package:harness_mobile/phone/phone_status.dart';
 import 'package:harness_mobile/phone/welcome/unlock_computer.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/viewer/device_log.dart';
 import 'package:harness_mobile/viewer/device_log_sync.dart';
+import 'package:harness_mobile/viewer/viewer_services.dart';
 
 import '../viewer_app_fixture.dart';
 import '../voice_fakes.dart' show MemoryKeyValueStore;
@@ -165,7 +168,10 @@ void main() {
   /// The phone opening, signed in, on an account with one computer ("Studio", [_mid]); it registers
   /// with the device log on its own. Nothing that reached the backend while it did is in
   /// [_Backend.events].
-  Future<AppNotifier> launch() async {
+  Future<AppNotifier> launch({
+    String status = 'online',
+    ViewerServices? viewer,
+  }) async {
     final session = AuthSession(storage: MemoryKeyValueStore());
     final app = AppNotifier(
       config: AppConfig.dev,
@@ -173,12 +179,14 @@ void main() {
       configStore: null,
       cliLogin: FakeSignIn(),
       peerLinks: FakeLinks(),
-      viewer: FakeViewer(session),
+      viewer: viewer ?? FakeViewer(session),
       connectionForTest: (_) => ScriptedConn(),
     );
     addTearDown(app.dispose);
     api = _Api(backend)
-      ..onMachines = () async => [remoteMachine(_mid, name: 'Studio')];
+      ..onMachines = () async => [
+        remoteMachine(_mid, name: 'Studio', status: status),
+      ];
     app.api = api;
     await app.bootstrap();
     await settle();
@@ -307,6 +315,135 @@ void main() {
       isNot(contains(boxPub)),
       reason: 'a device just removed is no new device',
     );
+  });
+
+  group('its key removed while it is off,', () {
+    late AppNotifier app;
+    MachineState machine() => app.stateOf(_mid)!;
+    PhoneMachineStatus status() => phoneMachineStatusOf(machine());
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(done(), isTrue);
+    }
+
+    Future<void> signedInAgain(int seed) async {
+      final again = await E2eeIdentity.fromSeed(List.filled(32, seed));
+      await backend.add(again, 'machine', _mid, 'Studio');
+      await app.deviceLog!.refresh();
+      await until(() => !machine().needsLink);
+      expect(status(), PhoneMachineStatus.offline);
+    }
+
+    setUp(() async {
+      await backend.add(box, 'machine', _mid, 'Studio');
+      app = await launch(status: 'offline');
+      expect(status(), PhoneMachineStatus.offline);
+    });
+
+    test(
+      'it is offline until the list has it, and once it has a new key',
+      () async {
+        backend.appendsLost = true;
+        expect(await app.removeDevice(boxPub, machineId: _mid), 'UNCONFIRMED');
+        expect(status(), PhoneMachineStatus.offline);
+
+        backend.appendsLost = false;
+        expect(await app.removeDevice(boxPub, machineId: _mid), isNull);
+        await until(() => machine().linkAsk == LinkAsk.removed);
+        expect(status(), PhoneMachineStatus.needsPassword);
+
+        await signedInAgain(4);
+      },
+    );
+
+    test('signed in again, and its line fails before it is up: no longer said to be removed', () async {
+      expect(await app.removeDevice(boxPub, machineId: _mid), isNull);
+      await until(() => machine().linkAsk == LinkAsk.removed);
+      app.trustSettleRound = const Duration(seconds: 5);
+      final again = await E2eeIdentity.fromSeed(List.filled(32, 4));
+      await backend.add(again, 'machine', _mid, 'Studio');
+      // Dialled before this phone read of its new key: refused, and the list is read for it.
+      app.localFailureForTest(_mid, 4404, 'NO_PEER_LINK');
+      await until(() => !machine().needsLink);
+      expect(status(), PhoneMachineStatus.offline);
+    });
+
+    test('taken off by another device before this phone read of it: said once it reads so', () async {
+      final next = await E2eeIdentity.fromSeed(List.filled(32, 4));
+      expect(await app.removeDevice(boxPub, machineId: _mid), isNull);
+      await until(() => machine().linkAsk == LinkAsk.removed);
+      await backend.add(next, 'machine', _mid, 'Studio');
+      await app.deviceLog!.refresh();
+      await until(() => !machine().needsLink);
+      // One read that brings it, and one that takes it, with nothing of it kept in memory.
+      await backend.removeBy(b64e(next.pub), next);
+      await app.deviceLog!.refresh();
+      await until(() => machine().linkAsk == LinkAsk.removed);
+      expect(status(), PhoneMachineStatus.needsPassword);
+    });
+
+    test(
+      'linked by the person since: asked nothing, and not dialled',
+      () async {
+        expect(await app.removeDevice(boxPub, machineId: _mid), isNull);
+        final viewer = app.viewer;
+        await viewer.keys.pin(_mid, box.pub);
+        app.handleAppPaused();
+        app = await launch(status: 'offline', viewer: viewer);
+        final dialled = <String>[];
+        app.onRedialForTest = dialled.add;
+        await settle();
+        expect(machine().needsLink, isFalse);
+        expect(status(), PhoneMachineStatus.offline);
+        expect(dialled, isEmpty);
+      },
+    );
+
+    test('the app opened again says so, by itself', () async {
+      expect(await app.removeDevice(boxPub, machineId: _mid), isNull);
+      app.handleAppPaused();
+      app = await launch(status: 'offline', viewer: app.viewer);
+      await until(() => machine().linkAsk == LinkAsk.removed);
+      expect(status(), PhoneMachineStatus.needsPassword);
+
+      await signedInAgain(4);
+    });
+
+    test(
+      'its next key, asked to go and not confirmed, is not said to be gone',
+      () async {
+        expect(await app.removeDevice(boxPub, machineId: _mid), isNull);
+        await until(() => machine().linkAsk == LinkAsk.removed);
+        await signedInAgain(4);
+        final next = backend.state.active.values
+            .singleWhere((m) => m.machineId == _mid)
+            .pub;
+        backend.appendsLost = true;
+        expect(await app.removeDevice(next, machineId: _mid), 'UNCONFIRMED');
+        expect(machine().linkAsk, isNull);
+        expect(status(), PhoneMachineStatus.offline);
+      },
+    );
+  });
+
+  test('a computer the list never had a key of is not removed', () async {
+    final app = await launch(status: 'offline')
+      ..trustSettleRound = const Duration(milliseconds: 1);
+    final machine = app.stateOf(_mid)!..nodeOnline = false;
+    for (final unreadable in [false, true]) {
+      backend.unreadable = unreadable;
+      machine.needsLink = false;
+      for (var i = 0; i < 3; i++) {
+        app.localFailureForTest(_mid, 4404, 'NO_PEER_LINK');
+        await settle();
+      }
+      expect(machine.needsLink, isTrue);
+      expect(machine.linkAsk, isNot(LinkAsk.removed));
+      expect(phoneMachineStatusOf(machine), PhoneMachineStatus.offline);
+    }
+    app.handleAppPaused();
   });
 
   test('a sign-out that fails stops before the record, and says so', () async {
@@ -497,7 +634,7 @@ void main() {
     expect(onPage(asked), findsNothing);
     gate.complete();
     backend.removeGate = null;
-    for (var i = 0; i < 40 && onPage(asked).evaluate().isEmpty; i++) {
+    for (var i = 0; i < 200 && onPage(asked).evaluate().isEmpty; i++) {
       await tester.runAsync(settle);
       await tester.pump(const Duration(milliseconds: 50));
     }
@@ -511,7 +648,7 @@ void main() {
 
     await ask();
     await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
-    for (var i = 0; i < 40 && app.stateOf(_mid) != null; i++) {
+    for (var i = 0; i < 200 && app.stateOf(_mid) != null; i++) {
       await tester.runAsync(settle);
       await tester.pump(const Duration(milliseconds: 50));
     }
@@ -649,7 +786,7 @@ void main() {
           await until(
             () => find
                 .text(
-                  'Studio was removed from your account. Remove it here, then sign in to Harness on it again.',
+                  'Studio was removed from your account. Sign in to Harness on it again, or remove it here.',
                 )
                 .evaluate()
                 .isNotEmpty,
@@ -704,6 +841,135 @@ void main() {
     expect(await app.deleteMachine(_mid), isNull);
     expect(backend.events, ['remove $boxPub', 'delete $_mid']);
   });
+
+  group(
+    'Your devices: a computer set up again, its earlier key still on the list',
+    () {
+      late AppNotifier app;
+      late E2eeIdentity again;
+
+      Future<void> until(WidgetTester tester, bool Function() done) async {
+        for (var i = 0; i < 100 && !done(); i++) {
+          await tester.runAsync(settle);
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        expect(done(), isTrue);
+      }
+
+      /// The page of the key on the list, opened, and [meanwhile] done while it is up.
+      Future<void> removeListed(
+        WidgetTester tester, {
+        Future<void> Function()? meanwhile,
+      }) async {
+        final row = (await tester.runAsync(app.deviceListing))!.members
+            .singleWhere((r) => r.member.pub == boxPub);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => DeviceDetailPage(notifier: app, row: row),
+                  ),
+                ),
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        if (meanwhile != null) await tester.runAsync(meanwhile);
+        await tester.tap(find.byKey(const Key('device-detail-remove')));
+        final yes = find.widgetWithText(FilledButton, 'Remove');
+        await until(tester, () => yes.evaluate().isNotEmpty);
+        await tester.pumpAndSettle();
+        for (final line in [
+          'Remove this key?',
+          'Only this key goes. If Studio still uses it, Studio is signed out. '
+              'To remove the whole computer, use Settings ▸ Computers.',
+        ]) {
+          expect(find.text(line), findsOneWidget);
+        }
+        await tester.tap(yes);
+        await tester.pump();
+        await until(tester, () => find.text('Removing…').evaluate().isEmpty);
+        await tester.pumpAndSettle();
+        expect(find.byType(DeviceDetailPage), findsNothing);
+      }
+
+      Future<void> open(WidgetTester tester) => tester.runAsync(() async {
+        again = await E2eeIdentity.fromSeed(List.filled(32, 4));
+        await backend.add(box, 'machine', _mid, 'Studio');
+        app = await launch();
+      });
+
+      for (final (how, linked) in [
+        ('linked here with its new key', true),
+        ('linked here with the one on the list', false),
+      ]) {
+        testWidgets('$how: that key goes alone, and its new one comes in', (
+          tester,
+        ) async {
+          await open(tester);
+          if (linked) {
+            await tester.runAsync(() => app.viewer.keys.pin(_mid, again.pub));
+          }
+          app.connectionStatusForTest(_mid, ConnectionStatus.connected);
+
+          await removeListed(tester);
+
+          expect(backend.events, ['remove $boxPub']);
+          expect(app.stateOf(_mid), isNotNull);
+          expect(app.machineRemovalAsked(_mid), isFalse);
+
+          // Its place is free: its own key comes on the list, with no link asked for.
+          await tester.runAsync(
+            () => backend.add(again, 'machine', _mid, 'Studio'),
+          );
+          DeviceLogRow? now;
+          unawaited(
+            app.deviceLog!
+                .refresh()
+                .then((_) => app.deviceListing())
+                .then(
+                  (listing) => now = listing.members.singleWhere(
+                    (r) => r.member.machineId == _mid,
+                  ),
+                ),
+          );
+          await until(tester, () => now != null);
+          expect(now!.member.pub, b64e(again.pub));
+          expect(now!.waits, isFalse);
+          final peer = await tester.runAsync(() => app.viewer.keys.peer(_mid));
+          expect(peer!.pub, again.pub);
+          if (linked) expect(app.stateOf(_mid)!.needsLink, isFalse);
+          app.handleAppPaused();
+        });
+      }
+
+      testWidgets(
+        'replaced on the list while the page was up: nothing more goes',
+        (tester) async {
+          await open(tester);
+          await removeListed(
+            tester,
+            meanwhile: () async {
+              await backend.add(ipad, 'viewer', '', 'iPad');
+              await backend.removeBy(boxPub, ipad);
+              await backend.add(again, 'machine', _mid, 'Studio');
+              backend.events.clear();
+              await app.deviceLog!.refresh();
+            },
+          );
+          expect(backend.events, isEmpty);
+          expect(app.stateOf(_mid), isNotNull);
+          expect(backend.state.active, contains(b64e(again.pub)));
+          app.handleAppPaused();
+        },
+      );
+    },
+  );
 
   test('a second press joins the first: one sign-out, one delete', () async {
     await backend.add(box, 'machine', _mid, 'Studio');

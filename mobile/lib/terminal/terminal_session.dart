@@ -2124,6 +2124,14 @@ class TerminalSession extends ChangeNotifier {
     return end;
   }
 
+  /// [pasteFile] of one the app puts itself, picked or attached to a new agent, and a space after its path: what
+  /// comes next stands apart, so the agent reads the path whole. Without the space nobody can say how it stands there.
+  Future<UploadEnd> attachFile(String filename, Uint8List content) async {
+    final end = await pasteFile(filename, content, app: true);
+    if (end != UploadEnd.pasted) return end;
+    return await appPaste(' ') ? end : UploadEnd.unknown;
+  }
+
   /// Cancels whatever image/file upload is currently in flight on this pane, if any — the user's
   /// own Cancel affordance on the upload-progress overlay. A no-op if nothing is uploading.
   Future<void> cancelUpload() async {

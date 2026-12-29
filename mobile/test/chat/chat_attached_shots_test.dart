@@ -1,5 +1,5 @@
-/// The message box's pictures and files, for the gallery (#6162): light and dark, on the smallest iPhone with its
-/// keyboard up. Set CHAT_ATTACHED_SHOTS to a folder to write the pictures.
+/// The message box's pictures and files, for the gallery (#6162): light and dark, on the smallest iPhone and on a Pixel 7,
+/// with the keyboard up. Set CHAT_ATTACHED_SHOTS to a folder to write the pictures.
 library;
 
 import 'dart:convert';
@@ -11,6 +11,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
+import 'package:harness_mobile/state/pending_question.dart';
 
 import '../phone_edge/edge_fixture.dart';
 import '../picture_loads.dart';
@@ -21,12 +22,27 @@ import 'chat_fixture.dart' show setLook, smallestPhone;
 
 final shots = Platform.environment['CHAT_ATTACHED_SHOTS'];
 
-typedef _Scene = ({double scale, Future<void> Function(AttachPhone phone) act});
+/// The smallest iPhone, and a Pixel 7.
+const Map<String, (TargetPlatform, Phone)> _phones = {
+  'iphone': (TargetPlatform.iOS, smallestPhone),
+  'android': (
+    TargetPlatform.android,
+    (size: Size(412, 915), top: 45, bottom: 24, keyboard: 300),
+  ),
+};
+
+/// [keyboard]: up over the scene; a Send that closes it has it down.
+typedef _Scene = ({
+  double scale,
+  bool keyboard,
+  Future<void> Function(AttachPhone phone) act,
+});
 
 _Scene _scene(
   Future<void> Function(AttachPhone phone) act, {
   double scale = 1,
-}) => (scale: scale, act: act);
+  bool keyboard = true,
+}) => (scale: scale, keyboard: keyboard, act: act);
 
 final Map<String, _Scene> _scenes = {
   'on-its-way': _scene((phone) async {
@@ -59,9 +75,38 @@ final Map<String, _Scene> _scenes = {
     await _files(phone);
     await phone.tester.drag(phone.presses.last, const Offset(400, 0));
   }),
+  'kept': _scene(_kept),
+  'kept-send-waits': _scene((phone) async {
+    await _kept(phone);
+    await phone.tapSend();
+    await phone.begins(2);
+  }),
+  'kept-answer-first': _scene((phone) async {
+    await _kept(phone);
+    phone.app.stateOf('m')!.blockedAgents['a'] = PendingQuestion(
+      machineId: 'm',
+      agentId: 'a',
+      requestId: 'q',
+      answerKey: 'q',
+      prompt: 'Proceed?',
+      options: const [],
+      multi: false,
+      since: DateTime.now(),
+    );
+    await phone.tapSend();
+  }, keyboard: false),
   'words': _scene((phone) => phone.type('Make the header like this one')),
   'empty': _scene((phone) => phone.type('')),
 };
+
+/// One there, then the agent started again: it is kept, to go in at Send.
+Future<void> _kept(AttachPhone phone) async {
+  await _there(phone, 0);
+  await phone.tester.pump(const Duration(seconds: 1));
+  await phone.type('Make the header like this one');
+  phone.app.sentMessages.engineGone('m', 'a');
+  await phone.tester.pump();
+}
 
 Future<void> _two(AttachPhone phone) async {
   await _there(phone, 0);
@@ -163,29 +208,36 @@ void main() {
   setUp(() => chatViewStore.storageForTest = MemoryKeyValueStore());
   tearDown(() => chatViewStore.setChatByDefault(false));
 
-  for (final brightness in Brightness.values) {
-    for (final MapEntry(key: name, value: scene) in _scenes.entries) {
-      testWidgets('$name, ${brightness.name}', (tester) async {
-        setLook(brightness);
-        final phone = AttachPhone(
-          tester,
-          size: smallestPhone,
-          brightness: brightness,
-          wrap: (app) => RepaintBoundary(key: _boundary, child: app),
+  for (final MapEntry(key: on, value: (system, size)) in _phones.entries) {
+    for (final brightness in Brightness.values) {
+      for (final MapEntry(key: name, value: scene) in _scenes.entries) {
+        testWidgets(
+          '$name, ${brightness.name}, $on',
+          (tester) async {
+            setLook(brightness);
+            final phone = AttachPhone(
+              tester,
+              size: size,
+              brightness: brightness,
+              wrap: (app) => RepaintBoundary(key: _boundary, child: app),
+            );
+            await phone.open();
+            await scene.act(phone);
+            phone.textScale = scene.scale;
+            await phone.show('a');
+            if (scene.keyboard) raiseKeyboard(tester);
+            await frames(tester);
+            await picturesLoaded(tester);
+            // Send's spinner begins as a dot.
+            await tester.pump(const Duration(milliseconds: 350));
+            await _write(tester, '$name-${brightness.name}-$on');
+            if (scene.keyboard) lowerKeyboard(tester);
+            await phone.close();
+          },
+          skip: shots == null,
+          variant: TargetPlatformVariant.only(system),
         );
-        await phone.open();
-        await scene.act(phone);
-        phone.textScale = scene.scale;
-        await phone.show('a');
-        raiseKeyboard(tester);
-        await frames(tester);
-        await picturesLoaded(tester);
-        // Send's spinner begins as a dot.
-        await tester.pump(const Duration(milliseconds: 350));
-        await _write(tester, '$name-${brightness.name}');
-        lowerKeyboard(tester);
-        await phone.close();
-      }, skip: shots == null);
+      }
     }
   }
 }
