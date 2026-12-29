@@ -480,6 +480,24 @@ describe('ToolServers', () => {
       await expect(servers.typeText('a2', 'ạ', AT)).resolves.toBe('refused')
     })
 
+    // Each text would start another `podman exec`; one that could not start once is not tried for every key the person types.
+    it('after a tool server that exits without ever answering, texts are refused for 5 s, starting none', async () => {
+      const { servers, children, spawn } = harness()
+      const first = track(servers.typeText('a1', 'ạ', AT))
+      await settle()
+      children[0]!.emit('exit')
+      await settle()
+      expect(first.value).toBe('unknown')
+      const resting = track(servers.typeText('a1', 'ạ', AT))
+      await settle()
+      expect(resting.value).toBe('refused')
+      expect(spawn).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(5_000)
+      void servers.typeText('a1', 'ạ', AT)
+      await settle()
+      expect(spawn).toHaveBeenCalledTimes(2)
+    })
+
     it('is unknown when no answer comes in TEXT_MS, killing nothing; a late answer changes nothing', async () => {
       expect(TEXT_MS).toBe(1_500)
       const { servers, children } = harness()

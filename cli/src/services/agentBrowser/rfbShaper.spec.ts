@@ -489,6 +489,20 @@ describe('RfbShaper', () => {
       })
     })
 
+    // The stream ended: nothing it held is sent, and nothing more is asked.
+    it('dispose drops a waiting text and what it holds; an answer after it sends nothing', async () => {
+      const r = pressed()
+      r.push(textMessage('ạ'), key, textMessage('ữ'))
+      r.shaper.dispose()
+      r.texts[0]!.answer('refused')
+      await settled()
+      r.advance(1500)
+      r.push(key, textMessage('ơ'))
+      expect(r.out).toEqual([])
+      expect(asked(r)).toEqual(['ạ'])
+      expect(r.closes).toEqual([])
+    })
+
     it('says nothing of the text in any log line', async () => {
       const said = [
         vi.spyOn(console, 'log'), vi.spyOn(console, 'info'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error'),

@@ -2671,6 +2671,24 @@ describe('the window', () => {
     expect(await running).toEqual({ ok: true, text: 'snapshot' })
   })
 
+  // The stop ends the tool server, which answers the first text: the one held behind it must not start another.
+  it('a text held behind another when the service stops is never asked, and starts no tool server', async () => {
+    const frames: Array<[string, string, Record<string, unknown>]> = []
+    const c = await commands({ core: { clients: { browserFrame: (connId, type, payload) => { frames.push([connId, type, payload]); return true }, browserBytes: () => true } } })
+    c.port.stream('local:w', 'agent_browser_open', { requestId: 'r-1', agentId: 'a1' }, LOCAL)
+    const streamId = frames.find(([, type]) => type === 'agent_browser_open_result')![2].streamId as string
+    const chao = Buffer.from('chào')
+    const text = [200, 0, 0, chao.length, ...chao]
+    c.port.streamInput(streamId, Uint8Array.of(...Buffer.from('RFB 003.008\n'), 1, 1, 5, 1, 1, 244, 1, 144, 5, 0, 1, 244, 1, 144, ...text, ...text))
+    const toolServers = () => c.tools.filter(tool => tool.args.includes('/opt/harness-browser/browser-tools.mjs'))
+    await until(() => toolServers()[0]?.heard.length === 1)
+    c.port.stop()
+    await new Promise(done => setImmediate(done))
+    await new Promise(done => setImmediate(done))
+    expect(toolServers()).toHaveLength(1)
+    expect(toolServers()[0]!.heard).toHaveLength(1)
+  })
+
   it('the service\'s stop ends every tool server', async () => {
     const c = await commands()
     const running = c.run('snapshot')
