@@ -287,9 +287,9 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
     },
     measure: count,
     // As a window: only a ready browser of a running service, so a text never starts a tool server for one that is not.
-    typeText: (agentId, text, at) => stopped || browsers.state(agentId)?.state !== 'ready'
+    typeText: (agentId, text, at, given) => stopped || browsers.state(agentId)?.state !== 'ready'
       ? Promise.resolve('refused' as const)
-      : toolServers.typeText(agentId, text, at),
+      : toolServers.typeText(agentId, text, at, given),
     pacing: { bytesPerSecond: BROWSER_PACING_BYTES_PER_SECOND },
     window: BROWSER_WINDOW,
     chunkBytes: BROWSER_CHUNK_BYTES,

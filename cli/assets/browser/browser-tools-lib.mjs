@@ -82,14 +82,25 @@ export function navigable(url) {
 
 /**
  * The answer to one line from the daemon: `tools/call` is `call(params)`, `window` is `window(params)`, `text` is
- * `text(params)`, anything else null, which the script answers as an unknown method. There is no MCP handshake: the daemon writes calls only, so a
+ * `text(params, id)`, `cancel` is `cancel(params)`, taken before anything is awaited, anything else null, which the
+ * script answers as an unknown method. There is no MCP handshake: the daemon writes calls only, so a
  * relay that still runs and sends `initialize`, `tools/list` or `ping` is told the method is unknown.
  */
-export async function answer(message, { call, window, text }) {
+export async function answer(message, { call, window, text, cancel }) {
+  if (message.method === 'cancel') return cancel(message.params ?? {})
   if (message.method === 'tools/call') return await call(message.params ?? {})
   if (message.method === 'window') return await window(message.params ?? {})
-  if (message.method === 'text') return await text(message.params ?? {})
+  if (message.method === 'text') return await text(message.params ?? {}, message.id)
   return null
+}
+
+/** The ids of the last texts the daemon gave up on (a `cancel` line each), at most `max` of them. */
+export function cancels(max = 16) {
+  const ids = []
+  return {
+    add: (id) => { if (ids.push(id) > max) ids.shift() },
+    has: id => ids.includes(id),
+  }
 }
 
 /**
@@ -202,10 +213,11 @@ const LOOK = `(() => {
  * nothing marks a tab active when its window is raised over another, and Playwright's attach marks a shown tab active
  * (its capture is an activity), so with two windows the first may be behind the one the person sees; DevTools, in no
  * tab strip, has no window. `pages()` are Playwright's, `open(page)` gives a page's CDP session. Every look is
- * bounded by LOOK_MS, all of it by `ms`; past `ms` nothing more is sent, and no session is waited on. Its words are
- * never said.
+ * bounded by LOOK_MS, all of it by `ms`; past `ms` nothing more is sent, and no session is waited on. `cancelled()`
+ * says the daemon gave the text up: checked just before the insert, it is then 'unknown' and nothing is sent. Its words
+ * are never said.
  */
-export function typeWithin({ targets, pages, open }, text, at, ms) {
+export function typeWithin({ targets, pages, open, cancelled }, text, at, ms) {
   let state = 'looking'
   const sessions = []
   const look = work => withTimeout(work, LOOK_MS, 'look')
@@ -249,6 +261,8 @@ export function typeWithin({ targets, pages, open }, text, at, ms) {
       const p = at.previous
       const afterBars = p && p.x >= b.left && p.x < b.left + b.width && p.y >= b.top && p.y < b.top + toolbars
       if (!inPage || inFind || afterBars || (at.tabbed && !field) || state !== 'looking') return 'refused'
+      // Read late, the daemon gave it up and sent the keys behind it: inserted now, it would land after them.
+      if (cancelled?.()) return 'unknown'
       state = 'sent'
       await send(tab, 'Input.insertText', { text })
       return 'typed'

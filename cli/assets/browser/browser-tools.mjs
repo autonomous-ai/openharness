@@ -5,7 +5,7 @@
 // over CDP, with public playwright-core API only.
 import { createInterface } from 'node:readline'
 import { chromium } from 'playwright-core'
-import { answer, connectWithRetry, navigable, roleSnapshot, typeWithin, windowWithin, withTimeout } from './browser-tools-lib.mjs'
+import { answer, cancels, connectWithRetry, navigable, roleSnapshot, typeWithin, windowWithin, withTimeout } from './browser-tools-lib.mjs'
 import { CHALLENGE_ELEMENTS, detectChallenge, frameKind, withChallenge } from './challenge.mjs'
 import { humanInput, modeOf } from './human-input.mjs'
 
@@ -27,6 +27,8 @@ let current = null
 // Refs of the last snapshot, per page: a ref from another tab or an older snapshot is never resolved against this one.
 const refsOf = new WeakMap()
 const sleep = ms => new Promise(done => setTimeout(done, ms))
+// The texts the daemon gave up on, by line id: one read late inserts nothing.
+const cancelled = cancels()
 const human = humanInput(Math.random, sleep)
 
 async function connect(timeout) {
@@ -182,16 +184,17 @@ async function window({ width, height }) {
 /**
  * The person's committed text, on the tab in front, never the agent's current one: beside any running call, and no
  * event of the agent's. `x`, `y`: where they last pressed; `tabbed`: a Tab came since; `findOpen`: the find box is
- * open; `previous`: the press before, if any. The answer is 'typed', 'refused' or 'unknown', never an error, so no line
- * holds the text.
+ * open; `previous`: the press before, if any. `id` is its line's, which a `cancel` names once the daemon gave it up.
+ * The answer is 'typed', 'refused' or 'unknown', never an error, so no line holds the text.
  */
-async function typeText({ text: value, x, y, tabbed, findOpen, previous }) {
+async function typeText({ text: value, x, y, tabbed, findOpen, previous }, id) {
   if (typeof value !== 'string' || !value || !Number.isInteger(x) || !Number.isInteger(y)) return 'refused'
   if (previous !== undefined && !(Number.isInteger(previous?.x) && Number.isInteger(previous?.y))) return 'refused'
   return typeWithin({
     targets: async () => (await fetch(`${CDP}/json/list`, { signal: AbortSignal.timeout(TEXT_MS) })).json(),
     pages: async () => (await connected()).contexts().flatMap(context => context.pages()),
     open: p => p.context().newCDPSession(p),
+    cancelled: () => cancelled.has(id),
   }, value, { x, y, tabbed: tabbed === true, findOpen: findOpen === true, previous: previous && { x: previous.x, y: previous.y } }, TEXT_MS)
 }
 
@@ -205,7 +208,7 @@ createInterface({ input: process.stdin })
     if (message.id === undefined) return
     let result
     try {
-      result = await answer(message, { call, window, text: typeText })
+      result = await answer(message, { call, window, text: typeText, cancel: ({ id }) => { cancelled.add(id); return true } })
     } catch (error) {
       // Only `window` throws (a call answers its failure as isError): the daemon reads an error as the window not set.
       return send({ id: message.id, error: { code: -32000, message: error instanceof Error ? error.message.split('\n')[0] : String(error) } })

@@ -178,7 +178,8 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   return joined
 }
 
-interface Waiting { text: string; held: Uint8Array[]; heldBytes: number }
+/** A text waiting for the service's word; `given` aborts when the wait ends without it. */
+interface Waiting { text: string; held: Uint8Array[]; heldBytes: number; given: AbortController }
 
 export class RfbShaper {
   private profile: StreamProfile
@@ -194,7 +195,7 @@ export class RfbShaper {
   private heldRequest: Uint8Array | undefined
   /** The encodings of the last SetEncodings the viewer sent, less those the profile owns. */
   private encodings: number[] | undefined
-  private typeText: (text: string, at: TextAt) => Promise<TextOutcome> = () => Promise.resolve('refused')
+  private typeText: (text: string, at: TextAt, given: AbortSignal) => Promise<TextOutcome> = () => Promise.resolve('refused')
   /** The text waiting for the service's word, and the messages that came after it, in order. */
   private waiting: Waiting | undefined
   /** Where the person's typing goes, while it may be the page; the pointer's buttons and the modifiers held. */
@@ -229,8 +230,8 @@ export class RfbShaper {
     this.close = fn
   }
 
-  /** Who inserts a viewer's text; until told, every text goes as keys. */
-  onText(fn: (text: string, at: TextAt) => Promise<TextOutcome>): void {
+  /** Who inserts a viewer's text; until told, every text goes as keys. `given` aborts if the wait ends unanswered. */
+  onText(fn: (text: string, at: TextAt, given: AbortSignal) => Promise<TextOutcome>): void {
     this.typeText = fn
   }
 
@@ -363,14 +364,14 @@ export class RfbShaper {
     // focus may have left the page, into whatever has it. Some input methods commit a letter and its marks apart: NFC
     // decides, and an insert takes the text as committed.
     if (!this.at || [...text.normalize('NFC')].every(char => AS_KEYS.has(char))) return this.keys(text)
-    const waiting: Waiting = { text, held: [], heldBytes: 0 }
+    const waiting: Waiting = { text, held: [], heldBytes: 0, given: new AbortController() }
     this.waiting = waiting
     // Whatever answers first ends the wait; a later answer finds it over and does nothing.
     const done = (outcome: TextOutcome) => { if (this.waiting === waiting) this.release(outcome) }
-    this.schedule(TEXT_WAIT_MS, () => done('unknown'))
+    this.schedule(TEXT_WAIT_MS, () => { if (this.waiting === waiting) this.giveUp() })
     let asked: Promise<TextOutcome>
     try {
-      asked = this.typeText(text, this.findOpen ? { ...this.at, findOpen: true } : { ...this.at })
+      asked = this.typeText(text, this.findOpen ? { ...this.at, findOpen: true } : { ...this.at }, waiting.given.signal)
     } catch {
       // It threw before asking anyone.
       return done('refused')
@@ -392,7 +393,13 @@ export class RfbShaper {
     // A copy: a held message outlives the push whose bytes it is a view of.
     waiting.held.push(message.slice())
     waiting.heldBytes += message.length
-    if (waiting.held.length > HELD_MESSAGES_MAX || waiting.heldBytes > HELD_BYTES_MAX) this.release('unknown')
+    if (waiting.held.length > HELD_MESSAGES_MAX || waiting.heldBytes > HELD_BYTES_MAX) this.giveUp()
+  }
+
+  /** Ends the wait with no answer: the service is told to drop the text, which may otherwise land after what was held. */
+  private giveUp(): void {
+    this.waiting!.given.abort()
+    this.release('unknown')
   }
 
   /** Ends the wait: a refused text goes as keys, then what was held, in order. A held text starts a wait of its own,

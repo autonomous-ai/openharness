@@ -157,7 +157,7 @@ export class ToolServers {
    * seconds later, after the keys the person typed next (an Enter before it): the text goes as keys at once, and the
    * tool server is asked PROBE once, so it has answered by the next text without waiting for a window or a command.
    */
-  typeText(agentId: string, text: string, at: TextAt): Promise<TextOutcome> {
+  typeText(agentId: string, text: string, at: TextAt, given?: AbortSignal): Promise<TextOutcome> {
     return new Promise((resolve) => {
       const server = this.serverOf(agentId)
       if (server.texting) return resolve('refused')
@@ -172,10 +172,16 @@ export class ToolServers {
         server.texting = false
         resolve(outcome)
       }
-      const timer = setTimeout(() => {
-        child.pending.delete(id)
+      // Given up on unanswered, here or by the shaper: a cancel follows the text in its input, so a tool server that
+      // reads both late inserts nothing after the keys sent meanwhile (browser-tools.mjs).
+      const giveUp = () => {
+        if (!child.pending.delete(id)) return
+        clearTimeout(timer)
+        this.write(child, 'cancel', { id }, () => {})
         done('unknown')
-      }, TEXT_MS)
+      }
+      const timer = setTimeout(giveUp, TEXT_MS)
+      given?.addEventListener('abort', giveUp, { once: true })
       const id = this.write(child, 'text', { text, ...at }, (reply) => {
         clearTimeout(timer)
         if (reply?.result === 'typed' || reply?.result === 'refused') done(reply.result)
