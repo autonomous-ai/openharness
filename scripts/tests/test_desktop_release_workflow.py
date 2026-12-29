@@ -910,6 +910,8 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
 
     def test_only_a_release_removes_the_candidate_it_reused(self):
         job = self.job("cleanup")
+        # A job it does not wait for would give an empty value.
+        self.assertLessEqual({"version", "preflight", "candidate", "publish"}, needs(job))
         step = steps(job)[self.step(job, "name: Remove failed or consumed candidate packages")]
         # Read from the job, as GitHub fills them: a value the step no longer takes is not made up here.
         given = dict(re.findall(r"(?m)^          (\w+): \$\{\{ (\S+) \}\}$", step))

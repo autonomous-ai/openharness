@@ -532,7 +532,8 @@ old candidate objects at their listed generations. A failed candidate is removed
 own run, a consumed one by the release that published it. For process maintenance, dispatch
 `test_candidate_reuse=true` for the same branch/version after its candidate passes:
 it requires reuse, promotes to disposable paths, verifies all nine downloads, then
-removes those objects. The candidate stays for the release. It cannot publish a product.
+removes those objects. The candidate stays for the release, as it does after a dry run.
+It cannot publish a product.
 
 PR CI runs the TUI unit tests only. The native TUI fixtures run two at a time, with
 their own homes, socket names and mock ports. To run them locally after building:

@@ -50,7 +50,8 @@ run-name: Desktop ${{ inputs.test_installer && 'installer check' || inputs.prepa
 #
 # metadata_path moves the MANIFEST only. The scripts' GCS_PATH still defaults to
 # harness/desktop/<version>/, so a dry run uploads real artifacts there — harmless, since no live
-# manifest references them, but delete gs://<bucket>/harness/desktop/<dry-run-version>/ afterwards.
+# manifest references them, but delete gs://<bucket>/harness/desktop/<dry-run-version>/ afterwards,
+# before that version is released: its release may serve these very files.
 
 on:
   schedule:
