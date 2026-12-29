@@ -37,7 +37,7 @@ export interface AsksBack {
   /** A second reader takes their words for [is], and not for what was to go ([goes]): that is asked, as what would go out. */
   askUnread(turn: Answering, d: Decision, goes: number | 'own' | 'over', is: number | Way): Promise<void>
   /** They answered, and named something else as well: is it to the one before them? A yes to that sends what they had said. */
-  askWhether(turn: Answering, d: Decision): Promise<void>
+  askWhether(turn: Answering, d: Decision, isBare?: boolean): Promise<void>
   /** They were asked a moment ago whether that agent is to be told something, and [words] are neither yes nor no to it, nor an order of
    *  their own: the same once more would get the same. It is the model's then, which has all of the talk: "Shall I tell Site?" came twice
    *  in a row (2026-12-29). */
@@ -156,8 +156,8 @@ export function openAsksBack(talk: Talking): AsksBack {
   /** Is it to the one before them? By what would go out: their own words. A yes or a no alone says nothing by itself, so the question is
    *  put once more, and it is that they answer. "Yes to the lamps?" had come of an "Okay" somewhere in it, and the "Sure" to that sent an
    *  option that nobody had said (2026-12-29). */
-  const askWhether = async (turn: Answering, d: Decision): Promise<void> => {
-    if (!isYesOrNo(turn.heard) && !agrees_(turn.heard)) return await talk.finish(turn, tellSaid(talk.whoHas(d.id), turn.heard, talk.tongue), { offer: { agent: d.agent, words: turn.heard, decision: d.id } })
+  const askWhether = async (turn: Answering, d: Decision, isBare = isYesOrNo(turn.heard) || agrees_(turn.heard)): Promise<void> => {
+    if (!isBare) return await talk.finish(turn, tellSaid(talk.whoHas(d.id), turn.heard, talk.tongue), { offer: { agent: d.agent, words: turn.heard, decision: d.id } })
     const again = tongueOf(d.spoken) === talk.tongue ? undefined : await askShort(turn, d, 'The question once more, in their language', `Ask them this once more, as one question: "${questionsIn(d.spoken) || d.spoken}"`)
     await talk.finish(turn, again ?? d.spoken, { asks: d.id })
   }

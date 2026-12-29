@@ -6,6 +6,7 @@ import { answersIt, asksBackground, asksDecided, asksPicture, asksStatus, asksVi
 import { asSaid } from '../lead.js'
 import { mentioned, named } from '../names.js'
 import { nearTo } from '../near.js'
+import { isGreeting } from '../opening.js'
 import { inWords, wantsTopic } from '../picking.js'
 import { SessionFailed, type Run } from '../session.js'
 import { questionOf } from '../sound.js'
@@ -321,9 +322,9 @@ export function openByModel(talk: Talking): ByModel {
     /** They have heard nothing yet, or no more than that it takes a moment. */
     const isBare = (): boolean => !turn.words && !turn.spoken && !did() && (!turn.clip || turn.clip.text === turn.held)
     // What is for Chief gets an answer, whatever the model takes it for: a question of theirs had met silence (2026-12-29). It is that where the
-    // judge says so, and with a name out of what Chief has just said.
+    // judge says so, and with a name out of what Chief has just said. A greeting in the middle of a talk may be for whoever came in.
     const speaks = speaksOfIt(turn.before, heard, talk.reader.agents())
-    if (!reply.text && reply.isMarked && isBare() && !acting && !turn.isRefused && !turn.mayBeCall && (turn.isMine || (speaks && !turn.clip))) {
+    if (!reply.text && reply.isMarked && isBare() && !acting && !turn.isRefused && !turn.mayBeCall && ((turn.isMine && !isGreeting(heard)) || (speaks && !turn.clip))) {
       code.push(speaks ? 'they speak of what Chief has just said, with a name out of it: that is for Chief, so the model is asked for an answer' : 'that was for Chief, and the model had nothing to say to it: it is asked for an answer')
       reply = await ask(`They speak to you${speaks ? `, of what you have just said: "${turn.before}"` : `: "${asSaid(turn)}"`} If an agent is to do something, ask whether you shall tell it, and say what. Else say one short sentence to what they said${speaks ? '' : ', and where you do not know it, say so'}. Answer ${inSay(talk.tongue)}`)
       if (!reply.text) code.push('and nothing again: they hear what code knows of it')

@@ -10,7 +10,7 @@ import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { everything, project } from '../going.js'
-import { answersIt, asksAgain, asksBeside, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksViewOf, asksWhatFor, asksWhichOne, asksWhy, beginsNo, chosenOf, content, doubts, forbidden, isAnswer, isBareHum, isForChief, isGlad, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, misheard, namesElse, optionOf, ordersIt, plain, readsAsAnswer, saidOfIt, saysBye, saysNot, saysThanks, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, understood, wantsAsked, wantsQuiet, wrongTongue } from '../heard.js'
+import { answersIt, asksAgain, asksBeside, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksViewOf, asksWhatFor, asksWhichOne, asksWhy, beginsNo, chosenOf, content, doubts, forbidden, isAnswer, isBareHum, isForChief, isGlad, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, misheard, namesElse, namesThing, optionOf, ordersIt, plain, readsAsAnswer, saidOfIt, saysBye, saysNot, saysThanks, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, understood, wantsAsked, wantsQuiet, wrongTongue } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
 import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
@@ -404,6 +404,11 @@ export function openByCode(talk: Talking): ByCode {
         return did('they name something else as well, so it may not be to what was put to them: they are asked, and nothing is sent', () => talk.askWhether(turn, asked))
       }
       const choice = turn.question && isYesOrNo(heard) ? undefined : (turn.put ? undefined : goesAhead(asked, heard)) ?? understood(asked, heard, turn.put, turn.before, turn.isBack) ?? endsBy(asked, heard, talk.namesIn(heard)) ?? choiceOf(asked, heard)
+      // Something else came in between, and they name nothing of it: "why not" and "not tonight" may be about that.
+      if (turn.isFar && (typeof choice === 'object' || isTheirAnswer(turn, asked)) && !asked.options.some((one) => plain(bareOption(one)) === plain(bareOption(heard))) && !namesThing(heard, `${asked.question} ${asked.options.join(' ')} ${asked.topic ?? ''}`)) {
+        if (isTwice(asked.agent, heard)) return false
+        return did('it may be to what Chief had asked before something else came in between: they are asked, by name', () => talk.askWhether(turn, asked, typeof choice === 'object' || undefined))
+      }
       if (choice === 'either' && !turn.isBack) {
         turn.code.push('a yes to "this, or that?" could be to either: both are said, and none is put forward')
         await talk.askOptions(turn, asked)

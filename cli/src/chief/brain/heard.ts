@@ -277,8 +277,8 @@ const BEGINS = new Set(('add allow always ask before begin bring build buy call 
   + 'instead rather either neither both all none half except '
   + 'ừ vâng dạ được để đợi chờ làm dùng bỏ giữ chỉ không đừng mở đóng xoá xóa thêm sửa đổi chuyển gửi bật tắt dừng chạy thử nhưng nếu khi sau trước cho cả lấy chọn hoãn dời viết đăng tạm cứ thôi').split(' '))
 /** "I'd rather wait", "we should keep it": said of oneself, and a choice all the same. */
-/** [words] name a thing that [of] has, and not only what is done with it: "open the window" says nothing of "Open the beta". */
-export const namesThing = (words: string, of: string): boolean => { const things = new Set(meant(of).filter((word) => !BEGINS.has(word)).flatMap((word) => content(word))); return things.size > 0 ? content(words).some((word) => things.has(word)) : shares(words, of) }
+/** [words] name a thing that [of] has, and not only what is done with it, or when: "open the window tonight" says nothing of "Open the beta tonight". */
+export const namesThing = (words: string, of: string): boolean => { const things = new Set(meant(plain(of).replace(new RegExp(TIME, 'gu'), ' ')).filter((word) => !BEGINS.has(word)).flatMap((word) => content(word))); return things.size > 0 ? content(words).some((word) => things.has(word)) : shares(words, of) }
 const WANTS = /^(?:(?:i|we) (?:want|d rather|would rather|rather|d prefer|prefer|need|d like|would like|say|choose|pick|ll take|vote for|should|d (?:keep|wait|leave|open|go|do))|let s|(?:anh|em|chị|tôi|mình) (?:muốn|chọn|thích)) /u
 /** It says how something is, and not what should be done with it. */
 const TELLS_HOW = /(?:^| )(?:is|are|was|were|am|s|looks?|seems?|sounds?|feels?|has|have|had|does|did|works?|broke|came|went|love|like|hate|think|là|đang|đã|bị|trông|nhìn|có vẻ|hình như|thấy|thích|nghĩ)(?= |$)/u

@@ -339,6 +339,21 @@ describe('an order for another is no part of an answer', () => {
     await say(words)
     expect(goes().sort()).toEqual(['shelf: Use title 2.', its])
   })
+  it.each(['why not', 'Why not?', 'keep it', 'not tonight', 'put them up tonight', 'tonight', 'go ahead', 'do it'])('"%s" names nothing of it: once something else came in between they are asked by its name, by code too', async (words) => {
+    await asks()
+    await say('tell Shelf to use euros')
+    await say('how is Shelf')
+    devices.sends.length = 0
+    await say(words)
+    expect(goes()).toEqual([])
+  })
+  it.each([['open the shop', 'van: Yes, open it'], ['open it', 'van: Yes, open it'], ['yes, open it', 'van: Yes, open it'], ['keep it closed', 'van: No, keep it closed'], ['keep the shop closed until Friday', 'van: keep the shop closed until Friday']])('and "%s" names it', async (words, its) => {
+    await asks()
+    await say('tell Shelf to use euros')
+    devices.sends.length = 0
+    await say(words)
+    expect(goes()).toEqual([its])
+  })
   it('and a plain yes is not for it either, once something else came in between', async () => {
     const d = await asks()
     await say('tell Shelf to use euros')
