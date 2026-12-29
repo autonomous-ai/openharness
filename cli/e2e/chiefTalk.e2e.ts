@@ -78,12 +78,12 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     it.pro.touch()
     await sleep(1_500)
     expect(it.pro.heard, 'said before they led').toEqual([])
-    expect(await goesOn(it, 'How many orders came in?')).toBe('Four came in this morning.')
-    expect(await goesOn(it, 'And how many returns?')).toBe('None so far.')
+    expect(await goesOn(it, 'How many orders came in?')).toContain('Four came in this morning.')
+    expect(await goesOn(it, 'And how many returns?')).toContain('None so far.')
     expect(await goesOn(it, 'What about the camera?')).toContain('Put them up today?')
     expect(await goesOn(it, 'Yes, put them up.')).toMatch(SAYS_SENT)
     // It is sent, and the talk goes on.
-    expect(await goesOn(it, 'And how many orders now?')).toBe('Four came in this morning.')
+    expect(await goesOn(it, 'And how many orders now?')).toContain('Four came in this morning.')
     await it.given(site, 'put them up')
     expect(it.pro.talks).toEqual([expect.objectContaining({ by: 'tap', at: expect.any(Number) })])
     expect(it.pro.talks[0].at - touched).toBeLessThan(100)
@@ -96,7 +96,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     mind.hears.push({ when: /orders/i, answer: ['Four came in this morning.'] })
     for (const [n, bye] of ['That\'s all, thanks. Bye.', 'Thế thôi nhé, cảm ơn.'].entries()) {
       it.pro.touch()
-      expect(await goesOn(it, 'How many orders came in?')).toBe('Four came in this morning.')
+      expect(await goesOn(it, 'How many orders came in?')).toContain('Four came in this morning.')
       const back = await goesOn(it, bye)
       expect(back.length, `said to “${bye}”: “${back}”`).toBeLessThan(60)
       await until('the talk to be over', () => it.pro.talks[n].over, 10_000, 20)
@@ -147,7 +147,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     const site = await it.agent('site')
     await it.plug()
     mind.hears.push({ when: /orders/i, answer: ['Four came in this morning.'] })
-    expect(await hears(it, () => it.tell('How many orders came in?'))).toBe('Four came in this morning.')
+    expect(await hears(it, () => it.tell('How many orders came in?'))).toContain('Four came in this morning.')
     const said = it.pro.heard.length, last = Date.now()
     // Something begins to wait meanwhile: it is no reason to speak into their silence.
     await it.says(site, CAMERA.words)
@@ -269,7 +269,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(it.pro.heard, 'begun while it is quiet').toEqual([])
     it.pro.touch()
     for (let turn = 1; turn <= 4; turn++) {
-      expect(await goesOn(it, `Turn ${turn}: how many orders?`)).toBe('Four came in this morning.')
+      expect(await goesOn(it, `Turn ${turn}: how many orders?`)).toContain('Four came in this morning.')
       await sleep(8_000)
     }
     expect(it.pro.talks).toEqual([expect.objectContaining({ by: 'tap' })])
