@@ -60,10 +60,13 @@ export function openSays(talk: Talking): Says {
     if (laid && talk.table === laid) { talk.table = undefined; talk.askedLast = { id: laid.id, at: talk.now() } }
     if (kept) [talk.past, talk.unheard] = [talk.past, talk.unheard].map((all) => all.filter((one) => one !== kept)) as [Exchange[], Exchange[]]
   }
-  /** [clip] is over, and they heard so many letters of it before it was cut off. The half of a question tells them what it is. */
+  /** [clip] is over, and they heard so many letters of it before it was cut off. The half of a question tells them what it is: before that nothing stands
+   *  that it asked, and no yes is to it. */
   const cutOff = ({ step, text }: Clip, heard: number): void => {
-    const id = asking.get(step)?.laid?.id, d = id === undefined ? undefined : talk.decisions.get(id), question = d ? questionsIn(d.spoken) || d.spoken : '', at = question ? text.lastIndexOf(question) : -1
-    if (at >= 0 && heard < at + question.length / 2) takeOff(step)
+    const question = questionsIn(text), at = question ? text.lastIndexOf(question) : -1
+    if (at < 0 || heard >= at + question.length / 2) return
+    if (asking.has(step)) takeOff(step)
+    else if (talk.before?.step === step) talk.before = undefined
   }
   /** The clip it was said in, once the Pro took it. [on]: the clip it ends. [laid]: the question that is before them with it. */
   const speak = async (words: Words, on?: Clip, laid?: Talking['table'], kept?: Exchange): Promise<number | undefined> => {

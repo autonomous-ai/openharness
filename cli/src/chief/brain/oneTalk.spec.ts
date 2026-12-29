@@ -1589,6 +1589,15 @@ describe('a question that did not get out any more, as they had spoken after all
     expect(decisions.get(d!.id)!.how).toBe(isPut ? 'said' : undefined)
     expect(devices.sends).toHaveLength(isPut ? 1 : 0)
   })
+  it.each([['before a sound of it', undefined, 0], ['as they had heard what it asks', 3_000, 1]] as const)('nor does an offer stand that was cut off %s', async (_, heardFor, sent) => {
+    await there('Doors'); talk.line({ touch: 'talk' }); await pass(50)
+    expect(await say('Mail could use the short title')).toBe('Shall I tell Mail: use the short title?')
+    const { id } = devices.clips.at(-1)!
+    if (heardFor !== undefined) { talk.line({ speaks: { id, voice: 90, began: 120 } }); await pass(heardFor) }
+    talk.line({ said: { id, ok: false } }); await pass(20)
+    await say('Yes.')
+    expect(devices.sends).toHaveLength(sent)
+  })
   it('and to one cut off by a hum, a yes has it put to them again', async () => {
     const [d] = await there('Doors')
     talk.line({ touch: 'talk' }); talk.line({ nothing: true }); await pass(15)
