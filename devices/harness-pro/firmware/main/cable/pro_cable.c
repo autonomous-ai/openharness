@@ -15,7 +15,6 @@
 #include "cable_json_guard.h"
 #include "cable_link.h"
 #include "cable_machines.h"
-#include "cable_scroll.h"
 #include "display/terminal.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
@@ -291,10 +290,10 @@ static void send_hello(void)
     msg_string(&root, "needsPick", "v1");   // the card draws a menu row's choices and sends needs.pick (#5326)
     msg_string(&root, "needsRows", "v1");   // holds HT_NEEDS_MAX rows, a list in several frames (#5826)
     msg_string(&root, "needsAge", "v1");    // a row's ageS may pass a day, to 99: the card and Notices show it (#5735)
-    msg_string(&root, "clock", "v1");
     msg_string(&root, "wake", "v1");
 #ifdef PRO_CHIEF
     msg_string(&root, "chief", "v5");
+    msg_string(&root, "clock", "v1");   // a row of DECISIONS says how long ago it opened
 #endif
     msg_string(&root, "glass", "v1");   // dark only after `sleep`, the button's hold or the locked minute (#5553)
     send_json(root);
@@ -381,37 +380,12 @@ bool pro_cable_needs_pick(const char *id, const char *key)
     return send_json(root);
 }
 
-// One of the pet's two asks (#5643) by its wire name, else NULL.
-static const char *ask_name(const char *ask)
-{
-    return ask && (!strcmp(ask, "status") || !strcmp(ask, "needs")) ? ask : NULL;
-}
-static bool agent_fits(const char *id) { return id && id[0] && strnlen(id, ID_MAX) < ID_MAX; }
-
-bool pro_cable_ask(const char *agent_id, const char *ask)
-{
-    if (!atomic_load(&s_session) || !supports(CABLE_FEATURE_ASK) || !agent_fits(agent_id) || !ask_name(ask)) return false;
-    cJSON *root = msg("ask");
-    msg_string(&root, "agentId", agent_id);
-    msg_string(&root, "ask", ask);
-    return send_json(root);   // a person's action: never shed
-}
-
 bool pro_cable_send_app_pick(const char *app)
 {
     if (!app || !app[0] || strlen(app) >= CABLE_APP_ID_MAX) return false;
     cJSON *root = msg("app.pick");
     msg_string(&root, "app", app);
     return send_json(root);
-}
-
-
-bool pro_cable_send_scroll(pro_scroll_phase_t phase, int dy, int velocity)
-{
-    _Static_assert(PRO_SCROLL_DOWN == 0 && PRO_SCROLL_MOVE == 1 && PRO_SCROLL_UP == 2, "scroll phase wire order");
-    char wire[CABLE_SCROLL_JSON_MAX];
-    const size_t n = cable_scroll_encode(wire, sizeof wire, (int)phase, dy, velocity);
-    return n && cable_link_send_nowait(CABLE_TYPE_JSON, (const uint8_t *)wire, n);   // the render/touch tasks must not wait
 }
 
 bool pro_cable_request_library(int offset, uint32_t request)
@@ -1041,15 +1015,6 @@ static void handle_clarify_result(const cJSON *p)
     pro_app_clarify_result(id, request, cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "ok")), message);
 }
 
-// `ask.done` {agentId, ask, ok} (#5643): the answer to one of the pet's asks, whole or not at all.
-static void handle_ask_done(const cJSON *p)
-{
-    const char *agent = str_of(p, "agentId"), *ask = ask_name(str_of(p, "ask"));
-    const cJSON *ok = cJSON_GetObjectItemCaseSensitive(p, "ok");
-    if (!agent_fits(agent) || !ask || !cJSON_IsBool(ok)) { s_bad++; return; }
-    pro_app_ask_done(agent, ask, cJSON_IsTrue(ok));
-}
-
 // ── the player library ──────────────────────────────────────────────────────────────────────────────
 
 #define LIB_ROWS 6   // the page size
@@ -1127,23 +1092,6 @@ static void handle_context(const cJSON *p)
                     cut_of(p, "engine", engine, sizeof engine) ? engine : "");
 }
 
-// ── the wall clock (cable.md section 2: `clock`) ─────────────────────────────────────────────────
-
-// `clock` {epochS, offsetMin, h24}: the computer's wall clock, taken whole or not at all. The rest screen shows it: a wrong
-// time would be shown as true, so a dropped frame keeps the last one (or none before the first). h24 is checked though the Pro
-// always shows 24-hour time: a frame wrong anywhere is not believed. A drop names the first field that failed.
-static void handle_clock(const cJSON *p)
-{
-    double epoch = 0, offset = 0;
-    const cJSON *h24 = cJSON_GetObjectItemCaseSensitive(p, "h24");
-    const char *bad = !whole_number(p, "epochS", 0, UINT32_MAX, &epoch)       ? "epochS"
-                      : !whole_number(p, "offsetMin", -720, 840, &offset) ? "offsetMin"
-                      : !cJSON_IsBool(h24)                                 ? "h24"
-                                                                           : NULL;
-    if (bad) { ESP_LOGI(TAG, "clock dropped: %s", bad); return; }
-    pro_app_wall((uint32_t)epoch, (int)offset);
-}
-
 // ── voice replies ───────────────────────────────────────────────────────────────────────────────────
 
 static void handle_voice_transcript(const char *agent_id, const cJSON *p)
@@ -1182,7 +1130,6 @@ static void session_up(const cJSON *p)
     atomic_store(&s_features, cable_features_parse(p));
     // On every welcome, the keepalive one too: a daemon that restarted inside the silence window may say otherwise now.
     pro_app_apps_switch(supports(CABLE_FEATURE_APPS_SWITCH));
-    pro_app_asks_on(supports(CABLE_FEATURE_ASK));
     const cJSON *machine = p ? cJSON_GetObjectItemCaseSensitive(p, "machine") : NULL;
     const char *name = str_of(machine, "name");
     copy_cut(s_machine_name, sizeof s_machine_name, name ? name : "Machine");
@@ -1279,6 +1226,7 @@ static void session_down(const char *why)
 #ifdef PRO_CHIEF
 // ── Chief (chief.md, "On the cable") ────────────────────────────────────────────────────────────────
 
+static bool agent_fits(const char *id) { return id && id[0] && strnlen(id, ID_MAX) < ID_MAX; }
 // Live's order: a list with an id that does not fit is not this Pro's to cut.
 static void handle_chief_keys(const cJSON *p)
 {
@@ -1315,6 +1263,14 @@ static void handle_chief_list(const cJSON *p)
         d->since = whole_number(row, "since", 0, UINT32_MAX, &since) ? (uint32_t)since : 0;
     }
     pro_app_chief_list((int)total, (int)at, rows, n);
+}
+
+// `clock` {epochS}: what time it is at the computer. An age by a wrong one would be shown as true, so another frame changes nothing.
+static void handle_clock(const cJSON *p)
+{
+    double epoch;
+    if (whole_number(p, "epochS", 0, UINT32_MAX, &epoch)) pro_app_wall((uint32_t)epoch);
+    else s_bad++;
 }
 
 static void handle_chief(const char *t, const cJSON *p)
@@ -1367,6 +1323,7 @@ static void handle_message(const cJSON *root)
     if (!atomic_load(&s_session)) { s_unknown++; return; }
 #ifdef PRO_CHIEF
     if (!strncmp(t, "chief.", 6)) { handle_chief(t, p); return; }
+    if (!strcmp(t, "clock")) { handle_clock(p); return; }
 #endif
     if (!strcmp(t, "agents.begin")) { s_agent_count = 0; s_agents_building = true; s_agents_gaps = s_seq_gaps; return; }
     if (!strcmp(t, "agent")) { handle_agent(p); return; }
@@ -1386,8 +1343,6 @@ static void handle_message(const cJSON *root)
     if (!strcmp(t, "needs")) { handle_needs(p); return; }
     if (!strcmp(t, "needs.text")) { handle_needs_text(p); return; }
     if (!strcmp(t, "clarify.result")) { handle_clarify_result(p); return; }
-    if (!strcmp(t, "ask.done")) { handle_ask_done(p); return; }
-    if (!strcmp(t, "clock")) { handle_clock(p); return; }
     if (!strcmp(t, "wake")) { pro_app_host_wake(); return; }
     if (!strcmp(t, "sleep")) { pro_app_host_sleep(); return; }
     if (!strcmp(t, "toast")) { handle_toast(p); return; }
@@ -1439,20 +1394,6 @@ static void handle_message(const cJSON *root)
     ESP_LOGD(TAG, "unhandled message '%s'", t);
 }
 
-// A refused frame's type for its measure line (the guard's or cJSON's refusal), from the first 32 bytes only: `{"t":"clock"` as the
-// daemon writes it (`t` first), else "other". Never the frame's own words: the line carries no name, id or text.
-static const char *refused_type(const uint8_t *payload, size_t payload_len)
-{
-    static const char head[] = "{\"t\":\"";
-    const size_t n = payload_len < 32 ? payload_len : 32, h = sizeof head - 1;
-    if (!payload || n <= h || memcmp(payload, head, h)) return "other";
-    const uint8_t *name = payload + h, *quote = memchr(name, '"', n - h);
-    if (!quote) return "other";
-    const size_t len = (size_t)(quote - name);
-    if (len == 5 && !memcmp(name, "clock", 5)) return "clock";
-    return "other";
-}
-
 void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, size_t payload_len, void *ctx)
 {
     (void)version;
@@ -1486,8 +1427,7 @@ void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, s
     cable_guard_why_t why;
     if (!cable_json_guard(payload, payload_len, &why)) {
         s_bad++;
-        ESP_LOGW(TAG, "frame refused by the guard: %s, %s, %u B", refused_type(payload, payload_len),
-                 cable_guard_why_name(why), (unsigned)payload_len);
+        ESP_LOGW(TAG, "frame refused by the guard: %s, %u B", cable_guard_why_name(why), (unsigned)payload_len);
         return;
     }
     const char *end = NULL;
@@ -1499,7 +1439,7 @@ void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, s
     }
     if (!root) {
         s_bad++;
-        ESP_LOGW(TAG, "frame did not parse: %s, %u B", refused_type(payload, payload_len), (unsigned)payload_len);
+        ESP_LOGW(TAG, "frame did not parse: %u B", (unsigned)payload_len);
         return;
     }
     s_last_rx_us = esp_timer_get_time();

@@ -92,7 +92,7 @@ static void decisions_keep_to_their_rows(void)
             list[i].since = 1798000000 - (uint32_t)i * 4000;
         }
         fresh();
-        pod_model_wall(&M, 1798000000, 420, NOW);
+        pod_model_wall(&M, 1798000000, NOW);
         N.screen = POD_DECISIONS;
         C->ready = true;
         decisions_t *l = &M.decisions;
@@ -154,7 +154,7 @@ static void decisions_say_since_when(void)
             fresh();
             N.screen = POD_DECISIONS;
             C->ready = true;
-            if (known) pod_model_wall(&M, EPOCH, 420, NOW - 5000);
+            if (known) pod_model_wall(&M, EPOCH, NOW - 5000);
             one.since = known == 1 ? 0 : (uint32_t)(EPOCH + 5 - ages[i].ago);
             decisions_set(&M.decisions, &one, 1);
             (void)decisions_step(&M.decisions, (decisions_eye_t){0}, NOW);

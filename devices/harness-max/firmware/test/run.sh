@@ -113,7 +113,7 @@ cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/m
    "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
 "$out/test_max_view" "$pro/test/toast_lines.txt"
 
-# The Max's faces from the Pro's baker, and its committed 104 and 44 px app icons (gen_app_icons.py --max --check).
+# The Max's faces from the Pro's baker, and its committed 104 and 44 px app icons (gen_app_icons.py --check).
 python3 "$here/test_max_fonts.py"
 python3 "$here/test_max_icons.py"
 python3 "$here/test_cjson_hooks.py"   # cJSON's PSRAM allocator installed at boot (#5476)

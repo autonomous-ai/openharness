@@ -5,20 +5,6 @@
 #include "pod/pod_apps.h"
 
 static bool other_app(const pod_app_t *a) { return a->count > 0 && strcmp(a->id, POD_APP_HARNESS); }
-bool pod_home_switch(const pod_model_t *m)
-{
-    if (!m->has_window || !m->apps_switch) return false;
-    for (int i = 0; i < m->app_count; i++) if (other_app(&m->apps[i])) return true;
-    return false;
-}
-int pod_home_app_cards(const pod_model_t *m, uint8_t *out, int cap)
-{
-    const bool pill = pod_home_switch(m);
-    int n = 0;
-    for (int i = 0; i < m->app_count; i++)
-        if (pill ? other_app(&m->apps[i]) : m->apps[i].count > 0) { if (out && n < cap) out[n] = (uint8_t)i; n++; }
-    return n;
-}
 int pod_app_agents(const pod_model_t *m, const char *app_id, const pod_agent_t *out[], int max)
 {
     if (!app_id || !app_id[0] || strcmp(app_id, m->app_shown)) return 0;

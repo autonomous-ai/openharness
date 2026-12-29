@@ -105,24 +105,6 @@ static void card_take(void) {
     CHECK(take(1000) && !C.clarify_shut);
 }
 
-static void card_aside_and_close(void) {
-    needs_fresh();
-    feed(2, (ht_need_t[]){C1, C2}, 1000);
-    CHECK(take(1000));
-    M.needs.row[0].scroll = 92;
-    CHECK(!pod_card_aside(&M, &C, 1699, &R) && C.up && !R.redraw);   // within the dead time of a page that came by itself
-    CHECK(pod_card_aside(&M, &C, 1700, &R) && !C.up && R.redraw && R.drop);
-    CHECK(M.needs.row[0].scroll == 0 && M.needs.row[0].state == HT_NEED_ASIDE);
-    CHECK(!pod_card_aside(&M, &C, 2000, &R));                         // none up
-    // The close itself, whatever closed it.
-    needs_fresh();
-    feed(1, (ht_need_t[]){C1}, 1000);
-    CHECK(take(1000));
-    C.clarify_shut = true;
-    pod_card_close(&M, &C, 1100, &R);
-    CHECK(!C.up && !C.clarify_shut && R.drop && R.redraw && M.needs.row[0].state == HT_NEED_ASIDE);
-}
-
 static void card_needs_rows(void) {
     needs_fresh();
     feed(2, (ht_need_t[]){C1, C3}, 1000);
@@ -209,7 +191,6 @@ static void card_link_down(void) {
     CHECK(!C.up && !C.replying && !C.reply_sending && !C.clarify_request[0]);
     CHECK(M.needs.count == 0 && no_slots() && asks(1000) == 0 && asks(5000) == 0);
     CHECK(R.drop && R.redraw);
-    CHECK(!pod_card_aside(&M, &C, 2000, &R));
 }
 
 // A Notices row's tap: its page, opened by the person, so with no dead time.
@@ -219,7 +200,7 @@ static void card_open(void) {
     CHECK(pod_card_open(&M, &C, "c2", 1000, &R));
     CHECK(C.up && !strcmp(page_id(), "c2") && !M.needs.by_itself && R.redraw);
     // The row went between the draw and the tap: nothing opens.
-    CHECK(pod_card_aside(&M, &C, 2000, &R));
+    CHECK(pod_card_act(&M, &C, POD_A_NEED_ASIDE, "", 2000, &R) && !C.up);
     feed(1, (ht_need_t[]){C2}, 2500);
     CHECK(!pod_card_open(&M, &C, "c1", 3000, &R) && !C.up && !R.redraw);
 }
@@ -637,7 +618,6 @@ static void card_pick_unsent(void) {
 int main(void) {
     card_guard();
     card_take();
-    card_aside_and_close();
     card_needs_rows();
     card_needs_under_reply();
     card_needs_shuts_clarify();

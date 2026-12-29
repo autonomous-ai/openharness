@@ -94,10 +94,7 @@ static void fresh_apps(void) {
 }
 static void test_moved_helpers_link_here(void) {
     fresh_apps();
-    CHECK(pod_home_switch(&M));   // a window, the switch and another app
-    uint8_t c[POD_APPS_MAX];
-    CHECK(pod_home_app_cards(&M, c, POD_APPS_MAX) == 2 && c[0] == 1 && c[1] == 2);
-    CHECK(!strcmp(cards(), "{0,1,2}"));   // Apps still lists Harness first while the pill drops it
+    CHECK(!strcmp(cards(), "{0,1,2}"));
     pod_model_agent_app(&M, "a2", "codex", POD_CAPS_ALL);
     pod_model_agent_app(&M, "a3", "codex", POD_CAPS_ALL);
     pod_model_agent_app(&M, "a4", "vscode", POD_CAPS_ALL);

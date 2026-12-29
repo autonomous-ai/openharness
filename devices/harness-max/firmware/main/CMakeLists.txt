@@ -39,7 +39,6 @@ idf_component_register(
         "${PRO_MAIN}/cable/cable_json_guard.c"
         "${PRO_MAIN}/cable/cable_link.c"
         "${PRO_MAIN}/cable/cable_machines.c"
-        "${PRO_MAIN}/cable/cable_scroll.c"
         "${PRO_MAIN}/cable/hello_pace.c"
         "${PRO_MAIN}/cable/pro_cable.c"
         "${PRO_MAIN}/display/gt911.c"

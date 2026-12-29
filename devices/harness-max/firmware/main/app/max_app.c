@@ -233,15 +233,6 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
     unlock_redraw(revision);
 }
 
-// The pet's asks (#5643) are the Pro's: the Max draws no pet to hold, sends no `ask`, and has no answer to show.
-void pro_app_asks_on(bool on) { (void)on; }
-void pro_app_ask_done(const char *agent, const char *ask, bool ok)
-{
-    (void)agent;
-    (void)ask;
-    (void)ok;
-}
-
 void pro_app_set_brightness(uint8_t level)
 {
     pro_display_set_brightness(level);
@@ -277,10 +268,7 @@ void pro_app_focus(const char *id)
     xTaskNotifyGive(s_render);
     ESP_LOGI(TAG, "focus followed");
 }
-// The shared hello asks for the clock, which the Pro's rest screen shows; the Max shows no time, so drops it.
-void pro_app_wall(uint32_t epoch_s, int offset_min) { (void)epoch_s; (void)offset_min; }
-// The Max says `wake` and `glass` in the hello it shares with the Pro (#5553) and ignores their frames, as it does
-// `clock`.
+// The Max says `wake` and `glass` in the hello it shares with the Pro (#5553) and ignores their frames.
 void pro_app_host_wake(void) {}
 void pro_app_host_sleep(void) {}
 void pro_app_machines(const cable_machine_t *rows, int count, const char *selected)

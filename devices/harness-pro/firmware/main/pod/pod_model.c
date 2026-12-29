@@ -145,15 +145,17 @@ void pod_model_random(uint32_t (*rnd)(void)) { s_random = rnd; }
 static void unread_expire(pod_model_t *m);
 static int unread_idx(const pod_model_t *m, const char *agent);
 static void unread_drop(pod_model_t *m, int i);
-// The wall runs on from at_ms by an unsigned difference, which wraps 49.7 days after the last `clock` frame. Past a day,
-// the whole seconds gone move into epoch_s, so the difference stays under a day however long no frame comes.
+// Whole days that have gone move into epoch_s, so that the difference stays short however long no frame comes.
 static void wall_roll(pod_wall_t *w, uint32_t now_ms) {
     const uint32_t gone_s = (now_ms - w->at_ms) / 1000u;
     if (!w->set || gone_s < 86400u) return;
     w->epoch_s += gone_s;
     w->at_ms += gone_s * 1000u;
 }
-
+void pod_model_wall(pod_model_t *m, uint32_t epoch_s, uint32_t now_ms) {
+    m->wall = (pod_wall_t){.set = true, .epoch_s = epoch_s, .at_ms = now_ms};
+    m->revision++;
+}
 void pod_model_clock(pod_model_t *m, uint32_t now_ms) {
     if (!m->clock_set || (int32_t)(now_ms - m->clock_ms) > 0) {
         m->clock_ms = now_ms;
@@ -451,8 +453,6 @@ void pod_model_library_row(pod_model_t *m, const char *id, const char *name, con
     a->src |= POD_SRC_LIBRARY;
     a->lib_seen = true;
     a->age_s = age_s;
-    // Capped at 20 days: idle_for() compares in signed 32-bit ms (24.8 days), and an older age wrapped to "now".
-    if (age_s >= 0) { a->lib_ms = now_ms - (uint32_t)(age_s < POD_LIB_AGE_MAX_S ? age_s : POD_LIB_AGE_MAX_S) * 1000u; a->has_lib = true; }
     if (before != agent_sig(a, true)) m->revision++;
     st = status_state(m, a, st);
     if (event_ok(a, now_ms) && status && sweep_applies(a, st)) {
@@ -951,51 +951,6 @@ void pod_model_sent(pod_model_t *m, const char *id, uint32_t now_ms) {
 
 // ── queries ──────────────────────────────────────────────────────────────────────────────────────────
 
-// How long ago the agent last had a task, in ms at the model's clock; UINT32_MAX when nothing is known.
-static uint32_t idle_for(const pod_model_t *m, const pod_agent_t *a) {
-    uint32_t best = UINT32_MAX;
-    const struct { bool has; uint32_t t; } at[2] = {{a->has_act, a->act_ms}, {a->has_lib, a->lib_ms}};
-    for (int k = 0; k < 2; k++) {
-        if (!at[k].has) continue;
-        int32_t d = (int32_t)(m->clock_ms - at[k].t);
-        uint32_t age = d < 0 ? 0u : (uint32_t)d;
-        if (age < best) best = age;
-    }
-    return best;
-}
-static bool busy_eff(const pod_model_t *m, const pod_agent_t *a) {
-    pod_state_t st = pod_model_eff(m, a);
-    return st == POD_WORKING || st == POD_ASKING;
-}
-// `a` comes before `b` when it is busy and b is not (only when picking the set), or is more recent; roster order breaks ties.
-static bool recent_before(const pod_model_t *m, const bool busy[], int a, int b, bool busy_first) {
-    if (busy_first && busy[a] != busy[b]) return busy[a];
-    uint32_t ia = idle_for(m, &m->agents[a]), ib = idle_for(m, &m->agents[b]);
-    return ia != ib ? ia < ib : a < b;
-}
-int pod_model_recent(const pod_model_t *m, const pod_agent_t *out[], int max) {
-    if (max > POD_RECENT_MAX) max = POD_RECENT_MAX;
-    int idx[POD_AGENTS_MAX], n = 0;
-    bool busy[POD_AGENTS_MAX];   // read once per agent: the effective state scans the Needs you rows
-    for (int i = 0; i < m->agent_count; i++)   // an offline agent never had a task here
-        if (m->agents[i].state != POD_OFFLINE && idle_for(m, &m->agents[i]) != UINT32_MAX) {
-            busy[i] = busy_eff(m, &m->agents[i]);
-            idx[n++] = i;
-        }
-    // The set: busy first, then most recent. Then the chosen ones newest first.
-    for (int pass = 0; pass < 2; pass++) {
-        for (int i = 1; i < n; i++) {
-            int v = idx[i], j = i;
-            for (; j > 0 && recent_before(m, busy, v, idx[j - 1], pass == 0); j--) idx[j] = idx[j - 1];
-            idx[j] = v;
-        }
-        if (pass == 0 && n > max) n = max;
-    }
-    if (n > max) n = max;
-    for (int i = 0; i < n; i++) out[i] = &m->agents[idx[i]];
-    return n < 0 ? 0 : n;
-}
-
 int pod_model_working(const pod_model_t *m, const pod_agent_t *out[], int max) {
     int n = 0;
     for (int i = 0; i < m->agent_count && n < max; i++) {
@@ -1027,12 +982,6 @@ pod_state_t pod_model_state(const pod_model_t *m, const pod_agent_t *a, uint32_t
 }
 
 pod_state_t pod_model_eff(const pod_model_t *m, const pod_agent_t *a) { return pod_model_state(m, a, m->clock_ms); }
-
-bool pod_model_opens_on_recap(const pod_model_t *m, const pod_agent_t *a) {
-    if (!a) return false;
-    pod_state_t st = pod_model_eff(m, a);
-    return (st == POD_DONE || st == POD_IDLE) && a->recap_lines > 0;
-}
 
 // ── unread notifications ─────────────────────────────────────────────────────────────────────────────
 
@@ -1096,21 +1045,6 @@ void pod_model_need_who(const pod_model_t *m, const ht_need_t *row, const char *
     const pod_agent_t *a = pod_model_find(m, row->agent);
     *name = row->name[0] ? row->name : a && a->name[0] ? a->name : row->agent;
     *engine = row->engine[0] ? row->engine : a ? a->engine : "";
-}
-
-int pod_notice_count(const pod_model_t *m) {
-    if (m->needs_on) {   // Notices lists the rows, then the entries of agents that hold none
-        int n = m->needs.count;
-        for (int i = 0; i < m->unread_count; i++) n += !pod_model_holds_row(m, m->unread[i].agent);
-        return n;
-    }
-    int n = 0;
-    for (int i = 0; i < m->agent_count; i++) n += pod_model_eff(m, &m->agents[i]) == POD_ASKING;
-    for (int i = 0; i < m->unread_count; i++) {
-        const pod_agent_t *ag = pod_model_find(m, m->unread[i].agent);
-        n += !(ag && pod_model_eff(m, ag) == POD_ASKING);   // an asking agent is listed by its question; its entry waits
-    }
-    return n;
 }
 
 void pod_model_unread_clear(pod_model_t *m) {
@@ -1210,13 +1144,6 @@ int pod_model_take_reads(pod_model_t *m, pod_read_out_t out[], int max) {
     return n;
 }
 
-// ── the wall clock ───────────────────────────────────────────────────────────────────────────────────
-
-void pod_model_wall(pod_model_t *m, uint32_t epoch_s, int offset_min, uint32_t now_ms) {
-    m->wall = (pod_wall_t){.set = true, .epoch_s = epoch_s, .at_ms = now_ms, .offset_min = (int16_t)offset_min};
-    m->revision++;
-}
-
 const ht_need_t *pod_home_request(const pod_model_t *m, const pod_agent_t *a)
 {
     if (!m->needs_on) return NULL;
@@ -1266,7 +1193,6 @@ void pod_live_arrange(pod_model_t *m)
 
 int pod_model_tab_agents(const pod_model_t *m, int tab, const pod_agent_t *out[], int max) {
     int n = 0;
-    if (tab == POD_TAB_RECENT) return pod_model_recent(m, out, max < POD_RECENT_MAX ? max : POD_RECENT_MAX);
     if (tab < 0 || tab >= m->tab_count) return 0;
     const pod_tab_t *t = &m->tabs[tab];
     for (int k = 0; k < t->count && k < POD_PANES_MAX && n < max; k++) {

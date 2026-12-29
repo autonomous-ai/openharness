@@ -615,6 +615,14 @@ void pro_app_chief_end(bool renews)
     leave();
 }
 
+void pro_app_wall(uint32_t epoch_s)
+{
+    pro_app_lock();
+    pod_model_wall(&s_pod.model, epoch_s, ms());
+    settle();
+    leave();
+}
+
 void pro_app_chief_heard(bool over)
 {
     pro_app_lock();
@@ -1128,21 +1136,9 @@ void pro_app_needs(const ht_need_t *rows, int count)
     leave();
 }
 
-// The Max's: a card's whole text, a Clarify's answer and the pet's two asks (pro_cable.c is both boards').
+// The Max's: a card's whole text and a Clarify's answer (pro_cable.c is both boards').
 void pro_app_needs_text(const char *id, const char *text) { (void)id; (void)text; }
 void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message) { (void)id; (void)request; (void)ok; (void)message; }
-void pro_app_asks_on(bool on) { (void)on; }
-void pro_app_ask_done(const char *agent, const char *ask, bool ok) { (void)agent; (void)ask; (void)ok; }
-
-// ---- the wall clock ---------------------------------------------------------------------------------
-
-void pro_app_wall(uint32_t epoch_s, int offset_min)
-{
-    pro_app_lock();
-    pod_model_wall(&s_pod.model, epoch_s, offset_min, ms());
-    settle();
-    leave();
-}
 
 // ---- voice ----------------------------------------------------------------------------------------------
 
@@ -1624,8 +1620,7 @@ void pro_app_tick(void)
     const uint32_t now = ms();
     pro_voice_tick(now);
     pro_app_lock();
-    // The model's clock moves on while the glass sleeps too, and the wall clock's base with it (pod_model_clock): with no draw
-    // and no feed for 49.7 days the wall's ms difference would wrap. Read under the lock, as the wall's own stamp is.
+    // The model's clock moves on while the glass sleeps too: with no draw and no feed for 49.7 days a ms difference would wrap.
     pod_model_clock(&s_pod.model, ms());
     // Read under the lock, once: begin_pending() is read with it, and both checks below judge the same voice.
     const bool voice_open = pro_voice_open(), voice_waiting = pro_voice_waiting();

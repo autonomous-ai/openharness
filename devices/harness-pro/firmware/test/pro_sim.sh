@@ -21,7 +21,7 @@ cc -std=c11 -D_DEFAULT_SOURCE -w -O1 -g -pthread -fsanitize=address,undefined -f
    -I"$m/app" -I"$m" -I"$m/display" -I"$m/pod" -I"$m/cable" -I"$here/host_esp" -I"$cjson" \
    -I"$m/board" -I"$m/sys" "$here/pro_sim.c" "$m/app_main.c" "$m"/pod/*.c "$m"/pod/home/*.c "$m/app/pod_glue.c" "$m/app/pro_app.c" "$m/app/pro_touch.c" \
    "$m/audio/pro_voice.c" "$m/audio/voice_buffer.c" "$m/audio/beep_tone.c" "$m/cable/pro_cable.c" "$m/cable/cable_frame.c" "$m/cable/cable_json_guard.c" \
-   "$m/cable/cable_features.c" "$m/cable/cable_machines.c" "$m/cable/cable_scroll.c" "$m/cable/hello_pace.c" \
+   "$m/cable/cable_features.c" "$m/cable/cable_machines.c" "$m/cable/hello_pace.c" \
    "$m/display/touch_health.c" "$m/display/pro_canvas.c" "$m/display/terminal.c" \
    "$out/pro_fonts.c" "$cjson/cJSON.c" \
    -lm -o "$out/pro_sim"

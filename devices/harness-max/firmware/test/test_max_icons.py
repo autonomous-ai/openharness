@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""The Max's 104 px and 44 px app icons, baked by the Pro's scripts/gen_app_icons.py --max into
-main/app/max_app_icons.{c,h}, Harness's own at both sizes, with the `>_` tile it draws for the daemon's `terminal`.
+"""The Max's 104 px and 44 px app icons, baked by the Pro's scripts/gen_app_icons.py into main/app/max_app_icons.{c,h},
+Harness's own at both sizes, with the `>_` tile it draws for the daemon's `terminal`.
 
-The Pro's own icons and their --check stay in the Pro's test/test_app_icons.py."""
+The generator's own rules: the Pro's test/test_app_icons.py."""
 import subprocess
 import sys
 import tempfile
@@ -23,7 +23,7 @@ def gen(*args) -> subprocess.CompletedProcess:
 
 class MaxIconTests(unittest.TestCase):
     def test_committed_files_are_fresh(self):
-        run = gen("--max", "--check")
+        run = gen("--check")
         self.assertEqual(run.returncode, 0, run.stderr)
 
     def test_committed_files_hold_the_104_px_set(self):
@@ -43,14 +43,13 @@ class MaxIconTests(unittest.TestCase):
 
     def test_committed_files_hold_no_harness_mark(self):
         # Not connected draws Tim's framed icon, the "harness" app's 104 px one (#5922): the old Harness mark (about
-        # 32 KB) is gone from the Max's set, and the Pro's never had it.
+        # 32 KB) is gone from the set.
         c = (APP / "max_app_icons.c").read_text()
         self.assertNotIn("max_harness_mark", (APP / "max_app_icons.h").read_text())
         self.assertNotIn("m_mark", c)
         self.assertNotIn("max_harness_mark", c)
         self.assertNotIn("max_harness_mark", (APP / "max_view.c").read_text())
         self.assertIn("max_app_icon(POD_APP_HARNESS)", (APP / "max_view.c").read_text())
-        self.assertNotIn("mark", (PRO / "main" / "pod" / "app_icons.c").read_text())
 
     def test_committed_files_hold_no_72_px_set(self):
         # The agent page's app column drew the 72 px icon; its header draws the 44 px one (#5920).
@@ -129,11 +128,10 @@ class MaxIconTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, f"the terminal tile is wrong at {lookup}: " + run.stdout + run.stderr)
 
     def test_unknown_argument_is_refused(self):
-        # Before --max, any argument but --check was ignored, so `--max --check` would quietly check the Pro's files.
-        # No --check here: a writing run is the one that could touch the Max's files.
+        # No --check here: a writing run is the one that could touch the files.
         max_c = APP / "max_app_icons.c"
         before = max_c.stat().st_mtime_ns
-        run = gen("--max", "--bogus")
+        run = gen("--bogus")
         self.assertEqual(run.returncode, 2, run.stderr)
         self.assertEqual(max_c.stat().st_mtime_ns, before)
 

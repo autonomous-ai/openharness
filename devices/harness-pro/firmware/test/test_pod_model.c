@@ -274,16 +274,6 @@ static void pod_model_test_recap_lines(void) {
           !strcmp(a->recap + a->line_at[2], "Tidy 3.5 version"));
     pod_model_recap(&M, "a1", "", false);
     CHECK(a->recap_lines == 0);
-    // opens on recap: done or idle with a recap
-    pod_model_recap(&M, "a1", "Done it.", false);
-    pod_model_library_status(&M, "a1", "finished", 10);
-    CHECK(pod_model_opens_on_recap(&M, a));
-    pod_model_library_status(&M, "a1", "idle", 11);
-    CHECK(pod_model_opens_on_recap(&M, a));
-    pod_model_library_status(&M, "a1", "working", 12);
-    CHECK(!pod_model_opens_on_recap(&M, a));
-    pod_model_library_status(&M, "a1", "idle", 13);
-    CHECK(!pod_model_opens_on_recap(&M, pod_model_find(&M, "a2")));   // idle, no recap
 }
 
 static void pod_model_test_recap_cut(void) {
@@ -648,18 +638,15 @@ static void pod_model_test_tiles_beat_ids(void) {
 }
 
 // M12: one effective state everywhere. An agent whose turn.done was missed leaves Working after 25 s: the
-// working list, the recap rule and the cap's ranking all follow it.
+// working list and the cap's ranking follow it.
 static void pod_model_test_effective_state(void) {
     fresh();
-    pod_model_recap(&M, "a1", "Did it.", false);
     pod_model_sent(&M, "a1", 1000);   // a send whose turn never came
     const pod_agent_t *a = pod_model_find(&M, "a1"), *w[POD_AGENTS_MAX];
     pod_model_clock(&M, 1000 + POD_SENT_WAIT_MS);
     CHECK(pod_model_eff(&M, a) == POD_WORKING && pod_model_working(&M, w, POD_AGENTS_MAX) == 1);
-    CHECK(!pod_model_opens_on_recap(&M, a));
     pod_model_clock(&M, 1000 + POD_SENT_WAIT_MS + 1);
     CHECK(pod_model_eff(&M, a) == POD_IDLE && pod_model_working(&M, w, POD_AGENTS_MAX) == 0);
-    CHECK(pod_model_opens_on_recap(&M, a));
     // the clock never goes back
     pod_model_clock(&M, 5);
     CHECK(M.clock_ms == 1000 + POD_SENT_WAIT_MS + 1);
@@ -797,120 +784,6 @@ static void pod_model_test_empty_activity_keeps_the_line(void) {
 }
 
 
-// The Recent list: the 8 agents with the most recent tasks, working and asking ones kept first.
-static void ten(void) {
-    pod_model_reset(&M);
-    for (int i = 0; i < 10; i++) {
-        char id[8], name[8];
-        snprintf(id, sizeof id, "r%d", i); snprintf(name, sizeof name, "R%d", i);
-        pod_model_agent(&M, id, name, "claude", "mac");
-    }
-    pod_model_agents_end(&M);
-}
-static void order(const pod_agent_t *l[], int n, char *out) {
-    out[0] = 0;
-    for (int i = 0; i < n; i++) { strcat(out, l[i]->id); strcat(out, i + 1 < n ? " " : ""); }
-}
-static void pod_model_test_recent(void) {
-    const pod_agent_t *l[POD_AGENTS_MAX];
-    char got[128];
-    CHECK(POD_RECENT_MAX == 8);
-    ten();
-    pod_model_turn(&M, "r1", "started", NULL, 0, 1000);   // three working agents, all older than the rest
-    pod_model_turn(&M, "r4", "started", NULL, 0, 2000);
-    pod_model_turn(&M, "r7", "started", NULL, 0, 3000);
-    for (int i = 0; i < 10; i++) if (i != 1 && i != 4 && i != 7) {
-        char id[8]; snprintf(id, sizeof id, "r%d", i);
-        pod_model_turn(&M, id, "started", NULL, 0, 9000 + 100 * (uint32_t)i);
-        pod_model_turn(&M, id, "done", NULL, 0, 10000 + 100 * (uint32_t)i);
-    }
-    pod_model_clock(&M, 10900);
-    int n = pod_model_recent(&M, l, POD_RECENT_MAX);
-    order(l, n, got);
-    // 10 candidates: all 3 working stay, then the newest others; newest first.
-    CHECK(n == 8 && !strcmp(got, "r9 r8 r6 r5 r3 r7 r4 r1"));
-    CHECK(pod_model_recent(&M, l, 3) == 3);
-    // A new task bumps an agent to the top (and pulls it in from outside the 8).
-    pod_model_turn(&M, "r0", "started", NULL, 0, 10950);
-    pod_model_turn(&M, "r0", "done", NULL, 0, 11000);
-    n = pod_model_recent(&M, l, POD_RECENT_MAX);
-    order(l, n, got);
-    CHECK(n == 8 && !strcmp(got, "r0 r9 r8 r6 r5 r7 r4 r1"));
-    // A stray done for an idle agent is not a task: it does not jump the list.
-    pod_model_turn(&M, "r2", "done", NULL, 0, 12000);
-    n = pod_model_recent(&M, l, POD_RECENT_MAX);
-    order(l, n, got);
-    CHECK(n == 8 && !strcmp(got, "r0 r9 r8 r6 r5 r7 r4 r1"));
-    // A library age past 24.8 days (int32 ms) once wrapped to "just now"; it stays old.
-    pod_model_library_row(&M, "r2", "R2", "claude", "mac", "idle", 2229547, 12000);
-    n = pod_model_recent(&M, l, POD_RECENT_MAX);
-    order(l, n, got);
-    CHECK(n == 8 && !strcmp(got, "r0 r9 r8 r6 r5 r7 r4 r1"));
-
-    // A library age counts, as an absolute time at receipt.
-    pod_model_reset(&M);
-    pod_model_agent(&M, "y", "Y", "claude", "mac");
-    pod_model_agent(&M, "z", "Z", "claude", "mac");
-    pod_model_agent(&M, "w", "W", "claude", "mac");
-    pod_model_agents_end(&M);
-    pod_model_turn(&M, "y", "started", NULL, 0, 4000);
-    pod_model_turn(&M, "y", "done", NULL, 0, 5000);
-    pod_model_library_begin(&M);
-    pod_model_library_row(&M, "z", "Z", "claude", "mac", "idle", 1, 10000);     // last active 1 s ago: 9000
-    pod_model_library_row(&M, "w", "W", "claude", "mac", "idle", 600, 10000);   // 10 minutes ago
-    pod_model_library_end(&M);
-    n = pod_model_recent(&M, l, POD_RECENT_MAX);
-    order(l, n, got);
-    CHECK(!strcmp(got, "z y w"));
-    pod_model_clock(&M, 20000);   // it only ages
-    n = pod_model_recent(&M, l, POD_RECENT_MAX);
-    order(l, n, got);
-    CHECK(!strcmp(got, "z y w"));
-
-    // A send whose turn never came (over POD_SENT_WAIT_MS) is not working: it gets no priority.
-    for (int pass = 0; pass < 2; pass++) {
-        pod_model_reset(&M);
-        for (int i = 0; i < 9; i++) {
-            char id[8]; snprintf(id, sizeof id, "q%d", i);
-            pod_model_agent(&M, id, id, "claude", "mac");
-        }
-        pod_model_agents_end(&M);
-        pod_model_sent(&M, "q0", 1000);
-        for (int i = 1; i < 9; i++) { char id[8]; snprintf(id, sizeof id, "q%d", i); pod_model_turn(&M, id, "started", NULL, 0, 19000 + 10 * (uint32_t)i); pod_model_turn(&M, id, "done", NULL, 0, 20000 + 10 * (uint32_t)i); }
-        pod_model_clock(&M, pass ? 1000 + POD_SENT_WAIT_MS + 1 : 20100);
-        pod_model_turn(&M, "q8", "done", NULL, 0, pass ? 1000 + POD_SENT_WAIT_MS + 2 : 20100);   // keep the clock moving
-        n = pod_model_recent(&M, l, POD_RECENT_MAX);
-        bool has_q0 = false;
-        for (int i = 0; i < n; i++) if (!strcmp(l[i]->id, "q0")) has_q0 = true;
-        CHECK(n == 8 && has_q0 == (pass == 0));
-        CHECK((pod_model_eff(&M, pod_model_find(&M, "q0")) == POD_WORKING) == (pass == 0));
-    }
-
-    // An agent with no task is not listed; fewer than 8 with tasks all show.
-    fresh();
-    CHECK(pod_model_recent(&M, l, POD_RECENT_MAX) == 0);
-    pod_model_turn(&M, "a2", "step", "Read · x.c", 0, 100);
-    pod_model_turn(&M, "a3", "done", NULL, 0, 200);   // a done with no turn before it: not a task
-    n = pod_model_recent(&M, l, POD_RECENT_MAX);
-    order(l, n, got);
-    CHECK(n == 1 && !strcmp(got, "a2"));
-    pod_model_turn(&M, "a3", "started", NULL, 0, 250);
-    pod_model_turn(&M, "a3", "done", NULL, 0, 300);
-    n = pod_model_recent(&M, l, POD_RECENT_MAX);
-    order(l, n, got);
-    CHECK(n == 2 && !strcmp(got, "a3 a2"));
-    // A sweep that only says idle or finished (a boot's first look, a machine back) is not a task; working is.
-    fresh();
-    pod_model_library_begin(&M);
-    pod_model_library_row(&M, "a1", "Alpha", "claude", "mac", "finished", -1, 1000);
-    pod_model_library_row(&M, "a2", "Beta", "codex", "mac", "idle", -1, 1000);
-    pod_model_library_row(&M, "a3", "Gamma", "gemini", "box", "working", -1, 1000);
-    pod_model_library_end(&M);
-    n = pod_model_recent(&M, l, POD_RECENT_MAX);
-    order(l, n, got);
-    CHECK(n == 1 && !strcmp(got, "a3"));
-}
-
 // Item 7: a member that the tab lists and the daemon describes, but no roster source knows (its machine is offline), joins
 // the roster as POD_OFFLINE for as long as the tab lists it.
 static void pod_model_test_offline_members(void) {
@@ -945,10 +818,6 @@ static void pod_model_test_offline_members(void) {
     pod_model_library_row(&M, "mine", "Devin", "claude", "Mac", "idle", 5, 1000);
     pod_model_library_end(&M);
     CHECK(pod_model_find(&M, "far") && M.tabs[0].agent[1] >= 0);
-    // It never ranks in Recent.
-    const pod_agent_t *recent[POD_RECENT_MAX];
-    int n = pod_model_recent(&M, recent, POD_RECENT_MAX);
-    for (int i = 0; i < n; i++) CHECK(strcmp(recent[i]->id, "far") != 0);
     // The machine comes back: the placeholder is idle, then the library's row takes over.
     meta[0][1].online = true;
     pod_model_swarms_meta(&M, sw, idl, cnt, 1, "s0", NULL, 0, meta);
@@ -1658,8 +1527,8 @@ static void pod_model_test_asks_from_rows(void) {
     CHECK(asks_with(a, "Older ask"));
 }
 
-// A done agent whose turn left a card keeps its Done and opens on its recap (Diego, 2026-12-08).
-static void pod_model_test_card_keeps_the_recap(void) {
+// A done agent whose turn left a card keeps its Done (Diego, 2026-12-08).
+static void pod_model_test_card_keeps_done(void) {
     fresh();
     const pod_agent_t *a = pod_model_find(&M, "a1");
     pod_model_needs_on(&M, true, true);
@@ -1668,7 +1537,7 @@ static void pod_model_test_card_keeps_the_recap(void) {
     pod_model_turn(&M, "a1", "done", NULL, 0, 200);
     ht_need_t rows[] = {card("r1", "a1", "Merge the branch?")};
     pod_model_needs(&M, rows, 1, 300);
-    CHECK(not_asking(a, POD_DONE) && pod_model_opens_on_recap(&M, a));
+    CHECK(not_asking(a, POD_DONE));
 }
 
 // The rows are read at every call: what clears today's stored question does not clear a row.
@@ -1752,31 +1621,16 @@ static void pod_model_test_offline_asks(void) {
     CHECK(not_asking(far, POD_OFFLINE));
 }
 
-// Home's count (A1): every row, then the unread entries of agents that hold no row.
-static void pod_model_test_notice_count_rows(void) {
-    fresh();
-    pod_model_unread_add(&M, "a1", "Alpha", "done one", 5, 100);
-    pod_model_unread_add(&M, "a3", "Gamma", "done three", 5, 110);
-    CHECK(pod_notice_count(&M) == 2);                           // needs off: as today
-    pod_model_needs_on(&M, true, true);
-    ht_need_t rows[] = {card("r1", "a1", "Ship it?"), card("r2", "a1", "Older"), proceeding("r3", "a2")};
-    pod_model_needs(&M, rows, 3, 200);
-    CHECK(pod_notice_count(&M) == 3 + 1);                       // a proceeding card is a row; a1's entry waits
-    pod_model_needs(&M, NULL, 0, 300);
-    CHECK(pod_notice_count(&M) == 2);
-}
-
-// An agent that holds only a proceeding card hides its finished turn's entry; the frame that drops the card counts it again.
+// An agent holds a row while the list has one for it, a proceeding card too.
 static void pod_model_test_proceeding_row_goes(void) {
     fresh();
-    pod_model_unread_add(&M, "a2", "Beta", "done two", 5, 100);
     pod_model_needs_on(&M, true, true);
     ht_need_t goes[] = {proceeding("r1", "a2")};
     pod_model_needs(&M, goes, 1, 200);
-    CHECK(pod_model_holds_row(&M, "a2") && pod_notice_count(&M) == 1);   // the row; a2's entry waits
+    CHECK(pod_model_holds_row(&M, "a2"));
     ht_need_t next[] = {card("r2", "a1", "Ship it?")};
     pod_model_needs(&M, next, 1, 300);
-    CHECK(!pod_model_holds_row(&M, "a2") && pod_notice_count(&M) == 1 + 1);
+    CHECK(!pod_model_holds_row(&M, "a2") && pod_model_holds_row(&M, "a1"));
 }
 
 // Who a row names: its own name and engine, else its held agent's, else (no name anywhere) its agent id.
@@ -1925,7 +1779,6 @@ int main(void) {
     pod_model_test_steps();
     pod_model_test_verb();
     pod_model_test_tool_steps();
-    pod_model_test_recent();
     pod_model_test_offline_members();
     pod_model_test_unread();
     pod_model_test_unread_expiry();
@@ -1945,12 +1798,11 @@ int main(void) {
     pod_model_test_needs_turn_ends_the_stored_question();
     pod_model_test_needs_on_ends_a_kept_question();
     pod_model_test_asks_from_rows();
-    pod_model_test_card_keeps_the_recap();
+    pod_model_test_card_keeps_done();
     pod_model_test_rows_outlive_turns();
     pod_model_test_stored_ask_without_row();
     pod_model_test_status_question_keeps_the_turn();
     pod_model_test_offline_asks();
-    pod_model_test_notice_count_rows();
     pod_model_test_proceeding_row_goes();
     pod_model_test_need_who();
     pod_model_test_needs_off_forgets();

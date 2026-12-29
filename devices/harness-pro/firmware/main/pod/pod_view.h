@@ -1,11 +1,10 @@
 #pragma once
-// Pod's screens. Each view fills an ht_scene_t and a hit list from the navigation stack and the model. Pure
+// Pod's screens. Each view fills an ht_scene_t and a hit list from the navigation and the model. Pure
 // C11 apart from the scene: no I/O and no clock (now_ms is passed in).
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "pod_apps.h"   // POD_APP_HARNESS and the app helpers Home reads
 #include "pod_draw.h"
 #include "pod_card.h"
 #include "pod_nav.h"

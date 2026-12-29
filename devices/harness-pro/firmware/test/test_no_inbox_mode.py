@@ -7,9 +7,7 @@ comment may say them), so each is banned only in the files that held it. STRUCTS
 KEEP lines a file must. `"screen"` pins that nothing reads the NVS key a Pro set to Inbox may still hold: the stored
 byte is ignored, not erased.
 
-The naming trap: "Inbox" is also Pets' Notices screen (ph_inbox.c, POD_V_INBOX, POD_A_INBOX, the inbox* goldens), and
-Pets has its own `need:*` cards and Recent tab (POD_TAB_RECENT, pod_model_recent). All of those stay, so no entry here
-names them. The mode the code also calls "Needs" (needs:*, POD_MODE_NEEDS, ph_needs_*) is what goes."""
+The mode the code also calls "Needs" (needs:*, POD_MODE_NEEDS, ph_needs_*) is what goes."""
 import os
 import re
 import sys
@@ -70,7 +68,6 @@ GONE = [
     r"\bcard\.sent_ms\b",   # Pets' own pod_agent_t.sent_ms stays: STRUCTS pins the card's
     r"\bPOD_SENT_MS\b",
     r"\bph_needs_",
-    r"\b(pro_app|pod_model)_wall\([^)]*\bh24\b",   # the frame's h24 is still checked, and read by nothing
     # The Max's Inbox (#5337): its mode switch, screens, 28 and 56 px icons and its lists' second-line face.
     r"\bmax_feed_inbox\b",
     r"\bMAX_SCREEN_(INBOX|CALM|SENT|TALK_LIST)\b",
@@ -90,7 +87,6 @@ GONE_IN = [
 # Fields a struct no longer has, as (header from the repository's root, struct, field regex): a line regex cannot tell
 # these fields from a kept one of the same name in another struct.
 STRUCTS = [
-    ("devices/harness-pro/firmware/main/pod/pod_model.h", "pod_wall_t", r"\bh24\b"),
     ("devices/harness-pro/firmware/main/pod/pod_card.h", "pod_card_t", r"\bsent_ms\b"),
     ("devices/harness-pro/firmware/main/pod/needs.h", "ht_need_t", r"\bapp\b"),
 ]

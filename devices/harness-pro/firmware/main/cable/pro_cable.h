@@ -31,9 +31,6 @@ bool pro_cable_needs_ignore(const char *id);
 // needs.pick {id, key}: Send on Claude Code's usage-limit menu (#5326). To any daemon whose welcome names needs: one
 // that sends a menu row takes the pick. False, sending nothing, unless id is 1..15 B and key one of ht_need_keys.
 bool pro_cable_needs_pick(const char *id, const char *key);
-// ask {agentId, ask} (#5643): the pet's Status ("status") or Needs me ("needs") for that agent. Only in a session whose
-// welcome names `ask`; false, sending nothing, otherwise, for another ask, or an agent id that is not 1..47 B.
-bool pro_cable_ask(const char *agent_id, const char *ask);
 // app.pick: the person chose an app's ring. False, sending nothing, for an id that could not have arrived whole
 // (NULL, "" or CABLE_APP_ID_MAX bytes or more): a cut id would name another app.
 bool pro_cable_send_app_pick(const char *app);
@@ -41,10 +38,6 @@ bool pro_cable_send_app_pick(const char *app);
 bool pro_cable_chief(const char *op, const char *what);
 // notif.read: this notification was read on the Pro. The daemon ignores one without a valid token, so a bad one is not sent (false).
 bool pro_cable_send_notif_read(const char *agent_id, const char *read_token);
-typedef enum { PRO_SCROLL_DOWN = 0, PRO_SCROLL_MOVE = 1, PRO_SCROLL_UP = 2 } pro_scroll_phase_t;   // the wire order
-// Recap scroll echo. Never early-outs on dy 0: the two ends of a stroke are the point. `velocity` rides only on UP.
-// Never waits (cable_link_send_nowait): it runs on the touch task, and a busy link loses the echo rather than the finger.
-bool pro_cable_send_scroll(pro_scroll_phase_t phase, int dy, int velocity);
 // player.library.get. `offset` 0..1000000. `request` is remembered: only the reply to the latest request is delivered.
 // Never waits (the render task sends it); false when it could not go out, and pro_app asks again.
 bool pro_cable_request_library(int offset, uint32_t request);

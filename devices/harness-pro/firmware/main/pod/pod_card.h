@@ -1,4 +1,4 @@
-// The Needs you card's state machine, shared by the Pro (app/pod_glue.c) and Harness Max (app/max_feed.c). Pure C11:
+// The Needs you card's state machine, Harness Max's (app/max_feed.c), and what a touch does on both boards. Pure C11:
 // no drawing, no touch geometry, no nav stack, no I/O; every time is the caller's `now`. It works on the model's rows
 // and texts and on the card (pod_card_t), and says in a pod_card_res_t what its owner applies. Links with
 // pod_model.c and needs.c alone. The owner zeroes its pod_card_t (a closed card), clears c->clarify_shut at every DOWN
@@ -26,7 +26,6 @@ typedef enum {
     POD_A_NEED_REPLY, POD_A_NEED_CLARIFY,
     POD_A_NEED_OPEN,    // the letter or the name
     POD_A_NEED_OPEN_ROOM,   // under the letter of a page with no button: a tap opens as the letter's, a drag scrolls nothing (#5823)
-    POD_A_NEED_PICK,    // a choice of a menu row (#5326): arg its index; it sends nothing (pod_card_pick)
     POD_A_NEED_SEND,    // the menu row's Send: needs.pick of the choice picked
 } pod_action_t;
 
@@ -69,9 +68,6 @@ ht_needs_guard_t pod_card_guard(const pod_model_t *, bool updating, bool voice, 
 // What is on the glass moved by itself since the Clarify's row went (the card closed): its answer moves nothing from it.
 // Under the card the glass is the card's page, which the list put there: the answer still moves.
 void pod_card_glass_moved(pod_card_t *);                                    // closed card: clarify_shut = false
-// The screen closes, whatever closed it: what is under it shows, a finger still on it reaches nothing under it, and its
-// pages start from the top and ask their texts again when it opens again.
-void pod_card_close(pod_model_t *, pod_card_t *, uint32_t now_ms, pod_card_res_t *);
 // A Notices row's tap: its page, opened by the person, so with no dead time.
 bool pod_card_open(pod_model_t *, pod_card_t *, const char *id, uint32_t now_ms, pod_card_res_t *); // false: row gone
 bool pod_card_needs(pod_model_t *, pod_card_t *, const ht_need_t *rows, int count, uint32_t now_ms,
@@ -85,7 +81,6 @@ bool pod_card_needs_text(pod_model_t *, const char *id, const char *text);  // t
 bool pod_card_take(pod_model_t *, pod_card_t *, const ht_needs_guard_t *, uint32_t now_ms, pod_card_res_t *);
 // The ids to ask now (needs.text): the slots taken since the last call, and the one retry of a text still not here.
 int pod_card_take_text_asks(pod_model_t *, pod_card_t *, uint32_t now_ms, char out[2][16]);
-bool pod_card_aside(pod_model_t *, pod_card_t *, uint32_t now_ms, pod_card_res_t *); // false: none up, or dead time
 // The link went: Needs you forgets its rows and whole texts and its card closes, a Reply or a Clarify with it, as the
 // round dial's session_down does.
 void pod_card_link_down(pod_model_t *, pod_card_t *, uint32_t now_ms, pod_card_res_t *);

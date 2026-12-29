@@ -50,7 +50,8 @@ static void texts_sync(pod_model_t *m, pod_card_t *c, uint32_t now_ms)
     text_asks_add(m, c, ask, ht_need_texts_sync(&m->texts, &m->needs, shown, now_ms, ask));
 }
 
-// pod_card_close without clearing `res`: the functions that close on their way add to what they say.
+// The screen closes, whatever closed it: what is under it shows, a finger still on it reaches nothing under it, and its pages
+// start from the top and ask their texts again when it opens again. It adds to what `res` says.
 static void card_close(pod_model_t *m, pod_card_t *c, uint32_t now_ms, pod_card_res_t *res)
 {
     res->drop = true;
@@ -60,12 +61,6 @@ static void card_close(pod_model_t *m, pod_card_t *c, uint32_t now_ms, pod_card_
     ht_needs_scroll_reset(&m->needs);
     texts_sync(m, c, now_ms);
     res->redraw = true;
-}
-
-void pod_card_close(pod_model_t *m, pod_card_t *c, uint32_t now_ms, pod_card_res_t *res)
-{
-    res_clear(res);
-    card_close(m, c, now_ms, res);
 }
 
 // The page again, in the place of what covered it or of the row before. It came by itself, so it takes no touch for a
@@ -157,14 +152,6 @@ int pod_card_take_text_asks(pod_model_t *m, pod_card_t *c, uint32_t now_ms, char
     memcpy(out, c->text_ask, (size_t)n * sizeof c->text_ask[0]);
     c->text_asks = 0;
     return n;
-}
-
-bool pod_card_aside(pod_model_t *m, pod_card_t *c, uint32_t now_ms, pod_card_res_t *res)
-{
-    res_clear(res);
-    if (!c->up || ht_needs_dead(&m->needs, now_ms, now_ms)) return false;
-    card_close(m, c, now_ms, res);
-    return true;
 }
 
 void pod_card_link_down(pod_model_t *m, pod_card_t *c, uint32_t now_ms, pod_card_res_t *res)

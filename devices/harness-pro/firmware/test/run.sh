@@ -17,9 +17,6 @@ if [[ -n "${PRO_FONT:-}" ]]; then
     font_args=(--font "$PRO_FONT")
 fi
 python3 "$fw/scripts/gen_fonts.py" ${font_args[@]+"${font_args[@]}"} --out "$out/pro_fonts.c"
-python3 "$fw/scripts/gen_ph_spark.py" --check   # the voice sparkle baked from the round's glyph
-python3 "$fw/scripts/gen_app_icons.py" --check   # app icons baked from .github/assets/apps
-python3 "$fw/scripts/gen_ask_glyphs.py" --check   # the pet's two asks' glyphs (#5643)
 python3 "$fw/scripts/gen_pro_codex.py" --check
 python3 "$here/test_cjson_hooks.py"   # cJSON's PSRAM allocator installed at boot (#5476)
 python3 "$here/test_pro_codex.py"
@@ -50,7 +47,7 @@ build_obj() {   # build_obj <limit-bytes> <source>...
 }
 cable_task=("$pod/pod_model.c" "$pod/pod_nav.c" "$pod/decisions.c" "$pod/needs.c" "$pod/pod_card.c" "$pod/pod_apps.c")
 cable_task+=("$fw/main/app/pod_glue.c")
-render_task=("$pod/pod_draw.c" "$pod/pod_pet.c" "$pod/pod_shared.c" "$pod/pod_time.c" "$pod/pod_clock.c" "$pod"/home/*.c)
+render_task=("$pod/pod_draw.c" "$pod/pod_pet.c" "$pod/pod_shared.c" "$pod/pod_time.c" "$pod"/home/*.c)
 other=()
 for f in "$pod"/*.c; do
     case " ${cable_task[*]} ${render_task[*]} " in *" $f "*) ;; *) other+=("$f") ;; esac
@@ -133,7 +130,7 @@ cable_obj() {   # cable_obj <limit-bytes> <source>...  (every frame capped at 1 
         cobjs+=("$o")
     done
 }
-cable_obj 1024 "$cable/cable_json_guard.c" "$cable/cable_features.c" "$cable/cable_machines.c" "$cable/cable_scroll.c" \
+cable_obj 1024 "$cable/cable_json_guard.c" "$cable/cable_features.c" "$cable/cable_machines.c" \
                "$cable/cable_frame.c" "$cable/hello_pace.c"
 cc -std=c11 -D_DEFAULT_SOURCE -w -O1 -g -c -o "$out/cJSON.o" "$cjson/cJSON.c"
 # Twice: as the Pro builds pro_cable.c, and as the Max does (its CMakeLists' two: board max and the update path). With

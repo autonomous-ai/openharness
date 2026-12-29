@@ -118,7 +118,6 @@ bool pro_cable_chief(const char *op, const char *what) { (void)what; if (!strcmp
 bool pro_cable_connected(void) { return true; }
 bool pro_cable_send_open(const char *id, const char *row, bool swipe) { (void)id; (void)row; (void)swipe; return leaves(); }
 bool pro_cable_send_app_pick(const char *app) { (void)app; return leaves(); }
-bool pro_cable_send_scroll(pro_scroll_phase_t p, int dy, int v) { (void)p; (void)dy; (void)v; return leaves(); }
 bool pro_cable_send_notif_read(const char *a, const char *t) { (void)a; (void)t; return leaves(); }
 bool pro_cable_request_library(int offset, uint32_t request) { atomic_store(&g_library_id, request); atomic_store(&g_library, offset); return leaves(); }
 bool pro_cable_library_supported(void) { return true; }
@@ -127,7 +126,6 @@ bool pro_cable_needs_ignore_supported(void) { return true; }
 bool pro_cable_needs_ignore(const char *id) { (void)id; return leaves(); }
 bool pro_cable_needs_pick(const char *id, const char *key) { (void)id; (void)key; return leaves(); }
 bool pro_cable_clarify(const char *id, const char *request) { (void)id; (void)request; return leaves(); }
-bool pro_cable_ask(const char *agent, const char *ask) { (void)agent; (void)ask; return leaves(); }
 
 // ---- the recorder (pro_recorder.h) and the speaker, each with the task that does its work ----------------------------------
 static pthread_mutex_t g_rec_lock = PTHREAD_MUTEX_INITIALIZER;

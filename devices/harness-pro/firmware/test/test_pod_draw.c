@@ -262,57 +262,6 @@ static void draw_test_grad_aa_rows(void)
     CHECK(big[0] == 0 && big[10] == top);
 }
 
-// pod_grad_aa_dither: a slow gradient (a few levels over 300 rows) alternates its two nearest levels instead of banding. Each 4 x 4 block
-// averages to the exact channel value within one sixteenth of a level; no pixel is more than one level from it; mid-level rows are mixed.
-static void draw_test_grad_aa_dither(void)
-{
-    enum { GW = 16, GH = 300 };
-    const uint16_t top = ht_rgb(0x3a2c24), bot = ht_rgb(0x4a3a30);
-    static uint16_t plain[GW * GH], dith[GW * GH];
-    ht_scene_t s; ht_scene_clear(&s, 0);
-    pod_grad_aa(&s, 0, 0, GW, GH, 0, top, bot);
-    memset(plain, 0, sizeof plain);
-    ht_rect_t c = {0, 0, GW, GH};
-    ht_pro_raster(&s.runs[0], c, plain);
-    ht_scene_clear(&s, 0);
-    pod_grad_aa_dither(&s, 0, 0, GW, GH, 0, top, bot);
-    CHECK(s.count == 1);
-    memset(dith, 0, sizeof dith);
-    ht_pro_raster(&s.runs[0], c, dith);
-    int mixed_rows = 0, plain_mixed = 0;
-    for (int y = 0; y < GH; y++) {
-        const int last = GH - 1;
-        unsigned lo = 0xffff, hi = 0;
-        for (int x = 0; x < GW; x++) {
-            unsigned v = dith[y * GW + x] >> 11;
-            if (v < lo) lo = v;
-            if (v > hi) hi = v;
-            if (plain[y * GW + x] != plain[y * GW]) plain_mixed++;
-        }
-        if (hi != lo) mixed_rows++;
-        CHECK(hi - lo <= 1);   // never more than one level apart within a row
-        double exact = ((top >> 11) * (double)(last - y) + (bot >> 11) * (double)y) / last;
-        for (int x = 0; x < GW; x++) {
-            double v = dith[y * GW + x] >> 11;
-            CHECK(v >= exact - 1.0 && v <= exact + 1.0);
-        }
-    }
-    CHECK(plain_mixed == 0);   // pod_grad_aa is untouched: one value per row, whole bands
-    CHECK(mixed_rows > GH / 2);   // the dither pattern is present on most rows
-    // 4 x 4 block means track the exact value within a sixteenth (+ a little rounding) for each channel.
-    for (int y = 0; y + 4 <= GH; y += 4) {
-        unsigned sr = 0, sg = 0, sb = 0;
-        for (int dy = 0; dy < 4; dy++) for (int dx = 0; dx < 4; dx++) {
-            uint16_t v = dith[(y + dy) * GW + dx];
-            sr += v >> 11; sg += (v >> 5) & 63; sb += v & 31;
-        }
-        double mid = y + 1.5, last = GH - 1;
-        double er = ((top >> 11) * (last - mid) + (bot >> 11) * mid) / last;
-        double eg = (((top >> 5) & 63) * (last - mid) + ((bot >> 5) & 63) * mid) / last;
-        double eb = ((top & 31) * (last - mid) + (bot & 31) * mid) / last;
-        CHECK(fabs(sr / 16.0 - er) < 0.35 && fabs(sg / 16.0 - eg) < 0.35 && fabs(sb / 16.0 - eb) < 0.35);
-    }
-}
 
 // pod_fade: a 28-row fade toward white over a black rect (the letter's fade height).
 enum { FX = 10, FY = 20, FW = 30, FH = 28 };
@@ -379,7 +328,7 @@ static void draw_test_tri(void)
     ht_scene_t s; ht_scene_clear(&s, 0);
     uint16_t ink = ht_rgb(0xffffff);
     // Legs along x = 10 and y = 10, hypotenuse x + y = 60 (pixel centres sit at +0.5).
-    CHECK(pod_tri(&s, 10 * 16, 10 * 16, 50 * 16, 10 * 16, 10 * 16, 50 * 16, ink));
+    CHECK(pod_tri_inner(&s, 10 * 16, 10 * 16, 50 * 16, 10 * 16, 10 * 16, 50 * 16, ink, 0));
     CHECK(s.count == 1 && s.runs[0].pro_kind == POD_TRI);
     draw(&s);
     CHECK(px(15, 15) == ink);                       // inside
@@ -390,7 +339,7 @@ static void draw_test_tri(void)
     CHECK(px(9, 20) == 0);                          // left of the vertical leg
     // Either winding draws the same.
     ht_scene_t r; ht_scene_clear(&r, 0);
-    CHECK(pod_tri(&r, 10 * 16, 10 * 16, 10 * 16, 50 * 16, 50 * 16, 10 * 16, ink));
+    CHECK(pod_tri_inner(&r, 10 * 16, 10 * 16, 10 * 16, 50 * 16, 50 * 16, 10 * 16, ink, 0));
     uint16_t keep[W * H];
     memcpy(keep, buf, sizeof keep);
     draw(&r);
@@ -398,17 +347,17 @@ static void draw_test_tri(void)
     // Over a ground, a partial pixel is a mix of ink and ground, not black.
     ht_scene_t g; ht_scene_clear(&g, 0);
     memset(buf, 0xff, sizeof buf);
-    CHECK(pod_tri(&g, 10 * 16, 10 * 16, 50 * 16, 10 * 16, 10 * 16, 50 * 16, 0));
+    CHECK(pod_tri_inner(&g, 10 * 16, 10 * 16, 50 * 16, 10 * 16, 10 * 16, 50 * 16, 0, 0));
     for (int i = 0; i < g.count; i++) ht_pro_raster(&g.runs[i], clip, buf);
     CHECK(px(15, 15) == 0 && px(45, 45) == 0xffff && px(29, 30) != 0xffff && px(29, 30) != 0);
     // A degenerate triangle and out of range vertices are refused; a vertex that moves changes the run's bytes.
     ht_scene_t d; ht_scene_clear(&d, 0);
-    CHECK(!pod_tri(&d, 0, 0, 160, 160, 320, 320, ink) && d.count == 0);
-    CHECK(!pod_tri(&d, 40000, 0, 0, 0, 0, 160, ink) && d.count == 0);
+    CHECK(!pod_tri_inner(&d, 0, 0, 160, 160, 320, 320, ink, 0) && d.count == 0);
+    CHECK(!pod_tri_inner(&d, 40000, 0, 0, 0, 0, 160, ink, 0) && d.count == 0);
     ht_scene_t s1, s2, s3; ht_scene_clear(&s1, 0); ht_scene_clear(&s2, 0); ht_scene_clear(&s3, 0);
-    pod_tri(&s1, 160, 160, 800, 160, 160, 800, ink);
-    pod_tri(&s2, 160, 160, 800, 160, 160, 801, ink);
-    pod_tri(&s3, 160, 160, 800, 160, 160, 800, ink);
+    pod_tri_inner(&s1, 160, 160, 800, 160, 160, 800, ink, 0);
+    pod_tri_inner(&s2, 160, 160, 800, 160, 160, 801, ink, 0);
+    pod_tri_inner(&s3, 160, 160, 800, 160, 160, 800, ink, 0);
     ht_damage_t dm;
     ht_damage(&s1, &s2, &dm);
     CHECK(dm.count > 0);
@@ -428,8 +377,8 @@ static void draw_test_tri_seam(void)
             CHECK(pod_tri_inner(&s, a, a, b, a, b, b, ink, 4));   // edge 2 (b,b) -> (a,a) is the diagonal
             CHECK(pod_tri_inner(&s, a, a, b, b, a, b, ink, 1));   // edge 0 (a,a) -> (b,b)
         } else {
-            CHECK(pod_tri(&s, a, a, b, a, b, b, ink));
-            CHECK(pod_tri(&s, a, a, b, b, a, b, ink));
+            CHECK(pod_tri_inner(&s, a, a, b, a, b, b, ink, 0));
+            CHECK(pod_tri_inner(&s, a, a, b, b, a, b, ink, 0));
         }
         draw(&s);
         int dips = 0;
@@ -1186,7 +1135,6 @@ int main(void)
     draw_test_grad();
     draw_test_grad_aa_corner();
     draw_test_grad_aa_rows();
-    draw_test_grad_aa_dither();
     fade_top();
     fade_bottom();
     fade_clip();

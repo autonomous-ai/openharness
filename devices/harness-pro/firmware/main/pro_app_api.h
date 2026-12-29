@@ -130,13 +130,6 @@ void pro_app_needs_text(const char *id, const char *text);
 // `clarify.result`: id 1..15 B, request 1..23 B. message NULL: none, or one too long for the page's line (120 B).
 void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message);
 
-// ---- the two asks (#5643, cable.md) ----
-// Whether the welcome lists `ask`: the pet's hold opens Status and Needs me (pod_ui_asks_on). Called on every welcome,
-// a keepalive one too.
-void pro_app_asks_on(bool on);
-// `ask.done`, checked whole: agentId 1..47 B, ask "status" or "needs", ok a bool.
-void pro_app_ask_done(const char *agent, const char *ask, bool ok);
-
 // ---- Chief (chief.md, "On the cable") ----
 // chief.ready: Chief is there, and the light is lit. True when the Pro was set quiet, which the computer is told again.
 bool pro_app_chief_ready(void);
@@ -156,6 +149,8 @@ int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint
 uint32_t pro_app_chief_played(bool *ok, const char **over);
 // chief.end: nothing is said to what he heard. renews: it was for him, and the 20 s begin anew.
 void pro_app_chief_end(bool renews);
+// The computer's clock, in seconds since 1970.
+void pro_app_wall(uint32_t epoch_s);
 // chief.heard: the computer made out a word, or one more, in the recording that is open. over: it listened on and there was no
 // more, so what they said is over, whatever hums in the room.
 void pro_app_chief_heard(bool over);
@@ -167,10 +162,6 @@ void pro_app_chief_over(void);
 void pro_app_chief_volume(int percent);
 // The session with Chief ended: its clip, a recording and a touch under way end with it.
 void pro_app_chief_disconnect(void);
-
-// ---- the wall clock (`clock` in the hello: cable.md section 2) ----
-// A `clock` frame, checked whole: epoch_s is UTC seconds, offset_min is -720..840 minutes east of UTC.
-void pro_app_wall(uint32_t epoch_s, int offset_min);
 
 // ---- the computer locked and unlocked (`wake` and `glass` in the hello, #5553) ----
 // A `wake` frame lights a dark screen quietly. Live and open questions stay visible. Other views can rest.

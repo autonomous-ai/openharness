@@ -51,7 +51,6 @@ code = r'''
 #include "pro_display.h"
 #include "pro_frame.h"
 #include "home/ph.h"
-#include "pod/pod_clock.h"
 #include "pod/pod_wake.h"
 #include "toast_lines.h"
 
@@ -1199,26 +1198,6 @@ static bool drawn(const char *t) {
     for (int i = 0; i < S.count; i++)
         if (S.runs[i].pro_kind == K_TEXT && !strcmp(S.runs[i].text, t)) return true;
     return false;
-}
-
-// The wall clock runs on while the glass sleeps, unlinked, as the rest screen shows it on waking: 60 days asleep with no
-// draw and no clock frame, past the 49.7 days after which the device's ms since the frame no longer fit 32 bits, it wakes
-// on the true time and date. The render task's tick runs all along, as it does while the glass sleeps.
-static void wall_runs_on_while_asleep(void) {
-    setup();
-    pro_app_wall(1796812920u, 0);   // Wed 9 Dec 2026, 10:42 UTC
-    pro_app_link(false, NULL);
-    pro_app_sleep(PRO_SLEEP_BUTTON);
-    for (int h = 0; h < 60 * 24; h++) {
-        now += 3600000u;
-        pro_app_tick();
-    }
-    now += 61000u;
-    pro_app_wake(PRO_WAKE_TOUCH);
-    render();
-    pod_local_t l;
-    CHECK(LOCK_DEPTH == 0 && pod_clock_local(&U.model.wall, now, &l));
-    CHECK(l.hour == 10 && l.minute == 43 && l.wday == 0 && l.mday == 7 && l.mon == 1);   // Sun 7 Feb
 }
 
 // The render task's minute heartbeat (#5474): the supply is read once per heartbeat, beside the alive RAM line, and the
@@ -2397,6 +2376,21 @@ static void words_chief_did_not_get(void) {
     CHECK(R.end_abort == 1 && !pod_ui_talking(&U) && !U.model.chief.thinking && !V.open);
 }
 
+// The computer's clock runs on here for 60 days with no word of it, the glass dark: longer than ms fit into 32 bits.
+static void the_clock_runs_on(void) {
+    setup();
+    pro_app_wall(1798000000u);
+    pro_app_link(false, NULL);
+    pro_app_sleep(PRO_SLEEP_BUTTON);
+    for (int h = 0; h < 60 * 24; h++) {
+        now += 3600000u;
+        pro_app_tick();
+    }
+    now += 61000u;
+    const pod_wall_t *w = &U.model.wall;
+    CHECK(LOCK_DEPTH == 0 && w->set && w->epoch_s + (now - w->at_ms) / 1000u == 1798000000u + 60u * 86400u + 61u);
+}
+
 // The 600 s cap sent what the person said to Chief: the light waits for its answer.
 static void the_cap_sends_chief_the_words(void) {
     to_chief();
@@ -2562,7 +2556,7 @@ int main(int argc, char **argv) {
         {"notices_replaced_seen_and_read", notices_replaced_seen_and_read},
         {"a_tick_before_chiefs_words_go", a_tick_before_chiefs_words_go},
         {"words_chief_did_not_get", words_chief_did_not_get},
-        {"the_cap_sends_chief_the_words", the_cap_sends_chief_the_words},
+        {"the_clock_runs_on", the_clock_runs_on}, {"the_cap_sends_chief_the_words", the_cap_sends_chief_the_words},
         {"chief_ends_while_it_listens", chief_ends_while_it_listens},
         {"small_cable_stack", small_cable_stack},
         
@@ -2650,7 +2644,6 @@ int main(int argc, char **argv) {
         
         
         
-        {"wall_runs_on_while_asleep", wall_runs_on_while_asleep},
         
         
         

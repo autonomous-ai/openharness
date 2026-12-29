@@ -1,18 +1,17 @@
 # App icons
 
-Third-party app icons, vendored so the Harness Pro's Apps screen can show each app as people know it from their Dock.
+Third-party app icons, vendored so the Harness Max can show each app as people know it from their Dock.
 They identify which apps Harness works with: nominative use, no endorsement implied or claimed.
 
 **Do not recolor or redraw these.** If an icon is wrong or its owner wants it changed or removed, open an issue and it
 comes out.
 
 `harness.png` is the exception: the Desktop app's own icon (Tim, app id `harness`), first-party, from this repository.
-Only the Harness Max bakes it, at every Max size, where its Pets draws the Desktop app; the Pro never does.
+It is drawn wherever Pets draws the Desktop app.
 
-`devices/harness-pro/firmware/scripts/gen_app_icons.py` bakes them into the firmware at 72 px (all but `harness.png`)
-and measures each card's colour from them. Each file is named by its app id in `cli/src/cable/hosts/hostDetect.ts`; `codex.png` is the
-ChatGPT app's icon. `gen_app_icons.py --max` bakes them for the Harness Max too, at its 104, 44 and 72 px in
-`devices/harness-max/firmware/main/app/max_app_icons.{c,h}`.
+`devices/harness-pro/firmware/scripts/gen_app_icons.py` bakes them at 104 and 44 px into
+`devices/harness-max/firmware/main/app/max_app_icons.{c,h}`. Each file is named by its app id in
+`cli/src/cable/hosts/hostDetect.ts`; `codex.png` is the ChatGPT app's icon.
 
 ## Sources
 

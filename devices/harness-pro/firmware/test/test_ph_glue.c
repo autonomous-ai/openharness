@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "app/pod_glue.h"
+#include "pod/pod_apps.h"
 #include "pod/home/ph.h"
 
 static int checks;

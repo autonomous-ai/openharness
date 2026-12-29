@@ -567,14 +567,6 @@ void pod_grad_aa(ht_scene_t *s, int x, int y, int w, int h, int radius, uint16_t
     grad_params_t p = {top, bottom, 1};
     memcpy(r->text, &p, sizeof p);
 }
-// pod_grad_aa with the steps dithered away (aa == 3): see grad_raster.
-void pod_grad_aa_dither(ht_scene_t *s, int x, int y, int w, int h, int radius, uint16_t top, uint16_t bottom)
-{
-    if (!pod_grad(s, x, y, w, h, radius, top, bottom)) return;
-    ht_run_t *r = &s->runs[s->count - 1];
-    grad_params_t p = {top, bottom, 3};
-    memcpy(r->text, &p, sizeof p);
-}
 typedef struct { uint16_t top, bottom, bg; int16_t edge, gy0, gh; uint8_t k, inside_left; } veil_params_t;
 _Static_assert(sizeof(veil_params_t) <= HT_TEXT_BYTES, "veil parameters fit run->text");
 void pod_veil(ht_scene_t *s, int x, int y, int w, int h, int edge, bool inside_left, int gy0, int gh, uint16_t top, uint16_t bottom, uint16_t bg, unsigned k)
@@ -635,50 +627,24 @@ static void grad_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     for (int y = y0; y < y1; y++) {
         int row = y - r->y, dy = row, inset = 0;
         uint16_t ink = mix565(p.bottom, p.top, (unsigned)row, (unsigned)last);
-        if (p.aa == 1 || p.aa == 3) {
+        if (p.aa) {
             uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
             int cy = row < rad ? row : row >= r->pro_height - rad ? r->pro_height - 1 - row : -1;
-            // aa == 3: each channel's exact value for this row in sixteenths of a level; a pixel takes the level below, or the one above
-            // when the fraction beats its 4 x 4 Bayer threshold, so a slow ramp alternates its two nearest levels instead of banding.
-            static const uint8_t bayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
-            unsigned qr = 0, qg = 0, qb = 0;
-            if (p.aa == 3) {
-                unsigned den = (unsigned)last, hi = den - (unsigned)row, lo = (unsigned)row;
-                qr = (((p.top >> 11) * hi + (p.bottom >> 11) * lo) * 16 + den / 2) / den;
-                qg = ((((p.top >> 5) & 63) * hi + ((p.bottom >> 5) & 63) * lo) * 16 + den / 2) / den;
-                qb = (((p.top & 31) * hi + (p.bottom & 31) * lo) * 16 + den / 2) / den;
-            }
-            uint16_t pat[4];   // the row's four dithered colours, by x & 3
-            if (p.aa == 3) {
-                for (unsigned k = 0; k < 4; k++) {
-                    unsigned t = bayer[(y & 3) * 4 + k];
-                    unsigned vr = (qr >> 4) + ((qr & 15) > t), vg = (qg >> 4) + ((qg & 15) > t), vb = (qb >> 4) + ((qb & 15) > t);
-                    pat[k] = (uint16_t)(((vr > 31 ? 31 : vr) << 11) | ((vg > 63 ? 63 : vg) << 5) | (vb > 31 ? 31 : vb));
-                }
-                if (cy < 0) {   // a row clear of the corners: a plain fill of the pattern
-                    int x = x0;
-                    for (; x < x1 && (x & 3); x++) d[x] = pat[x & 3];
-                    for (; x + 4 <= x1; x += 4) memcpy(d + x, pat, sizeof pat);   // four pixels a store
-                    for (; x < x1; x++) d[x] = pat[x & 3];
-                    continue;
-                }
-            }
-            if (cy < 0) {   // aa == 1 (aa == 3 went above): a row clear of the corners is one colour
+            if (cy < 0) {   // a row clear of the corners is one colour
                 for (int x = x0; x < x1; x++) d[x] = ink;
                 continue;
             }
             // A corner row: the coverage is only worked out within `rad` of either end, a plain fill between (there it is 16).
             const int ml = imax(x0, r->x + rad), mr = imin(x1, r->x + r->w - rad);
-            for (int x = ml; x < mr; x++) d[x] = p.aa == 3 ? pat[x & 3] : ink;
+            for (int x = ml; x < mr; x++) d[x] = ink;
             for (int pass = 0; pass < 2; pass++) {
                 const int a = pass ? imax(x0, mr) : x0, b = pass ? x1 : imin(x1, ml);
                 for (int x = a; x < b; x++) {
                     int dx = x - r->x, cx = dx < rad ? dx : dx >= r->w - rad ? r->w - 1 - dx : -1;
                     unsigned cov = cx < 0 ? 16 : ht_pro_corner_cover(rad, cx, cy);
                     if (!cov) continue;
-                    uint16_t c = p.aa == 3 ? pat[x & 3] : ink;
-                    if (cov >= 16) d[x] = c;
-                    else d[x] = ht_pro_over(c, d[x], cov * 255 / 16);
+                    if (cov >= 16) d[x] = ink;
+                    else d[x] = ht_pro_over(ink, d[x], cov * 255 / 16);
                 }
             }
             continue;
@@ -699,10 +665,6 @@ static void grad_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 typedef struct { int16_t v[6]; uint8_t inner; } tri_params_t;   // x0 y0 x1 y1 x2 y2, sixteenths of a px; edges that bleed
 _Static_assert(sizeof(tri_params_t) <= HT_TEXT_BYTES, "triangle parameters fit run->text");
 
-bool pod_tri(ht_scene_t *s, int x0, int y0, int x1, int y1, int x2, int y2, uint16_t ink)
-{
-    return pod_tri_inner(s, x0, y0, x1, y1, x2, y2, ink, 0);
-}
 bool pod_tri_inner(ht_scene_t *s, int x0, int y0, int x1, int y1, int x2, int y2, uint16_t ink, unsigned inner)
 {
     const int v[6] = {x0, y0, x1, y1, x2, y2};

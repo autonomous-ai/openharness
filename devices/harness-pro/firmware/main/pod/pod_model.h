@@ -20,7 +20,6 @@ enum { POD_CAP_S = 1, POD_CAP_V = 2, POD_CAP_F = 4, POD_CAP_A = 8, POD_CAPS_ALL 
 _Static_assert(POD_AGENTS_MAX <= INT8_MAX, "roster positions must fit the navigation frames");
 #define POD_TABS_MAX   24
 #define POD_PANES_MAX  24
-#define POD_RECENT_MAX 8     // agents the Recent list holds
 #define POD_LIB_AGE_MAX_S 1728000   // 20 days: older library ages all read as this
 #define POD_RECAP_BYTES 2048
 #define POD_RECAP_LINES 64   // the Recap screen joins them, so this is only a cap on sentences kept (2 KB holds ~50)
@@ -68,12 +67,10 @@ typedef struct {
     uint8_t src;                         // POD_SRC_*: agents.* (the window's tab) and/or player.library
     bool lib_seen;                       // re-sent since the last pod_model_library_begin
     int32_t age_s;                       // library: seconds since its last activity, -1 unknown (ranks the cap)
-    // When the agent last had a task, two clocks for pod_model_recent (each valid with its flag): the last turn event,
-    // question, or change into or out of working/asking, and the library's ageSeconds as an absolute time at receipt.
-    // Opening or following it on the Pod is not a task and sets neither. (event_ms is no use for this: every library
-    // sweep restamps it.)
-    uint32_t act_ms, lib_ms;
-    bool has_act, has_lib;
+    // When the agent last had a task: its last turn event, question, or change into or out of working/asking. Opening or
+    // following it on the Pod is none. (event_ms is no use for this: every library sweep restamps it.)
+    uint32_t act_ms;
+    bool has_act;
     // A message was just sent to it from the Pod (pod_model_sent): Working before the daemon says so, until a turn
     // event arrives, or Idle again after POD_SENT_WAIT_MS with none.
     bool sent;
@@ -123,10 +120,9 @@ typedef struct { char agent[ID_MAX], token[POD_TOKEN_MAX]; } pod_read_out_t;
 // host on the cable, or a host no daemon has answered for 5 s.
 typedef enum { POD_HINT_NONE, POD_HINT_NO_COMPUTER, POD_HINT_OPEN_APP } pod_link_hint_t;
 
-// The wall clock from the daemon's `clock` frame: epoch_s (UTC) was true at the device's at_ms; local time is
-// epoch_s + (now_ms - at_ms) / 1000 + offset_min * 60 (pod_clock.h reads it). Unset until the first frame. pod_model_clock
-// moves at_ms on past a day, so the difference never wraps however long no frame comes.
-typedef struct { bool set; uint32_t epoch_s, at_ms; int16_t offset_min; } pod_wall_t;
+// The computer's clock, from its `clock` frame: epoch_s (UTC) was true at the device's at_ms. pod_model_clock moves both on past a day,
+// so the difference never wraps however long no frame comes.
+typedef struct { bool set; uint32_t epoch_s, at_ms; } pod_wall_t;
 
 enum { POD_LISTEN_MS = 20000 };   // a talk with Chief ends after this much silence
 
@@ -170,6 +166,7 @@ typedef struct {
         char refused[DEC_ID_MAX];
     } chief;
     decisions_t decisions;               // the screen left of the light
+    pod_wall_t wall;
     pod_link_hint_t hint;                // the first screen draws it only while unlinked
     uint32_t revision;                   // bumped by every feed that changes something
     uint32_t clock_ms;                   // the newest now_ms seen (pod_model_clock); the stale rule reads it
@@ -196,7 +193,6 @@ typedef struct {
     ht_need_texts_t texts;
     bool needs_on, texts_on;
     uint8_t needs_lines;                 // the page's lines as the card view last laid it out, for the glue's clamp
-    pod_wall_t wall;
 } pod_model_t;
 
 // Copy src into dst[cap], cut on a UTF-8 codepoint boundary (always valid, always NUL-terminated); src may be dst.
@@ -285,12 +281,6 @@ const pod_agent_t *pod_model_find(const pod_model_t *, const char *id);
 // roster placed it (agent[]) or not (a member the frame named before the roster held it, or the selected tab's member
 // with no tile). False for an empty id or a tab out of range.
 bool pod_model_tab_names(const pod_model_t *, int tab, const char *id);
-// The agents with the most recent task (the newer of act_ms and lib_ms), at most max, newest first. An agent with
-// neither clock has had no task the Pod knows of and is not listed.
-// When there are more candidates than max, every working or asking agent (by the effective state) is kept first, most
-// recent first, and the most recent others fill the rest. The list is only as stable as the clocks: it reorders when
-// an agent gets news.
-int pod_model_recent(const pod_model_t *, const pod_agent_t *out[], int max);
 // A message (a voice recording) was delivered to the agent: show it Working now, as the turn it starts will. Until a turn
 // event arrives a sweep's idle or finished does not undo it; with none in POD_SENT_WAIT_MS it shows Idle again.
 #define POD_SENT_WAIT_MS 30000u
@@ -310,10 +300,11 @@ pod_state_t pod_model_eff(const pod_model_t *, const pod_agent_t *);
 // frame), else NULL. Without: its stored question until the daemon closes it or the link drops, else "" while a status
 // alone says POD_ASKING, else NULL.
 const char *pod_model_asks(const pod_model_t *, const pod_agent_t *);
-// Advance the model's clock (never backwards), and the wall clock's base and the Needs you rows' ages with it. Feeds
+// A `clock` frame: epoch_s is true at now_ms.
+void pod_model_wall(pod_model_t *, uint32_t epoch_s, uint32_t now_ms);
+// Advance the model's clock (never backwards), and the computer's and the Needs you rows' ages with it. Feeds
 // that carry now_ms do it themselves; the renderer calls it.
 void pod_model_clock(pod_model_t *, uint32_t now_ms);
-bool pod_model_opens_on_recap(const pod_model_t *, const pod_agent_t *);
 
 // ---- unread notifications ----
 // A new notification for the agent: replaces its entry and moves it to the top; at POD_UNREAD_MAX the oldest goes.
@@ -334,9 +325,6 @@ bool pod_model_turn_failed(const pod_model_t *, const pod_agent_t *);
 // The recap as a Notices entry holds it: its lines joined with one space, empty lines skipped, cut to cap on a
 // character. "" for a NULL agent or no lines; nothing written when cap is 0.
 void pod_model_recap_joined(const pod_agent_t *a, char *out, size_t cap);
-// How many notices Pets lists (the Notices screen and Home's Notices card): the asking agents, then the unread entries of agents that are not asking.
-// With needs on: every row (a proceeding card too), then the unread entries of agents that hold no row.
-int pod_notice_count(const pod_model_t *);
 
 // ---- Needs you rows ----
 // Every welcome, the keepalive too: needs off forgets the rows, text off (or needs off) the two text slots. Needs coming
@@ -354,10 +342,6 @@ void pod_model_unread_ask(pod_model_t *, const char *agent, const char *name, co
 // Take the queued notif.read frames (at most max); returns the count.
 int pod_model_take_reads(pod_model_t *, pod_read_out_t out[], int max);
 
-// ---- the wall clock ----
-// A `clock` frame: epoch_s true at now_ms. offset_min must be -720..840, the wire's range: the cable drops a frame
-// outside it whole.
-void pod_model_wall(pod_model_t *, uint32_t epoch_s, int offset_min, uint32_t now_ms);
 // "now", "3m", "1h", "2d" for an age in seconds (pod_shared.c), at most "99d": never more than 3 characters.
 enum { POD_AGE_DAYS_MAX = 99 };
 void pod_fmt_age(char *out, size_t n, uint32_t secs);
@@ -370,9 +354,5 @@ const ht_need_t *pod_home_request(const pod_model_t *, const pod_agent_t *);
 bool pod_home_key(const pod_model_t *, const pod_agent_t *);
 int pod_home_keys(const pod_model_t *);
 void pod_live_arrange(pod_model_t *m);
-// POD_TAB_RECENT: the Recent list, the agents with the most recent tasks, from every tab. POD_TAB_APP: an app's ring, the agents
-// of the app shown (pod_app_agents), tab_id the app id.
-enum { POD_TAB_RECENT = -1, POD_TAB_APP = -3 };
-// A TAB frame's list (pod_nav). A tab's agents in pane order, skipping unknown slots, or the Recent list for POD_TAB_RECENT;
-// at most max; 0 for a tab out of range.
+// A tab's agents in pane order, skipping unknown slots; at most max; 0 for a tab out of range.
 int pod_model_tab_agents(const pod_model_t *, int tab, const pod_agent_t *out[], int max);

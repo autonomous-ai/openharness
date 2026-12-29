@@ -145,7 +145,7 @@ static void decisions(const char *screen)
         {"Tr\u1ea3 l\u1ea1i ti\u1ec1n th\u00e1ng Ba", "k\u1ebf to\u00e1n"}};
     static const uint32_t AGES[] = {9 * 60 + 20, 25 * 60, 3700, 3 * 3600 + 900, 26 * 3600, 3 * 86400 + 900};   // the older under the newer, as it may be
     enum { EPOCH = 1798000000 };
-    pod_model_wall(&M, EPOCH, 420, 0);
+    pod_model_wall(&M, EPOCH, 0);
     decisions_t *l = &M.decisions;
     const bool vi = has(screen, ":viet"), big = has(screen, ":long");
     int n = has(screen, ":none") ? 0 : has(screen, ":1") ? 1 : has(screen, ":3") ? 3 : has(screen, ":6") ? 6 : has(screen, ":49") ? 49 : vi || big ? 5 : 20;

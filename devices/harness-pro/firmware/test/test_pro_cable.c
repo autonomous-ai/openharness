@@ -1,6 +1,6 @@
 // Host test for pro_cable (main/cable/pro_cable.c): framed JSON in, pro_app_* calls out. Built against the real
 // cJSON from $IDF_PATH/components/json/cJSON, the real cable_json_guard, cable_features, cable_machines and
-// cable_scroll, a recording stub of pro_app_api.h and a stub cable_link (see run.sh for the flags).
+// a recording stub of pro_app_api.h and a stub cable_link (see run.sh for the flags).
 #define _GNU_SOURCE
 #include <assert.h>
 #include <limits.h>
@@ -45,8 +45,8 @@ static int checks;
 
 // ---- the recorder --------------------------------------------------------------------------------------
 enum { EV_STATS, EV_LINK, EV_AGENTS, EV_SWARMS, EV_LIBRARY, EV_CONTEXT, EV_TURN, EV_SUMMARY, EV_QUESTION, EV_QCLOSE, EV_FOCUS,
-       EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_APPS, EV_NEEDS, EV_NTEXT, EV_CLARIFY, EV_RELINK, EV_WALL, EV_TOAST, EV_WAKE, EV_SLEEP,
-       EV_ASK, EV_CHIEF };
+       EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_APPS, EV_NEEDS, EV_NTEXT, EV_CLARIFY, EV_RELINK, EV_TOAST, EV_WAKE, EV_SLEEP,
+       EV_CHIEF };
 typedef struct { int kind; char id[64]; char a[2400], b[2400], c[2400], d[128]; long n1, n2, n3, n4, n5; } ev_t;
 #define EV_MAX 64
 static ev_t evs[EV_MAX];
@@ -170,10 +170,6 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
 {
     ev_t *e = add(EV_CLARIFY, id); put(e->a, request); put(e->b, message); e->n1 = ok;
 }
-// The pet's asks (#5643): asks_on outside evs[] as needs_on, which every welcome calls too; ask.done in evs[].
-static int asks_on_calls, asks_on_at;
-static bool asks_on_on;
-void pro_app_asks_on(bool on) { asks_on_calls++; asks_on_on = on; asks_on_at = nev; }
 // Chief (chief.md), in evs[] by the frame's name; what the app answers is the test's to set.
 static bool chief_quiet;
 static int chief_next = 4096;
@@ -192,6 +188,7 @@ void pro_app_chief_heard(bool over) { chief(over ? "heard over" : "heard"); }
 void pro_app_chief_sent(const char *decision) { chief("sent"); snprintf(chief_took, sizeof chief_took, "%s", decision); }
 void pro_app_chief_over(void) { chief("over"); }
 static decision_t chief_rows[12];
+void pro_app_wall(uint32_t epoch_s) { chief("clock")->n1 = epoch_s; }
 void pro_app_chief_list(int total, int at, const decision_t *rows, int n)
 {
     ev_t *e = chief("list"); e->n1 = total; e->n2 = at; e->n3 = n;
@@ -217,11 +214,6 @@ uint32_t pro_app_chief_played(bool *ok, const char **over)
 }
 static int chief_drops;   // outside evs[]: every end of a link calls it
 void pro_app_chief_disconnect(void) { chief_drops++; }
-void pro_app_ask_done(const char *agent, const char *ask, bool ok) { ev_t *e = add(EV_ASK, agent); put(e->a, ask); e->n1 = ok; }
-void pro_app_wall(uint32_t epoch_s, int offset_min)
-{
-    ev_t *e = add(EV_WALL, NULL); e->n1 = epoch_s; e->n2 = offset_min;
-}
 void pro_app_host_wake(void) { add(EV_WAKE, NULL); }
 void pro_app_host_sleep(void) { add(EV_SLEEP, NULL); }
 
@@ -860,12 +852,9 @@ static void test_session_machines_library_voice(void)
     // sends
     reset();
     CHECK(pro_cable_send_open("a", NULL, false) && strstr(sent[0], "\"t\":\"agent.open\"") && strstr(sent[0], "\"agentId\":\"a\""));
-    nowait_sent = 0;
-    CHECK(pro_cable_send_scroll(PRO_SCROLL_UP, -5, 300) && strstr(sent[1], "\"phase\":\"up\"") && strstr(sent[1], "\"v\":300"));
-    CHECK(pro_cable_send_scroll(PRO_SCROLL_DOWN, 0, 0) && !strstr(sent[2], "\"v\""));
     CHECK(!pro_cable_send_open("", NULL, false));
-    CHECK(nowait_sent == 2);   // both scroll echoes went out without waiting; the open (a tap) may wait
-    CHECK(pro_cable_request_library(0, 77) && nowait_sent == 3 && strstr(sent[nsent - 1], "player.library.get"));
+    nowait_sent = 0;   // the open, a tap, may wait
+    CHECK(pro_cable_request_library(0, 77) && nowait_sent == 1 && strstr(sent[nsent - 1], "player.library.get"));
     voice_sent = 0;
     CHECK(pro_cable_voice_begin("a", NULL, 16000, "up1", NULL) && pro_cable_voice_pcm((const uint8_t *)"ab", 2) &&
           pro_cable_voice_end("up1", true) && pro_cable_voice_abort("up1", "short") && pro_cable_voice_cancel("up1"));
@@ -2628,7 +2617,7 @@ static void needs_menu_rows(void)
     free(label41); free(label42); free(long_label);
 }
 
-// The guard's refusal line (`W: frame refused by the guard: <clock|other>, <reason>, <n> B`) since log_clear:
+// The guard's refusal line (`W: frame refused by the guard: <reason>, <n> B`) since log_clear:
 // the last one, NULL with none.
 static const char *guard_line(void)
 {
@@ -2638,28 +2627,24 @@ static const char *guard_line(void)
         if (!strncmp(log_ring[i], "W: frame refused by the guard: ", 31)) last = log_ring[i];
     return last;
 }
-// The frame's type and the guard's reason, never what the frame says: a name or an id in it is not in the line. An old
-// daemon's `recents` frame is "other", as any frame the Pro does not read.
-static void guard_refusal_names_clock_and_tokens(void)
+// The guard's reason, never what the frame says: a name or an id in it is not in the line.
+static void guard_refusal_names_its_reason(void)
 {
     char *zeros = repeat("0,", 599), *deep = repeat("[", 40), *line = NULL, *recents = NULL;
     CHECK(asprintf(&recents, "{\"t\":\"recents\",\"items\":[%s0]}", zeros) > 0);   // 600 numbers: over 512 tokens
     log_clear();
     feed(recents);
-    CHECK(asprintf(&line, "W: frame refused by the guard: other, tokens, %zu B", strlen(recents)) > 0);
+    CHECK(asprintf(&line, "W: frame refused by the guard: tokens, %zu B", strlen(recents)) > 0);
     CHECK(guard_line() && !strcmp(guard_line(), line));
     free(line); free(recents);
 
     const struct { const char *frame, *want; } cases[] = {
-        {"{\"t\":\"clock\",\"v\":%s", "clock, depth"},
-        {"{\"t\":\"agent\",\"id\":\"secret-id\",\"name\":\"Secret Name\",\"v\":%s", "other, depth"},
-        {"{\"name\":\"Secret Name\",\"t\":\"recents\",\"v\":%s", "other, depth"},   // `t` not first: not peeked
-        {"{\"t\":\"recentsX\",\"v\":%s", "other, depth"},
-        {"[\"Secret Name\"]%.0s", "other, start"},
-        {"{\"t\":\"clock\"%.0s", "clock, unfinished"},
-        {"{\"t\":\"clock\"}}%.0s", "clock, trailing"},
-        {"{\"t\":\"clock\",\"v\":[}%.0s", "clock, bracket"},
-        {"{\"t\":\"clock\",\"v\":\"a\tb\"}%.0s", "clock, control"},
+        {"{\"t\":\"agent\",\"id\":\"secret-id\",\"name\":\"Secret Name\",\"v\":%s", "depth"},
+        {"[\"Secret Name\"]%.0s", "start"},
+        {"{\"t\":\"agent\"%.0s", "unfinished"},
+        {"{\"t\":\"agent\"}}%.0s", "trailing"},
+        {"{\"t\":\"agent\",\"v\":[}%.0s", "bracket"},
+        {"{\"t\":\"agent\",\"v\":\"a\tb\"}%.0s", "control"},
     };
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         char *frame = NULL;
@@ -2672,37 +2657,36 @@ static void guard_refusal_names_clock_and_tokens(void)
         CHECK(got && !strstr(got, "ecret") && !strstr(got, "agent") && !strstr(got, "Name"));
         free(line); free(frame);
     }
-    // Too big to look at: size, and its type still peeked.
+    // Too big to look at.
     char *big = malloc(CABLE_JSON_MAX);
     memset(big, ' ', CABLE_JSON_MAX);
     memcpy(big, "{\"t\":\"recents\"}", 16);
     log_clear();
     pro_cable_on_frame(CABLE_FRAME_VERSION, CABLE_TYPE_JSON, (const uint8_t *)big, CABLE_JSON_MAX, NULL);
-    CHECK(asprintf(&line, "W: frame refused by the guard: other, size, %d B", (int)CABLE_JSON_MAX) > 0);
+    CHECK(asprintf(&line, "W: frame refused by the guard: size, %d B", (int)CABLE_JSON_MAX) > 0);
     CHECK(guard_line() && !strcmp(guard_line(), line));
     free(line); free(big); free(zeros); free(deep);
 }
 
-// A frame the guard passes and cJSON refuses is named as the guard's refusals are: its type, its size, never its words.
-static void parse_failure_names_the_type(void)
+// Of a frame the guard passes and cJSON refuses its size is told, never its words.
+static void parse_failure_names_the_size(void)
 {
     welcome();
-    const struct { const char *frame, *type; } cases[] = {
-        {"{\"t\":\"recents\",\"items\":[{\"id\":\"secret-id\",\"name\":\"Secret Name\"},]}", "other"},
-        {"{\"t\":\"clock\",\"epochS\":tru}", "clock"},
-        {"{\"t\":\"agent\",\"id\":\"secret-id\",\"name\":\"Secret Name\",}", "other"},
+    static const char *const cases[] = {
+        "{\"t\":\"recents\",\"items\":[{\"id\":\"secret-id\",\"name\":\"Secret Name\"},]}",
+        "{\"t\":\"agent\",\"id\":\"secret-id\",\"name\":\"Secret Name\",}",
     };
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         char *line = NULL;
-        CHECK(asprintf(&line, "W: frame did not parse: %s, %zu B", cases[i].type, strlen(cases[i].frame)) > 0);
+        CHECK(asprintf(&line, "W: frame did not parse: %zu B", strlen(cases[i])) > 0);
         log_clear();
-        feed(cases[i].frame);
+        feed(cases[i]);
         CHECK(log_count == 1 && !strcmp(log_ring[0], line) && !strstr(log_ring[0], "ecret"));
         free(line);
     }
 }
 
-// ---- the hello's settings and the wall clock (cable.md sections 1 and 2; the Pro's and the Max's alike) ----
+// ---- the hello's settings (cable.md section 1; the Pro's and the Max's alike) ----
 
 // The first hello a fresh hello task sends to a host that is there, parsed. The caller deletes it.
 static cJSON *a_hello(void)
@@ -2719,12 +2703,10 @@ static const char *settings_screen(const cJSON *frame)
     return cJSON_IsString(v) ? v->valuestring : NULL;
 }
 
-// The hello offers the clock (the rest screen shows it) and no `recents`: the Pro has no Recents to fill.
-static void hello_says_clock_not_recents(void)
+// The hello offers no `recents`: nothing on the Pro shows them.
+static void hello_says_no_recents(void)
 {
     cJSON *hello = a_hello();
-    const cJSON *clock = cJSON_GetObjectItemCaseSensitive(hello, "clock");
-    CHECK(cJSON_IsString(clock) && !strcmp(clock->valuestring, "v1"));
     CHECK(cJSON_GetObjectItemCaseSensitive(hello, "recents") == NULL);
     cJSON_Delete(hello);
 }
@@ -2764,71 +2746,6 @@ static void an_old_daemons_recents_is_unknown(void)
     pro_cable_counters(&bad1, &unknown1);
     CHECK(unknown1 == unknown0 + 1 && bad1 == bad0);
     CHECK(nev == 0 && nsent == 0);
-}
-
-// `clock` {epochS, offsetMin, h24} reaches pro_app whole, less h24 (read by nothing); a frame with any field out of its range or
-// type is dropped whole.
-static void clock_frame_reaches_the_model(void)
-{
-    welcome();
-    reset();
-    feed("{\"t\":\"clock\",\"epochS\":1796812920,\"offsetMin\":420,\"h24\":false}");
-    CHECK(nev == 1 && evs[0].kind == EV_WALL && evs[0].n1 == 1796812920 && evs[0].n2 == 420);
-    reset();   // the range's ends are in it
-    feed("{\"t\":\"clock\",\"epochS\":0,\"offsetMin\":-720,\"h24\":true}");
-    feed("{\"t\":\"clock\",\"epochS\":4294967295,\"offsetMin\":840,\"h24\":true}");
-    CHECK(nev == 2 && evs[0].n1 == 0 && evs[0].n2 == -720);
-    CHECK(evs[1].n1 == 4294967295L && evs[1].n2 == 840);
-    static const char *const bad[] = {
-        "\"epochS\":1796812920,\"offsetMin\":-721,\"h24\":true",
-        "\"epochS\":1796812920,\"offsetMin\":841,\"h24\":true",
-        "\"epochS\":1796812920.5,\"offsetMin\":0,\"h24\":true",
-        "\"epochS\":\"1796812920\",\"offsetMin\":0,\"h24\":true",
-        "\"epochS\":-1,\"offsetMin\":0,\"h24\":true",
-        "\"epochS\":4294967296,\"offsetMin\":0,\"h24\":true",
-        "\"epochS\":1796812920,\"offsetMin\":30.5,\"h24\":true",
-        "\"offsetMin\":0,\"h24\":true",
-        "\"epochS\":1796812920,\"h24\":true",
-        "\"epochS\":1796812920,\"offsetMin\":0",
-        "\"epochS\":1796812920,\"offsetMin\":0,\"h24\":1",
-    };
-    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
-        reset();
-        feedf("{\"t\":\"clock\",%s}", bad[i]);
-        CHECK(nev == 0 && nsent == 0);
-    }
-}
-
-// The one line since log_clear, which carries none of the frame's ids, names or text.
-static const char *only_line(void)
-{
-    CHECK(log_count == 1 && !strstr(log_ring[0], "ecret"));
-    return log_ring[0];
-}
-
-// A dropped `clock` frame says which field failed, the first of epochS, offsetMin and h24, and nothing else.
-static void clock_drop_names_the_field(void)
-{
-    welcome();
-    static const struct { const char *fields, *line; } bad[] = {
-        {"\"epochS\":1796812920.5,\"offsetMin\":0,\"h24\":true", "clock dropped: epochS"},
-        {"\"epochS\":\"Secret\",\"offsetMin\":0,\"h24\":true", "clock dropped: epochS"},
-        {"\"offsetMin\":0,\"h24\":true", "clock dropped: epochS"},
-        {"\"epochS\":-1,\"offsetMin\":900,\"h24\":1", "clock dropped: epochS"},
-        {"\"epochS\":1796812920,\"offsetMin\":841,\"h24\":true", "clock dropped: offsetMin"},
-        {"\"epochS\":1796812920,\"h24\":true", "clock dropped: offsetMin"},
-        {"\"epochS\":1796812920,\"offsetMin\":0,\"h24\":\"Secret\"", "clock dropped: h24"},
-        {"\"epochS\":1796812920,\"offsetMin\":0", "clock dropped: h24"},
-    };
-    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
-        log_clear();
-        reset();
-        feedf("{\"t\":\"clock\",%s}", bad[i].fields);
-        CHECK(nev == 0 && !strcmp(only_line(), bad[i].line));
-    }
-    log_clear();
-    feed("{\"t\":\"clock\",\"epochS\":1796812920,\"offsetMin\":0,\"h24\":true}");
-    CHECK(log_count == 0);
 }
 
 // The computer unlocked (#5553): the hello offers `wake`, and the daemon's `wake` reaches pro_app once a session is up,
@@ -3205,89 +3122,6 @@ static void a_transfer_drops_the_range(void)
     end_session();
 }
 
-// ---- the pet's two asks (#5643) ----
-#define ASK_WELCOME "{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"ask\"]}"
-
-// `ask` is a welcome name of its own; with the fourteen a Pro gets it makes fifteen, under the 16 the parser reads.
-static void features_ask(void)
-{
-    CHECK(features_of("{\"features\":[\"ask\"]}") == CABLE_FEATURE_ASK);
-    CHECK(features_of("{\"features\":[\"Ask\",\"asks\",\"ask \",\"ask.done\"]}") == 0);
-    CHECK(features_of("{\"features\":[\"voice.draft\",\"agents.refresh\",\"player.library\",\"resync\",\"form\",\"selection\","
-                      "\"visit\",\"question.review\",\"apps.switch\",\"question.tier\",\"needs\",\"needsText\",\"needsIgnore\","
-                      "\"settings\",\"ask\"]}") ==
-          (CABLE_FEATURE_PLAYER_LIBRARY | CABLE_FEATURE_RESYNC | CABLE_FEATURE_APPS_SWITCH | CABLE_FEATURE_QUESTION_TIER |
-           CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT | CABLE_FEATURE_NEEDS_IGNORE | CABLE_FEATURE_ASK));
-}
-
-// Every welcome says whether it takes `ask`, a keepalive one too, before the link of a first one: an older daemon's turns
-// the pet's hold off.
-static void welcome_asks_on(void)
-{
-    end_session();
-    reset();
-    asks_on_calls = 0;
-    asks_on_at = -1;
-    feed(ASK_WELCOME);
-    CHECK(asks_on_calls == 1 && asks_on_on && asks_on_at == 0);
-    CHECK(nev == 1 && evs[0].kind == EV_LINK);
-    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"needs\"]}");
-    CHECK(asks_on_calls == 2 && !asks_on_on && nev == 1);
-    feed(ASK_WELCOME);
-    CHECK(asks_on_calls == 3 && asks_on_on);
-}
-
-// The `ask` frame: exactly {t, agentId, ask}, "status" or "needs", for an agent id of 1..47 B; only in a session whose welcome
-// names `ask`, else nothing goes.
-static void sends_ask(void)
-{
-    feed(ASK_WELCOME);
-    reset();
-    CHECK(pro_cable_ask("a1", "status") && nsent == 1);
-    CHECK(!strcmp(sent[0], "{\"t\":\"ask\",\"agentId\":\"a1\",\"ask\":\"status\"}"));
-    CHECK(pro_cable_ask("a1", "needs") && nsent == 2 && !strcmp(sent[1], "{\"t\":\"ask\",\"agentId\":\"a1\",\"ask\":\"needs\"}"));
-    char *id47 = repeat("i", 47), *id48 = repeat("i", 48);
-    CHECK(pro_cable_ask(id47, "status") && nsent == 3);
-    CHECK(!pro_cable_ask(id48, "status") && !pro_cable_ask(NULL, "status") && !pro_cable_ask("", "status"));
-    CHECK(!pro_cable_ask("a1", NULL) && !pro_cable_ask("a1", "") && !pro_cable_ask("a1", "Status") &&
-          !pro_cable_ask("a1", "later"));
-    CHECK(nsent == 3);
-    welcome();   // a daemon that does not take it
-    reset();
-    CHECK(!pro_cable_ask("a1", "status") && nsent == 0);
-    feed(ASK_WELCOME);
-    end_session();
-    CHECK(!pro_cable_ask("a1", "status") && nsent == 0);
-    free(id47);
-    free(id48);
-}
-
-// `ask.done` {agentId, ask, ok}: whole, to pro_app; with a field missing, mistyped or out of its bounds, dropped as bad.
-static void ask_done_in(void)
-{
-    feed(ASK_WELCOME);
-    reset();
-    feed("{\"t\":\"ask.done\",\"agentId\":\"a1\",\"ask\":\"status\",\"ok\":true}");
-    feed("{\"t\":\"ask.done\",\"agentId\":\"a1\",\"ask\":\"needs\",\"ok\":false}");
-    CHECK(nev == 2 && evs[0].kind == EV_ASK && !strcmp(evs[0].id, "a1") && !strcmp(evs[0].a, "status") && evs[0].n1 == 1);
-    CHECK(evs[1].kind == EV_ASK && !strcmp(evs[1].id, "a1") && !strcmp(evs[1].a, "needs") && evs[1].n1 == 0);
-    char *id48 = repeat("i", 48);
-    uint32_t bad0, bad1, unknown;
-    pro_cable_counters(&bad0, &unknown);
-    reset();
-    feed("{\"t\":\"ask.done\",\"agentId\":\"a1\",\"ask\":\"status\"}");
-    feed("{\"t\":\"ask.done\",\"agentId\":\"a1\",\"ask\":\"status\",\"ok\":\"yes\"}");
-    feed("{\"t\":\"ask.done\",\"agentId\":\"a1\",\"ask\":\"later\",\"ok\":true}");
-    feed("{\"t\":\"ask.done\",\"agentId\":\"a1\",\"ok\":true}");
-    feed("{\"t\":\"ask.done\",\"agentId\":\"\",\"ask\":\"status\",\"ok\":true}");
-    feed("{\"t\":\"ask.done\",\"ask\":\"status\",\"ok\":true}");
-    feed("{\"t\":\"ask.done\",\"agent\":\"a1\",\"ask\":\"status\",\"ok\":true}");   // not its key
-    feedf("{\"t\":\"ask.done\",\"agentId\":\"%s\",\"ask\":\"status\",\"ok\":true}", id48);
-    pro_cable_counters(&bad1, &unknown);
-    CHECK(nev == 0 && bad1 == bad0 + 8);
-    free(id48);
-}
-
 // ---- Chief (docs/chief.md, "On the cable"): the Pro alone; a Max hears nothing of it ----
 static const bool PRO = sizeof CABLE_BOARD == sizeof "pro" && CABLE_BOARD[0] == 'p';
 static bool is_chief(int i, const char *what) { return i < nev && evs[i].kind == EV_CHIEF && !strcmp(evs[i].id, what); }
@@ -3374,6 +3208,19 @@ static void chief_volume_in(void)
     feed("{\"t\":\"chief.control\",\"op\":\"next\",\"id\":0}");   // what the Pro says, not what it is told
     pro_cable_counters(&bad1, &unknown1);
     CHECK(nev == 0 && nsent == 0 && bad1 == bad0 + 5 && unknown1 == unknown0 + 2);
+}
+
+// The computer's clock, by which a row says how long ago it opened. One that is wrong anywhere it is read changes nothing.
+static void chief_clock_in(void)
+{
+    chief_session();
+    feed("{\"t\":\"clock\",\"epochS\":1798000000,\"offsetMin\":420,\"h24\":true}");
+    if (!PRO) { CHECK(!nev); return; }
+    CHECK(nev == 1 && is_chief(0, "clock") && evs[0].n1 == 1798000000L);
+    reset();
+    static const char *const wrong[] = {"{\"t\":\"clock\"}", "{\"t\":\"clock\",\"epochS\":-1}", "{\"t\":\"clock\",\"epochS\":\"1798000000\"}", "{\"t\":\"clock\",\"epochS\":1798000000.5}", "{\"t\":\"clock\",\"epochS\":4294967296}"};
+    for (size_t i = 0; i < sizeof wrong / sizeof wrong[0]; i++) feed(wrong[i]);
+    CHECK(!nev);
 }
 
 // Live's order: every agent the roster can hold, and no list at all; one more is refused whole.
@@ -3571,14 +3418,12 @@ int main(void)
     needs_worst_case();
     needs_row_ignores_app();
     needs_menu_rows();
-    guard_refusal_names_clock_and_tokens();
-    parse_failure_names_the_type();
-    hello_says_clock_not_recents();
+    guard_refusal_names_its_reason();
+    parse_failure_names_the_size();
+    hello_says_no_recents();
     settings_never_report_screen();
     settings_set_ignores_screen();
     an_old_daemons_recents_is_unknown();
-    clock_frame_reaches_the_model();
-    clock_drop_names_the_field();
     hello_names_its_board();
     voice_reply_of_a_discarded_upload();
     voice_partial_of_an_old_daemon();
@@ -3588,10 +3433,6 @@ int main(void)
     sleep_in();
     needs_text_in();
     clarify_result_in();
-    features_ask();
-    welcome_asks_on();
-    sends_ask();
-    ask_done_in();
     toast_in();
     sends_needs();
     a_gap_names_its_lost_frames();
@@ -3604,6 +3445,7 @@ int main(void)
     chief_frames_in();
     chief_volume_in();
     chief_list_in();
+    chief_clock_in();
     chief_keys_in();
     chief_audio_in();
     chief_out();
