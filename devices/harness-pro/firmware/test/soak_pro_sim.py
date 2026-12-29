@@ -519,11 +519,11 @@ class Day:
         x, y = points[0][1:3]
         self.cmd(at=at, touch=[[1, x, y, at]])
         if len(points) == 2 and not self.held and R.random() < .3 and self.session and self.chief:   # the list changes under it
-            rows = [(r["id"], r["y"]) for r in self.screen()["rows"]]
+            down = self.screen()
             self.decide()
             self.cmd(at=at + points[-1][3] - 1)
-            if before["page"] == "decisions" == self.screen()["page"] and not before["dark"] and not self.sliding(before):
-                self.rule([(r["id"], r["y"]) for r in self.screen()["rows"]] == rows, "a row moved under the finger")
+            if before["page"] == "decisions" == self.screen()["page"] and not before["dark"] and not self.sliding(down):
+                self.rule([(r["id"], r["y"]) for r in self.screen()["rows"]] == [(r["id"], r["y"]) for r in down["rows"]], "a row moved under the finger")
         self.cmd(at=at + points[-1][3], touch=[[d, x, y, at + ms] for d, x, y, ms in points[1:]])
         after = self.screen()
         sideways = abs(points[-1][1] - x) >= 60
