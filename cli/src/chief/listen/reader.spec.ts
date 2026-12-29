@@ -7,7 +7,7 @@ import { PACE, type Pace } from './computer.js'
 import { FakeComputer, type FakeAgent } from './fakeHarness.js'
 import { createReader, ownComputers, type Listed, type ReaderDeps } from './reader.js'
 
-const FAST: Pace = { ...PACE, look: 15, list: 40, soon: 1, settle: 10, retry: 5, most: 40, gone: 30 }
+const FAST: Pace = { ...PACE, look: 15, list: 40, soon: 1, settle: 10, retry: 5, most: 40, gone: 30, answer: 60 }
 
 let folder: string
 let here: FakeComputer
@@ -65,12 +65,14 @@ async function open(): Promise<Reader> {
 /** What is kept of an agent, a line each. */
 const kept = async (id: string): Promise<string[]> => (await reader!.read(id, { limit: 1_000 })).map(({ from, text }) => `${from}: ${text}`)
 const until = <T>(check: () => T | Promise<T>): Promise<T> => vi.waitFor(check, { timeout: 4_000, interval: 5 })
+const file = (machine: string, id: string): Array<Record<string, unknown>> => readFileSync(join(folder, 'events', machine, `${id}.jsonl`), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+/** What is kept as it is, with nothing asked for: an agent at work is read when someone reads of it. */
+const there = (agent: FakeAgent): string[] => file(agent.id.startsWith('here') ? 'here' : 'other', agent.id).map(({ from, text }) => `${from}: ${text}`)
 /** How many seconds the time of each message is from when its line was written. */
 const offBy = async (agent: FakeAgent): Promise<number[]> => {
   const written = agent.lines.map((line) => Date.parse(JSON.parse(line).timestamp))
   return (await reader!.read(agent.id, { limit: 1_000 })).map(({ at }, i) => Math.abs(Date.parse(at) - written[i]) / 1_000)
 }
-const file = (machine: string, id: string): Array<Record<string, unknown>> => readFileSync(join(folder, 'events', machine, `${id}.jsonl`), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
 
 describe('this computer', () => {
   it('knows each live agent by its newest turn as it opens, and its last day before that after, as older', async () => {
@@ -242,6 +244,46 @@ describe('this computer', () => {
     expect(reader!.agents()).toEqual([])
   })
 
+  it.each(['here', 'there'])('hands on what an agent at work %s says in its turn, long before it ends', async (where) => {
+    const computer = where === 'here' ? here : other, agent = computer.agent('api')
+    computer.turn(agent, 'one', 'first')
+    await open()
+    await until(() => expect(there(agent)).toHaveLength(2))
+    changes.length = 0
+    computer.prompt(agent, 'a long job')
+    computer.push(agent, 'user_message')
+    await until(() => expect(there(agent)).toContain('person: a long job'))
+    for (let i = 0; i < 3; i++) {
+      computer.call(agent, 'Bash', { command: `step ${i}` })
+      computer.say(agent, `Step ${i} is done.`, false)
+      await until(() => expect(there(agent).at(-1)).toBe(`agent: Step ${i} is done.`))
+    }
+    expect(changes.filter(({ ended, agent: { id } }) => ended && id === agent.id)).toHaveLength(0)
+    expect(reader!.agent(agent.id)!.state).toBe('working')
+  })
+
+  it('reads those at work one after the other, and rests far longer than it reads', async () => {
+    const agents = Array.from({ length: 6 }, (_, i) => here.agent(`a${i}`))
+    for (const agent of agents) here.turn(agent, 'one', 'first')
+    await open()
+    for (const agent of agents) here.prompt(agent, 'a long job')
+    here.push(agents[0], 'user_message')
+    await until(() => expect(reader!.agents().filter(({ state }) => state === 'working')).toHaveLength(6))
+    await until(() => { for (const agent of agents) expect(there(agent)).toContain('person: a long job') })
+    let release = (): void => {}
+    here.gate = new Promise((done) => { release = done })
+    here.requests.length = 0
+    for (const agent of agents) here.call(agent, 'Bash', { command: 'npm test' })
+    await until(() => expect(here.asked('session_get')).toHaveLength(1))
+    await new Promise((done) => { setTimeout(done, 60) })
+    expect(here.asked('session_get')).toHaveLength(1)
+    release()
+    // It took 60 ms: the next comes no sooner than the longest rest.
+    const at = performance.now()
+    await until(() => expect(here.asked('session_get').length).toBeGreaterThan(1))
+    expect(performance.now() - at).toBeGreaterThan(30)
+  })
+
   it('writes on what is asked for of an agent at work', async () => {
     const agent = here.agent('api')
     here.turn(agent, 'one', 'first')
@@ -311,14 +353,82 @@ describe('after a restart', () => {
     await until(async () => expect((await reader!.read(agent.id)).map(({ text }) => text)).toEqual(['ask 0', 'answer 0', 'ask 1', 'answer 1', 'ask 2', 'answer 2']))
   })
 
-  it('follows an agent into another conversation', async () => {
+  it('says nothing twice of a conversation an agent goes back to', async () => {
     const agent = here.agent('api')
     here.turn(agent, 'one', 'first')
+    here.turn(agent, 'two', 'second')
     await open()
-    agent.sessionId = agent.row.sessionId = 's-new'
-    agent.lines = []
+    await until(() => expect(there(agent)).toHaveLength(4))
+    const { sessionId, lines } = agent
+    here.clear(agent)
+    here.turn(agent, 'three', 'third')
+    await until(() => expect(there(agent)).toHaveLength(6))
+    agent.sessionId = agent.row.sessionId = sessionId
+    agent.lines = lines
+    agent.row.updatedAt = here.time()
+    here.push(agent, 'agent_activity')
+    await until(() => expect(here.asked('session_get').at(-1)).toMatchObject({ sessionId }))
+    here.turn(agent, 'four', 'fourth')
+    await until(() => expect(there(agent)).toContain('agent: fourth'))
+    expect(there(agent)).toEqual(['person: one', 'agent: first', 'person: two', 'agent: second', 'person: three', 'agent: third', 'person: four', 'agent: fourth'])
+  })
+
+  it('follows an agent into another conversation, and has the last words of the one it left', async () => {
+    const agent = here.agent('api')
+    here.prompt(agent, 'one')
+    here.call(agent, 'Bash', { command: 'npm test' })
+    here.say(agent, 'The tests run, I wait for them.', false)
+    await open()
+    await reader!.close()
+    here.call(agent, 'Bash', { command: 'npm run build' })
+    here.say(agent, 'Both are green, and it is ready to merge.')
+    here.turn(agent, 'thanks', 'Any time.')
+    here.clear(agent)
     here.turn(agent, 'fresh start', 'Hello.')
-    await until(async () => expect(await kept(agent.id)).toEqual(['person: one', 'agent: first', 'person: fresh start', 'agent: Hello.']))
+    await open()
+    await until(async () => expect(await kept(agent.id)).toEqual([
+      'person: one', 'tool: Bash npm test', 'agent: The tests run, I wait for them.', 'tool: Bash npm run build', 'agent: Both are green, and it is ready to merge.',
+      'person: thanks', 'agent: Any time.', 'person: fresh start', 'agent: Hello.']))
+    here.turn(agent, 'go on', 'Going.')
+    await until(async () => expect((await kept(agent.id)).slice(-3)).toEqual(['agent: Hello.', 'person: go on', 'agent: Going.']))
+  })
+})
+
+describe('time', () => {
+  it('has what came in an hour of sleep at the time it came', async () => {
+    const agent = other.agent('ios')
+    other.turn(agent, 'one', 'first')
+    await open()
+    await until(() => expect(there(agent)).toHaveLength(2))
+    for (let i = 0; i < 6; i++) { other.now += 600_000; other.turn(agent, `in the night ${i}`, `slept through ${i}`) }
+    await until(() => expect(there(agent)).toHaveLength(14))
+    expect(Math.max(...(await offBy(agent)).slice(2))).toBeLessThan(31)
+  })
+
+  it('goes on when the clock is set back an hour, or a day ahead: nothing twice, nothing lost, a question told', async () => {
+    let skew = 0
+    deps.now = () => Math.max(here.now, other.now) + performance.now() - started + skew
+    const near = here.agent('api'), far = other.agent('ios'), said: string[] = []
+    const talk = async (words: string): Promise<void> => {
+      here.turn(near, words, `yes ${words}`)
+      other.turn(far, words, `yes ${words}`)
+      said.push(`person: ${words}`, `agent: yes ${words}`)
+      await until(() => { for (const agent of [near, far]) expect(there(agent)).toEqual(said) })
+    }
+    await open()
+    await talk('before')
+    for (const hours of [-1, 24, 0]) {
+      skew = hours * 3_600_000
+      await talk(`with ${hours} hours`)
+      const now = deps.now()
+      for (const agent of [near, far]) expect(Math.abs(Date.parse((await reader!.read(agent.id)).at(-1)!.at) - now)).toBeLessThan(hours > 0 ? 86_500_000 : 60_000)
+    }
+    skew = -3_600_000
+    other.prompt(far, 'push it')
+    other.call(far, 'Bash', { command: 'git push' })
+    far.row.activity = { state: 'unknown' }
+    other.screens.set(far.id, { activity: 'needs_input' })
+    await until(() => expect(reader!.agent(far.id)).toMatchObject({ state: 'asking', question: { text: 'Allow this? Bash git push' } }))
   })
 })
 
@@ -363,6 +473,44 @@ describe('another computer', () => {
     other.isOn = true
     listed = [listed[0], { ...listed[1], isOn: true }]
     await until(async () => expect(await kept(agent.id)).toEqual(['person: build it', 'agent: Built.', 'person: while you were away', 'agent: Done.', 'person: and this', 'agent: Done too.']))
+  })
+
+  it('is found again when its line goes on without a word, and when one that is opened never answers', async () => {
+    const agent = other.agent('ios')
+    other.turn(agent, 'build it', 'Built.')
+    await open()
+    await until(async () => expect(await kept(agent.id)).toHaveLength(2))
+    other.deafen()
+    let release = (): void => {}
+    other.door = new Promise((done) => { release = done })
+    other.turn(agent, 'and again', 'Again.')
+    await until(() => expect(reader!.machines()[1]).toMatchObject({ reachable: false }))
+    const late = other.door
+    other.door = null
+    await until(async () => expect(await kept(agent.id)).toEqual(['person: build it', 'agent: Built.', 'person: and again', 'agent: Again.']))
+    // The one that opened after all is not kept beside it.
+    release()
+    await late
+    await until(() => expect(other.lines.size).toBe(1))
+  })
+
+  it('goes on with an agent\'s day where a line that fell left it, and asks for no whole list again', async () => {
+    const agent = other.agent('ios'), said: string[] = []
+    for (let i = 0; i < 1_000; i++) { other.turn(agent, `ask ${i}`, `answer ${i}`); said.push(`person: ask ${i}`, `agent: answer ${i}`) }
+    deps.pace = { ...FAST, look: 5 }
+    // It falls each time two pages more were read.
+    const { answer } = other
+    other.answer = async (type, payload) => {
+      const reply = await answer.call(other, type, payload)
+      if (type === 'session_get' && payload.before && other.asked('session_get').filter(({ before }) => before).length % 3 === 2) setImmediate(() => other.drop())
+      return reply
+    }
+    await open()
+    await until(async () => expect((await reader!.read(agent.id, { limit: 3_000 })).map(({ from, text }) => `${from}: ${text}`)).toEqual(said))
+    const pages = other.asked('session_get').flatMap(({ before }) => (before ? [String(before)] : []))
+    // Only the page that was on its way when the line fell is asked for again.
+    expect(pages.length - new Set(pages).size).toBeLessThanOrEqual(3)
+    expect(other.asked('agents_list').filter(({ includeStopped }) => includeStopped)).toHaveLength(1)
   })
 
   it('has the account\'s list asked at once when its line falls, and again soon', async () => {
@@ -497,6 +645,34 @@ describe('who wrote it', () => {
     await open()
     expect(file('here', agent.id)[0]).toMatchObject({ from: 'other', program: true })
     expect(file('here', owned.id)[0]).toMatchObject({ from: 'other', program: true })
+  })
+
+  it('has what another agent told it that no prompt brought: given at a tool call, in no history', async () => {
+    const agent = here.agent('api')
+    here.prompt(agent, 'fix the login')
+    here.call(agent, 'Bash', { command: 'npm test' })
+    here.hand(agent, 'web', 'The new button is on the branch.')
+    here.now += 1_000
+    here.call(agent, 'Bash', { command: 'git pull' })
+    here.say(agent, 'Which database, Postgres or SQLite?')
+    await open()
+    const web = (text: string, fyi = true): string => `other: [${here.messages.at(-1)!.id} from web · Claude Code · Mac${fyi ? ' · FYI' : ''}]\n${text}`
+    await until(() => expect(there(agent)).toEqual(['person: fix the login', 'tool: Bash npm test', web('The new button is on the branch.'), 'tool: Bash git pull', 'agent: Which database, Postgres or SQLite?']))
+    // News that no one has to act on answers nothing it asked.
+    here.prompt(agent, '[m1a2b3c4 from lead · Codex · Mac 2]\nPostgres')
+    here.call(agent, 'Bash', { command: 'psql' })
+    here.hand(agent, 'web', 'And the old one is gone.')
+    here.say(agent, 'Postgres it is.')
+    here.push(agent, 'turn_ended')
+    await until(() => expect(there(agent)).toContain(web('And the old one is gone.')))
+    expect(there(agent).filter((line) => line.includes('FYI'))).toHaveLength(2)
+    const messages = await reader!.read(agent.id)
+    expect(reader!.agent(agent.id)!.answered).toBe(messages.find(({ text }) => text.endsWith('Postgres'))!.n)
+    await reader!.close()
+    await open()
+    here.turn(agent, 'thanks', 'Any time.')
+    await until(() => expect(there(agent)).toContain('agent: Any time.'))
+    expect(there(agent).filter((line) => line.includes('FYI'))).toHaveLength(2)
   })
 
   it('finds when the person last wrote behind what is kept, past the words of others', async () => {

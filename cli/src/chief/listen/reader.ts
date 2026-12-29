@@ -10,9 +10,8 @@ import { errorKind } from '../../lib/log.js'
 import { daemonFetch } from '../../lib/localTransport.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
 import type { ChiefAgent, ChiefChange, Log, OpenReader, Reader } from '../types.js'
-import { Computer, PACE, type ComputerDeps, type Older, type Pace, type Resumed } from './computer.js'
+import { Computer, PACE, type ComputerDeps, type Pace, type Resumed } from './computer.js'
 import { isFileName, Kept } from './kept.js'
-import type { Mark } from './position.js'
 import { watchRoster, type Roster } from './roster.js'
 import { search } from './search.js'
 import { Slots } from './slots.js'
@@ -79,7 +78,7 @@ function realDeps(): ReaderDeps {
 
 /** `marks`: how far each agent was read, for Listen alone. */
 interface Saved { machines?: unknown; agents?: unknown; marks?: unknown }
-type Marks = Record<string, { mark?: Mark; older?: Older }>
+type Marks = Record<string, Omit<Resumed, 'agent'>>
 
 export async function createReader({ folder, log }: { folder: string; log: Log }, deps: ReaderDeps): Promise<Reader> {
   const kept = new Kept(folder), reads = new Slots(READS_AT_ONCE), stateFile = join(folder, 'state.json')

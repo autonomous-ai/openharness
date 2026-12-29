@@ -9,6 +9,7 @@ import type { Daemon } from '../../agentClient/daemon.js'
 import { personAsk, searchableText } from '../../lib/sessionSearch/turns.js'
 import { authorOf } from './authors.js'
 import type { Said } from './history.js'
+import type { KeptLine } from './kept.js'
 
 /** A turn as the index has it, a long one in several, each with its own time. */
 export interface Turn { at: number; ask: string; answer: string; tools: string }
@@ -74,6 +75,12 @@ export class Turns {
     const turns: Turn[] = []
     for (let turn = await this.at(0); turn && turn.at > time && turns.length < LOOKED_THROUGH; turn = await this.at(turns.length)) turns.push(turn)
     return turns.reverse()
+  }
+
+  /** Those from [time] on and the one that was open then, oldest first. */
+  async from(time: number): Promise<Turn[]> {
+    const turns = await this.since(time), open = await this.at(turns.length)
+    return open ? [open, ...turns] : turns
   }
 
   /** When those of [said] came that the index tells of, by their place there: each prompt, and what begins a row further on
@@ -150,6 +157,21 @@ export class Turns {
     }
     return false
   }
+}
+
+/** [turns] without what is [kept] of the first, which was open when it was last read. */
+export function goneOn([first, ...rest]: readonly Turn[], kept: readonly KeptLine[]): Turn[] {
+  if (!first) return []
+  const { answer } = first, calls = first.tools.split('\n'), starts = calls.map((call) => flat(call).slice(0, START))
+  /** How much of it the newest kept from [who] that is in it ends at. */
+  const taken = (who: KeptLine['from'], endOf: (text: string) => number): number => kept.filter(({ from }) => from === who).map(({ text }) => endOf(text)).findLast((end) => end > 0) ?? 0
+  const call = taken('tool', (text) => starts.lastIndexOf(flat(text).slice(0, START)) + 1)
+  const word = taken('agent', (text) => {
+    // A long one is kept with its end.
+    const end = searchableText(text, Infinity).slice(-200), at = answer.lastIndexOf(end)
+    return at < 0 ? 0 : at + end.length
+  })
+  return [{ ...first, ask: '', answer: answer.slice(word).trim(), tools: calls.slice(call).join('\n') }, ...rest].filter((turn) => turn.ask || turn.answer || turn.tools)
 }
 
 /** Dates in [dates] what begins each of [rows] but the first, which [said] from [from] to [to] goes on in: rows hold a

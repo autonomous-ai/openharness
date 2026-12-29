@@ -41,6 +41,8 @@ export class FakeComputer {
   mostRunning = 0
   /** Holds every `session_get` until it is resolved. */
   gate: Promise<void> | null = null
+  /** Holds every line that is opened until it is resolved. */
+  door: Promise<void> | null = null
 
   constructor(readonly machineId: string) {}
 
@@ -103,7 +105,23 @@ export class FakeComputer {
 
   stop(agent: FakeAgent): void { agent.row.status = 'stopped'; delete agent.row.activity }
 
+  /** The agent begins another conversation (`/clear`), and its computer answers for the one it left no more, but for the
+   *  search index. */
+  clear(agent: FakeAgent): void {
+    this.left.push({ ...agent, row: {} })
+    agent.sessionId = String(agent.row.sessionId = `${agent.sessionId}-next`)
+    agent.lines = []
+  }
+  private readonly left: FakeAgent[] = []
+
+  /** Another agent's message that waits for no prompt: given at the next tool call, by the hook, and in no history. */
+  hand(agent: FakeAgent, from: string, text: string, fyi = true): void {
+    this.messages.push({ id: `m${String(this.messages.length).padStart(7, '0')}`, tabId: 't', from: { machineId: this.machineId, agentId: 'x', name: from, engine: 'claude', machine: 'Mac' }, to: [{ machineId: this.machineId, agentId: agent.id, name: '' }], text, at: this.now, ...(fyi ? { fyi } : {}),
+      statuses: [{ messageId: '', machineId: this.machineId, agentId: agent.id, state: 'delivered', via: 'hook', at: this.now }] })
+  }
+
   async open(asked?: (agentId: string, payload: Record<string, unknown>) => void): Promise<Daemon> {
+    await this.door
     if (!this.isOn) throw new AgentClientError('DISCONNECTED', 'off')
     const line = new FakeLine(this)
     this.lines.add(line)
@@ -113,8 +131,14 @@ export class FakeComputer {
 
   turnOff(): void {
     this.isOn = false
-    for (const line of [...this.lines]) line.end()
+    this.drop()
   }
+
+  /** Every line falls, as when a relay lets go. */
+  drop(): void { for (const line of [...this.lines]) line.end() }
+
+  /** Every line there is goes on without a word: nothing on it is answered, and nothing says that it fell. */
+  deafen(): void { for (const line of this.lines) line.isDeaf = true }
 
   asked(type: string): Array<Record<string, unknown>> { return this.requests.filter((request) => request.type === type).map(({ payload }) => payload) }
 
@@ -134,11 +158,11 @@ export class FakeComputer {
       const all = this.cloud.get(String(payload.agentId)) ?? []
       return { messages: all.slice(Number(payload.after)), total: all.length }
     }
-    if (type === 'agent_messages') return { messages: this.messages.filter((row) => !payload.tabId || row.tabId === payload.tabId) }
+    if (type === 'agent_messages') return { messages: this.messages.filter((row) => !payload.tabId || row.tabId === payload.tabId).slice(-Number(payload.limit)) }
     const agent = [...this.agents.values(), ...this.held].find((one) => one.sessionId === payload.sessionId || one.id === payload.sessionId)
+    if (type === 'session_tail') return this.tail(agent ?? this.left.find((one) => one.sessionId === payload.sessionId), payload)
     if (!agent) return { error: 'NOT_FOUND' }
     if (type === 'session_get' && this.broken.has(agent.id)) return { error: 'ENGINE_TRANSCRIPT_REFUSED', retryable: false }
-    if (type === 'session_tail') return this.tail(agent, payload)
     this.running++
     this.mostRunning = Math.max(this.mostRunning, this.running)
     try {
@@ -149,7 +173,8 @@ export class FakeComputer {
     } finally { this.running-- }
   }
 
-  private tail(agent: FakeAgent, { beforeTurn = Infinity, maxChars }: Record<string, unknown>): Record<string, unknown> {
+  private tail(agent: FakeAgent | undefined, { beforeTurn = Infinity, maxChars }: Record<string, unknown>): Record<string, unknown> {
+    if (!agent) return { error: 'NOT_INDEXED' }
     const turns = new TurnCollector(0), state = newTurnState()
     for (const [offset, line] of agent.lines.entries()) turns.feed(lineToEvents(line, state), offset, Date.parse(JSON.parse(line).timestamp))
     const { closed, open } = turns.finish(), all = [...closed, ...(open ? [open] : [])].filter(({ turn }) => turn < Number(beforeTurn))
@@ -164,13 +189,18 @@ class FakeLine implements Daemon {
   heard: ((agentId: string, event: PushedEvent) => void) | null = null
   private lost: ((error: AgentClientError) => void) | undefined
   private isClosed = false
+  isDeaf = false
 
   constructor(private readonly computer: FakeComputer) {}
 
   get machineId(): string { return this.computer.machineId }
 
-  async request(type: string, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  async request(type: string, payload: Record<string, unknown> = {}, timeoutMs = 20_000): Promise<Record<string, unknown>> {
     if (this.isClosed) throw new AgentClientError('DISCONNECTED', 'closed')
+    if (this.isDeaf) {
+      await new Promise((done) => { setTimeout(done, timeoutMs) })
+      throw new AgentClientError(this.isClosed ? 'DISCONNECTED' : 'TIMEOUT', 'no answer')
+    }
     const reply = await this.computer.answer(type, payload)
     if (this.isClosed) throw new AgentClientError('DISCONNECTED', 'closed')
     return reply
