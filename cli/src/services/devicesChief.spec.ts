@@ -60,7 +60,7 @@ it('answers a computer that watches this one\'s Chief, and reads none of the eng
   const { sharing } = setup()
   copy()
   expect(await sharing.heard('b', { watch: { find: true } })).toEqual({ ok: true, runs: false, wrote: 0 })
-  expect(await sharing.heard('b', { watch: { ask: { get: 'now' } } })).toEqual({ ok: true, gz: expect.any(String) })
+  expect(await sharing.heard('b', { watch: { ask: { get: 'events' } } })).toEqual({ ok: true, gz: expect.any(String) })
   expect(heard).not.toHaveBeenCalled()
   sharing.stop()
 })
