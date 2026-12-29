@@ -8965,6 +8965,58 @@ describe('hello capabilities', () => {
       } finally { await session.stop() }
     })
 
+    // One frame lost brought everything again, all at once, on a link that had just dropped bytes: that reset Pros (#4851).
+    describe('gets that again and nothing else', () => {
+      /** What came again for the frame of kind `t` sent last, or for all from it on. */
+      async function lostLast(t: string, act: (session: CableSession) => Promise<void> = async () => {}, onToEnd = false) {
+        const { session, port } = await afterLiveSummary(richHost())
+        await act(session)
+        await settle()
+        const at = port.sent.findLastIndex((m) => m.t === t), seq = port.seqs[at]!, frame = port.sent[at]
+        const last = port.seqs.at(-1)!
+        port.sent.length = 0
+        port.seqs.length = 0
+        port.say({ t: 'resync', lost: [seq, onToEnd ? last : seq] })
+        for (let i = 0; i < 10; i++) await settle()
+        const got = port.types()
+        await session.stop()
+        return { got, frame }
+      }
+      it.each<[string, (session: CableSession) => Promise<void>, string[]]>([
+        ['swarms', (session) => session.syncSwarms(true), ['swarms']],
+        // One row lost tears the whole list: the Pro lets go of all of it.
+        ['agent', (session) => session.syncAgents(true), ['agents.begin', 'agent', 'agent', 'agents.end']],
+        ['notif.replace', (session) => session.replaceNotifications(), ['notif.replace']],
+        ['turn.done', (session) => session.turnDone('a1'), ['turn.done']],
+        // Nothing hangs on these: the next one comes by itself.
+        ['turn.activity', (session) => session.turnStep('a1', 'Read · notes.md'), []],
+      ])('a %s', async (t, act, came) => {
+        const { got } = await lostLast(t, act)
+        expect(got.filter((one) => one !== 'focus')).toEqual(came)
+      })
+
+      it('never what is no longer so: a start whose turn is over by now', async () => {
+        const { got } = await lostLast('turn.started', async (session) => { await session.turnStarted('a1'); await session.turnDone('a1') })
+        expect(got).toEqual([])
+      })
+
+      it('all of several, each list once', async () => {
+        const { got } = await lostLast('swarms', async (session) => { await session.syncSwarms(true); await session.syncAgents(true) }, true)
+        expect(got.filter((one) => one !== 'focus')).toEqual(['swarms', 'agents.begin', 'agent', 'agent', 'agents.end'])
+      })
+    })
+
+    it('that are no longer remembered gets everything', async () => {
+      const { session, port, seq } = await afterLiveSummary(richHost())
+      try {
+        for (let i = 0; i < 256; i++) await session.turnError('a2', 'x')
+        port.sent.length = 0
+        port.say({ t: 'resync', lost: [seq, seq] })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        expect(port.types()).toContain('machines.begin')
+      } finally { await session.stop() }
+    })
+
     // Old firmware sends no `lost`; anything but two whole seqs, first to last, is read as none.
     it.each([
       ['no lost', () => undefined],

@@ -23,6 +23,7 @@ class LoopbackPort implements CablePort {
   readonly path = '/dev/loopback'
   isOpen = true
   readonly sent: Array<Record<string, unknown>> = []
+  readonly seqs: number[] = []
   readonly sound: Buffer[] = []
   /** Runs as each frame of sound lands. */
   heard: (packet: Buffer) => void = () => {}
@@ -37,6 +38,7 @@ class LoopbackPort implements CablePort {
       if (frame.type !== CableType.Json) return
       const { seq, ...message } = JSON.parse(Buffer.from(frame.payload).toString('utf8')) as Record<string, unknown>
       this.sent.push(message)
+      this.seqs.push(seq as number)
     })
   }
   async close(why = 'closed'): Promise<void> {
@@ -608,8 +610,7 @@ describe('the lists, and a Pro whose USB takes no burst', () => {
     port.say({ t: 'chief.control', op: 'talk' })
     await settle()
     agents.push({ id: 'a4', name: 'shop', engine: 'codex' })
-    port.say({ t: 'resync' })
-    port.say({ t: 'resync', lost: [3, 4] })
+    await session.syncMachines(true)
     await session.syncAgents(true)
     await session.syncSwarms(true)
     await session.syncNeeds()
@@ -617,9 +618,28 @@ describe('the lists, and a Pro whose USB takes no burst', () => {
     await settle()
     expect(listed(port)).toEqual([])
     port.say({ t: 'chief.control', op: 'over', by: 'silence' })
-    await vi.waitFor(() => expect(listed(port)).toContain('clock'))
+    await vi.waitFor(() => expect(listed(port)).toContain('notif.replace'))
     await settle()
-    expect(listed(port)).toEqual(['machines.begin', 'machine', 'machines.end', 'swarms', 'agents.begin', 'agent', 'agent', 'agent', 'agent', 'agents.end', 'notif.replace', 'clock'])
+    expect(listed(port)).toEqual(['machines.begin', 'machine', 'machines.end', 'swarms', 'agents.begin', 'agent', 'agent', 'agent', 'agent', 'agents.end', 'notif.replace'])
+  })
+
+  it('go after a talk as far as they were lost in it; where the Pro names nothing, a ping has it see what is missing', async () => {
+    const { port, session } = await shown()
+    await session.syncSwarms(true)
+    const seq = port.seqs.at(-1)!
+    port.sent.length = 0
+    port.say({ t: 'chief.control', op: 'talk' })
+    await settle()
+    // A frame of the clip that came broken: it names none, and its sound is sent again by itself.
+    port.say({ t: 'resync' })
+    await settle()
+    expect(port.sent.map(({ t }) => t)).toEqual(['ping'])
+    port.say({ t: 'resync', lost: [seq, seq] })
+    await settle()
+    port.say({ t: 'chief.control', op: 'over', by: 'silence' })
+    await vi.waitFor(() => expect(listed(port)).toEqual(['swarms']))
+    await settle()
+    expect(listed(port)).toEqual(['swarms'])
   })
 
   it('go by themselves after a talk in which nothing was asked for: only what changed', async () => {

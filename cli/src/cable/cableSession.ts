@@ -166,10 +166,19 @@ const AGENTS_PUSH_GAP_MS = 1_000
  *  its own, which the dial's focus landed on and lost (#4923). A read that lands in a moment makes the first list; a slow
  *  or stuck one costs the greeting no more than this, and its rows follow at the next push. */
 const ATTACH_READS_MS = 500
-/** How many `summary` sends a Pro or Max session remembers the agent of, for a resync's `lost` range. Forgotten at each
- *  welcome, where the count restarts (a Pro's keepalive hello comes every 15 s), and bounded all the same: an attach's
- *  restores alone are every agent's history. A gap older than this many summaries is past repair, as it was before. */
-const SUMMARY_SEQS = 256
+/** How many of the frames sent to a Pro or Max a session remembers, for a resync's `lost` range. Forgotten at each welcome,
+ *  where the count restarts (a Pro's keepalive hello comes every 15 s), and bounded all the same: an attach's restores alone
+ *  are every agent's history. A gap older than this many frames gets everything. */
+const SENT_KEPT = 256
+/** The lists a device draws, in the order they go, and the frames each is made of: one of them lost, it goes whole again. */
+const LISTS = ['machines', 'swarms', 'agents', 'drawer', 'needs', 'clock'] as const
+type ListKind = (typeof LISTS)[number]
+const LIST_OF: Readonly<Record<string, ListKind>> = { 'machines.begin': 'machines', machine: 'machines', 'machines.end': 'machines', 'machine.updated': 'machines', swarms: 'swarms',
+  'agents.begin': 'agents', agent: 'agents', 'agents.end': 'agents', apps: 'agents', 'notif.replace': 'drawer', needs: 'needs', clock: 'clock' }
+/** What a lost frame is not sent again for: the next of its kind comes by itself, or another rule has it sent. */
+const BY_ITSELF = /^(?:ping$|turn\.activity$|summary$|voice\.|fw\.|pet\.)/
+/** Of the frames of one group only the newest is still so. */
+const groupOf = ({ t, agentId }: Message): string => /^(?:turn|question)\b/.test(t) ? `turn ${String(agentId)}` : /^chief\.(?!list|keys|control)/.test(t) ? 'chief' : t
 /** The rings one pong says the dial heard: more than one frame's worth of rows, as rings can follow one another before it. */
 const RINGS_HEARD = 64
 /** A resync's `lost`: the lowest and highest seq the Pro or Max saw its gaps skip since its last resync. Anything but two
@@ -1162,9 +1171,9 @@ export class CableSession {
    *  way: a repeat is dropped. */
   private readonly askedAt = new Map<string, number>()
   private resyncAt = 0
-  /** The agent of each `summary` sent with a seq, the last SUMMARY_SEQS of them: a resync naming a lost range restores
+  /** The frames sent with a seq, the last SENT_KEPT of them: a resync naming a lost range gets those again, and restores
    *  those agents' history (resync). Restarted with `seq`. */
-  private readonly summarySeqs = new Map<number, string>()
+  private readonly sentSeqs = new Map<number, Message>()
   /** From a dial's greeting to its push's walk of the open questions: a question asked meanwhile waits for that walk,
    *  which asks it after the drawer that would clear it. A dial that greets again inside the attach wait leaves the walk
    *  to the last greeting's push (#5257). */
@@ -1188,14 +1197,14 @@ export class CableSession {
    *  or a host's sync inside it sent the machines, swarms, library and drawer, and the push sent each again
    *  (#5238). Checked as a send starts and again after any read it awaits: one under way as a dial greets anew on its
    *  port ends inside the wait. */
-  /** Or a talk with Chief is on, which has the cable to itself (#4851): one that [must] go is sent once it is over, as things
-   *  are then, and the tick sends any other that changed. */
-  private listsWait(must = false): boolean {
+  /** Or a talk with Chief is on, which has the cable to itself (#4851): [must], a list that has to go, does once it is over, as
+   *  things are then, and the tick sends any other that changed. */
+  private listsWait(must?: ListKind | false): boolean {
     const talks = this.chief?.talks === true
-    this.listsOwed ||= talks && must
+    if (talks && must) this.listsOwed.add(must)
     return talks || this.attachReading > 0
   }
-  private listsOwed = false
+  private readonly listsOwed = new Set<ListKind>()
 
   /** For the greeting's log line: which capabilities this hello named, or nothing. */
   private capabilitiesNamed(): string {
@@ -1212,7 +1221,7 @@ export class CableSession {
     this.clockAt = -Infinity
     this.seqOn = false
     this.seq = 0
-    this.summarySeqs.clear()
+    this.sentSeqs.clear()
     this.resyncAt = 0
     this.playerOffset = this.playerRequest = 0
     this.playerLibraryKey = ''
@@ -1355,7 +1364,7 @@ export class CableSession {
       if (!open) return started()
       return this.queued(async () => {
         started()
-        if (this.listsWait(slot.force)) return
+        if (this.listsWait(slot.force && LISTS.find((list) => list === kind))) return
         // Queued on a port that has closed since: the next port's welcome starts its own sends.
         if (welcomed === this.welcomed) await body(slot.force)
       })
@@ -2073,7 +2082,7 @@ export class CableSession {
         this.glassOn = str('glass') === 'v1' && this.wakeOn
         this.seqOn = isP4Board(str('board'))
         this.seq = 0
-        this.summarySeqs.clear()
+        this.sentSeqs.clear()
         const mac = str('mac') ?? ''
         // A greeting anew cuts a list in flight: the device rebooted and drops rows that come without a begin. A keepalive
         // keeps the list it builds, the round dial's (cable_client.c session_up) and the Pro's alike, whose session_up returns
@@ -3058,7 +3067,11 @@ export class CableSession {
         return words && isLetter(words.text) && !this.voiceSegments!.level().heard ? { ...words, text: '' } : words
       },
       asleep: this.glassOn && this.host.glassState?.() === 'sleep',
-      over: () => { if (this.listsOwed) void this.sendLists().catch((error: unknown) => this.fault(error)) },
+      over: () => {
+        const owed = [...this.listsOwed]
+        this.listsOwed.clear()
+        this.sendLists(owed).catch((error: unknown) => this.fault(error))
+      },
       log: (line) => this.log(`cable: ${line}`),
     })
     this.chief.ready().catch((error: unknown) => this.fault(error))
@@ -4066,10 +4079,8 @@ export class CableSession {
       return false
     }
     if (this.seqOn) {
-      if (msg.t === 'summary' && typeof msg.agentId === 'string') {
-        this.summarySeqs.set(this.seq, msg.agentId)
-        if (this.summarySeqs.size > SUMMARY_SEQS) this.summarySeqs.delete(this.summarySeqs.keys().next().value!)
-      }
+      this.sentSeqs.set(this.seq, msg)
+      if (this.sentSeqs.size > SENT_KEPT) this.sentSeqs.delete(this.sentSeqs.keys().next().value!)
       this.seq++
     }
     try {
@@ -4171,7 +4182,7 @@ export class CableSession {
     if (this.listsWait()) return
     const { agents: full, tab, total, view, apps } = await this.agentSnapshot()
     // A read under way as the dial greeted lacks the rows the greeting waits for.
-    if (this.listsWait(force)) return
+    if (this.listsWait(force && 'agents')) return
     // A ring that, with the tiles the dial holds, is more than RING_PLACES goes in two steps. The firmware adds a list's
     // agents before it removes the tiles the list no longer names, and refuses one past RING_PLACES (app_main.c
     // refresh_projects, ui_habitat.c ensure): such a list lost every agent the dial did not hold. Diego, 2026-11-20
@@ -4632,9 +4643,9 @@ export class CableSession {
     if (lost) {
       const [from, to] = lost
       let any = false
-      for (const [seq, agentId] of this.summarySeqs) {
-        if (seq < from || seq > to) continue
-        any = this.restored.delete(agentId) || any
+      for (const [seq, { t, agentId }] of this.sentSeqs) {
+        if (seq < from || seq > to || t !== 'summary') continue
+        any = this.restored.delete(agentId as string) || any
       }
       if (any) this.restoreInBackground()
     }
@@ -4643,21 +4654,47 @@ export class CableSession {
     if (answer && performance.now() - answer.at < VOICE_WAIT_MS && await this.send(answer.frame)) {
       this.log('cable: voice result replayed')
     }
+    const frames = lost && this.sentIn(lost)
+    this.log(`cable: resync · ${lost ? `${lost[1] - lost[0] + 1} lost${frames ? ` · ${[...new Set(frames.map(([, { t }]) => t))].join(' ')}` : ', not known any more'}` : 'no number'}`)
+    if (frames) return this.sendAgain(frames)
+    // Most often a broken frame of the clip, which is sent again by itself. If one with a number is missing, the ping's shows it.
+    if (this.chief?.talks) { await this.send({ t: 'ping' }); return }
     const now = Date.now()
-    if (this.listsWait(true) || now - this.resyncAt < 2_000) return
+    if (now - this.resyncAt < 2_000) return
     this.resyncAt = now
-    await this.sendLists()
+    await this.sendLists(LISTS)
   }
 
-  /** Everything the device draws, anew. */
-  private async sendLists(): Promise<void> {
-    this.listsOwed = false
-    await this.syncMachines(true)
-    await this.syncSwarms(true)
-    await this.syncAgents(true)
-    await this.replaceNotifications()
-    await this.syncNeeds(true)
-    await this.syncClock('resync')
+  /** The frames that went out in that range; undefined when one of them is not known any more. */
+  private sentIn([from, to]: [number, number]): Array<[number, Message]> | undefined {
+    const frames: Array<[number, Message]> = []
+    for (let seq = from; seq <= Math.min(to, this.seq - 1); seq++) {
+      const msg = this.sentSeqs.get(seq)
+      if (!msg || msg.t === 'welcome') return undefined
+      frames.push([seq, msg])
+    }
+    return frames
+  }
+
+  /** What was lost, once more: of a list the whole of it, and any other frame that is still so. */
+  private async sendAgain(frames: ReadonlyArray<[number, Message]>): Promise<void> {
+    await this.sendLists(new Set(frames.flatMap(([, { t }]) => LIST_OF[t] ?? [])))
+    if (frames.some(([, { t }]) => t === 'chief.list')) await this.chief?.list()
+    for (const [seq, msg] of frames) {
+      if (LIST_OF[msg.t] || msg.t === 'chief.list' || BY_ITSELF.test(msg.t)) continue
+      if (![...this.sentSeqs].some(([later, other]) => later > seq && groupOf(other) === groupOf(msg))) await this.send(msg)
+    }
+  }
+
+  /** Those of the device's lists anew, in their order. */
+  private async sendLists(of: Iterable<ListKind>): Promise<void> {
+    const kinds = new Set(of)
+    if (kinds.has('machines')) await this.syncMachines(true)
+    if (kinds.has('swarms')) await this.syncSwarms(true)
+    if (kinds.has('agents')) await this.syncAgents(true)
+    if (kinds.has('drawer')) await this.replaceNotifications()
+    if (kinds.has('needs')) await this.syncNeeds(true)
+    if (kinds.has('clock')) await this.syncClock('resync')
   }
 
   /**
@@ -4671,7 +4708,7 @@ export class CableSession {
     if (!this.clockOn) return
     await this.queued(async () => {
       // A greeting anew in this session has a clockAt: its tick inside the wait would go ahead of the push's.
-      if (!this.clockOn || this.listsWait(forced !== undefined) || (!forced && this.clockAt === -Infinity)) return
+      if (!this.clockOn || this.listsWait(forced !== undefined && 'clock') || (!forced && this.clockAt === -Infinity)) return
       const { offsetMin, h24 } = this.host.localClock!()
       const now = Date.now()
       const why = forced
@@ -4732,7 +4769,7 @@ export class CableSession {
     // (PM, 2026-11-20).
     const { selected, swarms, tiles } = this.host.listSwarms(this.swarmMembers ? {} : this.asItself)
     const meta = await this.memberMeta(swarms)
-    if (this.listsWait(force)) return
+    if (this.listsWait(force && 'swarms')) return
     // `panes` belongs in the key as much as `agents` does. Opening a terminal on a tab that holds no
     // agent moves only the tile count, and a key blind to it would swallow that push and leave the
     // dial showing a tab it still believes is empty — the very row this field exists to keep.
@@ -4864,7 +4901,7 @@ export class CableSession {
 
   private async syncMachinesNow(force: boolean): Promise<void> {
     const { machines, source } = await this.host.listMachines()
-    if (this.listsWait(force)) return
+    if (this.listsWait(force && 'machines')) return
     const selected = this.host.selectedMachine()
     const key = CableSession.machinesKey(machines, source, selected)
     if (!force && key === this.lastMachinesKey) return
@@ -5163,7 +5200,7 @@ export class CableSession {
    */
   async replaceNotifications(items?: UnreadNotification[]): Promise<void> {
     // Before the read: a drawer that waits out a greeting's attach reads read the window's unread list for nothing (#5257).
-    if (this.listsWait(true)) return
+    if (this.listsWait('drawer')) return
     items ??= this.host.listUnread({ needs: this.needs })
     const replay = { seen: new Set<string>() }
     this.notificationReplay = replay
@@ -5186,7 +5223,7 @@ export class CableSession {
     }))
     if (this.notificationReplay !== replay) return
     this.notificationReplay = undefined
-    if (this.link !== link || this.stopped || this.listsWait(true)) return
+    if (this.link !== link || this.stopped || this.listsWait('drawer')) return
     // The round dial is rung a failed turn once, as turn.error, and its drawer goes with its RAM: one that failed while it
     // was unplugged never showed on it. Its drawer carries them, `failed` on the row (ui_notif_replace, which neither
     // rings nor wakes it). A Pro or Max is told nothing of it, nor a dial that has not said hello yet, which may be one.
