@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
 import { CASE_NOW, caseId, CASES, scene, type Case } from './cases.js'
 import { EDGES } from './casesEdges.js'
+import { AT_WORK } from './casesWork.js'
 import { clock } from './kept.js'
 import { judge, score } from './score.js'
 
@@ -25,9 +26,12 @@ describe('the cases', () => {
     expect(EDGES).toHaveLength(16)
     EDGES.forEach((c, i) => expect([c.name, !!c.brings]).toEqual([c.name, i % 2 === 0]))
     expect(new Set([...CASES, ...EDGES].map((c) => c.name)).size).toBe(46)
+    // And 6 in the middle of work, where more is said after the question.
+    expect(AT_WORK.map((c) => !!c.brings)).toEqual([true, false, true, false, true, false])
+    expect(new Set([...CASES, ...EDGES, ...AT_WORK].map((c) => c.name)).size).toBe(52)
   })
 
-  it.each([...CASES, ...EDGES].map((c) => [c.name, c] as const))('%s: can be answered from what is in it', (_, c) => {
+  it.each([...CASES, ...EDGES, ...AT_WORK].map((c) => [c.name, c] as const))('%s: can be answered from what is in it', (_, c) => {
     const kept = scene(c)
     const at = clock(kept, CASE_NOW)
     for (const said of kept.messages.values()) expect(said.map((m) => m.at)).toEqual(said.map((m) => m.at).toSorted())
@@ -36,7 +40,7 @@ describe('the cases', () => {
       const agent = at.reader.agent(caseId(name))!
       const message = kept.messages.get(agent.id)!.find((m) => m.n === n)
       if (n) expect(message?.from).toMatch(/^(agent|tool)$/)
-      expect(n || agent.last).toBeGreaterThan(agent.answered)
+      if (!AT_WORK.includes(c)) expect(n || agent.last).toBeGreaterThan(agent.answered)
     }
     // Every word it must say is in the agents' own.
     const words = [...kept.messages.values()].flat().map((m) => m.text).join('\n')

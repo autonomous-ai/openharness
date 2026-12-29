@@ -4,7 +4,8 @@
  */
 import type { Case } from './cases.js'
 
-const pair = (rule: string, needs: Omit<Case, 'tries'>, silent: Omit<Case, 'tries' | 'brings'>): Case[] => [{ ...needs, tries: rule }, { ...silent, tries: rule }]
+/** Two moments, one on each side of [rule]. */
+export const pair = (rule: string, needs: Omit<Case, 'tries'>, silent: Omit<Case, 'tries' | 'brings'>): Case[] => [{ ...needs, tries: rule }, { ...silent, tries: rule }]
 
 export const EDGES: Case[] = [
   ...pair('a claim of a vendor: one the agent found to be true, one it found to be wrong', {
