@@ -591,6 +591,35 @@ describe('where they are', () => {
     expect(laptop.share.mayBegin).toBe(true)
   })
 
+  // Both computers started together: a talk begun on one was unknown on the other for half a minute.
+  it.each([['as it told that', false], ['also where another account signed in here meanwhile', true]] as const)('is told to a Chief that opened while an older answer of its computer was on its way: %s', async (_how, isOther) => {
+    const mini = new Computer('mini')
+    mini.share.proCame()
+    await quiet()
+    let give = (): void => {}
+    const inner = mini.share as unknown as { say(peer: unknown): Promise<unknown> }, say = inner.say.bind(mini.share)
+    vi.spyOn(inner, 'say').mockImplementationOnce(async (peer) => {
+      const said = await say(peer)
+      await new Promise<void>((go) => { give = go })
+      return said
+    })
+    /** `quiet` waits for what is on its way, and this answer is. */
+    const turns = async (): Promise<void> => { for (let n = 0; n < 200; n++) await new Promise((next) => setImmediate(next)) }
+    desk.share.back('mini')
+    await turns()
+    vi.setSystemTime(Date.now() + 5)
+    mini.run()
+    await turns()
+    if (isOther) for (const peer of (desk.share as unknown as { peers: Map<string, { said?: unknown }> }).peers.values()) peer.said = undefined
+    give()
+    await quiet()
+    if (isOther) return expect(desk.lines.filter((line) => /not taken|did not answer/.test(line))).toEqual([])
+    sent = []
+    await desk.touch(true)
+    expect(sent.map(({ to }) => to)).toContain('mini')
+    expect(mini.talks).toBe(true)
+  })
+
   it('is nowhere until the others were heard', async () => {
     laptop.isStarting = true
     await pass(1_000)

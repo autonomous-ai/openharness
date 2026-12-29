@@ -611,7 +611,8 @@ minutes, for what was missed. One that is on and does not answer is asked again 
 each time, up to a minute: it may be starting, or back before the relay has noticed. Every computer that is on takes a copy,
 with a Pro or without: the one they sit down at next knows it all, also when the last one is closed by then. On one that has
 no device this starts the devices process, about 30 MB. A Chief that starts shows what it has at once, and thinks once it has
-heard every computer that is on, 10 s at most.
+heard every computer that is on, 10 s at most. What a computer says has its own time on it: an answer that was still on its way
+while that computer told more of itself does not take that back, as where two start together.
 
 **One thinks.** Every Chief reads the agents. One looks and thinks: the one whose Pro came last. The others rest, with Think's
 session closed: they show its decisions, talk with the person and take their answers, and it hears of those as of its own. It

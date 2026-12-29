@@ -77,6 +77,8 @@ interface At {
 /** What one side of an exchange says. */
 interface Said {
   me: string
+  /** When, by that computer's own clock. */
+  t?: string
   have: Have
   /** How far the other was thought to have everything: the lines come after that. */
   base: Have
@@ -115,10 +117,10 @@ const isAhead = (a: Have, b: Have): boolean => KINDS.some((kind) => Object.entri
 
 /** Null for what no Chief says. */
 function saidIn(value: unknown): Said | null {
-  const { me, have, base, pack, more, page, forgot, since, to, at } = object(value), { w, have: until } = object(forgot), where = atIn(at)
+  const { me, t, have, base, pack, more, page, forgot, since, to, at } = object(value), { w, have: until } = object(forgot), where = atIn(at)
   if (!isLetters(me)) return null
   return {
-    me, have: haveOf(have), base: haveOf(base), ...(typeof pack === 'string' && { pack }), ...(more === true && { more }),
+    me, ...(isTime(t) && { t }), have: haveOf(have), base: haveOf(base), ...(typeof pack === 'string' && { pack }), ...(more === true && { more }),
     ...(isTime(page) && { page }), ...(isTime(w) && { forgot: { w, have: haveOf(until) } }), ...(isTime(since) && { since }), ...(isTime(to) && { to }), ...(where && { at: where }),
   }
 }
@@ -427,13 +429,13 @@ export class Share {
         while (peer.isDue && !this.isStopped) {
           peer.isDue = false
           for (let round = 0; round < ROUNDS; round++) {
-            const before = peer.said, mine = await this.say(peer)
+            const before = peer.said, mine = await this.say(peer), askedAt = this.now()
             if (!mine) return
             const answer = await this.deps.ask(peer.id, { chief: mine }, ASK_MS)
             if (attempt !== peer.attempt) return
             const theirs = saidIn(answer.chief)
             if (!theirs) throw new Error(typeof answer.error === 'string' ? answer.error : 'NO_ANSWER')
-            const took = await this.hear(peer, theirs)
+            const took = await this.hear(peer, theirs, askedAt)
             lines += took
             // On while either side gains: it has more to give, or it took what it was given and still lacks some. What it
             // had was not known before the first round, so nothing was given then.
@@ -484,7 +486,7 @@ export class Share {
       }
       const to = [this.to, this.farthest].filter((at) => at !== undefined).sort().at(-1)
       return {
-        me: book.me, have: book.have(), base: said?.have ?? none(), ...(packed !== undefined && { pack: packed }), ...(more && { more: true as const }),
+        me: book.me, t: new Date(this.now()).toISOString(), have: book.have(), base: said?.have ?? none(), ...(packed !== undefined && { pack: packed }), ...(more && { more: true as const }),
         ...(page && { page: page.w }), ...(forgot && { forgot: { w: forgot.w, have: forgot.have } }), ...(this.since && { since: this.since }), ...(to !== undefined && { to }),
         ...(this.here.w && { at: this.at() }),
       }
@@ -492,7 +494,7 @@ export class Share {
   }
 
   /** Takes what the other gave, and tells how many lines were new. */
-  private hear(peer: Peer, said: Said): Promise<number> {
+  private hear(peer: Peer, said: Said, askedAt = Infinity): Promise<number> {
     return this.alone(async () => {
       let book = this.book()
       if (!book) return 0
@@ -513,7 +515,10 @@ export class Share {
       this.prune()
       // A Chief that thinks keeps its own page.
       const isNew = page && !this.thinks && book.takePage(page)
-      peer.said = said
+      // It has told more of itself since it was asked, and this was still on its way: that its Chief has opened meanwhile stands. Its clock
+      // tells the order of those two alone, as one that was set back would silence it for as long.
+      const isPast = (peer.heardAt ?? 0) >= askedAt && (said.t ?? '') < (peer.said?.t ?? '')
+      if (!isPast) peer.said = said
       peer.heardAt = this.now()
       peer.goneAt = undefined
       this.isAt(peer, said.at)
