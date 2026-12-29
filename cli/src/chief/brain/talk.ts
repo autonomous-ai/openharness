@@ -7,6 +7,7 @@
  *
  * Each step is written down for whoever watches (steps.ts), and nothing waits for that.
  */
+import { randomInt } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { errorKind } from '../../lib/log.js'
@@ -91,7 +92,8 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
   /** What Chief said last. [forward]: the option of the decision on the table that it put forward with that. */
   let before: { text: string; at: number; listen: boolean; forward?: number; step: string } | undefined
   let current: Answering | undefined
-  let clip = Math.floor(Date.now() / 1000) % 2_000_000_000
+  // Anywhere: a Pro still holds the clips of a Chief that ended a moment ago, and refuses another by one of their numbers.
+  let clip = randomInt(2_000_000_000)
   /** Clips the Pro took, until it says what came of them. */
   const playing = new Map<number, { step: string; at: number; code: string[] }>()
   let pro: { pro: boolean; quiet: boolean } | undefined

@@ -93,6 +93,17 @@ describe('a decision', () => {
     expect(asked).toEqual([])
   })
 
+  it('is said in a clip that no Chief just before this one has numbered', async () => {
+    const ids = new Set<number>()
+    for (let i = 0; i < 20; i++) {
+      for (let n = 0; n < 3; n++) ids.add((await tap()).id)
+      await talk.close()
+      start()
+    }
+    expect(ids.size).toBe(60)
+    for (const id of ids) expect(id > 0 && id <= 2_147_483_647).toBe(true)
+  })
+
   it.each([['Yes.', 0], ['yeah, go ahead', 0], ['Keep it closed', 1]])('answered "%s" is sent with no model, and "sent" is said once the agent has it', async (words, call) => {
     const beta = open(site, 'Open the beta to everyone tonight?')
     let took = (): void => {}
