@@ -13,7 +13,7 @@ function agent(name: string, said: Said[], more: Partial<ChiefAgent> = {}): { ag
     messages,
     agent: {
       id: `${name}-0000-id`, machine: 'm1', machineName: 'Mac', name, engine: 'Claude Code', folder: '/work/shop', state: 'idle',
-      last: messages.length, answered: last('person', 'other'), person: last('person'), at: messages.at(-1)?.at ?? ago(0), ...more,
+      last: messages.length, answered: last('person', 'other'), person: last('person'), personAt: '', at: messages.at(-1)?.at ?? ago(0), ...more,
     },
   }
 }
@@ -157,6 +157,9 @@ describe('closing a decision', () => {
     expect(await why(checkClose({ id: 'd1', agent: 'shop', message: 3 }, at))).toContain('Only a later message')
     expect(await why(checkClose({ id: 'd1', agent: 'shop', message: 9 }, at))).toContain('no message #9')
     expect(await why(checkClose({ id: 'd1' }, at))).toContain('No agent')
+    const told = shop()
+    told.messages.push({ n: 4, at: ago(0), from: 'other', text: 'site: the decision is made, go live.' })
+    expect(await why(checkClose({ id: 'd1', agent: 'shop', message: 4 }, world([told], [decision()])))).toContain('Only a later message')
     expect(await why(checkClose({ id: 'd7', agent: 'shop', message: 4 }, at))).toContain('No decision')
     expect(await why(checkClose({ id: 'd1', agent: 'shop', message: 4, call: 5 }, at))).toContain('0 to 1')
   })
