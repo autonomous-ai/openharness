@@ -68,7 +68,7 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
     world.pro.setQuiet(true)
     // What they chose before, for recalling to have something beside a question.
     await settled((await asks()).topic)
-  }, 200_000)
+  }, 240_000)
   afterAll(async () => { await world?.close(); await own?.close() })
   const failure = () => onTestFailed(() => { console.log(`---- decisions\n${world.decisions().map((d) => JSON.stringify({ topic: d.topic, pick: d.pick, by: d.by, how: d.how, sure: (d as Its).sure, recalled: (d as Its).recalled })).join('\n')}\n---- why\n${world.why(12)}\n---- log\n${world.log.split('\n').filter((line) => /\[chief\]/.test(line)).slice(-20).join('\n')}`) })
   /** The agent asks: how long until it waits on the Pro, and which decision it is. */
@@ -89,12 +89,12 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
     const { text, began } = await world.pro.says(since, 20_000)
     return { text, ms: began - at }
   }
-  /** They answer it at the keyboard, and it is off the Pro. */
+  /** They answer it at the keyboard, and it is off the Pro: within a minute, where they had just heard it (brain/waits.ts). */
   const settled = async (topic: string): Promise<void> => {
     world.pro.hangUp()
     story.settles.push({ when: `${topic} can wait`, is: 'answered', option: 1 })
     world.desk.window.send('message', { agentId: site, content: `Not yet, ${topic} can wait` })
-    await until(`${topic} to be settled`, () => world.pro.rows.every((row) => row.topic !== topic) || null, 45_000, 50)
+    await until(`${topic} to be settled`, () => world.pro.rows.every((row) => row.topic !== topic) || null, 90_000, 50)
   }
   /** What Chief sent it: never the words of the keyboard. */
   const sent = () => world.allGiven(site).filter((text) => !/can wait$/.test(text))

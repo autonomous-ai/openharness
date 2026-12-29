@@ -91,6 +91,8 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     const told = world.relay.of('talk').slice(asked).map(({ text }) => text).join('\n')
     expect(told).toContain(RULE)
     expect(told).toContain('Open the beta to everyone tonight?')
+    // They had asked for more than what that is: a bare yes has it put to them again.
+    expect(await heard(world, 'Yes')).toBe('The guide is written. Publish it now?')
     world.tell('Yes')
     await world.given(docs, 'Yes', second)
     await pro.light(0)
