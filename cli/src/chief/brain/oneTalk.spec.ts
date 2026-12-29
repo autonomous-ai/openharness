@@ -4,19 +4,20 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
-import { openNotes } from './notes.js'
+import { openNotes, type Notes } from './notes.js'
+import { stamp } from './page.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now\.)/
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, talk: Talk, dir: string
 let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string
 let voices: number, whom: (() => Promise<number>) | undefined
 
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const start = async (book = new Book(dir)): Promise<Talk> => {
-  const notes = await openNotes({ book, log: () => {} })
+  notes = await openNotes({ book, log: () => {} })
   const session: Session = { ask: async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes, delivery: openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => d.due !== undefined, ...(whom && { whom }) })
   decisions.follow(() => talk.changed())
@@ -449,6 +450,30 @@ describe('Chief begins', () => {
     await pass(20_100)
     expect(await say('I want Mail to stop')).toBe('Shall I tell Mail: stop?')
     expect(await say('yes')).toMatch(new RegExp(`Mail.* ${shop.spoken.replace(/[.?]/g, '\\$&')}$`))
+  })
+
+  it('and "not now" before something of their own puts off what it came for: that alone is answered, and Chief begins none for an hour', async () => {
+    for (const words of ['not now, how is the page of Site', 'No. How is the page of Site?', 'later, how is the page of Site']) {
+      waits('Phone prices')
+      await pass(20_100)
+      mind = () => '<say>[happy] The page is live since ten.</say>'
+      expect(await say(words), words).toBe('The page is live since ten.')
+      talk.line({ over: 'silence' })
+      const clips = devices.clips.length
+      await pass(30 * 60_000); waits('Button edges'); talk.changed(); await pass(25_000)
+      expect(devices.clips, words).toHaveLength(clips)
+      for (const d of decisions.open()) decisions.close(d.id, 'moot', {}, 'over')
+      await pass(4 * 60 * 60_000)
+    }
+  })
+
+  it('and what they asked for is not cut for its sake: it comes once they have heard that', async () => {
+    const at = stamp(Date.now())
+    notes.writePage(`## Billing\n> Card payments fail on phones, and nobody knows why. (${at})\n- Stuck: card payments fail on phones (${at})\n\n## Shop\n> The new menu page is live, and photos come next. (${at})\n- The menu page is live (${at})\n\n## Garden\n> The plant list is in order again. (${at})\n- The list is in order (${at})\n`)
+    const phone = waits('Phone prices', { spoken: 'Both sellers have sent their prices, and want to know by noon. Take the lower one?' })
+    await pass(20_100)
+    expect(await say('how is everything going')).toBe('One thing waits for you. Billing: card payments fail on phones, and nobody knows why. Shop: the new menu page is live. Garden: the plant list is in order again.')
+    expect(await say('okay')).toBe(phone.spoken)
   })
 
   it('not anew with each one that comes, where nobody took up the last: ten minutes later with all of them', async () => {

@@ -57,6 +57,8 @@ export function sayable(text: string, most = MOST_LETTERS): string {
   return kept || `${bare.slice(0, most - 1).replace(/\s+\S*$/, '')}…`
 }
 
+/** Now and then it writes the marks with other brackets, "[say][calm] …": they heard "I couldn't make that out" for a good answer (2026-12-30). */
+const inMarks = (text: string): string => text.replace(/[[({]\s*(\/?)\s*say\s*[\])}]/giu, '<$1say>')
 const SAY = /<\s*say\s*>([^]*?)(?:<\s*\/\s*say\s*>|$)/giu
 const TAG = /<\s*\/?\s*say\s*\/?\s*>/giu
 /** Its thinking may name the marks themselves. */
@@ -73,7 +75,8 @@ const isSentence = (words: string): boolean => /\p{L}/u.test(words) && (/[.!?…
  * What of the model's words is meant to be heard: only what stands between <say> and </say>. Undefined when it marked nothing.
  * [aside]: all the rest, its own thinking, for whoever watches. It once read twelve seconds of that aloud (2026-12-29).
  */
-export function aloud(text: string): { said?: string; aside: string } {
+export function aloud(wrote: string): { said?: string; aside: string } {
+  const text = inMarks(wrote)
   if (isFelt(text)) return aloud(`<say>${text}</say>`)
   // Its thinking may name the marks themselves ("between <say> and </say>"): what stands between those is no sentence.
   const marked = [...text.replace(NAMES_MARKS, ' ').matchAll(SAY)].map(([, words]) => words.replace(TAG, ' ').trim()).filter((words) => words === '' || isSentence(words))
@@ -99,14 +102,16 @@ const ASIDE_LETTERS = 160
 /** No answer is as long as that. */
 const SAID_LETTERS = 500
 /** What it has written so far is what it thinks, and not what they hear: `before` any of that, or `after` it. */
-export function strays(text: string): 'before' | 'after' | undefined {
+export function strays(wrote: string): 'before' | 'after' | undefined {
+  const text = inMarks(wrote)
   if (isFelt(text)) return undefined
   const its = text.replace(NAMES_MARKS, ' '), around = its.replace(SAY, (all) => (all.length > SAID_LETTERS ? all : ' ')).trim()
   return around.length <= ASIDE_LETTERS ? undefined : /<\s*say\s*>[^]*?<\s*\/\s*say\s*>/iu.test(its) ? 'after' : 'before'
 }
 
 /** The sentences that stand whole between the marks while it is still writing: the last one may go on until the mark is closed. */
-export function wholeSoFar(text: string): string[] {
+export function wholeSoFar(wrote: string): string[] {
+  const text = inMarks(wrote)
   // With no marks it ends where the answer does.
   if (isFelt(text)) return sentences(sayable(text, 1_000)).slice(0, -1)
   const at = text.search(/<\s*say\s*>/iu)

@@ -330,6 +330,12 @@ export const isWait = (words: string): boolean => { const said = plain(words); r
 const MINUTE_MS = 60_000, MOMENT_MS = 2 * MINUTE_MS, FEW_MS = 5 * MINUTE_MS
 /** Until when they want none of Chief's own talks: their time where they name one, two minutes for "hold on", an hour for "later". */
 export const busyUntil = (words: string, at: number): number => whenIn(words, at) ?? at + (isWait(words) ? MOMENT_MS : BUSY_MS)
+/** "Not now, how is the shop?" to "Got a minute?": until when Chief begins none, though they had something of their own. "Wait, how is the
+ *  shop?" is for as long as that takes. */
+export function putOffBefore(words: string, at: number): number | undefined {
+  const [first = '', ...rest] = words.split(/[,.;!…]+\s+|\s+(?=(?:but|nhưng)\s)/iu)
+  return rest.length && isBusy(first) && !isWait(first) ? busyUntil(first, at) : undefined
+}
 /** The same where they have had enough: "for today" is until the morning, and no "at eight tonight". */
 export const enoughUntil = (words: string, at: number): number => (/(?:^| )(?:today|tonight|one (?:day|evening)|hôm nay|tối nay)(?= |$)/u.test(plain(words)) ? timeIn('tomorrow morning', at) : undefined) ?? busyUntil(words, at)
 /** The time they name, "five minutes" as well as "in five minutes": undefined where they name none. "A minute", of somebody who has none

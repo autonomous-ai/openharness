@@ -333,6 +333,7 @@ export function openByCode(talk: Talking): ByCode {
     }
     // "Okay", "great", with nothing asked: they heard it.
     const isNote = TAKES_NOTE.test(plain(heard)), at = asked && isAt(turn, asked)
+    if (!asked && isNote && turn.stands.cameFor && !turn.before.includes('?')) return did('they have heard that, and what Chief came for comes now', () => talk.finish(turn, ''))
     if (!asked && isNote && turn.before && !turn.before.includes('?') && !turn.stands.opens && !turn.stands.tells) { turn.spoken = true; return did('they take note of what Chief said: nothing is said to it', () => talk.listenOn(true)) }
     // They want time for it, or take Chief up on its offer to keep it: that is nothing for its agent.
     const isKept = asked?.how === 'later'

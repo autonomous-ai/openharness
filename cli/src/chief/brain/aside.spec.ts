@@ -93,6 +93,13 @@ it('is not asked a third time in the same words when it only thinks on: they hea
   expect(said.join(' ')).not.toMatch(/think|tools|gate note is waiting/i)
 })
 
+it('hears an answer in other brackets, and does not ask what they said', async () => {
+  for (const wrote of ['[say][calm] They come at nine.[/say]', '[say][calm] They come at nine.', `${THOUGHTS.slice(0, 90)}\n(say)[calm] They come at nine.(/say)`]) {
+    writes = [wrote]
+    expect((await say('what happens if they stand in front of it')).join(' '), wrote).toMatch(/^They come at nine\./)
+  }
+})
+
 it('knows an answer from thoughts', () => {
   for (const text of ['', 'Hm.', '<say>[calm] They come at nine.</say>', `<say>[calm] ${'They come at nine, and that is soon. '.repeat(8)}`, `[calm] ${'They come at nine. '.repeat(12)}`, 'It is about the gate. <say>[calm] At nine.</say>', '<say></say>', `${THOUGHTS.slice(0, 150)}<say>[calm] At`]) expect(strays(text), text).toBeUndefined()
   for (const text of [THOUGHTS.slice(0, 170), `The answer goes between <say> and </say>. ${THOUGHTS}`, `<say>${THOUGHTS}`]) expect(strays(text), text).toBe('before')
