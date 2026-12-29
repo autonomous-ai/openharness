@@ -20,14 +20,14 @@ const later = <T>(ms: number, value: T): Promise<T> => new Promise((done) => set
 const never: Asking = { say: () => later(0, { text: '', ms: 1 }), about: () => later(0, { text: '', ms: 1 }) } as unknown as Asking
 
 /** The look picked blue. What each of the others says; undefined: there is none, null: it was asked and gave none. */
-const picks = async ({ proposed, own, recalled, answersAt }: { proposed?: number | null; own?: OwnPick | null; recalled?: Better | null; answersAt?: number }): Promise<{ d: Decision; code: string[]; title?: string; told: Array<number | undefined> }> => {
+const picks = async ({ proposed, own, recalled, answersAt, ownIn = 5 }: { proposed?: number | null; own?: OwnPick | null; recalled?: Better | null; answersAt?: number; ownIn?: number }): Promise<{ d: Decision; code: string[]; title?: string; told: Array<number | undefined> }> => {
   steps.clear()
   const fence = reader.add('Fence'), told: Array<number | undefined> = [], asked: string[] = []
   const d = decisions.add({ kind: 'design', agent: fence.id, message: reader.write(fence, 'agent', SAID).n, question: 'Paint the fence blue or white?', options: ['Blue', 'White'], facts: [], spoken: 'The fence is dry. Blue or white?', pick: 0, why: 'Blue is brighter.' })
   const better = openBetter({
     reader, decisions, ask: never, trace, log: () => {}, signal: stop.signal,
     ...(proposed !== undefined && { proposes: async ({ said, options }) => { asked.push(said, ...options); order.push('proposes'); return proposed ?? undefined } }),
-    ...(own !== undefined && { own: async (one) => { told.push(one.proposed); await later(5, 0); order.push('own'); return own ?? undefined } }),
+    ...(own !== undefined && { own: async (one) => { told.push(one.proposed); await later(ownIn, 0); order.push('own'); return own ?? undefined } }),
     ...(recalled !== undefined && { recall: async (one) => { told.push(one.proposed); await later(30, 0); order.push('recall'); return recalled ?? undefined } }),
   })
   better.begin(d)
@@ -75,6 +75,15 @@ it('without one, or where it gives none, all is as it was', async () => {
 it('what recalling picks is there before its why is', async () => {
   const { d } = await picks({ recalled: RECALLED(1, 40), answersAt: 50 })
   expect(d).toMatchObject({ pick: 1, by: 'the-model', beside: 16, why: '', call: 1 })
+})
+it('a slow model of their own has nobody wait: what recalling picks stands until it comes', async () => {
+  const meanwhile = await picks({ own: { pick: 0, sure: 0.7 }, ownIn: 80, recalled: RECALLED(1), answersAt: 55 })
+  expect(meanwhile.d).toMatchObject({ pick: 1, by: 'the-model', beside: 16, call: 1 })
+  const { d } = await picks({ own: { pick: 0, sure: 0.7 }, ownIn: 80, recalled: RECALLED(1) })
+  expect(d).toMatchObject({ pick: 0, by: 'own', sure: 0.7, recalled: 1, why: 'Blue is brighter.' })
+  expect(d).not.toHaveProperty('beside')
+  const none = await picks({ own: null, ownIn: 80, recalled: RECALLED(1) })
+  expect(none.d).toMatchObject({ pick: 1, by: 'the-model', beside: 16, why: 'The gate is white already.' })
 })
 it('it is there before recalling is, for who answers at once, and nothing changes once they have', async () => {
   const quick = await picks({ own: { pick: 1, sure: 0.7 }, recalled: RECALLED(0), answersAt: 15 })

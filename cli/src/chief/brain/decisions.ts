@@ -490,10 +490,12 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       const d = decisions.get(id)
       if (!d || !isOpen(d) || !isMine || d.call !== undefined || answering.has(id) || elsewhere.has(id)) return undefined
       const { spoken, yes, no, ...rest } = more
-      if (spoken === undefined || busy(id)) return save({ ...d, ...rest })
+      // One that is undefined is gone: what was beside the question, once a model of their own picks.
+      const all = Object.fromEntries(Object.entries({ ...d, ...rest }).filter(([, value]) => value !== undefined)) as unknown as Decision
+      if (spoken === undefined || busy(id)) return save(all)
       // Which option a yes takes goes with the question it answers.
-      const { yes: _, no: __, ...bare } = d
-      return save({ ...bare, ...rest, spoken, ...(yes !== undefined && { yes }), ...(no !== undefined && { no }) })
+      const { yes: _, no: __, ...bare } = all
+      return save({ ...bare, spoken, ...(yes !== undefined && { yes }), ...(no !== undefined && { no }) })
     },
     stands(id, until) {
       const d = decisions.get(id)

@@ -134,9 +134,12 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, trac
       if (proposed !== undefined) decisions.better(d.id, { proposed })
       const first = proposed === undefined ? [] : [proposed < 0 ? 'The agent itself proposes none of them.' : `The agent itself proposes ${named(proposed)}.`]
       const recalling = recall?.(asked, decisions.all(), until) ?? Promise.resolve(undefined)
-      // It fails below, where it is waited for.
-      recalling.catch(() => {})
-      const asking = own?.(asked, until), theirs = await asking
+      const asking = own?.(asked, until)
+      // A model of their own may take seconds, or give nothing in the end: what recalling picks stands until then. Where that fails it does so below.
+      let isWaited = asking !== undefined
+      recalling.then((found) => { if (found && isWaited && !signal.aborted) decisions.better(d.id, { pick: found.pick, why: found.pick === ofLooks.pick ? ofLooks.why : '', beside: found.beside }) }, () => {})
+      const theirs = await asking
+      isWaited = false
       if (theirs && !signal.aborted) {
         // The why is that of whoever picks the same: a model of theirs gives none.
         const ofLook_ = theirs.pick === ofLooks.pick ? ofLooks.why : ''
@@ -147,7 +150,7 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, trac
           `${why ? `Why: ${why}` : 'There is no why: a model of theirs gives none.'} They hear it only when they ask.`,
         ]
         // At once: who answers within seconds is told by it too, which of the two was right.
-        if (!decisions.better(d.id, { pick: theirs.pick, by: OWN, sure, why: ofLook_ })) return
+        if (!decisions.better(d.id, { pick: theirs.pick, by: OWN, sure, why: ofLook_, beside: undefined })) return
         show(theirs.pick, lines(ofLook_))
         const found = await recalling
         if (!found || signal.aborted || !decisions.better(d.id, { recalled: found.pick })) return
