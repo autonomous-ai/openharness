@@ -313,6 +313,16 @@ final class WebViewKeyboardTests: XCTestCase {
     XCTAssertTrue(rig.window.firstResponder === rig.input, "Flutter's input has the keyboard again")
   }
 
+  /// A menu or dialog Flutter draws over the page: the engine's hit test gives Flutter the press
+  /// there (it skips the page under Flutter's drawing), so the keyboard does not move to the page.
+  func testAPressOnFlutterDrawnOverThePageLeavesTheKeyboard() {
+    let rig = rig()
+    let menu = FlutterInput(frame: NSRect(x: 500, y: 100, width: 200, height: 200))
+    rig.window.contentView!.addSubview(menu)
+    press(rig, at: NSPoint(x: 600, y: 200))
+    XCTAssertFalse(pageHolds(rig), "the press was on the menu, not the page")
+  }
+
   func testAPressOnThePageThatHasTheKeyboardLeavesItThere() {
     let rig = rig()
     press(rig, at: NSPoint(x: 600, y: 200))
