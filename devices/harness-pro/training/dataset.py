@@ -22,7 +22,8 @@ ASKED = ("t", "kind", "question", "options", "facts", "spoken")
 ANSWERED = ("call", "words", "reason", "how", "until", "called", "sent", "outcome")
 # Names and numbers of the record, which say nothing of the decision, and Chief's own pick: a model shown the pick can
 # copy it, and once this model makes the pick it would be reading its own answers.
-LEFT_OUT = ("id", "on", "n", "w", "agent", "machine", "message", "saw", "also", "screen", "pick", "why", "by", "imported")
+LEFT_OUT = ("id", "on", "n", "w", "agent", "machine", "message", "saw", "also", "screen", "still", "yes", "no",
+            "pick", "why", "by", "beside", "imported")
 
 SYSTEM = (
     "You know one person well: how they decide, and what they always or never do. An agent that works for them needs a "
@@ -173,17 +174,22 @@ def known(question, past):
     return [one for one in past if one.at < moment(question.asked["t"])]
 
 
-def nearest(question, past, zone, count=16):
+def nearest(question, past, zone, count=16, letters=10_000):
     """The past calls most like it, the most like last: those of its kind before others, then by the words they share, where
-    one that few have counts for more."""
+    one that few have counts for more. As many as fit in `letters`, about 2,500 tokens: Chief's own pick is made with the
+    same ones (cli/src/chief/brain/recall.ts), and test_recall.py holds the two to each other."""
     held = {one.id: terms(one, zone) for one in past}
     common, mine = Counter(word for words in held.values() for word in words), terms(question, zone)
 
     def like(one):
-        shared = sum(log((1 + len(past)) / common[word]) for word in held[one.id] & mine)
+        # Rounded: words added up in another order must not put another call first.
+        shared = round(sum(log((1 + len(past)) / common[word]) for word in held[one.id] & mine), 6)
         return one.asked["kind"] == question.asked["kind"], shared, one.at
 
-    return sorted(past, key=like)[-count:]
+    found = sorted(past, key=like)[-count:]
+    while sum(len(told(one, zone)) + 1 for one in found) > letters:
+        found = found[1:]
+    return found
 
 
 def told(one, zone):

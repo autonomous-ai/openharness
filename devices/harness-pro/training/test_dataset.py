@@ -52,7 +52,7 @@ class NothingLeaks(unittest.TestCase):
             "sent": [{"agent": "canary", "ok": False, "reason": "canary"}], "outcome": "canary outcome", "pick": 1,
             "why": "canary why", "by": "canary", "agent": "canary", "machine": "canary", "message": 7,
             "also": [{"agent": "canary", "message": 1}], "screen": "canary", "until": "2026-12-19T01:00:00Z", "imported": True, "on": "canary", "n": 7,
-            "w": "2026-12-19T01:00:00Z", "saw": {"at": "canary", "digest": "canary"}, "a field of tomorrow": "canary",
+            "w": "2026-12-19T01:00:00Z", "saw": {"at": "canary", "text": "canary"}, "still": "canary", "yes": 1, "no": 0, "beside": 16, "a field of tomorrow": "canary",
         }
         self.assertEqual({*other} - {"a field of tomorrow"}, {*ANSWERED, *LEFT_OUT} - {"id"})
         [one], _ = reading([answered()])

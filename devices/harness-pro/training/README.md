@@ -67,9 +67,20 @@ They learn as much; SFT is the quicker one, and asks for no rate of its own.
 what they chose and said, the 16 most like it or all of them. A question is shown only what was answered before it was
 opened. `recall.py` asks Chief's own model on the relay; with `--here`, this computer's.
 
+## What they ask for with it
+
+`wants.py` learns what a person changes in what they take ("yes, but run the tests first"), as a sentence Chief can say when
+it brings the next one: "You usually ask for a test run first". The model names the things from their past words and reads
+each answer for them; code counts. The sentence is said only for a kind of question where it was so at least four times and
+in at least half of the calls before, and is then held against what the person said to the later ones, which nothing that
+chose it had seen. It prints sentences about the person: they are for that person, and for no log, commit or message.
+
 ## Comparing
 
 `sweep.py` holds one thing against another on every card at once: `sizes`, `methods`, `rates`, and `calls`, from how many
 on learning beats recalling. It does so on made-up people, with 200 calls held out of each; and `sizes` on a person's own,
 as their log stood at three earlier moments, which leaves the newest fifth to be judged by once. Beside each way stands how
 many calls only it had right, and how many only Chief's pick, with how often luck alone does as much (the exact sign test).
+
+Few calls prove little. Where one way is truly right 65% of the time and Chief's pick 47%, that test shows it (p under 0.05)
+on 26 calls 1 time in 4, on 51 half of the time, on 77 3 times in 4, and on 150 nearly always.

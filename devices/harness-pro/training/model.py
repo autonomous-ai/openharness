@@ -112,29 +112,48 @@ def load(base, adapter=None):
     return model.eval(), tokenizer
 
 
-def prompt(tokenizer, asked, zone, order=None, past=()):
+def as_text(tokenizer, asked):
     """The text up to the answer. Thinking is off: the answer is the next token."""
-    return tokenizer.apply_chat_template(messages(asked, zone, order, past), tokenize=False, add_generation_prompt=True, enable_thinking=False)
+    return tokenizer.apply_chat_template(asked, tokenize=False, add_generation_prompt=True, enable_thinking=False)
+
+
+def prompt(tokenizer, asked, zone, order=None):
+    return as_text(tokenizer, messages(asked, zone, order))
+
+
+def tokens(model, tokenizer, text):
+    return tokenizer(text, return_tensors="pt", add_special_tokens=False)["input_ids"].to(model.device)
 
 
 @torch.inference_mode()
-def answers(model, tokenizer, questions, zone, pasts=None):
-    """The option it finds likeliest for each question, with its own of `pasts` beside it. One at a time: padding would change
-    what it reads. The past calls are read once for the questions that follow with the same ones."""
+def likeliest(model, tokenizer, asked):
+    """`asked`: messages and how many letters there are to choose from. For each the place of the likeliest letter. One at a
+    time: padding would change what it reads. Past calls are read once for all that follow with the same ones."""
     letters = [tokenizer.convert_tokens_to_ids(letter) for letter in ascii_uppercase]
 
     def read(text, seen=None):
-        tokens = tokenizer(text, return_tensors="pt", add_special_tokens=False)["input_ids"].to(model.device)
-        return model(input_ids=tokens, cache=copy.deepcopy(seen), use_cache=True, logits_to_keep=1)
+        return model(input_ids=tokens(model, tokenizer, text), cache=copy.deepcopy(seen), use_cache=True, logits_to_keep=1)
 
-    chosen, shown, seen = [], None, None
-    for question, past in zip(questions, pasts or [()] * len(questions), strict=True):
-        before, now, asked = prompt(tokenizer, question.asked, zone, past=past).rpartition(NOW)
-        if past and [one.id for one in past] != shown:
-            shown, seen = [one.id for one in past], read(before + now).cache
-        likely = read(asked, seen if past else None).logits[0, -1]
-        chosen.append(int(likely[letters[: len(question.asked["options"])]].argmax()))
+    chosen, shown, seen = [], "", None
+    for said, count in asked:
+        past, now, question = as_text(tokenizer, said).rpartition(NOW)
+        if past != shown:
+            shown, seen = past, read(past + now).cache if past else None
+        chosen.append(int(read(question, seen).logits[0, -1][letters[:count]].argmax()))
     return chosen
+
+
+def answers(model, tokenizer, questions, zone):
+    """The option it finds likeliest for each question."""
+    return likeliest(model, tokenizer, [(messages(question.asked, zone), len(question.asked["options"])) for question in questions])
+
+
+@torch.inference_mode()
+def write(model, tokenizer, asked, room=600):
+    """A few lines, each word the likeliest."""
+    before = tokens(model, tokenizer, as_text(tokenizer, asked))
+    after = model.generate(input_ids=before, attention_mask=torch.ones_like(before), max_new_tokens=room, do_sample=False, pad_token_id=tokenizer.pad_token_id)
+    return tokenizer.decode(after[0, before.shape[1] :], skip_special_tokens=True)
 
 
 def main():

@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
+import ask
 import made_up
 import recall
 from dataset import NOW, known, messages, moment, moments, nearest, split, understood
@@ -71,19 +72,21 @@ class WhatIsShown(unittest.TestCase):
         """At each earlier moment what is shown comes from the older part, and the newest fifth of all from nowhere."""
         shown = []
 
-        def answer(questions, zone, pasts):
-            shown.extend((question, past) for question, past in zip(questions, pasts))
-            return [0 for _ in questions]
+        def beside(way, question, older, zone):
+            shown.append((question, past := real(way, question, older, zone)))
+            return past
 
-        with contextlib.redirect_stderr(io.StringIO()):
-            held, picks = recall.recall(moments(self.questions), ZONE, answer)
+        real = recall.beside
+        model = mock.Mock(choose=lambda asked: [0 for _ in asked])
+        with contextlib.redirect_stderr(io.StringIO()), mock.patch.object(recall, "beside", beside):
+            held, picks = recall.recall(moments(self.questions), ZONE, model)
         newest = {question.id for question in self.held}
         self.assertFalse(newest & {question.id for question in held})
-        for question, past in shown:
-            self.assertFalse(newest & {one.id for one in past})
+        self.assertGreater(sum(len(past) for _, past in shown), 1000)
         for older, part in moments(self.questions):
             judged = {question.id for question in part}
             for question, past in shown:
+                self.assertFalse(newest & {one.id for one in past})
                 if question.id in judged:
                     self.assertFalse(judged & {one.id for one in past})
         self.assertEqual({len(chosen) for chosen in picks.values()}, {len(held)})
@@ -117,7 +120,7 @@ class TheRelay(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.key = Path(folder.name, "pro-relay.key")
         self.write(url=f"http://127.0.0.1:{server.server_port}/", key="the-secret-key")
-        for what, name, value in ((recall, "KEY", self.key), (recall.time, "sleep", mock.Mock())):
+        for what, name, value in ((ask, "KEY", self.key), (ask.time, "sleep", mock.Mock())):
             patch = mock.patch.object(what, name, value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -126,47 +129,49 @@ class TheRelay(unittest.TestCase):
         self.key.write_text(json.dumps(told))
         os.chmod(self.key, mode)
 
-    def test_it_is_asked_as_chief_asks_it(self):
+    def question(self):
         [question] = person(1)
-        self.assertEqual(recall.by_relay(recall.relay(), [question], ZONE, [()]), [1])
-        self.assertEqual(len(self.asked), recall.THOUGHTS)
+        return messages(question.asked, ZONE), len(question.asked["options"])
+
+    def test_it_is_asked_as_chief_asks_it(self):
+        self.assertEqual(ask.Relay().choose([self.question()]), [1])
+        self.assertEqual(len(self.asked), ask.THOUGHTS)
         path, headers, body = self.asked[0]
         self.assertEqual((path, headers["x-api-key"], body["model"]), ("/qwen/v1/messages", "the-secret-key", "qwen/qwen4-35b-a3b"))
-        self.assertEqual(body["thinking"], {"type": "enabled", "budget_tokens": recall.THINKING})
-        self.assertGreater(body["max_tokens"], recall.THINKING)
+        self.assertEqual(headers["user-agent"], "harness-chief", "the relay refuses Python's own name")
+        self.assertEqual(body["thinking"], {"type": "enabled", "budget_tokens": ask.THINKING})
+        self.assertGreater(body["max_tokens"], ask.THINKING)
         self.assertEqual([message["role"] for message in body["messages"]], ["user"])
 
     def test_what_most_of_the_thoughts_say_is_the_pick(self):
-        [question] = person(1)
-        ask = recall.relay()
         for said, pick in ((["A", "B", "B"], 1), (["I cannot say", "A", "A"], 0), (["I cannot say"] * 3, None)):
             self.answers = [(200, text) for text in said]
-            with mock.patch.object(recall, "AT_ONCE", 1):
-                self.assertEqual(recall.by_relay(ask, [question], ZONE, [()]), [pick])
+            with mock.patch.object(ask, "AT_ONCE", 1):
+                self.assertEqual(ask.Relay().choose([self.question()]), [pick])
 
     def test_a_busy_relay_is_asked_again_and_one_that_refuses_is_not(self):
-        ask = recall.relay()
+        said, _ = self.question()
         self.answers = [(429, ""), (529, ""), (200, "B")]
-        self.assertEqual(ask(messages(person(1)[0].asked, ZONE)), "B")
+        self.assertEqual(ask.Relay().write(said), "B")
         self.answers, before = [(401, "")], len(self.asked)
         with self.assertRaises(SystemExit) as stopped:
-            ask(messages(person(1)[0].asked, ZONE))
+            ask.Relay().write(said)
         self.assertEqual((str(stopped.exception), len(self.asked)), ("Chief's model gave no answer: it answered 401", before + 1))
 
     def test_no_error_tells_the_key_or_the_address(self):
         self.write(url="http://127.0.0.1:1", key="the-secret-key")
         with self.assertRaises(SystemExit) as stopped:
-            recall.relay()(messages(person(1)[0].asked, ZONE))
+            ask.Relay().write(self.question()[0])
         self.assertNotRegex(str(stopped.exception), "secret|127")
         for told, mode in (({"key": "k"}, 0o600), ({"key": "k", "url": "http://elsewhere"}, 0o600), ({"key": "k", "url": "https://it"}, 0o644)):
             self.write(mode, **told)
             with self.assertRaises(SystemExit) as stopped:
-                recall.relay()
+                ask.Relay()
             self.assertIn("chmod 600", str(stopped.exception))
 
     def test_a_letter_is_an_answer_and_a_word_is_not(self):
         for text, option in (("B", 1), (" **B**\n", 1), ("Answer: B", 1), ("They would choose option C.", 2), ("A person like this waits", None), ("D", None), ("", None), ("Yes", None)):
-            self.assertEqual(recall.letter(text, 3), option, text)
+            self.assertEqual(ask.letter(text, 3), option, text)
 
 
 if __name__ == "__main__":
