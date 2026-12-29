@@ -2283,3 +2283,29 @@ it.each(['See you tomorrow.', 'See you on Monday.', 'Mai gặp nhé.'])('"%s" is
   await say(words)
   expect([asked, devices.clips.at(-1)!.ends]).toEqual([[], true])
 })
+
+// Heard as one hears it, in both languages (2026-12-30): the first got "I have not seen anything about that.", and so did the others.
+describe('small words after an answer', () => {
+  const answered = async (words: string, says: string): Promise<void> => {
+    talk.line({ touch: 'talk' }); await pass(50)
+    mind = () => `<say>[calm] ${says}</say>`
+    await say(words)
+    asked.length = 0
+  }
+  it.each([['how is Docs?', 'Docs is done with it.', 'Got it, bye.'], ['how is Docs?', 'I have not seen anything about that.', "I'm good, thanks. Bye."], ['Docs sao rồi?', 'Chưa thấy ai nhắc chuyện đó.', 'Cảm ơn em, chào nhé.'], ['Docs sao rồi?', 'Docs viết xong rồi.', 'Cảm ơn, chào nhé.']])('"%s" "%s" "%s" ends the talk', async (words, says, bye) => {
+    await answered(words, says)
+    expect(await say(bye)).not.toBe('')
+    expect(devices.clips.at(-1)).toHaveProperty('ends', true)
+    expect(asked).toEqual([])
+  })
+  it.each([['how is Docs?', 'Docs is done with it.', 'Understood.'], ['how is Docs?', 'Docs is done with it.', 'I heard you.'], ['how is Docs?', 'Docs is done with it.', 'Okay, noted.'], ['Docs sao rồi?', 'Docs viết xong rồi.', 'Nghe rồi.'], ['Docs sao rồi?', 'Docs viết xong rồi.', 'Ok hiểu rồi.']])('"%s" "%s" "%s" is heard, and nothing is said to it', async (words, says, note) => {
+    await answered(words, says)
+    expect(await say(note)).toBe('')
+    expect(asked).toEqual([])
+  })
+  it.each([['how is Docs?', 'Docs is done with it.', 'Can you say that again slowly?'], ['how is Docs?', 'Docs is done with it.', 'Once more, please.'], ['Docs sao rồi?', 'Docs viết xong rồi.', 'Nói lại xem nào.'], ['Docs sao rồi?', 'Docs viết xong rồi.', 'Nhắc lại đi em.']])('"%s" "%s" "%s" has that said again', async (words, says, again) => {
+    await answered(words, says)
+    expect(await say(again)).toBe(says)
+    expect(asked).toEqual([])
+  })
+})
