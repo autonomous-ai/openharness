@@ -194,8 +194,8 @@ class ReleaseDownloadTests(unittest.TestCase):
                 for text in reads:
                     self.assertIn(text, later)
         # The one job that reads its folder from the job's own environment.
-        self.assertIn("      HARNESS_PROCESS_IMAGES_ARTIFACT: ${{ github.workspace }}/.process-images/process-images.json\n",
-                      header(jobs((WORKFLOWS / "release.yml").read_text())["build-cli"]))
+        self.assertIn("      HARNESS_PROCESS_IMAGES_ARTIFACT: ${{ github.workspace }}/.process-images/process-images.json",
+                      header(jobs((WORKFLOWS / "release.yml").read_text())["build-cli"]).splitlines())
 
     def test_a_macos_only_harness_device_release_finds_its_one_artifact_in_the_same_folder(self):
         self.assertEqual(landed(WORKFLOWS / "release-device.yml", "publish", "macos"),
