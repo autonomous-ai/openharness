@@ -7,7 +7,7 @@
 
 Emits ht_pro_24, ht_pro_32, ht_pro_42 and ht_pro_56 (ht_pro_font_t, see main/display/pro_font_type.h).
 The default font is the system sans on macOS when present, else the bundled Liberation Sans.
-Also emits the Pets faces (ph_sb_*, ph_rg_*, ph_mono_*, ph_num_*, ph_bd_*) from the committed Inter / JetBrains Mono TTFs in
+Also emits the Pets faces (ph_sb_*, ph_rg_*, ph_mono_*, ph_bd_*) from the committed Inter / JetBrains Mono TTFs in
 fonts/, whatever --font says: full coverage, plus the CONSOLE_EXTRA marks appended after the Vietnamese entries (and a
 face's FACE_EXTRA marks after them).
 With --max it emits only the Harness Max's faces (MAX_FACES, declared in the Max's main/app/max_fonts.h), from fonts/
@@ -36,22 +36,15 @@ VIETNAMESE = list(range(0x1ea0, 0x1efa)) + [0x102, 0x103, 0x110, 0x111, 0x128, 0
 # Pets faces: (symbol, font file, size). Extras follow the Vietnamese entries; each face lists its own extras in its extras table (ht_pro_font_t.extras), which pro_canvas.c searches.
 # Pets glyphs are cropped to their inked rows (ht_pro_glyph_t top/rows). A mark the face lacks gets a copy of '?', so it never draws as an empty box.
 FONTS = ROOT / 'fonts'
-CONSOLE = [('ph_sb_48', 'Inter-SemiBold.ttf', 48), ('ph_sb_40', 'Inter-SemiBold.ttf', 40), ('ph_sb_34', 'Inter-SemiBold.ttf', 34),
+CONSOLE = [('ph_sb_48', 'Inter-SemiBold.ttf', 48),
+           ('ph_sb_40', 'Inter-SemiBold.ttf', 40),   # a decision's topic
+           ('ph_sb_34', 'Inter-SemiBold.ttf', 34), ('ph_sb_32', 'Inter-SemiBold.ttf', 32),
            ('ph_sb_26', 'Inter-SemiBold.ttf', 26), ('ph_sb_22', 'Inter-SemiBold.ttf', 22),
-           ('ph_rg_24', 'Inter-Regular.ttf', 24), ('ph_mono_26', 'JetBrainsMono-Medium.ttf', 26),
-           ('ph_mono_18', 'JetBrainsMono-Medium.ttf', 18),
-           ('ph_sb_32', 'Inter-SemiBold.ttf', 32), ('ph_rg_36', 'Inter-Regular.ttf', 36),
+           ('ph_rg_24', 'Inter-Regular.ttf', 24), ('ph_rg_36', 'Inter-Regular.ttf', 36),
            ('ph_mono_22', 'JetBrainsMono-Medium.ttf', 22),
-           ('ph_rg_28', 'Inter-Regular.ttf', 28),   # the notice toast's message
-           # Home's agent count on a cover card: digits only, 230 px (the cover cards' numerals); SemiBold plus a stroke stands in for the mockup's ExtraBold
-           ('ph_num_230', 'Inter-SemiBold.ttf', 230),
-           # The round dial's wordmark, larger: Home with no tabs draws "Harness"; the Update ring its percent (Inter Bold 84, only those glyphs)
-           ('ph_bd_84', 'Inter-Bold.ttf', 84)]
-CONSOLE_STROKE = {'ph_num_230': 3}   # at the 2x supersample
+           ('ph_bd_84', 'Inter-Bold.ttf', 84)]   # the Update ring's percent
 # Faces that draw a known set of characters keep only those (the font total cap is 900 KB).
-# ph_sb_48 draws "Notices", the Update ring's "%" and "Harness" title.
-CONSOLE_CUT = {'ph_sb_48': '0123456789.-+_% abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\u2026',
-               'ph_num_230': '0123456789:',   # Home's counts, and the rest screen's clock (#5465)
+CONSOLE_CUT = {'ph_sb_48': '0123456789.-+_% abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\u2026',   # the Update ring's "%" and title
                'ph_bd_84': 'Harness0123456789'}
 CONSOLE_EXTRA = [0x2026, 0x2192, 0x2191, 0x2193, 0x2190, 0x21e2, 0x25b2, 0x25c6, 0x2713]
 # A card's text may hold the marks the round draws (cli/src/cable/roundGlyphs.ts): dashes, curly quotes, the bullet, the
@@ -100,7 +93,7 @@ def has_glyph(f, cp):
     return bytes(f.getmask(chr(cp))) != bytes(f.getmask(chr(0x10fffe)))
 
 
-def bake(font_path, size, sparse_chars=None, extras=(), crop=False, stroke=0, mark_font=None):
+def bake(font_path, size, sparse_chars=None, extras=(), crop=False, mark_font=None):
     height = math.ceil(size * 1.375)
     # 2x supersampling. The basic layout on every machine: Pillow picks Raqm where it finds libfribidi, and Raqm's unhinted
     # advances would give the same face other widths, so text would wrap differently by where the firmware was built.
@@ -123,7 +116,7 @@ def bake(font_path, size, sparse_chars=None, extras=(), crop=False, stroke=0, ma
             _, top, _, bottom = f.getbbox(ch, anchor='ls')
             assert bottom - top <= height * 2 - 2, 'U+%04X does not fit' % cp
             baseline = max(1 - top, min(baseline, height * 2 - bottom - 1))
-        ImageDraw.Draw(im).text((2, baseline), ch, font=g, fill=255, anchor='ls', stroke_width=stroke, stroke_fill=255)
+        ImageDraw.Draw(im).text((2, baseline), ch, font=g, fill=255, anchor='ls')
         im = im.resize((width, height), Image.Resampling.LANCZOS)
         a = [min(15, (v + 8) // 17) for v in im.tobytes()]
         top = rows = 0
@@ -204,7 +197,7 @@ def main():
             emit(source, f'ht_pro_{size}', height, data, glyphs)
         for name, ttf, size in CONSOLE:
             extras = CONSOLE_EXTRA + FACE_EXTRA.get(name, [])
-            emit(source, name, *bake(FONTS / ttf, size, sparse_chars=CONSOLE_CUT.get(name, ''), extras=extras, crop=True, stroke=CONSOLE_STROKE.get(name, 0)), extras)
+            emit(source, name, *bake(FONTS / ttf, size, sparse_chars=CONSOLE_CUT.get(name, ''), extras=extras, crop=True), extras)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(''.join(source))
 

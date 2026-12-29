@@ -215,6 +215,7 @@ static bool build(const char *screen, uint32_t *now, bool relative)
         if (!a) return false;
         N.screen = POD_LIVE;
         snprintf(N.agent, sizeof N.agent, "%s", id);
+        does(screen);
         if (has(screen, ":offline")) a->state = POD_OFFLINE;
         if (has(screen, ":long"))
             snprintf(a->name, sizeof a->name, "%.*s", CABLE_NAME_MAX - 1, "marketing-site-redesign-with-a-long-name");

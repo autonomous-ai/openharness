@@ -24,7 +24,7 @@ static struct pod_chief *const C = &M.chief;
 static void render(uint32_t now)
 {
     ht_scene_clear(&S, 0);
-    pod_render(&F, &N, &M, now);
+    ph_render(&F, &N, &M, now);
     CHECK(S.count <= HT_RUNS && F.hit_count <= sizeof F.hits / sizeof F.hits[0]);
     for (int i = 0; i < F.hit_count; i++) {
         const pod_hit_t *h = &F.hits[i];
@@ -45,34 +45,77 @@ static bool drawn(const char *t)
 static void fresh(void)
 {
     pod_model_reset(&M);
-    pod_nav_init(&N);
+    memset(&N, 0, sizeof N);
+    N.screen = POD_LIGHT;
     pod_model_link(&M, true);
-    N.stack[0].scroll = POD_HOME_WORKING;
 }
 
-// The light in every state it has, at every moment of its movement: no word on it, the whole middle for a finger, a small
-// light for each further decision, and never more than five of them.
+// Chief's light in every state it has, at every moment of its movement: no word on it, and the whole middle for a finger. On
+// the two screens beside it the same light is small, at the top, and shows no word either.
 static void the_light_has_no_words(void)
 {
+    static const pod_screen_t screens[] = {POD_LIGHT, POD_DECISIONS, POD_LIVE};
     for (int state = 0; state < 128; state++) {
-        for (int waiting = 0; waiting < 8; waiting += waiting < 2 ? 1 : 5) {
+        for (int k = 0; k < 9; k++) {
             fresh();
+            N.screen = screens[k % 3];
             C->ready = !(state & 1); C->quiet = state & 2; C->recording = state & 4; C->thinking = state & 8; C->speaking = state & 16;
             C->sent_at = state & 32 ? NOW - 300 : 0;
             C->refused_at = state & 64 ? NOW - 100 : 0;
-            C->waiting = (uint8_t)waiting;
+            C->waiting = (uint8_t)(k / 3 * 7);
             F.mic_level = state % 5; F.speech_level = state % 101;
             for (uint32_t t = 0; t < 2000; t += 331) {
                 render(NOW + t);
                 CHECK(texts() == 0);
-                int middle = 0, small = 0;
-                for (int i = 0; i < F.hit_count; i++) {
-                    CHECK(F.hits[i].action == POD_A_CHIEF);
-                    if (F.hits[i].arg >= CHIEF_MORE) small++; else middle++;
-                }
-                CHECK(middle == C->ready && small <= CHIEF_MORE_MAX);
-                const bool rests = C->ready && !C->recording && !C->thinking && !C->speaking && !(C->sent_at && NOW + t - C->sent_at < CHIEF_SENT_MS);
-                CHECK(small == (!rests || waiting < 2 ? 0 : waiting - 1 > CHIEF_MORE_MAX ? CHIEF_MORE_MAX : waiting - 1));
+                int lights = 0;
+                for (int i = 0; i < F.hit_count; i++) lights += F.hits[i].action == POD_A_CHIEF;
+                CHECK(lights == (N.screen == POD_LIGHT ? C->ready : 1));
+                if (N.screen == POD_LIGHT) CHECK(F.hit_count == lights);
+            }
+        }
+    }
+}
+
+// DECISIONS, wherever it is scrolled and whatever slides: a row's words stay inside it, a touch is on what is in sight, no
+// more of them than places, and how many are below is said.
+static void decisions_keep_to_their_rows(void)
+{
+    static const char *const words[] = {"Camera prices", "OK?", "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", ("\xc4\x90\xe1\xba\xb7t ph\xc3\xb2ng kh\xc3\xa1" "ch s\xe1\xba\xa1n"), ""};
+    static decision_t list[DEC_MAX];
+    for (int n = 0; n <= DEC_MAX; n += n < 7 ? 1 : 14) {
+        for (int i = 0; i < n; i++) {
+            memset(&list[i], 0, sizeof list[i]);
+            snprintf(list[i].id, sizeof list[i].id, "d%d", i);
+            snprintf(list[i].topic, sizeof list[i].topic, "%s", words[i % 5]);
+            snprintf(list[i].agent, sizeof list[i].agent, "%s", words[(i + 2) % 5]);
+            list[i].urgent = i % 3 == 0;
+        }
+        fresh();
+        N.screen = POD_DECISIONS;
+        C->ready = true;
+        decisions_t *l = &M.decisions;
+        decisions_set(l, list, n);
+        (void)decisions_step(l, (decisions_eye_t){0}, NOW);
+        CHECK(l->rows == n);
+        for (int offset = 0; offset <= decisions_max(l); offset += 21) {
+            l->offset = offset;
+            if (offset % 63 == 0 && n > 2) { decisions_light(l, "d1"); l->row[2].green_ms = NOW - 100; }
+            render(NOW);
+            int rows = 0;
+            for (int i = 0; i < F.hit_count; i++) {
+                if (F.hits[i].action != POD_A_DECISION) continue;
+                rows++;
+                CHECK(F.hits[i].x == 24 && F.hits[i].w == 672 && F.hits[i].y >= POD_LIVE_TOP);
+                for (int k = 0; k < i; k++) CHECK(F.hits[k].action != POD_A_DECISION || F.hits[k].y + F.hits[k].h <= F.hits[i].y);
+            }
+            CHECK(rows <= DEC_ROWS + 1 && (n < 1 || rows >= 1 || n == 3));
+            char more[16];
+            const int below = decisions_max(l) - offset;
+            snprintf(more, sizeof more, "%d more", (below + DEC_PITCH / 2) / DEC_PITCH + 1);
+            CHECK(below <= 0 || drawn(more));
+            for (int i = 0; i < S.count; i++) {
+                const ht_run_t *r = &S.runs[i];
+                if (r->pro_kind == K_TEXT) CHECK(r->x >= 24 + 20 && r->x + ht_pro_width(r->pro_font, r->text) <= POD_W - 24 - 20);
             }
         }
     }
@@ -125,7 +168,7 @@ static void live_keeps_to_its_tiles(void)
     for (unsigned k = 0; k < sizeof crowd / sizeof crowd[0]; k++) {
         for (int cols = 1; cols <= 3; cols++) {
             fresh();
-            C->team = true;
+            N.screen = POD_LIVE;
             people(crowd[k]);
             N.live_cols = (uint8_t)cols;
             const int limit = pod_live_max(&N, pod_members(&N, &M, NULL)), step = pod_live_step(cols);
@@ -177,7 +220,7 @@ static void a_note_is_its_tiles(void)
 {
     for (int cols = 1; cols <= 3; cols++) {
         fresh();
-        C->team = true;
+        N.screen = POD_LIVE;
         people(9);
         N.live_cols = (uint8_t)cols;
         snprintf(C->direct, sizeof C->direct, "a0");
@@ -208,14 +251,15 @@ static void a_closer_look_ends_before_its_edge(void)
         for (unsigned k = 0; k < sizeof words / sizeof words[0]; k++) {
             for (int what = 0; what < 3; what++) {   // asking, doing, done
                 fresh();
-                C->team = true;
+                N.screen = POD_LIVE;
                 pod_model_agent(&M, "a", NAMES[n], "claude", "Mac");
                 if (what == 0) pod_model_question(&M, "a", words[k]);
                 if (what == 1) { pod_model_turn(&M, "a", "started", "", 0, 1000); pod_model_turn(&M, "a", "activity", words[k], 3, 1000); }
                 if (what == 2) pod_model_recap(&M, "a", words[k], false);
-                CHECK(pod_nav_follow(&N, &M, "a", NOW));
+                snprintf(N.agent, sizeof N.agent, "a");
                 render(NOW);
-                CHECK(F.hit_count == 1 && F.hits[0].action == POD_A_FOLLOW && F.hits[0].w == POD_W && F.hits[0].h == POD_W && !strcmp(F.hits[0].id, "a"));
+                CHECK(F.hit_count == 2 && F.hits[0].action == POD_A_FOLLOW && F.hits[0].w == POD_W && F.hits[0].h == POD_W && !strcmp(F.hits[0].id, "a"));
+                CHECK(F.hits[1].action == POD_A_CHIEF && F.hits[1].y == 0 && F.hits[1].x + F.hits[1].w == POD_W);   // his light, as on the grid
                 int lines = 0;
                 for (int i = 0; i < S.count; i++) {
                     const ht_run_t *r = &S.runs[i];
@@ -247,6 +291,7 @@ static void the_update_screen_fits(void)
 int main(void)
 {
     the_light_has_no_words();
+    decisions_keep_to_their_rows();
     live_keeps_to_its_tiles();
     a_note_is_its_tiles();
     a_closer_look_ends_before_its_edge();

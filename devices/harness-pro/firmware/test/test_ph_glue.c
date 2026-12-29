@@ -1,6 +1,6 @@
 // Live under a finger, through pod_glue.c alone: the grid, the strip of names, the size of its tiles, a closer look, and what
-// holds still meanwhile. And the roster at its cap, as the glue feeds it. No app, no cable and no clock but `now`: Chief's
-// light and everything that is sent are test_pro_sim.sh's and test_pro_app.py's.
+// holds still meanwhile. And the roster at its cap, as the glue feeds it. No app, no cable and no clock but `now`: the talk
+// with Chief, DECISIONS and everything that is sent are test_pro_sim.sh's.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,7 +18,14 @@ static struct pod_chief *const C = &U.model.chief;
 
 static void fresh(void) { memset(&U, 0, sizeof U); pod_ui_init(&U); now = 10000; }
 static void render(void) { ht_scene_clear(&S, 0); pod_ui_render(&U, &S, now); }
-static pod_out_t touch(bool down, int x, int y) { now += 16; return pod_ui_touch(&U, down, x, y, now, NULL); }
+static pod_out_t asked(void)   // what was asked of the app; what is said to Chief's computer is not looked at
+{
+    pod_out_t o[8];
+    const int n = pod_ui_take_outs(&U, o, 8);
+    for (int i = 0; i < n; i++) if (o[i].fx != POD_FX_CHIEF) return o[i];
+    return (pod_out_t){0};
+}
+static pod_out_t touch(bool down, int x, int y) { bool changed; now += 16; pod_ui_touch(&U, down, x, y, now, &changed); return asked(); }
 static pod_out_t tap(int x, int y) { (void)touch(true, x, y); const pod_out_t o = touch(false, x, y); render(); return o; }
 static pod_out_t hold(int x, int y) { (void)touch(true, x, y); now += 600; const pod_out_t o = touch(false, x, y); render(); return o; }
 static pod_out_t drag(int x0, int y0, int x1, int y1)
@@ -139,6 +146,15 @@ static void the_names_slide(void)
     CHECK(U.nav.filters_x == end);
     (void)tap_on(POD_A_OPEN_TAB, "t11");
     CHECK(!strcmp(U.nav.team_id, "t11"));
+    // One that is cut at the edge comes into sight as it is chosen.
+    for (int i = 0; i < 4; i++) (void)drag(100, 40, 719, 40);
+    const pod_hit_t *cut = NULL;
+    for (int i = 0; i < U.frame.hit_count; i++) if (U.frame.hits[i].action == POD_A_OPEN_TAB && U.frame.hits[i].arg > 0) cut = &U.frame.hits[i];
+    if (cut) {
+        const int hidden = cut->arg;
+        (void)tap(cut->x + 8, 40);
+        CHECK(U.nav.filters_x == hidden);
+    }
     for (int i = 0; i < 4; i++) (void)drag(100, 40, 719, 40);
     CHECK(U.nav.filters_x == 0 && on("live") && !U.nav.live_y);
     (void)drag(100, 400, 600, 400);   // on the grid it is the way back to the light
@@ -177,8 +193,7 @@ static void tiles_hold_still_under_a_finger(void)
     CHECK(touch(false, x, y).fx == POD_FX_VOICE_BEGIN && C->recording);   // the tile it was put on
     render();
     CHECK(!strcmp(first_tile(), "a00"));
-    pod_ui_talk_over(&U);
-    C->sent_until = now + 1000;
+    pod_ui_note_over(&U, true, now);
     render();
     CHECK(!strcmp(first_tile(), "a00"));
     C->sent_until = 0;
@@ -225,35 +240,73 @@ static void a_note_and_its_stroke(void)
     CHECK(drag(360, 600, 360, 480).fx == POD_FX_NONE && C->sending);     // it is on its way
 }
 
-// A tile whose agent waits for the person: Chief tells it, on the light. Held, or with no Chief there, a closer look.
+// A tile is always its agent's, also when the agent waits for the person: a tap is a note to it, a hold a closer look.
 static void a_waiting_tile(void)
 {
     ht_need_t need = {.kind = HT_NEED_CARD, .act = HT_NEED_VOICE};
     snprintf(need.id, sizeof need.id, "n1"); snprintf(need.agent, sizeof need.agent, "a03"); snprintf(need.text, sizeof need.text, "Ship it?");
-    for (int way = 0; way < 3; way++) {   // 0 tapped with Chief, 1 held with him, 2 tapped without
+    for (int way = 0; way < 4; way++) {   // tapped or held, with Chief and without
         live(6, 1);
-        C->ready = way < 2;
+        C->ready = way & 1;
         pod_ui_needs_on(&U, true);
         (void)pod_ui_needs(&U, &need, 1, now);
         render();
-        CHECK(hit(POD_A_NEED, "n1") && !hit(POD_A_FOLLOW, "a03"));
-        const pod_hit_t *h = hit(POD_A_NEED, "n1");
-        const pod_out_t o = way == 1 ? hold(h->x + 40, h->y + 40) : tap(h->x + 40, h->y + 40);
-        CHECK(o.fx == POD_FX_NONE);
-        if (way) CHECK(on("agent") && !U.chief_op);
-        else CHECK(on("chief") && C->thinking && !strcmp(U.chief_op, "next") && !U.chief_id && !strcmp(U.chief_agent, "a03"));
+        now += POD_SAW_MS;
+        CHECK(!strcmp(first_tile(), "a03"));
+        const pod_hit_t *h = hit(POD_A_FOLLOW, "a03");
+        const pod_out_t o = way & 2 ? hold(h->x + 40, h->y + 40) : tap(h->x + 40, h->y + 40);
+        CHECK(!strcmp(o.agent, "a03") && o.fx == (way & 2 ? POD_FX_AGENT_OPEN : POD_FX_VOICE_BEGIN));
+        CHECK(on(way & 2 ? "agent" : "live") && !C->talk && !C->thinking);
     }
-    // It went while the finger was down: the tap is for nobody.
+}
+
+// The tiles change places by themselves as a finger comes down: it is for the one it saw, unless that one is gone.
+static void a_tap_is_for_the_tile_they_saw(void)
+{
+    for (int late = 0; late <= 1; late++) {
+        live(6, 1);
+        const pod_hit_t *h = hit(POD_A_FOLLOW, "a00");
+        const int x = h->x + 40, y = h->y + 40;
+        pod_ui_question(&U, "a05", "Which branch?");
+        render();
+        CHECK(!strcmp(first_tile(), "a05"));
+        now += late ? POD_SAW_MS : POD_SAW_MS - 40;
+        const pod_out_t o = tap(x, y);
+        CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, late ? "a05" : "a00"));
+    }
     live(6, 1);
-    C->ready = true;
-    pod_ui_needs_on(&U, true);
-    (void)pod_ui_needs(&U, &need, 1, now);
-    render();
-    const pod_hit_t *h = hit(POD_A_NEED, "n1");
+    const pod_hit_t *h = hit(POD_A_FOLLOW, "a00");
     const int x = h->x + 40, y = h->y + 40;
-    (void)touch(true, x, y);
-    (void)pod_ui_needs(&U, NULL, 0, now);
-    CHECK(touch(false, x, y).fx == POD_FX_NONE && on("live") && !U.chief_op);
+    static const pod_roster_row_t rest[] = {{"a01", "a01", "codex", "mac", NULL, 0}, {"a02", "a02", "claude", "mac", NULL, 0}};
+    pod_ui_roster(&U, rest, 2);
+    render();
+    CHECK(tap(x, y).fx == POD_FX_NONE && !C->recording);
+}
+
+// An open note is always where the person sees it. Its agent leaves, or its computer goes: it ends. Only its tile goes, as the
+// agent is in another tab now: it goes on in the closer look.
+static void a_note_stays_in_sight(void)
+{
+    static const pod_roster_row_t rows[] = {{"a01", "a01", "codex", "mac", NULL, 0}, {"a05", "a05", "codex", "mac", NULL, 0}};
+    for (int way = 0; way < 3; way++) {
+        live(6, 2);
+        if (way == 2) (void)tap_on(POD_A_OPEN_TAB, "t1");
+        CHECK(tap_on(POD_A_FOLLOW, "a05").fx == POD_FX_VOICE_BEGIN);
+        if (way == 0) feed(5, 2);
+        if (way == 1) { ((pod_agent_t *)pod_model_find(&U.model, "a05"))->state = POD_OFFLINE; pod_ui_question_close(&U, "a01"); }
+        if (way == 2) {   // t1 has a01 alone
+            cable_swarm_t sw[2] = {{.agents = 1, .panes = 1}, {.agents = 1, .panes = 1}};
+            static cable_swarm_members_t m;
+            snprintf(sw[0].id, sizeof sw[0].id, "t0"); snprintf(sw[1].id, sizeof sw[1].id, "t1");
+            memset(&m, 0, sizeof m);
+            m.count[0] = m.count[1] = 1; snprintf(m.id[0][0], ID_MAX, "a05"); snprintf(m.id[1][0], ID_MAX, "a01");
+            pod_ui_roster(&U, rows, 2);
+            pod_ui_swarms(&U, sw, 2, &m, "t0", NULL, 0);
+        }
+        const pod_out_t o = asked();
+        if (way == 2) CHECK(o.fx == POD_FX_NONE && C->recording && on("agent") && !strcmp(U.nav.agent, "a05"));
+        else CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a05") && !C->recording);
+    }
 }
 
 // The page or its agent goes from under the finger: the rest of the contact is for nobody.
@@ -275,7 +328,7 @@ static void a_contact_is_its_pages(void)
     render();
     h = hit(POD_A_FOLLOW, "a02");
     (void)touch(true, h->x + 40, h->y + 40);
-    (void)pod_ui_link(&U, false);
+    pod_ui_link(&U, false);
     CHECK(touch(false, h->x + 40, h->y + 40).fx == POD_FX_NONE && !C->recording);
 }
 
@@ -403,6 +456,8 @@ int main(void)
     a_closer_look_and_out();
     a_note_and_its_stroke();
     a_waiting_tile();
+    a_tap_is_for_the_tile_they_saw();
+    a_note_stays_in_sight();
     a_contact_is_its_pages();
     what_wakes_the_glass();
     roster_rows_carry_host_and_caps();

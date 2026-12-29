@@ -8,7 +8,7 @@
 typedef struct { uint32_t offset; uint8_t width, advance, top, rows; } ht_pro_glyph_t;
 struct ht_pro_font {
     uint16_t first, last;
-    uint16_t height;      // the cell's height (ph_num_230's is 317)
+    uint16_t height;      // the cell's height
     uint16_t glyph_count; // includes the Vietnamese entries after Latin-1
     const ht_pro_glyph_t *glyphs;
     const uint8_t *alpha;
@@ -21,7 +21,5 @@ typedef struct ht_pro_font ht_pro_font_t;
 
 extern const ht_pro_font_t ht_pro_24, ht_pro_32, ht_pro_42, ht_pro_56;
 // Pets: Inter SemiBold / Medium / Regular and JetBrains Mono Medium, always from fonts/ (see scripts/gen_fonts.py).
-extern const ht_pro_font_t ph_sb_48, ph_sb_40, ph_sb_34, ph_sb_26, ph_sb_22, ph_rg_24,
-                           ph_mono_26, ph_mono_18, ph_sb_32, ph_rg_36, ph_mono_22, ph_rg_28,
-                           ph_num_230,   // digits only (Home's counts)
-                           ph_bd_84;     // "Harness" only (the wordmark)
+extern const ht_pro_font_t ph_sb_48, ph_sb_40, ph_sb_34, ph_sb_32, ph_sb_26, ph_sb_22, ph_rg_36, ph_rg_24, ph_mono_22,
+                           ph_bd_84;     // digits and "Harness" only (the update)

@@ -2,21 +2,22 @@
 
 #include <string.h>
 
+static int listed(const decisions_t *l, const char *id)
+{
+    for (int i = 0; i < l->count; i++) if (!strcmp(l->list[i].id, id)) return i;
+    return -1;
+}
+
 void decisions_set(decisions_t *l, const decision_t *list, int count)
 {
-    l->count = (uint8_t)(count < 0 ? 0 : count > DEC_MAX ? DEC_MAX : count);
-    memcpy(l->list, list, l->count * sizeof *list);
+    l->count = 0;
+    for (int i = 0; i < count && l->count < DEC_MAX; i++)
+        if (listed(l, list[i].id) < 0) l->list[l->count++] = list[i];   // one twice in a list is one
 }
 
 static int find(const decisions_t *l, const char *id)
 {
     for (int i = 0; i < l->rows; i++) if (!strcmp(l->row[i].d.id, id)) return i;
-    return -1;
-}
-
-static int listed(const decisions_t *l, const char *id)
-{
-    for (int i = 0; i < l->count; i++) if (!strcmp(l->list[i].id, id)) return i;
     return -1;
 }
 

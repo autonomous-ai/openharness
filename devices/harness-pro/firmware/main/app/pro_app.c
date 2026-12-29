@@ -315,6 +315,7 @@ enum { CLIP_NONE, CLIP_COMING, CLIP_READY, CLIP_PLAYING, CLIP_ENDED, CLIP_OVER }
 static EXT_RAM_BSS_ATTR int16_t s_clip_pcm[16 * AUDIO_SAMPLE_RATE];
 static struct { uint32_t id, held, total, came_ms; char about[DEC_ID_MAX]; bool ends, cut, ok; } s_clip;
 static atomic_int s_clip_at;
+static struct { uint32_t id; bool ok; const char *over; } s_untold;   // a clip whose end the next one overtook
 static const char *s_over;   // the talk is over by this, which the computer hears once it knows what came of the clip
 
 static uint32_t stamp(void) { const uint32_t now = ms(); return now ? now : 1; }   // 0 is "never" in the model's times
@@ -345,6 +346,7 @@ static void clip_forget(void)
 {
     audio_silence();
     memset(&s_clip, 0, sizeof s_clip);
+    s_untold.id = 0;
     atomic_store(&s_clip_at, CLIP_NONE);
 }
 
@@ -396,9 +398,9 @@ void pro_app_chief_over(void)
 void pro_app_chief_list(int total, int at, const decision_t *rows, int n)
 {
     static EXT_RAM_BSS_ATTR decision_t list[DEC_MAX];
-    static int held;
-    if (at == 0) held = 0;
-    if (at != held || n < 0 || at + n > total || total > DEC_MAX) { held = -1; return; }
+    static int held, whole;
+    if (at == 0) { held = 0; whole = total; }
+    if (at != held || total != whole || n < 0 || at + n > total || total > DEC_MAX) { held = -1; return; }
     memcpy(&list[at], rows, (size_t)n * sizeof *rows);
     held += n;
     if (held < total) return;
@@ -464,6 +466,12 @@ void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends)
     if (again) {
         s_clip.ends = ends;   // known with its last sentence. A clip that is over stays over.
     } else if (take) {
+        if (at == CLIP_ENDED) {
+            s_untold.id = s_clip.id;
+            s_untold.ok = s_clip.ok;
+            s_untold.over = s_over;
+            s_over = NULL;
+        }
         s_clip.id = id;
         s_clip.held = s_clip.total = 0;
         s_clip.ends = ends;
@@ -516,7 +524,7 @@ static void clip_end(bool played)
     s_clip.ok = played && !s_clip.cut;
     c->speaking = false;
     atomic_store(&s_clip_at, CLIP_ENDED);
-    if (!s_clip.cut && c->talk) {
+    if (!s_clip.cut && c->talk && !to_chief()) {   // an open microphone goes on as it is
         if (s_clip.ends) {
             pod_ui_talk_over(&s_pod, NULL);
             s_over = "end";
@@ -532,6 +540,15 @@ static void clip_end(bool played)
 uint32_t pro_app_chief_played(bool *ok, const char **over)
 {
     *over = NULL;
+    pro_app_lock();
+    const uint32_t untold = s_untold.id;
+    if (untold) {
+        *ok = s_untold.ok;
+        *over = s_untold.over;
+        s_untold.id = 0;
+    }
+    pro_app_unlock();
+    if (untold) return untold;
     const int seen = atomic_load(&s_clip_at);
     // A clip that could begin waits for a chime to end, and for the clip before it to leave the speaker.
     if (seen != CLIP_ENDED && !(seen == CLIP_READY && !audio_speaking() && !audio_beep_active())) return 0;
@@ -625,8 +642,10 @@ static void chief_control(const char *op, const char *what)
     if (!strcmp(op, "over")) {
         pro_app_lock();
         const int at = atomic_load(&s_clip_at);
-        const bool told = at == CLIP_NONE || at == CLIP_COMING || at == CLIP_OVER;
-        if (!told) s_over = !strcmp(what, "tap") ? "tap" : "silence";   // chief.played goes first
+        const char *by = !strcmp(what, "tap") ? "tap" : "silence";
+        const bool told = !s_untold.id && (at == CLIP_NONE || at == CLIP_COMING || at == CLIP_OVER);
+        if (s_untold.id) s_untold.over = by;   // chief.played goes first
+        else if (!told) s_over = by;
         pro_app_unlock();
         if (!told) return;
     }
@@ -1152,8 +1171,6 @@ static const char *block_reason(const char *agent_id, bool *see_it)
     return why;   // a literal, valid after the unlock
 }
 
-const char *pro_app_voice_block_reason(const char *agent_id) { return block_reason(agent_id, NULL); }
-
 void pro_app_voice_result(int kind, const char *text, const char *upload_id)
 {
     if (!pro_voice_open()) return;   // a reply nobody waits for
@@ -1596,7 +1613,7 @@ void pro_app_tick(void)
     } else if (heard && to_chief() && chief->first_sound) {   // a note waits for its second tap
         const uint32_t pause = now - chief->last_sound;
         if (pause >= CHIEF_PAUSE_MS) {
-            pod_ui_said(&s_pod, true, now);
+            pod_ui_said(&s_pod, now);
         } else if (pause >= CHIEF_HUSH_MS && !chief->hushed) {
             chief->hushed = true;
             tell = "pause";
@@ -1612,7 +1629,7 @@ void pro_app_tick(void)
         }
     }
     // The 600 s cap sent what the person said to Chief: the light waits for its words, as after a pause.
-    if (to_chief() && voice_waiting && !begin_pending()) pod_ui_said(&s_pod, true, now);
+    if (to_chief() && voice_waiting && !begin_pending()) pod_ui_said(&s_pod, now);
     if (chief->sent_until && (int32_t)(now - chief->sent_until) >= 0) {
         chief->sent_until = 0;
         if (s_pod.nav.screen == POD_LIVE && !s_pod.down && !to_agent() &&
@@ -1620,7 +1637,9 @@ void pro_app_tick(void)
             pod_live_arrange(&s_pod.model);
         change();
     }
-    if (chief->thinking && now - chief->thinks_from >= CHIEF_THINK_MS) pod_ui_talk_over(&s_pod, "silence");
+    // An answer that waits behind a note is there, however long the note.
+    if (chief->thinking && now - chief->thinks_from >= CHIEF_THINK_MS && atomic_load(&s_clip_at) != CLIP_READY)
+        pod_ui_talk_over(&s_pod, "silence");
     if (voice_open || atomic_load(&s_updating)) pro_app_bump_activity();
     // R11: a recording on the glass with none behind it (the start failed, the link dropped) or one the 600 s cap already
     // stopped and sent: it ends, and a later button press does not abort a message on its way. A note its second tap sent
@@ -2013,6 +2032,7 @@ bool pro_app_wait_first_frame(uint32_t timeout_ms)
 // ---- host test seams ------------------------------------------------------------------------------------
 
 pod_ui_t *pro_app_test_pod(void) { return &s_pod; }
+const char *pro_app_test_blocked(const char *agent) { return block_reason(agent, NULL); }
 
 bool pro_app_test_take_dirty(void)
 {

@@ -148,10 +148,12 @@ void audio_silence(void) {}
 void audio_speech_volume(unsigned percent) { (void)percent; }
 bool audio_speaking(void) { return false; }
 bool audio_played(void) { return true; }
+bool audio_speech_waits(void) { return false; }
 unsigned audio_speech_level(void) { return 0; }
 bool audio_beep_active(void) { return false; }
 bool pro_rec_recording(void) { return pro_voice_open() && !pro_voice_waiting(); }
-bool pro_cable_chief(const char *op, uint32_t id, const char *agent) { (void)op; (void)id; (void)agent; return true; }
+bool pro_rec_active(void) { return false; }   // the voice before has always let go
+bool pro_cable_chief(const char *op, const char *what) { CHECK(LOCK_DEPTH == 0); (void)op; (void)what; return true; }
 void audio_beep(void) { CHECK(LOCK_DEPTH == 0); BEEPS++; }
 bool pro_cable_send_notif_read(const char *a, const char *t) { CHECK(LOCK_DEPTH == 0); READS++; snprintf(READ_AGENT, sizeof READ_AGENT, "%s", a); snprintf(READ_TOKEN, sizeof READ_TOKEN, "%s", t); return !UNSENT; }
 static bool WAS_UPDATED;   // fw_was_updated: this boot is the first of an update
@@ -328,11 +330,11 @@ static bool not_sent(void) {
     U.notice_on = false;
     return shown;
 }
-static const char *cur(void) { return U.nav.stack[U.nav.depth - 1].agent; }
+static const char *cur(void) { return U.nav.agent; }
 // Where a person goes: Live, a tile, a closer look (held), a note on a1, Chief's open microphone.
 static void to_live(void) {
     (void)drag(600, 330, 120, 330, 8);
-    CHECK(U.model.chief.team && !strcmp(pod_ui_screen_name(&U), "live"));
+    CHECK(U.nav.screen == POD_LIVE && !strcmp(pod_ui_screen_name(&U), "live"));
 }
 static const pod_hit_t *tile(const char *id) {
     for (int i = 0; i < U.frame.hit_count; i++)
@@ -404,7 +406,7 @@ static void library_of(int n) {   // the first n of the three, whatever tab the 
     pod_library_row_t rows[] = {{"a1", "Alpha", "claude", "mac", "working", 5}, {"a2", "Bravo", "codex", "mac", "finished", 50},
                                 {"a3", "Charlie", "claude", "mac", "idle", 70}};
     pod_ui_sweep_begin(&U, now);
-    pod_ui_library_page(&U, rows, n, 0, n, now, NULL);
+    pod_ui_library_page(&U, rows, n, 0, n, now);
 }
 
 static bool utf8_ok(const char *s) {
@@ -513,8 +515,7 @@ static void sweep_schedule(void) {
     CHECK(pod_ui_sweep_due(&U, 100));
     pod_ui_sweep_begin(&U, 100);
     pod_library_row_t r[] = {{"a1", "A", "claude", "", "idle", 1}};
-    pod_out_t fx;
-    CHECK(pod_ui_library_page(&U, r, 1, 0, 1, 150, &fx) == -1);
+    CHECK(pod_ui_library_page(&U, r, 1, 0, 1, 150) == -1);
     CHECK(!pod_ui_sweep_due(&U, 20000));                   // quiet until 30 s after the start
     CHECK(pod_ui_sweep_due(&U, 100 + POD_SWEEP_MS));
     pod_ui_sweep_begin(&U, 100 + POD_SWEEP_MS);
@@ -525,7 +526,7 @@ static void sweep_schedule(void) {
     pod_ui_link(&U, true);
     CHECK(pod_ui_sweep_due(&U, 900001));
     pod_ui_sweep_begin(&U, 900001);
-    pod_ui_library_page(&U, r, 1, 0, 1, 900002, &fx);
+    pod_ui_library_page(&U, r, 1, 0, 1, 900002);
     // The swarms changing asks for another.
     cable_swarm_t sw[1] = {{.agents = 1, .panes = 1}};
     snprintf(sw[0].id, sizeof sw[0].id, "s0");
@@ -533,13 +534,13 @@ static void sweep_schedule(void) {
     pod_ui_swarms(&U, sw, 1, NULL, "s0", NULL, 0);
     CHECK(pod_ui_sweep_due(&U, 900200));
     pod_ui_sweep_begin(&U, 900200);
-    pod_ui_library_page(&U, r, 1, 0, 1, 900210, &fx);
+    pod_ui_library_page(&U, r, 1, 0, 1, 900210);
     pod_ui_swarms(&U, sw, 1, NULL, "s0", NULL, 0);        // the same frame again: nothing to look up
     CHECK(!pod_ui_sweep_due(&U, 900300));
     // A page that does not move on ends the walk instead of looping.
     pod_ui_sweep_begin(&U, 910000);
-    CHECK(pod_ui_library_page(&U, r, 1, 0, 50, 910001, &fx) == 1);
-    CHECK(pod_ui_library_page(&U, r, 1, 0, 50, 910002, &fx) == -1 && !pod_ui_sweeping(&U));
+    CHECK(pod_ui_library_page(&U, r, 1, 0, 50, 910001) == 1);
+    CHECK(pod_ui_library_page(&U, r, 1, 0, 50, 910002) == -1 && !pod_ui_sweeping(&U));
 }
 
 enum { K_TEXT = 1, K_RECT = 2, K_RECT_AA = 4 };
@@ -848,24 +849,24 @@ static void pro_app_test_voice_gate(void) {
     rows[2] = (pro_agent_row_t){"a3", "Charlie", "claude", "m-link", "Pc", NULL, 0};
     rows[3] = (pro_agent_row_t){"a4", "Shell", "terminal", "m-ok", "Mac", NULL, 0};
     pro_app_agents(rows, 4, false, true);
-    CHECK(pro_app_voice_block_reason("a1") == NULL);
-    CHECK(!strcmp(pro_app_voice_block_reason("a2"), "This computer is offline."));
-    CHECK(!strcmp(pro_app_voice_block_reason("a3"), "Link this computer in Harness."));
-    CHECK(!strcmp(pro_app_voice_block_reason("a4"), "Choose an agent pane."));
-    CHECK(pro_app_voice_block_reason("nobody") == NULL);        // unknown: allowed
+    CHECK(pro_app_test_blocked("a1") == NULL);
+    CHECK(!strcmp(pro_app_test_blocked("a2"), "This computer is offline."));
+    CHECK(!strcmp(pro_app_test_blocked("a3"), "Link this computer in Harness."));
+    CHECK(!strcmp(pro_app_test_blocked("a4"), "Choose an agent pane."));
+    CHECK(pro_app_test_blocked("nobody") == NULL);        // unknown: allowed
     pro_app_question("a1", "r1", "Which?", false);
-    CHECK(!strcmp(pro_app_voice_block_reason("a1"), "Answer its question first."));
+    CHECK(!strcmp(pro_app_test_blocked("a1"), "Answer its question first."));
     pro_app_question_close("a1", "r1");
-    CHECK(pro_app_voice_block_reason("a1") == NULL);
+    CHECK(pro_app_test_blocked("a1") == NULL);
     // Library-only agents are matched by the machine NAME the row carries.
     pro_library_row_t lib[1] = {{"far", "Far", "claude", "Box", "idle", 5}};
     pro_app_library(lib, 1, 0, 1);
-    CHECK(!strcmp(pro_app_voice_block_reason("far"), "This computer is offline."));
+    CHECK(!strcmp(pro_app_test_blocked("far"), "This computer is offline."));
     // The session ends: everything the daemon said is gone, including the machines.
     pro_app_link(false, NULL);
-    CHECK(!strcmp(pro_app_voice_block_reason("a1"), "Not connected"));
+    CHECK(!strcmp(pro_app_test_blocked("a1"), "Not connected"));
     pro_app_link(true, "mac");
-    CHECK(pro_app_voice_block_reason("a2") == NULL);            // the machine list was dropped with the session
+    CHECK(pro_app_test_blocked("a2") == NULL);            // the machine list was dropped with the session
 }
 
 // L3: a question that arrives with no link is not taken (the cable drops everything but welcome/ping then, and the app
@@ -950,20 +951,20 @@ static void no_voice_rows(void) {
 static void voice_needs_the_v_cap(void) {
     setup();
     no_voice_rows();
-    CHECK(pro_app_voice_block_reason("a1") == NULL);
-    CHECK(pro_app_voice_block_reason("a2") == pod_host_see_it("codex"));
-    CHECK(!strcmp(pro_app_voice_block_reason("a2"), "See it in ChatGPT"));
-    CHECK(!strcmp(pro_app_voice_block_reason("a3"), "See it in Terminal"));   // before "Choose an agent pane."
+    CHECK(pro_app_test_blocked("a1") == NULL);
+    CHECK(pro_app_test_blocked("a2") == pod_host_see_it("codex"));
+    CHECK(!strcmp(pro_app_test_blocked("a2"), "See it in ChatGPT"));
+    CHECK(!strcmp(pro_app_test_blocked("a3"), "See it in Terminal"));   // before "Choose an agent pane."
     pro_app_question("a2", "r1", "Which?", false);
-    CHECK(!strcmp(pro_app_voice_block_reason("a2"), "See it in ChatGPT"));
-    CHECK(pro_app_voice_block_reason(NULL) == NULL);   // a start with no agent: the daemon routes it
+    CHECK(!strcmp(pro_app_test_blocked("a2"), "See it in ChatGPT"));
+    CHECK(pro_app_test_blocked(NULL) == NULL);   // a start with no agent: the daemon routes it
     now += 1000;
     pro_app_tick();
     static const pro_library_row_t lib[1] = {{"far", "Stylist", "codex", "Box", "idle", 5}};
     pro_app_library(lib, 1, 0, 1);
-    CHECK(agent("far") && pro_app_voice_block_reason("far") == NULL);   // no `agent` row: voice as today
+    CHECK(agent("far") && pro_app_test_blocked("far") == NULL);   // no `agent` row: voice as today
     pro_app_link(false, NULL);
-    CHECK(!strcmp(pro_app_voice_block_reason("a2"), "Not connected"));
+    CHECK(!strcmp(pro_app_test_blocked("a2"), "Not connected"));
     CHECK(LOCK_DEPTH == 0);
 }
 
@@ -1174,22 +1175,22 @@ static void needs_turn_forgets_the_request(void) {
 // library status alone is not asking, as on the round dial (Diego, 2026-12-08).
 static void gate_reads_rows(void) {
     needs_setup();
-    CHECK(pro_app_voice_block_reason("a1") == NULL);
+    CHECK(pro_app_test_blocked("a1") == NULL);
     ht_need_t c1 = need_row("c1", "a1", HT_NEED_CARD, HT_NEED_VOICE, false, false);
     pro_app_needs(&c1, 1);
-    CHECK(pro_app_voice_block_reason("a1") == NULL);
+    CHECK(pro_app_test_blocked("a1") == NULL);
     ht_need_t w1 = need_row("w1", "a1", HT_NEED_WAIT, 0, false, false);
     pro_app_needs(&w1, 1);
-    CHECK(pro_app_voice_block_reason("a1") && !strcmp(pro_app_voice_block_reason("a1"), "Answer its question first."));
+    CHECK(pro_app_test_blocked("a1") && !strcmp(pro_app_test_blocked("a1"), "Answer its question first."));
     pro_app_needs(NULL, 0);
-    CHECK(pro_app_voice_block_reason("a1") == NULL);
+    CHECK(pro_app_test_blocked("a1") == NULL);
     pro_app_question("a1", "r1", "Which?", false);
-    CHECK(pro_app_voice_block_reason("a1") && !strcmp(pro_app_voice_block_reason("a1"), "Answer its question first."));
+    CHECK(pro_app_test_blocked("a1") && !strcmp(pro_app_test_blocked("a1"), "Answer its question first."));
     pro_app_question_close("a1", "r1");
-    CHECK(pro_app_voice_block_reason("a1") == NULL);
+    CHECK(pro_app_test_blocked("a1") == NULL);
     pro_library_row_t lib[1] = {{"a2", "Bravo", "codex", "mac", "question", 5}};
     pro_app_library(lib, 1, 0, 1);
-    CHECK(pro_app_voice_block_reason("a2") == NULL);
+    CHECK(pro_app_test_blocked("a2") == NULL);
 }
 
 static bool drawn(const char *t) {
@@ -1319,12 +1320,12 @@ static void live_wants_a_real_swipe(void) {
     setup();
     (void)drag(600, 330, 560, 330, 4);            // short
     (void)drag(600, 200, 400, 560, 8);            // more down than across
-    CHECK(!U.model.chief.team);
+    CHECK(U.nav.screen != POD_LIVE);
     bool c;                                        // slow, and at rest as it lifts
     contact(true, 600, 330, &c);
     now += 900; contact(true, 300, 330, &c);
     now += 300; contact(true, 300, 330, &c); contact(false, 300, 330, &c);
-    CHECK(!U.model.chief.team);
+    CHECK(U.nav.screen != POD_LIVE);
     to_live();
     const pod_hit_t *h = tile("a1");
     CHECK(h);
@@ -1332,7 +1333,7 @@ static void live_wants_a_real_swipe(void) {
     pod_out_t o = contact(false, h->x + h->w + 60, h->y + 40, &c);
     CHECK(o.fx == POD_FX_NONE && !R.begins && !pod_ui_talking(&U));
     (void)drag(120, 330, 600, 330, 8);
-    CHECK(!U.model.chief.team && !R.begins);
+    CHECK(U.nav.screen != POD_LIVE && !R.begins);
 }
 
 // The list can change between the frame and the lift: the tile that was touched names its agent.
@@ -1348,6 +1349,8 @@ static void a_tile_resolves_by_its_agent(void) {
     pod_ui_roster(&U, rows, 2);
     expect(contact(false, x, y, &c), POD_FX_VOICE_BEGIN, "a2");
     pro_app_button_press();
+    render();
+    now += POD_SAW_MS;   // a1 went, and the others took its place: seen
     render();
     h = tile("a3");
     contact(true, h->x + 40, h->y + 40, &c);
@@ -1400,7 +1403,7 @@ static void offline_member_through_the_glue(void) {
     CHECK(!agent("far"));
 }
 
-// ---- a closer look follows the computer ---------------------------------------------------------------------------------
+// ---- the glass is the person's --------------------------------------------------------------------------------------------
 static void looked_a_while_at(const char *id) {
     setup();
     to_live();
@@ -1410,69 +1413,25 @@ static void looked_a_while_at(const char *id) {
     (void)pod_ui_take_changed(&U);
 }
 
-static void a_closer_look_follows_the_focus(void) {
-    looked_a_while_at("a1");
-    pod_ui_focus(&U, "a1", now);                  // it is there: nothing to redraw
-    CHECK(looking_at("a1") && !pod_ui_take_changed(&U));
-    CHECK(pod_ui_focus(&U, "a2", now).fx == POD_FX_NONE && looking_at("a2") && pod_ui_take_changed(&U));
-    pod_ui_focus(&U, "a3", now);                  // of the other tab
-    CHECK(looking_at("a3") && !R.opens);          // the computer is there already: it is asked for nothing
-    // On the grid a focus opens nothing.
-    pro_app_button_press();
-    now += 6000;
-    pod_ui_focus(&U, "a2", now);
-    CHECK(!strcmp(pod_ui_screen_name(&U), "live"));
-}
-
-// An agent the Pro does not hold yet: the look moves when it arrives within 5 s, and not later.
-static void a_focus_waits_for_its_agent(void) {
-    pod_roster_row_t rows[] = {{"a1", "Alpha", "claude", "mac", NULL, 0}, {"a2", "Bravo", "codex", "mac", NULL, 0}, {"a3", "Charlie", "claude", "mac", NULL, 0},
-                               {"a9", "Zeta", "codex", "mac", NULL, 0}};
-    for (int late = 0; late <= 1; late++) {
+// What comes to the front on the computer, an agent, a tab or another app, moves nothing on the Pro: not the closer look, not
+// Live, not the light.
+static void the_computer_moves_nothing(void) {
+    static const cable_app_t apps[2] = {{"harness", "Harness", 3, 0, 1}, {"codex", "ChatGPT", 2, 0, 1}};
+    for (int where = 0; where < 3; where++) {
         looked_a_while_at("a1");
-        pod_ui_focus(&U, "a9", now);
-        pod_ui_turn(&U, "a1", "activity", "x", 1, now + (late ? 6000 : 2000));   // another feed does not apply it
-        CHECK(looking_at("a1"));
-        pod_ui_roster(&U, rows, 4);
-        CHECK(looking_at(late ? "a1" : "a9"));
-    }
-}
-
-// A focus on another tab's agent, and the app's own switch to that tab right after it: the look stays on the agent, with the
-// library's row of it, or with none but the new tab's roster.
-static void a_focus_and_the_tab_it_brings(void) {
-    cable_tile_t t[1] = {{.x1 = 0, .y1 = 0, .x2 = 1000, .y2 = 1000}};
-    snprintf(t[0].agent_id, sizeof t[0].agent_id, "a3");
-    for (int listed = 0; listed <= 1; listed++) {
-        looked_a_while_at("a1");
-        library_of(listed ? 3 : 2);
-        feed_roster_of_tab(0);
-        pod_ui_focus(&U, "a3", now);
-        CHECK(looking_at(listed ? "a3" : "a1"));
+        if (where) pro_app_button_press();
+        if (where == 2) pro_app_button_press();
+        static const char *const names[] = {"agent", "live", "off"};
+        now += 6000;
+        library_of(3);
+        pro_app_focus("a3");
         feed_swarms("s1", NULL, 0);
-        feed_roster_of_tab(1);
-        CHECK(looking_at("a3"));
-        feed_swarms("s1", t, 1);
+        pro_app_apps(apps, 2, "codex");
+        feed_swarms("s0", NULL, 0);
         render();
-        CHECK(looking_at("a3"));
+        CHECK(!strcmp(pod_ui_screen_name(&U), names[where]) && !R.opens && LOCK_DEPTH == 0);
+        if (!where) CHECK(looking_at("a1"));
     }
-}
-
-// The window's tab changes with no focus: the look moves to that tab's first agent. A tab with none leaves it, and so does
-// one selected while the person speaks.
-static void a_tab_change_moves_the_look(void) {
-    looked_a_while_at("a1");
-    library_of(3);
-    feed_swarms("s0", NULL, 0);                    // the link's first: it says where the window is
-    CHECK(looking_at("a1"));
-    feed_swarms("s1", NULL, 0);
-    CHECK(looking_at("a3"));
-    feed_swarms("s0", NULL, 0);
-    CHECK(looking_at("a1"));
-    render();
-    expect(tap_tile("a1"), POD_FX_VOICE_BEGIN, "a1");
-    feed_swarms("s1", NULL, 0);
-    CHECK(looking_at("a1") && pod_ui_talking(&U));
 }
 
 // Its agent is gone from the computer: the grid is back.
@@ -1484,31 +1443,6 @@ static void a_look_closes_with_its_agent(void) {
 }
 
 static const cable_app_t APP_ROWS[3] = {{"harness", "Harness", 3, 0, 1}, {"codex", "ChatGPT", 2, 0, 1}, {"vscode", "VS Code", 1, 0, 0}};
-// An app's agents (Orca, say, gives a chat a new id when Claude Code starts in it): the look goes to the one now at its
-// place. Another app brought to the front takes the look to its first agent, once that arrives.
-static void a_look_at_an_apps_agent(void) {
-    static const pro_agent_row_t rows[5] = {
-        {.id = "a1", .name = "Alpha", .engine = "claude", .machine = "mac"},
-        {.id = "a5", .name = "Thread one", .engine = "codex", .machine = "mac", .host = "codex"}, {.id = "a6", .name = "Thread two", .engine = "codex", .machine = "mac", .host = "codex"},
-        {.id = "a7", .name = "Thread three", .engine = "codex", .machine = "mac", .host = "codex"}, {.id = "v1", .name = "Editor", .engine = "claude", .machine = "mac", .host = "vscode"}};
-    setup();
-    pro_app_apps(APP_ROWS, 3, "codex");
-    pro_app_agents(rows, 3, false, true);
-    render();
-    to_live();
-    look("a5");
-    now += 6000;
-    memset(&R, 0, sizeof R);
-    const pro_agent_row_t swapped[3] = {rows[0], rows[3], rows[2]};
-    pro_app_agents(swapped, 3, false, true);
-    CHECK(looking_at("a7") && !R.opens);
-    pro_app_apps(APP_ROWS, 3, "vscode");
-    CHECK(!strcmp(pod_ui_screen_name(&U), "live"));   // its agents are not here yet
-    const pro_agent_row_t arrived[4] = {rows[0], rows[3], rows[2], rows[4]};
-    pro_app_agents(arrived, 4, false, true);
-    CHECK(looking_at("v1") && !R.opens && LOCK_DEPTH == 0);
-}
-
 // Harness alone is no other app: Live is the page an apps-less daemon draws.
 static void harness_alone_is_no_filter(void) {
     setup();
@@ -1546,14 +1480,13 @@ static void library_fills_other_tabs(void) {
         {"a1", "Alpha", "claude", "Mac", "working", 4}, {"a2", "Bravo", "codex", "Mac", "idle", 90},
         {"b1", "Delta", "gemini", "Box", "working", 3}, {"b2", "Echo", "codex", "Box", "question", 8},
         {"c1", "Other", "claude", "Box", "idle", 500}, {"c2", "Other2", "claude", "Box", "idle", 600}};
-    pod_out_t fx;
-    int next = pod_ui_library_page(&U, p0, 6, 0, 8, now, &fx);
-    CHECK(next == 6 && fx.fx == POD_FX_NONE && pod_ui_sweeping(&U));
+    int next = pod_ui_library_page(&U, p0, 6, 0, 8, now);
+    CHECK(next == 6 && pod_ui_sweeping(&U));
     pod_library_row_t p1[] = {
         {"b1", "Delta", "gemini", "Box", "working", 3}, {"b2", "Echo", "codex", "Box", "question", 8},
         {"c1", "Other", "claude", "Box", "idle", 500}, {"c2", "Other2", "claude", "Box", "idle", 600},
         {"c3", "Other3", "claude", "Box", "idle", 700}, {"c4", "Other4", "claude", "Box", "idle", 800}};
-    next = pod_ui_library_page(&U, p1, 6, 2, 8, now, &fx);
+    next = pod_ui_library_page(&U, p1, 6, 2, 8, now);
     CHECK(next == -1 && !pod_ui_sweeping(&U));
     // An agent already working at link time reads WORKING after the first page; tab B has its agents.
     CHECK(pod_model_state(&U.model, agent("a1"), now) == POD_WORKING);
@@ -1568,8 +1501,8 @@ static void library_fills_other_tabs(void) {
     look("b2");
     now = 40000;
     pod_ui_sweep_begin(&U, now);
-    next = pod_ui_library_page(&U, p0, 3, 0, 3, now, &fx);   // a1, a2, b1 only
-    CHECK(next == -1 && fx.fx == POD_FX_NONE && !agent("b2") && !strcmp(pod_ui_screen_name(&U), "live"));
+    next = pod_ui_library_page(&U, p0, 3, 0, 3, now);   // a1, a2, b1 only
+    CHECK(next == -1 && !agent("b2") && !strcmp(pod_ui_screen_name(&U), "live"));
 }
 
 // The real cable cadence for a working agent (dial log 2026-10-10 15:08-15:09): every ~5 s the daemon's heartbeat
@@ -1637,16 +1570,12 @@ static void pro_app_test_roster_and_swarms(void) {
     int held_n = 0;
     for (int i = 0; i < POD_AGENTS_MAX + 4; i++) held_n += agent(ids[i]) != NULL;
     CHECK(held_n <= POD_AGENTS_MAX);
-    char big[ID_MAX + 8];                                      // a focus on an id of the wrong size is dropped
-    memset(big, 'x', sizeof big); big[sizeof big - 1] = 0;
-    pro_app_focus(big);
-    CHECK(!U.pending_focus[0]);
 }
 
 static void ota_screen_and_touch(void) {
     notif_room();
     fw_update_ui_begin("0.1.2", "0.1.3");
-    CHECK(pod_ui_updating(&U) && pod_ui_take_changed(&U));
+    CHECK(pod_ui_updating(&U) && pro_app_test_take_dirty());
     render();
     CHECK(S.count > 0 && S.count <= HT_RUNS);   // the update's own screen
     int runs0 = S.count;
@@ -1689,12 +1618,15 @@ static void a_filter_brings_its_app(void) {
     pro_app_apps(APP_ROWS, 3, "harness");
     render();
     to_live();
-    const pod_hit_t *h = hit(POD_A_PICK_APP, 1);
-    CHECK(h);
+    (void)drag(500, 40, 200, 40, 8);   // the names end before Chief's light: the last ones slide into sight
+    const pod_hit_t *h = NULL;
+    for (int i = 0; i < U.frame.hit_count; i++) if (!strcmp(U.frame.hits[i].id, "codex")) h = &U.frame.hits[i];
+    CHECK(h && h->action == POD_A_PICK_APP);
     (void)tap_at(h->x + h->w / 2, h->y + h->h / 2);
     CHECK(R.picks == 1 && !strcmp(R.pick_app, "codex") && U.nav.team_app && !strcmp(U.nav.team_id, "codex") && !U.notice_on);
-    h = hit(POD_A_PICK_APP, 2);
-    CHECK(h);
+    h = NULL;
+    for (int i = 0; i < U.frame.hit_count; i++) if (!strcmp(U.frame.hits[i].id, "vscode")) h = &U.frame.hits[i];
+    CHECK(h && h->action == POD_A_PICK_APP);
     UNSENT = true;
     (void)tap_at(h->x + h->w / 2, h->y + h->h / 2);
     UNSENT = false;
@@ -1779,7 +1711,7 @@ static void question_list_tier_is_quiet(void) {
     pro_app_question("a3", "r1", "Which branch?", true);
     const pod_unread_t *e = pod_model_unread_find(&U.model, "a3");
     CHECK(pro_app_question_open("a3") && agent("a3")->state == POD_ASKING && e && e->ask && BEEPS == 0 && pro_app_asleep());
-    CHECK(!strcmp(pro_app_voice_block_reason("a3"), "Answer its question first."));
+    CHECK(!strcmp(pro_app_test_blocked("a3"), "Answer its question first."));
     pro_app_question("a2", "r1", "Which file?", false);   // a new one is still an alert
     CHECK(BEEPS == 1 && !pro_app_asleep());
 }
@@ -1940,11 +1872,11 @@ static void a_tile_without_voice_opens_its_app(void) {
 static void voice_refused_while_updating(void) {
     setup();
     to_live();
-    CHECK(pro_app_voice_block_reason("a1") == NULL);
+    CHECK(pro_app_test_blocked("a1") == NULL);
     const pod_hit_t *h = tile("a1");
     const int x = h->x + 40, y = h->y + 40;
     fw_update_ui_begin("0.1.2", "0.1.3");
-    CHECK(!strcmp(pro_app_voice_block_reason("a1"), "Updating"));
+    CHECK(!strcmp(pro_app_test_blocked("a1"), "Updating"));
     memset(&R, 0, sizeof R);
     bool changed;
     contact(true, x, y, &changed); contact(false, x, y, &changed);
@@ -1965,11 +1897,11 @@ static void update_gate(void) {
     V.open = false; V.pending = true;
     CHECK(!pro_app_begin_update_gate());
     V.pending = false;
-    CHECK(pro_app_voice_block_reason("a1") == NULL);               // a refused gate holds nothing
+    CHECK(pro_app_test_blocked("a1") == NULL);               // a refused gate holds nothing
     CHECK(pro_app_begin_update_gate() && LOCK_DEPTH == 0);
-    CHECK(!pod_ui_updating(&U) && !strcmp(pro_app_voice_block_reason("a1"), "Updating"));
+    CHECK(!pod_ui_updating(&U) && !strcmp(pro_app_test_blocked("a1"), "Updating"));
     pro_app_end_update_gate();                                     // the offer was refused before accept
-    CHECK(pro_app_voice_block_reason("a1") == NULL && !pod_ui_updating(&U) && !U.notice_on && LOCK_DEPTH == 0);
+    CHECK(pro_app_test_blocked("a1") == NULL && !pod_ui_updating(&U) && !U.notice_on && LOCK_DEPTH == 0);
     render();
     // The race: the gate lands inside a start that already passed its own check. The start is cancelled, not recorded.
     memset(&R, 0, sizeof R);
@@ -1978,7 +1910,7 @@ static void update_gate(void) {
     GATE_IN_BEGIN = false;
     CHECK(R.begins == 1 && R.end_abort == 1 && !V.open && !pod_ui_talking(&U));
     fw_update_ui_failed();                                         // an accepted transfer that failed also lets go
-    CHECK(pro_app_voice_block_reason("a1") == NULL);
+    CHECK(pro_app_test_blocked("a1") == NULL);
 }
 
 static void ota_failed_returns(void) {
@@ -2022,7 +1954,7 @@ static void unlock_wakes_quietly(void) {
     CHECK(pro_app_asleep());
     pro_app_host_wake();
     pro_app_field_measures(&m);
-    CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && !strcmp(pod_ui_screen_name(&U), "off") && BEEPS == 0);
+    CHECK(LOCK_DEPTH == 0 && !pro_app_asleep() && !strcmp(pod_ui_screen_name(&U), "live") && BEEPS == 0);   // where they were
     CHECK(m.wakes_unlock == 1 && m.wakes_touch == 0 && m.wakes_alert == 0);
     pro_app_host_wake();
     now += 3600000;   // an hour untouched: lit
@@ -2165,7 +2097,7 @@ static void a_note_that_cannot_start_says_why(void) {
     CHECK(!pod_ui_talking(&U) && U.notice_on && !strcmp(U.notice, "Can't talk right now"));
     V.refuse = false;
     pro_app_question("a1", "r1", "Which?", false);
-    CHECK(!strcmp(pro_app_voice_block_reason("a1"), "Answer its question first."));
+    CHECK(!strcmp(pro_app_test_blocked("a1"), "Answer its question first."));
     (void)tap_tile("a1");
     CHECK(!R.begins && !pod_ui_talking(&U) && !strcmp(U.notice, "Answer its question first."));
     to_note();
@@ -2186,7 +2118,7 @@ static void the_cap_ends_the_note(void) {
 // the glass. The next tick discards it.
 static void orphan_recording_is_discarded(void) {
     to_note();
-    pod_ui_talk_over(&U);
+    pod_ui_mic_lost(&U);
     pro_app_tick();
     CHECK(!V.open && R.end_abort == 1 && !R.end_send);
 }
@@ -2241,10 +2173,10 @@ static void a_tick_inside_the_result(void) {
 static void link_drop_ends_the_note(void) {
     to_note();
     pro_app_link(false, NULL);
-    CHECK(V.lost == 1 && !V.open && !pod_ui_talking(&U) && !strcmp(pod_ui_screen_name(&U), "off"));
+    CHECK(V.lost == 1 && !V.open && !pod_ui_talking(&U) && !strcmp(pod_ui_screen_name(&U), "live"));
     pro_app_tick();
     pro_app_link(true, "mac");
-    CHECK(!R.end_abort && !strcmp(pod_ui_screen_name(&U), "off"));
+    CHECK(!R.end_abort && !strcmp(pod_ui_screen_name(&U), "live"));
 }
 
 // The computer locks: a recording is dropped and the glass goes dark at once, one that is still opening too.
@@ -2319,7 +2251,6 @@ static void touch_rules(void) {
     pro_touch_feed(&TCH, PRO_TOUCH_NONE, 0, 0);
     pro_app_wake(PRO_WAKE_TOUCH);
     CHECK(!R.begins && !pod_ui_talking(&U));
-    to_live();                                                 // a dark glass comes back to the light
     pro_touch_feed(&TCH, PRO_TOUCH_ERROR, 0, 0);               // with nothing down it swallows nothing
     pro_touch_feed(&TCH, PRO_TOUCH_ONE, x, y);
     pro_touch_feed(&TCH, PRO_TOUCH_NONE, 0, 0);
@@ -2331,44 +2262,6 @@ static void touch_rules(void) {
     pro_app_touch_cancel();
     pro_touch_feed(&TCH, PRO_TOUCH_NONE, 0, 0);
     CHECK(!R.end_abort && !R.end_send && V.open && pod_ui_talking(&U) && LOCK_DEPTH == 0);
-}
-
-// The computer's focus moves a closer look, but not within 4 s of a touch, under a finger, or while it records. One that
-// was dropped is not kept.
-static void a_focus_waits_out_the_person(void) {
-    notif_room();
-    const uint32_t touched = U.last_touch_ms;
-    pod_ui_focus(&U, "a2", touched + 3900);
-    CHECK(looking_at("a1"));
-    pod_ui_focus(&U, "a2", touched + 4100);
-    CHECK(looking_at("a2"));
-    now = touched + 20000;
-    bool c;
-    contact(true, 360, 360, &c);
-    pod_ui_focus(&U, "a1", now + 5000);
-    CHECK(looking_at("a2"));
-    pro_app_touch_cancel();
-    render();
-    expect(tap_tile("a2"), POD_FX_VOICE_BEGIN, "a2");
-    pod_ui_focus(&U, "a1", now + 5000);
-    CHECK(looking_at("a2") && pod_ui_talking(&U));
-    pro_app_button_press();
-    now += 6000;
-    pro_app_tick();
-    CHECK(looking_at("a2"));
-    pod_ui_focus(&U, "a1", now);
-    CHECK(looking_at("a1"));
-}
-
-// On the light it moves nothing: a swipe still finds Live, on the whole team.
-static void a_focus_leaves_the_light(void) {
-    setup();
-    now += 5000;
-    pro_app_focus("a2");
-    render();
-    CHECK(!strcmp(pod_ui_screen_name(&U), "off") && !R.opens);
-    to_live();
-    CHECK(tile("a1") && tile("a2") && tile("a3"));
 }
 
 // A touch that lights the glass while the unlock's quiet wake waits for the lock: the touch's wake stands.
@@ -2458,8 +2351,11 @@ static void notices_replaced_seen_and_read(void) {
 
 // ---- Chief's light, where two tasks meet (test_pro_sim.sh walks through all of it as a person does) ---------------------
 // A tick between the lift that finishes the words and their send does not take them for a recording nobody has.
+static void they_spoke(void) { U.model.chief.first_sound = U.model.chief.last_sound = now; }
+
 static void a_tick_before_chiefs_words_go(void) {
     to_chief();
+    they_spoke();
     bool c;
     contact(true, 360, 360, &c);
     AFTER_GIVE = pro_app_tick;
@@ -2470,15 +2366,18 @@ static void a_tick_before_chiefs_words_go(void) {
     CHECK(!V.open && U.model.chief.thinking && !U.notice_on);
     now += 60000;
     pro_app_tick();
-    CHECK(!U.model.chief.thinking);
+    CHECK(!U.model.chief.thinking && !U.model.chief.talk);
 }
 
 // The computer takes the words with an error, or they never left: the light is as it was, and shows no words.
 static void words_chief_did_not_get(void) {
     to_chief();
+    they_spoke();
     expect(tap_at(360, 360), POD_FX_VOICE_END, "@chief");
     pro_app_voice_result(PRO_VOICE_ERROR, "Voice failed", V.upload);
-    CHECK(!V.open && !U.model.chief.thinking && !U.notice_on);
+    CHECK(!V.open && !U.model.chief.thinking && !U.notice_on && U.model.chief.talk);
+    pro_app_tick();
+    CHECK(V.open && pod_ui_talking(&U));   // they may say it again
     to_chief();
     V.hold_pending = V.pending = true;
     (void)tap_at(360, 360);
@@ -2560,7 +2459,6 @@ static void *cable_task(void *arg) {
     }
     pro_app_needs(CN, HT_NEEDS_MAX);
     pro_app_focus("a4");
-    CHECK(looking_at("a4"));
     pro_app_toast("Queued for Alpha.");
     // Chief's frames, a clip that plays, and the end of Chief and of the link.
     static const char *order[POD_FAMILIAR_MAX];
@@ -2570,18 +2468,25 @@ static void *cable_task(void *arg) {
     pro_app_chief_keys(order, POD_FAMILIAR_MAX);
     static uint8_t pcm[4096];
     bool ok;
-    pro_app_chief_say(1, false, true);
+    const char *over;
+    static decision_t page[12];
+    for (int at = 0; at < DEC_MAX; at += 12) {
+        const int n = DEC_MAX - at < 12 ? DEC_MAX - at : 12;
+        for (int i = 0; i < n; i++) { snprintf(page[i].id, sizeof page[i].id, "d%d", at + i); memset(page[i].topic, 'W', sizeof page[i].topic - 1); }
+        pro_app_chief_list(DEC_MAX, at, page, n);
+    }
+    pro_app_chief_say(1, false, "d7", false);
     CHECK(pro_app_chief_audio(1, 0, sizeof pcm, pcm, sizeof pcm) == (int)sizeof pcm);
-    (void)pro_app_chief_played(&ok);
-    pro_app_chief_sent();
+    (void)pro_app_chief_played(&ok, &over);
+    pro_app_chief_sent("d7");
     pro_app_chief_end(true);
+    pro_app_chief_over();
     pro_app_chief_gone();
     pro_app_turn("a1", "done", "", 0);
     pro_app_chief_disconnect();
     pro_app_agents(NULL, 0, false, true);                    // the look closes with its agent
     pro_app_agents(CA, POD_AGENTS_MAX, false, true);
     pro_app_swarms(NULL, 0, NULL, NULL, NULL, 0);
-    (void)pro_app_voice_block_reason("a1");
     pro_app_link(false, NULL);
     return NULL;
 }
@@ -2602,12 +2507,8 @@ int main(int argc, char **argv) {
         {"a_tile_resolves_by_its_agent", a_tile_resolves_by_its_agent},
         {"notice_shows_three_seconds", notice_shows_three_seconds},
         {"offline_member_through_the_glue", offline_member_through_the_glue},
-        {"a_closer_look_follows_the_focus", a_closer_look_follows_the_focus},
-        {"a_focus_waits_for_its_agent", a_focus_waits_for_its_agent},
-        {"a_focus_and_the_tab_it_brings", a_focus_and_the_tab_it_brings},
-        {"a_tab_change_moves_the_look", a_tab_change_moves_the_look},
+        {"the_computer_moves_nothing", the_computer_moves_nothing},
         {"a_look_closes_with_its_agent", a_look_closes_with_its_agent},
-        {"a_look_at_an_apps_agent", a_look_at_an_apps_agent},
         {"harness_alone_is_no_filter", harness_alone_is_no_filter},
         {"a_filter_brings_its_app", a_filter_brings_its_app},
         {"library_fills_other_tabs", library_fills_other_tabs},
@@ -2645,8 +2546,6 @@ int main(int argc, char **argv) {
         {"a_lock_drops_the_recording", a_lock_drops_the_recording},
         {"side_button", side_button},
         {"touch_rules", touch_rules},
-        {"a_focus_waits_out_the_person", a_focus_waits_out_the_person},
-        {"a_focus_leaves_the_light", a_focus_leaves_the_light},
         {"touch_wins_over_a_quiet_wake", touch_wins_over_a_quiet_wake},
         {"an_update_files_quietly", an_update_files_quietly},
         {"rows_resent_after_relink_are_quiet", rows_resent_after_relink_are_quiet},

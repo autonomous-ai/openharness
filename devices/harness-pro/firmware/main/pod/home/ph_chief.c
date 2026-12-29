@@ -72,6 +72,7 @@ void ph_chief_agent(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t 
         }
     }
     pod_hit_add_id(f,0,0,720,720,POD_A_FOLLOW,(int)(a-m->agents),a->id);
+    ph_chief_dot(f,m,now);
 }
 
 void ph_chief_sleep(ht_scene_t *s)

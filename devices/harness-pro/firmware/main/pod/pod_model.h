@@ -152,7 +152,7 @@ typedef struct {
         uint32_t thinks_from;            // when the think did: a note may be recorded meanwhile
         uint32_t first_sound, last_sound;
         bool hushed;                     // the computer was told of a pause in what they say
-        uint32_t paused_at;              // when a pause ended what they said
+        uint32_t said_at;                // when what they said ended, by a pause or a tap
         bool led;                        // they began the talk and nothing is heard yet
         uint32_t turn_at;                // when the last turn was: the 20 s run from here
         bool spared;                     // … and were stretched once, for words that were not made out
