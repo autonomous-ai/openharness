@@ -1,5 +1,5 @@
 /**
- * Made-up projects for what is said of one in passing (passing.ts), as a page has them: with a thing that is stuck, a day that
+ * Made-up projects for what is said of one aloud (passing.ts), as a page has them: with a thing that is stuck, a day that
  * is near, only what comes next, words of those who build it, ids and numbers, and lines that wait for the person. Each point
  * with the minutes since it was written.
  */

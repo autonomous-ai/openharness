@@ -41,6 +41,13 @@ export const asDigits = (word: string): string => {
   return value ? String(value) : word
 }
 
+const CLOCK = new RegExp(`\\b(${any([...SMALL, ...TEENS.slice(0, 3)])})[- ](?:oh[- ](${any(SMALL)})|(${any([...TEENS, ...TENS.slice(0, 4)])})(?:[- ](${any(SMALL)}))?)\\b`, 'gi')
+/** [said] without the times it says in words that [texts] have: "twelve forty" is 12:40 there, and not 52. */
+export function withoutTimes(said: string, texts: string): string {
+  const minutes = (hour: string, rest: number): number => (Number(hour) % 12) * 60 + rest, known = new Set([...texts.matchAll(/\b(\d{1,2})[:.h](\d{2})(?!\d)/g)].map(([, hour, rest]) => minutes(hour!, Number(rest))))
+  return said.replace(CLOCK, (all, hour: string, ...rest: Array<string | undefined>) => (known.has(minutes(asDigits(hour.toLowerCase()), rest.slice(0, 3).reduce((sum, word) => sum + (word ? Number(asDigits(word.toLowerCase())) : 0), 0))) ? ' ' : all))
+}
+
 /** The amounts a text says in words, from ten on: "about seventy dollars" is 70. A smaller one may just be a count. */
 export function amounts(text: string): number[] {
   return (text.match(AMOUNT) ?? []).map((said) => {

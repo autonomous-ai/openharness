@@ -8,7 +8,7 @@ import type { NewDecision } from './decisions.js'
 import { content, isSameWay, plain, tongueOf } from './heard.js'
 import { findAgent, handles } from './names.js'
 import { stamp } from './page.js'
-import { amounts, asDigits, asSaid, dueToday, namesTwoWays, ownTopic, questionOf, reasonOf, toneOf, topicFor } from './sound.js'
+import { amounts, asDigits, asSaid, dueToday, namesTwoWays, ownTopic, questionOf, reasonOf, toneOf, topicFor, withoutTimes } from './sound.js'
 
 /** What the model gives `open_decision`. */
 export interface OpenInput {
@@ -184,7 +184,7 @@ export function invented(spoken: string, texts: string[]): string | undefined {
   const exact = numbers(spoken).find((n) => !known.has(n))
   if (exact) return exact
   const all = [...numbers(text).flatMap((n) => (/^\d+(?:\.\d+)?$/.test(n) ? [Number(n)] : [])), ...amounts(text)]
-  const amount = amounts(spoken).find((n) => !all.some((one) => Math.abs(one - n) <= 0.1 * Math.max(one, n)))
+  const amount = amounts(withoutTimes(spoken, text)).find((n) => !all.some((one) => Math.abs(one - n) <= 0.1 * Math.max(one, n)))
   return amount === undefined ? undefined : String(amount)
 }
 

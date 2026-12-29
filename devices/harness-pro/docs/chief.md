@@ -355,14 +355,18 @@ Chief to devices:
   something that waits for them. Under twelve seconds, by letters; where that is short each project gets its main part alone,
   never less than what is stuck or the day. What they were told in the last hour is not told again: "This is new since we last
   spoke.", or that nothing is; and to "what did I miss?" it is what moved since they last talked: "This is new since last
-  night." News of an hour or more says how old it is. After it "and the shop?" gets the lines the page has of the shop, with
-  what is stuck among them. Where the page has no words in their language, or they ask more than that, the model answers.
-- **What is said of a project in passing** (`brain/passing.ts`) stands on the page above its lines and begins with `>`, in
-  English, and in Vietnamese once they speak that with Chief. One small call that does not think writes it when the lines
-  change, last of all in the line; asked in the tool that writes the page, one that is no good would have held up Think's
-  session. Code keeps it only when it is twelve words at most, with no id and no version number, names no number and no day
-  that the lines do not, calls nothing done, live or mended that is not, and leaves out nothing that is stuck. It is told all
-  that is wrong and asked once more; after that code says the line of the page that matters most. No model reads these.
+  night." News of an hour or more says how old it is. After it "and the shop?" gets all that is said of the shop aloud, and how
+  much waits for them there. Where the page has no words in their language, or they ask more than that, the model answers.
+- **What is said of a project aloud** (`brain/passing.ts`). The page's lines are in the agents' words, which the person has never
+  read: "row 6 red, bar 1". So above them stands the one thing that matters most to them now, in ten words or so, and up to two
+  sentences more for when they ask for this one. They begin with `>` and `>>`, in English, and in Vietnamese once they speak that with
+  Chief. The model writes them when the lines change, last of all in the line and beside Think's session: three versions at once and
+  with no thinking, as one that might think counted its words and argued with itself until its time was up, one time in four. Code
+  refuses what is too long, has an id, a version or a builder's word in it, names a number or a day that the lines do not, or tells of
+  what waits for them, which is told apart. Of each sentence that is left the model says in one word, with how sure it is of that,
+  whether the lines bear it out (`prompts/think-borne.md`). The version whose first sentence is the surest is said, with what stands of
+  the rest; none of them: once more, and then code says the line that matters most. It is given what it said last, and uses those words
+  again for what is still so: the same words are no news. The model that talks reads them beside the lines.
 - **A second reader of every answer** (`brain/reads.ts`). One word of the model, two seconds at most, says which way they chose, or
   that they want something of their own, want time, call it over, or said nothing to it at all. An answer goes to an agent only where
   that and code, or that and the model that talks, take their words the same; else Chief says back what it would send, and their yes
@@ -518,7 +522,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 |---|---|---|---|
 | `events/<machine>/<agent>.jsonl`: each message, with its number and time | as an agent or the person writes; written anew where a prompt turns out to be a program's | about 7 MB a day for 50 busy agents | 30 days, and the oldest first past 1 GB; an agent's file when the agent is purged |
 | `state.json`: computers and agents, no model involved | on each change | under 100 KB | replaced |
-| `page.md`: what matters now, a time on every line; of each project what is said in passing | by Think | 8 KB, and what is said in passing | replaced; a line after three days |
+| `page.md`: what matters now, a time on every line; of each project what is said aloud | by Think | 8 KB, and what is said aloud | replaced; a line after three days |
 | `read.json`: the last message of each agent that Think was told | after each time | under 100 KB | replaced |
 | `looks.json`: what the three looks made of each agent's last messages | as they land, every two seconds at most | about 3 KB an agent | after a day, or as the agent is purged |
 | `rules.jsonl`: how the person wants things done, in their words, a line each time one is kept or dropped | when they say so | 200 bytes each | kept: the newest word on a rule stands |

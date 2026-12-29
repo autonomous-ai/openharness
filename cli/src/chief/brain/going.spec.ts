@@ -8,7 +8,7 @@ import { sectionsOf, stamp, withPassing, writeSection } from './page.js'
 const NOW = new Date(2026, 11, 29, 14, 30).getTime()
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 
-type Lines = Record<string, { points: Array<[string, number?]>; en?: string; vi?: string }>
+type Lines = Record<string, { points: Array<[string, number?]>; en?: string; vi?: string; more?: string[] }>
 /** A page as Think writes it: each point with the minutes since its message. */
 function pageOf(lines: Lines, now = NOW, wrote = now): string {
   let page = ''
@@ -17,7 +17,7 @@ function pageOf(lines: Lines, now = NOW, wrote = now): string {
     if (!done.ok) throw new Error(done.why)
     page = done.page
   }
-  for (const [name, { en, vi }] of Object.entries(lines)) if (en || vi) page = withPassing(page, sectionsOf(page, now).find((s) => s.project === name)!, { ...(en && { en }), ...(vi && { vi }) }, wrote)!
+  for (const [name, { en, vi, more = [] }] of Object.entries(lines)) if (en || vi) page = withPassing(page, sectionsOf(page, now).find((s) => s.project === name)!, { ...(en && { en: { text: en, more, at: wrote } }), ...(vi && { vi: { text: vi, more: [], at: wrote } }) }, now)!
   return page
 }
 const agent = (name: string, more: Partial<ChiefAgent> = {}): ChiefAgent => ({ id: name, name, folder: `/work/${name.toLowerCase().replace(/ /g, '-')}`, state: 'idle', ...more } as ChiefAgent)
@@ -157,7 +157,7 @@ describe('"how is everything going"', () => {
     it('has what changed in the very minute they were told', () => {
       const at = NOW - 10 * MINUTE + 20_000, told = [{ t: new Date(at).toISOString(), said: first }]
       const next = writeSection(pageOf(SMALL, NOW, NOW - 30 * MINUTE), 'Billing', [`Card payments work on phones again (${stamp(at + 15_000)})`], NOW)
-      const page = next.ok ? withPassing(next.page, sectionsOf(next.page, NOW).find((s) => s.project === 'Billing')!, { en: 'Card payments work again.' }, at + 30_000)! : ''
+      const page = next.ok ? withPassing(next.page, sectionsOf(next.page, NOW).find((s) => s.project === 'Billing')!, { en: { text: 'Card payments work again.', more: [], at: at + 30_000 } }, NOW)! : ''
       expect(ask(page, { before: told })!.text).toBe('This is new since we last spoke. Billing: card payments work again. Nothing waits for you.')
     })
 
@@ -212,10 +212,17 @@ describe('"what did I miss?"', () => {
 describe('"and the shop?"', () => {
   const of = (heard: string, lines: Lines = SMALL, more: Partial<GoingAsked> = {}) => project({ page: pageOf(lines), open: [], agentOf: () => undefined, tongue: 'en', now: NOW, heard, ...more })
 
-  it('is what the page has of that project', () => {
-    for (const heard of ['And the shop?', 'what about the shop', 'How\'s the shop doing?', 'any news on the shop', 'Shop.', 'okay, and shop?']) expect([heard, of(heard)?.text]).toEqual([heard, 'The new menu page is live. Next: photos of the cakes.'])
-    expect(of('and billing?')!.text).toBe('Stuck: card payments fail on phones, cause not known.')
+  it('is all that was written of that project for them, and what waits for them there', () => {
+    const lines: Lines = { ...SMALL, Shop: { ...SMALL.Shop!, more: ['Paying by card works on phones again.', 'It opens tomorrow.'] } }
+    for (const heard of ['And the shop?', 'what about the shop', 'How\'s the shop doing?', 'any news on the shop', 'Shop.', 'okay, and shop?']) expect([heard, of(heard, lines)?.text]).toEqual([heard, 'The menu page is live, photos come next. Paying by card works on phones again. It opens tomorrow.'])
     expect(of('and billing?')!.projects).toEqual(['Billing'])
+    expect(of('and the shop?', SMALL, { open: [decision('d1', 'Shop planner', 'Menu layout')], agentOf: team(agent('Shop planner')) })!.text).toBe('The menu page is live, photos come next. One thing waits for you.')
+  })
+
+  it('is what the page has of it where nothing was written yet', () => {
+    const lines: Lines = { Shop: { points: SMALL.Shop!.points }, Billing: { points: SMALL.Billing!.points } }
+    expect(of('and the shop?', lines)!.text).toBe('The new menu page is live. Next: photos of the cakes.')
+    expect(of('and billing?', lines)!.text).toBe('Stuck: card payments fail on phones, cause not known.')
   })
 
   it('is left to the model where they ask more, or it is not one project', () => {

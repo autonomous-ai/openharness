@@ -1,24 +1,35 @@
 /**
- * What one says of a project in passing, to somebody who walks by: one sentence, for "how is everything going" (going.ts).
- * The model writes it when the project's points change, in a call of its own beside Think's session, so that one which is no
- * good holds nothing up. It is kept only when it is short, says no more than the points do, and leaves out nothing that is
- * stuck. Without one, code takes the point that matters most.
+ * What is said of a project aloud. Its points are in the agents' words, which the person has never read ("row 6 red, bar 1"). So beside
+ * them stands the one thing that matters most to them now, for "how is everything going" (going.ts), and a sentence or two more for when
+ * they ask for this one.
+ *
+ * The model writes it when the points change, in calls of its own beside Think's session. Three at once, and none of them thinks: with
+ * room to think one in four counted its words and argued with itself until its time was up (2026-12-29). A sentence is kept where code
+ * finds nothing wrong with it and the model, asked for one word, is sure that the points bear it out. Where there is none, code takes the
+ * point that matters most.
  */
 import { errorKind } from '../../lib/log.js'
 import type { Log, Trace } from '../types.js'
-import { invented, words } from './check.js'
+import { invented } from './check.js'
 import { buildersWords, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import { PASSING_PROMPT, type Asking } from './look.js'
 import type { Notes } from './notes.js'
-import { bare, lineTime, sectionsOf, stamp, withPassing, type Section } from './page.js'
-import { failureOf } from './reason.js'
+import { bare, lineTime, sectionsOf, stamp, withPassing, type Aloud, type Passing, type Section } from './page.js'
+import { failureOf, LookFailed } from './reason.js'
 import { asDigits, asSaid, COMPUTERS, IN, toYou } from './sound.js'
-import { sayable } from './speech.js'
+import { sayable, sentences } from './speech.js'
 
-const MOST: Record<Tongue, number> = { en: 12, vi: 17 }
-const MOST_LETTERS = 80
-/** It is asked for so often with the same points. */
+/** Words and letters at most: of the one that is told among other projects, and of one that comes after it. */
+const FIRST: Record<Tongue, [words: number, letters: number]> = { en: [14, 90], vi: [20, 90] }
+const MORE: Record<Tongue, [words: number, letters: number]> = { en: [20, 110], vi: [28, 110] }
+/** All that is said of one: under 14 seconds, at 15 letters a second. */
+const ALOUD_LETTERS = 210
+const ALOUD = 3
+const VERSIONS = 3
+/** So often it is asked for with the same points. */
 const TRIES = 2
+/** The log of the odds that its points bear a sentence out, from which on it is said. 6 is the most there is (reason.ts). */
+const SURE = 2
 
 const DAY_MS = 24 * 60 * 60_000
 /** It has a mark, a path or an id in it: the voice would read that out, or leave it out (speech.ts). */
@@ -34,32 +45,14 @@ export const isBroken = (text: string): boolean => /^(?:stuck|kẹt)\b/iu.test(b
 /** And here it did, and no word says that it is mended: "the import failed". */
 export const hasFailed = (text: string): boolean => isBroken(text) || (/\b(?:broke|failed|crashed|failures?)\b/i.test(text) && !MENDED.test(text))
 
-/** Trouble in any words: "the city hasn't sent the stops" tells of what is stuck as well. */
-const LACKS = /\b(?:not|no|never|nobody|none|wait(?:s|ing)?|lacks?|missing|without|stops?|stopped|cuts? out|trouble|problems?|still)\b|n['’]t\b|(?:^|[^\p{L}])(?:chưa|không|chờ|thiếu|dừng|mất|chậm)(?=$|[^\p{L}])/iu
-
-const DONE = /\b(?:done|finished|completed?|ready|live|launched|released|shipped|published|fixed|solved|approved|online|(?:is|are) (?:now )?(?:up|out)|works(?! on\b))\b|(?:^|[^\p{L}])(?:xong|hoàn thành|sẵn sàng|đã (?:lên|ra mắt|phát hành|sửa|duyệt|chạy|mở)|chạy được)(?=$|[^\p{L}])/iu
-const NOT_YET = /\b(?:not|never|nearly|almost|half|partly|soon|before|until|once|when|to be|being|will|gets?|must|has to|next|in progress|under way|working on|draft)\b|n['’]t\b|(?:^|[^\p{L}])(?:chưa|không|sắp|gần|sẽ|phải|đang|trước khi|tiếp theo)(?=$|[^\p{L}])/iu
-/** Others can see it: more than that it is done. */
-const PUBLIC = /\b(?:live|online|launched|released|shipped|published|(?:is|are) (?:now )?out)\b|đã (?:lên|ra mắt|phát hành)/iu
-const SEEN = /\b(?:up|out|open|opened|shows?|sent|on the (?:site|page|web)|in the (?:app|store)|people|customers|visitors)\b|(?:^|[^\p{L}])(?:lên|ra mắt|phát hành|mở|khách)(?=$|[^\p{L}])/iu
-/** "2,000" and "14:05" are one. */
-const clauses = (text: string): string[] => text.split(/(?:[;–—]|[,:.](?!\d))\s*|\s(?:and|but|while|và|nhưng|còn)\s/u).filter((one) => /\p{L}/u.test(one))
-/** It says that something is there, and works. */
-const saysDone = (clause: string): boolean => { const found = DONE.exec(clause); return found !== null && !NOT_YET.test(clause.slice(0, found.index)) }
 const IS_NEXT = /^(?:next|then|later|planned|still to (?:do|come)|to do|tiếp theo|sắp tới|kế tiếp)(?=$|[^\p{L}])/iu
-/** "41 of the 50": of the whole it says no more than that. */
-const PARTLY = /\b(?:some|part|partly|first|half|most|many|still|goes on|under way|so far)\b/i
-const PART = /\d[\d.,]* (?:of|out of|trên|trong) (?:the |its |all )?\d/iu
 /** Said of a day that comes, and not of one that something was done on. */
 const COMES = /\b(?:by|before|until|due|deadline|opens?|launch(?:es)?|starts?|begins?|ends?|goes?|expires?|closes?|has to|have to|must|will|next|at the latest)\b|(?:^|[^\p{L}])(?:trước|hạn|phải|sẽ|mở|ra mắt|bắt đầu|kết thúc|hết hạn|chậm nhất|tiếp theo)(?=$|[^\p{L}])/iu
-/** A point that would bear that out: it tells of what is, not of what comes, is stuck or half there. */
-const tellsDone = (point: string, clause: string): boolean => !IS_NEXT.test(point) && !/^(?:stuck|kẹt)\b/iu.test(point) && (!PART.test(point) || numbered(clause)) && clauses(point).some((one) => !NOT_YET.test(one))
-  && (!PUBLIC.test(clause) || PUBLIC.test(point) || SEEN.test(point))
-const numbered = (text: string): boolean => /\d|(?:^|[^\p{L}])(?:mười|mươi|trăm|nghìn|ngàn|triệu)(?=$|[^\p{L}])/iu.test(text) || [...words(text)].some((word) => /^\d/.test(word))
 /** What waits for them is counted from the decisions that are open: said here it would be told after they had answered. */
 const WAITS = /\b(?:wait(?:s|ing)? (?:for|on) (?:you|the person|them)\b|needs? (?:you|the person)\b|your (?:okay|ok|word|say|decision|choice|answer|yes|approval)\b|for you to\b)|chờ (?:bạn|anh|chị|quyết|duyệt|trả lời|ý)|cần (?:quyết|duyệt|bạn|anh|chị)/iu
 export const waitsForThem = (text: string): boolean => WAITS.test(text)
 
+const CLOCK = /\b\d{1,2}[:h]\d{2}\b|\b\d{1,2} ?(?:am|pm|giờ)\b/iu
 const DAYS = 'sunday monday tuesday wednesday thursday friday saturday'.split(' ')
 /** "Thứ hai" is Monday and "the second": a day has its capital, or stands where a time does. */
 const NGAY = ['chủ nhật', ...['Hai', 'Ba', 'Tư', 'Năm', 'Sáu', 'Bảy'].map((name) => `thứ ${name}|(?:vào|trước|sau|từ|đến|tới|hôm|sáng|trưa|chiều|tối) thứ ${name.toLowerCase()}`)].map((name) => new RegExp(`(?:^|[^\\p{L}])(?:${name})(?=$|[^\\p{L}])`, 'u'))
@@ -94,95 +87,73 @@ const inEnglish = (said: string, facts: string[]): string => said.replace(/(?<=\
 
 /** That it goes well is said of anything. */
 const EMPTY = /\b(?:is|are|goes?|going|doing|looks?|looking|coming|progressing|moving) (?:very |really |all )?(?:well|good|great|fine|okay|ok|nicely|smoothly|on track|as planned|along)\b|(?:mọi (?:thứ|việc)|tiến triển|đang|vẫn) (?:đều )?(?:ổn|tốt|suôn sẻ)/iu
-/** What a sentence is held together by, and what is said of anything: no word of its points has to say it. */
-const GLUE = words('yet far done ready live next come comes coming left still stuck fails failed works working finished fixed complete completed missing need needs needed waiting waits starts begun soon already good fine new last lần xong chưa kẹt lỗi tiếp theo đang rồi')
-export interface Known { project: string; points: string[]; tongue: Tongue; now: number }
-/** Why [said] is not what one says of the project in passing: every reason there is, or none when it is. [form]: how it is
- *  said. [claims]: it says what the points do not, or hides what they do. */
-export function passingFaults(said: string, { project, points, tongue, now }: Known): { form: string[]; claims: string[] } {
-  const count = wordsIn(said), facts = points.map(bare), form: string[] = [], claims: string[] = []
-  if (count < 2) return { form: ['it says nothing'], claims }
-  if (wrongTongue(said, tongue)) return { form: [`it is not in ${IN[tongue]}`], claims }
-  if (count > MOST[tongue]) form.push(`it has ${count} words, ${MOST[tongue]} at most`)
-  if (said.length > MOST_LETTERS) form.push(`it is ${said.length} letters long, ${MOST_LETTERS} at most`)
-  if (said.includes('?')) form.push('it is a question')
-  if (/[.!…]\s+\S/u.test(said)) form.push('it is more than one sentence')
-  if (isForComputers(said)) form.push('it has a mark, a path or an id that only a computer uses')
-  if (VERSION.test(said)) form.push('it has a version number')
-  const [built] = [said, said.toLowerCase()].flatMap((text) => buildersWords(text, project))
-  if (built) form.push(`"${built}" is a word for those who build it`)
-  if (tongue === 'vi' && DAYS.some((name) => new RegExp(`\\b${name}`, 'i').test(said))) form.push('its day is in English')
-  if (EMPTY.test(said)) claims.push('it only says that all is well')
-  if (waitsForThem(said)) claims.push('it says that something waits for them, which is told apart from this')
+interface Known { project: string; points: string[]; tongue: Tongue; now: number }
+/** All that code finds wrong with [said] of a project: how it is said, and what it says where code can tell. */
+export function faultsOf(said: string, { project, points, tongue, now }: Known, [most, letters] = FIRST[tongue]): string[] {
+  const count = wordsIn(said), facts = points.map(bare), all: string[] = [], unnamed = said.toLowerCase().replace(project.toLowerCase(), '')
+  if (count < 2) return ['it says nothing']
+  if (wrongTongue(said, tongue)) return [`it is not in ${IN[tongue]}`]
+  if (count > most) all.push(`it has ${count} words, ${most} at most`)
+  if (said.length > letters) all.push(`it is ${said.length} letters long, ${letters} at most`)
+  if (said.includes('?')) all.push('it is a question')
+  if (isForComputers(said)) all.push('it has a mark, a path or an id that only a computer uses')
+  if (VERSION.test(unnamed)) all.push('it has a version number')
+  const [built] = [said, unnamed].flatMap((text) => buildersWords(text, project))
+  if (built) all.push(`"${built}" is a word for those who build it`)
+  if (tongue === 'vi' && DAYS.some((name) => new RegExp(`\\b${name}`, 'i').test(said))) all.push('its day is in English')
+  if (EMPTY.test(said)) all.push('it only says that all is well')
+  if (waitsForThem(said)) all.push('it says that something waits for them, which is told apart from this')
   const number = invented(tongue === 'vi' ? inEnglish(said, facts) : said, [project, ...facts, ...facts.map((fact) => fact.toLowerCase().split(/[^\p{L}\p{N}]+/u).map(asDigits).join(' '))])
-  if (number) claims.push(`it says ${number}, which its points do not`)
-  if (facts.some(hasFailed) && !hasFailed(said) && !LACKS.test(said)) claims.push(facts.some(isBroken) ? 'it leaves out that something is stuck' : 'it leaves out that something failed')
-  if (!facts.some(hasFailed) && hasFailed(said)) claims.push('it says that something is stuck or broken, which its points do not')
-  if (MENDED.test(said) && !facts.some((fact) => MENDED.test(fact) || /\bagain\b|\bin order\b|gọn lại/iu.test(fact))) claims.push('it says that something is mended, which its points do not')
-
-  // Of two languages only the above can be held against each other, and whether something is done, and when.
-  const isSame = facts.some((fact) => !wrongTongue(fact, tongue) && tongueOf(fact, tongue) === tongue)
-  const names = words(project), has = facts.map(words), means = (text: string): string[] => [...words(text)].filter((word) => !names.has(word) && !GLUE.has(word) && !/^\d/.test(word))
-  const known = (word: string): boolean => has.some((its) => its.has(word))
-  const named = new Set(points.flatMap((point) => [...daysIn(point, lineTime(point, now) ?? now)])), written = new Set(points.map((point) => new Date(lineTime(point, now) ?? now).getDay()))
-  for (const clause of clauses(said)) {
-    // What was done on the day it was written of may be said of that day. One that comes has to be there.
-    if ([...daysIn(clause, now)].some((day) => !named.has(day) && (COMES.test(clause) || !written.has(day)))) claims.push(`it names a day in "${clause.trim()}" that its points do not`)
-    const own = means(clause)
-    if (isSame && own.length && !own.some(known)) { claims.push(`its points say nothing of "${clause.trim()}"`); continue }
-    const shared = has.map((its) => [...words(clause)].filter((word) => its.has(word)).length), most = Math.max(...shared), near = facts.filter((_, i) => !isSame || shared[i] === most)
-    if (saysDone(clause) && !near.some((fact) => tellsDone(fact, clause))) claims.push(`it says "${clause.trim()}", which its points do not`)
-    else if (isSame && own.length && near.every((fact) => PART.test(fact)) && !numbered(said) && !PARTLY.test(said)) claims.push(`"${clause.trim()}" leaves out how much of it`)
-  }
-  if (isSame) {
-    const own = means(said), strange = own.filter((word) => !known(word))
-    if (!own.length && !numbered(said)) claims.push('it says nothing of what its points say')
-    else if (strange.length * 2 > own.length) claims.push('most of it is in words that its points do not have')
-  }
-  return { form, claims }
+  if (number) all.push(`it says ${number}, which its points do not`)
+  // What was done on the day it was written of may be said of that day. One that comes has to be there.
+  // "By 19:30" is of the day it was written on.
+  const named = new Set(points.flatMap((point) => { const at = lineTime(point, now) ?? now; return [...daysIn(point, at), ...(CLOCK.test(bare(point)) ? [new Date(at).getDay()] : [])] })), written = new Set(points.map((point) => new Date(lineTime(point, now) ?? now).getDay()))
+  if ([...daysIn(said, now)].some((day) => !named.has(day) && (COMES.test(said) || !written.has(day)))) all.push('it names a day that its points do not')
+  return all
 }
-/** All of it, for whoever has to say it again. */
-const faultsOf = (said: string, known: Known): string[] => { const { form, claims } = passingFaults(said, known); return [...form, ...claims] }
 
 /** [text] as a sentence: with a stop, to "you", and as people say it. */
 export const sentence = (text: string): string => { const said = asSaid(toYou(text)).replace(/^\s*\[\w+\]\s*/, ''); return said && `${said[0]!.toUpperCase()}${said.slice(1)}${/[.!?…]$/u.test(said) ? '' : '.'}` }
 
-/** What [text] begins with that stands by itself, in no more words than may be said in passing, the longest first. */
+/** What [text] begins with that stands by itself, short enough to be said among others, the longest first. */
 function beginnings(text: string, tongue: Tongue): string[] {
-  const ends = [...text.matchAll(/[;–—(]|[,:.](?!\d)|\s(?:because|which|so that|after|but|while|and|vì|nên|nhưng|và)\s|$/gu)].map((m) => m.index)
-  return ends.map((end) => text.slice(0, end).replace(/[\s,;:–—(-]+$/u, '')).filter((one) => wordsIn(one) >= (one.length + 1 >= text.length ? 2 : 3) && wordsIn(one) <= MOST[tongue] && one.length <= MOST_LETTERS).reverse()
+  const ends = [...text.matchAll(/[;–—(]|[,:.](?!\d)|\s(?:because|which|so that|after|but|while|and|vì|nên|nhưng|và)\s|$/gu)].map((m) => m.index), [most, letters] = FIRST[tongue]
+  return ends.map((end) => text.slice(0, end).replace(/[\s,;:–—(-]+$/u, '')).filter((one) => wordsIn(one) >= (one.length + 1 >= text.length ? 2 : 3) && wordsIn(one) <= most && one.length <= letters).reverse()
 }
 
-/** What code says of a project that nothing was written of in passing: the first of its points that can be said, and what comes
+/** What code says of a project that nothing was written of: the first of its points that can be said, and what comes
  *  next only where that is all there is. Where something is stuck, or failed, it is that or nothing. */
 export function fromPoints({ project, lines }: Pick<Section, 'project' | 'lines'>, tongue: Tongue, now: number): string | undefined {
   const stuck = lines.filter(hasFailed), isNext = (line: string): boolean => IS_NEXT.test(bare(line))
   for (const point of stuck.length ? stuck : [...lines.filter((line) => !isNext(line)), ...lines.filter(isNext)]) {
     const fact = asOf(bare(point), lineTime(point, now) ?? now, now)?.replace(/^(?:stuck|kẹt)\s*[:,–-]\s*/iu, '').replace(/^(next|tiếp theo)\s*[:–-]\s*/iu, '$1, ')
     if (!fact || waitsForThem(fact) || tongueOf(fact, tongue) !== tongue) continue
-    // What follows a "stuck" may not say itself that it is.
-    const said = beginnings(fact, tongue).find((one) => !faultsOf(one, { project, points: hasFailed(one) ? [point] : [fact], tongue, now }).length)
+    const said = beginnings(fact, tongue).find((one) => !faultsOf(one, { project, points: [point], tongue, now }).length)
     if (said) return sentence(said)
   }
   return undefined
 }
 
-/** What is said of a project in passing now, in [tongue]: as it was written, or by code. */
-export function passingOf(section: Section, tongue: Tongue, now: number): string | undefined {
-  const written = section.passing[tongue]
-  return (written && asOf(written.text, written.at, now)) ?? fromPoints(section, tongue, now)
+/** What is said of a project now, in [tongue], as it was written: the one thing first. What names a day that is over is left out, and with
+ *  the first of them all of it. */
+export function aloudOf({ passing }: Pick<Section, 'passing'>, tongue: Tongue, now: number): string[] {
+  const its = passing[tongue], [first, ...rest] = its ? [its.text, ...its.more].map((one) => asOf(one, its.at, now)) : []
+  return first ? [first, ...rest.filter((one) => one !== undefined)] : []
 }
+/** What is said of it in passing: as it was written, or by code. */
+export const passingOf = (section: Section, tongue: Tongue, now: number): string | undefined => aloudOf(section, tongue, now)[0] ?? fromPoints(section, tongue, now)
 
-const read = (text: string): Partial<Record<Tongue, string>> => {
+/** The sentences of one version, by the language. */
+function read(text: string): Partial<Record<Tongue, string[]>> {
   try {
     const said = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) as Record<string, unknown>
-    return Object.fromEntries((['en', 'vi'] as const).flatMap((tongue) => { const one = said[tongue]; return typeof one === 'string' && one.trim() ? [[tongue, sentence(one)]] : [] }))
+    return Object.fromEntries((['en', 'vi'] as const).map((tongue) => [tongue, [said[tongue] ?? []].flat().flatMap((one) => (typeof one === 'string' ? sentences(one).map(sentence) : []))]))
   } catch { return {} }
 }
 
 export interface PassingOptions {
   notes: Notes
-  ask: Pick<Asking, 'passing'>
+  ask: Pick<Asking, 'passing' | 'borne'>
   /** The languages they speak with Chief. English is always written. */
   tongues?: () => Tongue[]
   trace: Trace
@@ -193,50 +164,53 @@ export interface PassingOptions {
 
 /** Writes what is missing on the page, one project after another. */
 export function openPassing({ notes, ask, tongues = () => [], trace, log, signal, now = Date.now }: PassingOptions): { look(cause?: string): void; done(): Promise<void> } {
-  /** How often each was asked for, by its points and the language. */
+  /** How often each was asked for on a day, by its points and the language. */
   const tried = new Map<string, number>()
-  const keyOf = (s: Section, tongue: Tongue): string => `${tongue}\n${plain(s.project)}\n${s.lines.join('\n')}`
+  const keyOf = (s: Section, tongue: Tongue): string => `${tongue}\n${new Date(now()).toDateString()}\n${plain(s.project)}\n${s.lines.join('\n')}`
+  /** What was said last of each project: the same words again are as old as they were, and no news. */
+  let last = new Map<string, Aloud>()
+  const nameOf = (s: Section, tongue: Tongue): string => `${tongue} ${plain(s.project)}`, times = (s: Section, tongue: Tongue): number => tried.get(keyOf(s, tongue)) ?? 0
   let running: Promise<void> | undefined
-  // What waits for them is told apart, from what is open at that moment, and what only those who build it would say is not said
-  // at all: the model is not given those lines.
-  const given = (s: Section): string[] => s.lines.filter((line) => !waitsForThem(line) && (hasFailed(line) || !buildersWords(`${line} ${line.toLowerCase()}`, s.project).length))
-  const missing = (s: Section): Tongue[] => (given(s).length ? [...new Set<Tongue>(['en', ...tongues()])].filter((tongue) => !s.passing[tongue] && (tried.get(keyOf(s, tongue)) ?? 0) < TRIES) : [])
+  const missing = (s: Section): Tongue[] => [...new Set<Tongue>(['en', ...tongues()])].filter((tongue) => !aloudOf(s, tongue, now()).length && times(s, tongue) < TRIES)
 
   /** False when the model gave no answer: that is no fault of the words, and it is asked for again another time. */
   const write = async (section: Section, wants: Tongue[], cause: string | undefined): Promise<boolean> => {
-    const { project } = section, lines = given(section), known = { project, points: lines, now: now() }
-    const told = [`It is ${new Date(now()).toLocaleDateString('en-GB', { weekday: 'long' })}, ${stamp(now())}.`, `The project: ${project}`, `What is known of it:\n${lines.join('\n')}`].join('\n')
-    const step = trace({ kind: 'check', title: `What to say of ${project} in passing`, ...(cause && { from: [cause] }), in: told, prompt: PASSING_PROMPT })
-    const kept: Partial<Record<Tongue, string>> = {}, runs: Array<{ out: string; ms: number; failed?: string }> = [], code: string[] = []
-    let left = wants, before = '', isMute = false
-    for (let turn = 0; turn < TRIES && left.length && !isMute; turn++) {
+    const { project, lines } = section, at = now(), kept: Passing = {}, code: string[] = []
+    const told = [`It is ${new Date(at).toLocaleDateString('en-GB', { weekday: 'long' })}, ${stamp(at)}.`, `The project: ${project}`, `The notes:\n${lines.join('\n')}`].join('\n')
+    // Where nothing came of that once, it holds the model to words that are over.
+    const before = wants.flatMap((tongue) => { const its = last.get(nameOf(section, tongue)); return its && !times(section, tongue) ? [`What you said of it at ${stamp(its.at)}${wants.length > 1 ? `, in ${IN[tongue]}` : ''}: ${JSON.stringify([its.text, ...its.more])}`] : [] })
+    const step = trace({ kind: 'check', title: `What to say of ${project}`, ...(cause && { from: [cause] }), in: told, prompt: PASSING_PROMPT })
+    const runs = await Promise.all(Array.from({ length: VERSIONS }, async (): Promise<{ out: string; ms: number; failed?: string }> => {
       const began = Date.now()
-      try {
-        const { text: out, ...run } = await ask.passing(`${told}${before}\nIn ${left.map((tongue) => IN[tongue]).join(' and ')}.`, signal, trace.words?.(step))
-        runs.push({ ...run, out })
-        for (const tongue of left) tried.set(keyOf(section, tongue), (tried.get(keyOf(section, tongue)) ?? 0) + 1)
-        const said = read(out), bad: string[] = []
-        // They are one sentence in two languages, and only the English one can be held against English points.
-        const claims = said.en === undefined || !left.includes('en') ? [] : passingFaults(said.en, { ...known, tongue: 'en' }).claims
-        for (const tongue of left) {
-          const why = said[tongue] === undefined ? ['it was not there'] : [...new Set([...faultsOf(said[tongue], { ...known, tongue }), ...claims])]
-          if (why.length) bad.push(`${said[tongue] ? `"${said[tongue]}": ` : `The ${IN[tongue]} one: `}${why.join('; ')}.`)
-          else kept[tongue] = said[tongue]
+      try { const { text: out, ...run } = await ask.passing([told, ...before, `In ${wants.map((tongue) => IN[tongue]).join(' and ')}.`].join('\n'), signal); return { ...run, out } } catch (error) { return { out: '', ms: Date.now() - began, failed: failureOf(error) } }
+    }))
+    let isMute = runs.every((run) => run.failed !== undefined)
+    const versions = runs.map(({ out }) => read(out)), sureOf = (some: string[]) => Promise.all(some.map((one) => ask.borne(`${told}\n\nThe sentence: "${one}"`, signal)))
+    try {
+      if (!isMute) for (const tongue of wants) {
+        const fits = (one: string, size: [number, number]): boolean => { const why = faultsOf(one, { project, points: lines, tongue, now: at }, size); if (why.length) code.push(`Not kept: "${one}": ${why.join('; ')}.`); return !why.length }
+        const all = versions.map((version) => version[tongue] ?? []).filter(([first]) => first !== undefined && fits(first, FIRST[tongue]))
+        const sure = await sureOf(all.map(([first]) => first!)), best = sure.indexOf(Math.max(...sure))
+        tried.set(keyOf(section, tongue), times(section, tongue) + 1)
+        if (!(sure[best]! >= SURE)) { code.push(...all.map(([first], i) => `Not kept: "${first}": the notes do not bear that out (${sure[i]!.toFixed(1)}).`)); continue }
+        const [text, ...rest] = all[best]!, some = rest.filter((one) => fits(one, MORE[tongue])), stands = await sureOf(some), more: string[] = []
+        for (const [i, one] of some.entries()) {
+          if (stands[i]! < SURE) code.push(`Not kept: "${one}": the notes do not bear that out (${stands[i]!.toFixed(1)}).`)
+          else if (more.length + 1 < ALOUD && [text, ...more, one].join(' ').length <= ALOUD_LETTERS) more.push(one)
         }
-        code.push(...bad.map((one) => `Not kept: ${one}`))
-        before = `\nWhat you said before was no good. ${bad.join(' ')}`
-        left = left.filter((tongue) => kept[tongue] === undefined)
-      } catch (error) {
-        if (signal.aborted) return false
-        isMute = true
-        runs.push({ out: '', ms: Date.now() - began, failed: failureOf(error) })
+        const had = last.get(nameOf(section, tongue))
+        kept[tongue] = { text: text!, more, at: had?.text === text && daysBetween(had!.at, at) === 0 ? had!.at : at }
       }
+    } catch (error) {
+      if (!(error instanceof LookFailed)) throw error
+      isMute = true
     }
+    if (signal.aborted) return false
     const page = Object.keys(kept).length ? withPassing(notes.page(), section, kept, now()) : undefined
     if (page !== undefined) notes.writePage(page)
     trace({
-      id: step, title: kept.en ? `Of ${project} in passing: ${kept.en}` : `Of ${project} code says a line of the page`, runs,
-      code: [...code, ...Object.values(kept).map((one) => `They hear: "${one}"`), ...(Object.keys(kept).length && page === undefined ? ['Its lines were others by then, so it is asked for again.'] : [])],
+      id: step, title: kept.en ? `Of ${project} aloud: ${[kept.en.text, ...kept.en.more].join(' ')}` : `Of ${project} code says a line of the page`, runs,
+      code: [...code, ...Object.values(kept).map((its) => `They hear: "${[its.text, ...its.more].join(' ')}"`), ...(Object.keys(kept).length && page === undefined ? ['Its lines were others by then, so it is asked for again.'] : [])],
     })
     return !isMute
   }
@@ -244,14 +218,15 @@ export function openPassing({ notes, ask, tongues = () => [], trace, log, signal
   const all = async (cause: string | undefined): Promise<void> => {
     for (;;) {
       const next = sectionsOf(notes.page(), now()).find((s) => missing(s).length)
-      if (!next || signal.aborted || !await write(next, missing(next), cause)) return
+      if (!next || signal.aborted || !await write(next, missing(next), cause)) break
       if (tried.size > 1_000) tried.clear()
     }
+    last = new Map(sectionsOf(notes.page(), now()).flatMap((s) => (['en', 'vi'] as const).flatMap((tongue) => { const its = s.passing[tongue]; return its ? [[nameOf(s, tongue), its] as const] : [] })))
   }
   return {
     /** Something on the page may have changed, in the step [cause]. */
     look(cause) {
-      running ??= all(cause).catch((error: unknown) => { if (!signal.aborted) log(`[chief] think: a project could not be put in one sentence (${errorKind(error)})`) }).finally(() => { running = undefined })
+      running ??= all(cause).catch((error: unknown) => { if (!signal.aborted) log(`[chief] think: what is said of a project could not be written (${errorKind(error)})`) }).finally(() => { running = undefined })
     },
     done: async () => { await running },
   }

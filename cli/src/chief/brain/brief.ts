@@ -13,7 +13,8 @@ import { asSaid } from './lead.js'
 import { letters, named, namesOf, type Name } from './names.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
-import { freshPage, stamp } from './page.js'
+import { sectionsOf, stamp } from './page.js'
+import { aloudOf } from './passing.js'
 
 /** How many exchanges a new session is told. */
 export const EXCHANGES = 6
@@ -240,8 +241,8 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       ]
 
       let text = `It is ${new Date(at).toLocaleDateString('en-GB', { weekday: 'long' })}, ${stamp(at)}.\n\n`
-      const projects = freshPage(notes.page(), at).split(/^(?=## )/m).filter((part) => part.trim())
-      text += told.part('page', within(ROOM.page, projects.map((part) => [/^## (.*)/.exec(part)?.[1] ?? '', part.trim()]), (n) => `And ${n} projects that moved longer ago.`), 'Nothing yet.')
+      const projects = sectionsOf(notes.page(), at).map((s) => { const said = aloudOf(s, tongue, at); return { name: s.project, text: [`## ${s.project}`, ...(said.length ? [`As you say it: ${said.join(' ')}`] : []), ...s.lines].join('\n') } })
+      text += told.part('page', within(ROOM.page, projects.map((one) => [one.name, one.text]), (n) => `And ${n} projects that moved longer ago.`), 'Nothing yet.')
       text += told.part('rules', notes.rules().map((rule, index) => [`rule ${index + 1}`, `${index + 1}. ${rule}`]), 'None yet.')
       text += told.part('waiting', within(ROOM.waiting, waiting.map((d) => [d.id, waits(d)]), (n) => `And ${n} more after these.`), 'Nothing waits for them.')
       text += told.part('done', done.map(([, key, words]) => [key, words]), 'Nothing yet.')
@@ -265,10 +266,10 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       const isStatus = asksStatus(turn.heard)
       if (isStatus) {
         const words = new Set(content(turn.heard))
-        const [its] = projects.map((part) => { const own = content(/^## (.*)/.exec(part)?.[1] ?? ''); return { part, all: own.length, shared: own.filter((word) => words.has(word)).length } })
+        const [its] = projects.map(({ name, text: part }) => { const own = content(name); return { part, all: own.length, shared: own.filter((word) => words.has(word)).length } })
           .filter(({ shared, all }) => shared > 0 && shared * 2 >= all).sort((a, b) => b.shared - a.shared)
         text += 'They ask how this stands, and they own it: they do not build it. In two short sentences, 20 words in all: what is new that they can use or see, then what comes next and when, or what is stuck. '
-          + `Leave out what nobody has said. ${EVERYDAY}\n${its ? `Your page on it:\n${its.part.trim()}\n` : ''}`
+          + `Leave out what nobody has said. ${EVERYDAY}\n${its ? `Your page on it:\n${its.part}\n` : ''}`
       } else if (asksMore(turn.heard) && !asked && turn.before) {
         text += `They want more of what you said last: "${turn.before}" Two or three more short sentences on that same work, 35 words in all, and nothing you have said already. ${EVERYDAY}\n`
       }

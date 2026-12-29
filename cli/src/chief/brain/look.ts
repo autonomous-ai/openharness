@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto'
 import { DECISION_KINDS, type DecisionKind, type Step } from '../types.js'
 import { prompt } from './prompts.js'
-import { jsonIn, type LookAccess, LookFailed, reason, type Reasoning } from './reason.js'
+import { jsonIn, type LookAccess, LookFailed, oddsOf, reason, type Reasoning, untilFree } from './reason.js'
 import { plain } from './heard.js'
 import { asSaid } from './sound.js'
 
@@ -151,8 +151,9 @@ export const ABOUT_PROMPT = 'think-about'
 /** For what looks like one they settled: `prompts/think-unlike.md`. */
 export const UNLIKE_PROMPT = 'think-unlike'
 
-/** What one says of a project in passing, `prompts/think-passing.md`. */
+/** What is said of a project aloud, `prompts/think-passing.md`, and whether its notes bear a sentence of that out, `prompts/think-borne.md`. */
 export const PASSING_PROMPT = 'think-passing'
+const BORNE_PROMPT = 'think-borne'
 
 /** What Think asks the model itself, with no session. */
 export interface Asking {
@@ -171,8 +172,10 @@ export interface Asking {
   about(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
   /** What tells a choice from one like it that they settled (unlike.ts). It opens only after that. */
   unlike(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
-  /** What is said of a project in passing (passing.ts). Nobody waits for it, and one sentence needs no thinking. */
-  passing(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
+  /** One version of what is said of a project aloud (passing.ts). Nobody waits for it. */
+  passing(text: string, signal: AbortSignal): Promise<Reasoning>
+  /** How sure it is that the notes bear a sentence of that out: the log of the odds. Not while the person comes first. */
+  borne(text: string, signal: AbortSignal): Promise<number>
 }
 
 export const asking = (access: LookAccess): Asking => ({
@@ -184,5 +187,9 @@ export const asking = (access: LookAccess): Asking => ({
   say: (text, signal, onWords) => reason({ system: prompt(SAY_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 300, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   about: (text, signal, onWords) => reason({ system: prompt(ABOUT_PROMPT), text, access, thinking: ABOUT_THINKING, maxTokens: ABOUT_THINKING + 400, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   unlike: (text, signal, onWords) => reason({ system: prompt(UNLIKE_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, onWords }),
-  passing: (text, signal, onWords) => reason({ system: prompt(PASSING_PROMPT), text, access, thinking: 0, maxTokens: 200, timeoutMs: LOOK_MS, signal, last: true, onWords }),
+  passing: (text, signal) => reason({ system: prompt(PASSING_PROMPT), text, access, thinking: 0, maxTokens: 700, timeoutMs: LOOK_MS, signal, last: true }),
+  async borne(text, signal) {
+    await untilFree()
+    return oddsOf({ system: prompt(BORNE_PROMPT), text, access, of: 'yes', against: 'no', timeoutMs: LOOK_MS, signal })
+  },
 })

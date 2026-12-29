@@ -124,7 +124,7 @@ export interface ThinkOptions {
   /** Every step, whole, for whoever watches. It takes no time of Chief's. */
   trace?: Trace
   now?: () => number
-  /** The languages they speak with Chief, for what is said of a project in passing. English when left out. */
+  /** The languages they speak with Chief, for what is said of a project aloud. English when left out. */
   tongues?: () => Tongue[]
   /** False: it tells the session only when `turn` is called. */
   timed?: boolean
@@ -285,7 +285,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   const seen: Read = kept.state === 'ok' ? kept.value : { read: {}, lying: {}, told: {} }
   const stop = new AbortController()
   const desk = { reader, decisions, now }
-  /** What is said of each project in passing. The replay has no use for it. */
+  /** What is said of each project aloud. The replay has no use for it. */
   const passing = timed ? openPassing({ notes, ask, tongues, trace, log, signal: stop.signal, now }) : undefined
   /** For `turn`: the looks taken since it was last called. */
   const landed: Turned['looks'] = []

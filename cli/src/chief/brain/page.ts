@@ -1,11 +1,11 @@
 /**
  * page.md: what every project is doing, in plain words, for Talk to speak from. Think writes it one project at a time;
- * code keeps the times honest and takes old news off it. Beside a project's points stands what one says of it in passing
- * (passing.ts), a line that begins with ">": code speaks it, and no model reads it.
+ * code keeps the times honest and takes old news off it. Beside a project's points stands what is said of it aloud (passing.ts), in lines
+ * that begin with ">": code speaks them, and the model that talks reads them.
  */
 import type { Tongue } from './heard.js'
 
-/** Of the points. What is said in passing comes on top. */
+/** Of the points. What is said aloud comes on top. */
 export const PAGE_BYTES = 8 * 1024
 const SECTION_LINES = 6
 const LINE_CHARS = 240
@@ -31,8 +31,10 @@ export function lineTime(line: string, now: number): number | undefined {
   return times.reduce((best, t) => (Math.abs(t - now) < Math.abs(best - now) ? t : best))
 }
 
-/** What one says of a project in passing, in the languages they speak with Chief, and when it was written. */
-export type Passing = Partial<Record<Tongue, { text: string; at: number }>>
+/** What is said of a project aloud: [text] in passing, among others, and [more] after it when they ask for this one. */
+export interface Aloud { text: string; more: string[]; at: number }
+/** In the languages they speak with Chief. */
+export type Passing = Partial<Record<Tongue, Aloud>>
 export interface Section { project: string; lines: string[]; passing: Passing }
 
 /** [line] without the time at its end, and without its bullet. */
@@ -41,16 +43,22 @@ export const bare = (line: string): string => line.replace(STAMP, '').replace(/^
 function parse(page: string, now = Date.now()): Section[] {
   const sections: Section[] = []
   for (const line of page.split('\n')) {
-    const its = sections.at(-1), said = /^> (vi: )?(\S.*)$/.exec(line)
+    const its = sections.at(-1), said = /^>(>?) (vi: )?(\S.*)$/.exec(line)
     if (line.startsWith('## ')) sections.push({ project: line.slice(3).trim(), lines: [], passing: {} })
-    else if (its && said) its.passing[said[1] ? 'vi' : 'en'] = { text: bare(said[2]!), at: lineTime(said[2]!, now) ?? 0 }
+    else if (its && said) {
+      const [, isMore, isVi, words] = said, tongue = isVi ? 'vi' : 'en', text = bare(words!)
+      if (isMore) its.passing[tongue]?.more.push(text)
+      else its.passing[tongue] = { text, more: [], at: lineTime(words!, now) ?? 0 }
+    }
     else if (its && line.trim()) its.lines.push(line.trim())
   }
   return sections
 }
-const textOf = ({ project, lines, passing }: Section, isWhole: boolean): string => [
-  `## ${project}`, ...(isWhole ? (['en', 'vi'] as const).flatMap((tongue) => (passing[tongue] ? [`> ${tongue === 'vi' ? 'vi: ' : ''}${passing[tongue].text} (${stamp(passing[tongue].at)})`] : [])) : []), ...lines,
-].join('\n')
+const aloud = (passing: Passing): string[] => (['en', 'vi'] as const).flatMap((tongue) => {
+  const its = passing[tongue]
+  return its ? [its.text, ...its.more].map((text, n) => `>${n ? '>' : ''} ${tongue === 'vi' ? 'vi: ' : ''}${text} (${stamp(its.at)})`) : []
+})
+const textOf = ({ project, lines, passing }: Section, isWhole: boolean): string => [`## ${project}`, ...(isWhole ? aloud(passing) : []), ...lines].join('\n')
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 /** The projects on the page, as they are called there. */
@@ -64,8 +72,8 @@ export function sectionsOn(page: string, names: string): string {
 /** When the newest of its points was written. */
 export const movedAt = (s: Section, now: number): number => Math.max(...s.lines.map((l) => lineTime(l, now) ?? 0))
 
-/** The projects with old lines gone, the one that moved last first, and no more of them than there is room for. What was said of
- *  one in passing goes with a line of it: it may have been that one's. */
+/** The projects with old lines gone, the one that moved last first, and no more of them than there is room for. What is said of
+ *  one goes with a line of it: it may have been that one's. */
 export function sectionsOf(page: string, now: number): Section[] {
   const kept = parse(page, now)
     .map((s) => { const lines = s.lines.filter((l) => now - (lineTime(l, now) ?? 0) < OLD_MS); return lines.length === s.lines.length ? s : { ...s, lines, passing: {} } })
@@ -102,16 +110,16 @@ export function writeSection(page: string, project: string, said: string | strin
     if (at > now + AHEAD_MS) return { ok: false, why: `That time has not come yet: "${line.slice(-40)}"` }
   }
   const all = parse(page, now), had = all.find((s) => same(s.project, name)), others = all.filter((s) => !same(s.project, name))
-  // With the same points, written at another time, what is said of them in passing is still so.
+  // With the same points, written at another time, what is said of them is still so.
   const isSame = had !== undefined && had.lines.map(bare).join('\n') === lines.map(bare).join('\n')
   const next = lines.length ? [{ project: name, lines: lines.map((l) => `- ${l}`), passing: isSame ? had.passing : {} }, ...others] : others
   return { ok: true, page: joined(sectionsOf(joined(next, true), now), true) }
 }
 
-/** The page with what is said of a project in passing beside the points it was made from. Undefined once these are others. */
-export function withPassing(page: string, { project, lines }: Pick<Section, 'project' | 'lines'>, said: Partial<Record<Tongue, string>>, now: number): string | undefined {
+/** The page with what is said of a project beside the points it was made from. Undefined once these are others. */
+export function withPassing(page: string, { project, lines }: Pick<Section, 'project' | 'lines'>, said: Passing, now: number): string | undefined {
   const all = sectionsOf(page, now), its = all.find((s) => same(s.project, project))
   if (its?.lines.join('\n') !== lines.join('\n')) return undefined
-  for (const tongue of ['en', 'vi'] as const) if (said[tongue]) its.passing[tongue] = { text: said[tongue], at: now }
+  Object.assign(its.passing, said)
   return joined(all, true)
 }

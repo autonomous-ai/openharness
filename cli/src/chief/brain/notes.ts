@@ -13,7 +13,7 @@ import type { Log } from '../types.js'
 
 /** All the rules together at most. */
 export const NOTE_BYTES = 8 * 1024
-/** The page: its points, and what is said of each project in passing (page.ts). */
+/** The page: its points, and what is said of each project aloud (page.ts). */
 export const PAGE_MOST = 2 * NOTE_BYTES
 
 export interface Notes {

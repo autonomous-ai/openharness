@@ -30,7 +30,7 @@ const start = (): void => {
       const all = only.map((n) => [n, looks(text, n)] as const)
       for (const [n, answer] of all) if (answer) onAnswer?.(answer, n)
       return { answers: all.flatMap(([, answer]) => answer ?? []), failed: all.flatMap(([, answer]) => (answer ? [] : ['model' as const])), runs: [] }
-    }, check: none, still: none, say: none, about: none, unlike: none, passing: none },
+    }, check: none, still: none, say: none, about: none, unlike: none, passing: none, borne: async () => 6 },
   })
 }
 const pass = (minutes: number) => vi.advanceTimersByTimeAsync(minutes * MINUTE)

@@ -884,13 +884,14 @@ describe('it begins to speak with its first sentence', () => {
   })
 
   it('from the page alone when they ask how everything goes, and one project after it', async () => {
-    const write = (project: string, points: string[], en?: string, vi?: string): void => {
+    const write = (project: string, points: string[], en?: string, vi?: string, ...more: string[]): void => {
+      const at = Date.now()
       const page = writeSection(notes.page(), project, points.map((one) => `${one} (${stamp(Date.now())})`), Date.now())
       if (!page.ok) throw new Error(page.why)
       notes.writePage(page.page)
-      if (en) notes.writePage(withPassing(page.page, sectionsOf(page.page, Date.now()).find((one) => one.project === project)!, { en, vi }, Date.now())!)
+      if (en) notes.writePage(withPassing(page.page, sectionsOf(page.page, Date.now()).find((one) => one.project === project)!, { en: { text: en, more, at }, ...(vi && { vi: { text: vi, more: [], at } }) }, at)!)
     }
-    write('Shop', ['The new menu page is live', 'Next: photos of the cakes'], 'The shop\'s menu page is live, photos come next.', 'Trang thực đơn của Shop đã lên.')
+    write('Shop', ['The new menu page is live', 'Next: photos of the cakes'], 'The shop\'s menu page is live, photos come next.', 'Trang thực đơn của Shop đã lên.', 'Orders come in by themselves now.')
     write('Billing', ['Stuck: card payments fail on phones'], 'Card payments fail on phones.', 'Thanh toán thẻ trên điện thoại đang lỗi.')
     open(docs, 'Publish the guide?')
     mind = () => { throw new Error('no model is asked') }
@@ -900,7 +901,7 @@ describe('it begins to speak with its first sentence', () => {
     // They cut it off: it was not told, and comes again whole.
     talk.line({ said: { id: first.id, ok: false } })
     expect((await say('how is it going')).text).toBe(whole)
-    expect((await say('and the shop?')).text).toBe('The new menu page is live. Next: photos of the cakes.')
+    expect((await say('and the shop?')).text).toBe('The shop\'s menu page is live, photos come next. Orders come in by themselves now.')
     expect((await say('what\'s new')).text).toBe('Nothing new since we last spoke. One thing still waits for you.')
     write('Billing', ['Card payments work on phones again'], 'Card payments work again.')
     expect((await say('any news?')).text).toBe('This is new since we last spoke. Billing: card payments work again. One thing still waits for you.')
@@ -1423,12 +1424,13 @@ describe('how a piece of work stands', () => {
 
   it('is told as its owner wants it: new, next and stuck, in two short sentences that come to their end', async () => {
     const at = stamp(Date.now())
-    notes.writePage(`## Harness Pro\n- Chief answers on the Pro since this morning (${at})\n- Next: a louder voice, tonight (${at})\n\n## Shop\n- The first orders came in (${at})\n`)
+    notes.writePage(`## Harness Pro\n> You can talk to the Pro since this morning. (${at})\n>> It gets louder tonight. (${at})\n- Chief answers on the Pro since this morning (${at})\n- Next: a louder voice, tonight (${at})\n\n## Shop\n- The first orders came in (${at})\n`)
     const said = [inside, plain]
     mind = () => said.shift()!
     expect(await say(update)).toMatchObject({ text: plain })
     expect(asked[0]).toMatch(/what is new that they can use or see, .*what comes next and when, .*what is stuck/s)
-    // What is known of that work stands right there, and nothing of the rest.
+    // What is known of that work stands right there, as it is said to them and as the notes have it, and nothing of the rest.
+    expect(asked[0].slice(asked[0].indexOf('They ask how this stands'))).toContain('As you say it: You can talk to the Pro since this morning. It gets louder tonight.\n- Chief answers')
     expect(asked[0].slice(asked[0].indexOf('They ask how this stands'))).toMatch(/Chief answers on the Pro since this morning.*Next: a louder voice/s)
     expect(asked[0].slice(asked[0].indexOf('They ask how this stands'))).not.toContain('first orders')
     expect(asked[1]).toMatch(/^They do not know what "pushed", "specs", "branch" means?\. Say it again in one short sentence, two at most/)

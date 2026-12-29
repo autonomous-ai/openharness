@@ -12,7 +12,7 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { buildersWords, content, plain, tongueOf, type Tongue } from './heard.js'
 import { isUrgent } from './list.js'
 import { bare, lineTime, movedAt, sectionsOf, stamp, type Section } from './page.js'
-import { asOf, daysBetween, daysIn, hasFailed, isBroken, isForComputers, passingOf, sentence, waitsForThem } from './passing.js'
+import { aloudOf, asOf, daysBetween, daysIn, hasFailed, isBroken, fromPoints, isForComputers, passingOf, sentence, waitsForThem } from './passing.js'
 import { dueToday } from './sound.js'
 import { behindSaid, COUNTS, isBehind, type Behind } from './speech.js'
 
@@ -255,16 +255,17 @@ function asksOf(sections: Section[], heard: string): Section | undefined {
 export function project({ page, open, agentOf, heard, tongue, now }: Pick<GoingAsked, 'page' | 'open' | 'agentOf' | 'tongue' | 'now'> & { heard: string }): Going | undefined {
   const its = asksOf(sectionsOf(page, now), heard)
   if (!its) return undefined
-  const waits = waitingOn({ open, agentOf })(its).length > 0
+  const waits = waitingOn({ open, agentOf })(its).length, age = ageSaid(movedAt(its, now), now, tongue), aloud = aloudOf(its, tongue, now)
+  if (aloud.length) return { text: [age, ...aloud, waits ? waitSaid(waits, false, false, tongue) : ''].filter(Boolean).join(' '), projects: [its.project], code: [`Said by code, as it was written of ${its.project} for them.`] }
   const points = its.lines.flatMap((line) => {
     const text = asOf(bare(line), lineTime(line, now) ?? now, now)
-    return text && tongueOf(text, tongue) === tongue && !isForComputers(text) && !buildersWords(`${text} ${text.toLowerCase()}`, heard).length && (waits || !waitsForThem(text)) ? [sentence(text)] : []
+    return text && tongueOf(text, tongue) === tongue && !isForComputers(text) && !buildersWords(`${text} ${text.toLowerCase()}`, heard).length && (waits > 0 || !waitsForThem(text)) ? [sentence(text)] : []
   })
-  const age = ageSaid(movedAt(its, now), now, tongue), some: string[] = []
+  const some: string[] = []
   // What is broken is never what there was no room for.
   const first = [...points].sort((a, b) => Number(hasFailed(b)) - Number(hasFailed(a)))
   for (const point of first) if ([age, ...some, point].join(' ').length <= GOING_LETTERS) some.push(point)
-  const lines = points.filter((point) => some.includes(point)), said = lines.length ? lines : [passingOf(its, tongue, now)].filter((one) => one !== undefined)
+  const lines = points.filter((point) => some.includes(point)), said = lines.length ? lines : [fromPoints(its, tongue, now)].filter((one) => one !== undefined)
   if (!said.length) return undefined
   return { text: [age, ...said].filter(Boolean).join(' '), projects: [its.project], code: [`Said by code, from the page: ${lines.length} of the ${its.lines.length} lines on ${its.project}.`] }
 }

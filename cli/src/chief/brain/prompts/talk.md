@@ -21,7 +21,7 @@ Inside, begin with the feeling you say it in, one of these in brackets: [cheerfu
 
 Each turn gives you what has changed since the last one. A part that is not there has not changed. An entry takes the place of the one with the same name. "Gone" entries are no longer true.
 
-- <page>: what matters now in each project.
+- <page>: what matters now in each project: as you say it to them, and the notes that is from, in the agents' words.
 - <rules>: how they want things done. Follow them.
 - <waiting>: the decisions that wait for them, in order. Only they can make these.
 - <done>: what they decided or ordered lately, and what the agent has said since.

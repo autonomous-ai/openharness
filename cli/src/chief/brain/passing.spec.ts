@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { Step, Trace } from '../types.js'
 import type { Tongue } from './heard.js'
 import type { Notes } from './notes.js'
-import { sectionsOf, stamp, writeSection } from './page.js'
-import { asOf, fromPoints, hasFailed, isBroken, openPassing, passingFaults, passingOf } from './passing.js'
+import { freshPage, sectionsOf, stamp, writeSection } from './page.js'
+import { aloudOf, asOf, faultsOf, fromPoints, hasFailed, isBroken, openPassing, passingOf } from './passing.js'
 import { PASSING } from './testing/casesPassing.js'
 import { passingScore } from './testing/passingScore.js'
 import { LookFailed } from './reason.js'
@@ -12,77 +12,61 @@ import { LookFailed } from './reason.js'
 const now = new Date(2026, 11, 29, 14, 30).getTime()
 const MINUTE = 60_000, DAY = 24 * 60 * MINUTE
 const point = (text: string, ago = 5): string => `- ${text} (${stamp(now - ago * MINUTE)})`
-const fault = (said: string, points: string[], project = 'Shop', tongue: Tongue = 'en', ago?: number): string => {
-  const { form, claims } = passingFaults(said, { project, points: points.map((one) => point(one, ago)), tongue, now })
-  return [...form, ...claims].join('; ')
-}
+const fault = (said: string, points: string[], project = 'Shop', tongue: Tongue = 'en', ago?: number): string => faultsOf(said, { project, points: points.map((one) => point(one, ago)), tongue, now }).join('; ')
 const pageOf = (project: string, ...lines: string[]): string => {
   const done = writeSection('', project, lines.map((one) => one.replace(/^- /, '')), now)
   if (!done.ok) throw new Error(done.why)
   return done.page
 }
 
-describe('what one says of a project in passing', () => {
+describe('what code can tell of a sentence', () => {
   const live = ['The new menu page is live', 'Next: photos of the cakes']
 
-  it('is one short sentence of what its points say', () => {
+  it('is nothing where it is short and plain', () => {
     expect(fault('The new menu page is live, photos of the cakes come next.', live)).toBe('')
-    expect(fault('The menu page is live now.', live)).toBe('')
     expect(fault('Trang thực đơn mới đã lên, tiếp theo là ảnh bánh.', live, 'Shop', 'vi')).toBe('')
+    expect(fault('Kettle v2 boils in two minutes.', ['It boils in 2 minutes'], 'Kettle v2')).toBe('')
   })
 
   it.each([
-    ['The new menu page of the shop is live and next come photos of all the cakes.', /17 words, 12 at most/],
-    ['The menu page is live. Photos come next.', /more than one sentence/],
+    ['The new menu page of the shop is live and next come photos of all the cakes.', /17 words, 14 at most/],
     ['Is the menu page live?', /a question/],
     ['The menu page v2 is live.', /version number/],
     ['The menu page is live at site/menu.', /only a computer/],
     ['The menu page is merged.', /those who build it/],
     ['The menu page is live and waits for your word.', /told apart/],
     ['The menu page is live with 12 photos.', /says 12/],
-    ['The menu page is live since Friday.', /a day in "The menu page is live since Friday" that its points do not/],
-    ['Photos of the cakes are ready.', /says "Photos of the cakes are ready", which its points do not/],
-    ['The menu page is broken.', /stuck or broken, which its points do not/],
+    ['The menu page is live since Friday.', /names a day that its points do not/],
     ['Everything goes well with the shop.', /only says that all is well/],
     ['The menu page is coming along nicely.', /only says that all is well/],
-    ['The menu page is live, the signs come next.', /its points say nothing of "the signs come next"/],
-    ['Customers love browsing our delicious menu.', /words that its points do not have/],
     ['Trang thực đơn mới đã lên.', /not in English/],
     ['Live.', /says nothing/],
-  ])('is not "%s"', (said, why) => {
+  ])('is what is wrong with "%s"', (said, why) => {
     expect(fault(said, live)).toMatch(why)
   })
 
-  it('is told all that is wrong with it at once', () => {
-    expect(fault('Menu page v2 is merged. Does it wait for you, or for everybody who comes by?', live).split('; ').length).toBeGreaterThan(5)
+  it('is all of it at once', () => {
+    expect(fault('Menu page v2 is merged. Does it wait for you, or for everybody who comes by?', live).split('; ').length).toBeGreaterThan(4)
   })
 
-  it('says something, also where the points are in the other language', () => {
-    const points = ['Trang đặt bánh đã lên từ sáng nay']
-    expect(fault('All is well.', points, 'Tiệm bánh')).toMatch(/only says that all is well/)
+  it('is told of a sentence in the other language too', () => {
     expect(fault('Mọi thứ đều ổn.', live, 'Shop', 'vi')).toMatch(/only says that all is well/)
-    expect(fault('The bakery\'s order page is live.', points, 'Tiệm bánh')).toBe('')
+    expect(fault('The bakery\'s order page is live.', ['Trang đặt bánh đã lên từ sáng nay'], 'Tiệm bánh')).toBe('')
+  })
+
+  it('knows a time as people say it, and that one of today is today', () => {
+    const build = ['Two more updates by 19:30', 'The next build is at 12:40']
+    expect(fault('The next one comes at twelve forty.', build)).toBe('')
+    expect(fault('The next one comes at twelve fifty.', build)).toMatch(/says 62/)
+    expect(fault('Two more updates come tonight.', build)).toBe('')
+    expect(fault('Two more updates come on Friday.', build)).toMatch(/names a day/)
   })
 
   it('gives nothing a day that has none, and tells of what was done today', () => {
     expect(fault('The menu page went live today.', live)).toBe('')
-    expect(fault('Photos of the cakes are due today.', live)).toMatch(/names a day in "Photos of the cakes are due today"/)
+    expect(fault('Photos of the cakes are due today.', live)).toMatch(/names a day/)
     expect(fault('Ảnh bánh phải xong hôm nay.', live, 'Shop', 'vi')).toMatch(/names a day/)
     expect(fault('The menu page went live today.', live, 'Shop', 'en', 26 * 60)).toMatch(/names a day/)
-  })
-
-  it('says how much of it, where a part is done', () => {
-    const photos = ['600 of the 2,000 photos are sorted by year', 'The last nine come by post']
-    expect(fault('The photos are sorted by year.', photos, 'Album')).toMatch(/leaves out how much of it/)
-    for (const right of ['Some photos are sorted by year.', '600 photos are sorted by year.', 'Album: 600 of 2,000 sorted by year.', 'Photos sorted by year, 600 of 2,000 so far.', 'The last 9 come by post.']) expect([right, fault(right, photos, 'Album')]).toEqual([right, ''])
-  })
-
-  it('keeps apart what is done and what others can see', () => {
-    const drawn = ['The menu page is drawn', '41 of the 50 letters are translated']
-    expect(fault('The menu page is done.', drawn)).toBe('')
-    expect(fault('The menu page is live.', drawn)).toMatch(/says "The menu page is live"/)
-    expect(fault('The letters are done.', drawn)).toMatch(/says "The letters are done"/)
-    expect(fault('Forty-one of the fifty letters are done.', drawn)).toBe('')
   })
 
   it('knows a day from the second of two, in Vietnamese', () => {
@@ -96,39 +80,9 @@ describe('what one says of a project in passing', () => {
     expect(fault('Tám cái cốc đầu tiên tới ngày 4 tháng 2.', ['The first eight cups arrive on 4 January'], 'Cups', 'vi')).toMatch(/says 2/)
   })
 
-  it('says that something is stuck where something is', () => {
-    const stuck = ['The new menu page is live', 'Stuck: card payments fail on phones, cause not known']
-    expect(fault('The new menu page is live.', stuck)).toMatch(/leaves out that something is stuck/)
-    expect(fault('Card payments fail on phones, cause not known.', stuck)).toBe('')
-    expect(fault('Thanh toán bằng thẻ trên điện thoại đang bị lỗi.', stuck, 'Shop', 'vi')).toBe('')
-    expect(fault('Trang thực đơn mới đã lên.', stuck, 'Shop', 'vi')).toMatch(/leaves out/)
-    // In other words than "stuck" it is said too.
-    expect(fault('The map is drawn, the city hasn\'t sent the stops.', ['The map is drawn', 'Stuck: the city has not sent the stops'], 'Night bus')).toBe('')
-  })
-
-  it('says of nothing that it is done where all is still to come, in either language', () => {
-    const next = ['Next: the drawings', 'Next: a printer for 300 copies']
-    expect(fault('The drawings are done.', next, 'Manual')).toMatch(/says "The drawings are done"/)
-    expect(fault('Bản vẽ đã xong.', next, 'Manual', 'vi')).toMatch(/says "Bản vẽ đã xong", which its points do not/)
-    expect(fault('The drawings come next.', next, 'Manual')).toBe('')
-    expect(fault('The drawings are not done yet.', next, 'Manual')).toBe('')
-  })
-
   it('knows broken from mended', () => {
     for (const text of ['Stuck: no word from the city', 'The installer fails on a new computer', 'The door is down', 'It does not start on old phones', 'Kẹt: chưa có ảnh', 'Trang đặt bàn bị lỗi']) expect([text, isBroken(text)]).toEqual([text, true])
     for (const text of ['The watering plan failed twice and is fixed', 'The page works again, it was down', 'It no longer crashes', 'Lỗi đặt bàn đã sửa xong', 'The kettle is drawn']) expect([text, isBroken(text)]).toEqual([text, false])
-  })
-
-  it('says what failed, where nothing says that it is mended', () => {
-    const failed = ['The import failed at noon', 'The songs are chosen']
-    expect(fault('The songs are chosen.', failed, 'Choir')).toMatch(/leaves out that something failed/)
-    expect(fault('The import failed at noon, the songs are chosen.', failed, 'Choir')).toBe('')
-    expect(fault('The songs are chosen.', ['The import failed at noon and works again', 'The songs are chosen'], 'Choir')).toBe('')
-  })
-
-  it('says that something is mended only where it is', () => {
-    expect(fault('It crashed on old phones, now fixed.', ['The first one crashed on old phones'], 'Phone app')).toMatch(/is mended, which its points do not/)
-    expect(fault('The plant list is fixed.', ['The plant list is in order again'], 'Garden')).toBe('')
   })
 
   it('knows what has failed once from what is stuck now', () => {
@@ -166,68 +120,81 @@ describe('what code says where nothing was written', () => {
 })
 
 describe('the model writes it', () => {
-  const open = (page: string, answers: Array<string | Error>, tongues: Tongue[] = []) => {
-    const steps: Step[] = [], asked: string[] = []
+  type Said = string | Error
+  const open = (page: string, versions: Said[], { tongues = [], refuses = [], at = () => now }: { tongues?: Tongue[]; refuses?: Array<string | RegExp>; at?: () => number } = {}) => {
+    const steps: Step[] = [], asked: string[] = [], held: string[] = []
     const trace = (({ id, ...more }) => { const had = steps.find((one) => one.id === id); if (had) return Object.assign(had, more).id; steps.push({ ...more as Step, id: `s${steps.length + 1}`, at: '' }); return steps.at(-1)!.id }) as Trace
     const notes = { page: () => page, writePage: (text: string) => { page = text } } as Notes
-    const over = new AbortController()
-    const it = openPassing({ notes, tongues: () => tongues, trace, log: () => {}, signal: over.signal, now: () => now, ask: { passing: async (text) => {
-      asked.push(text)
-      const said = answers.shift() ?? new LookFailed('model')
-      if (said instanceof Error) throw said
-      return { text: said, ms: 1 }
-    } } })
-    return { ...it, steps, asked, over, notes, async look(cause?: string) { it.look(cause); await it.done() }, said: (tongue: Tongue = 'en') => { const [first] = sectionsOf(page, now); return first && passingOf(first, tongue, now) }, page: () => page }
+    const it = openPassing({ notes, tongues: () => tongues, trace, log: () => {}, signal: new AbortController().signal, now: at, ask: {
+      passing: async (text) => {
+        asked.push(text)
+        const said = versions.shift() ?? '{}'
+        if (said instanceof Error) throw said
+        return { text: said, ms: 1 }
+      },
+      borne: async (text) => { const said = /The sentence: "(.*)"$/.exec(text)![1]!; held.push(said); return refuses.some((one) => said.match(one)) ? -4 : 6 },
+    } })
+    const its = () => sectionsOf(page, at())[0]!
+    return { ...it, steps, asked, held, notes, async look(cause?: string) { it.look(cause); await it.done() }, said: (tongue: Tongue = 'en') => passingOf(its(), tongue, at()), aloud: (tongue: Tongue = 'en') => aloudOf(its(), tongue, at()), page: () => page }
   }
-  const shop = pageOf('Shop', point('The new menu page is live'), point('Next: photos of the cakes'))
+  const shop = pageOf('Shop', point('The new menu page is live'), point('Next: photos of the cakes')), en = (...said: string[]): string => JSON.stringify({ en: said })
 
-  it('once for the same points, and it stands on the page beside them', async () => {
-    const one = open(shop, ['{"en": "The new menu page is live, photos come next"}'])
+  it('three times at once for the same points, and what it says stands on the page beside them', async () => {
+    const one = open(shop, [en('The new menu page is live', 'Photos of the cakes come next. They are taken in the kitchen.')])
     await one.look('s0')
-    expect(one.said()).toBe('The new menu page is live, photos come next.')
-    expect(one.page()).toBe(`## Shop\n> The new menu page is live, photos come next. (29 Dec 14:30)\n${point('The new menu page is live')}\n${point('Next: photos of the cakes')}\n`)
-    expect(one.steps).toEqual([expect.objectContaining({ kind: 'check', from: ['s0'], title: 'Of Shop in passing: The new menu page is live, photos come next.', prompt: 'think-passing' })])
+    expect(one.asked).toHaveLength(3)
+    expect(one.said()).toBe('The new menu page is live.')
+    expect(one.aloud()).toEqual(['The new menu page is live.', 'Photos of the cakes come next.', 'They\'re taken in the kitchen.'])
+    expect(one.page()).toBe(`## Shop\n> The new menu page is live. (29 Dec 14:30)\n>> Photos of the cakes come next. (29 Dec 14:30)\n>> They're taken in the kitchen. (29 Dec 14:30)\n${point('The new menu page is live')}\n${point('Next: photos of the cakes')}\n`)
+    expect(freshPage(one.page(), now)).toBe(shop)
+    expect(one.steps).toEqual([expect.objectContaining({ kind: 'check', from: ['s0'], title: 'Of Shop aloud: The new menu page is live. Photos of the cakes come next. They\'re taken in the kitchen.', prompt: 'think-passing' })])
     await one.look()
-    expect(one.asked).toHaveLength(1)
+    expect(one.asked).toHaveLength(3)
+  })
+
+  it('and only what the points bear out is said', async () => {
+    const one = open(shop, [en('Photos of the cakes are ready.', 'The menu page is live.'), en('The menu page is live.', 'Customers love it.', 'Photos come next.')], { refuses: ['Photos of the cakes are ready.', 'Customers love it.'] })
+    await one.look()
+    expect(one.aloud()).toEqual(['The menu page is live.', 'Photos come next.'])
+    expect(one.steps[0]!.code).toContain('Not kept: "Customers love it.": the notes do not bear that out (-4.0).')
+  })
+
+  it('and none that code finds something wrong with is even asked about', async () => {
+    const one = open(shop, [en('The menu page is live with 12 photos.'), en('The menu page is live.', 'All is well.')])
+    await one.look()
+    expect(one.aloud()).toEqual(['The menu page is live.'])
+    expect(one.held).toEqual(['The menu page is live.'])
+  })
+
+  it('no longer than one listens to', async () => {
+    const long = 'It has a photo of every cake we bake, with the price beside it and what went into each one.'
+    const one = open(shop, [en('The menu page is live.', long, long.replace('cake', 'loaf'), 'Photos come next.', 'It loads fast.')])
+    await one.look()
+    expect(one.aloud()).toEqual(['The menu page is live.', long, long.replace('cake', 'loaf')])
+    const two = open(shop, [en('The menu page is live.', long, `${long.slice(0, -1)} and who baked it.`, 'Photos come next.')])
+    await two.look()
+    expect(two.aloud()).toEqual(['The menu page is live.', long, 'Photos come next.'])
+  })
+
+  it('once more where none is good, without what it said before, and then no more: code says a line of the page', async () => {
+    const one = open(shop, [en('Out now.'), '', '', 'no JSON'], { refuses: [/./] })
+    await one.look()
+    await one.look()
+    expect(one.asked).toHaveLength(6)
+    expect(one.aloud()).toEqual([])
+    expect(one.said()).toBe('The new menu page is live.')
   })
 
   it('in Vietnamese too once they speak it with Chief', async () => {
-    const one = open(shop, ['```json\n{"en": "The new menu page is live.", "vi": "Trang thực đơn mới đã lên."}\n```'], ['vi', 'en'])
+    const one = open(shop, ['```json\n{"en": ["The new menu page is live."], "vi": ["Trang thực đơn mới đã lên.", "Tiếp theo là ảnh bánh."]}\n```'], { tongues: ['vi', 'en'] })
     await one.look()
     expect(one.asked[0]).toMatch(/In English and Vietnamese\.$/)
-    expect([one.said('en'), one.said('vi')]).toEqual(['The new menu page is live.', 'Trang thực đơn mới đã lên.'])
-    expect(one.page()).toContain('\n> vi: Trang thực đơn mới đã lên. (29 Dec 14:30)\n')
-  })
-
-  it('again where it is no good, told why, and then no more', async () => {
-    const one = open(shop, ['{"en": "Photos of the cakes are ready."}', '{"en": "The shop is doing great."}', '{"en": "Never asked."}'])
-    await one.look()
-    await one.look()
-    expect(one.asked).toHaveLength(2)
-    expect(one.asked[1]).toContain('What you said before was no good. "Photos of the cakes are ready.": it says "Photos of the cakes are ready", which its points do not.')
-    expect(one.said()).toBe('The new menu page is live.')
-    expect(one.steps[0]!.code).toHaveLength(2)
-  })
-
-  it('in Vietnamese only where the English of it is so', async () => {
-    const one = open(shop, ['{"en": "The menu page is live, the signs come next.", "vi": "Trang thực đơn đã lên, tiếp theo là biển hiệu."}', '{"en": "The menu page is live.", "vi": "Trang thực đơn đã lên."}'], ['vi'])
-    await one.look()
-    expect(one.asked[1]).toMatch(/"Trang thực đơn đã lên, tiếp theo là biển hiệu\.": its points say nothing of "the signs come next"/)
-    expect([one.said('en'), one.said('vi')]).toEqual(['The menu page is live.', 'Trang thực đơn đã lên.'])
-  })
-
-  it('is not given what waits for them, nor the words of those who build it', async () => {
-    const one = open(pageOf('Shop', point('Merged the menu page into main'), point('The new menu page is live'), point('Waiting for the person on the price')), ['{"en": "The new menu page is live."}'])
-    await one.look()
-    expect(one.asked[0]).toContain('The new menu page is live')
-    expect(one.asked[0]).not.toMatch(/Merged|Waiting/)
-    const none = open(pageOf('Shop', point('Waiting for the person on the price')), [])
-    await none.look()
-    expect(none.asked).toEqual([])
+    expect([one.aloud('en'), one.aloud('vi')]).toEqual([['The new menu page is live.'], ['Trang thực đơn mới đã lên.', 'Tiếp theo là ảnh bánh.']])
+    expect(one.page()).toContain('\n> vi: Trang thực đơn mới đã lên. (29 Dec 14:30)\n>> vi: Tiếp theo là ảnh bánh. (29 Dec 14:30)\n')
   })
 
   it('later where the server gave no answer: that is no fault of the words', async () => {
-    const one = open(shop, [new LookFailed('timeout'), new LookFailed('model'), new LookFailed('model'), '{"en": "The new menu page is live."}'])
+    const down = Array.from({ length: 9 }, () => new LookFailed('model')), one = open(shop, [...down, en('The new menu page is live.')])
     for (let i = 0; i < 3; i++) await one.look()
     expect(one.page()).toBe(shop)
     await one.look()
@@ -235,25 +202,41 @@ describe('the model writes it', () => {
   })
 
   it('of other points once they are others, and what was said of the old ones is gone', async () => {
-    const one = open(shop, ['{"en": "The new menu page is live."}', '{"en": "Photos of the cakes are in."}'])
+    let at = now
+    const one = open(shop, [en('The new menu page is live.', 'Photos come next.'), '', '', en('The new menu page is live.', 'Photos of the cakes are in.')], { at: () => at })
     await one.look()
-    const next = writeSection(one.page(), 'Shop', [`Photos of the cakes are in (${stamp(now)})`], now)
+    const next = writeSection(one.page(), 'Shop', [`The new menu page is live (${stamp(now)})`, `Photos of the cakes are in (${stamp(now)})`], now)
     if (next.ok) one.notes.writePage(next.page)
     expect(one.page()).not.toContain('>')
+    at = now + 20 * MINUTE
     await one.look()
-    expect(one.said()).toBe('Photos of the cakes are in.')
-    // The same points at another time change nothing of it.
-    const same = writeSection(one.page(), 'Shop', [`Photos of the cakes are in (${stamp(now - 60 * MINUTE)})`], now)
-    expect(same.ok && same.page).toContain('> Photos of the cakes are in. (29 Dec 14:30)')
+    expect(one.asked[3]).toContain('What you said of it at 29 Dec 14:30: ["The new menu page is live.","Photos come next."]')
+    // The same words again are no news: they are as old as they were.
+    expect(one.page()).toContain('> The new menu page is live. (29 Dec 14:30)\n>> Photos of the cakes are in. (29 Dec 14:30)')
+    // Nor do the same points at another time change anything of it.
+    const same = writeSection(one.page(), 'Shop', [`The new menu page is live (${stamp(now - 60 * MINUTE)})`, `Photos of the cakes are in (${stamp(now)})`], now)
+    expect(same.ok && same.page).toContain('>> Photos of the cakes are in. (29 Dec 14:30)')
+  })
+
+  it('anew once it names a day that is over', async () => {
+    let at = now
+    const one = open(pageOf('Shop', point('The menu page goes live tonight')), [en('The menu page goes live tonight.', 'Photos come tomorrow.'), '', '', en('The menu page was due last night.')], { at: () => at })
+    await one.look()
+    at = now + DAY
+    expect(one.aloud()).toEqual([])
+    await one.look()
+    expect(one.aloud()).toEqual(['The menu page was due last night.'])
   })
 })
 
 describe('the score of it', () => {
-  it('prints what was kept and what was refused, and what is said with it when they ask how all goes', async () => {
+  it('prints what is said and what was refused, and what is said with it when they ask how all goes', async () => {
     const printed: string[] = []
-    const sum = await passingScore(PASSING, async (text) => ({ ms: 1, text: text.includes('The project: Shop') ? '{"en": "The shop\'s menu page is live.", "vi": "Trang thực đơn của Shop đã lên."}' : '{"en": "All is well."}' }), { atOnce: 4, print: (line) => printed.push(line), now })
-    expect(sum).toBe('2 of 48 sentences kept, 1 of 24 projects right at once, 47 calls, 7 words in the middle.')
-    expect(printed[0]).toBe('Shop\n  en  The shop\'s menu page is live.\n  vi  Trang thực đơn của Shop đã lên.')
+    const sum = await passingScore(PASSING, {
+      passing: async (text) => ({ ms: 1, text: text.includes('The project: Shop') ? '{"en": ["The shop\'s menu page is live.", "Photos come next."], "vi": ["Trang thực đơn của Shop đã lên."]}' : '{"en": ["All is well."]}' }), borne: async () => 6,
+    }, { atOnce: 4, print: (line) => printed.push(line), now })
+    expect(sum).toBe('2 of 48 kept, 1 of 24 projects at once, 141 calls, 9 words in the middle.')
+    expect(printed[0]).toBe('Shop\n  en  The shop\'s menu page is live. Photos come next.\n  vi  Trang thực đơn của Shop đã lên.')
     expect(printed.filter((line) => line.includes('Not kept: "All is well."'))).toHaveLength(23)
     expect(printed.at(-2)).toMatch(/^How is everything going, en: Nothing waits for you\. /)
   })
