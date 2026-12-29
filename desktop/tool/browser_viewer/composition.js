@@ -15,11 +15,14 @@ const XK_Tab = 0xff09;
 const XK_Return = 0xff0d;
 
 // noVNC's keysym table: Latin-1 is its own keysym, any other code point is
-// 0x01000000 plus the code point. A newline or a tab in the textarea is the
-// key the input method left to the field; X has no keysym for either character.
+// 0x01000000 plus the code point. A newline, a tab or a backspace in the text
+// is the key the input method left to the field; X has no keysym for those
+// characters, and none for any other control character (null: nothing goes).
 function keysymOf(codePoint) {
-  if (codePoint === 0x0a) return XK_Return;
+  if (codePoint === 0x0a || codePoint === 0x0d) return XK_Return;
   if (codePoint === 0x09) return XK_Tab;
+  if (codePoint === 0x08) return XK_BackSpace;
+  if (codePoint < 0x20 || codePoint === 0x7f) return null;
   if ((codePoint >= 0x20 && codePoint <= 0x7e) || (codePoint >= 0xa0 && codePoint <= 0xff)) return codePoint;
   return 0x01000000 + codePoint;
 }
@@ -70,16 +73,20 @@ export function createKeyTarget(win, sendKey, sendText) {
   const claimed = new Set();
 
   function press(keysym) {
+    if (keysym === null) return;
     sendKey(keysym, NO_SCANCODE, true);
     sendKey(keysym, NO_SCANCODE, false);
   }
   // Xvnc puts a keysym its layout lacks on a spare keycode and reuses one when
   // none is left, and Chrome can read a reused keycode by its old letter: a
-  // non-ASCII text goes whole where the remote can type it.
+  // non-ASCII text goes whole where the remote can type it. The CLI refuses a
+  // text message holding a control character: each goes as its key, in order.
   function type(text) {
     if (text) closed = null;
-    if (/[^\x00-\x7f]/.test(text) && sendText(text)) return;
-    for (const character of text) press(keysymOf(character.codePointAt(0)));
+    for (const run of text.match(/[\x00-\x1f\x7f]|[^\x00-\x1f\x7f]+/g) || []) {
+      if (/[^\x00-\x7f]/.test(run) && sendText(run)) continue;
+      for (const character of run) press(keysymOf(character.codePointAt(0)));
+    }
   }
   function commit(text) {
     if (!text) return;
