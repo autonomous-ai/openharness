@@ -4,10 +4,11 @@
  */
 import { sawOf } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
-import { alike, checkOpen, isOpen, namesTwoWays, SPOKEN_CHARS, terms, unspeakable, type OpenInput } from './check.js'
+import { alike, checkOpen, isOpen, SPOKEN_CHARS, terms, unspeakable, words, type OpenInput } from './check.js'
 import type { Decisions } from './decisions.js'
 import { flat } from './describe.js'
 import type { Answer } from './look.js'
+import { namesTwoWays, needsWays, stiff, toneOf } from './sound.js'
 import { findAgent, handles } from './names.js'
 
 /** The same choice in other words. */
@@ -38,6 +39,8 @@ export interface Seen {
   upTo?: ChiefMessage
   /** The newest up to which they were shown all of it. */
   known?: ChiefMessage
+  /** What the person wrote of it: words that are theirs to hear. */
+  theirs?: string
 }
 
 const choice = (d: { question: string; options: string[] }) => `${d.question} ${d.options.join(' ')}`
@@ -82,15 +85,20 @@ export function onScreen(screen: string[], looked: string[]): { options: string[
   return { options, at: (index) => options.indexOf(found[index] ?? '') }
 }
 
-/** The looks' words for it, the best first: what can be said as it is, what the others would say too, what is short. */
-export function wordings({ name, answers: looks, numbers, screen = [] }: Pick<Seen, 'name' | 'answers' | 'numbers'> & { screen?: string[] }): Array<Omit<OpenInput, 'agent' | 'message'> & { by: string }> {
+/** The looks' words for it, the best first: what a person would say so, then what a yes answers, then what the others would
+ *  say too. With none a person would say, the shortest, until it is said better. */
+export function wordings({ name, answers: looks, numbers, theirs, screen = [] }: Pick<Seen, 'name' | 'answers' | 'numbers' | 'theirs'> & { screen?: string[] }): Array<Omit<OpenInput, 'agent' | 'message'> & { by: string }> {
   const would = looks.filter((a) => a.bring)
   const near = new Map(would.map((a) => [a, would.reduce((sum, b) => sum + (a === b ? 0 : alike(choice(a), choice(b))), 0)]))
-  const best = would.toSorted((a, b) => Number(!!unspeakable(a.spoken)) - Number(!!unspeakable(b.spoken)) || near.get(b)! - near.get(a)! || a.spoken.length - b.spoken.length)
+  const rank = (a: Answer) => (unspeakable(a.spoken) ? 2 : stiff(a.spoken, { options: a.options, theirs }) ? 1 : 0)
+  const most = Math.max(...near.values())
+  /** What sets [a] apart from the best, in the order it counts: another choice than the others see is worse than a longer way to say it. */
+  const faults = (a: Answer) => [rank(a), ...(rank(a) === 0 ? [Number(near.get(a)! < most / 2), Number(!!needsWays(a.spoken, a.options)), -near.get(a)!] : []), a.spoken.length]
+  const best = would.toSorted((a, b) => { const [x, y] = [faults(a), faults(b)]; return x.map((n, i) => n - (y[i] ?? 0)).find((n) => n !== 0) ?? 0 })
   const waits = `${name} waits for a decision only you can make. Do you want to hear it?`
   const look = (a: Answer) => `look ${numbers?.[looks.indexOf(a)] ?? looks.indexOf(a) + 1}`
   const say = [
-    ...best.map((a) => [a, a.spoken, `It is said in the words of ${look(a)}${would.length > 1 ? ', the ones that can be said aloud and that the others are most like' : ''}.`] as const),
+    ...best.map((a) => [a, a.spoken, rank(a) ? `No look said it as a person would, so it opens in the words of ${look(a)}, the shortest.` : `It is said in the words of ${look(a)}${would.length > 1 ? ', which are short and what the others are most like' : ''}.`] as const),
     ...best.map((a) => [a, shorter(a.spoken), `It is said in the words of ${look(a)}, cut to what can be said in 12 seconds.`] as const),
     ...best.map((a) => [a, a.question, `No look had words that can be said aloud, so the question of ${look(a)} is said.`] as const),
     // A decision is never lost for want of words.
@@ -107,21 +115,29 @@ export function wordings({ name, answers: looks, numbers, screen = [] }: Pick<Se
       by, kind: a.kind, question: a.question || a.asks || spoken, options, spoken, pick: Math.max(0, at(a.pick)), ...(yes !== undefined && { yes }), ...(never !== undefined && { no: never }),
       why: a.pick_why || a.why || 'It is what the agent needs to go on.',
       facts: [a, ...best.filter((b) => b !== a)].flatMap((b) => b.facts),
+      topic: a.topic, topics: best.flatMap((b) => (b !== a && b.topic) || []), tone: toneOf(a), due: [a, ...best].map((b) => b.due).find(Boolean) ?? '',
     }
   })
 }
 
 /** The questions of a text, each by its words; all of it as one when it asks nothing. */
 function questions(text: string): Set<string>[] {
-  const asks = (text.match(/[^.!?\n]+[.!?]*/g) ?? []).map((s) => s.trim()).filter((s) => s.endsWith('?'))
+  const asks = (text.match(/[^.!?:;\n]+[.!?:;]*/g) ?? []).map((s) => s.trim()).filter((s) => s.endsWith('?'))
   return (asks.length ? asks : [text]).map((s) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])).filter((words) => words.size > 0)
 }
-/** Whether [later] asks all that [before] asked, in its words, and nothing else. "Merge the billing fix?" is not "merge the
- *  login fix?" again, and the second of two questions is not both. */
+/** What one says as one asks again. */
+const AGAIN = words('still need answer reply word waiting wait decision again question ask reminder before go going forward proceed please know yet remains open')
+/**
+ * Whether [later] asks all that [before] asked, in its words, and says nothing else. "Merge the billing fix?" is not "merge the
+ * login fix?" again, and the second of two questions is not both. The rest counts too: "Night build 2 is ready. Should I start
+ * it?" ends as the one before it did, and was never brought (2026-12-29).
+ */
 export function repeats(before: string, later: string): boolean {
   const [had, has] = [questions(before), questions(later)]
   const same = (a: Set<string>, b: Set<string>) => [...b].every((w) => a.has(w)) && b.size / a.size >= 0.8
-  return has.length > 0 && has.every((b) => had.some((a) => same(a, b))) && had.every((a) => has.some((b) => same(a, b)))
+  if (!has.length || !has.every((b) => had.some((a) => same(a, b))) || !had.every((a) => has.some((b) => same(a, b)))) return false
+  const [said, numbers] = [words(before), new Set(before.match(/\d+/g) ?? [])]
+  return [...words(later)].every((w) => said.has(w) || AGAIN.has(w)) && (later.match(/\d+/g) ?? []).every((n) => numbers.has(n))
 }
 
 /**
@@ -222,9 +238,10 @@ export async function join(seen: Seen, d: Decision, desk: Desk, own?: string): P
   const why = await isLike(seen, d, desk)
   if (!why) return { code: [`The check says it is the same choice as ${d.id}, but the two have nothing in common, so it stands by itself.`] }
   if ((reader.agent(seen.agent.id)?.answered ?? Infinity) > (seen.upTo?.n ?? seen.message)) return { code: [] }
-  const both = `Two agents wait on this. ${d.spoken}`
+  const both = `Two agents ask this. ${d.spoken}`
+  const isLong = unspeakable(both) || (!stiff(d.spoken, d) && stiff(both, d))
   const [message] = (await reader.read(seen.agent.id, { before: seen.message + 1, limit: 1 })).filter((m) => m.n === seen.message)
-  const joined = decisions.join(d.id, { agent: seen.agent.id, message: seen.message, ...(message && { saw: sawOf(message) }) }, /^(?:two|both|three)\b/i.test(d.spoken) || unspeakable(both) ? d.spoken : both)
+  const joined = decisions.join(d.id, { agent: seen.agent.id, message: seen.message, ...(message && { saw: sawOf(message) }) }, /^(?:two|both|three)\b/i.test(d.spoken) || isLong ? d.spoken : both)
   if (!joined) return { code: [`The check says it is the same choice as ${d.id}, but the person is being asked that now, or it is closed, so it stands by itself.`] }
   if (own) decisions.close(own, 'moved_on', { outcome: `Put together with ${d.id}: one answer for both.` })
   return { decision: joined, code: [`The check says it is the same choice as ${d.id}, and ${why}: the person is asked once, and ${seen.name} gets that answer too.`] }

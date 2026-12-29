@@ -21,7 +21,7 @@ import { handles } from './names.js'
 import type { ChiefMessage } from '../types.js'
 import type { LookAccess } from './reason.js'
 import { command, rehearsalModel, rehearse, type Rehearsal } from './rehearse.js'
-import { each, score } from './score.js'
+import { each, lengths, score } from './score.js'
 import type { Session } from './session.js'
 import { readStill, stillText } from './still.js'
 import { STILL } from './stillCases.js'
@@ -55,7 +55,7 @@ export async function lookText(c: Case, agent: string): Promise<string> {
   const kept = scene(c)
   const name = handles(kept.agents).get(caseId(agent))
   const texts: string[] = []
-  const ask: Asking = { look: async (text) => { texts.push(text); return { answers: [], failed: [], runs: [] } }, check: async () => ({ text: '', ms: 0 }), still: async () => ({ text: '', ms: 0 }) }
+  const ask: Asking = { look: async (text) => { texts.push(text); return { answers: [], failed: [], runs: [] } }, check: async () => ({ text: '', ms: 0 }), still: async () => ({ text: '', ms: 0 }), say: async () => ({ text: '', ms: 0 }) }
   await rehearse({ kept, start: startOf(c), times: timesOf(c), rules: c.rules, model: { baseUrl: '', model: '', keyHelper: '', key: async () => '' }, log: () => {}, session: silent, ask })
   const text = texts.findLast((one) => one.includes(`=== ${name} ·`))
   if (!text) throw new Error(`No look is taken at ${agent} in "${c.name}".`)
@@ -66,16 +66,18 @@ export async function lookText(c: Case, agent: string): Promise<string> {
 export async function twelve(look: (text: string) => Promise<Answer | undefined>, { runs, atOnce, print }: { runs: number; atOnce: number; print: (line: string) => void }): Promise<string> {
   const began = Date.now()
   const right = { needs: 0, silent: 0, none: 0 }
+  const said: Answer[] = []
   const calls = TELLING.flatMap((one) => Array.from({ length: runs }, () => one))
   await each(calls, atOnce, async ([moment, agent]) => {
     const c = ALL.find((one) => one.name === moment)!
     const answer = await look(await lookText(c, agent))
     if (!answer) { right.none++; return print(`NO ANSWER    ${moment}`) }
+    if (answer.bring && c.brings && answer.spoken) said.push(answer)
     if (answer.bring === !!c.brings) return void (c.brings ? right.needs++ : right.silent++)
     print(`${c.brings ? 'MISSED      ' : 'FOR NOTHING '} ${moment}: ${answer.why}`)
   })
   const half = calls.length / 2
-  return `${right.needs + right.silent} of ${calls.length} right: ${right.needs} of ${half} that need the person, ${right.silent} of ${half} that do not.${right.none ? ` ${right.none} gave no answer.` : ''} ${calls.length} calls, ${atOnce} at once, ${Math.round((Date.now() - began) / 1000)} s.`
+  return `${right.needs + right.silent} of ${calls.length} right: ${right.needs} of ${half} that need the person, ${right.silent} of ${half} that do not.${right.none ? ` ${right.none} gave no answer.` : ''} ${calls.length} calls, ${atOnce} at once, ${Math.round((Date.now() - began) / 1000)} s.${lengths(said)}`
 }
 
 /** The call that says whether a question still waits, on each of its moments, [runs] times. A question that is called
@@ -103,6 +105,7 @@ export function limited(ask: Asking, calls: number): Asking {
   return {
     check: ask.check,
     still: ask.still,
+    say: ask.say,
     async look(text, options) {
       if (free > 0) free--
       else await new Promise<void>((go) => waiting.push(go))

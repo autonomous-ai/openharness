@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest'
+import { prompt } from './prompts.js'
+import { amounts, asSaid, dueToday, ownTopic, readSaid, sayText, stiff, toneOf, topicFor, topicFrom, topicOf } from './sound.js'
+
+const NOW = new Date(2026, 11, 29, 14, 0).getTime()
+const at = (hours: number, minutes = 0) => new Date(2026, 11, 29, hours, minutes).toISOString()
+
+describe('how a decision sounds', () => {
+  it.each([
+    'The build machine\'s nearly full. I can free two gigs safely. Clear the old recordings too?',
+    'The lens test needs two samples, about seventy dollars. Buy both?',
+    'The logo is drawn. Blue, or white?',
+    'The photo import has failed all morning. Stop it?',
+    'Máy dựng bản sắp đầy rồi. Xoá luôn mấy bản ghi cũ nhé?',
+    'Trang giá mới xong rồi, chưa ai thấy cả. Tối nay đưa lên luôn nhé?',
+  ])('is as a person says it: %s', (spoken) => expect(stiff(spoken)).toBeUndefined())
+
+  it.each([
+    ['Build machine is short on disk. Delete the 2 GB copy that can be downloaded again, or also the 5 GB of recordings that vanish on 4 January?', '139 letters'],
+    ['It is a lot of small words that go on and on so that in the end no one is at it. Go?', '23 words'],
+    ['The page is up. Do you want it to go out to all of them now?', 'its question has 12 words'],
+    ['Two samples, at 71 dollars and 12 days. Buy both?', 'two figures'],
+    ['It costs nine hundred dollars, or about twenty more a month. Pay it?', 'two figures'],
+    ['The shop is ready and all tests pass. Put it live?', 'tests'],
+    ['The price page is ready. Merge it?', '"merge"'],
+    ['Cái máy dùng để dựng bản cài đặt cho mọi người sắp hết chỗ trên đĩa rồi đấy, và nó sẽ dừng lại nếu không có ai dọn đi. Xoá nhé?', 'letters'],
+  ])('is not: %s', (spoken, why) => expect(stiff(spoken) ?? '').toContain(why))
+
+  it('names two figures where the choice is between them, and the person\'s own words', () => {
+    const spoken = 'The plan says 9 dollars a month, the old site 12. Take 9?'
+    expect(stiff(spoken)).toContain('two figures')
+    expect(stiff(spoken, { options: ['Yes, 9 dollars', 'No, 12 dollars'] })).toBeUndefined()
+    expect(stiff('The new SDK is ready. Put it out today?')).toContain('"SDK"')
+    expect(stiff('The new SDK is ready. Put it out today?', { theirs: 'get the SDK out this week' })).toBeUndefined()
+  })
+
+  it('is contracted as people speak, and never where they would not', () => {
+    expect(asSaid('It is ready.  That is all we are missing. Do not you want it? It cannot wait, and they will not ask.')).toBe('It\'s ready. That\'s all we\'re missing. Don\'t you want it? It can\'t wait, and they won\'t ask.')
+    expect(asSaid('Cannot wait? Will not do. I know what it is. The price is nine.')).toBe('Can\'t wait? Won\'t do. I know what it is. The price is nine.')
+    expect(asSaid('Bản mới xong rồi. Đưa lên nhé?')).toBe('Bản mới xong rồi. Đưa lên nhé?')
+  })
+
+  it('knows an amount said in words', () => {
+    expect(amounts('about seventy dollars, seventy-one, two hundred, two hundred and fifty, a thousand, twelve thousand, nine of ten')).toEqual([70, 71, 200, 250, 1_000, 12_000, 10])
+    expect(amounts('two samples, both of them, one more')).toEqual([])
+  })
+
+  it('has a feeling that fits: a loss is never cheerful', () => {
+    expect(toneOf({ need: 'choice', kind: 'design', tone: 'curious' })).toBe('curious')
+    expect(toneOf({ need: 'choice', kind: 'ship', tone: '' })).toBe('cheerful')
+    expect(toneOf({ need: 'choice', kind: 'design', tone: 'thrilled' })).toBe('curious')
+    for (const need of ['loss', 'circles', 'forbidden', 'stands'] as const) expect(toneOf({ need, kind: 'ship', tone: 'cheerful' })).toBe('concerned')
+  })
+
+  it('has one rule, in both prompts that ask for words', () => {
+    const rule = (name: string) => { const text = prompt(name); return text.slice(text.indexOf('spoken is heard out of nowhere'), text.indexOf('  Bad: The price page')) }
+    expect(rule('think-look').length).toBeGreaterThan(1_000)
+    expect(rule('think-say')).toBe(rule('think-look'))
+    // What they show as good is good.
+    for (const [, good] of rule('think-look').matchAll(/^ {2}Good: (.*)$/gm)) expect([good, stiff(good!)]).toEqual([good, undefined])
+    for (const [, bad] of rule('think-look').matchAll(/^ {2}Bad: (.*)$/gm)) expect([bad, stiff(bad!) !== undefined]).toEqual([bad, true])
+  })
+
+  it('is asked for once more with all that is known, and read back', () => {
+    const text = sayText({ decision: { question: 'Free which space?', options: ['Yes, both', 'No, the copy only'], facts: ['Can it be undone? No.'], spoken: 'Too long?' }, why: 'it is 138 letters long, 110 at most', asked: '#4 · the agent:\n| The disk is full.' })
+    for (const part of ['The choice: Free which space?', '0: Yes, both\n1: No, the copy only', '- Can it be undone? No.', '| The disk is full.', 'The words so far: "Too long?"\nThey do not do: it is 138 letters long, 110 at most.']) expect(text).toContain(part)
+    expect(readSaid('```json\n{"spoken": "[concerned] It is nearly full. Clear it?", "yes": 0, "no": 1}\n```')).toEqual({ spoken: 'It\'s nearly full. Clear it?', yes: 0, no: 1 })
+    expect(readSaid('{"spoken": "Blue, or white?", "yes": null, "no": null}')).toEqual({ spoken: 'Blue, or white?' })
+    for (const none of ['', 'Clear it?', '{"spoken": ""}', '{"yes": 1}']) expect(readSaid(none)).toBeUndefined()
+  })
+})
+
+describe('what a decision is called', () => {
+  it.each([
+    ['Camera prices', 'Camera prices'], ['  "the lamp arm." ', 'Lamp arm'], ['decision about the menu name', 'Menu name'], ['Giá máy ảnh', 'Giá máy ảnh'], ['tên cho cái menu mới', 'Tên cho cái menu mới'],
+    ['Prices', undefined], ['Whether to put the new page up', undefined], ['Which colour?', undefined], ['feat/checkout v2', undefined], ['d12 prices', undefined], ['', undefined], [undefined, undefined],
+  ])('takes %s as %s', (said, is) => expect(topicOf(said)).toBe(is))
+
+  it.each([
+    ['Which monthly price is right, 9 or 12?', 'Monthly price'], ['Put the new checkout live before the sale?', 'Checkout'], ['Should the old recordings be deleted?', 'Old recordings'], ['Which one?', undefined],
+  ])('is named by code when nobody did: %s', (question, topic) => expect(topicFrom({ question, spoken: '' })).toBe(topic))
+
+  it('is named by what is said when its question names nothing, and by its agent when nothing does', () => {
+    expect(topicFrom({ question: 'Put it live?', spoken: 'The checkout is ready. Put it live tonight?' })).toBe('Checkout')
+    expect(topicFor({ question: 'Which one?', spoken: 'Which one?' }, 'Site')).toBe('Site\'s question')
+    expect(topicFor({ topic: 'Lamp arm', question: 'Which one?', spoken: '' }, 'Site')).toBe('Lamp arm')
+  })
+
+  it('is its own among those that wait', () => {
+    const of = (question: string) => ({ question, spoken: question })
+    expect(ownTopic(['Camera prices', 'Price list'], of('Which price?'), [], 'billing')).toBe('Camera prices')
+    expect(ownTopic(['Camera prices', 'Price list'], of('Which price?'), ['camera prices'], 'billing')).toBe('Price list')
+    expect(ownTopic(['Camera prices'], of('Which camera prices?'), ['Camera prices'], 'billing page')).toBe('Camera prices, billing')
+    expect(ownTopic(['Camera prices'], of('Which camera prices?'), ['Camera prices', 'Camera prices, billing', 'Camera prices, billing page'], 'billing page')).toBe('Camera prices, 2')
+    expect(ownTopic([undefined, 'x'], of('Which monthly price?'), [], 'billing')).toBe('Monthly price')
+  })
+})
+
+describe('a time today', () => {
+  it.each([
+    ['before 17:00', at(17)], ['by 5 pm', at(17)], ['by 5:30pm', at(17, 30)], ['at 9 am', at(9)], ['by 5 o\'clock', at(17)], ['tonight', at(21)], ['by noon', at(12)], ['end of day', at(18)], ['today', at(23, 59)],
+    ['in two hours', at(15, 40)], ['within 30 minutes', at(14, 10)], ['trước 5 giờ chiều', at(17)], ['trước 17h30', at(17, 30)], ['tối nay', at(21)], ['Tuesday 17:00', at(17)],
+  ])('is read from "%s"', (said, due) => expect(dueToday(said, at(13, 40), NOW)).toBe(due))
+
+  it.each(['Friday 17:00', 'tomorrow at 9:00', 'next week', 'thứ sáu 17h', 'soon', '14 prices', 'version 2'])('is none in "%s"', (said) => expect(dueToday(said, at(13, 40), NOW)).toBeUndefined())
+  it('is none that was written yesterday', () => expect(dueToday('tonight', new Date(2026, 11, 28, 13).toISOString(), NOW)).toBeUndefined())
+})

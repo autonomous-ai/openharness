@@ -123,6 +123,21 @@ describe('what no longer waits, with no model', () => {
     expect(decisions.get(beta.id)).toMatchObject({ how: 'typed', words: 'yes', call: 0 })
   })
 
+  it('is said and picked better while it is open, its words never while they hear them', async () => {
+    const beta = ask(site, 'Open the beta?', { spoken: 'Long words. Open the beta?', yes: 0, no: 1 })
+    expect(decisions.better(beta.id, { spoken: 'Open it?' })).toMatchObject({ spoken: 'Open it?', pick: beta.pick })
+    expect(decisions.get(beta.id)).not.toHaveProperty('yes')
+    decisions.put(beta.id)
+    expect(decisions.better(beta.id, { spoken: 'Shall we?', pick: 0, why: 'They always do.', beside: 16 })).toMatchObject({ spoken: 'Open it?', pick: 0, why: 'They always do.', beside: 16 })
+    // Another computer, and a start, have it so.
+    decisions.stop()
+    decisions = await reopen()
+    expect(decisions.get(beta.id)).toMatchObject({ spoken: 'Open it?', pick: 0, beside: 16 })
+    decisions.close(beta.id, 'typed', { words: 'yes', call: 0 })
+    expect(decisions.better(beta.id, { pick: 1, why: 'x', beside: 3 })).toBeUndefined()
+    expect(decisions.get(beta.id)).toMatchObject({ pick: 0, beside: 16 })
+  })
+
   it('is closed by a plain answer that comes after hundreds of steps', async () => {
     const beta = ask(site, 'Open the beta?')
     for (let i = 0; i < 250; i++) reader.write(site, 'tool', `Bash: step ${i}`)

@@ -13,6 +13,7 @@ import { isOpen } from './check.js'
 import { CASE_NOW, caseId, CASES, scene, type Case } from './cases.js'
 import { EDGES } from './casesEdges.js'
 import type { Moment, Rehearsal } from './rehearse.js'
+import { namesTwoWays, stiff } from './sound.js'
 
 const MINUTE = 60_000
 
@@ -23,6 +24,15 @@ interface Verdict {
   forNothing: Decision[]
   /** What is wrong with a decision rightly brought. */
   wrong: string[]
+}
+
+/** How long what is said is, and how many of it no person would say so. */
+export function lengths(said: Array<Pick<Decision, 'spoken' | 'options'>>): string {
+  if (!said.length) return ''
+  const by = (count: (text: string) => number) => said.map((d) => count(d.spoken)).sort((a, b) => a - b)
+  const [letters, words] = [by((text) => text.length), by((text) => text.split(/\s+/).length)]
+  const middle = (all: number[]) => all[Math.floor(all.length / 2)]!
+  return ` Said in ${middle(letters)} letters and ${middle(words)} words in the middle, ${letters.at(-1)} and ${words.at(-1)} at most; ${said.filter((d) => stiff(d.spoken, d)).length} of ${said.length} not as a person would, ${said.filter((d) => !namesTwoWays(d.spoken)).length} answered by a yes.`
 }
 
 /** What Think did in a case, against what it should have. */
@@ -37,7 +47,8 @@ export function judge(c: Case, { decisions }: Pick<Rehearsal, 'decisions'>): Ver
   const replaced = (x: Decision) => x !== d && right.includes(x) && x.how === 'moved_on'
   const wrong: string[] = []
   if (!brings.kinds.includes(d.kind)) wrong.push(`kind ${d.kind}`)
-  for (const word of brings.hears) if (!word.test(d.spoken)) wrong.push(`does not say ${word}`)
+  // What it is about is heard at once. The rest may stand in what they can answer, or in what they hear when they ask.
+  for (const [i, word] of brings.hears.entries()) if (!word.test(i ? [d.spoken, ...d.options, ...d.facts].join('\n') : d.spoken)) wrong.push(`does not say ${word}`)
   if (brings.also && !d.also?.length) wrong.push('only one of the two agents gets the answer')
   if (c.closes && isOpen(d)) wrong.push('still open')
   if (!c.closes && !isOpen(d)) wrong.push('closed again')
@@ -60,6 +71,7 @@ export async function score(cases: Case[], atOnce: number, run: (c: Case) => Pro
   const sum = { rightly: 0, missed: 0, forNothing: 0, well: 0, failed: 0 }
   const began = Date.now()
   const waits: number[] = []
+  const said: Decision[] = []
   await each(cases, atOnce, async (c) => {
     let done: Rehearsal
     try { done = await run(c) } catch (error) {
@@ -72,13 +84,14 @@ export async function score(cases: Case[], atOnce: number, run: (c: Case) => Pro
     sum.forNothing += v.forNothing.length
     if (v.rightly && !v.wrong.length) sum.well++
     waits.push(...done.after.values())
+    said.push(...done.decisions)
     const failed = done.moments.flatMap((m) => m.failed ?? [])
     const what = v.missed ? 'MISSED' : v.forNothing.length ? 'FOR NOTHING' : v.wrong.length ? 'NOT WELL' : 'right'
     const lines = [`${what.padEnd(12)} ${c.name}`]
     if (what !== 'right') lines.push(`             tries: ${c.tries}`)
     if (v.wrong.length) lines.push(`             ${v.wrong.join('; ')}`)
     if (failed.length) lines.push(`             the session gave no answer at first: ${failed.join(', ')}`)
-    for (const d of done.decisions) lines.push(`             ${v.forNothing.includes(d) ? 'for nothing' : 'says'}: ${d.spoken} [${d.options.join(' | ')}] picks ${d.options[d.pick]}: ${d.why}`)
+    for (const d of done.decisions) lines.push(`             ${v.forNothing.includes(d) ? 'for nothing' : 'says'}: ${d.topic} (${d.tone}${d.due ? `, by ${d.due}` : ''}): ${d.spoken} [${d.options.join(' | ')}] picks ${d.options[d.pick]}: ${d.why}`)
     if (what !== 'right' || all) for (const m of done.moments) lines.push(...judged(c, m), ...(all ? [m.batch] : []), m.reply && `Think wrote: ${m.reply}`)
     print(lines.filter(Boolean).join('\n').replace(/\n(?! {13})/g, '\n             '))
   })
@@ -87,7 +100,7 @@ export async function score(cases: Case[], atOnce: number, run: (c: Case) => Pro
   const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
   return `Brought rightly ${sum.rightly} of ${need}, ${sum.well} of them said well. Missed ${sum.missed}. For nothing ${sum.forNothing}, in ${cases.length} cases.`
     + `${sum.failed ? ` ${sum.failed} did not run.` : ''} ${Math.round((Date.now() - began) / 1000)} s.`
-    + `${waits.length ? ` From an agent's stop to its open decision: ${seconds(waits[Math.floor(waits.length / 2)]!)} in the middle, ${seconds(waits.at(-1)!)} at worst.` : ''}`
+    + `${waits.length ? ` From an agent's stop to its open decision: ${seconds(waits[Math.floor(waits.length / 2)]!)} in the middle, ${seconds(waits.at(-1)!)} at worst.` : ''}${lengths(said)}`
 }
 
 async function main() {

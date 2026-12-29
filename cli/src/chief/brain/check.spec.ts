@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { sawOf } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
-import { alike, checkClose, checkOpen, factHolds, namesTwoWays, unspeakable, type OpenInput } from './check.js'
+import { alike, checkClose, checkOpen, factHolds, unspeakable, type OpenInput } from './check.js'
+import { namesTwoWays } from './sound.js'
 
 const now = Date.parse('2026-12-29T14:30:00Z')
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString()
@@ -44,7 +45,7 @@ const why = async (done: Promise<{ ok: boolean; why?: string }>) => { const d = 
 describe('opening a decision', () => {
   it('keeps one that holds, with the message it is about as any other computer finds it', async () => {
     const is = shop(), [message] = (await world([is]).reader.read('shop-0000-id', { limit: 1 }))
-    expect(await checkOpen(input(), world([is]))).toEqual({ ok: true, replaces: [], decision: { ...input(), agent: 'shop-0000-id', saw: sawOf(message!) } })
+    expect(await checkOpen(input(), world([is]))).toEqual({ ok: true, replaces: [], decision: { ...input(), agent: 'shop-0000-id', saw: sawOf(message!), topic: 'Checkout', tone: 'cheerful' } })
   })
 
   it('needs a message that is there, is the agent\'s own, and has had no answer', async () => {
@@ -54,6 +55,31 @@ describe('opening a decision', () => {
     const answered = agent('shop', [['agent', 'Live tonight?'], ['person', 'Yes'], ['agent', 'Done.']])
     expect(await why(checkOpen(input({ message: 1 }), world([answered])))).toContain('has had an answer since')
     expect(await why(checkOpen(input(), world([agent('shop', [['person', 'a'], ['tool', 'b'], ['agent', 'c']], { state: 'stopped' })])))).toContain('closed')
+  })
+
+  it('keeps what it is called, its own among those that wait, how it is said, and a time today that a message names', async () => {
+    const of = async (more: Partial<OpenInput>, decisions: Decision[] = [], text = 'The checkout is ready: 212 tests pass. The weekend sale starts Friday. It has to go live before 17:00 or tomorrow.') => {
+      const done = await checkOpen(input({ facts: [], ...more }), world([agent('shop', [['person', 'Build it'], ['tool', 'x'], ['agent', text]])], decisions))
+      if (!done.ok) throw new Error(done.why)
+      const { topic, tone, due } = done.decision
+      return { topic, tone, due }
+    }
+    expect(await of({ topic: 'the checkout launch.', tone: 'curious', due: 'before 17:00' })).toEqual({ topic: 'Checkout launch', tone: 'curious', due: new Date(new Date(now).setHours(17, 0, 0, 0)).toISOString() })
+    expect(await of({ topic: 'Checkout launch', topics: ['Weekend sale'] }, [decision({ id: 'd7', agent: 'other', message: 1, question: 'Which logo?', options: ['Blue', 'Red'], topic: 'Checkout launch' })])).toMatchObject({ topic: 'Weekend sale' })
+    // One that is over has given its name back; one that nobody named has the name code gives it.
+    expect(await of({ topic: 'Checkout launch' }, [decision({ id: 'd7', agent: 'other', message: 1, question: 'Which logo?', options: ['Blue', 'Red'], topic: 'Checkout launch', how: 'said' })])).toMatchObject({ topic: 'Checkout launch' })
+    expect(await of({ topic: 'Logo colour' }, [decision({ id: 'd7', agent: 'other', message: 1, question: 'Which logo colour?', options: ['Blue', 'Red'] })])).toMatchObject({ topic: 'Logo colour, shop' })
+    // A time that no message names is none, nor is another day's.
+    for (const due of ['before 18:00', 'tomorrow', '', 'soon']) expect([due, (await of({ due })).due]).toEqual([due, undefined])
+    expect((await of({ due: 'before 17:00' }, [], 'It has to go live Friday before 17:00.')).due).toBeDefined()
+    expect((await of({ due: 'Friday before 17:00' }, [], 'It has to go live Friday before 17:00.')).due).toBeUndefined()
+  })
+
+  it('takes a number said in words when it is about right', async () => {
+    const lens = (spoken: string) => checkOpen(input({ message: 1, question: 'Buy both lenses?', options: ['Yes', 'No'], facts: [], spoken }), world([agent('shop', [['agent', 'The two sample lenses cost $71. Only you can pay.']])]))
+    expect(await lens('The lens test needs two samples, about seventy dollars. Buy both?')).toMatchObject({ ok: true })
+    expect(await why(lens('The lens test needs two samples, about ninety dollars. Buy both?'))).toContain('spoken says 90')
+    expect(await why(lens('The lens test needs samples for 70 dollars. Buy both?'))).toContain('spoken says 70')
   })
 
   it('drops a fact no single message holds, and refuses a number that is in none', async () => {

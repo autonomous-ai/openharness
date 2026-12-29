@@ -1,0 +1,38 @@
+import { expect, it } from 'vitest'
+import type { ChiefAgent, ChiefState, Decision } from '../types.js'
+import { inOrder, isUrgent, rowsOf } from './list.js'
+
+const NOW = new Date(2026, 11, 29, 14, 0).getTime()
+const at = (hours: number, minutes = 0) => new Date(2026, 11, 29, hours, minutes).toISOString()
+const agents = (['idle', 'working', 'asking', 'stopped'] as ChiefState[]).map((state): ChiefAgent => ({ id: state, machine: 'm', machineName: 'Mac', name: `the ${state} one`, engine: 'Codex', folder: '/work', state, last: 1, answered: 0, person: 0, personAt: '', at: at(13) }))
+const reader = { agents: () => agents, agent: (id: string) => agents.find((a) => a.id === id) }
+const decision = (id: string, agent: string, t: string, more: Partial<Decision> = {}): Decision => ({
+  id, t, kind: 'other', agent, machine: 'm', message: 1, question: 'Which monthly price?', options: ['A', 'B'], facts: [], spoken: 'x?', pick: 0, why: 'x', by: 'm', ...more,
+})
+
+it('has what is urgent first, then what an agent stands still on, then what it works on beside, the older first', () => {
+  const all = [
+    decision('beside', 'working', at(9)), decision('late', 'idle', at(13)), decision('early', 'asking', at(12)),
+    decision('tonight', 'idle', at(13, 30), { due: at(21) }), decision('at work, with a time', 'working', at(10), { due: at(15) }), decision('yesterday', 'idle', at(11), { due: new Date(2026, 11, 28, 18).toISOString() }),
+  ]
+  expect(inOrder(all, reader.agent, NOW).map((d) => d.id)).toEqual(['tonight', 'yesterday', 'early', 'late', 'beside', 'at work, with a time'])
+  // One that two agents wait on: it is enough that one of them stands still.
+  expect(inOrder([all[0]!, { ...all[0]!, id: 'both', t: at(13), also: [{ agent: 'idle', message: 1 }] }], reader.agent, NOW).map((d) => d.id)).toEqual(['both', 'beside'])
+  // The same moment, the same place each time.
+  expect(inOrder([decision('d2', 'idle', at(9)), decision('d1', 'idle', at(9))], reader.agent, NOW).map((d) => d.id)).toEqual(['d1', 'd2'])
+})
+
+it('is urgent while its time is ahead, and for an hour after it', () => {
+  const of = (due: string) => isUrgent(decision('d1', 'idle', at(9), { due }), reader.agent, NOW)
+  expect([of(at(17)), of(at(13, 30)), of(at(12, 30)), of(new Date(2026, 11, 31, 9).toISOString())]).toEqual([true, true, false, false])
+  expect(isUrgent(decision('d1', 'working', at(9), { due: at(17) }), reader.agent, NOW)).toBe(false)
+})
+
+it('is a row each, named also when nobody named it, with why it stands there', () => {
+  const rows = rowsOf([decision('d3', 'idle', at(13), { topic: 'Camera prices', due: at(17) }), decision('d1', 'asking', at(12)), decision('d2', 'working', at(11), { question: 'Which one?' })], reader, NOW)
+  expect(rows).toEqual([
+    { id: 'd3', topic: 'Camera prices', agent: 'the idle one', urgent: true, why: 'its agent stands still, and it has to be settled by 29 Dec 17:00, open since 29 Dec 13:00' },
+    { id: 'd1', topic: 'Monthly price', agent: 'the asking one', why: 'its agent stands still on it, open since 29 Dec 12:00' },
+    { id: 'd2', topic: 'the working one\'s question', agent: 'the working one', why: 'its agent works on beside it, open since 29 Dec 11:00' },
+  ])
+})

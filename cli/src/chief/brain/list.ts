@@ -1,0 +1,42 @@
+/**
+ * DECISIONS in its order, for the Pro's list, for "what's waiting?" and for "next" alike: first what is urgent, then what an
+ * agent stands still on, then what its agent works on beside; of each the older first.
+ */
+import type { ChiefAgent, ChiefRow, Decision, Reader } from '../types.js'
+import { topicFor } from './sound.js'
+import { handles } from './names.js'
+import { stamp } from './page.js'
+
+/** A time that has passed presses on for so long. */
+const LATE_MS = 60 * 60_000
+
+type AgentOf = (id: string) => ChiefAgent | undefined
+
+/** Whether an agent that asked it does nothing until it is answered. */
+const standsStill = (d: Decision, agentOf: AgentOf): boolean => [d, ...d.also ?? []].some((side) => { const state = agentOf(side.agent)?.state; return state !== undefined && state !== 'working' })
+
+/** An agent stands still on it, and it has a time today. */
+export const isUrgent = (d: Decision, agentOf: AgentOf, now: number): boolean => {
+  if (!d.due) return false
+  const due = Date.parse(d.due)
+  return due > now - LATE_MS && due < now + 24 * 60 * 60_000 && standsStill(d, agentOf)
+}
+
+const rank = (d: Decision, agentOf: AgentOf, now: number): number => (isUrgent(d, agentOf, now) ? 0 : standsStill(d, agentOf) ? 1 : 2)
+
+export function inOrder(open: Decision[], agentOf: AgentOf, now: number): Decision[] {
+  const ranks = new Map(open.map((d) => [d, rank(d, agentOf, now)]))
+  return [...open].sort((a, b) => ranks.get(a)! - ranks.get(b)! || Date.parse(a.t) - Date.parse(b.t) || (a.id < b.id ? -1 : 1))
+}
+
+/** Those that wait, which are in their order already, as rows. [why]: why each stands where it does, for whoever watches. */
+export function rowsOf(open: Decision[], reader: Pick<Reader, 'agents' | 'agent'>, now: number): Array<ChiefRow & { why: string }> {
+  const names = handles(reader.agents())
+  const agentOf: AgentOf = (id) => reader.agent(id)
+  return open.map((d) => {
+    const urgent = isUrgent(d, agentOf, now)
+    const why = urgent ? `its agent stands still, and it has to be settled by ${stamp(d.due!)}` : standsStill(d, agentOf) ? 'its agent stands still on it' : 'its agent works on beside it'
+    const agent = names.get(d.agent) ?? reader.agent(d.agent)?.name ?? ''
+    return { id: d.id, topic: topicFor(d, agent), agent, ...(urgent && { urgent: true as const }), why: `${why}, open since ${stamp(d.t)}` }
+  })
+}

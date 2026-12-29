@@ -81,7 +81,7 @@ describe('the score', () => {
       if (one.name === 'a limit that ends soon') throw new Error('no model')
       return { moments, after: new Map(one === c ? [['d1', 9_400]] : []), page: '', decisions: one === c ? [good] : one.name === 'which library' ? [good] : [] }
     }, (text) => printed.push(text))
-    expect(sum).toMatch(/^Brought rightly 1 of 2, 1 of them said well\. Missed 1\. For nothing 1, in 4 cases\. 1 did not run\. \d+ s\. From an agent's stop to its open decision: 9\.4 s in the middle, 9\.4 s at worst\.$/)
+    expect(sum).toMatch(/^Brought rightly 1 of 2, 1 of them said well\. Missed 1\. For nothing 1, in 4 cases\. 1 did not run\. \d+ s\. From an agent's stop to its open decision: 9\.4 s in the middle, 9\.4 s at worst\. Said in \d+ letters and \d+ words in the middle, \d+ and \d+ at most; 0 of 2 not as a person would, 0 answered by a yes\.$/)
     expect(printed.join('\n')).toMatch(/right +release before[^]*FOR NOTHING +which library[^]*MISSED +which first screen[^]*Looks at onboarding: 1 of 2 would bring it\n +no +only a report\n +yes +a matter of taste \| Which one\?[^]*FAILED +a limit that ends soon: no model/)
   })
 })

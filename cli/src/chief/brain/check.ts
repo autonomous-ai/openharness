@@ -7,6 +7,7 @@ import { DECISION_KINDS, type ChiefAgent, type ChiefMessage, type Decision, type
 import type { NewDecision } from './decisions.js'
 import { findAgent, handles } from './names.js'
 import { stamp } from './page.js'
+import { amounts, asSaid, dueToday, namesTwoWays, ownTopic, toneOf, topicFor } from './sound.js'
 
 /** What the model gives `open_decision`. */
 export interface OpenInput {
@@ -24,6 +25,12 @@ export interface OpenInput {
   /** Which option a bare yes, or no, to [spoken] takes. */
   yes?: number
   no?: number
+  /** What a person would call it, and what other looks would: the first that is its own is kept. */
+  topic?: string
+  topics?: string[]
+  tone?: string
+  /** The time today by which it has to be settled, in the words of a message. */
+  due?: string
   /** Decisions this check has named as in the way, looked at again: this one is still wanted. */
   despite?: string[]
   /** Code's alone: open decisions of the same agent about something else, which go on waiting beside this one. */
@@ -55,7 +62,8 @@ export type Opened = { ok: true; decision: NewDecision; replaces: string[] }
 /** What `Decisions.close` is given. */
 export type Closed = { ok: true; id: string; how: 'typed' | 'moved_on'; settled: Pick<Decision, 'call' | 'words'> }
 
-/** Under 12 s of speech, at 15 letters a second. */
+/** Under 12 s of speech, at 15 letters a second: what is longer is not said at all. How a person would say it is far shorter,
+ *  and sound.ts's. */
 export const SPOKEN_CHARS = 180
 const OPEN_LIMIT = 49
 /** How far back of the message its facts may come from. */
@@ -78,7 +86,7 @@ const COMMON = new Set(('the an and or but of to in on at for from by with is ar
   + 'now still only just there here what which who when how before after into out up down over about more most other some such').split(' '))
 
 /** The words of a text that carry its meaning, each by its first letters so "passed" and "passes" meet. */
-function words(text: string): Set<string> {
+export function words(text: string): Set<string> {
   const found = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
   return new Set(found.filter((w) => w.length > 1 && !COMMON.has(w)).map((w) => (/^\d/.test(w) ? w : w.slice(0, 4))))
 }
@@ -148,10 +156,22 @@ export function unspeakable(spoken: string): string | undefined {
   return undefined
 }
 
-/** Whether the question at the end of [spoken] names two ways, "this, or that?", which no yes answers. "This, or not?" is one. */
-export function namesTwoWays(spoken: string): boolean {
-  const asks = spoken.split(/(?<=[.!?])\s+/).findLast((s) => s.endsWith('?')) ?? spoken
-  return /\b(?:or|hay|hoặc)\b/iu.test(asks) && !/\b(?:or|hay|hoặc)\s+(?:not|no|không|chưa|thôi)\b[^,]*\?$/iu.test(asks)
+/** The options a bare yes and a bare no to [spoken] take: only where that is a question of yes and no, and never one for both. */
+export function yesAndNo(said: { yes?: unknown; no?: unknown }, spoken: string, options: string[]): Pick<Decision, 'yes' | 'no'> {
+  const takes = (n: unknown) => (Number.isInteger(n) && options[n as number] !== undefined && !namesTwoWays(spoken) && said.yes !== said.no ? n as number : undefined)
+  const [yes, never] = [takes(said.yes), takes(said.no)]
+  return { ...(yes !== undefined && { yes }), ...(never !== undefined && { no: never }) }
+}
+
+/** The first number [spoken] says that none of [texts] has. One said in words may be rounded: "about seventy" for 71. */
+export function invented(spoken: string, texts: string[]): string | undefined {
+  const text = texts.join('\n')
+  const known = sayable(text)
+  const exact = numbers(spoken).find((n) => !known.has(n))
+  if (exact) return exact
+  const all = [...numbers(text).flatMap((n) => (/^\d+(?:\.\d+)?$/.test(n) ? [Number(n)] : [])), ...amounts(text)]
+  const amount = amounts(spoken).find((n) => !all.some((one) => Math.abs(one - n) <= 0.1 * Math.max(one, n)))
+  return amount === undefined ? undefined : String(amount)
 }
 
 /** The agent's own message [n], one that nobody has answered. */
@@ -181,7 +201,7 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   const names = [from.name]
   /** What each wrote of late, up to the message named. */
   const lately = (side: { near: ChiefMessage[] }) => side.near.filter((m) => m.from === 'agent').slice(-3).map((m) => m.text).join('\n')
-  const wrote = [lately(from)]
+  const texts = [lately(from)]
   for (const other of (Array.isArray(input.also) ? input.also : []).slice(0, 5)) {
     const side = await waiting(world, other)
     if (!side.ok) return no(`In also: ${side.why}`)
@@ -189,7 +209,7 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
     also.push({ agent: side.agent.id, message: side.message.n, saw: sawOf(side.message) })
     near.push(...side.near)
     names.push(side.name)
-    wrote.push(lately(side))
+    texts.push(lately(side))
   }
 
   if (world.between) {
@@ -199,7 +219,7 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
     for (const [i, side] of also.entries()) {
       const other = world.reader.agent(side.agent)
       if (agent.startedBy === other?.name || other?.startedBy === agent.name) return no(`One of ${names[0]} and ${names[i + 1]} started the other and reads its answers. What is open between those two is theirs to settle.`)
-      if (!mayBeAboutOne(wrote[0]!, wrote[i + 1]!)) return no(`#${side.message} of ${names[i + 1]} is about something else than #${message.n} of ${names[0]}. Two agents wait on one choice only when both write of it.`)
+      if (!mayBeAboutOne(texts[0]!, texts[i + 1]!)) return no(`#${side.message} of ${names[i + 1]} is about something else than #${message.n} of ${names[0]}. Two agents wait on one choice only when both write of it.`)
     }
   }
 
@@ -212,12 +232,11 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   if (!Number.isInteger(pick) || pick < 0 || pick >= options.length) return no(`pick is the number of an option, 0 to ${options.length - 1}.`)
   const why = line(input.why, 400)
   if (!why) return no('why is empty: say why you would pick it.')
-  const spoken = line(input.spoken, 1000)
+  const spoken = asSaid(line(input.spoken, 1000))
   const bad = unspeakable(spoken)
   if (bad) return no(bad, 'words')
-  const known = sayable([...near.map((m) => `${m.text} ${stamp(m.at)}`), agent.question?.text ?? '', ...(agent.question?.options ?? []), ...names].join('\n'))
-  const invented = numbers(spoken).find((n) => !known.has(n))
-  if (invented) return no(`spoken says ${invented}, which is in none of ${names.join(' and ')}'s messages.`, 'words')
+  const unknown = invented(spoken, [...near.map((m) => `${m.text} ${stamp(m.at)}`), agent.question?.text ?? '', ...(agent.question?.options ?? []), ...names])
+  if (unknown) return no(`spoken says ${unknown}, which is in none of ${names.join(' and ')}'s messages.`, 'words')
 
   // The same choice is never brought twice. What only looks the same is the model's to tell apart, once it is told.
   const despite = new Set((Array.isArray(input.despite) ? input.despite : []).map((id) => line(id, 20)))
@@ -241,14 +260,17 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   }
   if (world.decisions.filter(isOpen).length - replaces.length >= OPEN_LIMIT) return no(`${OPEN_LIMIT} decisions are open. Close those that no longer matter first.`, 'full')
 
-  // A yes takes an option only where the spoken question is one of yes and no, and it takes another than a no does.
-  const takes = (n: unknown) => (Number.isInteger(n) && options[n as number] !== undefined && !namesTwoWays(spoken) && input.yes !== input.no ? n as number : undefined)
-  const [yes, never] = [takes(input.yes), takes(input.no)]
+  const taken = world.decisions.filter((d) => isOpen(d) && !replaces.includes(d.id)).map((d) => topicFor(d, handles(world.reader.agents()).get(d.agent) ?? ''))
+  const topic = ownTopic([line(input.topic, 80), ...(input.topics ?? [])], { question, spoken }, taken, from.name)
+  const said = line(input.due, 80)
+  const has = (text: string, some: string) => { const all = new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []); return (some.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).every((w) => all.has(w)) }
+  const wrote = said ? near.findLast((m) => m.from !== 'tool' && has(m.text, said)) : undefined
+  const due = wrote && dueToday(said, wrote.at, world.now)
   const facts: string[] = []
   for (const fact of (Array.isArray(input.facts) ? input.facts : []).map((f) => line(f, FACT_CHARS))) {
     if (facts.length < FACTS && fact && near.some((m) => factHolds(fact, m)) && !facts.some((f) => alike(f, fact) >= ALIKE)) facts.push(fact)
   }
-  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message), ...(also.length ? { also } : {}), question, options, facts, spoken, pick, ...(yes !== undefined && { yes }), ...(never !== undefined && { no: never }), why } }
+  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message), ...(also.length ? { also } : {}), question, options, facts, spoken, tone: toneOf({ need: 'choice', kind: input.kind as DecisionKind, tone: line(input.tone, 20) }), topic, ...(due && { due }), pick, ...yesAndNo(input, spoken, options), why } }
 }
 
 /**

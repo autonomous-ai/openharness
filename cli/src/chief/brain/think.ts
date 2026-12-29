@@ -15,15 +15,17 @@ import { errorKind } from '../../lib/log.js'
 import { atomicWriteJson, jsonObject, readState } from '../../lib/secureState.js'
 import type { ChiefAgent, ChiefChange, ChiefMessage, Decision, Log, Reader, Trace } from '../types.js'
 import { bring, join, openFor, settles, type Seen } from './bring.js'
-import { isOpen } from './check.js'
+import { invented, isOpen, unspeakable, yesAndNo } from './check.js'
 import type { Decisions } from './decisions.js'
-import { describe, flat, has, LEFT_OUT, today, tokens } from './describe.js'
-import { CHECK_PROMPT, LOOK_PROMPT, LOOKS, STILL_PROMPT, type Answer, type Asking, type Run } from './look.js'
+import { describe, flat, has, LEFT_OUT, shown, today, tokens } from './describe.js'
+import { CHECK_PROMPT, LOOK_PROMPT, LOOKS, SAY_PROMPT, STILL_PROMPT, type Answer, type Asking, type Run } from './look.js'
 import { findAgent, handles } from './names.js'
 import type { Notes } from './notes.js'
-import { freshPage, projects, sectionsOn } from './page.js'
+import { freshPage, projects, sectionsOn, stamp } from './page.js'
 import { SessionFailed, type Session } from './session.js'
 import { checkText, hadToCheck, openMemory, readCover, type Cover } from './unseen.js'
+import type { Better } from './recall.js'
+import { readSaid, sayText, stiff } from './sound.js'
 import { asks, PART, readStill, settledItself, stillText, writtenSince } from './still.js'
 import { gist, listed, lookRules, lookTitle, stopTitle, wrote } from './watched.js'
 
@@ -55,6 +57,8 @@ const WEIGH_SOON_MS = 300
 const WEIGH_MS = MINUTE
 /** With each part of it, so many messages before that are known to answer nothing. */
 const BEFORE = 3
+/** Of the message a decision came from, for the call that says it shorter. */
+const SAID_CHARS = 2_500
 /** The agents of other computers are known this long after the start (listen/reader.ts). */
 export const STARTING_MS = 20 * SECOND
 /** An agent the person wrote to this lately is looked at before the others. */
@@ -107,6 +111,9 @@ export interface ThinkOptions {
   /** What it asks the model itself. */
   ask: Asking
   log: Log
+  /** Chief's pick for a decision that is open, with the person's own past calls beside it (recall.ts). Without one the look's
+   *  pick stands. */
+  recall?: (d: Decision, all: Decision[], signal: AbortSignal) => Promise<Better | undefined>
   /** Every step, whole, for whoever watches. It takes no time of Chief's. */
   trace?: Trace
   now?: () => number
@@ -139,6 +146,8 @@ interface Looked {
   upTo?: ChiefMessage
   /** All until then was before them, with none left out for want of room. */
   known?: ChiefMessage
+  /** What the person said in it, and their rules. */
+  theirs?: string
   /** The answers so far, and which of the three each is. */
   answers: Answer[]
   numbers: number[]
@@ -196,7 +205,7 @@ const rank = (a: ChiefAgent) => (a.state === 'asking' ? 0 : a.state === 'failed'
 /** At a start: those that ask, then those the person wrote to last, then what is newest. */
 const firstAtStart = (a: ChiefAgent, b: ChiefAgent) => Number(b.state === 'asking') - Number(a.state === 'asking') || (Date.parse(b.personAt) || 0) - (Date.parse(a.personAt) || 0) || Date.parse(b.at) - Date.parse(a.at)
 
-export function openThink({ folder, reader, decisions, notes, session, ask, log, trace = () => '', now = Date.now, timed = true, from: since, reached }: ThinkOptions): Think {
+export function openThink({ folder, reader, decisions, notes, session, ask, recall, log, trace = () => '', now = Date.now, timed = true, from: since, reached }: ThinkOptions): Think {
   const file = path(folder, READ_FILE)
   const news = new Map<string, News>()
   const looks = new Map<string, Looked>()
@@ -403,7 +412,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
     // Whether something settles it that there was no room for is asked once it is open.
     const left = messages.findIndex((m) => m.n > l.message && !isIn(m))
     l.known = messages.at(left < 0 ? -1 : left - 1)
-    return { text, theirs: [rules, ...read.filter((m) => m.from === 'person').map((m) => m.text)].join('\n') }
+    l.theirs = [rules, ...read.filter((m) => m.from === 'person').map((m) => m.text)].join('\n')
+    return { text, theirs: l.theirs }
   }
 
   const startLook = (agent: ChiefAgent, why: Looked['why'], message: number, cause?: string) => {
@@ -539,7 +549,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
     clearTimeout(late)
     if (l.over || signal.aborted) return
     l.over = true
-    const it: Seen = { agent, name: nameOf(agent), message: l.message, answers: [...l.answers], numbers: [...l.numbers], again: l.why === 'again', circles: l.why === 'circle', upTo: l.upTo, known: l.known }
+    const it: Seen = { agent, name: nameOf(agent), message: l.message, answers: [...l.answers], numbers: [...l.numbers], again: l.why === 'again', circles: l.why === 'circle', upTo: l.upTo, known: l.known, theirs: l.theirs }
     const code = [`${would(l).length} of ${l.answers.length} looks would bring it${l.isWhole ? '' : `, and ${AGREE} are enough: the third is not waited for`}, so it is theirs to decide.`]
     const write = (title: string, id: string | undefined, more: string[] = []) => trace({ kind: 'decision', title, agent: agent.id, ...(id && { decision: id }), ...from(l.step, found?.step), code: [...code, ...more] })
     try {
@@ -560,8 +570,10 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
         return void write(`Not opened for ${it.name}: nobody waits for it now, or the person has it or answered it already`, undefined, rules)
       }
       log(`[chief] think: ${d.id} opened, ${d.kind}`)
-      const step = write(`Opened ${d.id} for ${it.name}: ${d.question}`, d.id, [...rules, `They hear: "${d.spoken}"`, `They can answer: ${d.options.join(' / ')}`, `Chief would choose "${d.options[d.pick]}": ${d.why}`])
+      const step = write(`Opened ${d.id} for ${it.name}: ${d.question}`, d.id, [...rules, `They hear, ${d.tone}: "${d.spoken}"`, `It is called "${d.topic}" in the list.${d.due ? ` It has to be settled by ${stamp(d.due)}.` : ''}`, `They can answer: ${d.options.join(' / ')}`, `Chief would choose "${d.options[d.pick]}": ${d.why}`])
       weigh(d.id, agent.id, true)
+      meanwhile(sayBetter(d, step, l.theirs))
+      meanwhile(pickBetter(d, step))
       // One that opened while this was checked was held against nothing: two agents that stop together ask the same thing.
       // Of the two, this is the one that sees the other.
       const isNewer = decisions.all().some((o) => isOpen(o) && o.id !== d.id && !against.has(o.id))
@@ -576,6 +588,58 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       log(`[chief] think: a decision could not be opened (${errorKind(error)})`)
       trace({ kind: 'fault', title: `The decision of ${it.name} could not be opened (${errorKind(error)})`, agent: agent.id, ...from(l.step), code })
     }
+  }
+
+  /** What goes on behind a decision that is open already. */
+  const later = new Set<Promise<void>>()
+  const meanwhile = (work: Promise<void>): void => {
+    const one = work.catch((error: unknown) => { if (!stop.signal.aborted) log(`[chief] think: a decision could not be said or picked better (${errorKind(error)})`) }).finally(() => { later.delete(one) })
+    later.add(one)
+  }
+
+  /** No look said it as a person would: it is asked for once more, and stays as it is when that is no better. */
+  const sayBetter = async (d: Decision, cause?: string, theirs?: string): Promise<void> => {
+    const why = stiff(d.spoken, { options: d.options, theirs })
+    if (!why) return
+    const near = (await reader.read(d.agent, { before: d.message + 1, limit: KEEP })).filter((m) => m.from !== 'tool')
+    const text = sayText({ decision: d, why, asked: near.at(-1)?.n === d.message ? shown(near.at(-1)!, SAID_CHARS) : undefined })
+    const step = trace({ kind: 'check', title: `Saying ${d.id} better`, agent: d.agent, decision: d.id, ...from(cause), in: text, prompt: SAY_PROMPT, code: [`It could be said better: ${why}.`] })
+    const began = Date.now()
+    try {
+      const { text: out, ...run } = await ask.say(text, stop.signal, trace.words?.(step))
+      const said = readSaid(out)
+      const texts = [...near.map((m) => `${m.text} ${stamp(m.at)}`), d.question, ...d.options, ...d.facts]
+      const unknown = said && invented(said.spoken, texts)
+      const bad = !said ? 'It gave nothing that can be read.' : unknown ? `It says ${unknown}, which no message says.` : unspeakable(said.spoken) ?? stiff(said.spoken, { options: d.options, theirs })
+      const kept = said && !bad ? decisions.better(d.id, { spoken: said.spoken, ...yesAndNo(said, said.spoken, d.options) }) : undefined
+      const is = kept?.spoken === said?.spoken && kept !== undefined
+      trace({
+        id: step, title: is ? `Said better: ${said!.spoken}` : `${d.id} is said as it was`, ms: Date.now() - began, runs: [{ ...run, out, ...(!said && { failed: 'unreadable' }) }],
+        code: [`It could be said better: ${why}.`, is ? `They hear: "${said!.spoken}"` : bad ? `Not kept: ${bad}` : 'They have heard it already, or it is over, so its words stay.'],
+      })
+    } catch (error) {
+      if (stop.signal.aborted) return
+      const failed = error instanceof Error && 'kind' in error ? String(error.kind) : errorKind(error)
+      trace({ id: step, title: `${d.id} is said as it was`, ms: Date.now() - began, runs: [{ out: '', ms: Date.now() - began, failed }] })
+    }
+  }
+
+  /** Chief's own pick, made with what they chose before beside the question and written down before they answer. The looks
+   *  never see a past call: what someone tends to choose is no reason to ask them less. */
+  const pickBetter = async (d: Decision, cause?: string): Promise<void> => {
+    const found = await recall?.(d, decisions.all(), stop.signal)
+    if (!found || stop.signal.aborted) return
+    const before = d.pick
+    const calls = found.beside === 1 ? 'one of their own past calls' : `${found.beside} of their own past calls`
+    const kept = decisions.better(d.id, { pick: found.pick, why: found.why, beside: found.beside })
+    trace({
+      kind: 'decision', title: `Chief would choose "${d.options[found.pick]}" for ${d.id}`, agent: d.agent, decision: d.id, ...from(cause),
+      code: [
+        `It thought about it with ${calls} beside the question. They hear it only when they ask.`,
+        found.pick === before ? 'The look would have picked the same.' : `The look would have picked "${d.options[before]}".`,
+        kept ? `Why: ${found.why}` : 'They had answered it by then, so the look\'s pick stays on record.',
+      ],
+    })
   }
 
   /** What the check found, held to the messages. [title]: it stands, and this is what became of the choice. [own]: the
@@ -832,7 +896,11 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       const d = decisions.get(opened ?? text('id'))
       const about = d && { decision: d.id, agent: d.agent }
       if (tool === 'write_page' && out === 'Written.') trace({ kind: 'page', title: `Wrote the page: ${text('project')}`, ...from(think), in: [input.lines ?? input.text].flat().join('\n') || '(taken off)' })
-      else if (tool === 'open_decision' && d && opened) trace({ kind: 'decision', title: `Opened ${d.id}: ${d.question}`, ...about, ...from(think), code: ['Think opened it itself: the looks at one agent cannot see what lies between two.', `They hear: "${d.spoken}"`] })
+      else if (tool === 'open_decision' && d && opened) {
+        const step = trace({ kind: 'decision', title: `Opened ${d.id}: ${d.question}`, ...about, ...from(think), code: ['Think opened it itself: the looks at one agent cannot see what lies between two.', `They hear, ${d.tone}: "${d.spoken}"`] })
+        meanwhile(sayBetter(d, step))
+        meanwhile(pickBetter(d, step))
+      }
       else if (tool === 'close_decision' && d && out === 'Closed.') trace({ kind: 'decision', title: `Closed ${d.id}: ${d.question}`, ...about, ...from(think), code: [input.message === undefined ? `Think says which it was: ${d.options[d.call ?? -1] ?? 'none of the options'}.` : `Settled by ${text('agent')} #${String(input.message)}.`] })
       else if (tool === 'set_outcome' && d && out === 'Kept.') trace({ kind: 'decision', title: `What came of ${d.id}: ${text('outcome')}`, ...about, ...from(think) })
     }
@@ -938,6 +1006,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       const batches: string[] = [], replies: string[] = [], taken: Turned['looks'] = []
       for (;;) {
         await Promise.all([...looks.values()].map((l) => l.done))
+        await Promise.all(later)
         await Promise.all([...weighed].filter(([, w]) => w.again).map(([key]) => { const [id, agent] = key.split(' '); return run(key, id!, agent!) }))
         taken.push(...landed.splice(0))
         const told = await alone(once)
@@ -945,6 +1014,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
         batches.push(told.batch)
         replies.push(told.reply)
       }
+      await Promise.all(later)
       return batches.length || taken.length ? { looks: taken, batch: batches.join('\n\n'), reply: replies.join('\n') } : undefined
     },
     close: async () => {
@@ -953,7 +1023,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       clearInterval(again)
       for (const w of weighed.values()) clearTimeout(w.timer)
       clearTimeout(timer)
-      await Promise.all([running?.catch(() => {}), ...[...looks.values()].map((l) => l.done), ...[...weighed.values()].map((w) => w.running)])
+      await Promise.all([running?.catch(() => {}), ...later, ...[...looks.values()].map((l) => l.done), ...[...weighed.values()].map((w) => w.running)])
     },
   }
 }

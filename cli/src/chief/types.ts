@@ -217,6 +217,10 @@ export interface Devices {
 export const DECISION_KINDS = ['ship', 'design', 'scope', 'order', 'access', 'spend', 'delete', 'fix', 'other'] as const
 export type DecisionKind = (typeof DECISION_KINDS)[number]
 
+/** How Chief says a decision. The voice plays it, as `[curious] ` before the words, and nobody else is ever given it. */
+export const TONES = ['curious', 'concerned', 'cheerful'] as const
+export type Tone = (typeof TONES)[number]
+
 /** A message of an agent's as any computer finds it in what it read itself (shared/saw.ts): when, and a digest of its words. */
 export interface Saw { at: string; text: string }
 
@@ -245,8 +249,15 @@ export interface Decision {
   question: string
   options: string[]
   facts: string[]
-  /** What Chief says to bring it: one or two sentences, ready before it is asked. Never its own pick. */
+  /** What Chief says to bring it: who or what, the one thing that matters, the question, in five seconds (brain/sound.ts).
+   *  Ready before it is asked, and never its own pick. */
   spoken: string
+  tone?: Tone
+  /** What a person would call it, in two to four words: its own among those that wait, and the same for as long as it does.
+   *  Older ones have none: brain/list.ts names them. */
+  topic?: string
+  /** The time today by which it has to be settled, ISO, where a message says one. Urgent only while its agent stands still. */
+  due?: string
   /** Chief's own choice, written before the person answers: an index of [options]. */
   pick: number
   /** Which of [options] a bare yes, or a bare no, to the question in [spoken] takes. Left out when that names two ways. */

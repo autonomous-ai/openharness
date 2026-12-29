@@ -1,0 +1,181 @@
+/**
+ * How a decision sounds, and what it is called. Of ten that the owner heard in a morning nine took 10 to 13 seconds, dense as
+ * a report, where a person says it in five (2026-12-29). So it is short by rule: who or what, the one thing that matters, the
+ * question. All the rest is in its facts, for when they ask.
+ */
+import { TONES, type Decision, type Tone } from '../types.js'
+import { buildersWords, plain, tongueOf } from './heard.js'
+import type { Answer } from './look.js'
+
+/** Vietnamese writes each syllable as a word. */
+const MOST = { en: { letters: 110, words: 20, asks: 8, topic: 4 }, vi: { letters: 110, words: 28, asks: 12, topic: 6 } }
+/** What a row of DECISIONS holds in the size it is read at. */
+const TOPIC_LETTERS = 30
+
+const wordsOf = (text: string): string[] => text.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word))
+const sentences = (text: string): string[] => text.trim().split(/(?<=[.!?…])\s+/u)
+/** The question it ends in, alone. */
+export const questionOf = (spoken: string): string => sentences(spoken).findLast((one) => one.endsWith('?')) ?? ''
+
+/** Whether the question at the end of [spoken] names two ways, "this, or that?", which no yes answers. "This, or not?" is one. */
+export function namesTwoWays(spoken: string): boolean {
+  const asks = questionOf(spoken) || spoken
+  return /\b(?:or|hay|hoặc)\b/iu.test(asks) && !/\b(?:or|hay|hoặc)\s+(?:not|no|không|chưa|thôi)\b[^,]*\?$/iu.test(asks)
+}
+
+/** Why a bare yes or no is no answer, or undefined when it is one, or there are more ways than two. */
+export const needsWays = (spoken: string, options: string[]): string | undefined => (options.length === 2 && namesTwoWays(spoken) ? 'it names two ways, so no yes answers it' : undefined)
+
+const SMALL = 'one two three four five six seven eight nine'.split(' ')
+const TEENS = 'ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ')
+const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ')
+const LARGE: Record<string, number> = { hundred: 100, thousand: 1_000, million: 1_000_000 }
+const any = (words: string[]) => `(?:${words.join('|')})`
+const AMOUNT = new RegExp(`\\b(?:(?:${any(SMALL)}|an?) (?=${any(Object.keys(LARGE))}\\b))?${any([...TEENS, ...TENS, ...Object.keys(LARGE)])}(?:[- ](?:and )?${any([...SMALL, ...TEENS, ...TENS, ...Object.keys(LARGE)])})*\\b`, 'gi')
+const DIGITS = /\d+(?:[.,:]\d+)*/g
+
+/** The amounts a text says in words, from ten on: "about seventy dollars" is 70. A smaller one may just be a count. */
+export function amounts(text: string): number[] {
+  return (text.match(AMOUNT) ?? []).map((said) => {
+    let sum = 0, part = 0
+    for (const word of said.toLowerCase().split(/[- ]+/)) {
+      const value = SMALL.indexOf(word) + 1 || (TEENS.includes(word) ? TEENS.indexOf(word) + 10 : 0) || (TENS.includes(word) ? (TENS.indexOf(word) + 2) * 10 : 0)
+      if (LARGE[word] === 100) part = (part || 1) * 100
+      else if (LARGE[word]) { sum += (part || 1) * LARGE[word]; part = 0 } else part += value
+    }
+    return sum + part
+  })
+}
+
+const TESTS = /\b(?:tests?|checks?|specs?)\b[^.?!]*\b(?:pass(?:es|ed|ing)?|green|clean)\b/i
+
+/**
+ * Why nobody would say it so, or undefined when a person would. [options]: a choice between two figures has to name both.
+ * [theirs]: what the person wrote themselves, whose words are theirs to hear.
+ */
+export function stiff(spoken: string, { options = [], theirs = '' }: { options?: string[]; theirs?: string } = {}): string | undefined {
+  const most = MOST[tongueOf(spoken)]
+  const count = wordsOf(spoken).length, asks = wordsOf(questionOf(spoken)).length
+  const figures = (text: string) => (text.match(DIGITS) ?? []).length + amounts(text).length
+  if (spoken.length > most.letters) return `it is ${spoken.length} letters long, ${most.letters} at most`
+  if (count > most.words) return `it is ${count} words long, ${most.words} at most`
+  if (asks > most.asks) return `its question has ${asks} words, ${most.asks} at most`
+  if (options.filter((o) => figures(o) > 0).length < 2 && sentences(spoken).some((one) => figures(one) > 1)) return 'two figures are in one sentence'
+  if (TESTS.test(spoken)) return 'it tells of tests'
+  const [built] = [spoken, spoken.toLowerCase()].flatMap((text) => buildersWords(text, theirs))
+  return built && `"${built}" is a word for those who build it`
+}
+
+const same = (from: string, to: string) => (from[0] === from[0]!.toUpperCase() ? to[0]!.toUpperCase() + to.slice(1) : to)
+/** Before a stop these are said in full: "I know what it is." */
+const GOES_ON = '(?= [\\p{L}\\p{N}])'
+const SHORT: Array<[RegExp, (all: string, word: string) => string]> = [
+  [/\b(?:can not|cannot)\b/gi, (all) => same(all, 'can\'t')],
+  [/\bwill not\b/gi, (all) => same(all, 'won\'t')],
+  [/\b(do|does|did|is|are|was|were|has|have|had|would|should|could) not\b/gi, (_, word) => `${word}n't`],
+  [new RegExp(`\\b(it|that|there|what|who|here) is${GOES_ON}`, 'giu'), (_, word) => `${word}'s`],
+  [new RegExp(`\\b(you|we|they) are${GOES_ON}`, 'giu'), (_, word) => `${word}'re`],
+  [new RegExp(`\\b(I|you|we|they|it) will${GOES_ON}`, 'giu'), (_, word) => `${word}'ll`],
+]
+/** [spoken] with "it is" as people say it. */
+export const asSaid = (spoken: string): string => SHORT.reduce((text, [from, to]) => text.replace(from, to), spoken.replace(/\s+/g, ' ').trim())
+
+/** How it is said: as the look says, but a loss is never cheerful. */
+export function toneOf(a: Pick<Answer, 'need' | 'kind' | 'tone'>): Tone {
+  if (['forbidden', 'circles', 'loss', 'stands'].includes(a.need)) return 'concerned'
+  return TONES.find((tone) => tone === a.tone) ?? (a.kind === 'ship' ? 'cheerful' : 'curious')
+}
+
+const NO_NAME = /https?:|[`*|{}<>[\]_#?]|\b\w+\/\w+|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{6,}\b|\bd\d+\b/i
+/** [said] as the name of a choice, tidied; undefined for what is none: one word, a sentence, an id. */
+export function topicOf(said: string | undefined): string | undefined {
+  const text = (said ?? '').replace(/\s+/g, ' ').replace(/^["'“”‘’ ]+|["'“”‘’ .,;:!]+$/g, '').replace(/^(?:decision (?:on|about)|about) (?=\S)/i, '').replace(/^(?:the|an?) (?=\S)/i, '')
+  const count = wordsOf(text).length
+  if (count < 2 || count > MOST[tongueOf(text)].topic || text.length > TOPIC_LETTERS || NO_NAME.test(text)) return undefined
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+const ASKING = new Set(('a an the and or but of to in on at for from by with as is are was were be been it its this that these those there here has have had do does did not no yes can could will would should may might must shall which what who when where why how if '
+  + 'we you i they he she them our your my me us now still only just then than so all any some one both either instead before after until tonight today tomorrow keep put use make take go get let want need say add build change choose create cut decide delete drop fix give merge move '
+  + 'open pick publish push release remove run send set ship show start stop tell try turn wait write leave allow approve pay buy live right valid new').split(' '))
+/** What a decision is about when nobody named it: the first words that name something, of its question or of what is said. */
+export function topicFrom({ question, spoken }: Pick<Decision, 'question' | 'spoken'>): string | undefined {
+  for (const text of [question, spoken]) {
+    const words = wordsOf(text.replace(/["'“”‘’`*]/g, '')).map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+    const at = words.findIndex((word) => word.length > 1 && !ASKING.has(word.toLowerCase()) && !/^\d/.test(word))
+    if (at < 0) continue
+    const end = words.findIndex((word, i) => i > at && ASKING.has(word.toLowerCase()))
+    const named = words.slice(at, end < 0 ? undefined : end).slice(0, 3)
+    while (named.length > 1 && named.join(' ').length > TOPIC_LETTERS) named.pop()
+    return named.join(' ').charAt(0).toUpperCase() + named.join(' ').slice(1)
+  }
+  return undefined
+}
+/** What [d] is called, whoever named it; [name]: its agent's. */
+export const topicFor = (d: Pick<Decision, 'topic' | 'question' | 'spoken'>, name: string): string => d.topic ?? topicFrom(d) ?? `${name || 'One agent'}'s question`
+
+/** The first of [said] that no other open decision has, so "the camera prices" is one of them. With all taken, its agent's
+ *  [name] is put to it; with none said, code names it. */
+export function ownTopic(said: Array<string | undefined>, d: Pick<Decision, 'question' | 'spoken'>, taken: string[], name: string): string {
+  const has = new Set(taken.map(plain))
+  const named = said.flatMap((one) => topicOf(one) ?? [])
+  const free = named.find((one) => !has.has(plain(one)))
+  if (free) return free
+  const first = named[0] ?? topicFor(d, name)
+  if (!has.has(plain(first))) return first
+  const more = [name.split(' ')[0]!, name, ...Array.from({ length: 50 }, (_, i) => String(i + 2))].find((one) => one && !has.has(plain(`${first} ${one}`)))
+  return `${first}, ${more}`
+}
+
+const DAYS = /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\btomorrow\b|\bnext (?:week|month)\b|ngày mai|thứ (?:hai|ba|tư|năm|sáu|bảy)|chủ nhật/giu
+/**
+ * The time today that [said] names, ISO: "before 17:00", "by 5 pm", "tonight", "trước 5 giờ chiều". [at]: when it was written,
+ * which "in two hours" counts from. Undefined for another day, and for none.
+ */
+export function dueToday(said: string, at: string, now: number): string | undefined {
+  const text = said.normalize('NFC').toLowerCase()
+  const today = new Date(now), day = (hours: number, minutes = 0) => new Date(today.getFullYear(), today.getMonth(), today.getDate(), hours, minutes).getTime()
+  const isToday = new Date(at).toDateString() === today.toDateString()
+  const weekday = today.toLocaleDateString('en-GB', { weekday: 'long' }).toLowerCase()
+  if (!isToday || (text.match(DAYS) ?? []).some((name) => name !== weekday)) return undefined
+  const clock = /\b(\d{1,2})(?:[:h.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|o['’]clock|h\b|giờ)?(?:\s*(sáng|trưa|chiều|tối))?/iu.exec(text)
+  const after = /\b(?:in|within|trong)\s+(?:the next\s+)?(\d+|an?|one|two|three|half an)\s*(minutes?|hours?|phút|giờ|tiếng)/iu.exec(text)
+  const iso = (time: number) => new Date(time).toISOString()
+  if (after) {
+    const count = after[1] === 'half an' ? 0.5 : /^an?$|^one$/.test(after[1]!) ? 1 : after[1] === 'two' ? 2 : after[1] === 'three' ? 3 : Number(after[1])
+    const due = Date.parse(at) + count * (/^(?:minute|phút)/.test(after[2]!) ? 60_000 : 60 * 60_000)
+    return due < day(24) ? iso(due) : undefined
+  }
+  if (clock && (clock[2] || clock[3] || clock[4])) {
+    const [hours, minutes] = [Number(clock[1]), Number(clock[2] ?? 0)]
+    if (hours > 24 || minutes > 59) return undefined
+    const isLate = /^p/.test(clock[3] ?? '') || /chiều|tối/.test(clock[4] ?? '')
+    const isEarly = /^a/.test(clock[3] ?? '') || clock[4] === 'sáng'
+    // "By five": the next five there is.
+    const half = hours < 12 && !isEarly && (isLate || (!clock[2] && day(hours, minutes) < Date.parse(at))) ? 12 : 0
+    return iso(day(hours + half, minutes))
+  }
+  const rough: Array<[RegExp, number]> = [[/\bnoon\b|\bmidday\b|\blunch\b|trưa nay/u, 12], [/\bthis morning\b|sáng nay/u, 12], [/\bthis afternoon\b|\bend of (?:the )?(?:business )?day\b|\beod\b|\bcob\b|\bclose of business\b|chiều nay/u, 18], [/\btonight\b|\bthis evening\b|tối nay|đêm nay/u, 21], [/\btoday\b|\bmidnight\b|hôm nay/u, 24]]
+  const hour = rough.find(([is]) => is.test(text))?.[1]
+  if (hour === undefined) return undefined
+  return iso(Math.min(day(24) - 60_000, day(hour)))
+}
+
+/** What the call that says it shorter is told. */
+export function sayText({ decision: d, why, asked }: { decision: Pick<Decision, 'question' | 'options' | 'facts' | 'spoken'>; why: string; asked?: string }): string {
+  return [
+    `The choice: ${d.question}`,
+    `The options:\n${d.options.map((o, i) => `${i}: ${o}`).join('\n')}`,
+    ...(d.facts.length ? [`Known of it, for when they ask:\n${d.facts.map((f) => `- ${f}`).join('\n')}`] : []),
+    ...(asked ? [`The agent's message it came from:\n${asked}`] : []),
+    `The words so far: "${d.spoken}"\nThey do not do: ${why}.`,
+  ].join('\n\n')
+}
+
+/** What it said, or undefined when nothing can be read. */
+export function readSaid(text: string): { spoken: string; yes?: number; no?: number } | undefined {
+  let said: { spoken?: unknown; yes?: unknown; no?: unknown }
+  try { said = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) as typeof said } catch { return undefined }
+  if (typeof said?.spoken !== 'string' || !said.spoken.trim()) return undefined
+  return { spoken: asSaid(said.spoken.replace(/^\s*\[\w+\]\s*/, '')), ...(Number.isInteger(said.yes) && { yes: said.yes as number }), ...(Number.isInteger(said.no) && { no: said.no as number }) }
+}

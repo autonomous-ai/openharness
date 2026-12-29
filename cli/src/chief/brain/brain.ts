@@ -7,6 +7,7 @@ import { asking } from './look.js'
 import { handles } from './names.js'
 import { openNotes } from './notes.js'
 import { prompt } from './prompts.js'
+import { pickBeside } from './recall.js'
 import { reason, untilFree } from './reason.js'
 import { SECOND_MS, SECOND_TOKENS } from './second.js'
 import { openSession, type Session } from './session.js'
@@ -66,6 +67,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         session: own,
         think: openThink({
           folder, reader, decisions, notes, session: own, ask: asking(model), log, trace, from,
+          recall: (d, all, signal) => pickBeside(d, all, model, { signal }),
           reached(until) {
             to = until
             book.wrote?.()

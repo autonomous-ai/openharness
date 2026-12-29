@@ -100,10 +100,10 @@ describe('bringing it', () => {
 
   it('goes on to the next words when a number in the first is in no message', async () => {
     const at = desk({ shop: ready })
-    const wrong = { ...yes, spoken: 'All 340 tests pass. Live tonight, or after the sale?' }
+    const wrong = { ...yes, spoken: '340 wait for it. Live tonight, or after the sale?' }
     const { decision, code } = await bring(seen(at, 'shop', [wrong, { ...wrong }, yes]), at)
     expect(decision).toMatchObject({ spoken: yes.spoken, facts: ['Is it tested? Yes, 212 tests pass.'] })
-    expect(code[0]).toMatch(/^Not in these words: "All 340 tests pass\. .*" spoken says 340, which is in none of shop's messages\./)
+    expect(code[0]).toMatch(/^Not in these words: "340 wait for it\. .*" spoken says 340, which is in none of shop's messages\./)
     expect(code.at(-1)).toMatch(/^It is said in the words of look 3/)
   })
 
@@ -123,7 +123,7 @@ describe('bringing it', () => {
     at.made.pop()
     // The same decision, so nothing is told to the person twice.
     expect(await join(seen(at, 'site', [yes, yes]), d!, at)).toMatchObject({
-      decision: { id: 'd1', agent: 'shop', also: [{ agent: 'site', message: 1 }], spoken: `Two agents wait on this. ${yes.spoken}` },
+      decision: { id: 'd1', agent: 'shop', also: [{ agent: 'site', message: 1 }], spoken: `Two agents ask this. ${yes.spoken}` },
       code: ['The check says it is the same choice as d1, and the two questions are alike: the person is asked once, and site gets that answer too.'],
     })
     expect(at.made).toHaveLength(1)
@@ -159,5 +159,11 @@ describe('a question that comes again', () => {
     ['Should it go live today?', 'Should it go live today, also in Europe?', false],
     ['Nothing is asked here.', 'Something else is said there.', false],
     ['Should it go live?', '', false],
+    // The same last words of two things (chief-check, 2026-12-29).
+    ['Night build 1 is ready. Should I start it?', 'Night build 2 is ready. Should I start it?', false],
+    ['The page About is ready. Publish it?', 'The page Contact is ready. Publish it?', false],
+    ['For the header: fixed, or scrolling. Which do you prefer?', 'For the footer: one column, or two. Which do you prefer?', false],
+    ['The build is ready: 212 tests pass. Should I start it?', 'I still need your answer before I go on: should I start it?', true],
+    ['The build is ready: 212 tests pass. Should I start it?', 'The build is ready. Should I start it?', true],
   ])('%s / %s: %s', (before, later, same) => expect(repeats(before, later)).toBe(same))
 })

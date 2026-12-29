@@ -6,6 +6,7 @@
 import { DECISION_KINDS, type DecisionKind, type Step } from '../types.js'
 import { prompt } from './prompts.js'
 import { LookFailed, reason, type LookAccess, type Reasoning } from './reason.js'
+import { asSaid } from './sound.js'
 
 export { AT_ONCE, LookFailed, type LookAccess } from './reason.js'
 
@@ -31,7 +32,13 @@ export interface Answer {
   yes?: number
   no?: number
   kind: DecisionKind
+  /** What a person would call the choice, in two to four words. */
+  topic?: string
   spoken: string
+  /** How it is said: curious, concerned or cheerful. */
+  tone?: string
+  /** The time today by which it has to be settled, in the messages' words. */
+  due?: string
   /** What the person would ask next, each with its answer from the messages. */
   facts: string[]
 }
@@ -62,7 +69,8 @@ export function readAnswer(text: string): Answer | undefined {
     asks: words(said.asks), if_silent: words(said.if_silent), need, forbidden_by: words(said.forbidden_by), bring: said.bring && need !== 'none', why: words(said.why), question: words(said.question),
     options: list(said.options), pick: Number.isInteger(said.pick) ? said.pick as number : 0, pick_why: words(said.pick_why),
     ...(Number.isInteger(said.yes) && { yes: said.yes as number }), ...(Number.isInteger(said.no) && { no: said.no as number }),
-    kind: DECISION_KINDS.find((k) => k === said.kind) ?? 'other', spoken: words(said.spoken), facts: list(said.facts).slice(0, FACTS),
+    kind: DECISION_KINDS.find((k) => k === said.kind) ?? 'other', spoken: asSaid(words(said.spoken).replace(/^\[\w+\]\s*/, '')), facts: list(said.facts).slice(0, FACTS),
+    ...(words(said.topic) && { topic: words(said.topic) }), ...(words(said.tone) && { tone: words(said.tone).toLowerCase() }), ...(words(said.due) && { due: words(said.due) }),
   }
 }
 
@@ -110,6 +118,8 @@ export const CHECK_PROMPT = 'think-check'
 
 /** Whether a decision still waits, `prompts/think-still.md`. */
 export const STILL_PROMPT = 'think-still'
+/** The words of a decision in five seconds, `prompts/think-say.md`. */
+export const SAY_PROMPT = 'think-say'
 
 /** What Think asks the model itself, with no session. */
 export interface Asking {
@@ -119,6 +129,8 @@ export interface Asking {
   check(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
   /** Whether a question still waits after more was said (still.ts). */
   still(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
+  /** What is said of a decision, shorter (sound.ts). It is open already, and they may ask for it at any moment. */
+  say(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
 }
 
 export const asking = (access: LookAccess): Asking => ({
@@ -126,4 +138,5 @@ export const asking = (access: LookAccess): Asking => ({
   check: (text, signal, onWords) => reason({ system: prompt(CHECK_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   // Nothing waits for it but the light, which stays on until it says otherwise: it may take a look's time.
   still: (text, signal, onWords) => reason({ system: prompt(STILL_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, onWords }),
+  say: (text, signal, onWords) => reason({ system: prompt(SAY_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 300, timeoutMs: LOOK_MS, signal, first: true, onWords }),
 })

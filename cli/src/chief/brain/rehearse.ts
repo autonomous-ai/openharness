@@ -11,6 +11,7 @@ import { clock, type Kept } from './kept.js'
 import { asking } from './look.js'
 import { openNotes } from './notes.js'
 import { prompt } from './prompts.js'
+import { pickBeside } from './recall.js'
 import { openSession, SessionFailed, type Session, type SessionOptions } from './session.js'
 import { openThink, THINKS, type ThinkOptions, type Turned } from './think.js'
 import { openTools } from './tools.js'
@@ -57,7 +58,7 @@ export async function rehearse({ kept, start, times, rules = [], model, log, ses
   for (const rule of rules) notes.addRule(rule)
   const tools = await openTools({ reader, decisions, notes, log, now })
   const session = open({ name: 'think', thinks: THINKS, system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think.fresh() })
-  const think = openThink({ folder, reader, decisions, notes, session, ask, log, now, timed: false })
+  const think = openThink({ folder, reader, decisions, notes, session, ask, recall: (d, all, signal) => pickBeside(d, all, model, { signal }), log, now, timed: false })
   const moments: Moment[] = []
   try {
     for (const at of times) {

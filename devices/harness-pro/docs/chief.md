@@ -187,6 +187,17 @@ Chief to devices:
   10 s, and the check begins at the second yes. Code opens it in the best of the looks' words, held to `brain/check.ts`: the agent's own
   message, unanswered; no number that is in no message; nothing that cannot be said aloud; the screen's own options where
   a question is open there. No session stands in the way.
+- **How a decision sounds** (`brain/sound.ts`), in five seconds: at most 110 letters and 20 words, who or what, the one thing
+  that matters, and a question of eight words at most, one that yes or no answers wherever it can be. One figure in a
+  sentence, none of builders' words but those the person used. The rest is in its facts, for when they ask. Code holds the
+  looks' words to that; with none that fit it opens in the shortest of the three, and one more call says it better within
+  seconds, unless the person has heard it by then. `tone` (`curious`, `concerned`, `cheerful`) is given to the voice alone.
+- **What it is called, and its place in the list** (`brain/list.ts`). `topic`: two to four words, its own among those that
+  wait, the same for as long as it waits. `due`: a time today that a message names. `decisions.open()` is in the order of the
+  list: urgent (an agent stands still on it, and it has a time today), then what an agent stands still on, then what its
+  agent works on beside; of each the older first.
+- **Chief's own pick** is made once more when a decision is open, with the person's past calls beside the question
+  ([Learning](#learning)), and written down before they answer. No look ever sees a past call.
 - **The check** (`brain/unseen.ts`). What no look at one agent can see: the same choice is open for another, or a message
   elsewhere settles it. Code finds what could, in the last day's words, which it holds in memory; only then is the model
   asked, in one reasoned call, and once more when that gives no answer. What it says is held to the messages, and no answer
@@ -529,7 +540,8 @@ The types the parts share are `cli/src/chief/types.ts`: `Reader` (Listen), `Brai
   "id": "d142-k3f", "t": "…", "kind": "ship", "agent": "<id>", "machine": "<id>", "message": 412,
   "saw": { "at": "…", "text": "<digest>" },
   "question": "Open the beta to everyone tonight?", "options": ["Yes", "Keep it closed"],
-  "facts": ["31 of 31 checks pass"], "spoken": "The beta is ready. Open it to everyone tonight?",
+  "facts": ["31 of 31 checks pass"], "spoken": "The beta is ready. Open it to everyone tonight?", "tone": "cheerful",
+  "topic": "Beta launch", "due": "…",
   "pick": 0, "yes": 0, "no": 1, "why": "…", "by": "<model>", "beside": 16, "still": "…",
   "call": 1, "words": "not europe yet", "reason": "euros untested", "how": "said",
   "sent": [{ "agent": "<id>", "ok": true }], "outcome": "done" }
