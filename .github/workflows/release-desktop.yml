@@ -1269,8 +1269,11 @@ jobs:
           SCRATCH_PREFIX: ${{ needs.version.outputs.scratch_prefix }}
         run: |
           set -euo pipefail
-          # Any attempt of this run: a rerun of this job alone keeps the first attempt's prefix.
-          [[ "$SCRATCH_PREFIX" =~ ^harness/desktop/\.ci/${GITHUB_RUN_ID}-[0-9]+$ ]]
+          # Any attempt of this run: a rerun of the failed jobs alone keeps the first attempt's prefix.
+          if [[ ! "$SCRATCH_PREFIX" =~ ^harness/desktop/\.ci/${GITHUB_RUN_ID}-[0-9]+$ ]]; then
+            echo "::error::the scratch prefix is not this run's; nothing was removed"
+            exit 1
+          fi
           gcloud storage rm -r "gs://${GCS_BUCKET}/${SCRATCH_PREFIX}" || true
       - name: Remove failed or consumed candidate packages and disposable promotion objects
         env:
@@ -1290,7 +1293,10 @@ jobs:
             python3 -I scripts/desktop-release-candidate.py remove --prefix "$REUSED_CANDIDATE"
           fi
           if [[ -n "$TEST_PREFIX" ]]; then
-            [[ "$TEST_PREFIX" = "harness/desktop/.candidate-check/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]
+            if [[ ! "$TEST_PREFIX" =~ ^harness/desktop/\.candidate-check/${GITHUB_RUN_ID}-[0-9]+$ ]]; then
+              echo "::error::the promotion check's prefix is not this run's; nothing of it was removed"
+              exit 1
+            fi
             gcloud storage rm --recursive "gs://${GCS_BUCKET}/${TEST_PREFIX}/"
           fi
 

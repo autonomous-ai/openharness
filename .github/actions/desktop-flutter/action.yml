@@ -5,7 +5,7 @@ inputs:
     description: Exact Flutter version from release-desktop.yml
     required: true
   restore-cache:
-    description: Restore the shared caches (a release build restores none)
+    description: Restore the shared caches (a signed build restores none)
     default: 'true'
   save-cache:
     description: Save missing caches (for cache preparation, never the release critical path)

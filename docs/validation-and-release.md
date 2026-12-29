@@ -445,8 +445,8 @@ PRs. Release calls (`release: true`) neither restore nor save this cache.
 
 Desktop SDK and pub caches are prepared on `main` when their inputs change by
 **Prepare desktop caches**. Run that workflow on `main` after cache eviction if
-needed; it does not publish anything. Release and candidate builds restore none of
-these caches; they download the pinned SDK and packages anew. Cache misses still
+needed; it does not publish anything. Release, candidate and internal builds restore
+none of these caches; they download the pinned SDK and packages anew. Cache misses still
 install the pinned SDK and resolve dependencies normally. macOS enables Swift Package Manager before pub get.
 The shared keys include SDK version/commit, OS/architecture, and the dependency
 lockfiles for pub. Desktop SDK caches omit Android/iOS engine artifacts and use
