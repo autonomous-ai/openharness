@@ -7,7 +7,7 @@
 import argparse
 import json
 from collections import Counter
-from math import sqrt
+from math import comb, sqrt
 from pathlib import Path
 
 from dataset import moment, read, split
@@ -30,6 +30,28 @@ def said(right, asked):
     return f"{right} of {asked}, {right / asked:.0%} ({low:.0%} to {high:.0%})"
 
 
+def luck(only_one, only_other):
+    """How often luck alone sets two equal ways this far apart, by the calls that only one of them had right: the exact sign
+    test. The calls both had right, or neither, say nothing of which is better."""
+    asked, fewer = only_one + only_other, min(only_one, only_other)
+    return min(1.0, 2 * sum(comb(asked, right) for right in range(fewer + 1)) / 2**asked)
+
+
+def marks(held, answers):
+    """Which calls it had right, in their order: 1 or 0 for each. Two ways can be compared by it, and it holds no words."""
+    return "".join(str(int(answer == question.call)) for question, answer in zip(held, answers, strict=True))
+
+
+def beside(ours, theirs):
+    """Two ways on the same calls."""
+    only_ours = sum(mark == ("1", "0") for mark in zip(ours, theirs))
+    only_theirs = sum(mark == ("0", "1") for mark in zip(ours, theirs))
+    return f"{only_ours} to {only_theirs}, p {luck(only_ours, only_theirs):.2f}"
+
+
+CHIEF = "Chief's pick"
+
+
 def without_a_model(train, held):
     """The baselines: a model that does not beat each of them has learned nothing worth using."""
     calls = Counter(question.call for question in train)
@@ -38,7 +60,7 @@ def without_a_model(train, held):
         return max(range(len(question.asked["options"])), key=lambda option: (calls[option], -option))
 
     return {
-        "Chief's pick": [question.pick for question in held],
+        CHIEF: [question.pick for question in held],
         "always the first": [0 for _ in held],
         "the most common": [commonest(question) for question in held],
     }
@@ -49,18 +71,26 @@ def right(held, answers):
 
 
 def table(held, picks):
-    """All of them, then by kind."""
+    """All of them, each beside Chief's pick, then by kind, then which calls each had right."""
     # An adapter goes by the last part of its path.
     picks = {Path(name).name: answers for name, answers in picks.items()}
-    lines, wide = [], max(map(len, picks))
+    each = {name: marks(held, answers) for name, answers in picks.items()}
+    wide = max(map(len, picks))
+    lines = [f"{'':<{wide}} {'right':<28} only it right, to only Chief's pick"]
     for name, answers in picks.items():
-        lines.append(f"{name:<{wide}} {said(right(held, answers), len(held))}")
+        lines.append(f"{name:<{wide}} {said(right(held, answers), len(held)):<28} {'' if name == CHIEF else beside(each[name], each[CHIEF])}".rstrip())
     for kind, asked in Counter(question.asked["kind"] for question in held).most_common():
         lines.append(f"{kind}:")
         for name, answers in picks.items():
             of_kind = [(question, answer) for question, answer in zip(held, answers) if question.asked["kind"] == kind]
             lines.append(f"  {name:<{wide}} {said(right(*zip(*of_kind)), asked)}")
-    return "\n".join(lines)
+    return "\n".join([*lines, "which calls each had right, oldest first:", *(f"  {name:<{wide}} {each[name]}" for name in picks)])
+
+
+def numbers(held, picks):
+    """The same for another script: how many each had right, and which."""
+    each = {name: marks(held, answers) for name, answers in picks.items()}
+    return json.dumps({"held": len(held), "marks": each, "right": {name: mark.count("1") for name, mark in each.items()}})
 
 
 def seen(adapter):
@@ -79,9 +109,10 @@ def main():
     parser.add_argument("--zone", help="where the person lives, such as Asia/Ho_Chi_Minh")
     parser.add_argument("--adapter", action="append", default=[], help="an adapter to score, or several")
     parser.add_argument("--before", action="store_true", help="and its model without it, as it was before it learned")
+    parser.add_argument("--newest", type=int, help="how many are held out, in place of a fifth: of made-up people")
     parser.add_argument("--json", action="store_true", help="how many each had right, for nightly.py and sweep.py")
     given = parser.parse_args()
-    train, held = split(read(given.decisions)[0])
+    train, held = split(read(given.decisions)[0], given.newest)
     trained = [seen(adapter) for adapter in given.adapter]
     held = unseen(held, trained)
     picks = without_a_model(train, held)
@@ -94,10 +125,7 @@ def main():
             if given.before:
                 with learned.disable_adapter():
                     picks[f"{adapter} before"] = model.answers(learned, tokenizer, held, given.zone)
-    if given.json:
-        print(json.dumps({"held": len(held), "right": {name: right(held, answers) for name, answers in picks.items()}}))
-    else:
-        print(table(held, picks))
+    print(numbers(held, picks) if given.json else table(held, picks))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """A score says what it knows, and says so when that is nothing yet."""
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import made_up
 from dataset import read, split
-from score import ENOUGH, interval, right, said, table, unseen, without_a_model
+from score import CHIEF, ENOUGH, beside, interval, luck, marks, right, said, table, unseen, without_a_model
 
 
 class Score(unittest.TestCase):
@@ -31,7 +32,7 @@ class Score(unittest.TestCase):
         self.assertEqual(said(30, 40), "30 of 40, 75% (60% to 86%)")
 
     def test_a_kind_with_few_says_so_beside_one_with_enough(self):
-        text = table(self.held, {"Chief's pick": [question.pick for question in self.held]})
+        text = table(self.held, {CHIEF: [question.pick for question in self.held]}).split("which calls")[0]
         kinds = {line.rstrip(":"): said for line, said in zip(text.splitlines(), text.splitlines()[1:]) if line.endswith(":")}
         self.assertTrue(kinds)
         for kind, said_of_it in kinds.items():
@@ -57,6 +58,21 @@ class Score(unittest.TestCase):
         trained = [{"to": self.train[-1].at.isoformat()}, {"to": self.held[9].at.isoformat()}]
         self.assertEqual(unseen(self.held, trained[:1]), self.held)
         self.assertEqual(unseen(self.held, trained), self.held[10:])
+
+    def test_two_ways_are_told_apart_by_the_calls_only_one_had_right(self):
+        """The exact sign test, against values worked out by hand: 2 x (1 + 15 + 105 + 455) / 2^15 for 12 to 3."""
+        self.assertAlmostEqual(luck(12, 3), 0.0352, places=4)
+        self.assertAlmostEqual(luck(3, 12), 0.0352, places=4)
+        self.assertEqual((luck(0, 0), luck(5, 5)), (1, 1))
+        self.assertAlmostEqual(luck(6, 0), 2 / 64)
+        self.assertEqual(beside("11110001", "10001001"), "3 to 1, p 0.62")
+
+    def test_the_marks_say_which_calls_were_right_and_no_words(self):
+        calls = [question.call for question in self.held]
+        self.assertEqual(marks(self.held, calls), "1" * len(self.held))
+        self.assertEqual(marks(self.held, [None, *calls[1:]]), "0" + "1" * (len(self.held) - 1))
+        text = re.sub(" +", " ", table(self.held, without_a_model(self.train, self.held)))
+        self.assertIn(f"{CHIEF} {marks(self.held, [question.pick for question in self.held])}", text)
 
     def test_no_pick_is_a_wrong_pick(self):
         self.assertEqual(right(self.held, [None for _ in self.held]), 0)

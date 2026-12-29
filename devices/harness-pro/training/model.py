@@ -3,6 +3,7 @@
     model.py      fetch the one this computer trains, and try it (setup.sh does)
 """
 
+import copy
 import os
 from pathlib import Path
 from string import ascii_uppercase
@@ -25,7 +26,7 @@ from huggingface_hub import snapshot_download
 from peft import PeftModel
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
-from dataset import messages
+from dataset import NOW, messages
 
 
 class In32Bits(torch.autograd.Function):
@@ -111,19 +112,27 @@ def load(base, adapter=None):
     return model.eval(), tokenizer
 
 
-def prompt(tokenizer, asked, zone, order=None):
+def prompt(tokenizer, asked, zone, order=None, past=()):
     """The text up to the answer. Thinking is off: the answer is the next token."""
-    return tokenizer.apply_chat_template(messages(asked, zone, order), tokenize=False, add_generation_prompt=True, enable_thinking=False)
+    return tokenizer.apply_chat_template(messages(asked, zone, order, past), tokenize=False, add_generation_prompt=True, enable_thinking=False)
 
 
 @torch.inference_mode()
-def answers(model, tokenizer, questions, zone):
-    """The option it finds likeliest for each question. One at a time: padding would change what it reads."""
+def answers(model, tokenizer, questions, zone, pasts=None):
+    """The option it finds likeliest for each question, with its own of `pasts` beside it. One at a time: padding would change
+    what it reads. The past calls are read once for the questions that follow with the same ones."""
     letters = [tokenizer.convert_tokens_to_ids(letter) for letter in ascii_uppercase]
-    chosen = []
-    for question in questions:
-        text = tokenizer(prompt(tokenizer, question.asked, zone), return_tensors="pt", add_special_tokens=False).to(model.device)
-        likely = model(**text, logits_to_keep=1).logits[0, -1]
+
+    def read(text, seen=None):
+        tokens = tokenizer(text, return_tensors="pt", add_special_tokens=False)["input_ids"].to(model.device)
+        return model(input_ids=tokens, cache=copy.deepcopy(seen), use_cache=True, logits_to_keep=1)
+
+    chosen, shown, seen = [], None, None
+    for question, past in zip(questions, pasts or [()] * len(questions), strict=True):
+        before, now, asked = prompt(tokenizer, question.asked, zone, past=past).rpartition(NOW)
+        if past and [one.id for one in past] != shown:
+            shown, seen = [one.id for one in past], read(before + now).cache
+        likely = read(asked, seen if past else None).logits[0, -1]
         chosen.append(int(likely[letters[: len(question.asked["options"])]].argmax()))
     return chosen
 

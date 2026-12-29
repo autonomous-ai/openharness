@@ -6,11 +6,14 @@ Qwen, made with Hugging Face TRL and PEFT. In no Harness build.
 
 ```sh
 ./setup.sh                                          # once: all it installs is in home/
-home/venv/bin/python sweep.py --quick               # does it all work here
+home/venv/bin/python sweep.py quick                 # does it all work here
 home/venv/bin/python nightly.py people/dee --zone Asia/Ho_Chi_Minh < decisions.jsonl
 home/venv/bin/python score.py decisions.jsonl       # how often Chief's own pick is their call; needs no card
 home/venv/bin/python dataset.py decisions.jsonl     # how many there are, and how they divide
 ```
+
+From the person's own computer, `./night.sh root@server:/path/to/training` does a night there: their decisions go over ssh,
+the numbers come back, and the decisions are removed there, also when it fails, is stopped or is killed.
 
 `--zone` is where the person lives: a habit of a Friday is one of their Fridays, and the log's times are UTC.
 
@@ -54,7 +57,19 @@ another. On the smallest Qwen (0.8B), 160 made-up decisions, each shown three ti
 | | Right after | Minutes on a Mac |
 |---|---|---|
 | SFT | 32 and 33, in two runs | 2 |
-| DPO | 27, at its own learning rate; 20 at SFT's | 8 |
+| DPO | 32 at a tenth of SFT's learning rate, 27 at a quarter; at SFT's own, none learned | 7 |
 
-`sweep.py` makes this comparison, and that of sizes, on three made-up people; on a person's own decisions it compares sizes
-alone, as they stood before their newest fifth.
+They learn as much; SFT is the quicker one, and asks for no rate of its own.
+
+## Past calls beside the question
+
+`recall.py` learns nothing: it asks a large model the same question with the person's own past calls beside it, each with
+what they chose and said, the 16 most like it or all of them. A question is shown only what was answered before it was
+opened. `recall.py` asks Chief's own model on the relay; with `--here`, this computer's.
+
+## Comparing
+
+`sweep.py` holds one thing against another on every card at once: `sizes`, `methods`, `rates`, and `calls`, from how many
+on learning beats recalling. It does so on made-up people, with 200 calls held out of each; and `sizes` on a person's own,
+as their log stood at three earlier moments, which leaves the newest fifth to be judged by once. Beside each way stands how
+many calls only it had right, and how many only Chief's pick, with how often luck alone does as much (the exact sign test).

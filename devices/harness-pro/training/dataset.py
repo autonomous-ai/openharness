@@ -8,9 +8,11 @@ Decision later stays out until someone puts it here. Nothing in this folder prin
 
 import argparse
 import json
+import re
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from math import log
 from pathlib import Path
 from string import ascii_uppercase
 from zoneinfo import ZoneInfo
@@ -41,6 +43,8 @@ class Question:
     at: datetime
     """A call from before Chief, brought in: it trains, and is never held out."""
     imported: bool
+    """What they said as they chose, and why. Shown of a call that is past, and never of the one that is asked."""
+    words: str = ""
 
 
 def moment(text):
@@ -75,9 +79,13 @@ def as_asked(history):
 
 
 def read(path):
+    return understood(Path(path).read_text(encoding="utf-8"))
+
+
+def understood(text):
     """The questions the person answered with one of the options, oldest answer first, and what was left aside and why."""
     histories, aside = {}, Counter()
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         if not line.strip():
             continue
         try:
@@ -109,12 +117,13 @@ def read(path):
                 pick=first.get("pick") if is_option(first.get("pick"), options) else None,
                 at=moment(last.get("called") or last["t"]),
                 imported=bool(last.get("imported")),
+                words="; ".join(clip(last[field], 300) for field in ("words", "reason") if last.get(field)),
             ))
     return sorted(questions, key=lambda question: (question.at, question.id)), aside
 
 
-def split(questions):
-    """The older part to train on and the newest fifth of the person's own calls, never trained on.
+def split(questions, newest=None):
+    """The older part to train on and the newest fifth of the person's own calls, never trained on, or the `newest` so many.
 
     A call brought in from before is dropped where it is not older than all that is held out: it may be one the log holds
     too, and would show its answer.
@@ -122,8 +131,18 @@ def split(questions):
     own = [question for question in questions if not question.imported]
     if len(own) < 5:
         return questions, []
-    since = own[-(len(own) // 5)].at
+    since = own[-(newest or len(own) // 5)].at
     return [question for question in questions if question.at < since], [question for question in own if question.at >= since]
+
+
+def moments(questions, count=3):
+    """The log as it stood before its newest fifth, and before that, and before that: the older part of each, and its own
+    newest fifth. What is chosen by these was not chosen by the newest fifth of all, which is left to judge it."""
+    found = []
+    for _ in range(count):
+        questions, _ = split(questions)
+        found.append(split(questions))
+    return found
 
 
 def clip(text, length):
@@ -138,12 +157,57 @@ def orders(question):
     return [tuple((place + turn) % count for place in range(count)) for turn in range(count)]
 
 
-def messages(asked, zone, order=None):
-    """What the model is asked. `zone` is where the person lives: a habit of a Friday is one of their Fridays."""
+def day(asked, zone):
+    return f"{moment(asked['t']).astimezone(ZoneInfo(zone)):%A %H:%M}"
+
+
+def terms(question, zone):
+    """What it is about, to find others like it: its words, and its day, as a habit may be one of a day."""
+    asked = question.asked
+    text = " ".join([asked["question"] or "", *asked["options"], *(asked["facts"] or []), day(asked, zone).split()[0]])
+    return {word for word in re.findall(r"\w+", text.lower()) if len(word) > 2}
+
+
+def known(question, past):
+    """Of these, what the person had answered when it was opened: later ones would be what nobody knew yet."""
+    return [one for one in past if one.at < moment(question.asked["t"])]
+
+
+def nearest(question, past, zone, count=16):
+    """The past calls most like it, the most like last: those of its kind before others, then by the words they share, where
+    one that few have counts for more."""
+    held = {one.id: terms(one, zone) for one in past}
+    common, mine = Counter(word for words in held.values() for word in words), terms(question, zone)
+
+    def like(one):
+        shared = sum(log((1 + len(past)) / common[word]) for word in held[one.id] & mine)
+        return one.asked["kind"] == question.asked["kind"], shared, one.at
+
+    return sorted(past, key=like)[-count:]
+
+
+def told(one, zone):
+    """A past call, as it is shown beside a question."""
+    asked = one.asked
+    lines = [f"- {clip(asked['kind'], 40)}, {day(asked, zone)}: {clip(asked['question'], 300)}"]
+    if asked["facts"]:
+        lines.append(f"  Facts: {'; '.join(clip(fact, 160) for fact in asked['facts'][:5])}")
+    lines.append(f"  Options: {' / '.join(clip(option, 120) for option in asked['options'])}")
+    lines.append(f"  They chose: {clip(asked['options'][one.call], 120)}" + (f'. Their words: "{one.words}"' if one.words else ""))
+    return "\n".join(lines)
+
+
+BEFORE = "What they chose before:\n\n"
+NOW = "\n\nWhat they are asked now:\n\n"
+
+
+def messages(asked, zone, order=None, past=()):
+    """What the model is asked. `zone` is where the person lives: a habit of a Friday is one of their Fridays. `past`: calls
+    of theirs, shown with what they chose."""
     options = asked["options"]
     lines = [
         f"Kind: {clip(asked['kind'], 40)}",
-        f"When: {moment(asked['t']).astimezone(ZoneInfo(zone)):%A %H:%M}",
+        f"When: {day(asked, zone)}",
         f"Question: {clip(asked['question'], 600)}",
     ]
     facts = [clip(fact, 300) for fact in (asked["facts"] or [])[:12]]
@@ -153,7 +217,8 @@ def messages(asked, zone, order=None):
         lines.append(f"Chief says: {clip(asked['spoken'], 600)}")
     lines.append("Options:")
     lines += [f"{ascii_uppercase[place]}. {clip(options[option], 200)}" for place, option in enumerate(order or range(len(options)))]
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": "\n".join(lines)}]
+    before = BEFORE + "\n".join(told(one, zone) for one in past) + NOW if past else ""
+    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": before + "\n".join(lines)}]
 
 
 def main():
