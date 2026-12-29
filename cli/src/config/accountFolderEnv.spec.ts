@@ -155,4 +155,9 @@ describe('which processes leave them out', () => {
     writeFileSync(file, `CODEX_HOME=${folder('.harness', 'codex-profiles', '3')}\n`)
     expect(run(['__run'], { HARNESS_ENV_FILE: file })).toMatchObject({ codex: null, codexHome: join(home, '.codex') })
   })
+  it('the person\'s own, which the env file names, is theirs again', () => {
+    const file = join(home, 'harness.env'), own = folder('work')
+    writeFileSync(file, `CODEX_HOME=${own}\n`)
+    expect(run(['__run'], { HARNESS_ENV_FILE: file, CODEX_HOME: folder('.harness', 'codex-profiles', '3') })).toMatchObject({ codex: own, codexHome: own })
+  })
 })

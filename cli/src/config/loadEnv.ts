@@ -75,6 +75,9 @@ export function leaveOutAtStart(argv: readonly string[] = process.argv, env: Nod
   platform: NodeJS.Platform = process.platform): string | null {
   const engines = startsDaemon(argv) ? leaveOutAccountFolders(env) : []
   if (!engines.length) return null
+  // The env file's own value, which the folder stood in front of (`override: false`), counts again.
+  loadEnvFile(env, platform)
+  leaveOutAccountFolders(env)
   const line = `[env] ${engines.join(', ')} · an added account's folder is not System default's · left out`
   if (platform !== 'win32' && argv[2] !== '__service') console.log(`${ts()} ${line}`)
   return line
