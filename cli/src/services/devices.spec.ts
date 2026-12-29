@@ -1,7 +1,7 @@
 // The devices (services/devices.ts): what the core tells them reaches the dial and the window bridges, what
 // they say reaches the core through its API alone, and the fleet failing costs the dial nothing.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join, parse, posix, sep, win32 } from 'node:path'
@@ -1433,6 +1433,25 @@ describe('Chief at the devices', () => {
     expect(desk.there).toBe(false)
     await port.stop()
     expect(stopped).toHaveBeenCalledOnce()
+  })
+
+  // Harness started again in the evening with the Pro unplugged: nobody read the agents in the night.
+  it.each([['within seven days', 6, 1], ['longer ago', 8, 0], ['never', undefined, 0]] as const)('its process runs with no Pro there where one greeted %s', async (_when, days, starts) => {
+    const kept = join(dataDir, 'chief-voice'), began = vi.fn(() => ({ stop: vi.fn() }))
+    if (days) {
+      const at = new Date(Date.now() - days * 86_400_000)
+      mkdirSync(kept)
+      utimesSync(kept, at, at)
+    }
+    let first = (): void => {}
+    start({ listen: fakeListener().listen, onFirstView: (run) => { first = run }, chief: { start: began, voice: async () => null, line: daemon(), standby: [] } })
+    expect(began).not.toHaveBeenCalled()
+    first()
+    expect(began).toHaveBeenCalledTimes(starts)
+    // A Pro starts no second one, and says that it is here.
+    seen.host.chief!.connect({ mac: 'pro-1', send: async () => true, sound: async () => {}, talking: () => undefined, words: () => undefined, speaks: () => false, loud: () => undefined, asleep: false, listens: () => {}, over: () => {}, lang: () => 'en', log: () => {} })
+    expect(began).toHaveBeenCalledOnce()
+    await eventually(() => expect(Date.now() - statSync(kept).mtimeMs).toBeLessThan(60_000))
   })
 
   it('shows, says and asks through its messages', async () => {

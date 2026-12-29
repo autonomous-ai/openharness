@@ -53,6 +53,18 @@ describe('sentences that need no voice service', () => {
     expect(logs).toEqual(['[chief] kept sentences · 2 of 2'])
   })
 
+  // Chief starts by itself where one was there lately (services/devices.ts), so each greeting is a sign of its own.
+  it('their folder says when a Pro with Chief greeted last, whether or not any is made', async () => {
+    const voice = kept(), greeted = (): number => { voice.greeted(); return Date.now() - statSync(folder).mtimeMs }
+    expect(greeted()).toBeLessThan(5_000)
+    expect(statSync(folder).mode & 0o777).toBe(0o700)
+    const old = new Date(Date.now() - 86_400_000)
+    utimesSync(folder, old, old)
+    await voice.prepare()
+    await voice.prepare()
+    expect(greeted()).toBeLessThan(5_000)
+  })
+
   it('any other is the voice service\'s, and says so when there is none', async () => {
     const voice = kept()
     expect((await say(voice, 'The shop is open.')).equals(soundOf('The shop is open.'))).toBe(true)

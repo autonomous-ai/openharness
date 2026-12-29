@@ -31,6 +31,9 @@ export interface ServiceSpec {
   /** A process on demand (an experiment's, the devices', the viewers'): not started with the others, only once
    *  the core asks for one of its services (`want`), and then kept running like any other. */
   onDemand?: boolean
+  /** A process on demand is started with the others where this, in the data folder, was written within the last seven days: what it
+   *  did goes on after a restart, when nobody is there to ask for it. Its services write it. */
+  goesOn?: string
   /** The core protocol (./protocol.ts) from which a core asks for this process on demand; 3, the experiments',
    *  when unset. A core that speaks an older one never asks for it, and it is started as that core binds. */
   askedSince?: number
@@ -140,9 +143,9 @@ export const SERVICE_HOSTS: Readonly<Record<string, ServiceHostSpec>> = {
   // worker (a process of its own, outside this budget). Hardware that speaks whatever its firmware says:
   // what it costs, it costs here, never a session. The Wi-Fi device beside them (services/wifiProcess.ts),
   // on a link of its own: its receipts, its streams and its Store preparations. Started only once there is
-  // a device, or a request for one (core/devicesWake.ts): about 72 MiB at idle, which a computer with none
-  // never pays.
-  devices: { services: ['devices', 'wifi', 'machineAddons'], heapLimitMiB: 256, rssLimitMiB: 512, onDemand: true, askedSince: 4 },
+  // a device, or a request for one (core/devicesWake.ts), or where one was here lately that thinks on while it is
+  // unplugged (cable/chiefKept.ts): about 72 MiB at idle, which a computer with none never pays.
+  devices: { services: ['devices', 'wifi', 'machineAddons'], heapLimitMiB: 256, rssLimitMiB: 512, onDemand: true, goesOn: 'chief-voice', askedSince: 4 },
   // The agent browser (services/agentBrowserProcess.ts): its Podman calls, one `podman events` stream, an image build that
   // prints for minutes and a setup that waits on a password dialog. Chrome itself runs in Podman's containers, outside
   // this budget. Started only once a browser is wanted here (core/agentBrowserLink.ts): a computer that never ticked
@@ -256,17 +259,18 @@ export function servicesTheMasterRuns(env: NodeJS.ProcessEnv, known: readonly st
  * named as one of its services is named whole: `viewers` runs the viewers' process, the Store beside
  * them, as it ran the viewers' before the Store joined it. `HARNESSD_SERVICE_HEAP_LIMIT_MIB` gives every
  * one the same heap limit instead (tests, support). A process on demand (`onDemand`: an experiment's, the
- * devices', the viewers') waits for the core to ask for it; named in `HARNESSD_SERVICES`, it starts with the others.
+ * devices', the viewers') waits for the core to ask for it; named in `HARNESSD_SERVICES`, it starts with the others, and
+ * so it does where [lately] says that what it `goesOn` with was written.
  */
-export function serviceSpecs(env: NodeJS.ProcessEnv, hosts: Readonly<Record<string, ServiceHostSpec>>): ServiceSpec[] {
+export function serviceSpecs(env: NodeJS.ProcessEnv, hosts: Readonly<Record<string, ServiceHostSpec>>, lately: (file: string) => boolean = () => false): ServiceSpec[] {
   const named = env.HARNESSD_SERVICES === undefined ? null
     : new Set(env.HARNESSD_SERVICES.split(',').map((name) => name.trim()).filter((name) => name && name !== 'none'))
   const heap = Number(env.HARNESSD_SERVICE_HEAP_LIMIT_MIB)
   return Object.entries(hosts).flatMap(([name, host]) => {
     const services = host.services.filter((service) => !named || named.has(service) || named.has(name))
     // A process on demand named outright runs from the start, as every service named does (a test, support).
-    const onDemand = host.onDemand && !named ? { onDemand: true } : {}
-    const { onDemand: _given, ...rest } = host
+    const { onDemand: _given, goesOn, ...rest } = host
+    const onDemand = host.onDemand && !named && !(goesOn && lately(goesOn)) ? { onDemand: true } : {}
     return services.length ? [{ name, ...rest, services, ...onDemand, ...(Number.isInteger(heap) && heap > 0 ? { heapLimitMiB: heap } : {}) }] : []
   })
 }

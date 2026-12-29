@@ -28,6 +28,7 @@ import { unixSocketPath } from './lib/localSocket.js'
 import { refreshNodeReferences } from './lib/nodeReferences.js'
 import { MINIMUM_NODE_MAJOR, managedNodePath, nodeMajorOf } from './lib/nodeRuntime.js'
 import { currentCli, harnessLaunchPath } from './lib/windows/installLayout.js'
+import { writtenLately } from './lib/writtenLately.js'
 import { launchDetached } from './lib/windows/launcher.js'
 import { leanFingerprint, readLeanBundle, releaseLeanClaim, writeLeanBundle, type LeanBundle } from './harnessd/leanBundle.js'
 import { errorKind, exitOnFatal, ts } from './lib/log.js'
@@ -264,6 +265,7 @@ export function startMaster(
     readPidFile: () => { const read = readPidFile(); return read.state === 'pid' ? read.pid : null },
     statusFile: HARNESSD_STATUS_FILE,
     logFile: DAEMON_LOG_FILE,
+    lately: (file) => writtenLately(join(env.ADAPTER_DATA_DIR, file)),
     // One probation for whatever the updater staged: the CLI build, the terminal host (Windows), or both. The Node the
     // CLI build's rollback put back, when the update had moved the daemon off it, is the master's to re-execute on.
     restoreUpdate: () => {

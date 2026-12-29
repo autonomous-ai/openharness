@@ -4,13 +4,15 @@
  * service works, and its sound kept on this computer. Said from there it is there at once, so it is when the service works too.
  */
 import { createHash } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import type { VoiceAccess } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
 import { atomicWriteFile } from '../lib/secureState.js'
 import { CLIP_MAX_BYTES } from './chiefSpeech.js'
 
+/** Its own time is when a Pro with Chief greeted here last: where that is lately, Chief starts by itself (services/devices.ts, and
+ *  harnessd/services.ts `goesOn`). */
 export const CHIEF_VOICE_FOLDER = 'chief-voice'
 /** Behind the sign-in the server chooses the voice, and may choose another before this Harness knows of it. */
 const FRESH_MS = 7 * 86_400_000
@@ -44,6 +46,13 @@ export class KeptVoice {
     yield* voice.speak(text, signal)
     // It works: now is the time.
     void this.prepare()
+  }
+
+  /** A Pro with Chief greeted. */
+  greeted(): void {
+    mkdirSync(this.deps.folder, { recursive: true, mode: 0o700 })
+    const now = new Date()
+    utimesSync(this.deps.folder, now, now)
   }
 
   /** Makes those that are missing or a week old, one after another, until one fails. Never rejects. */

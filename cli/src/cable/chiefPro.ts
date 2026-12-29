@@ -159,7 +159,8 @@ export class ChiefDesk {
     return pro
   }
 
-  private run(): void {
+  /** Chief's process is there from now on: a Pro came, or one was here lately. */
+  run(): void {
     if (!this.down && !this.stopped) this.process ??= this.deps.start()
   }
 

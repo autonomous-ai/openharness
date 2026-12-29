@@ -23,8 +23,10 @@ verbs (`agentClient/daemon.ts`), and a client of the devices' own listener (`ser
 down the light is dim, Live works, and every agent works as before.
 
 The devices process starts Chief once a Pro whose hello says `chief` is on the cable (`chief/host.ts`), keeps it running
-when the Pro is unplugged, and stops it as it stops. One runs per computer, for the account that is signed in, and they are
-one Chief to the person ([One Chief, every computer](#one-chief-every-computer)).
+when the Pro is unplugged, and stops it as it stops. After a restart of Harness, or of the computer, both start by themselves
+where such a Pro has greeted within the last seven days, there or not: what an agent asks in the night is in the first sentence
+of the morning. For a Pro that was put away for good it ends with that week. One runs per computer, for the account that is
+signed in, and they are one Chief to the person ([One Chief, every computer](#one-chief-every-computer)).
 
 ## What code decides, never the model
 

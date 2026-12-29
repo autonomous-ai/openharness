@@ -162,6 +162,7 @@ import { WindowVisit } from '../cable/windowVisit.js'
 import { MachineListCache } from '../device/machineList.js'
 import { SYSTEM_BOOT_SOURCES } from '../lib/bootId.js'
 import { accountDialHosts, linkedIn, linkedMachines, type AccountMachine } from '../lib/accountDial.js'
+import { writtenLately } from '../lib/writtenLately.js'
 import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
 import { readLinkedCodexHomes } from '../lib/codexHomes.js'
 import { trustedCodexHomes } from '../lib/codexProfiles.js'
@@ -1879,6 +1880,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     connected: () => part.call('chief', () => {
       chiefSharing.proCame()
       void voiceWatch.look()
+      keptVoice.greeted()
       void keptVoice.prepare()
     }),
     left: () => part.call('chief', () => chiefSharing.proWent()),
@@ -3256,7 +3258,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     agentsKnown()
     if (deps.accounts) void limits.read()
     needsChanged()
-    part.call('chief', () => chiefSharing.resume())
+    part.call('chief', () => {
+      chiefSharing.resume()
+      // Harness started again with the Pro unplugged: what the agents ask in the night is known in the morning.
+      if (writtenLately(join(core.dataDir, CHIEF_VOICE_FOLDER))) chief.run()
+    })
   })
   /** This computer's machine id, which another computer checks against its sealed session's. */
   const self = (): string => core.machine.id()

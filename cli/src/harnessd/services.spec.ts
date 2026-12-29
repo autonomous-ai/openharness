@@ -500,6 +500,18 @@ describe('ServiceSupervisor', () => {
     expect(named.onDemand).toBeUndefined()
   })
 
+  // Harness started again in the evening with no Pro there, and nobody read the agents until the morning.
+  it('starts the devices with the others where a Pro with Chief was there lately, and nothing else that waits to be asked for', () => {
+    const asked: string[] = [], specs = (is: boolean) => serviceSpecs({}, SERVICE_HOSTS, (file) => { asked.push(file); return is })
+    const waits = (is: boolean) => specs(is).filter((spec) => spec.onDemand).map((spec) => spec.name)
+    expect(waits(false)).toContain('devices')
+    expect(waits(true)).toEqual(waits(false).filter((name) => name !== 'devices'))
+    expect(new Set(asked)).toEqual(new Set(['chief-voice']))
+    // It is the same process, whoever starts it.
+    const [now] = specs(true).filter((spec) => spec.name === 'devices'), [later] = specs(false).filter((spec) => spec.name === 'devices')
+    expect({ ...now, onDemand: true }).toEqual(later)
+  })
+
   it('runs models only once grid is in use or asked for, by a core of protocol 4, and from the start when named', () => {
     const [models] = serviceSpecs({}, SERVICE_HOSTS).filter((spec) => spec.name === 'models')
     expect(models).toMatchObject({ services: ['models'], onDemand: true, askedSince: 4 })

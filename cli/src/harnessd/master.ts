@@ -84,6 +84,8 @@ export interface MasterConfig {
   /** The version of the update the bundle with this fingerprint is, when it is one no master kept or
    *  rolled back (`selfUpdate.unjudgedUpdate`); null otherwise. Left out, never. */
   unjudgedUpdate?: (bundle: string | null) => string | null
+  /** Whether that file of the data folder was written within the last seven days (./services.ts `goesOn`). Left out, none was. */
+  lately?(file: string): boolean
   /** Run the updater (`UPDATER_HOST`): the installed copy, with updates on (masterProcess.ts). */
   updater?: boolean
   /** The file the core, the services and a replacement start from, when it is not `scriptPath`: on Windows the build
@@ -393,7 +395,7 @@ export function runMaster(config: MasterConfig): Supervisor {
     scriptPath: config.scriptPath, leanPath: config.serviceScriptPath, leanFingerprint: config.leanFingerprint,
     folderFingerprint, exists: existsSync, sameBundle: () => bundle() === own, log,
   })
-  const specs = serviceSpecs(env, SERVICE_HOSTS)
+  const specs = serviceSpecs(env, SERVICE_HOSTS, config.lately)
   // The updater beside them, whatever HARNESSD_SERVICES says: the core neither routes to it nor runs it.
   const processes = config.updater ? [...specs, { name: UPDATER_PROCESS, ...UPDATER_HOST }] : specs
   let supervisor: Supervisor | null = null
