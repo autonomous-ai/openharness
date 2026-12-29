@@ -13,13 +13,16 @@ const WORDS = 'The beta is ready. Should I open it tonight?'
 const BETA = { question: 'Open the beta to everyone tonight?', options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 const YES = 'Yes, but keep the old one too.'
 
+/** False for one that is gone: a daemon's helpers come and go. */
+const signal = (pid: number, name: NodeJS.Signals): boolean => { try { return process.kill(pid, name) } catch { return false } }
+
 describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
   /** A story in a world of its own, beside others: most of it is waiting. */
   const story = (name: string, tell: (world: ChiefWorld, mind: StoryMind) => Promise<void>, options: WorldOptions & { ms?: number } = {}) => it.concurrent(name, async ({ onTestFailed }) => {
     const world = await ChiefWorld.start(options)
     onTestFailed(() => {
       console.log(`---- the Pro heard ${JSON.stringify(world.pro.heard)} · frames ${world.pro.dial.messages.map((m) => String(m.t)).filter((t) => t.startsWith('chief') || t.startsWith('voice')).join(' ')}`)
-      console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen/i.test(line)).slice(-80).join('\n')}`)
+      console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen|inject|submit|turn\]/i.test(line)).slice(-80).join('\n')}`)
     })
     const mind = new StoryMind([{ when: WORDS, open: BETA }], [{ when: /^yes/i, answer: decides }])
     world.relay.mind = mind.mind
@@ -61,21 +64,39 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     await it.pro.dial.next((m) => m.t === 'chief.light', 60_000, 'chief.light', since)
     const took = Date.now() - at
     console.log(`the light was Chief's ${took} ms after the start`)
-    expect(took).toBeLessThan(10_000)
+    // As it ships (E2E_BUNDLE=1). From the sources every one of its processes first reads the whole tree through tsx.
+    expect(took).toBeLessThan(process.env.E2E_BUNDLE_PATH ? 10_000 : 40_000)
   })
 
-  story('the agent cannot take it: no green light, the person hears so, and it still waits', async (it) => {
+  story('the agent is gone as it is answered: no green light, and the person hears that it did not arrive', async (it) => {
     const site = await brought(it)
-    // Its engine is gone from its pane: nothing there takes words.
-    await it.desk.window.request('agent_stop', { agentId: site }, 30_000)
+    process.kill(await it.engine(), 'SIGKILL')
     const since = it.pro.heard.length
     it.tell(YES)
     const { text } = await it.pro.says(since)
-    expect(text).not.toMatch(/^Sent/)
+    expect(text).not.toMatch(/\bsent\b/i)
+    expect(text).toMatch(/site/i)
     expect(it.pro.greens).toBe(0)
     expect(it.allGiven(site).filter((words) => words.includes(YES))).toEqual([])
     expect(it.decisions().at(-1)?.how).not.toBe('said')
   })
+
+  story('the agent hangs as it is answered: no green light, nothing is said to be sent, and it still waits', async (it) => {
+    const site = await brought(it)
+    const since = it.pro.heard.length
+    it.hang(true)
+    try {
+      it.tell(YES)
+      await rested(it, 130_000)
+      await new Promise((done) => setTimeout(done, 1_000))
+      expect(it.pro.heard.slice(since).map(({ text }) => text).join(' ')).not.toMatch(/\bsent\b/i)
+      expect(it.pro.greens).toBe(0)
+      expect(it.decisions().at(-1)?.how).not.toBe('said')
+    } finally { it.hang(false) }
+    // Whatever became of the first, it has the answer once in the end.
+    await new Promise((done) => setTimeout(done, 5_000))
+    expect(it.allGiven(site).filter((words) => words.includes(YES)).length).toBeLessThanOrEqual(1)
+  }, { ms: 300_000 })
 
   const wrong: Array<[string, Answer]> = [
     ['is down', { status: 529 }], ['says nothing', { hang: true }], ['answers nonsense', { raw: 'event: nonsense\ndata: {{{\n\n' }],
@@ -215,14 +236,14 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     await it.pro.light(1, 90_000)
     await hear(it)
     // Asleep: nothing of it runs, and the relay has not noticed.
-    for (const pid of it.processes(second)) process.kill(pid, 'SIGSTOP')
+    const asleep = it.processes(second).filter((pid) => signal(pid, 'SIGSTOP'))
     let since = it.pro.heard.length
     try {
       it.tell(YES)
       const { text } = await it.pro.says(since, 130_000)
       expect(text).not.toMatch(/^Sent/)
       expect(it.pro.greens).toBe(0)
-    } finally { for (const pid of it.processes(second)) process.kill(pid, 'SIGCONT') }
+    } finally { for (const pid of asleep) signal(pid, 'SIGCONT') }
     await until('the agent to be asked again, or to have had it', () => it.pro.waiting === 1 || it.allGiven(far, second).some((words) => words.includes(YES)) || null, 90_000, 200)
     if (!it.allGiven(far, second).some((words) => words.includes(YES))) {
       await hear(it)

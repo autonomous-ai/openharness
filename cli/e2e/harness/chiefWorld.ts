@@ -40,10 +40,16 @@ export interface WorldOptions {
 }
 
 /** Claude Code as Chief starts it is the real one; as an agent, in a pane, the suite's fake, as everywhere. One program by
- *  that name is on a computer, so which it is is told by the arguments only Chief gives. */
+ *  that name is on a computer, so which it is is told by the arguments only Chief gives. The fake can be made to hang
+ *  (`hang`): a stopped process would not do, as tmux and its pane's shell set one going again. */
 function realForChief(daemon: IsolatedDaemon): void {
   const file = join(daemon.binDir, 'claude'), [shebang, ...fake] = readFileSync(file, 'utf8').split('\n')
-  writeFileSync(file, [shebang, `if (process.argv.includes('mcp__chief')) process.execve(${JSON.stringify(REAL_CLAUDE)}, ['claude', ...process.argv.slice(2)], process.env)`, ...fake].join('\n'))
+  writeFileSync(file, [
+    shebang,
+    `if (process.argv.includes('mcp__chief')) process.execve(${JSON.stringify(REAL_CLAUDE)}, ['claude', ...process.argv.slice(2)], process.env)`,
+    `setInterval(() => { while (require('node:fs').existsSync(${JSON.stringify(join(daemon.root, 'hang'))})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50) }, 20).unref()`,
+    ...fake,
+  ].join('\n'))
 }
 
 /** A computer of [who]'s, signed in, with the identity its account knows it by. */
@@ -224,6 +230,19 @@ export class ChiefWorld {
   private table(): Array<{ pid: number; ppid: number; command: string }> {
     return execFileSync('ps', ['-A', '-o', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).split('\n')
       .map((line) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)).filter((row) => row !== null).map(([, pid, ppid, command]) => ({ pid: Number(pid), ppid: Number(ppid), command }))
+  }
+  /** The one agent's engine: what runs in its pane, under the shell that started it. */
+  async engine(): Promise<number> {
+    const shell = Number((await this.daemon.tmux.run('list-panes', '-a', '-F', '#{pane_pid}')).trim())
+    const engine = this.table().find(({ ppid }) => ppid === shell)
+    if (!engine) throw new Error('no engine in the one pane')
+    return engine.pid
+  }
+  /** Every agent's engine stands still while [on], as one that hangs: it reads no key and draws nothing. */
+  hang(on: boolean): void {
+    const file = join(this.daemon.root, 'hang')
+    if (on) writeFileSync(file, '')
+    else rmSync(file, { force: true })
   }
   /** Every process of [desk]'s daemon: what stops when that computer sleeps. */
   processes(desk: Desk): number[] {

@@ -51,7 +51,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief and what it must never do', () => {
   afterEach(() => { expect(world.pro.broken, 'the contract on the cable').toEqual([]) })
   const failure = () => onTestFailed(() => {
     console.log(`---- the Pro heard ${JSON.stringify(world.pro.heard.map(({ text }) => text))}\n---- docs was given ${JSON.stringify(world.allGiven(docs))}\n---- site was given ${JSON.stringify(world.allGiven(site))}`)
-    console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen/i.test(line)).slice(-60).join('\n')}`)
+    console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen|inject|submit|turn\]/i.test(line)).slice(-60).join('\n')}`)
   })
   /** What was said is answered, or the light is told there is nothing to say. */
   const over = async (words: string): Promise<string> => {
