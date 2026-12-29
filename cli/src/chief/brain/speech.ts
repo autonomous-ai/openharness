@@ -295,9 +295,8 @@ export function whichSaid(names: string[], tongue: Tongue): string {
 }
 /** An order for many, said back once with how many get it. */
 export function crowdSaid(n: number, order: string, tongue: Tongue): string {
-  const what = order.trim().replace(/[.!?…]+$/, '').replace(INSIDE, (first) => first.toLowerCase()), count = COUNTS[tongue][n] ?? String(n)
-  const short = what.length <= 80 ? what : ''
-  return tongue === 'vi' ? `Cả ${count}, ${short || 'gửi luôn'} nhé?` : `${n === 2 ? 'Both' : `All ${count}`}, ${short || 'send it'}?`
+  const what = goesOut(order, tongue), count = COUNTS[tongue][n] ?? String(n)
+  return tongue === 'vi' ? `Cả ${count}, ${what} nhé?` : `${n === 2 ? 'Both' : `All ${count}`}, ${what}?`
 }
 /** Chief is back: with the answer to what they had asked meanwhile ([late], about [who]), else with what waits, in half a sentence. */
 export function backSaid_(late: { heard: string; said: string; who?: string } | undefined, topics: string[], tongue: Tongue): string {
@@ -325,8 +324,17 @@ export function lostSaid(who: string[], isAnswer: boolean, tongue: Tongue): stri
 }
 /** What else waits, with the last one before them. [question]: that one's. */
 export const onlyThisSaid = (question: string, tongue: Tongue): string => tongue === 'vi' ? `[cheerful] Hết rồi, chỉ còn việc này: ${question.replace(INSIDE, (first) => first.toLowerCase())}` : `[cheerful] Nothing else. Only this one: ${question.replace(INSIDE, (first) => first.toLowerCase())}`
-/** Whether they want that told to [who], in their own words where those are short. */
-export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = words.replace(/[.!?…]+$/, '').replace(INSIDE, (first) => first.toLowerCase()), short = what.length <= 60 ? `: ${what}` : ''; return tongue === 'vi' ? `[curious] Nói ${who}${short} nhé?` : `[curious] Shall I tell ${who}${short}?` }
+/** What would go out, as a question says it: all of it, or how it begins and that there is more. "Shall I tell Site?" told them nothing of
+ *  what they were to say yes to (2026-12-29). */
+function goesOut(words: string, tongue: Tongue): string {
+  const all = words.trim().replace(/[.!?…]+$/, '').split(/[.!?…]+\s+/).map((one, at) => (at ? one.replace(/^\p{L}/u, (first) => (/^I(?:\b|['’])/.test(one) ? first : first.toLowerCase())) : one.replace(INSIDE, (first) => first.toLowerCase()))).join(', ')
+  if (all.length <= 90) return all
+  // At a comma, else at a word that does not hang.
+  const cut = all.slice(0, 60), at = cut.lastIndexOf(', '), part = at > 25 ? cut.slice(0, at) : cut.replace(/\s+\S*$/u, '').replace(/(?:[\s,;:–-]+(?:and|or|then|but|the|a|an|to|of|in|on|for|with|my|và|hoặc|rồi|thì|của|cho|với|ở))+$/iu, '')
+  return `${part}, ${tongue === 'vi' ? 'và phần còn lại như vừa nói' : 'and the rest as you said it'}`
+}
+/** Whether they want that told to [who], in their own words. */
+export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = goesOut(words, tongue); return tongue === 'vi' ? `[curious] Nói ${who}: ${what} nhé?` : `[curious] Shall I tell ${who}: ${what}?` }
 const VERB = /^(?:add|allow|ask|begin|bring|build|buy|change|check|clean|close|continue|copy|cut|delay|delete|deploy|do|double|drop|finish|fix|give|go|hold|keep|leave|let|make|merge|move|open|pause|pay|pick|play|post|publish|put|raise|remove|rename|replace|restart|run|save|send|set|share|ship|show|skip|start|stay|stop|swap|switch|take|test|try|turn|use|wait|write)(?= |$)/i
 /** Chief's own view, by code: what it would pick, and why. Both were written as the decision was opened. Undefined when they are in
  *  another language than theirs. */

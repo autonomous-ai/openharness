@@ -4,7 +4,7 @@
 import type { Decision } from '../../types.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
-import { content, doubts, isQuestion, isYesOrNo, saysNot, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
+import { content, doubts, isOrder, isQuestion, isYesOrNo, ordersIt, plain, saysNot, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
 import { agrees_, leaving } from '../letgo.js'
 import { named } from '../names.js'
 import { inWords } from '../picking.js'
@@ -35,6 +35,10 @@ export interface AsksBack {
   askNeeded(turn: Answering, d: Decision): Promise<void>
   /** They answered, and named something else as well: is it to the one before them? A yes to that sends what they had said. */
   askWhether(turn: Answering, d: Decision): Promise<void>
+  /** They were asked a moment ago whether that agent is to be told something, and [words] are neither yes nor no to it, nor an order of
+   *  their own: the same once more would get the same. It is the model's then, which has all of the talk: "Shall I tell Site?" came twice
+   *  in a row (2026-12-29). */
+  isTwice(turn: Answering, agent: string, words: string): boolean
   /** What code says when the model may not: to one in doubt a fact and an offer to wait; to a question a fact and what they were
    *  asked again; else that with its options. */
   inOwnWords(turn: Answering): Promise<void>
@@ -146,5 +150,7 @@ export function openAsksBack(talk: Talking): AsksBack {
   const askEnding = (turn: Answering, { agent, words, decision }: { agent: string; words: string; decision?: string }, heardBySession = false): Promise<void> =>
     talk.finish(turn, endSaid(words, talk.nameOf(agent), talk.tongue, talk.namesIn(words)), { offer: { agent, words, ...(decision && { decision }) }, ...(turn.asked && { asks: turn.asked.id }), heardBySession })
 
-  return { putIn, isItsQuestion, offerIn, unseen, sayBack, askEnding, askOptions, askNeeded, askWhether, inOwnWords }
+  const isTwice = ({ stands: { offer: now }, refused: offer = now }: Answering, agent: string, words: string): boolean => offer?.agent === agent && (plain(offer.words) === plain(words) || !(isOrder(words) || ordersIt(words, [talk.nameOf(agent)]) || ordersIt(words, [])))
+
+  return { isTwice, putIn, isItsQuestion, offerIn, unseen, sayBack, askEnding, askOptions, askNeeded, askWhether, inOwnWords }
 }

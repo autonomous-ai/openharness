@@ -6,7 +6,7 @@
  * a word for all of it that no thing of its own follows ("the project page"). One question too many costs a second.
  */
 import type { Decision } from '../types.js'
-import { clauses, content, isAbout, isQuestion, isYes, plain, type Choice, type Tongue } from './heard.js'
+import { clauses, content, isAbout, isQuestion, isYes, plain, tellsOf, type Choice, type Tongue } from './heard.js'
 import { yesOrNoIn } from './other.js'
 import { tellSaid } from './speech.js'
 
@@ -15,7 +15,7 @@ const BETWEEN = '(?: \\S+){0,4}'
 /** These leave nothing of it. */
 const DESTROYS = `delet(?:e|ed|ing)|remov(?:e|ed|ing)|eras(?:e|ed|ing)|wip(?:e|ed|ing)|purge|destroy(?:ed)?|discard|scrap(?:ped)?|trash|nuke|drop(?:ped)?|format|reset|empty|clear|unpublish|overwrite|get rid of|(?:turn|switch) off|(?:turn|switch)${BETWEEN} off|(?:take|tear|burn|shut|bring|pull)${BETWEEN} (?:down|offline)|(?:throw|toss)${BETWEEN} (?:out|away)|xoá|xóa|dẹp|phá|huỷ|hủy|gỡ|dọn`
 const VERBS = `${DESTROYS}|ditch|dump|axe|bin|kill(?:ed)?|cancel(?:l?ed|l?ing)?|terminate|abandon|abort|quit|end|stop|halt|cease|close|undo|revert|reverse|archive|disable|uninstall|discontinue|forget|give up|start (?:over|again)|walk away|roll${BETWEEN} back|call${BETWEEN} off|let${BETWEEN} (?:go|die)|wind${BETWEEN} down`
-  + '|bỏ|dừng|ngưng|ngừng|đóng|nghỉ|chấm dứt|khai tử'
+  + '|bỏ|dừng|ngưng|ngừng|đóng|tắt|nghỉ|chấm dứt|khai tử'
 /** And what says by itself that it is over. */
 const OVER = 'no more|no longer|any ?more|(?:done|finished|through) with|dead|không (?:làm|cần|muốn|theo)(?: \\S+)*? nữa'
 const NOT = /(?:^| )(?:don t|do not|doesn t|didn t|won t|will not|wouldn t|can t|cannot|shouldn t|(?<!why )not|never|without|no need to|instead of|rather than|avoid|đừng|không|chưa|chớ|khỏi|khoan)(?: \S+){0,4} $/u
@@ -69,8 +69,10 @@ export function endsUnasked(words: string, d: Asked | undefined, names: string[]
   if (how === 'all') return !ending(d).length && !asksOf(d).some((one) => endsOf(one, []) === 'all')
   const doesAway = [...asksOf(d), ...d.options].some((one) => has(`${VERBS}|${OVER}`).test(plain(one)))
   if (how) return !doesAway
-  // No list has every word. Where they do not speak of what was asked, nor begin with a yes to it, one of either is enough.
-  return !isYes(yesOrNoIn(words) ?? '') && !isAbout(words, `${d.question} ${d.options.join(' ')}`) && clauses(words).some((one) => !isQuestion(one) && SOME.test(plain(one))) && (!doesAway || moreIn(words, names))
+  // No list has every word. Where they do not speak of what was asked, nor begin with a yes to it, a word that does away with something is
+  // enough, or one for all of it with nothing beside it. "She owns all of the menus" was asked back as the end of a project (2026-12-29).
+  const ends = (one: string): boolean => away(plain(one), VERBS) || (SOME.test(plain(one)) && !moreIn(one, names) && !tellsOf(one))
+  return !isYes(yesOrNoIn(words) ?? '') && !isAbout(words, `${d.question} ${d.options.join(' ')}`) && clauses(words).some((one) => !isQuestion(one) && ends(one)) && (!doesAway || moreIn(words, names))
 }
 /** The option that they are, however they put it: "scrap the whole thing" is "Cancel the project". With more in them they are more. */
 export function endsBy(d: Asked & Pick<Decision, 'yes'>, words: string, names: string[] = []): Choice | undefined {

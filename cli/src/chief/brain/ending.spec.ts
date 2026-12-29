@@ -39,6 +39,12 @@ it('is an answer as any other where the question is about just that', () => {
   expect([endsUnasked('kill it', undefined), endsUnasked('delete everything', undefined)]).toEqual([false, true])
 })
 
+it('ends nothing with a word for all of something alone', () => {
+  const menu = asks('Print the new menu tomorrow at eight?', ['Yes, print it', 'No, wait with it'], 0)
+  for (const words of ["She's the owner for all of the menus", 'Mia is the project of the summer', 'that is her project', 'Mia knows everything about it', 'the whole kitchen reads it', 'all of it is in the folder', 'cô ấy lo hết mấy cái menu', 'dự án đó của Mia']) expect(endsUnasked(words, menu), words).toBe(false)
+  for (const words of ['nuke everything', 'everything', 'the whole project', 'axe all of it', 'bỏ hết đi']) expect(endsUnasked(words, menu), words).toBe(true)
+})
+
 it('is that option, however they put it, and with a time of theirs it is more than that', () => {
   const d = asks('Go on, or cancel the project?', ['Go on', 'Cancel the project'])
   for (const words of ["let's scrap this project", 'right, cancel the whole project', 'just drop the whole thing', 'huỷ dự án này đi']) expect(endsBy(d, words), words).toEqual({ option: 1, sure: true })

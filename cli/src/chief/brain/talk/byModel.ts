@@ -66,16 +66,19 @@ export function openByModel(talk: Talking): ByModel {
     }
     turn.onOther = (d) => {
       if (turn.spoken) return
+      if (talk.isTwice(turn, d.agent, heard)) return false
       code.push('they name something else as well, so it may not be to what was put to them: they are asked, and nothing is sent')
       void talk.askWhether(turn, d)
     }
     turn.onEnding = (order) => {
       if (turn.spoken) return
+      if (talk.isTwice(turn, order.agent, order.words)) return false
       code.push('that ends a whole project, and nobody had put it to them: it is said back first, and nothing is sent')
       void talk.askEnding(turn, order, true)
     }
     turn.onShaky = ({ agents, message, words }) => {
       if (turn.spoken) return
+      if (agents.length === 1 && talk.isTwice(turn, agents[0], message)) return false
       code.push('one of these words may have been heard wrong: they are asked first, and nothing is sent')
       void talk.finish(turn, agents.length === 1 ? tellSaid(talk.nameOf(agents[0]), message, talk.tongue) : crowdSaid(agents.length, message, talk.tongue), { ...(agents.length === 1 ? { offer: { agent: agents[0], words: message } } : { crowd: { agents, message, words } }), heardBySession: true })
     }
@@ -186,7 +189,7 @@ export function openByModel(talk: Talking): ByModel {
       }
     } else if (!did() && (reply.claimed || acting || maybe) && !turn.spoken) {
       // Nothing goes to an agent because the model did nothing with it: they are asked whether it is for that one.
-      if (asked && !turn.question && !isOrder(heard) && !turn.isRefused && !questionsIn(reply.text) && readsAsAnswer(heard, '') === 'plain' && answersIt(heard, asked) === true && !loudness(heard, asked)) {
+      if (asked && !turn.question && !isOrder(heard) && !turn.isRefused && !questionsIn(reply.text) && readsAsAnswer(heard, '') === 'plain' && answersIt(heard, asked) === true && !loudness(heard, asked) && !talk.isTwice(turn, asked.agent, heard)) {
         code.push('the model did nothing with what reads as their answer: they are asked, and nothing is sent')
         return await talk.askWhether(turn, asked)
       }
@@ -194,7 +197,7 @@ export function openByModel(talk: Talking): ByModel {
       if (acting || maybe) reply.text = questionsIn(reply.text)
       // They spoke of one that waits, and nothing went: no sentence that states anything is said. They are asked whether it goes.
       const one = maybe && !reply.text ? talk.saidOfOne(heard, asked) : undefined
-      if (one) {
+      if (one && !talk.isTwice(turn, one.d.agent, one.words)) {
         code.push('it called no tool, so nothing went: they are asked whether that is for the agent')
         return await talk.finish(turn, tellSaid(talk.whoHas(one.d.id), one.words, talk.tongue), { offer: { agent: one.d.agent, words: one.words, decision: one.d.id }, heardBySession: true })
       }

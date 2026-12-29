@@ -95,11 +95,11 @@ export interface Turn {
   /** Told when nobody can say whom they mean, with those it could be. */
   onWhich?: (agents: string[]) => void
   /** Told when an answer names something else as well: it is asked whether it is to this one. */
-  onOther?: (decision: Decision) => void
+  onOther?: (decision: Decision) => boolean | void
   /** Told when an order rests on a word that may have been heard wrong: it goes once they said yes to it. */
-  onShaky?: (order: { agents: string[]; message: string; words: string }) => void
+  onShaky?: (order: { agents: string[]; message: string; words: string }) => boolean | void
   /** Told when their words would end a whole project, and nobody had put that to them: they go once they said yes to it. */
-  onEnding?: (order: { agent: string; words: string; decision?: string }) => void
+  onEnding?: (order: { agent: string; words: string; decision?: string }) => boolean | void
   /** Told when an order is for many: it goes once they said yes to that. */
   onCrowd?: (order: { agents: string[]; message: string; words: string }) => void
 }
@@ -110,6 +110,8 @@ export type Delivered = { ok: true; sent: Sent[] } | { ok: false; why: string; e
 export interface Delivery {
   /** What code understood them to choose of what they were just asked: the agent gets that option in full. */
   choose(turn: Turn, option: number): Promise<Delivered>
+  /** They hand it to somebody: that is their answer, in their own words (hands.ts). */
+  handOver(turn: Turn, decision: string): Promise<Delivered>
   /** They let go of what they were asked: its agent has one line that it is not needed. */
   letGo(turn: Turn, decision: string): Promise<Delivered>
   /** What the model says they chose, held to what they said. */
@@ -142,6 +144,9 @@ export function answerText(d: Pick<Decision, 'spoken'> & { options?: string[] },
 
 /** All they said for it, over two breaths. */
 const aloudOf = (earlier: string | undefined, heard: string): string => (earlier ? `${earlier} … ${heard}` : heard)
+
+/** They were asked that a moment ago, and said neither yes nor no. */
+const AGAIN = 'they were asked just that, and this is what they said to it. Ask them in other words what is to go to which agent, or do what they said before that.'
 
 export function openDelivery({ reader, decisions, devices, trace = untraced }: { reader: Reader; decisions: Decisions; devices: Devices; trace?: Trace }): Delivery {
   const send = async (turn: Turn, agent: string, text: string, { name, decision }: { name?: true; decision?: string } = {}): Promise<Sent> => {
@@ -241,6 +246,11 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       if (turn.signal.aborted || !d || !isOpen(d) || d.options[option] === undefined) return no('It is not open any more. Nothing was sent.')
       return give(turn, d, option, { first: d.options[option], heard: turn.heard, words: turn.heard })
     },
+    async handOver(turn, decision) {
+      const d = decisions.get(decision)
+      if (turn.signal.aborted || !d || !isOpen(d) || isUntold(d)) return no('It is not open any more. Nothing was sent.')
+      return give(turn, d, null, { first: turn.heard, heard: turn.heard, words: turn.heard })
+    },
     async letGo(turn, decision) {
       const d = decisions.get(decision)
       if (turn.signal.aborted || !d || !isOpen(d)) return no('It is not open any more. Nothing was sent.')
@@ -310,12 +320,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
         : optionOf(d.options, String(given)) ?? (/^\d$/.test(String(given)) && d.options[Number(given) - 1] !== undefined ? Number(given) - 1 : undefined))
       const back = 'In their language, say back the one they most likely mean as one short yes-or-no question.'
       if (asked && !said.turn.isOffered && namesOther(said.turn.heard, d, [...decisions.open(), ...answeredLately(decisions.all(), Date.now())], reader.agents())) {
-        said.turn.onOther?.(d)
-        return no(`They name something else than ${d.id} in "${said.turn.heard}". Nothing was sent: they are asked whether it is to that.`)
+        return no(`They name something else than ${d.id} in "${said.turn.heard}". Nothing was sent: ${said.turn.onOther?.(d) === false ? AGAIN : 'they are asked whether it is to that.'}`)
       }
       if (!said.turn.isOffered && exact === undefined && endsUnasked(said.turn.heard, d, mentioned(reader.agents(), said.turn.heard).map((one) => one.heard))) {
-        said.turn.onEnding?.({ agent: d.agent, words: said.turn.heard, decision: d.id })
-        return no(`"${said.turn.heard}" may end the whole project, and nobody had put that to them. Nothing was sent: they are asked first.`)
+        return no(`"${said.turn.heard}" may end the whole project, and nobody had put that to them. Nothing was sent: ${said.turn.onEnding?.({ agent: d.agent, words: said.turn.heard, decision: d.id }) === false ? AGAIN : 'they are asked first.'}`)
       }
       if (!said.turn.isOffered && isShaky(said.turn.heard, said.turn.unsure)) {
         said.turn.onUnclear?.(d, picked ?? undefined)
@@ -429,13 +437,11 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       // "Site" only says who gets it: the order is in what they had said before.
       const own = faithful ? message : its
       if (!input.isSure && !isOffered && isShaky(heard, said.turn.unsure)) {
-        said.turn.onShaky?.({ agents: to.map((agent) => agent.id), message: own, words: aloud })
-        return no(`One of these words may have been heard wrong: "${heard}". Nothing was sent: they are asked first.`)
+        return no(`One of these words may have been heard wrong: "${heard}". Nothing was sent: ${said.turn.onShaky?.({ agents: to.map((agent) => agent.id), message: own, words: aloud }) === false ? AGAIN : 'they are asked first.'}`)
       }
       const isEnding = !input.isSure && !isOffered && endsUnasked(own, undefined, named)
       if (isEnding && to.length === 1) {
-        said.turn.onEnding?.({ agent: to[0]!.id, words: own })
-        return no(`"${own}" ends a whole project. Nothing was sent: they are asked first.`)
+        return no(`"${own}" ends a whole project. Nothing was sent: ${said.turn.onEnding?.({ agent: to[0]!.id, words: own }) === false ? AGAIN : 'they are asked first.'}`)
       }
       if (!input.isSure && (isEnding || to.length > A_FEW)) {
         said.turn.onCrowd?.({ agents: to.map((agent) => agent.id), message: own, words: aloud })
@@ -471,5 +477,5 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
     if (!given.ok && turn) turn.isRefused = true
     return given
   }
-  return { again, choose: delivery.choose, letGo: delivery.letGo, decide: (turn, input) => marked(turn, delivery.decide(turn, input)), tell: (turn, input) => marked(turn, delivery.tell(turn, input)) }
+  return { again, choose: delivery.choose, handOver: delivery.handOver, letGo: delivery.letGo, decide: (turn, input) => marked(turn, delivery.decide(turn, input)), tell: (turn, input) => marked(turn, delivery.tell(turn, input)) }
 }

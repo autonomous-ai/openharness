@@ -19,7 +19,7 @@ import { EXCHANGES, openBrief, took, type Exchange, type Stands } from './brief.
 import { isOpen } from './check.js'
 import type { Again, Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
-import { asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, doubts, isAnswer, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, ordersIt, plain, readsAsAnswer, shares, shortOf, stopsShort, tongueOf, wantsMore, type Tongue } from './heard.js'
+import { asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, doubts, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, ordersIt, plain, readsAsAnswer, shares, shortOf, stopsShort, tongueOf, wantsMore, type Tongue } from './heard.js'
 import { handles, mentioned, named, namedIn } from './names.js'
 import { yesOrNoIn } from './other.js'
 import { isNear, newsAndSaid, openingSaid, openOpening, restMs, wantsIt } from './opening.js'
@@ -472,7 +472,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         const cutOff = talk.short && talk.now() - talk.short.at < JOIN_MS && !isWhole ? talk.short : undefined, whole = cutOff ? `${cutOff.text} ${heard}` : heard
         talk.short = undefined
         if (!isHum(heard) && !isNoise(heard) && stopsShort(whole, talk.before?.text.endsWith('?') ? [] : namesIn(whole)) && !isRooms(whole)) {
-          talk.short = { text: whole, at: talk.now(), ...(line.heard.unsure && { unsure: line.heard.unsure }) }
+          // "But" adds nothing to what comes next, and with it that would be no answer in their very words.
+          if (!isBegun(whole)) talk.short = { text: whole, at: talk.now(), ...(line.heard.unsure && { unsure: line.heard.unsure }) }
           spoke()?.()
           heardStep({ title: `They said: ${whole}`, in: whole, code: ['it stops in the middle: nothing is answered, and what they say next belongs to it'] }, line.heard.ms)
           return go(talk.devices.end(true))

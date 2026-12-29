@@ -75,6 +75,8 @@ export interface Answering extends Turn {
   held?: string
   /** The model has begun to write. */
   isWriting?: boolean
+  /** What Chief had offered to tell an agent, and they said no to in the same breath as this. */
+  refused?: Stands['offer']
   /** These words are for Chief, as far as code can tell: an answer, an order, or about what it follows. */
   isOurs: boolean
   /** Why these words are for somebody else in the room: nothing is said to them, and no model is asked. */
