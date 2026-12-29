@@ -18,23 +18,25 @@ open for 20 seconds, so neither of you starts over. Say bye, or nothing, and the
 
 - Tap while Chief speaks and it stops to listen. Tap while it listens or thinks and the talk is over.
 - Hold the light for quiet, and again to end it. Chief begins nothing while it is quiet.
-- Try "What's waiting?", "Why?", "Tell Docs to wait until Monday", "Just the phone and the button", "The rest tomorrow" and
-  "Louder".
+- Try "What's waiting?", "Why?", "Tell Docs to wait until Monday", "Just the first two", "The rest tomorrow" and "Louder".
 
 Chief says "Sent" once the agent has your words, and not before.
 
 ## Live
 
-Swipe left from Chief. Tap a worker to start a voice note. A green ring fills the tile and moves with your voice. Pause as long as you need within the ten-minute recording limit. Tap the same tile to send the transcript or swipe up to discard. Only Chief speaks.
+A swipe left from the light: a tile for each agent. What you say to one goes to that agent alone, never to Chief.
 
-- **All** shows the roster. Tap a team or app name to filter. The pinned grid icon cycles through 3×3, 2×2 and 1×1. All tabs keep that size, even after a restart. Scroll the agents vertically. Live remembers the last tab when you swipe away and return. Swipe right for Chief.
-- The latest matched prompt comes first, typed on the paired Mac or delivered through Pro. Opening a chat and automated work do not count. At the top, new prompts update the order. Scrolling, a touch or a recording holds the grid still.
-- Hold a tile for a closer look. Tap there to record a note. Swipe right to return to the grid.
-- Chief's light is small at the top right here and on Decisions. A light inside its ring is an open microphone, a bright head
-  running round it is Chief thinking, and it opens out as Chief speaks. A tap or a hold on it is one on the big light.
+- Tap a tile and speak; tap it again and the note is sent. A swipe up discards it. A green ring fills the tile meanwhile and
+  moves with your voice. A pause ends nothing: a note may be ten minutes long.
+- Hold a tile for a closer look, and tap there to speak. A swipe right goes back.
+- The names over the tiles choose a team or an app, **All** is everyone. The grid icon goes through 3×3, 2×2 and 1×1, and the
+  Pro keeps that size.
+- Whoever you wrote to last comes first, on the Pro or at the computer. The tiles hold still while you scroll, touch or speak.
+- Chief's light is small at the top right here and on Decisions, for a tap or a hold like the big one: filled while the
+  microphone is open, a bright head running round it while Chief thinks, wider with each word Chief says.
 
 Only a swipe or the side button changes the screen. Without Chief the light is dim, Decisions is empty, and Live works in full.
-The roster holds 100 agents. The device does not grant permission when it opens an agent.
+It holds 100 agents.
 
 See any screen without a board, from `firmware/`:
 
