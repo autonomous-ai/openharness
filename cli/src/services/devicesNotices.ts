@@ -34,6 +34,8 @@ export interface DeviceNoticesDeps {
   closed(from: string, ids: string[]): number
   /** The card's or row's home answers a host's Reply, pick or ✕ (answerNotice, answerRow). */
   answered(from: string, answer: NoticeAnswer): Promise<NoticeAnswerOutcome>
+  /** What another computer's Chief says to this one's, on the same road (services/devicesChief.ts). */
+  chief(from: string, payload: unknown): Promise<Record<string, unknown>>
   /** The core's view read again (the devices' `refresh`): what tells a process this computer's machine id. */
   viewed(): Promise<void>
   /** Monotonic ms. */
@@ -118,6 +120,7 @@ export function deviceNoticeRequests(deps: DeviceNoticesDeps): Record<'notice_po
     notice_post: (payload, asker) => whenSelf(() => {
       const from = senderOf(asker)
       if (from === null) return NOT_ALLOWED
+      if (payload.chief !== undefined) return deps.chief(from, payload.chief)
       const frame = parseNoticePost(payload, from)
       if ('refused' in frame) return refused(frame.refused, BAD_REQUEST)
       if (frame.kind !== 'sync') {

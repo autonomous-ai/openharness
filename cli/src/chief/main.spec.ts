@@ -1,8 +1,10 @@
-import { mkdtempSync, rmSync, statSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { chiefFolder, liveOrder, LOOK_MS, runChief, type ChiefParts } from './main.js'
+import { chiefFolder } from './folder.js'
+import { liveOrder, LOOK_MS, runChief, type ChiefParts } from './main.js'
+import { holding } from './shared/book.js'
 import type { ChiefAgent, ChiefChange, ChiefLine, ModelAccess } from './types.js'
 
 const model: ModelAccess = { baseUrl: 'http://127.0.0.1:1', keyHelper: 'k', model: 'm', key: async () => 'k' }
@@ -76,13 +78,29 @@ describe('Chief, joined', () => {
     expect(happened.slice(-3)).toEqual(['stream closed', 'brain closed', 'reader closed'])
   })
 
-  it('ends when its folder is deleted, to start over with nothing', async () => {
-    const run = runChief(parts(), over.signal, () => {})
+  it('has its folder to itself until all is closed, so it can be deleted once it has ended and not before', async () => {
+    const at = join(root, 'chief', 'a'), run = runChief(parts(), over.signal, () => {})
     await settle()
-    rmSync(join(root, 'chief', 'a'), { recursive: true })
-    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    expect(happened).toContain('stream')
+    await expect(holding(at, () => {}, 0)).rejects.toThrow()
+    over.abort()
     await run
-    expect(happened.at(-1)).toBe('reader closed')
+    await holding(at, () => { happened.push('deleted') }, 0)
+    expect(happened.slice(-2)).toEqual(['reader closed', 'deleted'])
+  })
+
+  it('finishes a forgetting that broke off before anything is read', async () => {
+    const at = join(root, 'chief', 'a')
+    mkdirSync(join(at, 'events'), { recursive: true, mode: 0o700 })
+    writeFileSync(join(at, 'decisions.jsonl'), '{"id":"d1"}\n')
+    writeFileSync(join(at, 'book.json'), JSON.stringify({ me: 'aaaaaaaa', forgot: { w: '2026-12-29T03:00:00.000Z', have: { decisions: {}, talk: {}, rules: {} } }, isHalf: true }))
+    let there: string[] = []
+    const opened = parts()
+    const run = runChief({ ...opened, openReader: async (options) => { there = readdirSync(at); return opened.openReader(options) } }, over.signal, () => {})
+    await settle()
+    expect(there.filter((name) => !name.endsWith('.lock')).sort()).toEqual(['book.json', 'running.json'])
+    over.abort()
+    await run
   })
 
   it('tells the Pro its order once, and again only when the person writes to another agent', async () => {

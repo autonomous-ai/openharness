@@ -3,23 +3,17 @@
  * (devices/harness-pro/docs/chief.md). It reads one account's agents into that account's folder, so it starts over when
  * another account signs in here.
  */
-import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync } from 'node:fs'
-import { join } from 'node:path'
-import { env } from '../config/env.js'
-import { readAuthSession } from '../lib/authSession.js'
 import { ensureUtf8Locale } from '../lib/childLocale.js'
 import { exitOnFatal, ignoreLogWriteErrors, installTimestampedConsole } from '../lib/log.js'
+import { chiefFolder } from './folder.js'
+import { Book, holding } from './shared/book.js'
 import type { ChiefAgent, ChiefLine, Devices, Log, ModelAccess, OpenBrain, OpenReader, Reader } from './types.js'
 import { openTrace, tellRunning } from './watch/store.js'
 
 /** How often it looks for what it waits on: a sign-in, the model's key, another account here. A small file's read each. */
 export const LOOK_MS = 60_000
-
-/** The folder of the account signed in here, or null with nobody signed in. A hash: a folder's name is no place for an id. */
-export function chiefFolder(machineId = readAuthSession()?.machineId, dataDir = env.ADAPTER_DATA_DIR): string | null {
-  return machineId ? join(dataDir, 'chief', createHash('sha256').update(machineId).digest('hex').slice(0, 16)) : null
-}
+/** For the one before to end, which has 5 s to close in and is killed then (chief/host.ts). */
+const HOLD_MS = 10_000
 
 export interface ChiefParts {
   folder: () => string | null
@@ -60,16 +54,18 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
-/** Until [signal]. Resolves with everything closed, also when another account signs in or its folder is deleted
- *  (chief/command.ts), for the host to start it over. */
+/** Until [signal]. Resolves with everything closed, also when another account signs in, for the host to start it over. It
+ *  has its folder to itself for as long as it runs, so nothing in it can be deleted, or written by another, meanwhile. */
 export async function runChief(parts: ChiefParts, signal: AbortSignal, log: Log): Promise<void> {
   let folder = parts.folder()
   while (!folder && !signal.aborted) { await pause(LOOK_MS, signal); folder = parts.folder() }
   if (!folder || signal.aborted) return
-  mkdirSync(folder, { recursive: true, mode: 0o700 })
-  chmodSync(folder, 0o700)
-  const since = new Date().toISOString()
-  try { await runIn(folder, since, parts, signal, log) } finally { tellRunning(folder, null) }
+  const mine = folder, since = new Date().toISOString()
+  await holding(mine, async () => {
+    // Before anything here is read: it finishes a forgetting that broke off.
+    new Book(mine)
+    try { await runIn(mine, since, parts, signal, log) } finally { tellRunning(mine, null) }
+  }, HOLD_MS)
 }
 
 async function runIn(folder: string, since: string, parts: ChiefParts, signal: AbortSignal, log: Log): Promise<void> {
@@ -81,7 +77,6 @@ async function runIn(folder: string, since: string, parts: ChiefParts, signal: A
     await pause(LOOK_MS, signal)
   }
   if (!model || signal.aborted) return
-  mkdirSync(folder, { recursive: true, mode: 0o700 })
   tellRunning(folder, { since, doing: 'starting' })
 
   const reader = await parts.openReader({ folder, log })
@@ -93,7 +88,7 @@ async function runIn(folder: string, since: string, parts: ChiefParts, signal: A
     tellRunning(folder, { since, doing: 'ready' })
     log(`ready · ${reader.agents().length} agents on ${reader.machines().filter((machine) => machine.reachable).length} computers`)
     try {
-      while (!signal.aborted && parts.folder() === folder && existsSync(folder)) await pause(LOOK_MS, signal)
+      while (!signal.aborted && parts.folder() === folder) await pause(LOOK_MS, signal)
     } finally {
       unfollow()
       stream.close()

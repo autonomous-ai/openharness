@@ -1,11 +1,16 @@
 /**
- * `harness chief watch`: its brain at work (chief/watch/command.ts). `harness chief forget`: everything Chief has kept here
- * for the account signed in (devices/harness-pro/docs/chief.md, "Design: what is stored"). Chief's process sees its folder
- * gone and starts over (chief/main.ts).
+ * `harness chief watch`: its brain at work (chief/watch/command.ts). `harness chief forget`: everything Chief has kept for
+ * the account signed in, on every computer of theirs (devices/harness-pro/docs/chief.md, "Forgetting"). The devices process
+ * does it (services/devicesChief.ts), as it runs Chief and reaches the other computers. With none there is no Chief here:
+ * one is started for the other computers' sake, and where that cannot be, the folder is deleted from here.
  */
-import { existsSync, renameSync, rmSync } from 'node:fs'
+import { env } from '../config/env.js'
+import { askDevices } from '../devices/listenerClient.js'
+import { wakeDevices } from '../devices/notice.js'
+import { readLinkedMachines } from '../lib/accountDial.js'
 import { helpAsked } from '../lib/helpAsked.js'
-import { chiefFolder } from './main.js'
+import { chiefFolder } from './folder.js'
+import { Book, holding } from './shared/book.js'
 import { runWatch, WATCH_USAGE } from './watch/command.js'
 
 const USAGE = `Usage: harness chief watch
@@ -13,24 +18,69 @@ const USAGE = `Usage: harness chief watch
 
 watch opens a page that shows how Chief thinks: what went in, what it thought, what it decided.
 
-forget deletes what Chief has kept on this computer for your account: your agents' messages, its page, your rules and your
-decisions. It starts over from your agents' last 24 hours.`
+forget deletes what Chief has kept for your account on each of your computers: your agents' messages, its page, your rules
+and your decisions. It starts over from your agents' last 24 hours.`
 
-export async function runChiefCommand(args: string[], deps: { folder?: () => string | null; out?: (line: string) => void } = {}): Promise<number> {
-  const out = deps.out ?? console.log
+/** Past the devices' own bound (services/devicesListener.ts CHIEF_FORGET_MS), so its answer is the one heard. */
+const FORGET_MS = 65_000
+const WAKE_MS = 15_000
+/** From the devices' first answer to their listener's opening. */
+const OPEN_MS = 5_000
+/** A Chief whose devices process has just gone ends in 5 s. */
+const HOLD_MS = 15_000
+/** Sixteen names. */
+const ANSWER_BYTES = 8 * 1024
+
+export interface ChiefCommandDeps {
+  folder: () => string | null
+  out: (line: string) => void
+  /** The devices process's answer, or `none` while there is none. */
+  ask: () => Promise<Record<string, unknown> | number | null | 'none'>
+  /** Starts it. False when it did not start. */
+  wake: () => Promise<boolean>
+  /** Whether the account has other computers that this one shares with. */
+  hasOthers: () => boolean
+}
+
+const real = (): ChiefCommandDeps => ({
+  folder: chiefFolder, out: console.log,
+  async ask() {
+    let why = ''
+    const answer = await askDevices(env.ADAPTER_DATA_DIR, { type: 'chiefForget' }, { timeoutMs: FORGET_MS, maxBytes: ANSWER_BYTES, why: (said) => { why = said } })
+    return why === 'no listener' ? 'none' : answer
+  },
+  wake: () => wakeDevices(env.ADAPTER_DATA_DIR, WAKE_MS),
+  hasOthers: () => readLinkedMachines(env.ADAPTER_DATA_DIR).length > 0,
+})
+
+export async function runChiefCommand(args: string[], given: Partial<ChiefCommandDeps> = {}): Promise<number> {
+  const deps = { ...real(), ...given }, { out } = deps
   if (helpAsked(args)) { out(args[0] === 'watch' ? WATCH_USAGE : USAGE); return 0 }
-  if (args[0] === 'watch') return runWatch(args.slice(1), { folder: deps.folder ?? chiefFolder, out })
-  if (args[0] !== 'forget' || args.length > 1) {
-    out(USAGE)
-    return args.length ? 2 : 0
+  if (args[0] === 'watch') return runWatch(args.slice(1), { folder: deps.folder, out })
+  if (args[0] === 'forget' && args.length === 1) return forget(deps)
+  out(USAGE)
+  return args.length ? 2 : 0
+}
+
+async function forget({ folder, out, ask, wake, hasOthers }: ChiefCommandDeps): Promise<number> {
+  const at = folder()
+  if (!at) { out('Not signed in. Run `harness login`.'); return 1 }
+  let answer = await ask()
+  if (answer === 'none' && hasOthers() && await wake()) {
+    const until = Date.now() + OPEN_MS
+    while ((answer = await ask()) === 'none' && Date.now() < until) await new Promise((done) => setTimeout(done, 100))
   }
-  const folder = (deps.folder ?? chiefFolder)()
-  if (!folder) { out('Not signed in. Run `harness login`.'); return 1 }
-  // Moved first, in one step: Chief writes nothing more into it while it is deleted.
-  const gone = `${folder}.forgotten`
-  rmSync(gone, { recursive: true, force: true })
-  if (existsSync(folder)) renameSync(folder, gone)
-  rmSync(gone, { recursive: true, force: true })
-  out('Chief has forgotten everything it kept here.')
+  if (answer === 'none') {
+    await holding(at, () => { new Book(at).forget() }, HOLD_MS)
+    if (!hasOthers()) { out('Chief has forgotten everything.'); return 0 }
+    out('Chief has forgotten everything on this computer. Harness is not running here, so your other computers were not told: start it with `harness start`, then run this again.')
+    return 1
+  }
+  if (answer === null || typeof answer === 'number' || answer.ok !== true) {
+    out('Chief may not have forgotten everything. Run `harness chief forget` again.')
+    return 1
+  }
+  const later = (Array.isArray(answer.later) ? answer.later : []).filter((name): name is string => typeof name === 'string')
+  out(!later.length ? 'Chief has forgotten everything.' : `Chief has forgotten everything here. ${new Intl.ListFormat('en').format(later)} ${later.length === 1 ? 'is told when it is' : 'are told when they are'} back.`)
   return 0
 }

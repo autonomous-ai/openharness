@@ -41,6 +41,7 @@ function setup(over: Partial<DeviceNoticesDeps> = {}) {
     synced: vi.fn(() => ({ post: { kind: 'post' as const, machineId: SELF, restored: true, cards: [], rows: [] }, gone: [ID], goneRows: [] })),
     closed: vi.fn(() => 1),
     answered: vi.fn(async () => ({ outcome: 'sent' as const })),
+    chief: vi.fn(async () => ({ chief: {} })),
     viewed: vi.fn(async () => {}),
     now: () => at,
     log: (line) => { logs.push(line) },
@@ -487,6 +488,18 @@ describe('laneAsks', () => {
     syncs.attached()
     await vi.advanceTimersByTimeAsync(0)
     expect(logs).toEqual(['[device] notice · post · NOT_ALLOWED', '[device] notice · sync · not_allowed'])
+  })
+})
+
+describe('what another computer\'s Chief says', () => {
+  it('goes to this one\'s from a computer of the account alone, and is no card', async () => {
+    const { deps, requests } = setup()
+    const said = { me: 'aaaaaaaa' }
+    expect(await requests.notice_post({ chief: said }, from(B), never)).toEqual({ chief: {} })
+    expect(deps.chief).toHaveBeenCalledWith(B, said)
+    for (const asker of [from(C), from(SELF), { ...own, accountOwner: false }, { local: true, owner: true }]) expect(await requests.notice_post({ chief: said }, asker, never)).toEqual({ error: 'NOT_ALLOWED' })
+    expect(deps.chief).toHaveBeenCalledOnce()
+    expect(deps.posted).not.toHaveBeenCalled()
   })
 })
 

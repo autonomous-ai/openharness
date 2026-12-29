@@ -11,8 +11,9 @@
  * look or listen, a stream keyed by the command's own id that waits its turn in the Eye's line and ends with its answer,
  * the file's path or why there is none (`eyeAsk`), and its line on the Eye's screen (`eyeShow`), both answered by the
  * Eye's module (cable/eye/eye.ts); the Desktop that the computer unlocked (`unlock`), which wakes a Pro's glass, or
- * locked (`lock`), which turns it off; and Chief's process what a Harness Pro shows, says and sends for it (`chiefLight`,
- * `chiefSay`, `chiefEnd`, `chiefKeys`, `chiefSend`), and holds the stream it hears the person on (`chief`);
+ * locked (`lock`), which turns it off; Chief's process what a Harness Pro shows, says and sends for it (`chiefLight`,
+ * `chiefSay`, `chiefEnd`, `chiefKeys`, `chiefSend`), and holds the stream it hears the person on (`chief`); and `harness
+ * chief forget` that all Chief keeps is to be deleted (`chiefForget`), answered once it is;
  * later device routes register a handler of their own beside these, each with its own body and rate limit.
  *
  * Who may connect is the core's own answer (lib/localSocket.ts): a 0600 socket in a folder that is this account's
@@ -1179,6 +1180,8 @@ export const CHIEF_KEYS_MAX_BYTES = CHIEF_KEYS_MAX * (PRO_AGENT_ID_BYTES + 3) + 
 /** How long a send may take to be answered: past its own bound (cable/chiefSend.ts SEND_MS), so its answer is the one
  *  heard. devices/chiefClient.ts waits a little longer. */
 export const CHIEF_SEND_MS = 45_000
+/** Forgetting: Chief's process ends (5 s at most), a gigabyte is deleted, and each other computer does the same (15 s). */
+export const CHIEF_FORGET_MS = 60_000
 /** On a connection. Chief's light changes a few times a minute; a decision several agents wait on goes to each at once. */
 export const CHIEF_MESSAGES_PER_SECOND = 10
 
@@ -1192,6 +1195,7 @@ export interface ChiefActs {
   keys(ids: string[]): void
   /** [machine]: the computer that agent is on, where Chief knows it. */
   send(words: { agentId: string; text: string; machine?: string }): Promise<{ ok: true; held: boolean } | { ok: false; reason: string }>
+  forget(): Promise<{ ok: true; later: string[] } | { ok: false }>
 }
 
 const isAgentId = (id: unknown, maxBytes: number): id is string =>
@@ -1200,7 +1204,7 @@ const isChiefText = (text: unknown): text is string => typeof text === 'string' 
 
 /** Chief's messages, each checked and handed on as its fields alone. They keep nothing and log nothing: a clip and what is
  *  sent are words between the person and their agents. */
-export function chiefHandlers(chief: ChiefActs): Record<'chiefLight' | 'chiefSay' | 'chiefEnd' | 'chiefKeys' | 'chiefSend', ListenerHandler> {
+export function chiefHandlers(chief: ChiefActs): Record<'chiefLight' | 'chiefSay' | 'chiefEnd' | 'chiefKeys' | 'chiefSend' | 'chiefForget', ListenerHandler> {
   const perSecond = CHIEF_MESSAGES_PER_SECOND
   return {
     chiefLight: {
@@ -1243,5 +1247,6 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefLight' | 'chiefSay
       handle: ({ agentId, text, machine }) => isAgentId(agentId, 128) && isChiefText(text) && (machine === undefined || isAgentId(machine, 128))
         ? chief.send({ agentId, text, ...(machine !== undefined && { machine }) }) : REFUSED,
     },
+    chiefForget: { maxBytes: 64, perSecond: 1, answerMs: CHIEF_FORGET_MS, handle: () => chief.forget() },
   }
 }

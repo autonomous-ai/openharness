@@ -59,8 +59,10 @@ export interface ChiefDeskDeps {
   lines: { isOpen(): boolean; pro(state: { pro: boolean; quiet: boolean }): void; tell(line: ChiefLine): boolean }
   /** Chief's voice, null when this computer has none: it has said why. */
   voice(): Promise<VoiceAccess | null>
-  /** Starts Chief's process: once, with the first Pro. */
+  /** Starts Chief's process: once, with the first Pro, and again after `without`. */
   start(): { stop(): void }
+  /** A Pro with Chief said hello. */
+  connected(): void
   /** Lights this computer's display. It stays locked. */
   wakeDisplay(): void
 }
@@ -69,6 +71,9 @@ export interface ChiefDeskDeps {
 export class ChiefDesk {
   private readonly pros = new Set<ChiefPro>()
   private process: { stop(): void } | undefined
+  /** How many hold Chief's process down (`without`). */
+  private down = 0
+  private stopped = false
   waiting = 0
   order: readonly string[] = []
 
@@ -76,11 +81,29 @@ export class ChiefDesk {
 
   /** A Pro said hello. */
   connect(port: ChiefPort): ChiefPro {
-    this.process ??= this.deps.start()
     const pro = new ChiefPro(this, port)
     this.pros.add(pro)
+    this.run()
     this.changed()
+    this.deps.connected()
     return pro
+  }
+
+  private run(): void {
+    if (!this.down && !this.stopped) this.process ??= this.deps.start()
+  }
+
+  /** Runs [body] with Chief's process stopped, and starts it again where it ran, or a Pro came meanwhile: what it keeps is
+   *  being deleted (chief/shared/share.ts). */
+  async without<T>(body: () => Promise<T>): Promise<T> {
+    const ran = this.process !== undefined
+    this.process?.stop()
+    this.process = undefined
+    this.down++
+    try { return await body() } finally {
+      this.down--
+      if (ran || this.pros.size) this.run()
+    }
   }
 
   left(pro: ChiefPro): void {
@@ -88,6 +111,7 @@ export class ChiefDesk {
   }
 
   stop(): void {
+    this.stopped = true
     for (const pro of [...this.pros]) pro.close()
     this.process?.stop()
     this.process = undefined

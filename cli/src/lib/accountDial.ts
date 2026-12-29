@@ -105,19 +105,25 @@ export interface UnlinkedDial extends AccountMachine { reason: NotLinkedReason }
  *  pin for and why, and whether this computer has one. */
 export interface AccountDials { hosts: AccountMachine[]; unlinked: UnlinkedDial[]; here: boolean }
 
-/** The account's dials as `machines.json` in [dataDir] names them. Anything but a regular file of 1 MiB at most that
- *  parses reads as none. [why] is asked only of a dial host with no pin, the log read once for all of them. */
+/** The rows of `machines.json` in [dataDir]. Anything but a regular file of 1 MiB at most that parses reads as none. */
+function readRows(dataDir: string): ListedMachine[] {
+  const text = readListFile(machineListCachePath(dataDir))
+  if (text === null) return []
+  let parsed: unknown
+  try { parsed = JSON.parse(text) } catch { return [] }
+  const machines = (parsed as { machines?: unknown } | null)?.machines
+  return !Array.isArray(machines) ? [] : machines.filter((m): m is ListedMachine =>
+    typeof m === 'object' && m !== null && typeof m.machineId === 'string' && m.machineId !== '' && typeof m.name === 'string')
+}
+
+/** The account's other computers that are linked, as `machines.json` in [dataDir] names them. */
+export const readLinkedMachines = (dataDir: string, linked = linkedIn(new MachinePeerStore())): AccountMachine[] => linkedMachines(readRows(dataDir), linked)
+
+/** The account's dials as `machines.json` in [dataDir] names them. [why] is asked only of a dial host with no pin, the log
+ *  read once for all of them. */
 export function readAccountDials(dataDir: string, linked = linkedIn(new MachinePeerStore()),
   why?: (machineId: string) => NotLinkedReason): AccountDials {
-  const none = { hosts: [], unlinked: [], here: false }
-  const text = readListFile(machineListCachePath(dataDir))
-  if (text === null) return none
-  let parsed: unknown
-  try { parsed = JSON.parse(text) } catch { return none }
-  const machines = (parsed as { machines?: unknown } | null)?.machines
-  if (!Array.isArray(machines)) return none
-  const rows = machines.filter((m): m is ListedMachine =>
-    typeof m === 'object' && m !== null && typeof m.machineId === 'string' && m.machineId !== '' && typeof m.name === 'string')
+  const rows = readRows(dataDir)
   const dialed = rows.filter((m) => m.dial === true)
   const unlinked = linkedMachines(dialed, (machineId) => !linked(machineId))
   let trust: TrustRead | null | undefined

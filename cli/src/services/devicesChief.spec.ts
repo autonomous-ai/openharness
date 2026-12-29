@@ -1,0 +1,129 @@
+// The devices process's part in one Chief on every computer: what it hands the engine and when (the engine's own work is
+// chief/shared/share.spec.ts).
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { chiefFolder } from '../chief/folder.js'
+import { Share } from '../chief/shared/share.js'
+import type { ListedMachine } from '../device/machineList.js'
+import { createChiefSharing, type ChiefSharingDeps } from './devicesChief.js'
+
+let dataDir: string
+beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), 'devices-chief-')) })
+afterEach(() => { vi.restoreAllMocks(); rmSync(dataDir, { recursive: true, force: true }) })
+const soon = () => new Promise<void>((done) => setTimeout(done, 20))
+const row = (machineId: string, over: Partial<ListedMachine> = {}): ListedMachine => ({ machineId, name: `Mac ${machineId}`, state: 'ready', authMode: 'self', local: false, ...over })
+
+function setup(over: Partial<ChiefSharingDeps> = {}, rows: ListedMachine[] = [row('here', { local: true }), row('b'), row('c', { state: 'offline' }), row('theirs')], source: 'backend' | 'local' | 'signed-out' = 'backend') {
+  const logged: string[] = [], asked: Array<[string, unknown]> = [], told: unknown[] = []
+  const sharing = createChiefSharing({
+    dataDir, self: () => 'here',
+    machines: { list: () => ({ machines: rows, source }), find: (id) => rows.find((one) => one.machineId === id), refresh: vi.fn(async () => null) },
+    linked: (id) => id !== 'theirs',
+    ask: async (id, payload) => { asked.push([id, payload]); return { error: 'BAD_REQUEST' } },
+    tell: (line) => { told.push(line); return true }, without: (body) => body(), changed: vi.fn(), log: (line) => { logged.push(line) }, ...over,
+  })
+  return { sharing, logged, asked, told }
+}
+const copy = () => { const at = chiefFolder('here', dataDir)!; mkdirSync(at, { recursive: true, mode: 0o700 }); return at }
+
+describe('its code', () => {
+  it('is read for a Pro, for another computer\'s word, or for a copy that is here; never for a list or a line', async () => {
+    const resume = vi.spyOn(Share.prototype, 'resume'), came = vi.spyOn(Share.prototype, 'proCame')
+    const { sharing } = setup()
+    sharing.resume(); sharing.listed(); sharing.back('b'); sharing.gone('b'); sharing.alive('b'); sharing.chiefWent(); sharing.stop()
+    await soon()
+    expect([resume.mock.calls.length, sharing.isWaiting()]).toEqual([0, false])
+    writeFileSync(join(copy(), 'book.json'), '{"me":"aaaaaaaa"}')
+    sharing.resume()
+    sharing.proCame()
+    await vi.waitFor(() => expect(came).toHaveBeenCalledOnce())
+    // In the order they came.
+    expect(resume.mock.invocationCallOrder[0]).toBeLessThan(came.mock.invocationCallOrder[0]!)
+    sharing.stop()
+  })
+
+  it('is not read with nobody signed in, and a word from elsewhere is answered so', async () => {
+    const { sharing } = setup({ self: () => '' }, [], 'signed-out')
+    sharing.resume()
+    expect(await sharing.heard('b', { me: 'aaaaaaaa', have: {}, base: {} })).toEqual({ error: 'NOT_READY' })
+    expect(await sharing.forget()).toEqual({ ok: false })
+    sharing.stop()
+  })
+})
+
+describe('what happens here', () => {
+  it('goes on to the engine: Chief that came and went, what it wrote, what it asks for, and the other computers', async () => {
+    const did: string[] = []
+    for (const name of ['proCame', 'chiefCame', 'chiefWent', 'wrote', 'back', 'gone', 'listed', 'stop'] as const) vi.spyOn(Share.prototype, name).mockImplementation((...args: unknown[]) => { did.push([name, ...args].join(' ').trim()) })
+    vi.spyOn(Share.prototype, 'take').mockImplementation(async (id) => id === 'd1-aaa')
+    const { sharing } = setup()
+    sharing.proCame(); sharing.chiefCame(); sharing.wrote('2026-12-29T03:00:00.000Z'); sharing.listed()
+    // It answers on the lane with every session: it is back only when it had gone.
+    sharing.alive('b'); sharing.gone('b'); sharing.alive('b'); sharing.alive('b'); sharing.back('c'); sharing.chiefWent(); sharing.stop()
+    expect([await sharing.take('d1-aaa'), await sharing.take('d2-aaa')]).toEqual([true, false])
+    expect(did).toEqual(['proCame', 'chiefCame', 'wrote 2026-12-29T03:00:00.000Z', 'listed', 'gone b', 'back b', 'back c', 'chiefWent', 'stop'])
+  })
+
+  it('asks the account\'s own computers that are pinned here and on', async () => {
+    const { sharing, asked, logged } = setup()
+    sharing.proCame()
+    await vi.waitFor(() => expect(asked.map(([id]) => id)).toEqual(['b']))
+    expect(asked[0]![1]).toMatchObject({ chief: { me: expect.any(String) } })
+    await vi.waitFor(() => expect(logged).toEqual(['[chief] share: a computer has no Chief to share with']))
+    sharing.stop()
+  })
+
+  it('a fault of the engine\'s is said by its kind, and no more', async () => {
+    vi.spyOn(Share.prototype, 'proCame').mockImplementation(() => { throw Object.assign(new Error('SECRET'), { code: 'EIO' }) })
+    const { sharing, logged } = setup()
+    sharing.proCame()
+    await vi.waitFor(() => expect(logged).toHaveLength(1))
+    expect(logged[0]).toMatch(/EIO/)
+    expect(logged[0]).not.toContain('SECRET')
+  })
+})
+
+describe('forget', () => {
+  it('is over once it is deleted here, Chief being down meanwhile, and names who is told later', async () => {
+    const at = copy()
+    writeFileSync(join(at, 'decisions.jsonl'), 'SECRET')
+    const down: string[] = [], changed = vi.fn()
+    const { sharing, asked, logged } = setup({
+      changed,
+      without: async (body) => { down.push('down'); const did = await body(); down.push(existsSync(join(at, 'decisions.jsonl')) ? 'still there' : 'deleted'); return did },
+    })
+    // [c] is off, and [b] has a Harness from before Chief: nothing was ever kept there.
+    expect(await sharing.forget()).toEqual({ ok: true, later: ['Mac c'] })
+    expect(down).toEqual(['down', 'deleted'])
+    expect(readdirSync(at)).toEqual(['book.json'])
+    expect(asked.map(([id]) => id)).toEqual(['b'])
+    expect(logged[0]).toBe('[chief] share: the person said forget, and it is forgotten here')
+    // It has to hear when that one is back.
+    expect(sharing.isWaiting()).toBe(true)
+    expect(changed).toHaveBeenCalled()
+    sharing.stop()
+  })
+
+  it('does not wait for a list that does not come', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { sharing } = setup({ machines: { list: () => ({ machines: [], source: 'local' }), find: () => undefined, refresh: () => new Promise(() => {}) } })
+      const forgetting = sharing.forget()
+      let is: unknown
+      void forgetting.then((answer) => { is = answer })
+      for (let i = 0; i < 100 && !is; i++) { await vi.advanceTimersByTimeAsync(100); await new Promise((next) => setImmediate(next)) }
+      expect(is).toEqual({ ok: true, later: [] })
+      sharing.stop()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('that failed says so, and why in the log alone', async () => {
+    const { sharing, logged } = setup({ without: async () => { throw Object.assign(new Error('SECRET'), { code: 'EBUSY' }) } })
+    expect(await sharing.forget()).toEqual({ ok: false })
+    expect(logged.at(-1)).toMatch(/^\[chief\] forget: not done · .*EBUSY/)
+    expect(logged.join()).not.toContain('SECRET')
+    sharing.stop()
+  })
+})

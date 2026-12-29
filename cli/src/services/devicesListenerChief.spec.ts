@@ -7,7 +7,7 @@ import type { ChiefLine } from '../chief/types.js'
 import { createChiefClient, KEYS_MAX, SEND_WAIT_MS } from '../devices/chiefClient.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import {
-  CHIEF_CLIP_ID_MAX, CHIEF_KEYS_MAX, CHIEF_KEYS_MAX_BYTES, CHIEF_LINES_MAX, CHIEF_MAX_BYTES, CHIEF_SEND_MS, CHIEF_TEXT_MAX, CHIEF_TEXT_MAX_BYTES,
+  CHIEF_CLIP_ID_MAX, CHIEF_FORGET_MS, CHIEF_KEYS_MAX, CHIEF_KEYS_MAX_BYTES, CHIEF_LINES_MAX, CHIEF_MAX_BYTES, CHIEF_SEND_MS, CHIEF_TEXT_MAX, CHIEF_TEXT_MAX_BYTES,
   chiefHandlers, chiefStream, NOT_NOW, openDevicesListener, REFUSED, type ChiefActs, type DevicesListener, type ListenerHandler, type ListenerStream, type StreamEnd,
 } from './devicesListener.js'
 
@@ -136,6 +136,7 @@ function acts() {
   const did = {
     light: vi.fn(), say: vi.fn(() => true), end: vi.fn(), keys: vi.fn(),
     send: vi.fn<ChiefActs['send']>(async () => ({ ok: true, held: false })),
+    forget: vi.fn<ChiefActs['forget']>(async () => ({ ok: true, later: ['Laptop'] })),
   }
   return { did, handlers: chiefHandlers(did) }
 }
@@ -204,6 +205,13 @@ describe('Chief\'s messages', () => {
       expect(handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', ...bad })).toBe(REFUSED)
     }
     expect(did.send).toHaveBeenCalledTimes(2)
+  })
+
+  it('forget is answered once it is done, with who could not be told yet', async () => {
+    const { did, handlers } = acts()
+    expect(await handle(handlers.chiefForget, { type: 'chiefForget' })).toEqual({ ok: true, later: ['Laptop'] })
+    expect(did.forget).toHaveBeenCalledOnce()
+    expect(handlers.chiefForget.answerMs).toBe(CHIEF_FORGET_MS)
   })
 
   it('the longest message fits, and the client waits past the devices\' own bound', () => {

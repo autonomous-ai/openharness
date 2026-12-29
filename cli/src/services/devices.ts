@@ -34,6 +34,7 @@ import { ChiefDesk } from '../cable/chiefPro.js'
 import { createChiefLine, type ChiefLineDeps } from '../cable/chiefLine.js'
 import { OpenQuestions } from '../cable/chiefQuestion.js'
 import { createChiefSend } from '../cable/chiefSend.js'
+import { createChiefSharing } from './devicesChief.js'
 import { openDaemon, whereFor } from '../agentClient/daemon.js'
 import { createDisplayWake } from '../cable/displayWake.js'
 import type { VoiceAccess } from '../chief/types.js'
@@ -1832,7 +1833,17 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // Chief (devices/harness-pro/docs/chief.md). Its process reaches the devices on their own listener alone, so with none
   // there is no Chief, and no Pro is told of one. It costs nothing until a Pro that has it says hello: its process is
   // started then, and its code read then.
-  const chiefLines = chiefStream({ log, opened: () => part.call('chief', () => chief.came()), ended: () => part.call('chief', () => chief.went()) })
+  const chiefLines = chiefStream({
+    log,
+    opened: () => part.call('chief', () => {
+      chief.came()
+      chiefSharing.chiefCame()
+    }),
+    ended: () => part.call('chief', () => {
+      chief.went()
+      chiefSharing.chiefWent()
+    }),
+  })
   const chief: ChiefDesk = new ChiefDesk({
     lines: chiefLines,
     voice: deps.chief?.voice ?? (async () => (await import('../chief/model.js')).voiceAccess(log, (options) => core.account.accessToken(options))),
@@ -1845,7 +1856,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       running.catch((error: unknown) => log(`[chief] not started · ${errorKind(error)}`))
       return { stop: () => { void running.then((process) => process.stop(), () => {}) } }
     },
+    connected: () => part.call('chief', () => chiefSharing.proCame()),
     wakeDisplay: createDisplayWake(log),
+  })
+  // What Chief remembers, on every computer of the person's.
+  const chiefSharing = createChiefSharing({
+    dataDir: core.dataDir, self: () => core.machine.id(), machines, linked, log,
+    ask: (machineId, payload, timeoutMs) => laneAsks(fleet)(machineId, 'notice_post', payload, timeoutMs),
+    tell: (line) => chiefLines.tell(line),
+    without: (body) => chief.without(body),
+    changed: () => part.call('dial', () => holdLane()),
   })
   const chiefLine = createChiefLine({
     open: deps.chief?.line ?? ((machineId) => openDaemon({ ...whereFor(undefined), dataDir: core.dataDir }, machineId)),
@@ -3190,6 +3210,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     agentsKnown()
     if (deps.accounts) void limits.read()
     needsChanged()
+    part.call('chief', () => chiefSharing.resume())
   })
   /** This computer's machine id, which another computer checks against its sealed session's. */
   const self = (): string => core.machine.id()
@@ -3410,20 +3431,30 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   fleet?.onLane((event) => part.call('dial', () => {
     if (event.kind === 'open') {
-      for (const m of machines.list().machines) if (m.state === 'ready') cameBack(m.machineId)
+      for (const m of machines.list().machines) {
+        if (m.state !== 'ready') continue
+        cameBack(m.machineId)
+        chiefSharing.back(m.machineId)
+      }
     } else if (event.kind === 'gone') {
       remoteLost(event.machineId)
       rowsOut.link(event.machineId, false)
+      chiefSharing.gone(event.machineId)
     } else {
       back(event.machineId)
       syncs.alive(event.machineId)
+      chiefSharing.alive(event.machineId)
     }
   }))
   // Every list read whole, and a sign-out's none.
-  machines.listen(() => part.call('dial', () => remote.keep((machineId) => machines.find(machineId) !== undefined)))
+  machines.listen(() => part.call('dial', () => {
+    remote.keep((machineId) => machines.find(machineId) !== undefined)
+    chiefSharing.listed()
+  }))
   machines.onOnline((machineId) => part.call('dial', () => {
     cameBack(machineId)
     syncs.online(machineId)
+    chiefSharing.back(machineId)
   }))
   /** The send-only lane is held while the account has a dial elsewhere and none is attached here, and never once the
    *  devices stop (fleet.ts laneForSend). This computer's rows ring by a dial held a lane for as by one attached here, and
@@ -3445,7 +3476,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // The dialog look's rows went with the lane. It is let go once their closes are answered, as its end would take them.
     const closing = last ? postRows() : undefined
     if (closing) return void closing.then(() => part.call('dial', holdLane))
-    fleet?.laneForSend(lane)
+    // Chief's too, once its Pro is out: it goes on (services/devicesChief.ts).
+    fleet?.laneForSend(lane || (!stopped && !dialOn && chiefSharing.isWaiting()))
     if (away) needsChanged()
   }
   /** The lane held for the dial hosts, and a sealed session started with each, so a notice pays no handshake. */
@@ -5392,6 +5424,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       end: (missed) => part.call('chief', () => chief.end(missed)),
       keys: (ids) => part.call('chief', () => chief.keys(ids)),
       send: chiefSend,
+      forget: () => chiefSharing.forget(),
     }),
     // `harness eye`'s `eyeAsk` and `eyeShow`: the Eye's module is made whenever there is a listener to give them to.
     ...eye?.handlers,
@@ -6168,7 +6201,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       part.call('dialUsage', () => accountUsage.close())
       herdrApp.stop()
       // Its process ends with the devices, which it cannot do anything without.
-      part.call('chief', () => chief.stop())
+      part.call('chief', () => {
+        chiefSharing.stop()
+        chief.stop()
+      })
       // Every ask told exit 5 while its stream is still open, and the Eye's files deleted: the listener's close would end
       // the streams with no answer.
       await eye?.stop()
@@ -6258,6 +6294,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // A pick names a row alone (cable/noticeFrames.ts parseNoticeAnswer).
       answered: (_from, answer) => 'pick' in answer || ROW_CARD_ID.test(answer.id)
         ? answerRow(rowPresses, replySends, answer) : answerNotice(notices, replySends, answer),
+      chief: (from, payload) => chiefSharing.heard(from, payload),
       viewed: refresh,
       now: monotonic,
       log,

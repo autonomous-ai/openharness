@@ -109,6 +109,7 @@ function deskOf(over: Partial<ChiefDeskDeps> = {}) {
     lines: { isOpen: () => heard.open, pro: (state: { pro: boolean; quiet: boolean }) => { states.push(state) }, tell: (line: ChiefLine) => { if (heard.open) lines.push(line); return heard.open } },
     voice: vi.fn(async (): Promise<VoiceAccess | null> => voiceOf()),
     start: vi.fn(() => ({ stop: stopped })),
+    connected: vi.fn(),
     wakeDisplay: vi.fn(),
     ...over,
   }
@@ -188,6 +189,33 @@ describe('a Pro that says hello', () => {
     desk.stop()
     desk.stop()
     expect(stopped).toHaveBeenCalledOnce()
+    // Each Pro's hello is told: the Chief that thinks is the one whose Pro came last.
+    expect(deps.connected).toHaveBeenCalledTimes(2)
+  })
+
+  it('has Chief\'s process stopped while what it kept is deleted, and starts it again: also for a Pro that came meanwhile, also when that failed', async () => {
+    const { desk, deps, plug, stopped } = deskOf()
+    await desk.without(async () => {})
+    expect(deps.start).not.toHaveBeenCalled()
+    await desk.without(async () => { plug(); expect(deps.start).not.toHaveBeenCalled() })
+    expect(deps.start).toHaveBeenCalledTimes(1)
+    await expect(desk.without(async () => {
+      expect(stopped).toHaveBeenCalledTimes(1)
+      plug()
+      throw new Error('a file is held')
+    })).rejects.toThrow('a file is held')
+    expect(deps.start).toHaveBeenCalledTimes(2)
+    // Two at once: it is down until both are over.
+    let first = (): void => {}
+    const one = desk.without(() => new Promise<void>((done) => { first = done })), two = desk.without(async () => 'done')
+    expect(await two).toBe('done')
+    expect(deps.start).toHaveBeenCalledTimes(2)
+    first()
+    await one
+    expect(deps.start).toHaveBeenCalledTimes(3)
+    // The devices stopped meanwhile: it stays down.
+    await desk.without(async () => { desk.stop() })
+    expect(deps.start).toHaveBeenCalledTimes(3)
   })
 
   it('Chief hears whether one is awake, and quiet only when every one that is awake is', () => {

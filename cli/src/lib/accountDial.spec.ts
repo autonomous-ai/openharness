@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import type { ListedMachine } from '../device/machineList.js'
-import { ACCOUNT_MACHINES_MAX, accountDialHosts, linkedIn, linkedMachines, notLinkedLine, notLinkedReason, readAccountDials, readTrust, type TrustRead } from './accountDial.js'
+import { ACCOUNT_MACHINES_MAX, accountDialHosts, linkedIn, linkedMachines, notLinkedLine, notLinkedReason, readAccountDials, readLinkedMachines, readTrust, type TrustRead } from './accountDial.js'
 import { emptyDevLogState } from './e2ee/deviceLog.js'
 import { DeviceLogStore } from './e2ee/deviceLogStore.js'
 import { TrustGroupStore } from './e2ee/trustGroup.js'
@@ -64,6 +64,8 @@ describe('the account\'s machines', () => {
     const list = JSON.stringify({ machines: [machine('here', { local: true, dial: true }), machine('a', { dial: true }), machine('b'), { machineId: 7, dial: true }] })
     const good = write(list)
     expect(readAccountDials(good, () => true).hosts).toEqual([{ machineId: 'a', name: 'name-a' }])
+    expect(readLinkedMachines(good, (id) => id === 'a')).toEqual([{ machineId: 'a', name: 'name-a' }])
+    expect(readLinkedMachines(good, () => false)).toEqual([])
 
     const linkedTo = mkdtempSync(join(tmpdir(), 'account-dial-'))
     symlinkSync(join(good, 'machines.json'), join(linkedTo, 'machines.json'))
