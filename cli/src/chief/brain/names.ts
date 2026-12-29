@@ -271,8 +271,6 @@ export interface Mention {
   heard: string
   /** 1: its name, where a name stands. Under SURE it may be a word like any other ("until tomorrow", "Tomorrow list"). */
   score: number
-  /** Each of those words is one of its name as that is written, and not only heard alike. */
-  isWritten: boolean
 }
 export const SURE = 0.8
 /** The name itself was said, where a name need not stand. */
@@ -288,11 +286,9 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   const names = namesOf(agents)
   const weigh = weigher(names)
   const best = new Map<string, Mention>()
-  const take = (agent: ChiefAgent, heard: string, score: number, isWhole = false): void => {
+  const take = (agent: ChiefAgent, heard: string, score: number): void => {
     const had = best.get(agent.id)
-    if (had && score <= had.score && (score < had.score || heard.length <= had.heard.length)) return
-    const { say, full: whole } = names.get(agent.id)!, its = new Set(tokens(`${say} ${whole}`).map(counted))
-    best.set(agent.id, { agent, heard, score, isWritten: isWhole || heard.split(' ').every((word) => its.has(counted(word))) })
+    if (!had || score > had.score || (score === had.score && heard.length > had.heard.length)) best.set(agent.id, { agent, heard, score })
   }
   /** A name stands at [at]: after "tell", "tell the". */
   const stands = (at: number): boolean => { const before = DETERMINERS.has(words[at - 1]) ? words[at - 2] : words[at - 1]; return before !== undefined && BEFORE_A_NAME.has(before) }
@@ -317,7 +313,7 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
       for (let from = 0; from < words.length; from++) for (let length = 1; length <= Math.min(size + 2, words.length - from); length++) {
         const { said, heard, isNobody } = windowAt(from, length)
         // A name of one word may be a word like any other: "do not touch it".
-        if (said === whole) take(agent, heard, size > 1 || stands(from) || words[from + length] === 's' ? 1 : 0.7, true)
+        if (said === whole) take(agent, heard, size > 1 || stands(from) || words[from + length] === 's' ? 1 : 0.7)
         else if (isNobody) continue
         else if (whole.length >= 6 && Math.abs(said.length - whole.length) <= whole.length * 0.35) {
           const alike = alikeWhole(said, whole, 0.64)
@@ -359,6 +355,7 @@ export function namedIn(agents: ChiefAgent[], text: string): ChiefAgent[] {
 export function named(agents: ChiefAgent[], text: string): { one: Mention[]; either: Mention[][] } {
   const groups = new Map<string, Mention[]>()
   for (const mention of mentioned(agents, text)) if (mention.score >= SURE) groups.set(mention.heard, [...groups.get(mention.heard) ?? [], mention])
-  const all = [...groups.values()].map((group) => group.filter((one) => group[0].score - one.score < CLEAR))
+  // Its very name is nobody else's: "Reviewer 1" beside a Reviewer 4.
+  const all = [...groups.values()].map((group) => group.filter((one) => one.score === group[0].score || (group[0].score < 1 && group[0].score - one.score < CLEAR)))
   return { one: all.filter((group) => group.length === 1).map(([only]) => only), either: all.filter((group) => group.length > 1) }
 }

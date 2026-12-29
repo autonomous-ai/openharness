@@ -36,7 +36,7 @@ describe('an order', () => {
     ['let site go on', 'Site?: Go on.'],
     ['remind mail to check the list', 'Mail: Check the list.'],
     ['tell the shop monitor to restart', 'Shop monitor: Restart.'],
-    ['tell the inference business one to pause', 'Low frequency inference business model: Pause.'],
+    ['tell the inference business one to pause', 'Low frequency inference business model?: Pause.'],
     ['tell sight to wait for docs', 'Site?: Wait for docs.'],
     ['tell both site and docs to wait', 'Site, Docs: Wait.'],
     ["tell site to wait until i'm back", "Site: Wait until i'm back."],
@@ -194,8 +194,24 @@ describe('no order that code may carry out', () => {
     expect(got('tell the shop to wait', some)).toBe('Shop?: Wait.')
     expect(got('tell shop to wait', some)).toBe('Shop: Wait.')
     for (const heard of ['tell the shop agent to wait', 'have the shop agent wait', 'i want the shop agent to wait']) expect(got(heard, some), heard).toBe('Shop: Wait.')
+    // A part of its name is not its name (the lead, 2026-12-29).
+    for (const heard of ['tell mirror to stop', 'tell the mirror agent to stop', 'have the mirror agent stop']) expect(got(heard, some), heard).toBe('Mirror PM?: Stop.')
+    // An order to drop something is no word of theirs taken back, and what is meant by "it" they are asked.
+    for (const [heard, message] of [['tell shop to forget it', 'Forget it.'], ['tell shop to cancel that', 'Cancel that.'], ['ask shop to never mind that', 'Never mind that.'], ['tell shop never mind', 'Never mind.'], ['tell shop to forget about it', 'Forget about it.'], ['bảo shop thôi bỏ đi', 'Thôi bỏ đi.']]) expect(got(heard, some), heard).toBe(`Shop?: ${message}`)
     for (const heard of ['tell them to wait', 'tell the team to stop', 'ask her to stop', 'bảo tụi nó dừng lại', 'tell shop and mira to stop', 'let the shop run', 'have the shop wait']) expect(got(heard, some), heard).toBe('-')
   })
+
+  // The lead, 2026-12-29: by code alone an order goes to the full, exact name of one agent, never to a part of it or a sound.
+  const NAMED = ['Site', 'Docs', 'Mirror PM', 'Mirror customize', 'Builder 2b', 'Reviewer 1', 'Reviewer 4', 'Site monitor', 'Free up disk space', 'Theme', 'chief-brain', 'Camera', 'High frequency inference business model'].map((name) => agent(name))
+  it.each([
+    ['tell Docs to stop', 'Docs'], ['tell Mirror PM to stop', 'Mirror PM'], ['tell mirror pm to stop', 'Mirror PM'], ['tell Site to stop', 'Site'], ['tell the site monitor to stop', 'Site monitor'], ['tell Reviewer 1 to stop', 'Reviewer 1'], ['tell reviewer one to stop', 'Reviewer 1'], ['tell chief brain to stop', 'chief-brain'], ['tell builder two b to stop', 'Builder 2b'],
+    ['ask Camera to stop', 'Camera'], ['tell Free up disk space to stop', 'Free up disk space'],
+  ])('a full, exact name: "%s" goes to %s', (heard, name) => { expect(got(heard, NAMED)).toBe(`${name}: Stop.`) })
+  it.each([
+    'tell Mirror to stop', 'tell the PM to stop', 'tell the reviewer to stop', 'tell reviewer to stop', 'tell Builder to stop', 'tell the builder to stop', 'tell the disk agent to stop', 'have the disk agent stop', 'tell the monitor to stop', 'tell disk space to stop', 'tell the business model to stop', 'tell the inference one to stop', 'tell brain to stop', 'tell chief to stop', 'tell Mira to stop',
+    'tell Doc to stop', 'tell Dogs to stop', 'tell Sight to stop', 'tell Kamera to stop', 'tell them to stop', 'tell they to stop', 'tell the team to stop', 'tell everyone to stop', 'tell all of them to stop', 'tell him to stop', 'tell her to stop', 'tell it to stop', 'tell Mirror P to stop', 'tell Reviewer 2 to stop', 'tell Reviewer 14 to stop', 'tell Builder 2 to stop', 'tell Builder 2c to stop',
+  ])('a part of a name, or a sound: "%s" goes to nobody by itself', (heard) => { expect(order(heard, NAMED)?.agents).toBeUndefined() })
+  it('two of one name: it goes to neither', () => { expect(order('tell Docs to stop', [...NAMED, agent('Docs', { id: 'docs-2', machineName: 'Mac 2' })])?.agents).toBeUndefined() })
 
   it('never loses a "not" on the way', () => {
     const not = /\b(?:not|don't|never|no|nobody|nothing|without|won't|can't|shouldn't)\b|đừng|không|chưa|khỏi|chẳng/iu

@@ -7,7 +7,7 @@
  * that may answer the question they were just asked: "the first one", with two options open, is the option.
  */
 import { LATER_MS } from './decisions.js'
-import { asksBackground, asksDecided, asksOptions, asksPicture, asksStatus, content, doubts, isNo, isPlainYes, misheard, plain, shortOf, understood, type Tongue } from './heard.js'
+import { asksBackground, asksDecided, asksOptions, asksPicture, asksStatus, content, doubts, isNo, isPlainYes, misheard, plain, shortOf, understood, tongueOf, type Tongue } from './heard.js'
 import { soundsNear } from './names.js'
 import { timeIn, whenSaid } from './when.js'
 import type { Decision } from '../types.js'
@@ -64,7 +64,7 @@ const TAIL = end([
 /** Of each that is named: what stands before it and after it, and says nothing of which. */
 const BEFORE = start('the|a|an|that|this|those|these|my|our|your|all the|all|both|just|only|about|of|with|from|on|for|one about|ones about|one with|one from|one for|one of|one on|question about|question of|question from|decision about|decision on|decisions about|thing about|thing with|things about|cái|những cái|mấy cái|các|những|mấy|việc|mấy việc|vụ|mấy vụ|chuyện|phần|bên|con|của|về|câu|câu hỏi|câu hỏi của|quyết định|quyết định về|cả|cả hai|cả ba|hai|ba')
 const AFTER = end('one|ones|thing|things|stuff|question|questions|decision|decisions|topic|issue|matter|s|part|asks|asked|is asking|is asking about|wants|kia|đó|này|ấy|đấy|hỏi|đang hỏi')
-const AND = /(?<= )(?:and then|and also|and after that|after that|and|then|plus|also|or|but|và|với|cùng với|cùng|rồi tới|rồi đến|rồi|xong tới|sau đó|nhưng|cả)(?= )/gu
+const AND = /(?<= )(?:(?<!(?:of|about|for|from|on|with|in|to|at|by|is|are|all|both) )the|and then|and also|and after that|after that|and|then|plus|also|or|but|và|với|cùng với|cùng|rồi tới|rồi đến|rồi|xong tới|sau đó|nhưng|cả)(?= )/gu
 /** Said to pick, and not only to name. */
 const WAYS = inside('one|ones|first|let s|do|take|start with|start from|go to|go with|back to|bring|how about|what about|next|question|thing|cái|việc|vụ|trước|làm|lấy|xem|nói về|chọn|bắt đầu với|tới|qua')
 /** "The one about Europe", "the Europe one": it may be known by what is asked in it. */
@@ -184,6 +184,23 @@ class Names {
     const near = this.all.map(({ row, topic, agent }) => ({ row, near: Math.max(nearTo(row.topic, topic), nearTo(row.agent, agent)) })).sort((a, b) => b.near - a.near)
     return { rows: near.length && near[0].near >= HEARD && near[0].near - (near[1]?.near ?? 0) >= 0.1 ? [near[0].row.id] : [] }
   }
+
+  /** Several said in a row with nothing between them, each by its whole topic: "radio photo ladder price". Else none: "the camera
+   *  shop" is no camera and no shop. */
+  inARow(phrase: readonly string[]): string[] {
+    const ids: string[] = []
+    for (let at = 0; at < phrase.length;) {
+      const size = [4, 3, 2, 1].find((many) => {
+        const { rows, byAgent } = at + many <= phrase.length ? this.find(phrase.slice(at, at + many), false) : { rows: [], byAgent: undefined }
+        if (rows.length !== 1 || byAgent || this.all.find(({ row }) => row.id === rows[0])!.topic.length !== many) return false
+        ids.push(rows[0])
+        return true
+      })
+      if (!size) return []
+      at += size
+    }
+    return ids
+  }
 }
 
 const peel = (text: string, ...ways: RegExp[]): string => {
@@ -234,7 +251,12 @@ function namesIn(text: string, names: Names, { from, others, unasked, canPlace }
     const isMany = MANY.test(part), isAbout = ABOUT.test(part), tokens = words(peel(said, BEFORE, AFTER)).filter((word) => !SMALL.has(word))
     if (!tokens.length || tokens.every((word) => VAGUE.has(word))) return null
     const found = names.find(tokens, isAbout)
-    if (!found.rows.length) return null
+    if (!found.rows.length) {
+      const each = names.inARow(tokens)
+      if (!each.length) return null
+      add(each)
+      continue
+    }
     if (found.byAgent) isByAgent = true
     if (found.rows.length > 1 && !isMany) { which ??= found.rows; continue }
     add(found.rows)
@@ -246,7 +268,7 @@ function namesIn(text: string, names: Names, { from, others, unasked, canPlace }
 // ── When ──────────────────────────────────────────────────────────────────────────────────────────────
 
 const DAYS = ['sunday chủ_nhật', 'monday thứ_hai', 'tuesday thứ_ba', 'wednesday thứ_tư', 'thursday thứ_năm', 'friday thứ_sáu', 'saturday thứ_bảy'].map((names) => names.replaceAll('_', '\u00a0').split(' ').map((name) => name.replace('\u00a0', ' ')))
-const WHEN = new RegExp(`(?:^| )(?:(?:until|till|for|to|on|at|by|đến|tới|cho đến|vào|lúc|để|dời qua|dời sang|dời đến|hoãn đến|hoãn tới) )*(?:${[
+const WHEN = new RegExp(`(?:^| )(?:(?:until|till|for|to|on|at|by|đến|tới|cho đến|vào|lúc|để|qua|sang|dời qua|dời sang|dời đến|hoãn đến|hoãn tới) )*(?:${[
   `(?:(?:the )?day after tomorrow|tomorrow|tonight|(?:this|next|in the) (?:morning|afternoon|evening|week|weekend|month)|the weekend|(?:next |this )?(?:${DAYS.map(([en]) => en).join('|')})|(?:in|after) (?:a|an|half an|a few|a couple of|${N}) (?:minutes?|hours?|days?|weeks?)|(?:sáng|trưa|chiều|tối) (?:mai|nay|mốt)|ngày (?:mai|mốt|kia)|mai|tuần sau|tuần tới|cuối tuần|tháng sau|(?:${DAYS.map(([, vi]) => vi).join('|')})(?: tuần (?:sau|tới))?|${N} (?:phút|tiếng|giờ|ngày|tuần) nữa)(?: (?:morning|afternoon|evening|night|sáng|trưa|chiều|tối))?(?: (?:at|lúc|vào lúc))?(?: ${N}(?: \\d\\d)?(?: (?:am|pm|a m|p m|o clock|giờ))?(?: (?:sáng|chiều|tối))?)?`,
   `at ${N}(?: (?:am|pm|a m|p m|o clock))?|lúc ${N} giờ(?: (?:sáng|chiều|tối))?`, 'later(?: today| on)?|another time|some other time|để sau|lát nữa|chút nữa|khi khác|lúc khác|sau',
 ].join('|')})(?= |$)`, 'u')
@@ -260,6 +282,12 @@ function untilIn(text: string, now: number): { until: number; left: string; isDa
   const until = timeIn(said, now)
   return until === undefined ? undefined : { until, left, isDay: true }
 }
+/** Said of the work itself: "launch the beta on Friday" is no word on when to ask about it, and was answered as if it were set. */
+const WORK = 'launch|ship|send|move|push|publish|deploy|release|start|stop|pause|hold|delay|postpone|cancel|delete|remove|finish|build|make|fix|test|run|change|update|write|schedule|merge|close|cut|add|replace|reset|restart|share|sign|print|order|buy|pay|turn|set|raise|lower'
+const OF_IT = '(?:the|a|an|my|our|this|that|it|them)', KINDLY = '(?:(?:let s|let us|please|can you|could you|can we|could we|we can|we could|we should|we ll|i ll|just|and|then|but|so|ok|okay|i want to|i d like to|i would like to|we want to) )*'
+const OF_THE_WORK = start(`${KINDLY}(?:${WORK}) ${OF_IT}`), WORK_WITH_A_DAY = start(`${KINDLY}(?:${WORK}|do|open|take|handle) ${OF_IT}`)
+/** In Vietnamese a verb of the work and its name are the same words, so what is put off has to be said to be. */
+const LEAVES_IT = inside('để|gác|nhắc|hỏi lại|hỏi')
 const PUT_OFF = start('(?:(?:let s|please|can you|could you|can we|we can|we ll|i ll|just|and|then|but|i want to|i d like to|để|cho|thì|nhưng) )*(?:do|put off|put|postpone|push|push back|move|save|keep|leave|hold|delay|remind me of|remind me about|ask me about|ask me|bring me|bring back|bring up|bring|come back to|get to|deal with|handle|take|see|để|dời|hoãn|gác|giữ|làm|xem|nhắc|nhắc lại|hỏi lại|tính)')
 const OFF = end('can wait|can be done|have to wait|has to wait|off|back|over|aside|again|đi|nhé|nha|ạ|(?<!còn )lại|hãy|hẵng|làm|tính|xem|hỏi|please|then|thanks|okay|ok')
 
@@ -342,10 +370,12 @@ export function pick(said: string, rows: readonly Waits[], before: Before, now: 
     const them = every(what)
     if (them) return { later: [...them], until: when.until }
     const found = what ? names(what) : null
+    if (found && !('rest' in found) && (tongueOf(said) === 'vi' ? !LEAVES_IT.test(text) : WORK_WITH_A_DAY.test(text))) return null
     if (found) return 'which' in found ? { which: found.which } : { later: found.ids, until: when.until, ...(found.rest && { rest: true as const }) }
     return null
   }
 
+  if (OF_THE_WORK.test(text)) return null
   const but = BUT.exec(text)
   const kept = but ? peel(but[1], LEAD, TAIL) : '', isAllBut = !kept || whole(EVERY).test(kept) || whole('anything|any of them|cái gì|gì cũng').test(kept)
   // "The camera, but the lamp first" leaves none out.
@@ -411,26 +441,27 @@ export function moreWaits(rows: readonly Waits[], tongue: Tongue): string {
   return rows.length <= NAMED ? `${upper(n)} more: ${names}.` : `${upper(n)} more. ${upper(names)} matter most.`
 }
 
-/** "The other seventeen tomorrow at 9?": said back before many are put off at once. */
+/** "Ask you about the other seventeen tomorrow at 9?": said back before many are put off at once. It is the asking that is put
+ *  off, and these sentences say so: "the beta launch on Friday at 9" sounded as if the launch were set. */
 export function restSaid(n: number, until: number, now: number, tongue: Tongue): string {
   const when = whenSaid(until, now, tongue)
-  if (tongue === 'vi') return `${n === 1 ? 'Cái còn lại' : `${upper(countSaid(n, 'vi'))} việc còn lại`} để ${when} nhé?`
-  return `The other ${n === 1 ? 'one' : countSaid(n, 'en')} ${when}?`
+  if (tongue === 'vi') return `${n === 1 ? 'Cái còn lại' : `${upper(countSaid(n, 'vi'))} việc còn lại`}, ${when} hỏi lại nhé?`
+  return `Ask you about the other ${n === 1 ? 'one' : countSaid(n, 'en')} ${when}?`
 }
 /** By name up to three, else with how many. */
 function theseSaid(ids: readonly string[], rows: readonly Waits[], tongue: Tongue): string {
   const names = rows.filter(({ id }) => ids.includes(id)).map(({ topic }) => inWords(topic, tongue))
   return names.length <= NAMED ? list(names, tongue === 'vi' ? 'và' : 'and') : tongue === 'vi' ? `cả ${countSaid(names.length, 'vi')} việc` : `all ${countSaid(names.length, 'en')}`
 }
-/** "All seven tomorrow at 9?": the same of those they spoke of as all. */
+/** The same of those they spoke of as all. */
 export function laterSaid(later: readonly string[], until: number, rows: readonly Waits[], now: number, tongue: Tongue): string {
-  const when = whenSaid(until, now, tongue), these = upper(theseSaid(later, rows, tongue))
-  return tongue === 'vi' ? `${these} để ${when} nhé?` : `${these} ${when}?`
+  const when = whenSaid(until, now, tongue), these = theseSaid(later, rows, tongue)
+  return tongue === 'vi' ? `${upper(these)}, ${when} hỏi lại nhé?` : `Ask you about ${these} ${when}?`
 }
-/** "Okay, the lamp arm tomorrow at 9.": that it is done, by name, so that one heard wrong is heard. Of none: the time alone. */
+/** That it is done, by name, so that one heard wrong is heard. Of none: the time alone. */
 export function offSaid(later: readonly string[], until: number, rows: readonly Waits[], now: number, tongue: Tongue): string {
   const when = whenSaid(until, now, tongue), these = theseSaid(later, rows, tongue)
-  return tongue === 'vi' ? `[cheerful] Ừ, ${these && `${these} để `}${when} nhé.` : `[cheerful] Okay, ${these && `${these} `}${when}.`
+  return tongue === 'vi' ? `[cheerful] Ừ, ${when} sẽ hỏi lại${these && ` về ${these}`}.` : `[cheerful] Okay, I will ask you ${these && `about ${these} `}${when}.`
 }
 /** Of those that their words fit alike: "The lamp arm, or the lamp voice?" */
 export function whichTopicSaid(topics: readonly string[], tongue: Tongue): string {
