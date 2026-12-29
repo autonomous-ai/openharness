@@ -1,7 +1,9 @@
 /**
- * When each thing was said. A history says it of nothing (`session_get`), so a message that is heard as it comes has the
- * time it was heard, and one from before Chief looked has its turn's: the computer's own search index keeps when each
- * turn began and the words that began it (`session_tail`), and reads no transcript to tell.
+ * When each thing was said. A history says it of nothing (`session_get`); the computer's own search index keeps when each
+ * turn began and the words that began it, a long turn in several rows each with its own time (`session_tail`), and reads
+ * no transcript to tell. So what begins a row has that row's time, and what lies between two is spread over the time
+ * between: over a day of 28 agents half of the messages came within 45 s of when they were written and nine of ten within
+ * 3 minutes, where the start of their turn was off by 94 s and 17 minutes.
  */
 import type { Daemon } from '../../agentClient/daemon.js'
 import { personAsk, searchableText } from '../../lib/sessionSearch/turns.js'
@@ -10,21 +12,33 @@ import type { Said } from './history.js'
 
 /** A turn as the index has it, a long one in several, each with its own time. */
 export interface Turn { at: number; ask: string; answer: string; tools: string }
+/** `start`: how its ask begins, as a prompt's own start is made. */
+interface Row extends Turn { start: string }
 
 /** The most text a page of turns holds (sessionSearch/store.ts `TAIL_CHARS_MAX`). */
 const PAGE_CHARS = 64_000
-/** How far on a prompt's turn is looked for: one the index has no words of (another session's message) is not there. */
+/** How many turns further back the same words are looked for. */
 const LOOKED_THROUGH = 40
+/** A prompt's row is the next one that has words of its own, or as good as: over 28 agents' day the history had 84 prompts
+ *  the index lacks (a Stop hook's line in an open turn), and the index one the history lacks. Looked for further on, the
+ *  same line from hours before was taken for it, and all that lay between was lost. */
+const PASSED = 2
+/** A message takes so long where nothing says how long. */
+const EACH_MS = 15_000
+/** How much of a message is looked for in a row, and how much it takes to know a further row by. */
+const START = 80
+const TELLING = 12
 /** The same words this long, more than once: a schedule's, not a person's. */
 export const SAID_ONCE = 40
 
 const string = (value: unknown): string => (typeof value === 'string' ? value : '')
 const wordsOf = (text: string): string => searchableText(personAsk(text.slice(0, 8_000)), 4_000)
-const startOf = (text: string): string => wordsOf(text).slice(0, 80).trim()
+const startOf = (text: string): string => wordsOf(text).slice(0, START).trim()
+const flat = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
 /** A conversation's turns, newest first, a page at a time as they are asked for. */
 export class Turns {
-  private readonly read: Turn[] = []
+  private readonly read: Row[] = []
   private before: number | undefined
   private isOver = false
   /** The turns from here on are older than every message dated so far. */
@@ -33,7 +47,7 @@ export class Turns {
   constructor(private readonly line: Pick<Daemon, 'request'>, private readonly session: string) {}
 
   /** The turn [index] back from the newest; null past the first, or where the computer keeps no index. */
-  async at(index: number): Promise<Turn | null> {
+  async at(index: number): Promise<Row | null> {
     while (index >= this.read.length && !this.isOver) await this.more()
     return this.read[index] ?? null
   }
@@ -50,7 +64,7 @@ export class Turns {
       const first = rows[0]?.turn
       if (page.hasMore !== true || typeof first !== 'number' || first === this.before) this.isOver = true
       else this.before = first
-      for (const { at, ask, answer, tools } of rows.reverse()) if (typeof at === 'number') this.read.push({ at, ask: string(ask), answer: string(answer), tools: string(tools) })
+      for (const { at, ask, answer, tools } of rows.reverse()) if (typeof at === 'number') this.read.push({ at, ask: string(ask), answer: string(answer), tools: string(tools), start: ask ? startOf(string(ask)) : '' })
     })().finally(() => { this.loading = null })
   }
   private loading: Promise<void> | null = null
@@ -62,23 +76,52 @@ export class Turns {
     return turns.reverse()
   }
 
-  /** When each prompt of [said] came, by its place there; nothing for one from before [until], or not found. Asked again
-   *  for what was said before [said], it goes on from there. */
+  /** When those of [said] came that the index tells of, by their place there: each prompt, and what begins a row further on
+   *  in a long turn. Nothing from before [until]. Asked again for what was said before [said], it goes on from there. */
   async datesOf(said: readonly Said[], until: number): Promise<Map<number, number>> {
-    const dates = new Map<number, number>()
-    for (let i = said.length - 1; i >= 0; i--) {
-      const start = said[i].prompt === undefined ? '' : startOf(said[i].prompt!)
-      if (!start) continue
-      for (let index = this.next; index < this.next + LOOKED_THROUGH; index++) {
-        const turn = await this.at(index)
-        if (!turn || turn.at < until) break
-        if (startOf(turn.ask) !== start) continue
-        dates.set(i, turn.at)
-        this.next = index + 1
-        break
-      }
+    const dates = new Map<number, number>(), starts = said.map(({ prompt }) => (prompt === undefined ? '' : startOf(prompt)))
+    let end = said.length
+    for (let i = end - 1; i >= 0; i--) {
+      const row = starts[i] ? await this.rowOf(starts[i], starts.slice(0, i), until) : null
+      if (row === null) continue
+      dates.set(i, this.read[row].at)
+      follow(said, i + 1, end, this.read.slice(this.next, row + 1).reverse(), dates)
+      this.next = row + 1
+      end = i
     }
+    // What a turn went on to say whose prompt was before [said].
+    const rows: Turn[] = []
+    for (let row = this.next; ; row++) {
+      const turn = await this.at(row)
+      if (!turn || turn.at < until || turn.ask) break
+      rows.unshift(turn)
+    }
+    follow(said, 0, end, [{ at: 0, ask: '', answer: '', tools: '' }, ...rows], dates)
     return dates
+  }
+
+  /** What is dated from here on was said before [time]. */
+  async startBefore(time: number): Promise<void> {
+    for (let turn = await this.at(this.next); turn && turn.at >= time; turn = await this.at(this.next)) this.next++
+  }
+
+  /** Whether the index has more from after [time], older than what was dated so far. */
+  async hasMore(time: number): Promise<boolean> {
+    const turn = await this.at(this.next)
+    return !!turn && turn.at >= time
+  }
+
+  /** The next row that began with [start]; not past one of [earlier], which came before it. */
+  private async rowOf(start: string, earlier: readonly string[], until: number): Promise<number | null> {
+    for (let row = this.next, passed = 0; passed <= PASSED; row++) {
+      const turn = await this.at(row)
+      if (!turn || turn.at < until) return null
+      if (!turn.start) continue
+      if (turn.start === start) return row
+      if (earlier.includes(turn.start)) return null
+      passed++
+    }
+    return null
   }
 
   /** When the person themselves last wrote, among the newest [most] turns; null for never. */
@@ -107,4 +150,49 @@ export class Turns {
     }
     return false
   }
+}
+
+/** Dates in [dates] what begins each of [rows] but the first, which [said] from [from] to [to] goes on in: rows hold a
+ *  turn's words and calls in their order, and split none. */
+function follow(said: readonly Said[], from: number, to: number, rows: readonly Turn[], dates: Map<number, number>): void {
+  if (rows.length < 2) return
+  const held = rows.map(({ at, answer, tools }) => ({ at, words: flat(answer), calls: tools.split('\n').map((call) => flat(call).slice(0, START)) }))
+  let row = 0, words = 0, calls = 0
+  for (let i = from; i < to; i++) {
+    const isCall = said[i].from === 'tool', start = flat(said[i].text).slice(0, START)
+    for (let on = row; on < held.length; on++) {
+      const isNext = on > row
+      if (isNext && !isCall && start.length < TELLING) break
+      const at = isCall ? held[on].calls.indexOf(start, isNext ? 0 : calls) : held[on].words.indexOf(start, isNext ? 0 : words)
+      if (at < 0) continue
+      if (isNext) { dates.set(i, held[on].at); row = on; words = calls = 0 }
+      if (isCall) calls = at + 1
+      else words = at + start.length
+      break
+    }
+  }
+}
+
+/**
+ * When each of [said] was written, oldest first: those in [known] at their time, and those between two spread evenly over
+ * the time between. What follows a turn's last known one follows at the pace of the rest, up to the next turn, as nothing
+ * says when a turn ended. [from]: all came after it. [to]: when the last came. [before]: all came before it.
+ */
+export function spread(said: ReadonlyArray<Pick<Said, 'prompt'>>, known: ReadonlyMap<number, number>, { from, to, before }: { from?: number; to?: number; before: number }): number[] {
+  const times: number[] = [], last = said.length - 1
+  const marks = [...known].sort(([a], [b]) => a - b)
+  if (to !== undefined && last >= 0 && !known.has(last)) marks.push([last, to])
+  // A prompt begins a turn, and how long the one before it had been over is not known.
+  const isOneTurn = (i: number): boolean => said[i].prompt === undefined || !known.has(i)
+  const paces = marks.flatMap(([i, at], k) => (k && isOneTurn(i) ? [(at - marks[k - 1][1]) / (i - marks[k - 1][0])] : [])).sort((a, b) => a - b)
+  const each = paces.length ? paces[paces.length >> 1] : EACH_MS
+  let i = -1, at = from ?? marks[0]?.[1] ?? before
+  for (const [next, time] of [...marks, [said.length, before] as const]) {
+    const end = Math.max(at, time), isSpread = next < said.length && isOneTurn(next)
+    for (let k = i + 1; k < next; k++) times.push(isSpread ? at + (end - at) * (k - i) / (next - i) : Math.min(end, at + each * (k - i)))
+    if (next < said.length) times.push(end)
+    i = next
+    at = end
+  }
+  return times
 }

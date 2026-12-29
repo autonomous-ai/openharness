@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefChange, Reader } from '../types.js'
 import { PACE, type Pace } from './computer.js'
-import { FakeComputer } from './fakeHarness.js'
+import { FakeComputer, type FakeAgent } from './fakeHarness.js'
 import { createReader, ownComputers, type Listed, type ReaderDeps } from './reader.js'
 
 const FAST: Pace = { ...PACE, look: 15, list: 40, soon: 1, settle: 10, retry: 5, most: 40, gone: 30 }
@@ -65,6 +65,11 @@ async function open(): Promise<Reader> {
 /** What is kept of an agent, a line each. */
 const kept = async (id: string): Promise<string[]> => (await reader!.read(id, { limit: 1_000 })).map(({ from, text }) => `${from}: ${text}`)
 const until = <T>(check: () => T | Promise<T>): Promise<T> => vi.waitFor(check, { timeout: 4_000, interval: 5 })
+/** How many seconds the time of each message is from when its line was written. */
+const offBy = async (agent: FakeAgent): Promise<number[]> => {
+  const written = agent.lines.map((line) => Date.parse(JSON.parse(line).timestamp))
+  return (await reader!.read(agent.id, { limit: 1_000 })).map(({ at }, i) => Math.abs(Date.parse(at) - written[i]) / 1_000)
+}
 const file = (machine: string, id: string): Array<Record<string, unknown>> => readFileSync(join(folder, 'events', machine, `${id}.jsonl`), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
 
 describe('this computer', () => {
@@ -86,19 +91,50 @@ describe('this computer', () => {
     expect(reader!.agent(agent.id)).toMatchObject({ last: numbers[3], person: numbers[2], answered: numbers[2] })
   })
 
-  it('gives each message the time it was written at, from the first read', async () => {
+  it('has the whole day, though the index lacks some prompts and has the same words further back', async () => {
+    const agent = here.agent('api'), said: string[] = []
+    for (let i = 0; i < 120; i++) {
+      here.prompt(agent, `ask ${i}`)
+      here.say(agent, `answer ${i}`, i % 3 === 0)
+      here.sentBack(agent, 'Ring the dial if you wait.')
+      here.say(agent, `I do not wait ${i}.`)
+      said.push(`person: ask ${i}`, `agent: answer ${i}`, 'harness: Continuing: Ring the dial if you wait.', `agent: I do not wait ${i}.`)
+    }
+    await open()
+    await until(async () => expect(await kept(agent.id)).toEqual(said))
+  })
+
+  it('has the whole of a day whose turns go on for hours', async () => {
     const agent = here.agent('api')
-    const first = here.now
+    here.turn(agent, 'one', 'first')
+    here.prompt(agent, 'a very long job')
+    for (let i = 0; i < 700; i++) here.call(agent, 'Bash', { command: `step ${i} ${'and so on '.repeat(28)}` })
+    here.say(agent, 'All done.')
+    here.turn(agent, 'thanks', 'Any time.')
+    await open()
+    await until(async () => expect(await kept(agent.id)).toHaveLength(2 + 702 + 2))
+    expect((await kept(agent.id)).slice(0, 3)).toEqual(['person: one', 'agent: first', 'person: a very long job'])
+  })
+
+  it('gives each message about the time it was written at, however long its turn was', async () => {
+    const agent = here.agent('api')
     here.turn(agent, 'one', 'first')
     here.now += 3_600_000
-    const second = here.now
-    here.turn(agent, 'two', 'second')
+    // Three quarters of an hour of one turn, a call every 15 s.
+    here.prompt(agent, 'a long job')
+    for (let i = 0; i < 180; i++) { here.now += 14_000; here.call(agent, 'Bash', { command: `step ${i} ${'and so on '.repeat(20)}` }) }
+    here.say(agent, 'All of it is done, and every step was checked.')
+    here.now += 3_600_000
+    here.prompt(agent, 'and the last bit')
+    here.now += 300_000
+    here.say(agent, 'That too.')
     await open()
-    await until(async () => expect(await reader!.read(agent.id)).toHaveLength(4))
-    const times = (await reader!.read(agent.id)).map(({ at }) => Date.parse(at))
-    // The day before the first turn read has the times of its turns; the newest message its own.
-    expect(times).toEqual([first, first, second, second + 1_000])
-    expect(reader!.agent(agent.id)!.personAt).toBe(new Date(second).toISOString())
+    await until(async () => expect(await kept(agent.id)).toHaveLength(2 + 182 + 2))
+    const off = await offBy(agent)
+    expect(Math.max(...off)).toBeLessThan(31)
+    // The newest turn's are its own, and so is when the person wrote.
+    expect(off.slice(-2)).toEqual([0, 0])
+    expect(reader!.agent(agent.id)!.personAt).toBe((await reader!.read(agent.id)).at(-2)!.at)
   })
 
   it('gives a prompt the time it came at, though it is read with what followed', async () => {

@@ -13,7 +13,7 @@ import { DIALOG_LINES } from '../../lib/dialogLines.js'
 import { errorKind } from '../../lib/log.js'
 import { engineName } from '../../messages/model.js'
 import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Log } from '../types.js'
-import { SAID_ONCE, Turns } from './dates.js'
+import { SAID_ONCE, spread, Turns } from './dates.js'
 import { questionIn, saidIn, saidInTurn, SCHEDULED, type Asked, type Said, type Standing } from './history.js'
 import { isFileName, KEPT_DAYS, type Kept, type KeptLine } from './kept.js'
 import { CONTEXT, holds, newAfter, type Mark } from './position.js'
@@ -23,6 +23,10 @@ export const DAY_MS = 86_400_000
 /** How far a turn's page is widened when what is kept is not in it, and how many pages are read for one agent. */
 const WIDE_PAGE = 400
 const PAGES_MAX = 60
+/** So many pages of a day on end that the index knows nothing of, and it is given up. */
+const BLIND_PAGES = 3
+/** What came since a read not longer ago than this lies near enough between then and now; past it the index is asked. */
+const NEAR_MS = 90_000
 /** The numbers left free before the first message kept of an agent, for the rest of its day (`readOlder`). */
 const NUMBERS_BEFORE = 10_000
 /** After so many turns back without its place, an agent's place is looked for by its words, more turns at once. */
@@ -91,15 +95,17 @@ interface Followed {
   mark: Mark | null
   /** Its last day before the turn that was read first is still to be read, back from this cursor. */
   older: Older | null
+  /** What of it was read so far, which outlives a line that falls. */
+  day: Day | null
   isReadingOlder: boolean
   /** Something may be new in it. */
   isDue: boolean
   isReading: boolean
   failures: number
-  /** What it holds anew was written after this (ms): when it was heard of since its last read, or, on a computer that is
-   *  looked at, when it was last seen with nothing new. */
+  /** All it had written by then (ms) was read. */
+  readAt: number | null
+  /** When it was first heard of since. */
   heardAt: number | null
-  quietAt: number | null
   /** The question open on its screen, as its computer told it. */
   onScreen: { id: string; asked: Asked } | null
   /** The one it stands at by its own history. */
@@ -123,8 +129,10 @@ interface Followed {
 /** What was read of a conversation: what is new in it, when that is known, and where it was read to. */
 interface Past { said: Said[]; dates: Map<number, number>; standing?: Standing; mark: Mark; isFirst?: true }
 
-/** `after`: its numbers begin past this one. */
-export interface Older { session: string; before: string; after: number }
+/** `before`, `until`: the cursor of the turn that was read first, and when that began. `after`: its numbers begin past
+ *  this one. */
+export interface Older { session: string; before: string; until: number; after: number }
+interface Day { said: Said[]; dates: Map<number, number>; cursor: string; limit: number; pages: number; blind: number; turns: Turns }
 
 /** What of an agent outlives a restart, beside its row in state.json. */
 export interface Resumed { agent: ChiefAgent; mark?: Mark; older?: Older }
@@ -178,6 +186,12 @@ export class Computer {
   }
 
   private get isHere(): boolean { return this.id === this.deps.where.machineId }
+
+  /** On the line there is now, for what goes on over several. */
+  private readonly ask: Daemon['request'] = async (...request) => {
+    if (!this.line) throw new AgentClientError('DISCONNECTED', 'off')
+    return this.line.request(...request)
+  }
 
   /** Agents known from before Chief started. */
   resume(known: readonly Resumed[]): void {
@@ -244,8 +258,8 @@ export class Computer {
   private lost(error: unknown, line: Daemon): void {
     if (line !== this.line && !this.watches.some((watch) => watch.line === line)) return
     this.dropLines()
-    // What is written until the line is back was not heard as it came.
-    for (const f of this.agents.values()) f.heardAt = f.quietAt = null
+    // What is written until the line is back is not heard as it comes.
+    for (const f of this.agents.values()) f.heardAt = null
     this.openAgain(error)
   }
 
@@ -375,7 +389,7 @@ export class Computer {
   private begin(id: string, agent?: ChiefAgent): Followed {
     const f: Followed = {
       agent: agent ?? { id, machine: this.id, machineName: this.name, name: '', engine: '', folder: '', state: 'idle', last: this.deps.kept.last(this.id, id), answered: 0, person: 0, personAt: '', at: '' },
-      frame: null, readTo: null, mark: null, older: null, isReadingOlder: false, isDue: false, isReading: false, failures: 0, heardAt: null, quietAt: null, onScreen: null, inHistory: null, waits: null, inspectedAt: 0, glanced: null, written: null, awaits: 0, isDated: false, told: {}, missingSince: null, retry: null,
+      frame: null, readTo: null, mark: null, older: null, day: null, isReadingOlder: false, isDue: false, isReading: false, failures: 0, readAt: null, heardAt: null, onScreen: null, inHistory: null, waits: null, inspectedAt: 0, glanced: null, written: null, awaits: 0, isDated: false, told: {}, missingSince: null, retry: null,
     }
     this.agents.set(id, f)
     return f
@@ -411,7 +425,7 @@ export class Computer {
     // One that could not be read has its own time to be tried again.
     if (!f.retry && (f.isDue || hasMoved && (f.readTo === null || agent.state !== 'working' || was !== agent.state))) this.read(f)
     else {
-      if (!hasMoved) f.quietAt = this.deps.now()
+      if (!hasMoved && f.readAt !== null) f.readAt = this.deps.now()
       this.tell(f, [])
       // What a restart cut short goes on.
       if (f.older) this.readBack(f)
@@ -603,7 +617,7 @@ export class Computer {
     const { line } = this
     if (f.isReadingOlder || !line) return
     f.isReadingOlder = true
-    this.deps.reads.run(this.rank(f, 'older'), () => this.readOlder(f, line)).catch((error: unknown) => {
+    this.deps.reads.run(this.rank(f, 'older'), () => this.readOlder(f)).catch((error: unknown) => {
       if (isLost(error)) this.lost(error, line)
       else this.deps.log(`[chief] listen: the day before was not read · ${errorKind(error)}`)
     }).finally(() => { f.isReadingOlder = false })
@@ -614,18 +628,19 @@ export class Computer {
     if (!frame) return
     // Between two conversations: nothing to read yet.
     if (frame.location !== 'cloud' && !frame.sessionId) { f.readTo = string(frame.updatedAt); this.tell(f, []); return }
-    const since = f.heardAt ?? f.quietAt
-    f.heardAt = f.quietAt = null
-    const past = frame.location === 'cloud' ? await this.cloudPast(f, frame, line) : await this.past(f, frame, line, since)
-    const { said, dates, standing, mark } = past
-    await this.settleAuthors(f, line, said)
+    const { heardAt } = f, startedAt = this.deps.now()
+    f.heardAt = null
+    const past = frame.location === 'cloud' ? await this.cloudPast(f, frame, line) : await this.past(f, frame, line)
+    const { said, standing, mark } = past
+    await this.settleAuthors(f, said)
     if (this.isClosed || this.agents.get(f.agent.id) !== f) return
     f.inHistory = standing?.asked ? { id: standing.id, asked: standing.asked } : null
     if (f.waits && !f.inHistory) {
       const words = f.waits.dialog || (standing ? `Allow this? ${standing.call}` : 'It waits on you.')
       f.onScreen = { id: `screen:${standing?.id ?? words}`, asked: { words, options: [], text: words } }
     }
-    const lines: Array<Omit<KeptLine, 'n'>> = this.timed(f, frame, said, dates, since)
+    const lines: Array<Omit<KeptLine, 'n'>> = this.timed(f, frame, past, heardAt)
+    if (past.isFirst && f.older) f.older.until = Date.parse(lines[0]?.at ?? '') || startedAt
     lines.push(...this.asides(f, frame, lines))
     const { agent } = f
     const messages = lines.length ? this.deps.kept.append(this.id, agent.id, lines, agent.last + (past.isFirst && f.older ? NUMBERS_BEFORE : 0)) : []
@@ -636,6 +651,7 @@ export class Computer {
     }
     if (agent.state !== 'working' && (messages.at(-1)?.from === 'agent' || messages.at(-1)?.from === 'harness')) f.awaits = 0
     f.mark = mark
+    f.readAt = startedAt
     f.readTo = string(frame.updatedAt)
     agent.at = f.readTo
     this.setState(f)
@@ -646,9 +662,9 @@ export class Computer {
    * What its conversation holds past what is kept, oldest first, a page at a time back from its end. The first time it is
    * the turn it is in alone, so every agent is known in seconds; the day before that comes after (`readOlder`).
    */
-  private async past(f: Followed, frame: Frame, line: Daemon, since: number | null): Promise<Past> {
+  private async past(f: Followed, frame: Frame, line: Daemon): Promise<Past> {
     const session = string(frame.sessionId), now = this.deps.now()
-    const kept = this.deps.kept.tail(this.id, f.agent.id, CONTEXT + 4), lastAt = Date.parse(kept.at(-1)?.at ?? '') || 0, turns = new Turns(line, session)
+    const kept = this.deps.kept.tail(this.id, f.agent.id, CONTEXT + 4), lastAt = f.readAt ?? (Date.parse(kept.at(-1)?.at ?? '') || 0), turns = new Turns(line, session)
     // Both are asked at once where both are needed: a first read, over the relay.
     if (!kept.length) turns.at(0).catch(() => {})
     const place = f.mark?.session === session ? f.mark : null
@@ -656,10 +672,10 @@ export class Computer {
     let said: Said[] = [], standing: Standing | undefined, mark: Mark = { session, cursor: '', taken: 0 }
     /** When its prompts came, by their place from the end. */
     const dated = new Map<number, number>()
-    /** Those from [at] on. What was heard as it came has its time; the rest is dated by its turns. */
+    /** Those from [at] on. When the last of them came its row says, so one alone needs no more. */
     const from = async (at: number): Promise<Past> => {
-      const fresh = said.slice(at), isHeard = since !== null || !fresh.some((one, i) => one.prompt !== undefined && i < fresh.length - 1)
-      return { said: fresh, dates: isHeard ? new Map() : await turns.datesOf(fresh, lastAt), standing, mark }
+      const fresh = said.slice(at)
+      return { said: fresh, dates: now - lastAt < NEAR_MS || fresh.length < 2 ? new Map() : await turns.datesOf(fresh, lastAt), standing, mark }
     }
     for (let pages = 1; ; pages++) {
       const page = await line.request('session_get', { sessionId: session, limit, ...(before ? { before } : {}) }, REQUEST_MS)
@@ -679,7 +695,7 @@ export class Computer {
       if (pages === 1) { standing = part.standing; mark = { session, cursor, taken: part.said.length } }
       said = [...part.said, ...said]
       if (!kept.length) {
-        f.older = isWhole || now - Date.parse(string(frame.updatedAt)) > DAY_MS ? null : { session, before: cursor, after: f.agent.last }
+        f.older = isWhole || now - Date.parse(string(frame.updatedAt)) > DAY_MS ? null : { session, before: cursor, until: now, after: f.agent.last }
         return { ...await from(0), isFirst: true }
       }
       if (place?.cursor === cursor) {
@@ -691,9 +707,8 @@ export class Computer {
       const at = newAfter(kept, said, isWhole)
       if (at !== null) return from(at)
       // Another conversation than the one that is kept: what of it came after that, its last turn at least.
-      const dates = await turns.datesOf(part.said, lastAt), first = part.said.findIndex((one) => one.prompt !== undefined)
-      for (const [i, when] of dates) dated.set(said.length - i, when)
-      if (isWhole || pages >= PAGES_MAX || first >= 0 && !dates.has(first)) {
+      for (const [i, when] of await turns.datesOf(part.said, lastAt)) dated.set(said.length - i, when)
+      if (isWhole || pages >= PAGES_MAX || !(await turns.hasMore(lastAt))) {
         const start = said.length - Math.max(...dated.keys(), Math.min(mark.taken, said.length))
         return { said: said.slice(start), dates: new Map([...dated].map(([back, when]) => [said.length - back - start, when])), standing, mark }
       }
@@ -703,36 +718,36 @@ export class Computer {
   }
 
   /** The last day of an agent that was read for the first time, up to the turn it was in then: written before that, and
-   *  told as what it is, no news. */
-  private async readOlder(f: Followed, line: Daemon): Promise<void> {
+   *  told as what it is, no news. A line that falls in it goes on, once it is back, where it was. */
+  private async readOlder(f: Followed): Promise<void> {
     if (!f.older) return
-    const { session, before } = f.older, { id } = f.agent, dayAgo = this.deps.now() - DAY_MS, turns = new Turns(line, session)
+    const { session, before, until, after } = f.older, { id } = f.agent, dayAgo = this.deps.now() - DAY_MS
+    const day = f.day ??= { said: [], dates: new Map(), cursor: before, limit: WIDE_PAGE, pages: 0, blind: 0, turns: new Turns({ request: this.ask }, session) }
+    const { turns } = day
     turns.reach(dayAgo).catch(() => {})
-    let said: Said[] = [], dates = new Map<number, number>(), cursor = before, limit = WIDE_PAGE
-    for (let pages = 0; pages < PAGES_MAX; pages++) {
-      const page = await line.request('session_get', { sessionId: session, limit, before: cursor }, REQUEST_MS)
-      if (page.error === TOO_LARGE && limit > 1) { limit = 1; continue }
+    await turns.startBefore(until)
+    while (day.pages < PAGES_MAX && day.blind < BLIND_PAGES) {
+      const page = await this.ask('session_get', { sessionId: session, limit: day.limit, before: day.cursor }, REQUEST_MS)
+      if (page.error === TOO_LARGE && day.limit > 1) { day.limit = 1; continue }
       if (page.error === TOO_LARGE || page.staleCursor) break
       if (typeof page.error === 'string') throw new AgentClientError(page.error, 'not read')
-      const part = saidIn(Array.isArray(page.events) ? page.events as HistoryEvent[] : [], this.deps.now()).said
-      const found = await turns.datesOf(part, dayAgo), first = part.findIndex((one) => one.prompt !== undefined)
-      dates = new Map([...found, ...[...dates].map(([i, at]) => [i + part.length, at] as const)])
-      said = [...part, ...said]
-      cursor = string(page.oldestCursor)
-      if (page.hasMore !== true || !cursor || first >= 0 && !found.has(first)) break
-      limit = WIDE_PAGE
+      const part = saidIn(Array.isArray(page.events) ? page.events as HistoryEvent[] : [], this.deps.now()).said, found = await turns.datesOf(part, dayAgo)
+      day.dates = new Map([...found, ...[...day.dates].map(([i, at]) => [i + part.length, at] as const)])
+      day.said = [...part, ...day.said]
+      day.cursor = string(page.oldestCursor)
+      day.limit = WIDE_PAGE
+      day.pages++
+      day.blind = found.size ? 0 : day.blind + 1
+      if (page.hasMore !== true || !day.cursor || !(await turns.hasMore(dayAgo))) break
     }
-    const start = Math.min(...dates.keys(), said.length), day = said.slice(start), { after } = f.older
-    await this.settleAuthors(f, line, day)
+    const start = Math.min(...day.dates.keys(), day.said.length), said = day.said.slice(start)
+    await this.settleAuthors(f, said)
     if (this.isClosed || this.agents.get(id) !== f) return
-    f.older = null
-    let at = 0
-    const lines = day.map(({ from, text, cut, program }, i) => {
-      at = Math.max(at, dates.get(i + start) ?? 0)
-      return { at: iso(at), from, text, ...(cut ? { cut } : {}), ...(program ? { program } : {}) }
-    })
+    f.older = f.day = null
+    const times = spread(said, new Map([...day.dates].map(([i, at]) => [i - start, at])), { before: until })
+    const lines = said.map(({ from, text, cut, program }, i) => ({ at: iso(times[i]), from, text, ...(cut ? { cut } : {}), ...(program ? { program } : {}) }))
     // What came first may be a schedule's, which only what was before it tells.
-    const older = this.deps.kept.prepend(this.id, id, lines, after, (line) => (line.from === 'person' && this.isScheduled(line, day) ? { ...line, from: 'other', program: true } : line))
+    const older = this.deps.kept.prepend(this.id, id, lines, after, (line) => (line.from === 'person' && this.isScheduled(line, said) ? { ...line, from: 'other', program: true } : line))
     this.recount(f)
     if (older.length) this.deps.changed({ agent: structuredClone(f.agent), messages: older.map(shared), ended: false, older: true })
     this.deps.moved()
@@ -774,16 +789,14 @@ export class Computer {
     return { said, dates, mark: { session, cursor: '', taken: typeof reply.total === 'number' ? reply.total : taken + messages.length } }
   }
 
-  /** Each with its time: the one it is known by, else the last one before it, and the newest what its row says. */
-  private timed(f: Followed, frame: Frame, said: readonly Said[], dates: ReadonlyMap<number, number>, since: number | null): Array<Omit<KeptLine, 'n'>> {
-    const now = this.deps.now(), newest = Date.parse(string(frame.updatedAt)) || now
-    let at = Math.max(Date.parse(this.deps.kept.tail(this.id, f.agent.id, 1)[0]?.at ?? '') || 0, since ?? 0)
-    // Nothing says when they were: not after their conversation last moved.
-    if (!at && !dates.has(0)) at = Math.min(...dates.values(), newest)
-    return said.map(({ from, text, cut, program, aside }, i) => {
-      at = Math.min(now, Math.max(at, dates.get(i) ?? 0, i === said.length - 1 ? newest : 0))
-      return { at: iso(at), from, text, ...(cut ? { cut } : {}), ...(program ? { program } : {}), ...(aside ? { aside } : {}) }
-    }).filter((line) => line.at >= iso(now - KEPT_DAYS * DAY_MS))
+  /** Each with its time (dates.ts `spread`): after what was read and kept before, a prompt that was heard of when it was,
+   *  and the newest when its row last moved. */
+  private timed(f: Followed, frame: Frame, { said, dates }: Past, heardAt: number | null): Array<Omit<KeptLine, 'n'>> {
+    const now = this.deps.now(), from = Math.max(Date.parse(this.deps.kept.tail(this.id, f.agent.id, 1)[0]?.at ?? '') || 0, f.readAt ?? 0)
+    if (heardAt !== null && said[0]?.prompt !== undefined && !dates.has(0)) dates.set(0, heardAt)
+    const times = spread(said, dates, { ...(from ? { from } : {}), to: Math.min(now, Date.parse(string(frame.updatedAt)) || now), before: now })
+    return said.map(({ from, text, cut, program, aside }, i) => ({ at: iso(Math.min(now, times[i])), from, text, ...(cut ? { cut } : {}), ...(program ? { program } : {}), ...(aside ? { aside } : {}) }))
+      .filter((line) => line.at >= iso(now - KEPT_DAYS * DAY_MS))
   }
 
   /** What stands on its screen or its row and in no history: a permission it asks, a sign-in only the person can do. */
@@ -803,27 +816,27 @@ export class Computer {
    * says again word for word what a call of the agent's own set or what came before, and a program's (`harness reply`,
    * a harness a program owns). And a question may be answered by another agent's keys (`harness keys`).
    */
-  private async settleAuthors(f: Followed, line: Daemon, said: Said[]): Promise<void> {
+  private async settleAuthors(f: Followed, said: Said[]): Promise<void> {
     const notTheirs = (one: Said): void => { one.from = 'other'; one.program = true }
     const { id } = f.agent
     if (this.isHere && this.deps.roster.isProgram(id)) { for (const one of said) if (one.from === 'person') notTheirs(one); return }
     for (const one of said) {
       if (one.from !== 'person' || one.prompt === undefined) continue
-      if (this.isScheduled(one, said) || this.isScheduledIn(id, one) || !f.agent.last && await new Turns(line, string(f.frame?.sessionId)).saysAgain(one.prompt, 1)) notTheirs(one)
+      if (this.isScheduled(one, said) || this.isScheduledIn(id, one) || !f.agent.last && await new Turns({ request: this.ask }, string(f.frame?.sessionId)).saysAgain(one.prompt, 1)) notTheirs(one)
     }
     if (said.some((one) => one.from === 'person' && one.prompt !== undefined)) {
-      const replies = await this.messages(line, { tabId: 'replied', limit: 50 })
+      const replies = await this.messages({ tabId: 'replied', limit: 50 })
       const words = new Set(replies.filter((row) => isTo(row, id)).map((row) => oneLine(string(row.text))))
       for (const one of said) if (one.from === 'person' && one.prompt !== undefined && words.has(oneLine(one.prompt))) notTheirs(one)
     }
     if (said.some((one) => one.answers)) {
-      const keys = (await this.messages(line, { limit: 200 })).filter((row) => row.keys && isTo(row, id) && this.deps.now() - Number(row.at) < 10 * 60_000)
+      const keys = (await this.messages({ limit: 200 })).filter((row) => row.keys && isTo(row, id) && this.deps.now() - Number(row.at) < 10 * 60_000)
       if (keys.length) for (const one of said) if (one.answers) { one.from = 'other' }
     }
   }
 
-  private async messages(line: Daemon, ask: Record<string, unknown>): Promise<Array<Record<string, unknown>>> {
-    const reply = await line.request('agent_messages', { action: 'history', ...ask }, REQUEST_MS)
+  private async messages(ask: Record<string, unknown>): Promise<Array<Record<string, unknown>>> {
+    const reply = await this.ask('agent_messages', { action: 'history', ...ask }, REQUEST_MS)
     return Array.isArray(reply.messages) ? reply.messages as Array<Record<string, unknown>> : []
   }
 

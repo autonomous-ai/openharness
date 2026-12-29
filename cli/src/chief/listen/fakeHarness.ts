@@ -65,6 +65,12 @@ export class FakeComputer {
     agent.row.activity = { state: 'working' }
   }
 
+  /** A Stop hook sends the agent back to work with [words]: a prompt in its history, and in the index only when the turn
+   *  had ended by its own words. */
+  sentBack(agent: FakeAgent, words: string): void {
+    this.write(agent, { type: 'attachment', attachment: { type: 'hook_additional_context', hookEvent: 'Stop', content: [words] } })
+  }
+
   /** One a schedule of the agent's own fires, which its history does not mark. */
   scheduled(agent: FakeAgent, text: string): void { this.prompt(agent, text, { isMeta: true, promptSource: 'system', origin: undefined }) }
 
