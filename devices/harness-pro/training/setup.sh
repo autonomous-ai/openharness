@@ -20,14 +20,13 @@ case "$(uname -s)-$(uname -m)" in
 esac
 
 umask 077
-mkdir -p home/bin
-export UV_NO_CACHE=1 UV_NO_CONFIG=1 UV_PYTHON_PREFERENCE=only-managed UV_PYTHON_INSTALL_DIR="$PWD/home/python" UV_PROJECT_ENVIRONMENT="$PWD/home/venv" TMPDIR="$PWD/home"
+mkdir -p home/bin home/tmp
+export UV_NO_CACHE=1 UV_NO_CONFIG=1 UV_PYTHON_PREFERENCE=only-managed UV_PYTHON_INSTALL_DIR="$PWD/home/python" UV_PROJECT_ENVIRONMENT="$PWD/home/venv" TMPDIR="$PWD/home/tmp"
 
 if [ "$(home/bin/uv --version 2>/dev/null | cut -d' ' -f2)" != "$UV" ]; then
-  curl -fsSL --retry 3 -o home/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/$UV/uv-$system.tar.gz"
-  echo "$sum  home/uv.tar.gz" | $check -c - >/dev/null || stop "uv is not the one this was written for"
-  tar -xzf home/uv.tar.gz -C home/bin --strip-components 1
-  rm home/uv.tar.gz
+  curl -fsSL --retry 3 -o home/tmp/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/$UV/uv-$system.tar.gz"
+  echo "$sum  home/tmp/uv.tar.gz" | $check -c - >/dev/null || stop "uv is not the one this was written for"
+  tar -xzf home/tmp/uv.tar.gz -C home/bin --strip-components 1
 fi
 
 # Every version is in uv.lock, with its checksum.
@@ -35,3 +34,4 @@ home/bin/uv sync --frozen --no-dev
 home/venv/bin/python -m unittest
 # The model this computer trains, by its revision; and that the card can work with it.
 HF_HUB_OFFLINE=0 home/venv/bin/python model.py
+rm -r home/tmp
