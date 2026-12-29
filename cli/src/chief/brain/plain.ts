@@ -1,0 +1,296 @@
+/**
+ * What they say so plainly that no model is needed for it: an order for an agent that they name, and whether one was done. The
+ * model's first word can take five seconds, and twice in one morning an order was lost to that (2026-12-29).
+ *
+ * An order found here goes out with nobody asking back, so what is not sure is none, and the model has it: whom it is for, half
+ * a sentence, a condition that only they can know, a thought, what they told already or do not want told.
+ */
+import type { ChiefAgent, ChiefState } from '../types.js'
+import { content, plain, saysBye, saysThanks, tongueOf, type Tongue } from './heard.js'
+import { mentioned, NAMED, named } from './names.js'
+import { arrivedSaid, sayable, sentences } from './speech.js'
+
+export interface Order {
+  /** Whom it is for, by id. */
+  agents: string[]
+  /** Their own words, turned to speak to it: "Stop until tomorrow." */
+  message: string
+  /** What they asked or ordered besides, whole. */
+  besides?: string
+}
+
+const either = (words: string): string => `(?:${words})`
+/** One of [words] stands in a text, as a word of its own. */
+const has = (words: string): RegExp => new RegExp(`(?<![\\p{L}\\p{M}'])${either(words)}(?![\\p{L}\\p{M}'])`, 'iu')
+const starts = (words: string): RegExp => new RegExp(`^${either(words)}(?![\\p{L}\\p{M}'])`, 'iu')
+const ends = (words: string): RegExp => new RegExp(`(?<![\\p{L}\\p{M}'])${either(words)}$`, 'iu')
+const set = (words: string): ReadonlySet<string> => new Set(words.split(' '))
+
+const HESITATES = /(?<![\p{L}\p{M}'])(?:u+h+|u+m+|e+r+m*|h+m+|ừm+|ờm*|ơ+)(?![\p{L}\p{M}'])[,.…]*/giu
+const clean = (heard: string): string => heard.normalize('NFC').replace(/[‘’]/g, '\'').replace(/[“”]/g, '"').replace(HESITATES, ' ').replace(/\s+/g, ' ').trim()
+
+// ── The order: who says it ────────────────────────────────────────────────────────────────────────────
+
+/** Said before an order, and no part of it. A yes or a no is none of these: it may answer what Chief had asked. */
+const LEAD = new RegExp(`^(?:${either([
+  'ok|okay|oke|hey|hi|so|well|and|then|alright|all right|right|please|chief|now|also|just|good|great|thanks|thank you|let\'s|let us', '(?:no,? )?i said(?: to)?', 'i (?:want|need|would like) (?:you )?to(?= (?:tell|ask|have|get|let|remind))|i\'d like (?:you )?to(?= (?:tell|ask|have|get|let|remind))', 'go(?: ahead)? and',
+  'à|này|nè|rồi|vậy|vậy thì|thì|thế|giờ|bây giờ|em ơi|ơi|em|làm ơn|phiền em|giúp anh|nhờ em|hãy|cứ',
+].join('|'))}[,.!:]? )+`, 'iu')
+const ASKED_KINDLY = /^(?:can|could|would|will) you (?:please |just )*/iu
+
+/** How an order for an agent begins, and what may follow its name. */
+const HEADS: Array<[RegExp, Way]> = [
+  [/^(?:tell|message|notify|text|remind) /iu, 'tell'], [/^(?:ask|get|order|instruct) /iu, 'to'], [/^(?:have|make) /iu, 'do'], [/^let /iu, 'let'],
+  [/^(?:i (?:want|need|would like)|i'd like) /iu, 'to'], [/^i (?:don't|do not) want /iu, 'not'],
+  [/^(?:bảo|kêu|nhờ|dặn|yêu cầu|(?:nhắn|nói|báo)(?: cho| với| tin cho)?) /iu, 'bảo'], [/^cho /iu, 'cho'], [/^(?:anh|chị|tôi|mình) (?:muốn|cần) /iu, 'bảo'], [/^(?:anh|chị|tôi|mình) không muốn /iu, 'không'],
+]
+type Way = 'tell' | 'to' | 'do' | 'let' | 'not' | 'bảo' | 'cho' | 'không'
+
+interface Word { text: string; from: number; to: number }
+const wordsOf = (text: string): Word[] => [...text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)].map((one) => ({ text: one[0].toLowerCase(), from: one.index, to: one.index + one[0].length }))
+/** Around a name, and no part of it. */
+const BESIDE = set('the my our that this both con thằng đứa bên cái cả'), AFTER = set('agent one guy session harness bot thread team')
+const NAME_WORDS = 9
+
+/** Those named at the start of [text], each of them for sure, and what comes after. Undefined: somebody is not. */
+function namesAt(text: string, agents: ChiefAgent[]): { ids: string[]; rest: string } | undefined {
+  const words = wordsOf(text), ids: string[] = []
+  for (let at = 0; ;) {
+    while (words[at] && BESIDE.has(words[at].text)) at++
+    const next = words.slice(at, at + NAME_WORDS).map((word) => word.text).join(' ')
+    // After "tell" a name stands, so one that sounds like it counts.
+    const { one, either: alike } = named(agents, `tell ${next}`), isNext = (heard: string): boolean => `${next} `.startsWith(`${heard} `)
+    if (alike.some(([first]) => isNext(first.heard))) return undefined
+    const found = one.filter(({ heard }) => isNext(heard)).sort((a, b) => b.score - a.score || b.heard.length - a.heard.length)[0]
+    if (!found) return undefined
+    if (!ids.includes(found.agent.id)) ids.push(found.agent.id)
+    at += found.heard.split(' ').length
+    while (words[at] && AFTER.has(words[at].text)) at++
+    if (!words[at]) return { ids, rest: '' }
+    // "Site's owner" is another.
+    if (words[at].text === 's') return undefined
+    const between = text.slice(words[at - 1].to, words[at].from)
+    if (/^(?:and|plus|và|với|cùng)$/.test(words[at].text)) { at++; continue }
+    // "Site, Docs and Shop": after a comma another may come, or what they are to do.
+    if (/,/.test(between) && namesAt(text.slice(words[at].from), agents)) continue
+    return { ids, rest: text.slice(words[at].from) }
+  }
+}
+
+// ── The order: what of it is for the agent ────────────────────────────────────────────────────────────
+
+const WHERE = 'the|it|that|this|there|they|we|he|she|my|our|any|anything|everything|all|i|you'
+/** A question for Chief, after "and". */
+const ASKS_NEXT = starts(`(?:next(?: one| please)?|the next one)$|(?:what|who|anything) else|(?:is|are|was|were|does|did|has|have|do|can|could|will|would|should) (?:${WHERE})|(?:what|how|when|where|who|why|which)(?:'s| is| are| was| were| did| do| does| has| have| will| about| many| much)`)
+const IS_OF = /^(?:is|are|was|were|does|did|has|have|how is|how are|how's|what about|how about) (.+)$/iu
+const ASKS_VI = ends('chưa|không|sao rồi|thế nào(?: rồi)?|gì|đâu|sao|bao nhiêu|mấy giờ|hả|vậy|à|nhỉ|chứ|nào|được không')
+
+/** Where in [text] something else begins that they want: a question to Chief, or an order for another. -1: nowhere. null: it may,
+ *  and nobody can tell from this. */
+function besidesAt(text: string, agents: ChiefAgent[]): number | null {
+  const bye = /[, ]+(?:and )?(?:that's (?:all|it)|that is all|that will be all|bye|goodbye|good night|see you(?: later| tomorrow)?|thế thôi|vậy thôi|thế là hết)$/iu.exec(text)
+  if (bye) return bye.index + /^[, ]+(?:and )?/iu.exec(bye[0])![0].length
+  for (const { index, 0: joint, 1: comma = '' } of text.matchAll(/([,;])? (?:(?:oh )?and also|(?:oh )?and then|(?:oh )?and|also|but|then|còn|rồi|và|với lại|nhưng) |[,;] /giu)) {
+    const at = index + joint.length, next = text.slice(at)
+    const isOrder = HEADS.some(([head, way]) => way !== 'not' && way !== 'không' && head.test(next) && namesAt(next.replace(head, ''), agents) !== undefined)
+    const of = IS_OF.exec(next)?.[1]
+    if (isOrder || ASKS_NEXT.test(next) || (of && namesAt(of, agents))) return has('what|which|who|how|where').test(text.slice(0, index)) ? null : at
+    // "Stop and Site too" is for both, and "wait for Mail and Docs" is not.
+    const also = namesAt(next.replace(/^(?:also|the same for|same for) /iu, ''), agents)
+    if (also && /^(?:too|also|as well|then)?$/iu.test(also.rest) && !mentioned(agents, text.slice(0, index)).some(({ heard, score }) => score >= NAMED && plain(text.slice(0, index)).endsWith(heard))) return null
+    // "Site to stop and Docs to wait"; "check it and tell me", which either may be meant to do.
+    if (starts('(?:tell|show|give|read|let) (?:me|us)|i (?:want|need|would like)|i\'d like|(?:báo|nói|nhắn|kể|cho)(?: lại)?(?: cho)? (?:anh|chị|tôi|mình)').test(next) || starts('(?:not )?to|should|can|must|needs to|has to').test(namesAt(next, agents)?.rest ?? '')) return null
+    if (tongueOf(next) === 'vi' && ASKS_VI.test(next)) return comma || /[,;]|còn/u.test(joint) ? at : null
+    // "Còn Docs thì làm tiếp" is for Docs.
+    if (/còn/iu.test(joint) && namesAt(next, agents)) return null
+  }
+  return -1
+}
+
+/** They took it back, or are not sure of it. */
+const TAKEN_BACK = has('no wait|wait no|actually|i mean|i meant|sorry|scratch that|never ?mind|forget (?:it|that)|on second thought|maybe|perhaps|i think|i guess|not sure|probably|no no|no (?:tell|ask)|hold on|strike that|or'
+  + '|(?<!(?:send|make|do|with|has|have|had|is|are|was|were|there|and|but|add|use|leave|show|take|want|wants|need|needs|get|give|write|allow|say|says|in|at|by|for|of|means|so) )no(?! (?:more|longer|one)(?= |$)) \\p{L}+|không (?:thứ|mai|ngày|hôm|tuần|tối|sáng|chiều|\\d+)'
+  + '|à không|không phải|ý (?:anh|em|chị|tôi|mình)(?: là)?|nhầm|thôi khỏi|hay|hay là|hoặc|hoặc là|có lẽ|chắc|chắc là|hình như|(?<!^)khoan|quên đi|thôi không|không (?:bảo|nhắn)')
+/** Words about the talk, or to Chief: an agent has heard nothing of it. */
+const OF_THE_TALK = has('you|your|yours|you\'re|(?:that|this|these|those|which|another|the (?:first|second|third|fourth|last|other|same|next|previous|former|latter)) ones?|the (?:first|second|third|last|other|same)(?: (?:option|way|choice|idea))?(?= |$)(?! \\p{L})|the same|the other (?:one|option|way)|do (?:that|this|so)'
+  + '|(?:what|as|like|how) (?:i|we|he|she|they) (?:said|say|told|want|wanted|asked|meant|suggested|decided|think|discussed|agreed)|em|chief|cái (?:đó|này|kia|ấy|thứ \\p{L}+|đầu|đầu tiên|cuối)|như (?:vậy|thế|anh|chị|mình)|giống (?:vậy|thế)|phương án|lựa chọn|theo ý')
+const POINTS = ends('that|this|those|these|(?<!say )so|whatever|next|same for \\p{L}+|vậy|thế|(?:việc|điều|vụ|chuyện|làm) (?:đó|này|kia)')
+/** A condition, and those of them that an agent can see for itself. To wait for a word of theirs is one it can keep. */
+const CONDITION = has('if|unless|when|whenever|in case|as long as|provided|assuming|whether|(?<!at )once(?! more| again| and for all)|as soon as|(?<!a )while|depending|nếu|trừ khi|trừ phi|khi nào|lúc nào|miễn là|hễ|một khi|khi|lúc(?! (?:\\d|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|mấy|sáng|trưa|chiều|tối))')
+const SEEN = new RegExp([
+  '\\b(?:when|once|as soon as) (?:it|this|that|they|everything|all|the \\p{L}+)(?:\'s| is| are|\'re| has| have)?(?: all)? (?:done|finished|ready|over|complete|completed|green|passed|passes|pass|finish|finishes|ends?)(?![\\p{L}])', '(?:khi|sau khi)(?: làm| chạy)? xong(?! việc của)',
+  '\\b(?:check|see|find out|figure out|test|look) (?:if|whether)(?![\\p{L}])', '^(?:wait|stop|hold|pause|stay|keep|rest|don\'t|do not)(?![\\p{L}\']).* (?:until|till) (?!you)', '^(?:chờ|đợi|dừng|ngưng|nghỉ|giữ|đừng|tạm).* (?:tới|đến) (?:khi|lúc)(?! em)',
+].join('|'), 'giu')
+const WAITS_FOR = /\b(?:until|till) (?:i|we|he|she|they|it|docs)\b/iu
+/** Half a sentence: more was to come. */
+const CUT_OFF = ends('say|tell|to|the|a|an|and|but|of|with|for|from|at|if|as|my|his|her|our|their|its|is|are|was|be|not|don\'t|do|does|very|than|because|until|till|into|about|when|và|với|của|là|thì|mà|để|nhưng|nếu|khi|vì|cho|rồi|bị|đang|sẽ|tới|đến')
+const NICETIES = new RegExp(`(?:(?:^|[, ]+)${either('please|thanks|thank you|(?:cảm|cám) ơn(?: (?:em|nhiều))?|okay|ok|chief|then|will you|would you|can you|could you|nhé|nha|nghe|ạ|em|em ơi|(?:giùm|giúp|dùm|hộ)(?: (?:anh|chị|tôi|mình))?|cho (?:anh|chị|tôi|mình) với')})+[.!]*$`, 'iu')
+
+const NO_VERB = set('the a an my our his her their its it i we he she they what when where who how why which that this these those yes no yeah about of from in on at for with everything something anything nothing more all one two three')
+const VERBS = set('stop wait hold pause start restart resume continue go keep carry finish complete end close open run rerun build rebuild test check recheck verify fix repair change update upgrade use try make write rewrite read send resend ship merge push pull commit deploy publish post release launch roll revert undo redo delete remove drop clean clear add '
+  + 'create move copy rename replace set reset turn switch put take leave look find search show give get bring call answer reply respond wrap slow speed hurry rest sleep quit cancel skip ignore remember save download upload install print order buy pay review refactor split join link cut shorten translate draft design draw play record watch follow focus work '
+  + 'prepare plan schedule postpone delay double increase decrease lower raise limit block allow disable enable explain describe summarize list count measure compare pick choose stay avoid')
+const FORBIDS = starts('don\'t|do not|never|no more|not (?:now|yet|today)')
+/** What may be let: "let Site look bad" is no order. */
+const LET = starts('go on|go ahead|continue|carry on|keep going|run|finish|start|stop|wait|rest|sleep|ship it|do it')
+const CHO = starts('dừng|ngưng|nghỉ|tạm|chạy|làm tiếp|tiếp tục|bắt đầu|chờ|đợi|đăng')
+const TELLS = has('is|are|was|were|am|has|have|had|can|can\'t|cannot|could|couldn\'t|will|won\'t|would|wouldn\'t|should|shouldn\'t|must|mustn\'t|may|might|do|does|don\'t|doesn\'t|did|didn\'t|isn\'t|aren\'t|wasn\'t|need|needs|want|wants|prefer|like|likes|love|hate|know|see|saw|found|said|look|looks|work|works|ship|launch|start|starts|stop|stops|go|goes|come|comes|get|gets|cost|costs|take|takes|leave|leaves|\\p{L}{2,}ed'
+  + '|it\'s|that\'s|there\'s|i\'m|we\'re|they\'re|he\'s|she\'s|i\'ll|we\'ll|it\'ll|they\'ll')
+/** "It can go on", of the agent itself. "It should be blue" is of what it makes. */
+const OF_ITSELF = /(?<=^| (?:and|but|so|that) )(?:it|he|she|they) (can|may|should|must|has to|have to|needs to|need to|can't|cannot|can not|shouldn't|should not|must not|mustn't|doesn't have to|does not have to|doesn't need to|does not need to|don't have to|do not have to) (?!(?:be|have|look|work|say|cost|fit|show|match|read)\b)/giu
+const toYou = (text: string): string => text.replace(OF_ITSELF, (_, modal: string) => `you ${modal.toLowerCase().replace(/^has/, 'have').replace(/^needs/, 'need').replace(/^doesn't/, 'don\'t').replace(/^does not/, 'do not')} `)
+/** "And not to start again", after another "to". */
+const inside = (text: string): string => text.replace(/(?<= (?:and|but) )not to (?=\p{L})/giu, 'do not ').replace(/(?<= (?:and|but|then) )to (?=\p{L})/giu, '')
+
+/** One question more, with no "and" before it: "stop is the page live", "stop what's next". */
+const RUNS_ON = new RegExp(`^(?!.*(?<![\\p{L}])(?:what|who|how|where|which|why|that|because|sure|if|whether)(?![\\p{L}])).* (?:is|are|was|were|does|did|has|can|could|will|would|should|do) (?:the|it|that|this|there|they|we|he|she|my|our|i|any)(?![\\p{L}])|^(?:stop|wait|pause|hold|continue|go on|start|finish|hurry|rest)(?: \\p{L}+){0,3} (?:what|how|who|why|when|where|which)(?:'s| is| are| did| do| does| has)(?![\\p{L}])`, 'iu')
+
+/** What is said to the agent, from what came after its name. Undefined: that is no order. */
+function turned(rest: string, way: Way): string | undefined {
+  if (way === 'bảo' || way === 'cho' || way === 'không') {
+    const said = rest.replace(/^(?:(?:biết|là|rằng|nó|thì|hãy)[,:]? )+/iu, '')
+    if (starts('về|của|khi nào|bao giờ|gì|sao|ai|đâu|là|ừ|(?:không|có|được|ok|okay|oke|rồi|biết)$').test(said) || (way === 'cho' && !CHO.test(said))) return undefined
+    return way === 'không' ? `không ${said}` : said
+  }
+  // "Not to wait for Docs and to go on": how far the "not" goes is theirs to say.
+  if (/^(?:to )?(?:not|never) .* and to /iu.test(rest)) return undefined
+  const not = /^(?:not to|to not|to never|never to) (?:please )?(.+)$/iu.exec(rest), to = /^to (?:please |just )*(.+)$/iu.exec(rest)?.[1]
+  if (not) return `${/never/i.test(rest.slice(0, 9)) ? 'never' : 'do not'} ${not[1]}`
+  if (to) return NO_VERB.has(wordsOf(to)[0]?.text ?? 'the') ? undefined : way === 'not' ? `don't ${to}` : inside(to)
+  const first = wordsOf(rest)[0]?.text ?? ''
+  if (way === 'do') return VERBS.has(first) ? rest : undefined
+  if (way === 'let' && !/^know /iu.test(rest)) return LET.test(rest) ? rest : undefined
+  if (way !== 'tell' && way !== 'let') return undefined
+  const clause = rest.replace(/^(?:know )?(?:that )?/iu, '')
+  if (way === 'tell' && clause === rest && (VERBS.has(first) || FORBIDS.test(rest))) return rest
+  return !starts('about|of|off|what|how|why|who|where|which|when|yes|no|yeah|nope|ok|okay|something|everything|anything|nothing$|more|with|for|at|in|on|by|from|to|plus|and|not|than|like|as').test(clause) && wordsOf(clause).length > 2 && TELLS.test(clause) ? toYou(clause) : undefined
+}
+
+const NOTS = /(?<![\p{L}\p{M}])(?:not|no|never|nobody|nothing|none|without|nor|neither|\p{L}+n't|cannot|đừng|không|chưa|khỏi|chẳng|chả)(?![\p{L}\p{M}])/giu
+/** Each "not" of [heard], and "don't" for any with an n't in it. */
+const nots = (text: string): string[] => (text.match(NOTS) ?? []).map((word) => word.toLowerCase().replace(/^\p{L}+n't$/u, 'not').replace('cannot', 'not')).sort()
+const LONGEST = 60
+
+/** The order in [heard] that code can carry out as it is, or nothing. [agents]: all there are. */
+export function order(heard: string, agents: ChiefAgent[]): Order | undefined {
+  const all = clean(heard), led = all.replace(LEAD, ''), asked = led.replace(ASKED_KINDLY, ''), isAsked = asked !== led
+  const [head, begun] = HEADS.find(([one]) => one.test(asked)) ?? []
+  if (!head || !begun) return undefined
+  const whom = namesAt(asked.replace(head, ''), agents)
+  if (!whom?.rest) return undefined
+  // "Tell Site dừng lại".
+  const way = (begun === 'tell' || begun === 'to') && tongueOf(whom.rest) === 'vi' ? 'bảo' : begun
+  // A pause of theirs is a full stop to a transcriber: "Tell Site to stop. Until tomorrow."
+  const [first = '', ...others] = sentences(whom.rest.replace(/[.…]+ (until|till|and|but|because|so|then|with|without|for|by|before|after|tới|đến|cho tới|vì|nhưng|rồi|và) /giu, (_, word: string) => ` ${word.toLowerCase()} `)), next = others.join(' ')
+  const at = besidesAt(first, agents)
+  if (at === null) return undefined
+  const besides = [at < 0 ? '' : first.slice(at), next && !saysThanks(next) ? next : ''].filter(Boolean).join(' ')
+  // What comes after it is for Chief when it asks, or orders something else. Else it may be more of the order.
+  if (next && besides.endsWith(next) && at < 0 && !saysBye(next) && !/\?\s*$/.test(next) && !ASKS_VI.test(plain(next)) && !ASKS_NEXT.test(next) && order(next, agents) === undefined) return undefined
+  const own = (at < 0 ? first : first.slice(0, at).replace(/[,;]? (?:(?:oh )?and also|(?:oh )?and then|(?:oh )?and|also|but|then|còn|rồi|và|với lại|nhưng) $|[,; ]+$/iu, ''))
+  if (/\?\s*$/.test(own) && !isAsked) return undefined
+  const bare = own.replace(/[.!?…\s]+$/, '').replace(NICETIES, '').trim(), message = turned(bare, way)
+  if (!message || TAKEN_BACK.test(bare) || OF_THE_TALK.test(bare) || POINTS.test(message) || CUT_OFF.test(/^(?:là|rằng|biết) /iu.test(whom.rest) ? message.replace(/ rồi$/iu, '') : message) || (ASKS_VI.test(message) && !/^(?:đừng|không|khỏi|chưa) .* gì$/iu.test(message)) || wordsOf(message).length > LONGEST) return undefined
+  if ((way !== 'tell' || VERBS.has(wordsOf(message)[0].text)) && RUNS_ON.test(message)) return undefined
+  // "Bảo Site Docs dừng": both, or that of the one to the other.
+  if (way === 'bảo' && !/^(?:là|rằng|biết) /iu.test(whom.rest) && namesAt(message, agents)) return undefined
+  if (CONDITION.test(message.replace(SEEN, ' ')) || (WAITS_FOR.test(message) && !message.match(SEEN))) return undefined
+  if (nots(all).join() !== nots(`${/^no,? i said/iu.test(all) ? 'no ' : ''}${message} ${besides}`).join()) return undefined
+  return { agents: whom.ids, message: `${message.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase())}.`, ...(besides && { besides }) }
+}
+
+// ── Whether it was done ───────────────────────────────────────────────────────────────────────────────
+
+/** Words of theirs that went to an agent. */
+export interface SentTo { agent: string; at: string; words: string; ok: boolean; held?: boolean }
+
+const whole = (words: string): RegExp => new RegExp(`^${either(words)}$`, 'u')
+const IT = '(?:it|they|he|she|them|him|her)', NÓ = '(?:nó|tụi nó|bọn nó|bên đó|đứa đó|con đó)'
+const YET = '(?: (?:yet|already|now|then|right|by now|so far|back))*', CHƯA = '(?:chưa|không|rồi hả|rồi à|rồi phải không|rồi đúng không|hả)'
+/** They ask whether it has their words, or what it wrote. */
+const HAS_IT = whole([
+  `(?:does|do|did|has|have) ${IT} (?:have|get|got|gotten|receive|received|hear|heard|know|see|seen|read|understand|understood)(?: (?:it|that|this|them|me|about it|(?:the|my) (?:message|order|words|note)))?${YET}`, `did (?:it|that|this|(?:the|my) (?:message|order|note)) (?:get|go|come|make it)(?: (?:through|there|over))*(?: to ${IT})?${YET}`, `${IT} (?:has|got) it right`,
+  `(?:was|were|has|have|is) ${IT} (?:been )?told(?: (?:it|that|about it))?${YET}`, `(?:has|have|did|does) ${IT} (?:answer|answered|reply|replied|respond|responded|react|reacted|write|written|say|said|come|got|get)(?: (?:anything|something|back|to (?:me|it|that)|about it))*${YET}`,
+  `(?:(?:is|was) there |do we have |(?:(?:did|have) you )?(?:get|got|hear|heard) )?(?:(?:(?:any|an|a|no) (?:answer|reply|response|word|news|reaction)|anything|something|nothing|back)${YET} )?from ${IT}${YET}`, `what (?:did|does|has|is) ${IT} (?:say|said|saying|answer|answered|reply|replied|write|written)(?: (?:to (?:me|it|that)|about it))?${YET}`,
+  `${NÓ} (?:đã |có )?(?:nhận|nhận được|biết|nghe|nghe được|hiểu|thấy|đọc)(?: (?:tin|được|nó|tin nhắn|cái đó|chuyện đó))* ${CHƯA}`, `(?:${NÓ} (?:đã |có )?(?:nhắn|viết|nói|báo)|(?:${NÓ} )?(?:đã |có )?(?:trả lời|phản hồi))(?: (?:gì|lại|được|cho anh|anh))* ${CHƯA}`, `${NÓ} (?:vẫn )?(?:chưa|không) (?:nhận|nhận được|trả lời|phản hồi|nghe)(?: (?:gì|lại|được))* (?:hả|à|sao)`, `${NÓ} (?:trả lời|viết|nói|nhắn)(?: lại)? (?:gì|sao|thế nào)`,
+].join('|'))
+/** They ask whether it was told, and the last of it is what. */
+const TOLD_IT = new RegExp(`^(?:(?:did|have) you (?:tell|told|ask|asked|message|messaged|write|written)(?: to)? ${IT}(?: (?:not )?(?:to|that) (?<en>.+?))?${YET}|(?:em |đã |em đã )?(?:bảo|nhắn|nói|báo|kêu|dặn)(?: cho| với)? ${NÓ}(?: (?:là )?(?<vi>.+?))? ${CHƯA})$`, 'u')
+/** They ask whether it did something, the last of it being what. */
+const DID_IT = new RegExp(`^(?:(?:did|has|have|is|are|was|were) ${IT} (?:all )?(?<en>.+?)${YET}|${NÓ} (?:đã |có )?(?<vi>.+?) ${CHƯA}|${NÓ} (?:vẫn )?(?:chưa|không) (?<no>.+?) (?:hả|à|sao)|(?<done>(?:${IT} |all )?(?:done|finished|ready) yet|(?:làm )?xong ${CHƯA}))$`, 'u')
+/** Done or being done, whatever it was. */
+const DONE = whole('do it|done it|done|finished|finish|ready|complete|completed|work|worked|working|running|going|busy|at work|on it|at it|manage|managed|xong|xong việc|làm|làm xong|làm được|làm theo|hoàn thành')
+const HALT = '(?:stop|stopped|wait|waited|waiting|pause|paused|hold|dừng|dừng lại|ngưng|ngưng lại|nghỉ|chờ|đợi)', HALTS = whole(HALT), TO_HALT = has(HALT)
+/** Words that change nothing of what is asked. */
+const REALLY = / (?:really|actually|even|ever|finally|just|still|thật|thiệt|hẳn|thật sự)(?= )/gu
+
+const near = (a: string, b: string): boolean => { const least = Math.min(a.length, b.length), same = least >= 5 ? least - 1 : least; return a === b || (least >= 3 && Math.abs(a.length - b.length) <= 4 && a.slice(0, same) === b.slice(0, same)) }
+/** [what] says something, and each word of it that does is in [words]. */
+const isOf = (what: string, words: string): boolean => { const known = content(words), said = content(what); return said.length > 0 && said.every((word) => known.some((one) => near(word, one))) }
+
+/** The agents whose doing they ask about: whether they have it, answered it or did it. Those they name, or else those that the
+ *  last of [sent] went to. Nothing: they ask something else, or of something else than what was sent. */
+export function asksDone(heard: string, agents: ChiefAgent[], sent: readonly SentTo[]): string[] | undefined {
+  let said = ` ${plain(clean(heard)).replace(/(?<=^| )(did|has|have|is|are|was|were|does)n t(?= )/g, '$1')} `.replace(REALLY, '')
+  // Where a name stands nothing else could: what is around it has to be the question.
+  const names = mentioned(agents, said).filter((one) => one.score >= NAMED), ids: string[] = []
+  const isVi = tongueOf(said) === 'vi', it = isVi ? 'nó' : 'it'
+  for (const { heard: name } of names) {
+    const same = names.filter((one) => one.heard === name)
+    if (same.length > 1) return undefined
+    if (!said.includes(` ${name} `)) continue
+    said = said.replace(` ${name} `, ` ${it} `)
+    ids.push(same[0].agent.id)
+  }
+  const one = said.trim().replace(/(?:^|(?<= ))(?:the|my|our|con|thằng|đứa|bên|cái) (?=(?:it|nó)(?: |$))/gu, '').replace(/(?<=(?:^| )(?:it|nó)) (?:agent|one|guy|session|bot)(?= |$)/gu, '').replace(/(?:it|nó)(?: (?:and|và|với) (?:it|nó))+/gu, it)
+    .replace(/^(?:(?:and|so|ok|okay|hey|chief|well|but|then|vậy|thế|à|ờ|rồi|chief ơi|em ơi) )+/u, '').replace(/(?: (?:em|vậy|thế|nhỉ|ạ|chief|please|do you know))+$/u, '')
+  const last = sent.at(-1)
+  // "It" beside a name is what was said to it.
+  const whom = ids.length ? ids : last ? sent.filter(({ at }) => at === last.at).map(({ agent }) => agent) : []
+  if (!whom.length) return undefined
+  if (HAS_IT.test(one)) return whom
+  const told = TOLD_IT.exec(one)?.groups, did = told ? undefined : DID_IT.exec(one)?.groups
+  if (!told && !did) return undefined
+  const what = told ? told.en ?? told.vi ?? '' : did!.en ?? did!.vi ?? did!.no ?? 'done'
+  if (told && !what) return whom
+  // One that was never told anything has only that for an answer, and it is none to "is Site done".
+  return whom.every((id) => {
+    const its = sent.findLast(({ agent }) => agent === id)?.words
+    return its === undefined ? told !== undefined || HALTS.test(what) : (!told && DONE.test(what)) || (HALTS.test(what) && TO_HALT.test(its)) || isOf(what, its)
+  }) ? whom : undefined
+}
+
+/** What is known of an agent that they ask about. */
+export interface Since {
+  /** As it is called. */
+  who: string
+  state: ChiefState
+  /** What became of the last words to it. Left out: none were sent. */
+  sent?: { ok: boolean; held?: boolean }
+  /** The last thing it wrote since. */
+  wrote?: string
+}
+
+const WROTE = 110
+const IS: Record<ChiefState, Record<Tongue, string>> = {
+  working: { en: 'It is at work.', vi: 'Nó đang làm.' }, idle: { en: 'It is not at work.', vi: 'Nó đang nghỉ.' }, asking: { en: 'It asks you something now.', vi: 'Nó đang hỏi.' },
+  failed: { en: 'It stopped on a failure.', vi: 'Nó dừng vì lỗi.' }, stopped: { en: 'It is closed.', vi: 'Nó đã đóng.' }, gone: { en: 'It is closed.', vi: 'Nó đã đóng.' },
+}
+
+/** Whether each has it, and what it wrote since: made from what is known, with nothing guessed. */
+export function sinceSaid(all: readonly Since[], tongue: Tongue): string {
+  const isVi = tongue === 'vi', join = (names: string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${isVi ? 'và' : 'and'} ${names.at(-1)}`)
+  const same = new Map<string, Since[]>()
+  for (const one of all) { const key = JSON.stringify([one.sent, one.state, one.wrote]); same.set(key, [...same.get(key) ?? [], one]) }
+  return [...same.values()].map((some) => {
+    const [{ sent, state, wrote }] = some, names = some.map(({ who }) => who), who = join(names), isOne = names.length === 1
+    if (!sent) return isVi ? `Chưa nhắn gì cho ${who}. ${IS[state].vi}` : `${who} ${isOne ? 'wasn\'t' : 'weren\'t'} told. ${isOne ? IS[state].en : IS[state].en.replace(/^It is/, 'They are').replace(/^It asks/, 'They ask').replace(/^It/, 'They')}`
+    if (!sent.ok || sent.held) return arrivedSaid({ who: names, how: sent.ok ? 'held' : 'not' }, tongue)
+    const first = sentences(sayable(wrote ?? '', 400))[0] ?? '', short = first.length <= WROTE ? first : `${first.slice(0, WROTE - 1).replace(/\s+\S*$/, '')}…`
+    const has = isVi ? `${who} nhận rồi` : `${who} ${isOne ? 'has' : 'have'} it`
+    if (short) return `${has}, ${isVi ? 'và viết' : 'and wrote'}: ${/[.!?…]$/.test(short) ? short : `${short}.`}`
+    if (state === 'asking') return isVi ? `${has}, và đang hỏi lại.` : `${has}, and ${isOne ? 'asks' : 'ask'} you something now.`
+    if (state === 'working') return isVi ? `${has}, đang làm.` : `${has}, and ${isOne ? 'is' : 'are'} at work.`
+    return isVi ? `${has}, chưa viết gì thêm.` : `${has}, and ${isOne ? 'hasn\'t' : 'haven\'t'} written since.`
+  }).join(' ')
+}
