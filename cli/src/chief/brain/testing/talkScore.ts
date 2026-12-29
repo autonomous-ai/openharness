@@ -23,6 +23,7 @@ import { LIMITS, openTalk, TALK_HOLDS, type Limits, type Talk } from '../talk.js
 import { COMES, AGENTS, DECISIONS, PAGE, TALK_CASES, type TalkCase, type Turn } from './talkCases.js'
 import { TURNED_CASES } from './talkCasesTurned.js'
 import { openTools } from '../tools.js'
+import { toWhom } from '../toWhom.js'
 
 const MINUTE = 60_000
 /** A turn that has said nothing by then says nothing. */
@@ -118,6 +119,8 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   /** Whose answer is waited for. */
   let voice: string | undefined
   let said: ChiefClip | undefined
+  /** What the judge said of whom the words were for, where it was asked (toWhom.ts). */
+  let whose: string | undefined
   const devices: Devices = {
     list: async () => {}, model: () => {},
     say: async (piece) => {
@@ -140,7 +143,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log })
   const session = open({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS })
   talk = openTalk({
-    book, reader, decisions, notes, delivery, devices, session, log, limits: Object.fromEntries(Object.entries(LIMITS).map(([what, ms]) => [what, ms * PATIENCE])) as unknown as Limits,
+    book, reader, decisions, notes, delivery, devices, session, log, whom: async (asked, signal) => { const odds = await toWhom(asked, model, signal); whose = odds === undefined ? 'no word' : odds.toFixed(1); return odds }, limits: Object.fromEntries(Object.entries(LIMITS).map(([what, ms]) => [what, ms * PATIENCE])) as unknown as Limits,
   })
   decisions.follow(() => talk!.changed())
   talk.line({ pro: true, quiet: false })
@@ -149,6 +152,9 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   try {
     for (const [index, turn] of one.turns.entries()) {
       sent = []
+      whose = undefined
+      // As on the Pro, where a talk of theirs begins with a tap.
+      if (index === 0 && turn.say !== undefined) talk.line({ touch: 'talk' })
       // A tap on the light says nothing by itself.
       if (turn.light) { talk.line({ touch: 'talk' }); told.lines.push('they   (tap the light)'); continue }
       const since = Date.now()
@@ -166,7 +172,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
       const wrong = faults(turn, said, sent)
       told.wrong += wrong.length
       if (turn.say !== undefined) told.ms.push(ms)
-      told.lines.push(`they   ${turn.say ?? (turn.comes ? '(a decision comes)' : `(tap ${turn.tap})`)}`, `chief  ${typeof said === 'object' ? said.text : `(${said ?? 'nothing'})`}  ${(ms / 1000).toFixed(1)} s`,
+      told.lines.push(`they   ${whose === undefined ? '' : `(for Chief: ${whose}) `}${turn.say ?? (turn.comes ? '(a decision comes)' : `(tap ${turn.tap})`)}`, `chief  ${typeof said === 'object' ? said.text : `(${said ?? 'nothing'})`}  ${(ms / 1000).toFixed(1)} s`,
         ...sent.map((one) => `sent   ${one.name}: ${one.text.replace(/\n+/g, ' / ')}`), ...wrong.map((what) => `WRONG  ${what}`))
     }
     const left = one.ends?.({ rules: notes.rules(), decisions: decisions.all(), now })

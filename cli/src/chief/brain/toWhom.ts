@@ -2,10 +2,10 @@
  * Whom words were for that code cannot tell: Chief, or the room. Its microphone is open for twenty seconds after each answer, in an office
  * where others talk too; what a colleague said was answered thirty times in five minutes, and each answer opened it anew (2026-12-29).
  *
- * One small question to the model before the answer, and one word back, with how sure it is of that: 0.3 s. On 104 sentences that a Pro had
- * heard in an office, whom each was for known: words alone were right in 9 of 10, whatever the question's wording. How loud the voice was,
- * against theirs, is a second sign that has nothing to do with the words: with both, 3 of 47 of theirs were lost and 3 of 25 of the room's
- * answered, where all of those had been.
+ * One small question to the model before the answer, and one word back, with how sure it is of that: 0.3 s. Three things go with it: what
+ * code saw in the words (talk.ts), how loud the voice was against theirs, and how much of the room was heard lately. On 92 sentences that a
+ * Pro had heard in an office, whom each was for known, 4 of 53 of theirs were lost and 5 of 39 of the room's answered, where all of those
+ * had been.
  */
 import type { LookAccess } from './reason.js'
 import { oddsOf } from './reason.js'
@@ -30,6 +30,30 @@ export async function toWhom(asked: Overheard, access: LookAccess, signal: Abort
   const last = before && `Chief spoke last, ${Math.round(before.ago / 1000)} seconds ago: "${before.text}"\n${before.text.trim().endsWith('?') ? 'It asked them that, and waits for an answer.' : 'It asked them nothing.'}`
   const text = [lines.length ? `Before:\n${lines.join('\n')}` : '', last, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
   return await oddsOf({ system: prompt('whom'), text, access, of: 'chief', against: 'room', timeoutMs: WHOM_MS, signal }).catch(() => undefined)
+}
+
+/** Where nobody else was heard, words are for Chief unless the model is this sure that they are not: at home none of theirs may get silence. */
+const QUIET = 2
+/** Less by this with each sentence of the room's, down to [LEAST]. Once three had been heard within five minutes, 40 of the next 41 were. */
+const EACH = 0.7
+const LEAST = -1.5
+/** The room is remembered for this long. */
+const ROOM_MS = 10 * 60_000
+export interface Room {
+  /** Words were heard, and are the room's by [odds] of the same kind as the model's: under 0, more likely so. */
+  heard(odds: number): void
+  /** What that says of the next words: over 0 for Chief. */
+  lean(): number
+}
+export function openRoom(now: () => number): Room {
+  let theirs: Array<{ at: number; of: number }> = []
+  return {
+    heard(odds) { theirs.push({ at: now(), of: 1 / (1 + Math.exp(odds)) }) },
+    lean() {
+      theirs = theirs.filter(({ at }) => now() - at < ROOM_MS)
+      return Math.max(LEAST, QUIET - EACH * theirs.reduce((sum, { of }) => sum + of, 0))
+    },
+  }
 }
 
 /** They are heard as loud as this many dB under what they mostly are, where the room's voices and theirs meet. */

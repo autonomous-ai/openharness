@@ -1175,13 +1175,14 @@ describe('a yes that is hummed', () => {
       hear(words)
       await devices.until(() => devices.ends > ends)
     }
-    expect(devices.missed).toBe(0)
+    // The first of them gives them the twenty seconds anew, and no other does: a full office hums for as long as one listens.
+    expect(devices.missed).toBe(2)
     expect(asked).toHaveLength(1)
     // And "hmm" is thinking, also after a question.
     open(site, 'Drop the label?', label)
     await tap()
     hear('Hmm.')
-    await devices.until(() => devices.missed === 1)
+    await devices.until(() => devices.missed === 3)
     expect(devices.sends).toEqual([])
   })
 })

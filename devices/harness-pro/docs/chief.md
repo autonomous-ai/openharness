@@ -63,11 +63,12 @@ The owner's words, 2026-12-29.
   recordings as that takes, and a turn of theirs or Chief's begins them anew. 20 s without a word made out end the talk,
   whatever hums in the room, and so does a goodbye.
 - A tap while Chief speaks: it stops and listens. A tap while it listens shuts the microphone for good, in a loud office too:
-  what they said until then is sent and answered, so that no word is lost, and it listens again only after that answer; with
-  none the talk is over. So it does within a second after a pause had shut it: they meant the same. Later, while it thinks,
-  a tap ends the talk. A finger that comes down within 0.7 s after Chief's last word was on its way to stop it or to speak,
+  what they said until then is sent and answered, so that no word is lost, and it listens again only where that answer asks
+  them something. Asked nothing, or with no answer, the talk is over. So it is within a second after a pause had shut it: they
+  meant the same. Later, while it thinks, a tap ends the talk. A finger that comes down within 0.7 s after Chief's last word was on its way to stop it or to speak,
   and one within 0.4 s after a talk ended meant that: neither does anything. None is ever needed.
-- Noise, and words that are not for Chief, get no answer, send nothing and begin no 20 s anew. A pause ends a recording only
+- Noise, and words that are not for Chief, get no answer, send nothing and begin no 20 s anew. A hum or half a sentence, which
+  gets none either, begins them anew once after each clip. A pause ends a recording only
   with a voice in it (the Pro listens for its hum, as a desk's noise is as loud): for noise the microphone stays open. A full
   office is never quiet: from the first word made out the pause is theirs, as the Pro knows by then how loud their voice is,
   and what is not half as loud is somebody else. The words end it too, where somebody beside them is as loud
@@ -340,8 +341,9 @@ Chief to devices:
 - **For whom the words are** (`brain/room.ts`, `brain/toWhom.ts`). What is plainly somebody else's in the room gets no model, no
   answer and no 20 s anew. What is plainly for Chief (the first words after a tap, an agent or what waits by its name, an answer to
   what it had asked) is answered. For all else the model is asked first, for one word, "chief" or "room", and how sure it is of it:
-  0.3 s. Two things go with that: what code saw in the words, and how loud the voice was against how loud theirs mostly is (`loud` of
-  the exchanges code was sure of, a number and no sound). Chief never says the room back to it. A hum may be anybody's: it is a yes to "Got a minute?" alone, and what else was asked
+  0.3 s. Three things go with that: what code saw in the words; how loud the voice was against how loud theirs mostly is (`loud` of
+  the exchanges code was sure of, a number and no sound); and what else was heard within ten minutes, so that at home all that may
+  be for Chief is, and in a full office little. Chief never says the room back to it. A hum may be anybody's: it is a yes to "Got a minute?" alone, and what else was asked
   is asked once more in a few words.
 - **A decision is put in its own words alone**, by code (`brain/near.ts`). Where the model's answer comes near one that waits and
   nothing is before them, that one is put whole; but a plain question of theirs is answered, and never met with one they did not

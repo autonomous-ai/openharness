@@ -45,6 +45,10 @@ const A_PATH = /\S*(?:https?:|[\\/]\w|\w_\w)\S*/gu
 export function openSays(talk: Talking): Says {
   /** The clip it was said in, once the Pro took it. [on]: the clip it ends. */
   const speak = async (words: Words, on?: Clip): Promise<number | undefined> => {
+    if (talk.talking?.isShut) {
+      if (asks(words.text || on?.text)) talk.talking.isShut = undefined
+      else words = { ...words, ends: true }
+    }
     const { clip, taken } = talk.voice.say(words, on)
     talk.stayOn()
     talk.before = words.keeps ? { ...words.keeps, at: talk.now() } : { ...standsOf(heardOf(words)), text: clip.text, at: talk.now(), step: clip.step }
@@ -54,6 +58,7 @@ export function openSays(talk: Talking): Says {
     if (talk.before?.step === clip.step) talk.before = talk.table = undefined
     return undefined
   }
+  const asks = (text = ''): boolean => text.trim().endsWith('?')
   /** Of one that they were not told of, all that they were asked is whether they want to hear it. */
   const heardOf = <T extends Stands>(stands: T): T => {
     const { asks, put, ...rest } = stands, d = asks === undefined ? undefined : talk.decisions.get(asks)
@@ -134,7 +139,7 @@ export function openSays(talk: Talking): Says {
     const told = text.includes('?') ? [] : namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)
     talk.keep({ ...exchange(turn, text), ms: talk.now() - turn.since, ...(view && { view: true }), ...(busy && { busy: talk.iso(busy) }), ...(told.length && { told }), stands: its }, heardBySession)
     // It was for Chief, and there is nothing to say to it: they are listened to anew.
-    if (!text && !on) return await talk.devices.end(true)
+    if (!text && !on) return await talk.listenOn(true)
     const more = { ...its, from: [turn.step], decision: brought?.id ?? turn.asked?.id, ...(ends && { ends }) }
     // A clip that ran dry while the model wrote is over: what comes after it is said by itself.
     const clip = on?.isOver && rest ? await speak({ text: rest, ...more }) : await speak({ text: on ? rest : text, answers: turn.id, ...more }, on)
@@ -159,12 +164,13 @@ export function openSays(talk: Talking): Says {
   const outlast = async (turn: Answering): Promise<void> => {
     turn.spoken = true
     turn.code.push('it is still on its way to the agent: they are told what came of it once that is known')
+    const wasShut = talk.talking?.isShut
     await speak({ text: turn.clip ? '' : SAID.underway[talk.tongue], answers: turn.id, keeps: talk.before, from: [turn.step] }, turn.clip)
     await Promise.allSettled(turn.done.values())
     turn.over.abort()
     const again = missed(turn), became = [outcome(turn), again.length ? SAID.again[talk.tongue] : ''].filter(Boolean).join(' '), its = standsOf({ again: again.length ? again : undefined })
     talk.keep({ ...exchange(turn, talk.feelings.words([SAID.underway[talk.tongue], became].filter(Boolean).join(' '))), stands: its }, !turn.signal.aborted)
-    if (became && !turn.signal.aborted && !talk.closed) await speak({ text: became, ...its, from: [turn.step] })
+    if (became && !turn.signal.aborted && !talk.closed) await speak({ text: became, ...its, from: [turn.step], ...(wasShut && !asks(became) && { ends: true }) })
   }
   /** The clock of [turn], until it is answered. */
   const watch = (turn: Answering): void => {

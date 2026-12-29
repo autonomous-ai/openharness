@@ -300,7 +300,7 @@ export function openByModel(talk: Talking): ByModel {
       if (rest.length < reply.text.length && (talk.put.has(asked.id) || !isAsking || isChat)) {
         code.push(isChat ? 'they just talk: what waits is not brought up' : isAsking ? 'the question was put to them again already: it is left out' : 'they gave no answer to it, so the question is not put again')
         reply.text = rest
-        if (!rest && !turn.words) { turn.spoken = true; return await talk.devices.end(isAsking || undefined) }
+        if (!rest && !turn.words) { turn.spoken = true; return await talk.listenOn(isAsking || undefined) }
       } else if (rest.length < reply.text.length) talk.put.add(asked.id)
     }
     if (!turn.words && isEcho(reply.text)) {
@@ -321,7 +321,7 @@ export function openByModel(talk: Talking): ByModel {
         return void await talk.speak({ text: '', ends: true, keeps: talk.before, from: [turn.step] }, turn.clip)
       }
       code.push('the model means that this was not for Chief: nothing is said, and they are not listened to for longer')
-      return await talk.devices.end()
+      return await talk.listenOn()
     }
     // It read something, or wrote its thinking alone: code knows more than that.
     if (!acting && !asked && !turn.words && !turn.clip && !turn.spoken && ((saysUnseen(whole) && turn.hasFound) || (!whole && !reply.isMarked))) {

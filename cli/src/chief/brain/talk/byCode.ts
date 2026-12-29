@@ -161,11 +161,11 @@ export function openByCode(talk: Talking): ByCode {
     }
     // The model tells whose that is, and code sends nothing for it.
     if (turn.mayBeCall) return false
-    if (turn.isCall) {
+    if (turn.isCall || turn.isRooms) {
       turn.spoken = true
-      talk.callAt = talk.now()
+      if (turn.isCall) talk.callAt = talk.now()
       talk.tongue = turn.tongueWas ?? talk.tongue
-      return did(`${turn.forRoom}: nothing is said, and they are not listened to for longer`, () => talk.devices.end())
+      return did(`${turn.forRoom}: nothing is said, and they are not listened to for longer`, () => talk.listenOn())
     }
     // "Yes. You know what?", to what was just said back: the yes is to that, and what comes after it is heard by itself.
     const [, first, then] = turn.rest === undefined ? /^\s*([^.!?…]+)[.!?…]+\s+(\S[^]*)$/u.exec(heard) ?? [] : [], isBack = turn.stands.offer ?? turn.stands.crowd ?? turn.stands.again ?? turn.stands.leaves ?? (turn.put?.how === 'back' || undefined)
@@ -177,7 +177,7 @@ export function openByCode(talk: Talking): ByCode {
       return await byCode(turn)
     }
     // "Uh-huh" is a yes right after a question of Chief's, the first time and the second. After anything else nobody has spoken.
-    if (isBareHum(heard) && !turn.stands.opens && !questionsIn(turn.before)) { turn.spoken = true; return did('a hum, and nothing was asked: as if nobody had spoken', () => talk.devices.end(true)) }
+    if (isBareHum(heard) && !turn.stands.opens && !questionsIn(turn.before)) { turn.spoken = true; return did('a hum, and nothing was asked: as if nobody had spoken', () => talk.listenOn(true)) }
     // To each its own: that agent had "Yes, tell the other to wait" as its answer.
     const both = asked && !turn.question && isAt(turn, asked) === 'said' && !turn.stands.offer && !turn.put ? bothIn(heard, asked) : undefined
     if (both && !isShaky(heard, turn.unsure)) {
@@ -230,15 +230,15 @@ export function openByCode(talk: Talking): ByCode {
     }
     // "Okay", "great", with nothing asked: they heard it.
     const isNote = TAKES_NOTE.test(plain(heard)), at = asked && isAt(turn, asked)
-    if (!asked && isNote && turn.before && !turn.before.includes('?') && !turn.stands.opens && !turn.stands.tells) { turn.spoken = true; return did('they take note of what Chief said: nothing is said to it', () => talk.devices.end(true)) }
+    if (!asked && isNote && turn.before && !turn.before.includes('?') && !turn.stands.opens && !turn.stands.tells) { turn.spoken = true; return did('they take note of what Chief said: nothing is said to it', () => talk.listenOn(true)) }
     // They want time for it, or take Chief up on its offer to keep it: that is nothing for its agent.
     const isKept = asked?.how === 'later'
-    if (isKept && TAKES_NOTE.test(plain(heard))) { turn.spoken = true; return did('they have their time for it: nothing is said to that', () => talk.devices.end(true)) }
+    if (isKept && TAKES_NOTE.test(plain(heard))) { turn.spoken = true; return did('they have their time for it: nothing is said to that', () => talk.listenOn(true)) }
     if (asked && !turn.stands.offer && !(turn.stands.later && isYes(heard)) && wantsTime(heard, asked, isKept || turn.stands.later !== undefined || offersToKeep(turn.before))) return did('they want time for it: it is put off, and nothing goes to its agent', () => takeTime(turn, asked))
     // A bare yes or no answers a question only where that was the last thing Chief said: "Okay." to "Sent" deleted the banner that had been
     // asked about before it. What only takes note gets nothing, and the rest is asked back by name.
     if (asked && !turn.question && (isYesOrNo(heard) || agrees_(heard) || isNote) && (!at || (at === 'near' && isNote && !/^(?:yes|yeah|yep|yup|ừ|có)(?= |$)/u.test(plain(heard))))) {
-      if (!at && isNote) { turn.spoken = true; return did('they take note of what Chief said last: that is no answer to what it had asked before', () => talk.devices.end(true)) }
+      if (!at && isNote) { turn.spoken = true; return did('they take note of what Chief said last: that is no answer to what it had asked before', () => talk.listenOn(true)) }
       return did('it may be to what Chief had asked before something else came in between: they are asked, by name', () => talk.askWhether(turn, asked))
     }
     // Yes and no in one breath: they are asked about the last.
@@ -498,13 +498,13 @@ export function openByCode(talk: Talking): ByCode {
       const never = asked && isAt(turn, asked) === 'said' && /^(?:thôi|bỏ đi|cancel(?: that)?)$/u.test(plain(heard)) ? understood(asked, 'no', turn.put, turn.before, turn.isBack) : undefined
       if (asked && typeof never === 'object') return did('that is a no to what was just asked, or to all of it: the no is said back', () => talk.sayBack(turn, asked, { ...never, sure: false }))
       turn.spoken = true
-      return did('they want nothing: nothing is said', () => talk.devices.end(true))
+      return did('they want nothing: nothing is said', () => talk.listenOn(true))
     }
     if (turn.forRoom && !turn.isFresh) {
       turn.spoken = true
       // What the room says does not change the language of the talk.
       talk.tongue = turn.tongueWas ?? talk.tongue
-      return did(`for somebody else in the room (${turn.forRoom}): nothing is said, and they are not listened to for longer`, () => talk.devices.end())
+      return did(`for somebody else in the room (${turn.forRoom}): nothing is said, and they are not listened to for longer`, () => talk.listenOn())
     }
     return false
   }

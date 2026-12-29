@@ -8,7 +8,7 @@ import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
-import { nearer, toWhom, type Overheard } from './toWhom.js'
+import { nearer, openRoom, toWhom, type Overheard } from './toWhom.js'
 
 describe('the question to the model', () => {
   const model = { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => 'k' }
@@ -55,6 +55,22 @@ it('a voice counts against how loud theirs mostly is, once that is known, and ne
   expect([nearer(-32, theirs.slice(1)), nearer(undefined, theirs)]).toEqual([0, 0])
 })
 
+it('what else was heard lately says where they are: at home all may be for Chief, in a full office little is', () => {
+  let at = 0
+  const room = openRoom(() => at), leans = (): number => Math.round(room.lean() * 10) / 10
+  expect(leans()).toBe(2)
+  room.heard(6)
+  expect(leans()).toBe(2)
+  room.heard(-6)
+  expect(leans()).toBe(1.3)
+  room.heard(0)
+  expect(room.lean()).toBeCloseTo(0.95, 1)
+  for (let i = 0; i < 9; i++) room.heard(-Infinity)
+  expect(leans()).toBe(-1.5)
+  at = 10 * 60_000
+  expect(leans()).toBe(2)
+})
+
 describe('in a talk', () => {
   let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent, beta: Decision
   /** What the model says of whom words were for, what it was asked of, and what the talk's own model was. */
@@ -69,7 +85,7 @@ describe('in a talk', () => {
     overheard = []
     asked = []
     voices = 0
-    odds = -3
+    odds = -5
     mind = '<say>[calm] I see.</say>'
     const session: Session = { ask: async (text) => { asked.push(text); return { text: mind, tokens: 1 } }, close: async () => {} }
     talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async (what) => { overheard.push(what); return typeof odds === 'function' ? await odds() : odds } })
@@ -105,16 +121,58 @@ describe('in a talk', () => {
     await say('how is Site')
     odds = 3
     expect(await say('we sat there for an hour')).toBe('I see.')
-    // Too near to call: a colleague is not answered.
-    odds = 0.2
+  })
+  it('gives them the benefit of the doubt where nobody else was heard, and the room where it was', async () => {
+    await say('how is Site')
+    odds = -1.5
+    expect(await say('we sat there for an hour')).toBe('I see.')
+    odds = -5
+    for (const words of ['a ladder, no, the small one', 'they were in there anyway', 'he left it by the door']) expect(await say(words), words).toBe('')
+    odds = -1.5
     expect(await say('they sat there for a day')).toBe('')
+    odds = 3
+    expect(await say('we sat there for an hour')).toBe('I see.')
+  })
+  it('knows an ask of theirs in another language, unless a room talks', async () => {
+    await say('how is Site')
+    odds = -3.5
+    expect(await say('có gì mới không')).not.toBe('')
+    odds = -6
+    for (const words of ['a ladder, no, the small one', 'they were in there anyway', 'he left it by the door', 'we sat there for an hour']) expect(await say(words), words).toBe('')
+    odds = -3.5
+    expect(await say('có gì mới không')).toBe('')
+  })
+  it('gives an answer to what it asked away for nothing less than a room that talks', async () => {
+    await say('how is Site')
+    await puts()
+    odds = -3
+    expect(await say("that's Tom's call")).toMatch(/Tom/)
+    expect(devices.sends).toHaveLength(1)
   })
   it('asks nobody where the words make sure: the first after a tap, an agent, its name, an answer to what it asked', async () => {
     expect(await say('we sat there for an hour')).toBe('I see.')
-    for (const words of ['how is Shelf doing', 'Chief, what do you think', 'what is going on']) expect(await say(words), words).not.toBe('')
+    for (const words of ['how is Shelf doing', 'Chief, what do you think', 'what is going on', 'louder']) expect(await say(words), words).not.toBe('')
     await puts()
     expect(await say('yes, open it')).toMatch(/^Sent/)
     expect(overheard).toEqual([])
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('asks nobody of an answer to its own beginning, of a word that stops it, and of a change of mind right after it sent something', async () => {
+    odds = -6
+    await say('how is Site')
+    await puts()
+    expect(await say('yes, open it')).toMatch(/^Sent/)
+    expect(await say('wait, no')).not.toBe('')
+    expect(await say('what?')).not.toBe('')
+    expect(await say('shut up')).toBe('Okay.')
+    expect(overheard).toEqual([])
+  })
+  it('a yes, and a long answer in another language, are heard right after the room was', async () => {
+    await say('how is Site')
+    await puts()
+    odds = -6
+    expect(await say('they left it by the door')).toBe('')
+    expect(await say('có')).not.toBe('')
     expect(devices.sends).toHaveLength(1)
   })
   it('sends nothing and settles nothing for what the room said, whatever order it sounds like', async () => {
@@ -142,10 +200,9 @@ describe('in a talk', () => {
   })
   it('hears a voice from across the room as that, and theirs beside the Pro', async () => {
     for (const words of ['how is Site', 'how is Shelf', 'what is going on', 'how is Site', 'how is Shelf']) await say(words, -20)
-    odds = 0.5
-    expect(await say('we sat there for an hour', -34)).toBe('')
-    odds = -0.4
+    odds = -1
     expect(await say('they sat there for a day', -19)).toBe('I see.')
+    expect(await say('we sat there for an hour', -34)).toBe('')
   })
   it('goes by code alone where the model tells nothing', async () => {
     await say('how is Site')

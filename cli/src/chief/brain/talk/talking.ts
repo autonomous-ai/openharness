@@ -83,6 +83,9 @@ export interface Answering extends Turn {
   isOurs: boolean
   /** The words themselves make sure of that: they name Chief, an agent or what waits, or answer what was just asked. Else the model is asked. */
   isSure?: boolean
+  /** They read as meant for Chief, though a colleague may say the same: "that's Tom's call" to what it asked, or "anything new?" in another
+   *  language than the talk's. */
+  isLikely?: boolean
   /** How loud their voice was, in dB of full scale. */
   loud?: number
   /** Why these words are for somebody else in the room: nothing is said to them, and no model is asked. */
@@ -91,6 +94,8 @@ export interface Answering extends Turn {
   isDoubt?: boolean
   /** It is a call beside the Pro, whatever is in it. */
   isCall?: true
+  /** The model was asked, and took them for the room's (toWhom.ts). */
+  isRooms?: true
   /** The language of the talk before it. */
   tongueWas?: Tongue
   /** The first they say after a tap: for Chief, whatever they are about. */
@@ -162,7 +167,7 @@ export interface Given extends Required<Omit<TalkOptions, 'trace'>> {
 /** What changes as a talk goes on. */
 export interface State {
   /** The talk that is on, a block of all that happens in it for whoever watches. */
-  talking?: { step: string; at: number; isLater?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean }
+  talking?: { step: string; at: number; isLater?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They shut the microphone with a tap: it opens again only for what Chief asks. */ isShut?: true }
   /** What thinks gives way while they talk, a minute past the last word at most: a talk whose end was never told holds nothing. */
   holding?: { release: () => void; idle: NodeJS.Timeout }
   endedAt: number
@@ -250,9 +255,12 @@ export interface Turns {
   isNews(order: string): boolean
   /** The agents they name, as they were heard. */
   namesIn(words: string): string[]
+  /** Nothing is said to what was heard, and they are listened to on. [renews]: it was for Chief, so for twenty seconds anew, once after each
+   *  of its clips: a full office says "yeah" for as long as one listens. */
+  listenOn(renews?: true): Promise<void>
   /** `acting`: these words answer what they were asked, or are an order. `maybe`: they begin as one does, and name an agent or
    *  what waits. */
-  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'forRoom' | 'isDoubt' | 'isCall' | 'mayBeCall'>
+  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isLikely' | 'forRoom' | 'isDoubt' | 'isCall' | 'mayBeCall'>
   /** Their order that Chief asked back about, when these words answer that. */
   unfinished(): string | undefined
   /** Begins to answer [heard]. */

@@ -24,6 +24,9 @@ const HALTS = /(?:^| )(?:no|nope|nah|wait|not yet|không|khoan|nhầm)(?= |$)/u
 /** And these only where nothing else was asked since, or that in the same breath: "no" alone is its answer. */
 const HALT = /^(?:(?:no|nope|nah|wait|oh|sorry|actually|not yet|à|ơ|không|khoan|đã|nhầm|rồi)(?: |$))+$/u
 
+/** They stop what has just been sent, whatever else is before them: "wait, no", "undo that". */
+export const halts = (heard: string): boolean => { const words = plain(heard); return BACK.test(words) || (HALT.test(words) && HALTS.test(words)) }
+
 const asks = (d: Decision): string => `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`
 /** What of [heard] changes what was just sent ([last]). [asked]: what is before them since. [isFirst]: that was put in the same
  *  breath or just after it, and this is the first they say since. */

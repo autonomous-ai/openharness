@@ -12,13 +12,13 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 const WENT = /^(?:Sent!|Done, they have it\.|They have it now\.)/
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string
 let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string
-let voices: number
+let voices: number, whom: (() => Promise<number>) | undefined
 
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const start = async (book = new Book(dir)): Promise<Talk> => {
   const notes = await openNotes({ book, log: () => {} })
   const session: Session = { ask: async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery: openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => d.due !== undefined })
+  talk = openTalk({ book, reader, decisions, notes, delivery: openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => d.due !== undefined, ...(whom && { whom }) })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -50,6 +50,7 @@ beforeEach(async () => {
   steps = new Map()
   asked = []
   voices = 0
+  whom = undefined
   mind = () => '<say>[calm] It is fine.</say>'
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   await start()
@@ -69,6 +70,17 @@ it.each(['Huh?', 'Hm?', 'What?', 'Sorry?', 'Hả?', 'Hở?', 'Gì?'])('"%s" righ
   const from = asked.length, was = last()
   expect(await say(words)).toContain(was.split('. ').at(-1)!)
   expect(asked).toHaveLength(from)
+})
+
+it.each(['Yes.', 'yeah', 'sure', 'okay', 'go ahead', 'what is it?', 'not now', 'later', 'ừ', 'mm-hmm'])('"%s" to "Got a minute?" is an answer, and nobody is asked whom it was for', async (words) => {
+  await talk.close()
+  let asks = 0
+  whom = async () => { asks++; return -6 }
+  await start()
+  waits('Beta'); talk.changed(); await pass(21_000)
+  expect(last()).toMatch(/minute|time/i)
+  expect(await say(words)).not.toBe('')
+  expect(asks).toBe(0)
 })
 
 it('"Thôi." to a question is a no, and is said back; with nothing asked they want nothing', async () => {
@@ -971,10 +983,10 @@ describe('the talk', () => {
     expect(await hears('no', 'bảo Docs', 'đợi đến mai')).toMatch(/Docs: đợi đến mai/)
     await say('thôi')
     devices.sends.length = 1
-    // Nothing is done on the half of it, and with nothing after it nothing is said; the time to speak begins anew.
+    // Nothing is done on the half of it, and with nothing after it nothing is said; the "thôi" had begun their time anew already, and no half sentence begins it again.
     const [ends, missed, clips] = [devices.ends, devices.missed, devices.clips.length]
     for (const words of ['how about the', 'I want', 'can you ask', 'hỏi thằng', 'cái vụ']) { expect(await say(words), words).toBe(''); await pass(13_000) }
-    expect([devices.ends - ends, devices.missed - missed, devices.clips.length - clips]).toEqual([5, 0, 0])
+    expect([devices.ends - ends, devices.missed - missed, devices.clips.length - clips]).toEqual([5, 5, 0])
     expect(devices.sends).toHaveLength(1)
     // What takes it back is that, and not its end.
     expect(await hears('tell Docs to', 'never mind')).toBe('')
