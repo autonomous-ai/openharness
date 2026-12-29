@@ -35,6 +35,7 @@ describe('the toast lines (#5364)', () => {
       on_machine: 'On {name}',
       model_busy: 'Not changed: {name} is busy.',
       model_failed: 'Could not change it.',
+      voice_lost: 'Voice not sent. Say it again.',
     })
   })
 

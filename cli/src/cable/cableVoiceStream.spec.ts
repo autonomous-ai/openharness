@@ -482,6 +482,26 @@ describe('every dial', () => {
     expect(lines).toContainEqual(expect.stringMatching(/ end=error kind=aborted$/))
   })
 
+  // #6430: the port stays open through a dial's restart, and the stream stayed open until the next recording, 22 minutes on.
+  it('the dial restarts mid-turn with its port open: the stream is closed at once, and a line says why', async () => {
+    const { port, host, lines, backend, transcribe, greet, begin, speak } = await talk()
+    await greet(PRO_HELLO)
+    begin({ agentId: 'a1' })
+    await vi.waitFor(() => expect(backend.peers).toHaveLength(1))
+    const peer = backend.peers[0]!
+    peer.say({ type: 'ready', model: 'nova-3' })
+    speak()
+    await vi.waitFor(() => expect(peer.bytes()).toBe(12_800))
+    const at = performance.now()
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(at + 4_000)
+    onTestFinished(() => { clock.mockRestore() })
+    port.say({ t: 'machines.list' })
+    await vi.waitFor(() => expect(peer.texts).toEqual([{ type: 'close' }]))
+    expect(lines).toContain('cable: voice ended · the dial started anew while recording')
+    expect(host.sendTurn).not.toHaveBeenCalled()
+    expect(transcribe).not.toHaveBeenCalled()
+  })
+
   it('the Pro aborts mid-turn: the stream is closed, and the next turn opens its own', async () => {
     const { port, backend, greet, begin, speak } = await talk()
     await greet(PRO_HELLO)
