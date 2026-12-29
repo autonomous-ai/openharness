@@ -51,6 +51,7 @@ class Day:
         self.late = {}        # recordings that ended, and wait for the computer's word
         self.lost = set()     # recordings the computer knows nothing of since the cable was out
         self.cut = {}         # clips the computer has let go of, whose end may be told yet
+        self.ended = False    # … and one that was heard whole, with which its talk was over
         self.ident = self.waiting = 0
         self.loud, self.heard_at = 0, 0                # how loud they speak now, and when they last did
         self.noise = 0                                 # how loud the desk is without them
@@ -353,7 +354,9 @@ class Day:
     def on_chief_played(self, m):
         c = self.clip
         if m["id"] in self.cut:
-            self.is_told(self.cut.pop(m["id"]), m["ok"])   # its last word may have been out just as they held the light
+            c = self.cut.pop(m["id"])
+            self.is_told(c, m["ok"])
+            self.ended = m["ok"] and c["ends"]   # its last word was out just as they held the light: that talk's own end is told yet, and ends nothing
             return
         self.rule(c is not None and c["id"] == m["id"], f"chief.played for a clip that is not there: {m}")
         c["over"] = True
@@ -433,6 +436,8 @@ class Day:
             self.rule(self.talk is not False, "nothing, and no talk is on")
             if R.random() < .7:
                 self.at(R.randint(50, 1500), self.speak, None)
+        elif op == "over" and m["by"] == "end" and self.ended:
+            self.ended = False
         elif op == "over":
             self.rule(self.talk is not False and m["by"] in ("silence", "tap", "end"), f"over by {m.get('by')}, and a talk was {self.talk}")
             self.talk = False
