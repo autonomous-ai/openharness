@@ -1,6 +1,7 @@
+import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 // @ts-expect-error — the tool server's helpers are plain ESM, run by Node inside the browser's container.
-import { answer, connectWithRetry, texts, roleSnapshot, setWindow, typeWithin, windowWithin, withTimeout } from '../../../assets/browser/browser-tools-lib.mjs'
+import { answer, connectWithRetry, keptSessions, texts, roleSnapshot, setWindow, typeWithin, windowWithin, withTimeout } from '../../../assets/browser/browser-tools-lib.mjs'
 import type { TextAt } from './rfbShaper.js'
 
 describe('roleSnapshot', () => {
@@ -283,7 +284,8 @@ function chrome(ids: string[], front = ids[0]!) {
       detached: false,
       /** Holds every answer of its session until it settles. */
       gate: Promise.resolve() as Promise<unknown>,
-      page: { id },
+      /** Playwright's page: it says 'close' once, when the tab closes. */
+      page: Object.assign(new EventEmitter(), { id, isClosed: () => false }),
       session: {
         send: async (method: string, params: Record<string, unknown> = {}) => {
           tab.sent.push(method)
@@ -328,7 +330,12 @@ function chrome(ids: string[], front = ids[0]!) {
     view,
     targets: async () => list,
     pages: async () => tabs.map(tab => tab.page),
-    open: async (page: { id: string }) => tabs.find(tab => tab.page === page)!.session,
+    /** How many sessions were opened. */
+    opens: 0,
+    open: async (page: { id: string }) => {
+      chromeOf.opens++
+      return tabs.find(tab => tab.page === page)!.session
+    },
   }
   return chromeOf
 }
@@ -344,13 +351,92 @@ describe('typeWithin', () => {
     vi.useRealTimers()
   })
 
-  it('inserts into the tab in front, through Input.insertText, and detaches every session it opened', async () => {
+  it('inserts into the tab in front, through Input.insertText, and detaches no session it opened', async () => {
     const c = chrome(['a', 'b'], 'b')
     await expect(type(c)).resolves.toBe('typed')
     expect(c.tabs.map(tab => tab.text)).toEqual(['', 'chào'])
     expect(c.tabs[0]!.sent).toEqual(['Target.getTargetInfo'])
     expect(c.tabs[1]!.sent.at(-1)).toBe('Input.insertText')
-    expect(c.tabs.map(tab => tab.detached)).toEqual([true, true])
+    expect(c.tabs.map(tab => tab.detached)).toEqual([false, false])
+  })
+
+  // After the find box closed with Escape, a session opened to a tab and detached makes Chrome drop every plain letter
+  // typed after it, until a reload (Chrome 159): a text detaches nothing, whatever its outcome.
+  it('detaches no session after a text, typed, refused, cancelled or past its deadline', async () => {
+    const typed = chrome(['a', 'b'])
+    await expect(type(typed)).resolves.toBe('typed')
+    const refused = chrome(['a', 'b'])
+    await expect(type(refused, { x: 500, y: 40, tabbed: false })).resolves.toBe('refused')
+    const cancelled = chrome(['a', 'b'])
+    let sent = false
+    const send = cancelled.tabs[0]!.session.send
+    cancelled.tabs[0]!.session.send = async (method, params) => {
+      if (method === 'Runtime.evaluate') sent = true
+      return send(method, params)
+    }
+    await expect(typeWithin({ ...cancelled, cancelled: () => sent }, 'chào', IN_PAGE, 1_000)).resolves.toBe('unknown')
+    vi.useFakeTimers()
+    const late = chrome(['a', 'b'])
+    late.tabs[0]!.gate = new Promise(() => {})
+    const unanswered = type(late, IN_PAGE, 'chào', 150)
+    await vi.advanceTimersByTimeAsync(150)
+    await expect(unanswered).resolves.toBe('refused')
+    for (const c of [typed, refused, cancelled, late]) expect(c.tabs.map(tab => tab.detached)).toEqual([false, false])
+  })
+
+  it('a second text on the same tab opens no second session', async () => {
+    const c = chrome(['a', 'b'])
+    const kept = { ...c, open: keptSessions(c.open) }
+    await expect(type(kept)).resolves.toBe('typed')
+    expect(c.opens).toBe(2)
+    await expect(type(kept)).resolves.toBe('typed')
+    await expect(type(kept, { x: 500, y: 40, tabbed: false })).resolves.toBe('refused')
+    expect(c.opens).toBe(2)
+    expect(c.tabs.map(tab => tab.text)).toEqual(['chàochào', ''])
+    // Texts side by side share the one opening.
+    const both = chrome(['a'])
+    const open = keptSessions(both.open)
+    await Promise.all([type({ ...both, open }), type({ ...both, open })])
+    expect(both.opens).toBe(1)
+  })
+
+  // Its session goes with the tab, which Chrome detaches: nothing here detaches it.
+  it('a closed page\'s session leaves the cache; one that did not open is tried again', async () => {
+    const c = chrome(['a'])
+    const open = keptSessions(c.open)
+    const page = c.tabs[0]!.page
+    const first = await open(page)
+    expect(await open(page)).toBe(first)
+    expect(c.opens).toBe(1)
+    page.emit('close', page)
+    await open(page)
+    expect(c.opens).toBe(2)
+    expect(c.tabs[0]!.detached).toBe(false)
+
+    const failing = chrome(['a'])
+    let fails = true
+    const opening = failing.open
+    const retried = keptSessions(async (p: { id: string }) => {
+      if (fails) throw new Error('Target closed')
+      return opening(p)
+    })
+    await expect(retried(failing.tabs[0]!.page)).rejects.toThrow('Target closed')
+    fails = false
+    await expect(retried(failing.tabs[0]!.page)).resolves.toBe(failing.tabs[0]!.session)
+    expect(failing.tabs[0]!.page.listenerCount('close')).toBe(1)
+  })
+
+  // Kept for as long as the tool server lives, the sessions are no more than the tabs a text may look at.
+  it('past 32 tabs a text opens no session, so the kept ones stay at most 32', async () => {
+    const many = chrome(Array.from({ length: 33 }, (_, n) => `t${n}`))
+    const open = keptSessions(many.open)
+    await expect(type({ ...many, open })).resolves.toBe('refused')
+    expect(many.opens).toBe(0)
+    const most = chrome(Array.from({ length: 32 }, (_, n) => `t${n}`))
+    const kept = keptSessions(most.open)
+    await expect(type({ ...most, open: kept })).resolves.toBe('typed')
+    await expect(type({ ...most, open: kept })).resolves.toBe('typed')
+    expect(most.opens).toBe(32)
   })
 
   // The page's own world says its toolbars are 0 tall; only the isolated world's measure counts.
@@ -520,7 +606,7 @@ describe('typeWithin', () => {
     answer()
     await vi.advanceTimersByTimeAsync(0)
     expect(c.tabs[0]!.sent).toEqual(['Target.getTargetInfo'])
-    expect(c.tabs[0]!.detached).toBe(true)
+    expect(c.tabs[0]!.detached).toBe(false)
 
     // Chrome not reached in time.
     const slow = chrome(['a'])
@@ -529,7 +615,7 @@ describe('typeWithin', () => {
     await vi.advanceTimersByTimeAsync(150)
     await expect(unreached).resolves.toBe('refused')
 
-    // A session that opens after the answer is detached unused.
+    // A session that opens after the answer is kept unused.
     const opening = chrome(['a'])
     let open!: () => void
     const opened = new Promise<void>((done) => { open = done })
@@ -540,7 +626,7 @@ describe('typeWithin', () => {
     await expect(unopened).resolves.toBe('refused')
     open()
     await vi.advanceTimersByTimeAsync(0)
-    expect(opening.tabs[0]!.detached).toBe(true)
+    expect(opening.tabs[0]!.detached).toBe(false)
     expect(opening.tabs[0]!.sent).toEqual([])
   })
 
@@ -578,7 +664,7 @@ describe('typeWithin', () => {
     await expect(typeWithin({ ...late, cancelled: () => cancelled }, 'chào', IN_PAGE, 1_000)).resolves.toBe('unknown')
     expect(late.tabs[0]!.text).toBe('')
     expect(late.tabs[0]!.sent).not.toContain('Input.insertText')
-    expect(late.tabs[0]!.detached).toBe(true)
+    expect(late.tabs[0]!.detached).toBe(false)
     await expect(typeWithin({ ...chrome(['a']), cancelled: () => false }, 'chào', IN_PAGE, 1_000)).resolves.toBe('typed')
   })
 
@@ -626,7 +712,7 @@ describe('typeWithin', () => {
   })
 
   // Sent, the insert may have happened before its answer: the keys must not type it again.
-  it('an insert that fails, or does not answer 400 ms past the deadline, is unknown, and the answer waits on no detach', async () => {
+  it('an insert that fails, or does not answer 400 ms past the deadline, is unknown', async () => {
     const failed = chrome(['a'])
     const send = failed.tabs[0]!.session.send
     failed.tabs[0]!.session.send = async (method, params) => {
@@ -639,7 +725,6 @@ describe('typeWithin', () => {
     const hung = chrome(['a'])
     const hungSend = hung.tabs[0]!.session.send
     hung.tabs[0]!.session.send = (method, params) => method === 'Input.insertText' ? new Promise(() => {}) : hungSend(method, params)
-    hung.tabs[0]!.session.detach = () => new Promise(() => {})
     const typed = type(hung, IN_PAGE, 'chào', 150)
     await vi.advanceTimersByTimeAsync(150 + 400)
     await expect(typed).resolves.toBe('unknown')
