@@ -56,6 +56,7 @@ import { partitionTexts } from '../lib/questionController.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import { shownLine } from './deviceLine.js'
 import { toastText, type ToastLine } from './toastLine.js'
+import type { RuntimeChange } from '../core/api.js'
 
 /** Bumped when the VOCABULARY changes. Separate from the frame version, which is the envelope. */
 export const CABLE_PROTO_VERSION = 3   // 3: + question.close (a question answered on another client)
@@ -247,6 +248,12 @@ const VOICE_RETRY_BY_MS = VOICE_WAIT_MS - 10_000
  *  leaves about 300 ms of the 1.5 s a service has to stop. */
 const LAST_WRITE_MS = 100
 
+/** A new session with no audio for this long before it: the recording is gone. A dial sends audio all the while it
+ *  records, and boots in about 2.5 s. */
+const VOICE_LOST_MS = 1_000
+/** How long after that new session begins the person is told: a dial that just booted goes Home as its first list lands
+ *  (ui_habitat.c ui_land_after_reload), some 20 ms after it came, and would take the words off its glass. */
+const VOICE_LOST_SAY_MS = 1_000
 /** How long an update waits for a draft to be sent or discarded, from its last recording: time to read it. */
 const DRAFT_WAIT_MS = 10 * 60_000
 /** The longest a recording's answer takes: its transcript (VOICE_RETRY_BY_MS), the window's choice of an agent
@@ -703,7 +710,8 @@ export interface CableHost {
   knows?(agentId: string): boolean
   /** A finger moving on the dial's glass, on its way to whatever window is open on this computer. */
   scrolled(phase: 'down' | 'move' | 'up', dy: number, velocity: number): void
-  updateAgent(agentId: string, model?: string, effort?: string): void
+  /** The dial changed an agent's model and effort: how it ended, so a refusal is said on it. */
+  updateAgent(agentId: string, model?: string, effort?: string): Promise<RuntimeChange>
   /** PCM is 16-bit mono at `sampleRate`; the daemon owns the credential this needs. `signal` aborts the upload of a
    *  recording that ended without its words being wanted; a host may ignore it. `options.fallback` asks the backend for
    *  its fallback transcriber, and the answer says whether one exists for this language (#5574). */
@@ -1433,6 +1441,8 @@ export class CableSession {
   /** When the dial's voice last opened and last closed, by performance.now(). Never, at first. */
   private voiceOpenedAt = -Infinity
   private voiceClosedAt = -Infinity
+  /** When its last audio came, by performance.now(). */
+  private voiceHeardAt = -Infinity
   private voiceSearch?: SelectionCommand
   private voiceForm?: FormCommand
   private voiceCarryId?: string
@@ -2211,6 +2221,7 @@ export class CableSession {
         await this.syncAgents(true)
         return
       case 'machines.list':
+        this.dropLostRecording()
         // While a dial greets, its push sends the list after the welcome this ask answers, unless it greeted again since, as
         // agents.list says.
         if (this.greeting && !this.keptAlive) return
@@ -2668,9 +2679,22 @@ export class CableSession {
         }
         return
       }
-      case 'agent.update':
-        if (str('agentId')) this.host.updateAgent(str('agentId')!, str('model'), str('effort'))
+      case 'agent.update': {
+        const id = str('agentId')
+        if (!id) return
+        // Not awaited: the engine is asked in its own pane, which takes seconds.
+        void this.host.updateAgent(id, str('model'), str('effort')).then((result): ToastLine | undefined => {
+          if (result.ok) return undefined
+          this.log(`cable: model change refused code=${codeOrLength(result.error)}`)
+          const name = result.error === 'BUSY' ? this.host.describe(id)?.name : undefined
+          return name ? { kind: 'model_busy', name } : { kind: 'model_failed' }
+        }, (err): ToastLine => {
+          this.log(`cable: model change failed kind=${errorKind(err)}`)
+          return { kind: 'model_failed' }
+        }).then((line) => line && this.toast(line))
+          .catch((error) => this.log(`cable: toast → failed · ${errorKind(error)}`))
         return
+      }
       case 'clarify':
         await this.clarify(str('id') ?? '', str('requestId') ?? '')
         return
@@ -2839,19 +2863,7 @@ export class CableSession {
       case 'voice.abort':
         // An abort queued for the previous recording must not cancel its replacement.
         if (str('uploadId') && str('uploadId') !== this.voiceUploadId) return
-        if (this.voiceDraftCreation?.uploadId === this.voiceUploadId) {
-          this.voiceDraft.cancelCreation(this.voiceDraftCreation.id)
-          this.voiceDraftCreation = undefined
-        }
-        this.cancelFormVoice()
-        this.cancelSearchVoice()
-        if (this.voice?.selectionId && this.voice.agentId) void this.host.selectPassage?.({
-          op: 'cancel', agentId: this.voice.agentId, selectionId: this.voice.selectionId })
-        this.dropRecording()
-        this.voiceGeneration++
-        this.abortVoiceSegments()
-        this.voice = null
-        this.voiceCarryId = undefined
+        this.abortRecording()
         return
       case 'voice.end':
         if (str('uploadId') && str('uploadId') !== this.voiceUploadId) return
@@ -3252,6 +3264,7 @@ export class CableSession {
   private onPcm(chunk: Buffer): void {
     if (!this.voice) return // audio outside a turn is a dial that restarted mid-capture
     this.voice.bytes += chunk.length
+    this.voiceHeardAt = performance.now()
     if (this.voice.bytes > VOICE_MAX_BYTES) {
       this.log('cable: voice over the length cap, dropped')
       this.cancelFormVoice()
@@ -3480,6 +3493,49 @@ export class CableSession {
     this.log(`cable: clarify → ${sent?.ok ? 'sent' : 'refused'}`)
     await this.rowsFirst()
     return sent?.ok ? { ok: true, agentId: sent.agentId } : { ok: false, message: dialText(sent?.message || NOT_SENT, CLARIFY_LINE_MAX) }
+  }
+
+  /** The current recording is over and its words are wanted no more: the dial's abort, or [code], why it failed. */
+  private abortRecording(code?: DialVoiceFailure): void {
+    if (this.voiceDraftCreation?.uploadId === this.voiceUploadId) {
+      this.voiceDraft.cancelCreation(this.voiceDraftCreation.id)
+      this.voiceDraftCreation = undefined
+    }
+    this.cancelFormVoice()
+    this.cancelSearchVoice()
+    if (this.voice?.selectionId && this.voice.agentId) void this.host.selectPassage?.({
+      op: 'cancel', agentId: this.voice.agentId, selectionId: this.voice.selectionId })
+    this.dropRecording(code)
+    this.voiceGeneration++
+    this.abortVoiceSegments()
+    this.voice = null
+    this.voiceCarryId = undefined
+  }
+
+  /** The dial starts a new session, which it asks its machines in, with its port open all along: a recording it was
+   *  making went with its restart, or with a cable lost for a moment (#6430). One whose audio still comes goes on. Never
+   *  on a hello alone, which it sends every 15 s, recording or not. */
+  private dropLostRecording(): void {
+    if (!this.voice) return
+    const generation = this.voiceGeneration, heard = this.voiceHeardAt
+    if (performance.now() - Math.max(this.voiceOpenedAt, heard) >= VOICE_LOST_MS) return this.loseRecording()
+    // Its last audio may have come with the new session: the next second tells.
+    setTimeout(() => {
+      if (!this.voice || generation !== this.voiceGeneration || heard !== this.voiceHeardAt) return
+      // A throw out of a timer would end the whole devices process.
+      try { this.loseRecording() } catch (error) { this.fault(error) }
+    }, VOICE_LOST_MS).unref()
+  }
+
+  private loseRecording(): void {
+    this.log('cable: voice ended · the dial started anew while recording')
+    this.abortRecording('unlisted')
+    const link = this.link, generation = this.voiceGeneration
+    setTimeout(() => {
+      // Not over a newer recording, which the person would take it for.
+      if (link !== this.link || generation !== this.voiceGeneration) return
+      void this.toast({ kind: 'voice_lost' }).catch((error: unknown) => this.fault(error))
+    }, VOICE_LOST_SAY_MS).unref()
   }
 
   /** A recording whose voice.end never came ends here, its one end said: a newer recording, an abort, a cancelled
@@ -4550,10 +4606,10 @@ export class CableSession {
    *  lock or an unlock. A glass dial has no idle sleep and never lights on its own, so it would stay lit all night after
    *  a lock, or dark after an unlock until touched. Either frame is harmless where the glass already holds it: a wake to
    *  a lit glass and a sleep to a dark one are no-ops in the firmware. Accepted: a glass the person turned off with the
-   *  button lights again when its link comes back while unlocked (rare; the Desktop's re-post on each new devices
-   *  connection, #5553 PR 3, does the same). Never at a keepalive, which comes every 15 s and would cut short the
-   *  firmware's minute awake on a touch while locked. This dial alone: the fleet's last state and its 5 s stay as they
-   *  are. The fleet counts it with no dial's id; the dial's own log keeps its trace. */
+   *  button lights again when its link comes back while unlocked (rare; the Desktop's re-post to a new devices
+   *  process, #5553 PR 3, does the same). Never at a keepalive, which comes every 15 s and would cut short the
+   *  firmware's minute awake on a touch while locked. This dial alone: the fleet's last state stays as it is. The
+   *  fleet counts it with no dial's id; the dial's own log keeps its trace. */
   private async replayGlass(): Promise<void> {
     const state = this.glassOn ? this.host.glassState?.() : undefined
     if (!state) return

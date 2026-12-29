@@ -27,7 +27,7 @@ jobs:
     steps:
       # A delete or schedule run is on the default branch's head: only its script is checked out and run. No PR's code
       # is checked out or run; a PR number is only an API lookup key.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: /scripts/prune-finished-caches.py
           sparse-checkout-cone-mode: false

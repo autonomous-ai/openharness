@@ -2276,6 +2276,41 @@ describe('registry across a reboot and pane loss', () => {
     expect(bound?.entry.subscriptionModel).toBe('opus')
   })
 
+  it('keeps what the agent was last shown running over a reload and a hook bind, dropped when it is no such thing', async () => {
+    const { registry } = await loadRegistryModule()
+    registry.load()
+    const pending = (await registry.openPendingAgent({ engine: 'claude', runtimes: [{ backend: 'tmux', paneId: '%32' }], cwd: '/tmp/demo' }))!
+    const shown = { selectedModel: `runtime-v1:${pending.agentId}:claude:opus@auto`, modelId: 'claude-opus-5-6', modelEffort: 'high', chosen: { at: 5, over: 'low' }, ultra: false }
+    registry.byAgent(pending.agentId)!.shownModel = shown
+    registry.saveProfile()
+    await registry.flush()
+    const reload = async () => { const { registry: next } = await loadRegistryModule(); next.load(); return next }
+    const reloaded = await reload()
+    expect(reloaded.byAgent(pending.agentId)?.shownModel).toEqual(shown)
+    const transcriptPath = join(dataDir, 'session-shown.jsonl')
+    writeFileSync(transcriptPath, '{}\n')
+    const bound = await reloaded.register({ sessionId: 'session-shown', transcriptPath, tmuxPane: '%32', cwd: '/tmp/demo' })
+    expect(bound?.entry).toMatchObject({ agentId: pending.agentId, shownModel: shown })
+    for (const bad of ['opus', { selectedModel: 'opus@high' }, { ...shown, selectedModel: shown.selectedModel.replace(pending.agentId, 'other') },
+      { ...shown, selectedModel: shown.selectedModel.replace(':claude:', ':codex:') }, { ...shown, modelId: 7 }, { ...shown, modelEffort: 'turbo' }, { ...shown, chosen: { at: 'now', over: null } },
+      { ...shown, chosen: { at: 5, over: 'turbo' } }, { ...shown, ultra: 'on' }, { ...shown, selectedModel: shown.selectedModel.replace('opus', 'op\nus') },
+      { ...shown, selectedModel: shown.selectedModel.replace('opus', '\u001b[31mopus') }, { ...shown, selectedModel: shown.selectedModel.replace('opus', 'o'.repeat(40_000)) }]) {
+      reloaded.byAgent(pending.agentId)!.shownModel = bad as never
+      reloaded.saveProfile()
+      await reloaded.flush()
+      const read = (await reload()).byAgent(pending.agentId)
+      expect(read).toBeDefined(); expect(read, JSON.stringify(bad)).not.toHaveProperty('shownModel')
+    }
+    // The shell its engine leaves shows no model (#6412).
+    reloaded.byAgent(pending.agentId)!.shownModel = shown
+    reloaded.saveProfile()
+    await reloaded.flush()
+    const exited = await reload()
+    expect(exited.byAgent(pending.agentId)?.shownModel).toEqual(shown)
+    expect(await exited.confirmEngineExit(pending.agentId, 'shell')).toMatchObject({ state: 'confirmed', entry: { engine: 'terminal' } })
+    expect(exited.byAgent(pending.agentId)).not.toHaveProperty('shownModel')
+  })
+
   // Task #3395 (anh Dee, 11-05): an agent launched on Opus at xhigh came back on its engine's own default once
   // its session was reopened, since the launch's flags were for the first launch alone.
   it('keeps the launch model across a reload and a hook bind, replaced by its setter and gone with its engine', async () => {
@@ -3840,6 +3875,7 @@ describe('every field of a row at a bind', () => {
     gateway: 'ori', grid: { baseUrl: 'https://grid.example', model: null }, gridWebSearch: 'on', scmLaunch: { kind: 'git' },
     gridLaunch: { networkId: 'grid-1', networkName: 'Grid', baseUrl: 'https://grid.example/relay/v1', apiKey: 'fixture' },
     subscriptionModel: 'opus', launchModel: { model: 'opus', effort: 'high' }, launchArgs: ['--verbose'], browser: true,
+    shownModel: { selectedModel: `runtime-v1:${row.agentId}:${row.engine}:opus@high` },
     previousAgentId: 'gone-agent', creationId: 'creation-0123456789', launcherId: 'legacy',
     codexHome: '/tmp/codex', claudeHome: '/tmp/claude', hermesHome: '/tmp/hermes', hermesHomeDerived: true,
     openclawStateDir: '/tmp/claw', openclawLocal: '/tmp/claw', earlierSessionIds: ['earlier'],

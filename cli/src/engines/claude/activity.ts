@@ -1,6 +1,7 @@
 import type { ScreenReading } from '../facets/screen.js'
 import { screenLines } from '../kit/composer.js'
 import { claudeBox, claudeBoxBottom, stripAnsi, typedToken } from '../kit/pane.js'
+import { cells } from '../kit/questionPane.js'
 
 /** Claude Code's own row under its box: its permission mode, or its shortcut hint. */
 const FOOTER = /^ {2}(?:[⏵⏸]+ |\? for shortcuts)/
@@ -201,6 +202,23 @@ export function ownTurn(capture: string): ScreenReading['turn'] {
     || (!queued && over.some((line, index) => index > last && UNDER.test(line) && STOPPED_UNDER.test(raw[index]!)))
   if (!footer || !(hinted || ended)) return { drawn: null }
   return room ? { drawn: false, ...empty } : { gone: true }
+}
+
+const NOTICE = /^ {2,}(?=Set effort|Effort level|Ultracode )/
+const CHOSE = /^(?:Set effort level to (low|medium|high|xhigh|max)|Effort level set to (auto)|(Ultracode) on|Ultracode off\. Effort stays (low|medium|high|xhigh|max)\.)(?= |$)/
+/**
+ * The level Claude Code says was just chosen, on the row right over its box, which is its own for its notices (2.1.358): a
+ * change made in a turn is said there for some 8 s, cut with `…`, and in no record. No answer, streamed or whole, no tool's
+ * output, prompt or paste reaches that row, at 42, 80 or 200 columns (#6412). An open `/` or `@` list does, with whatever a
+ * skill's author wrote, and a file in an editor can draw a box: only over an empty box, and only drawn to the edge of a pane
+ * [cols] wide, as its terminal says. Null for such a notice in other words.
+ */
+export function chosenLevel(capture: string, cols?: number): string | null | undefined {
+  const lines = capture.split('\n'), box = claudeBox(lines)
+  if (!box || box.top < 1 || box.typed || cols === undefined) return undefined
+  const row = stripAnsi(lines[box.top - 1]!).trimEnd()
+  if (!NOTICE.test(row) || cells(row) !== cols - 2) return undefined
+  return CHOSE.exec(row.trimStart())?.slice(1).find(Boolean)?.toLowerCase() ?? null
 }
 
 /** Native live indicator, read only from the current footer. */

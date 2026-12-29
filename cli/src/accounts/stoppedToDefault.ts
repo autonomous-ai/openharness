@@ -15,7 +15,7 @@ export const STOPPED_MOST = 64, STOPPED_MS = 2 * 60_000
 
 export interface StoppedToDefaultDeps {
   /** The switcher's own (switcher.ts `carry`): the conversation found on System default, as a switch finds it. */
-  carry(row: AgentView, from: Pick<Account, 'engine' | 'home'>, to: Pick<Account, 'engine' | 'home'>): Promise<{ path: string | null } | { why: SwitchWhy }>
+  carry(row: AgentView, from: Pick<Account, 'engine' | 'home' | 'made'>, to: Pick<Account, 'engine' | 'home' | 'made'>): Promise<{ path: string | null } | { why: SwitchWhy }>
   toDefault: CoreDoor['toDefault']
   now: () => number
   log: (line: string) => void
@@ -35,9 +35,9 @@ export interface Stays { agentId: string; why: SwitchWhy | 'running' | 'later'; 
  * #5896's walk calls it before it deletes a removed account's folder, and deletes none of `stays[].files`: those
  * conversations are only there. `moved`: the agents now on System default.
  */
-export async function moveStoppedToDefault(deps: StoppedToDefaultDeps, account: Pick<Account, 'engine' | 'home'> & { home: string },
+export async function moveStoppedToDefault(deps: StoppedToDefaultDeps, account: Pick<Account, 'engine' | 'home' | 'made'> & { home: string },
   rows: readonly AgentView[]): Promise<{ moved: string[]; stays: Stays[] }> {
-  const { engine } = account, standard = { engine, home: null }
+  const { engine } = account, standard = { engine, home: null, made: false }
   const on = await rowsOn(account, rows)
   const moved: string[] = [], stays: Stays[] = [], began = deps.now()
   const stay = (row: AgentView, why: Stays['why']) => { stays.push({ agentId: row.agentId, why, files: row.transcriptPath ? [row.transcriptPath] : [] }) }

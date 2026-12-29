@@ -259,15 +259,18 @@ export function copyFile(from: string, to: string, { mode, size = Infinity, read
 }
 
 /** A link to [target] as [to], in the place of what is there. [folder]: it leads to one. On Windows that is a junction, which
- *  anybody may make; a file's link needs a right there, and rejects with `EPERM` without it. */
-export async function makeLink(target: string, to: string, folder: boolean): Promise<void> {
+ *  anybody may make; a file's link needs a right there, and rejects with `EPERM` without it. [ready] is given the link beside
+ *  its place before what is there goes: a rejection leaves that as it is. */
+export async function makeLink(target: string, to: string, folder: boolean,
+  { platform = process.platform, ready }: { platform?: NodeJS.Platform; ready?: (part: string) => Promise<void> } = {}): Promise<void> {
   const place = await placeOf(to), part = partOf(place)
-  await drop(part, process.platform)
+  await drop(part, platform)
   try {
     await answeredAt(part, () => symlink(target, part, folder ? 'junction' : 'file'))
-    await intoPlace(part, place, process.platform)
+    await ready?.(part)
+    await intoPlace(part, place, platform)
   } catch (error) {
-    await drop(part, process.platform).catch(() => {}) // The link's own failure is the answer, removed or not.
+    await drop(part, platform).catch(() => {}) // The link's own failure is the answer, removed or not.
     throw error
   }
 }

@@ -1,4 +1,5 @@
 /** Core-owned profile snapshots and transactions. Vendor interpretation happens only in the worker. */
+import { isDeepStrictEqual } from 'node:util'
 import type { RuntimeAnswer, RuntimeOperation } from '../../engines/worker/runtimeProtocol.js'
 import { RUNTIME_RECORDS, RUNTIME_REQUEST_BYTES, RUNTIME_WAIT_MS } from '../../engines/worker/runtimeProtocol.js'
 import type { RuntimeContext, RuntimeControl, RuntimeNames, RuntimeProfile, RuntimeRecord, RuntimeSession, RuntimeState } from '../../engines/facets/runtime.js'
@@ -7,7 +8,7 @@ import { EngineReadError } from '../../engines/worker/protocol.js'
 import { launchFlagsOf } from '../../lib/launchFlags.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { transcriptReadIdentity } from '../transcripts/readIdentity.js'
-import { parseRuntimeProfile } from '../../lib/runtimeProfileWire.js'
+import { keptModel, onOwnLogin, parseRuntimeProfile, type ShownModel } from '../../lib/runtimeProfileWire.js'
 import type { RuntimeTransport } from './runtimeTransport.js'
 
 interface View {
@@ -19,14 +20,17 @@ interface View {
   control?: RuntimeControl
   selected: string | null
   names: RuntimeNames
+  /** Its conversation's records were read. */
+  read?: true
 }
 interface Waiter { check(): boolean; resolve(value: boolean): void; timer: ReturnType<typeof setTimeout> }
 export interface RuntimeSessionDeps {
   resolve(id: string): RegisteredSession | undefined
   transport: RuntimeTransport
   changed?(sessionId: string): void
-  /** An accepted answer changed a row's version: written on the row, it is stored only once a save is asked for. */
-  saveVersion(): void
+  /** An accepted answer changed a row's version or its shown model: written on the row, it is stored only once a save is
+   *  asked for. */
+  saveProfile(): void
 }
 export interface RuntimeStage {
   ingest(records: readonly RuntimeRecord[]): Promise<void>
@@ -46,9 +50,9 @@ const snapshot = (s: RegisteredSession): RuntimeSession => {
     ...(launched ? { launchModel: { model: launched.model, effort: launched.effort } } : {}) }
 }
 const controlCopy = (control: RuntimeControl | undefined): RuntimeControl | undefined => control && { ...control, target: { ...control.target } }
+/** The model an agent's frame carries: null while nothing says. */
+export type Shown = { selectedModel: string | null } & RuntimeNames
 const namesOf = ({ modelId, modelEffort }: RuntimeNames): RuntimeNames => ({ ...(modelId ? { modelId } : {}), ...(modelEffort ? { modelEffort } : {}) })
-/** What clients are told of a view's model: a change of any of it is announced, once. */
-const told = (view: View): string => JSON.stringify([view.selected, view.names.modelId, view.names.modelEffort])
 const unavailable = (): never => { throw new EngineReadError('ENGINE_STALE_REPLY') }
 
 export function createRuntimeSessions(deps: RuntimeSessionDeps) {
@@ -78,6 +82,11 @@ export function createRuntimeSessions(deps: RuntimeSessionDeps) {
     for (const waiter of waiters.get(sid) ?? []) { clearTimeout(waiter.timer); waiter.resolve(false) }
     waiters.delete(sid)
   }
+  /** What is read of the conversation may not say it: a level chosen in a turn, a mode over it. The row has it, as it stands now. */
+  const heldOf = (s: RegisteredSession): Partial<RuntimeState> => {
+    const { chosen, ultra, selectedModel } = keptModel(deps.resolve(s.agentId)) ?? {}
+    return { ...(chosen && { chosen }), ...(ultra === undefined ? {} : { ultra }), ...(chosen || ultra ? { effort: parseRuntimeProfile(selectedModel)!.effort } : {}) }
+  }
   const viewFor = (s: RegisteredSession): View => {
     const previous = views.get(s.agentId)
     const identity = binding(s)
@@ -85,7 +94,7 @@ export function createRuntimeSessions(deps: RuntimeSessionDeps) {
     if (stopped || identity !== binding(deps.resolve(s.agentId))) unavailable()
     if (previous?.identity === identity) return previous
     if (previous) forget(previous.agentId)
-    const view: View = { agentId: s.agentId, sessionId: s.sessionId, identity, revision: 0, state: blankRuntimeState(), selected: null, names: {} }
+    const view: View = { agentId: s.agentId, sessionId: s.sessionId, identity, revision: 0, state: { ...blankRuntimeState(), ...heldOf(s) }, selected: null, names: {} }
     views.set(s.agentId, view)
     return view
   }
@@ -131,8 +140,26 @@ export function createRuntimeSessions(deps: RuntimeSessionDeps) {
   }
   const contextFor = (s: RegisteredSession, view: View): RuntimeContext => ({ session: snapshot(s), state: { ...view.state },
     ...(view.control ? { control: controlCopy(view.control) } : {}) })
-  const accept = (view: View, answer: RuntimeAnswer, silent: boolean): void => {
-    const before = told(view)
+  /** What clients are told of [s]: its view's, else what its row kept, else a version alone, as a banner names one. */
+  const shown = (s: RegisteredSession | undefined, view: View | undefined): Shown => {
+    const kept = view?.selected ? undefined : keptModel(s)
+    return kept ? { selectedModel: kept.selectedModel, ...namesOf(kept) } : { selectedModel: view?.selected ?? null, ...view?.names }
+  }
+  /** Keeps what [view] shows on its agent's row, for the next restart. */
+  const keep = (view: View): void => {
+    const s = deps.resolve(view.agentId)!
+    if (!view.selected || !onOwnLogin(s)) return
+    const now: ShownModel = { selectedModel: view.selected, ...view.names, ...(view.state.chosen ? { chosen: view.state.chosen } : {}),
+      ...(view.state.ultra === undefined ? {} : { ultra: view.state.ultra }) }
+    if (JSON.stringify(now) === JSON.stringify(s.shownModel)) return
+    s.shownModel = now
+    deps.saveProfile()
+  }
+  /** Any change is told, a restarted agent's first read too: a client was shown what the row kept, or nothing (#6412). */
+  const accept = (view: View, answer: RuntimeAnswer, kind?: RuntimeOperation['kind']): void => {
+    // One that changes nothing overtakes nothing: a page read meanwhile stands.
+    if (kind === 'level' && isDeepStrictEqual(answer.state, view.state)) return
+    const before = JSON.stringify(shown(deps.resolve(view.agentId), view))
     view.state = view.sessionId ? { ...answer.state } : blankRuntimeState()
     view.control = controlCopy(answer.control ?? undefined)
     view.selected = view.sessionId ? answer.selectedModel : null
@@ -141,31 +168,40 @@ export function createRuntimeSessions(deps: RuntimeSessionDeps) {
     const current = deps.resolve(view.agentId)!
     if (current.cliVersion !== answer.cliVersion) {
       current.cliVersion = answer.cliVersion
-      deps.saveVersion()
+      deps.saveProfile()
     }
+    keep(view)
     wake(view.sessionId)
-    if (!silent && !suppressed && before !== told(view) && !view.control) notify(view)
+    if (!suppressed && before !== JSON.stringify(shown(current, view)) && !view.control) notify(view)
   }
-  const read = (s: RegisteredSession, operation: RuntimeOperation, silent = false, stillCurrent = () => true): Promise<RuntimeAnswer> => {
+  const read = (s: RegisteredSession, operation: RuntimeOperation, stillCurrent = () => true): Promise<RuntimeAnswer> => {
     const identity = binding(s), view = viewFor(s)
     return slot(s.engine, async () => {
       if (!valid(view) || view.identity !== identity || !stillCurrent()) unavailable()
       const current = deps.resolve(view.agentId)!, version = current.cliVersion, revision = view.revision
+      const unheard = !view.read && !!current.transcriptPath
+      // Nothing would keep it over what the conversation says first.
+      if (operation.kind === 'level' && unheard) unavailable()
       const answer = await deps.transport.read(current.engine, contextFor(current, view), operation)
       if (!valid(view) || revision !== view.revision || deps.resolve(view.agentId)?.cliVersion !== version) unavailable()
-      if (operation.kind === 'records' || operation.kind === 'pane' || operation.kind === 'config') accept(view, answer, silent)
+      // What a restarted engine draws first, and its settings, are what it starts with, not what its conversation runs,
+      // which the row kept.
+      if ((operation.kind === 'pane' || operation.kind === 'config') && unheard && !view.selected && !view.control && keptModel(current)) return answer
+      if (operation.kind === 'records') view.read = true
+      if (operation.kind === 'records' || operation.kind === 'pane' || operation.kind === 'config' || operation.kind === 'level') accept(view, answer, operation.kind)
       return answer
     })
   }
 
-  const stage = (s: RegisteredSession, hydrate: boolean, silent: boolean): RuntimeStage => {
+  /** [hydrate]: from the conversation's own file, as an agent starts again. */
+  const stage = (s: RegisteredSession, hydrate: boolean): RuntimeStage => {
     const view = viewFor(s), revision = view.revision
     // viewFor has just matched the live row's identity, so its version is the one to guard. A copy taken
     // before an accepted read learned the version (2026-10-19: 7 of 42 new Claude agents) is only older.
     s = { ...s, cliVersion: deps.resolve(s.agentId)!.cliVersion }
     const version = s.cliVersion
     const context = contextFor(s, view)
-    if (hydrate) context.state = { ...blankRuntimeState(), model: typeof s.model === 'string' ? s.model : null, cliVersion: s.cliVersion }
+    if (hydrate) context.state = { ...blankRuntimeState(), model: typeof s.model === 'string' ? s.model : null, cliVersion: s.cliVersion, ...heldOf(s) }
     let answer: RuntimeAnswer | null = null
     let committed = false, failed = false
     const current = (): boolean => !committed && !failed && valid(view) && view.revision === revision && deps.resolve(view.agentId)?.cliVersion === version
@@ -193,7 +229,8 @@ export function createRuntimeSessions(deps: RuntimeSessionDeps) {
       commit(install = () => true) {
         if (!current() || !install()) return false
         committed = true
-        if (answer) accept(view, answer, silent)
+        view.read = true
+        if (answer) accept(view, answer)
         return true
       },
     }
@@ -215,14 +252,14 @@ export function createRuntimeSessions(deps: RuntimeSessionDeps) {
   return {
     read,
     async capturePane(s: RegisteredSession, capture: (id: string, historyLines?: number) => Promise<string | null>,
-      historyLines?: number, silent = false): Promise<string | null> {
+      historyLines?: number): Promise<string | null> {
       const view = viewFor(s), revision = view.revision, version = deps.resolve(s.agentId)!.cliVersion
       const current = () => valid(view) && view.revision === revision && deps.resolve(view.agentId)?.cliVersion === version
       const text = await capture(s.agentId, historyLines)
       if (!text || !current()) return null
       try {
         // Authority can also change while this observation waits behind another worker request.
-        await read(s, { kind: 'pane', text }, silent, current)
+        await read(s, { kind: 'pane', text }, current)
         return text
       } catch (error) {
         if (error instanceof EngineReadError && error.code === 'ENGINE_STALE_REPLY') return null
@@ -231,15 +268,17 @@ export function createRuntimeSessions(deps: RuntimeSessionDeps) {
     },
     stage,
     async prepare(s: RegisteredSession, records: readonly RuntimeRecord[]): Promise<() => boolean> {
-      const pending = stage(s, false, false)
+      const pending = stage(s, false)
       await pending.ingest(records)
       return () => pending.commit()
     },
     selectedModel(s: RegisteredSession): string | null {
       return s.sessionId && binding(s) === binding(deps.resolve(s.agentId)) ? byId(s.agentId)?.selected ?? null : null
     },
-    modelNames(s: RegisteredSession): RuntimeNames {
-      return s.sessionId && binding(s) === binding(deps.resolve(s.agentId)) ? byId(s.agentId)?.names ?? {} : {}
+    /** What clients are told [s] runs: what was read of it, else what its row kept until it is. Only to show: a change is
+     *  made against what was read (`selectedModel`). */
+    shownModel(s: RegisteredSession): Shown {
+      return shown(s, s.sessionId && binding(s) === binding(deps.resolve(s.agentId)) ? byId(s.agentId) : undefined)
     },
     getState(id: string): RuntimeState { return { ...(byId(id)?.state ?? blankRuntimeState()) } },
     async withoutChangeEvents<T>(run: () => Promise<T>): Promise<T> { suppressed++; try { return await run() } finally { suppressed-- } },
@@ -276,6 +315,7 @@ export function createRuntimeSessions(deps: RuntimeSessionDeps) {
       if (selection) view.selected = encodeRuntimeProfile({ sessionId: s.agentId, engine: s.engine, model: selection.model, effort })
       view.names = namesOf({ modelId: view.names.modelId })
       if (view.control) view.control.effortConfirmed = view.control.target.effort === effort
+      keep(view)
       view.revision++; wake(view.sessionId)
     },
     confirmControlProfile(target: RuntimeProfile): void {
@@ -286,6 +326,7 @@ export function createRuntimeSessions(deps: RuntimeSessionDeps) {
       view.state = { ...state, model: target.model, effort: target.effort, observedAt: Date.now() }
       view.selected = encodeRuntimeProfile({ ...target, sessionId: view.agentId })
       if (view.control?.target.id === target.id) { view.control.modelConfirmed = true; view.control.effortConfirmed = true }
+      keep(view)
       view.revision++; wake(view.sessionId)
     },
     waitForModel(id: string, timeout: number): Promise<boolean> { return waitFor(id, () => byId(id)?.control?.modelConfirmed === true, timeout) },

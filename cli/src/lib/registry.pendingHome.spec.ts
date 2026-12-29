@@ -172,6 +172,21 @@ it.each(engines.flatMap(engine => [true, false].map(resumeOnly => [engine, resum
     expect(registry.byAgent(agentId)).toEqual({ ...settled, evidenceRevision: expect.any(Number) })
   })
 
+// A harness on a home no longer listed starts again on System default (#6416), also one that never had a turn.
+it.each(engines)('a launch with no conversation says its home alone: %s', async engine => {
+  const { registry } = lib, { agentId } = (await registry.openPendingAgent({ engine, runtimes: [runtime], cwd: root,
+    ...(engine === 'codex' ? { codexHome: homeB } : { claudeHome: homeB }) }))!
+  expect((await registry.confirmLaunch(agentId, { processIdentity: newProcess, home: { home: null, transcriptPath: null, resumeOnly: false } })).state).toBe('confirmed')
+  await registry.flush()
+  expect(disk()[0]).toMatchObject({ [engine === 'claude' ? 'claudeHome' : 'codexHome']: null, transcriptPath: null, launch: { state: 'ready' } })
+})
+
+it('a launch with no conversation keeps the one its engine has begun since', async () => {
+  const { registry } = lib, { agentId } = await running('codex')
+  expect((await registry.confirmLaunch(agentId, { processIdentity: newProcess, home: { home: null, transcriptPath: null, resumeOnly: false } })).state).toBe('confirmed')
+  expect(registry.byAgent(agentId)).toMatchObject({ codexHome: null, sessionId: id, transcriptPath: at('codex', homeA) })
+})
+
 // Codex names its rollout by its home's real path, and the list may hold a link to that home. Windows follows no link.
 it.skipIf(process.platform === 'win32').each(engines)('takes the transcript\'s real path under a home named through a link: %s', async engine => {
   const link = join(root, 'link-b')

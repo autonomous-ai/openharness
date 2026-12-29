@@ -530,15 +530,16 @@ describe('claude: one conversation under every account (#5844)', () => {
     expect(fileOf(agent.transcript(b))).toBe(was.file)
   })
 
-  it('an account whose history is on another disk is refused before anything closes, and its row says why', async () => {
+  it('an account that keeps its own history is refused before anything closes, its row says why, and it is offered no more (#6416)', async () => {
     const { a, b, agent } = await pair('claude'), running = agent.engines(), { d } = on!
     // As on another disk, where it can't be linked: a folder of its own. A real one here would be linked by the setup a switch
     // brings first; a link elsewhere is left as it is.
+    // It became so since it was offered.
+    const { stop } = await agent.limit()
     const projects = join(b.files, 'projects'), apart = join(d.root, `apart-${b.id}`)
     mkdirSync(apart)
     unlinkSync(projects)
     symlinkSync(apart, projects)
-    const { stop } = await agent.limit()
     expect(await agent.switched(stop)).toEqual({ show: 'refused', why: 'history_apart', stop, from: a.id, to: b.id })
     expect(await agent.choice()).toMatchObject({ state: { show: 'refused', why: 'history_apart', stop } })
     expect(agent.engines()).toEqual(running)

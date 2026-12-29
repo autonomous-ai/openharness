@@ -1,0 +1,9 @@
+#!/bin/sh
+# The slow line on loopback for the kept pictures proof (row 19), the only thing its user may run as root: on or off,
+# nothing else. Root-owned in the image; sudoers allows exactly these two words.
+set -eu
+case "${1:-}" in
+  on) exec /usr/sbin/tc qdisc add dev lo root netem rate 256kbit delay 200ms ;;
+  off) exec /usr/sbin/tc qdisc del dev lo root ;;
+  *) echo "usage: kept-slow-line on|off" >&2; exit 2 ;;
+esac

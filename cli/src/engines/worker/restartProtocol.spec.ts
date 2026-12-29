@@ -21,6 +21,10 @@ describe('the worker checks a restart ask', () => {
       expect(restartAsk('codex', { ...codexAsk, cliVersion }), String(cliVersion)).toBe(true)
     }
     expect(restartAsk('claude', { ...claudeAsk, launchMode: true })).toBe(true)
+    for (const effort of ['low', 'ultracode', 'auto']) expect(restartAsk('claude', { ...claudeAsk, kept: { effort, at: 5 } }), effort).toBe(true)
+    for (const kept of [null, {}, 'high', { effort: 'high' }, { effort: 'highest', at: 5 }, { effort: 'high', at: 0.5 }, { effort: 'high', at: 5, more: 1 }]) {
+      expect(restartAsk('claude', { ...claudeAsk, kept }), JSON.stringify(kept)).toBe(false)
+    }
     const refused: Array<[string, unknown]> = [
       // Another file: a subagent's, another session's, the other engine's name for the same session.
       ['claude', { ...claudeAsk, transcriptPath: at('-work', SID, 'subagents', 'agent-a1.jsonl') }],
@@ -62,7 +66,7 @@ describe('the core checks a restart answer', () => {
   it('accepts Claude Code\'s --effort and --model and Codex\'s -m and model_reasoning_effort answers', () => {
     expect(levels(CLAUDE_EFFORTS)).toEqual(expect.arrayContaining(['low', 'medium', 'high', 'xhigh', 'max', 'ultracode']))
     for (const effort of levels(CLAUDE_EFFORTS)) {
-      for (const rule of ['command', 'auto', 'replies'] as const) {
+      for (const rule of ['command', 'auto', 'replies', 'kept'] as const) {
         expect(restartAnswer('claude', { args: ['--effort', effort], rule }), `${effort} ${rule}`).toBe(true)
       }
       expect(restartAnswer('claude', { args: ['--effort', effort, '--model', 'claude-opus-5[1m]'], rule: 'command' })).toBe(true)

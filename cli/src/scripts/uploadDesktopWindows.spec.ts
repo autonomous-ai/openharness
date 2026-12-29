@@ -143,6 +143,18 @@ describe.skipIf(process.platform === 'win32')('upload-desktop-windows.sh', () =>
     }
   })
 
+  it('uploads nothing when a file is missing, and says what to do', () => {
+    for (const name of NAMES) {
+      const w = release()
+      const line = recorded(w)
+      rmSync(join(w.out, name))
+      const result = run(w, [VERSION, w.out], { SIGN_RESULT: 'success', FILES_SHA256: line })
+      expect(result.status, name).toBe(1)
+      expect(result.stderr).toContain(`${name} is missing; nothing was uploaded: ${AGAIN}`)
+      expect(calls(w.root)).toEqual([])
+    }
+  })
+
   it('uploads nothing when a zip is Harness-shaped: Tim\'s updater takes only Tim.exe and Tim.ico at its root', () => {
     const w = release()
     const zip = join(w.out, 'Tim-windows-x64.zip')

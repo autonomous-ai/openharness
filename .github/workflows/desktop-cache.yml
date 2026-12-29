@@ -1,7 +1,7 @@
 name: Prepare desktop caches
 
-# A tag can restore main's caches, but cannot restore a previous tag's caches.
-# Prepare these once when dependencies/toolchain change, outside any release.
+# For CI and the update pair (its SDK); a signed build restores none.
+# Prepared once when dependencies/toolchain change.
 on:
   push:
     branches: [main]
@@ -38,7 +38,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
             /desktop/

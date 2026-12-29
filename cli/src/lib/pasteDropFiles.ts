@@ -39,12 +39,18 @@ async function ensureDir(): Promise<void> {
   await pruneStale()
 }
 
-/** Strips anything that could escape the drops directory or corrupt a path (separators, null
- *  bytes), caps length, and falls back to a generic name if nothing usable survives — this name is
- *  attacker/careless-client controlled (it travels over the wire as-is) and only ever used as ONE
- *  path segment, appended after a random prefix, never interpreted as a path itself. */
+/**
+ * A file name a client sent, as it may stand in a path someone reads: letters of every language, digits, spaces,
+ * dots, dashes and underscores stay, anything else (separators, symbols, what shows nothing) becomes _. The gateway's
+ * kept files take the same rule.
+ */
+export const plainFileName = (name: string): string =>
+  name.replaceAll(/[^\p{L}\p{M}\p{N} ._-]|\p{Default_Ignorable_Code_Point}/gu, '_')
+
+/** One path segment after a random prefix, never read as a path itself; capped, with a generic name if nothing
+ *  usable survives. */
 function sanitizeFilename(name: string): string {
-  const stripped = name.replaceAll(/[/\\\0]/g, '_').trim().slice(-120)
+  const stripped = plainFileName(name.trim()).slice(-120)
   return stripped.length > 0 ? stripped : 'file'
 }
 

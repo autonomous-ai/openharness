@@ -1740,7 +1740,7 @@ export class RemoteRelayPool {
     }
     const wrapped = JSON.stringify(entry.crypto.wrapOutgoing(frame))
     const direct = !!channel && channel === entry.p2p
-    if (direct && channel!.send(wrapped)) return
+    if (direct && channel!.send(wrapped, false)) return
     try { entry.ws.send(wrapped) } catch { /* closed — onClosed will fire */ }
     if (direct) this.demoteP2p(machineId, entry, 'send_failed')
   }
@@ -1755,7 +1755,7 @@ export class RemoteRelayPool {
     // A stream still bound to a channel that is gone was closed with it: what the page sends for it goes nowhere.
     if (channel !== entry.p2p) return
     entry.browserInputAt = Date.now()
-    if (await channel.sendWithBackpressureRetry(Buffer.from(sealed))) { channel.asked(); return }
+    if (await channel.sendWithBackpressureRetry(Buffer.from(sealed), false)) { channel.asked(); return }
     if (entry.p2p === channel) this.demoteP2p(machineId, entry, 'send_failed')
   }
 
@@ -2160,6 +2160,7 @@ export class RemoteRelayPool {
     this.closeBrowserStreamsOn(entry, old)
     old.watch(false)
     entry.p2p = shadow
+    const { again, leftOut } = old.moveTo(shadow)
     entry.upgradeShadow = null
     this.watchLink(entry)
     const acked = await this.waitForUpgradeMilestone(entry, () => {
@@ -2177,6 +2178,7 @@ export class RemoteRelayPool {
     // TURN again leaves the trials their count, and has a credential of its own to renew.
     if (reason === 'direct' || direct) entry.upgradeDone = true
     const tag = reason === 'direct' ? '[p2p-upgrade]' : '[p2p-renew]'
+    if (again || leftOut) console.log(`${tag} sent again on the new link · machine=${sid(machineId)} frames=${again} left_out=${leftOut}`)
     if (acked) {
       void old.stop(reason === 'direct' ? 'upgraded' : 'renewed', false)
       console.log(reason === 'direct'

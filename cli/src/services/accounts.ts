@@ -458,10 +458,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   }
 
   /** The agents of [engine] that run here, each with whose account it is on as last read: nobody's with an API key. */
-  async function agentsOf(engine: AccountEngine): Promise<{ row: AgentView; key: string | null }[]> {
+  async function agentsOf(engine: AccountEngine): Promise<{ row: AgentView; key: string | null; id: string }[]> {
     await store.look()
     const on = await agentsOn(eachOnce(await rows()), { store, home, env, log })
-    return store.list(engine).flatMap((account) => (on.get(account.id) ?? []).map((row) => ({ row, key: whose(account) })))
+    return store.list(engine).flatMap((account) => (on.get(account.id) ?? []).map((row) => ({ row, key: whose(account), id: account.id })))
   }
 
   /** The automatic setting, as the account says: asked at a stop or a limit, before each silent move and where new agents start
@@ -779,11 +779,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const { account } = store.picked(engine), key = whose(account), at = now()
     if (key === null || !blocked(key, null, store.cooldowns(at), at) || !await settingNow()) return account
     // The candidates reject nowhere: each one's reading is what this process holds.
-    return nextAccount({ key, model: null }, await labels.candidates(engine), store.cooldowns(at), at, store.paused(engine)).to ?? account
+    return nextAccount({ key, model: null }, await labels.candidates(engine, true), store.cooldowns(at), at, store.paused(engine)).to ?? account
   }
 
   /** The account that agent is on, for an app that marks it: as light as [newAgents]. Null: none of those listed, as for an
-   *  engine that has none. Not known yet: a new agent's row has neither a folder nor a conversation, also where it was
+   *  engine that has none; `leaves`: whether it can be switched to one all the same. Not known yet: a new agent's row has neither a folder nor a conversation, also where it was
    *  started by hand in an added account. On a local, shared or API model it is still the agent's own. */
   async function accountOn(agentId: unknown): Promise<Record<string, unknown>> {
     if (!isText(agentId)) return INVALID
@@ -794,7 +794,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     await store.look()
     if (((engine === 'codex' ? row.codexHome : row.claudeHome) ?? null) === null && !row.transcriptPath) return { error: 'NOT_KNOWN_YET' }
     try {
-      return { agentId, account: (await accountOf(row, store.list(engine), { home, env }))?.id ?? null }
+      const on = await accountOf(row, store.list(engine), { home, env })
+      if (on) return { agentId, account: on.id }
+      const leaves = await switcher.leaves(row)
+      return leaves === null ? { error: 'NOT_ANSWERING' } : { agentId, account: null, leaves }
     } catch (error) {
       log(`an agent's account not told · ${errorKind(error)}`)
       return { error: 'NOT_ANSWERING' }
@@ -807,13 +810,13 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     return { engines: ENGINES.map((engine, i) => engineShown(engine, starts[i].id, running[i])) }
   }
 
-  /** How many of the person's agents here run on each account, by its key, for Move all's count (#5820), Codex's as
-   *  Claude Code's (#5900). Null: none to say, or they can't be read, and the list says nothing of it. */
+  /** The person's agents here that run on each account, by its id, for Move all's count (#5820), Codex's as Claude Code's
+   *  (#5900). Two folders with one login are two accounts, each with its own (#6416). Null: none to say, or they can't be read, and the list says nothing of it. */
   async function runningOn(engine: AccountEngine): Promise<Map<string, string[]> | null> {
     try {
-      const byKey = new Map<string, string[]>()
-      for (const { row, key } of await agentsOf(engine)) if (key !== null && isOnOne(row)) byKey.set(key, [...byKey.get(key) ?? [], row.agentId])
-      return byKey
+      const byId = new Map<string, string[]>()
+      for (const { row, key, id } of await agentsOf(engine)) if (key !== null && isOnOne(row)) byId.set(id, [...byId.get(id) ?? [], row.agentId])
+      return byId
     } catch (error) {
       log(`agents not counted · ${errorKind(error)}`)
       return null
@@ -849,8 +852,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
           // The daemon's own words for an unknown one, which the apps show in place of theirs (#6006).
           ...(identity.state === 'unknown' && identity.unknownLine ? { unknownLine: identity.unknownLine } : {}),
           ...(key !== null && first < i ? { sameAs: accounts[first].id } : {}),
-          // A key two rows share is counted on its first.
-          ...(running ? { agents: key !== null && first === i ? running.get(key) ?? [] : [] } : {}),
+          ...(running ? { agents: running.get(id) ?? [] } : {}),
         }
       }),
       newAgents, left: automatic.left(engine), ...movingOf(engine),
@@ -1022,7 +1024,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       stopped.push({ ...row, active: false })
     }
     // Stopped ones never hold it: one that can't go stays where it is, its conversation with it.
-    return { stays: (await stoppedToDefault({ engine: account.engine, home: account.home! }, stopped)).stays }
+    return { stays: (await stoppedToDefault({ ...account, home: account.home! }, stopped)).stays }
   }
 
   /** Ends the switches [asked] that are still under way, as the removal stops. */
@@ -1041,7 +1043,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   /** The stopped agents of [on] that are on [account], each to System default in its own conversation (#5895): for a Remove,
    *  and before a start finishes a removal (folders.ts `finishRemovals`). A running one stays, `running`. */
-  const stoppedToDefault = (account: { engine: AccountEngine; home: string }, on: readonly AgentView[]) => moveStoppedToDefault(
+  const stoppedToDefault = (account: { engine: AccountEngine; home: string; made: boolean }, on: readonly AgentView[]) => moveStoppedToDefault(
     { carry: switcher.carry, toDefault: door.toDefault, now, log: (line) => console.log(line) }, account, on)
 
   /** One tap on a row: go, wait, dismiss, go back, cancel, dismissLeft, or Now, which stops the turn a switch waits for and [mayEnd] of its

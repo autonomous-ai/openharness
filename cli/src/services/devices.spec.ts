@@ -18096,6 +18096,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     /** The day's counts, once the devices stopped and wrote them. */
     const counted = async (port: DevicesPort): Promise<Record<string, number>> => {
       await port.stop()
+      // Nothing counted, nothing written.
+      if (!existsSync(join(dataDir, DIAL_USAGE_FILE))) return {}
       const { days } = JSON.parse(readFileSync(join(dataDir, DIAL_USAGE_FILE), 'utf8')) as { days: Record<string, Record<string, number>> }
       return Object.assign({}, ...Object.values(days)) as Record<string, number>
     }

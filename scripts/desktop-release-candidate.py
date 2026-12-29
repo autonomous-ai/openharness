@@ -70,7 +70,6 @@ BUILD_INPUTS = {
     # macOS: upload-desktop.sh's hash (sha256_of), which it sources.
     'cli/scripts/lib/gcs.sh': 'blob',
     WORKFLOW: 'blob',
-    'mobile/pubspec.lock': None,  # included when present in the shared pub-cache key
     '.gitattributes': None,
     '.gitignore': None,
     '.gitmodules': None,
@@ -256,7 +255,7 @@ def require_shape(artifacts):
 
 
 def check_jobs(run, jobs, windows_signing=False):
-    required = {'version', 'preflight', 'build-macos', 'build-linux (ubuntu-22.04, x64)',
+    required = {'version', 'preflight', 'build-macos', 'sign-macos', 'upload-macos', 'build-linux (ubuntu-22.04, x64)',
                 'build-linux (ubuntu-22.04-arm, arm64)', 'sign-linux', 'upload-linux', 'build-windows (windows-latest, x64)',
                 'build-windows (windows-11-arm, arm64)', 'windows-installer', 'upload-windows', 'candidate', 'cleanup'}
     # While WINDOWS_SIGNING is `required`, a candidate built before it (sign-windows skipped) would ship unsigned.

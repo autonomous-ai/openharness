@@ -14,6 +14,7 @@
 import { randomUUID } from 'node:crypto'
 import { errorKind, sid } from './log.js'
 import type { RegisteredSession } from './registry.js'
+import { shownFor } from './runtimeProfileWire.js'
 import type { StoppedAgentStore } from './stoppedAgents.js'
 
 export interface KeepAbandonedConversationDeps {
@@ -35,7 +36,8 @@ export function createKeepAbandonedConversation({ stoppedAgents, publishStoppedA
     if (!left.sessionId) return
     try {
       if (stoppedAgents.list().some((saved) => saved.agentId !== left.agentId && conversation(saved) === conversation(left))) return
-      const kept: RegisteredSession = { ...left, agentId: randomUUID(), processIdentity: null }
+      const agentId = randomUUID()
+      const kept: RegisteredSession = { ...left, agentId, processIdentity: null, ...(left.shownModel && { shownModel: shownFor(agentId, left.shownModel) }) }
       stoppedAgents.save(kept)
       const saved = stoppedAgents.get(kept.agentId)
       if (saved) void publishStoppedAgent(saved).catch(() => {})

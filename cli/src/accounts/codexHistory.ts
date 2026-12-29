@@ -141,17 +141,8 @@ export async function isCodexShared(home: string): Promise<boolean> {
   return true
 }
 
-/** Those of [candidates] a switch may go to: an added Codex account whose conversations are its own still is none, as the
- *  agent's would not be there (#5900). One with no such folder yet is linked by the switch's setup, with nothing to move. One
- *  whose folder does not answer is none either. */
-export async function switchable<T extends { account: { engine: string; home: string | null } }>(candidates: readonly T[]): Promise<T[]> {
-  const ready = await Promise.all(candidates.map(({ account: { engine, home } }) =>
-    engine !== 'codex' || home === null ? true : hasNoneOfItsOwn(home).catch(() => false)))
-  return candidates.filter((_, index) => ready[index])
-}
-
-/** Rejects for a [home] that is not there. */
-async function hasNoneOfItsOwn(home: string): Promise<boolean> {
+/** Whether [home] has no conversations of its own: linked already, or none yet. Rejects for a [home] that is not there. */
+export async function hasNoneOfItsOwn(home: string): Promise<boolean> {
   await answered(home, () => lstat(home))
   for (const name of CODEX_HISTORY_FOLDERS) {
     const there = await answered(home, () => present(join(home, name)))
@@ -465,8 +456,11 @@ async function sameTarget(link: string, target: string): Promise<boolean> {
 }
 
 async function present(path: string): Promise<BigIntStats | null> {
-  return lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
-    throw error
-  })
+  return lstat(path, { bigint: true }).catch(onlyFound)
+}
+
+/** Null for what is not there; any other failure stays one. */
+export const onlyFound = (error: NodeJS.ErrnoException): null => {
+  if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+  throw error
 }

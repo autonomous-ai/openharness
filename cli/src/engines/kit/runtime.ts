@@ -1,7 +1,7 @@
 /** Shared runtime value and formatting mechanics; no engine registry or profile manager. */
 import { readFile } from 'node:fs/promises'
 import { settingsText } from '../../lib/settingsText.js'
-import type { EngineRuntime, ProfileEvidence, RuntimeControl, RuntimeField, RuntimeModelOption, RuntimeProfile, RuntimeSession, RuntimeState } from '../facets/runtime.js'
+import type { ChosenEffort, EngineRuntime, ProfileEvidence, RuntimeControl, RuntimeField, RuntimeModelOption, RuntimeProfile, RuntimeSession, RuntimeState } from '../facets/runtime.js'
 
 /**
  * One record's profile evidence (facets/runtime.ts `ProfileEvidence`), applied as the engine's own reader applied the
@@ -41,6 +41,13 @@ export const isModelId = (value: unknown): value is string => typeof value === '
 export const isKnownEffort = (value: unknown): value is string =>
   typeof value === 'string' && value !== 'auto' && RUNTIME_EFFORTS.has(value)
 
+/** A level chosen while a turn ran at another, as a row and a worker's state keep it. */
+export const isChosenEffort = (value: unknown): value is ChosenEffort => {
+  const chosen = record(value)
+  return !!chosen && Object.keys(chosen).length === 2 && Number.isSafeInteger(chosen.at)
+    && (chosen.over === null || RUNTIME_EFFORTS.has(chosen.over as string))
+}
+
 export function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
 }
@@ -69,16 +76,6 @@ export function text(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
-export function flattenContent(value: unknown): string {
-  if (typeof value === 'string') return value
-  if (!Array.isArray(value)) return ''
-  return value.map((item) => {
-    if (typeof item === 'string') return item
-    const obj = record(item)
-    return text(obj?.text) || text(obj?.content)
-  }).filter(Boolean).join('\n')
-}
-
 export function parseVersion(value: string | null): [number, number, number] | null {
   const match = /(?:^|\D)(\d+)\.(\d+)\.(\d+)(?:\D|$)/.exec(value ?? '')
   return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null
@@ -95,6 +92,18 @@ export function versionAtLeast(value: string | null, wanted: [number, number, nu
 
 export function encodeRuntimeProfile(profile: Omit<RuntimeProfile, 'id'>): string {
   return `runtime-v1:${encodeURIComponent(profile.sessionId)}:${profile.engine}:${encodeURIComponent(profile.model)}@${profile.effort}`
+}
+
+/** Whether [id] is one `encodeRuntimeProfile` made for [agentId] on [engine]: bounded, and nothing beside it. */
+export function isProfileOf(id: unknown, agentId: string, engine: string): id is string {
+  const prefix = `runtime-v1:${encodeURIComponent(agentId)}:${engine}:`
+  if (typeof id !== 'string' || id.length > 32_768 || !id.startsWith(prefix)) return false
+  const split = id.lastIndexOf('@'), effort = id.slice(split + 1)
+  if (split <= prefix.length || !/^[a-z0-9_-]+$/.test(effort)) return false
+  try {
+    const model = decodeURIComponent(id.slice(prefix.length, split))
+    return id === encodeRuntimeProfile({ sessionId: agentId, engine: engine as RuntimeProfile['engine'], model, effort })
+  } catch { return false }
 }
 
 export function runtimeModelLabel(model: string): string {

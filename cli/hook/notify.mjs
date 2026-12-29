@@ -892,6 +892,12 @@ function subagentHeaders(event, input) {
     ...(running ? { 'X-Harness-Hook-Running': JSON.stringify(running) } : {}) }
 }
 
+/** The level a Claude Code session is at as its turn ends: one chosen in the turn is in no record of it (2.1.358, #6412). */
+function effortHeader(input) {
+  const level = input.effort?.level
+  return typeof level === 'string' && /^[a-z]{1,16}$/.test(level) ? { 'X-Harness-Hook-Effort': level } : {}
+}
+
 /** A paneless hook's event in the devices' words (core/observedHook.ts); null for one that says none of them. */
 function observedEvent(engine, event, input) {
   const name = engine === 'copilot' ? argCopilotEvent() : engine === 'agy' ? argAgyEvent() : engine === 'grok' ? grokHookEvent(event) : event
@@ -3272,7 +3278,7 @@ async function main() {
       status: event === 'StopFailure' ? 'error' : undefined,
       reason: failed ? (CLAUDE_STOP_FAILURE_KINDS.includes(input.error) ? input.error : 'unknown') : undefined,
       ...mutationFields,
-    }, undefined, engine === 'claude' && event === 'Stop' ? subagentHeaders(event, input) : {})
+    }, undefined, engine === 'claude' && event === 'Stop' ? { ...subagentHeaders(event, input), ...effortHeader(input) } : {})
     return
   }
 

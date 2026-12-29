@@ -500,10 +500,9 @@ export function createAttach({
       if (prepared) remote!.discard(prepared)
       return false
     }
-    if (!fromEnd && closes) throw new Error('the native reader cannot yet replay ordered cancellation boundaries')
     // The other engines' fold and tail are their worker's: what the core keeps is the turn the fold left, and what its
     // records said of the profile, never the records.
-    let opened: StreamOpened | null = null
+    let opened: StreamOpened | null = null, storeCancel = false, closedByCancel = false
     // A stream opened for a binding that moved on meanwhile is not its: the attach that follows opens its own, wherever
     // this one gives up. One left open made that attach only re-attach, with no history and no question watcher (a
     // hookless Hermes resume its terminal record confirmed while its profile was read, e2e/readerClose.e2e.ts).
@@ -529,10 +528,20 @@ export function createAttach({
         console.warn(`[${session.engine}] ${sid(session.sessionId)} not a session its store holds · not read`)
         return true
       }
+      // A kept Cancel ended the turn open at its byte, as a relaunch's mark ends the one open at its own: the later of the
+      // two closes it. agy's reader closes none at a byte: its pane decides, below.
+      const cancelAt = closes?.findLast(close => close.reason === 'cancel')?.offset ?? -1
+      const abandonAt = Math.max(cancelAt, abandons ? relaunch!.offset : -1)
+      closedByCancel = abandonAt >= 0 && abandonAt === cancelAt
+      // A store's Cancel has no byte: the turn each reading leaves open is the one it ended, until a newer one is open,
+      // was told begun, or began since in its stream (which then no longer keeps the Cancel's mark).
+      const stream = others.get(session.sessionId)
+      storeCancel = !!replacement?.storeCancel(!!stream?.turnOpen || turnStarted?.(session.sessionId) !== undefined || (!!stream && stream.abandonAt === undefined))
       // Its history ends where its new engine began, as Claude Code's and Codex's does (`historyEnd`). A core's own start
-      // started no engine, and its mark still folds to the file's end.
+      // started no engine, and its mark still folds to the file's end. A Cancel later than the mark reads to the file's
+      // end, so its byte is reached.
       opened = await others.open(session, { live: replayLive, held: !!session.interpretationHold, store,
-        ...(relaunch?.engineStarted ? { end: relaunch.offset } : {}), ...(!closes && abandons ? { abandonAt: relaunch!.offset } : {}) })
+        ...(relaunch?.engineStarted && cancelAt <= relaunch.offset ? { end: relaunch.offset } : {}), ...(abandonAt >= 0 ? { abandonAt } : storeCancel ? { abandonAt: 0 } : {}) })
       if (!current()) return movedOn()
       if (!opened) {
         console.warn(`[agent] ${sid(session.agentId)} transcript held · engine=${session.engine} · its live stream is unavailable`)
@@ -582,6 +591,7 @@ export function createAttach({
       } else { install(); profileHydration?.commit() }
     } else if (opened) {
       historyTurnOpen = opened.historyTurnOpen && !opened.abandoned
+      if (storeCancel && opened.turn.turnOpen && await others.closeIf(session.sessionId, opened.turn.identity)) historyTurnOpen = false
       historyTurn = opened.turn.identity
       if (opened.lastStarted) historyEvents.push(opened.lastStarted)
       if (opened.lastEnded) historyEvents.push({ type: 'turn_ended', payload: opened.lastEnded.aborted ? { aborted: true } : {} })
@@ -617,7 +627,7 @@ export function createAttach({
     // The other engines' worker closed it as it folded, before it started their tail (or the pane's check did, above).
     const abandonedHistory = opened ? opened.abandoned || abandonedByCore : !closes && !historySuperseded && historyTurnOpen && relaunch?.engineStarted
     if (abandonedHistory) {
-      console.log(`[agent] ${sid(session.agentId)} left the turn open at attach as history · it began before its engine was started again`)
+      console.log(`[agent] ${sid(session.agentId)} left the turn open at attach as history · ${closedByCancel ? 'a Cancel ended it' : 'it began before its engine was started again'}`)
       if (!opened) (prepared?.state.handle ?? parser)!.closeTurn('abandoned')
     }
     if (session.transcriptPath) {
@@ -650,7 +660,7 @@ export function createAttach({
     }
     if (!current()) return movedOn()
     if (session.interpretationHold) {
-      if (closes && fromEnd!.next < closes.at(-1)!.offset) return keepLiveNormalizer('did not reach its cancellation boundary')
+      if (closes && fromEnd && fromEnd.next < closes.at(-1)!.offset) return keepLiveNormalizer('did not reach its cancellation boundary')
       replacement!.check(recoveryPlan!)
       const untold = replacement!.untold(), reopens = replacement!.reopens()
       // Both parser and tail are installed. Reads held during watcher installation kept their cursors;
@@ -835,9 +845,11 @@ export function createAttach({
           return lifetimes.get(session.sessionId) === lifetime && latest?.sessionId === session.sessionId && latest.evidenceRevision === session.evidenceRevision
             && !latest.identityHold && latest.interpretationHold ? latest : undefined
         }
-        if (obligation() && !recoveryRetries.has(session.sessionId)) {
+        if (obligation()) {
           // One bounded, revision-fenced retry per conversation. An unavailable reader is still work
-          // to do even when its attach returned true to preserve the live binding.
+          // to do even when its attach returned true to preserve the live binding. A try still waiting is fenced to
+          // older evidence and would do nothing: this one takes its place.
+          clearTimeout(recoveryRetries.get(session.sessionId))
           recoveryRetries.set(session.sessionId, setTimeout(() => {
             recoveryRetries.delete(session.sessionId)
             const latest = obligation()

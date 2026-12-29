@@ -11,12 +11,20 @@
  *
  * Bounded: the last PLAIN_LINES lines in PLAIN_BYTES, each cut at PLAIN_LINE_MAX; a tail is given at most once in
  * PLAIN_EVERY_MS and PLAIN_PER_HOUR times an hour per dial, across its sessions (the fleet makes a new one at each
- * replug), the ones held back counted on the next.
+ * replug), the ones held back counted on the next. The newest panic has bounds of its own, CRASH_LINES in CRASH_BYTES from
+ * its first line, so the boot text after it does not push it out (#6430), and it does not wait out PLAIN_EVERY_MS. Its
+ * registers and backtrace are not cut at PLAIN_LINE_MAX.
  */
 
 export const PLAIN_LINES = 40
 export const PLAIN_BYTES = 4096
 export const PLAIN_LINE_MAX = 200
+export const CRASH_LINES = 32
+export const CRASH_BYTES = 4096
+/** A backtrace is one line, about 22 letters a frame: this much of it, its innermost frames first. */
+const BACKTRACE_MAX = 1024
+/** Its addresses, and the panic's own word on where they stop. Whatever else follows is not the device's and is cut. */
+const BACKTRACE = /^Backtrace:(?: *0x[0-9a-f]{8}:0x[0-9a-f]{8})+(?: *\|<-(?:CORRUPTED|CONTINUES))?/
 export const PLAIN_EVERY_MS = 10 * 60_000
 export const PLAIN_PER_HOUR = 6
 /** A line longer than this as it arrives is no line of the device's: it is dropped whole. */
@@ -31,6 +39,11 @@ const DEVICE_PREFIXES = [
   'Core  1 register dump', 'Backtrace:', 'Stack memory:', 'MEPC', 'MCAUSE', 'MTVAL', 'ELF file SHA256', 'Rebooting...',
   'abort() was called', 'assert failed:', '***ERROR***',
 ]
+/** How a panic's text starts: its message, or what follows it where a half-sent frame spoiled that line. */
+const CRASH_STARTS = ['Guru Meditation Error', 'abort() was called', 'assert failed:', '***ERROR***', 'Core  0 register dump',
+  'Core  1 register dump', 'Backtrace:']
+/** A panic's registers, names and hex values alone: kept inside a panic only. */
+const REGISTERS = /^(?:[A-Z][A-Z0-9/]{0,8} *: 0x[0-9a-f]{8} *)+$/
 /** A frame's JSON, never the device's own line. */
 const FRAME_TEXT = /[{}"]/
 const REDACTIONS: [RegExp, string][] = [
@@ -143,8 +156,9 @@ export class DialPlainText {
   private spoiled = false
   /** 0: text; 1: after ESC; 2: inside a colour code (CSI), to its final byte. */
   private escape = 0
-  private lines: string[] = []
-  private bytes = 0
+  private lines: { text: string; crash: boolean }[] = []
+  /** Inside a panic's text. */
+  private crashing = false
   private kept = 0
 
   /** [dial]: the dial's own name (its log's folder), so its tails share one cap across its sessions. */
@@ -158,7 +172,9 @@ export class DialPlainText {
       if (this.escape === 2) { if (b >= 0x40 && b <= 0x7e) this.escape = 0; continue }
       if (b === 0x1b) { this.escape = 1; continue }
       if (b >= 0x20 && b < 0x7f && this.line.length < RAW_LINE_MAX) this.line += String.fromCharCode(b)
-      else if (b !== 0x09) this.spoiled = true
+      else if (b >= 0x20 && b < 0x7f && this.line.startsWith('Backtrace:')) {
+        if (this.line.length < BACKTRACE_MAX) this.line += String.fromCharCode(b)
+      } else if (b !== 0x09) this.spoiled = true
     }
   }
 
@@ -195,29 +211,46 @@ export class DialPlainText {
     state.at = state.at.filter((at) => now - at < HOUR_MS)
     GIVEN.set(this.dial, state)
     const last = state.at[state.at.length - 1]
-    if ((last !== undefined && now - last < PLAIN_EVERY_MS) || state.at.length >= PLAIN_PER_HOUR) {
+    const soon = last !== undefined && now - last < PLAIN_EVERY_MS && !this.lines.some((l) => l.crash)
+    if (soon || state.at.length >= PLAIN_PER_HOUR) {
       state.held++
       return null
     }
-    const tail = { lines: this.lines, held: state.held }
+    const tail = { lines: this.lines.map((l) => l.text), held: state.held }
     state.at.push(now)
     state.held = 0
     this.lines = []
-    this.bytes = 0
     return tail
   }
 
   private end(): void {
-    const line = this.line.trim()
+    let line = this.line.trim()
     const spoiled = this.spoiled
     this.line = ''
     this.spoiled = false
     if (!line || spoiled || FRAME_TEXT.test(line)) return
-    if (!LOG_LINE.test(line) && !DEVICE_PREFIXES.some((p) => line.startsWith(p))) return
-    const kept = redact(line).slice(0, PLAIN_LINE_MAX)
-    this.lines.push(kept)
-    this.bytes += kept.length + 1
+    if (line.startsWith('Backtrace:')) line = BACKTRACE.exec(line)?.[0] ?? ''
+    const starts = (prefixes: string[]) => prefixes.some((p) => line.startsWith(p))
+    const registers = this.crashing && REGISTERS.test(line)
+    if (!LOG_LINE.test(line) && !starts(DEVICE_PREFIXES) && !registers) return
+    // The next boot's text ends a panic that was cut off before its own last line.
+    if (LOG_LINE.test(line) || starts(['ESP-ROM:', 'rst:'])) this.crashing = false
+    if (!this.crashing && starts(CRASH_STARTS)) {
+      // The newest panic is the one held: an older one goes as any line does.
+      for (const old of this.lines) old.crash = false
+      this.crashing = true
+    }
+    // Names and hex alone hold nothing to redact, and a register's name can look like a path (S0/FP).
+    const text = registers || line.startsWith('Backtrace:') ? line : redact(line).slice(0, PLAIN_LINE_MAX)
+    this.lines.push({ text, crash: this.crashing && this.fits(true, CRASH_LINES - 1, CRASH_BYTES - text.length - 1) })
+    if (starts(['Rebooting...'])) this.crashing = false
     this.kept++
-    while (this.lines.length > PLAIN_LINES || this.bytes > PLAIN_BYTES) this.bytes -= this.lines.shift()!.length + 1
+    while (!this.fits(false, PLAIN_LINES, PLAIN_BYTES)) this.lines.splice(this.lines.findIndex((l) => !l.crash), 1)
+  }
+
+  /** The panic's lines held, or the others, are at most [lines] in [bytes]. */
+  private fits(crash: boolean, lines: number, bytes: number): boolean {
+    const held = this.lines.filter((l) => l.crash === crash)
+    return held.length <= lines && held.reduce((sum, l) => sum + l.text.length + 1, 0) <= bytes
   }
 }

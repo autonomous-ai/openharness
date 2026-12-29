@@ -4,6 +4,9 @@ inputs:
   version:
     description: Exact Flutter version from release-desktop.yml
     required: true
+  restore-cache:
+    description: Restore the shared caches (a signed build restores none)
+    default: 'true'
   save-cache:
     description: Save missing caches during cache preparation
     default: 'false'
@@ -31,12 +34,14 @@ runs:
           echo "pub-key=flutter-pub-linux-stable-$SDK_VERSION-arm64-$revision"
         } >> "$GITHUB_OUTPUT"
     - id: sdk
-      uses: actions/cache/restore@v4
+      if: inputs.restore-cache == 'true'
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ steps.paths.outputs.sdk-path }}
         key: ${{ steps.paths.outputs.sdk-key }}
     - id: pub
-      uses: actions/cache/restore@v4
+      if: inputs.restore-cache == 'true'
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ steps.paths.outputs.pub-path }}
         key: ${{ steps.paths.outputs.pub-key }}-${{ hashFiles('**/pubspec.lock') }}
@@ -76,12 +81,12 @@ runs:
           '.frameworkVersion == $version and .frameworkRevision == $revision'
         flutter precache --linux
         flutter pub get
-    - uses: actions/cache/save@v4
+    - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       if: inputs.save-cache == 'true' && steps.sdk.outputs.cache-hit != 'true'
       with:
         path: ${{ steps.paths.outputs.sdk-path }}
         key: ${{ steps.paths.outputs.sdk-key }}
-    - uses: actions/cache/save@v4
+    - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       if: inputs.save-cache == 'true' && steps.pub.outputs.cache-hit != 'true'
       with:
         path: ${{ steps.paths.outputs.pub-path }}

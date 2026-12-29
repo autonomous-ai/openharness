@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KEEPS_ON, KeptMessages } from './keptMessages.js'
-import { PasteDrops, type KeptMessage } from './pasteDropFiles.js'
+import { PasteDrops, type KeptMessage, type DropReservation } from './pasteDropFiles.js'
 
 const MESSAGE = '0b8f6a52-3c1d-4e2f-9a7b-1c2d3e4f5a6b'
 const OTHER = '1c9f7b63-4d2e-4f3a-8b8c-2d3e4f5a6b7c'
@@ -216,7 +216,7 @@ describe('with the store on disk', () => {
 
   async function keep(drops: PasteDrops): Promise<string> {
     const reservation = await drops.reserve(PNG.byteLength)
-    return reservation!.write('picture', PNG)
+    return (reservation as DropReservation).write('picture', PNG)
   }
 
   it('a linked path is gone: refused, never followed', async () => {
@@ -255,6 +255,6 @@ describe('with the store on disk', () => {
   })
 })
 
-it('says keepFiles on no system yet: each says it once its proof is done', () => {
-  expect(KEEPS_ON).toEqual([])
+it('keeps on Linux alone until a Mac is proved', () => {
+  expect(KEEPS_ON).toEqual(['linux'])
 })

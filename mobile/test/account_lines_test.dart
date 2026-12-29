@@ -277,7 +277,7 @@ void main() {
         SwitchWhy.noRoom:
             'Work hit its limit (resets 3:45 pm) · Still on Personal',
         SwitchWhy.historyApart:
-            'Work keeps its history on another disk. Still on Personal.',
+            'Work keeps its own history. Still on Personal.',
         SwitchWhy.notReady: "Couldn't switch just now. Try again.",
         SwitchWhy.homeUnknown:
             "Can't tell which account it's on. Restart the agent.",

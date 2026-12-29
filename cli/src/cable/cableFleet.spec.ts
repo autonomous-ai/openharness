@@ -219,9 +219,10 @@ describe('one dial failing', () => {
 })
 
 describe('the computer unlocked (#5553)', () => {
-  it('wakes each dial that says wake once, drops the unlocks within 5 s of it, and wakes again after', async () => {
+  // Two apps may each tell it, and tell it again to a new devices process: a repeat would light a glass the person
+  // turned off with the button (#6434).
+  it('wakes each dial that says wake once, and drops every repeat until the computer locks', async () => {
     const f = fixture()
-    // The 5 s are stamped with Date.now(): a held clock, set by hand, as in the tests above.
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
       f.fleet.start()
@@ -235,32 +236,11 @@ describe('the computer unlocked (#5553)', () => {
       const at = Date.now()
       await f.fleet.wake()
       await f.fleet.wake()
-      vi.setSystemTime(at + 4_999)
+      vi.setSystemTime(at + 3_600_000)
       await f.fleet.wake()
       expect(wakes()).toEqual([1, 0])
       expect(said()).toEqual(['cable: unlock wake · dials=1'])
-      vi.setSystemTime(at + 5_000)
-      await f.fleet.wake()
-      expect(wakes()).toEqual([2, 0])
-      expect(said()).toEqual(['cable: unlock wake · dials=1', 'cable: unlock wake · dials=1'])
-    } finally { vi.useRealTimers(); await f.fleet.stop() }
-  })
-
-  it('wakes again at once after the clock is set back', async () => {
-    const f = fixture()
-    vi.useFakeTimers({ toFake: ['Date'] })
-    try {
-      f.fleet.start()
-      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
-      const [pro, old] = f.ports
-      pro.say({ t: 'hello', product: 'harness', mac: pro.path, fw: 'fixture', proto: 3, board: 'pro', wake: 'v1' })
-      old.say({ t: 'hello', product: 'harness', mac: old.path, fw: 'fixture', proto: 3, board: 'pro' })
-      await vi.waitFor(() => { for (const p of f.ports) expect(p.sent.some(m => m.t === 'agents.end')).toBe(true) })
-      const wakes = () => f.ports.map(p => p.sent.filter(m => m.t === 'wake').length)
-      const at = Date.now()
-      await f.fleet.wake()
-      // A minute back, as a time sync or a person setting the clock does: the last wake is "in the future", not recent.
-      vi.setSystemTime(at - 60_000)
+      await f.fleet.sleep()
       await f.fleet.wake()
       expect(wakes()).toEqual([2, 0])
     } finally { vi.useRealTimers(); await f.fleet.stop() }
@@ -289,8 +269,8 @@ describe('the computer unlocked (#5553)', () => {
 
 describe('the computer locked (#5553)', () => {
   // Two dials up: the first says `says` (wake v1 and glass v1 unless told), the second neither; `before`, if given, is
-  // told the fleet with no dial up. The 5 s are stamped with Date.now(): a held clock, set by hand, at absolute times,
-  // since vi.waitFor moves a faked clock per poll.
+  // told the fleet with no dial up. Date.now() is a held clock, set by hand, at absolute times, since vi.waitFor moves a
+  // faked clock per poll.
   // The setup runs inside the try, so a step of it that fails still puts the clock back and stops the fleet.
   type TwoDials = { f: ReturnType<typeof fixture>, hello: (p: Peer) => void, glass: () => string[][], said: () => string[], at: number }
   type Before = (fleet: InstanceType<typeof CableFleet>) => Promise<void>
@@ -321,7 +301,7 @@ describe('the computer locked (#5553)', () => {
     })
   })
 
-  it('a lock then an unlock within 5 s sends sleep then wake', async () => {
+  it('a lock then an unlock a second later sends sleep then wake', async () => {
     await twoDials(async ({ f, glass, at }) => {
       await f.fleet.sleep()
       vi.setSystemTime(at + 1_000)
@@ -330,7 +310,7 @@ describe('the computer locked (#5553)', () => {
     })
   })
 
-  it('an unlock, a lock and an unlock within 5 s send wake, sleep, wake: the glass is never left dark', async () => {
+  it('an unlock, a lock and an unlock in a moment send wake, sleep, wake: the glass is never left dark', async () => {
     await twoDials(async ({ f, glass, said, at }) => {
       await f.fleet.wake()
       vi.setSystemTime(at + 1_000)
@@ -342,26 +322,31 @@ describe('the computer locked (#5553)', () => {
     })
   })
 
-  it('the same state twice within 5 s is sent once, and again after', async () => {
+  it('the same state again is dropped, however long after', async () => {
     await twoDials(async ({ f, glass, said, at }) => {
       await f.fleet.sleep()
-      vi.setSystemTime(at + 4_999)
+      vi.setSystemTime(at + 3_600_000)
       await f.fleet.sleep()
       expect(glass()).toEqual([['sleep'], []])
       expect(said()).toEqual(['cable: lock sleep · dials=1'])
-      vi.setSystemTime(at + 5_000)
-      await f.fleet.sleep()
-      expect(glass()).toEqual([['sleep', 'sleep'], []])
     })
   })
 
-  it('sleeps again at once after the clock is set back', async () => {
+  // The app that told the lock crashed while the computer was locked, and says unlocked as it starts again hours later.
+  it('an unlock long after the lock still wakes', async () => {
     await twoDials(async ({ f, glass, at }) => {
       await f.fleet.sleep()
-      vi.setSystemTime(at - 60_000)
-      await f.fleet.sleep()
-      expect(glass()).toEqual([['sleep', 'sleep'], []])
+      vi.setSystemTime(at + 8 * 3_600_000)
+      await f.fleet.wake()
+      expect(glass()).toEqual([['sleep', 'wake'], []])
     })
+  })
+
+  it('a dial that joins after dropped repeats still gets the state held', async () => {
+    await twoDials(async ({ glass, said }) => {
+      expect(glass()).toEqual([['sleep'], []])
+      expect(said()).toEqual(['cable: lock sleep · dials=0', 'cable: lock sleep · greeted'])
+    }, { before: async fleet => { await fleet.sleep(); await fleet.sleep() } })
   })
 
   it('a lock and an unlock in flight at once send sleep then wake, in the order called', async () => {

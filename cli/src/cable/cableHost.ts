@@ -29,7 +29,7 @@ import { AuthSessionError } from '../lib/authSession.js'
 import { DeviceLine } from './deviceLine.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import { FleetRouter, when } from '../services/fleetRouter.js'
-import type { ForkResult } from '../core/api.js'
+import type { ForkResult, RuntimeChange } from '../core/api.js'
 import type { FleetRouting } from '../services/fleet.js'
 import { ServiceUnavailableError } from '../core/serviceHost.js'
 
@@ -129,7 +129,7 @@ export interface CableHostWiring {
   recent: (agentId: string, n: number) => RecentTurn[] | Promise<RecentTurn[]>
   /** The opaque runtime-v1 profile, which is where the dial's Model/Effort chips come from. */
   runtimeProfile?: (session: RegisteredSession) => string | null
-  updateAgent?: (agentId: string, model?: string, effort?: string) => void
+  updateAgent?: (agentId: string, model?: string, effort?: string) => Promise<RuntimeChange>
   /** The runtime catalog, from the same provider the web and the WiFi device read. */
   listModels?: (agentId: string) => Promise<Array<{ id: string }>>
   /** The dial moved to another agent — the desktop window should show that agent on its own machine. */
@@ -1811,8 +1811,9 @@ export class DaemonCableHost implements CableHost {
     this.wiring.scrolled?.(phase, dy, velocity)
   }
 
-  updateAgent(agentId: string, model?: string, effort?: string): void {
-    if (!this.outside(agentId)) this.viaFleet((r) => r.updateAgent(agentId, model, effort))
+  updateAgent(agentId: string, model?: string, effort?: string): Promise<RuntimeChange> {
+    if (this.outside(agentId)) return Promise.resolve({ ok: false, error: 'UNSUPPORTED' })
+    return this.viaFleet((r) => r.updateAgent(agentId, model, effort))
   }
 
   /** The last few turns, newest first, in the shape the dial's tile draws — from the agent's own machine. An agent

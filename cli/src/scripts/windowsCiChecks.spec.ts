@@ -651,7 +651,7 @@ describe('the install job', () => {
     const keep = windowsYml.match(/- name: Keep the logs[\s\S]*?\n {6}- /)?.[0] ?? ''
     expect(keep).toContain("'.harness\\cli\\data'")
     // \r?: a Windows checkout may have the workflow in CRLF (core.autocrlf; .gitattributes does not pin it).
-    const upload = windowsYml.match(/- uses: actions\/upload-artifact@v4\r?\n(?: {8}[^\n]*\n)+/g)?.find((step) => step.includes('install-logs-')) ?? ''
+    const upload = windowsYml.match(/- uses: actions\/upload-artifact@.+\r?\n(?: {8}[^\n]*\n)+/g)?.find((step) => step.includes('install-logs-')) ?? ''
     expect(upload).toContain('include-hidden-files: true')
   })
 

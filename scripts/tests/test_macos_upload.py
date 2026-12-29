@@ -172,7 +172,7 @@ elif tool == "gcloud":
         stored(target).with_name(stored(target).name + '.gen').write_text(str(after))
     else:
         raise AssertionError('unexpected gcloud call: ' + repr(args))
-elif tool not in ('flutter', 'codesign'):
+elif tool != 'codesign':
     raise AssertionError('unexpected tool: ' + tool)
 '''
 
@@ -185,14 +185,16 @@ class MacOSUploadTests(unittest.TestCase):
         self.root.mkdir()
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        for name in ("curl", "plutil", "ditto", "hdiutil", "xcrun", "spctl", "gcloud", "flutter", "codesign", "sleep"):
+        for name in ("curl", "plutil", "ditto", "hdiutil", "xcrun", "spctl", "gcloud", "codesign", "sleep"):
             path = self.bin / name
             path.write_text(f"#!{sys.executable} -I\n" + TOOL)
             path.chmod(0o755)
         self.app = self.root / "Harness.app"
         self.app.mkdir()
         self.output = self.root / "output"
-        self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
+        # sign-macos has no Flutter: packaging must not ask for it.
+        path = [folder for folder in os.environ["PATH"].split(os.pathsep) if not Path(folder, "flutter").exists()]
+        self.env = dict(os.environ, PATH=os.pathsep.join([str(self.bin), *path]),
                         APP_BUNDLE=str(self.app), OUTPUT_DIR=str(self.output),
                         UPLOAD_FIXTURE=str(self.root), GCS_BUCKET="fixture-bucket",
                         GCS_PATH="fixture/Harness.zip", DMG_GCS_PATH="fixture/Harness.dmg",
