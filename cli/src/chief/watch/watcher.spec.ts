@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefAgent, Decision, Step } from '../types.js'
 import type { Answers, Ask, News } from './protocol.js'
-import { stepsFolder, tellRunning } from './store.js'
+import { openTrace, stepsFolder, tellRunning } from './store.js'
 import { makeSteps } from './testing/madeSteps.js'
 import { openWatcher, whyOf, type Watcher } from './watcher.js'
 
@@ -197,6 +197,26 @@ describe('events', () => {
     await one.ask({ mark: { step: 'l', right: false } })
     await vi.waitFor(() => expect(last()?.mark?.right).toBe(false), { timeout: 5_000 })
   })
+})
+
+it('tells the words of a thought while it is written, once its step is read, and none after it landed', async () => {
+  tellRunning(folder, { since: new Date(Date.now() - 60_000).toISOString(), doing: 'ready' })
+  const one = await watcher(), told: News[] = [], stop = one.follow((news) => told.push(news))
+  const trace = openTrace(folder, () => {})
+  await vi.waitFor(() => expect(trace.words!('any')).toBeTypeOf('function'))
+  const m = trace({ kind: 'message', title: '', agent: 'a1', in: '#1 agent: Done.' }), l = trace({ kind: 'look', title: 'Looking', agent: 'a1', from: [m], in: 'x' })
+  const tell = trace.words!(l, 1)!
+  let soFar = ''
+  await vi.waitFor(() => { tell(soFar += 'hm '); expect(told.flatMap((news) => news.words ?? []).at(-1)).toMatchObject({ event: m, step: l, run: 1, text: expect.stringMatching(/^hm /) }) }, { timeout: 5_000 })
+  trace({ id: l, ms: 900, runs: [run(false)] })
+  await vi.waitFor(() => expect(told.flatMap((news) => news.events ?? []).at(-1)?.did[0]?.what).toBe('nothing'), { timeout: 5_000 })
+  const count = told.filter((news) => news.words).length
+  tell('late words')
+  await new Promise((done) => setTimeout(done, 700))
+  expect(told.filter((news) => news.words)).toHaveLength(count)
+  stop()
+  await vi.waitFor(() => expect(trace.words!('any')).toBeUndefined())
+  await trace.close()
 })
 
 describe('the list and the talk', () => {

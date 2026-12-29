@@ -271,6 +271,13 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
   messages, looks, turns, page and what it opens; Talk what it heard, answered, said and sent. Writing one makes nothing
   of Chief's slower, and a disk that is full stops nothing. A step that takes time is there from its start, with what went
   in, and what comes of it is added under the same id: a look is watched while it is taken.
+- **What is shown is events** (`events.ts`), the newest first: one thing that came in, what Chief thought, and what it did, in
+  words with no id and no name of a part. A step belongs to the event of what it came `from`; an agent that stopped, the
+  person's words, a touch, a talk Chief began and news of several agents each begin one. Their answer to a decision is an
+  event of its own that names the one it answers.
+- **A thought is seen as it is written** (`live.ts`): the page's side opens a door on 127.0.0.1 and leaves its port and key in
+  `watching/` while a page is open; Chief looks there as it asks the model, and tells the last 600 letters four times a second
+  at most, in memory alone, once each has shown that it has the key. With nobody watching it asks the model as ever.
 - **A talk is one block.** A `conversation` step is there from its start (`began`, and why in `code`) and is added to at its
   end (`ended`, `ms`); every step in it names it as `talk`. For a decision that came while the person was there and began no
   talk, a `held` step says why in one line.
@@ -314,6 +321,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself | when they do | about 20 KB each | kept, with `decisions.jsonl` |
 | `watch.json`: the port and the secret of the page of `harness chief watch`, on the computer it is watched from | the first time it is watched | 60 bytes | when its port stays another program's |
 | `list.json`: DECISIONS as the Pro shows it, in its order | each time it is sent | under 20 KB | replaced |
+| `watching/`: a port and a key for each page that is open | while it is open | 100 bytes | as it closes; one that was left, by Chief |
 | `running.json`: that Chief runs, since when, and what it waits for | as it starts and is ready | 100 bytes | as it ends |
 | `book.json`: this folder's letters, and what is forgotten ([Forgetting](#forgetting)) | with the folder, and as the person says so | under 1 KB | kept: it says what is never taken back |
 | `share.json`: how far a Chief on another computer has thought | as that says so | 50 bytes | replaced |

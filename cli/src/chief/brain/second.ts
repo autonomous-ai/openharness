@@ -76,7 +76,7 @@ export function readSecond(written: string, { answer, tongue, source }: { answer
 }
 
 /** One call to the model, with room to think. */
-export type Reason = (options: { system: string; text: string; signal: AbortSignal }) => Promise<Reasoning>
+export type Reason = (options: { system: string; text: string; signal: AbortSignal; onWords?: (soFar: string) => void }) => Promise<Reasoning>
 /** What it may think and write: half of its time, at the speed our server writes. */
 export const SECOND_TOKENS = { thinking: 1_500, maxTokens: 2_200 }
 
@@ -149,7 +149,7 @@ export function openSecond({ reader, notes, reason, say, log, now = Date.now, tr
     const over = (title: string, code: string, runs?: Array<{ thought?: string; out: string; ms: number; tokens?: number; failed?: string }>): void => { trace({ id: step, title, ms: now() - since, code: [code], ...(runs && { runs }) }) }
     let written: Reasoning
     try {
-      written = await reason({ system: prompt('second'), text, signal: stop.signal })
+      written = await reason({ system: prompt('second'), text, signal: stop.signal, onWords: trace.words?.(step) })
     } catch (error) {
       const failed = error instanceof LookFailed ? error.kind : errorKind(error)
       over('No second thought', stop.signal.aborted ? 'they had gone on, or 20 seconds were over' : `the model gave none: ${failed}`, [{ out: '', ms: now() - since, failed }])

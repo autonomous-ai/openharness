@@ -33,6 +33,8 @@ export interface Reasoned {
   first?: boolean
   /** The person waits for it: it begins at once, whoever is in the line. */
   theirs?: boolean
+  /** Told all it has thought and written so far, for someone who watches: the answer is asked for in pieces then. */
+  onWords?: (soFar: string) => void
 }
 
 /** What it wrote, and what it thought before that, whole. */
@@ -116,14 +118,14 @@ async function run(call: Call): Promise<void> {
   }
 }
 
-async function once({ system, text, access, thinking, maxTokens }: Reasoned, signal: AbortSignal): Promise<Reasoning> {
+async function once({ system, text, access, thinking, maxTokens, onWords }: Reasoned, signal: AbortSignal): Promise<Reasoning> {
   const since = Date.now()
   const ask = async (key: string) => fetch(`${access.baseUrl}/v1/messages`, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': key, authorization: `Bearer ${key}` },
     body: JSON.stringify({
       model: access.model, max_tokens: maxTokens, temperature: 0.7, thinking: { type: 'enabled', budget_tokens: thinking },
-      system, messages: [{ role: 'user', content: text }],
+      system, messages: [{ role: 'user', content: text }], ...(onWords && { stream: true }),
     }),
   })
   try {
@@ -143,7 +145,7 @@ async function once({ system, text, access, thinking, maxTokens }: Reasoned, sig
       await response.body?.cancel()
       throw new LookFailed(response.status === 401 || response.status === 403 ? 'refused' : response.status === 429 ? 'used up' : 'model')
     }
-    const body = await response.json() as { content?: Array<{ type: string; text?: string; thinking?: string }>; usage?: { input_tokens?: number; output_tokens?: number } }
+    const body: Body = onWords && response.body && /event-stream/.test(response.headers.get('content-type') ?? '') ? await inPieces(response.body, onWords) : await response.json() as Body
     const parts = body.content ?? []
     const thought = parts.filter((c) => c.type === 'thinking').map((c) => c.thinking ?? '').join('\n')
     const tokens = (body.usage?.input_tokens ?? 0) + (body.usage?.output_tokens ?? 0)
@@ -152,4 +154,35 @@ async function once({ system, text, access, thinking, maxTokens }: Reasoned, sig
     if (error instanceof LookFailed) throw error
     throw new LookFailed(!signal.aborted ? 'unreachable' : signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError' ? 'timeout' : 'cancelled')
   }
+}
+
+interface Body { content?: Array<{ type: string; text?: string; thinking?: string }>; usage?: { input_tokens?: number; output_tokens?: number } }
+
+/** The same answer as it comes, piece by piece. Throws as a call does when it ends before its end. */
+async function inPieces(stream: ReadableStream<Uint8Array>, onWords: (soFar: string) => void): Promise<Body> {
+  const content: NonNullable<Body['content']> = [], usage: NonNullable<Body['usage']> = {}
+  const utf8 = new TextDecoder()
+  let rest = '', isOver = false
+  for await (const bytes of stream) {
+    rest += utf8.decode(bytes, { stream: true })
+    const events = rest.split(/\r?\n/)
+    rest = events.pop()!
+    for (const line of events) {
+      if (!line.startsWith('data:')) continue
+      const said = JSON.parse(line.slice(5)) as { type?: string; index?: number; content_block?: { type: string; text?: string; thinking?: string }; delta?: { text?: string; thinking?: string }; message?: { usage?: Body['usage'] }; usage?: Body['usage'] }
+      if (said.type === 'message_start') Object.assign(usage, said.message?.usage)
+      else if (said.type === 'content_block_start' && said.content_block) content[said.index ?? content.length] = { ...said.content_block }
+      else if (said.type === 'content_block_delta') {
+        const block = content[said.index ?? content.length - 1]
+        if (!block) continue
+        if (said.delta?.thinking) block.thinking = (block.thinking ?? '') + said.delta.thinking
+        if (said.delta?.text) block.text = (block.text ?? '') + said.delta.text
+        onWords(content.map((one) => one?.thinking ?? one?.text ?? '').join('\n'))
+      } else if (said.type === 'message_delta') Object.assign(usage, said.usage)
+      else if (said.type === 'message_stop') isOver = true
+      else if (said.type === 'error') throw new LookFailed('model')
+    }
+  }
+  if (!isOver) throw new LookFailed('unreachable')
+  return { content: content.filter(Boolean), usage }
 }

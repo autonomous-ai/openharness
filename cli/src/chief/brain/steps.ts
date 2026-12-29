@@ -18,15 +18,16 @@ export interface Chain {
 export function chained(trace: Trace): Chain {
   const last = new Map<string, string>()
   const about = new Map<string, string>()
+  const traced: Trace = (step) => {
+    const id = trace(step)
+    // A step that is added to says once which decision it is about.
+    if (step.decision) about.set(id, step.decision)
+    const decision = step.decision ?? about.get(id)
+    if (decision && id) last.set(decision, id)
+    return id
+  }
   return {
-    trace(step) {
-      const id = trace(step)
-      // A step that is added to says once which decision it is about.
-      if (step.decision) about.set(id, step.decision)
-      const decision = step.decision ?? about.get(id)
-      if (decision && id) last.set(decision, id)
-      return id
-    },
+    trace: Object.assign(traced, trace.words && { words: trace.words }),
     last: (decision) => last.get(decision),
   }
 }

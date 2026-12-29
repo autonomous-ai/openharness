@@ -51,6 +51,8 @@ export interface AskOptions {
   /** What it has written so far, each time it writes more. [besideTool]: it calls a tool in the same breath, whose answer it
    *  has not seen yet: "Sent. Site opens it now." */
   onText?: (soFar: string, besideTool: boolean) => void
+  /** All it has thought and written so far in this answer, for someone who watches. */
+  onWords?: (soFar: string) => void
 }
 
 /** A turn as the person may watch it (Step): all the model thought, called and wrote, not its last words alone. */
@@ -170,6 +172,9 @@ function forgetOld(home: string): void {
 interface Turn {
   text: string
   onText?: AskOptions['onText']
+  onWords?: (soFar: string) => void
+  /** All it thought and wrote so far, kept for [onWords] alone. */
+  live: string
   /** What it writes now stands beside a tool call. */
   usesTool: boolean
   /** Its reply was given or refused. A turn stopped early stays Claude Code's until it says the turn is over. */
@@ -270,7 +275,7 @@ export function openSession(options: SessionOptions): Session {
       if (event?.type === 'message_start') {
         const used = event.message?.usage ?? {}
         from.tokens = (used.input_tokens ?? 0) + (used.cache_read_input_tokens ?? 0) + (used.cache_creation_input_tokens ?? 0)
-        if (turn) { turn.said = ''; turn.usesTool = false }
+        if (turn) { turn.live &&= `${turn.live}\n`; turn.said = ''; turn.usesTool = false }
       } else if (event?.type === 'message_delta') {
         from.tokens += event.usage?.output_tokens ?? 0
       } else if (event?.type === 'content_block_start' && event.content_block?.type === 'tool_use') {
@@ -279,7 +284,8 @@ export function openSession(options: SessionOptions): Session {
         turn.first ??= Date.now()
         turn.said += event.delta.text
         turn.onText?.(turn.said, turn.usesTool)
-      }
+        turn.onWords?.(turn.live += event.delta.text)
+      } else if (event?.delta?.type === 'thinking_delta' && turn && !turn.settled) turn.onWords?.(turn.live += event.delta.thinking)
     } else if (message.type === 'assistant' || message.type === 'user') {
       from.letters += JSON.stringify(message.message?.content ?? '').length
       if (turn && Array.isArray(message.message?.content)) for (const block of message.message.content) keepBlock(turn, block)
@@ -363,10 +369,10 @@ export function openSession(options: SessionOptions): Session {
   start()
 
   return {
-    ask(text, { timeoutMs = ASK_MS, signal, onText } = {}) {
+    ask(text, { timeoutMs = ASK_MS, signal, onText, onWords } = {}) {
       return new Promise<Reply>((resolve, reject) => {
         const asked: Turn = {
-          text, onText, usesTool: false, settled: false, since: 0, at: Date.now(), said: '', thought: [], wrote: [], tools: [], calls: new Map(),
+          text, onText, onWords, live: '', usesTool: false, settled: false, since: 0, at: Date.now(), said: '', thought: [], wrote: [], tools: [], calls: new Map(),
           settle(outcome) {
             if (asked.settled) return
             asked.settled = true

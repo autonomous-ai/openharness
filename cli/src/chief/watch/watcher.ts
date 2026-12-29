@@ -12,10 +12,11 @@ import { readAnswer } from '../brain/look.js'
 import { isFileName } from '../listen/kept.js'
 import { redact } from '../listen/redact.js'
 import { aloud } from '../brain/speech.js'
-import type { Answer, Answers, Ask, Brief, Cause, CauseKind, ChiefEvent, Exchange, Filter, MarkedCase, MarkedStep, News, Now, Took, Watched, WatchedAgent, Why } from './protocol.js'
+import type { Answer, Answers, Ask, Brief, Cause, CauseKind, ChiefEvent, Exchange, Filter, LiveWords, MarkedCase, MarkedStep, News, Now, Took, Watched, WatchedAgent, Why } from './protocol.js'
 import { Events, gistOf } from './events.js'
 import { causesOf } from './cause.js'
 import { tookOf } from './time.js'
+import { EVERY_MS, openListener, type Words } from './live.js'
 import { readRunning, stepsFiles, stepsFolder } from './store.js'
 
 /** Two of a look's three make it the person's (brain/think.ts). */
@@ -25,6 +26,8 @@ const HOUR = 3_600_000
 const LOOK_OVER_MS = 5 * 60_000
 export const PAGE_STEPS = 500
 const PAGE_EVENTS = 100
+/** Thoughts heard of before their step was read. */
+const HEARD_MOST = 200
 const STORY_STEPS = 200
 /** What asks the model. */
 const ASKS = new Set<string>(['look', 'check', 'think', 'talk'])
@@ -122,6 +125,7 @@ export interface Watcher extends Watched {
   ready: Promise<void>
   /** Those of [ids] that are kept, by time. */
   briefs(ids: string[]): Brief[]
+  event(id: string): ChiefEvent | null
 }
 
 export function openWatcher(folder: string, log: Log = () => {}): Watcher {
@@ -336,7 +340,36 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     for (const one of followers) one(news)
   }
   let slow: NodeJS.Timeout | undefined
-  const rest = (): void => { clearTimeout(beat); clearInterval(slow); beat = slow = undefined }
+  const rest = (): void => {
+    clearTimeout(beat); clearInterval(slow); clearTimeout(telling)
+    beat = slow = telling = undefined
+    void ear?.then((one) => one?.close())
+    ear = undefined
+    early.clear()
+  }
+  // The words of a thought as it comes: Chief's process is asked for them only while the page is open.
+  let ear: ReturnType<typeof openListener> | undefined
+  const said = new Map<string, LiveWords>(), early = new Map<string, Words>()
+  let telling: NodeJS.Timeout | undefined
+  const hear = (words: Words): void => {
+    early.set(`${words.step} ${words.run}`, words)
+    if (early.size > HEARD_MOST) early.delete(early.keys().next().value!)
+    telling ??= setTimeout(() => {
+      telling = undefined
+      // One whose step is not read yet waits for it: its file is looked at as often as this is told.
+      for (const [key, { step, run, text }] of early) {
+        const event = events.of(step)
+        if (event) { early.delete(key); if (live.has(step)) said.set(key, { event, step, run, text }) }
+      }
+      if (said.size) { const news: News = { words: [...said.values()] }; for (const one of followers) one(news) }
+      said.clear()
+    }, EVERY_MS)
+  }
+  const listen = (): void => {
+    if (ear || closed || !followers.size || !existsSync(folder)) return
+    const mine = ear = openListener(folder, hear)
+    void mine.then((one) => { if (ear !== mine) one?.close(); else if (!one) ear = undefined })
+  }
   const tellIfOther = (): void => { if (JSON.stringify(now()) !== told) tell() }
 
   /** Files past their seven days were taken out: what they held is let go. */
@@ -748,12 +781,14 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
 
   return {
     ready, ask,
+    event: (id) => events.get(id),
     briefs: (ids) => ids.flatMap((id) => { const e = entries.get(id); return e?.brief.at ? [e.brief] : [] }).sort((a, b) => a.at.localeCompare(b.at)),
     follow(one) {
       followers.add(one)
       one({ now: now() })
       void ready.catch(() => {}).then(run)
-      slow ??= setInterval(tellIfOther, SLOW_MS)
+      slow ??= setInterval(() => { listen(); tellIfOther() }, SLOW_MS)
+      listen()
       return () => {
         followers.delete(one)
         if (!followers.size) rest()

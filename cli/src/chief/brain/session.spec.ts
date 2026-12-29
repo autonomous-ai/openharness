@@ -39,6 +39,14 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect(fresh).toBe(0)
   })
 
+  it('tells whoever watches all it has written so far, over its tools', async () => {
+    open()
+    const told: string[] = []
+    await session.ask('use Thursday', { onWords: (soFar) => told.push(soFar) })
+    expect(told.at(-1)).toBe('Looking.\nIt is Thursday.')
+    expect(told.every((one, i) => i === 0 || one.startsWith(told[i - 1]!))).toBe(true)
+  })
+
   it('says how long a turn waited for the one before it', async () => {
     open()
     const [first, second] = await Promise.all([session.ask('say hi'), session.ask('say hi')])

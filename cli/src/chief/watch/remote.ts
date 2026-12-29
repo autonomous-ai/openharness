@@ -11,7 +11,7 @@ import { promisify } from 'node:util'
 import { gunzip, gzip } from 'node:zlib'
 import { errorKind } from '../../lib/log.js'
 import type { Log } from '../types.js'
-import { askIn, type Answer, type News, type Now, type Watched } from './protocol.js'
+import { askIn, type Answer, type LiveWords, type News, type Now, type Watched } from './protocol.js'
 import { readRunning, stepsFiles, stepsFolder } from './store.js'
 import { openWatcher, type Watcher } from './watcher.js'
 
@@ -22,6 +22,8 @@ const OPEN_BYTES = 64 * 1024 * 1024
 export const HOLD_MS = 8_000
 /** With no question for this long nobody watches from there, and the files are let go. */
 export const IDLE_MS = 60_000
+/** How many tellings the words of a thought are kept for a computer that has not asked yet. */
+const WORDS_KEPT = 40
 const ASK_MS = 15_000
 const FIND_MS = 6_000
 /** Another try at a computer that does not answer: this long after the first, doubling. */
@@ -40,7 +42,7 @@ export async function whereOf(folder: string | null): Promise<Where> {
 type Payload = Record<string, unknown>
 const packed = async (value: unknown): Promise<Payload> => ({ ok: true, gz: (await pack(JSON.stringify(value))).toString('base64') })
 
-interface Desk { folder: string; watcher: Watcher; name: string; count: number; changed: Map<string, number>; now?: Now; waiting: Set<() => void> }
+interface Desk { folder: string; watcher: Watcher; name: string; count: number; changed: Map<string, number>; events: Map<string, number>; words: Map<string, { count: number; words: LiveWords }>; now?: Now; waiting: Set<() => void> }
 
 /** The devices process's part, on the computer Chief runs on. `heard`: the `watch` of a computer it accepted. */
 export interface WatchDesk { heard(watch: unknown): Promise<Payload>; close(): void }
@@ -58,11 +60,15 @@ export function createWatchDesk(folderNow: () => string | null, log: Log): Watch
   const desk = (folder: string): Desk => {
     if (open && open.folder !== folder) close()
     if (!open) {
-      const it: Desk = { folder, watcher: openWatcher(folder, log), name: randomBytes(4).toString('hex'), count: 1, changed: new Map(), waiting: new Set() }
+      const it: Desk = { folder, watcher: openWatcher(folder, log), name: randomBytes(4).toString('hex'), count: 1, changed: new Map(), events: new Map(), words: new Map(), waiting: new Set() }
       it.watcher.follow((news) => {
         it.now = news.now ?? it.now
         it.count += 1
         for (const step of news.steps ?? []) it.changed.set(step.id, it.count)
+        for (const event of news.events ?? []) it.events.set(event.id, it.count)
+        // Only the newest of each, and only while it is thought.
+        for (const words of news.words ?? []) it.words.set(`${words.step} ${words.run}`, { count: it.count, words })
+        for (const [key, one] of it.words) if (it.count - one.count > WORDS_KEPT) it.words.delete(key)
         for (const done of it.waiting) done()
       })
       open = it
@@ -100,8 +106,10 @@ export function createWatchDesk(folderNow: () => string | null, log: Log): Watch
         })
       }
       const ids = again ? [] : [...it.changed].filter(([, at]) => at > (since as number)).map(([id]) => id)
-      const count = it.count
-      const news: News = { now: it.now, ...(again ? { again: true as const } : {}), ...(ids.length ? { steps: it.watcher.briefs(ids) } : {}) }
+      const count = it.count, after = since as number
+      const events = again ? [] : [...it.events].filter(([, at]) => at > after).flatMap(([id]) => it.watcher.event(id) ?? [])
+      const words = again ? [] : [...it.words.values()].filter((one) => one.count > after).map((one) => one.words)
+      const news: News = { now: it.now, ...(again ? { again: true as const } : {}), ...(ids.length ? { steps: it.watcher.briefs(ids) } : {}), ...(events.length ? { events } : {}), ...(words.length ? { words } : {}) }
       return packed({ desk: it.name, since: count, news })
     },
   }

@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto'
 import { readFileSync, rmSync } from 'node:fs'
 import { appendFile, chmod, mkdir, readdir, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import { openTeller } from './live.js'
 import { atomicWriteJson } from '../../lib/secureState.js'
 import type { Log, Step, Trace } from '../types.js'
 
@@ -115,8 +116,10 @@ export function openTrace(folder: string, log: Log, limits: Partial<StoreLimits>
     } catch (error) { fault(error) }
     return id
   }
+  const teller = openTeller(folder)
   return Object.assign(trace as Trace, {
-    async close() { closed = true; while (writing) await writing },
+    words: teller.words,
+    async close() { closed = true; teller.close(); while (writing) await writing },
   })
 }
 

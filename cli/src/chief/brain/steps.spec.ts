@@ -35,7 +35,9 @@ describe('what became of a decision, in plain words', () => {
 it('keeps the last step of each decision, also of one that is added to', () => {
   let count = 0
   const write: Trace = (step) => step.id ?? `s${++count}`
-  const { trace, last } = chained(write)
+  const { trace, last } = chained(Object.assign(write, { words: (step: string) => () => { count = Number(step.slice(1)) } }))
+  // Whoever watches is told through it too.
+  expect(trace.words!('s0')).toBeTypeOf('function')
   const a = trace({ kind: 'decision', title: 'opened', decision: 'd1' })
   expect(last('d1')).toBe(a)
   const b = trace({ kind: 'sent', title: 'sending', decision: 'd1' })

@@ -51,6 +51,38 @@ it('gives back what it wrote and what it thought', async () => {
   expect(await found).toEqual({ text: 'about site', thought: 'hm', ms: expect.any(Number), tokens: 7 })
 })
 
+it('asks for its answer in pieces while someone watches, and gives back the same', async () => {
+  const told: string[] = []
+  const found = reason({ ...base, text: 'site', onWords: (soFar) => told.push(soFar) })
+  await until(() => open.length === 1)
+  const event = (data: object): string => `event: x\ndata: ${JSON.stringify(data)}\n\n`
+  const { response } = open[0]!
+  response.writeHead(200, { 'content-type': 'text/event-stream' })
+  response.write(event({ type: 'message_start', message: { usage: { input_tokens: 3, output_tokens: 1 } } }) + event({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }))
+  // In the middle of a letter, and of a line.
+  const bytes = Buffer.from(event({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'được' } })), at = bytes.indexOf(Buffer.from('ợ')) + 1
+  response.write(bytes.subarray(0, at))
+  await settle()
+  response.write(bytes.subarray(at))
+  response.write(event({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }) + event({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'about ' } }) + event({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'site' } }))
+  response.end(event({ type: 'message_delta', usage: { output_tokens: 4 } }) + event({ type: 'message_stop' }))
+  expect(await found).toEqual({ text: 'about site', thought: 'được', ms: expect.any(Number), tokens: 7 })
+  expect(told).toEqual(['được', 'được\nabout ', 'được\nabout site'])
+
+  const cut = reason({ ...base, text: 'docs', onWords: () => {} })
+  cut.catch(() => {})
+  await until(() => open.some((one) => one.text === 'docs'))
+  open.find((one) => one.text === 'docs')!.response.writeHead(200, { 'content-type': 'text/event-stream' }).end(event({ type: 'message_start' }))
+  await expect(cut).rejects.toMatchObject({ kind: 'unreachable' })
+})
+
+it('takes a whole answer from one that gives none in pieces', async () => {
+  const found = reason({ ...base, text: 'site', onWords: () => {} })
+  await until(() => open.length === 1)
+  answer('site')
+  expect(await found).toMatchObject({ text: 'about site', tokens: 7 })
+})
+
 describe('while the person speaks, or waits for an answer', () => {
   it('no look begins, those that run are stopped, and all come after, the stopped ones first', async () => {
     const [site, docs] = [look('site'), look('docs')]

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Answers, News, Watched } from './protocol.js'
 import { createWatchDesk, findChief, watchElsewhere, whereOf, type Elsewhere } from './remote.js'
-import { tellRunning } from './store.js'
+import { openTrace, tellRunning } from './store.js'
 import { makeSteps, type Made } from './testing/madeSteps.js'
 
 let made: Made
@@ -29,6 +29,12 @@ it('shows Chief on another computer as here: what is asked, what comes, and a ma
   await vi.waitFor(() => expect(told.at(-1)?.now).toMatchObject({ chief: 'ready', on: 'Studio' }))
   append({ id: 'new', at: new Date().toISOString(), kind: 'said', title: 'Said: hello' })
   await vi.waitFor(() => expect(told.flatMap((news) => news.steps ?? []).map((step) => step.id)).toContain('new'), { timeout: 8_000 })
+  // Events and the words of a thought come the same way.
+  expect(told.flatMap((news) => news.events ?? []).at(-1)).toMatchObject({ did: [{ what: 'said', text: 'hello' }] })
+  const trace = openTrace(made.folder, () => {}), look = trace({ kind: 'look', title: 'Looking', agent: 'agent-1', in: 'x' })
+  let soFar = ''
+  await vi.waitFor(() => { trace.words!(look)!(soFar += 'hm '); expect(told.flatMap((news) => news.words ?? []).at(-1)).toMatchObject({ step: look, text: expect.stringMatching(/^hm /) }) }, { timeout: 8_000, interval: 300 })
+  await trace.close()
   await there.ask({ mark: { step: 'new', right: false, note: 'too long' } })
   expect(await there.ask({ get: 'marks' })).toMatchObject([{ step: 'new', note: 'too long' }])
 })

@@ -572,7 +572,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       // What is on its way to an agent is waited for: it was told "not sent", and then it landed (chiefFailures.e2e.ts).
       const end = setTimeout(() => { void Promise.allSettled(turn.done.values()).then(() => over.abort()) }, Math.max(1, turn.until - now()))
       try {
-        const reply = await session.ask(words, { timeoutMs: DELIVERY_MS, signal: AbortSignal.any([signal, late.signal, over.signal]), onText: (soFar, besideTool) => { hasWords ||= soFar.trim() !== ''; early(soFar, besideTool) } })
+        const reply = await session.ask(words, { timeoutMs: DELIVERY_MS, signal: AbortSignal.any([signal, late.signal, over.signal]), onText: (soFar, besideTool) => { hasWords ||= soFar.trim() !== ''; early(soFar, besideTool) }, onWords: trace.words?.(turn.step) })
         const heardOf = reply.run ? hearRun(turn, reply.run).said : aloud(reply.text).said
         const said = withoutClaims(sayable(feelings.words(heardOf ?? ''), 1_000), { acting: strict || turn.sent.length > 0, sentBefore })
         for (const claim of said.out) code.push(`took out "${claim}": ${turn.sent.length ? 'what became of it is said by code' : 'nothing was sent or done'}`)
@@ -766,7 +766,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       let text = ''
       let how = 'the model did not answer at once: code says it from what the agent wrote last'
       try {
-        const reply = await session.ask(asking, { timeoutMs: QUICK_MS, signal: stop.signal })
+        const reply = await session.ask(asking, { timeoutMs: QUICK_MS, signal: stop.signal, onWords: trace.words?.(step) })
         const { said: heard = '', run } = hearRun(undefined, reply.run)
         const words = withoutClaims(sayable(feelings.words(heard), 170)).text
         if (words && !words.includes('?') && words !== '-' && !wrongTongue(words, tongue)) { text = words; how = 'one sentence about this agent alone' }

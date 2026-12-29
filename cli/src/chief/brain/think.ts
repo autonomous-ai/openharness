@@ -441,7 +441,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       const since = Date.now()
       const isFirst = agent.state === 'asking' || now() - (Date.parse(agent.personAt) || 0) < THEIRS_MS
       const { failed, runs } = await ask.look(text, {
-        first: isFirst, signal,
+        first: isFirst, signal, words: (run) => trace.words?.(l.step!, run),
         onAnswer(answer, number) {
           // "It did what they forbade" counts with their own words for it, and with no others.
           const isMadeUp = answer.bring && answer.need === 'forbidden' && !isIn(answer.forbidden_by, said)
@@ -511,7 +511,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       const began = Date.now()
       let failed: string
       try {
-        const { text: out, ...run } = await ask.check(text, signal)
+        const { text: out, ...run } = await ask.check(text, signal, trace.words?.(step))
         const read = readCover(out)
         const cover = read?.cover ?? none.cover
         const title = cover.is === 'same' ? `it is the same as ${cover.as}` : cover.is === 'settled' ? `${flat(cover.agent, 60)} #${cover.message} settles it` : 'nothing covers it'
@@ -736,7 +736,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
     const step = trace({ kind: 'check', title: `Checking whether ${id} still waits`, agent, decision: id, in: text, prompt: STILL_PROMPT, code: ['More was said in its conversation since it was asked. That is no answer by itself.'] })
     const began = Date.now()
     try {
-      const { text: out, ...ran } = await ask.still(text, stop.signal)
+      const { text: out, ...ran } = await ask.still(text, stop.signal, trace.words?.(step))
       const read = readStill(out, near, d.options)
       const still = read?.still ?? { is: 'open' as const }
       const title = !read ? `Whether ${id} still waits: no answer that can be read` : still.is === 'open' ? `${id} still waits: ${d.question}` : still.is === 'moot' ? `${id} no longer matters` : `${id} is answered`
@@ -863,7 +863,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       ...(failures ? [`It gave no answer ${failures} times before, so it is told less at once.`] : []),
     ]
     try {
-      const { text, tokens: held, run } = await session.ask(made.batch, { timeoutMs: ASK_MS, signal: stop.signal })
+      const { text, tokens: held, run } = await session.ask(made.batch, { timeoutMs: ASK_MS, signal: stop.signal, onWords: trace.words?.(step) })
       failures = 0
       const took = Date.now() - began
       trace({ id: step, title: `Thought about ${names}`, ms: took, runs: [run ?? { out: text, ms: took, tokens: held }], code })

@@ -67,10 +67,10 @@ export function readAnswer(text: string): Answer | undefined {
 }
 
 /** One look: one call, one answer, and all that the model made of it, also when that is no answer. */
-export async function lookOnce(text: string, access: LookAccess, { first, signal, system = prompt(LOOK_PROMPT) }: Pick<LookOptions, 'first' | 'signal' | 'system'> = {}): Promise<{ answer?: Answer; run: Run; failed?: LookFailed['kind'] }> {
+export async function lookOnce(text: string, access: LookAccess, { first, signal, system = prompt(LOOK_PROMPT), onWords }: Pick<LookOptions, 'first' | 'signal' | 'system'> & { onWords?: (soFar: string) => void } = {}): Promise<{ answer?: Answer; run: Run; failed?: LookFailed['kind'] }> {
   const from = Date.now()
   try {
-    const { text: out, ...run } = await reason({ system, text, access, thinking: THINKING, maxTokens: MAX_TOKENS, timeoutMs: LOOK_MS, signal, first })
+    const { text: out, ...run } = await reason({ system, text, access, thinking: THINKING, maxTokens: MAX_TOKENS, timeoutMs: LOOK_MS, signal, first, onWords })
     const answer = readAnswer(out)
     return answer ? { answer, run: { ...run, out } } : { run: { ...run, out, failed: 'unreadable' }, failed: 'unreadable' }
   } catch (error) {
@@ -90,12 +90,14 @@ export interface LookOptions {
   system?: string
   /** Told of each answer as it comes, with which of the three it is, from 1. */
   onAnswer?: (answer: Answer, number: number) => void
+  /** For each of the three, from 0: whom its words are told to as they come. */
+  words?: (run: number) => ((soFar: string) => void) | undefined
 }
 
 /** Three looks at one agent, [text] being all they are told. */
-export async function lookAt(text: string, access: LookAccess, { onAnswer, ...options }: LookOptions = {}): Promise<Looks> {
+export async function lookAt(text: string, access: LookAccess, { onAnswer, words: told, ...options }: LookOptions = {}): Promise<Looks> {
   const looks = await Promise.all(Array.from({ length: LOOKS }, async (_, i) => {
-    const look = await lookOnce(text, access, options)
+    const look = await lookOnce(text, access, { ...options, onWords: told?.(i) })
     if (look.answer) onAnswer?.(look.answer, i + 1)
     return look
   }))
@@ -114,14 +116,14 @@ export interface Asking {
   look(text: string, options: LookOptions): Promise<Looks>
   /** Whether a choice is covered already (unseen.ts). Before every look that waits: the person's light waits for it, for a
    *  while. What it says after that counts all the same. */
-  check(text: string, signal: AbortSignal): Promise<Reasoning>
+  check(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
   /** Whether a question still waits after more was said (still.ts). */
-  still(text: string, signal: AbortSignal): Promise<Reasoning>
+  still(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
 }
 
 export const asking = (access: LookAccess): Asking => ({
   look: (text, options) => lookAt(text, access, options),
-  check: (text, signal) => reason({ system: prompt(CHECK_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true }),
+  check: (text, signal, onWords) => reason({ system: prompt(CHECK_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   // Nothing waits for it but the light, which stays on until it says otherwise: it may take a look's time.
-  still: (text, signal) => reason({ system: prompt(STILL_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true }),
+  still: (text, signal, onWords) => reason({ system: prompt(STILL_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, onWords }),
 })

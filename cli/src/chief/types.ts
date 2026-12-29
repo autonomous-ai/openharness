@@ -331,7 +331,7 @@ export interface Step {
   talk?: string
   /** Of a `conversation`: who began it, and once it is over how it ended. Why it began is in [code]. */
   began?: 'person' | 'chief'
-  ended?: 'goodbye' | 'silence' | 'touch' | 'later' | 'lost'
+  ended?: 'goodbye' | 'silence' | 'touch' | 'later' | 'lost' | 'elsewhere'
   /** What went in, whole: all the model was told but its standing prompt, which [prompt] names. */
   in?: string
   prompt?: string
@@ -347,7 +347,11 @@ export interface Step {
  * earlier step it adds to that one, what is new in place of what was: a look is there from its start, and has its runs when
  * they land.
  */
-export type Trace = (step: (Omit<Step, 'id' | 'at'> & { at?: string; id?: undefined }) | ({ id: string } & Partial<Omit<Step, 'id' | 'at'>>)) => string
+export type Trace = ((step: (Omit<Step, 'id' | 'at'> & { at?: string; id?: undefined }) | ({ id: string } & Partial<Omit<Step, 'id' | 'at'>>)) => string) & {
+  /** As a call to the model begins for [step] ([run]: which of a look's three, from 0): takes all it has thought and written so
+   *  far, each time there is more, for whoever watches this moment. Undefined when nobody does. */
+  words?: (step: string, run?: number) => ((soFar: string) => void) | undefined
+}
 
 /**
  * `list.json` in Chief's folder: DECISIONS as the Pro has it, in its order, written each time it is sent. [topic]: two to
