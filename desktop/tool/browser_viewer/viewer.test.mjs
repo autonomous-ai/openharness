@@ -744,23 +744,38 @@ function preeditViet(p) {
   }
 }
 
-// The page's events on Linux (WebKitGTK 2.52) when the pane is left during a
-// word: the webview commits it, then the input method commits it again with
-// no compositionstart, and the textarea holds it twice.
-for (const im of ['ibus', 'Fcitx5']) {
-  for (const left of ['a press on the terminal pane', "a press on the Browser's title bar", 'another app to the front']) {
-    test(`a word cut short by ${left} arrives once (${im})`, () => {
+// The page's events on Linux (WebKitGTK 2.52, ibus-unikey and Fcitx5) when
+// the pane is left during a word: the webview commits it, then the input method
+// commits it again with no compositionstart, and the textarea holds it twice.
+// The repeat is an insertFromComposition, a compositionend or both. Mostly it
+// comes 0-26 ms after the first commit with the window still focused, its blur
+// after; now and then the blur comes first.
+const repeats = {
+  'an insertFromComposition and a compositionend': (p) => {
+    fromComposition(p, 'việtviệt', 'việt');
+    compose(p, 'compositionend', 'việt');
+  },
+  'an insertFromComposition alone': (p) => fromComposition(p, 'việtviệt', 'việt'),
+  'a compositionend alone': (p) => {
+    compose(p, 'compositionend', 'việt');
+    input(p, 'việtviệt', false);
+  },
+};
+for (const [shape, repeat] of Object.entries(repeats)) {
+  for (const blurFirst of [false, true]) {
+    test(`a word cut short by leaving the pane arrives once (${shape}, blur ${blurFirst ? 'before' : 'after'} it)`, () => {
       const p = page({ mac: false });
       preeditViet(p);
       fromComposition(p, 'việt', 'việt');
       compose(p, 'compositionend', 'việt');
-      p.win.dispatchEvent(new Event('blur'));
+      if (blurFirst) p.win.dispatchEvent(new Event('blur'));
       deliver(p, 'keydown', { key: 'Process', code: '', keyCode: 229 });
-      fromComposition(p, 'việtviệt', 'việt');
-      compose(p, 'compositionend', 'việt');
+      repeat(p);
+      if (!blurFirst) p.win.dispatchEvent(new Event('blur'));
       assert.deepEqual(p.rfb.log, typed(0x76, 0x69, 0x1001ec7, 0x74));
-      // The second copy in the textarea is never a difference to send: a space
-      // left to the field after it goes alone.
+      // Back in the pane: the second copy in the textarea is never a
+      // difference to send, and a space left to the field after it goes alone.
+      p.win.dispatchEvent(new Event('focus'));
       input(p, 'việtviệt ', false);
       assert.deepEqual(p.rfb.log.slice(8), typed(0x20));
       // The next word goes as usual.
@@ -773,28 +788,55 @@ for (const im of ['ibus', 'Fcitx5']) {
   }
 }
 
-// An input method that commits with no preedit (Fcitx5 Pinyin's '，' and
-// '……'): WebKitGTK gives the commit the shape of the repeated word above, with
-// no compositionstart, but the pane was never left.
+// Fcitx5 Pinyin commits a mark with no preedit, in the same shape as the
+// repeat above.
+function mark(p, value, text) {
+  deliver(p, 'keydown', { key: 'Process', code: '', keyCode: 229 });
+  fromComposition(p, value, text);
+  compose(p, 'compositionend', text);
+}
+
 test('a commit with no composition while the pane has the focus still arrives', () => {
   const p = page({ mac: false });
   compose(p, 'compositionstart', '');
   fromComposition(p, '你好', '你好');
   compose(p, 'compositionend', '你好');
-  for (const [value, mark] of [['你好，', '，'], ['你好，……', '……']]) {
-    deliver(p, 'keydown', { key: 'Process', code: '', keyCode: 229 });
-    fromComposition(p, value, mark);
-    compose(p, 'compositionend', mark);
-  }
+  // A comma right after a composition: other text than it, so not its repeat.
+  mark(p, '你好，', '，');
+  mark(p, '你好，……', '……');
   assert.deepEqual(p.rfb.log, typed(0x1004f60, 0x100597d, 0x100ff0c, 0x1002026, 0x1002026));
   // Left and back: the same holds once the window has the focus again.
   p.win.dispatchEvent(new Event('blur'));
   p.win.dispatchEvent(new Event('focus'));
   p.rfb.log.length = 0;
-  deliver(p, 'keydown', { key: 'Process', code: '', keyCode: 229 });
-  fromComposition(p, '你好，……。', '。');
-  compose(p, 'compositionend', '。');
+  mark(p, '你好，……。', '。');
   assert.deepEqual(p.rfb.log, typed(0x1003002));
+});
+
+test("'，，' typed fast arrives twice: two equal commits, neither after a composition", () => {
+  const p = page({ mac: false });
+  compose(p, 'compositionstart', '');
+  fromComposition(p, '你好', '你好');
+  compose(p, 'compositionend', '你好');
+  mark(p, '你好，', '，');
+  mark(p, '你好，，', '，');
+  assert.deepEqual(p.rfb.log, typed(0x1004f60, 0x100597d, 0x100ff0c, 0x100ff0c));
+  // The first thing typed, before any composition.
+  const fresh = page({ mac: false });
+  mark(fresh, '，', '，');
+  mark(fresh, '，，', '，');
+  assert.deepEqual(fresh.rfb.log, typed(0x100ff0c, 0x100ff0c));
+});
+
+test('the first comma after coming back to the pane arrives', () => {
+  const p = page({ mac: false });
+  compose(p, 'compositionstart', '');
+  fromComposition(p, '你好', '你好');
+  compose(p, 'compositionend', '你好');
+  p.win.dispatchEvent(new Event('blur'));
+  p.win.dispatchEvent(new Event('focus'));
+  mark(p, '你好，', '，');
+  assert.deepEqual(p.rfb.log, typed(0x1004f60, 0x100597d, 0x100ff0c));
 });
 
 test('a press elsewhere in the page that commits an empty text first, then the word, sends the word once', () => {
