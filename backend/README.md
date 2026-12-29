@@ -262,7 +262,8 @@ writes then stays until the daily pass (`lib/accountUsageSweep.ts`), at most abo
 `ACCOUNT_USAGE_ON` off refuses every send at once and leaves the rows to expire. The way back is that setting, or a
 release with its default off (about 15 minutes). A backend older than 1.5.44 is no way back once an account
 has a first day: it would clear neither that day nor the rows when a person turns sharing off. **If one must go out**,
-first empty both collections and unset `accountUsageFrom` on every preference.
+first empty both collections and set `accountUsageFrom` to null on every preference: with the field removed, an account
+starts the same day again.
 
 For the combined totals, no individual report body or arrival timestamp is stored. Receipt insertion and increments share a
 Mongo transaction so ambiguous retries cannot count twice. Saving a preference advances its revision;
