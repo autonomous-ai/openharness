@@ -52,3 +52,8 @@ it('is that option, however they put it, and with a time of theirs it is more th
   expect(endsBy(asks('Cancel the garden project?', ['Yes', 'No'], 0), 'scrap the project')).toEqual({ option: 0, sure: true })
   expect(endsBy(asks('Add the photos?', ['Yes', 'No'], 0), 'scrap the project')).toBeUndefined()
 })
+
+it('an agent that is called as a part of it does not hide it', () => {
+  for (const [words, name] of [['delete the main branch', 'main'], ['wipe the production database', 'production'], ['drop the database', 'database'], ['delete the repo', 'repo'], ['delete all of it', 'all']] as const) expect(endingIn(words, [name]), words).toBeDefined()
+  expect(endingIn('tell Cut back plants to water the roses', ['cut back plants'])).toBeUndefined()
+})

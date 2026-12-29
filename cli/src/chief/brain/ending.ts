@@ -52,7 +52,9 @@ export type Ending = 'all' | 'it'
 const POLITE = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes', 'no'])}(?:can|could|will|would) you `, 'u')
 /** Whether [words] end a whole project. Not "should we?", nor "don't". [names]: the agents they name, as they were heard. */
 export function endingIn(words: string, names: string[] = []): Ending | undefined {
-  const all = clauses(words).filter((one) => !isQuestion(one) || POLITE.test(plain(one))).map((one) => endsOf(one, names))
+  const all = clauses(words).filter((one) => !isQuestion(one) || POLITE.test(plain(one))).flatMap((one) => [endsOf(one, names),
+    // An agent called "main" or "production" stands in "delete the main branch" as well: that had gone out unasked, with its name taken out.
+    endsOf(one, names.filter((name) => plain(name).includes(' ')))])
   return all.includes('all') ? 'all' : all.includes('it') ? 'it' : undefined
 }
 

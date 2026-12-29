@@ -79,3 +79,9 @@ it('in Vietnamese as well', async () => {
   await say('cái bakery')
   expect(sends()).toEqual(['web-bakery: Dừng tới mai.'])
 })
+
+it.each([['main', 'tell Docs to delete the main branch'], ['production', 'tell Docs to wipe the production database'], ['main', 'tell main to delete the main branch']])('with an agent called %s, "%s" is said back first', async (name, words) => {
+  reader.add(name)
+  expect(await say(words)).toMatch(/\?$/)
+  expect(sends()).toEqual([])
+})
