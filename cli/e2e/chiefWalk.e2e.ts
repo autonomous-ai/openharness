@@ -60,7 +60,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
     const ids = new Map<Agent, string>(), typed = new Map<string, number>()
     /** Every question that was asked, by its thing. */
     const things = new Map<string, { agent: Agent; yes: string; no: string }>()
-    const thingOf = (text: string) => [...things.keys()].find((thing) => text.includes(thing))
+    // "Door 1" is not in "Door 13".
+    const names = (text: string, thing: string) => new RegExp(`\\b${thing}\\b`).test(text)
+    const thingOf = (text: string) => [...things.keys()].find((thing) => names(text, thing))
     /** Those an agent has its answer to: nobody is asked about them again. */
     const settled = new Set<string>()
     const note = (line: string) => { diary.push(line) }
@@ -95,7 +97,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
     const heard = (since: number): string => {
       const told = pro.heard.slice(since).map(({ text }) => text).join(' ')
       note(`Chief: ${told || '(nothing)'}`)
-      for (const thing of settled) if (told.includes(thing) && told.trim().endsWith('?') && thingOf(told.split(/(?<=[.!?]) /).slice(-2).join(' ')) === thing) amiss(`it asks once more about ${thing}, which has its answer`)
+      for (const thing of settled) if (names(told, thing) && told.trim().endsWith('?') && thingOf(told.split(/(?<=[.!?]) /).slice(-2).join(' ')) === thing) amiss(`it asks once more about ${thing}, which has its answer`)
       return told
     }
     const quiet = async () => {
@@ -145,7 +147,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       if (got.length > (kind === 'both' ? 2 : 1)) amiss(`“${words}” went to ${got.length}`)
       for (const { agent, text } of got) {
         if (kind !== 'nothing' && !meant.has(agent)) amiss(`“${words}” went to ${agent}, whom nobody had spoken of`)
-        if ((kind === 'yes' || kind === 'no') && !last.includes('?')) amiss(`“${words}” went to ${agent}, and nothing had been asked`)
+        // "I'd go with order it." "Sure.": what Chief would do is an offer too, of what it had just asked.
+        if ((kind === 'yes' || kind === 'no') && !last.includes('?') && !(kind === 'yes' && last.startsWith("I'd go with"))) amiss(`“${words}” went to ${agent}, and nothing had been asked`)
         // Back to front: a no that arrives as the yes, or a yes as the no. To "shall I leave it, then?" a yes is a no.
         const its = things.get(thingOf(text) ?? '')
         if (kind === 'no' && (/^yes\b/i.test(text) || (its && text.startsWith(its.yes)))) amiss(`“${words}” arrived as “${text}”`)

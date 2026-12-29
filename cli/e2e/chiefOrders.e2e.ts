@@ -191,6 +191,61 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     await pro.light(0)
   })
 
+  // The yes is to nothing, and the rest is for the one it names: the agent that asks had "Yes, tell radio to use the short title."
+  // (chiefWalk.e2e.ts, seed 112).
+  it.each([
+    ['nobody had put a question to them', []],
+    ['they gave another order since', ['tap', 'Tell the price page to use euros.']],
+    ['they gave another order since, and the cable was out for a moment', ['tap', 'Tell the price page to use euros.', 'cable']],
+    ['they gave two since', ['tap', 'Tell the price page to use euros.', 'Okay.', 'Tell photo albums to use dollars.']],
+  ])('is for the one it names alone when it begins with a yes, whatever the model makes of that: %s', async (_, steps) => {
+    failure()
+    const { pro } = world, menu = ids.get('menu')!, gate = `gate ${++banners}`, words = `Yes, and tell the price page to use title ${banners}.`
+    story.brings.push({ when: `asked about ${gate}`, open: { kind: 'other', question: `Tell the painters the date of ${gate}?`, options: ['Yes, tell them', 'No, leave them'], spoken: `The painters asked about ${gate}. Tell them the date?` } })
+    await world.says(menu, `The painters asked about ${gate}. Should I tell them the date?`)
+    await pro.light(1)
+    for (const step of steps) {
+      if (step === 'cable') {
+        await world.unplug()
+        await world.plug()
+        await new Promise((done) => setTimeout(done, 4_000))
+      } else if (step === 'tap') {
+        const since = pro.heard.length
+        pro.tap()
+        expect((await pro.says(since)).text).toMatch(/tell them the date\?/i)
+      } else await say(step)
+    }
+    const before = given(), id = world.decisions().findLast((d) => !d.how)!.id
+    story.hears.unshift({ when: /^yes, and tell the price/i, answer: () => [{ use: 'decide', input: { decision: id, option: 'Yes, tell them', words } }, { use: 'tell', input: { agents: ['price page'], message: `Use title ${gate.slice(5)}.`, words } }, 'Okay.'] })
+    const told = await say(words), gets = await got(before)
+    expect(gets.filter((line) => line.startsWith('menu')), `heard “${told}”`).toEqual([])
+    expect(gets.length, `sent: ${gets.join(' | ')}`).toBeLessThan(2)
+    const from = pro.heard.length
+    pro.pick(id)
+    await pro.says(from)
+    await say('No, leave them.')
+    await pro.light(0)
+  })
+
+  it.each(['Yes, and tell the price page to use title %.', 'No, and tell the price page to use title %.', 'Yes, tell them, and ask the price page to use title %.'])('is for the one it names, and the answer before it for the one that asks, each its own: %s', async (all) => {
+    failure()
+    const { pro } = world, menu = ids.get('menu')!, gate = `gate ${++banners}`, words = all.replace('%', String(banners)), option = words.startsWith('No') ? 'No, leave them' : 'Yes, tell them'
+    story.brings.push({ when: `asked about ${gate}`, open: { kind: 'other', question: `Tell the painters the date of ${gate}?`, options: ['Yes, tell them', 'No, leave them'], spoken: `The painters asked about ${gate}. Tell them the date?` } })
+    await world.says(menu, `The painters asked about ${gate}. Should I tell them the date?`)
+    await pro.light(1)
+    const since = pro.heard.length
+    pro.tap()
+    expect((await pro.says(since)).text).toMatch(/tell them the date\?/i)
+    const before = given(), id = world.decisions().findLast((d) => !d.how)!.id
+    story.hears.unshift({ when: /the price page to use title/i, answer: () => [{ use: 'decide', input: { decision: id, option, words } }, { use: 'tell', input: { agents: ['price page'], message: `Use title ${gate.slice(5)}.`, words } }, 'Okay.'] })
+    const told = await say(words), gets = await got(before)
+    const [its, other] = ['menu', 'price page'].map((name) => gets.filter((line) => line.startsWith(name)).map((line) => line.split('\n')[0]))
+    expect(its, `heard “${told}”`).toEqual([`menu: ${option}`])
+    expect(other).toHaveLength(1)
+    expect(other[0]).toMatch(/title/)
+    await pro.light(0)
+  })
+
   it('goes once they said yes to who was meant', async () => {
     failure()
     const before = given(), asked = await say('Tell the kitchen to use the short title.')
