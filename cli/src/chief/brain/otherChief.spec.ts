@@ -11,6 +11,7 @@ import { openDelivery } from './deliver.js'
 import { isAnswer, isYesOrNo } from './heard.js'
 import { openNotes } from './notes.js'
 import { greetSaid, ofItselfSaid, quietSaid } from './opening.js'
+import { leftSaid, stuckSaid } from './picking.js'
 import { isChiefs, withoutChiefs } from './room.js'
 import type { Session } from './session.js'
 import { askSaid, backSaid, decidedSaid, isAnswerAlone, knowsSaid, needlessSaid, nothingSaid, onlyThisSaid, optionsSaid, outcomeSaid, SAID, tellSaid, withoutAnswer, type Told } from './speech.js'
@@ -113,13 +114,18 @@ describe('what another Chief says beside this one', () => {
   const MADE = (tongue: 'en' | 'vi'): string[] => [
     ...Object.values(SAID).map((one) => one[tongue]), knowsSaid('Kettle', tongue), thenSaid(at + 3_600_000, at, tongue), thenSaid(at + 86_400_000, at, tongue), dueSaid(at + 7 * 3_600_000, at, tongue), askSaid('Kettle', tongue), tellSaid('Kettle', 'use dollars', tongue),
     backSaid('Yes, ship it', tongue), optionsSaid(['Yes, ship it', 'Not today'], tongue), ...[0, 1, 2].map((way) => outcomeSaid([ok('Kettle')], tongue, way)), outcomeSaid([ok('Kettle'), ok('Porch')], tongue), onlyThisSaid('Ship it on Friday?', tongue), decidedSaid('the print', 'Yes, print it', tongue),
-    nothingSaid({ agents: 0, starting: false }, tongue), nothingSaid({ agents: 3, starting: false }, tongue), greetSaid(1, 'the print', 0, tongue), greetSaid(3, 'the print', 1, tongue), quietSaid(0, tongue), quietSaid(1, tongue), needlessSaid('The label', tongue), ...(['there', 'who', 'how', 'off', 'hears', 'light'] as const).map((what) => ofItselfSaid(what, tongue)),
+    nothingSaid({ agents: 0, starting: false }, tongue), nothingSaid({ agents: 3, starting: false }, tongue), greetSaid(1, 'the print', 0, tongue), greetSaid(3, 'the print', 1, tongue), quietSaid(0, tongue), quietSaid(1, tongue), needlessSaid('The label', tongue), ...(['there', 'who', 'how', 'off', 'hears', 'light', 'test', 'this'] as const).map((what) => ofItselfSaid(what, tongue)),
+    leftSaid(1, true, tongue), leftSaid(1, false, tongue), leftSaid(3, false, tongue), stuckSaid(['Kettle'], true, tongue), stuckSaid(['Kettle', 'Porch'], false, tongue),
   ]
-  it.each((['en', 'vi'] as const).flatMap((tongue) => [...new Set(MADE(tongue).map((text) => bare(withoutAnswer(text))))].map((text) => [text, tongue] as const)))('nor is what code makes for the moment: "%s"', async (words, tongue) => {
-    await puts(tongue)
-    odds = -5
-    await heard(words)
-    doesNothing()
+  it.each((['en', 'vi'] as const).flatMap((tongue) => [...new Set(MADE(tongue).map((text) => bare(withoutAnswer(text))))].map((text) => [text, tongue] as const)))('nor is what code makes for the moment, whomever the model takes it for: "%s"', async (words, tongue) => {
+    for (const is of [-5, 5]) {
+      await puts(tongue)
+      odds = is
+      await heard(words)
+      doesNothing()
+      await closes()
+      await opens()
+    }
   })
 
   // Asked back without its "Not yet," it was "Yes?", and the yes to what the next Chief had offered.
