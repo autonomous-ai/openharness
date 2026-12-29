@@ -260,6 +260,8 @@ const FOCUS = {
  * faked innerHeight and hasFocus, and the isolated world its session creates, which sees Chrome's.
  */
 function chrome(ids: string[], front = ids[0]!) {
+  /** Each tab's window, by target id: one window unless the spec moves a tab. */
+  const windows: Record<string, number> = Object.fromEntries(ids.map(id => [id, 1]))
   const tabs = ids.map((id) => {
     const tab = {
       id,
@@ -275,7 +277,11 @@ function chrome(ids: string[], front = ids[0]!) {
           tab.sent.push(method)
           await tab.gate
           if (method === 'Target.getTargetInfo') return { targetInfo: { targetId: id, type: 'page' } }
-          if (method === 'Browser.getWindowForTarget') return { windowId: 1, bounds: { left: 0, top: 0, width: 1000, height: 800, windowState: 'normal' } }
+          if (method === 'Browser.getWindowForTarget') {
+            const target = (params.targetId as string | undefined) ?? id
+            if (!(target in windows)) throw new Error('No web contents in the target')
+            return { windowId: windows[target], bounds: { left: 0, top: 0, width: 1000, height: 800, windowState: 'normal' } }
+          }
           if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: `frame-${id}` } } }
           if (method === 'Page.createIsolatedWorld') return params.frameId === `frame-${id}` ? { executionContextId: 7 } : {}
           if (method === 'Runtime.evaluate') {
@@ -301,6 +307,7 @@ function chrome(ids: string[], front = ids[0]!) {
   const list = [{ id: 'worker', type: 'service_worker' }, ...[front, ...ids.filter(id => id !== front)].map(id => ({ id, type: 'page' }))]
   const chromeOf = {
     tabs,
+    windows,
     targets: async () => list,
     pages: async () => tabs.map(tab => tab.page),
     open: async (page: { id: string }) => tabs.find(tab => tab.page === page)!.session,
@@ -354,6 +361,30 @@ describe('typeWithin', () => {
       // With no Tab since the press, the press says where the focus is.
       await expect(type(c)).resolves.toBe('typed')
     }
+  })
+
+  // On Linux nothing marks a tab active when its window is raised over another (no occlusion there), and Playwright's
+  // attach marks a shown tab active (EmulationHandler::SetFocusEmulationEnabled's capture is an activity): with two
+  // windows, the first of the list may be behind the one the person sees.
+  it('two windows, or a page in the list in none of Chrome\'s tab windows, refuse and insert nothing', async () => {
+    const two = chrome(['a', 'b'], 'b')
+    two.windows.b = 2
+    await expect(type(two)).resolves.toBe('refused')
+    expect(two.tabs.map(tab => tab.text)).toEqual(['', ''])
+    expect(two.tabs.flatMap(tab => tab.sent)).not.toContain('Input.insertText')
+
+    const devtools = chrome(['a'])
+    devtools.targets = async () => [{ id: 'a', type: 'page' }, { id: 'devtools', type: 'page' }]
+    await expect(type(devtools)).resolves.toBe('refused')
+    expect(devtools.tabs[0]!.text).toBe('')
+  })
+
+  // What one text does to Chrome is bounded: a session per tab, a window look per page.
+  it('more than 32 tabs refuse at once, opening no session', async () => {
+    const many = chrome(Array.from({ length: 33 }, (_, n) => `t${n}`))
+    await expect(type(many)).resolves.toBe('refused')
+    expect(many.tabs.flatMap(tab => tab.sent)).toEqual([])
+    await expect(type(chrome(Array.from({ length: 32 }, (_, n) => `t${n}`)))).resolves.toBe('typed')
   })
 
   it('a tab in front that it cannot find, or no tab, refuses', async () => {

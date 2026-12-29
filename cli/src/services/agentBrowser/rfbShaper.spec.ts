@@ -457,6 +457,18 @@ describe('RfbShaper', () => {
           [keyEvent(1, ctrl), ...keysOf([0xff09]), keyEvent(0, ctrl)], // Ctrl+Tab
           keysOf([0xffc3]), // F6
           [[255, 0, 0, 1, ...s32(0xffc9), ...s32(88)], [255, 0, 0, 0, ...s32(0xffc9), ...s32(88)]], // F12, as a QEMU key
+          // The rest of Linux Chrome's keys that open a tab, a window, a dialog or a menu, or focus its bars
+          // (chrome/browser/ui/accelerator_table.cc).
+          [keyEvent(1, ctrl), ...keysOf([0x75]), keyEvent(0, ctrl)], // Ctrl+U, the source in a new tab
+          [keyEvent(1, ctrl), ...keysOf([0xffc1]), keyEvent(0, ctrl)], // Ctrl+F4
+          [keyEvent(1, alt), ...keysOf([0xffc1]), keyEvent(0, alt)], // Alt+F4
+          [keyEvent(1, ctrl), ...keysOf([0xffb1]), keyEvent(0, ctrl)], // Ctrl+1 on the keypad
+          keysOf([0xffc4]), // F7, caret browsing's dialog
+          keysOf([0xff61]), // Print
+          keysOf([0x1008ff1b]), // the keyboard's Search key
+          [keyEvent(1, alt), keyEvent(0, alt)], // Alt alone, the menu
+          ...[0x44, 0x50, 0x4d].map(letter => [keyEvent(1, ctrl), keyEvent(1, shift), ...keysOf([letter]), keyEvent(0, shift), keyEvent(0, ctrl)]), // Ctrl+Shift+D, P, M
+          ...[0x41, 0x42, 0x44, 0x49, 0x4e, 0x52].map(letter => [keyEvent(1, alt), keyEvent(1, shift), ...keysOf([letter]), keyEvent(0, shift), keyEvent(0, alt)]), // Alt+Shift+A, B, D, I, N, R
         ]
         for (const chord of chords) {
           const r = pressed()
@@ -471,7 +483,9 @@ describe('RfbShaper', () => {
       it('keys and chords that stay in the page keep it', () => {
         const ctrl = 0xffe3
         const r = pressed()
-        for (const letter of 'acvxzybiu') r.push(keyEvent(1, ctrl), ...keysOf([letter.charCodeAt(0)]), keyEvent(0, ctrl))
+        for (const letter of 'acvxzybi') r.push(keyEvent(1, ctrl), ...keysOf([letter.charCodeAt(0)]), keyEvent(0, ctrl))
+        // Alt held through a key is no tap of Alt alone.
+        r.push(keyEvent(1, 0xffe9), ...keysOf([0xff51]), keyEvent(0, 0xffe9))
         // Shift, BackSpace, Delete, the arrows, Home, End, Page Up and Down, Escape and plain letters.
         r.push(...keysOf([0xffe1, 0xff08, 0xffff, 0xff51, 0xff52, 0xff53, 0xff54, 0xff50, 0xff57, 0xff55, 0xff56, 0xff1b, 0x61]))
         r.push(textMessage('ạ'))

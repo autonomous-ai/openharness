@@ -480,6 +480,34 @@ describe('ToolServers', () => {
       await expect(servers.typeText('a2', 'ạ', AT)).resolves.toBe('refused')
     })
 
+    // Only an image from before `text` existed answers an error before any insert: its unknown method is refused, and
+    // the shaper sends keys. Any other error, or a tool server cut off after the line was written, may follow an
+    // insert: unknown, and the text is never typed again.
+    it('the old image\'s unknown method is refused, so the text goes as keys', async () => {
+      const { servers, children } = harness()
+      const old = servers.typeText('a1', 'ạ', AT)
+      await settle()
+      await reply(children[0]!, children[0]!.lines[0]!.id, { error: { code: -32601, message: 'Unknown method text' } })
+      await expect(old).resolves.toBe('refused')
+    })
+
+    it('any other error, or an exit after the text was written, is unknown, never keys', async () => {
+      const { servers, children } = harness()
+      const failed = servers.typeText('a1', 'ạ', AT)
+      await settle()
+      const child = children[0]!
+      await reply(child, child.lines[0]!.id, { error: { code: -32000, message: 'Target closed' } })
+      await expect(failed).resolves.toBe('unknown')
+      const bare = servers.typeText('a1', 'ạ', AT)
+      await reply(child, child.lines[1]!.id, { error: {} })
+      await expect(bare).resolves.toBe('unknown')
+      const exited = servers.typeText('a1', 'ạ', AT)
+      await settle()
+      expect(child.lines).toHaveLength(3)
+      child.emit('exit')
+      await expect(exited).resolves.toBe('unknown')
+    })
+
     // Each text would start another `podman exec`; one that could not start once is not tried for every key the person types.
     it('after a tool server that exits without ever answering, texts are refused for 5 s, starting none', async () => {
       const { servers, children, spawn } = harness()
