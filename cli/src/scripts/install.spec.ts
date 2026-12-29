@@ -17,6 +17,12 @@ const installCli = join(process.cwd(), "scripts", "install-cli.sh");
 // already set 20 s did so for the same reason.
 vi.setConfig({ testTimeout: 20_000 });
 
+// Signing in to the same account is what links a person's computers (#6349).
+it.each(["install.sh", "install.ps1"])("%s sends no one to set this computer's password", name => {
+  const text = readFileSync(join(process.cwd(), "scripts", name), "utf8");
+  expect(text).not.toMatch(/remote-password set|this computer['’]s password|per-machine remote password|with a password|let your other machines reach this one/i);
+});
+
 describe('installer interrupted downloads', () => {
   it('recovers real truncated HTTP responses without mixing manifest or binary bytes', async () => {
     const { createServer } = await import('node:http');
