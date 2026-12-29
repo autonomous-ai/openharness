@@ -81,6 +81,8 @@ export interface Answering extends Turn {
   forRoom?: string
   /** That is a doubt alone: nothing says whom they are for. */
   isDoubt?: boolean
+  /** It is a call beside the Pro, whatever is in it. */
+  isCall?: true
   /** The language of the talk before it. */
   tongueWas?: Tongue
   /** The first they say after a tap: for Chief, whatever they are about. */
@@ -174,6 +176,8 @@ export interface State {
   table?: { id: string; at: number; isKept?: boolean }
   /** What the talk before this one had asked last: a yes is not to that any more, and it is put to them again. */
   askedLast?: { id: string; at: number }
+  /** When a call beside the Pro was last heard. */
+  callAt?: number
   before?: Before
   /** What they picked and has not come yet: it goes on with the next by itself. */
   queue: string[]
@@ -234,7 +238,7 @@ export interface Turns {
   namesIn(words: string): string[]
   /** `acting`: these words answer what they were asked, or are an order. `maybe`: they begin as one does, and name an agent or
    *  what waits. */
-  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'forRoom' | 'isDoubt'>
+  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'forRoom' | 'isDoubt' | 'isCall'>
   /** Their order that Chief asked back about, when these words answer that. */
   unfinished(): string | undefined
   /** Begins to answer [heard]. */

@@ -93,6 +93,25 @@ it('what is long is not dropped for that: the model tells whom it is for', async
   for (const words of ['from now on nothing goes out to anybody on a Friday', 'so I told him it was on the second floor and he went up']) { await say(words); expect(asked).toContain(words) }
 })
 
+it('a call beside the Pro, in another language than they talk to Chief in, is no answer, however often "right" comes in it', async () => {
+  await say('what is Shelf doing')
+  const from = asked.length, call = 'Dạ, đúng xe đó nha. Tự lái về. Đúng rồi, đúng rồi, đúng rồi. Thì chiếc xe màu trắng là xe của anh Tư, không có đồ gì trong đó hết, mai em qua lấy.'
+  for (const words of [call, 'Đúng rồi.', 'Dạ, vâng.', call, 'Ừ.']) expect(await say(words), words).toBe('')
+  expect(asked).toHaveLength(from)
+  expect(devices.sends).toEqual([])
+  // It is still before them, and what they say to Chief itself is heard as before.
+  await say('yes, paste it')
+  expect(devices.sends).toHaveLength(1)
+})
+
+it('but as much in it of what they were asked, or of an agent of theirs, is for the model to tell', async () => {
+  await say('what is Shelf doing')
+  mind = () => '<say>[calm] Ừ.</say>'
+  const words = 'Dạ, nói với bên sơn là cái cổng bị kẹt rồi, sáng mai chín giờ họ tới thì cứ gọi cho Van ra mở, đừng để họ đứng chờ ngoài đường lâu quá.'
+  await say(words)
+  expect([...asked, ...devices.sends.map((one) => one.text), ...devices.clips.map((one) => one.text)].join(' ')).toMatch(/cái cổng bị kẹt/)
+})
+
 it('the question is put again once in a talk at most, and never for words that were no answer to it', async () => {
   mind = () => '<say>[curious] They come at nine. Paste them a note about it?</say>'
   expect(await say('when do the painters come')).toBe('They come at nine. Paste them a note about it?')

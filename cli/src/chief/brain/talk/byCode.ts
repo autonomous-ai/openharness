@@ -142,6 +142,12 @@ export function openByCode(talk: Talking): ByCode {
       await doing()
       return true
     }
+    if (turn.isCall) {
+      turn.spoken = true
+      talk.callAt = talk.now()
+      talk.tongue = turn.tongueWas ?? talk.tongue
+      return did(`${turn.forRoom}: nothing is said, and they are not listened to for longer`, () => talk.devices.end())
+    }
     // "Yes. You know what?", to what was just said back: the yes is to that, and what comes after it is heard by itself.
     const [, first, then] = turn.rest === undefined ? /^\s*([^.!?…]+)[.!?…]+\s+(\S[^]*)$/u.exec(heard) ?? [] : [], isBack = turn.stands.offer ?? turn.stands.crowd ?? turn.stands.again ?? turn.stands.leaves ?? (turn.put?.how === 'back' || undefined)
     if (first && then && isBack && agrees_(first)) {

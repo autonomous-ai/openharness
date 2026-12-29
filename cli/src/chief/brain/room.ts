@@ -111,3 +111,11 @@ export function forWhom(heard: string, { agents, waits, asked, before = '', isNe
   if (against >= 2 && !isOurs && !mayAnswer) return { to: 'room', why: `it ${signs.map(({ is }) => is).join(' and ')}, and names nothing of theirs` }
   return { to: 'unsure', isTheirs: isOurs, why: against && isOurs ? `it ${signs[0].is}, and may be about something of theirs` : isOurs ? 'it may be about something of theirs' : 'nothing in it tells' }
 }
+
+/** So many words, in another language than they talk to Chief in, and none about anything of theirs, are a call beside the Pro. */
+const CALL = 16
+export function isCall(heard: string, { agents, waits, asked, isNear }: Stood): boolean {
+  const said = plain(heard)
+  return said.split(' ').length >= CALL && !isNear && !NAMES_CHIEF.test(said) && !order(heard, agents) && !mentioned(agents, heard).some(({ score }) => score >= NAMED) && !waits.some(({ topic }) => shares(heard, topic))
+    && !(asked && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`))
+}

@@ -26,7 +26,7 @@ import { isNear, newsAndSaid, openingSaid, openOpening, restMs, wantsIt } from '
 import { wantsTopic } from './picking.js'
 import { holdLooks } from './reason.js'
 import { openReports, reportSaid, type Report } from './report.js'
-import { forWhom } from './room.js'
+import { forWhom, isCall } from './room.js'
 import { SessionFailed } from './session.js'
 import { aloud, asksWhole, MOST_LETTERS, questionsIn, SAID } from './speech.js'
 import { untraced } from './steps.js'
@@ -69,6 +69,8 @@ export interface Talk {
 export const TALK_HOLDS = 10_000
 /** A talk in which nothing is heard or said for so long holds the looks no longer. */
 const TALK_IDLE_MS = 60_000
+/** A call beside the Pro goes on for so long after what was last heard of it. */
+const CALL_MS = 60_000
 /** Someone who began to speak has said something by then, or never will. */
 const SPEAKING_MS = 60_000
 /** So long nothing of an agent's is quoted, once one of their messages was refused. */
@@ -168,10 +170,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
 
   /** `acting`: these words answer what they were asked, or are an order. `maybe`: they begin as one does, and name an agent or
    *  what waits. */
-  const looksLike = (heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'forRoom' | 'isDoubt'> => {
+  const looksLike = (heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'forRoom' | 'isDoubt' | 'isCall'> => {
     const does = doesWhat(heard, asked, earlier)
     // "Got a minute?" is no question that the weather could be the answer to.
-    const whom = forWhom(heard, { agents: talk.reader.agents(), waits: talk.waits(), asked, before: talk.before?.opens ? undefined : talk.before?.text, isNear: talk.brief.near(heard) !== undefined })
+    const stood = { agents: talk.reader.agents(), waits: talk.waits(), asked, before: talk.before?.opens ? undefined : talk.before?.text, isNear: talk.brief.near(heard) !== undefined }
+    const hasSpoken = talk.talking !== undefined && talk.past.some((one) => one.heard !== '' && Date.parse(one.t) >= talk.talking!.at)
+    // A "right" in the language of that call is still the call's: it would have been the yes to what Chief had asked (2026-12-29).
+    if (hasSpoken && tongueOf(heard, talk.tongue) !== talk.tongue && (isCall(heard, stood) || (talk.callAt !== undefined && talk.now() - talk.callAt < CALL_MS && isYesOrNo(heard)))) return { acting: false, maybe: false, isOurs: false, forRoom: 'a call beside the Pro, in another language than they talk to Chief in', isCall: true }
+    const whom = forWhom(heard, stood)
     // A question that nothing marks as the room's is for the one who has just answered: with a model that hung, "Did the bank call
     // back?" got twenty-four seconds of silence.
     const isOurs = whom.to !== 'room' && (whom.to === 'chief' || (isQuestion(heard) && !asksAPerson(heard)) || does.acting || does.maybe || isForChief(heard) || /(?:^| )chief(?= |$)/.test(plain(heard)) || asksPicture(heard) || asksStatus(heard) || asksView(heard) || wantsMore(heard) || asksBackground(heard) || asksDecided(heard) || shortOf(heard) !== undefined
@@ -182,7 +188,6 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // speaks of nothing of theirs and does not begin as an answer. Before they have said a word in this talk it is in none of theirs yet:
     // "Got a minute?" "Đang bận." Whatever else is in doubt is for the model to tell, however long it is.
     const answers = (talk.before?.text.endsWith('?') === true || talk.before?.opens !== undefined) && (yesOrNoIn(heard) !== undefined || doubts(heard) || readsAsAnswer(heard, '') === 'plain')
-    const hasSpoken = talk.talking !== undefined && talk.past.some((one) => one.heard !== '' && Date.parse(one.t) >= talk.talking!.at)
     const isDoubt = whom.to === 'unsure' && !whom.isTheirs && !isForChief(heard) && !answers && hasSpoken && tongueOf(heard, talk.tongue) !== talk.tongue
     const forRoom = does.acting || does.maybe ? undefined : whom.to === 'room' && !isAsked ? whom.why : isDoubt ? 'nothing in it says that it is for Chief' : undefined
     return { ...does, isOurs, ...(forRoom && { forRoom, ...(whom.to !== 'room' && { isDoubt }) }) }
