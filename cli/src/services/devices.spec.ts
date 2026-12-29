@@ -34974,6 +34974,13 @@ describe('the cards between computers of one account', () => {
     expect(fleetCalls('readList')).toHaveLength(1)
   })
 
+  it('has the list read when a computer that is not in it asks, for the next time it does', async () => {
+    const { requests } = await home([B])
+    seen.fleet!.calls.length = 0
+    expect(await requests.notice_post({ kind: 'sync', machineId: 'machine-z', held: [] }, from('machine-z'), never)).toEqual({ error: 'NOT_ALLOWED' })
+    expect(fleetCalls('readList')).toHaveLength(1)
+  })
+
   it('takes a dial host\'s word that its dial is out after its sync, though the list was just read (#5597)', async () => {
     const { listener, requests, core } = await home([])
     const { machines } = seen.fleet!.deps
