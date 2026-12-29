@@ -56,6 +56,9 @@ export interface ChiefChange {
   messages: ChiefMessage[]
   /** Its turn ended with this: it finished, asks or failed. */
   ended: boolean
+  /** Said before what was already told: the rest of an agent's last day, read after its newest turn at the first start.
+   *  Their numbers are lower than those told, and nothing in them is news. */
+  older?: true
 }
 
 /** Every agent of the person's, on every computer of theirs that answers. Another account's are never here. */

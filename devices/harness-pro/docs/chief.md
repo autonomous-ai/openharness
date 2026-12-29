@@ -90,7 +90,10 @@ Chief to devices:
 ## Chief's process
 
 - **Listen** (no model). Follows every agent of the person's computers: told of changes here (`agents_watch`), looked at
-  every 3 s elsewhere, over the paired relay. On a change it reads the new messages (`session_get`) and writes them down.
+  every 3 s elsewhere, over the paired relay: each agent's state (3 to 10 KB), and the whole list (up to 215 KB) when one
+  moved, every 30 s at least. On a change it reads the new messages (`session_get`) and writes them down. At the first
+  start it reads each agent's newest turn first, so every agent is known in seconds, then the last day before that: those
+  come as a change marked `older`, with lower numbers, and are no news.
 - **Look.** The model reasons about each agent the moment it finishes, asks, fails or goes in circles: three calls side by
   side, each agent on its own, at most 24 calls at once. Each says what is left open, what happens if nobody answers, and
   whether to bring it to the person, with the words and the facts they would ask for next.
