@@ -236,7 +236,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         ...either.map((group) => `"${group[0].heard}" could be ${group.map(({ agent }) => nameOf(agent.id)).join(' or ')}: ask which, with both names.`),
       ]
       if (meant.length) text += `${meant.join(' ')}\n`
-      return { text: `${text}They said: "${turn.heard}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, ${wantsMore(turn.heard) ? 'in up to four short sentences' : background ? 'in three short sentences' : isStatus ? 'in two short sentences' : 'in one short sentence'}, as <say>…</say>.`, view: viewed.length > 0 }
+      return { text: `${text}They said: "${turn.heard}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, ${wantsMore(turn.heard) ? 'in up to four short sentences' : background ? 'in three short sentences' : isStatus ? 'in two short sentences' : 'in one short sentence'}, as <say>[feeling] …</say>.`, view: viewed.length > 0 }
     },
     fresh() { told.clear() },
     close: unfollow,

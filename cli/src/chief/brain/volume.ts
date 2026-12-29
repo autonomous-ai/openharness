@@ -64,11 +64,11 @@ export function loudness(text: string, asked?: Pick<Decision, 'kind'>, isForAgen
 
 /** What is said of it, once it is so. */
 const SAID = {
-  louder: { en: 'Louder now.', vi: 'To hơn rồi.' },
-  quieter: { en: 'Quieter now.', vi: 'Nhỏ hơn rồi.' },
-  loudest: { en: 'That is as loud as I go.', vi: 'Đây là to nhất rồi.' },
-  quietest: { en: 'That is as quiet as I go.', vi: 'Đây là nhỏ nhất rồi.' },
-  failed: { en: 'I could not change how loud I am.', vi: 'Chưa chỉnh được âm lượng.' },
+  louder: { en: '[cheerful] Louder now.', vi: '[cheerful] To hơn rồi.' },
+  quieter: { en: '[calm] Quieter now.', vi: '[calm] Nhỏ hơn rồi.' },
+  loudest: { en: '[playful] That is as loud as I go.', vi: '[playful] Đây là to nhất rồi.' },
+  quietest: { en: '[calm] That is as quiet as I go.', vi: '[calm] Đây là nhỏ nhất rồi.' },
+  failed: { en: '[sorry] I could not change how loud I am.', vi: '[sorry] Chưa chỉnh được âm lượng.' },
 } as const satisfies Record<string, Record<Tongue, string>>
 
 /** Sets it, and says what it is now. [clear]: it is louder than it was, so what they could not hear is worth saying again as it is. */

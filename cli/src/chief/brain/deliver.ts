@@ -52,6 +52,8 @@ export interface Turn {
   about?: string[]
   /** Something was done for them that is not a delivery: put off, a rule kept. */
   did?: boolean
+  /** The model tried to send what may not be sent: with nothing sent, whatever it says of that is not so. */
+  isRefused?: boolean
   /** What was looked up for the answer, and that it has taken long enough: nothing more is looked up then (tools.ts). */
   looks?: string[]
   isLate?: boolean
@@ -169,7 +171,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
     } finally { release() }
   })
 
-  return {
+  const delivery: Delivery = {
     async choose(turn, option) {
       const d = turn.table === undefined ? undefined : decisions.get(turn.table)
       if (turn.signal.aborted || !d || !isOpen(d) || d.options[option] === undefined) return no('It is not open any more. Nothing was sent.')
@@ -292,4 +294,11 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       return { ok: true, sent: sent.flatMap((one) => (one.ok ? one.sent : [])) }
     },
   }
+  /** Marks a turn whose way out was refused. */
+  const marked = async (turn: Turn | undefined, answer: Promise<Delivered>): Promise<Delivered> => {
+    const given = await answer
+    if (!given.ok && turn) turn.isRefused = true
+    return given
+  }
+  return { choose: delivery.choose, decide: (turn, input) => marked(turn, delivery.decide(turn, input)), tell: (turn, input) => marked(turn, delivery.tell(turn, input)) }
 }

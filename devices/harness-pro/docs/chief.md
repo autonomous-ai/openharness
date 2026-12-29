@@ -211,6 +211,13 @@ Chief to devices:
   for the token limit it once searched 45 times and never answered. With no word by the sixth second it is told to answer
   with what it has. When nobody has said it, Chief says so and offers to ask the agent that may know; a yes sends that agent
   the question. "I cannot think right now" is only for a model that gave no sign at all.
+- **The way it is said** (`brain/feeling.ts`). Each answer begins with a feeling in brackets, one of nine, that the voice
+  plays and does not read. It is taken off where words are made and put back only as they are spoken: what is kept,
+  checked, counted or sent never has one. Bad news is never cheerful. "Sent" is said in a few ways, never the same twice.
+- **What may be sent** (`brain/deliver.ts`, `sends.spec.ts`). A choice or an order that one who heard nothing of the talk can
+  carry out, and for whom they said: by name, by sound, by its work, the one just spoken of, or all. "Them" with more than
+  one it could be is asked back; more than two are said back with how many. A doubt, a question, how something looks, and
+  words nobody can follow are never sent, whatever the model calls.
 - **A tap on an agent** is a question about that agent alone: its decision, else in one sentence what it does or did last,
   and that it needs nothing only where that is known. The session has 2.5 s for that sentence; then code says it from the
   agent's own last words.

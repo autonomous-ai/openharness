@@ -40,12 +40,12 @@ it('nothing else is', () => {
 it('goes two levels at a time, to the end, and says what is so', async () => {
   const devices = new FakeDevices()
   devices.level = 7
-  expect(await setLoudness(devices, 'louder', 'en')).toEqual({ said: 'Louder now.', clear: true, level: 9 })
-  expect(await setLoudness(devices, 'louder', 'en')).toEqual({ said: 'Louder now.', clear: true, level: 10 })
-  expect(await setLoudness(devices, 'unheard', 'en')).toEqual({ said: 'That is as loud as I go.', clear: false, level: 10 })
-  expect(await setLoudness(devices, 'quieter', 'vi')).toEqual({ said: 'Nhỏ hơn rồi.', clear: false, level: 8 })
-  expect(await setLoudness(devices, 'least', 'vi')).toEqual({ said: 'Đây là nhỏ nhất rồi.', clear: false, level: 1 })
+  expect(await setLoudness(devices, 'louder', 'en')).toEqual({ said: '[cheerful] Louder now.', clear: true, level: 9 })
+  expect(await setLoudness(devices, 'louder', 'en')).toEqual({ said: '[cheerful] Louder now.', clear: true, level: 10 })
+  expect(await setLoudness(devices, 'unheard', 'en')).toEqual({ said: '[playful] That is as loud as I go.', clear: false, level: 10 })
+  expect(await setLoudness(devices, 'quieter', 'vi')).toEqual({ said: '[calm] Nhỏ hơn rồi.', clear: false, level: 8 })
+  expect(await setLoudness(devices, 'least', 'vi')).toEqual({ said: '[calm] Đây là nhỏ nhất rồi.', clear: false, level: 1 })
   expect(await setLoudness(devices, { level: 4 }, 'vi')).toMatchObject({ said: 'Âm lượng 4.', level: 4 })
   devices.level = undefined
-  expect(await setLoudness(devices, 'most', 'en')).toEqual({ said: 'I could not change how loud I am.', clear: false })
+  expect(await setLoudness(devices, 'most', 'en')).toEqual({ said: '[sorry] I could not change how loud I am.', clear: false })
 })

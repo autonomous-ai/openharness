@@ -9,7 +9,7 @@ it('a yes answers a question that asks one thing, and none that asks what, which
 describe('what an agent took is said by code alone', () => {
   const always = ["I'm sending PM the go-ahead.", "I'll let the team know.", 'Got it, sending it now.', 'Will do.', 'Consider it done.', 'I am telling Docs now.', "Sure, I'll tell them.", "I'll stop it now.",
     'Đang báo cho Docs.', 'Vâng, sẽ nhắn cho Site.', 'Để em gửi cho Site.']
-  const unlessSent = ['Sent.', 'Sent to Site.', "I've told Site to wait.", 'I told Site.', 'Okay, I have passed that on to Docs.', "It's on its way.", 'Done.', 'Done!', 'All done.', 'Your answer has been sent.', 'That is sent.',
+  const unlessSent = ['Sent.', 'Sent!', 'Done, they have it.', 'On its way.', 'Done, it is with Docs.', 'Xong, bên đó nhận rồi.', 'Sent to Site.', "I've told Site to wait.", 'I told Site.', 'Okay, I have passed that on to Docs.', "It's on its way.", 'Done.', 'Done!', 'All done.', 'Your answer has been sent.', 'That is sent.',
     'Site has been told.', 'Site now has your answer.', 'I just forwarded it.', 'Recorded.', 'Your answer went to Site.', 'Site has your answer.', 'I gave Site the go-ahead.', 'Docs knows your decision.',
     'Đã gửi.', 'Em đã gửi cho Site rồi.', 'Gửi rồi.', 'Xong.', 'Được rồi, đã báo Site.']
   const acting = ['Okay, opening it now.', 'Approved.', 'All set.', 'Ok, mở luôn tối nay.', 'Đã duyệt.', 'Đã dừng việc dọn dẹp đến mai.', 'The cleaning is stopped until tomorrow.', 'Opening it now.', 'Okay.', 'Sure thing.', 'All right.', 'Được rồi.', 'Site is on it.', 'Docs is starting it now.']
@@ -36,23 +36,23 @@ describe('what an agent took is said by code alone', () => {
 
   it('says sent of what an agent took, and of nothing else', () => {
     const site = { who: 'Site', ok: true }, docs = { who: 'Docs', ok: true }
-    expect(outcomeSaid([site], 'en')).toBe('Sent.')
-    expect(outcomeSaid([site, docs], 'en')).toBe('Sent to both.')
-    expect(outcomeSaid([site], 'vi')).toBe('Đã gửi.')
+    expect(outcomeSaid([site], 'en')).toBe('Sent!')
+    expect(outcomeSaid([site, docs], 'en')).toBe('Sent to both!')
+    expect(outcomeSaid([site], 'vi')).toBe('Gửi rồi nhé!')
     expect(outcomeSaid([], 'en')).toBe('')
     for (const tongue of ['en', 'vi'] as const) {
       expect(outcomeSaid([{ ...site, held: true }], tongue)).not.toMatch(/sent|đã gửi/i)
       expect(outcomeSaid([{ who: 'Site', ok: false, reason: 'It has stopped' }], tongue)).not.toMatch(/\bsent|đã gửi/i)
     }
-    expect(outcomeSaid([{ ...site, held: true }], 'en')).toBe('Site is busy, and gets it when it finishes.')
-    expect(outcomeSaid([{ who: 'Site', ok: false, reason: 'It has stopped' }], 'en')).toBe('That did not reach Site. It has stopped.')
-    expect(outcomeSaid([site, { who: 'Docs', ok: false }], 'en')).toBe('Sent to Site. That did not reach Docs.')
-    expect(outcomeSaid([site, { who: 'Docs', ok: false }], 'vi')).toBe('Đã gửi cho Site. Chưa gửi được cho Docs.')
+    expect(outcomeSaid([{ ...site, held: true }], 'en')).toBe('[reassuring] Site is busy, and gets it when it finishes.')
+    expect(outcomeSaid([{ who: 'Site', ok: false, reason: 'It has stopped' }], 'en')).toBe('[sorry] That did not reach Site. It has stopped.')
+    expect(outcomeSaid([site, { who: 'Docs', ok: false }], 'en')).toBe('Sent to Site! [sorry] That did not reach Docs.')
+    expect(outcomeSaid([site, { who: 'Docs', ok: false }], 'vi')).toBe('Gửi cho Site rồi nhé! [sorry] Chưa gửi được cho Docs.')
   })
 
   it('names who got an order, which may have gone to the wrong one', () => {
-    expect(outcomeSaid([{ who: 'Site', ok: true, name: true }], 'en')).toBe('Sent to Site.')
-    expect(outcomeSaid(['A', 'B', 'C', 'D', 'E'].map((who) => ({ who, ok: true, name: true })), 'en')).toBe('Sent to A, B and 3 others.')
+    expect(outcomeSaid([{ who: 'Site', ok: true, name: true }], 'en')).toBe('Sent to Site!')
+    expect(outcomeSaid(['A', 'B', 'C', 'D', 'E'].map((who) => ({ who, ok: true, name: true })), 'en')).toBe('Sent to A, B and 3 others!')
   })
 })
 
@@ -61,7 +61,7 @@ describe('"nothing needs you"', () => {
   const at = new Date(2026, 11, 29, 10, 5).toISOString()
   const some: Behind[] = [{ agents: 30, starting: false }, { agents: 0, starting: true }, { agents: 12, starting: true }, { agents: 4, starting: false, since: at }, { agents: 0, starting: false, since: at }]
   it('is said only when every agent was looked at', () => {
-    expect([nothingSaid(all, 'en'), countSaid(0, all, 'en'), nothingSaid(all, 'vi'), countSaid(0, all, 'vi'), behindSaid(all, 'en')]).toEqual(['Nothing needs you right now.', 'Nothing needs you.', 'Hiện không có gì cần quyết.', 'Không có gì cần quyết.', ''])
+    expect([nothingSaid(all, 'en'), countSaid(0, all, 'en'), nothingSaid(all, 'vi'), countSaid(0, all, 'vi'), behindSaid(all, 'en')]).toEqual(['[cheerful] Nothing needs you right now.', 'Nothing needs you.', '[cheerful] Hiện không có gì cần quyết.', 'Không có gì cần quyết.', ''])
     for (const left of some) for (const tongue of ['en', 'vi'] as const) for (const said of [nothingSaid(left, tongue), countSaid(0, left, tongue)]) expect(said).not.toMatch(/nothing needs|không có gì cần/i)
     expect(nothingSaid(some[0], 'en')).toBe('Nothing so far. I am still reading 30 of your agents.')
     expect(nothingSaid(some[1], 'en')).toBe('Nothing so far. I am still reading your agents.')

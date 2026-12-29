@@ -5,6 +5,7 @@
  */
 import { randomInt } from 'node:crypto'
 import type { ChiefLine, Devices, Trace } from '../types.js'
+import type { Feeling, Feelings } from './feeling.js'
 
 export interface Clip {
   readonly id: number
@@ -35,33 +36,36 @@ export interface Voice {
 
 const NOT_TAKEN = 'the Pro did not take it: it is away, quiet, speaking, or they had gone on'
 
-export function openVoice({ devices, trace }: { devices: Devices; trace: Trace }): Voice {
+export function openVoice({ devices, trace, feelings }: { devices: Devices; trace: Trace; feelings: Feelings }): Voice {
   // Anywhere: a Pro still holds the clips of a Chief that ended a moment ago, and refuses another by one of their numbers.
   let number = randomInt(2_000_000_000)
   /** Those that are not over: what code did for each, and whether all of it so far is with the Pro. */
-  const going = new Map<number, { clip: Clip; at: number; code: string[]; answers?: string; taken: Promise<boolean>; end: () => void }>()
+  const going = new Map<number, { clip: Clip; at: number; code: string[]; answers?: string; taken: Promise<boolean>; end: () => void; feeling?: Feeling; /** [clip]'s text as the voice gets it. */ felt: string }>()
 
   return {
     say({ text, listen, answers, from, decision, code = [], more }, on) {
       const lines = [...code, ...(listen ? ['the microphone opens after it'] : [])]
       let one = on && going.get(on.id)
       if (on && !one) return { clip: on, taken: Promise.resolve(false) }
+      const felt = feelings.aloud(text, one?.feeling)
       if (!one) {
         number = (number % 2_147_483_647) + 1
-        const step = trace({ kind: 'said', title: `Said: ${text}`, in: text, from, ...(decision && { decision }), ...(lines.length && { code: lines }) })
+        const step = trace({ kind: 'said', title: `Said: ${felt.text}`, in: felt.text, from, ...(decision && { decision }), ...(lines.length && { code: lines }) })
         let end = (): void => {}
         const ended = new Promise<void>((done) => { end = done })
-        one = { clip: { id: number, step, text, isOver: false, ended }, at: Date.now(), code: lines, answers, taken: Promise.resolve(true), end }
+        one = { clip: { id: number, step, text, isOver: false, ended }, at: Date.now(), code: lines, answers, taken: Promise.resolve(true), end, felt: felt.text }
         going.set(number, one)
       } else {
         one.clip.text = [one.clip.text, text].filter(Boolean).join(' ')
+        one.felt = [one.felt, felt.text].filter(Boolean).join(' ')
         one.code.push(...lines)
-        trace({ id: one.clip.step, title: `Said: ${one.clip.text}`, in: one.clip.text, ...(one.code.length && { code: one.code }) })
+        trace({ id: one.clip.step, title: `Said: ${one.felt}`, in: one.felt, ...(one.code.length && { code: one.code }) })
       }
+      one.feeling = felt.feeling
       const { clip } = one, its = one
       const give = async (): Promise<boolean> => {
         if (clip.isOver) return false
-        const took = await devices.say({ id: clip.id, text, listen, ...(its.answers !== undefined && { answers: its.answers }), ...(more && { more }) })
+        const took = await devices.say({ id: clip.id, text: felt.text, listen, ...(its.answers !== undefined && { answers: its.answers }), ...(more && { more }) })
         if (took) return true
         clip.isOver = true
         its.end()

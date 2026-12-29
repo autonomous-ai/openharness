@@ -47,6 +47,13 @@ export class FakeReader implements Reader {
     for (const follower of this.followers) follower({ agent: next, messages, ended: next.state !== 'working' })
   }
 
+  /** Whether the person is there, and who is told as they go and come. */
+  is: ReturnType<Reader['presence']> = { there: true, since: new Date(0).toISOString(), lastWord: '' } as ReturnType<Reader['presence']>
+  private readonly watchers = new Set<Parameters<Reader['followPresence']>[0]>()
+  presence(): ReturnType<Reader['presence']> { return this.is }
+  followPresence(told: Parameters<Reader['followPresence']>[0]): () => void { this.watchers.add(told); return () => { this.watchers.delete(told) } }
+  goes(is: ReturnType<Reader['presence']>): void { this.is = is; for (const told of this.watchers) told(is) }
+  line(): void {}
   used: ChiefAccount[] = []
   accounts(): ChiefAccount[] { return this.used }
   agents(): ChiefAgent[] { return [...this.list.values()] }
@@ -97,8 +104,12 @@ export class FakeDevices implements Devices {
   /** Each piece as it came. [clips] has them whole, once their last piece is there. */
   readonly pieces: ChiefClip[] = []
   private going?: ChiefClip
-  async say(clip: ChiefClip): Promise<boolean> {
+  /** The words of each piece as the voice gets them, with their feelings. The specs read them without. */
+  readonly felt: string[] = []
+  async say(said: ChiefClip): Promise<boolean> {
+    const clip = { ...said, text: said.text.replace(/\[[^\]]*\]\s*/g, '') }
     if (!this.takes(clip)) return false
+    this.felt.push(said.text)
     this.pieces.push(clip)
     const { more, ...piece } = clip
     const whole = this.going?.id === clip.id ? { ...piece, text: [this.going.text, piece.text].filter(Boolean).join(' ') } : piece

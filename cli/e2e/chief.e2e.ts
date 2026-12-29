@@ -93,11 +93,11 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     // As slow as the real one: its first word, then a few letters at a time.
     world.relay.pace = { firstMs: 500, lettersMs: 400 }
     try {
-      const { text, after } = await answered('How is the page?')
+      const { text, after, began } = await answered('How is the page?')
       expect(text).toBe(words)
-      const whole = 500 + Math.ceil(`<say>${words}</say>`.length / 24) * 400
-      console.log(`first sound ${after} ms after the end of speech, with an answer that took the model ${whole} ms to write`)
-      expect(after).toBeLessThan(whole - 500)
+      const left = world.relay.wroteAt - began
+      console.log(`first sound ${after} ms after the end of speech, ${left} ms before the model had written all of it`)
+      expect(left).toBeGreaterThan(500)
     } finally { world.relay.pace = { firstMs: 0, lettersMs: 0 } }
   })
 
@@ -121,7 +121,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     world.tell('Yes, but not on Friday.')
     const words = await world.given(site, 'not on Friday')
     expect(words).toMatch(/^Yes\b/)
-    expect((await world.pro.says(since)).text).toMatch(/^Sent/)
+    expect((await world.pro.says(since)).text).toMatch(/^(?:Sent|Done, they have it|On its way)/)
     await world.pro.light(0)
     await until('the green light', () => world.pro.greens === greens + 1 || null, 10_000, 50)
     expect(world.decisions().at(-1)).toMatchObject({
@@ -342,7 +342,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     since = world.pro.heard.length
     world.tell(words)
     expect(await world.given(site, 'thứ Sáu')).toContain(words)
-    expect((await world.pro.says(since)).text).toMatch(/^Đã gửi/)
+    expect((await world.pro.says(since)).text).toMatch(/^(?:Gửi rồi|Xong, bên đó nhận|Đã chuyển lời)/)
     await world.pro.light(0)
     expect(world.decisions().at(-1)).toMatchObject({ how: 'said', call: 0, words })
   })

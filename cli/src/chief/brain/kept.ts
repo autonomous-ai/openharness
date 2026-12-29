@@ -95,6 +95,7 @@ export function clock({ machines, agents, messages }: Kept, at = -Infinity): Clo
   const followers = new Set<(change: ChiefChange) => void>()
   const reader: Reader = {
     agents: standing,
+    presence: () => ({ there: true, since: new Date(0).toISOString() }) as ReturnType<Reader['presence']>, followPresence: () => () => {}, line: () => {},
     agent: (id) => standing().find((a) => a.id === id),
     // As Listen's own: with `after` the first ones past that number, else the newest.
     read: async (id, { before = Infinity, after, limit = 50 } = {}) => {

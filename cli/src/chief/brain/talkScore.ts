@@ -48,6 +48,7 @@ function world(now: number): World {
     reader: {
       agents: () => [...agents.values()],
       accounts: () => [],
+      presence: () => ({ there: true, since: new Date(0).toISOString() }) as ReturnType<Reader['presence']>, followPresence: () => () => {}, line: () => {},
       agent: (id) => agents.get(id),
       read: async (id, { before = Infinity, after = 0, limit = 50 } = {}) => {
         const found = (said.get(id) ?? []).filter((message) => message.n < before && message.n > after)
@@ -119,7 +120,8 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
     light: async () => {},
     say: async (piece) => {
       // An answer comes a sentence at a time: it is heard whole here.
-      const clip = { ...piece, text: [said?.id === piece.id ? said.text : '', piece.text].filter(Boolean).join(' ') }
+      const words = piece.text.replace(/\[[^\]]*\]\s*/g, '')
+      const clip = { ...piece, text: [said?.id === piece.id ? said.text : '', words].filter(Boolean).join(' ') }
       said = piece.more ? clip : undefined
       if (piece.more) return true
       if (clip.answers === voice) heard(clip); else thought(clip)

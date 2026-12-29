@@ -19,6 +19,7 @@ let site: ChiefAgent, docs: ChiefAgent
 /** What the stand-in does with a turn, and what it says after it. */
 let tries: () => Promise<void>
 let asked: number
+let claims: string
 
 const NAMES = ['Site', 'Docs', 'Shop', 'Mail', 'Cleaner', 'Free up disk space', 'Lamps', 'Prices']
 
@@ -32,7 +33,8 @@ beforeEach(async () => {
   delivery = openDelivery({ reader, decisions, devices })
   tries = async () => {}
   asked = 0
-  const session: Session = { ask: async () => { asked++; await tries(); return { text: '<say>Tell me more.</say>', tokens: 1 } }, close: async () => {} }
+  claims = 'Tell me more.'
+  const session: Session = { ask: async () => { asked++; await tries(); return { text: `<say>${claims}</say>`, tokens: 1 } }, close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {} })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
@@ -71,19 +73,33 @@ describe('sends nothing, whatever a model tries', () => {
     const d = beta()
     await tap()
     tries = everyWay(d, words)
-    await say(words)
+    // And it says that it was done. No list of claims has them all: with nothing sent, only what it asks is said.
+    claims = 'Sent! Site opens it now. The lights are green over there.'
+    expect(await say(words)).not.toMatch(/sent|opens|lights/i)
     expect(devices.sends).toEqual([])
     expect(decisions.get(d.id)!.how).toBeUndefined()
   })
 
   it.each([
-    "hmm I don't know", 'maybe', 'yes', 'no', 'okay', 'do that', 'the lamps one', 'the first one', 'tell them to stop until tomorrow', 'tell it to stop', 'tell that one to wait', 'stop them all right now please maybe', 'bảo tụi nó dừng đi', 'bảo nó dừng lại', 'tell the agent to stop',
+    "hmm I don't know", 'maybe', 'yes', 'no', 'okay', 'do that', 'the lamps one', 'the first one', 'tell them to stop until tomorrow', 'They should all stop now.', 'Stop.', 'Tell it to go on.', 'Bảo tụi nó dừng đến mai.', "Hmm, I don't know.", 'tell it to stop', 'tell that one to wait', 'stop them all right now please maybe', 'bảo tụi nó dừng đi', 'bảo nó dừng lại', 'tell the agent to stop',
     'how is Site', 'Docs looks great', 'I think Site is slow', 'tell Docs', 'ask Site', 'Site', 'bảo Docs',
   ])('"%s", with nothing asked and nobody just spoken of', async (words) => {
     tries = everyWay(undefined, words)
-    await say(words)
+    claims = 'All stopped. Site opens it now.'
+    expect(await say(words)).not.toMatch(/stopped|opens/i)
     expect(devices.sends).toEqual([])
   })
+})
+
+it('says the fact that matters to one in doubt, and offers to wait, when the model did what it may not', async () => {
+  const d = beta()
+  await tap()
+  tries = everyWay(d, "hmm I don't know")
+  claims = 'Sent. Site opens it now.'
+  expect(await say("hmm I don't know")).toBe('31 of 31 checks pass. Leave it for later?')
+  expect(await say('yes')).toBe('Later, then.')
+  expect(decisions.get(d.id)!.how).toBe('later')
+  expect(devices.sends).toEqual([])
 })
 
 describe('sends at once, with no question back', () => {

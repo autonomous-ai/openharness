@@ -12,7 +12,7 @@ export interface Told { who: string; ok: boolean; held?: boolean; reason?: strin
 /** 16 s is the longest clip the Pro has room for: 14 of them at 15 letters a second, as check.ts counts what is spoken. */
 export const MOST_LETTERS = 14 * 15
 
-const sentences = (text: string): string[] => text.match(/[^.!?…]+(?:[.!?…]+(?=\s|$)|[.!?…]+(?=\S)[^.!?…]*)*[.!?…]*/gu)?.map((one) => one.trim()).filter(Boolean) ?? []
+export const sentences = (text: string): string[] => text.match(/[^.!?…]+(?:[.!?…]+(?=\s|$)|[.!?…]+(?=\S)[^.!?…]*)*[.!?…]*/gu)?.map((one) => one.trim()).filter(Boolean) ?? []
 
 /** What only a computer calls a thing: groups of letters and digits held together (lamp-4ace, SN-2024-0012, e2:e0:00:0c), a
  *  long number, a hash. A model or a version (claude-opus-5-6, UTF-8) is not one. */
@@ -57,7 +57,7 @@ export function aloud(text: string): { said?: string; aside: string } {
   // Its thinking may name the marks themselves ("between <say> and </say>"): what stands between those is no sentence.
   const marked = [...text.replace(/(?:between|inside|in|within|giữa) <\s*say\s*>[^<]{0,12}<\s*\/\s*say\s*>/giu, ' ').matchAll(SAY)].map(([, words]) => words.replace(TAG, ' ').trim()).filter((words) => words === '' || isSentence(words))
   const all = sentences(marked.join(' '))
-  const itself = all.filter((one) => TO_ITSELF.test(one) && !one.endsWith('?'))
+  const itself = all.filter((one) => TO_ITSELF.test(one.replace(/^\[[^\]]*\]\s*/, '')) && !one.endsWith('?'))
   return { ...(marked.length > 0 && { said: itself.length ? all.filter((one) => !itself.includes(one)).join(' ') : marked.join(' ').trim() }), aside: [text.replace(SAY, '\n').replace(TAG, ' ').trim(), ...itself].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n') }
 }
 
@@ -108,7 +108,7 @@ const WILL = [
 /** "Sent.", "I told Site", "Site has your answer": so only when code says it, or when they ask about what was sent before. */
 const DID = [
   claim(`(?:i|we)(?:['’]ve| have)? (?:just |now |already |also |gone ahead and )*${TELLS}\\b(?! (?:you|me)\\b)`),
-  claim(`${DONE}\\b(?! (?:you|me)\\b)`), claim('(?:all )?done(?: and dusted)?[.! ]*$'),
+  claim(`${DONE}\\b(?! (?:you|me)\\b)`), claim('(?:all )?done(?: and dusted)?[.! ]*$'), claim('done, (?:they|it|he|she|\\p{L}+) (?:has|have|got|is with) '), claim('xong,? (?:bên đó|nó|\\p{L}+) (?:đã )?nhận'),
   claim(`(?:it|that|this|they|both|(?:your|the|my) ${WORD})(?:['’]s|['’]ve| is| are| has| have)(?: now| just| been| being| already| all)* ${DONE}\\b(?! (?:you|me)\\b)`),
   claim(`(?:your|the) ${WORD} (?:went|goes|is going|has gone|got) (?:out |over |through )?to\\b`),
   /^\p{Lu}[\p{L}\p{N} '’-]{0,40}? (?:(?:now|already|just) )?(?:has|have|got|knows?)(?: (?:now|already|just))? (?:(?:been (?:told|notified|informed|given)|received (?:it|your|the))\b|(?:your|the) (?:message|answer|order|decision|word|call|go-ahead|request|instruction|reply)\b)/u,
@@ -141,8 +141,15 @@ const list = (names: string[], and: string): string => names.length < 2 ? names.
 const some = (names: string[], and: string, others: (n: number) => string): string =>
   names.length <= 3 ? list(names, and) : `${names.slice(0, 2).join(', ')} ${and} ${others(names.length - 2)}`
 
-/** What became of what the person decided or ordered in this turn. "Sent" is said of what an agent took, and of nothing else. */
-export function outcomeSaid(told: Told[], tongue: Tongue): string {
+/** A few ways to say that it went: the same word every time is dull. */
+const WENT = { en: ['Sent!', 'Done, they have it.', 'On its way.'], vi: ['Gửi rồi nhé!', 'Xong, bên đó nhận rồi.', 'Đã chuyển lời.'] }
+const WENT_TO: Record<Tongue, Array<(who: string) => string>> = {
+  en: [(who) => `Sent to ${who}!`, (who) => `Done, it is with ${who}.`, (who) => `On its way to ${who}.`],
+  vi: [(who) => `Gửi cho ${who} rồi nhé!`, (who) => `Xong, ${who} nhận rồi.`, (who) => `Đã chuyển lời cho ${who}.`],
+}
+/** What became of what the person decided or ordered in this turn. "Sent" is said of what an agent took, and of nothing else.
+ *  [way]: which way to say it, another each time. */
+export function outcomeSaid(told: Told[], tongue: Tongue, way = 0): string {
   const names = (of: Told[]): string[] => [...new Set(of.map((one) => one.who))]
   const took = names(told.filter((one) => one.ok && !one.held))
   const held = names(told.filter((one) => one.ok && one.held))
@@ -153,17 +160,17 @@ export function outcomeSaid(told: Told[], tongue: Tongue): string {
   const out: string[] = []
   if (tongue === 'vi') {
     const nhom = (all: string[]) => some(all, 'và', (n) => `${n} agent khác`)
-    if (took.length) out.push(only ? (took.length === 1 ? 'Đã gửi.' : took.length === 2 ? 'Đã gửi cả hai.' : `Đã gửi cả ${took.length}.`) : `Đã gửi cho ${nhom(took)}.`)
-    if (held.length) out.push(`${nhom(held)} đang bận, làm xong sẽ nhận được.`)
-    if (failed.length) out.push(`Chưa gửi được cho ${nhom(failed)}.`)
+    if (took.length) out.push(only ? (took.length === 1 ? WENT.vi[way % 3] : took.length === 2 ? 'Gửi cả hai rồi nhé!' : `Gửi cả ${took.length} rồi nhé!`) : WENT_TO.vi[way % 3](nhom(took)))
+    if (held.length) out.push(`[reassuring] ${nhom(held)} đang bận, làm xong sẽ nhận được.`)
+    if (failed.length) out.push(`[sorry] Chưa gửi được cho ${nhom(failed)}.`)
     return out.join(' ')
   }
   const them = (all: string[]) => some(all, 'and', (n) => `${n} others`)
-  if (took.length) out.push(only ? (took.length === 1 ? 'Sent.' : took.length === 2 ? 'Sent to both.' : `Sent to all ${took.length}.`) : `Sent to ${them(took)}.`)
-  if (held.length) out.push(`${them(held)} ${held.length === 1 ? 'is' : 'are'} busy, and ${held.length === 1 ? 'gets' : 'get'} it when ${held.length === 1 ? 'it finishes' : 'they finish'}.`)
+  if (took.length) out.push(only ? (took.length === 1 ? WENT.en[way % 3] : took.length === 2 ? 'Sent to both!' : `Sent to all ${took.length}!`) : WENT_TO.en[way % 3](them(took)))
+  if (held.length) out.push(`[reassuring] ${them(held)} ${held.length === 1 ? 'is' : 'are'} busy, and ${held.length === 1 ? 'gets' : 'get'} it when ${held.length === 1 ? 'it finishes' : 'they finish'}.`)
   if (failed.length) {
     const why = failed.length === 1 ? sayable(not[0].reason ?? '', 120) : ''
-    out.push(`That did not reach ${them(failed)}.${why ? ` ${/[.!?]$/.test(why) ? why : `${why}.`}` : ''}`)
+    out.push(`[sorry] That did not reach ${them(failed)}.${why ? ` ${/[.!?]$/.test(why) ? why : `${why}.`}` : ''}`)
   }
   return out.join(' ')
 }
@@ -293,19 +300,20 @@ export function glanceSaid({ name, state, at, words }: { name: string; state: Ch
 
 /** What is said when there is no answer to give. */
 export const SAID = {
-  nothing: { en: 'Nothing needs you right now.', vi: 'Hiện không có gì cần quyết.' },
-  noMore: { en: 'That was all.', vi: 'Hết rồi.' },
-  later: { en: 'Later, then.', vi: 'Để sau vậy.' },
-  sorry: { en: 'Say that once more?', vi: 'Nói lại giúp nhé?' },
-  okay: { en: 'Okay.', vi: 'Rồi nhé.' },
-  unseen: { en: 'I have not seen anything about that.', vi: 'Chưa thấy gì về việc đó.' },
-  underway: { en: 'It is on its way.', vi: 'Đang gửi rồi.' },
+  nothing: { en: '[cheerful] Nothing needs you right now.', vi: '[cheerful] Hiện không có gì cần quyết.' },
+  noMore: { en: '[calm] That was all.', vi: '[calm] Hết rồi.' },
+  later: { en: '[calm] Later, then.', vi: '[calm] Để sau vậy.' },
+  sorry: { en: '[curious] Say that once more?', vi: '[curious] Nói lại giúp nhé?' },
+  okay: { en: '[cheerful] Okay.', vi: '[cheerful] Rồi nhé.' },
+  unseen: { en: '[sorry] I have not seen anything about that.', vi: '[sorry] Chưa thấy gì về việc đó.' },
+  wait: { en: '[curious] Leave it for later?', vi: '[curious] Để sau nhé?' },
+  underway: { en: '[calm] It is on its way.', vi: '[calm] Đang gửi rồi.' },
   /** After what one agent does, and only then. */
-  calm: { en: 'It needs nothing from you.', vi: 'Không cần làm gì thêm.' },
-  unknown: { en: 'I do not know that agent yet.', vi: 'Chưa biết agent đó.' },
-  neither: { en: 'What would you like instead?', vi: 'Vậy muốn thế nào?' },
-  unsent: { en: 'That is not sent yet. Say it once more?', vi: 'Chưa gửi được gì. Nói lại giúp nhé?' },
-  elsewhere: { en: 'You have answered that at your other computer.', vi: 'Cái này đã trả lời ở máy kia rồi.' },
-  down: { en: 'I cannot think right now. Try again in a minute.', vi: 'Giờ chưa trả lời được. Thử lại sau một phút nhé.' },
-  missing: { en: 'I need Claude Code on this computer to answer.', vi: 'Máy này cần có Claude Code thì mới trả lời được.' },
+  calm: { en: '[reassuring] It needs nothing from you.', vi: '[reassuring] Không cần làm gì thêm.' },
+  unknown: { en: '[sorry] I do not know that agent yet.', vi: '[sorry] Chưa biết agent đó.' },
+  neither: { en: '[curious] What would you like instead?', vi: '[curious] Vậy muốn thế nào?' },
+  unsent: { en: '[sorry] That is not sent yet. Say it once more?', vi: '[sorry] Chưa gửi được gì. Nói lại giúp nhé?' },
+  elsewhere: { en: '[calm] You have answered that at your other computer.', vi: '[calm] Cái này đã trả lời ở máy kia rồi.' },
+  down: { en: '[sorry] I cannot think right now. Try again in a minute.', vi: '[sorry] Giờ chưa trả lời được. Thử lại sau một phút nhé.' },
+  missing: { en: '[concerned] I need Claude Code on this computer to answer.', vi: '[concerned] Máy này cần có Claude Code thì mới trả lời được.' },
 } as const satisfies Record<string, Record<Tongue, string>>

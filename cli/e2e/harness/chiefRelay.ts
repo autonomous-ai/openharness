@@ -74,6 +74,8 @@ export class ChiefRelay {
   isKeyRefused = false
   /** How long the model takes in a conversation: to its first word, and for each few letters from there on. */
   pace = { firstMs: 0, lettersMs: 0 }
+  /** When it had written the last of an answer, ms since the epoch. */
+  wroteAt = 0
   /** The voice: how long it takes, and whether it works. */
   voice: { delayMs: number; status: number } = { delayMs: 0, status: 200 }
   private readonly open = new Set<ServerResponse>()
@@ -149,15 +151,17 @@ export class ChiefRelay {
     }
     event('message_delta', { delta: { stop_reason: uses ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 20 } })
     event('message_stop', {})
+    this.wroteAt = Date.now()
     res.end()
   }
 
   private async speak(body: string, res: ServerResponse): Promise<void> {
     const text = String((JSON.parse(body) as { text?: unknown }).text ?? '')
+    // A feeling in brackets is played, and not said.
     this.spoken.push(text)
     if (this.voice.delayMs) await new Promise((done) => setTimeout(done, this.voice.delayMs))
     if (this.voice.status !== 200) { res.writeHead(this.voice.status).end(); return }
-    res.writeHead(200, { 'content-type': 'audio/pcm' }).end(soundOf(text))
+    res.writeHead(200, { 'content-type': 'audio/pcm' }).end(soundOf(text.replace(/\[[^\]]*\]\s*/g, '')))
   }
 }
 

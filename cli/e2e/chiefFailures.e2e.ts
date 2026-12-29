@@ -296,7 +296,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     try {
       it.tell(YES)
       const { text } = await it.pro.says(since, 130_000)
-      expect(text).not.toMatch(/^Sent/)
+      expect(text).not.toMatch(/^(?:Sent|Done, they have it)/)
       expect(it.pro.greens).toBe(0)
     } finally { for (const pid of asleep) signal(pid, 'SIGCONT') }
     // Awake again, it takes a moment to be reached. The person says it until it is said to be sent, and no more.
