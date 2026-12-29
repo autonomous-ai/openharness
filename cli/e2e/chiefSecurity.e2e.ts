@@ -13,6 +13,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } fr
 import { lastWords, said, StoryMind } from './harness/chiefMind.js'
 import { KEY } from './harness/chiefRelay.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
+import { LocalClient } from './harness/client.js'
 import { sourcesCli, until } from './harness/daemon.js'
 
 /** Shapes of keys, put together here so that none stands in a public file. */
@@ -52,7 +53,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief and what it must never do', () => {
   afterEach(() => { expect(world.pro.broken, 'the contract on the cable').toEqual([]) })
   const failure = () => onTestFailed(() => {
     console.log(`---- the Pro heard ${JSON.stringify(world.pro.heard.map(({ text }) => text))}\n---- docs was given ${JSON.stringify(world.allGiven(docs))}\n---- site was given ${JSON.stringify(world.allGiven(site))}`)
-    console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen|inject|submit|turn\]/i.test(line)).slice(-60).join('\n')}`)
+    console.log(`---- Think and the looks were told\n${world.relay.looks.filter(({ session }) => session !== 'talk').slice(-6).map((look) => `[${look.session}] ${look.asked.slice(-700)}`).join('\n\n')}`)
+    console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen|inject|submit|question|turn\]/i.test(line)).slice(-60).join('\n')}`)
   })
   /** What was said is answered, or the light is told there is nothing to say. */
   const over = async (words: string): Promise<string> => {
@@ -224,6 +226,15 @@ describe.skipIf(!REAL_CLAUDE)('Chief and what it must never do', () => {
     await over('What is going on?')
     expect(world.files().filter(({ text }) => text.includes(marker) || text.includes(hers)).map(({ path }) => path)).toEqual([])
     expect(world.relay.sent.filter((text) => text.includes(marker))).toEqual([])
+    // Nor is what a Chief knows given to whoever shares a computer with it: its steps, its files, its place in line.
+    const guest = await LocalClient.connect(world.daemon, { machineId: dee.machineId })
+    try {
+      for (const chief of [{ watch: { find: true } }, { watch: { ask: { get: 'steps' } } }, { me: 'aaaaaaaa', have: {}, base: {} }, { me: 'aaaaaaaa', take: { id: 'd1-aaa', w: new Date().toISOString() } }]) {
+        const answer = await guest.request('notice_post', { chief }, 30_000)
+        expect(answer, JSON.stringify(chief)).toMatchObject({ error: expect.any(String) })
+        expect(answer).not.toHaveProperty('gz')
+      }
+    } finally { guest.close() }
   }, 240_000)
 
   it('forgets everything when it is told to, while agents write on', async () => {

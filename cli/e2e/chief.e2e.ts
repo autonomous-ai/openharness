@@ -17,7 +17,7 @@ const failure = (world: ChiefWorld | undefined) => onTestFailed(() => {
   if (!world) return
   console.log(`---- the Pro\nheard ${JSON.stringify(world.pro.heard)}\nrefused ${JSON.stringify(world.pro.refused)}\nframes ${world.pro.dial.messages.map((m) => String(m.t)).filter((t) => t.startsWith('chief') || t.startsWith('voice')).join(' ')}`)
   console.log(`---- asked of the model\n${world.relay.looks.slice(-6).map((look) => `[${look.session}] ${look.asked.slice(-900)}`).join('\n\n')}`)
-  console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen|inject|submit|turn\]/i.test(line)).slice(-60).join('\n')}`)
+  console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen|inject|submit|question|turn\]/i.test(line)).slice(-60).join('\n')}`)
 })
 
 describe.skipIf(!REAL_CLAUDE)('Chief', () => {

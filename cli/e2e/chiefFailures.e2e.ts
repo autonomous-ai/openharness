@@ -22,7 +22,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     const world = await ChiefWorld.start(options)
     onTestFailed(() => {
       console.log(`---- the Pro heard ${JSON.stringify(world.pro.heard)} · frames ${world.pro.dial.messages.map((m) => String(m.t)).filter((t) => t.startsWith('chief') || t.startsWith('voice')).join(' ')}`)
-      console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen|inject|submit|turn\]/i.test(line)).slice(-80).join('\n')}`)
+      console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen|inject|submit|question|turn\]/i.test(line)).slice(-80).join('\n')}`)
     })
     const mind = new StoryMind([{ when: WORDS, open: BETA }], [{ when: /^yes/i, answer: decides }])
     world.relay.mind = mind.mind
