@@ -34,6 +34,7 @@ import { ChiefDesk } from '../cable/chiefPro.js'
 import { createChiefLine, type ChiefLineDeps } from '../cable/chiefLine.js'
 import { OpenQuestions } from '../cable/chiefQuestion.js'
 import { CHIEF_VOLUME_FILE, ChiefVolume } from '../cable/chiefVolume.js'
+import { CHIEF_HELD_FILE, ChiefHeld, endOf } from '../cable/chiefHeld.js'
 import { createChiefSend } from '../cable/chiefSend.js'
 import { createChiefSharing } from './devicesChief.js'
 import { openDaemon, whereFor } from '../agentClient/daemon.js'
@@ -1840,6 +1841,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     opened: () => part.call('chief', () => {
       chief.came()
       chiefSharing.chiefCame()
+      chiefHeld.came()
     }),
     ended: () => part.call('chief', () => {
       chief.went()
@@ -1889,13 +1891,23 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   })
   // One no list places is asked of this computer, which knows its own stopped ones, and that there is none.
   const machineOf = (agentId: string): string => fleet?.machineOf(agentId) || core.machine.id()
+  // What an agent did not have yet is followed to its end, over a restart too.
+  const chiefHeld = new ChiefHeld({
+    file: join(core.dataDir, CHIEF_HELD_FILE), here: () => core.machine.id(),
+    look: (machine, agentId, since) => chiefLine.look(machine, agentId, since), tell: (line) => chiefLines.tell(line), log,
+  })
   const chiefSend = createChiefSend({
     refresh,
     question: (agentId) => openQuestions.of(agentId),
     asked: (agentId) => openQuestions.soon(agentId),
     answer: (agentId, answer) => chiefLine.answer(machineOf(agentId), agentId, answer),
-    // Words held for a busy agent are held with no dial to tell: Chief is answered so.
-    outside: (agentId, text) => cableHost.runsOutside(agentId) ? cableHost.sendTurn(agentId, text) : undefined,
+    // Words its app holds are told of as a dial's are, to Chief.
+    outside: (agentId, text, ended) => cableHost.runsOutside(agentId) ? cableHost.sendTurn(agentId, text, undefined, { device: 'chief', say: (line) => {
+      const end = endOf(line)
+      if (end) ended(end)
+    } }) : undefined,
+    follow: ({ agentId, text, machine }, { at, said, isOutside }) => chiefHeld.follow({ agentId, words: text, at, said, ...(!isOutside && { machine: machine ?? machineOf(agentId) }) }),
+    ended: (id, end) => chiefHeld.ended(id, end),
     // As the dial's plain words to a pane (`paneSend`), but answered once it is known what became of them.
     pane: (agentId, text) => {
       const own = paneAgent(core.agents, agentId)
@@ -5449,7 +5461,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       send: chiefSend,
       wrote: (to) => chiefSharing.wrote(to),
       take: (id) => chiefSharing.take(id),
-      forget: () => chiefSharing.forget(),
+      forget: () => {
+        part.call('chief', () => chiefHeld.forget())
+        return chiefSharing.forget()
+      },
     }),
     // `harness eye`'s `eyeAsk` and `eyeShow`: the Eye's module is made whenever there is a listener to give them to.
     ...eye?.handlers,
@@ -6229,6 +6244,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       part.call('chief', () => {
         chiefSharing.stop()
         chief.stop()
+        chiefHeld.stop()
         chiefLine.stop()
       })
       // Every ask told exit 5 while its stream is still open, and the Eye's files deleted: the listener's close would end

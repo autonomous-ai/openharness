@@ -15,6 +15,7 @@
  */
 import { AgentClientError, type Daemon } from '../agentClient/daemon.js'
 import { errorKind } from '../lib/log.js'
+import { flatWords, type Seen } from './chiefHeld.js'
 import type { QuestionAnswer } from './chiefQuestion.js'
 import { REASONS, type Sent } from './chiefSend.js'
 
@@ -33,9 +34,13 @@ const TAKEN_MS = 25_000
 const LOOK_MS = 200
 const LATER_MS = 500
 const SOON_LOOKS = 10
-/** The prompts a computer keeps of each agent (lib/recapReads.ts RECENT_TURNS), and how much of one (lib/commander.ts). */
+/** The prompts a computer keeps of each agent (lib/recapReads.ts RECENT_TURNS). */
 const ASKS = 3
-const ASK_CHARS = 1_000
+/** So much of a conversation is read first, never less than its last row; then pages as long as they come
+ *  (sessionSearch/store.ts), and so many of them. */
+const TAIL_CHARS = 4_000
+const TAIL_PAGE_CHARS = 64_000
+const TAIL_PAGES = 8
 /** Driving a dialog takes seconds of keys and redraws. */
 const ANSWER_MS = 45_000
 
@@ -61,10 +66,11 @@ export interface ChiefLine {
   say(machineId: string, agentId: string, words: string): Promise<Sent>
   /** Undefined when that question is open no more: nothing was typed. */
   answer(machineId: string, agentId: string, answer: QuestionAnswer): Promise<Sent | undefined>
+  /** What that agent does now, and what it was asked since then. Undefined while its computer cannot be asked. */
+  look(machineId: string, agentId: string, since: number): Promise<Seen | undefined>
   stop(): void
 }
 
-const flat = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, ASK_CHARS)
 const text = (value: unknown): string => typeof value === 'string' ? value : ''
 const no = (reason: string): Sent => ({ ok: false, reason })
 
@@ -154,8 +160,75 @@ export function createChiefLine(deps: ChiefLineDeps): ChiefLine {
       // The core's own sentence, fixed there (lib/questionController.ts). With no error it said nothing of the answer.
       return no(error === undefined ? REASONS.unknown : text(detail) || REASONS.refused)
     }),
+    async look(machineId, agentId, since) {
+      if (deps.machine(machineId).off) return undefined
+      const one = lineTo(machineId)
+      try {
+        return await look(await one.line, agentId, since)
+      } catch {
+        // It is asked again soon, on a new line.
+        drop(machineId, one)
+        return undefined
+      }
+    },
     stop() { for (const [machineId, one] of kept) drop(machineId, one) },
   }
+}
+
+/** The windows' read of an agent's screen (agentClient/commands.ts `inspect`): it closes nothing. None for one that is not
+ *  the one listed any more. */
+async function screenOf(line: Line, { id, sessionId, createdAt, location }: Row): Promise<Screen> {
+  // It has none.
+  if (location === 'cloud') return undefined
+  return (await line.ask('agent_close', { agentId: id, sessionId: sessionId ?? '', createdAt: createdAt ?? '', mode: 'inspect' })).activity as Screen
+}
+
+/** What an agent was asked last, the newest first. */
+async function asksOf(line: Line, agentId: string): Promise<string[]> {
+  const { asks } = await line.ask('agent_recent', { agentId, n: ASKS })
+  return Array.isArray(asks) ? asks as string[] : []
+}
+
+async function look(line: Line, agentId: string, since: number): Promise<Seen> {
+  let row = await line.row(agentId), screen = row && await screenOf(line, row)
+  if (!screen) {
+    // In another conversation since it was listed, or gone.
+    await line.list()
+    row = await line.row(agentId)
+    screen = row && await screenOf(line, row)
+  }
+  const stopped = row ? undefined : await stoppedRow(line, agentId), sessionId = (row ?? stopped)?.sessionId
+  const asked = sessionId ? await asksSince(line, sessionId, since) : undefined
+  const state = !row ? (stopped ? 'stopped' : 'gone') : screen === 'needs_input' ? 'waits' : screen === 'idle' ? 'rests' : screen === 'draft' ? 'draft' : 'working'
+  return { state, ...(asked && { asked }) }
+}
+
+/** The prompts of a conversation since then, as its computer's search index has them, each with its time: one taken in the
+ *  middle of a turn too. Undefined where it has none of that conversation. */
+async function asksSince(line: Line, sessionId: string, since: number): Promise<Array<{ ask: string; at?: number }> | undefined> {
+  const asked: Array<{ ask: string; at?: number }> = []
+  let before: number | undefined
+  for (let page = 0; page < TAIL_PAGES; page++) {
+    const { rows, hasMore, now } = await line.ask('session_tail', { sessionId, maxChars: page === 0 ? TAIL_CHARS : TAIL_PAGE_CHARS, ...(before !== undefined && { beforeTurn: before }) })
+    if (!Array.isArray(rows)) return undefined
+    // By its own clock, put to this one's.
+    const ahead = typeof now === 'number' ? now - Date.now() : 0
+    let isAllSince = rows.length > 0
+    for (const { ask, at } of rows as Array<{ ask?: unknown; at?: unknown }>) {
+      const when = typeof at === 'number' ? at - ahead : undefined
+      if (when === undefined || when < since) isAllSince = false
+      if (text(ask) && (when === undefined || when >= since)) asked.push({ ask: text(ask), ...(when !== undefined && { at: when }) })
+    }
+    before = (rows[0] as { turn?: number } | undefined)?.turn
+    if (!isAllSince || hasMore !== true || typeof before !== 'number') break
+  }
+  return asked
+}
+
+/** An agent that is in no list of the live, where it is only stopped. */
+async function stoppedRow(line: Line, agentId: string): Promise<Row | undefined> {
+  const { agents } = await line.ask('agents_list', { includeStopped: true })
+  return Array.isArray(agents) ? (agents as Row[]).find((agent) => agent?.id === agentId) : undefined
 }
 
 /** The line, within OPEN_MS: one that opens later is closed. */
@@ -180,16 +253,7 @@ interface Saying { typing(): void; waits(): Sent; log(line: string): void }
 /** Throws when the line does. */
 async function say(line: Line, agentId: string, words: string, { typing, waits, log }: Saying): Promise<Sent> {
   const began = performance.now()
-  const screen = async ({ sessionId, createdAt }: Row): Promise<Screen> =>
-    // The windows' read of its screen (agentClient/commands.ts `inspect`): it closes nothing. None for an agent that is not
-    // the one listed any more.
-    (await line.ask('agent_close', { agentId, sessionId: sessionId ?? '', createdAt: createdAt ?? '', mode: 'inspect' })).activity as Screen
-  /** What it was asked last, the newest first. */
-  const asks = async (): Promise<string[]> => {
-    const { asks: asked } = await line.ask('agent_recent', { agentId, n: ASKS })
-    return Array.isArray(asked) ? asked as string[] : []
-  }
-  const look = (row: Row) => row.location === 'cloud' ? undefined : Promise.all([screen(row), asks()])
+  const look = (row: Row) => row.location === 'cloud' ? undefined : Promise.all([screenOf(line, row), asksOf(line, agentId)])
 
   let row = await line.row(agentId)
   let seen = row && await look(row)
@@ -197,10 +261,7 @@ async function say(line: Line, agentId: string, words: string, { typing, waits, 
     // In no list yet; or in another conversation, or gone, since the last.
     await line.list()
     row = await line.row(agentId)
-    if (!row) {
-      const { agents } = await line.ask('agents_list', { includeStopped: true })
-      return no(Array.isArray(agents) && (agents as Row[]).some((agent) => agent?.id === agentId) ? REASONS.stopped : REASONS.gone)
-    }
+    if (!row) return no(await stoppedRow(line, agentId) ? REASONS.stopped : REASONS.gone)
     seen = await look(row)
   }
   if (!seen) {
@@ -220,10 +281,10 @@ async function say(line: Line, agentId: string, words: string, { typing, waits, 
   line.ask('message', { agentId, content: words, mode: 'auto', resumeLatest: true, marksPuts: true }, TAKEN_MS + ASK_MS).catch(() => {})
   const told = (what: string): void => log(`[chief] line · ${what} · looked ${Math.round(sent - began)}ms, then ${Math.round(performance.now() - sent)}ms`)
   if (shows !== 'working') {
-    const mine = flat(words), was = JSON.stringify(before)
+    const mine = flatWords(words), was = JSON.stringify(before)
     // The same words as often as they are kept: once more changes no list, but it works again.
-    const isTaken = before.length === ASKS && before.every((ask) => ask === mine) ? async () => await screen(known) === 'working'
-      : async () => { const now = await asks(); return now[0] === mine && JSON.stringify(now) !== was }
+    const isTaken = before.length === ASKS && before.every((ask) => ask === mine) ? async () => await screenOf(line, known) === 'working'
+      : async () => { const now = await asksOf(line, agentId); return now[0] === mine && JSON.stringify(now) !== was }
     if (await looked(isTaken)) {
       told('taken')
       return { ok: true, held: false }
@@ -231,7 +292,7 @@ async function say(line: Line, agentId: string, words: string, { typing, waits, 
   }
   // Asked on the same line, so answered once the words got there. One at work reads them at its next step, or once its turn
   // ends. What stands in the way of any other?
-  const after = await screen(known)
+  const after = await screenOf(line, known)
   told(after === 'working' ? 'held' : 'not taken')
   if (after === 'needs_input') return waits()
   return after === 'working' ? { ok: true, held: true } : no(REASONS.unknown)

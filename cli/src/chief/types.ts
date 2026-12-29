@@ -160,6 +160,9 @@ export type ChiefLine =
    *  was set quiet or is gone. `elsewhere`: they took it over at another Pro, where it goes on. One begins with `talk`, a
    *  `next` with none on, or the first `speaks` of Chief's own. */
   | { over: 'silence' | 'tap' | 'end' | 'lost' | 'elsewhere' }
+  /** What came of words that an agent did not have yet as `send` answered: it took them, or never will. Told once, also of
+   *  words sent before Chief or Harness started again. Nothing is sent again by itself. */
+  | { sent: { id: string; agentId: string; ok: boolean; reason?: string } }
   /** The Pro has begun to speak a clip: [voice], from the asking until its sound was made, and [began], until the Pro had
    *  the first of it. */
   | { speaks: { id: number; voice: number; began: number } }
@@ -206,8 +209,9 @@ export interface Devices {
   volume(level?: number): Promise<number | undefined>
   /** What really happened to words sent to an agent. `held`: it takes them when its turn ends. [machine]: where it is, for one
    *  on another computer just after a start. [decision]: the one they answered, whose row turns green with the light.
-   *  `unknown`: nobody knows whether they arrived. */
-  send(to: { agentId: string; text: string; machine?: string; decision?: string }): Promise<{ ok: boolean; held?: boolean; unknown?: true; reason?: string }>
+   *  `unknown`: nobody knows whether they arrived. [id]: they are not there yet, or nobody knows; a `sent` line under it
+   *  tells their end. */
+  send(to: { agentId: string; text: string; machine?: string; decision?: string }): Promise<{ ok: boolean; held?: boolean; unknown?: true; id?: string; reason?: string }>
   /** Whether the person's words for a decision may go from here: false when they answered it at another computer, or are. */
   take(id: string): Promise<boolean>
   /** Chief wrote in its files, for every other computer. [to]: it has thought about everything until then. */

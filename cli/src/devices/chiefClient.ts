@@ -57,7 +57,7 @@ function lineOf(text: string): ChiefLine | null {
   let value: unknown
   try { value = JSON.parse(text) } catch { return null }
   if (!object(value)) return null
-  const { pro, quiet, seen, locked, speaking, perhaps, heard, speaks, touch, decision, nothing, over, said, thinks, from, shared, taken, talks } = value
+  const { pro, quiet, seen, locked, speaking, perhaps, heard, speaks, touch, decision, nothing, over, sent, said, thinks, from, shared, taken, talks } = value
   if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
   if (typeof speaking === 'boolean') return { speaking }
   if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text } }
@@ -69,6 +69,9 @@ function lineOf(text: string): ChiefLine | null {
   if (touch === 'next' && typeof decision === 'string') return { touch, decision }
   if (nothing === true) return { nothing }
   if (over === 'silence' || over === 'tap' || over === 'end' || over === 'lost' || over === 'elsewhere') return { over }
+  if (object(sent) && typeof sent.id === 'string' && typeof sent.agentId === 'string' && typeof sent.ok === 'boolean') {
+    return { sent: { id: sent.id, agentId: sent.agentId, ok: sent.ok, ...(typeof sent.reason === 'string' && { reason: sent.reason }) } }
+  }
   if (object(said) && typeof said.id === 'number' && typeof said.ok === 'boolean') return { said: { id: said.id, ok: said.ok } }
   if (typeof thinks === 'boolean') return { thinks, ...(typeof from === 'string' && { from }) }
   if (shared === true) return { shared }
@@ -191,8 +194,9 @@ export function createChiefClient(dataDir: string, deps: {
       let why: string | undefined
       const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
       if (!object(answer)) return { ok: false, reason: unsent(answer, why), ...(why?.startsWith('timeout') && { unknown: true }) }
-      if (answer.ok === true) return { ok: true, held: answer.held === true }
-      return { ok: false, reason: typeof answer.reason === 'string' && answer.reason ? answer.reason : unsent(null, why), ...(answer.unknown === true && { unknown: true }) }
+      const followed = typeof answer.id === 'string' && { id: answer.id }
+      if (answer.ok === true) return { ok: true, held: answer.held === true, ...followed }
+      return { ok: false, reason: typeof answer.reason === 'string' && answer.reason ? answer.reason : unsent(null, why), ...(answer.unknown === true && { unknown: true }), ...followed }
     },
   }
 }

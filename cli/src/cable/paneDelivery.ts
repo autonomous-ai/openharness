@@ -35,7 +35,7 @@ export const SETTLE_WITHIN_MS = 1_100
 /** `unknown` for words typed into a running turn of an engine that takes typing mid-turn: that turn's follow-up, taken
  *  (lib/sessionInput.ts `TYPED_MID_TURN`, #4850). Its value here: that module is the core's input, which this process
  *  never loads. */
-const TYPED_MID_TURN = 'typed_mid_turn'
+export const TYPED_MID_TURN = 'typed_mid_turn'
 
 export interface PaneDeliveryDeps {
   turns: Pick<CoreApi['turns'], 'deliver' | 'onDelivery'>
@@ -223,7 +223,7 @@ export class PaneDelivery {
       for (const cancel of press.timers) cancel()
       press.timers = [this.deps.after(PANE_TAKEN_MS, () => this.end(event.deliveryId, press, 'unknown'))]
     } else if (event.state === 'delivered' || event.state === 'started'
-      || (event.state === 'unknown' && event.reason === TYPED_MID_TURN)) this.end(event.deliveryId, press, 'reached')
+      || (event.state === 'unknown' && event.reason === TYPED_MID_TURN)) this.end(event.deliveryId, press, 'reached', event.reason)
     else if (event.state === 'rejected') this.end(event.deliveryId, press, 'refused', event.reason)
     else this.end(event.deliveryId, press, 'unknown')
   }

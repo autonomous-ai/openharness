@@ -14,9 +14,12 @@ const WORDS = 'Open it.\nNot to Europe.'
 const TAKEN = { ok: true, held: false }
 type Answers = Record<string, (payload: Record<string, unknown>) => unknown>
 
+interface Row { turn: number; at: number | null; ask: string; answer: string }
+
 /** The other computer, each of its answers [trip] ms away: an agent whose screen shows [screen], and what it was asked. */
 function there(over: { agents?: Array<Record<string, unknown>>; stopped?: Array<Record<string, unknown>>; asked?: string[]; screen?: string; answers?: Answers; trip?: number } = {}) {
-  const state = { agents: over.agents ?? [AGENT], stopped: over.stopped ?? [], asks: [...over.asked ?? []], screen: over.screen ?? 'idle', sent: [] as string[], closed: 0 }
+  const state = { agents: over.agents ?? [AGENT], stopped: over.stopped ?? [], asks: [...over.asked ?? []], screen: over.screen ?? 'idle', sent: [] as string[], closed: 0,
+    rows: [] as Row[], isIndexed: true, ahead: 0 }
   const asked: string[] = []
   const answers: Answers = {
     agents_watch: ({ agentIds }) => { expect(agentIds).toEqual([]); return { ok: true } },
@@ -28,6 +31,16 @@ function there(over: { agents?: Array<Record<string, unknown>>; stopped?: Array<
     },
     // As lib/commander.ts keeps them: three, flat, the newest first.
     agent_recent: ({ n }) => ({ asks: state.asks.slice(0, Number(n)), events: [] }),
+    session_tail: ({ sessionId, maxChars, beforeTurn }) => {
+      expect(sessionId).toBe('s1')
+      // As sessionSearch/store.ts pages them: the newest that fit, one at least, the oldest first.
+      const before = state.rows.filter(({ turn }) => turn < Number(beforeTurn ?? Infinity)), rows: Row[] = []
+      for (const row of [...before].reverse()) {
+        if (rows.length && [...rows, row].reduce((size, { ask, answer }) => size + ask.length + answer.length, 0) > Number(maxChars)) break
+        rows.unshift(row)
+      }
+      return state.isIndexed ? { rows, hasMore: rows.length < before.length, now: Date.now() + state.ahead } : { error: 'NOT_INDEXED' }
+    },
     // Nothing answers a message.
     message: ({ content, marksPuts }) => {
       // Without it the core types into whatever stands in the box: half a thought of the person's went with the words, as one prompt.
@@ -315,5 +328,80 @@ describe('an answer to a question on another computer', () => {
   it('that nobody confirms may have been typed, and is said so', async () => {
     expect(await answer(() => { throw new AgentClientError('TIMEOUT', 'x') }).sent).toEqual({ ok: false, reason: REASONS.unknown })
     expect(await answer(() => ({ ok: true }), { machine: () => ({ name: 'studio', off: true }) }).sent).toEqual({ ok: false, reason: 'studio is off.' })
+  })
+})
+
+describe('a look at an agent on another computer', () => {
+  /** What is said there: [ago] ms before now, by the clock of that computer. */
+  const rowsOf = (state: { rows: Row[]; ahead: number }, said: Array<[ago: number | null, ask: string, answer?: string]>) => {
+    state.rows = said.map(([ago, ask, answer = 'Done.'], turn) => ({ turn, at: ago === null ? null : Date.now() - ago + state.ahead, ask, answer }))
+  }
+
+  it('says what it does and what it was asked since, by this computer\'s clock; nothing it does not have to', async () => {
+    const { asked, open, state } = there({ screen: 'working' })
+    const { line } = lineTo(open)
+    // An hour fast. What a turn goes on with has no prompt.
+    state.ahead = 3_600_000
+    rowsOf(state, [[60_000, 'Yes.'], [9_000, 'Yes.'], [4_000, ''], [2_000, 'Go on.']])
+    const since = Date.now() - 10_000
+    expect(await line.look('m2', 'a1', since)).toEqual({ state: 'working', asked: [{ ask: 'Yes.', at: Date.now() - 9_000 }, { ask: 'Go on.', at: Date.now() - 2_000 }] })
+    asked.length = 0
+    state.screen = 'idle'
+    expect((await line.look('m2', 'a1', since))!.state).toBe('rests')
+    expect(asked).toEqual(['agent_close', 'session_tail'])
+    for (const [screen, is] of [['needs_input', 'waits'], ['draft', 'draft'], ['unknown', 'working']]) {
+      state.screen = screen!
+      expect((await line.look('m2', 'a1', since))!.state).toBe(is)
+    }
+  })
+
+  it('reads back to the time the words were sent, a page at a time, and no further than it may', async () => {
+    const { asked, open, state } = there()
+    const { line } = lineTo(open)
+    const long = 'x'.repeat(3_000)
+    rowsOf(state, [[90_000, 'Before.', long], [50_000, 'First.', long], ...Array.from({ length: 30 }, (_, i): [number, string, string] => [40_000 - i * 1_000, '', long])])
+    expect((await line.look('m2', 'a1', Date.now() - 60_000))!.asked!.map(({ ask }) => ask)).toEqual(['First.'])
+    expect(asked.filter((type) => type === 'session_tail')).toHaveLength(3)
+    asked.length = 0
+    rowsOf(state, Array.from({ length: 400 }, () => [1_000, '', long]))
+    expect((await line.look('m2', 'a1', Date.now() - 60_000))!.asked).toEqual([])
+    expect(asked.filter((type) => type === 'session_tail')).toHaveLength(8)
+  })
+
+  it('gives a prompt with no time as one, and nothing of a conversation its computer cannot say', async () => {
+    const { open, state } = there()
+    const { line } = lineTo(open)
+    rowsOf(state, [[null, 'Yes.']])
+    expect(await line.look('m2', 'a1', Date.now())).toEqual({ state: 'rests', asked: [{ ask: 'Yes.' }] })
+    state.isIndexed = false
+    expect(await line.look('m2', 'a1', Date.now())).toEqual({ state: 'rests' })
+  })
+
+  it('finds one in another conversation now, one stopped with what it was asked, and none', async () => {
+    const { open, state } = there()
+    const { line } = lineTo(open)
+    await line.look('m2', 'a1', 0)
+    state.agents = [{ ...AGENT, createdAt: 'later' }]
+    expect((await line.look('m2', 'a1', 0))!.state).toBe('rests')
+    state.agents = []
+    state.stopped = [AGENT]
+    rowsOf(state, [[1_000, 'Yes.']])
+    expect(await line.look('m2', 'a1', 0)).toMatchObject({ state: 'stopped', asked: [{ ask: 'Yes.' }] })
+    state.stopped = []
+    expect(await line.look('m2', 'a1', 0)).toEqual({ state: 'gone' })
+    // One in the cloud has no screen, and no conversation here.
+    state.agents = [{ id: 'a1', location: 'cloud' }]
+    expect(await line.look('m2', 'a1', 0)).toEqual({ state: 'working' })
+  })
+
+  it('at a computer that is off or breaks off is none, and the next goes on a new line', async () => {
+    expect(await lineTo(vi.fn(), { machine: () => ({ name: 'studio', off: true }) }).line.look('m2', 'a1', 0)).toBeUndefined()
+    let breaks = true
+    const { open, state } = there({ answers: { agent_close: () => { if (breaks) throw new AgentClientError('DISCONNECTED', 'x'); return { activity: 'idle' } } } })
+    const { line } = lineTo(open)
+    expect(await line.look('m2', 'a1', 0)).toBeUndefined()
+    breaks = false
+    expect((await line.look('m2', 'a1', 0))!.state).toBe('rests')
+    expect([open.mock.calls.length, state.closed]).toEqual([2, 1])
   })
 })

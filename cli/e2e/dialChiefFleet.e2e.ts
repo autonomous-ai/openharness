@@ -124,11 +124,15 @@ describe('Chief sends to an agent on any computer', () => {
     there.send('message', { agentId: id, content: '!until busy' })
     await there.waitFor(isOf('turn_started', id), 45_000, 'its turn')
     const greens = pro.greens
-    expect(await send('worker', 'And the changelog.')).toEqual({ ok: true, held: true })
+    const sent = await send('worker', 'And the changelog.')
+    expect(sent).toEqual({ ok: true, held: true, id: expect.any(String) })
     expect(pro.greens).toBe(greens)
     expect(await given('worker')).toEqual(['!until busy'])
     writeFileSync(join(fleet.b.daemon.root, 'busy.release'), 'done')
     await until('the words to be its next prompt', async () => (await given('worker')).includes('And the changelog.') || null, 45_000, 250)
+    // Held was a promise: Chief hears that it is kept.
+    const end = await until('Chief to hear of it', () => lines.find((one) => 'sent' in one) ?? null, 30_000, 100)
+    expect(end).toEqual({ sent: { id: (sent as { id: string }).id, agentId: id, ok: true } })
   })
 
   it.each(['asks-here', 'asks-there'])('%s: its question is answered, by its own choice or in the person\'s words', async (name) => {

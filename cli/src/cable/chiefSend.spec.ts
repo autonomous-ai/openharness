@@ -13,6 +13,8 @@ function setup(over: Partial<ChiefSendDeps> = {}) {
     answer: vi.fn<ChiefSendDeps['answer']>(async () => ({ ok: true, held: false })),
     pane: vi.fn<ChiefSendDeps['pane']>(() => undefined),
     elsewhere: vi.fn<ChiefSendDeps['elsewhere']>(async () => ({ ok: true, held: false })),
+    follow: vi.fn<ChiefSendDeps['follow']>(() => 'h1'),
+    ended: vi.fn<ChiefSendDeps['ended']>(),
     taken: vi.fn(),
     log: (line: string) => { logged.push(line.replace(/ · \d+ms$/, ' · ms')) },
     ...over,
@@ -32,7 +34,7 @@ describe('what became of words Chief sends', () => {
 
     const app = setup({ outside: vi.fn(() => ({ ok: true as const })) })
     await app.send(TO)
-    expect(app.deps.outside).toHaveBeenCalledWith('a1', TO.text)
+    expect(app.deps.outside).toHaveBeenCalledWith('a1', TO.text, expect.any(Function))
     expect(app.deps.pane).not.toHaveBeenCalled()
 
     const far = setup()
@@ -42,8 +44,8 @@ describe('what became of words Chief sends', () => {
 
   it.each<[string, Partial<ChiefSendDeps>, Sent]>([
     ['taken in a pane', { pane: async () => ({ end: 'reached' }) }, { ok: true, held: false }],
-    ['held by the core', { pane: async () => ({ end: 'queued' }) }, { ok: true, held: true }],
-    ['never answered', { pane: async () => ({ end: 'unknown' }) }, { ok: false, reason: REASONS.unknown, unknown: true }],
+    ['held by the core', { pane: async () => ({ end: 'queued' }) }, { ok: true, held: true, id: 'h1' }],
+    ['never answered', { pane: async () => ({ end: 'unknown' }) }, { ok: false, reason: REASONS.unknown, unknown: true, id: 'h1' }],
     ['behind a question', { pane: async () => ({ end: 'refused', reason: 'question_open' }) }, { ok: false, reason: REASONS.question }],
     ['behind a question of a session it resumes', { pane: async () => ({ end: 'refused', reason: 'resume_open' }) }, { ok: false, reason: REASONS.question }],
     ['behind a permission', { pane: async () => ({ end: 'refused', reason: 'permission_open' }) }, { ok: false, reason: REASONS.permission }],
@@ -58,7 +60,7 @@ describe('what became of words Chief sends', () => {
     ['past what waits for it', { pane: async () => ({ end: 'refused', reason: 'queue_full' }) }, { ok: false, reason: REASONS.full }],
     ['refused for no reason given', { pane: async () => ({ end: 'refused' }) }, { ok: false, reason: REASONS.refused }],
     ['taken in another app', { outside: () => ({ ok: true }) }, { ok: true, held: false }],
-    ['held for another app\'s turn to end', { outside: async () => ({ ok: true, queued: true }) }, { ok: true, held: true }],
+    ['held for another app\'s turn to end', { outside: async () => ({ ok: true, queued: true }) }, { ok: true, held: true, id: 'h1' }],
     ['refused by another app, in its words', { outside: async () => ({ ok: false, message: 'Type in Orca for chats.', reason: 'x' }) }, { ok: false, reason: 'Type in Orca for chats.' }],
     ['refused by it with a reason alone', { outside: () => ({ ok: false, reason: 'it runs outside Harness' }) }, { ok: false, reason: 'it runs outside Harness' }],
     ['refused by it with no word', { outside: () => ({ ok: false }) }, { ok: false, reason: REASONS.refused }],
@@ -74,6 +76,46 @@ describe('what became of words Chief sends', () => {
   })
 })
 
+describe('words that are not there yet', () => {
+  const follow = () => vi.fn<ChiefSendDeps['follow']>(() => 'h1')
+
+  it('are followed to their end from when they were sent, wherever the agent is, and told by the id in the answer', async () => {
+    const far = follow(), before = Date.now()
+    expect(await setup({ follow: far, elsewhere: async () => ({ ok: true, held: true }) }).send({ ...TO, machine: 'm2' })).toEqual({ ok: true, held: true, id: 'h1' })
+    expect(far.mock.calls).toEqual([[{ ...TO, machine: 'm2' }, { at: expect.any(Number), said: 'held' }]])
+    expect(far.mock.calls[0]![1].at).toBeGreaterThanOrEqual(before)
+    const nobody = follow()
+    await setup({ follow: nobody, pane: async () => ({ end: 'unknown' }) }).send(TO)
+    expect(nobody.mock.calls[0]![1]).toMatchObject({ said: 'unknown' })
+  })
+
+  it('in an app outside Harness have their end from that app', async () => {
+    const app = follow(), ended = vi.fn<ChiefSendDeps['ended']>()
+    let tell!: Parameters<ChiefSendDeps['outside']>[2]
+    await setup({ follow: app, ended, outside: (_agentId, _text, told) => { tell = told; tell({ ok: false, reason: 'too soon to be ours' }); return { ok: true, queued: true } } }).send(TO)
+    expect(app.mock.calls).toEqual([[TO, { at: expect.any(Number), said: 'held', isOutside: true }]])
+    tell({ ok: true })
+    expect(ended.mock.calls).toEqual([['h1', { ok: true }]])
+  })
+
+  it('in the box of an agent at work count as taken, and are followed all the same: an end to its turn loses them', async () => {
+    const mid = follow(), taken = follow()
+    expect(await setup({ follow: mid, pane: async () => ({ end: 'reached', reason: 'typed_mid_turn' }) }).send(TO)).toEqual({ ok: true, held: false })
+    expect(mid.mock.calls).toEqual([[TO, { at: expect.any(Number), said: 'taken' }]])
+    await setup({ follow: taken, pane: async () => ({ end: 'reached' }) }).send(TO)
+    expect(taken).not.toHaveBeenCalled()
+  })
+
+  it('are none when they answered a question on its screen: no conversation shows that', async () => {
+    const asks: OpenQuestion = { requestId: 'q', permission: false, questions: [{ key: 'Tea?', q: 'Tea?', options: ['Yes', 'No'], multi: false, canText: true }] }
+    for (const over of [{ question: () => asks }, { pane: async () => ({ end: 'refused' as const, reason: 'question_open' }), asked: async () => asks }]) {
+      const answered = follow()
+      expect(await setup({ ...over, follow: answered, answer: async () => ({ ok: false, reason: REASONS.unknown }) }).send({ ...TO, text: 'Yes' })).toEqual({ ok: false, reason: REASONS.unknown, unknown: true })
+      expect(answered).not.toHaveBeenCalled()
+    }
+  })
+})
+
 describe('a delivery that nobody answers', () => {
   it('is over while the light still thinks: it may have arrived', async () => {
     vi.useFakeTimers()
@@ -85,7 +127,7 @@ describe('a delivery that nobody answers', () => {
     await vi.advanceTimersByTimeAsync(SEND_MS - 1)
     expect(answer).toBeUndefined()
     await vi.advanceTimersByTimeAsync(1)
-    expect(answer).toEqual({ ok: false, reason: REASONS.unknown, unknown: true })
+    expect(answer).toEqual({ ok: false, reason: REASONS.unknown, unknown: true, id: 'h1' })
     expect(SEND_MS).toBeLessThanOrEqual(45_000)
     expect(deps.taken).not.toHaveBeenCalled()
     expect(logged).toEqual(['[chief] send · refused · unknown · ms'])

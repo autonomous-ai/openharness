@@ -7,10 +7,11 @@
 import { isMessageHold } from '../lib/messageHolds.js'
 import type { SendOutcome } from './cableSession.js'
 import { answerTo, type OpenQuestion, type QuestionAnswer } from './chiefQuestion.js'
-import type { PaneEnd } from './paneDelivery.js'
+import type { SaidOf } from './chiefHeld.js'
+import { TYPED_MID_TURN, type PaneEnd } from './paneDelivery.js'
 
-/** `unknown`: nobody knows whether they arrived. */
-export type Sent = { ok: true; held: boolean } | { ok: false; reason: string; unknown?: true }
+/** `unknown`: nobody knows whether they arrived. [id]: what becomes of them is followed, and told by it (chiefHeld.ts). */
+export type Sent = { ok: true; held: boolean; id?: string } | { ok: false; reason: string; unknown?: true; id?: string }
 
 /** The longest Chief waits for an answer. The Pro's light thinks for a minute at most from the person's last word
  *  (chiefPro.ts THINK_MS), and what they said is heard and Chief's answer spoken in that same minute. */
@@ -22,9 +23,14 @@ export interface ChiefWords { agentId: string; text: string; machine?: string; d
 export interface ChiefSendDeps {
   /** Reads this computer's agents again: the devices' copy is a moment old, and one made since is in no list of theirs. */
   refresh(): Promise<void>
-  /** To another app's agent on this computer, by its source, which answers once they are typed, held or refused.
-   *  Undefined for any other agent. */
-  outside(agentId: string, text: string): SendOutcome | Promise<SendOutcome> | undefined
+  /** To another app's agent on this computer, by its source, which answers once they are typed, held or refused, and tells
+   *  what came of held ones by [ended]. Undefined for any other agent. */
+  outside(agentId: string, text: string, ended: (end: { ok: boolean; reason?: string }) => void): SendOutcome | Promise<SendOutcome> | undefined
+  /** Follows words sent [at] then to their end, and gives the id that is told by. [said]: what is told of them now.
+   *  [isOutside]: their app tells what came of them, by [ended]. */
+  follow(words: ChiefWords, how: { at: number; said: SaidOf; isOutside?: true }): string
+  /** What an app made of words it held. */
+  ended(id: string, end: { ok: boolean; reason?: string }): void
   /** What that agent has open on its screen, as its computer last said. */
   question(agentId: string): OpenQuestion | undefined
   /** The same, waited for a moment where nothing is known of it. */
@@ -64,6 +70,10 @@ function paneReason(reason = ''): string {
   return reason === 'queue_full' ? REASONS.full : REASONS.refused
 }
 
+/** One send. [asWords]: they went to a Harness agent as a prompt, so its conversation shows whether they came. An answer to a
+ *  question on its screen stands in none. */
+interface Went { at: number; asWords: boolean }
+
 export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords) => Promise<Sent> {
   /** To [open], what that agent asks on its screen. Undefined when it is not answered, and the words may go as words. */
   const answer = async ({ agentId, text }: ChiefWords, open: OpenQuestion | undefined): Promise<Sent | undefined> => {
@@ -73,37 +83,47 @@ export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords) => Pro
     if (!('reason' in given)) return deps.answer(agentId, given)
     return open.queued ? undefined : no(given.reason)
   }
-  const say = async (words: ChiefWords): Promise<Sent> => {
+  const say = async (words: ChiefWords, went: Went): Promise<Sent> => {
+    went.asWords = true
     const pane = deps.pane(words.agentId, words.text)
     if (!pane) return deps.elsewhere(words)
     const { end, reason } = await pane
+    // In its box, for when its turn lets it read them: an engine that ends before that never does.
+    if (end === 'reached' && reason === TYPED_MID_TURN) deps.follow(words, { at: went.at, said: 'taken' })
     if (end === 'reached' || end === 'queued') return { ok: true, held: end === 'queued' }
     return no(end === 'refused' ? paneReason(reason) : REASONS.unknown)
   }
-  const send = async (words: ChiefWords): Promise<Sent> => {
+  const send = async (words: ChiefWords, went: Went): Promise<Sent> => {
     const { agentId, text } = words
     await deps.refresh()
-    const outside = deps.outside(agentId, text)
+    let id: string | undefined
+    const outside = deps.outside(agentId, text, (end) => { if (id !== undefined) deps.ended(id, end) })
     if (outside) {
       const sent = await outside
-      return sent.ok ? { ok: true, held: sent.queued === true } : no(sent.message ?? sent.reason ?? REASONS.refused)
+      if (!sent.ok) return no(sent.message ?? sent.reason ?? REASONS.refused)
+      if (sent.queued) id = deps.follow(words, { at: went.at, said: 'held', isOutside: true })
+      return { ok: true, held: sent.queued === true, ...(id !== undefined && { id }) }
     }
     const open = deps.question(agentId)
-    const sent = await answer(words, open) ?? await say(words)
+    const sent = await answer(words, open) ?? await say(words, went)
     if (open || sent.ok || sent.reason !== REASONS.question) return sent
     // Its screen asks something the devices were not told of yet. Nothing was typed.
     const asked = await deps.asked(agentId)
+    went.asWords = false
     return asked?.permission ? no(REASONS.permission) : await answer(words, asked) ?? sent
   }
   return async (words) => {
-    const began = performance.now()
+    const began = performance.now(), went: Went = { at: Date.now(), asWords: false }
     let timer: NodeJS.Timeout | undefined
     const late = new Promise<Sent>((resolve) => { timer = setTimeout(() => resolve(no(REASONS.unknown)), SEND_MS) })
-    const sent = await Promise.race([send(words), late]).finally(() => clearTimeout(timer))
+    const sent = await Promise.race([send(words, went), late]).finally(() => clearTimeout(timer))
     // One of our own sentences by its name. Any other may hold a computer's name or the agent's own choices.
     const why = sent.ok ? undefined : Object.entries(REASONS).find(([, reason]) => reason === sent.reason)?.[0] ?? 'other'
     deps.log(`[chief] send · ${sent.ok ? (sent.held ? 'held' : 'taken') : `refused · ${why}`} · ${Math.round(performance.now() - began)}ms`)
     if (sent.ok && !sent.held) deps.taken(words)
-    return why === 'unknown' ? { ok: false, unknown: true, reason: REASONS.unknown } : sent
+    const isUnknown = why === 'unknown'
+    // The person is told that they get there, or that nobody knows: what comes of them is told when it is known.
+    const id = went.asWords && (isUnknown || (sent.ok && sent.held)) && { id: deps.follow(words, { at: went.at, said: isUnknown ? 'unknown' : 'held' }) }
+    return { ...sent, ...(isUnknown && { unknown: true }), ...id }
   }
 }
