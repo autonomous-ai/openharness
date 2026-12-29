@@ -137,17 +137,26 @@ void pro_app_asks_on(bool on);
 // `ask.done`, checked whole: agentId 1..47 B, ask "status" or "needs", ok a bool.
 void pro_app_ask_done(const char *agent, const char *ask, bool ok);
 
-// The chief has its own conversation and never takes the desktop's focus.
+// ---- Chief (chief.md, "On the cable") ----
+// chief.ready: this computer runs Chief, so home is the light. True when the Pro was set quiet, which the computer is
+// told again.
 bool pro_app_chief_ready(void);
+// chief.light: 0..49 decisions wait.
+void pro_app_chief_light(int waiting);
+// chief.keys: Live's order, at most POD_FAMILIAR_MAX ids.
 void pro_app_chief_keys(const char *const ids[], int n);
-void pro_app_chief_focus(uint32_t id, const char *kind, const char *name, const char *line,
-                         const char *row, bool draft, int count, int watched, int finished, int group);
-void pro_app_chief(const char *kind, uint32_t id, const char *text, const char *target,
-                   const char *first, const char *reviewer, const char *next,
-                   int remaining, const char *asker, const char *question, bool voice_reply);
+// chief.say: whether the clip is taken shows in what its first bytes are answered.
+void pro_app_chief_say(uint32_t id, bool answer, bool listen);
+// The clip's bytes. The count held of it, which is where the next ones start; -1: not taken.
 int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint8_t *pcm, unsigned bytes);
-// Cable reader only. Take a finished cue once (0 while idle or still playing).
-uint32_t pro_app_chief_take_played(bool *ok);
+// At every tick of the cable's reader: starts a whole clip, and gives the id of one that ended, once (0 none). *ok:
+// it reached its end.
+uint32_t pro_app_chief_played(bool *ok);
+// chief.end: nothing to say. missed: nothing was made out of what the person just said.
+void pro_app_chief_end(bool missed);
+// chief.sent: an agent took the person's words.
+void pro_app_chief_sent(void);
+// The session with Chief ended: its clip, a recording and a touch under way end with it.
 void pro_app_chief_disconnect(void);
 
 // ---- the wall clock (`clock` in the hello: cable.md section 2) ----

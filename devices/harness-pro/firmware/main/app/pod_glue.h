@@ -23,12 +23,19 @@ enum { POD_BAR_H = 72, POD_BAR_SWIPE = 80, POD_EDGE_SWIPE = 80, POD_BOTTOM_Y = 6
 // so a zero-filled row is an agent of no app that can do all four, as the cable's row reads.
 typedef struct { const char *id, *name, *engine, *machine, *host; uint8_t caps_off; } pod_roster_row_t;
 
+// What Chief's light did as a finger came down on the glass.
+typedef enum { POD_LIGHT_RESTS, POD_LIGHT_LISTENS, POD_LIGHT_THINKS, POD_LIGHT_SPEAKS } pod_light_t;
+
 typedef struct {
     pod_model_t model;
-    const char *chief_op;   // one local action, taken on this touch after the app unlocks
-    uint32_t chief_id, down_proposal, down_focus;
-    uint32_t talk_after;   // allow a second tap on amber before opening the microphone
-    bool second_tap;
+    // The control this touch sends (chief.control), taken by pro_app after the lock; NULL none. `next` names a light (0
+    // the big one, 1 to 5 a small one), or the agent of a waiting tile on Live.
+    const char *chief_op;
+    uint32_t chief_id;
+    char chief_agent[ID_MAX];
+    // The light as this contact began: a tap means what the person saw, whatever Chief did under the finger since.
+    pod_light_t down_light;
+    bool down_amber;
     pod_nav_t nav;
     pod_out_frame_t frame;       // the hits of the last rendered scene
     // The swarm frame the model was last built from. Tab membership holds roster indices, so a roster change
@@ -289,7 +296,6 @@ bool pod_ui_take_changed(pod_ui_t *);
 // Where Recap drags are reported (NULL: nowhere) and which way the person's setting reads them. Cheap: call before each contact.
 void pod_ui_scroll_sink(pod_ui_t *, ht_scroll_emit_t emit, void *ctx, bool reversed);
 pod_out_t pod_ui_touch(pod_ui_t *, bool down, int x, int y, uint32_t now_ms, bool *changed);
-pod_out_t pod_ui_chief_tap(pod_ui_t *, uint32_t now_ms);
 pod_out_t pod_ui_touch_cancel(pod_ui_t *);   // the contact is dropped; an open recording does not depend on it and stays
 
 // ---- the two asks (#5643): Status and Needs me, a hold on the pet away ------------------------------------------
@@ -324,6 +330,13 @@ bool pod_ui_ask_sending(const pod_ui_t *);
 // its screen gone or not. No hold while one is (one at a time, as the asks): a voice's result or its 65 s wait's notice
 // is never over an ask's screen. True when it changed (the pet's hit comes or goes).
 bool pod_ui_voice_out(pod_ui_t *, bool out);
+
+// ---- Chief's light (docs/chief.md) ------------------------------------------------------------------------
+// The microphone opens by itself (after a clip that asks for it). It is never open on a page that does not show it, so
+// Live gives way to the light.
+pod_out_t pod_ui_listen(pod_ui_t *, uint32_t now_ms);
+// The person stopped talking: what they said goes to Chief and the light waits for its words.
+pod_out_t pod_ui_said(pod_ui_t *, uint32_t now_ms);
 
 // ---- voice and clock ---------------------------------------------------------------------------------------
 bool pod_ui_talking(const pod_ui_t *);

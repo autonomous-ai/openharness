@@ -160,8 +160,7 @@ void audio_silence(void) {}
 bool audio_speaking(void) { return false; }
 bool audio_played(void) { return true; }
 unsigned audio_speech_level(void) { return 0; }
-bool pro_cable_chief(const char *op, uint32_t id) { (void)op; (void)id; return true; }
-bool pro_cable_chief_question(const char *row) { (void)row; return true; }
+bool pro_cable_chief(const char *op, uint32_t id, const char *agent) { (void)op; (void)id; (void)agent; return true; }
 void audio_beep(void) { CHECK(LOCK_DEPTH == 0); BEEPS++; }
 bool pro_cable_send_notif_read(const char *a, const char *t) { CHECK(LOCK_DEPTH == 0); READS++; snprintf(READ_AGENT, sizeof READ_AGENT, "%s", a); snprintf(READ_TOKEN, sizeof READ_TOKEN, "%s", t); return !UNSENT; }
 static bool WAS_UPDATED;   // fw_was_updated: this boot is the first of an update

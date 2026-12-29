@@ -97,14 +97,13 @@ void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
     ht_scene_t *s = f->scene;
     s->background = ht_rgb(NIGHT);
     const bool recording = c->recording && !c->sending, busy = c->thinking || c->sending;
+    // The whole middle is the light's: a finger in the dark still finds it. While it thinks only a hold means something.
+    pod_hit_add(f, 0, 96, 720, 480, POD_A_CHIEF, busy ? CHIEF_QUIET : recording ? CHIEF_SEND : CHIEF_TALK);
     if (c->sent_at && now - c->sent_at < CHIEF_SENT_MS) {
         ph_sent_light(s, now, now - c->sent_at);
         return;
     }
     const ph_motion_t mode = recording ? PH_LIGHT_LISTEN : c->speaking ? PH_LIGHT_SPEAK : busy ? PH_LIGHT_THINK : PH_LIGHT_IDLE;
     ph_light(s, now, false, c->quiet, c->waiting > 0, mode, recording ? f->mic_level * 25 : f->speech_level);
-    if (busy) return;
-    // The whole middle is the light's: a finger in the dark still finds it.
-    pod_hit_add(f, 0, 96, 720, 480, POD_A_CHIEF, recording ? CHIEF_SEND : CHIEF_TALK);
-    if (!recording && !c->speaking) more(f, c->waiting - 1);
+    if (!busy && !recording && !c->speaking) more(f, c->waiting - 1);
 }

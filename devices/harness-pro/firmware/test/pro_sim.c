@@ -21,6 +21,7 @@
 #include "app/pro_touch.h"
 #include "app/pro_voice.h"
 #include "audio/audio_capture.h"
+#include "audio/beep_tone.h"
 #include "audio/pro_recorder.h"
 #include "audio/voice_buffer.h"
 #include "board/board.h"
@@ -304,19 +305,20 @@ bool pro_rec_speaking(void) { return g_rec.speaking; }
 unsigned pro_rec_level(void) { return g_rec.level; }
 bool audio_capture_init(void) { return true; }
 // Only the simulated clock advances the speaker. No PCM leaves the simulator.
-static int64_t g_speech_end;
+static int64_t g_speech_end, g_chime_end;
 static bool g_speaker = true;
 bool audio_speaking(void) { return g_now_ms < g_speech_end; }
 bool audio_played(void) { return g_speech_end && !audio_speaking(); }
 bool audio_speak(const int16_t *samples, uint32_t count)
 {
-    if (!g_speaker || !samples || !count || audio_speaking()) return false;
+    if (!g_speaker || !samples || !count || audio_speaking() || audio_beep_active()) return false;
     g_speech_end = g_now_ms + (count * 1000LL + AUDIO_SAMPLE_RATE - 1) / AUDIO_SAMPLE_RATE;
     return true;
 }
 void audio_silence(void) { if (audio_speaking()) g_speech_end = 0; }
 unsigned audio_speech_level(void) { return 0; }
-void audio_beep(void) {}
+bool audio_beep_active(void) { return audio_speaking() || g_now_ms < g_chime_end; }
+void audio_beep(void) { if (!audio_beep_active() && !g_rec.recording) g_chime_end = g_now_ms + beep_tone_samples() * 1000LL / AUDIO_SAMPLE_RATE; }
 
 static void rec_pcm(const uint8_t *pcm, size_t n)
 {

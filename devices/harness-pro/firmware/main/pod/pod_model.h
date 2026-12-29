@@ -104,9 +104,6 @@ typedef struct {
 #define POD_UNREAD_TEXT 240
 #define POD_TOKEN_MAX   64
 #define POD_UNREAD_TTL_MS    (6u * 3600u * 1000u)   // an entry lives 6 h from receipt (the device's monotonic ms, uint32-wrap safe)
-#define POD_CHAT_WAIT_MS 20000u  // quiet time to start a question after each answer
-#define POD_DECISIONS_VISIBLE 3
-#define POD_DECISION_STEP 196
 #define POD_BEEP_COALESCE_MS 30000                  // at most one beep per this long
 typedef enum { POD_UNREAD_FINISHED, POD_UNREAD_FAILED } pod_unread_kind_t;
 typedef struct {
@@ -138,26 +135,25 @@ typedef struct {
     bool linked;
     // Stable for this connection, including across the Mac's sleep and return.
     char familiar[POD_FAMILIAR_MAX][ID_MAX];
+    // Chief (docs/chief.md), as the light and Live show it.
     struct pod_chief {
-        bool enabled, team, quiet, recording, sending, thinking, speaking;
+        bool enabled;                    // this computer runs Chief: home is the light
+        bool team;                       // Live is on the glass, not the light
+        bool quiet;                      // held: Chief never speaks first
+        bool recording;                  // the microphone is open, for Chief or for the agent in `direct`
+        bool sending;                    // Live: the note is on its way to its agent
+        bool thinking;                   // the light waits for Chief's words
+        bool asked;                      // it waits after a touch (`next`), so any words of Chief's are the answer
+        bool speaking;                   // Chief's clip is playing
+        bool invited;                    // Chief's words opened the microphone, not a touch
         uint8_t waiting;                 // decisions open: the light is amber, with a small one for each after the first
+        char direct[ID_MAX];             // Live: whom the note goes to; "" for Chief
+        uint32_t started;                // when the recording or the think began
+        uint32_t first_sound, last_sound;
+        uint32_t listen_at;              // when the microphone opens by itself, 0 never
+        bool again;                      // it opens again, for the rest of the silence it had
+        uint32_t sent_until;             // Live: the note's tile says Sent until then
         uint32_t sent_at;                // when a decision reached its agent: the green light
-        uint32_t audio, cue_focus, started, proposal, first_sound, last_sound;
-        bool chat, resume_window, voiced, voice_reply;
-        char direct[ID_MAX];
-        uint32_t sent_until;
-        uint8_t remaining;
-        char asker[212], question[648];
-        uint32_t again_at;
-        char text[768], target[172], first[420], reviewer[168], next[340];
-        struct pod_priority {
-            uint32_t id;
-            char kind[16], name[212], line[648], row[16];
-            bool draft;
-            int count, watched, finished, group;
-        } focus;
-        bool decisions, reading;
-        int decision_first;
     } chief;
     pod_link_hint_t hint;                // the first screen draws it only while unlinked
     uint32_t revision;                   // bumped by every feed that changes something

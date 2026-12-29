@@ -64,6 +64,7 @@ static const char *TAG = "pro_cable";
 // asks for the app, as the round dial does.
 #define OPEN_APP_HINT_MS 5000
 #define NOTIF_ROWS       16   // notif.replace items kept (the daemon sends at most 8)
+#define CHIEF_WAITING_MAX 49  // open decisions Chief may hold (chief.md)
 
 // Everything below runs on the cable_link task (12 KB stack) unless the comment says otherwise. Parsing therefore
 // goes into static scratch, never into a stack local over 1 KB (the host test caps every frame at 1024 B).
@@ -189,19 +190,12 @@ static bool msg_number(cJSON **root, const char *key, double value)
     return *root && msg_check(root, cJSON_AddNumberToObject(*root, key, value) != NULL);
 }
 
-bool pro_cable_chief(const char *op, uint32_t id)
+bool pro_cable_chief(const char *op, uint32_t id, const char *agent_id)
 {
     cJSON *root = msg("chief.control");
     msg_string(&root, "op", op);
     msg_number(&root, "id", id);
-    return send_json(root);
-}
-
-bool pro_cable_chief_question(const char *row)
-{
-    cJSON *root = msg("chief.control");
-    msg_string(&root, "op", "news");
-    msg_string(&root, "id", row);
+    if (agent_id && agent_id[0]) msg_string(&root, "agentId", agent_id);
     return send_json(root);
 }
 
@@ -301,10 +295,9 @@ static void send_hello(void)
     msg_string(&root, "needsAge", "v1");    // a row's ageS may pass a day, to 99: the card and Notices show it (#5735)
     msg_string(&root, "clock", "v1");
     msg_string(&root, "wake", "v1");
-    if (!strcmp(CABLE_BOARD, "pro")) {
-        msg_string(&root, "chief", "v2");
-        msg_number(&root, "played", 1);
-    }
+#ifdef PRO_CHIEF
+    msg_string(&root, "chief", "v3");
+#endif
     msg_string(&root, "glass", "v1");   // dark only after `sleep`, the button's hold or the locked minute (#5553)
     send_json(root);
 }
@@ -465,14 +458,7 @@ bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_ra
     msg_string(&root, "lang", lang && lang[0] ? lang : "en");
     msg_number(&root, "sr", sample_rate);
     msg_string(&root, "uploadId", upload_id);
-    if (reply_id && reply_id[0]) {
-        // An automatic turn after a spoken draft carries its proposal ID, never a terminal destination.
-        if (agent_id && !strcmp(agent_id, "@chief")) {
-            const bool reply = reply_id[0] == '#';
-            msg_number(&root, reply ? "proposalId" : "focusId", strtoul(reply_id + reply, NULL, 10));
-        }
-        else msg_string(&root, "replyId", reply_id);
-    }
+    if (reply_id && reply_id[0]) msg_string(&root, "replyId", reply_id);
     return send_voice_json(root);
 }
 
@@ -1291,6 +1277,46 @@ static void session_down(const char *why)
     pro_app_link(false, NULL);
 }
 
+#ifdef PRO_CHIEF
+// ── Chief (chief.md, "On the cable") ────────────────────────────────────────────────────────────────
+
+// Live's order: a list with an id that does not fit is not this Pro's to cut.
+static void handle_chief_keys(const cJSON *p)
+{
+    const cJSON *list = cJSON_GetObjectItemCaseSensitive(p, "ids"), *key;
+    if (!cJSON_IsArray(list)) { s_bad++; return; }
+    const char *ids[POD_FAMILIAR_MAX];
+    int n = 0;
+    cJSON_ArrayForEach(key, list) {
+        if (n == POD_FAMILIAR_MAX || !cJSON_IsString(key) || !agent_fits(key->valuestring)) { s_bad++; return; }
+        ids[n++] = key->valuestring;
+    }
+    pro_app_chief_keys(ids, n);
+}
+
+static void handle_chief(const char *t, const cJSON *p)
+{
+    double n;
+    if (!strcmp(t, "chief.ready")) {
+        if (pro_app_chief_ready()) (void)pro_cable_chief("quiet", 0, NULL);
+    } else if (!strcmp(t, "chief.light")) {
+        if (whole_number(p, "waiting", 0, CHIEF_WAITING_MAX, &n)) pro_app_chief_light((int)n);
+        else s_bad++;
+    } else if (!strcmp(t, "chief.say")) {
+        if (whole_number(p, "id", 1, UINT32_MAX, &n)) pro_app_chief_say((uint32_t)n, flag(p, "answer"), flag(p, "listen"));
+        else s_bad++;
+    } else if (!strcmp(t, "chief.end")) {
+        pro_app_chief_end(flag(p, "missed"));
+    } else if (!strcmp(t, "chief.sent")) {
+        pro_app_chief_sent();
+    } else if (!strcmp(t, "chief.keys")) {
+        handle_chief_keys(p);
+    } else {
+        s_unknown++;
+    }
+}
+#endif
+
 static void handle_message(const cJSON *root)
 {
     const char *t = str_of(root, "t");
@@ -1304,53 +1330,7 @@ static void handle_message(const cJSON *root)
     // pro_app to show, so a stray frame must not build a roster or open a question on a screen that says "Not connected".
     if (!atomic_load(&s_session)) { s_unknown++; return; }
 #ifdef PRO_CHIEF
-    if (!strcmp(t, "chief.ready")) {
-        if (pro_app_chief_ready()) (void)pro_cable_chief("hello", 0);
-        (void)pro_cable_chief("window", 0);
-        return;
-    }
-    if (!strcmp(t, "chief.keys")) {
-        const cJSON *list = cJSON_GetObjectItemCaseSensitive(p, "ids");
-        if (!cJSON_IsArray(list)) return;
-        const char *ids[POD_FAMILIAR_MAX];
-        int n = 0;
-        const cJSON *key;
-        cJSON_ArrayForEach(key, list) {
-            if (n == POD_FAMILIAR_MAX || !cJSON_IsString(key) || !agent_fits(key->valuestring)) return;
-            ids[n++] = key->valuestring;
-        }
-        pro_app_chief_keys(ids, n);
-        return;
-    }
-    // Earlier hosts still send dashboard snapshots. The frame receipt is handled by the transport.
-    if (!strcmp(t,"chief.live") || !strcmp(t,"chief.today")) return;
-    if (!strcmp(t, "chief.focus")) {
-        int id, count, watched, finished, group;
-        const char *kind = str_of(p, "kind");
-        if (!kind || !stat_of(p, "id", 0x7fffffff, &id) || id < 1 ||
-            !stat_of(p, "count", 49, &count) || count < 0 || !stat_of(p, "group", 49, &group) ||
-            !stat_of(p, "watched", 100, &watched) || watched < 0 ||
-            !stat_of(p, "finished", 0x7fffffff, &finished) || finished < 0) return;
-        pro_app_chief_focus((uint32_t)id, kind, str_of(p, "name"), str_of(p, "line"),
-                            str_of(p, "row"), cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "draft")),
-                            count, watched, finished, group);
-        return;
-    }
-    if (!strcmp(t, "chief.end")) {
-        pro_app_chief(t, 0, "", "", "", "", "", 0, "", "", false);
-        return;
-    }
-    if (!strcmp(t, "chief.thinking") || !strcmp(t, "chief.answer") || !strcmp(t, "chief.cue")) {
-        const cJSON *id = cJSON_GetObjectItemCaseSensitive(p, "id");
-        if (strcmp(t, "chief.thinking") && (!cJSON_IsNumber(id) || id->valueint <= 0 || id->valuedouble != id->valueint)) return;
-        int remaining;
-        if (!stat_of(p, "remaining", 100, &remaining)) return;
-        pro_app_chief(t, id ? (uint32_t)id->valueint : 0, str_of(p, "text"), str_of(p, "target"),
-                      str_of(p, "first"), str_of(p, "reviewer"), str_of(p, "next"),
-                      remaining, str_of(p, "asker"), str_of(p, "question"),
-                      cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "voiceReply")));
-        return;
-    }
+    if (!strncmp(t, "chief.", 6)) { handle_chief(t, p); return; }
 #endif
     if (!strcmp(t, "agents.begin")) { s_agent_count = 0; s_agents_building = true; s_agents_gaps = s_seq_gaps; return; }
     if (!strcmp(t, "agent")) { handle_agent(p); return; }
@@ -1490,11 +1470,6 @@ void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, s
     const char *kind = str_of(root, "t");
     track_seq(root, kind && !strcmp(kind, "welcome"));
     handle_message(root);
-#ifdef PRO_CHIEF
-    const cJSON *receipt = cJSON_GetObjectItemCaseSensitive(root, "receipt");
-    if (cJSON_IsNumber(receipt) && receipt->valueint > 0 && receipt->valuedouble == receipt->valueint)
-        (void)pro_cable_chief("receipt", (uint32_t)receipt->valueint);
-#endif
     cJSON_Delete(root);
 }
 
@@ -1591,15 +1566,15 @@ void pro_cable_tick(void *ctx)
     if ((atomic_load(&s_session) || s_shown) && now - s_last_rx_us > (int64_t)SILENCE_MS * 1000)
         session_down("silence");
 #ifdef PRO_CHIEF
-    // The same reader queues the final byte ack first, even for an immediate speaker failure.
+    // After the ack of the clip's last bytes, which this same reader sent.
     if (host && atomic_load(&s_session)) {
-        bool ok;
-        const uint32_t id = pro_app_chief_take_played(&ok);
+        bool ok = false;
+        const uint32_t id = pro_app_chief_played(&ok);
         if (id) {
-            cJSON *result = msg("chief.played");
-            msg_number(&result, "id", id);
-            if (result) msg_check(&result, cJSON_AddBoolToObject(result, "ok", ok) != NULL);
-            if (!send_json(result)) ESP_LOGW(TAG, "chief playback receipt lost");
+            cJSON *root = msg("chief.played");
+            msg_number(&root, "id", id);
+            if (root) msg_check(&root, cJSON_AddBoolToObject(root, "ok", ok) != NULL);
+            if (!send_json(root)) ESP_LOGW(TAG, "chief.played %lu not sent", (unsigned long)id);
         }
     }
 #endif
