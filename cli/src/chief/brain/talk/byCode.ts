@@ -10,7 +10,7 @@ import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { everything, project } from '../going.js'
-import { answersIt, asksAgain, asksBeside, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksViewOf, asksWhy, beginsNo, chosenOf, content, doubts, forbidden, isAnswer, isBareHum, isForChief, isGlad, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, misheard, namesElse, optionOf, ordersIt, plain, readsAsAnswer, saidOfIt, saysBye, saysNot, saysThanks, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, understood, wantsAsked, wantsQuiet } from '../heard.js'
+import { answersIt, asksAgain, asksBeside, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksViewOf, asksWhichOne, asksWhy, beginsNo, chosenOf, content, doubts, forbidden, isAnswer, isBareHum, isForChief, isGlad, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, misheard, namesElse, optionOf, ordersIt, plain, readsAsAnswer, saidOfIt, saysBye, saysNot, saysThanks, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, understood, wantsAsked, wantsQuiet } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
 import { agrees_, leaving, letsGo } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
@@ -21,7 +21,7 @@ import { couldDo } from '../could.js'
 import { answeredLately, CHANGE_MS, namesOther, yesOrNoIn } from '../other.js'
 import { inWords, moreWaits, offSaid, wantsTopic } from '../picking.js'
 import { order, sinceSaid, whetherDone } from '../plain.js'
-import { arrivedSaid, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, viewSaid, whySaid } from '../speech.js'
+import { arrivedSaid, asksThemAgain, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { loudness, setLoudness, type Loudness } from '../volume.js'
@@ -250,6 +250,14 @@ export function openByCode(talk: Talking): ByCode {
       if (!at && isNote) { turn.spoken = true; return did('they take note of what Chief said last: that is no answer to what it had asked before', () => talk.listenOn(true)) }
       return did('it may be to what Chief had asked before something else came in between: they are asked, by name', () => talk.askWhether(turn, asked))
     }
+    // "Say that once more?" "Okay.": they are about to say it. It is to nothing that was asked before, also not once that came again: "Sure."
+    // brought the question back, and the "Okay." to that was a release nobody wanted (reviewPuts.spec.ts, the walk).
+    if (turn.question && asksThemAgain(turn.question) && (isYesOrNo(heard) || agrees_(heard) || isNote)) {
+      if (isNo(heard)) return did('they do not want to say it once more', () => talk.finish(turn, SAID.okay[talk.tongue]))
+      turn.spoken = true
+      return did('they were asked to say something once more, and will: nothing is said, and they are listened to', () => talk.devices.end(true))
+    }
+    if (asked && asksWhichOne(heard)) return did('they ask which one that is: whose it is, and the question', () => talk.finish(turn, thatOneSaid(talk.nameOf(asked.agent), asked.spoken, talk.tongue), { asks: asked.id }))
     // Yes and no in one breath: they are asked about the last.
     const turned = lastOf(heard)
     if (turned && turn.before) {

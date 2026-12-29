@@ -686,6 +686,9 @@ const BACKGROUND = whole([
   'i (?:don t|do not|didn t) (?:understand|get it|get that|follow|remember)(?: (?:that|this|it|the question|you))?', 'i (?:don t|do not) know what (?:this|that|it|you)(?: \\p{L}+){0,4}', 'i m (?:lost|confused)', 'which (?:one|project|agent|thing|task) is (?:this|that|it)(?: about)?', 'remind me what (?:this|that|it) (?:is|was)(?: about)?',
   '(?:đang )?(?:nói|hỏi) (?:về )?(?:cái )?gì(?: vậy| thế| đấy| đó)?', '(?:cái |việc |chuyện )?(?:này|đó|đấy) là (?:cái |việc |chuyện )?(?:gì|sao)(?: vậy| thế)?', '(?:là|nghĩa là|ý là|tức là) (?:sao|gì)(?: vậy| thế)?', 'chuyện gì(?: vậy| thế| đấy)?', 'ai hỏi(?: vậy| thế)?', 'sao (?:lại )?hỏi(?: (?:tôi|mình|anh|em|chị))?(?: vậy)?', '(?:tôi |mình |anh |em |chị )?(?:không|chưa|chẳng) hiểu(?: gì| lắm| câu hỏi)?', '(?:cho )?(?:xin )?(?:thêm )?bối cảnh',
 ].join('|'))
+const WHICH_ONE = /^(?:(?:wait|sorry|hm+|so|and|ok|okay|oh|ờ|ủa|khoan) )*(?:(?:which|(?:which|what) (?:one|thing))(?: (?:is|was|s) (?:that|this|it))?(?: (?:again|now))*|(?:cái|vụ|việc|chuyện) nào(?: (?:vậy|thế|đó|đấy|ta|nhỉ|nữa))*)$/u
+/** They ask which one is before them: the thing and whose it is, and no more. "What is it about?" asks for what is behind it. */
+export const asksWhichOne = (text: string): boolean => WHICH_ONE.test(plain(text))
 /** They do not know what they are being asked: who, what for, why them. Not "pardon?", which wants it again. */
 export const asksBackground = (text: string): boolean => BACKGROUND.test(meant(text).join(' ')) || BACKGROUND.test(plain(text))
 const OPTIONS = /\bwhat (?:are|were) (?:my|the|our) (?:options|choices)\b|\bwhat can i (?:choose|pick|say|answer)\b|\b(?:which|what) (?:options|choices)\b|\b(?:read|list|give|tell) (?:me )?(?:the|my) (?:options|choices)\b|(?:lựa chọn|phương án) (?:nào|gì)|(?:những|các) (?:lựa chọn|phương án)/iu

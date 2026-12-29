@@ -11,7 +11,7 @@ import type { Again, Sent } from '../deliver.js'
 import { plain, saysNot, shares, tongueOf } from '../heard.js'
 import { handles, namedIn } from '../names.js'
 import { asksToLeave } from '../sound.js'
-import { behindSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, offersLater, once, optionsSaid, outcomeSaid, questionsIn, SAID, sayable, sentences } from '../speech.js'
+import { asksThemAgain, behindSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, offersLater, once, optionsSaid, outcomeSaid, questionsIn, SAID, sayable, sentences } from '../speech.js'
 import { MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
 import { standsOf, STILL_MS, type Talking, type Answering, type Words } from './talking.js'
@@ -132,7 +132,7 @@ export function openSays(talk: Talking): Says {
     const brought = up ?? talk.decisions.open().find((d) => plain(text).includes(plain(d.spoken)))
     if (brought) talk.lay(brought)
     const put = stands.put ?? (turn.asked && !stands.isBack && !brought && text.endsWith('?') ? talk.putIn(turn.asked, text) : undefined)
-    const asks = stands.asks ?? brought?.id ?? (turn.asked && (!text.endsWith('?') || put || stands.isBack || talk.isItsQuestion(turn.asked, questionsIn(text))) ? turn.asked.id : undefined)
+    const asks = asksThemAgain(text) ? undefined : stands.asks ?? brought?.id ?? (turn.asked && (!text.endsWith('?') || put || stands.isBack || talk.isItsQuestion(turn.asked, questionsIn(text))) ? turn.asked.id : undefined)
     // "So I leave it off?" is the option that they were told, and no offer to wait: their yes to it had been "Later, then."
     const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && !put && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: stands.offer ?? talk.offerIn(text, turn.heard), ...(talk.queue.length && { queue: talk.queue }) }))
     // They asked about an agent, and hear of it: what came of their order to it is no news any more, though its sentence is not there yet.

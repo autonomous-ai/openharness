@@ -7,7 +7,7 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
-import { chosenOf, isAnswer } from './heard.js'
+import { asksWhichOne, chosenOf, isAnswer } from './heard.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
@@ -186,5 +186,41 @@ describe.each([
     if (isAsked) return
     expect(devices.sends).toEqual([])
     expect(decisions.get(d.id)!.how).toBeUndefined()
+  })
+})
+
+/** "Which one is that?", and a model with no word for it: "Say that once more?" "Okay." and the banner was gone. */
+describe('a yes after a sentence of Chief\'s own', () => {
+  const BANNER = { question: 'Delete the old banner?', options: ['Yes, delete it', 'No, keep it'], spoken: 'The old banner is still there. Delete it?' }
+  it.each(['Okay.', 'Sure.', 'Yes.', 'yes please', 'ừ'])('that asks for their words again says that they will: "%s" sends nothing, and they are listened to', async (words) => {
+    await ask(BANNER)
+    mind = () => 'I cannot tell.'
+    await say('the thing by the wall, hm')
+    expect(last()).toBe('Say that once more?')
+    const n = devices.clips.length, ends = devices.ends
+    await say(words)
+    await say(words)
+    expect([devices.sends.length, devices.clips.length - n, devices.ends - ends]).toEqual([0, 0, 2])
+    // What they say then is theirs.
+    await say('delete it')
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('and "No." to it is no "No, keep it"', async () => {
+    await ask(BANNER)
+    mind = () => 'I cannot tell.'
+    await say('the thing by the wall, hm')
+    await say('No.')
+    expect([devices.sends.length, last()]).toEqual([0, 'Okay.'])
+  })
+  it('and what is behind it is the model\'s to tell', () => { for (const words of ['what is it about', 'what is that?', 'what is it', 'what was that', 'what now', 'chuyện gì', 'vụ gì vậy', 'which one is cheaper', 'which agent']) expect(asksWhichOne(words), words).toBe(false) })
+  it.each(['Which one is that?', 'which one?', 'what thing is that again', 'cái nào vậy?'])('"%s" is answered by code: the thing, and whose it is', async (words) => {
+    await ask(BANNER)
+    mind = () => 'I cannot tell.'
+    await say(words)
+    expect(last()).toMatch(/Van/)
+    expect(last()).toMatch(/banner/i)
+    expect(last()).toMatch(/\?$/)
+    await say('yes')
+    expect(devices.sends).toHaveLength(1)
   })
 })
