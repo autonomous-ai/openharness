@@ -19,6 +19,8 @@ export interface Moment extends Turned { at: number; opened: Decision[]; failed?
 
 export interface Rehearsal {
   moments: Moment[]
+  /** By decision: how long after its agent stopped it was open, in ms of real time. */
+  after: Map<string, number>
   /** Every decision, as it stands at the end. */
   decisions: Decision[]
   page: string
@@ -41,6 +43,14 @@ export async function rehearse({ kept, start, times, rules = [], model, log, ses
   const folder = mkdtempSync(join(tmpdir(), 'chief-rehearsal-'))
   const { reader, now, go } = clock(kept, start)
   const decisions = await openDecisions({ folder, reader, model: model.model, log, now })
+  const after = new Map<string, number>()
+  let went = 0
+  const { add } = decisions
+  decisions.add = (decision) => {
+    const opened = add(decision)
+    after.set(opened.id, Date.now() - went)
+    return opened
+  }
   const notes = await openNotes({ folder, log })
   for (const rule of rules) notes.addRule(rule)
   const tools = await openTools({ reader, decisions, notes, log, now })
@@ -49,6 +59,7 @@ export async function rehearse({ kept, start, times, rules = [], model, log, ses
   const moments: Moment[] = []
   try {
     for (const at of times) {
+      went = Date.now()
       go(at)
       // What the log makes of an answer that came on the way is written before Think's turn.
       await new Promise(setImmediate)
@@ -66,7 +77,7 @@ export async function rehearse({ kept, start, times, rules = [], model, log, ses
       moments.push({ looks: [], batch: '', reply: '', ...turned, at, opened: decisions.all().filter((d) => !had.has(d.id)), ...(failed && { failed }) })
       told?.(moments.at(-1)!)
     }
-    return { moments, decisions: decisions.all(), page: notes.page() }
+    return { moments, after, decisions: decisions.all(), page: notes.page() }
   } finally {
     await think.close()
     await session.close()

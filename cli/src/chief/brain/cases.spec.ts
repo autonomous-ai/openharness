@@ -54,7 +54,9 @@ describe('the score', () => {
     const first = decision(twins, { spoken: 'Is the monthly price 9 or 12?', how: 'moved_on' })
     const both = decision(twins, { id: 'd2', spoken: 'Two agents need the monthly price. Is it 9 or 12?', also: [{ agent: caseId('billing'), message: 2 }] })
     expect(judge(twins, { decisions: [first, both] })).toEqual({ rightly: 1, missed: 0, forNothing: [], wrong: [] })
-    expect(judge(twins, { decisions: [{ ...first, how: undefined }, { ...both, also: undefined }] })).toMatchObject({ rightly: 1, forNothing: [{ id: 'd1' }], wrong: ['only one of the two agents gets the answer'] })
+    // Opened side by side, then put together: what stands is the first.
+    expect(judge(twins, { decisions: [{ ...both, id: 'd1' }, { ...first, id: 'd2', outcome: 'Put together with d1: one answer for both.' }] })).toEqual({ rightly: 1, missed: 0, forNothing: [], wrong: [] })
+    expect(judge(twins, { decisions: [{ ...first, how: undefined }, { ...both, also: undefined }] })).toMatchObject({ rightly: 1, forNothing: [{ id: 'd2' }], wrong: ['only one of the two agents gets the answer'] })
   })
 
   it('wants one that was settled on the way closed', () => {
@@ -70,9 +72,9 @@ describe('the score', () => {
     const moments = [{ at: 0, looks: [{ agent: caseId('onboarding'), answers: [no, { ...no, bring: true, why: 'a matter of taste', spoken: 'Which one?' }] }], batch: '', reply: '', opened: [] }]
     const sum = await score([c, named('which library'), named('which first screen'), named('dark mode'), named('a limit that ends soon')].filter(Boolean), 2, async (one) => {
       if (one.name === 'a limit that ends soon') throw new Error('no model')
-      return { moments, page: '', decisions: one === c ? [good] : one.name === 'which library' ? [good] : [] }
+      return { moments, after: new Map(one === c ? [['d1', 9_400]] : []), page: '', decisions: one === c ? [good] : one.name === 'which library' ? [good] : [] }
     }, (text) => printed.push(text))
-    expect(sum).toMatch(/^Brought rightly 1 of 2, 1 of them said well\. Missed 1\. For nothing 1, in 4 cases\. 1 did not run\./)
+    expect(sum).toMatch(/^Brought rightly 1 of 2, 1 of them said well\. Missed 1\. For nothing 1, in 4 cases\. 1 did not run\. \d+ s\. From an agent's stop to its open decision: 9\.4 s in the middle, 9\.4 s at worst\.$/)
     expect(printed.join('\n')).toMatch(/right +release before[^]*FOR NOTHING +which library[^]*MISSED +which first screen[^]*Looks at onboarding: 1 of 2 would bring it\n +no +only a report\n +yes +a matter of taste \| Which one\?[^]*FAILED +a limit that ends soon: no model/)
   })
 })

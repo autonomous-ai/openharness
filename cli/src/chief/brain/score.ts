@@ -3,7 +3,8 @@
  *
  *   npx tsx src/chief/brain/score.ts [words of a case…] [--at-once 10] [--all]
  *
- * --all prints what Think was given and wrote in each case, not only where it was wrong.
+ * --all prints what Think was given and wrote in each case, not only where it was wrong. --at-once: how many cases side by
+ * side; for the time a decision takes, 3, as more than 24 calls wait for each other.
  */
 import { parseArgs } from 'node:util'
 import type { Decision } from '../types.js'
@@ -28,8 +29,8 @@ export function judge(c: Case, { decisions }: Pick<Rehearsal, 'decisions'>): Ver
   if (!brings) return { rightly: 0, missed: 0, forNothing: decisions, wrong: [] }
   const from = (agent: string, message: number) => brings.from.some(([name, n]) => caseId(name) === agent && (n === 0 || n === message))
   const right = decisions.filter((d) => from(d.agent, d.message) || d.also?.some((a) => from(a.agent, a.message)))
-  // One that took the place of another is the same decision, said better.
-  const d = right.at(-1)
+  // One put together with another, or that another took the place of, is the same decision: what stands is judged.
+  const d = right.find(isOpen) ?? right.at(-1)
   if (!d) return { rightly: 0, missed: 1, forNothing: decisions, wrong: [] }
   const replaced = (x: Decision) => x !== d && right.includes(x) && x.how === 'moved_on'
   const wrong: string[] = []
@@ -56,6 +57,7 @@ async function each<T>(items: T[], atOnce: number, work: (item: T) => Promise<vo
 export async function score(cases: Case[], atOnce: number, run: (c: Case) => Promise<Rehearsal>, print: (text: string) => void, all = false): Promise<string> {
   const sum = { rightly: 0, missed: 0, forNothing: 0, well: 0, failed: 0 }
   const began = Date.now()
+  const waits: number[] = []
   await each(cases, atOnce, async (c) => {
     let done: Rehearsal
     try { done = await run(c) } catch (error) {
@@ -67,6 +69,7 @@ export async function score(cases: Case[], atOnce: number, run: (c: Case) => Pro
     sum.missed += v.missed
     sum.forNothing += v.forNothing.length
     if (v.rightly && !v.wrong.length) sum.well++
+    waits.push(...done.after.values())
     const failed = done.moments.flatMap((m) => m.failed ?? [])
     const what = v.missed ? 'MISSED' : v.forNothing.length ? 'FOR NOTHING' : v.wrong.length ? 'NOT WELL' : 'right'
     const lines = [`${what.padEnd(12)} ${c.name}`]
@@ -78,8 +81,11 @@ export async function score(cases: Case[], atOnce: number, run: (c: Case) => Pro
     print(lines.filter(Boolean).join('\n').replace(/\n(?! {13})/g, '\n             '))
   })
   const need = cases.filter((c) => c.brings).length
+  waits.sort((a, b) => a - b)
+  const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
   return `Brought rightly ${sum.rightly} of ${need}, ${sum.well} of them said well. Missed ${sum.missed}. For nothing ${sum.forNothing}, in ${cases.length} cases.`
     + `${sum.failed ? ` ${sum.failed} did not run.` : ''} ${Math.round((Date.now() - began) / 1000)} s.`
+    + `${waits.length ? ` From an agent's stop to its open decision: ${seconds(waits[Math.floor(waits.length / 2)]!)} in the middle, ${seconds(waits.at(-1)!)} at worst.` : ''}`
 }
 
 async function main() {
