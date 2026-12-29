@@ -1034,7 +1034,9 @@ static void test_worst_page_fits_the_runs(void)
     worst_pages(NULL, 0);
     paint();
     check_icon(max_app_icon(POD_APP_HARNESS), 118, 80);
-    CHECK(text_run(&mx_rg_30, "32 agents") != NULL);
+    char all[16];
+    snprintf(all, sizeof all, "%d agents", POD_AGENTS_MAX);
+    CHECK(text_run(&mx_rg_30, all) != NULL);
     CHECK(hits.n == 4);
 }
 
