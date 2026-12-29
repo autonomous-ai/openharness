@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { against, agrees, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, misheard, nearest, readsAsAnswer, optionOf, saysWhat, shortOf, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put } from './heard.js'
+import { against, agrees, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAbout, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, misheard, nearest, readsAsAnswer, optionOf, saysWhat, shortOf, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -204,6 +204,12 @@ it('what is not to be is never sent as what is', () => {
   expect(forbidden("don't tell Docs to deploy")).toEqual({ not: "don't tell Docs to deploy", rest: '' })
   expect(forbidden("don't tell Docs, tell Site to wait")).toEqual({ not: "don't tell Docs", rest: 'tell Site to wait' })
   for (const words of ["tell Docs: don't send the letters", "don't open it", "don't tell me", 'tell Docs to wait', 'đừng mở']) expect(forbidden(words), words).toBeUndefined()
+})
+
+it('they speak of what is asked by the things they name, and not by a verb alone', () => {
+  const asks = 'Open the beta to everyone tonight? Yes, open it Keep it closed'
+  for (const words of ['open it', 'open the beta', 'keep it closed', 'not tonight', 'the beta on Friday']) expect(isAbout(words, asks), words).toBe(true)
+  for (const words of ['Keep an eye on Site.', 'open the window', 'put it on the shelf', 'I need the scissors', 'close Site', 'yes']) expect(isAbout(words, asks), words).toBe(false)
 })
 
 it('they take it back in the same breath', () => {

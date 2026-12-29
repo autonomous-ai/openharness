@@ -27,7 +27,7 @@ import {
 import { openFeelings } from './feeling.js'
 import { handles, mentioned, named, namedIn, type Mention } from './names.js'
 import type { Notes } from './notes.js'
-import { BUSY_MS, greetSaid, isBusy, isGreeting, openingSaid, quietSaid, openOpening, wantsIt, type Begun } from './opening.js'
+import { busyUntil, BUSY_MS, greetSaid, isBusy, isGreeting, isWait, openingSaid, quietSaid, openOpening, wantsIt, type Begun } from './opening.js'
 import { asksLimits, limitsSaid } from './limits.js'
 import { holdLooks } from './reason.js'
 import { openSecond, type Reason } from './second.js'
@@ -717,12 +717,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // "Not now, later" to the opening is about the talk: what waits stays. With a time of theirs it is about that.
     const hush = opens && isBusy(heard) && !turn.acting && !turn.maybe
     // "What else is waiting?" leaves out what they know of already, and is answered further down.
-    if (!got || ('all' in got && asksElse(heard)) || (hush && timeIn(heard, now()) === undefined)) {
+    if (!got || ('all' in got && asksElse(heard)) || (hush && busyUntil(heard, now()) - now() <= BUSY_MS)) {
       if (opens && !hush && wantsIt(heard)) return opens.length ? go(opens, 'they have a minute') : did('they want to hear what is done', () => finish(turn, tellDone()))
       // "Tell Docs to wait until tomorrow" is an order of their own, and no "tomorrow" to that.
       if (hush) {
         if (talking) talking.isLater = true
-        return did('not now: Chief begins no talk for an hour', () => finish(turn, SAID.busy[tongue], { ends: true, busy: true }))
+        return did('not now: Chief begins no talk for an hour', () => finish(turn, (isWait(heard) ? SAID.sure : SAID.busy)[tongue], { ends: true, busy: true }))
       }
       if (rest && isNo(heard)) return did('they do not want that put off', () => finish(turn, SAID.okay[tongue], asked ? { asks: asked.id } : { goesOn: true }))
       if (picks && isNo(heard)) return did('they want none of it now', () => finish(turn, SAID.okay[tongue]))
@@ -990,12 +990,6 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (turn.forRoom && !turn.isFresh) {
       turn.spoken = true
       return did(`for somebody else in the room (${turn.forRoom}): nothing is said, and they are not listened to for longer`, () => devices.end())
-    }
-    // Chief had asked for a minute. What is neither a yes, a no, a question nor an order is no answer to that: the office talks,
-    // and a lamp speaks on that desk. "Let me look. What's on your desk?" was said to somebody else's words.
-    if (turn.stands.opens && !turn.acting && !turn.maybe && !isQuestion(heard) && !isForChief(heard)) {
-      turn.spoken = true
-      return did('they were asked for a minute, and this is no answer to it: nothing is said, and they are not listened to for longer', () => devices.end())
     }
     return false
   }

@@ -153,6 +153,18 @@ describe('Chief begins', () => {
     expect(devices.clips).toHaveLength(3)
   })
 
+  it('and "one second" is no hour: "Sure.", and the talk is over', async () => {
+    for (const words of ['one second', 'hold on', 'five minutes', 'chờ chút']) {
+      waits('Camera prices')
+      await pass(20_100)
+      expect(await say(words), words).toMatch(/^(?:Sure|Ừ nhé)\.$/)
+      expect(devices.clips.at(-1), words).toHaveProperty('ends', true)
+      expect(devices.sends).toEqual([])
+      talk.line({ over: 'end' })
+      await pass(3 * 60 * 60_000)
+    }
+  })
+
   it('as they come back to something new, once', async () => {
     talk.line({ locked: true })
     const camera = waits('Camera prices')
@@ -176,18 +188,19 @@ describe('Chief begins', () => {
     expect(asked).toEqual([])
   })
 
-  it('and what is neither a yes, a no, a question nor an order is no answer to it: the office talks, and a lamp speaks on that desk', async () => {
+  it('and what is for the room is no answer to it: the office talks, and a lamp speaks on that desk', async () => {
     const camera = waits('Camera prices')
     await pass(20_100)
     const pieces = devices.pieces.length
-    for (const words of ['Right here. On your desk. It is', "It's 25 degrees. Overcast today.", 'no way, that was a good one', 'the blue ones are over there, Peter']) {
+    // Where code cannot tell, the model does, and no "one moment" is said before it has.
+    mind = () => '<say></say>'
+    for (const words of ['Right here. On your desk. It is', "It's 25 degrees. Overcast today.", 'the blue ones are over there, Peter']) {
       const missed = devices.missed
       expect(await say(words), words).toBe('')
       expect(devices.missed, words).toBe(missed + 1)
     }
     await pass(5_000)
     expect(devices.pieces).toHaveLength(pieces)
-    expect(asked).toEqual([])
     // It is still what they are asked.
     expect(await say('hi')).toBe(camera.spoken)
   })

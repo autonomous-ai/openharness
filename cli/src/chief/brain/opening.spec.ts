@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BUSY_MS, isBusy, openingSaid, openOpening, wantsIt, type Around, type Begun, type Opening } from './opening.js'
+import { BUSY_MS, busyUntil, isBusy, isWait, openingSaid, openOpening, wantsIt, type Around, type Begun, type Opening } from './opening.js'
 import type { Waits } from './picking.js'
 
 const topics: Record<string, string> = { a: 'Camera prices', b: 'Lamp arm', c: 'Mac 2' }
@@ -168,7 +168,23 @@ describe('an answer to "Got a minute?", as people speak', () => {
   it.each(GO)('"%s" is to go on', (words) => { expect([wantsIt(words), isBusy(words)]).toEqual([true, false]) })
   it.each(NOT)('"%s" is not now', (words) => { expect([wantsIt(words), isBusy(words)]).toEqual([false, true]) })
   it.each([
-    'is Shelf busy', 'how is Porch', 'tell Porch to wait', 'hmm', 'uh', '', 'the later version', 'what is the weather', 'what is it about the price that is wrong', 'who is there', 'stop Porch', 'no go on', 'he is in a meeting', 'hello this is about the printer', 'go to the shop', 'one second', 'hold on', 'what is waiting', 'yes and tell Porch to stop',
-    'Shelf bận không', 'nó đang làm gì', 'có gì chờ không', 'bảo Porch dừng', 'chờ chút', 'mai trời mưa', 'nói Porch dừng lại', 'gì mà lâu vậy',
+    'is Shelf busy', 'how is Porch', 'tell Porch to wait', 'hmm', 'uh', '', 'the later version', 'what is the weather', 'what is it about the price that is wrong', 'who is there', 'stop Porch', 'no go on', 'he is in a meeting', 'hello this is about the printer', 'go to the shop', 'what is waiting', 'yes and tell Porch to stop',
+    'Shelf bận không', 'nó đang làm gì', 'có gì chờ không', 'bảo Porch dừng', 'mai trời mưa', 'nói Porch dừng lại', 'gì mà lâu vậy',
   ])('"%s" is neither', (words) => { expect([wantsIt(words), isBusy(words)]).toEqual([false, false]) })
+})
+
+describe('until when they want none of it', () => {
+  const NOW = new Date(2026, 11, 29, 14, 0).getTime(), minutes = (words: string): number => Math.round((busyUntil(words, NOW) - NOW) / 6_000) / 10
+  it('is their own time, two minutes for "hold on", and an hour for "later"', () => {
+    for (const [words, n] of [
+      ['five minutes', 5], ['give me ten minutes', 10], ['half an hour', 30], ['in twenty minutes', 20], ['just five more minutes', 5], ['an hour', 60], ['5 phút nữa', 5], ['cho anh mười phút', 10], ['nửa tiếng nữa', 30],
+      ['one second', 2], ['hold on', 2], ['wait', 2], ['just a moment', 2], ["I'll be right back", 2], ['yeah one sec', 2], ['chờ chút', 2], ['đợi xíu', 2],
+      ['later', 60], ['not now', 60], ['busy', 60], ['no', 60], ["I'm in a meeting", 60], ['để sau', 60],
+    ] as const) { expect(minutes(words), words).toBe(n); expect(isBusy(words), words).toBe(true); expect(wantsIt(words), words).toBe(false) }
+  })
+  it('and a yes with a condition is a yes, a "not really" a no', () => {
+    for (const words of ['yes but make it short', 'I guess', 'only if it is quick', 'yeah, make it quick', 'one minute', 'nói nhanh thôi']) expect([wantsIt(words), isBusy(words)], words).toEqual([true, false])
+    for (const words of ['not really', 'I do not have time', "I don't have time right now", "I'd rather not"]) expect([wantsIt(words), isBusy(words)], words).toEqual([false, true])
+    for (const words of ['wait until Monday', 'the page is back', 'tell Docs to wait', 'is it ready', 'five new pages']) expect(isWait(words), words).toBe(false)
+  })
 })

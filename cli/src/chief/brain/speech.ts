@@ -376,6 +376,7 @@ export const SAID = {
   wait: { en: '[curious] Leave it for later?', vi: '[curious] Để sau nhé?' },
   underway: { en: '[calm] It is on its way.', vi: '[calm] Đang gửi rồi.' },
   settled: { en: '[happy] That one is settled.', vi: '[happy] Việc đó xong rồi.' },
+  sure: { en: '[calm] Sure.', vi: '[calm] Ừ nhé.' },
   busy: { en: '[calm] Okay, later.', vi: '[calm] Ừ, để sau nhé.' },
   welcome: { en: '[happy] Anytime.', vi: '[happy] Có gì đâu.' },
   worksOn: { en: 'It works on meanwhile.', vi: 'Trong lúc đó nó vẫn làm tiếp.' },

@@ -452,7 +452,14 @@ export function saidOf(words: string, names: string[]): string {
 }
 const AS_ONE = '(?:one|thing|question|decision|page|part|agent)', OF = '(?:for|on|about|with|as for|về|cho|còn|với)', A_THE = '(?:the|my|that|cái|con|vụ|bên|việc)'
 const IT_FIRST = new RegExp(`^\\s*(?:(?:and|ok|okay|so|then|now)[,\\s]+)*(${OF}\\s+)?((?:${A_THE}\\s+)?[^,:;.!?]{1,40}?)(?:(\\s+${AS_ONE})\\s*[,:;–-]?|\\s*[,:;–-])\\s+(\\S.*)$`, 'iu')
-const IT_LAST = new RegExp(`^(.*\\S)[,\\s]+(?:for|on|cho)\\s+((?:${A_THE}\\s+)?[^,:;.!?]{1,40}?)(\\s+${AS_ONE})?\\s*[.!]*$`, 'iu')
+const IT_LAST = new RegExp(`^(.*\\S)[,\\s]+(?:for|cho)\\s+((?:${A_THE}\\s+)?[^,:;.!?]{1,40}?)(\\s+${AS_ONE})?\\s*[.!]*$`, 'iu')
+/** [words] speak of what is asked: half at least of the things they name are in it, or, where they name none, what is to be done.
+ *  "Keep an eye on Site" has a word of "Keep it closed", and is about something else. */
+export function isAbout(words: string, asks: string): boolean {
+  const known = new Set(content(asks)), all = meant(words).filter((word) => content(word).length > 0), things = all.filter((word) => !BEGINS.has(word))
+  const has = (word: string): boolean => known.has(content(word)[0]!)
+  return things.length ? things.filter(has).length * 2 >= things.length : all.length > 0 && all.every(has)
+}
 /**
  * What they want of one that waits, where they name it first or last and apart: "the docs one, use topics", "the lamp, tonight",
  * "use dates for the guide". [isIt]: they said THE one, or speak of what is asked ([asks]: the question and its options), so it
@@ -464,7 +471,7 @@ export function saidOfIt(words: string, { topic, agent, asks }: { topic: string;
   const of = (clause: string, isOne: boolean, rest: string): { words: string; isIt: boolean } | undefined => {
     const own = content(clause)
     if (!own.length || !own.every((word) => names.has(word) || topics.has(word)) || !/\p{L}/u.test(rest)) return undefined
-    return { words: rest.trim(), isIt: isOne || shares(rest, asks) }
+    return { words: rest.trim(), isIt: isOne || isAbout(rest, asks) }
   }
   const first = IT_FIRST.exec(said), last = IT_LAST.exec(said)
   const isOne = (thing: string | undefined): boolean => thing !== undefined && !/agent/i.test(thing)

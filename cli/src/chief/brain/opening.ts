@@ -6,6 +6,7 @@
  */
 import { isHum, isNo, isYes, plain, type Tongue } from './heard.js'
 import { COUNTS } from './speech.js'
+import { timeIn } from './when.js'
 import { inWords, type Waits } from './picking.js'
 
 /** Others that open within this are told in the same opening. */
@@ -169,7 +170,7 @@ const GREETS = 'hi|hello|hey|yo|hiya|hey there|hi there|hello there|good (?:morn
 const YES_THEN = 'yes|yeah|yep|yup|ya|sure|ok|okay|oke|alright|all right|right|fine|good|m+ ?h+m+|m+|u+h+ ?h+u+h+|dạ|vâng|ừ+m*|ừa|ờ+|được|rồi'
 const GOES_ON = [
   'what(?: is it| s up| s that| is that| s it| s going on| s wrong| now| then| about(?: it)?| happened| have you got| do you (?:need|want|have)| did (?:they|it|he|she) do)?(?: this time)?', 'huh', 'hm+', 'about what', 'which one', 'go(?: on| ahead| for it)?', 'shoot', 'tell me(?: about it| more)?', 'talk(?: to me)?', 'speak(?: up)?', 'say it', 'hit me', 'spill(?: it)?', 'bring it(?: on)?', 'let s (?:hear it|go|do it|have it)', 'come on',
-  '(?:i m |i am |im |yes i m )?(?:(?:right |over |still )?here(?: now)?|back|listening|all ears|ready|free)', 'speaking', '(?:what s |whats |was)?sup|whats up|what are you up to', '(?:i do|i have|i ve got|i got|got)(?: (?:a|one) (?:minute|second|moment|sec|min))?', '(?:a|one) minute', '(?:now(?: s| is)? )?(?:is )?(?:a )?(?:good|fine)(?: time)?', 'now', '(?:make it |be |real |but )?quick(?:ly)?', 'why not', 'can i help(?: you)?', 'how can i help', 'is it (?:bad|urgent|important)', 'again', 'please',
+  '(?:i m |i am |im |yes i m )?(?:(?:right |over |still )?here(?: now)?|back|listening|all ears|ready|free)', 'speaking', '(?:what s |whats |was)?sup|whats up|what are you up to', '(?:i do|i have|i ve got|i got|got)(?: (?:a|one) (?:minute|second|moment|sec|min))?', '(?:a|one) minute', '(?:now(?: s| is)? )?(?:is )?(?:a )?(?:good|fine)(?: time)?', 'now', '(?:make it |be |real |but )?quick(?:ly)?', 'why not', '(?:but |just )?(?:make|keep) it (?:short|quick|brief|fast)', 'i (?:guess|suppose)(?: so)?', '(?:but )?(?:only )?if it(?: s| is) (?:quick|short|brief|important|urgent)', '(?:nói )?(?:nhanh|ngắn|lẹ)(?: (?:thôi|nhé|nha))*', 'can i help(?: you)?', 'how can i help', 'is it (?:bad|urgent|important)', 'again', 'please',
   '(?:có )?(?:gì|cái gì|chuyện gì|việc gì|vụ gì)(?: (?:đó|vậy|thế|đấy|nữa|hả|không|ta))*', 'về (?:cái gì|gì|chuyện gì|vụ gì)(?: (?:đó|vậy|thế))?', 'sao(?: (?:vậy|thế|đó|rồi))?', 'nói(?: (?:đi|nghe|luôn|lẹ|nhanh|coi|xem|thử|nào))*', 'kể(?: (?:đi|nghe|coi|xem))*', '(?:anh |tôi |mình |chị )?(?:đang )?nghe(?: (?:nè|đây|đi|nói))*', '(?:anh |tôi |mình |chị )?(?:đây|rảnh)(?: (?:nè|đây|mà))?', 'có(?: đây)?', 'hả|hở|hử', '(?:anh |tôi |mình |chị )?(?:về rồi|tới rồi|xong rồi)', 'nhé|nha|nè|ạ|vậy|thì|đi|luôn',
 ].join('|')
 /** They want to hear what Chief has begun to tell. */
@@ -177,11 +178,30 @@ const GO_ON = only(GREETS, YES_THEN, GOES_ON)
 const RIGHT_NOW = '(?: (?:right now|now|at the moment|today|just now|for now|then|lắm|rồi|quá|lúc này|bây giờ))*', SO = '(?:so |really |very |a bit |a little |kind of |kinda |pretty |too |still )*'
 const NOT_NOW = [
   `(?:maybe |perhaps |a bit |much )?later${RIGHT_NOW}`, `not (?:now|right now|today|yet|this minute)`, `(?:it s |this is |now s |now is )?(?:not a (?:good|great)|a bad|bad) (?:time|moment)${RIGHT_NOW}`, `(?:i m |i am |we re )?${SO}busy${RIGHT_NOW}`, `(?:i m |i am |we re )?(?:still )?(?:in|at) (?:a |the |my )?(?:meeting|call|lunch|dinner|class|middle of (?:something|it))${RIGHT_NOW}`, `(?:i m |i am |we re )?(?:on|having) (?:a |the |my )?(?:call|phone|lunch|dinner|break)${RIGHT_NOW}`,
-  `(?:i m |i am )?(?:driving|eating|sleeping|asleep|working|talking|cooking)${RIGHT_NOW}`, `(?:i )?(?:can t|cannot|can not)(?: talk| speak| listen)?${RIGHT_NOW}`, `(?:i (?:have|ve got|got) |i don t have |there s )?(?:no |any )?time${RIGHT_NOW}`, 'no|nope|nah|no no|no thanks|no thank you|sorry|i m sorry', '(?:some |an)?other time', '(?:come|try|ask|check|get) (?:me |back |again |back to me )*(?:later|tomorrow|tonight|in .{3,20})', 'remind me later', 'give me (?:a few|a couple of|\\d+|five|ten|fifteen|twenty|thirty) minutes',
+  `(?:i m |i am )?(?:driving|eating|sleeping|asleep|working|talking|cooking)${RIGHT_NOW}`, `(?:i )?(?:can t|cannot|can not)(?: talk| speak| listen)?${RIGHT_NOW}`, `(?:i (?:have|ve got|got) |i (?:don t|do not) (?:really )?have |there s )?(?:no |any |the )?time${RIGHT_NOW}`, 'not really(?: now)?|not at all|rather not|i d rather not', 'no|nope|nah|no no|no thanks|no thank you|sorry|i m sorry', '(?:some |an)?other time', '(?:come|try|ask|check|get) (?:me |back |again |back to me )*(?:later|tomorrow|tonight|in .{3,20})', 'remind me later', 'give me (?:a few|a couple of|\\d+|five|ten|fifteen|twenty|thirty) minutes',
   'in (?:an|half an|one|two|a few|\\d+|five|ten|fifteen|twenty|thirty) (?:hours?|minutes?)', '(?:after|before) (?:lunch|dinner|work|the meeting|this call|this)', 'tomorrow(?: morning| afternoon| evening)?|tonight|this (?:afternoon|evening)|on (?:monday|tuesday|wednesday|thursday|friday)', 'leave me alone|go away|(?:be )?quiet|shut up|sh+|stop(?: it| talking)?|not interested|please|but|i|let me finish(?: this)?',
   '(?:để |tí |chút |lát )?(?:sau|lát nữa|chút nữa|tí nữa|lát|tí)(?: (?:đi|nói))?', '(?:anh |tôi |mình |chị )?(?:đang |hơi |còn |vẫn )*bận(?: (?:lắm|rồi|quá|xíu|chút|việc))*', '(?:anh |tôi |mình |chị )?đang (?:họp|ăn(?: cơm)?|ngủ|lái xe|nghe điện thoại|nói chuyện|gọi điện|làm việc|dở tay|đi đường)(?: rồi)?', '(?:anh |tôi |mình |chị )?(?:không|chưa|hông|ko)(?: (?:rảnh|được|nói được|phải lúc này|phải bây giờ|nghe được))?', 'giờ|bây giờ|lúc này',
   'thôi(?: khỏi)?|khỏi(?: (?:cần|đi))?', '(?:để )?(?:mai|tối|tối nay|chiều|chiều nay|hôm khác|khi khác|lúc khác|bữa khác)(?: (?:đi|nói|tính|hẵng nói))*', 'im(?: (?:đi|lặng))?|đừng (?:làm phiền|nói)(?: nữa)?|trật tự', 'xin lỗi',
 ].join('|')
+const N_OF = '(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|\\d{1,2}|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)', SHORT_WHILE = '(?:sec|secs|second|seconds|moment|tick|bit)'
+/** They want a moment first. */
+const WAIT = [
+  `(?:just |only |give me |gimme |in )*(?:a|one|1|another|two) ${SHORT_WHILE}`, `(?:hold|hang) on(?: (?:a|one) (?:${SHORT_WHILE}|minute|min))?`, `wait(?: (?:up|for me|a (?:${SHORT_WHILE}|minute|min)))?`, 'just a (?:minute|min)', '(?:(?:i ll |i will |will |ll )(?:be )?(?:right |straight )?|be (?:right |straight )?|right |straight )(?:back|there|with you)(?: (?:in a (?:sec|second|moment|minute|bit)|soon|shortly))?', '(?:i m |i am )?back (?:in a (?:sec|second|moment|minute|bit)|soon|shortly)', 'brb', '(?:i m |i am )?(?:almost|nearly) (?:done|there|finished|ready)', 'let me (?:just )?finish(?: this)?(?: first)?', 'not (?:just )?yet', 'soon|shortly',
+  '(?:chờ|đợi|khoan)(?: (?:chút|tí|xíu|một chút|một tí|một xíu|anh|em|tôi|mình|chị|đã|nhé|nha))*', '(?:một |1 )?(?:chút|tí|xíu)(?: (?:thôi|nữa|nhé|nha))*', 'từ từ(?: (?:đã|nào))?', '(?:sắp|gần) xong(?: rồi)?', '(?:quay lại|ra|vô|vào) (?:liền|ngay)',
+].join('|')
+/** Or so many minutes. */
+const MINUTES = `(?:just |only |give me |gimme |in |after |maybe |about |like |around |cho anh |cho tôi |chờ |đợi )*(?:(?:${N_OF} (?:more |other )?(?:minutes?|mins?|hours?|phút|tiếng|giờ)|half an hour|nửa tiếng)(?: (?:nữa|please|more|then|đi|nhé|nha))*)`
+const WAITS = only(GREETS, YES_THEN, WAIT, MINUTES, 'please|nhé|nha|nè|ạ'), A_WAIT = only(WAIT), IN_MINUTES = only(MINUTES)
+/** To "Got a minute?": in a moment, or in so many minutes. "One minute" may be what they have, and is a yes. */
+export const isWait = (words: string): boolean => { const said = plain(words); return !/^(?:(?:yes|yeah|sure|ok|okay) )?(?:a|one) (?:minute|min)$/u.test(said) && WAITS.test(said) && said.split(' ').some((_, from, all) => all.slice(from).some((__, more) => { const part = all.slice(from, from + more + 1).join(' '); return (A_WAIT.test(part)) || IN_MINUTES.test(part) })) }
+/** "One second" is no more than this. */
+const MOMENT_MS = 2 * 60_000
+/** Until when they want none of Chief's own talks: their time where they name one, two minutes for "hold on", an hour for "later". */
+export function busyUntil(words: string, at: number): number {
+  const said = plain(words), some = new RegExp(`(?:${N_OF} (?:minutes?|mins?|hours?)|half an hour)(?= |$)`, 'u').exec(said.replace(/ (?:more|other)(?= )/gu, ''))?.[0], vài = new RegExp(`(?:${N_OF} (?:phút|tiếng|giờ)|nửa tiếng)(?= |$)`, 'u').exec(said)?.[0]
+  const time = (some === undefined ? undefined : timeIn(`in ${some}`, at)) ?? (vài === undefined ? undefined : timeIn(`${vài} nữa`, at)) ?? timeIn(words, at)
+  return time !== undefined && time > at ? time : at + (isWait(words) ? MOMENT_MS : BUSY_MS)
+}
 const PUTS_OFF = only(NOT_NOW), NOT_NOW_THEN = only(GREETS, YES_THEN, NOT_NOW, 'nhé|nha|nè|ạ|đi|đã|em|vậy')
 
 const HELLO = /^(?:(?:oh|well|ok|okay|à|ơ) )*(?:(?:hi|hey|hello|hallo|yo|hiya|howdy|morning|good (?:morning|afternoon|evening|day)|chief|chào|xin chào|alo|a lô|allo|ơi|dạ)(?: (?:hi|hey|hello|chief|there|again|you|em|anh|chị|bạn|ơi|nhé|nha))*)$/u
@@ -193,7 +213,7 @@ export const wantsIt = (words: string): boolean => isYes(words) || isHum(words) 
 /** Or not now. "He is in a meeting" and "is Shelf busy" are none: they would have silenced Chief for an hour. */
 export const isBusy = (words: string): boolean => {
   const said = plain(words)
-  if (isNo(words)) return true
+  if (isNo(words) || isWait(words)) return true
   // Something in it has to say so, and not only greet or agree.
   return NOT_NOW_THEN.test(said) && said.split(' ').some((_, from, all) => all.slice(from).some((__, more) => { const part = all.slice(from, from + more + 1).join(' '); return PUTS_OFF.test(part) && !SAYS_NOTHING.test(part) }))
 }
