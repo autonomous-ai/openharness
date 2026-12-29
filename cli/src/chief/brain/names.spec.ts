@@ -109,6 +109,14 @@ describe('an agent is found', () => {
     const twins = [agent('Desk'), agent('Desk', { machineName: 'Mac 2' })]
     expect(named(twins, 'tell the desk agent to stop')).toMatchObject({ one: [], either: [[{ agent: { id: twins[0].id } }, { agent: { id: twins[1].id } }]] })
   })
+  // A name nobody can pronounce is said letter by letter.
+  it('letter by letter, however long, and of no other letters', () => {
+    const some = [agent('asdf'), agent('kbsvc2'), agent('api'), agent('Docs')]
+    for (const [text, name] of [['how is A S D F', 'asdf'], ['tell K B S V C two to wait', 'kbsvc2'], ['what about the A.S.D.F.', 'asdf'], ['how is the A P I', 'api'], ['is K B S V C 2 done', 'kbsvc2']]) {
+      expect(named(some, text).one.map((one) => one.agent.name), text).toEqual([name])
+    }
+    for (const text of ['how is A S D', 'plan A or B', 'is it a b or c d f', 'tell me a b c']) expect(mentioned(some, text), text).toEqual([])
+  })
   it('never as another agent, by a word that only stands beside it', () => {
     const some = ['Thyme', 'Canvas', 'Brush', 'Steps', 'Van', 'Tasting', 'Gardener', 'Painter', 'Site planner', 'rampOS', 'Desk check', 'Check in'].map((name) => agent(name))
     for (const [text, name] of [['what is time doing now', 'Thyme'], ['what is crush doing now', 'Brush'], ['did rush pass the tests', 'Brush'], ['what is step doing now', 'Steps'], ['tell garden or to wait', 'Gardener'], ['tell ramp os to wait', 'rampOS'], ['is check in done', 'Check in']] as const) expect(mentioned(some, text)[0]?.agent.name, text).toBe(name)

@@ -318,12 +318,14 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   const windows = words.map(() => [] as Window[])
   const windowOf = (some: string[]): Window => ({ said: some.map(counted).join(''), heard: some.join(' '), isNobody: isNobody(some) })
   const windowAt = (from: number, length: number): Window => windows[from][length] ??= windowOf(words.slice(from, from + length))
+  /** So many letters are said one by one from there: "A S D F", as nobody can say asdf. */
+  const spelt = words.map((_, at) => { const end = words.findIndex((word, i) => i >= at && counted(word).length > 1); return (end < 0 ? words.length : end) - at })
   for (const agent of alive) {
     const name = names.get(agent.id)!
     for (const form of new Set([name.say, name.full])) {
       const whole = joined(form), its = tokens(form), size = its.length
       const takesIn = (word: string): boolean => BESIDE.has(word) && !its.includes(word)
-      for (let from = 0; from < words.length; from++) for (let length = 1; length <= Math.min(size + 2, words.length - from); length++) {
+      for (let from = 0; from < words.length; from++) for (let length = 1; length <= Math.min(Math.max(size + 2, spelt[from]), words.length - from); length++) {
         const { said, heard, isNobody } = windowAt(from, length)
         // A name of one word may be a word like any other: "do not touch it".
         if (said === whole) take(agent, heard, size > 1 || stands(from) || words[from + length] === 's' ? 1 : 0.7)
