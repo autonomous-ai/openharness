@@ -31,7 +31,7 @@ export function fakeCore(over: Overrides = {}): CoreApi {
       sync: vi.fn(),
       runtimeModels: vi.fn(async () => []),
       runtimeProfile: vi.fn(() => null),
-      setRuntime: vi.fn(),
+      setRuntime: vi.fn(async () => ({ ok: true as const })),
       fork: vi.fn(async () => ({ ok: false as const, error: 'UNSUPPORTED' })),
       create: vi.fn(async () => ({ ok: false as const, error: 'UNSUPPORTED' })),
       dsh: vi.fn(() => null),

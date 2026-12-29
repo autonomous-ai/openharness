@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -510,4 +510,29 @@ describe('a Claude Code started by hand on an account of its own, at boot (#5751
       detail: 'The computer this agent\'s account folder is on does not answer. It starts by itself once it does.' })
     expect(deps.relaunchOverrides).not.toHaveBeenCalled()
   })
+})
+
+describe('a harness whose row names a home on no list, at boot (#6416)', () => {
+  let root: string
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'restore-unlisted-home-'))
+    shell.environment = { HOME: join(root, 'home') }
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+  })
+  afterEach(() => { vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }) })
+
+  it.each([['claude', 'claudeHome', '.claude', 'projects'], ['codex', 'codexHome', '.codex', 'sessions']] as const)(
+    '%s: its launch says the home it is on from then on, with its conversation, or none for a fresh start', async (engine, field, folder, sessions) => {
+      const { deps, build } = setup(), mine = join(root, 'mine'), standard = join(root, 'home', folder, sessions), file = join('-work', 'conversation.jsonl')
+      mkdirSync(join(standard, '-work'), { recursive: true })
+      writeFileSync(join(standard, file), '{}\n')
+      mkdirSync(mine)
+      symlinkSync(standard, join(mine, sessions), 'junction')
+      const row = { ...entry, engine, [field]: mine, transcriptPath: join(mine, sessions, file), resumeOnly: true } as RegisteredSession, current = () => true
+      expect(await build(row, { resumeSessionId: 'conversation', current }))
+        .toMatchObject({ home: { home: null, transcriptPath: join(standard, file), resumeOnly: true } })
+      expect(await build(row, { current })).toMatchObject({ home: { home: null, transcriptPath: null, resumeOnly: true } })
+      expect(await build({ ...row, [field]: null, transcriptPath: join(standard, file) }, { resumeSessionId: 'conversation', current })).not.toHaveProperty('home')
+      expect(deps.launch).toHaveBeenCalledTimes(3)
+    })
 })

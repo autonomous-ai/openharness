@@ -27,6 +27,9 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
     let revision = 0, stopRevision = 0, cancelRevision = 0, failure: Error | undefined, cancelledAt = -Infinity
     /** The latest turn an Interrupt closed, by its opening as its transcript says it. */
     let interruptedAt = -Infinity
+    /** A Cancel of a store's turn, which has no byte to keep: each reading closes the turn it leaves open, as each
+     *  reading of a file closes the one open at a Cancel's byte, until a newer turn is open. */
+    let storeCancelled = false
     /** Its transcript was replaced, and is not read since: its turn may have ended with nobody told. */
     let back = false
     const boundaries: RecoveryBoundary[] = []
@@ -64,6 +67,7 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
         revision++
         if (reason !== 'cancel') { stop(); return }
         if (aboutHistory()) { resolve(); return }
+        if (!transcriptPath && isOtherEngine(session.engine)) { boundaries.length = 0; cancelRevision = revision; failure = undefined; storeCancelled = true; return }
         try {
           if (!transcriptPath) throw new Error('the native store has no file cancellation boundary')
           const boundary = recoveryBoundary(transcriptPath)
@@ -91,6 +95,7 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
       binding, handle, stop,
       ends(next: LiveState): void { if (next.turnOpen && (next.snapshot().openedAt ?? Infinity) <= interruptedAt) next.closeTurn('hook') },
       returned(): void { back = true },
+      storeCancel(newer: boolean): boolean { if (newer) storeCancelled = false; return storeCancelled },
       /** A turn open when its transcript was replaced, and not cancelled since: if it ended meanwhile, nobody was told. */
       untold: (): boolean => back && state.turnOpen,
       /** An Interrupt ended its turn, and its screens were told: a turn a reading leaves open is a newer one, untold. */
@@ -137,7 +142,7 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
         // The reading went past the interrupted turn: its own record ended it, or a newer turn is its last. One it closed as
         // abandoned has no record of its end, and the next reading with no hold would open it again.
         else if (!abandoned || (next?.snapshot().openedAt ?? -Infinity) > interruptedAt) interruptedAt = -Infinity
-        if (!boundaries.length && !stopRevision && cancelledAt === -Infinity && interruptedAt === -Infinity) pending.delete(id)
+        if (!boundaries.length && !stopRevision && cancelledAt === -Infinity && interruptedAt === -Infinity && !storeCancelled) pending.delete(id)
         if (next) normalizers.liveParsers.set(id, next)
         else normalizers.liveParsers.delete(id)
         return true

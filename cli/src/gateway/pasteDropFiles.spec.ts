@@ -15,6 +15,10 @@ const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0])
 const GIF = new TextEncoder().encode('GIF89a')
 const ID = '1b4e28ba-2fa1-41d2-883f-0016d3cca421'
 const PICTURE = 'picture-' + ID + '.png'
+/** Every printable ASCII sign but the dot, dash and underscore a name keeps. */
+const SIGNS = [...Array(0x7f - 0x21).keys()].map(i => String.fromCharCode(0x21 + i)).filter(c => !/[\w.-]/.test(c))
+/** A kept file's path in a message's words, quoted as a picture's path is. */
+const q = (path: string) => `'${path}'`
 
 // Drive the real disk up to the point where a write fails or the folder changes under a sweep.
 const during = vi.hoisted(() => ({
@@ -81,7 +85,7 @@ function put(name: string, hours: number, size = 1) {
 
 async function reserve(size = 1) {
   const reservation = await drops.reserve(size)
-  if (!reservation) throw new Error('expected room')
+  if (!reservation || reservation === 'unusable') throw new Error('expected room')
   return reservation
 }
 
@@ -113,7 +117,7 @@ describe('paths in a message', () => {
     expect(basename(first)).toMatch(/^picture-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.png$/)
     expect(basename(file)).toMatch(/^file-[0-9a-f]{8}-report\.pdf$/)
     const message = take('Fix it\n\n' + first + '\n' + file + '\n' + last)
-    expect(message.words).toBe('Fix it\n\n' + file)
+    expect(message.words).toBe('Fix it\n\n' + q(file))
     expect(message.pictures).toEqual([first, last])
     message.ended()
     expect([first, file, last].map(existsSync)).toEqual([true, true, true])
@@ -124,13 +128,17 @@ describe('paths in a message', () => {
   it.each([
     ['../..\\x\0\n\u2028.pdf', '.._.._x___.pdf'],
     ['   ', 'file'],
-    ['😀'.repeat(60) + '.jpeg', '😀'.repeat(48) + '.jpeg'],
+    ['😀'.repeat(60) + '.jpeg', '_'.repeat(60) + '.jpeg'],
     ['報'.repeat(80) + '.pdf', '報'.repeat(65) + '.pdf'],
-  ])('keeps the usable end of %j in one segment', async (name, expected) => {
+    ['Báo cáo Ba\u0301o (1).pdf', 'Báo cáo Ba\u0301o _1_.pdf'],
+    ...SIGNS.map(sign => [`a${sign}b.pdf`, 'a_b.pdf']),
+    ['x\u202Ey\uFE0F\u200B\u{E0041}.pdf', 'x_y___.pdf'],
+    ['_'.repeat(190) + '😀'.repeat(30) + '.pdf', '_'.repeat(196) + '.pdf'],
+  ])('keeps letters, digits, spaces, dots, dashes and underscores of a name, the usable end in one segment (%#)', async (name, expected) => {
     const path = await write('file', name)
     expect(dirname(path)).toBe(folder)
     expect(basename(path).slice('file-11111111-'.length)).toEqual(expected)
-    expect(take(path).words).toEqual(path)
+    expect(take(path).words).toEqual(q(path))
     expect(readFileSync(path)).toEqual(Buffer.from(ONE))
   })
 
@@ -164,7 +172,7 @@ describe('paths in a message', () => {
     const paths = Array.from({ length: 11 }, (_, i) => put('file-12345678-' + i, 23))
     expect(drops.takeKept(paths.join('\n'))).toBe('gone')
     const message = take(paths.slice(1).join('\n'))
-    expect(message.words).toBe(paths.slice(1).join('\n'))
+    expect(message.words).toBe(paths.slice(1).map(q).join('\n'))
     await vi.advanceTimersByTimeAsync(2 * HOUR)
     await drops.sweep()
     expect(paths.filter(existsSync)).toEqual(paths.slice(1))
@@ -224,7 +232,7 @@ describe('retention', () => {
     const guest = put('guest-12345678-old.pdf', 25, LIMIT)
     await drops.sweep()
     expect([bare, guest].map(existsSync)).toEqual([true, true])
-    const all = await drops.reserve(LIMIT)
+    const all = await drops.reserve(LIMIT) as DropReservation | null
     expect(all).not.toBeNull()
     all!.release()
     expect([bare, guest].map(existsSync)).toEqual([true, true])
@@ -273,13 +281,13 @@ describe('retention', () => {
     drops = new PasteDrops(data)
     await drops.sweep()
     expect(await drops.reserve(LIMIT)).toBeNull()
-    expect(take(picture + '\n' + file)).toMatchObject({ words: file, pictures: [picture] })
+    expect(take(picture + '\n' + file)).toMatchObject({ words: q(file), pictures: [picture] })
   })
 })
 
 describe('room for an upload', () => {
   it('counts concurrent reservations, releasing each only once', async () => {
-    const requests = await Promise.all([drops.reserve(LIMIT), drops.reserve(1), drops.reserve(1)])
+    const requests = await Promise.all([drops.reserve(LIMIT), drops.reserve(1), drops.reserve(1)]) as Array<DropReservation | null>
     expect(requests.map(Boolean)).toEqual([true, false, false])
     requests[0]!.release()
     requests[0]!.release()
@@ -400,7 +408,7 @@ describe('containment', () => {
     symlinkSync(outside, folder, 'dir')
     expect(drops.takeKept(path)).toBe('gone')
     await drops.sweep()
-    expect(await drops.reserve(1)).toBeNull()
+    expect(await drops.reserve(1)).toBe('unusable')
     await expect(slot.write('picture', PNG)).rejects.toThrow()
     expect(readdirSync(outside)).toEqual([PICTURE])
   })
@@ -430,7 +438,7 @@ describe('containment', () => {
     drops.close()
     drops = new PasteDrops(linked)
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect(await drops.reserve(1)).toBeNull()
+    expect(await drops.reserve(1)).toBe('unusable')
     expect(readdirSync(outside)).toEqual([])
   })
 
@@ -476,9 +484,9 @@ describe('names on Windows', () => {
     const store = new WindowsDrops(data)
     try {
       for (const [sent, kept] of [['report .', 'report'], ['report. . ', 'report'], ['a?.', 'a_'], ['notes.txt .', 'notes.txt'], ['. .', 'file']]) {
-        const path = await (await store.reserve(1))!.write('file', ONE, sent)
+        const path = await (await store.reserve(1) as DropReservation).write('file', ONE, sent)
         expect(basename(path).replace(/^file-[0-9a-f]{8}-/, '')).toBe(kept)
-        expect(store.takeKept(path)).toMatchObject({ words: path, pictures: [] })
+        expect(store.takeKept(path)).toMatchObject({ words: q(path), pictures: [] })
       }
     } finally {
       store.close()

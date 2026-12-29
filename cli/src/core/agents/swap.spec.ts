@@ -168,7 +168,9 @@ describe('the pane-process swap', () => {
       const native = { token: 'prepared-native' } as NativeLaunch
       await swap.paneSwapDeps(session(), place(), { native, env: { GRID: '1' } }).respawn(['claude'])
       expect(tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, expect.objectContaining({
-        command: ['claude'], env: { GRID: '1', CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1', [NATIVE_LAUNCH_MARKER]: 'prepared-native' },
+        command: ['claude'], env: expect.objectContaining({ GRID: '1', CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1', [NATIVE_LAUNCH_MARKER]: 'prepared-native',
+          // What the pane adds stays beside them: a switch left it out, and the agent lost grid's folder on PATH.
+          GRID_NO_UPDATE_CHECK: '1' }),
       }))
       // In the agent's folder, which no launch script enters there, and the pane a shell after the engine.
       expect(tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, expect.objectContaining({ cwd: '/work',

@@ -1,10 +1,10 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
 import { KeptUploads } from './keptUploads.js'
-import { PasteDrops } from './pasteDropFiles.js'
+import { PasteDrops, type DropReservation } from './pasteDropFiles.js'
 
 const LIMIT = 500 * 1024 * 1024
 const CHUNK = 256 * 1024
@@ -48,7 +48,7 @@ const last = () => sent.at(-1)!.payload
 
 /** The store holds nothing reserved: all its room but the [kept] bytes on disk can be reserved, and not a byte more. */
 async function nothingReserved(kept = 0) {
-  const all = await drops.reserve(LIMIT - kept)
+  const all = await drops.reserve(LIMIT - kept) as DropReservation | null
   expect(all).not.toBeNull()
   expect(await drops.reserve(1)).toBeNull()
   all!.release()
@@ -102,8 +102,23 @@ describe('a keep upload\'s begin', () => {
     await nothingReserved()
   })
 
+  it('with a store that can\'t be used is refused PASTE_DROPS_UNUSABLE in its own words, not as full', async () => {
+    const outside = join(data, 'outside')
+    mkdirSync(outside)
+    const linked = join(data, 'linked')
+    symlinkSync(outside, linked, 'dir')
+    drops.close()
+    drops = uploads.store = new PasteDrops(linked)
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await begin(keepBegin())
+    expect(last()).toEqual({ streamId: STREAM, accepted: false, code: 'PASTE_DROPS_UNUSABLE', reason: "The computer couldn't keep this picture." })
+    await begin(keepBegin({ uploadKind: 'file', filename: 'a.pdf' }))
+    expect(last()).toEqual({ streamId: STREAM, accepted: false, code: 'PASTE_DROPS_UNUSABLE', reason: "The computer couldn't keep this file." })
+    expect(readdirSync(outside)).toEqual([])
+  })
+
   it('with no room in the store is refused PASTE_DROPS_FULL before any bytes', async () => {
-    const all = await drops.reserve(LIMIT)
+    const all = await drops.reserve(LIMIT) as DropReservation | null
     await begin(keepBegin())
     expect(last()).toEqual({ streamId: STREAM, accepted: false, code: 'PASTE_DROPS_FULL', reason: 'No room on the computer for this picture.' })
     expect(uploads.chunk(CONN, chunk(PNG))).toBe(false)

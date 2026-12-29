@@ -375,7 +375,8 @@ describe('the core\'s doors, across the link', () => {
     expect(await api.account.machines()).toEqual({ status: 200, body: { data: { machines: [] } } })
     f.answer('machines', { body: 'broken' })
     expect(await api.account.machines()).toEqual({ status: 502, body: {} })
-    api.agents.setRuntime('a1', 'opus', 'high')
+    f.answer('setRuntime', { ok: false, error: 'BUSY' })
+    expect(await api.agents.setRuntime('a1', 'opus', 'high')).toEqual({ ok: false, error: 'BUSY' })
     api.turns.send('a1', 'hello')
     api.questions.answer('a1', 'r1', { q: 'Coffee' })
     api.clients.sendLocal({ type: 'dial_focus', payload: {} })
@@ -386,7 +387,6 @@ describe('the core\'s doors, across the link', () => {
     api.clients.windows({ type: 'orchestrator_changed', payload: {} })
     expect(api.daemon.port).toBe(0)
     expect(f.notices).toEqual([
-      ['setRuntime', { agentId: 'a1', model: 'opus', effort: 'high' }],
       ['turn', { agentId: 'a1', text: 'hello' }],
       ['answer', { agentId: 'a1', requestId: 'r1', answers: { q: 'Coffee' } }],
       ['sendLocal', { frame: { type: 'dial_focus', payload: {} } }],
@@ -402,7 +402,7 @@ describe('the core\'s doors, across the link', () => {
     api.turns.send('a1', 'lost')
     expect(await api.turns.stop('a1', 'device')).toBe(false)
     expect(api.clients.sendToWindow('w1', { type: 'dial_form', payload: {} })).toBe(false)
-    expect(f.notices).toHaveLength(7)
+    expect(f.notices).toHaveLength(6)
   })
 
   // A dial says hello before its process is connected to a core that just started (2026-10-09, a user's

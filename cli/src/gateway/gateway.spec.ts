@@ -22,18 +22,28 @@ import type { DeviceLogTrustOutcome } from '../lib/e2ee/deviceLogSyncer.js'
 import { unknownHelloReader, unpairedHandler } from './start.js'
 import { StateFileUnreadable } from '../lib/secureState.js'
 import { RelayGateway, UI_GATED_EVENTS, UI_QUIET_MS, UI_SNAPSHOT_MAX_MS } from './gateway.js'
-import { PasteDrops } from './pasteDropFiles.js'
+import { PasteDrops, type DropReservation } from './pasteDropFiles.js'
 import { env } from '../config/env.js'
 
 /** The machine the sessions are bound to: every hello and welcome is signed over it. */
 const MACHINE = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
 
-// The systems that keep files, which the specs that keep set to this one: none is listed yet (keptMessages.ts `KEEPS_ON`).
-const keeps = vi.hoisted(() => ({ on: [] as string[] }))
+// The systems that keep files, which the specs that keep set (keptMessages.ts `KEEPS_ON`), and the kernel `os.release()`
+// says while one is set: WSL is known by its variable or its kernel (osClipboard.ts `isWsl`), whatever machine runs these.
+const keeps = vi.hoisted(() => ({ on: [] as string[], kernel: undefined as string | undefined }))
 vi.mock('./keptMessages.js', async (original) => ({ ...await original<typeof import('./keptMessages.js')>(), KEEPS_ON: keeps.on }))
-const keepHere = () => { keeps.on.splice(0, keeps.on.length, process.platform) }
+vi.mock('node:os', async (original) => {
+  const os = await original<typeof import('node:os')>()
+  return { ...os, release: () => keeps.kernel ?? os.release() }
+})
+/** This system keeps, and is never taken for WSL, even where these run under it. */
+const keepHere = () => {
+  keeps.on.splice(0, keeps.on.length, process.platform)
+  keeps.kernel = '6.8.0-45-generic'
+  vi.stubEnv('WSL_DISTRO_NAME', '')
+}
 
-afterEach(() => { vi.restoreAllMocks(); keeps.on.length = 0 })
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); keeps.on.length = 0; keeps.kernel = undefined })
 
 it('passes only lifecycle scalars to product reporting and keeps relaying if reporting fails', async () => {
   const socket = relaySocket(MACHINE)
@@ -817,6 +827,16 @@ describe('a client\'s terminal bytes, on their way to the core', () => {
     await socket.stop()
   })
 
+  it('a new session on the connection takes with it what its link would send again', async () => {
+    const socket = relaySocket(MACHINE)
+    await pairedClient(socket, 'phone-1')
+    const p2p = (gatewayOf(socket) as unknown as { terminalP2p: { forgetSent(connId: string): void } }).terminalP2p
+    const forget = vi.spyOn(p2p, 'forgetSent')
+    await pairedClient(socket, 'phone-1')
+    expect(forget.mock.calls).toEqual([['phone-1']])
+    await socket.stop()
+  })
+
   it('reach the core while the client\'s requests wait at the gate, and are opened under the session they were sealed for', async () => {
     // A hello that replaces the session, still waiting in line, must not leave the bytes sealed under the
     // old one unopenable.
@@ -1073,7 +1093,7 @@ describe('a phone\'s keep upload, taken by the gateway', () => {
     const bytes = (clear: TerminalBinaryClear) =>
       (gateway as unknown as { enqueueTerminalBinary(connId: string, raw: Uint8Array): void }).enqueueTerminalBinary('phone-1', phone.sealBinary(clear))
     const roomFree = async () => {
-      const all = await drops.reserve(LIMIT)
+      const all = await drops.reserve(LIMIT) as DropReservation | null
       expect(all).not.toBeNull()
       all!.release()
     }
@@ -1166,7 +1186,7 @@ describe('a phone\'s message that names kept files, checked by the gateway', () 
 
   async function keep(drops: PasteDrops, kind: 'picture' | 'file', bytes: Uint8Array, name?: string): Promise<string> {
     const reservation = await drops.reserve(bytes.byteLength)
-    return reservation!.write(kind, bytes, name)
+    return (reservation as DropReservation).write(kind, bytes, name)
   }
 
   /** A client, a store with two pictures and a file kept, and what the core, the client and the counts hear. */
@@ -1199,7 +1219,7 @@ describe('a phone\'s message that names kept files, checked by the gateway', () 
   it('from the owner\'s phone reaches the core as its words and file path, with its two pictures checked', async () => {
     const t = await withKept()
     await t.send({ agentId: 'a1', messageId: MESSAGE, engine: 'codex', content: ['look', ...t.paths].join('\n') })
-    expect(t.toCore()).toEqual([{ agentId: 'a1', messageId: MESSAGE, engine: 'codex', content: `look\n${t.paths[2]}`, pictures: [t.paths[0], t.paths[1]] }])
+    expect(t.toCore()).toEqual([{ agentId: 'a1', messageId: MESSAGE, engine: 'codex', content: `look\n'${t.paths[2]}'`, pictures: [t.paths[0], t.paths[1]] }])
     expect(t.heard()).toEqual([])
     await t.done()
   })
@@ -1300,7 +1320,7 @@ describe('a phone\'s message that names kept files, checked by the gateway', () 
     await next.done()
   })
 
-  it('counts each keep upload once: a picture by its kind, a file, and a full store', async () => {
+  it('counts each keep upload once: a picture by its kind, a file, a full store and one that can\'t be used', async () => {
     const t = await withKept()
     const send = (t.gateway as unknown as { keptUploads: { send(connId: string, type: string, payload: Frame): void } }).keptUploads.send
     send('phone-1', 'terminal_paste_file_result', { streamId: 's', path: t.paths[0] })
@@ -1308,8 +1328,9 @@ describe('a phone\'s message that names kept files, checked by the gateway', () 
     send('phone-1', 'terminal_paste_file_result', { streamId: 's', path: t.paths[2] })
     send('phone-1', 'terminal_paste_file_result', { streamId: 's', code: 'KEEP_KIND' })
     send('phone-1', 'terminal_chunked_upload_begin_result', { streamId: 's', accepted: false, code: 'PASTE_DROPS_FULL', reason: 'No room on the computer for this picture.' })
+    send('phone-1', 'terminal_chunked_upload_begin_result', { streamId: 's', accepted: false, code: 'PASTE_DROPS_UNUSABLE', reason: "The computer couldn't keep this picture." })
     send('phone-1', 'terminal_chunked_upload_begin_result', { streamId: 's', accepted: true })
-    expect(t.counts()).toEqual(['paste_drops_kept_png', 'paste_drops_kept_jpeg', 'paste_drops_kept_file', 'paste_drops_refused_full'])
+    expect(t.counts()).toEqual(['paste_drops_kept_png', 'paste_drops_kept_jpeg', 'paste_drops_kept_file', 'paste_drops_refused_full', 'paste_drops_refused_unusable'])
     await t.done()
   })
 
@@ -1388,7 +1409,7 @@ describe('a system not listed to keep files', () => {
     const gateway = gatewayOf(socket)
     const drops = new PasteDrops(data)
     gateway.keepFiles(drops)
-    const kept = await (await drops.reserve(PNG.byteLength))!.write('picture', PNG)
+    const kept = await (await drops.reserve(PNG.byteLength) as DropReservation).write('picture', PNG)
     const phone = await pairedClient(socket, 'phone-1', { kind: 'viewer' })
     gateway.terminal('phone-1', 'terminal_ready', { streamId: STREAM })
     const coreFrames = vi.spyOn(socket.fromGateway, 'frame').mockImplementation(async () => {})
@@ -1401,5 +1422,67 @@ describe('a system not listed to keep files', () => {
     expect(coreFrames.mock.calls.map(([, frame]) => (frame as Frame).payload)).toEqual([{ agentId: 'a1', messageId: MESSAGE, content }])
     drops.close()
     await socket.stop()
+  })
+})
+
+describe('a Linux computer, which keeps files, and WSL, which does not', () => {
+  const STREAM = '00000000-0000-4000-8000-00000000000b'
+  const PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!
+  let data: string
+  beforeEach(() => {
+    data = mkdtempSync(join(tmpdir(), 'gateway-linux-'))
+    keepHere()
+    keeps.on.splice(0, keeps.on.length, 'linux')
+    Object.defineProperty(process, 'platform', { ...PLATFORM, value: 'linux' })
+  })
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', PLATFORM)
+    rmSync(data, { recursive: true, force: true })
+  })
+
+  /** What a client paired as [peer] is answered, on a gateway given a store: its capabilities, then a keep begin. */
+  async function answers(peer: Parameters<typeof pairedClient>[2]) {
+    const socket = relaySocket(MACHINE)
+    const gateway = gatewayOf(socket)
+    const drops = new PasteDrops(data)
+    gateway.keepFiles(drops)
+    const phone = await pairedClient(socket, 'phone-1', peer)
+    gateway.terminal('phone-1', 'terminal_ready', { streamId: STREAM })
+    const link = vi.spyOn(upstreamOf(socket) as unknown as { sendBestEffort(msg: unknown): boolean }, 'sendBestEffort')
+    const last = () => phone.open((link.mock.calls.at(-1)![0] as { frame: Frame }).frame) as Frame
+    gateway.terminal('phone-1', 'terminal_capabilities_result', { requestId: 'r', features: { keyframe: true } })
+    const capabilities = last()
+    await dispatchDown(socket, phone.seal('terminal_chunked_upload_begin', { streamId: STREAM, uploadKind: 'image', totalBytes: 10, keep: true }), 'phone-1')
+    const begin = last()
+    drops.close()
+    await socket.stop()
+    return { capabilities, begin }
+  }
+
+  it('tells the owner\'s phone keepFiles on Linux, and takes its keep begin', async () => {
+    const { capabilities, begin } = await answers({ kind: 'viewer' })
+    expect(capabilities).toEqual({ requestId: 'r', features: { keyframe: true, keepFiles: ['png', 'jpeg'] } })
+    expect(begin).toMatchObject({ streamId: STREAM, accepted: true })
+  })
+
+  it.each([
+    ['a guest', { kind: 'viewer' as const, shared: true, sharedWith: 'kim@example.com' }],
+    ['another of the owner\'s computers', { machineId: 'machine-2' }],
+    ['a key paired with no kind', {}],
+  ])('tells %s nothing on Linux, and refuses its keep begin', async (_, peer) => {
+    const { capabilities, begin } = await answers(peer)
+    expect(capabilities).toEqual({ requestId: 'r', features: { keyframe: true } })
+    expect(begin).toMatchObject({ streamId: STREAM, accepted: false, code: 'KEEP_REFUSED' })
+  })
+
+  it.each([
+    ['by its variable', 'Ubuntu', '6.8.0-45-generic'],
+    ['by its kernel', '', '5.15.167.4-microsoft-standard-WSL2'],
+  ])('tells the owner\'s phone nothing on WSL known %s, and refuses its keep begin', async (_, distro, kernel) => {
+    vi.stubEnv('WSL_DISTRO_NAME', distro)
+    keeps.kernel = kernel
+    const { capabilities, begin } = await answers({ kind: 'viewer' })
+    expect(capabilities).toEqual({ requestId: 'r', features: { keyframe: true } })
+    expect(begin).toMatchObject({ streamId: STREAM, accepted: false, code: 'KEEP_REFUSED' })
   })
 })

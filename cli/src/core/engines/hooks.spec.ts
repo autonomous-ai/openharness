@@ -7,7 +7,8 @@ import { processRows } from '../../lib/terminalAgentDiscovery.js'
 import { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
 import { terminalRouteKey } from '../../lib/terminalRuntime.js'
 import { confirmHomes, recoverEngineHomes } from '../../lib/engineHomes.js'
-import { createEngineHooks, installEngineHooks, installOpencodePluginBeforeSpawn, PROCESS_RECORD_WAIT_MS, type EngineHookDeps } from './hooks.js'
+import { createEngineHooks, installEngineHooks, installOpencodePluginBeforeSpawn, PROCESS_RECORD_WAIT_MS, PROCESS_TABLE_WAITERS_MAX,
+  type EngineHookDeps } from './hooks.js'
 import { loadEngine } from '../../engines/inProcess.js'
 import { createPaneOperations } from '../agents/paneOperations.js'
 import { missingHookScript } from '../../engines/kit/notifyHooks.js'
@@ -211,16 +212,6 @@ describe('which agent a hook belongs to', () => {
     expect(console.log).not.toHaveBeenCalled()
   })
 
-  it('none when the table read again for a missing caller cannot be read', async () => {
-    vi.mocked(processRows).mockResolvedValueOnce(tree([100, 1]) as never).mockResolvedValueOnce(null)
-    expect(await setup({ '%1': agent('a1', 100) }).hooks.resolveHookAgent({ engine: 'claude', runtimeHints: [hint('%1')], callerPid: 300 })).toBeNull()
-  })
-
-  it('none when the process table cannot be read', async () => {
-    vi.mocked(processRows).mockResolvedValueOnce(null)
-    expect(await setup({ '%1': agent('a1', 100) }).hooks.resolveHookAgent({ engine: 'claude', runtimeHints: [hint('%1')], callerPid: 300 })).toBeNull()
-  })
-
   it('a Cursor agent on the pane alone, saying the caller is outside its process tree', async () => {
     const c1 = { ...agent('cursor-1'), engine: 'cursor' } as RegisteredSession
     vi.mocked(processRows).mockResolvedValueOnce(tree([300, 1]) as never)
@@ -228,7 +219,7 @@ describe('which agent a hook belongs to', () => {
     expect(console.log).toHaveBeenCalledWith('[hooks] cursor hook accepted on runtime evidence alone · agent=cursor-1 · caller=300 is outside that engine\'s process tree')
   })
 
-  it.each(['committed', 'removed', 'failed', 'unreadable', 'no acknowledgement'] as const)(
+  it.each(['committed', 'removed', 'failed', 'unreadable once', 'no acknowledgement'] as const)(
     'Cursor admission waits only for the pane commit, then rechecks the current row: %s', async outcome => {
       const operations = createPaneOperations()
       const c1 = { ...agent('cursor-1'), engine: 'cursor' } as RegisteredSession
@@ -238,7 +229,8 @@ describe('which agent a hook belongs to', () => {
         await new Promise<void>(done => { commit = done })
         if (outcome === 'failed') throw new Error('pane uncertain')
         if (outcome === 'removed') delete onPane['%1']
-        if (outcome === 'unreadable') vi.mocked(processRows).mockResolvedValue(null)
+        // Read again after one paced pause (250 ms on the real clock), the table is there.
+        if (outcome === 'unreadable once') vi.mocked(processRows).mockResolvedValueOnce(null)
       })
       const finished = work.catch(() => {})
       vi.mocked(processRows).mockResolvedValue(tree([300, 1]) as never)
@@ -253,7 +245,7 @@ describe('which agent a hook belongs to', () => {
       expect(admitted).not.toHaveBeenCalled()
       commit()
       await finished
-      expect(await resolution).toEqual(['committed', 'no acknowledgement'].includes(outcome) ? c1 : null)
+      expect(await resolution).toEqual(['committed', 'unreadable once', 'no acknowledgement'].includes(outcome) ? c1 : null)
       vi.mocked(processRows).mockReset().mockResolvedValue([])
     },
   )
@@ -291,30 +283,6 @@ describe('which agent a hook belongs to', () => {
       { pid: 500, parentPid: 23704, startMarker: 'm', args: 'cmd.exe /c node notify.mjs --engine hermes' },
     ]
     const hermes = (agentId: string, pid?: number) => ({ ...agent(agentId, pid), engine: 'hermes' }) as unknown as RegisteredSession
-
-    it('is told apart from one a pane\'s own Hermes ran', async () => {
-      const { hooks } = setup()
-      vi.mocked(processRows).mockResolvedValueOnce(gatewayTree() as never)
-      expect(await hooks.hookViaSharedProcess({ engine: 'hermes', callerPid: 500 })).toBe(true)
-      vi.mocked(processRows).mockResolvedValueOnce([{ pid: 500, parentPid: 24240, startMarker: 'm', args: 'node notify.mjs' }, gatewayTree()[0]] as never)
-      expect(await hooks.hookViaSharedProcess({ engine: 'hermes', callerPid: 500 })).toBe(false)
-      expect(await hooks.hookViaSharedProcess({ engine: 'claude', callerPid: 500 })).toBe(false)
-    })
-
-    it('is one when the caller named is the gateway itself, as a Linux hook names it past its shell', async () => {
-      vi.mocked(processRows).mockResolvedValueOnce(gatewayTree().slice(0, 2) as never)
-      expect(await setup().hooks.hookViaSharedProcess({ engine: 'hermes', callerPid: 23704 })).toBe(true)
-    })
-
-    it('is not one when nothing says so: no table, a chain that ends, or one that loops', async () => {
-      const { hooks } = setup()
-      vi.mocked(processRows).mockResolvedValueOnce(null as never)
-      expect(await hooks.hookViaSharedProcess({ engine: 'hermes', callerPid: 500 })).toBe(false)
-      vi.mocked(processRows).mockResolvedValueOnce([{ pid: 500, parentPid: 0, startMarker: 'm', args: 'node notify.mjs' }] as never)
-      expect(await hooks.hookViaSharedProcess({ engine: 'hermes', callerPid: 500 })).toBe(false)
-      vi.mocked(processRows).mockResolvedValueOnce(tree([500, 600], [600, 500]) as never)
-      expect(await hooks.hookViaSharedProcess({ engine: 'hermes', callerPid: 500 })).toBe(false)
-    })
 
     it('says it came by its session\'s pane when nothing is there to take it', async () => {
       const { hooks } = setup({})
@@ -369,7 +337,7 @@ describe('which agent a hook belongs to', () => {
     const newEngine = () => tree([300, 200], [200, 1])
     /** Asks, and says when the hook has started waiting: once it has been answered with `onWait`. */
     const ask = (hooks: ReturnType<typeof setup>['hooks'], panes = ['%1'], onWait?: () => void) => {
-      let answer: RegisteredSession | null | undefined
+      let answer: Awaited<ReturnType<typeof hooks.resolveHookAgent>> | undefined
       let waited = false
       const asked = hooks.resolveHookAgent({ engine: 'claude', runtimeHints: panes.map(hint), callerPid: 300, onWait: () => { waited = true; onWait?.() } })
         .then((agent) => { answer = agent })
@@ -467,7 +435,7 @@ describe('which agent a hook belongs to', () => {
       expect(readDuringPass).toBe(1)
     })
 
-    it('none when what is recorded is a process it does not come from, or the table cannot be read again', async () => {
+    it('none when what is recorded is a process it does not come from', async () => {
       const onPane: Record<string, RegisteredSession> = { '%1': agent('a1') }
       vi.mocked(processRows).mockResolvedValue(newEngine() as never)
       const other = ask(setup(onPane).hooks)
@@ -477,15 +445,6 @@ describe('which agent a hook belongs to', () => {
       expect(other.answer()).toBeNull()
       expect(console.log).toHaveBeenLastCalledWith('[hooks] unmatched claude hook · hints=tmux:%1 · resolvedRuntimes=1 · agentsOnRuntime=1'
         + ' · callerPid=300 · caller is not a descendant of that engine process')
-
-      vi.mocked(processRows).mockReset()
-      const pane: Record<string, RegisteredSession> = { '%1': agent('a1') }
-      vi.mocked(processRows).mockResolvedValueOnce(newEngine() as never).mockResolvedValueOnce(null)
-      const unreadable = ask(setup(pane).hooks)
-      await unreadable.waiting()
-      pane['%1'] = agent('a1', 200)
-      await unreadable.asked
-      expect(unreadable.answer()).toBeNull()
     })
 
     it('waits no longer than its bound for a record that does not come', async () => {
@@ -522,6 +481,262 @@ describe('which agent a hook belongs to', () => {
       } finally {
         vi.useRealTimers()
       }
+    })
+  })
+
+  // A `ps` that fails (past its 3 s on a busy computer) is "could not look", not "no agent of this caller": refused as
+  // none, a finished agent's Stop was dropped and its turn stayed Working on every screen (#6395).
+  describe('a hook while the process table cannot be read', () => {
+    beforeEach(() => { vi.useFakeTimers(); vi.spyOn(console, 'warn').mockImplementation(() => {}) })
+    afterEach(() => { vi.useRealTimers(); vi.mocked(processRows).mockReset() })
+    const claude = (hooks: ReturnType<typeof setup>['hooks'], over: Partial<Parameters<typeof hooks.resolveHookAgent>[0]> = {}) =>
+      hooks.resolveHookAgent({ engine: 'claude', runtimeHints: [hint('%1')], callerPid: 300, ...over })
+
+    it('waits for a table it could not read, reads it again, and matches the caller as at once', async () => {
+      const a1 = agent('a1', 100)
+      vi.mocked(processRows).mockResolvedValueOnce(null).mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(tree([300, 200], [200, 100], [100, 1]) as never)
+      const onWait = vi.fn(), onTableWait = vi.fn()
+      const answer = claude(setup({ '%1': a1 }).hooks, { onWait, onTableWait })
+      await vi.advanceTimersByTimeAsync(500)
+      expect(await answer).toEqual(a1)
+      expect(onTableWait).toHaveBeenCalledOnce()
+      expect(onWait).not.toHaveBeenCalled()
+      expect(processRows).toHaveBeenCalledTimes(3)
+      expect(console.log).toHaveBeenCalledWith('[hooks] claude hook: process table read after 500 ms · 3 reads')
+    })
+
+    it('is refused as unread, not as no agent, once 20 s pass with no table, said once a minute', async () => {
+      vi.mocked(processRows).mockResolvedValue(null)
+      const { hooks } = setup({ '%1': agent('a1', 100) })
+      const first = claude(hooks)
+      await vi.advanceTimersByTimeAsync(PROCESS_RECORD_WAIT_MS)
+      expect(await first).toBe('unread')
+      const reads = vi.mocked(processRows).mock.calls.length
+      expect(console.warn).toHaveBeenCalledExactlyOnceWith(`[hooks] claude hook refused · process table unread for 20 s · read ${reads} times`)
+      const second = claude(hooks)
+      await vi.advanceTimersByTimeAsync(PROCESS_RECORD_WAIT_MS)
+      expect(await second).toBe('unread')
+      expect(console.warn).toHaveBeenCalledOnce()
+    })
+
+    it('reads the table at most once each 250 ms however many hooks wait, and holds up none of them', async () => {
+      const onPane: Record<string, RegisteredSession> = {}
+      const pairs: Array<[number, number]> = []
+      for (let i = 0; i < 50; i++) {
+        onPane[`%${i}`] = agent(`a${i}`, 1_000 + i)
+        pairs.push([2_000 + i, 1_000 + i], [1_000 + i, 1])
+      }
+      let readable = false
+      vi.mocked(processRows).mockImplementation(async () => (readable ? tree(...pairs) : null) as never)
+      const { hooks } = setup(onPane)
+      const answers = Array.from({ length: 50 }, (_, i) =>
+        hooks.resolveHookAgent({ engine: 'claude', runtimeHints: [hint(`%${i}`)], callerPid: 2_000 + i }))
+      await vi.advanceTimersByTimeAsync(1_999)
+      readable = true
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await Promise.all(answers)).toEqual(Array.from({ length: 50 }, (_, i) => onPane[`%${i}`]))
+      expect(vi.mocked(processRows).mock.calls.length).toBeLessThanOrEqual(1 + 2_000 / 250 + 1)
+    })
+
+    it('waits after a read as long as that read took', async () => {
+      const began = performance.now()
+      const starts: number[] = []
+      vi.mocked(processRows).mockImplementation(() => {
+        starts.push(performance.now() - began)
+        return new Promise(resolve => setTimeout(() => resolve(null), 1_000))
+      })
+      const answer = claude(setup({ '%1': agent('a1', 100) }).hooks)
+      await vi.advanceTimersByTimeAsync(1_999)
+      expect(starts).toEqual([0])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(starts).toEqual([0, 2_000])
+      await vi.advanceTimersByTimeAsync(PROCESS_RECORD_WAIT_MS + 2_000)
+      expect(await answer).toBe('unread')
+    })
+
+    /** When the hook first waited for a table, and when its answer came: what the 20 s bound is held to. */
+    const timed = (hooks: ReturnType<typeof setup>['hooks'], over: Partial<Parameters<typeof hooks.resolveHookAgent>[0]> = {}) => {
+      const at = { waited: NaN, answered: NaN }
+      const answer = claude(hooks, { ...over, onTableWait: () => { at.waited = performance.now() } })
+        .then(value => { at.answered = performance.now(); return value })
+      return { answer, at }
+    }
+
+    it('ends its wait within 20 s of the first, though a pause and a read would end past it', async () => {
+      // Each read takes 1.5 s, so each pause does too: a read whose pause began just inside 20 s ended 1 s past it.
+      vi.mocked(processRows).mockImplementation(() => new Promise(resolve => setTimeout(() => resolve(null), 1_500)))
+      const { answer, at } = timed(setup({ '%1': agent('a1', 100) }).hooks)
+      await vi.advanceTimersByTimeAsync(PROCESS_RECORD_WAIT_MS + 5_000)
+      expect(await answer).toBe('unread')
+      expect(at.answered - at.waited).toBeLessThanOrEqual(PROCESS_RECORD_WAIT_MS)
+    })
+
+    it('waits for the table after the process-record wait only for what is left of the 20 s', async () => {
+      const onPane: Record<string, RegisteredSession> = { '%1': agent('a1') }
+      vi.mocked(processRows).mockResolvedValueOnce(null).mockResolvedValueOnce(tree([300, 200], [200, 1]) as never)
+        .mockResolvedValue(null)
+      const { answer, at } = timed(setup(onPane).hooks)
+      await vi.advanceTimersByTimeAsync(10_000)
+      onPane['%1'] = agent('a1', 200)
+      await vi.advanceTimersByTimeAsync(PROCESS_RECORD_WAIT_MS + 5_000)
+      expect(await answer).toBe('unread')
+      expect(at.answered - at.waited).toBeLessThanOrEqual(PROCESS_RECORD_WAIT_MS)
+    })
+
+    // #6395: a Hermes hook's gateway check waited up to 20 s for a table, and its resolution after it 20 s more.
+    it('waits for the table in a resolution only for what is left of the 20 s an engine\'s own check of its caller began', async () => {
+      vi.mocked(processRows).mockResolvedValue(null)
+      const { hooks } = setup({ '%1': agent('a1', 100) })
+      let began = NaN
+      const table = hooks.readProcessTable('hermes', () => { began = performance.now() })
+      await vi.advanceTimersByTimeAsync(15_000)
+      vi.mocked(processRows).mockResolvedValueOnce(tree([300, 1]) as never)
+      await vi.advanceTimersByTimeAsync(250)
+      expect(await table).toEqual(tree([300, 1]))
+      let answered = NaN
+      const answer = claude(hooks, { engine: 'hermes', tableWaitBegan: began }).then(value => { answered = performance.now(); return value })
+      await vi.advanceTimersByTimeAsync(PROCESS_RECORD_WAIT_MS + 5_000)
+      expect(await answer).toBe('unread')
+      expect(answered - began).toBeLessThanOrEqual(PROCESS_RECORD_WAIT_MS)
+    })
+
+    // #6395: a wait that begins past the bound had a negative timer, which Node 24 warns of
+    // (TimeoutNegativeWarning) for each such hook.
+    it('answers at once a wait for the table that begins past the 20 s, setting no timer before now', async () => {
+      const timeouts = vi.spyOn(globalThis, 'setTimeout')
+      vi.mocked(processRows).mockResolvedValueOnce(null).mockResolvedValueOnce(tree([300, 200], [200, 1]) as never)
+        .mockResolvedValue(null)
+      let recordWait = NaN, answered = NaN
+      const answer = claude(setup({ '%1': agent('a1') }).hooks, { onWait: () => { recordWait = performance.now() } })
+        .then(value => { answered = performance.now(); return value })
+      await vi.advanceTimersByTimeAsync(PROCESS_RECORD_WAIT_MS + 5_000)
+      expect(await answer).toBe('unread')
+      // Its table wait began once the record wait was over, past the 20 s of its first: answered as it began.
+      expect(answered - recordWait).toBeGreaterThanOrEqual(PROCESS_RECORD_WAIT_MS)
+      expect(answered - recordWait).toBeLessThanOrEqual(PROCESS_RECORD_WAIT_MS + 100)
+      expect(timeouts.mock.calls.filter(([, ms]) => (ms ?? 0) < 0)).toEqual([])
+    })
+
+    it('refuses a caller that is not ours once its table is read late', async () => {
+      vi.mocked(processRows).mockResolvedValueOnce(null).mockResolvedValueOnce(tree([300, 200], [100, 1]) as never)
+      const answer = claude(setup({ '%1': agent('a1', 100) }).hooks)
+      await vi.advanceTimersByTimeAsync(250)
+      expect(await answer).toBeNull()
+      expect(console.log).toHaveBeenCalledWith('[hooks] unmatched claude hook · hints=tmux:%1 · resolvedRuntimes=1 · agentsOnRuntime=1'
+        + ' · callerPid=300 · caller is not a descendant of that engine process')
+    })
+
+    it('waits the same after the process-record wait (after the pane commit: the Cursor admission case, unreadable once)', async () => {
+      // The new engine is 200, the hook's process 300 its child; the row has recorded no process yet.
+      const onPane: Record<string, RegisteredSession> = { '%1': agent('a1') }
+      vi.mocked(processRows).mockResolvedValueOnce(tree([300, 200], [200, 1]) as never).mockResolvedValueOnce(null)
+        .mockResolvedValue(tree([300, 200], [200, 1]) as never)
+      const onWait = vi.fn(), onTableWait = vi.fn()
+      const answer = claude(setup(onPane).hooks, { onWait, onTableWait })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(onWait).toHaveBeenCalledOnce()
+      // What a resume does once it finds the engine in the pane.
+      onPane['%1'] = agent('a1', 200)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(onTableWait).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(250)
+      expect(await answer).toEqual(agent('a1', 200))
+      expect(onWait).toHaveBeenCalledOnce()
+      expect(onTableWait).toHaveBeenCalledOnce()
+    })
+
+    it('is refused as unread when the table stays unread after the process-record wait', async () => {
+      const onPane: Record<string, RegisteredSession> = { '%1': agent('a1') }
+      vi.mocked(processRows).mockResolvedValueOnce(tree([300, 200], [200, 1]) as never).mockResolvedValue(null)
+      const onWait = vi.fn(), onTableWait = vi.fn()
+      const answer = claude(setup(onPane).hooks, { onWait, onTableWait })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(onWait).toHaveBeenCalledOnce()
+      onPane['%1'] = agent('a1', 200)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(onTableWait).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(PROCESS_RECORD_WAIT_MS)
+      expect(await answer).toBe('unread')
+    })
+
+    it('is refused as unread when the table stays unread after the pane commit', async () => {
+      const operations = createPaneOperations()
+      const c1 = { ...agent('cursor-1'), engine: 'cursor' } as RegisteredSession
+      let commit!: () => void
+      const work = operations.run(c1.agentId, () => new Promise<void>(done => { commit = done }))
+      vi.mocked(processRows).mockResolvedValueOnce(tree([300, 1]) as never).mockResolvedValue(null)
+      const onWait = vi.fn(), onTableWait = vi.fn()
+      const answer = setup({ '%1': c1 }, { panePending: operations.pending }).hooks
+        .resolveHookAgent({ engine: 'cursor', runtimeHints: [hint('%1')], callerPid: 300, onWait, onTableWait })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(onWait).toHaveBeenCalledOnce()
+      commit()
+      await work
+      await vi.advanceTimersByTimeAsync(0)
+      expect(onTableWait).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(PROCESS_RECORD_WAIT_MS)
+      expect(await answer).toBe('unread')
+    })
+
+    it('says it waits for the table once, though it waits for it before the process-record wait and after it', async () => {
+      const onPane: Record<string, RegisteredSession> = { '%1': agent('a1') }
+      vi.mocked(processRows).mockResolvedValueOnce(null).mockResolvedValueOnce(tree([300, 200], [200, 1]) as never)
+        .mockResolvedValueOnce(null).mockResolvedValue(tree([300, 200], [200, 1]) as never)
+      const onWait = vi.fn(), onTableWait = vi.fn()
+      const answer = claude(setup(onPane).hooks, { onWait, onTableWait })
+      await vi.advanceTimersByTimeAsync(250)
+      expect(onWait).toHaveBeenCalledOnce()
+      onPane['%1'] = agent('a1', 200)
+      await vi.advanceTimersByTimeAsync(100 + 250)
+      expect(await answer).toEqual(agent('a1', 200))
+      expect(processRows).toHaveBeenCalledTimes(4)
+      expect(onTableWait).toHaveBeenCalledOnce()
+    })
+
+    it('reads the table for an engine\'s own check of its caller the same way, waiting for one it could not read', async () => {
+      vi.mocked(processRows).mockResolvedValueOnce(null).mockResolvedValueOnce(tree([300, 1]) as never)
+      const onTableWait = vi.fn()
+      const table = setup().hooks.readProcessTable('hermes', onTableWait)
+      await vi.advanceTimersByTimeAsync(250)
+      expect(await table).toEqual(tree([300, 1]))
+      expect(onTableWait).toHaveBeenCalledOnce()
+    })
+
+    it('refuses at once a hook over 256 waiting, says so once a minute with how many, and waits again once there is room', async () => {
+      vi.mocked(processRows).mockResolvedValue(null)
+      const { hooks } = setup({ '%1': agent('a1', 100) })
+      const waiting = Array.from({ length: PROCESS_TABLE_WAITERS_MAX }, () => claude(hooks))
+      await vi.advanceTimersByTimeAsync(0)
+      const onTableWait = vi.fn()
+      expect(await claude(hooks, { onTableWait })).toBe('full')
+      expect(onTableWait).not.toHaveBeenCalled()
+      const full = '[hooks] claude hook refused · 256 hooks already wait for the process table · 1'
+      expect(console.warn).toHaveBeenCalledExactlyOnceWith(full)
+      expect(await claude(hooks)).toBe('full')
+      expect(console.warn).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(PROCESS_RECORD_WAIT_MS)
+      expect(new Set(await Promise.all(waiting))).toEqual(new Set(['unread']))
+      const again = claude(hooks, { onTableWait })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(onTableWait).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(PROCESS_RECORD_WAIT_MS)
+      expect(await again).toBe('unread')
+    })
+
+    it('holds the bound when two hooks that came with room find the table unread together', async () => {
+      vi.mocked(processRows).mockResolvedValue(null)
+      const { hooks } = setup({ '%1': agent('a1', 100) })
+      const waiting = Array.from({ length: PROCESS_TABLE_WAITERS_MAX - 1 }, () => claude(hooks))
+      await vi.advanceTimersByTimeAsync(0)
+      const onTableWait = [vi.fn(), vi.fn()]
+      const late = onTableWait.map(seen => claude(hooks, { onTableWait: seen }))
+      await vi.advanceTimersByTimeAsync(250)
+      expect(onTableWait.filter(seen => seen.mock.calls.length)).toHaveLength(1)
+      expect(console.warn).toHaveBeenCalledExactlyOnceWith('[hooks] claude hook refused · 256 hooks already wait for the process table · 1')
+      await vi.advanceTimersByTimeAsync(PROCESS_RECORD_WAIT_MS)
+      expect(new Set(await Promise.all(late))).toEqual(new Set(['full', 'unread']))
+      expect(new Set(await Promise.all(waiting))).toEqual(new Set(['unread']))
     })
   })
 
@@ -800,7 +1015,7 @@ it('returns an immutable authority snapshot across the resolver continuation', a
     })
     return row
   } } })
-  const result = await hooks.resolveHookAgent({ engine: 'claude', runtimeHints: [hint('%1')], callerPid: 300 })
+  const result = await hooks.resolveHookAgent({ engine: 'claude', runtimeHints: [hint('%1')], callerPid: 300 }) as RegisteredSession
   expect(row.processIdentity!.startMarker).toBe('replacement')
   expect(result?.processIdentity?.startMarker).toBe('m')
   expect(result?.runtimes[0]?.paneId).toBe('%1')

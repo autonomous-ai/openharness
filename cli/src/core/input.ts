@@ -37,7 +37,7 @@ import { enterWithheldReason, TERMINAL_LEASE_REFUSED, terminalActionNotStarted, 
 import { terminalLogicalKey } from '../lib/terminalBackendCoordinator.js'
 import { TMUX_KEYS } from '../lib/terminalKeys.js'
 import type { TerminalControl } from './terminals/control.js'
-import { launchBound } from './engines/sessionBinding.js'
+import { launchBound, processTyped, sameProcess } from './engines/sessionBinding.js'
 import { LeftInBox, mayHold, type LeftInBoxDeps } from './leftInBox.js'
 import type { ShortTurnGuard } from './turns/shortTurnGuard.js'
 
@@ -221,7 +221,12 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
         const capture = await captureTerminal(id)
         const now = resolve(id), read = launchBound(session, now)
         const next = await readScreen(read, capture)
-        const before = next ? next.messageHold : 'screen_unreadable'
+        const shown = next ? next.messageHold : 'screen_unreadable'
+        // The process typed into, or the one its launch started, once seen: a row that names another since shows another's box, whose
+        // own dialog is told, and nothing else lets the Enter go (#6417).
+        if (into && now) into.processIdentity = structuredClone(processTyped(into, now))
+        const goes = !shown || shown === 'popup_open' || shown === 'draft_open'
+        const before = goes && into && now && !sameProcess(into, now) ? 'screen_unreadable' : shown
         if (before === 'popup_open') return null
         if (!before) return null
         // A dialog opened over the box as it was typed, which says keys go into the box (#6173): the box holding this message

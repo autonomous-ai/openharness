@@ -542,6 +542,15 @@ describe('Move all', () => {
     expect([ids(), automatic.batch('claude')]).toEqual([[], { moveId: 'm1', to: 'acc-l', left: 0, moved: [], stayed: [{ agentId: 'a', why: 'signed_out' }, { agentId: 'b', why: 'signed_out' }] }])
   })
 
+  it('Now, one whose account keeps its own history stays with no turn stopped, and the others go (#6416)', async () => {
+    agents = [on('a'), on('b')]
+    looks = { a: WORKING, b: WORKING }
+    checks = { a: { why: 'history_apart' } }
+    await move('m1', { now: true })
+    await settle()
+    expect([ids(), automatic.batch('claude')]).toMatchObject([['b'], { left: 1, stayed: [{ agentId: 'a', why: 'history_apart' }] }])
+  })
+
   it('a reason of the agent\'s own, or one of a moment, is the switch\'s to wait out: it is asked for still', async () => {
     agents = [on('a')]
     checks = { a: { why: 'busy' } }

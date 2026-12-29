@@ -184,8 +184,8 @@ export interface CoreApi {
     runtimeModels(agentId?: string): Promise<RuntimeModelOption[]>
     /** The opaque runtime-v1 profile an agent runs with: its model and effort, for a picker's chips. */
     runtimeProfile(session: RegisteredSession): string | null
-    /** Switch a live agent's model and effort; nothing without a model. */
-    setRuntime(agentId: string, model?: string, effort?: string): void
+    /** Switch a live agent's model and effort, as the window's `agent_update` does; [model] as its profile spells it. */
+    setRuntime(agentId: string, model?: string, effort?: string): Promise<RuntimeChange>
     /** Fork a live agent, as the window's `agent_fork` does: the new agent's id, or the refusal. */
     fork(agentId: string): Promise<{ ok: true; agentId: string } | { ok: false; error: string; detail?: string }>
     /** Create an agent, as the window's `agent_create` does with no grid, profile or model of its own: the
@@ -1451,6 +1451,8 @@ export interface RouteAnswer {
    *  same sentence for a router that was unsure and one that never ran. */
   via: string
 }
+/** How a change of an agent's model and effort ended, by `agent_update`'s own code when it did not happen. */
+export type RuntimeChange = { ok: true } | { ok: false; error: string }
 /** What a fork answers: the new agent's id, or why not. */
 export type ForkResult = { ok: true; agentId: string } | { ok: false; error: string; detail?: string }
 

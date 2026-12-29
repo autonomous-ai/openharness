@@ -35,12 +35,15 @@ export class FakeTurn {
   private readonly credentials = new Map<string, { password: string; endsAt: number }>()
   private readonly allocations = new Map<string, Allocation>()
   private readonly byRelayPort = new Map<number, Allocation>()
+  private readonly held = new Set<string>()
   private nextRelayPort = 50_000
   private minted = 0
   /** Requests answered 401 because their credential had ended or was never ours. */
   refused = 0
   /** Allocations made, over the server's life. */
   allocated = 0
+  /** How long the peers' data is on its way through the server: none, unless a test says so. */
+  delayMs = 0
   /** Bytes of the peers' data handed from one allocation to another. */
   relayedBytes = 0
 
@@ -76,6 +79,9 @@ export class FakeTurn {
     this.sweep()
   }
 
+  /** From now on nothing is carried to or from this credential's allocations: what is sent is on its way for good. */
+  hold(username: string): void { this.held.add(username) }
+
   get liveAllocations(): number { this.sweep(); return this.allocations.size }
 
   /** The service is gone: nothing is answered, nothing is carried. */
@@ -105,14 +111,16 @@ export class FakeTurn {
   /** One client's data for a peer's relayed address: handed to the allocation that owns that address. */
   private relay(from: Allocation, peerPort: number, data: Buffer): void {
     const to = this.byRelayPort.get(peerPort)
-    if (!to) return
+    if (!to || this.held.has(from.username) || this.held.has(to.username)) return
     this.relayedBytes += data.length
     const channel = to.channelOf.get(from.relayPort)
     if (channel !== undefined) {
       const header = Buffer.alloc(4)
       header.writeUInt16BE(channel, 0)
       header.writeUInt16BE(data.length, 2)
-      this.send(Buffer.concat([header, data]), to.client)
+      const bytes = Buffer.concat([header, data])
+      if (this.delayMs > 0) setTimeout(() => this.send(bytes, to.client), this.delayMs)
+      else this.send(bytes, to.client)
       return
     }
     const indication = new Message(methods.DATA, classes.INDICATION)

@@ -625,6 +625,33 @@ describe('a Claude Code started by hand in a home that was added', () => {
   })
 })
 
+// Harness started with CLAUDE_CONFIG_DIR set, then without it: the agent still runs in a folder on no list (#6416).
+describe('a Claude Code in a home nobody added whose conversation is System default\'s too', () => {
+  const strayed = () => {
+    const standard = home('claude', join('home', '.claude')), old = home('claude', 'old', null)
+    symlinkSync(join(standard, 'projects'), join(old, 'projects'), 'junction')
+    return { standard, session: byHand(old) }
+  }
+
+  it('goes into an account, and the way back is to System default: a folder on no list is never launched', async () => {
+    const { standard, session } = strayed(), b = await listed(home('claude', 'b', null)), deps = world()
+    symlinkSync(join(standard, 'projects'), join(b, 'projects'), 'junction')
+    const { into, back } = await prepared(deps, session, ask(b), always)
+    expect(into.facts).toEqual({ home: b, transcriptPath: join(b, PLACE.claude) })
+    expect(back.facts).toEqual({ home: null, transcriptPath: join(standard, PLACE.claude) })
+    expect(back.overrides.clearPaneEnv).toEqual(['CLAUDE_CONFIG_DIR'])
+    expect(back.row).toEqual(session)
+    expect(vi.mocked(deps.native).mock.calls.map(([, source]) => source.claudeHome)).toEqual([null, b])
+  })
+
+  it('goes to System default, which it does not run on yet', async () => {
+    const { standard, session } = strayed()
+    const { into } = await prepared(world(), session, ask(null), always)
+    expect(into.facts).toEqual({ home: null, transcriptPath: join(standard, PLACE.claude) })
+    expect(into.overrides.clearPaneEnv).toEqual(['CLAUDE_CONFIG_DIR'])
+  })
+})
+
 // An account that is no longer listed is no home to launch: what was on it comes back on System default, in its own
 // conversation (#5895). Its folder may be gone too.
 describe('a harness on a home that is no longer listed', () => {
@@ -650,6 +677,28 @@ describe('a harness on a home that is no longer listed', () => {
     const at = standard('codex'), a = home('codex', 'a')
     const session = row('codex', a)
     expect(await inItsHome(session, 'restore')).toEqual({ ...session, codexHome: null, transcriptPath: join(at, PLACE.codex) })
+  })
+
+  // The copy is from before its last turns, or went on by itself: opened, those turns would be missing with no word (#6416).
+  it.each(['claude', 'codex'] as const)('%s, whose conversation went on after it was copied to System default: as it is, and the log says so', async (engine) => {
+    const at = standard(engine), a = home(engine, 'a', `${TEXT}${TEXT}`), session = row(engine, a)
+    expect(await inItsHome(session, 'restore')).toBe(session)
+    writeFileSync(join(at, PLACE[engine]), `${TEXT}${TEXT}${TEXT}`)
+    expect(await inItsHome(session, 'restore')).toBe(session)
+    expect(new Set(log())).toEqual(new Set(['[restore] agent-1 · home · not listed · conversation not on System default']))
+    // Its own is gone: that copy is all there is.
+    rmSync(join(a, PLACE[engine]))
+    expect(await inItsHome(session, 'restore')).toMatchObject({ transcriptPath: join(at, PLACE[engine]) })
+  })
+
+  // A link of System default's can lead to a computer that is away: no call that waits for it is made first.
+  it.each(['its conversation says which', 'its row names it'])('in a home nobody added (%s), its conversation on System default by a link that does not answer: not answering, and nothing there is touched', async (by) => {
+    const at = home('claude', join('home', '.claude'), null), old = home('claude', 'old'), folder = join(at, 'projects', '-work')
+    mkdirSync(folder, { recursive: true })
+    vi.mocked(checkFolderAgain).mockImplementation(async (path) => path === folder ? 'not-answering' : 'folder')
+    fixture.touched = []
+    expect(await inItsHome(by === 'its row names it' ? row('claude', old) : byHand(old), 'restore')).toBe('not-answering')
+    expect(fixture.touched.filter((path) => path.startsWith(folder))).toEqual([])
   })
 
   // Codex keeps its conversations in its home, and Harness never starts a stopped one afresh (registry.ts `resumeOnly`).
@@ -835,6 +884,20 @@ describe('a Claude Code started by hand, resumed, restarted or restored (#5751)'
       detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts, so Harness can\'t restart it. Open it there by hand.' })
   })
 
+  // Harness started with CLAUDE_CONFIG_DIR set, then without it: that folder is on no list (#6416).
+  it.for(['resume', 'restart', 'restore'] as const)('in a home nobody added whose conversation is System default\'s too: a %s opens it there, the same file', async (what) => {
+    const standard = home('claude', join('home', '.claude')), old = home('claude', 'old', null)
+    symlinkSync(join(standard, 'projects'), join(old, 'projects'), 'junction')
+    const session = byHand(old)
+    expect(await inItsHome(session, what)).toEqual({ ...session, claudeHome: null, transcriptPath: join(standard, PLACE.claude) })
+    expect(log()).toEqual([`[${what}] agent-1 · home · not listed · System default`])
+  })
+
+  it('in a home nobody added, with a conversation of the same name on System default: unknown, for it is another file', async () => {
+    home('claude', join('home', '.claude'))
+    expect(await inItsHome(byHand(home('claude', 'old')), 'restore')).toBe('unknown')
+  })
+
   it('on a computer that does not answer: no home is looked up, and the relaunch is refused', async () => {
     const a = await listed(home('claude', 'a'))
     vi.mocked(checkFolderAgain).mockImplementation(async (path) => path === join(a, 'projects', '-work') ? 'not-answering' : 'folder')
@@ -964,6 +1027,7 @@ async function running(engine: Engine, { starts = ['engine'] as Start[], resumeO
     attachSession: vi.fn(async (_row: RegisteredSession) => { calls.push('attach'); return true }),
     announceSession: vi.fn(), refreshGridAssignment: vi.fn(), startAgain: vi.fn(),
     retainExitedSession: vi.fn(createRetainExitedSession({
+      stopping: () => false,
       stoppedAgents, registry, send: () => {}, publishStoppedAgent: async () => {}, turnOpen: () => false, turnHeld: () => false, endTurn: () => {},
       announceSession: () => {}, invalidateTerminalControl: () => {}, forgetInput: () => { calls.push('retain') }, ended: () => {}, syncRecapPool: () => {}, warn: () => {},
     })),
@@ -1175,6 +1239,19 @@ describe('the hold', () => {
       expect(await agent.run()).toMatchObject({ ok: false, error: 'SESSION_NOT_IDLE' })
       expectUntouched(agent)
     })
+  })
+
+  // Its way back is to System default, but nothing was stopped: it runs in its own folder still (#6416).
+  it.each(['claude', 'codex'] as const)('a %s in a folder on no list, written to once its restart is on disk: its row names what it did', async (engine) => {
+    const agent = await running(engine, { unnamed: engine === 'claude' }), kept = engine === 'claude' ? 'projects' : 'sessions'
+    const standard = join(root, 'home', `.${engine}`)
+    mkdirSync(standard, { recursive: true })
+    symlinkSync(join(agent.a, kept), join(standard, kept), 'junction')
+    const write = agent.deps.registry.beginHomeRestart.getMockImplementation()!
+    agent.deps.registry.beginHomeRestart.mockImplementation(async (...args) => { const row = await write(...args); agent.send(); return row })
+    expect(await agent.run()).toMatchObject({ ok: false, error: 'SESSION_NOT_IDLE' })
+    expect(calls).toContain('record on disk')
+    expectUntouched(agent)
   })
 
   describe('at the bound of every step', () => {

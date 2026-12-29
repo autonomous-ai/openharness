@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until, type DaemonOptions } from './harness/daemon.js'
 import { harnessdProcesses } from './harness/endurance.js'
+import { FakeDial } from './harness/fakeDial.js'
 
 type Engine = 'claude' | 'codex'
 const profile = (agent: string, engine: Engine, model: string, effort: string) => `runtime-v1:${agent}:${engine}:${model}@${effort}`
@@ -59,6 +60,64 @@ describe('engine model-control workers', () => {
     // Since #4413 a Claude Code list read slower than the worker's 5 s deadline made engine-claude exit and be
     // restarted on every models_list. Inline there is no engine-claude service, so this can only match out of it.
     expect(d.log()).not.toMatch(/service engine-claude started \(pid \d+\) · restart/)
+  })
+
+  // #6412: a change made on the dial was refused for every agent that had answered once, and the dial heard nothing.
+  it.each(['claude', 'codex'] as const)('a dial changes %s\'s model and effort, and hears a refusal', async engine => {
+    const dial = await FakeDial.open()
+    try {
+      const { d, c, agent, selected, commandsPath, commands } = await fresh(engine, { env: { CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: dial.path } })
+      dial.keepGreeting()
+      await dial.next((m) => m.t === 'agent' && m.id === agent.id, 60_000, 'the agent on the dial')
+      const [model, effort] = selected.split(':').at(-1)!.split('@')
+      const from = dial.messages.length
+      dial.send({ t: 'agent.update', agentId: agent.id, model, effort })
+      await dial.next((m) => m.t === 'agent' && m.id === agent.id && m.model === model && m.effort === effort, 30_000, 'the new level on the dial', from)
+      expect((await c.request('agents_list', {})).agents.find((row: any) => row.id === agent.id).selectedModel).toBe(selected)
+      expect(dial.messages.slice(from).filter((m) => m.t === 'toast')).toEqual([])
+      const typed = existsSync(commandsPath) ? commands().length : 0
+      // Words a person has typed and not sent: nothing is typed over them, and the dial says so.
+      await d.tmux.run('send-keys', '-t', agent.tmuxPane, '-l', 'half a thought')
+      await until('the words in the box', async () => (await d.tmux.run('capture-pane', '-p', '-t', agent.tmuxPane)).includes('half a thought') || null, 10_000, 100)
+      dial.send({ t: 'agent.update', agentId: agent.id, model, effort: 'low' })
+      const said = await dial.next((m) => m.t === 'toast', 30_000, 'the refusal on the dial', from)
+      expect(said.text).toMatch(/^Not changed: .+ is busy\.$/)
+      expect(existsSync(commandsPath) ? commands().length : 0).toBe(typed)
+    } finally { await dial.close() }
+  })
+
+  // #6412: Claude Code writes no record of an `/effort` made in a turn, and the turn's replies go on at the level before.
+  it('shows an effort chosen in a turn at once, by the screen or by the turn\'s Stop, and does not go back', async () => {
+    const { d, c, agent, turn } = await fresh('claude')
+    const level = (row: any) => String(row?.selectedModel).split('@').at(-1), said = (from: number) => c.frames.slice(from)
+      .filter((frame: any) => frame.type === 'agent_synced' && frame.payload?.agent?.id === agent.id).map((frame: any) => level(frame.payload.agent))
+    const type = async (text: string) => { await d.tmux.run('send-keys', '-t', agent.tmuxPane, '-l', text); await d.tmux.run('send-keys', '-t', agent.tmuxPane, 'Enter') }
+    const row = async () => (await c.request('agents_list', {})).agents.find((each: any) => each.id === agent.id)
+    const working = async (name: string) => {
+      c.send('message', { agentId: agent.id, content: `!until ${name}` })
+      await until('the turn at work', async () => (await d.capture(agent.tmuxPane)).includes('Vibing') || null, 20_000, 50)
+    }
+    expect(level(await row())).toBe('high')
+    await working('first')
+    const from = c.frames.length
+    await type('/effort max')
+    await until('the level in the header, the turn still at work', () => said(from).includes('max') || null, 10_000, 20)
+    const ended = c.next(frame => frame.type === 'turn_ended' && frame.agentId === agent.id, 30_000, 'the first turn over')
+    writeFileSync(join(d.engineConfig.root, 'first.release'), ''); await ended
+    await turn('the next one')
+    expect(new Set(said(from))).toEqual(new Set(['max']))
+    expect(level(await row())).toBe('max')
+
+    // No window, phone or dial watching, so no one reads the screen: the turn's own Stop says it.
+    await working('second')
+    c.close()
+    await type('/effort low')
+    await until('its notice drawn', async () => (await d.capture(agent.tmuxPane)).includes('Set effort level to low') || null, 10_000, 50)
+    const stops = () => d.log().split('\n').filter(line => / \[hooks\] \S+ turn-stop$/.test(line)).length, before = stops()
+    writeFileSync(join(d.engineConfig.root, 'second.release'), '')
+    await until('the turn over', () => stops() > before || null, 20_000, 50)
+    const again = client = await LocalClient.connect(d)
+    await until('the level by the Stop', async () => level((await again.request('agents_list', {})).agents.find((each: any) => each.id === agent.id)) === 'low' || null, 10_000, 50)
   })
 
   // Its endpoint is in its own environment, which only its hook reads: the hook says it is routed through OpenRouter,

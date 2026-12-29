@@ -22,9 +22,11 @@ import { resolveBinaryOnPath } from './binaryOnPath.js'
 import { createAndRegisterPane } from './createAgentPane.js'
 import { paneServers } from './paneServers.js'
 import { processRows } from './processTable.js'
-import { registry, type AgentLaunch, type RegisteredSession } from './registry.js'
+import { registry, type AgentLaunch, type RegisteredSession, type RegistryAuthority } from './registry.js'
 import { restoreAgents, type RestoreAgentsDeps, type RestoreSummary } from './restoreAgents.js'
 import { restoreTerminals } from './restoreTerminals.js'
+import { createRetainExitedSession } from './retainExitedSession.js'
+import { StoppedAgentStore } from './stoppedAgents.js'
 import { probeTerminalAgents } from './terminalAgentDiscovery.js'
 import { TerminalAgentReconciler } from './terminalAgentReconciler.js'
 import { TerminalBackendCoordinator } from './terminalBackendCoordinator.js'
@@ -51,6 +53,14 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a terminal window opens on its ow
   let said: string[]
   /** Whether the process list can be read. */
   let readable: boolean
+  /** Whether the core is stopping. */
+  let stopping: boolean
+  /** The stopped agents' records. */
+  let archive: StoppedAgentStore
+  /** What happens as an agent's removal is about to be written. */
+  let removing: () => void
+  /** Whether an engine that left its pane is retained, as the core does it. */
+  let retains: boolean
   /** The processes of this case it stopped, and the servers `tmux.close()` cannot reach. */
   let stopped: number[]
   let unreachable: number[]
@@ -59,6 +69,7 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a terminal window opens on its ow
     vi.spyOn(console, 'log').mockImplementation(() => {})
     resetTmuxVersionCache()
     tmux = await isolatedTmux({ TERM: 'xterm-256color' })
+    archive = new StoppedAgentStore(join(tmux.root, 'stopped-agents'))
     vi.stubEnv('TMUX', undefined)
     vi.stubEnv('TMUX_PANE', undefined)
     vi.stubEnv('TMUX_TMPDIR', tmux.root)
@@ -70,6 +81,9 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a terminal window opens on its ow
     agents = []
     looks = 0
     readable = true
+    stopping = false
+    removing = () => {}
+    retains = false
     stopped = []
     unreachable = []
     backend = new TmuxBackend(undefined, () => 'daemon-a', () => {})
@@ -77,6 +91,12 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a terminal window opens on its ow
     reconciler = discovery()
     // As the core wires it (core/main.ts): an agent's windows on a pane that went to another end.
     paneServers.onMoved = (agentId, runtime) => { for (const manager of managers) void manager.end(agentId, runtime) }
+  })
+
+  const retainExitedSession = createRetainExitedSession({
+    registry, stoppedAgents: { save: (row) => { archive.save(row); removing() }, get: (agentId) => archive.get(agentId) }, stopping: () => stopping,
+    send() {}, publishStoppedAgent: async () => {}, turnOpen: () => false, turnHeld: () => false, endTurn() {}, announceSession() {},
+    invalidateTerminalControl() {}, forgetInput() {}, ended() {}, syncRecapPool() {}, warn() {},
   })
 
   /** The daemon's discovery. [deferUntilStart]: as a core that starts has it, nothing looked at before restore is done. */
@@ -92,10 +112,17 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a terminal window opens on its ow
       ...createDiscoveryHandlers(({
         registry, terminals, attach() {}, taken() {}, announceSession() {}, bindObservedAgent: async () => {}, bindDue: async () => false,
         syncRecapPool() {}, attachSession: async () => true, invalidateTerminalControl() {}, input: { forget() {} }, deviceInput: { forget() {} },
-        questionWatcher: { stop() {} }, stopHeartbeat() {}, retainExitedSession: async () => ({ state: 'not-published' }),
-        forgetSession: async (_id: string, options?: { captured?: RegisteredSession }) => { await removeRegistryAgent(registry, options!.captured!.agentId); saved.push(options!.captured!.agentId) },
+        questionWatcher: { stop() {} }, stopHeartbeat() {}, retainExitedSession: (...exit: Parameters<typeof retainExitedSession>) => retains ? retainExitedSession(...exit) : Promise.resolve({ state: 'not-published' }),
+        forgetSession: async (_id: string, options?: { captured?: RegisteredSession; authority?: RegistryAuthority }) => {
+          const { agentId } = options!.captured!
+          archive.save(options!.captured!)
+          removing()
+          if ((await registry.confirmEngineExit(agentId, 'remove', options!.authority)).state !== 'confirmed') throw new IdentityReadUnavailable('the removal is refused')
+          saved.push(agentId)
+        },
         stoppedAgents: { finishResume() {}, get: () => null, list: () => [], remove() {}, resumeReservedAt: () => null },
         send() {}, sendCommander() {}, publishStoppedAgent: async () => {}, restoreDegraded: () => false,
+        stopping: () => stopping,
       } satisfies Partial<Record<keyof DiscoveryDeps, unknown>>) as unknown as DiscoveryDeps),
     })
   }
@@ -268,7 +295,7 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a terminal window opens on its ow
     agents = registry.list().map((row) => row.agentId)
   }
   async function restores(launches: Partial<RestoreAgentsDeps>): Promise<RestoreSummary> {
-    const own = restoreTerminals({ backendFor: (runtime) => terminals.backendFor(runtime), serverOf: (agentId, runtime) => terminals.serverOf(agentId, runtime), log: (line) => said.push(line), listTmuxPanes: (_owner, waiting) => listTmuxPanes('daemon-a', waiting), cwd: tmux.root, label: () => `harness-shell-${agents.length}-${Date.now()}` })
+    const own = restoreTerminals({ backendFor: (runtime) => terminals.backendFor(runtime), serverOf: (agentId, runtime) => terminals.serverOf(agentId, runtime), log: (line) => said.push(line), listTmuxPanes: (_owner, waiting) => listTmuxPanes('daemon-a', waiting), cwd: tmux.root, label: () => `harness-shell-${randomUUID()}` })
     return restoreAgents({
       registry, ...own, surveyRetryMs: [],
       ...(readable ? {} : { survey: () => ({ livePane: own.survey().livePane!, liveProcess: async () => 'unknown' as const }) }),
@@ -281,6 +308,7 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a terminal window opens on its ow
   /** The core before this one is gone, and what it held in memory; every row it saved is dormant until it is seen. */
   function coreEnds(): void {
     reconciler.stop()
+    stopping = false
     paneServers.keep([])
     for (const row of registry.list()) registry.setActive(row.agentId, false)
     reconciler = discovery(true)
@@ -320,6 +348,98 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a terminal window opens on its ow
     // No pass observes the engine of a pane it does not list: kept as it was, its window open.
     expect(registry.byAgent(unlisted.agentId)?.tmuxPane).toBe(pane)
   }, 30_000)
+
+  // A computer that restarts ends the terminal server and the core together. The hooks of the engines that end with that
+  // server still reach the core as it stops, and each asks for a look (#6415).
+  describe('a core that stops as its terminal server ends', () => {
+    /** Two agents seen running, whose engines then ended with the server. */
+    const bothEnd = async (): Promise<string[]> => {
+      const rows = [await running(await agent(await engine('ONE'))), await running(await agent(await engine('TWO')))]
+      await pass()
+      await killServer(tmux.run)
+      await vi.waitFor(() => { for (const row of rows) expect(() => process.kill(row.processIdentity!.pid, 0)).toThrow() })
+      return rows.map((row) => row.agentId)
+    }
+    const allComeBack = async (ids: string[]): Promise<void> => {
+      expect(saved).toEqual([])
+      const command = await engine('BACK')
+      coreEnds()
+      await coreStarts({ buildLaunch: async () => ({ argv: command }) })
+      // Restore's own watch confirms each engine it opened, after the pass.
+      await vi.waitFor(() => expect(ids.map((id) => registry.byAgent(id))).toEqual(
+        ids.map(() => expect.objectContaining({ active: true, launch: { state: 'ready' }, processIdentity: expect.anything() }))), { timeout: 10_000, interval: 50 })
+      for (let count = 0; count < 3; count++) await pass()
+      expect(saved).toEqual([])
+      expect(ids.map((id) => registry.byAgent(id)?.active)).toEqual(ids.map(() => true))
+    }
+
+    it('saves nobody in the looks its hooks ask for, and the next core brings every agent back', async () => {
+      const ids = await bothEnd()
+      stopping = true
+      reconciler.stop()
+      for (let count = 0; count < 3; count++) await reconciler.triggerHint({ backend: 'tmux', paneId: '%1' }, 'claude')
+      await allComeBack(ids)
+    }, 30_000)
+
+    it('saves nobody in a look under way, and the next core brings every agent back', async () => {
+      const ids = await bothEnd()
+      await reconciler.trigger()
+      expect(saved).toEqual([])
+      const underWay = reconciler.trigger()
+      stopping = true
+      reconciler.stop()
+      await underWay
+      await allComeBack(ids)
+    }, 30_000)
+
+    /** What the windows list: the agents that run, and the stopped ones (core/agents/list.ts). */
+    const listed = (): string[] => [...registry.list(), ...archive.available(registry.list())].map((row) => row.agentId).sort()
+
+    // Its record is written before its row goes: the record stays then, beside an agent that runs.
+    it('saves nobody whose removal is under way, and the next core brings every agent back, each listed once', async () => {
+      const ids = await bothEnd()
+      await reconciler.trigger()
+      removing = () => { stopping = true }
+      await expect(reconciler.trigger()).rejects.toThrow(IdentityReadUnavailable)
+      reconciler.stop()
+      removing = () => {}
+      expect(archive.list()).toHaveLength(1)
+      await allComeBack(ids)
+      expect(listed()).toEqual([...ids].sort())
+    }, 30_000)
+
+    it('leaves an agent a person stopped just before as it was: stopped, the others back', async () => {
+      const [byHand, other] = await bothEnd()
+      expect(await registry.confirmEngineExit(byHand!, 'remove')).toMatchObject({ state: 'confirmed' })
+      stopping = true
+      reconciler.stop()
+      for (let count = 0; count < 3; count++) await reconciler.triggerHint({ backend: 'tmux', paneId: '%1' }, 'claude')
+      await allComeBack([other!])
+      expect(registry.byAgent(byHand!)).toBeUndefined()
+    }, 30_000)
+
+    it.each(['before its look', 'as its exit is written'] as const)('keeps every agent on a server that runs on, one whose engine ended meanwhile found by the next core: %s', async (stop) => {
+      const working = await running(await agent(await engine('WORKING')))
+      const exited = await agent(['/bin/sh', '-c', 'echo EXITED; exec cat'])
+      registry.updateProcessIdentity(exited.agentId, { ...working.processIdentity!, pid: 999_999 })
+      registry.setLaunch(exited.agentId, { state: 'ready' })
+      retains = true
+      if (stop === 'before its look') { stopping = true; reconciler.stop() } else removing = () => { stopping = true }
+      for (let count = 0; count < 3; count++) await reconciler.trigger()
+      reconciler.stop()
+      removing = () => {}
+      expect([stopping, archive.list().length]).toEqual([true, stop === 'before its look' ? 0 : 1])
+      expect([working, exited].map((row) => registry.byAgent(row.agentId)?.tmuxPane)).toEqual([working.tmuxPane, exited.tmuxPane])
+      coreEnds()
+      await coreStarts()
+      expect(registry.byAgent(working.agentId)).toMatchObject({ active: true, tmuxPane: working.tmuxPane })
+      expect(registry.byAgent(exited.agentId)).toBeFalsy()
+      expect(registry.list().find((row) => row.previousAgentId === exited.agentId)?.tmuxPane).toBe(exited.tmuxPane)
+      // Its engine is gone, so a record already written is the one place it is listed. With none, there is no conversation to keep.
+      expect(archive.available(registry.list()).map((row) => row.agentId)).toEqual(stop === 'before its look' ? [] : [exited.agentId])
+      expect(saved).toEqual([])
+    }, 30_000)
+  })
 
   it('opens no window of a row restore skipped on the pane it made of that number for another', async () => {
     const skipped = await agent(['/bin/cat'])

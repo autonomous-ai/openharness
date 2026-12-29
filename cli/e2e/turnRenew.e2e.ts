@@ -22,6 +22,8 @@ const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 
 it('nine terminals on another computer keep their link through three TURN credential ends, and are on the relay within 10 s of the TURN server going', async () => {
   const turn = await FakeTurn.start()
+  // A real server is some way off: what is sent as a link closes is still on its way.
+  turn.delayMs = 60
   const minted: Array<{ username: string; credential: string; endsAt: number }> = []
   const mint = () => { const made = { ...turn.mint(LIFE_MS), endsAt: Date.now() + LIFE_MS }; minted.push(made); return made }
   let current = mint()
@@ -64,6 +66,8 @@ it('nine terminals on another computer keep their link through three TURN creden
 
     view = await until('A to reach B', () => LocalClient.connect(a.daemon, { machineId: b.machineId }), 60_000, 250)
     await until('the link through TURN', () => said('[p2p] connected ·').some(line => line.includes('via=turn')), 30_000)
+    // The credential the link is on, at the latest: a slow start has had the first one replaced already.
+    const first = minted.length - 1
     const streams: string[] = []
     for (const agentId of agents) {
       const requestId = randomUUID()
@@ -106,13 +110,15 @@ it('nine terminals on another computer keep their link through three TURN creden
       }))
     }
 
-    // Three ends in a row: of the first credential, and of the two the link was moved onto after it.
+    // Three ends in a row: of the link's first credential, and of the two the link was moved onto after it.
     // No longer than four lives: a link that is not moved never asks for a third credential.
     const giveUp = Date.now() + 4 * LIFE_MS
-    while (Date.now() < giveUp && (minted.length < 3 || Date.now() < minted[2]!.endsAt + 5_000)) {
+    while (Date.now() < giveUp && (minted.length < first + 3 || Date.now() < minted[first + 2]!.endsAt + 5_000)) {
       await print()
       await sleep(3_000)
     }
+    // One ask a renewal, no more (no retry happened), once a renewal under way just now has ended.
+    await until('as many moves as asks', () => said('[p2p-renew] moved ·').length === backend.policyAsks, 20_000)
     const moves = said('[p2p-renew] moved ·')
     expect(moves.length).toBeGreaterThanOrEqual(3)
     expect(moves.every(line => line.includes('via=turn'))).toBe(true)
@@ -122,8 +128,6 @@ it('nine terminals on another computer keep their link through three TURN creden
     expect(view.frames.filter(f => f.type === 'terminal_link_mode' && f.payload?.mode !== 'turn')).toEqual([])
     expect(turn.refused).toBe(0)
     expect(view.frames.filter(f => f.type === 'terminal_closed' || f.type === 'terminal_error')).toEqual([])
-    // One ask a renewal, no more (no retry happened).
-    expect(backend.policyAsks).toBe(moves.length)
 
     // Every byte once. A terminal's frames (output, screens, syncs) carry one count: each number once, in order,
     // none missing, across every move.

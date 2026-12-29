@@ -19,7 +19,7 @@ import { submitContent } from '../lib/submitTiming.js'
 import { sameProcessIdentity } from '../lib/terminalRuntime.js'
 import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, type ProcessIdentity, type TerminalActionResult } from '../lib/terminalTypes.js'
 import type { TerminalControl } from './terminals/control.js'
-import { launchBound } from './engines/sessionBinding.js'
+import { processTyped, sameProcess } from './engines/sessionBinding.js'
 
 /** How long after words were typed an empty box may mean that the engine has not drawn them yet: as `/clear` ran (#5757), before
  *  a restart, or as another's turn began ([LeftInBox.glance]). */
@@ -69,9 +69,6 @@ export interface LeftInBoxDeps {
   mark: (agentId: string, mark: WordsInBox | null) => void
 }
 
-/** Whether both rows' engine is one process, or neither has one yet. */
-const sameProcess = ({ processIdentity: a }: RegisteredSession, { processIdentity: b }: RegisteredSession): boolean => (!a && !b) || sameProcessIdentity(a, b)
-
 /** The agents whose last Stop is kept: many more than have a message being typed at once. */
 export const MAX_STOPS = 500
 /** How often, and how many times, the box is looked at to see that [LeftInBox.enterSame]'s Enter took its words. */
@@ -110,7 +107,7 @@ export class LeftInBox {
   /** Marks the row with [entry], in the process it was typed into, which the row may have learned since. None: not marked. */
   private mark(agentId: string, entry: Left): void {
     const now = this.deps.resolve(agentId)
-    const process = now && launchBound(entry.session, now).processIdentity
+    const process = now && processTyped(entry.session, now)
     if (process) this.deps.mark(agentId, { process, at: entry.typedAt, ...((entry.entered || this.sentAgain.has(agentId)) && { entered: true }) })
   }
 
@@ -263,7 +260,7 @@ export class LeftInBox {
   async glance(agentId: string): Promise<void> {
     const entry = this.entry(agentId)
     const now = this.deps.resolve(agentId)
-    if (!entry || !now || !sameProcess(launchBound(entry.session, now), now)) return
+    if (!entry || !now || !sameProcess(entry.session, now)) return
     // Another's turn can begin before the engine drew the words just typed: that box says nothing yet.
     const shown = entry.drawn || Date.now() - entry.typedAt >= DRAWN_WITHIN_MS
     const read = await this.box(now).catch(() => null)
@@ -280,9 +277,13 @@ export class LeftInBox {
     if (!entry) return { end: 'gone' }
     const now = this.deps.resolve(agentId)
     if (!now) return this.ended(agentId, entry, { end: 'lost' }, 'agent gone')
-    const session = launchBound(entry.session, now)
-    if (!sameProcess(session, now) || session.engine !== now.engine) {
+    if (!sameProcess(entry.session, now) || entry.session.engine !== now.engine) {
       return this.ended(agentId, entry, { end: 'lost' }, 'another process')
+    }
+    // Typed before its engine was seen: known by that process from now on, on the row too.
+    if (!entry.session.processIdentity) {
+      entry.session.processIdentity = structuredClone(now.processIdentity)
+      this.mark(agentId, entry)
     }
     // Typed before its first conversation: known by that one from now on ([unread]).
     if (!entry.session.sessionId) entry.session = structuredClone(now)

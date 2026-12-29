@@ -22,6 +22,7 @@ import { askedVersion, keptArgs, launchMode, restartAnswer, type RestartAnswer, 
 import { errorKind, hashOf, sid } from '../../lib/log.js'
 import { prepareInstructionWrites } from '../../scm/launch.js'
 import type { registry, RegisteredSession } from '../../lib/registry.js'
+import { keptLevel } from '../../lib/runtimeProfileWire.js'
 
 /**
  * The models service's grid launch, as every launch in the core asks it (`ModelsPort.gridLaunch`): its answer, or,
@@ -188,7 +189,7 @@ export function createLaunchHelpers({ authority, prepareApiTools, launchOverride
     const took = () => `${Math.round(performance.now() - started)} ms`
     try {
       const answer = await readRunning(engine, { sessionId, transcriptPath, cliVersion: askedVersion(session.cliVersion),
-        launchMode: launchMode(engine, launch?.extraArgs ?? []) })
+        launchMode: launchMode(engine, launch?.extraArgs ?? []), ...keptLevel(session) })
       // Its words become argv: checked here, where they are put in, whatever read them (cli/AGENTS.md, rule 5).
       if (!restartAnswer(engine, answer)) throw new EngineReadError('ENGINE_INVALID_REPLY')
       console.log(answer ? `[restart] ${sid(session.agentId)} keeps ${answer.rule} · ${effortOf(answer.args)} · ${took()}` : `[restart] ${sid(session.agentId)} keeps nothing · ${took()}`)

@@ -12,10 +12,10 @@
  * the disk: one whose write fails changes nothing.
  */
 import { realpath as realpathAsGiven } from 'node:fs'
-import { realpath, rm, stat } from 'node:fs/promises'
+import { lstat, realpath, rm, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isDeepStrictEqual, promisify } from 'node:util'
-import { harnessRoot } from '../config/harnessHome.js'
+import { harnessRoot, harnessRoots, legacyHarnessHome } from '../config/harnessHome.js'
 import { homeIsAbsolute } from '../engines/kit/homeAdoption.js'
 import { ACCOUNT_MACHINES_MAX } from '../lib/accountDial.js'
 import { accountHome } from '../lib/accountHome.js'
@@ -27,7 +27,7 @@ import { NETWORK_ERRORS } from '../lib/folderCheck.js'
 import { errorKind } from '../lib/log.js'
 import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
 import { AtomicWriteUnconfirmed, atomicWriteJsonAsync, jsonObject, probeState, requireState } from '../lib/secureState.js'
-import { answered, isNoAnswer, noAnswer } from './answered.js'
+import { answered, answeredAt, isNoAnswer, noAnswer } from './answered.js'
 import type { LabelledLimit } from './events.js'
 import { newest, untilOf } from './rules.js'
 import { copySetupRecord, dropSetupRecord } from './setupRecords.js'
@@ -292,8 +292,9 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     const paths = linkedFolders(engine)
     if (adding !== undefined) paths.add(adding)
     const silent = new Set<string>()
+    const home = deps.home ?? accountHome()
     const [harness, standards, linked] = await Promise.all([
-      see(join(harnessRoot('data', deps.home ?? accountHome()), `${engine}-profiles`)),
+      see(join(harnessRoot('data', home), `${engine}-profiles`)),
       // With no folder linked there is none to tell from System default's, and no shell is started.
       paths.size ? seeDefaults(engine, deps) : [],
       Promise.all([...paths].map((path) => see(path).catch((error) => {
@@ -308,8 +309,20 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       if (found) left.delete(found)
       return found
     }
-    const seen = linked.filter((each) => each !== null)
     const isDefault = (each: Seen): boolean => standards.some((own) => own && isOne(own, each))
+    // What an app of ours keeps for an agent of its own in Harness's folder is no account of the person's (#6416).
+    const there = linked.filter((each) => each !== null)
+    const others = there.filter((each) => !isDefault(each) && !(harness && isInside(harness.real, each.real)))
+    const roots = others.length ? await harnessFolders(engine, home) : []
+    const inHarness = new Set(others.filter((each) => roots.some(({ root, accounts }) => isInside(root.real, each.real)
+      && !(accounts && isInside(accounts.real, each.real)))))
+    const seen = there.filter((each) => !inHarness.has(each))
+    for (const { home: path } of inHarness) {
+      if (path === adding) throw Object.assign(new Error("in Harness's own folder"), { code: 'INVALID_PATH' })
+      paths.delete(path)
+      // Else new agents would wait for a folder said to be gone.
+      for (const folder of left) if (resolve(folder.home!) === resolve(path)) delete folder.inUse
+    }
     defaults[engine] = new Set(seen.filter(isDefault).map((each) => each.home))
     const marks = await Promise.all(seen.map((each) => hasMark(each.home)))
     const reals = [...new Set(seen.filter((each) => !isDefault(each)).map((each) => each.real))]
@@ -710,6 +723,19 @@ export const see = async (home: string): Promise<Seen | null> =>
   // On Windows it also keeps a network path from being asked for.
   homeIsAbsolute(home) ? answered(home, () => seenAt(home)) : null
 
+/** Harness's own folders, each with its account folders of [engine]. One that is a link may lead to a folder that holds more
+ *  than Harness's, and one that does not answer can't be told: neither says anything of the person's folders. */
+async function harnessFolders(engine: AccountEngine, home: string): Promise<{ root: Seen; accounts: Seen | null }[]> {
+  const found = await Promise.all([...new Set([...harnessRoots(home), legacyHarnessHome(home)])].map(async (path) => {
+    try {
+      if (await answeredAt(path, () => lstat(path).then((it) => it.isSymbolicLink(), () => true))) return null
+      const root = await see(path)
+      return root && { root, accounts: await see(join(path, `${engine}-profiles`)) }
+    } catch { return null }
+  }))
+  return found.filter((each) => each !== null)
+}
+
 const realPathAsGiven = promisify(realpathAsGiven)
 
 async function seenAt(home: string): Promise<Seen | null> {
@@ -961,7 +987,9 @@ const signInsOf = (marks: readonly SignIn[], now: number): SignIn[] => marks
 
 function switchFrom(entry: unknown): SwitchRecord | null {
   const { agentId, engine, stop, from, to, by, named, self, mayEnd, step, said, creationId, inputId, at, now, interrupted, tried } = fields(entry)
-  if (!isId(agentId) || !isEngine(engine) || (stop !== null && !isId(stop)) || !isId(from) || !isId(to)) return null
+  if (!isId(agentId) || !isEngine(engine) || (stop !== null && !isId(stop)) || !isId(to)) return null
+  // None: of an agent in a folder on no list (#6416).
+  if (from !== '' && !isId(from)) return null
   if (!SWITCH_BY.includes(by as SwitchBy) || !STEPS.includes(step as SwitchRecord['step'])) return null
   if (!isId(creationId) || !isId(inputId) || !isTime(at, ANY_TIME)) return null
   return {

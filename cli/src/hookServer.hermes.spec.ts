@@ -96,7 +96,9 @@ async function fixture(options: { waitOnResolution?: number; sharedGateway?: boo
   let resume!: () => void
   let resolutions = 0
   const started = await startHookServer(0, { onRegistered: registered, onSessionEnd: () => {}, onAdmissionHeld: admissionHeld,
-    ...(options.sharedGateway ? { hookViaSharedProcess: async () => true } : {}),
+    // The hook's process (4242, its callerPid below) is the shared gateway itself, as a Linux hook names it.
+    ...(options.sharedGateway ? { readProcessTable: async () => [{ pid: 4242, parentPid: 1, startMarker: 'm', executable: '',
+      args: 'python3 -m hermes_cli.main gateway run' }] } : {}),
     ...(options.waitOnResolution ? { resolveHookAgent: async ({ onWait }: { onWait?: () => void }) => {
       if (++resolutions === options.waitOnResolution) { onWait?.(); await new Promise<void>(resolve => { resume = resolve }) }
       return registry.byAgent(agent.agentId) ?? null

@@ -5,6 +5,8 @@ import { join, sep } from 'node:path'
 import { env } from '../config/env.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { errorKind } from '../lib/log.js'
+import { plainFileName } from '../lib/pasteDropFiles.js'
+import { shellSingleQuote } from '../lib/shellQuote.js'
 
 /** Apart from the core's terminal drops (lib/pasteDropFiles.ts, `paste-drops`), whose sweep takes all over a day, held or not. */
 const FOLDER = 'kept-files'
@@ -55,11 +57,11 @@ interface Drop {
   info: BigIntStats
 }
 
-/** Keep the extension, leaving room for the prefix within a filesystem's 255-byte limit. */
+/** Keep the extension, leaving room for the prefix within a filesystem's 255-byte limit, cut after the cleaning. */
 function cleanName(name: string): string {
-  let cleaned = name.trim().replaceAll(/[/\\\p{Cc}\p{Zl}\p{Zp}]/gu, '_')
+  let cleaned = plainFileName(name.trim())
   // Windows takes trailing dots and spaces off a name, so a file kept with them could not be opened by its path.
-  if (WINDOWS) cleaned = cleaned.replaceAll(/[<>:"|?*]/g, '_').replace(/[. ]+$/, '')
+  if (WINDOWS) cleaned = cleaned.replace(/[. ]+$/, '')
   const bytes = Buffer.from(cleaned)
   let start = Math.max(0, bytes.length - 200)
   while ((bytes[start] & 0xc0) === 0x80) start++
@@ -135,10 +137,14 @@ export class PasteDrops {
     })
   }
 
-  async reserve(bytes: number): Promise<DropReservation | null> {
+  /** Null when there is no room; 'unusable' when the folder can't be used at all (linked, someone else's, unreadable). */
+  async reserve(bytes: number): Promise<DropReservation | 'unusable' | null> {
     if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > LIMIT) return null
     return this.serial(async () => {
-      if (this.closed || bytes + this.reserved > LIMIT || !await this.makeRoom(bytes, 1) || this.closed) return null
+      if (this.closed || bytes + this.reserved > LIMIT) return null
+      const room = await this.makeRoom(bytes, 1)
+      if (room === 'unusable') return room
+      if (!room || this.closed) return null
       this.reserved += bytes
       this.reservations++
       let active = true
@@ -276,7 +282,7 @@ export class PasteDrops {
 
   /** Expire by age even without a request. Under pressure, check that all the eligible files together
    * give the bytes and the count asked before evicting anything. An overfull folder never loses sent files. */
-  private async makeRoom(bytes: number, files: number): Promise<boolean> {
+  private async makeRoom(bytes: number, files: number): Promise<boolean | 'unusable'> {
     try {
       const folder = this.folderInfo()
       if (!folder) {
@@ -327,7 +333,7 @@ export class PasteDrops {
     } catch (error) {
       console.warn('[paste-drops] sweep failed', errorKind(error))
       this.schedule(HOUR)
-      return false
+      return 'unusable'
     }
   }
 
@@ -377,7 +383,8 @@ export class PasteDrops {
     }
     let ended = false
     return {
-      words: [text.slice(0, Math.max(0, end)), ...files].filter(Boolean).join('\n'),
+      // Quoted as a picture's path is, so that a space in the folder or the name stays one path.
+      words: [text.slice(0, Math.max(0, end)), ...files.map(shellSingleQuote)].filter(Boolean).join('\n'),
       pictures,
       ended: () => {
         if (ended || this.closed) return
