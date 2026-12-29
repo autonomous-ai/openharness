@@ -52,6 +52,7 @@ class Day:
         self.ident = self.waiting = 0
         self.loud, self.heard_at = 0, 0                # how loud they speak now, and when they last did
         self.noise = 0                                 # how loud the desk is without them
+        self.talked, self.swiped = False, 0            # a talk was on at the last look; when they last went to another screen
         self.thinks_since = None
         self.counts = {}
         self.noted = None                              # whom the last one that ended was for
@@ -128,6 +129,10 @@ class Day:
         if s["page"] in ("off", "chief", "listen"):
             words = [r["text"] for r in s["runs"] if "text" in r]
             self.rule(not words, f"words on the light ({s['page']}, {s['light']}): {words}")
+        if s["talk"] and not self.talked and s["light"] == "speaks" and self.t - self.swiped > 1500:
+            self.rule(s["page"] in LIGHT, f"Chief begins, and the glass shows {s['page']}")
+        self.talked = s["talk"]
+        self.rule(s["talk"] or s["page"] in LIGHT or not [h for h in s["hits"] if h["action"] == "chief"], "a small light, and nobody talks")
         if s["mic"] and not s["note"]:
             self.rule(s["light"] == "listens" and s["page"] in ("listen", "decisions", "live", "agent"), "Chief's microphone is open and his light does not show it")
         self.rule(not s["mic"] or not s["note"] or s["page"] in ("live", "agent"), "a note is open where nobody sees its tile")
@@ -473,7 +478,9 @@ class Day:
         after = self.screen()
         sideways = abs(points[-1][1] - x) >= 60
         self.rule(sideways or after["page"] in LIGHT and before["page"] in LIGHT or after["page"] == before["page"] or {before["page"], after["page"]} <= {"live", "agent"} or
-                  "waiting" in (before["page"], after["page"]) or before["dark"], f"a touch that was no swipe went from {before['page']} to {after['page']}")
+                  "waiting" in (before["page"], after["page"]) or before["dark"] or
+                  after["page"] in LIGHT and (after["talk"] or before["talk"]) or before["page"] in LIGHT and not after["talk"],   # a talk brings the light, and its end leaves it
+                  f"a touch that was no swipe went from {before['page']} to {after['page']}")
 
     @staticmethod
     def sliding(s):   # a slide that was on its way ends, also under a finger
@@ -484,6 +491,7 @@ class Day:
         self.touch([1, x, y, 0], [0, x, y, ms])
 
     def swipe(self, x0, x1, y=330):
+        self.swiped = self.t
         self.touch([1, x0, y, 0], [1, (x0 + x1) // 2, y, 80], [0, x1, y, 160])
 
     def person(self):
@@ -501,7 +509,9 @@ class Day:
                     self.tap(R.choice(rows))
                     self.count("rows")
                 elif what < .45:
-                    self.tap(next(h for h in hits if h["action"] == "chief"), R.choice((80, 80, 80, 700)))
+                    light = next((h for h in hits if h["action"] == "chief"), None)
+                    if light:   # there on these two while a talk is on
+                        self.tap(light, R.choice((80, 80, 80, 700)))
                 elif what < .75:
                     y = R.choice((200, 600))
                     self.touch([1, 300, y, 0], [1, 302, 400, 90], [1, 303, 800 - y, 170], [0, 303, 800 - y, 200])
@@ -612,10 +622,12 @@ class Day:
             if not self.clip:
                 break
             self.run(self.t + 2000)
-        self.cmd(button="press")
-        self.run(self.t + 500)
         if self.screen()["talk"]:
+            self.rule(self.screen()["page"] in LIGHT, "the talk of a row is not on the light")
             self.cmd(button="press")
+        self.run(self.t + 1500)
+        self.rule(self.screen()["page"] == "decisions" and not self.screen()["talk"], "the list is not back after the talk of a row")
+        self.cmd(button="press")
         self.run(self.t + 500)
         self.rule(self.screen()["page"] == "chief" and not self.screen()["talk"], "the side button does not find the light")
         self.list = []

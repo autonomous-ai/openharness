@@ -1,8 +1,8 @@
 // Dev tool (golden.sh, codex_size.py, test_ph_perf.sh and pod_render.py build it): one screen of a fixed demo model as a
 // 720 x 720 PPM.
 // Usage: pod_render [--spec out.json] <screen> <out.ppm|-> [now_ms]
-//   chief[:listen[:low|:loud|:late|:talks]|:think|:speak[:low]|:quiet|:sent|:over]   the light: nobody, low or loud words,
-//                                             late in the twenty seconds, words made out; their end
+//   chief[:listen[:low|:loud|:late|:late:talks]|:think|:speak[:low]|:quiet|:sent]   the light: nobody, low or loud words, late
+//                                             in the twenty seconds, and a voice then
 //   off[:no]                                  the light with nobody there, and the small "no" a touch on it gets
 //   waiting                                   the computer is locked and its screen is asked to wake
 //   decisions[:none|:1|:3|:6|:49][:long|:viet][:calm][:lit][:green][:down|:drag|:end]   the list, 20 rows if not said, one row slid to by
@@ -11,7 +11,7 @@
 //   look:<id>[:note|:sending|:sent|:needs|:offline|:long]   one agent (fw ota be cli web desk docs vault site cur notes2 kilo)
 //   ota:<pct>|ota:restart                     the update
 //   time:<screen>                             prints how long that screen takes to draw instead
-// now_ms counts from the touch for :sent, :over and :no, else it is the clock.
+// now_ms counts from the touch for :sent and :no, else it is the clock.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -170,7 +170,7 @@ static void does(const char *screen)   // what Chief does meanwhile
     c->speaking = has(screen, ":speak");
     c->quiet = has(screen, ":quiet");
     c->talk = c->recording || c->thinking || c->speaking || has(screen, ":sent");
-    c->worded = has(screen, ":talks");   // their words are made out: the time left stands
+    c->heard_at = has(screen, ":talks");   // a voice: it stands open
     F.speech_level = has(screen, ":low") ? 12 : 60;
     F.mic_level = has(screen, ":low") ? 0 : has(screen, ":loud") ? 95 : 45;
 }
@@ -181,7 +181,6 @@ static bool build(const char *screen, uint32_t *now, bool relative)
     if (!strncmp(screen, "chief", 5)) {
         does(screen);
         if (has(screen, ":sent")) { *now += relative; c->sent_at = relative ? 1 : *now; }
-        if (has(screen, ":over")) { *now += relative; c->over_at = relative ? 1 : *now; }
         c->turn_at = *now - (has(screen, ":late") ? 17000 : has(screen, ":loud") ? 3000 : 6500);
         return true;
     }

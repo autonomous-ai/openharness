@@ -300,7 +300,7 @@ static void to_agent(int n) {
 }
 static void press(void) {
     const char *id = LOOK;
-    CHECK(on("agent") && U.frame.hit_count == 2);   // it, and Chief's light over it
+    CHECK(on("agent") && U.frame.hit_count == 1);
     const pod_hit_t *key = &U.frame.hits[0];
     CHECK(key->action == POD_A_FOLLOW && !strcmp(key->id, id));
     tap(POD_A_FOLLOW, key->arg);
@@ -570,6 +570,7 @@ static void capped_note_changes_host(void) {
     CHECK(!pro_voice_open() && !pro_voice_waiting());
     now += 65000; pro_app_tick(); render();
     CHECK(!U.notice_on && CAB.cancels == 0 && wire_is("begin end"));
+    pro_app_button_press(); pro_app_button_press(); render();   // out of the closer look, and to the light
     tap(POD_A_CHIEF, 0);
     CHECK(REC.starts == 2 && recording_for("@chief"));
 }

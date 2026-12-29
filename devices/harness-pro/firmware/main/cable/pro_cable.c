@@ -64,7 +64,6 @@ static const char *TAG = "pro_cable";
 // asks for the app, as the round dial does.
 #define OPEN_APP_HINT_MS 5000
 #define NOTIF_ROWS       16   // notif.replace items kept (the daemon sends at most 8)
-#define CHIEF_WAITING_MAX 49  // open decisions Chief may hold (chief.md)
 
 // Everything below runs on the cable_link task (12 KB stack) unless the comment says otherwise. Parsing therefore
 // goes into static scratch, never into a stack local over 1 KB (the host test caps every frame at 1024 B).

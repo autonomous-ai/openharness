@@ -29,10 +29,10 @@ python3 "$fw/scripts/gen_fonts.py" ${font_args[@]+"${font_args[@]}"} --out "$out
 cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -I"$disp" -I"$fw/main" \
    -o "$out/pod_render" "$here/pod_render.c" "$fw"/main/pod/*.c "$fw"/main/pod/home/*.c "$disp/pro_canvas.c" "$disp/terminal.c" "$out/pro_fonts.c"
 
-screens=(chief chief:listen chief:listen:low chief:listen:loud chief:listen:late chief:listen:talks chief:think chief:speak chief:speak:low chief:quiet chief:sent chief:over off off:no waiting
+screens=(chief chief:listen chief:listen:low chief:listen:loud chief:listen:late chief:listen:late:talks chief:think chief:speak chief:speak:low chief:quiet chief:sent off off:no waiting
  decisions decisions:none decisions:1 decisions:3 decisions:6 decisions:49 decisions:long decisions:viet decisions:lit decisions:green decisions:drag decisions:down decisions:end
- decisions:off decisions:lit:listen decisions:lit:think decisions:lit:speak decisions:quiet decisions:3:green:sent
- live live:2 live:1 live:off live:listen live:think live:2:speak live:note live:2:note live:1:note live:sending live:sent live:needs live:2:needs live:hundred
+ decisions:lit:listen decisions:lit:think decisions:lit:speak decisions:3:green:sent
+ live live:2 live:1 live:listen live:think live:2:speak live:note live:2:note live:1:note live:sending live:sent live:needs live:2:needs live:hundred
  live:team live:team:needs live:empty
  look:fw look:cli look:be look:web look:desk look:docs look:cur look:kilo look:be:offline look:desk:long look:fw:needs look:fw:note look:fw:sending look:fw:sent look:desk:listen
  ota:0 ota:62 ota:100 ota:restart)

@@ -555,7 +555,8 @@ uint32_t pro_app_chief_played(bool *ok, const char **over)
     struct pod_chief *c = &s_pod.model.chief;
     uint32_t id = 0;
     if (atomic_load(&s_clip_at) == CLIP_READY) {
-        if (!s_clip.cut && doubt(ms())) {
+        // A sound that may be their first word, or a note whose tile still says Sent: he begins after it.
+        if (!s_clip.cut && (doubt(ms()) || (!c->talk && c->sent_until && (int32_t)(c->sent_until - ms()) > POD_SENT_MS - POD_SENT_SEEN_MS))) {
             leave();
             return 0;
         }
@@ -569,6 +570,7 @@ uint32_t pro_app_chief_played(bool *ok, const char **over)
             }
         }
         if (!s_clip.cut && !talking() && audio_speak(s_clip_pcm, s_clip.held / 2, s_clip.total != 0)) {
+            if (!c->talk) pod_ui_to_light(&s_pod, ms());
             c->thinking = c->led = false;
             c->speaking = c->talk = true;
             c->listen_at = 0;
@@ -1698,6 +1700,7 @@ void pro_app_tick(void)
         else if (!voice_open && !begin_pending() && !s_result_arriving && !audio_speaking() && at != CLIP_COMING && at != CLIP_READY && at != CLIP_ENDED)
             pod_ui_listen(&s_pod, now);
     }
+    if (pod_ui_return(&s_pod, !pro_app_asleep(), now)) change();
     settle();
     // A cross-task abort (link lost, side button) can land between leave() and pro_voice_begin claiming s_open, leaving
     // a voice with no recording on the glass. One that is not on its way either is that orphan.

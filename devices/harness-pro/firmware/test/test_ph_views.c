@@ -69,7 +69,7 @@ static void the_light_has_no_words(void)
                 CHECK(texts() == 0);
                 int lights = 0;
                 for (int i = 0; i < F.hit_count; i++) lights += F.hits[i].action == POD_A_CHIEF;
-                CHECK(lights == (N.screen == POD_LIGHT ? C->ready : 1));
+                CHECK(lights == (N.screen == POD_LIGHT ? C->ready : C->talk));   // the small one is there for a talk alone
                 if (N.screen == POD_LIGHT) CHECK(F.hit_count == lights);
             }
         }
@@ -258,8 +258,7 @@ static void a_closer_look_ends_before_its_edge(void)
                 if (what == 2) pod_model_recap(&M, "a", words[k], false);
                 snprintf(N.agent, sizeof N.agent, "a");
                 render(NOW);
-                CHECK(F.hit_count == 2 && F.hits[0].action == POD_A_FOLLOW && F.hits[0].w == POD_W && F.hits[0].h == POD_W && !strcmp(F.hits[0].id, "a"));
-                CHECK(F.hits[1].action == POD_A_CHIEF && F.hits[1].y == 0 && F.hits[1].x + F.hits[1].w == POD_W);   // his light, as on the grid
+                CHECK(F.hit_count == 1 && F.hits[0].action == POD_A_FOLLOW && F.hits[0].w == POD_W && F.hits[0].h == POD_W && !strcmp(F.hits[0].id, "a"));
                 int lines = 0;
                 for (int i = 0; i < S.count; i++) {
                     const ht_run_t *r = &S.runs[i];

@@ -413,13 +413,12 @@ static const int16_t ring_sin[91] = {
     14849,14968,15082,15191,15296,15396,15491,15582,15668,15749,15826,15897,15964,
     16026,16083,16135,16182,16225,16262,16294,16322,16344,16362,16374,16382,16384,
 };
-static int ring_sine(int a16) { return a16 >= 90 * 16 ? ring_sin[90] : ring_sin[a16 >> 4] + (ring_sin[(a16 >> 4) + 1] - ring_sin[a16 >> 4]) * (a16 & 15) / 16; }
-static void ring_trig(int deg16, int *cs, int *sn)
+static void ring_trig(int deg, int *cs, int *sn)
 {
-    deg16 %= 360 * 16;
-    if (deg16 < 0) deg16 += 360 * 16;
-    const int q = deg16 / (90 * 16), a = deg16 % (90 * 16);
-    const int s = ring_sine(a), c = ring_sine(90 * 16 - a);
+    deg %= 360;
+    if (deg < 0) deg += 360;
+    int q = deg / 90, a = deg % 90;
+    int s = ring_sin[a], c = ring_sin[90 - a];
     switch (q) {
     case 0: *cs = c; *sn = s; break;
     case 1: *cs = -s; *sn = c; break;
@@ -440,13 +439,9 @@ static uint32_t isqrt(uint32_t n)
 }
 bool pod_arc(ht_scene_t *s, int cx16, int cy16, int r16, int w16, int mid_deg, int half_deg, uint16_t ink)
 {
-    return pod_arc16(s, cx16, cy16, r16, w16, mid_deg % 360 * 16, imin(imax(half_deg, -1), 180) * 16, ink);
-}
-bool pod_arc16(ht_scene_t *s, int cx16, int cy16, int r16, int w16, int mid, int half, uint16_t ink)
-{
-    if (r16 < 0 || w16 < 0 || w16 > 0xFFFF || r16 > 0x7FFF || half < 0 ||
+    if (r16 < 0 || w16 < 0 || w16 > 0xFFFF || r16 > 0x7FFF || half_deg < 0 ||
         cx16 < -0x7FFF || cx16 > 0x7FFF || cy16 < -0x7FFF || cy16 > 0x7FFF) return false;
-    if (half > 180 * 16) half = 180 * 16;
+    if (half_deg > 180) half_deg = 180;
     if (w16 == 0) {   // an empty placeholder: the centre's pixel, no size
         ht_run_t *e = new_run(s, POD_ARC, cx16 >> 4, cy16 >> 4, 0, 0);
         if (!e) return false;
@@ -456,20 +451,20 @@ bool pod_arc16(ht_scene_t *s, int cx16, int cy16, int r16, int w16, int mid, int
         return true;
     }
     int ux, uy, cs, sn;
-    ring_trig(mid, &ux, &uy);
-    ring_trig(half, &cs, &sn);
+    ring_trig(mid_deg, &ux, &uy);
+    ring_trig(half_deg, &cs, &sn);
     // The annulus slice's extremes: its two edges at both radii, and every axis it spans at the outer radius.
     int rin = imax(0, r16 - w16 / 2 - 16), rout = r16 + (w16 + 1) / 2 + 16;
     int x0 = cx16, x1 = cx16, y0 = cy16, y1 = cy16;
 #define RING_PT(R, ANG) do { int pc, ps; ring_trig(ANG, &pc, &ps); \
         int px = cx16 + ((R) * pc >> 14), py = cy16 - ((R) * ps >> 14); \
         x0 = imin(x0, px); x1 = imax(x1, px); y0 = imin(y0, py); y1 = imax(y1, py); } while (0)
-    for (int e = -1; e <= 1; e += 2) { RING_PT(rin, mid + e * half); RING_PT(rout, mid + e * half); }
-    for (int axis = 0; axis < 360 * 16; axis += 90 * 16) {
-        int d = ((axis - mid) % (360 * 16) + 540 * 16) % (360 * 16) - 180 * 16;   // the axis from mid, -180..180 degrees
-        if (d >= -half && d <= half) RING_PT(rout, axis);
+    for (int e = -1; e <= 1; e += 2) { RING_PT(rin, mid_deg + e * half_deg); RING_PT(rout, mid_deg + e * half_deg); }
+    for (int axis = 0; axis < 360; axis += 90) {
+        int d = ((axis - mid_deg) % 360 + 540) % 360 - 180;   // the axis from mid, -180..179
+        if (d >= -half_deg && d <= half_deg) RING_PT(rout, axis);
     }
-    if (rin > 0) RING_PT(rin, mid);
+    if (rin > 0) RING_PT(rin, mid_deg);
 #undef RING_PT
     // Whole pixels, a pixel of margin for the ramp and the integer rounding.
     int bx0 = (x0 >> 4) - 1, by0 = (y0 >> 4) - 1, bx1 = ((x1 + 15) >> 4) + 1, by1 = ((y1 + 15) >> 4) + 1;

@@ -25,6 +25,7 @@ typedef struct { const char *id, *name, *engine, *machine, *host; uint8_t caps_o
 typedef enum { POD_LIGHT_RESTS, POD_LIGHT_LISTENS, POD_LIGHT_THINKS, POD_LIGHT_SPEAKS } pod_light_t;
 
 enum { POD_SAW_MS = 400 };        // from the eye to the finger on the glass
+enum { POD_SENT_MS = 1800, POD_SENT_SEEN_MS = 1000 };   // a note's tile says Sent; and is seen to, before a talk begins
 
 typedef struct {
     pod_model_t model;
@@ -76,6 +77,8 @@ typedef struct {
     pod_hit_t hit;
     uint32_t down_ms, last_touch_ms, seen_ms;   // seen_ms: when the computer was last told that they are here
     pod_light_t down_light;      // Chief's light as this contact began: a tap means what the person saw
+    pod_screen_t back;           // where the glass goes once the talk is over that brought the light; POD_LIGHT: it stays
+    uint32_t came_ms;            // when a screen last came by itself
     char down_agent[ID_MAX];     // the closer look it began on: gone under the finger, the rest of it is for nobody
     bool waiting_for_host;
     // The software update (see pod_ui_ota): while on, ph_view_ota is what is drawn.
@@ -193,6 +196,10 @@ void pod_ui_shut(pod_ui_t *);
 void pod_ui_listen(pod_ui_t *, uint32_t now_ms);
 // What they said goes to Chief, and the light waits for his words.
 void pod_ui_said(pod_ui_t *, uint32_t now_ms);
+// All talk with Chief is on the light: one that begins on another screen brings it. Once it is over the glass goes back there, as
+// that screen was, after the green or the fade was `seen`; not if the person went elsewhere meanwhile. True: it went.
+void pod_ui_to_light(pod_ui_t *, uint32_t now_ms);
+bool pod_ui_return(pod_ui_t *, bool seen, uint32_t now_ms);
 // A note to an agent has gone (`sent`) or came to nothing. A talk that waited for it goes on.
 void pod_ui_note_over(pod_ui_t *, bool sent, uint32_t now_ms);
 

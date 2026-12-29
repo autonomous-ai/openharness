@@ -18,7 +18,7 @@ void pod_ui_init(pod_ui_t *u)
 {
     memset(u, 0, sizeof *u);
     pod_model_reset(&u->model);
-    u->nav.screen = POD_LIGHT;
+    u->nav.screen = u->back = POD_LIGHT;
 }
 
 // What a touch or the clock asks of the app, in the order it is asked.
@@ -469,8 +469,9 @@ static bool still(const pod_ui_t *u, int x, int y)
     return iabs(x - u->start_x) <= POD_TAP_SLOP && iabs(y - u->start_y) <= POD_TAP_SLOP;
 }
 
-static void show(pod_ui_t *u, pod_screen_t screen)
+static void show(pod_ui_t *u, pod_screen_t screen)   // the person goes there: no talk takes them anywhere else
 {
+    u->back = POD_LIGHT;
     if (u->nav.screen == screen) return;
     u->nav.screen = screen;
     u->dirty = u->moved = true;
@@ -480,6 +481,35 @@ static void show(pod_ui_t *u, pod_screen_t screen)
     }
 }
 
+// The screen changes by itself: what was touched there is over, and a finger already on its way is for nobody.
+static void comes(pod_ui_t *u, pod_screen_t screen, uint32_t now)
+{
+    contact_drop(u);
+    u->nav.screen = screen;
+    u->came_ms = now ? now : 1;
+    u->dirty = u->moved = true;
+}
+
+void pod_ui_to_light(pod_ui_t *u, uint32_t now)
+{
+    if (u->nav.screen == POD_LIGHT) return;
+    u->back = u->nav.screen;
+    comes(u, POD_LIGHT, now);
+}
+
+bool pod_ui_return(pod_ui_t *u, bool seen, uint32_t now)
+{
+    const struct pod_chief *c = &u->model.chief;
+    if (c->talk || u->back == POD_LIGHT || u->nav.screen != POD_LIGHT) return false;
+    if (seen && ((c->sent_at && now - c->sent_at < CHIEF_SENT_MS) || (c->over_at && now - c->over_at < CHIEF_FADE_MS))) return false;
+    const pod_screen_t back = u->back;
+    u->back = POD_LIGHT;
+    comes(u, back, now);
+    return true;
+}
+
+// A closer look at an agent. It stays behind the light while a talk is on.
+static bool looks(const pod_ui_t *u) { return u->nav.screen == POD_LIVE && u->nav.agent[0]; }
 static bool live_grid(const pod_ui_t *u) { return u->nav.screen == POD_LIVE && !u->nav.agent[0]; }
 static bool sliding_filters(const pod_ui_t *u) { return live_grid(u) && u->start_y < POD_LIVE_TOP && u->frame.filters_max > 0; }
 
@@ -574,7 +604,7 @@ void pod_ui_note_over(pod_ui_t *u, bool sent, uint32_t now_ms)
 {
     struct pod_chief *c = &u->model.chief;
     c->recording = c->sending = false;
-    c->sent_until = sent ? now_ms + 1800 : 0;
+    c->sent_until = sent ? now_ms + POD_SENT_MS : 0;
     // The talk that waited goes on: with Chief's words where the light waits for them, else with theirs.
     if (c->talk && !c->thinking) pod_ui_turn_over(u, true, now_ms);
 }
@@ -586,14 +616,18 @@ static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
     *changed = true;
     switch (h->action) {
     case POD_A_CHIEF:
-        if (c->ready) light_tap(u, now);
+        if (u->nav.screen != POD_LIGHT) show(u, POD_LIGHT);   // the small one is the way back to it
+        else if (c->ready) light_tap(u, now);
         else c->refused_at = now ? now : 1;
         break;
     case POD_A_DECISION: {
         bool waits = false;   // gone meanwhile, or decided: nothing
         for (int i = 0; i < u->model.decisions.rows; i++)
             waits |= !u->model.decisions.row[i].green_ms && !strcmp(u->model.decisions.row[i].d.id, h->id);
-        if (waits && c->ready) row_tap(u, h->id, now);
+        if (waits && c->ready) {
+            row_tap(u, h->id, now);
+            pod_ui_to_light(u, now);
+        }
         break;
     }
     case POD_A_FOLLOW: {
@@ -651,7 +685,8 @@ void pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
         u->down_light = hears_chief(c) ? POD_LIGHT_LISTENS : c->thinking ? POD_LIGHT_THINKS :
                         c->speaking || c->listen_at ? POD_LIGHT_SPEAKS : POD_LIGHT_RESTS;
         pod_ui_touched(u, now_ms);
-        u->cancelled = u->dragging = u->hit_valid = false;
+        u->dragging = u->hit_valid = false;
+        u->cancelled = u->came_ms && now_ms - u->came_ms < POD_SAW_MS;   // it was meant for the screen that went
         memset(&u->hit, 0, sizeof u->hit);
         u->start_x = x;
         u->start_y = y;
@@ -674,14 +709,14 @@ void pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
     if (strcmp(u->nav.agent, u->down_agent)) contact_drop(u);   // the closer look closed under the finger: the rest is for nobody
     const bool note = c->recording && c->direct[0];
     // A hold on the light counts as soon as it settles; the lift after it is nothing more.
-    if (u->down && !u->cancelled && u->hit_valid && u->hit.action == POD_A_CHIEF && c->ready && !note &&
+    if (u->down && !u->cancelled && u->hit_valid && u->hit.action == POD_A_CHIEF && u->nav.screen == POD_LIGHT && c->ready && !note &&
         now_ms - u->down_ms >= LIGHT_HOLD_MS && still(u, x, y)) {
         u->down = down;
         u->cancelled = *changed = true;
         light_hold(u);
         return;
     }
-    if (u->down && !u->cancelled && !note && !u->nav.agent[0] && u->nav.screen != POD_LIGHT && !u->sideways &&
+    if (u->down && !u->cancelled && !note && !looks(u) && u->nav.screen != POD_LIGHT && !u->sideways &&
         drag(u, down, x, y, now_ms, changed)) return;
     if (down) {
         if (!u->down || u->cancelled) return;
@@ -703,12 +738,12 @@ void pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
     if (swiped(u, x, y, now_ms)) {
         *changed = true;
         const bool right = x < u->start_x;   // the finger goes left: what lies right of this screen comes
-        if (u->nav.agent[0]) u->nav.agent[0] = 0;
+        if (looks(u)) u->nav.agent[0] = 0;
         else if (right && u->nav.screen < POD_LIVE) show(u, u->nav.screen + 1);
         else if (!right && u->nav.screen > POD_DECISIONS) show(u, u->nav.screen - 1);
         return;
     }
-    if (u->nav.agent[0] && u->start_y >= POD_BOTTOM_Y && u->start_y - y >= POD_EDGE_SWIPE) {   // up from the bottom leaves it
+    if (looks(u) && u->start_y >= POD_BOTTOM_Y && u->start_y - y >= POD_EDGE_SWIPE) {   // up from the bottom leaves it
         u->nav.agent[0] = 0;
         *changed = true;
         return;
@@ -739,7 +774,7 @@ void pod_ui_back(pod_ui_t *u, uint32_t now_ms)
     if (c->recording && c->direct[0]) {
         put(u, POD_FX_VOICE_ABORT, c->direct, "");
         pod_ui_note_over(u, false, now_ms);
-    } else if (u->nav.agent[0]) u->nav.agent[0] = 0;
+    } else if (looks(u)) u->nav.agent[0] = 0;
     else if (u->nav.screen != POD_LIGHT) show(u, POD_LIGHT);
     else if (c->talk) pod_ui_talk_over(u, "tap");
 }
@@ -771,7 +806,9 @@ const char *pod_ui_screen_name(const pod_ui_t *u)
 static bool decisions_follow(pod_ui_t *u, uint32_t now_ms)
 {
     const struct pod_chief *c = &u->model.chief;
-    const decisions_eye_t eye = {.looked = u->nav.screen == POD_DECISIONS, .held = u->down,
+    // Behind the light, while the talk is on that began there, it stays as they left it.
+    const bool behind = u->nav.screen == POD_LIGHT && u->back == POD_DECISIONS;
+    const decisions_eye_t eye = {.looked = u->nav.screen == POD_DECISIONS || behind, .held = u->down,
                                  .rested = !c->talk && now_ms - u->last_touch_ms >= DEC_REST_MS};
     return decisions_step(&u->model.decisions, eye, now_ms);
 }
