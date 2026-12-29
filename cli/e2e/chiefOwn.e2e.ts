@@ -57,11 +57,11 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
     world = await ChiefWorld.start()
     world.relay.mind = (look) => {
       const standing = JSON.stringify(look.request.system ?? '')
-      if (standing.includes('You know one person well')) return ['ABC'[RECALLING]!]
       if (standing.includes('Say why, as they will hear it')) return ['Matte is what the shop asked for.']
       return story.mind(look)
     }
     world.relay.proposes = () => 'A'
+    world.relay.recalls = () => OPTIONS[RECALLING]!
     own = await OwnModel.start(OPTIONS[OWN]!)
     site = await world.agent('site')
     await world.plug()
