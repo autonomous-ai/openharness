@@ -148,6 +148,8 @@ export function factHolds(fact: string, message: Pick<ChiefMessage, 'text' | 'at
   return share(answer) >= 0.66 || share(fact) >= 0.5
 }
 
+/** What Chief would do itself, or have them do. */
+export const OWN_VIEW = /\bI(?:['’]d| would| recommend| suggest| think| prefer| vote)\b|\bmy (?:own )?(?:pick|choice|advice|view|recommendation)\b|\b(?:you|we) should\b/i
 /** Why [spoken] cannot be said aloud to the person, or undefined when it can. */
 export function unspeakable(spoken: string): string | undefined {
   if (!spoken) return 'spoken is empty: it is what the person hears.'
@@ -156,7 +158,7 @@ export function unspeakable(spoken: string): string | undefined {
   if (/^\s*[-*•]\s|[`*|{}<>[\]]/.test(spoken)) return 'spoken is said aloud: plain sentences, no lists or marks.'
   if (/https?:|\b[a-z]:\\|\b\w{2,}[\\/]\w{2,}|\w_\w|\b\w+\.(?:ts|tsx|js|py|c|h|md|json|dart|go|rs|sh|ya?ml)\b/i.test(spoken)) return 'spoken holds a path, a link, a branch or a file name. Say what it is in plain words.'
   if (/#\d|\bd\d+\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{6,}\b|\b(?:PRs?|pull requests?|issues?|tickets?|commits?) (?:number )?\d+/i.test(spoken)) return 'spoken holds a number only a computer needs. Say what the thing is in plain words.'
-  if (/\bI(?:['’]d| would| recommend| suggest| think| prefer| vote)\b|\bmy (?:own )?(?:pick|choice|advice|view|recommendation)\b|\b(?:you|we) should\b/i.test(spoken)) return 'spoken holds your own view. That goes in pick and why; the person hears only the choice.'
+  if (OWN_VIEW.test(spoken)) return 'spoken holds your own view. That goes in pick and why; the person hears only the choice.'
   return undefined
 }
 

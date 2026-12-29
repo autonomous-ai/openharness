@@ -15,7 +15,7 @@ describe('what a question is about', () => {
     expect(aboutText(D, NEAR, 'vi')).toMatch(/Write it in Vietnamese\.$/)
   })
   it('is held to what can be heard, and to what is known', () => {
-    const read = (about: unknown, tongue: 'en' | 'vi' = 'en') => readAbout(JSON.stringify({ about }), [D.question, ...D.facts, 'The first key is for the shop itself.'], D.spoken, tongue)
+    const read = (about: unknown, tongue: 'en' | 'vi' = 'en') => readAbout(JSON.stringify({ about }), [D.question, ...D.facts, 'The first key is for the shop itself.'], D.spoken, tongue, 0)
     expect(read('[calm] It is a key for the tests of your shop alone. The shop has its own, and eleven tests stand still.')).toEqual({ about: "It's a key for the tests of your shop alone. The shop has its own, and eleven tests stand still." })
     expect(read('It is a key for the tests of your shop. English')).toEqual({ about: "It's a key for the tests of your shop." })
     // The question comes after it, in the words they heard.
@@ -24,6 +24,23 @@ describe('what a question is about', () => {
     for (const [about, bad] of [['Get it?', 'only asks'], ['', 'nothing that can be read'], [7, 'nothing that can be read'], ['It is a key for 4000 tests.', '4000'], ['Đó là chìa khoá để chạy thử.', 'not in English'], ['It is a key, see docs/keys.', 'a path'], ['The shop needs another key.', 'again what they heard'], [`It is a key${' for the tests of the shop'.repeat(9)}.`, 'letters long']] as const) {
       expect(read(about)).toEqual({ bad: expect.stringContaining(bad) })
     }
-    expect(readAbout('It is a key.', [], D.spoken, 'en')).toEqual({ bad: 'it gave nothing that can be read' })
+    expect(readAbout('It is a key.', [], D.spoken, 'en', 0)).toEqual({ bad: 'it gave nothing that can be read' })
+  })
+  describe('is said later, to one who decides by it', () => {
+    const KNOWN = [D.question, ...D.facts, 'The first key is for the shop itself, and costs 20 euros. Ask Dana before Friday. The new one is sk-ant-api03-Qm7vT2xLr9Kd4Wc8Zs1B in keys.ts.'], NOW = new Date(2026, 11, 29, 14, 0).getTime()
+    const read = (about: string, tongue: 'en' | 'vi' = 'en') => readAbout(JSON.stringify({ about }), KNOWN, D.spoken, tongue, NOW)
+    it.each([
+      ['Is it safe? Yes. It is a key for the tests.', 'asks something and goes on'], ['It is about the shop. Which one do you want? The first is cheap.', 'asks something and goes on'],
+      ['It is a key for the tests. You should get it.', 'own view'], ['I would get it, as the tests need it.', 'own view'], ['The tests need it. Say yes to it.', 'own view'],
+      ['It is a key for the tests. They have to run tonight.', 'a day that is over'], ['It is a key for the tests. They stopped yesterday.', 'a day that is over'], ['It is a key for the tests, wanted this morning.', 'a day that is over'],
+      ['It is a key for the tests. They have to run by Monday.', 'a day that nothing names'], ['It is a key for the tests of Peter.', 'Peter'], ['It is a key for the tests, as Lisa asked for it.', 'Lisa'],
+      ['It is a key for the tests. It is in keys.ts.', 'only a computer needs'], ['It is a key for the tests. It is sk-ant-api03-Qm7vT2xLr9Kd4Wc8Zs1B.', 'only a computer needs'], ['- It is a key\n- for the tests', 'only a computer needs'],
+      ['Khoá này để chạy thử. It is a key for the tests of the shop.', 'not in English'],
+    ])('so this is not kept: "%s"', (about, bad) => { expect(read(about)).toEqual({ bad: expect.stringContaining(bad) }) })
+    it.each(['It is a key for the tests of your shop. The shop has its own.', 'It costs 20 euros. Dana knows more of it.', 'It is a key for the tests. Dana wants it before Friday.', 'This Mac uses it to run the tests.', 'It is a key for the tests of your shop. Get it?', 'It would show which one works better at night.'])('and this is: "%s"', (about) => { expect(read(about)).toHaveProperty('about') })
+    it('in Vietnamese as well', () => {
+      expect(read('Đó là chìa khoá để chạy thử cửa hàng. Tối nay phải xong.', 'vi')).toEqual({ bad: expect.stringContaining('a day that is over') })
+      expect(read('Đó là chìa khoá để chạy thử cửa hàng. Cửa hàng có chìa riêng.', 'vi')).toHaveProperty('about')
+    })
   })
 })

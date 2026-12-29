@@ -25,10 +25,12 @@ export function couldDo(words: string, agents: ChiefAgent[]): { agent: string; w
 }
 
 const NO_NAME = /^(?:I|Chief|Mac|Pro|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December|Today|Tomorrow|Tonight)$/u
-/** A name in what Chief said last ([before]) that is in what they say now. The first word of a sentence has its capital for that alone. */
+/** The names in [text]. The first word of a sentence has its capital for that alone. */
+export const namesIn = (text: string): string[] => [...text.matchAll(/(?<=[\p{L}\p{N},;:'’"”)] )\p{Lu}[\p{L}\p{N}]+/gu)].map(([name]) => name).filter((name) => !NO_NAME.test(name))
+/** A name in what Chief said last ([before]) that is in what they say now. */
 export function nameOf(before: string, heard: string): string | undefined {
-  const said = ` ${plain(heard)} `, names = [...before.matchAll(/(?<=[\p{L}\p{N},;:'’"”)] )\p{Lu}[\p{L}\p{N}]+/gu)].map(([name]) => name)
-  return names.find((name) => !NO_NAME.test(name) && said.includes(` ${plain(name)} `))
+  const said = ` ${plain(heard)} `
+  return namesIn(before).find((name) => said.includes(` ${plain(name)} `))
 }
 /** They speak of what Chief said last: with a name out of it, an agent's or any other. */
 export const speaksOfIt = (before: string, heard: string, agents: ChiefAgent[]): boolean => nameOf(before, heard) !== undefined

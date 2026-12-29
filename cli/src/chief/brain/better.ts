@@ -84,7 +84,7 @@ export function openBetter({ reader, decisions, ask, recall, trace, log, signal 
     for (let tries = 1; tries <= 2; tries++) {
       try {
         const { text: out, ...run } = await ask.about(text, signal, trace.words?.(step))
-        const read = readAbout(out, known, d.spoken, tongue)
+        const read = readAbout(out, known, d.spoken, tongue, Date.now())
         runs.push({ ...run, out, ...('bad' in read && { failed: 'unreadable' as const }) })
         if ('about' in read) {
           if (decisions.better(d.id, { about: read.about })) code.push(`They hear: "${read.about}"`)
