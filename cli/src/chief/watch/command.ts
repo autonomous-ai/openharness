@@ -68,9 +68,8 @@ async function lines(watched: Watched, { out, signal }: Pick<WatchDeps, 'out' | 
 export async function runWatch(args: string[], deps: Partial<WatchDeps> & Pick<WatchDeps, 'folder'>): Promise<number> {
   const { out, err, open, found, folder: find } = { out: console.log, err: console.error, open: openInBrowser, found: paired, ...deps }
   if (args.length > 1 || (args[0] !== undefined && args[0] !== '--json' && args[0] !== '--cases')) {
-    const help = args[0] === '--help' || args[0] === '-h'
     out(WATCH_USAGE)
-    return help ? 0 : 2
+    return 2
   }
   const folder = find()
   if (!folder) { err('Not signed in. Run `harness login`.'); return 1 }

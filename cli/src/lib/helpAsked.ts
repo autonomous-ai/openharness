@@ -13,7 +13,7 @@
  */
 export const OWN_HELP: ReadonlySet<string> = new Set([
   'start', 'new', 'ensure', 'settings', 'mcp-servers', 'computer-use', 'browser', 'send', 'keys', 'service', 'uninstall',
-  'eye', 'api', 'hardware',
+  'eye', 'api', 'hardware', 'chief',
   // `device notify` keeps a help among the agent's words as part of its line, and answers it alone (devices/notice.ts).
   'device',
   // The agent verbs, through agentClient/commands.ts `words`.

@@ -44,7 +44,7 @@ it('prints what was marked and ends, and refuses what it does not know', async (
   watcher.close()
   expect(await run(['--cases'])).toBe(0)
   expect(said.map((line) => JSON.parse(line) as object)).toMatchObject([{ kind: 'look', right: true }])
-  expect([await run(['--all']), await run(['--json', '--cases']), await run(['--help'])]).toEqual([2, 2, 0])
+  expect([await run(['--all']), await run(['--json', '--cases'])]).toEqual([2, 2])
   expect(await run([], { folder: () => null })).toBe(1)
   expect(wrong.at(-1)).toContain('harness login')
 })

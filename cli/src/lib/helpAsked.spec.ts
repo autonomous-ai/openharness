@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Writable } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { runChiefCommand } from '../chief/command.js'
+import { WATCH_USAGE as CHIEF_WATCH_USAGE } from '../chief/watch/command.js'
 import { generalHelpAsked, helpAsked, OWN_HELP } from './helpAsked.js'
 import { ApiConnections } from './apiConnections.js'
 import { apiCommand, apiUsage } from './apiCommand.js'
@@ -140,6 +142,14 @@ const PROVEN: Record<string, Proof> = {
       const io = lines()
       const code = await ensureCommand(words, { pane: undefined, env: {}, out: io.out, err: io.err,
         open: () => { throw new Error('opened the daemon') }, create: () => { throw new Error('started a harness') } })
+      return { code, said: io.said() }
+    },
+  },
+  chief: {
+    before: ['watch', '--json'], usage: CHIEF_WATCH_USAGE,
+    answer: async (words) => {
+      const io = lines()
+      const code = await runChiefCommand(words, { folder: () => { throw new Error('looked for Chief') }, out: io.out })
       return { code, said: io.said() }
     },
   },

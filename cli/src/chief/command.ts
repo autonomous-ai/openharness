@@ -4,8 +4,9 @@
  * gone and starts over (chief/main.ts).
  */
 import { existsSync, renameSync, rmSync } from 'node:fs'
+import { helpAsked } from '../lib/helpAsked.js'
 import { chiefFolder } from './main.js'
-import { runWatch } from './watch/command.js'
+import { runWatch, WATCH_USAGE } from './watch/command.js'
 
 const USAGE = `Usage: harness chief watch
        harness chief forget
@@ -17,10 +18,11 @@ decisions. It starts over from your agents' last 24 hours.`
 
 export async function runChiefCommand(args: string[], deps: { folder?: () => string | null; out?: (line: string) => void } = {}): Promise<number> {
   const out = deps.out ?? console.log
+  if (helpAsked(args)) { out(args[0] === 'watch' ? WATCH_USAGE : USAGE); return 0 }
   if (args[0] === 'watch') return runWatch(args.slice(1), { folder: deps.folder ?? chiefFolder, out })
   if (args[0] !== 'forget' || args.length > 1) {
     out(USAGE)
-    return args.length === 0 || args[0] === '--help' || args[0] === '-h' ? 0 : 2
+    return args.length ? 2 : 0
   }
   const folder = (deps.folder ?? chiefFolder)()
   if (!folder) { out('Not signed in. Run `harness login`.'); return 1 }
