@@ -908,6 +908,40 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
                 self.assertIn("            /device-app/src-tauri/tauri.conf.json\n", job)
         self.assertLessEqual({"sign-linux", "upload-linux"}, needs(self.job("cleanup")))
 
+    def test_only_a_release_removes_the_candidate_it_reused(self):
+        job = self.job("cleanup")
+        step = steps(job)[self.step(job, "name: Remove failed or consumed candidate packages")]
+        # Read from the job, as GitHub fills them: a value the step no longer takes is not made up here.
+        given = dict(re.findall(r"(?m)^          (\w+): \$\{\{ (\S+) \}\}$", step))
+        test = "harness/desktop/.candidate-check/7-1"
+        candidate = "harness/desktop-candidates/5-1-" + "a" * 32
+        removed = f"-I scripts/desktop-release-candidate.py remove --prefix {candidate}"
+        disposable = f"storage rm --recursive gs://bucket/{test}/"
+        product = "harness/desktop/metadata.json"
+        for name, metadata, prefix, published, expected in (
+            ("a release", product, "", "success", [removed]),
+            ("a release that stopped", product, "", "failure", []),
+            ("a promotion check", f"{test}/metadata.json", test, "success", [disposable]),
+            ("a dry run", "harness/desktop/metadata-test.json", "", "success", []),
+        ):
+            with self.subTest(run=name), tempfile.TemporaryDirectory() as folder:
+                tools = Path(folder, "bin")
+                tools.mkdir()
+                for tool in ("python3", "gcloud"):
+                    Path(tools, tool).write_text('#!/bin/bash\necho "$*" >> "$CALLS"\n')
+                    Path(tools, tool).chmod(0o755)
+                calls = Path(folder, "calls")
+                calls.write_text("")
+                values = {"needs.version.outputs.candidate_prefix": "",
+                          "needs.preflight.outputs.candidate_prefix": candidate,
+                          "needs.candidate.result": "skipped", "needs.publish.result": published,
+                          "needs.version.outputs.metadata_path": metadata, "needs.version.outputs.test_prefix": prefix}
+                done, _ = run_step(step, folder, **{key: values[source] for key, source in given.items()},
+                                   PATH=f"{tools}{os.pathsep}{os.environ['PATH']}", CALLS=str(calls),
+                                   GCS_BUCKET="bucket", GITHUB_RUN_ID="7", GITHUB_RUN_ATTEMPT="1")
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(calls.read_text().splitlines(), expected)
+
     def test_the_publication_check_checks_out_every_module_it_loads_and_every_upload_script_it_runs(self):
         # Only a dispatched run uses this checkout, and the only real runs of the create-only uploads, seal and promote
         # are there: a file left out fails them with FileNotFoundError.
