@@ -17,6 +17,7 @@ import { asksLimits, limitsSaid } from '../limits.js'
 import { mentioned, NAMED, named, namedIn, type Mention } from '../names.js'
 import { nearTo } from '../near.js'
 import { greetSaid, isGreeting, quietSaid, whenIn } from '../opening.js'
+import { couldDo } from '../could.js'
 import { answeredLately, CHANGE_MS, namesOther, yesOrNoIn } from '../other.js'
 import { inWords, moreWaits, offSaid, wantsTopic } from '../picking.js'
 import { order, sinceSaid, whetherDone } from '../plain.js'
@@ -407,6 +408,12 @@ export function openByCode(talk: Talking): ByCode {
       if (asksOptions(heard) && short.length <= 2 * BACK_LETTERS && tongueOf(short) === talk.tongue) return did('they ask what they can choose from', () => talk.finish(turn, optionsSaid(asked.options, talk.tongue)))
     }
     const named = mentioned(talk.reader.agents(), heard)
+    // "The Bakery one could ask Mia": nobody was told to, and it is what they would like.
+    const could = couldDo(heard, talk.reader.agents())
+    if (could && !isTwice(could.agent, could.words)) {
+      const { agent, words } = could
+      return did('they say what an agent could do: they are asked whether it is told that', () => talk.finish(turn, tellSaid(talk.nameOf(agent), words, talk.tongue), { offer: { agent, words, ...(asked?.agent === agent && { decision: asked.id }) }, ...(asked && { asks: asked.id }) }))
+    }
     const theirs = chosenElsewhere(turn, named)
     if (theirs) {
       if (shaky) return askFirst(theirs.d.agent, bareOption(theirs.d.options[theirs.option]), theirs.d.id)

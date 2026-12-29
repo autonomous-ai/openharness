@@ -37,6 +37,7 @@ import { openVoice } from './voice.js'
 import { wantsTime } from './time.js'
 import { nearer, openRoom } from './toWhom.js'
 import { loudness } from './volume.js'
+import { speaksOfIt } from './could.js'
 import { mostly, readingSaid, type Reading } from './reads.js'
 import { asksLater } from './when.js'
 import { openStandsOn } from './talk/stands.js'
@@ -215,7 +216,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // or no to what was just asked is that in any.
     const isSure = isNamed || (isKnown && (!isOther || (isYesOrNo(heard) && talk.before?.text.endsWith('?') === true)))
     const isLikely = (isKnown && !isSure) || (asked !== undefined && (handsTo(heard, asked, () => undefined) !== undefined || wantsTime(heard, asked) || letsGo(heard, asked) !== undefined))
-    const isOurs = whom.to !== 'room' && (isKnown || isNamed || (isQuestion(heard) && !asksAPerson(heard)) || does.acting || does.maybe || names.length > 0 || talk.brief.near(heard) !== undefined || (asked !== undefined && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')}`)))
+    const isOurs = whom.to !== 'room' && (isKnown || isNamed || speaksOfIt(talk.before?.text ?? '', heard, talk.reader.agents()) || (isQuestion(heard) && !asksAPerson(heard)) || does.acting || does.maybe || names.length > 0 || talk.brief.near(heard) !== undefined || (asked !== undefined && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')}`)))
     // A question is the model's to tell: "Will it rain?" is asked of Chief as well, and it says that it does not know.
     const isAsked = isQuestion(heard) && !asksAPerson(heard)
     // In a loud office nothing but the words tells who speaks. Another language than they talk to Chief in is somebody else's, where it

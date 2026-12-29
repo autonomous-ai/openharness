@@ -1,0 +1,35 @@
+/**
+ * Who speaks of what Chief has just said, with a name out of it, speaks to Chief: silence is no answer to that. And what they say an agent
+ * could do is asked back, as what it would be told: "I'm sure the Bakery one could chat to Mia" was met with nothing (2026-12-29).
+ */
+import { doubts, isQuestion, plain } from './heard.js'
+import { mentioned, NAMED } from './names.js'
+import type { ChiefAgent } from '../types.js'
+
+/** What stands before whom they mean. */
+const LEAD = /^(?:(?:oh|ah|well|so|but|and|then|ok|okay|yes|no|hm+|surely|of course|probably|i(?:['’]?m| am) (?:pretty |quite )?sure|i (?:think|guess|bet|suppose|believe)|chắc|vậy|thì|à|ờ|ừ)[\s,.]+)*(?:that\s+)?/iu
+const COULD = /\s(?:can|could|might|may|có thể|cứ)\s+(?:(?:just|simply|also|easily|probably|surely|directly|then|always)\s+)*(?=\p{L})/iu
+/** How it is, or was, and what it is not to do. */
+const IS_NO_DOING = /^(?:be|have|not|n['’]t|never|only|do (?:it|that|this|so)?$|không|đừng|chưa)(?=[\s,.!]|$)/iu
+/** What they say one agent could do: no question, and nothing it was, is or should not. */
+export function couldDo(words: string, agents: ChiefAgent[]): { agent: string; words: string } | undefined {
+  if (isQuestion(words) || doubts(words)) return undefined
+  const said = words.normalize('NFC').replace(LEAD, ''), at = COULD.exec(` ${said}`)
+  if (!at) return undefined
+  // One place in front of it was put there for the pattern.
+  const who = ` ${said}`.slice(0, at.index).trim(), does = ` ${said}`.slice(at.index + at[0].length).trim().replace(/[\s.!]+$/, '')
+  const all = mentioned(agents, who).filter(({ score }) => score >= NAMED), [one] = all
+  // "The Bakery one", "Bakery": more is said of it than whom it is.
+  const rest = one ? plain(who).replace(plain(one.heard), ' ').replace(/(?<=^| )(?:the|my|our|agent|one|pm|guy|team|bên|con|thằng|đứa|em)(?= |$)/gu, ' ').trim() : ''
+  return one && new Set(all.map(({ agent }) => agent.id)).size === 1 && rest === '' && does.length > 2 && !IS_NO_DOING.test(does) ? { agent: one.agent.id, words: does } : undefined
+}
+
+const NO_NAME = /^(?:I|Chief|Mac|Pro|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December|Today|Tomorrow|Tonight)$/u
+/** A name in what Chief said last ([before]) that is in what they say now. The first word of a sentence has its capital for that alone. */
+export function nameOf(before: string, heard: string): string | undefined {
+  const said = ` ${plain(heard)} `, names = [...before.matchAll(/(?<=[\p{L}\p{N},;:'’"”)] )\p{Lu}[\p{L}\p{N}]+/gu)].map(([name]) => name)
+  return names.find((name) => !NO_NAME.test(name) && said.includes(` ${plain(name)} `))
+}
+/** They speak of what Chief said last: with a name out of it, an agent's or any other. */
+export const speaksOfIt = (before: string, heard: string, agents: ChiefAgent[]): boolean => nameOf(before, heard) !== undefined
+  || mentioned(agents, heard).some((one) => one.score >= NAMED && ` ${plain(before)} `.includes(` ${plain(one.heard)} `))

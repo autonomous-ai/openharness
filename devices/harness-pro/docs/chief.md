@@ -47,7 +47,16 @@ one Chief to the person ([One Chief, every computer](#one-chief-every-computer))
    over: "open it tomorrow" is no "open it tonight". Else their own words do.
 8. "Nothing needs you" is said only when every agent that stopped was looked at. Until then Chief says how many are left, or
    since when it could not look.
-9. An answer that rests on a word the recognizer itself doubts (`unsure`) is asked back in a few words, and not sent. A sure
+9. An answer goes only where two readers say the same of it: code or the model that talks, and one small question beside that
+   (`brain/reads.ts`), one word back, which way they chose if any. Each wrong send of 2026-12-29 rested on one reader alone. Where
+   the two differ they are asked, by what would go out. The option's own words, and a plain yes or no right after the question,
+   wait for nobody.
+10. Who hands it to somebody has answered ("I'll leave that to Mia", `brain/hands.ts`): the agent that asks settles it with them,
+   as Chief can write to no person. Who wants time for it, or needs it no more, has not: it is put off, or its agent has one
+   line that it is not needed.
+11. What they ordered and nobody did is Chief's own open work, and no news of an agent's failure: they are asked once whether
+   that agent is told again (`brain/undone.ts`).
+12. An answer that rests on a word the recognizer itself doubts (`unsure`) is asked back in a few words, and not sent. A sure
    yes stays one ([Heard right](#heard-right)).
 
 ## A talk, and three screens

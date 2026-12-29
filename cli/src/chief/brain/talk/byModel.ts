@@ -8,6 +8,7 @@ import { nearTo } from '../near.js'
 import { inWords, wantsTopic } from '../picking.js'
 import { SessionFailed, type Run } from '../session.js'
 import { aloud, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutClaims } from '../speech.js'
+import { speaksOfIt } from '../could.js'
 import { undoneIn, undoneSaid } from '../undone.js'
 import { loudness } from '../volume.js'
 import { BACK_LETTERS, heardFirst, inSay, STILL_MS, type Talking, type Answering } from './talking.js'
@@ -309,6 +310,12 @@ export function openByModel(talk: Talking): ByModel {
     if (!turn.words && isEcho(reply.text)) {
       code.push('it only said back what it had heard: that is no answer')
       reply.text = ''
+    }
+    // With a name out of what Chief has just said they speak to Chief: there silence is no answer, whatever the model takes it for.
+    if (!reply.text && reply.isMarked && !turn.words && !turn.spoken && !turn.clip && !did() && !acting && !turn.isRefused && !turn.mayBeCall && speaksOfIt(turn.before, heard, talk.reader.agents())) {
+      code.push('they speak of what Chief has just said, with a name out of it: that is for Chief, so the model is asked for an answer')
+      reply = await ask(`They speak to you, of what you have just said: "${turn.before}" If an agent is to do something, ask whether you shall tell it, and say what. Else say one short sentence to what they said. Answer ${inSay(talk.tongue)}`)
+      reply.text ||= SAID.sorry[talk.tongue]
     }
     const whole = once(reply.text)
     reply.text = few(whole, wantsMore(heard) ? MORE : background ? { sentences: 3, letters: 170 } : FEW, turn.words)

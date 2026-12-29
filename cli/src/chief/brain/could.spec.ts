@@ -1,0 +1,69 @@
+/**
+ * "I'm sure the Bakery one could chat to Mia", after Chief had told them of Bakery and Mia, got nothing: the model took it for the room's
+ * (2026-12-29). Who speaks of what Chief has just said, with a name out of it, speaks to Chief, and code knows that.
+ */
+import { afterEach, beforeEach, expect, it } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent } from '../types.js'
+import { couldDo, nameOf } from './could.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery, type Delivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import type { Session } from './session.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, bakery: ChiefAgent, voices: number
+let mind: (text: string) => string | Promise<string>
+beforeEach(async () => {
+  const book = new Book(folder())
+  ;[reader, devices, voices] = [new FakeReader(), new FakeDevices(), 0]
+  ;[bakery] = ['Bakery', 'Garden'].map((name) => reader.add(name))
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+  delivery = openDelivery({ reader, decisions, devices })
+  mind = () => '<say>[concerned] Bakery is stuck: nobody has asked Mia about the prices.</say>'
+  const session: Session = { ask: async (text) => ({ text: await mind(text), tokens: 1 }), close: async () => {} }
+  // The judge lets all of it through.
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, whom: async () => 6 })
+  talk.line({ touch: 'talk' })
+  await say('what is going on with Bakery?')
+  mind = () => '<say></say>'
+})
+afterEach(async () => { await talk.close(); decisions.stop() })
+const say = async (text: string): Promise<string> => {
+  const from = devices.clips.length, ends = devices.ends
+  talk.line({ heard: { id: `v${++voices}`, text } })
+  await devices.until(() => devices.clips.length > from || devices.ends > ends)
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  return devices.clips.slice(from).map((clip) => clip.text).join(' ')
+}
+const sends = (): string[] => devices.sends.map(({ agentId, text }) => `${agentId === bakery.id ? 'Bakery' : 'Garden'}: ${text.split('\n')[0]}`)
+
+it.each([
+  ["Oh, I'm sure the Bakery one could chat to Mia.", 'Shall I tell Bakery: chat to Mia?', 'chat to Mia'], ['Bakery can ask her about it', 'Shall I tell Bakery: ask her about it?', 'ask her about it'], ['I think Bakery could just call Mia', 'Shall I tell Bakery: call Mia?', 'call Mia'],
+  ['well, Garden could water the roses then', 'Shall I tell Garden: water the roses then?', 'water the roses then'], ['Bakery có thể hỏi Mia mà', 'Nói Bakery: hỏi Mia mà nhé?', 'hỏi Mia mà'],
+])('asks whether an agent is told what it could do: "%s"', async (words, back, goes) => {
+  expect(await say(words)).toBe(back)
+  expect(sends()).toEqual([])
+  await say('yes')
+  expect(sends().map((one) => one.toLowerCase().replace(/\.$/, ''))).toEqual([`${back.includes('Garden') ? 'garden' : 'bakery'}: ${goes.toLowerCase()}`])
+})
+it('and is answered where the model would have nothing said', async () => {
+  mind = (text) => (/^They speak to you/.test(text) ? '<say>[calm] Then the prices wait until she is back.</say>' : '<say></say>')
+  expect(await say('Mia is on holiday until Monday, that is why')).toBe('Then the prices wait until she is back.')
+  expect(sends()).toEqual([])
+})
+it('and with a model that has nothing for it even then they are not left without a word', async () => {
+  expect(await say('Mia knows all of the prices by heart')).toMatch(/\p{L}/u)
+  expect(sends()).toEqual([])
+})
+it.each(['did you see the match last night', 'see you on Monday then', 'the coffee is ready', 'someone could open a window'])('and what has no name out of it may stay the room\'s: "%s"', async (words) => {
+  expect(await say(words)).toBe('')
+})
+it('reads what is said of an agent, and no question, no wish not to, and nothing it is', () => {
+  const read = (words: string) => couldDo(words, reader.agents())
+  expect(read('Bakery could ask Mia')).toEqual({ agent: bakery.id, words: 'ask Mia' })
+  for (const words of ['could Bakery ask Mia?', 'Bakery could not ask Mia', 'Bakery could be faster', 'Bakery could have asked Mia', 'Bakery asked Mia', 'Mia could ask Bakery', 'Bakery and Garden could ask Mia', 'can you ask Bakery', 'Bakery could']) expect(read(words), words).toBeUndefined()
+  expect(nameOf('Bakery is stuck: nobody has asked Mia about it.', 'well, Mia never answers')).toBe('Mia')
+  for (const [before, heard] of [['Mia has the prices.', 'the prices are high'], ['It is done since Monday.', 'see you on Monday'], ['', 'Mia called'], ['I see. All of them.', 'I see nothing']]) expect(nameOf(before!, heard!), heard).toBeUndefined()
+})
