@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { echoes, passesOn, usualTongue, answersIt, against, agrees, asksAgain, asksAPerson, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAbout, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, onlyAnswers, doubts, isHum, leavesIt, letsItBe, misheard, readsAsAnswer, optionOf, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put, wantsForMe, asksWhatFor } from './heard.js'
+import { against, agrees, answersIt, asksAgain, asksAPerson, asksBackground, asksDecided, asksMore, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, passesOn, type Put, readsAsAnswer, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, usualTongue, viewOf, wantsForMe, within, wrongTongue } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -378,4 +378,11 @@ it('"give me" before one of them is that choice, and what they want told, shown 
 it('what is to be passed on is told from what is said to whoever is near', () => {
   for (const words of ['tell them to go', 'can you ask it to wait', 'send that to the shop', 'bảo nó đợi đi']) expect(passesOn(words), words).toBe(true)
   for (const words of ['get the door', 'make your light green, please', 'let the cat in', 'tell me more', 'the shop is open']) expect(passesOn(words), words).toBe(false)
+})
+
+describe('what they say last', () => {
+  it.each([["Open it, but I'm not sure", 'Open it'], ['Open it and let me think about it', 'Open it'], ["Tell Docs to stop, but I'm not sure.", 'Tell Docs to stop'], ['Open it, maybe', 'Open it'], ['Mở đi, mà chưa chắc', 'Mở đi'], ['Open it. Wait.', 'Open it']])('is a doubt of what they said before it: "%s"', (words, sure) => { expect(beforeDoubt(words)).toBe(sure) })
+  it.each(["I'm not sure. Open it.", "I'm not sure", 'No, wait', 'No, wait please', 'Open it', "Open it, but not if you're not sure of the price", 'Không, khoan đã', "If you're not sure, ask Docs"])('and is none in "%s"', (words) => { expect(beforeDoubt(words)).toBeUndefined() })
+  it.each(['Open it, wait, no', 'Open it. Wait. No.', 'Open it but never mind', 'Open it and never mind', 'Open it, but never mind', 'Tell Docs to stop, no, wait', 'Open it, no wait'])('takes back what they said before it: "%s"', (words) => { expect(takenBack(words)).toBe(true) })
+  it.each(['No, wait', 'Wait, no', 'Tell Docs to never mind that', 'Tell Docs to cancel that', 'I can wait, no problem', 'Open it, no rush', 'never mind'])('and nothing in "%s"', (words) => { expect(takenBack(words)).toBe(false) })
 })

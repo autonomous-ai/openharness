@@ -385,13 +385,25 @@ export function isAnswer(d: Pick<Decision, 'options'>, text: string): boolean {
 /** What takes back all that was said before it, wherever it stands. */
 const NOT_MEANT = /(?:^| )(?:just kidding|(?:i m |just )?(?:kidding|joking)|no wait|wait no|actually no|on second thought(?: no)?|i take that back|scratch that|strike that|đùa(?: thôi| đấy| tí| chút)|nói chơi thôi|à không|à thôi)$/u
 /** And what an agent may be told to do as well: only where it stands by itself. "Tell Docs to cancel that" is an order. */
-const NOT_THAT = /^(?:(?:no|wait|oh|ok|okay|actually|well|thôi|à) )*(?:never ?mind(?: that| it)?|forget (?:it|that|about it)|cancel (?:that|it)|that was a joke|maybe not|or maybe not|thôi|thôi khỏi|thôi bỏ đi|bỏ đi|quên đi|khỏi)$/u
+const NOT_THAT = /^(?:(?:no|wait|oh|ok|okay|actually|well|but|and|or|so|nhưng|mà|thôi|à) )*(?:never ?mind(?: that| it)?|forget (?:it|that|about it)|cancel (?:that|it)|that was a joke|maybe not|or maybe not|thôi|thôi khỏi|thôi bỏ đi|bỏ đi|quên đi|khỏi)$/u
 /** They take back in the same breath what they said: nothing of it goes to anyone. "Yes, cancel it" is the answer where [asked] is
  *  whether to cancel it. */
 export function takenBack(words: string, asked?: Pick<Decision, 'options' | 'spoken'>): boolean {
-  const parts = words.split(/[,.;!?…]+|\s[–-]\s/u).map(plain).filter(Boolean), last = parts.at(-1) ?? ''
+  // Piece by piece: "open it, wait, no" says it in two, and "open it but never mind" has no comma.
+  const parts = piecesOf(words), last = parts.at(-1) ?? '', two = parts.length > 2 ? `${parts.at(-2)} ${last}` : ''
   const isAnswer = asked !== undefined && shares(last, `${asked.spoken} ${asked.options.join(' ')}`)
-  return (parts.length > 1 && NOT_THAT.test(last) && !isAnswer) || (NOT_MEANT.test(last) && !(parts.length === 1 && NOT_MEANT.exec(last)!.index === 0))
+  return (parts.length > 1 && NOT_THAT.test(last) && !isAnswer) || (NOT_MEANT.test(last) && !(parts.length === 1 && NOT_MEANT.exec(last)!.index === 0)) || NOT_MEANT.exec(two)?.index === 0
+}
+/** What they say piece by piece, without the words that only join them. */
+export const piecesOf = (words: string): string[] => words.split(/[,.;!?…]+|\s[–-]\s|\s(?=(?:but|and|though|nhưng|mà|và)\s)/iu).map((one) => plain(one).replace(/^(?:(?:but|and|or|though|nhưng|mà|và)(?: |$))+/u, '')).filter(Boolean)
+/** What they want, where they end in doubt of it, or want time for it: "open it" of "open it, but I'm not sure" and of "open it and let me think
+ *  about it". */
+export function beforeDoubt(words: string): string | undefined {
+  const at = [...words.matchAll(/\s*(?:[,.;!?…]+|\s[–-]\s|\s(?=(?:but|and|though|nhưng|mà|và)\s))\s*(?:(?:but|and|though|nhưng|mà|và)\s+)*(?=\S)/giu)].at(-1)
+  if (!at || isQuestion(words)) return undefined
+  const [sure, last] = [words.slice(0, at.index), words.slice(at.index + at[0].length)]
+  // "No, wait." is a no, and "open it, wait" is about to be something else.
+  return plain(sure) !== '' && doubts(last) && !(isNo(sure) && /^(?:please )?(?:wait|hold (?:on|it|off)|chờ|khoan|đợi)(?: đã| please)?$/u.test(plain(last))) ? sure : undefined
 }
 const NEGATES = has('not|never|no|nor|none|nothing|nobody|without|cannot|(?:don|doesn|didn|won|wouldn|isn|aren|wasn|shouldn|mustn|needn|can|couldn) t|không|đừng|chưa|chẳng|chả|khỏi|cấm')
 /** What is said after a yes or a no that stands by itself: "No, keep it closed" does not say not to. */
