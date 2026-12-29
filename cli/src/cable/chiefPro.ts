@@ -354,10 +354,8 @@ export class ChiefPro {
     return this.port.send({ t: 'chief.control', op: 'volume', volume: percentOf(this.volume) })
   }
 
-  /** The rows, and the light by them. */
   async list(): Promise<void> {
     const { rows } = this.desk
-    await this.port.send({ t: 'chief.light', waiting: rows.length })
     for (let at = 0; at === 0 || at < rows.length; at += ROWS_A_FRAME) {
       // Newer rows are on their way: half of these would be drawn for nothing.
       if (this.desk.rows !== rows) return

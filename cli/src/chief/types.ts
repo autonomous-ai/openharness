@@ -219,7 +219,7 @@ export interface ChiefRow { id: string; topic: string; agent: string; urgent?: t
 
 /** The devices process, as the brain uses it. */
 export interface Devices {
-  /** DECISIONS as it is now, whole, the most pressing first. The light is amber while it has any. */
+  /** DECISIONS as it is now, whole, the most pressing first. */
   list(rows: ChiefRow[]): Promise<void>
   /** False: no Pro, asleep, quiet or already speaking; and of what adds to a clip, that the clip is over. */
   say(clip: ChiefClip): Promise<boolean>

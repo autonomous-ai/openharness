@@ -1421,7 +1421,7 @@ describe('Chief at the devices', () => {
     expect(tell('chiefList', { rows: [{ id: 'd1', topic: 'Phone prices', agent: 'button edge' }] })).toBeUndefined()
     expect(frames).toEqual([])
     open()
-    await eventually(() => expect(frames.map(({ t }) => t)).toEqual(['chief.control', 'chief.ready', 'chief.light', 'chief.list', 'chief.keys']))
+    await eventually(() => expect(frames.map(({ t }) => t)).toEqual(['chief.control', 'chief.ready', 'chief.list', 'chief.keys']))
     tell('lock')
     tell('unlock')
     // Beside what is told of their other computers.

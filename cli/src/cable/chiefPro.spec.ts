@@ -153,7 +153,7 @@ const clip = (over: Partial<ChiefClip> = {}): ChiefClip => ({ id: 7, text: 'The 
 const said = (lines: ChiefLine[]) => lines.filter((line) => 'said' in line)
 const rows = (n: number): ChiefRow[] => Array.from({ length: n }, (_, i) => ({ id: `d${i + 1}`, topic: `Topic ${i + 1}`, agent: 'api' }))
 /** What a Pro is told of so many, where one frame holds them. */
-const shown = (n: number) => [{ t: 'chief.light', waiting: n }, { t: 'chief.list', total: n, at: 0, items: rows(n) }]
+const shown = (n: number) => [{ t: 'chief.list', total: n, at: 0, items: rows(n) }]
 /** The loudest a Pro's power is known to take, until the person asks for less. */
 const VOLUME = { t: 'chief.control', op: 'volume', volume: 60 }
 
@@ -294,7 +294,6 @@ describe('what Chief shows', () => {
     desk.keys(Array.from({ length: 120 }, (_, i) => `a${i}`))
     await settled()
     for (const pro of pros) {
-      expect(pro.sentOf('chief.light')).toEqual([{ t: 'chief.light', waiting: 49 }])
       const pages = pro.sentOf('chief.list') as unknown as Array<{ total: number; at: number; items: ChiefRow[] }>
       expect(pages.map(({ total, at, items }) => [total, at, items.length])).toEqual([[49, 0, 12], [49, 12, 12], [49, 24, 12], [49, 36, 12], [49, 48, 1]])
       expect(pages.flatMap(({ items }) => items)).toEqual(rows(49))
@@ -302,7 +301,7 @@ describe('what Chief shows', () => {
     }
     desk.list([])
     await settled()
-    expect(pros[0]!.frames.slice(-2)).toEqual(shown(0))
+    expect(pros[0]!.frames.slice(-1)).toEqual(shown(0))
   })
 
   it('a row is one line, cut at a word to what it holds, and says when it is urgent', async () => {
@@ -314,14 +313,15 @@ describe('what Chief shows', () => {
     for (const text of Object.values((pro.sentOf('chief.list')[0]!.items as ChiefRow[])[0]!)) expect(Buffer.byteLength(String(text))).toBeLessThanOrEqual(48)
   })
 
+  // A Pro draws a list once its last page has come.
   it('of two lists on end only the newer is sent to its end', async () => {
     const { desk, plug } = deskOf()
     const pro = plug()
     desk.list(rows(30))
     desk.list(rows(2))
     await settled()
-    expect(pro.frames.slice(-2)).toEqual(shown(2))
-    expect(pro.sentOf('chief.list')).toHaveLength(1)
+    expect(pro.sentOf('chief.list').map(({ total, at }) => [total, at])).toEqual([[30, 0], [2, 0]])
+    expect(pro.frames.slice(-1)).toEqual(shown(2))
   })
 
   it('an agent spoken to from the Pro is first at once, and once', () => {
