@@ -124,7 +124,8 @@ export function texts() {
  * TargetClosedError's 'Target page, context or browser has been closed', 'Target closed', 'Target crashed',
  * 'Internal server error, session closed.', 'Session already detached') and Chrome's ('No session with given id',
  * 'Session with given id not found'). Not 'Inspected target navigated or closed', which a live session hears in a
- * cross-process navigation, nor any other protocol error.
+ * cross-process navigation, nor any other protocol error. Playwright's message is its default one only while nothing
+ * here closes a page or browser with a reason.
  */
 const GONE = /has been closed|target closed|target crashed|session closed|already detached|no session with given id|session with given id not found/i
 
@@ -134,8 +135,8 @@ const GONE = /has been closed|target closed|target crashed|session closed|alread
  * (measured in Chrome 159). `open(page)` makes a page's session on first need; every later ask shares it, and with it
  * its isolated world. A tab that closes takes its session along: it leaves the cache, detached by nobody here; a tab
  * already closed is refused, never cached. One open at a time per tab: an ask while it is out waits on it, each ask
- * bounded on its own at `ms` (a text's LOOK_MS unless named), so a session that opens late is still the tab's one session; one that fails to open
- * is tried again on the next ask. One whose send rejects as GONE, Chrome having detached it under a live tab (a
+ * bounded on its own at `ms` (a text's LOOK_MS unless named), so a session that opens late is still the tab's one
+ * session; one that fails to open is tried again on the next ask. One whose send rejects as GONE, Chrome having detached it under a live tab (a
  * prerendered page swapped in), is dropped, so the next ask opens a fresh one; an ordinary error (a look that fails
  * on a navigation) keeps it, so no error leaves another session attached. What is given out has `send` only.
  */

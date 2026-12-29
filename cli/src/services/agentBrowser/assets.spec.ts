@@ -298,10 +298,15 @@ const page = Object.assign(new EventEmitter(), { isClosed: () => false, context:
 const browser = Object.assign(new EventEmitter(), { contexts: () => [context] })
 export const chromium = { connectOverCDP: async () => browser }
 `)
-      const child = spawn(process.execPath, [join(dir, 'browser-tools.mjs')], { stdio: ['pipe', 'pipe', 'ignore'] })
+      const child = spawn(process.execPath, [join(dir, 'browser-tools.mjs')], { stdio: ['pipe', 'pipe', 'pipe'] })
+      // Made before anything can end it, so a tool server that dies before answering fails at once with its stderr.
+      const exited = new Promise(done => child.once('close', done))
+      let err = ''
+      child.stderr!.on('data', (chunk: Buffer) => { err += chunk.toString() })
       const answered = new Promise<unknown>((done, fail) => {
         let out = ''
-        const timer = setTimeout(() => fail(new Error('no answer in 10 s')), 10_000)
+        const timer = setTimeout(() => fail(new Error(`no answer in 10 s: ${err}`)), 10_000)
+        void exited.then(() => { clearTimeout(timer); fail(new Error(`ended before answering: ${err}`)) })
         child.stdout!.on('data', (chunk: Buffer) => {
           out += chunk.toString()
           if (!out.includes('\n')) return
@@ -314,7 +319,7 @@ export const chromium = { connectOverCDP: async () => browser }
         return await answered
       } finally {
         child.stdin!.end()
-        await new Promise(done => child.once('exit', done))
+        await exited
       }
     } finally {
       rmSync(dir, { recursive: true, force: true })
