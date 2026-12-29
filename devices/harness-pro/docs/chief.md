@@ -43,11 +43,11 @@ Computer to Pro:
 
 | Frame | Meaning |
 |---|---|
-| `chief.ready {}` | After the welcome: this computer runs Chief. Home is the light. |
+| `chief.ready {}` | After the welcome: this computer runs Chief. Home is the light. `chief.light` and `chief.keys` follow it each time: a new session starts from nothing. |
 | `chief.light {waiting}` | 0 is blue. From 1 (at most 49) amber, with a small amber light for each after the first, five at most. |
-| `chief.say {id, answer, listen}` | A clip follows. `answer`: the reply to what was just said, taken only while the light thinks. Not an answer: Chief speaks first, refused while the person talks, touches or has set it quiet. `listen`: open the microphone after it. |
+| `chief.say {id, answer, listen}` | A clip follows. `answer`: the reply to what was just said, taken only while the light thinks. Not an answer: Chief speaks first, refused while the person talks, touches or has set it quiet. A light that thinks after a touch (`next`) takes either, quiet or not. `listen`: open the microphone after it. Heard on Live too; the microphone opens on the light. |
 | speech bytes, type `CABLE_TYPE_PCM` | `u32 id, u32 offset, u32 total` little-endian, then at most 4,096 bytes of 16 kHz mono PCM16. At most 16 s a clip. |
-| `chief.end {}` | Nothing to say: stop thinking. |
+| `chief.end {missed}` | Nothing to say: stop thinking. `missed`: nothing was made out of what was just said, so a microphone Chief's words had opened opens again for the rest of its 20 s. |
 | `chief.sent {}` | An agent took the person's words: the green light. |
 | `chief.keys {ids}` | Live's order, the agent talked to last first. |
 
@@ -56,9 +56,9 @@ Pro to computer:
 | Frame | Meaning |
 |---|---|
 | `voice.begin {agentId:"@chief"}`, bytes, `voice.end`, `voice.abort` | What the person says to Chief, as any voice note is sent. Its end is answered `voice.transcript {uploadId, text:""}` once the words are in, or none were made out: the note is over, and the light thinks on until `chief.say` or `chief.end`. Never `voice.error`. |
-| `chief.ack {id, offset}` | The bytes it holds of that clip; -1 refuses it. |
+| `chief.ack {id, offset}` | The bytes it holds of that clip: the next frame starts there, also when that is less than was sent. -1 refuses it. |
 | `chief.played {id, ok}` | The clip reached its end, or did not. |
-| `chief.control {op, id}` | `next` (tell me: `id` 0 is the big light, 1 to 5 a small one), `later`, `stop` (a touch cut Chief off), `quiet`, `voice` (quiet off), `wakeDisplay`. A Pro set quiet says `quiet` again after each `chief.ready`: the computer keeps nothing of it. |
+| `chief.control {op, id, agentId}` | `next` (tell me: `id` 0 is the big light, 1 to 5 a small one; `agentId`, only from a waiting tile on Live, the agent it is about), `later`, `stop` (a touch cut Chief off), `quiet`, `voice` (quiet off), `wakeDisplay`. A Pro set quiet says `quiet` again after each `chief.ready`: the computer keeps nothing of it. |
 
 No frame carries text for the screen. The Pro draws no words on the light.
 
@@ -72,7 +72,7 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 |---|---|
 | `{"pro":true,"quiet":false}` | A Pro with Chief is there and awake, or not. Sent as the stream opens and on each change. |
 | `{"heard":{"id":"<voice>","text":"…"}}` | What the person said. Empty text: nothing was made out. |
-| `{"touch":"next","light":0}`, `{"touch":"later"}`, `{"touch":"stop"}` | The controls above. |
+| `{"touch":"next","light":0}`, `{"touch":"later"}`, `{"touch":"stop"}` | The controls above. `next` has `agent` when it is about one. |
 | `{"said":{"id":7,"ok":true}}` | What came of a `chiefSay`. |
 
 Chief to devices:
@@ -80,7 +80,7 @@ Chief to devices:
 | Message | Answer |
 |---|---|
 | `{"type":"chiefLight","waiting":2}` | |
-| `{"type":"chiefSay","id":7,"text":"…","answers":"<voice>","listen":true}` | 200 taken, and one `said` line tells what came of it; 409 no Pro, asleep or already speaking. No `answers`: Chief speaks first, and 409 while quiet. With it, 409 once the person said something newer. `id` from 1 to 2147483647. |
+| `{"type":"chiefSay","id":7,"text":"…","answers":"<voice>","listen":true}` | 200 taken, and one `said` line tells what came of it; 409 no Pro, asleep or already speaking. No `answers`: Chief speaks first, and 409 while quiet, unless it follows a `next`. With it, 409 once the person said something newer. `id` from 1 to 2147483647. |
 | `{"type":"chiefEnd"}` | |
 | `{"type":"chiefSend","agentId":"…","text":"…"}` | `{"ok":true,"held":false}` once the agent took it (the green light follows), `held` when it waits for the agent's turn to end; `{"ok":false,"reason":"…"}`. |
 
