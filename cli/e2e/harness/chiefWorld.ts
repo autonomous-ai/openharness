@@ -71,7 +71,6 @@ export interface Desk { readonly daemon: IsolatedDaemon; readonly machineId: str
 
 export class ChiefWorld {
   private words = 0
-  private readonly unplugged = new Set<ChiefPro>()
   private readonly more: ChiefPro[] = []
   private readonly others: IsolatedDaemon[] = []
   private constructor(
@@ -135,7 +134,6 @@ export class ChiefWorld {
 
   /** The Pro goes on [desk]'s cable, and Chief is there: the light. `dim`: it is not to be, as there is no Chief. */
   async plug({ dim = false, desk = this.desk, pro = this.pro }: { dim?: boolean; desk?: Desk; pro?: ChiefPro } = {}): Promise<void> {
-    if (this.unplugged.delete(pro)) await pro.plugIn()
     writeFileSync(desk.dials, JSON.stringify([{ serial: 'E2E-PRO', path: pro.path }]))
     pro.dial.keepGreeting()
     const first = dim ? 'agents.end' : 'chief.ready'
@@ -144,18 +142,9 @@ export class ChiefWorld {
       throw error
     }
   }
-  /** The Pro is pulled, and its computer has seen it go: its next cable may have the name of the last. */
   async unplug(pro = this.pro): Promise<void> {
-    this.unplugged.add(pro)
-    const from = [this.desk, this.second].filter((desk): desk is Desk => !!desk && readFileSync(desk.dials, 'utf8').includes(pro.path))
-    for (const desk of from) writeFileSync(desk.dials, '[]')
+    for (const desk of [this.desk, this.second]) if (desk && readFileSync(desk.dials, 'utf8').includes(pro.path)) writeFileSync(desk.dials, '[]')
     await pro.lose()
-    for (const { window } of from) {
-      await until('the computer to let the Pro go', async () => {
-        const status = await window.request<{ status?: { attached?: boolean } }>('harness_devices_list', {}, 10_000).catch(() => null)
-        return status?.status?.attached === false || null
-      }, 15_000, 50)
-    }
   }
   /** The person has another Pro. */
   async anotherPro(): Promise<ChiefPro> {

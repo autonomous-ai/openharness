@@ -17,7 +17,9 @@ const BETA = 'The beta is ready. Should I open it tonight?', GUIDE = 'The guide 
 const RULE = 'every release waits for the lighthouse keeper'
 
 describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
-  const story = (name: string, tell: (world: ChiefWorld, second: Desk, mind: StoryMind) => Promise<void>, ms = 300_000) => it.concurrent(name, async ({ onTestFailed }) => {
+  // One after another: as a daemon starts or ends this process stands still for up to four seconds on a busy Mac, and the Pro
+  // of another story takes nothing of what Chief says meanwhile.
+  const story = (name: string, tell: (world: ChiefWorld, second: Desk, mind: StoryMind) => Promise<void>, ms = 300_000) => it(name, async ({ onTestFailed }) => {
     const world = await ChiefWorld.start({ second: true })
     onTestFailed(() => {
       for (const [which, { daemon }] of [['first', world.desk], ['second', world.second!]] as const) console.log(`---- the ${which} computer's log\n${daemon.log().split('\n').filter((line) => /chief|share|talk|think|devices\]|lane/i.test(line)).slice(-60).join('\n')}`)

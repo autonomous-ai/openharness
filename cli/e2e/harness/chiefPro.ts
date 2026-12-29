@@ -152,11 +152,14 @@ export class ChiefPro {
   }
   /** On a new cable, knowing nothing of the last one but whether it was set quiet. */
   async plugIn(): Promise<void> {
-    this.dial = await FakeDial.open({
+    const isIt = (): boolean => this.dial === dial
+    let dial: FakeDial | undefined
+    dial = await FakeDial.open({
       mac: this.mac, settings: SETTINGS, capabilities: this.greeting,
-      bytes: (type, payload) => this.bytes(type, payload),
-      json: (message) => this.told(message),
+      bytes: (type, payload) => { if (isIt()) this.bytes(type, payload) },
+      json: (message) => { if (isIt()) this.told(message) },
     })
+    this.dial = dial
   }
 
   get path(): string { return this.dial.path }
@@ -405,11 +408,14 @@ export class ChiefPro {
     return until(`${what} (played: ${JSON.stringify(this.heard.map((h) => h.text))}, refused: ${JSON.stringify(this.refused)})`, () => this.heard[since] ?? null, ms, 50)
   }
 
-  /** The cable is pulled: what it was hearing and saying is gone, and so is its light. Its next port is a new one. */
+  /** The cable is pulled: what it was hearing and saying is gone, and so is its light. It has its next port before the last one
+   *  goes, so that the two never have one name: a computer that was still opening the last one greeted it. */
   async lose(): Promise<void> {
+    const { dial } = this
     this.forget()
     this.isNumbered = false
-    await this.dial.close()
+    await this.plugIn()
+    await dial.close()
   }
   private forget(): void {
     if (this.isTalker) this.ends('lost')

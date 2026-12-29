@@ -8,8 +8,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chiefFolder } from '../chief/folder.js'
 import { Book, none } from '../chief/shared/book.js'
 import { Share } from '../chief/shared/share.js'
+import { createWatchDesk } from '../chief/watch/remote.js'
 import type { ListedMachine } from '../device/machineList.js'
 import { createChiefSharing, type ChiefSharingDeps } from './devicesChief.js'
+
+vi.mock('../chief/watch/remote.js', async (original) => {
+  const real = await original<typeof import('../chief/watch/remote.js')>()
+  return { ...real, createWatchDesk: vi.fn(real.createWatchDesk) }
+})
 
 let dataDir: string
 beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), 'devices-chief-')) })
@@ -63,6 +69,23 @@ it('answers a computer that watches this one\'s Chief, and reads none of the eng
   expect(await sharing.heard('b', { watch: { ask: { get: 'events' } } })).toEqual({ ok: true, gz: expect.any(String) })
   expect(heard).not.toHaveBeenCalled()
   sharing.stop()
+})
+
+it('says in its log what went wrong for one who watches, and ends whatever that comes to', async () => {
+  const close = vi.fn(async () => { throw new Error('SECRET') })
+  vi.mocked(createWatchDesk).mockImplementationOnce((_folder, log) => ({
+    heard: async () => {
+      log('not read · EIO')
+      return { ok: false }
+    },
+    close,
+  }) as never)
+  const { sharing, logged } = setup()
+  expect(await sharing.heard('b', { watch: { find: true } })).toEqual({ ok: false })
+  sharing.stop()
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
+  await soon()
+  expect(logged).toEqual(['[chief] watch: not read · EIO'])
 })
 
 describe('what happens here', () => {
