@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefLine } from '../types.js'
 import { Book } from './book.js'
-import { AGAIN_MS, FIRST_MS, HERE_MS, OVER_MS, PAGE_BYTES, RETRY_MOST_MS, Share, SOON_MS, TAKE_MS, TAKEN_MS } from './share.js'
+import { AGAIN_MS, FIRST_MS, GONE_MS, HERE_MS, OVER_MS, PAGE_BYTES, RETRY_MOST_MS, Share, SOON_MS, TAKE_MS, TAKEN_MS } from './share.js'
 
 const root = mkdtempSync(join(tmpdir(), 'chief-share-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -215,6 +215,19 @@ describe('what is written on one computer', () => {
     expect(sent.filter(({ from }) => from === 'desk')).toEqual([])
   })
 
+  it('is kept a month where it was said, on a computer that only has a copy too', async () => {
+    const [desk, mini] = [new Computer('desk'), new Computer('mini')]
+    await desk.plug()
+    desk.write('old'); desk.write('older than its last')
+    await pass(1_000)
+    expect(mini.talk).toHaveLength(2)
+    vi.setSystemTime(Date.now() + 40 * 24 * 60 * 60_000)
+    desk.write('new')
+    await pass(1_000)
+    // Each day it is looked at once, as something comes.
+    expect(mini.talk).toEqual(['new'])
+  })
+
   it('is said in no log line', async () => {
     const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
     await desk.plug()
@@ -291,7 +304,7 @@ describe('the one that thinks', () => {
     expect(laptop.thinks).toBe(false)
   })
 
-  it('is over at once out of reach, and after 90 s without a word; it is never two that can hear each other', async () => {
+  it('is over soon when it is out of reach, and after 90 s without a word; it is never two that can hear each other', async () => {
     const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
     await desk.plug()
     await pass(1_000)
@@ -306,7 +319,15 @@ describe('the one that thinks', () => {
     desk.share.back('laptop')
     await quiet()
     expect([desk.thinks, laptop.thinks]).toEqual([false, true])
+    // A network that is gone for a moment changes nothing.
     desk.share.gone('laptop')
+    await pass(GONE_MS - 1_000)
+    desk.share.back('laptop')
+    await pass(2_000)
+    expect(desk.thinks).toBe(false)
+    laptop.isOn = false
+    desk.share.gone('laptop')
+    await pass(GONE_MS)
     expect(desk.thinks).toBe(true)
   })
 
@@ -356,6 +377,64 @@ describe('the one that thinks', () => {
     desk.isStarting = false
     await pass(1_000)
     expect([air.thinks, air.talk]).toEqual([true, ['decided']])
+  })
+
+  it('that slept for hours hears the others before it thinks, when its Pro is plugged in again', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await laptop.plug()
+    await pass(1_000)
+    await desk.plug()
+    // Asleep, nothing of it runs and nothing reaches it, and the desk goes on.
+    cut.add('desklaptop')
+    vi.setSystemTime(Date.now() + 2 * 60 * 60_000)
+    desk.write('decided meanwhile'); desk.share.wrote('2026-12-29T04:59:00.000Z')
+    laptop.told.length = 0
+    const thought = () => laptop.told.filter((line) => 'thinks' in line)
+    // Awake, before its network is: it does not think that it is alone.
+    await pass(HERE_MS)
+    expect(thought()).toEqual([])
+    laptop.share.proCame()
+    await pass(500)
+    expect(thought()).toEqual([])
+    cut.clear()
+    laptop.share.back('desk')
+    await quiet()
+    expect(laptop.talk).toEqual(['decided meanwhile'])
+    expect(thought()).toEqual([{ thinks: true, from: '2026-12-29T04:59:00.000Z' }])
+    // One that was the one that thinks stops until it has heard them, and with nobody to hear nothing changes.
+    vi.setSystemTime(Date.now() + 2 * 60 * 60_000)
+    laptop.told.length = 0
+    await pass(HERE_MS)
+    expect(thought()).toEqual([{ thinks: false }, { thinks: true, from: '2026-12-29T04:59:00.000Z' }])
+    for (const { share } of net.splice(0)) share.stop()
+    const alone = new Computer('alone')
+    await alone.plug()
+    alone.told.length = 0
+    vi.setSystemTime(Date.now() + 2 * 60 * 60_000)
+    await pass(HERE_MS)
+    expect(alone.told).toEqual([])
+  })
+
+  it('is never decided by a throw: a folder that cannot be read costs Chief its sharing, and the devices nothing', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')], unheard: unknown[] = []
+    const hear = (error: unknown) => { unheard.push(error) }
+    process.on('unhandledRejection', hear)
+    try {
+      await desk.plug()
+      desk.share.stop()
+      desk.share = desk.start()
+      writeFileSync(join(desk.folder, 'book.json'), '{"me":')
+      mkdirSync(join(desk.folder, 'book.json.d'), { recursive: true })
+      rmSync(join(desk.folder, 'book.json'))
+      mkdirSync(join(desk.folder, 'book.json'))
+      desk.told.length = 0
+      desk.share.proCame(); desk.share.chiefCame()
+      await pass(FIRST_MS + HERE_MS * 3)
+      // It thinks all the same: nothing else would.
+      expect(desk.told.filter((line) => 'thinks' in line)).toEqual([{ thinks: true }])
+      expect(await laptop.share.heard('desk', { me: 'aaaaaaaa' })).toHaveProperty('chief')
+      expect(unheard).toEqual([])
+    } finally { process.off('unhandledRejection', hear) }
   })
 
   it('remembers how far another had thought after its own start, with that computer off', async () => {

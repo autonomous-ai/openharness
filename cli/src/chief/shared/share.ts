@@ -19,8 +19,14 @@ export const SOON_MS = 300
 /** How often a Chief at work says so to the others at work, and after how long without a word it is over. */
 export const HERE_MS = 30_000
 export const OVER_MS = 90_000
+/** Out of reach for this long it is over sooner: a network is gone for a moment many times a day. */
+export const GONE_MS = 10_000
 /** For what was missed. */
 export const AGAIN_MS = 10 * 60_000
+/** What a computer said is as it was for this long: it is asked each AGAIN_MS at least, and has a moment to answer. */
+const LATELY_MS = AGAIN_MS + 60_000
+/** A tick this late says that this computer slept. */
+const SLEPT_MS = 3 * HERE_MS
 /** One that is on and did not answer is asked again: it may be starting, or back before the relay has noticed. Each wait is
  *  twice the last. */
 export const RETRY_MS = 1_000
@@ -94,10 +100,11 @@ function saidIn(value: unknown): Said | null {
 
 interface Peer {
   id: string
-  /** What it last said of itself; nothing before it was first heard. */
+  /** What it last said of itself, and when that was heard (ms). Nothing before it was first heard. */
   said?: Said
-  /** When its Chief was last heard of (ms), while it is at work. */
   heardAt?: number
+  /** Since when it is out of reach (ms). */
+  goneAt?: number
   exchanging: Promise<void> | null
   /** One that was begun before it was last back: what it waits for was lost. */
   attempt: number
@@ -143,7 +150,10 @@ export class Share {
   /** How far this computer's Chief has thought. */
   private to: string | undefined
   private readonly taken = new Map<string, { by: string; w: string; at: number; isSure: boolean }>()
-  private readonly timers = new Map<'soon' | 'here' | 'again' | 'prune' | 'first', NodeJS.Timeout>()
+  private readonly timers = new Map<'soon' | 'here' | 'again' | 'prune' | 'first' | 'gone', NodeJS.Timeout>()
+  /** When this computer was last seen awake, and when old talk was last taken out (ms). */
+  private tickedAt = 0
+  private prunedAt = 0
   private working: Promise<unknown> = Promise.resolve()
   private isStopped = false
 
@@ -156,8 +166,23 @@ export class Share {
     this.proAt = new Date(this.now()).toISOString()
     if (this.since) this.since = this.proAt
     this.begin()
+    this.hearFirst()
     this.exchangeAll()
     this.decide()
+  }
+
+  /** Before it thinks here, every other computer that is on is to be heard, FIRST_MS at most: what is known of them may be
+   *  old. With none it goes on as it was. */
+  private hearFirst(): void {
+    this.isSettled = this.isAllHeard()
+    if (this.isSettled) return
+    if (this.thinks) this.deps.tell({ thinks: this.thinks = false })
+    this.arm('first', FIRST_MS, () => { this.isSettled = true; this.decide() })
+  }
+
+  private arm(name: 'soon' | 'first' | 'gone', ms: number, run: () => void): void {
+    clearTimeout(this.timers.get(name))
+    if (!this.isStopped) this.timers.set(name, setTimeout(run, ms))
   }
 
   chiefCame(): void {
@@ -167,7 +192,7 @@ export class Share {
     this.deps.tell({ shared: true })
     this.deps.changed?.()
     this.begin()
-    if (!this.isSettled && !this.timers.has('first')) this.timers.set('first', setTimeout(() => { this.isSettled = true; this.decide() }, FIRST_MS))
+    this.hearFirst()
     this.exchangeAll()
     this.decide()
   }
@@ -179,9 +204,9 @@ export class Share {
     this.decide()
   }
 
-  /** Every computer that is on was heard since Chief is at work here. */
+  /** Every other computer that is on was heard lately. */
   private isAllHeard(): boolean {
-    return this.deps.computers()?.every(({ id, isOn }) => { const { said, isOld } = this.peer(id); return !isOn || !!said || isOld }) ?? false
+    return this.deps.computers()?.every(({ id, isOn }) => { const { heardAt, isOld } = this.peer(id); return !isOn || isOld || (heardAt !== undefined && this.now() - heardAt < LATELY_MS) }) ?? false
   }
 
   chiefWent(): void {
@@ -189,33 +214,33 @@ export class Share {
     this.thinks = undefined
     this.deps.changed?.()
     // The next one need not wait to find out.
-    this.exchangeAll((peer) => peer.heardAt !== undefined)
+    this.exchangeAll((peer) => peer.said?.since !== undefined)
   }
 
   /** Chief wrote in its files. [to]: it has thought about everything until then. */
   wrote(to?: string): void {
     if (isTime(to)) this.to = to
     this.begin()
-    clearTimeout(this.timers.get('soon'))
-    this.timers.set('soon', setTimeout(() => { this.exchangeAll() }, SOON_MS))
+    this.arm('soon', SOON_MS, () => { this.exchangeAll() })
   }
 
   back(machineId: string): void {
     if (!this.deps.computers()?.some(({ id }) => id === machineId)) return
     const peer = this.peer(machineId)
     peer.isOld = false
+    peer.goneAt = undefined
     peer.failures = 0
     peer.attempt++
     peer.exchanging = null
     if (this.proAt || this.isWaiting) void this.exchange(peer)
   }
 
-  /** Out of reach: its Chief is over at once. */
+  /** Out of reach: its Chief is over soon. */
   gone(machineId: string): void {
     const peer = this.peers.get(machineId)
-    if (!peer?.heardAt) return
-    peer.heardAt = undefined
-    this.decide()
+    if (!peer?.said || peer.goneAt !== undefined) return
+    peer.goneAt = this.now()
+    this.arm('gone', GONE_MS, () => this.decide())
   }
 
   /** The devices process has started, with what an earlier one kept: a computer may still have to be told to forget. */
@@ -234,14 +259,35 @@ export class Share {
 
   private begin(): void {
     if (this.timers.has('here') || this.isStopped) return
-    this.timers.set('here', setInterval(() => { this.exchangeAll((peer) => peer.heardAt !== undefined); this.decide() }, HERE_MS))
+    this.tickedAt = this.now()
+    this.timers.set('here', setInterval(() => {
+      this.wake()
+      this.tickedAt = this.now()
+      this.exchangeAll((peer) => peer.said?.since !== undefined)
+      this.decide()
+    }, HERE_MS))
     this.timers.set('again', setInterval(() => {
       const owed = this.owed()
       this.exchangeAll(({ id }) => this.proAt !== undefined || this.since !== undefined || owed.includes(id))
     }, AGAIN_MS))
-    const prune = (): void => { void this.alone(() => this.book()?.prune()).catch((error: unknown) => this.deps.log(`[chief] share: old talk was not taken out (${errorKind(error)})`)) }
+    const prune = (): void => { void this.alone(() => this.prune()).catch((error: unknown) => this.deps.log(`[chief] share: old talk was not taken out (${errorKind(error)})`)) }
     this.timers.set('prune', setInterval(prune, PRUNE_MS))
     prune()
+  }
+
+  /** This computer slept: what it knows of the others is from before. */
+  private wake(): void {
+    if (!this.timers.has('here') || this.now() - this.tickedAt < SLEPT_MS) return
+    this.tickedAt = this.now()
+    if (this.since) this.hearFirst()
+    this.exchangeAll()
+  }
+
+  /** Once a day, on a computer that only has a copy too. */
+  private prune(): void {
+    if (this.now() - this.prunedAt < PRUNE_MS - HERE_MS) return
+    this.prunedAt = this.now()
+    this.book()?.prune()
   }
 
   // ── The files ─────────────────────────────────────────────────────────────────────────────────────
@@ -409,10 +455,12 @@ export class Share {
         if (isTime(w) && typeof text === 'string' && Buffer.byteLength(text) <= PAGE_MD_BYTES) page = { w, text }
       }
       const count = book.take(lines, said.base)
+      this.prune()
       // A Chief that thinks keeps its own page.
       if (page && !this.thinks && book.takePage(page)) isNew = true
       peer.said = said
-      peer.heardAt = said.since === undefined ? undefined : this.now()
+      peer.heardAt = this.now()
+      peer.goneAt = undefined
       this.reached(said.to)
       if (count || isNew) this.deps.tell({ shared: true })
       return count
@@ -502,16 +550,22 @@ export class Share {
 
   /** The other computers whose Chief is at work. */
   private others(): Peer[] {
-    return [...this.peers.values()].filter(({ said, heardAt }) => heardAt !== undefined && this.now() - heardAt < OVER_MS && said?.since !== undefined)
+    const now = this.now()
+    return [...this.peers.values()].filter(({ said, heardAt, goneAt }) => said?.since !== undefined && now - heardAt! < OVER_MS && !(goneAt !== undefined && now - goneAt >= GONE_MS))
   }
 
   /** The Chief whose Pro came last, of those at work. Told to this computer's when it changes. */
   private decide(): void {
     if (!this.since || this.isStopped) return
-    if (!this.isSettled && this.isAllHeard()) this.isSettled = true
-    if (!this.isSettled) return
-    // Opened, it knows how far another computer's Chief had thought, also with that computer off.
-    const mine = { since: this.since, me: this.book()?.me ?? '' }, thinks = !this.others().some(({ said }) => isLater(said!, mine))
+    this.wake()
+    if (!this.isSettled && !this.isAllHeard()) return
+    this.isSettled = true
+    clearTimeout(this.timers.get('first'))
+    // Opened, it knows how far another computer's Chief had thought, also with that computer off. One that cannot be opened
+    // is said by the exchange that meets it: Chief thinks alone then.
+    let me = ''
+    try { me = this.book()?.me ?? '' } catch { /* as said */ }
+    const mine = { since: this.since, me }, thinks = !this.others().some(({ said }) => isLater(said!, mine))
     if (this.thinks === thinks) return
     this.thinks = thinks
     this.deps.tell({ thinks: this.thinks, ...(this.thinks && this.farthest !== undefined && { from: this.farthest }) })
@@ -523,6 +577,7 @@ export class Share {
   async take(id: string): Promise<boolean> {
     const me = this.book()?.me
     if (!me) return true
+    for (const [one, { at }] of this.taken) if (this.now() - at >= TAKEN_MS) this.taken.delete(one)
     const held = this.taken.get(id)
     if (held && held.by !== me && this.now() - held.at < TAKEN_MS) return false
     const mine = { by: me, w: new Date(this.now()).toISOString(), at: this.now(), isSure: false }
