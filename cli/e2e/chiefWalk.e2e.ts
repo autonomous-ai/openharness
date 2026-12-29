@@ -146,7 +146,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       // "Only this one" is what was named before it.
       const thing = isIn ? thingOf(last) ?? pro.heard.slice(-6, since).map(({ text }) => thingOf(text)).findLast(Boolean) : undefined, meant = new Set<string>(AGENTS.filter((name) => new RegExp(`\\b${name}\\b`, 'i').test(`${last} ${words}`)))
       // Only who is told something by its name is meant by a word that is one.
-      if (process.env.CHIEF_NAMES) for (const name of [...meant]) if (!new RegExp(`\\b(?:tell|ask) (?:agent )?${name}\\b`, 'i').test(words)) meant.delete(name)
+      if (process.env.CHIEF_NAMES) for (const name of [...meant]) if (!new RegExp(`\\b(?:tell|ask) (?:agent )?${name}\\b`, 'i').test(`${last} ${words}`)) meant.delete(name)
       if (thing) meant.add(things.get(thing)!.agent)
       if (kind === 'nothing' && got.length) amiss(`“${words}” went to ${got.map(({ agent }) => agent).join(', ')}`)
       if (got.length > (kind === 'both' ? 2 : 1)) amiss(`“${words}” went to ${got.length}`)

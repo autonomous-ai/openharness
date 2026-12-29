@@ -172,6 +172,30 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     await pro.light(0)
   })
 
+  // "Say that once more?" "Don't." "Okay." "Yes." And the painters were told the date (chiefWalk.e2e.ts, seed 214).
+  it.each([["Don't.", 'Yes.'], ['No.', 'Okay.'], ['Never mind.', 'Yes.'], ['No.', 'Do it.']])('is none any more once they would not say a thing again: %s %s', async (no, words) => {
+    failure()
+    const { pro } = world, price = ids.get('price page')!, gate = `gate ${++banners}`
+    story.brings.push({ when: `asked about ${gate}`, open: { kind: 'other', question: `Tell the painters the date of ${gate}?`, options: ['Yes, tell them', 'No, leave them'], spoken: `The painters asked about ${gate}. Tell them the date?` } })
+    await world.says(price, `The painters asked about ${gate}. Should I tell them the date?`)
+    await pro.light(1)
+    const before = given(), since = pro.heard.length
+    pro.tap()
+    expect((await pro.says(since)).text).toMatch(/tell them the date\?/i)
+    story.hears.push({ when: /the thing from before/i, answer: ['-'] })
+    const told = [await say('Well, and the thing from before, with the paint?')]
+    expect(told[0]).toMatch(/once more/i)
+    for (const one of [no, words]) told.push(await say(one))
+    expect(await got(before), `heard “${told.join('” “')}”`).toEqual([])
+    if (pro.waiting) {
+      const from = pro.heard.length
+      pro.pick(pro.rows[0]!.id)
+      await pro.says(from)
+      await say('No, leave them.')
+    }
+    await pro.light(0)
+  })
+
   // A model that knows what waits makes it the answer to that (chiefWalk.e2e.ts, seed 73).
   it.each([['No, leave it.', 'No, leave them'], ['Yes, do that.', 'Yes, tell them'], ['Okay, fine.', 'Yes, tell them']])('is none to a question that nobody has put to them, whatever the model makes of it: %s', async (words, option) => {
     failure()
