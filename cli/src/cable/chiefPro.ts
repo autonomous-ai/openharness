@@ -747,8 +747,11 @@ export class ChiefPro {
     if (text) this.goes('they').turns++
     // What the light thinks about already goes on: what waits, or words before this.
     if (isBeside || (!text && this.thinking) || (!text && this.leads())) return
-    // They speak on to it already: what they say now is what is answered.
-    if (!isLate && this.port.talking() === 'chief') return this.speaks(true)
+    // Its microphone is open again already: these are answered as long as nobody says more.
+    if (!isLate && this.port.talking() === 'chief') {
+      if (text) this.late = note
+      return this.speaks(true)
+    }
     // The light listens and does not think: its microphone opened early, or Chief has spoken since. As long as nobody says more, this
     // is answered.
     if (isLate || !this.lightThinks) {

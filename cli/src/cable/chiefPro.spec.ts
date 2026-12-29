@@ -1759,6 +1759,30 @@ describe('an answer to a word that was made out late', () => {
     expect(said(lines).at(-1)).toEqual({ said: { id: 6, ok: true } })
   })
 
+  // "Are the pictures in?", "How many orders came in?": they heard the first answer, and then nothing.
+  it('the words after it are answered too, though the microphone is open again by the time they are known', async () => {
+    const { desk, lines, pro, answers } = late()
+    ends(pro)
+    expect(desk.say(clip({ id: 5, answers }))).toBe(true)
+    pro.pro.unheard()
+    await pass(100)
+    expect(said(lines)).toEqual([{ said: { id: 5, ok: true } }])
+    pro.pro.begun()
+    pro.talks = 'chief'
+    pro.unheard = true
+    pro.pro.heard('And the label?', 700)
+    const next = lines.flatMap((line) => 'heard' in line ? [line.heard.id] : []).at(-1)
+    expect(desk.say(clip({ id: 6, answers: next }))).toBe(true)
+    await pass(100)
+    expect(said(lines).at(-1)).toEqual({ said: { id: 6, ok: true } })
+    // Once they say more, that is what is answered.
+    pro.pro.begun()
+    pro.pro.heard('And the shelf?', 700)
+    pro.words = { text: 'Stop', behindMs: 100, listenedMs: 0, isFinal: false, unsure: [] }
+    pro.pro.listened()
+    expect(desk.say(clip({ id: 7, answers: lines.flatMap((line) => 'heard' in line ? [line.heard.id] : []).at(-1) }))).toBe(false)
+  })
+
   it('is said where that recording is taken back', async () => {
     const { desk, lines, pro, answers } = late()
     pro.talks = 'chief'
