@@ -112,6 +112,8 @@ it('sounds that get no answer keep it listening once, and not for as long as a r
   await answered(0)
   for (const words of ['yeah', 'and then the', 'mm-hmm', 'okay']) { const { ends } = devices; hears(words); await devices.until(() => devices.ends > ends) }
   expect([devices.ends, devices.missed]).toEqual([4, 3])
+  // And which of theirs each of them ends: one that is known late is not taken for the one after it.
+  expect(devices.ended).toEqual([2, 3, 4, 5].map((n) => `v${n}`))
   const clips = devices.clips.length
   hears('how is Site doing')
   await answered(clips)

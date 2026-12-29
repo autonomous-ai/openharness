@@ -127,7 +127,9 @@ export class FakeDevices implements Devices {
     this.wake()
     return true
   }
-  async end(renews?: true): Promise<void> { this.ends++; if (!renews) this.missed++; this.wake() }
+  /** The note that each silence ended. */
+  ended: Array<string | undefined> = []
+  async end(renews?: true, answers?: string): Promise<void> { this.ends++; this.ended.push(answers); if (!renews) this.missed++; this.wake() }
   /** Those they answered at another computer. */
   readonly elsewhere = new Set<string>()
   async take(id: string): Promise<boolean> { return !this.elsewhere.has(id) }

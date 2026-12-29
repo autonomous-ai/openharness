@@ -273,7 +273,8 @@ export interface Turns {
   namesIn(words: string): string[]
   /** Nothing is said to what was heard, and they are listened to on. [renews]: it was for Chief, so for twenty seconds anew, once after each
    *  of its clips: a full office says "yeah" for as long as one listens. */
-  listenOn(renews?: true): Promise<void>
+  /** Nothing is said, and they are listened to. [answers]: the note that ends with it, where that is not of the turn at hand. */
+  listenOn(renews?: true, answers?: string): Promise<void>
   /** `acting`: these words answer what they were asked, or are an order. `maybe`: they begin as one does, and name an agent or
    *  what waits. */
   /** What the model says of whom [turn]'s words were for: how sure it is that they were for Chief. Undefined: nobody could be asked. */

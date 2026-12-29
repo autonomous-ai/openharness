@@ -310,10 +310,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
 
   let renewedAfter: Before | undefined
-  talk.listenOn = async (renews) => {
+  talk.listenOn = async (renews, answers = talk.current?.id) => {
     const isFirst = renewedAfter === undefined || renewedAfter !== talk.before
     if (renews) renewedAfter = talk.before
-    await talk.devices.end((renews && isFirst) || undefined)
+    await talk.devices.end((renews && isFirst) || undefined, answers)
   }
   /** Whether [turn] is for Chief, where code is not sure: the model is asked first, for one word (toWhom.ts). Nothing was said or done yet. */
   const room = openRoom(() => talk.now())
@@ -607,7 +607,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           if (!isBegun(whole)) talk.short = { text: whole, said: all, at: talk.now(), ...(line.heard.unsure && { unsure: line.heard.unsure }), ...(line.heard.loud !== undefined && { loud: line.heard.loud }) }
           spoke()?.()
           heardStep({ title: `They said: ${whole}`, in: whole, code: ['it stops in the middle: nothing is answered, and what they say next belongs to it'] }, line.heard.ms)
-          return go(talk.listenOn(true))
+          return go(talk.listenOn(true, line.heard.id))
         }
         if (isAnswering || !(isHum(heard) || isNoise(heard))) {
           // Put together from two recordings it is doubted as a whole: what would be sent of it is asked first.
@@ -618,10 +618,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           heardStep({ title: `They said: ${heard}`, in: heard, code: ['they heard it, and were asked nothing: nothing is answered'] }, line.heard.ms)
           // Written down, as news that nobody heard is told once more.
           if (last?.tells) talk.keep({ t: iso(talk.now()), heard, said: '' }, false)
-          return go(talk.listenOn(true))
+          return go(talk.listenOn(true, line.heard.id))
         }
         heardStep({ title: `They said: ${heard}`, in: heard, code: ['a sound and no word: nothing is answered, and they are not listened to for longer'] }, line.heard.ms)
-        go(talk.listenOn())
+        go(talk.listenOn(undefined, line.heard.id))
       } else if ('speaking' in line) {
         talk.drop()
         spoke()?.()
