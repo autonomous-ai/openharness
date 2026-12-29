@@ -38,6 +38,12 @@ const PAUSE_MS = 450
 /** How long the next piece of a clip may take to come, as on the Pro. Chief makes a sentence in a second or two; when its
  *  model is slow it says "One moment." first, and the answer goes on in the same clip. */
 const NEXT_MS = 25_000
+/** A Pro whose cable went in the middle of a talk goes on with it when it is back within this. It is after four seconds, as its USB
+ *  block resets it (#4851). */
+const BACK_MS = 15_000
+/** What it says then, by a number that none of Chief's own clips has: Chief knows of no such clip, and keeps the talk as it was. */
+const BACK_ID = 0x7fffffff
+const backSaid = (lang: string): string => lang === 'vi' ? 'Xin lỗi, vừa mất kết nối một chút. Nói tiếp nhé.' : 'Sorry, I dropped out for a second. Go on.'
 /** A Pro set quiet says so after each `chief.ready`, at once. One that has not by then is not: it started again. */
 const QUIET_SAID_MS = 2_000
 /** The most decisions a Pro holds, and how many go in a frame, which takes 8 KB. */
@@ -69,6 +75,8 @@ export interface ChiefPort {
   asleep: boolean
   /** The talk is over: the cable is free for what waited. */
   over(): void
+  /** What the person speaks. */
+  lang(): string
   log(line: string): void
 }
 
@@ -107,6 +115,8 @@ export class ChiefDesk {
   private stopped = false
   rows: readonly ChiefRow[] = []
   order: readonly string[] = []
+  /** The Pro whose cable went in the middle of a talk last, and when. */
+  cutOff: { mac: string; at: number } | undefined
 
   constructor(private readonly deps: ChiefDeskDeps) {}
 
@@ -335,6 +345,10 @@ export class ChiefPro {
     await this.port.send({ t: 'chief.ready' })
     await this.list()
     await this.keys()
+    const { cutOff } = this.desk
+    if (cutOff?.mac !== this.port.mac) return
+    this.desk.cutOff = undefined
+    if (performance.now() - cutOff.at <= BACK_MS) this.say({ id: BACK_ID, text: backSaid(this.port.lang()) })
   }
 
   /** Chief's process went: what it was saying or was asked is over. */
@@ -423,6 +437,7 @@ export class ChiefPro {
 
   /** Its port closed, or it is no Pro with Chief any more. */
   close(): void {
+    if (this.talk) this.desk.cutOff = { mac: this.port.mac, at: performance.now() }
     this.speaks(false)
     this.over('lost')
     clearTimeout(this.quietSaid)
@@ -648,7 +663,7 @@ export class ChiefPro {
           // An answer that was not heard leaves the light thinking, or holding half a clip: both end with this.
           if (!ok) this.end()
         }
-        this.desk.tell({ said: { id: clip.id, ok } })
+        if (clip.id !== BACK_ID) this.desk.tell({ said: { id: clip.id, ok } })
       } }
     this.clip = mine
     this.add(clip)
@@ -711,7 +726,7 @@ export class ChiefPro {
         const talk = this.goes('Chief')
         talk.turns++
         talk.about = about ?? talk.about
-        this.desk.tell({ speaks: { id: clip.id, voice: since(speech.began ?? first), began: since(first) } })
+        if (clip.id !== BACK_ID) this.desk.tell({ speaks: { id: clip.id, voice: since(speech.began ?? first), began: since(first) } })
       }).finally(() => clearTimeout(next))
       if (speech.fault !== undefined && !signal.aborted) this.port.log(`chief: not all said · ${errorKind(speech.fault)}`)
       this.port.log(`chief: clip ${(speech.length / 32_000).toFixed(1)}s${speech.isWhole ? '' : ' · not all of it'}${first === undefined ? '' : ` · voice ${since(speech.began ?? first)}ms, there ${since(first)}ms`} · ${played}`)

@@ -50,6 +50,7 @@ class FakePro {
 
   /** Told that a talk is over, once for each. */
   overs = 0
+  lang = 'en'
   /** The words of the note under way, as the transcriber has them so far. */
   words: ReturnType<ChiefPort['words']>
   readonly port: ChiefPort = {
@@ -57,6 +58,7 @@ class FakePro {
     words: () => this.words,
     asleep: false,
     over: () => { this.overs++ },
+    lang: () => this.lang,
     talking: () => this.talks,
     log: (line) => { this.logged.push(line) },
     send: async (frame) => {
@@ -978,6 +980,65 @@ describe('a clip that comes in pieces', () => {
     expect(said(lines)).toEqual([{ said: { id: 7, ok: false } }])
     expect(pro.logged.join()).toMatch(/not all said · Error/)
     expect(pro.logged.join()).not.toContain('stranger')
+  })
+})
+
+// Its USB block resets it now and then (#4851), in the middle of a talk too: it was back in four seconds, and said nothing.
+describe('a Pro that comes back from a talk that its cable cut off', () => {
+  const texts = (deps: ChiefDeskDeps) => { const said: string[] = []; vi.mocked(deps.voice).mockImplementation(async () => { const voice = voiceOf(); return { ...voice, speak: (text, signal) => { said.push(text); return voice.speak(text, signal) } } }); return said }
+
+  it('says once that it dropped out, and its microphone is open again: the talk goes on', async () => {
+    const { desk, deps, lines, plug } = deskOf()
+    const spoke = texts(deps)
+    const pro = plug()
+    pro.control('talk')
+    pro.pro.begun()
+    pro.pro.close()
+    expect(lines.at(-1)).toEqual({ over: 'lost' })
+    lines.length = 0
+    await pass(4_000)
+    const back = plug()
+    await back.pro.ready()
+    await pass(10_000)
+    expect(spoke).toEqual(['Sorry, I dropped out for a second. Go on.'])
+    expect(back.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: expect.any(Number), answer: false, ends: false }])
+    expect([back.spoken !== undefined, back.listens, back.pro.talks]).toEqual([true, true, true])
+    // Chief said none of it, and is told of no clip it does not know.
+    expect(lines.filter((line) => 'said' in line || 'speaks' in line)).toEqual([])
+    // Once: a keepalive says ready again.
+    await back.pro.ready()
+    await pass(5_000)
+    expect(spoke).toHaveLength(1)
+    // And Chief's own next clip goes on in it.
+    expect(desk.say(clip({ id: 8 }))).toBe(true)
+  })
+
+  it('in Vietnamese where that is what they speak', async () => {
+    const { deps, plug } = deskOf()
+    const spoke = texts(deps)
+    const pro = plug()
+    pro.control('talk')
+    pro.pro.close()
+    const back = plug()
+    back.lang = 'vi'
+    await back.pro.ready()
+    await pass(1_000)
+    expect(spoke).toEqual(['Xin lỗi, vừa mất kết nối một chút. Nói tiếp nhé.'])
+  })
+
+  it.each<[string, (all: ReturnType<typeof deskOf>) => Promise<FakePro>]>([
+    ['after longer than anybody waits', async ({ plug }) => { const pro = plug(); pro.control('talk'); pro.pro.close(); await pass(15_001); return plug() }],
+    ['with no talk cut off', async ({ plug }) => { plug().pro.close(); return plug() }],
+    ['when the talk was over before', async ({ plug }) => { const pro = plug(); pro.control('talk'); pro.control('over', { by: 'tap' }); pro.pro.close(); return plug() }],
+    ['when it is another Pro', async ({ plug }) => { const pro = plug(); pro.control('talk'); pro.pro.close(); const other = plug(); other.port.mac = 'pro-2'; return other }],
+    ['when it was set quiet or is dark', async ({ plug }) => { const pro = plug(); pro.control('talk'); pro.pro.close(); const back = plug(); back.pro.sleep(true); return back }],
+  ])('says nothing %s', async (_name, comesBack) => {
+    const all = deskOf()
+    const spoke = texts(all.deps)
+    const back = await comesBack(all)
+    await back.pro.ready()
+    await pass(2_000)
+    expect(spoke).toEqual([])
   })
 })
 

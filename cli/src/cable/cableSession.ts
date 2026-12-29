@@ -3072,6 +3072,7 @@ export class CableSession {
         this.listsOwed.clear()
         this.sendLists(owed).catch((error: unknown) => this.fault(error))
       },
+      lang: () => this.host.voiceLang(),
       log: (line) => this.log(`cable: ${line}`),
     })
     this.chief.ready().catch((error: unknown) => this.fault(error))
