@@ -119,7 +119,7 @@ export function namesOf(agents: ChiefAgent[]): Map<string, Name> {
   const running = new Set(agents.filter(runs).map((agent) => letters(shorten(full(agent)))))
   // "Done, it is with 1." and "Shall I tell Yes: …?" tell nobody whom.
   const give = (agent: ChiefAgent, its: string): void => {
-    const say = isEveryday(joined(its)) ? `agent ${its}` : its
+    const say = isAWord(joined(its)) ? `agent ${its}` : its
     let name = say
     for (let n = 1; taken.has(letters(name)); n++) name = nth(n, say)
     taken.add(letters(name))
@@ -276,7 +276,10 @@ function nearest(agents: ChiefAgent[], names: Map<string, Name>, weigh: (word: s
 const BEFORE_A_NAME = new Set('tell ask is has does did about with how s from remind and or bảo nhắn với của hỏi kêu nhờ cho và hoặc'.split(' '))
 /** Whoever else is spoken of. By its sound alone none of these is a name: "tell them to wait" went to Thyme. */
 const NOBODY = new Set('them they team everyone everybody all him her he she it its us we me you i anyone anybody someone somebody nobody people guys folks others other both who nó họ tụi bọn mấy đứa thằng tất cả mọi người ai mình đúng vâng'.split(' '))
-const isNobody = (words: string[]): boolean => words.every((word) => NOBODY.has(word) || FUNCTION.has(word))
+const isWhomever = (word: string): boolean => NOBODY.has(word) || FUNCTION.has(word)
+const isNobody = (words: string[]): boolean => words.every(isWhomever)
+/** It is called as a word is that they say all day, as "everybody" is, by one letter, or as Chief. */
+function isAWord(name: string): boolean { return isEveryday(name) || isWhomever(name) || name === 'chief' || /^\p{L}$/u.test(name) }
 /** Beside a name, and no part of it unless it is written so. Taken in with it they make another's name by chance: "Ben to" sounds
  *  like Painter, "time doing" like Tasting. */
 const BESIDE = new Set('to do does did doing done is are was were has have had can could will would should must the a an this that what how when who why and or not now please it them him her about with for from of on at by if then so là có không đang đã sẽ đi nhé thì với cho bảo hỏi nhắn'.split(' '))
@@ -324,10 +327,13 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
 
   /** It is called as a word is that they say all day: only as it is written, and where a name stands, is that the agent. "Tell that one to wait" went
    *  to one called "1", and "yes, but only for the US" was lost to one called "Yes" (2026-12-29). */
-  const isWord = (agent: ChiefAgent): boolean => isEveryday(joined(names.get(agent.id)!.full))
+  const isWord = (agent: ChiefAgent): boolean => isAWord(joined(names.get(agent.id)!.full))
   const isMeant = (at: number): boolean => {
     const [far, before] = [words[at - 2] ?? '', words[at - 1] ?? ''], after = words[at + 1]
-    return TOLD_TO.has(before) || (AN_AGENT_IS.has(before) && before !== 'bên') || (after !== undefined && AN_AGENT.has(after) && !/^ones?$/.test(after))
+    const isSaidSo = (AN_AGENT_IS.has(before) && before !== 'bên') || (after !== undefined && AN_AGENT.has(after) && !/^ones?$/.test(after))
+    // "Tell me", "tell all of them", "is a": with an agent called so these are what they always are.
+    if (isWhomever(words[at]!)) return isSaidSo
+    return isSaidSo || TOLD_TO.has(before)
       || ((/^(?:is|s|about|does|did|has)$/.test(before) && (before !== 's' || /^(?:how|what|where)$/.test(far))) && (after === undefined ? !WHEN.has(words[at]) : AS_A_NAME.has(after)))
   }
   for (const agent of alive.filter(isWord)) for (const [at, word] of words.entries()) if (counted(word) === joined(names.get(agent.id)!.full) && isMeant(at)) take(agent, word, 1, true)
