@@ -136,7 +136,7 @@ export type OpenReader = (options: { folder: string; log: Log }) => Promise<Read
 /** A line of the devices' stream `chief`. */
 export type ChiefLine =
   | { pro: boolean; quiet: boolean }
-  /** They touched a Pro, in any way: once in 30 s at most. */
+  /** They touched a Pro, in any way, or were at another of their computers: once in 30 s at most. */
   | { seen: true }
   /** Whether this computer's screen is locked: as the stream opens, and on each change. */
   | { locked: boolean }
@@ -156,8 +156,9 @@ export type ChiefLine =
   /** 2.5 s after `talk`, and nobody spoke: what waits first is brought, without `answers`. */
   | { nothing: true }
   /** The talk is over, told once for each, whoever began it. `end`: the clip that ends it was spoken. `lost`: the Pro sleeps,
-   *  was set quiet or is gone. One begins with `talk`, a `next` with none on, or the first `speaks` of Chief's own. */
-  | { over: 'silence' | 'tap' | 'end' | 'lost' }
+   *  was set quiet or is gone. `elsewhere`: they took it over at another Pro, where it goes on. One begins with `talk`, a
+   *  `next` with none on, or the first `speaks` of Chief's own. */
+  | { over: 'silence' | 'tap' | 'end' | 'lost' | 'elsewhere' }
   /** The Pro has begun to speak a clip: [voice], from the asking until its sound was made, and [began], until the Pro had
    *  the first of it. */
   | { speaks: { id: number; voice: number; began: number } }
@@ -168,6 +169,8 @@ export type ChiefLine =
   | { shared: true }
   /** This decision is being answered on another computer. */
   | { taken: string }
+  /** A talk is on at another computer, or no more: for as long, looks give way here too. */
+  | { talks: boolean }
 
 export interface ChiefClip {
   id: number

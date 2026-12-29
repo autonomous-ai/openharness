@@ -57,11 +57,14 @@ The owner's words, 2026-12-29.
 - A tap while Chief speaks: it stops and listens. A tap while it listens: the talk is over; while they are speaking it only
   ends what they say, as a pause does, so that no word is lost. Neither is ever needed.
 - Noise, and words that are not for Chief, get no answer, send nothing and begin no 20 s anew.
+- Two Pros, one talk: a tap on the other's light, or on a row there, takes it over, and it goes on from where it stood,
+  whichever computers they are on ([One Chief, every computer](#one-chief-every-computer)).
 
-**Chief begins** as a decision opens (it waits 20 s for others, and opens once for all) or as they come back after ten
-minutes away to something new. "Later": nothing for an hour. No answer: it stays in the list, and Chief never begins a talk
-for that one again. Never while they speak, record or are in a talk, nor within 60 s of one; never quiet, asleep or with the
-computer locked. Once in ten minutes at most, unless an agent stands still on it with a time within the hour.
+**Chief begins**, on the Pro they touched or stood at last and on no other, as a decision opens (it waits 20 s for others,
+and opens once for all) or as they come back after ten minutes away to something new. "Later": nothing for an hour. No
+answer: it stays in the list, and Chief never begins a talk for that one again. Never while they speak, record or are in a
+talk, nor within 60 s of one; never quiet, asleep or with the computer locked. Once in ten minutes at most, unless an
+agent stands still on it with a time within the hour.
 
 **DECISIONS | LIGHT | LIVE**, side by side, one swipe apart. The Pro starts on the light, in the middle.
 
@@ -89,6 +92,7 @@ Computer to Pro:
 | `chief.say {id, answer, about, ends}` | A clip follows, spoken on whichever screen they are. `answer`: the reply to what was just said, or to a row they tapped; taken only while the light thinks. Not an answer: Chief begins a talk, refused while the person talks or touches, or has set it quiet; or it goes on in one (the next decision, or the first after `nothing`), taken while the open microphone has heard nothing yet: that recording is dropped (`voice.abort`) once the clip can begin, so the person who begins to speak before that is heard and the clip is not. `about`: the decision it is about, whose row is lit from this clip on, until a clip about another or about none, or the talk's end. The microphone opens after it, for 20 s, but for one that `ends` the talk: a goodbye. The same `id` once more, before the last frame of its sound: only `ends` is new, as that may be known with its last sentence. |
 | speech bytes, type `CABLE_TYPE_PCM` | `u32 id, u32 offset, u32 total` little-endian, then at most 4,096 bytes of 16 kHz mono PCM16, sent as the voice makes them. `total` is 0 while the length is not known; the last frame has it, and may have no sound with it. The Pro plays from 8,000 bytes (250 ms) in hand, or from the last frame if that comes first. Run dry, it still speaks, for the light and for a touch, and goes on as more comes; after 3 s dry the clip is over, `chief.played` with `ok` false. At most 16 s a clip: a sentence that would pass them is not begun. |
 | `chief.end {renews}` | Nothing is said to what was just heard: the light stops thinking, and the microphone opens again. `renews`: it was for Chief, and the 20 s begin anew. Without it (noise, words that were not for Chief, nothing made out) what is left of them goes on. |
+| `chief.over {}` | The talk goes on at another Pro: it is over here at once, and nothing is said back. What Chief was saying ends (`chief.played` with `ok` false), the microphone closes and what it recorded is dropped (`voice.abort`), and the row that was lit is not. With no talk on it does nothing. |
 | `chief.sent {id}` | An agent took the person's words: the green light. `id`: the decision they answered, whose row turns green and goes. Any other row that is decided, put off or settled goes with the next `chief.list`. |
 | `chief.keys {ids}` | Live's order, the agent talked to last first. |
 | `chief.control {op:"volume", volume}` | How loud Chief's words play from the next clip on, 0 to 100, kept until the next one; 60 until the first. The computer says it before each `chief.ready` and as the person asks for another (`chiefVolume`), never over 60 so far. The Pro takes over 60 as 60: at 90 a Pro lost all power as it began to speak (2026-12-29), and nothing above 60 is measured as safe. A clip under which its supply falls is turned down by the Pro itself, and none is louder than that until it starts again. The chime keeps its own. |
@@ -118,26 +122,27 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 | Line | Meaning |
 |---|---|
 | `{"pro":true,"quiet":false}` | A Pro with Chief is there and awake, or not. Sent as the stream opens and on each change. |
-| `{"seen":true}` | They touched a Pro, in any way: once in 30 s at most. |
+| `{"seen":true}` | They touched a Pro, in any way, or were at another of their computers: once in 30 s at most. |
 | `{"locked":false}` | Whether this computer's screen is locked. Sent as the stream opens and on each change, also where that locks no Pro (a development build). |
 | `{"speaking":true}` | They began to say something to Chief, at `voice.begin`: looks give way. `false` when it ends with nothing to hear; a `heard` with words ends it too. |
 | `{"perhaps":{"id":"<voice>","text":"…"}}` | They paused for half a second, and this may be all they say. Chief thinks about it, and may answer it: a `chiefSay` with that `id` in `answers` is made ready, and said once they are done. Nothing is sent, decided or kept on it ("yes" may go on "but not Europe"). A `heard` under the same `id`: it was all, and what was begun stands. `speaking` again, or a `heard` under another `id`: it was not, what was begun is dropped, and its clip is `said` with `ok` false. |
 | `{"heard":{"id":"<voice>","text":"…","ms":640}}` | What the person said, and how long after its end the words were there. Empty text: nothing was made out, and the devices have ended it on the Pro (`chief.end`): a `chiefSay` for it is 409. |
 | `{"touch":"talk"}`, `{"touch":"next","decision":"d142-k3f"}`, `{"touch":"stop"}` | The controls above. After `talk` Chief says nothing by itself; `next` is answered with that decision. |
 | `{"nothing":true}` | 2.5 s after `talk`, and nobody spoke: what waits first is brought, by a `chiefSay` without `answers`. |
-| `{"over":"silence"}` | The talk is over, told once for each, whoever began it: by `silence`, a `tap`, its `end` (the clip that ends it was spoken), or `lost` (the Pro sleeps, was set quiet or is gone). One begins with `talk`, a `next` with none on, or the first `speaks` of Chief's own. |
+| `{"over":"silence"}` | The talk is over, told once for each, whoever began it: by `silence`, a `tap`, its `end` (the clip that ends it was spoken), `lost` (the Pro sleeps, was set quiet or is gone), or `elsewhere`: they took it over at another Pro, where it goes on. One begins with `talk`, a `next` with none on, or the first `speaks` of Chief's own. |
 | `{"speaks":{"id":7,"voice":700,"began":900}}` | The Pro has the first of a clip: its sound was made 700 ms after the `chiefSay`, and got there at 900. |
 | `{"said":{"id":7,"ok":true}}` | What came of a `chiefSay`. |
 | `{"thinks":true,"from":"<ISO>"}` | Whether this computer's Chief is the one that thinks, and from when on: what is older was thought about elsewhere. |
 | `{"shared":true}` | Another computer's lines were written in Chief's files. |
 | `{"taken":"d142-k3f"}` | It is being answered on another computer. |
+| `{"talks":true}` | A talk is on at another computer, or no more: for as long, looks give way here too. |
 
 Chief to devices:
 
 | Message | Answer |
 |---|---|
 | `{"type":"chiefList","rows":[{"id":"d142-k3f","topic":"Camera prices","agent":"lamp arm","urgent":true}]}` | DECISIONS as it is now, whole, the most pressing first, 49 at most. The light is amber while it has any. |
-| `{"type":"chiefSay","id":7,"text":"…","answers":"<voice>","about":"d142-k3f","ends":true,"more":true}` | Whole sentences, spoken from the first on. The microphone opens after it, unless it `ends` the talk. `about`: the decision it is about, whose row is lit. With `more` the clip goes on: the next `chiefSay` under the same `id` adds to it, and the last, without `more`, may have no text; its `ends` is the one that counts. A clip that is over (cut, refused, failed) takes what was still to come with it: 409. 200 taken, and one `said` line tells what came of it all; 409 no Pro, asleep or already speaking. No `answers`: Chief begins a talk, 409 while quiet, or goes on in one, for as long as the open microphone has heard nothing. With it, 409 once the person said something newer. `id` from 1 to 2147483647. |
+| `{"type":"chiefSay","id":7,"text":"…","answers":"<voice>","about":"d142-k3f","ends":true,"more":true}` | Whole sentences, spoken from the first on. The microphone opens after it, unless it `ends` the talk. `about`: the decision it is about, whose row is lit. With `more` the clip goes on: the next `chiefSay` under the same `id` adds to it, and the last, without `more`, may have no text; its `ends` is the one that counts. A clip that is over (cut, refused, failed) takes what was still to come with it: 409. 200 taken, and one `said` line tells what came of it all; 409 no Pro, asleep or already speaking. No `answers`: Chief begins a talk, 409 while quiet, where they were not last or while one is on at another computer, or goes on in one, for as long as the open microphone has heard nothing. With it, 409 once the person said something newer. `id` from 1 to 2147483647. |
 | `{"type":"chiefEnd","renews":true}` | Nothing is said to what was heard, and Chief listens on. `renews` when it was for Chief: 20 s anew. Without it, for what was only a sound, or for somebody else, what is left of them. |
 | `{"type":"chiefKeys","ids":["…"]}` | Live's order, the agent the person wrote to last first, on any computer: 100 at most, as a Pro holds. One spoken to from the Pro goes first at once. |
 | `{"type":"chiefWrote","to":"<ISO>"}` | Chief wrote in its files, and has thought about everything until then. |
@@ -328,7 +333,7 @@ each of their own computers that is on. What agents wrote is not copied: every c
 | What | How two copies join |
 |---|---|
 | `decisions.jsonl` | Every line of every computer. Of one decision's lines, what the person said to Chief stands; with none, the newest. |
-| `talk.jsonl` | Every line, by its time. |
+| `talk.jsonl` | Every line, by its time. The newest says what the talk stands on. |
 | `rules.jsonl`: a line each time a rule is kept or dropped | Every line. The newest word on a rule stands. `rules.md` is written from it, and what the person changed there by hand is taken up. |
 | `settings.jsonl`: how loud each Pro speaks, a line each time the person asks for another | Every line. The newest stands, for the Pro it is about, wherever that is plugged in. |
 | `page.md` | The newest. A Chief that thinks keeps its own. |
@@ -358,6 +363,24 @@ alone writes down what became of a decision; a light is right before that, from 
 every 30 s; silent for 90 s, or out of reach for ten, it is over, and the next one thinks, from where it had thought to: no
 agent is looked at twice for what was said before. A computer that slept hears the others before it thinks again.
 
+**One list.** Every Pro shows the same rows in the same order. Each computer makes them itself, from what the lines of the
+decisions say and nothing that only one process remembers: the topic, what presses and until when are in the line. So one
+that opens, is decided or is put off on one computer is so on the other's Pro half a second later, also before that has read
+what it is about: the Chief that thinks has.
+
+**Where they are.** They were last at the computer whose Pro they touched or spoke to, which they unlocked, or where they
+went to an agent in Harness's window. Each move to another computer has a number, one more than any known, and is told at
+once to every computer where Chief is at work: the greatest is where they are, and no two clocks are compared. Chief begins a
+talk there and nowhere else, on the Pro that was touched last if there are several; with that one asleep or quiet, nowhere.
+Before any move is known it is where a Pro came last.
+
+**One talk.** What it stands on is in its last line: what was just put to them, and what they picked that is still to come.
+So every computer has it before they can walk to the next, and so has a Chief that starts again. A tap on the light or on a
+row of another Pro takes it over. Here it ends in that moment (`chief.over`), and what is on its way to an agent still
+arrives; there they lead, as after every tap, a yes is to what was asked here, and when they say nothing Chief says that
+again. When Chief last began one, for which decisions, and until when they said "later" is read from the lines too: once in
+ten minutes is once on all of them. While a talk is on, looks give way on every computer.
+
 **Never twice.** Before words for a decision go to an agent, the other Chiefs at work are asked for it, 700 ms at most, and
 hold it from then on. Of two at the same moment the earlier goes, and the other tells the person that it is answered. A
 computer that does not answer in that time stops nothing.
@@ -367,9 +390,10 @@ computer that does not answer in that time stops nothing.
 - *Another computer is off:* it is given what it lacks when it is back, by any computer where Chief runs.
 - *The one they left is off, and this one never had a copy:* Chief starts from the agents' last day, and joins what they
   decided when that computer is on.
-- *Two Pros on computers that cannot reach each other:* each Chief thinks and answers. Joined again, both logs are kept
-  whole. Of two open decisions on one message the older stays; if both were answered, the agent had both, and the later
-  stands.
+- *The one they left goes off in a talk:* it is over there, and what it stood on is here.
+- *Two Pros on computers that cannot reach each other:* each Chief thinks, begins talks and answers. Joined again, both
+  logs are kept whole. Of two open decisions on one message the older stays; if both were answered, the agent had both,
+  and the later stands.
 
 **The design check** ([rules](../../../docs/feature-design-rules.md)):
 
@@ -380,8 +404,10 @@ computer that does not answer in that time stops nothing.
    Chief, the others' by its devices process, one write at a time (`book.lock`). A file is written anew only for talk past
    30 days and to forget.
 3. Read cost: what comes after what the other has, found by a mark each megabyte. A line is one small request and its
-   answer, and is on the other computer 0.4 s after it was written. A year of decisions goes to a new computer in 80 requests,
-   7 s at 60 ms a trip and 2 s of one core for both; Chief opens it in 0.2 s (measured 2026-12-29).
+   answer, and is on the other computer 0.4 s after it was written. A move, and a talk that begins or ends, is one of 100
+   bytes to each computer where Chief is at work, and so is one each 30 s while they touch a Pro. A year of decisions goes
+   to a new computer in 80 requests, 7 s at 60 ms a trip and 2 s of one core for both; Chief opens it in 0.2 s (measured
+   2026-12-29).
 4. Scale: 16 computers, as notices have. A line of 64 KB. A request of 160 KB packed, as the relay takes 256 KB from a
    computer, sealed. The log says how many lines came from another computer.
 5. Compatibility: a Harness from before this refuses the request, and is asked again when it is next back. A line is kept
@@ -391,8 +417,15 @@ computer that does not answer in that time stops nothing.
 7. Audience: the account's own computers, asked at each request (`noticeSender`). [Forgetting](#forgetting) reaches each copy.
 8. Identity: each computer's own, as its notices. Another account signed in has another folder.
 9. Failure: Chief works on alone, and the log says once that a computer could not be reached. Nothing waits for another
-   computer but words for an agent, for 700 ms.
-10. Platforms: macOS, Linux and Windows the same.
+   computer but words for an agent, for 700 ms. A move that was not heard is told again within 30 s, and a talk taken over by
+   a computer that cannot be heard ends here by its own 20 s.
+10. Platforms: macOS, Linux and Windows the same; no test has run two Windows computers yet.
+
+**To know**
+
+- A computer that is not linked with the others has a Chief of its own.
+- Where a Pro was once, Chief goes on at rest after it is moved: it reads the agents and is ready to talk, and thinks nothing.
+- All of this was tried between daemons over the tests' own relay, and over no real one.
 
 ## Forgetting
 
