@@ -2,12 +2,13 @@
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Talked } from '../brief.js'
 import { alike } from '../check.js'
-import { answersIt, asksBackground, asksPicture, asksStatus, content, doubts, isForChief, isOrder, isQuestion, leavesIt, ordersIt, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, viewOf, wantsMore, within, wrongTongue, type Put } from '../heard.js'
+import { answersIt, asksBackground, asksPicture, asksStatus, content, doubts, isForChief, isOrder, isQuestion, leavesIt, ordersIt, plain, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, viewOf, wantsMore, within, wrongTongue, type Put } from '../heard.js'
 import { mentioned, named } from '../names.js'
 import { nearTo } from '../near.js'
 import { inWords } from '../picking.js'
 import { SessionFailed, type Run } from '../session.js'
 import { aloud, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutClaims } from '../speech.js'
+import { undoneIn, undoneSaid } from '../undone.js'
 import { loudness } from '../volume.js'
 import { BACK_LETTERS, heardFirst, inSay, STILL_MS, type Talking, type Answering } from './talking.js'
 
@@ -233,6 +234,15 @@ export function openByModel(talk: Talking): ByModel {
       reply.text = plainest(reply.text, heard, turn.words)
     }
     if (turn.words) reply.text = inTongue(reply.text, talk.tongue)
+    // An agent that did not do what they had ordered: that is Chief's own open work, and no issue to report.
+    const undone = did() || turn.spoken || !reply.text ? undefined : sentences(reply.text).map((one) => undoneIn(one, talk.ordered())).find(Boolean)
+    if (undone) {
+      const key = `${undone.agent} ${plain(undone.words)}`, isAskedAlready = talk.reminded.has(key)
+      talk.reminded.add(key)
+      code.push(`it told them that ${undone.who} did not do what they had ordered: that is no news of an agent's${isAskedAlready ? ', and they were asked about it already' : ', so they are asked whether it is told again'}`)
+      const rest = few(sentences(reply.text).filter((one) => !one.endsWith('?') && !undoneIn(one, talk.ordered())).join(' '), { sentences: 1, letters: 90 }, turn.words)
+      return await talk.finish(turn, [rest, undoneSaid(undone, isAskedAlready, talk.tongue)].filter(Boolean).join(' '), { heardBySession: true, ...(isAskedAlready ? { tells: true } : { offer: { agent: undone.agent, words: undone.words } }) })
+    }
     // Its own view is what a "do that" is to: no question comes after it that a "yes" could be to instead.
     const put = turn.sent.length ? undefined : itsView(reply.text.replace(questionsIn(reply.text), '').trim() || reply.text || turn.words)
     if (put) {

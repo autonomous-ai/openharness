@@ -21,6 +21,7 @@ import type { Notes } from './notes.js'
 import { stamp, writeSection } from './page.js'
 import { untraced } from './steps.js'
 import { putsOff, timeIn } from './when.js'
+import { tellsUndone } from './undone.js'
 
 export interface ToolAccess { url: string; token: string }
 
@@ -179,10 +180,13 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       },
       required: ['project', 'text'],
       async run(input) {
-        const page = writeSection(notes.page(), text(input.project), text(input.text), now())
+        const all = text(input.text).split('\n'), kept = all.filter((line) => !tellsUndone(line)), isCut = kept.length < all.length
+        const cut = 'What the person ordered and nobody did is no news, and no fault of an agent\'s: the part of you that talks to them sees to it.'
+        if (isCut && !kept.some((line) => line.trim())) return `Not written. ${cut}`
+        const page = writeSection(notes.page(), text(input.project), kept.join('\n'), now())
         if (!page.ok) throw new Refused(page.why)
         notes.writePage(page.page)
-        return 'Written.'
+        return isCut ? `Written, but for ${all.length - kept.length} of its lines. ${cut}` : 'Written.'
       },
     },
     {

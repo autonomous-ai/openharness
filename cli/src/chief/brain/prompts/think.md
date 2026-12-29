@@ -22,6 +22,7 @@ The page is what you would tell the person if they asked where things stand: for
   The speaker plays long answers without gaps now (29 Dec 14:05)
   Stuck: the installer fails on a clean computer, cause not known (29 Dec 13:40)
   Next: the full test on the device (29 Dec 14:05)
+What the person ordered or answered, and an agent has not done yet, does not go on it: the part of you that talks to them sees to that. It is no issue, and no agent's fault.
 A project is what the person would call it. Several agents and folders can be one. Use the name that is on the page already. write_page replaces all lines of its project: write again those that still hold, with their own times, and leave out what is over. No lines takes the project off.
 
 # When you do open a decision

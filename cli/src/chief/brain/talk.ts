@@ -78,6 +78,8 @@ const SPEAKING_MS = 60_000
 /** So long nothing of an agent's is quoted, once one of their messages was refused. */
 const BARE_MS = 10 * 60_000
 /** The rest of a sentence comes within this. */
+/** What they ordered is Chief's to see to for a day. */
+const ORDERED_MS = 24 * 60 * 60_000
 const JOIN_MS = 12_000
 /** An order Chief asked back about is still meant for this long. */
 const ORDER_MS = 2 * 60_000
@@ -102,6 +104,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     bareUntil: 0,
     lean: new Set<string>(),
     put: new Set<string>(),
+    reminded: new Set<string>(),
     finished: [],
     byes: 0,
     closed: false,
@@ -162,6 +165,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     talk.opening.poke()
   }
 
+  talk.ordered = () => {
+    const agents = new Map(talk.reader.agents().map((agent) => [agent.id, agent]))
+    return talk.past.filter((one) => talk.now() - Date.parse(one.t) < ORDERED_MS).flatMap((one) => (one.sent ?? []).flatMap((to) => {
+      const agent = agents.get(to.agent), words = to.text?.split('\n')[0]
+      return agent && to.ok && words ? [{ agent: agent.id, who: nameOf(agent.id), words, isAtWork: agent.state === 'working' }] : []
+    }))
+  }
   /** What came of this order they were not told, or not when it was said to an empty room: that once more (opening.ts). */
   const isNews = (order: string): boolean => { const was = talk.begun.raised.get(order); return !was || (was.isMissed === true && was.times < 2) }
   const news = (): Report[] => talk.reports.rows().filter(({ id }) => isNews(id))

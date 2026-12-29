@@ -10,6 +10,7 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { tellSaid } from './speech.js'
+import { tellsUndone, undoneIn } from './undone.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
@@ -155,5 +156,38 @@ describe('a time, to a question that asks for one', () => {
     mind = async (heard) => { await delivery.decide(talk.turn(), { decision: menu.id, words: heard, clear: true }); return '<say></say>' }
     await say(words)
     expect(sends()).toEqual([])
+  })
+})
+
+/** They had said "talk to Mia" through Chief, nobody did, and an hour later that was "the critical issue" to them. */
+describe('what they ordered and nobody did', () => {
+  const ordered = async (): Promise<void> => {
+    let sent = 0
+    // Each send has its number, as with the real ones.
+    devices.taking = async () => ({ ok: true, id: `send-${++sent}` })
+    await say('print it')
+    expect(await say('tell Bakery to talk to Mia about the prices')).toMatch(/Bakery/)
+    reader.write(bakery, 'agent', 'The menu is printed. All proofs were read.')
+    devices.sends.length = 0
+  }
+  it('is no failure of an agent\'s: they are asked once whether it is told again', async () => {
+    await ordered()
+    mind = () => '<say>[concerned] The critical issue is that Bakery never contacted Mia, though you said to talk to her. The menu itself is printed.</say>'
+    expect(await say('what are the critical issues at Bakery right now?')).toBe('The menu itself is printed. Bakery has not done this yet: talk to Mia about the prices. Shall I tell it again?')
+    expect(sends()).toEqual([])
+    expect(await say('yes')).toMatch(/Sent|Done|It is with/)
+    expect(sends()).toEqual([expect.stringMatching(/^Bakery: talk to Mia about the prices/i)])
+    // Once: after that only how it stands.
+    mind = () => '<say>[concerned] Bakery still has not talked to Mia, as you asked.</say>'
+    expect(await say('and how is Bakery doing?')).toBe('Bakery has not done this yet: talk to Mia about the prices.')
+  })
+  it('and is told as it is where nobody had ordered it, or the agent is at it', () => {
+    const order = { agent: 'b', who: 'Bakery', words: 'talk to Mia about the prices', isAtWork: false }
+    for (const [text, more] of [['Bakery never got the flour.', {}], ['Garden has not talked to Mia.', {}], ['Bakery has not talked to Mia yet.', { isAtWork: true }], ['Bakery talked to Mia this morning.', {}], ['Has Bakery not talked to Mia?', {}]] as const) expect(undoneIn(text, [{ ...order, ...more }]), text).toBeUndefined()
+    for (const text of ['Bakery has not talked to Mia yet.', 'The issue is that Bakery never called Mia.', 'Bakery chưa nói chuyện với Mia.']) expect(undoneIn(text, [order]), text).toBe(order)
+  })
+  it('stands on no page', () => {
+    for (const line of ['Stuck: nobody has talked to Mia, though the person asked for it (29 Dec 15:48)', 'Bakery did not call Mia as asked (29 Dec 15:48)', 'Bakery ignored your word on the prices (29 Dec 15:48)']) expect(tellsUndone(line), line).toBe(true)
+    for (const line of ['Stuck: the oven does not start, cause not known (29 Dec 15:48)', 'The person asked for red paper, and it is ordered (29 Dec 15:48)', 'Nobody has read the last proof yet (29 Dec 15:48)']) expect(tellsUndone(line), line).toBe(false)
   })
 })

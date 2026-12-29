@@ -14,6 +14,7 @@ import type { Begins, Run, Session } from '../session.js'
 import { strays, type Behind } from '../speech.js'
 import type { Clip, Voice } from '../voice.js'
 import type { StandsOn } from './stands.js'
+import type { Order } from '../undone.js'
 import type { Says } from './says.js'
 import type { AsksBack } from './asksBack.js'
 import type { ByList } from './byList.js'
@@ -202,6 +203,10 @@ export interface State {
   readonly lean: Set<string>
   /** Whose question was put to them a second time in this talk: that is once more at most. */
   readonly put: Set<string>
+  /** Orders of theirs that nobody had done, and that they were asked about already: once is enough. */
+  readonly reminded: Set<string>
+  /** Their orders and answers of the last day that reached an agent, the newest last. */
+  ordered(): Order[]
   /** What they had begun to say when a pause cut it. */
   short?: { text: string; at: number; unsure?: string[] }
   /** What was finished while they were away, until they were told. */
