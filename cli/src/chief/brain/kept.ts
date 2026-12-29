@@ -108,6 +108,7 @@ export function clock({ machines, agents, messages }: Kept, at = -Infinity): Clo
     },
     follow: (changed) => { followers.add(changed); return () => followers.delete(changed) },
     machines: () => machines,
+    accounts: () => [],
     close: async () => {},
   }
   return {

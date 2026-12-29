@@ -35,7 +35,7 @@ export function withoutOrders(text: string): string {
 }
 const WHO = { person: 'THE PERSON', agent: 'the agent', other: 'another agent or a program', tool: 'call', harness: 'Harness' } as const
 
-function shown(m: ChiefMessage, limit: number): string {
+export function shown(m: ChiefMessage, limit: number): string {
   const head = `#${m.n} · ${stamp(m.at)} · ${WHO[m.from]}`
   return m.from === 'tool' ? `${head}: ${flat(m.text, CALL_CHARS)}` : `${head}:\n${quoted(ends(m.from === 'person' ? m.text : withoutOrders(m.text), limit))}`
 }
@@ -51,27 +51,30 @@ export function since(at: string, now: number): string {
 
 /**
  * One agent. [told]: what it was asked before [news] began, oldest first. [circle]: the call it makes again and again.
- * [waits]: the decision already open for it.
+ * [waits]: the decisions already open for it. [judge]: the number of the message a look is about.
  */
-export function describe(agent: ChiefAgent, name: string, { news, told, circle, waits, now }: {
-  news: ChiefMessage[]; told: ChiefMessage[]; circle?: { times: number; call: string }; waits?: Decision; now: number
+export function describe(agent: ChiefAgent, name: string, { news, told, circle, waits = [], judge, now }: {
+  news: ChiefMessage[]; told: ChiefMessage[]; circle?: { times: number; call: string }; waits?: Decision[]; judge?: number; now: number
 }): string {
   const folder = agent.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? 'none'
   const head = [`=== ${name} · ${agent.engine} on ${agent.machineName}, folder ${folder}`, `${STATE[agent.state]}, ${since(agent.at, now)}`]
   if (agent.startedBy) head.push(`Started by the agent ${flat(agent.startedBy, 80)}, which reads its answers.`)
-  if (waits) head.push(`The person was already brought ${waits.id} for it: ${waits.question} If what is new settles that, ${waits.id} is over.`)
+  for (const d of waits) head.push(`The person was already brought ${d.id} for it: ${d.question} If what is new settles that, ${d.id} is over.`)
   if (circle) head.push(`It made the same call ${circle.times} times of late: ${flat(circle.call, CALL_CHARS)}`)
+  if (judge !== undefined) head.push(`The message to judge is #${judge}.`)
   if (told.length) head.push('What it was asked before:', ...told.map((m, i) => shown(m, i === told.length - 1 ? TOLD_CHARS : TEXT_CHARS)))
 
-  // Its last words first, then back from there while there is room; of its calls only the last few.
-  const last = news.findLast((m) => m.from === 'agent' || m.from === 'harness')
+  // Its last words first, or those to judge, then back from the end while there is room; of its calls only the last few.
+  const last = news.find((m) => m.n === judge && m.from !== 'tool') ?? news.findLast((m) => m.from === 'agent' || m.from === 'harness')
   const calls = new Set(news.filter((m) => m.from === 'tool').slice(-CALLS_SHOWN))
   const parts: string[] = []
   let left = 0
-  let room = AGENT_TOKENS - tokens(head.join('\n'))
+  const whole = last && shown(last, LAST_CHARS)
+  let room = AGENT_TOKENS - tokens(head.join('\n')) - tokens(whole ?? '')
   for (const m of news.toReversed()) {
-    const part = m.from === 'tool' && !calls.has(m) ? undefined : shown(m, m === last ? LAST_CHARS : TEXT_CHARS)
-    if (part === undefined || (parts.length && tokens(part) > room)) { left++; continue }
+    if (m === last) { parts.unshift(whole!); continue }
+    const part = m.from === 'tool' && !calls.has(m) ? undefined : shown(m, m.from === 'person' ? TOLD_CHARS : TEXT_CHARS)
+    if (part === undefined || tokens(part) > room) { left++; continue }
     room -= tokens(part)
     parts.unshift(part)
   }

@@ -9,10 +9,11 @@ import type { Book, Line } from '../shared/book.js'
 import { findSeen } from '../shared/saw.js'
 import type { ChiefAgent, Decision, Log, Reader, Saw } from '../types.js'
 import { isOpen } from './check.js'
-import { optionOf, plain } from './heard.js'
+import { plain, understood } from './heard.js'
+import { asks } from './still.js'
 
 /** What opens one: the rest is the store's. */
-export type NewDecision = Omit<Decision, 'id' | 't' | 'by' | 'machine' | 'screen' | 'until' | 'call' | 'words' | 'reason' | 'how' | 'called' | 'sent' | 'outcome'>
+export type NewDecision = Omit<Decision, 'id' | 't' | 'by' | 'machine' | 'screen' | 'still' | 'until' | 'call' | 'words' | 'reason' | 'how' | 'called' | 'sent' | 'outcome'>
 
 export interface Decisions {
   /** Those that wait for the person, as Chief brings them: the first is the big light. */
@@ -29,6 +30,10 @@ export interface Decisions {
   called(id: string, call: Pick<Decision, 'call' | 'words' | 'reason' | 'sent'>): Decision | undefined
   /** It no longer waits. [why], for whoever watches. `call`: which option it was, when that is known; also for one closed as typed before it was. */
   close(id: string, how: 'typed' | 'later' | 'moved_on', settled?: Pick<Decision, 'call' | 'words' | 'outcome' | 'until'>, why?: string): Decision | undefined
+  /** [agent] has its answer, or needs none any more. The others that asked the same still wait for theirs. */
+  settled(id: string, agent: string, how: 'typed' | 'moved_on', settled?: Pick<Decision, 'call' | 'words' | 'outcome'>, why?: string): Decision | undefined
+  /** What was said to its agent, or by it, until [until] was read, and it still waits. */
+  stands(id: string, until: string): Decision | undefined
   /** One more agent waits on the same answer: the same decision, with new words that say so, and nothing is announced again.
    *  Undefined when it is not open, they are answering it now, or it has that agent already. */
   join(id: string, side: Side, spoken: string): Decision | undefined
@@ -111,6 +116,8 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   let put: { id: string; at: number } | undefined
   const ours: Array<{ agent: string; text: string; at: number }> = []
   const timers = new Set<NodeJS.Timeout>()
+  /** Answered in plain words, as a Chief that rests can tell too: off its light, and written down by the one that thinks. */
+  const plainly = new Set<string>()
   /** Those being answered on another computer. */
   const elsewhere = new Map<string, NodeJS.Timeout>()
   let told = ''
@@ -137,6 +144,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     const next = line as unknown as Decision, before = decisions.get(next.id)
     last = Math.max(last, Number(/^d(\d+)/.exec(next.id)?.[1] ?? 0))
     letGo(next.id)
+    plainly.delete(next.id)
     if (before && !outweighs(next, before)) return
     const kept = here(next)
     decisions.set(kept.id, kept)
@@ -156,21 +164,23 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   const isSame = (agent: ChiefAgent, message: number, screen: string): boolean =>
     agent.state === 'asking' && agent.question !== undefined && (agent.question.id === screen || agent.last <= message)
 
-  type Standing = 'waits' | 'away' | 'typed' | 'moved_on' | 'left' | 'unseen'
-  /** Whether the agent still waits for an answer to its message. `left`: its question went from the screen and no answer has
-   *  been read. `unseen`: opened on another computer, and this one has not read that far yet. */
+  type Standing = 'waits' | 'said' | 'away' | 'moved_on' | 'left' | 'unseen'
+  /**
+   * Whether the agent still waits for an answer to its message. `said`: someone wrote to it since, which may be the answer or
+   * be about something else. Until that is known it waits: a question to them was off the light 41 s after it was asked, as
+   * one of the nine agents its own leads had reported (2026-12-29). `left`: its question went from the screen and no answer
+   * has been read. `unseen`: opened on another computer, and this one has not read that far yet.
+   */
   const standing = (d: Decision, { agent: id, message } = sides(d)[0]!): Standing => {
     const agent = reader.agent(id)
     if (!agent || agent.state === 'stopped') return 'away'
     if (agent.state === 'gone') return 'moved_on'
     if (!message) return 'unseen'
-    if (agent.person > message) return 'typed'
-    if (agent.answered > message) return 'moved_on'
-    if (id !== d.agent || d.screen === undefined || isSame(agent, message, d.screen)) return 'waits'
+    if (id !== d.agent || d.screen === undefined || isSame(agent, message, d.screen)) return agent.answered > message ? 'said' : 'waits'
     // It was asked on a screen that another computer sees better: known to be gone once the agent went on.
     return !d.screen && Date.parse(agent.at) <= Date.parse(d.t) ? 'unseen' : 'left'
   }
-  const waits = (d: Decision): boolean => d.how === undefined && !elsewhere.has(d.id) && (answering.has(d.id) || standing(d) === 'waits')
+  const waits = (d: Decision): boolean => d.how === undefined && !elsewhere.has(d.id) && !plainly.has(d.id) && (answering.has(d.id) || ['waits', 'said'].includes(standing(d)))
   /** Another that was opened before it on the same message, by a Chief that could not be reached then. */
   const sameBefore = (d: Decision, among: Iterable<Decision>): Decision | undefined => {
     if (d.message) for (const one of among) if (one.id !== d.id && one.how === undefined && one.agent === d.agent && one.message === d.message && (byAge(one, d) || (one.id < d.id ? -1 : 1)) < 0) return one
@@ -237,7 +247,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       message: decision.message, ...(decision.saw && { saw: decision.saw }), ...(decision.also?.length && { also: decision.also }),
       ...(agent?.state === 'asking' && agent.question && { screen: agent.question.id }),
       question: decision.question, options: decision.options, facts: decision.facts, spoken: decision.spoken,
-      pick: decision.pick, why: decision.why, by: model,
+      pick: decision.pick, ...(decision.yes !== undefined && { yes: decision.yes }), ...(decision.no !== undefined && { no: decision.no }), why: decision.why, by: model,
     }, why)
     tell()
     return d
@@ -248,41 +258,74 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     return ours.some((words) => words.agent === agent && plain(words.text) === plain(text))
   }
 
+  /**
+   * The person's answer to what a side asked, when their words can be nothing else: the first they wrote to its agent since,
+   * with no other question of its in between, and one of the options, or a yes or no to it. On a screen the question held the
+   * agent, so there the first words are the answer whatever they say. All other words are for Think to read.
+   */
+  const answerIn = async (d: Decision, { agent, message }: Side, wasOnScreen: boolean): Promise<Pick<Decision, 'words' | 'call'> | undefined> => {
+    const since = (await reader.read(agent, { after: message, limit: 100 })).filter((m) => !d.still || m.at > d.still)
+    const words = since.find((m) => m.from === 'person')
+    if (!words || sentByUs(agent, words.text)) return undefined
+    const choice = understood(d, words.text)
+    const call = choice && choice !== 'neither' && choice.sure ? choice.option : undefined
+    if (!wasOnScreen && (call === undefined || since.some((m) => m.n < words.n && m.from === 'agent' && asks(m.text)))) return undefined
+    return { words: words.text, ...(call !== undefined && { call }) }
+  }
+
+  const settled: Decisions['settled'] = (id, agent, how, more = {}, why) => {
+    const d = decisions.get(id)
+    if (!d || !isOpen(d)) return undefined
+    const { also, ...rest } = d
+    const others = also?.filter((side) => side.agent !== agent && standing(d, side) !== 'moved_on') ?? []
+    if (agent !== d.agent) {
+      const kept = save(others.length ? { ...rest, also: others } : rest)
+      tell()
+      return kept
+    }
+    const closed = close(id, how, more, why)
+    // One agent has its answer; the others that asked the same still wait for theirs.
+    if (others.length) {
+      const [next, ...left] = others
+      add({ kind: d.kind, ...next!, also: left, question: d.question, options: d.options, facts: d.facts, spoken: d.spoken, pick: d.pick, yes: d.yes, no: d.no, why: d.why }, 'the other agent that asked the same has its answer; this one still waits')
+    }
+    return closed
+  }
+
   /** Writes down what became of a decision whose agents no longer all wait. */
   const settle = async (id: string, landed = false): Promise<void> => {
-    const d = decisions.get(id)
-    const isOther = (): boolean => !isMine || answering.has(id) || elsewhere.has(id) || stopped
-    if (!d || !isOpen(d) || isOther()) return
-    const still = d.also?.filter((side) => ['waits', 'away', 'unseen'].includes(standing(d, side)))
-    const agent = reader.agent(d.agent)
-    const now_ = standing(d)
-    if (now_ === 'waits' || now_ === 'away' || now_ === 'unseen') {
-      const since = Date.parse((now_ === 'away' && agent?.at) || d.t)
-      if (now_ !== 'waits' && now() - since > AWAY_MS) return void close(id, 'moved_on', {}, now_ === 'away' ? 'its agent has not run for a day' : 'what it was about is in nothing this computer has read')
-      const same = sameBefore(d, decisions.values())
-      if (same) return void close(id, 'moved_on', {}, `two computers opened it while they were apart: ${same.id} is the older`)
-      if (still && still.length < d.also!.length) {
-        const { also: _, ...rest } = d
-        save(still.length ? { ...rest, also: still } : rest)
+    const isOver = (): boolean => { const d = decisions.get(id); return !d || !isOpen(d) || !isMine || answering.has(id) || elsewhere.has(id) || stopped }
+    if (!isMine) {
+      const d = decisions.get(id)
+      if (d && isOpen(d) && standing(d) === 'said' && await answerIn(d, sides(d)[0]!, false)) {
+        plainly.add(id)
+        tell()
       }
       return
     }
-    if (now_ === 'left' && !landed) return void after(ANSWER_LANDS_MS, () => { queue(id, true) })
-    const words = now_ === 'typed' ? (await reader.read(d.agent, { after: d.message, limit: 50 })).find((m) => m.from === 'person')?.text : undefined
+    if (isOver()) return
+    for (const side of decisions.get(id)!.also ?? []) {
+      const how = standing(decisions.get(id)!, side)
+      const answer = how === 'said' ? await answerIn(decisions.get(id)!, side, false) : undefined
+      if (isOver()) return
+      if (how === 'moved_on' || answer) settled(id, side.agent, how === 'moved_on' ? how : 'typed', answer)
+    }
+    const d = decisions.get(id)!
+    const now_ = standing(d)
+    if (now_ === 'moved_on') return void settled(id, d.agent, 'moved_on', {}, 'its agent is gone')
+    if (now_ !== 'left') {
+      const since = Date.parse((now_ === 'away' && reader.agent(d.agent)?.at) || d.t)
+      if ((now_ === 'away' || now_ === 'unseen') && now() - since > AWAY_MS) return void close(id, 'moved_on', {}, now_ === 'away' ? 'its agent has not run for a day' : 'what it was about is in nothing this computer has read')
+      const same = sameBefore(d, decisions.values())
+      if (same) return void close(id, 'moved_on', {}, `two computers opened it while they were apart: ${same.id} is the older`)
+      if (now_ !== 'said') return
+    }
+    const answer = await answerIn(d, sides(d)[0]!, now_ === 'left')
     // An answer through Chief may have begun while the words were read.
-    if (!isOpen(decisions.get(id)!) || isOther()) return
-    if (words !== undefined && !sentByUs(d.agent, words)) {
-      const call = optionOf(d.options, words)
-      close(id, 'typed', { words, ...(call !== undefined && { call }) })
-    } else {
-      close(id, 'moved_on', {}, agent?.state === 'gone' ? 'its agent is gone' : words !== undefined ? 'they gave the agent another order through Chief, and it went on with that'
-        : now_ === 'left' ? 'its question went from the screen, with no answer that anyone wrote' : 'another agent answered it')
-    }
-    // One agent has its answer; the others that asked the same still wait for theirs.
-    if (still?.length) {
-      const [next, ...others] = still
-      add({ kind: d.kind, ...next!, also: others, question: d.question, options: d.options, facts: d.facts, spoken: d.spoken, pick: d.pick, why: d.why }, 'the other agent that asked the same has its answer; this one still waits')
-    }
+    if (isOver()) return
+    if (answer) settled(id, d.agent, 'typed', answer)
+    else if (now_ === 'left' && !landed) after(ANSWER_LANDS_MS, () => { queue(id, true) })
+    else if (now_ === 'left') settled(id, d.agent, 'moved_on', {}, 'its question went from the screen, with no answer that anyone wrote')
   }
 
   let work: Promise<void> = Promise.resolve()
@@ -370,6 +413,11 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     },
     close,
     busy,
+    settled,
+    stands(id, until) {
+      const d = decisions.get(id)
+      return d && isOpen(d) && isMine && (!d.still || d.still < until) ? save({ ...d, still: until }) : undefined
+    },
     join(id, side, spoken) {
       const d = decisions.get(id)
       if (!d || !isOpen(d) || busy(id)) return undefined
@@ -392,6 +440,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       isMine = on
       clearTimeout(back)
       if (!on) return
+      plainly.clear()
       settleAll()
       bringBack()
     },

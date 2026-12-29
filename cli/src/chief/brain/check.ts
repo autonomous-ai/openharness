@@ -21,8 +21,15 @@ export interface OpenInput {
   why: string
   /** The other agents one answer settles this for: they ask the same, or are the other side of the conflict. */
   also?: Array<{ agent: string; message: number }>
+  /** Which option a bare yes, or no, to [spoken] takes. */
+  yes?: number
+  no?: number
   /** Decisions this check has named as in the way, looked at again: this one is still wanted. */
   despite?: string[]
+  /** Code's alone: open decisions of the same agent about something else, which go on waiting beside this one. */
+  beside?: string[]
+  /** Code's alone: what was said to the agent up to this number was read, and answers nothing. */
+  read?: number
 }
 
 export interface CloseInput {
@@ -130,8 +137,14 @@ export function unspeakable(spoken: string): string | undefined {
   return undefined
 }
 
+/** Whether the question at the end of [spoken] names two ways, "this, or that?", which no yes answers. "This, or not?" is one. */
+export function namesTwoWays(spoken: string): boolean {
+  const asks = spoken.split(/(?<=[.!?])\s+/).findLast((s) => s.endsWith('?')) ?? spoken
+  return /\b(?:or|hay|hoặc)\b/iu.test(asks) && !/\b(?:or|hay|hoặc)\s+(?:not|no|không|chưa|thôi)\b[^,]*\?$/iu.test(asks)
+}
+
 /** The agent's own message [n], one that nobody has answered. */
-async function waiting(world: World, said: { agent: unknown; message: unknown }): Promise<{ ok: true; agent: ChiefAgent; name: string; near: ChiefMessage[]; message: ChiefMessage } | Refused> {
+async function waiting(world: World, said: { agent: unknown; message: unknown; read?: number }): Promise<{ ok: true; agent: ChiefAgent; name: string; near: ChiefMessage[]; message: ChiefMessage } | Refused> {
   const agents = world.reader.agents()
   const found = findAgent(agents, said.agent)
   if (!found.ok) return found
@@ -143,7 +156,7 @@ async function waiting(world: World, said: { agent: unknown; message: unknown })
   if (!message) return no(`${name} has no message #${line(String(said.message), 12)}. Use the number in front of the message.`)
   if (message.from === 'person' || message.from === 'other') return no(`#${n} was written to ${name}, not by it. Name the agent's own message that needs the person.`)
   if (agent.state === 'gone' || agent.state === 'stopped') return no(`${name} is closed: nobody is there to take an answer. If it matters, it belongs on the page.`, 'over')
-  if (n <= agent.answered) return no(`${name} has had an answer since #${n}. Nothing is left to decide there.`, 'over')
+  if (n <= agent.answered && agent.answered > (said.read ?? 0)) return no(`${name} has had an answer since #${n}. Nothing is left to decide there.`, 'over')
   return { ok: true, agent, name, near, message }
 }
 
@@ -188,6 +201,7 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
     if (d.agent === agent.id && d.message === message.n) return no(`#${message.n} was already brought to the person, as ${d.id}.`, 'own', [d.id])
     const itsOwn = sides.has(d.agent) || !!d.also?.some((a) => sides.has(a.agent))
     if (isOpen(d) && itsOwn) {
+      if (input.beside?.includes(d.id)) continue
       if (!despite.has(d.id)) return no(`${from.name} already waits on the person in ${d.id}: "${d.question}". If that still stands, leave it. If this takes its place, call again with despite ["${d.id}"].`, 'own', [d.id])
       replaces.push(d.id)
       continue
@@ -201,11 +215,14 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   }
   if (world.decisions.filter(isOpen).length - replaces.length >= OPEN_LIMIT) return no(`${OPEN_LIMIT} decisions are open. Close those that no longer matter first.`, 'full')
 
+  // A yes takes an option only where the spoken question is one of yes and no, and it takes another than a no does.
+  const takes = (n: unknown) => (Number.isInteger(n) && options[n as number] !== undefined && !namesTwoWays(spoken) && input.yes !== input.no ? n as number : undefined)
+  const [yes, never] = [takes(input.yes), takes(input.no)]
   const facts: string[] = []
   for (const fact of (Array.isArray(input.facts) ? input.facts : []).map((f) => line(f, FACT_CHARS))) {
     if (facts.length < FACTS && fact && near.some((m) => factHolds(fact, m)) && !facts.some((f) => alike(f, fact) >= ALIKE)) facts.push(fact)
   }
-  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message), ...(also.length ? { also } : {}), question, options, facts, spoken, pick, why } }
+  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message), ...(also.length ? { also } : {}), question, options, facts, spoken, pick, ...(yes !== undefined && { yes }), ...(never !== undefined && { no: never }), why } }
 }
 
 /**

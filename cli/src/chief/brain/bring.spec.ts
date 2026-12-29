@@ -22,6 +22,7 @@ function desk(said: Record<string, string>): Desk & { made: Decision[] } {
     all: () => made, get: (id: string) => made.find((d) => d.id === id),
     add: (d: NewDecision) => { made.push({ ...d, id: `d${made.length + 1}`, t: new Date(NOW).toISOString(), machine: 'm', by: 'x' }); return made.at(-1)! },
     close: (id: string, how: Decision['how']) => Object.assign(made.find((d) => d.id === id)!, { how }),
+    stands: (id: string, still: string) => Object.assign(made.find((d) => d.id === id)!, { still }),
     join: (id: string, side: { agent: string; message: number }, spoken: string) => { const d = made.find((one) => one.id === id)!; return Object.assign(d, { also: [...(d.also ?? []), side], spoken }) },
   } as unknown as Decisions
   return { reader: clock(kept, NOW).reader, decisions, now: () => NOW, made }
@@ -48,6 +49,17 @@ describe('the words for a decision', () => {
     expect(wordings({ name: 'shop', answers: [yes], numbers: [3] })[0]!.by).toBe('It is said in the words of look 3.')
   })
 
+  it('say which option a bare yes and a bare no take, where the question is one of yes and no', () => {
+    const music = { ...yes, question: 'Keep the music?', options: ['Keep the music in', 'Drop the music'], spoken: 'The music is gone from the film. Did you mean for the music to go?', yes: 1, no: 0, facts: [] }
+    const of = (a: Answer, screen?: string[]) => { const { yes: y, no: n } = wordings({ name: 'film', answers: [a], screen })[0]!; return [y, n] }
+    expect(of(music)).toEqual([1, 0])
+    // On a screen the options stand in another order.
+    expect(of(music, ['Drop the music', 'Keep the music in'])).toEqual([1, 0])
+    expect(of({ ...music, options: ['Drop it', 'Keep the music in', 'drop it'] })).toEqual([undefined, undefined])
+    // What is said in its place is another question.
+    expect(of({ ...music, spoken: 'Merge feat/music_cut now?' })).toEqual([undefined, undefined])
+  })
+
   it('are cut to the question and what fits before it', () => {
     expect(shorter(`${'It took a long time to get there. '.repeat(5)}The sale starts Friday. Live **tonight**, or after it?`)).toMatch(/^It took a long.*The sale starts Friday\. Live tonight, or after it\?$/)
     expect(shorter(`${'It took a long time to get there. '.repeat(5)}The sale starts Friday. Live tonight, or after it?`).length).toBeLessThanOrEqual(180)
@@ -66,10 +78,11 @@ describe('the words for a decision', () => {
 describe('a question open on a screen', () => {
   it('is answered with its own options, word for word, in the order they are said', () => {
     const screen = ['Use PostgreSQL (Recommended)', 'Use SQLite', 'Ask me later']
-    expect(onScreen(screen, ['SQLite', 'Postgres, or PostgreSQL'], 1)).toEqual({ options: ['Use SQLite', 'Use PostgreSQL (Recommended)', 'Ask me later'], pick: 1 })
-    expect(onScreen(screen, ['Something else'], 0)).toEqual({ options: screen, pick: 0 })
-    expect(onScreen(['Library', 'Saved', 'My Kitchen'], ['My kitchen', 'Saved', 'Library'], 2)).toEqual({ options: ['My Kitchen', 'Saved', 'Library'], pick: 2 })
-    expect(onScreen(['1', '2', '3', '4', '5', '6'], ['5'], 0)).toEqual({ options: ['5', '1', '2', '3'], pick: 0 })
+    const shown = (of: string[], looked: string[]) => { const { options, at } = onScreen(of, looked); return [options, looked.map((_, i) => at(i))] }
+    expect(shown(screen, ['SQLite', 'Postgres, or PostgreSQL'])).toEqual([['Use SQLite', 'Use PostgreSQL (Recommended)', 'Ask me later'], [0, 1]])
+    expect(shown(screen, ['Something else'])).toEqual([screen, [-1]])
+    expect(shown(['Library', 'Saved', 'My Kitchen'], ['My kitchen', 'Saved', 'Library'])).toEqual([['My Kitchen', 'Saved', 'Library'], [0, 1, 2]])
+    expect(shown(['1', '2', '3', '4', '5', '6'], ['5'])).toEqual([['5', '1', '2', '3'], [0]])
   })
 
   it('keeps its yes and no as they stand there', async () => {
@@ -99,7 +112,7 @@ describe('bringing it', () => {
     const at = desk({ shop: ready })
     const live = clock({ machines: [], agents: at.reader.agents(), messages: new Map([['shop', [said(1, 0, 'agent', ready), said(2, 1, 'person', 'Tonight')]]]) }, NOW)
     const reader = { ...live.reader, read: async (...args: Parameters<typeof live.reader.read>) => { const read = await live.reader.read(...args); live.go(NOW + 60_000); return read } }
-    expect(await bring(seen(at, 'shop', [yes]), { ...at, reader })).toEqual({ code: ['Not opened: shop had its answer in the meantime.'] })
+    expect(await bring(seen(at, 'shop', [yes]), { ...at, reader })).toEqual({ code: ['Not opened yet: someone wrote to shop in the meantime, and that may be its answer.'] })
     expect(at.made).toHaveLength(0)
   })
 

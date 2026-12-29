@@ -71,15 +71,17 @@ describe('what waits for the person', () => {
 })
 
 describe('what no longer waits, with no model', () => {
-  it('is closed as typed when the person answers at the keyboard, with their words and the option they are', async () => {
+  it('is closed as typed when their words at the keyboard can be nothing but its answer, with the option they are', async () => {
     const beta = ask(site, 'Open the beta?')
     const video = ask(docs, 'Drop the video?')
     reader.write(site, 'person', 'Yes!')
-    // The light is right at once; the record follows.
-    expect(lights.at(-1)).toBe(1)
     reader.write(docs, 'person', 'keep it for the first week')
     await settled()
+    expect(lights.at(-1)).toBe(1)
     expect(decisions.get(beta.id)).toMatchObject({ how: 'typed', words: 'Yes!', call: 0, called: '2026-12-29T03:00:00.000Z' })
+    // Free words may be about anything: Think reads them, and says so.
+    expect(decisions.get(video.id)!.how).toBeUndefined()
+    decisions.settled(video.id, docs.id, 'typed', { words: 'keep it for the first week' })
     expect(decisions.get(video.id)).toMatchObject({ how: 'typed', words: 'keep it for the first week' })
     expect(decisions.get(video.id)).not.toHaveProperty('call')
     // Think says later which option that was, once.
@@ -87,14 +89,38 @@ describe('what no longer waits, with no model', () => {
     expect(decisions.close(video.id, 'typed', { call: 0 })).toBeUndefined()
   })
 
-  it('is closed as moved on when another agent answers, or the agent is gone', async () => {
-    const beta = ask(site, 'Open the beta?')
+  it('is closed as moved on when the agent is gone', async () => {
     const video = ask(docs, 'Drop the video?')
-    reader.write(site, 'other', 'Yes, open it.')
     reader.change(docs, { state: 'gone' })
     expect(lights.at(-1)).toBe(0)
     await settled()
-    expect([beta, video].map((d) => decisions.get(d.id)!.how)).toEqual(['moved_on', 'moved_on'])
+    expect(decisions.get(video.id)!.how).toBe('moved_on')
+  })
+
+  // 2026-12-29: the lead of nine agents asked at 10:56:18, one of the nine reported to it at 10:56:59, and "Nothing" waited.
+  it('stays when another agent writes to its agent, whatever that says, and when they write to it about something else', async () => {
+    const beta = ask(site, 'Change it on your Pro?')
+    const rule = ask(docs, 'Change the rule that way?')
+    reader.write(site, 'other', 'chief-pro: the build is on the Pro. Yes, all green.')
+    reader.write(docs, 'person', 'What is the volume set to?')
+    reader.write(docs, 'agent', 'It is 60. Shall I raise it?')
+    // A yes to the last thing it asked is none to what it asked before.
+    reader.write(docs, 'person', 'Yes')
+    for (let i = 0; i < 40; i++) reader.write(docs, 'tool', `Bash: step ${i}`)
+    await settled()
+    expect(decisions.open().map((d) => d.id)).toEqual([beta.id, rule.id])
+    expect(lights).toEqual([1, 2])
+    // What was read answers nothing: a word after that is looked at by itself.
+    const read = reader.agent(site.id)!
+    expect(decisions.stands(beta.id, read.at)).toMatchObject({ still: read.at })
+    expect(decisions.stands(beta.id, read.at)).toBeUndefined()
+    decisions.stop()
+    decisions = await reopen()
+    expect(decisions.open()).toHaveLength(2)
+    vi.advanceTimersByTime(1000)
+    reader.write(site, 'person', 'yes')
+    await settled()
+    expect(decisions.get(beta.id)).toMatchObject({ how: 'typed', words: 'yes', call: 0 })
   })
 
   it('stays when the agent only writes more', async () => {
@@ -181,7 +207,7 @@ describe('what no longer waits, with no model', () => {
 
   it('drops the other agent from it once that one has its answer', async () => {
     const { n } = reader.write(docs, 'agent', 'Blue or white?')
-    const both = ask(site, 'Blue or white?', { also: [{ agent: docs.id, message: n }] })
+    const both = ask(site, 'Blue or white?', { options: ['Blue', 'White'], also: [{ agent: docs.id, message: n }] })
     reader.write(docs, 'person', 'blue')
     await settled()
     expect(decisions.get(both.id)).not.toHaveProperty('also')
@@ -209,8 +235,7 @@ describe('an answer through Chief', () => {
     decisions.sending(site.id, 'Fix the footer first.')
     reader.write(site, 'person', 'Fix the footer first.')
     await settled()
-    expect(decisions.get(beta.id)!.how).toBe('moved_on')
-    expect(decisions.get(beta.id)).not.toHaveProperty('words')
+    expect(decisions.open().map((d) => d.id)).toEqual([beta.id])
   })
 
   it('still waits while no agent took it, with their call on it', () => {

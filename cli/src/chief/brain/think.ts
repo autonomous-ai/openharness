@@ -1,10 +1,12 @@
 /**
  * Think: what Chief makes of the agents, and which decisions it brings.
  *
- * The moment an agent finishes, asks, fails or goes in circles, three looks are taken at it on its own (look.ts). When
+ * The moment an agent finishes, asks, fails or goes in circles, three looks are taken at it on its own (look.ts), and at
+ * each message in which it asks something while it works on. When
  * two of them would bring it, it is the person's. What no look could see is checked (unseen.ts): that the same choice is
  * open for another agent, or that a message elsewhere settles it. Code opens it then (bring.ts), and at once when all
- * three would: found covered after that, it goes again by itself. The session never stands in the way of any of this. It
+ * three would: found covered after that, it goes again by itself. It waits until it is answered or moot, and a later word to
+ * the agent is neither by itself: that is asked of the model (still.ts). The session never stands in the way of any of this. It
  * hears all of it as news, at most every 30 seconds, keeps the page, closes what was settled, and sees what lies between
  * the agents.
  */
@@ -16,13 +18,14 @@ import { bring, join, openFor, settles, type Seen } from './bring.js'
 import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import { describe, flat, LEFT_OUT, today, tokens } from './describe.js'
-import { CHECK_PROMPT, LOOK_PROMPT, LOOKS, type Answer, type Asking, type Run } from './look.js'
+import { CHECK_PROMPT, LOOK_PROMPT, LOOKS, STILL_PROMPT, type Answer, type Asking, type Run } from './look.js'
 import { findAgent, handles } from './names.js'
 import type { Notes } from './notes.js'
 import { freshPage, projects, sectionsOn } from './page.js'
 import { SessionFailed, type Session } from './session.js'
 import { checkText, hadToCheck, openMemory, readCover, type Cover } from './unseen.js'
-import { listed, lookRules, lookTitle, stopTitle, wrote } from './watched.js'
+import { asks, readStill, settledItself, stillText } from './still.js'
+import { gist, listed, lookRules, lookTitle, stopTitle, wrote } from './watched.js'
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
@@ -44,6 +47,12 @@ const RECENT_MS = 24 * 60 * MINUTE
 /** One that stopped this long ago, with nobody answering its last words, is looked at a second time. */
 const LYING_MS = 30 * MINUTE
 const LYING_EVERY_MS = 5 * MINUTE
+/** At a start, what an agent asked this lately may still wait: so many of its messages that ask are looked at. */
+const ASKED_MS = 6 * 60 * MINUTE
+const ASKED_MOST = 3
+/** Whether an open decision still waits is asked soon after someone wrote to its agent, and else once in a minute. */
+const WEIGH_SOON_MS = 300
+const WEIGH_MS = MINUTE
 /** The agents of other computers are known this long after the start (listen/reader.ts). */
 export const STARTING_MS = 20 * SECOND
 /** An agent the person wrote to this lately is looked at before the others. */
@@ -61,6 +70,9 @@ export interface Think {
   fresh(): void
   /** What Chief cannot speak for yet: "nothing needs you" is true only when nothing is behind. */
   behind(): Behind
+  /** Whether a decision still waits, right before it is said: asked once more when anything was written since that was last
+   *  known, for [ms] at most, and then what is known already counts. */
+  stillWaits(id: string, ms: number): Promise<boolean>
   /** Waits for the looks under way, then tells the session all there is: what the replay calls by its own clock. */
   turn(): Promise<Turned | undefined>
   close(): Promise<void>
@@ -105,15 +117,19 @@ interface News {
   due: boolean
 }
 
-/** The looks at one agent: under way, or what they made of it. */
+/** The looks at one message of an agent's: under way, or what they made of it. */
 interface Looked {
   agent: ChiefAgent
-  /** The message of its own that shows the choice. */
+  /** The message they are about. */
   message: number
-  /** `circle`: it is at work and goes in circles. `again`: half an hour after it stopped, with nothing new. */
-  why: 'stopped' | 'circle' | 'again'
-  /** What the looks were shown, by number. */
+  /** `stopped`: its turn ended with it. `asks`: it asks something, and the agent works on, or more was said since. `circle`:
+   *  it goes in circles. `again`: half an hour after it stopped, with nothing new. */
+  why: 'stopped' | 'asks' | 'circle' | 'again'
+  /** The step it comes from, for whoever watches. */
+  cause?: string
+  /** What the looks were shown, by number, and the newest of it. */
   shown: Set<number>
+  upTo?: ChiefMessage
   /** The answers so far, and which of the three each is. */
   answers: Answer[]
   numbers: number[]
@@ -236,32 +252,45 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
 
   // --- The looks ---
 
+  const keyOf = (id: string, message: number) => `${id} ${message}`
+  const looksAt = (id: string) => [...looks.values()].filter((l) => l.agent.id === id)
+
   /** What was made of it before no longer holds. */
-  const drop = (id: string) => {
-    const l = looks.get(id)
-    if (!l) return
-    if (l.step && l.isWhole && l.isTheirs && !l.over) trace({ id: l.step, code: [...l.code, 'Not opened after all: the agent wrote or was spoken to since, so what the looks made of it no longer holds.'] })
+  const drop = (l: Looked) => {
+    if (l.step && l.isWhole && l.isTheirs && !l.over) trace({ id: l.step, code: [...l.code, 'Not opened yet: more was said to the agent since, so it is looked at anew with that.'] })
     l.over = true
     l.stop.abort()
-    looks.delete(id)
+    if (looks.get(keyOf(l.agent.id, l.message)) === l) looks.delete(keyOf(l.agent.id, l.message))
   }
 
   /** An agent has news worth a look or a word: the first step of all that comes of it. */
-  const stopped = (agent: ChiefAgent, messages: ChiefMessage[], isLooked: boolean, circle?: { times: number; call: string }, ...before: string[]) => {
-    stops.set(agent.id, trace({
+  const stopped = (agent: ChiefAgent, messages: ChiefMessage[], isLooked: boolean, circle?: { times: number; call: string }, ...before: string[]): string => {
+    const step = trace({
       kind: 'message', title: stopTitle(agent, nameOf(agent), messages, circle?.times), agent: agent.id, in: wrote(messages),
       code: [...before, ...(circle ? [`It is still at work, and made this call ${circle.times} times of late: ${flat(circle.call, 300)}`] : []),
         isLooked ? 'It is looked at on its own now, three times side by side.'
           : isItsStarters(agent) && agent.last > agent.answered ? `The agent ${agent.startedBy} started it and reads its answer, and the person never wrote to it: it is news for the page, and is looked at in half an hour if nobody answers it.`
-          : agent.state === 'stopped' ? 'It is closed and can take no answer, so it is not looked at: it is news for the page.' : 'It has had its answer already, so it is not looked at: it is news for the page.'],
-    }))
+          : agent.state === 'stopped' ? 'It is closed and can take no answer, so it is not looked at: it is news for the page.' : 'Someone wrote to it last, so its end is not looked at: it is news for the page.'],
+    })
+    stops.set(agent.id, step)
+    return step
+  }
+
+  /** A message that asks something, with the agent at work or more said since. Another agent that started it reads it. */
+  const askedIn = (agent: ChiefAgent, m: ChiefMessage) => {
+    if (looks.has(keyOf(agent.id, m.n)) || (agent.startedBy && agent.person === 0)) return
+    const step = trace({
+      kind: 'message', title: `${nameOf(agent)} asks${agent.state === 'working' ? ' while it works on' : ''}: ${gist(m.text)}`, agent: agent.id, in: wrote([m]),
+      code: ['It may ask the person something, so this message is looked at on its own, three times side by side.'],
+    })
+    startLook(agent, 'asks', m.n, step)
   }
 
   /** Told before a restart, or a day old: an agent of another computer is heard of only once that answers. */
   const isOld = (a: ChiefAgent) => Date.parse(a.at) < now() - RECENT_MS || (a.last <= (seen.read[a.id] ?? 0) && a.state !== 'asking')
   /** Those heard of since it started: the first word of an agent says how it was before that, by its own computer's clock. */
   const met = new Set<string>()
-  const isElsewhere = (a: ChiefAgent) => since !== undefined && a.at <= since && (a.state !== 'asking' || waitsIn(a.id) !== undefined)
+  const isElsewhere = (a: ChiefAgent) => since !== undefined && a.at <= since && (a.state !== 'asking' || waitsIn(a.id).length > 0)
 
   /** Until when everything was thought about: before the first that stopped and was not looked at or told of yet. */
   const upTo = (): string => {
@@ -284,7 +313,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
     // What was written long before comes in behind: it is there to be read, and is no news.
     if (older) return
     if (agent.state === 'gone') {
-      drop(id)
+      for (const l of looksAt(id)) drop(l)
       for (const map of [news, marks, circles, stops]) map.delete(id)
       memory.forget(id)
       return
@@ -297,15 +326,29 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
     const had = hold(id)
     had.messages = [...had.messages, ...messages].slice(-KEEP)
     const isOver = ended || agent.state !== 'working'
-    // One in circles writes on while it is looked at: only a word to it, or its end, makes that look old.
-    if (looks.get(id)?.why !== 'circle' || isOver || messages.some((m) => m.from === 'person' || m.from === 'other')) drop(id)
+    const isTold = messages.some((m) => m.from === 'person' || m.from === 'other')
+    for (const l of looksAt(id)) {
+      if (l.isDone && !(l.isTheirs && !l.over)) continue
+      // A word to one in circles ends that. Any other look goes on whatever its agent does; what was said to it may be the
+      // answer, or be about something else, so those looks are taken anew with it in what they read.
+      if (agent.state === 'stopped' || (l.why === 'circle' && (isTold || isOver))) drop(l)
+      else if (isTold && l.why !== 'circle') {
+        drop(l)
+        startLook(agent, 'asks', l.message, l.cause)
+      }
+    }
+    const words = had.messages.findLast((m) => m.from === 'agent' && m.n > agent.answered)?.n ?? agent.last
     if (circle || (isOver && isNew)) {
       had.due = had.messages.length > 0 || agent.state === 'asking'
-      // One that is closed can take no answer, and one that was answered waits for none.
+      // One that is closed can take no answer. One that someone wrote to last is at work again, or will be.
       const isLooked = agent.state !== 'stopped' && agent.last > agent.answered && !isItsStarters(agent)
-      stopped(agent, had.messages, isLooked, circle && !isOver ? circleOf(id) : undefined)
-      if (isLooked) startLook(agent, circle && !isOver ? 'circle' : 'stopped')
+      const step = stopped(agent, had.messages, isLooked, circle && !isOver ? circleOf(id) : undefined)
+      if (isLooked && circle && !isOver) startLook(agent, 'circle', agent.last, step)
+      else if (isLooked && !looks.has(keyOf(id, words))) startLook(agent, 'stopped', words, step)
+      marks.set(id, mark(agent))
     }
+    if (agent.state !== 'stopped') for (const m of messages.filter((one) => one.from === 'agent' && asks(one.text)).slice(-ASKED_MOST)) askedIn(agent, m)
+    if (messages.length) for (const d of decisions.all()) if (openFor(d, id)) weigh(d.id, id, isTold || isOver)
     schedule()
   }
 
@@ -318,12 +361,21 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
     return [...people, ...(other ? [other] : [])].sort((a, b) => a.n - b.n)
   }
 
-  const waitsIn = (id: string) => decisions.all().find((d) => openFor(d, id))
+  const waitsIn = (id: string) => decisions.all().filter((d) => openFor(d, id))
   const rulesText = () => notes.rules().map((r) => `- ${r}`).join('\n')
 
-  /** All that a look is told, the numbers of the messages in it, and what in it the person said themselves. */
-  const lookText = async (agent: ChiefAgent, messages: ChiefMessage[], again: boolean): Promise<{ text: string; shown: Set<number>; theirs: string }> => {
-    const name = handles(reader.agents()).get(agent.id) ?? agent.name
+  /** What a look reads: the news that ends in its message, or that message with what was said right before it and all since. */
+  const readFor = async ({ agent, message, why }: Looked): Promise<ChiefMessage[]> => {
+    if (why === 'again') return (await reader.read(agent.id, { before: message + 1, limit: 1 }))
+    if (why !== 'asks') return [...news.get(agent.id)?.messages ?? []]
+    return [...await reader.read(agent.id, { before: message + 1, limit: 3 }), ...await reader.read(agent.id, { after: message, limit: KEEP / 2 })]
+  }
+
+  /** All that a look is told, and what in it the person said themselves. */
+  const lookText = async (l: Looked): Promise<{ text: string; theirs: string }> => {
+    const { agent } = l
+    const messages = await readFor(l)
+    const name = nameOf(agent)
     const told = await toldBefore(agent, messages[0]?.n ?? agent.last + 1)
     const rules = rulesText()
     const page = sectionsOn(freshPage(notes.page(), now()), `${agent.name} ${agent.folder}`)
@@ -331,26 +383,29 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       today(now()),
       ...(rules ? [`How the person wants things done, in their own words:\n${rules}`] : []),
       ...(page ? [`What is known of this work:\n${page}`] : []),
-      describe(agent, name, { news: messages, told, circle: circleOf(agent.id), waits: waitsIn(agent.id), now: now() }),
-      ...(again ? [LYING] : []),
+      describe(agent, name, { news: messages, told, circle: circleOf(agent.id), waits: waitsIn(agent.id).filter((d) => d.message !== l.message), judge: l.message, now: now() }),
+      ...(l.why === 'again' ? [LYING] : []),
     ]
     const read = [...told, ...messages]
-    return { text: parts.join('\n\n'), shown: new Set(read.map((m) => m.n)), theirs: [rules, ...read.filter((m) => m.from === 'person').map((m) => m.text)].join('\n') }
+    l.shown = new Set(read.map((m) => m.n))
+    l.upTo = messages.at(-1)
+    return { text: parts.join('\n\n'), theirs: [rules, ...read.filter((m) => m.from === 'person').map((m) => m.text)].join('\n') }
   }
 
-  const startLook = (agent: ChiefAgent, why: Looked['why']) => {
+  const startLook = (agent: ChiefAgent, why: Looked['why'], message: number, cause?: string) => {
     const l: Looked = {
-      agent, message: agent.last, why, shown: new Set(), answers: [], numbers: [], isWhole: false, stop: new AbortController(), done: Promise.resolve(), isTheirs: false, over: false, isDone: false, code: [],
+      agent, message, why, cause, shown: new Set(), answers: [], numbers: [], isWhole: false, stop: new AbortController(), done: Promise.resolve(), isTheirs: false, over: false, isDone: false, code: [],
     }
     const signal = AbortSignal.any([l.stop.signal, stop.signal])
-    looks.set(agent.id, l)
-    marks.set(agent.id, mark(agent))
+    looks.set(keyOf(agent.id, message), l)
     l.done = lookAtIt(l, signal).catch((error: unknown) => {
       if (signal.aborted) return
       log(`[chief] look: it broke off (${errorKind(error)})`)
       trace({ kind: 'fault', title: `The look at ${nameOf(agent)} broke off (${errorKind(error)})`, agent: agent.id, ...from(l.step) })
     }).finally(() => {
       l.isDone = true
+      // Of one that asked in passing there is nothing to tell, unless a look would have brought it.
+      if (l.why === 'asks' && !l.note && (l.isTheirs || !would(l).length) && looks.get(keyOf(agent.id, message)) === l) looks.delete(keyOf(agent.id, message))
       if (!signal.aborted) reached?.(upTo())
       schedule()
     })
@@ -365,14 +420,10 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
     const isSure = new Promise<void>((done) => { sure = done })
     let opening: Promise<void> | undefined
     for (let tries = 0; ; tries++) {
-      const messages = why === 'again' ? (await reader.read(agent.id, { limit: 10 })).filter((m) => m.from === 'agent').slice(-1) : [...news.get(agent.id)?.messages ?? []]
-      const { text, shown, theirs: said } = await lookText(agent, messages, why === 'again')
+      const { text, theirs: said } = await lookText(l)
       if (signal.aborted) return
-      l.shown = shown
       const doubts: string[] = []
-      // In its own words where it has some: a call or a notice may come after them.
-      if (why !== 'circle') l.message = messages.findLast((m) => m.from === 'agent' && m.n > agent.answered)?.n ?? agent.last
-      l.step = trace({ kind: 'look', title: `Looking at ${name}${why === 'again' ? ' a second time' : ''}`, agent: agent.id, ...from(stops.get(agent.id), l.step), in: text, prompt: LOOK_PROMPT })
+      l.step = trace({ kind: 'look', title: `Looking at ${name}${why === 'again' ? ' a second time' : ''}`, agent: agent.id, ...from(l.cause ?? stops.get(agent.id), l.step), in: text, prompt: LOOK_PROMPT })
       const since = Date.now()
       const isFirst = agent.state === 'asking' || now() - (Date.parse(agent.personAt) || 0) < THEIRS_MS
       const { failed, runs } = await ask.look(text, {
@@ -390,7 +441,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       })
       const took = { id: l.step, ms: Date.now() - since, runs }
       if (signal.aborted) {
-        trace({ ...took, title: `Stopped looking at ${name}`, code: [stop.signal.aborted ? 'Chief stopped.' : 'The agent wrote or was spoken to in the meantime: it is looked at anew when it stops again.'] })
+        trace({ ...took, title: `Stopped looking at ${name}`, code: [stop.signal.aborted ? 'Chief stopped.' : 'More was said to the agent in the meantime: it is looked at anew, with that.'] })
         return
       }
       if (failed.length) log(`[chief] look: ${failed.length} of ${LOOKS} gave no answer (${[...new Set(failed)].join(', ')})`)
@@ -424,7 +475,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
     }
     await opening
     // Nothing was new, so there is no news to tell.
-    if (why === 'again' && looks.get(agent.id) === l) looks.delete(agent.id)
+    if (why === 'again' && looks.get(keyOf(agent.id, l.message)) === l) looks.delete(keyOf(agent.id, l.message))
   }
 
   // --- What the looks would bring ---
@@ -437,7 +488,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
     await filled
     const agents = reader.agents()
     const names = handles(agents)
-    const open = decisions.all().filter((d) => isOpen(d) && !openFor(d, l.agent.id) && !but.has(d.id))
+    const open = decisions.all().filter((d) => isOpen(d) && !(d.agent === l.agent.id && d.message === l.message) && !but.has(d.id))
     const said = but.size ? [] : memory.about(l.answers, l.agent.id, l.shown, now()).filter((s) => names.has(s.agent))
     const text = checkText({ name: names.get(l.agent.id) ?? l.agent.name, choice: would(l)[0]!, open, said, names })
     if (!text) return { ...none, code: but.size ? [] : ['Nothing else is open, and nothing said elsewhere in the last day is about it: there is nothing to check.'] }
@@ -467,7 +518,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
     await Promise.race([checking, sure])
     if (l.over || signal.aborted) return
     l.over = true
-    const it: Seen = { agent, name: nameOf(agent), message: l.message, answers: [...l.answers], numbers: [...l.numbers], again: l.why === 'again' }
+    const it: Seen = { agent, name: nameOf(agent), message: l.message, answers: [...l.answers], numbers: [...l.numbers], again: l.why === 'again', circles: l.why === 'circle', upTo: l.upTo }
     const code = [`${would(l).length} of ${l.answers.length} looks would bring it${l.isWhole ? '' : `, and ${AGREE} are enough: the third is not waited for`}, so it is theirs to decide.`]
     const write = (title: string, id: string | undefined, more: string[] = []) => trace({ kind: 'decision', title, agent: agent.id, ...(id && { decision: id }), ...from(l.step, found?.step), code: [...code, ...more] })
     try {
@@ -494,7 +545,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
         await takeBack(l, it, d, found!, step)
       }
       // One that opened while this was checked was held against nothing: two agents that stop together ask the same thing.
-      const isNewer = decisions.all().some((o) => isOpen(o) && o.id !== d.id && !openFor(o, agent.id) && !against.has(o.id))
+      const isNewer = decisions.all().some((o) => isOpen(o) && o.id !== d.id && !against.has(o.id))
       if (isNewer && !signal.aborted) await takeBack(l, it, d, await checkIt(l, signal, against), step)
     } catch (error) {
       if (signal.aborted) return
@@ -514,7 +565,11 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       return { ...(ok && { title: `${own ? `Took ${own} back` : `Held back for ${it.name}`}: it is settled already`, id: own }), code: [code] }
     }
     const d = decisions.get(found.as)
-    if (!d || !isOpen(d) || openFor(d, it.agent.id)) return { code: [`The check says it is the same as ${found.as}, which is not open for another agent, so it stands by itself.`] }
+    if (d && d.id !== own && openFor(d, it.agent.id)) {
+      if (own) decisions.close(own, 'moved_on', { outcome: `The same question as ${d.id}.` })
+      return { title: `${it.name} asks again what the person has as ${d.id}: ${d.question}`, id: d.id, code: [`The check says it is the same question as ${d.id}, which the person has already.`] }
+    }
+    if (!d || !isOpen(d) || d.id === own) return { code: [`The check says it is the same as ${found.as}, which is not open for another agent, so it stands by itself.`] }
     const { decision, code } = await join(it, d, desk, own)
     if (decision) log('[chief] think: one more agent waits on an open decision')
     return { ...(decision && { title: `${it.name} waits on ${d.id} too: ${d.question}`, id: d.id }), code }
@@ -539,11 +594,17 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       const had = hold(agent.id)
       const first = had.messages[0]?.n ?? Infinity
       had.messages = [...messages.filter((m) => m.n < first), ...had.messages].slice(-KEEP)
-      if (agent.state === 'working' || looks.has(agent.id)) continue
+      const asked = had.messages.filter((m) => m.from === 'agent' && asks(m.text) && now() - Date.parse(m.at) < ASKED_MS)
+      if (agent.state === 'working' || looksAt(agent.id).length) {
+        for (const m of asked.slice(-ASKED_MOST)) askedIn(agent, m)
+        continue
+      }
       had.due = true
       const isLooked = agent.state !== 'stopped' && agent.last > agent.answered && !isItsStarters(agent)
-      stopped(agent, had.messages, isLooked, undefined, 'It wrote this while Chief was not running, or before it knew the agent.')
-      if (isLooked) startLook(agent, 'stopped')
+      const step = stopped(agent, had.messages, isLooked, undefined, 'It wrote this while Chief was not running, or before it knew the agent.')
+      if (isLooked) startLook(agent, 'stopped', had.messages.findLast((m) => m.from === 'agent' && m.n > agent.answered)?.n ?? agent.last, step)
+      marks.set(agent.id, mark(agent))
+      if (agent.state !== 'stopped') for (const m of asked.slice(-ASKED_MOST)) askedIn(agent, m)
     }
   }
 
@@ -554,22 +615,113 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
     }
   }
 
+  const startAgain = async (a: ChiefAgent) => {
+    const words = (await reader.read(a.id, { limit: 10 })).findLast((m) => m.from === 'agent')?.n ?? a.last
+    if (!looksAt(a.id).length && !stop.signal.aborted) startLook(a, 'again', words)
+  }
+
   /** A second look at those that stopped half an hour ago with nobody answering since: a go-ahead nobody gave, or
    *  something they wait for that never came. */
-  const lookAgain = () => {
+  const lookAgain = async (): Promise<void> => {
     const at = now()
     for (const a of reader.agents()) {
       const age = at - Date.parse(a.at)
       if ((a.state === 'idle' || a.state === 'asking' || a.state === 'failed') && a.last > a.answered && age > LYING_MS && age < RECENT_MS
-        && seen.lying[a.id] !== a.last && !looks.has(a.id) && !news.get(a.id)?.due && !waitsIn(a.id)
-        && !(since !== undefined && Date.parse(a.at) + LYING_MS < Date.parse(since))) startLook(a, 'again')
+        && seen.lying[a.id] !== a.last && !looksAt(a.id).length && !news.get(a.id)?.due && !waitsIn(a.id).length
+        && !(since !== undefined && Date.parse(a.at) + LYING_MS < Date.parse(since))) await startAgain(a)
+    }
+  }
+
+  // --- Whether an open decision still waits ---
+
+  /** By decision and agent: what was said since is weighed, or will be, and when it last was. */
+  const weighed = new Map<string, { timer?: NodeJS.Timeout; running?: Promise<void>; again?: boolean; last: number }>()
+
+  /** More was said to an agent whose question waits, or by it. [isSoon]: someone wrote to it, or it stopped. */
+  const weigh = (id: string, agent: string, isSoon: boolean) => {
+    const key = `${id} ${agent}`
+    const w = weighed.get(key) ?? { last: -Infinity }
+    weighed.set(key, w)
+    if (w.running || !timed) { w.again = true; return }
+    // The store closes at once what is an answer to anyone: the model is asked about the rest.
+    const wait = isSoon ? WEIGH_SOON_MS : Math.max(WEIGH_SOON_MS, w.last + WEIGH_MS - now())
+    if (w.timer && !isSoon) return
+    clearTimeout(w.timer)
+    w.timer = setTimeout(() => { w.timer = undefined; void run(key, id, agent) }, wait)
+  }
+  const run = async (key: string, id: string, agent: string): Promise<void> => {
+    const w = weighed.get(key) ?? { last: -Infinity }
+    weighed.set(key, w)
+    w.again = false
+    w.last = now()
+    let isAsked = true
+    w.running = stillWaits(id, agent).then((is) => { isAsked = is }).catch((error: unknown) => {
+      if (!stop.signal.aborted) log(`[chief] think: whether one still waits could not be asked (${errorKind(error)})`)
+      isAsked = false
+    })
+    await w.running
+    w.running = undefined
+    if (stop.signal.aborted) return
+    const d = decisions.get(id)
+    if (!d || !isOpen(d)) weighed.delete(key)
+    // Without an answer it stays open, and is asked again: never closed for want of one.
+    else if (timed && (w.again || !isAsked)) weigh(id, agent, false)
+  }
+
+  /** Asks whether [id] still waits, with all that was said in the conversation of [agent] since. False: ask again later. */
+  const stillWaits = async (id: string, agent: string): Promise<boolean> => {
+    const d = decisions.get(id)
+    if (!d || !isOpen(d)) return true
+    if (decisions.busy(id)) return false
+    const message = d.agent === agent ? d.message : d.also?.find((a) => a.agent === agent)?.message
+    if (!message) return true
+    const since = (await reader.read(agent, { after: message, limit: 2 * KEEP })).filter((m) => m.from !== 'tool' && m.from !== 'harness')
+    const newest = since.at(-1)
+    if (!newest || (d.still && newest.at <= d.still)) return true
+    const [asked] = await reader.read(agent, { before: message + 1, limit: 1 })
+    const it = reader.agent(agent)
+    const name = it ? nameOf(it) : 'the agent'
+    const text = stillText({ name, decision: d, asked, since })
+    const plain = settledItself(d.options, since)
+    if (plain) {
+      const why = `${name} settled it itself, in #${plain.by.n}: ${plain.why}`
+      decisions.settled(id, agent, 'moved_on', { outcome: flat(why, 400) })
+      trace({ kind: 'decision', title: `No longer waits: ${d.question}`, agent, decision: id, code: [`${why}. "${flat(plain.by.text, 400)}"`] })
+      log(`[chief] think: ${id} no longer waits`)
+      return true
+    }
+    const step = trace({ kind: 'check', title: `Checking whether ${id} still waits`, agent, decision: id, in: text, prompt: STILL_PROMPT, code: ['More was said in its conversation since it was asked. That is no answer by itself.'] })
+    const began = Date.now()
+    try {
+      const { text: out, ...ran } = await ask.still(text, stop.signal)
+      const read = readStill(out, since, d.options)
+      const still = read?.still ?? { is: 'open' as const }
+      const title = !read ? `Whether ${id} still waits: no answer that can be read` : still.is === 'open' ? `${id} still waits: ${d.question}` : still.is === 'moot' ? `${id} no longer matters` : `${id} is answered`
+      trace({ id: step, title, ms: Date.now() - began, runs: [{ ...ran, out, ...(!read && { failed: 'unreadable' }) }], code: [read ? (still.is === 'open' ? `It stays on the light. ${read.why}` : read.why) : 'It stays on the light, and is asked again.'] })
+      if (!read) return false
+      if (!isOpen(decisions.get(id) ?? d) || decisions.busy(id)) return true
+      if (still.is === 'open') {
+        decisions.stands(id, newest.at)
+        return true
+      }
+      const isTheirs = still.is === 'answered' && still.by.from === 'person'
+      const why = isTheirs ? `they answered it in ${name} #${still.by.n}` : still.is === 'answered' ? `another agent answered it, in ${name} #${still.by.n}` : `${name} settled it itself, in #${still.by.n}`
+      decisions.settled(id, agent, isTheirs ? 'typed' : 'moved_on', isTheirs ? { words: flat(still.by.text, 500), ...(still.option !== undefined && { call: still.option }) } : { outcome: flat(`${why}: ${read.why}`, 400) })
+      trace({ kind: 'decision', title: `${isTheirs ? 'Answered' : 'No longer waits'}: ${d.question}`, agent, decision: id, ...from(step), code: [`${why}: "${flat(still.by.text, 400)}"`, ...(isTheirs && still.is === 'answered' ? [still.option === undefined ? 'It is none of the options: their own words are the answer.' : `That is the option "${d.options[still.option]}".`] : [])] })
+      log(`[chief] think: ${id} ${isTheirs ? 'was answered at the keyboard' : 'no longer waits'}`)
+      return true
+    } catch (error) {
+      if (stop.signal.aborted) return true
+      const failed = error instanceof Error && 'kind' in error ? String(error.kind) : errorKind(error)
+      trace({ id: step, title: `Whether ${id} still waits: no answer`, ms: Date.now() - began, runs: [{ out: '', ms: Date.now() - began, failed }], code: ['It stays on the light, and is asked again.'] })
+      return false
     }
   }
 
   // --- The session ---
 
   /** Told as news: nothing more comes of its looks, or it needed none. */
-  const ready = (agents: ChiefAgent[]) => agents.filter((a) => news.get(a.id)?.due && (looks.get(a.id)?.isDone ?? true))
+  const ready = (agents: ChiefAgent[]) => agents.filter((a) => news.get(a.id)?.due && looksAt(a.id).every((l) => l.isDone))
     .sort((a, b) => rank(a) - rank(b) || Date.parse(b.at) - Date.parse(a.at))
 
   const standing = (names: Map<string, string>, reading: Set<string>): string[] => {
@@ -602,21 +754,23 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
     const parts = [today(now()), ...standing(names, new Set(waiting.map((a) => a.id))), 'WHAT IS NEW, one part for each agent:']
     // What the model could not answer is told again smaller: one agent's words never hold up all the others.
     let room = Math.floor(BATCH_TOKENS / 2 ** Math.min(failures, 3)) - tokens(parts.join('\n\n'))
-    const taken: Array<{ agent: ChiefAgent; messages: ChiefMessage[]; look?: Looked }> = []
+    const taken: Array<{ agent: ChiefAgent; messages: ChiefMessage[]; looks: Looked[] }> = []
     for (const agent of waiting) {
-      const l = looks.get(agent.id)
+      const taken_ = looksAt(agent.id)
       const messages = [...news.get(agent.id)!.messages]
       const told = await toldBefore(agent, messages[0]?.n ?? agent.last + 1)
-      const [yes] = l ? would(l) : []
       const text = [
         describe(agent, names.get(agent.id) ?? agent.name, { news: messages, told, circle: circleOf(agent.id), waits: waitsIn(agent.id), now: now() }),
-        ...(l?.note ? [`It has a choice for the person, which was not opened. ${l.note}`]
-          : yes && !l!.isTheirs ? [`One look of ${l!.answers.length} would bring this: ${flat(yes.why, 200)} The choice would be: ${flat(yes.question, 300)} The others would not. It is news, unless you know something they could not see.`] : []),
+        ...taken_.flatMap((l) => {
+          const [yes] = would(l)
+          if (l.note) return [`It has a choice for the person, which was not opened. ${l.note}`]
+          return yes && !l.isTheirs ? [`One look of ${l.answers.length} would bring this: ${flat(yes.why, 200)} The choice would be: ${flat(yes.question, 300)} The others would not. It is news, unless you know something they could not see.`] : []
+        }),
       ].join('\n')
       if (taken.length && tokens(text) > room) break
       room -= tokens(text)
       parts.push(text)
-      taken.push({ agent, messages, look: l })
+      taken.push({ agent, messages, looks: taken_ })
     }
     parts.push('Now one short line for each agent: what it did or needs. Then your tools.')
     return { batch: parts.join('\n\n'), taken, names }
@@ -643,23 +797,22 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
     const made = await compose()
     if (!made || stop.signal.aborted) return undefined
     lastNews = now()
-    for (const { agent, messages, look: l } of made.taken) {
+    for (const { agent, messages, looks: told } of made.taken) {
       // What came while the batch was made is for the next one.
       const upTo = messages.at(-1)?.n ?? 0
       const later = news.get(agent.id)?.messages.filter((m) => m.n > upTo) ?? []
-      const newer = looks.get(agent.id) !== l && looks.has(agent.id)
+      for (const l of told) if (looks.get(keyOf(agent.id, l.message)) === l) looks.delete(keyOf(agent.id, l.message))
+      // One that stopped again meanwhile has its own looks by now.
+      const newer = looksAt(agent.id).length > 0
       if (later.length) news.set(agent.id, { messages: later, due: newer })
       else news.delete(agent.id)
-      if (!newer) {
-        looks.delete(agent.id)
-        marks.set(agent.id, mark(agent))
-      }
+      if (!newer) marks.set(agent.id, mark(agent))
     }
     const wasFresh = isFresh
     isFresh = false
     const began = Date.now()
     const names = listed(made.taken.map((t) => made.names.get(t.agent.id) ?? t.agent.name))
-    const step = trace({ kind: 'think', title: `Thinking about ${names}`, ...from(...made.taken.map((t) => t.look?.step ?? stops.get(t.agent.id))), in: made.batch, prompt: 'think' })
+    const step = trace({ kind: 'think', title: `Thinking about ${names}`, ...from(...made.taken.flatMap((t) => (t.looks.length ? t.looks.map((l) => l.step) : [stops.get(t.agent.id)]))), in: made.batch, prompt: 'think' })
     const code = [
       ...(wasFresh ? ['Its session is new, so it was told the page and the rules again.'] : []),
       ...(failures ? [`It gave no answer ${failures} times before, so it is told less at once.`] : []),
@@ -710,7 +863,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
 
   const unfollow = reader.follow(take)
   const filled = remember().catch((error: unknown) => log(`[chief] think: the last day could not be read (${errorKind(error)})`))
-  const again = timed ? setInterval(lookAgain, LYING_EVERY_MS) : undefined
+  const again = timed ? setInterval(() => void lookAgain().catch((error: unknown) => log(`[chief] think: a second look could not begin (${errorKind(error)})`)), LYING_EVERY_MS) : undefined
   if (timed) {
     void catchUp().catch((error: unknown) => log(`[chief] think: what was written before could not be read (${errorKind(error)})`)).finally(() => {
       isReading = false
@@ -722,14 +875,25 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
   return {
     fresh: () => { isFresh = true },
     behind() {
-      const agents = [...looks.values()].filter((l) => !l.isWhole && l.why !== 'again').length
+      const agents = new Set([...looks.values()].filter((l) => !l.isWhole && l.why !== 'again').map((l) => l.agent.id)).size
       return { agents, starting: isReading || (timed && now() - opened < STARTING_MS && reader.machines().length > 1), ...(mute && { since: mute }) }
     },
+    async stillWaits(id, ms) {
+      const d = decisions.get(id)
+      if (!d || !isOpen(d)) return false
+      const sides = [d.agent, ...(d.also ?? []).map((a) => a.agent)]
+      let timer: NodeJS.Timeout | undefined
+      const late = new Promise<void>((done) => { timer = setTimeout(done, ms) })
+      await Promise.race([late, Promise.all(sides.map((agent) => weighed.get(`${id} ${agent}`)?.running ?? run(`${id} ${agent}`, id, agent)))])
+      clearTimeout(timer)
+      return isOpen(decisions.get(id) ?? d)
+    },
     async turn() {
-      lookAgain()
+      await lookAgain()
       const batches: string[] = [], replies: string[] = [], taken: Turned['looks'] = []
       for (;;) {
         await Promise.all([...looks.values()].map((l) => l.done))
+        await Promise.all([...weighed].filter(([, w]) => w.again).map(([key]) => { const [id, agent] = key.split(' '); return run(key, id!, agent!) }))
         taken.push(...landed.splice(0))
         const told = await alone(once)
         if (!told) break
@@ -742,8 +906,9 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       stop.abort()
       unfollow()
       clearInterval(again)
+      for (const w of weighed.values()) clearTimeout(w.timer)
       clearTimeout(timer)
-      await Promise.all([running?.catch(() => {}), ...[...looks.values()].map((l) => l.done)])
+      await Promise.all([running?.catch(() => {}), ...[...looks.values()].map((l) => l.done), ...[...weighed.values()].map((w) => w.running)])
     },
   }
 }

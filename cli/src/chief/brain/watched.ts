@@ -10,7 +10,7 @@ const GIST = 140
 const cut = (text: string) => (text.length <= GIST ? text : `${text.slice(0, GIST).replace(/\s+\S*$/, '')}…`)
 
 /** What a text comes down to: its last question, else how it begins. No model has a hand in it. */
-function gist(text: string): string {
+export function gist(text: string): string {
   const sentences = flat(text.replace(/[*_`#>|]+/g, ' '), 20_000).match(/[^.!?]+[.!?]+(?=\s|$)|[^.!?]+$/g)?.map((s) => s.trim()) ?? []
   return cut(sentences.findLast((s) => s.endsWith('?')) ?? sentences[0] ?? '')
 }

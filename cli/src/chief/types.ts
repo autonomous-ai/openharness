@@ -41,7 +41,8 @@ export interface ChiefAgent {
   startedBy?: string
   /** Its newest message's number, 0 for none. */
   last: number
-  /** The newest message to it, from the person or another agent. What it wrote before this has had its answer. */
+  /** The newest message to it, from the person or another agent. It may be the answer to what the agent asked before, or be
+   *  about something else: only its words tell (brain/still.ts). */
   answered: number
   /** The newest message from the person themselves, 0 for none. */
   person: number
@@ -181,6 +182,8 @@ export interface Decision {
   saw?: Saw
   /** Other agents that wait on the same answer: the person is asked once, and it goes to each. */
   also?: Array<{ agent: string; message: number; saw?: Saw }>
+  /** Nothing that was said to its agent, or by it, until then answers it, ISO: they wrote about something else. */
+  still?: string
   /** The question on the agent's screen it is about (`ChiefAgent.question.id`): once that is gone, so is this. */
   screen?: string
   question: string
@@ -190,6 +193,9 @@ export interface Decision {
   spoken: string
   /** Chief's own choice, written before the person answers: an index of [options]. */
   pick: number
+  /** Which of [options] a bare yes, or a bare no, to the question in [spoken] takes. Left out when that names two ways. */
+  yes?: number
+  no?: number
   why: string
   /** Which model picked. */
   by: string

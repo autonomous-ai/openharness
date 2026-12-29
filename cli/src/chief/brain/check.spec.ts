@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { sawOf } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
-import { alike, checkClose, checkOpen, factHolds, unspeakable, type OpenInput } from './check.js'
+import { alike, checkClose, checkOpen, factHolds, namesTwoWays, unspeakable, type OpenInput } from './check.js'
 
 const now = Date.parse('2026-12-29T14:30:00Z')
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString()
@@ -215,4 +215,20 @@ describe('likeness', () => {
     expect(factHolds('The sale opens Friday at 8', { text: 'The sale opens Friday at 09:00', at })).toBe(false)
     expect(factHolds('The customers love it', { text: 'Ran the checks', at })).toBe(false)
   })
+})
+
+describe('a bare yes, or a bare no', () => {
+  it('takes an option only where the spoken question is one that yes answers', async () => {
+    const of = async (more: Partial<OpenInput>) => { const done = await checkOpen(input({ facts: [], ...more }), world([shop()])); return done.ok && [done.decision.yes, done.decision.no] }
+    const spoken = 'The checkout is ready. Put it live tonight?'
+    expect(await of({ spoken, yes: 0, no: 1 })).toEqual([0, 1])
+    expect(await of({ spoken: 'The checkout is ready. Tonight, or after the sale?', yes: 0, no: 1 })).toEqual([undefined, undefined])
+    expect(await of({ spoken, yes: 0, no: 5 })).toEqual([0, undefined])
+    // The same option for both is a mistake: neither is known.
+    expect(await of({ spoken, yes: 1, no: 1 })).toEqual([undefined, undefined])
+    expect(await of({ spoken })).toEqual([undefined, undefined])
+  })
+  it.each([
+    ['Put it live tonight, or after the sale?', true], ['Put it live tonight?', false], ['Put it live, or not?', false], ['It is this or that. Put it live?', false], ['Mở tối nay hay để mai?', true], ['Mở tối nay hay không?', false],
+  ])('%s: names two ways: %s', (spoken, two) => expect(namesTwoWays(spoken)).toBe(two))
 })

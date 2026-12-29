@@ -48,15 +48,18 @@ afterEach(async () => { await think?.close(); think = undefined; vi.useRealTimer
 
 /** Think over kept events. [looks]: what the looks make of an agent, by the text they were given. [check]: what the check
  *  of a choice writes. [answer]: what the session writes. */
-function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "settled": null, "why": "nothing"}', answer, ...more }: Partial<ThinkOptions> & {
+function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "settled": null, "why": "nothing"}', still = () => '{"is": "open"}', answer, ...more }: Partial<ThinkOptions> & {
   looks?: (text: string, signal?: AbortSignal, onAnswer?: LookOptions['onAnswer']) => Answer[] | Looks | Promise<Answer[] | Looks>
   check?: (text: string) => string | Promise<string>
+  /** What is said of a question after more was said. */
+  still?: (text: string) => string | Promise<string>
   answer?: (batch: string, write: (soFar: string) => void) => Promise<string> | string
 } = {}) {
   const at = clock(of, START - 60 * MINUTE)
   const asked: string[] = []
   const looked: string[] = []
   const checked: string[] = []
+  const weighed: string[] = []
   const busy = new Set<string>()
   const made: Decision[] = []
   const rules: string[] = []
@@ -85,6 +88,8 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
     close: (id: string, how: Decision['how'], more: Partial<Decision> = {}) => { Object.assign(made.find((d) => d.id === id)!, { how, ...more }) },
     join: (id: string, side: { agent: string; message: number }, spoken: string) => { const d = made.find((one) => one.id === id)!; return d.how || busy.has(id) ? undefined : Object.assign(d, { also: [...(d.also ?? []), side], spoken }) },
     busy: (id: string) => busy.has(id),
+    stands: (id: string, until: string) => Object.assign(made.find((d) => d.id === id)!, { still: until }),
+    settled: (id: string, _: string, how: Decision['how'], more: Partial<Decision> = {}) => Object.assign(made.find((d) => d.id === id)!, { how, ...more }),
   } as unknown as Decisions
   const notes = { page: () => page, writePage: (text: string) => { page = text }, rules: () => rules } as unknown as Notes
   think = openThink({
@@ -100,12 +105,13 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
         return { answers, failed, runs: [...failed.map((one): Run => ({ out: '', ms: 1, failed: one })), ...answers.map((a): Run => ({ thought: `I think: ${a.why}`, out: JSON.stringify(a), ms: 1 }))] }
       },
       async check(text) { checked.push(text); return { text: await check(text), thought: 'Is it covered?', ms: 1 } },
+      async still(text) { weighed.push(text); return { text: await still(text), ms: 1 } },
     },
     trace, ...more,
   })
   const go = (minute: number) => at.go(START + minute * MINUTE)
   const turn = async (minute: number) => { go(minute); return think!.turn() }
-  return { ...at, go, turn, asked, looked, checked, busy, made, rules, notes, logged, steps }
+  return { ...at, go, turn, asked, looked, checked, weighed, busy, made, rules, notes, logged, steps }
 }
 const agents = (text = '') => [...text.matchAll(/^=== (\w+)/gm)].map((m) => m[1])
 
@@ -171,10 +177,10 @@ describe('a look', () => {
     expect(steps[0]!.in).toContain('Approve the upgrade')
   })
 
-  it('is not taken while an agent works, twice at the same words, or at one that was answered or closed', async () => {
+  it('is not taken while an agent works and asks nothing, twice at the same words, or at one that is closed', async () => {
     const { turn, looked, asked } = open(kept({
-      api: [[0, 'person', 'Fix it'], [1, 'tool', 'Bash: ls'], [2, 'agent', 'Fixed.']], told: [[0, 'agent', 'Which?'], [1, 'person', 'That one']], shut: [[2, 'agent', 'Bye.']],
-    }, { shut: { state: 'stopped' }, told: { state: 'idle' } }))
+      api: [[0, 'person', 'Fix it'], [0.5, 'agent', 'Reading the code.'], [1, 'tool', 'Bash: ls'], [2, 'agent', 'Fixed.']], shut: [[2, 'agent', 'Bye. Or not?']],
+    }, { shut: { state: 'stopped' } }))
     await turn(1)
     expect(looked).toHaveLength(0)
     await turn(2)
@@ -216,8 +222,10 @@ describe('a look', () => {
       looks: (text, signal) => new Promise((done) => signal!.addEventListener('abort', () => { stopped.push(agents(text)[0]!); done([]) })),
     })
     for (let minute = 0; minute < 12; minute++) { go(minute); await new Promise(setImmediate) }
-    expect(looked.map((text) => agents(text)[0])).toEqual(['loop', 'shop', 'shop'])
-    expect(looked[2]).toContain('Live tomorrow?')
+    // What another said may be the answer, so the first is taken anew with that; the next question has a look of its own.
+    expect(looked.map((text) => agents(text)[0])).toEqual(['loop', 'shop', 'shop', 'shop'])
+    expect(looked[2]).toMatch(/to judge is #1\.[^]*Live tonight\?[^]*\| news/)
+    expect(looked[3]).toMatch(/to judge is #3\.[^]*Live tomorrow\?/)
     expect(stopped).toEqual(['shop'])
   })
 
@@ -409,8 +417,10 @@ describe('what two of three looks would bring', () => {
   })
 
   it('is not opened once the person answered, or for the question they have already', async () => {
-    const answered = open(kept({ shop: [...shop, [1, 'person', 'After it']], lead }), { looks: (text) => three(text.includes('=== shop') ? 2 : 0), check: () => { answered.go(1); return same('') } })
+    const answered = open(kept({ shop: [...shop, [1, 'person', 'After it']], lead }), { looks: (text) => three(text.includes('=== shop') && !text.includes('| After it') ? 2 : 0), check: () => { answered.go(1); return same('') } })
     await answered.turn(0)
+    // The look was taken anew, with their words in it.
+    expect(answered.looked.filter((text) => text.includes('=== shop'))).toHaveLength(2)
     expect(answered.checked).toHaveLength(1)
     expect(answered.made).toHaveLength(0)
     await think!.close()
@@ -419,6 +429,112 @@ describe('what two of three looks would bring', () => {
     await twice.turn(20)
     expect(twice.made).toHaveLength(1)
     expect(twice.looked[1]).toContain('The person was already brought d1 for it: Put it live tonight?')
+  })
+})
+
+describe('a question that nobody answered', () => {
+  const ask = 'The rule is written. Want me to change it that way on your Pro?'
+  const change: Answer = { ...yes, question: 'Change the rule on your Pro?', options: ['Yes, change it', 'No, leave it'], spoken: 'The new rule is written. Change it on your Pro?', yes: 0, no: 1, facts: [] }
+  const looks = (text: string) => (/to judge is #(\d+)/.exec(text)![1] === '2' ? [change, change, change] : three(0))
+  /** An hour of work with many short lines in between. */
+  const works = (from: number, first: number): Said[] => Array.from({ length: 60 }, (_, i): Said => [from + i, i % 3 ? 'tool' : 'agent', i % 3 ? `Bash: step ${first + i}` : `Step ${first + i} is done.`])
+  const waits = (made: Decision[]) => made.filter((d) => d.how === undefined).map((d) => d.message)
+
+  // The owner's case of 2026-12-29: "Nothing is waiting", with this question an hour old.
+  it('stays open when they write about other things and it works on for an hour, whichever comes first', async () => {
+    const other: Said[] = [[3, 'person', 'What is the volume set to?'], [4, 'agent', 'It is 60.'], [6, 'person', 'Look at why the light flickers too.']]
+    const lead = kept({ lead: [[-9, 'person', 'Write the rule'], [0, 'agent', ask], ...other, ...works(7, 1)] })
+    // Opened first, then their other words.
+    const one = open(lead, { looks })
+    await one.turn(1)
+    expect(waits(one.made)).toEqual([2])
+    for (let minute = 3; minute < 70; minute++) await one.turn(minute)
+    expect(waits(one.made)).toEqual([2])
+    expect(one.weighed[0]).toMatch(/The question, of the agent lead[^]*Change the rule on your Pro\?[^]*The message it came from:\n#2[^]*What was said since[^]*THE PERSON:\n\| What is the volume set to\?/)
+    await think!.close()
+
+    // Their other words first: the look that was under way is taken anew, with them in it.
+    const two = open(lead, { looks })
+    two.go(0)
+    two.go(3)
+    await two.turn(4)
+    expect(waits(two.made)).toEqual([2])
+    expect(two.looked.at(-1)).toMatch(/The message to judge is #2\.[^]*#2[^]*Want me to change it[^]*#3[^]*THE PERSON:\n\| What is the volume set to\?/)
+    for (let minute = 6; minute < 70; minute++) await two.turn(minute)
+    expect(waits(two.made)).toEqual([2])
+    await think!.close()
+
+    // And all of it written before Chief hears of it.
+    const three_ = open(lead, { looks })
+    await three_.turn(66)
+    expect(waits(three_.made)).toEqual([2])
+  })
+
+  // The same day: asked at 10:56:18, and closed at 10:56:59 because one of the nine it leads had reported to it.
+  it('stays open when the agents it leads write to it', async () => {
+    const lead = kept({ lead: [[-9, 'person', 'Lead the nine'], [0, 'agent', ask], ...Array.from({ length: 9 }, (_, i): Said[] => [[i + 1, 'other', `helper ${i}: done, all green. Yes.`], [i + 1.5, 'agent', 'Noted.']]).flat()] })
+    const { turn, made } = open(lead, { looks })
+    for (let minute = 0; minute < 12; minute++) await turn(minute)
+    expect(waits(made)).toEqual([2])
+    expect(made).toHaveLength(1)
+  })
+
+  it('is closed by their answer in free words, and by what the agent says that settles it', async () => {
+    const answered = open(kept({ lead: [[-9, 'person', 'Go'], [0, 'agent', ask], [3, 'person', 'fine by me, do that'], [4, 'tool', 'Bash: ls']] }), { looks, still: () => '{"is": "answered", "message": 3, "option": 0, "why": "they agree"}' })
+    await answered.turn(1)
+    await answered.turn(4)
+    expect(answered.made).toMatchObject([{ how: 'typed', words: 'fine by me, do that', call: 0 }])
+    expect(answered.steps.findLast((one) => one.kind === 'decision')).toMatchObject({ title: 'Answered: Change the rule on your Pro?', decision: 'd1', code: ['they answered it in lead #3: "fine by me, do that"', 'That is the option "Yes, change it".'] })
+    await think!.close()
+
+    const moot = open(kept({ lead: [[-9, 'person', 'Go'], [0, 'agent', ask], [15, 'tool', 'Bash: ls'], [16, 'agent', 'The rule is in the plan already, so there is nothing to change.'], [17, 'tool', 'Bash: ls']] }), { looks, still: (text) => (text.includes('nothing to change') ? '{"is": "moot", "message": 4, "why": "the plan has it"}' : '{"is": "open"}') })
+    await moot.turn(1)
+    await moot.turn(17)
+    expect(moot.made).toMatchObject([{ how: 'moved_on', outcome: 'lead settled it itself, in #4: the plan has it' }])
+    await think!.close()
+
+    // What is plain needs no model.
+    const plain = open(kept({ lead: [[-9, 'person', 'Go'], [0, 'agent', ask], [15, 'agent', 'Never mind, I found it in the plan.'], [16, 'tool', 'Bash: ls']] }), { looks })
+    await plain.turn(1)
+    await plain.turn(16)
+    expect(plain.made).toMatchObject([{ how: 'moved_on' }])
+    expect(plain.weighed).toEqual([])
+  })
+
+  it('is looked at while its agent works on, at every message that asks, and says that it works on', async () => {
+    const at = (text: string) => Number(/to judge is #(\d+)/.exec(text)![1])
+    const { turn, made, looked, steps } = open(kept({ lead: [[-9, 'person', 'Do it all'], [0, 'agent', 'Step 1 is done.'], [1, 'agent', ask], [2, 'tool', 'Bash: ls'], [3, 'agent', 'Meanwhile: do you want the logo blue or white?'], [4, 'tool', 'Bash: ls'], [5, 'agent', 'Step 2 is done.'], [6, 'tool', 'Bash: ls']] }), {
+      looks: (text) => (at(text) === 3 ? [change, change, change] : [{ ...change, question: 'Which logo?', options: ['Blue', 'White'], spoken: 'The logo is drawn. Blue, or white?' }, change, change].map((a) => ({ ...a, question: 'Which logo?', options: ['Blue', 'White'], spoken: 'The logo is drawn. Blue, or white?' }))),
+    })
+    for (let minute = 0; minute < 7; minute++) await turn(minute)
+    expect(looked.map(at)).toEqual([3, 5])
+    // Two questions of one agent wait side by side.
+    expect(waits(made)).toEqual([3, 5])
+    expect(made[0]!.facts.at(-1)).toBe('Does it wait for this? When it asked, it worked on with the rest.')
+    expect(steps[0]).toMatchObject({ kind: 'message', title: 'lead asks while it works on: Want me to change it that way on your Pro?' })
+  })
+
+  it('stays when the model gives no answer, and is asked about once more right before it is said', async () => {
+    let says: () => string = () => { throw new LookFailed('timeout') }
+    const it_ = open(kept({ lead: [[-9, 'person', 'Go'], [0, 'agent', ask], [3, 'person', 'fine by me'], [4, 'tool', 'Bash: ls']] }), { looks, still: () => says() })
+    await it_.turn(1)
+    await it_.turn(4)
+    expect(waits(it_.made)).toEqual([2])
+    expect(await think!.stillWaits('d1', 1000)).toBe(true)
+    says = () => '{"is": "answered", "message": 3, "option": 0}'
+    expect(await think!.stillWaits('d1', 1000)).toBe(false)
+    // Known: nothing is asked again.
+    const asked = it_.weighed.length
+    expect(await think!.stillWaits('d1', 1000)).toBe(false)
+    expect(it_.weighed).toHaveLength(asked)
+  })
+
+  it('counts what is known already when the check is late', async () => {
+    const late = open(kept({ lead: [[-9, 'person', 'Go'], [0, 'agent', ask], [3, 'person', 'fine by me'], [4, 'tool', 'Bash: ls']] }), { looks, still: () => new Promise((done) => setTimeout(() => done('{"is": "answered", "message": 3}'), 60)) })
+    await late.turn(1)
+    late.go(4)
+    expect(await think!.stillWaits('d1', 5)).toBe(true)
+    await vi.waitFor(() => expect(late.made[0]!.how).toBe('typed'))
   })
 })
 
@@ -538,7 +654,7 @@ describe('for whoever watches', () => {
     think = openThink({
       folder, reader: at.reader, now: at.now, timed: false, log: () => {}, trace: (step) => `s${steps.push(step)}`,
       decisions: { all: () => [], get: () => undefined } as unknown as Decisions, notes: { page: () => '', rules: () => [] } as unknown as Notes,
-      session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, check: async () => ({ text: '', ms: 1 }) },
+      session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, check: async () => ({ text: '', ms: 1 }), still: async () => ({ text: '', ms: 1 }) },
     })
     at.go(START)
     await think.turn()
@@ -581,7 +697,7 @@ describe('for whoever watches', () => {
     expect(news.steps[1]!.title).toBe('Looking at shop')
     news.go(1)
     await vi.waitFor(() => expect(news.steps[1]!.title).toBe('Stopped looking at shop'))
-    expect(news.steps[1]!.code).toEqual(['The agent wrote or was spoken to in the meantime: it is looked at anew when it stops again.'])
+    expect(news.steps[1]!.code).toEqual(['More was said to the agent in the meantime: it is looked at anew, with that.'])
   })
 
   it('says when the session gave no answer', async () => {

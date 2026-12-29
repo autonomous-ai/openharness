@@ -418,6 +418,7 @@ describe('what the person says', () => {
     expect(asked[2]).toContain(`<waiting>\n${beta.id} · Site: Open the beta`)
     expect(asked[2]).not.toContain('<page>')
     reader.write(site, 'person', 'yes')
+    await vi.waitFor(() => expect(decisions.open()).toEqual([]))
     await say('and now')
     expect(asked[3]).toContain('<waiting>\nNothing waits for them.\n</waiting>')
     talk.fresh()

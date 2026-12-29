@@ -27,6 +27,9 @@ export interface Answer {
   options: string[]
   pick: number
   pick_why: string
+  /** Which option a bare yes, or no, to [spoken] takes, when it is a question of yes and no. */
+  yes?: number
+  no?: number
   kind: DecisionKind
   spoken: string
   /** What the person would ask next, each with its answer from the messages. */
@@ -58,6 +61,7 @@ export function readAnswer(text: string): Answer | undefined {
   return {
     asks: words(said.asks), if_silent: words(said.if_silent), need, forbidden_by: words(said.forbidden_by), bring: said.bring && need !== 'none', why: words(said.why), question: words(said.question),
     options: list(said.options), pick: Number.isInteger(said.pick) ? said.pick as number : 0, pick_why: words(said.pick_why),
+    ...(Number.isInteger(said.yes) && { yes: said.yes as number }), ...(Number.isInteger(said.no) && { no: said.no as number }),
     kind: DECISION_KINDS.find((k) => k === said.kind) ?? 'other', spoken: words(said.spoken), facts: list(said.facts).slice(0, FACTS),
   }
 }
@@ -104,14 +108,21 @@ const CHECK_THINKING = 1_000
 /** Its standing prompt, `prompts/think-check.md`. */
 export const CHECK_PROMPT = 'think-check'
 
+/** Whether a decision still waits, `prompts/think-still.md`. */
+export const STILL_PROMPT = 'think-still'
+
 /** What Think asks the model itself, with no session. */
 export interface Asking {
   look(text: string, options: LookOptions): Promise<Looks>
   /** Whether a choice is covered already (unseen.ts). Before every look that waits: the person's light waits for it. */
   check(text: string, signal: AbortSignal): Promise<Reasoning>
+  /** Whether a question still waits after more was said (still.ts). */
+  still(text: string, signal: AbortSignal): Promise<Reasoning>
 }
 
 export const asking = (access: LookAccess): Asking => ({
   look: (text, options) => lookAt(text, access, options),
   check: (text, signal) => reason({ system: prompt(CHECK_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: CHECK_MS, signal, first: true }),
+  // Nothing waits for it but the light, which stays on until it says otherwise: it may take a look's time.
+  still: (text, signal) => reason({ system: prompt(STILL_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true }),
 })
