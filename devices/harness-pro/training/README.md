@@ -136,6 +136,17 @@ from the 1,295 before them, and the newest 178, by one that learned from the 2,2
 They go along with what the agent proposes three times in four, so that is what a pick has to beat. Of the 154 times they did
 not, the trained one saw 39 coming.
 
+How many calls it takes: the 507 and the 500 again, 1,007 together, each time learned from only the newest so many before them.
+
+| Learned from | 150 | 300 | 600 | All there were, 1,295 and 1,795 |
+|---|---|---|---|---|
+| Trained | 789 | 793 | 805 | 807 |
+| Qwen3.5 9B, with the 16 nearest of the same | 781 | 780 | 783 | 779 |
+| Only trained had right, to only the other | 38 to 30 | 51 to 38 | 55 to 33 | 56 to 28 |
+| p | 0.40 | 0.20 | 0.02 | 0.003 |
+
+The night that made the one in use now (`nightly.py`, all 2,439): recalled 742, trained 769 of the same 975 calls, 64 to 37, p 0.01.
+
 On the 507 two runs of the same training differ by up to 4. By that measure none of this changed anything:
 
 - each call shown three times (395) in place of once (399), or at half the rate (398);
