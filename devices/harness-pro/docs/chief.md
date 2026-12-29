@@ -15,6 +15,7 @@ here is released.
 | The cable, speech to text, text to speech, delivery to an agent | the devices process | `cli/src/cable/`, `cli/src/services/devices.ts` |
 | Listen, Think, Talk, the tools, the files | Chief's own process (`harness __chief`) | `cli/src/chief/` |
 | The model | Qwen4 35B A3B on our own GPUs, reached in Anthropic's format | none here |
+| The way to the model and the voice | with a key file none; else the Harness server | `cli/src/chief/model.ts`, `backend/src/routes/chief.ts` |
 | Training and the score | a GPU server, from the decision log | `devices/harness-pro/training/`, in no build |
 
 The core is unchanged and knows nothing of Chief. Chief's process is a tool client of the daemon, like the `harness`
@@ -135,11 +136,66 @@ All of it on the computer Chief runs on, in `<data folder>/chief/<account>/`, a 
 | `talk.jsonl`: what was said, both ways | each turn of talk | 1 KB a turn | 30 days |
 | `claude/`: the two sessions' own files | by Claude Code | 100 MB | 7 days |
 
-Leaves the computer: to the model, the messages since the last look and Chief's own page; to speech, the clip and the
-answer's words. Nothing is kept there. A release needs the person told so before Chief first reads, and the model behind
-the Harness sign-in in place of a tester's key.
+What leaves the computer, where it goes and how long it is kept: [Behind the sign-in](#behind-the-sign-in). A release needs
+the person told so before Chief first reads.
 
 Limits: 1,000 agents, 49 open decisions, 8 reads at once, 60,000 tokens a batch, 16 s of speech.
+
+## Behind the sign-in
+
+Someone with no key file has the model and the voice through their Harness sign-in. Built and tested on this branch; no
+server has it until a release.
+
+| Route | Takes | Gives |
+|---|---|---|
+| `POST /api/chief/token` | a computer's sign-in | `{token, expiresIn, model}`: a token for 30 minutes |
+| `POST /api/chief/v1/messages` | that token, Anthropic's Messages format | the model's answer, streamed through |
+| `POST /api/chief/speech` | a sign-in, `{text}` of at most 1,000 letters | 16 kHz mono PCM16, streamed through |
+
+- **The token** opens Chief's model and nothing else of the account's: Claude Code holds it for days beside other agents'
+  words. It ends with the computer's session, so a person who signs out is refused at the next request, by every server.
+- **Renewed with no restart.** Claude Code runs its `apiKeyHelper`, `harness __chief-key`, every 20 minutes and whenever the
+  key is refused, and goes on in the same conversation. Chief's own process holds one in memory (`ModelAccess.key`). A key
+  file goes the same two ways.
+- **The server chooses** the model and the voice, and alone holds the relay's address and key (`CHIEF_RELAY_URL`,
+  `CHIEF_RELAY_KEY`).
+
+**What leaves the computer, where it goes, how long it is kept**
+
+| What | Goes to | Kept |
+|---|---|---|
+| What agents and the person wrote, keys and tokens taken out; Chief's page, decisions and prompts | the Harness server, the relay, our GPUs | nowhere: in the server's memory while the request passes |
+| The words Chief says | the Harness server, the relay, ElevenLabs | nowhere: each request asks ElevenLabs to keep nothing (`enable_logging=false`) |
+| What the person says to the Pro | the Harness server and its transcriber, as every voice note (`backend/README.md`, Voice) | as every voice note |
+| The computer and session Claude Code names in `metadata`, and its headers | the Harness server, which takes them off | nowhere |
+| How many tokens and letters the person used today | Redis | two days |
+| A token's digest | Redis | 30 minutes |
+| That a request failed: the account's id, a status, how long it took | the server's log | as that log is |
+
+Two of these are others' to keep, and are confirmed before a release: that the relay and the GPUs log no request, and that
+the relay's ElevenLabs account has zero retention, which ElevenLabs gives enterprise accounts alone. With a key file the
+computer asks the relay itself, and the voice without that setting: ElevenLabs keeps those words as it does by default.
+
+**Limits a person:** 32 questions and 4 clips at once; 2 billion tokens and 100,000 letters a UTC day; 4 MB a question; 90 s
+without a byte and ten minutes in all for an answer, 10 s and 30 s for a clip. A server holds 256 MB of questions.
+
+**The design check** ([rules](../../../docs/feature-design-rules.md)):
+
+1. Growth: two counts a person a day and a digest a token, in Redis, each gone by itself. Nothing in MongoDB.
+2. Concurrency: a day's count is checked and added to in one step, so two servers never both take the last of it. A place
+   among those at once is a lease of 30 s: a server that dies gives it back.
+3. Read cost: six small Redis calls a question, and MongoDB only when the sign-in was not read for 30 s.
+4. Scale: the server adds 1.3 ms to what Talk asks and 12 ms to a conversation of 1.3 MB (local, 2026-12-29).
+   `chief_first_byte_seconds` rises before people notice, then `chief_answers_total` by outcome.
+5. Compatibility: a computer that has Chief before its server does says "this Harness server has no Chief yet". An older
+   computer never asks.
+6. Migration and rollback: none. The server goes first; taken back, Chief says nothing and the log says why.
+7. Audience: a token is one account's. No route reads anything back.
+8. Identity: the person's own sign-in. Signed out, Chief is refused: never another account's sign-in, never a key of ours on
+   their computer.
+9. Failure: the light stays and Chief says nothing. The computer's log says once what is missing; the server's names each
+   failure of the relay. A broken answer is asked for again by Claude Code; a conversation too long begins a new one.
+10. Platforms: macOS, Linux and Windows the same. The helper is quoted for Windows' `cmd`, which no test has run yet.
 
 ## The decision record
 
@@ -169,6 +225,7 @@ adapter is used only when it scores higher on it.
 ## Trying it
 
 A test computer needs its own Pro, Claude Code, and its own relay key in `~/.config/harness/pro-relay.key`
-(`{"key":"…","url":"https://…"}`, 0600). `url` is the relay's root, with the voice under `/elevenlabs` and the model beside
-it; no code holds it, as this repository is public. Without either, Chief says nothing and the log says why once. A test's
-relay may be `http` on 127.0.0.1 alone. Never commit a key or use another tester's.
+(`{"key":"…","url":"https://…"}`, 0600). `url` is the relay's root, with the voice under `/elevenlabs` and the model under
+`/qwen`; no code holds it, as this repository is public. With no such file Chief asks through the sign-in, which needs a
+server that has Chief. Without either, Chief says nothing and the log says why once. A test's relay may be `http` on
+127.0.0.1 alone. Never commit a key or use another tester's.

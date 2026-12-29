@@ -196,6 +196,18 @@ The backend stores neither the audio nor the transcript. Only two short holds ex
 mid-upload is kept in Redis for up to 60 seconds so the device can resume it, and a transcript waiting for the device
 to confirm its agent is kept in memory for up to two minutes.
 
+### Chief
+
+Chief's model and voice for a computer with no relay key of its own (`src/routes/chief.ts`): what leaves the computer, the
+limits and the design are in [Chief's document](../devices/harness-pro/docs/chief.md#behind-the-sign-in). `CHIEF_RELAY_URL`
+is the relay's root (the model under `/qwen`, the voice under `/elevenlabs`) and `CHIEF_RELAY_KEY` its key; without both,
+the routes answer that Chief is not set up. Neither is written in this repository.
+
+Before a release: the ingress passes `/api/chief/` unbuffered, takes 4 MB, and waits 90 s for a byte; the relay and its
+GPUs are confirmed to log no request; and one call to the voice with `enable_logging=false` answers sound, as ElevenLabs
+gives zero retention to enterprise accounts alone. `chief_answers_total{outcome!~"ok|gone"}` is the measure to alert on
+(`gone`: the caller left, as Chief does when the person interrupts it).
+
 ### Product usage with an account-wide privacy control
 
 **Settings → Privacy → Share product usage data** on desktop and phone, or

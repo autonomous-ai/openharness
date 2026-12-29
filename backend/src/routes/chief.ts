@@ -41,8 +41,9 @@ import { logger } from '../utils/logger.js'
 
 /** The model holds 262,144 tokens, which are about 1.3 MB as they are sent. */
 const MODEL_MAX_BYTES = 4 * 1024 * 1024
-/** A long conversation the relay has not read before takes it a while to read; Claude Code itself gives up after 10 minutes. */
-const MODEL_WAITS = { silenceMs: 120_000, wholeMs: 600_000 }
+/** A long conversation takes the relay a while to read, and an answer that is not a stream comes all at once. Cloudflare, in
+ *  front of this server, answers for it with a page of its own after 100 s of silence; Claude Code gives up after 10 minutes. */
+const MODEL_WAITS = { silenceMs: 90_000, wholeMs: 600_000 }
 
 /** Sixteen seconds of speech, the most a Pro is sent, are about 250 letters. */
 const SPEECH_MAX_CHARACTERS = 1_000
@@ -167,7 +168,7 @@ async function modelRoutes(app: FastifyInstance): Promise<void> {
     const body = req.body as Record<string, unknown> | null | undefined
     if (!body || typeof body !== 'object' || !Array.isArray(body.messages)) return refuse(reply, 400, 'invalid_request_error', 'A request needs its messages.')
     const sent = modelRequest(body)
-    // Megabytes that the answer has no use for, let go before a wait that can take minutes.
+    // It can be megabytes: held as it is sent, and not a second time as it was read, for the minutes an answer may take.
     req.body = undefined
     let settle
     try {
@@ -257,7 +258,8 @@ async function relayed(req: FastifyRequest, reply: FastifyReply, { what, waits, 
     const answer = await ask(wait.signal)
     if (!answer.ok || !answer.body || !answer.headers.get('content-type')?.startsWith(type)) {
       const { status } = answer
-      await (answer.ok ? drop(answer, refused()) : refused(answer))
+      if (answer.ok) await drop(answer, undefined)
+      await refused(answer.ok ? undefined : answer)
       over('refused', status)
       return false
     }
