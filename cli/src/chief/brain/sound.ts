@@ -126,7 +126,7 @@ const YOURS: Array<[RegExp, string]> = [
 const THEN: Array<[RegExp, string]> = [
   [/\bthey are\b|\bthey['’]re\b/giu, 'you are'], [/\bthemsel(?:ves|f)\b/giu, 'yourself'], [/\btheirs\b/giu, 'yours'], [/\btheir\b/giu, 'your'], [/\b(?:they|them)\b/giu, 'you'],
 ]
-/** [said] as it is said to the person: "only their hands can do it" is "only your hands". */
+/** [said] as it is said to the person: "the person has the key to their shed" is "you have the key to your shed". */
 export function toYou(said: string): string {
   const to = (text: string, all: Array<[RegExp, string]>) => all.reduce((so, [from, word]) => so.replace(from, word), text)
   const once = to(said, YOURS)

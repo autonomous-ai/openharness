@@ -87,8 +87,8 @@ describe('how a decision sounds', () => {
 
 describe('why it is theirs, and why Chief would choose as it does', () => {
   it.each([
-    // What the page showed once: "You are at the desk and only their hands can do either step".
-    ['The person is at the desk and only their hands can do either step', 'You\'re at the desk and only your hands can do either step'],
+    // Once it speaks of them, so does the rest of it.
+    ['The person has the ladder and only their key opens the shed', 'You have the ladder and only your key opens the shed'],
     ['the person\'s own promise was Friday', 'Your own promise was Friday'],
     ['The user has the code on their phone, and nobody else can give it.', 'You have the code on your phone, and nobody else can give it.'],
     ['Only the person decides what people read in the shop.', 'Only you decide what people read in the shop.'],
