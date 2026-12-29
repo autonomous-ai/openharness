@@ -5,6 +5,7 @@ use harness_device::app::App;
 use harness_device::cli::cli_override;
 use harness_device::desktop::{DesktopApp, SystemDesktopApp};
 use harness_device::front;
+use harness_device::lock;
 use harness_device::install::system_shell;
 use harness_device::instance::Instance;
 use harness_device::log::FileLog;
@@ -130,6 +131,7 @@ fn start(handle: &AppHandle, events: Sender<Event>, queue: Receiver<Event>) -> t
         log: log.clone(),
         open: open::system(log.clone()),
         front: front::system(log.clone()),
+        lock: lock::system(log.clone()),
         tabs: tabs::system(),
         updater: harness_device::update::system(handle),
     };

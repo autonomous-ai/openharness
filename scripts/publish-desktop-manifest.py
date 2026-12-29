@@ -147,7 +147,7 @@ def require_recorded(entries, version, recorded):
     for key, entry in entries.items():
         name = FILES[key]
         if not sums.get(name):
-            job = ("build-macos" if key.startswith("tim-macos") else "sign-linux" if key.startswith("tim-linux")
+            job = ("sign-macos" if key.startswith("tim-macos") else "sign-linux" if key.startswith("tim-linux")
                    else "windows-installer" if key == INSTALLER and entry["built"] != version
                    else "sign-windows (build-windows while Windows signing is off)")
             raise ValueError(f"{job} handed on no sha256 of {name}; {AGAIN}")
@@ -172,7 +172,7 @@ def read_parts(directory, version, recorded, address):
     files = {path.name for path in directory.glob("*.json")}
     if files != set(PARTS):
         raise ValueError(f"expected {len(PARTS)} platform manifests; missing={sorted(set(PARTS) - files)}, "
-                         f"extra={sorted(files - set(PARTS))}")
+                         f"extra={sorted(files - set(PARTS))}; {AGAIN}")
     entries = {}
     for name, keys in PARTS.items():
         part = json.loads((directory / name).read_text())

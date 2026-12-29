@@ -5,6 +5,10 @@ Publication requires an explicit per-run metadata prefix. The live Desktop
 manifest is never written here. Both existing signing/notarization paths run,
 in parallel, in separate local directories and remote manifest objects, and
 neither uploads until both have packaged.
+
+--only does one job's part: "build" compiles the app and signs nothing, "sign"
+derives, signs, notarizes and packages both variants of a build already there,
+"upload" uploads what "sign" packaged. A release runs each on its own runner.
 """
 import argparse
 import atexit
@@ -99,11 +103,16 @@ def build(version, defines, desktop, output, receipt):
     profile = output / "flutter-build.json"
     profile.unlink(missing_ok=True)
     try:
-        phase([check("universal-build", ["bash", variant_script, "apple-silicon", version, "--build-only",
+        phase([check("universal-build", ["bash", variant_script, "apple-silicon", version, "--unsigned",
                                          f"--performance-measurement-file={profile}", *defines], 1800)],
               desktop, output, receipt)
     finally:
         receipt["flutter_build"] = flutter_timings(profile)
+
+
+def derive(version, desktop, output, receipt):
+    """Both variants, each a copy of the one build with its renderer pinned, then signed."""
+    variant_script = str(desktop / "scripts/publish-macos-variant.sh")
     source = desktop / "build/macos/Build/Products/Release/Harness.app"
     copies = []
     for variant in VARIANTS:
@@ -159,6 +168,7 @@ def main(argv=None):
     parser.add_argument("--artifact-suffix", default="")
     parser.add_argument("--verify-downloads", action="store_true", help="verify all four internal-build downloads; real releases use their nine-artifact final gate")
     parser.add_argument("--dart-define", action="append", default=[])
+    parser.add_argument("--only", choices=("build", "sign", "upload"), help="one job's part; everything without it")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", args.version):
         parser.error("version must be X.Y.Z")
@@ -166,20 +176,27 @@ def main(argv=None):
         parser.error("artifact suffix must not contain paths")
     if (args.verify_downloads or args.artifact_prefix or args.artifact_suffix) and not args.metadata_prefix:
         parser.error("publication options require --metadata-prefix")
+    if args.only in ("sign", "upload") and not args.metadata_prefix:
+        parser.error(f"--only {args.only} requires --metadata-prefix")
+    if args.only in ("sign", "upload") and args.dart_define:
+        parser.error(f"--only {args.only} builds nothing: --dart-define goes to the build")
     output = DESKTOP / "build/macos-variants"
     output.mkdir(parents=True, exist_ok=True)
     receipt = dict(version=args.version, started_at=runner.utc_now(), status="failed", checks=[])
     started = time.monotonic()
     try:
-        build(args.version, [f"--dart-define={item}" for item in args.dart_define], DESKTOP, output, receipt)
-        if args.metadata_prefix:
-            # Both variants package before either uploads: a packaging failure (1.4.73's dmg-create) leaves nothing
-            # uploaded, so the rerun starts clean (#5382). phase() raises on a failure, so publishing never starts.
-            for mode in ("package", "publish"):
+        if args.only in (None, "build"):
+            build(args.version, [f"--dart-define={item}" for item in args.dart_define], DESKTOP, output, receipt)
+        if args.only in (None, "sign"):
+            derive(args.version, DESKTOP, output, receipt)
+        if args.metadata_prefix and args.only != "build":
+            # Both variants package before either uploads: a packaging failure (1.4.73's dmg-create) uploads no
+            # macOS file (#5382). phase() raises on a failure, so publishing never starts.
+            for mode in {"sign": ("package",), "upload": ("publish",)}.get(args.only, ("package", "publish")):
                 phase(publication_checks(args.version, args.metadata_prefix,
                                          args.artifact_prefix or f"harness/desktop/{args.version}",
                                          args.artifact_suffix, DESKTOP, output, mode), DESKTOP, output, receipt)
-            if args.verify_downloads:
+            if args.verify_downloads and args.only != "sign":
                 receipt["artifacts"] = verify_downloads(args.version, args.metadata_prefix)
                 if any(item["status"] != "passed" for item in receipt["artifacts"]):
                     raise RuntimeError("an internal macOS download failed verification")

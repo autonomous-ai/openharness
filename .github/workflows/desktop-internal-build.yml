@@ -16,8 +16,8 @@ name: Desktop internal build
 # summary says how); the upload step drops the release's year-long cache headers so a deletion sticks.
 #
 # Built by the release's own code, so it IS what a release would ship, flags aside:
-# scripts/build-macos-variants.py compiles once and pins each renderer (Intel on Skia, Apple Silicon
-# on Impeller). The same release uploader signs, notarizes, staples, checks Gatekeeper and uploads
+# scripts/build-macos-variants.py compiles once, pins each renderer (Intel on Skia, Apple Silicon
+# on Impeller) and signs both. The same release uploader notarizes, staples, checks Gatekeeper and uploads
 # to separate internal paths. Both variants' downloads are verified before links are handed out.
 # test_build=true exercises this complete path, then deletes only the run's disposable objects.
 #
