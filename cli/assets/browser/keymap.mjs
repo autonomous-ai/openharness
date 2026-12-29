@@ -29,6 +29,16 @@ export const ALLOWED = new Set([
   'Suspend', 'TaskPane', 'TouchpadOff', 'TouchpadOn', 'TouchpadToggle', 'UWB', 'WWAN', 'WWW', 'WakeUp', 'WebCam', 'Xfer',
 ].map(name => `XF86${name}`))
 
+/**
+ * The keycodes Chrome reads by their place when a key's keysym says nothing to it, as a letter's does (the measure's ó
+ * on XF86Forward): those ui/events/keycodes/keyboard_code_conversion_x.cc, DefaultKeyboardCodeFromHardwareKeycode
+ * (chromium/chromium main d1c7dc3806, 162.0.8247.0), names a key for. No letter goes on one.
+ */
+export const CHROME_PLACES = new Set([
+  ...Array.from({ length: 0x87 - 0x09 + 1 }, (_, n) => 0x09 + n).filter(code => ![0x5c, 0x62, 0x63, 0x65, 0x78, 0x7e].includes(code)),
+  0xa6, 0xa7, 0xb5, 0xd4, 0xe8, 0xe9,
+])
+
 /** Free keycodes left for the keysyms Xvnc still adds itself (any other script, emoji). */
 const SPARE = 8
 
@@ -36,8 +46,9 @@ const SPARE = 8
 const keysym = letter => `U${letter.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`
 
 /**
- * `dump` (xkbcomp -xkb) with the letters placed, in order, each with its capital: first on named keycodes with no
- * symbols, past the SPARE kept free, then on keys whose every keysym is ALLOWED. How many were placed, of how many.
+ * `dump` (xkbcomp -xkb) with the letters placed, in order, each with its capital: first on keys whose every keysym is
+ * ALLOWED, then on named keycodes with no symbols while more than SPARE of them stay free, never on one of
+ * CHROME_PLACES or one whose number is not named. How many were placed, of how many.
  */
 export function withLetters(dump) {
   const section = kind => [dump.indexOf(kind), dump.indexOf('\n};', dump.indexOf(kind))]
@@ -45,12 +56,14 @@ export function withLetters(dump) {
   let symbols = dump.slice(start, end)
   const keys = [...symbols.matchAll(/^[ \t]*key\s+<([^>]+)>\s*\{([^}]*)\};\n?/gm)]
   const bound = new Set(keys.map(key => key[1]))
-  const free = [...dump.slice(...section('xkb_keycodes')).matchAll(/^\s*<([^>]+)>\s*=\s*\d+;/gm)]
-    .map(code => code[1]).filter(name => !bound.has(name))
+  const codes = new Map([...dump.slice(...section('xkb_keycodes')).matchAll(/^\s*<([^>]+)>\s*=\s*(\d+);/gm)].map(code => [code[1], Number(code[2])]))
+  const free = [...codes.keys()].filter(name => !bound.has(name))
+  const usable = name => codes.has(name) && !CHROME_PLACES.has(codes.get(name))
   // `symbols[Group1]` names a group, not a keysym; `actions[...]` holds no keysym ALLOWED has.
   const keysyms = body => [...body.replace(/\w+\[\w+\]/g, '').matchAll(/\[([^\]]*)\]/g)].flatMap(list => list[1].split(',').map(sym => sym.trim()))
-  const allowed = keys.filter(key => keysyms(key[2]).length > 0 && keysyms(key[2]).every(sym => ALLOWED.has(sym)))
-  const places = [...free.slice(SPARE), ...allowed.map(key => key[1])].slice(0, LETTERS.length)
+  const allowed = keys.filter(key => keysyms(key[2]).length > 0 && keysyms(key[2]).every(sym => ALLOWED.has(sym)) && usable(key[1]))
+  const spares = free.filter(usable).slice(0, Math.max(0, free.length - SPARE))
+  const places = [...allowed.map(key => key[1]), ...spares].slice(0, LETTERS.length)
   for (const [entry, name] of allowed) if (places.includes(name)) symbols = symbols.replace(entry, '')
   const added = places.map((name, i) => `\n    key <${name}> { type= "ALPHABETIC", symbols[Group1]= [ ${LETTERS[i].map(keysym).join(', ')} ] };`)
   return { keymap: dump.slice(0, start) + symbols.trimEnd() + added.join('') + dump.slice(end), placed: places.length, needed: LETTERS.length }
