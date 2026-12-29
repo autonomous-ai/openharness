@@ -982,13 +982,13 @@ describe('what is heard right', () => {
   it('is what waits, the decision they talk about first: one Chief speaks of, or one they tapped, until the talk is over', async () => {
     const { desk, plug } = deskOf()
     const pro = plug()
-    const rows: ChiefRow[] = [{ id: 'd1', topic: 'Camera prices', agent: 'lamp arm', options: ['Take them', 'Ask for less'] }, { id: 'd2', topic: 'The music', agent: 'site', options: ['Keep it'] }]
+    const rows: ChiefRow[] = [{ id: 'd1', topic: 'Phone prices', agent: 'desk plants', options: ['Take them', 'Ask for less'] }, { id: 'd2', topic: 'The label', agent: 'Porch', options: ['Keep it'] }]
     const waits = () => desk.waits.map(({ id }) => id)
     desk.list(rows)
     await settled()
     expect(desk.waits).toEqual(rows)
     // The options are for hearing alone: a Pro is told of none.
-    expect(pro.sentOf('chief.list').flatMap(({ items }) => items)).toEqual([{ id: 'd1', topic: 'Camera prices', agent: 'lamp arm' }, { id: 'd2', topic: 'The music', agent: 'site' }])
+    expect(pro.sentOf('chief.list').flatMap(({ items }) => items)).toEqual([{ id: 'd1', topic: 'Phone prices', agent: 'desk plants' }, { id: 'd2', topic: 'The label', agent: 'Porch' }])
     desk.say(clip({ about: 'd2' }))
     await settled()
     expect(waits()).toEqual(['d2', 'd1'])
@@ -1002,29 +1002,29 @@ describe('what is heard right', () => {
     const { lines, plug } = deskOf()
     const pro = plug()
     pro.pro.begun()
-    pro.words = { text: 'Trouble music on block', behindMs: 450, isFinal: true, unsure: ['Trouble', 'block'] }
+    pro.words = { text: 'Trouble label on clock', behindMs: 450, isFinal: true, unsure: ['Trouble', 'clock'] }
     pro.control('pause')
     const known = pro.pro.ended()
     const told = lines.length
-    expect(lines.slice(-2)).toEqual([{ perhaps: { id: expect.any(String), text: 'Trouble music on block', unsure: ['Trouble', 'block'] } },
-      { heard: { id: expect.any(String), text: 'Trouble music on block', ms: 0, unsure: ['Trouble', 'block'] } }])
-    pro.pro.heard('Trouble music on block', 300, known, ['block'])
+    expect(lines.slice(-2)).toEqual([{ perhaps: { id: expect.any(String), text: 'Trouble label on clock', unsure: ['Trouble', 'clock'] } },
+      { heard: { id: expect.any(String), text: 'Trouble label on clock', ms: 0, unsure: ['Trouble', 'clock'] } }])
+    pro.pro.heard('Trouble label on clock', 300, known, ['clock'])
     expect(lines).toHaveLength(told)
-    pro.pro.heard('Keep the music.', 300, undefined, [])
-    expect(lines.at(-1)).toEqual({ heard: { id: expect.any(String), text: 'Keep the music.', ms: 300 } })
+    pro.pro.heard('Keep the label.', 300, undefined, [])
+    expect(lines.at(-1)).toEqual({ heard: { id: expect.any(String), text: 'Keep the label.', ms: 300 } })
   })
 
   it('nor is a word doubted that it was sure of once it had listened on', () => {
     const { lines, plug } = deskOf()
     const pro = plug()
     pro.pro.begun()
-    pro.words = { text: 'Keep the music', behindMs: 450, isFinal: false, unsure: ['music'] }
+    pro.words = { text: 'Keep the label', behindMs: 450, isFinal: false, unsure: ['label'] }
     pro.control('pause')
-    pro.words = { text: 'Keep the music.', behindMs: 450, isFinal: true, unsure: [] }
+    pro.words = { text: 'Keep the label.', behindMs: 450, isFinal: true, unsure: [] }
     pro.pro.listened()
     pro.pro.ended()
-    expect(lines.slice(-2)).toEqual([{ perhaps: { id: expect.any(String), text: 'Keep the music', unsure: ['music'] } },
-      { heard: { id: expect.any(String), text: 'Keep the music', ms: 0 } }])
+    expect(lines.slice(-2)).toEqual([{ perhaps: { id: expect.any(String), text: 'Keep the label', unsure: ['label'] } },
+      { heard: { id: expect.any(String), text: 'Keep the label', ms: 0 } }])
   })
 })
 

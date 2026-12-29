@@ -241,7 +241,7 @@ describe('VoiceStream: the words while they are still spoken', () => {
 
 describe('VoiceStream: the words to expect, and the words it doubts', () => {
   it('names the words before any audio, to a backend that says it takes them and to no other', async () => {
-    const terms = ['Camera prices', 'lamp arm']
+    const terms = ['Phone prices', 'desk plants']
     const { peer, push, heard, lines, stream } = await setup({ terms })
     const p = await peer()
     push(hum(1, 3000))
@@ -273,16 +273,16 @@ describe('VoiceStream: the words to expect, and the words it doubts', () => {
     const p = await peer()
     p.ready()
     push(hum(2, 3000))
-    p.say({ type: 'partial', text: 'Trouble music', final: true, start: 0, end: 1.25, unsure: ['Trouble', 7] })
-    p.say({ type: 'partial', text: 'on block', final: false, start: 1.3, end: 1.75, unsure: ['block'] })
+    p.say({ type: 'partial', text: 'Trouble label', final: true, start: 0, end: 1.25, unsure: ['Trouble', 7] })
+    p.say({ type: 'partial', text: 'on clock', final: false, start: 1.3, end: 1.75, unsure: ['clock'] })
     await heard(2)
-    expect([stream.soFar()!.unsure, stream.unsure()]).toEqual([['Trouble', 'block'], ['Trouble']])
+    expect([stream.soFar()!.unsure, stream.unsure()]).toEqual([['Trouble', 'clock'], ['Trouble']])
     p.ws.terminate()
     await vi.waitFor(() => expect(stream.counts().segments).toBe(0))
     const finished = stream.finish()
-    calls[0]!.resolve('on the block page', false, ['page'])
-    await expect(finished).resolves.toBe('Trouble music on the block page')
-    expect(stream.unsure()).toEqual(['Trouble', 'page'])
+    calls[0]!.resolve('on the clock face', false, ['face'])
+    await expect(finished).resolves.toBe('Trouble label on the clock face')
+    expect(stream.unsure()).toEqual(['Trouble', 'face'])
 
     const whole = await setup()
     const q = await whole.peer()
@@ -290,9 +290,9 @@ describe('VoiceStream: the words to expect, and the words it doubts', () => {
     whole.push(hum(1, 3000))
     const done = whole.stream.finish()
     await vi.waitFor(() => expect(q.types()).toContain('finalize'))
-    q.say({ type: 'done', text: 'the lamb arm', ms: 9, unsure: ['lamb'] })
-    await expect(done).resolves.toBe('the lamb arm')
-    expect(whole.stream.unsure()).toEqual(['lamb'])
+    q.say({ type: 'done', text: 'the desk plans', ms: 9, unsure: ['plans'] })
+    await expect(done).resolves.toBe('the desk plans')
+    expect(whole.stream.unsure()).toEqual(['plans'])
   })
 })
 

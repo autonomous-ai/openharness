@@ -229,10 +229,10 @@ describe('POST /api/voice/stt', () => {
   it('has Deepgram expect the words its header names, checked, and says which words it doubts; neither is in a log', async () => {
     const logged = (['debug', 'info', 'warn', 'error'] as const).map((level) => vi.spyOn(logger, level).mockImplementation(() => {}))
     onTestFinished(() => { for (const spy of logged) spy.mockRestore() })
-    transcribeWavWithDeepgram.mockResolvedValueOnce({ transcript: 'the lamb arm', unsure: ['lamb'] })
-    const res = await send(app, wav(3), 'user-1', 'audio/wav', { 'x-harness-voice-terms': Buffer.from(JSON.stringify(['lamp arm', 'a/b'])).toString('base64url') })
-    expect(res.json()).toEqual({ success: true, data: { transcript: 'the lamb arm', lang: 'en', fallback: false, unsure: ['lamb'] } })
-    expect(transcribeWavWithDeepgram).toHaveBeenLastCalledWith(expect.any(Buffer), 'audio/wav', 'en', 60_000, ['lamp arm'])
+    transcribeWavWithDeepgram.mockResolvedValueOnce({ transcript: 'the desk plans', unsure: ['plans'] })
+    const res = await send(app, wav(3), 'user-1', 'audio/wav', { 'x-harness-voice-terms': Buffer.from(JSON.stringify(['desk plants', 'a/b'])).toString('base64url') })
+    expect(res.json()).toEqual({ success: true, data: { transcript: 'the desk plans', lang: 'en', fallback: false, unsure: ['plans'] } })
+    expect(transcribeWavWithDeepgram).toHaveBeenLastCalledWith(expect.any(Buffer), 'audio/wav', 'en', 60_000, ['desk plants'])
     expect(JSON.stringify(logged.flatMap((spy) => spy.mock.calls))).not.toMatch(/lam[bp]/)
     // One that is no list of words asks as before.
     await send(app, wav(3), 'user-1', 'audio/wav', { 'x-harness-voice-terms': '%%%' })

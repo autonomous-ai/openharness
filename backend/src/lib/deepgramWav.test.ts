@@ -214,7 +214,7 @@ describe('transcribeWavWithDeepgram with the words to expect', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: unknown) => {
       urls.push(new URL(String(url)))
       const status = statuses.shift() ?? 200
-      return new Response(status === 200 ? JSON.stringify({ results: { channels: [{ alternatives: [{ transcript: 'the lamb arm', words: [{ word: 'lamb', punctuated_word: 'lamb', confidence: 0.4 }, { word: 'arm', confidence: 0.99 }] }] }] } })
+      return new Response(status === 200 ? JSON.stringify({ results: { channels: [{ alternatives: [{ transcript: 'the desk plans', words: [{ word: 'plans', punctuated_word: 'plans', confidence: 0.4 }, { word: 'arm', confidence: 0.99 }] }] }] } })
         : JSON.stringify({ err_msg: 'Keyterm limit exceeded.' }), { status })
     }))
   }
@@ -222,20 +222,20 @@ describe('transcribeWavWithDeepgram with the words to expect', () => {
 
   it('asks for each of them, kept out of Deepgram\'s usage records, and says which words it doubts', async () => {
     answers()
-    expect(await ask('en', ['Camera prices', 'C++'])).toEqual({ transcript: 'the lamb arm', unsure: ['lamb'] })
-    expect(urls[0].searchParams.getAll('keyterm')).toEqual(['Camera prices', 'C++'])
+    expect(await ask('en', ['Phone prices', 'C++'])).toEqual({ transcript: 'the desk plans', unsure: ['plans'] })
+    expect(urls[0].searchParams.getAll('keyterm')).toEqual(['Phone prices', 'C++'])
     expect(urls[0].searchParams.get('redact_usage')).toBe('true')
   })
 
   it('refused with them asks once more without: they cost no words', async () => {
     answers(400)
-    expect((await ask('en', ['Camera prices'])).transcript).toBe('the lamb arm')
-    expect(urls.map((url) => url.searchParams.getAll('keyterm'))).toEqual([['Camera prices'], []])
+    expect((await ask('en', ['Phone prices'])).transcript).toBe('the desk plans')
+    expect(urls.map((url) => url.searchParams.getAll('keyterm'))).toEqual([['Phone prices'], []])
     answers(400, 400)
-    await expect(ask('en', ['Camera prices'])).rejects.toMatchObject({ code: '400' })
+    await expect(ask('en', ['Phone prices'])).rejects.toMatchObject({ code: '400' })
     expect(urls).toHaveLength(2)
     // Nothing else is asked twice, nor a refusal that had none.
-    for (const [status, terms] of [[500, ['Camera prices']], [400, []]] as const) {
+    for (const [status, terms] of [[500, ['Phone prices']], [400, []]] as const) {
       answers(status)
       await expect(ask('en', [...terms])).rejects.toMatchObject({ code: String(status) })
       expect(urls).toHaveLength(1)
@@ -244,7 +244,7 @@ describe('transcribeWavWithDeepgram with the words to expect', () => {
 
   it('has none for Vietnamese, whose model takes none', async () => {
     answers()
-    await ask('vi', ['Giá máy ảnh'])
+    await ask('vi', ['Giá điện thoại'])
     expect([urls[0].searchParams.get('model'), urls[0].searchParams.getAll('keyterm')]).toEqual(['nova-2', []])
   })
 })

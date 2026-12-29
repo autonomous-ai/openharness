@@ -5,19 +5,19 @@ import { saidName, VOICE_TERMS_HEADER, VOICE_TERMS_MAX, voiceTerms } from './voi
 
 describe('the words a note is likely to hold', () => {
   it('are names as they are said, a short choice whole, and each once, the likeliest first', () => {
-    expect(voiceTerms(['Camera prices', 'Keep the music', 'Drop it', 'camera prices', 'chief-cable', 'dee@studio: ~/work/lamp-arm', 'Giá máy ảnh', 'Dee\'s Mac Studio']))
-      .toEqual(['Camera prices', 'Keep the music', 'Drop it', 'chief cable', 'lamp arm', 'Giá máy ảnh', "Dee's Mac Studio"])
+    expect(voiceTerms(['Phone prices', 'Keep the label', 'Drop it', 'phone prices', 'desk-check', 'kim@studio: ~/work/desk-plants', 'Giá điện thoại', 'Kim\'s Mac Studio']))
+      .toEqual(['Phone prices', 'Keep the label', 'Drop it', 'desk check', 'desk plants', 'Giá điện thoại', "Kim's Mac Studio"])
   })
 
   it('an agent\'s long title is what Chief calls it, never with a key in it', () => {
-    expect(['Find out why the lamps restart at night', 'feat/shop-checkout: fix the total of the cart', 'chief-cable', 'Use ghp_abcdefghijklmnopqrstuvwxyz0123456789 for the shop'].map(saidName))
-      .toEqual(['lamps restart at night', 'shop checkout fix', 'chief cable', ''])
+    expect(['Find out why the pumps restart at night', 'feat/shop-checkout: fix the total of the cart', 'desk-check', 'Use ghp_abcdefghijklmnopqrstuvwxyz0123456789 for the shop'].map(saidName))
+      .toEqual(['pumps restart at night', 'shop checkout fix', 'desk check', ''])
   })
 
   it('of a long choice are the words that say what it is about', () => {
-    expect(voiceTerms(['Keep the music on the block page until Friday, and tell them why'])).toEqual(['Keep', 'music', 'block', 'page', 'Friday'])
+    expect(voiceTerms(['Keep the label on the clock face until Friday, and tell them why'])).toEqual(['Keep', 'label', 'clock', 'face', 'Friday'])
     // Vietnamese is written a syllable at a time: three on end are one thing said.
-    expect(voiceTerms(['Giữ nhạc trên trang chủ cho đến thứ sáu'])).toEqual(['Giữ nhạc trên', 'trang chủ cho', 'đến thứ sáu'])
+    expect(voiceTerms(['Giữ nhãn trên trang chủ cho đến thứ sáu'])).toEqual(['Giữ nhãn trên', 'trang chủ cho', 'đến thứ sáu'])
   })
 
   it('hold no key, no path, no address and nothing nobody says', () => {
@@ -25,7 +25,7 @@ describe('the words a note is likely to hold', () => {
       'https://example.com/a?b=c', 'someone@example.com', '4f0c2f1e-7a3b-4c1d-9e2f-0a1b2c3d4e5f', '2026-12-29', '42', 'a', '', '   ']
     expect(voiceTerms(texts)).toEqual([])
     // Of a path, its last name is what is said.
-    expect(voiceTerms(['Fix /Users/dee/shop/src/login.ts', 'Mail someone@example.com today'])).toEqual(['Fix login', 'Mail today'])
+    expect(voiceTerms(['Fix /Users/kim/shop/src/login.ts', 'Mail someone@example.com today'])).toEqual(['Fix login', 'Mail today'])
   })
 
   it('are as many as help, and one longer than anybody says is none', () => {

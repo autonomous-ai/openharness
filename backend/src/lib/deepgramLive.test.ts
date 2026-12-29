@@ -87,11 +87,11 @@ describe('Deepgram live', () => {
 
     it('reach it once it is open, and are counted once it holds them', async () => {
       const { rec, live } = await opened()
-      live.expect(['Camera prices', 'lamp arm'])
+      live.expect(['Phone prices', 'desk plants'])
       await fake.until(() => configured().length === 1)
-      expect(fake.texts()).toEqual([{ type: 'Configure', keyterms: ['Camera prices', 'lamp arm'] }])
+      expect(fake.texts()).toEqual([{ type: 'Configure', keyterms: ['Phone prices', 'desk plants'] }])
       expect(live.expected).toBe(0)
-      says({ type: 'ConfigureSuccess', request_id: 'r', keyterms: ['Camera prices', 'lamp arm'] })
+      says({ type: 'ConfigureSuccess', request_id: 'r', keyterms: ['Phone prices', 'desk plants'] })
       fake.results({ text: 'now' })
       await rec.until('result')
       expect(live.expected).toBe(2)
@@ -134,13 +134,13 @@ describe('Deepgram live', () => {
     const { rec, live } = await opened()
     live.send(Buffer.alloc(64_000))
     const word = (punctuated: string, confidence: unknown) => ({ word: punctuated.toLowerCase(), punctuated_word: punctuated, confidence, start: 0, end: 0.5 })
-    fake.results({ text: 'Trouble music on block.', isFinal: true, duration: 1, words: [word('Trouble', 0.41), word('music', 0.98), word('on', 0.65), word('block.', 0.3)] })
+    fake.results({ text: 'Trouble label on clock.', isFinal: true, duration: 1, words: [word('Trouble', 0.41), word('label', 0.98), word('on', 0.65), word('clock.', 0.3)] })
     fake.results({ text: 'Yes, keep it.', isFinal: true, start: 1, duration: 0.5, words: [word('Yes,', 0.99), word('keep', 0.97), word('it.', undefined)] })
     await rec.until('result', 2)
-    expect(rec.of('result').map(({ result }) => result.unsure)).toEqual([['Trouble', 'block'], undefined])
+    expect(rec.of('result').map(({ result }) => result.unsure)).toEqual([['Trouble', 'clock'], undefined])
     live.finalize()
-    fake.results({ text: 'Lamp', isFinal: true, fromFinalize: true, start: 1.5, duration: 0.5, words: [{ word: 'lamp', confidence: 0.2 }] })
-    expect((await rec.until('done')).done).toMatchObject({ text: 'Trouble music on block. Yes, keep it. Lamp', unsure: ['Trouble', 'block', 'lamp'] })
+    fake.results({ text: 'Plants', isFinal: true, fromFinalize: true, start: 1.5, duration: 0.5, words: [{ word: 'plants', confidence: 0.2 }] })
+    expect((await rec.until('done')).done).toMatchObject({ text: 'Trouble label on clock. Yes, keep it. Plants', unsure: ['Trouble', 'clock', 'plants'] })
   })
 
   it('sends KeepAlive every 5 s until the first audio, and none after', async () => {

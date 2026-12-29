@@ -297,23 +297,23 @@ describe('the relay', () => {
 
   it('gives Deepgram the words to expect before any audio, checked, and says how many in its line, never which', async () => {
     const daemon = await ready()
-    daemon.text({ type: 'terms', terms: ['Camera prices', 'src/secret.ts', 7, 'lamp arm'] })
+    daemon.text({ type: 'terms', terms: ['Phone prices', 'src/secret.ts', 7, 'desk plants'] })
     await fake.until(() => fake.texts().length === 1)
-    expect(fake.texts()).toEqual([{ type: 'Configure', keyterms: ['Camera prices', 'lamp arm'] }])
-    fake.peer!.send(JSON.stringify({ type: 'ConfigureSuccess', request_id: 'r', keyterms: ['Camera prices', 'lamp arm'] }))
+    expect(fake.texts()).toEqual([{ type: 'Configure', keyterms: ['Phone prices', 'desk plants'] }])
+    fake.peer!.send(JSON.stringify({ type: 'ConfigureSuccess', request_id: 'r', keyterms: ['Phone prices', 'desk plants'] }))
     await speakMs(daemon, 1_000)
     // Too late, or none that is one: the stream goes on as it is.
     daemon.text({ type: 'terms', terms: ['late'] })
     daemon.text({ type: 'terms' })
-    fake.results({ text: 'the lamb arm', isFinal: true, words: [{ word: 'lamb', confidence: 0.4, start: 0.2, end: 0.5 }] })
-    expect(await daemon.frame('partial')).toMatchObject({ text: 'the lamb arm', unsure: ['lamb'] })
+    fake.results({ text: 'the desk plans', isFinal: true, words: [{ word: 'plans', confidence: 0.4, start: 0.2, end: 0.5 }] })
+    expect(await daemon.frame('partial')).toMatchObject({ text: 'the desk plans', unsure: ['plans'] })
     daemon.text({ type: 'finalize' })
     await fake.until(() => fake.texts().length === 2)
     fake.results({ text: '', isFinal: true, fromFinalize: true })
-    expect(await daemon.frame('done')).toMatchObject({ text: 'the lamb arm', unsure: ['lamb'] })
+    expect(await daemon.frame('done')).toMatchObject({ text: 'the desk plans', unsure: ['plans'] })
     await vi.waitFor(() => expect(streamLines()).toHaveLength(1))
     expect(streamLines()[0]).toMatchObject({ terms: 2, unsure: 1, outcome: 'done' })
-    for (const word of ['Camera', 'lamp', 'lamb', 'secret', 'late']) expect(JSON.stringify(allLogged())).not.toContain(word)
+    for (const word of ['Phone', 'plants', 'plans', 'secret', 'late']) expect(JSON.stringify(allLogged())).not.toContain(word)
   })
 
   it('asks Deepgram nothing for a list with no word in it', async () => {

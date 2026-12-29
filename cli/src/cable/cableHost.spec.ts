@@ -526,32 +526,32 @@ function onTab(host: DaemonCableHost, agentIds: string[], id = 't1'): void {
   host.setDesk(agentIds)
 }
 
-// "Trouble music on block." went to an agent as an answer: the recognizer was told none of their words (2026-12-29).
+// The recognizer was told none of the person's own words, and what it made of an answer went to an agent as one (2026-12-29).
 describe('DaemonCableHost.voiceTerms', () => {
-  const names: Record<string, string> = { h1: 'feat/shop-checkout: fix the total', h2: 'Lamp arm', h3: 'src/api/login.ts', h4: 'Camera study', h5: 'export KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123' }
+  const names: Record<string, string> = { h1: 'feat/shop-checkout: fix the total', h2: 'Desk plants', h3: 'src/api/login.ts', h4: 'Garden image', h5: 'export KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123' }
   const hostWith = (chief?: Partial<ChiefDesk>) => {
     const listed = Object.keys(names).map((agentId) => ({ agentId, engine: 'claude', active: true, terminalAvailable: true, registeredAt: 1 }))
     const host = new DaemonCableHost(wiring({ sessions: () => listed as unknown as RegisteredSession[], displayName: ({ agentId }) => names[agentId]!, ...(chief && { chief: chief as ChiefDesk }) }))
-    host.setSwarms({ active: 't1', swarms: [{ id: 't1', name: 'Shop', agentIds: ['h1', 'h3', 'h5'], panes: 3 }, { id: 't2', name: 'Lamps', agentIds: ['h2', 'gone'], panes: 2 }], tiles: [] })
+    host.setSwarms({ active: 't1', swarms: [{ id: 't1', name: 'Shop', agentIds: ['h1', 'h3', 'h5'], panes: 3 }, { id: 't2', name: 'Plants', agentIds: ['h2', 'gone'], panes: 2 }], tiles: [] })
     return host
   }
 
   it('to Chief: what waits, with the options of what they talk about, whom they talk about, the tab in front, the computers, and the other options last', () => {
-    const waits: ChiefRow[] = [{ id: 'd2', topic: 'The music', agent: 'site', options: ['Keep the music', 'Drop it'] }, { id: 'd1', topic: 'Camera prices', agent: 'lamp arm', options: ['Take them'] }, { id: 'd3', topic: 'A key', agent: 'site' }]
+    const waits: ChiefRow[] = [{ id: 'd2', topic: 'The label', agent: 'Porch', options: ['Keep the label', 'Drop it'] }, { id: 'd1', topic: 'Phone prices', agent: 'desk plants', options: ['Take them'] }, { id: 'd3', topic: 'A key', agent: 'Porch' }]
     expect(hostWith({ waits, order: ['h4', 'h2'] }).voiceTerms(CHIEF)).toEqual(
-      ['The music', 'site', 'Keep the music', 'Drop it', 'Camera prices', 'lamp arm', 'A key', 'Camera study', 'shop checkout fix', 'login', 'Shop', 'MacbookPro', 'Take them'])
+      ['The label', 'Porch', 'Keep the label', 'Drop it', 'Phone prices', 'desk plants', 'A key', 'Garden image', 'shop checkout fix', 'login', 'Shop', 'MacbookPro', 'Take them'])
     expect(hostWith({ waits: [], order: [] }).voiceTerms(CHIEF)).toEqual(['shop checkout fix', 'login', 'Shop', 'MacbookPro'])
   })
 
   it('to an agent its own name and its tab\'s, and to whomever the words turn out to be for, the tab in front', () => {
     const host = hostWith()
-    expect(host.voiceTerms('h2')).toEqual(['Lamp arm', 'Lamps'])
+    expect(host.voiceTerms('h2')).toEqual(['Desk plants', 'Plants'])
     expect(host.voiceTerms('h3')).toEqual(['login', 'shop checkout fix', 'Shop'])
-    expect(host.voiceTerms('h4')).toEqual(['Camera study'])
+    expect(host.voiceTerms('h4')).toEqual(['Garden image'])
     expect(host.voiceTerms()).toEqual(['shop checkout fix', 'login', 'Shop'])
     host.setSwarms(null)
     expect(host.voiceTerms()).toEqual([])
-    expect(host.voiceTerms('h2')).toEqual(['Lamp arm'])
+    expect(host.voiceTerms('h2')).toEqual(['Desk plants'])
   })
 })
 

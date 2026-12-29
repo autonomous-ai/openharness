@@ -128,15 +128,15 @@ describe('cabled voice transcription', () => {
 
   it('names the words to expect in a header, and reads which words are doubted; none of either is in a log', async () => {
     const { host, fetchMock, log } = setup()
-    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ success: true, data: { transcript: 'the lamb arm', fallback: false, unsure: ['lamb', 7] } }),
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ success: true, data: { transcript: 'the desk plans', fallback: false, unsure: ['plans', 7] } }),
       { headers: { 'content-type': 'application/json' } }))
-    await expect(host.transcribe(pcm, 16000, 'en', undefined, { terms: ['Giá máy ảnh', 'lamp arm'] })).resolves.toEqual({ transcript: 'the lamb arm', fallback: false, unsure: ['lamb'] })
+    await expect(host.transcribe(pcm, 16000, 'en', undefined, { terms: ['Giá điện thoại', 'desk plants'] })).resolves.toEqual({ transcript: 'the desk plans', fallback: false, unsure: ['plans'] })
     const { 'x-harness-voice-terms': header } = fetchMock.mock.calls[0]![1]?.headers as Record<string, string>
-    expect(JSON.parse(Buffer.from(header!, 'base64url').toString('utf8'))).toEqual(['Giá máy ảnh', 'lamp arm'])
+    expect(JSON.parse(Buffer.from(header!, 'base64url').toString('utf8'))).toEqual(['Giá điện thoại', 'desk plants'])
     // Another transcriber takes none, so it is told none.
-    await host.transcribe(pcm, 16000, 'en', undefined, { fallback: true, terms: ['lamp arm'] })
+    await host.transcribe(pcm, 16000, 'en', undefined, { fallback: true, terms: ['desk plants'] })
     expect(fetchMock.mock.calls[1]![1]?.headers).not.toHaveProperty('x-harness-voice-terms')
-    expect(JSON.stringify(log.mock.calls)).not.toMatch(/lam[bp]|ảnh/)
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/plan|thoại/)
   })
 
   it('hands the abort signal to the post and to the 401 retry', async () => {

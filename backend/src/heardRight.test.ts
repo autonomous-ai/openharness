@@ -54,30 +54,30 @@ const level = (samples: Int16Array): number => Math.sqrt(samples.reduce((sum, on
 
 describe('heard right', () => {
   it('hears the same sound twice, without the words and with them, and says what each made wrong and doubted', async () => {
-    answers = { without: [['Trouble', 0.4], ['music', 0.9], ['on', 0.9], ['block.', 0.5]], with: [['Keep', 0.9], ['the', 0.9], ['music', 0.6], ['on', 0.9], ['the', 0.9], ['block', 0.9], ['page.', 0.9]] }
-    writeFileSync(join(folder, 'sentences.txt'), 'Keep the music on the block page.\n')
-    writeFileSync(join(folder, 'terms.txt'), 'block page\nKeep the music\nMoss\n')
+    answers = { without: [['Trouble', 0.4], ['label', 0.9], ['on', 0.9], ['clock.', 0.5]], with: [['Keep', 0.9], ['the', 0.9], ['label', 0.6], ['on', 0.9], ['the', 0.9], ['clock', 0.9], ['face.', 0.9]] }
+    writeFileSync(join(folder, 'sentences.txt'), 'Keep the label on the clock face.\n')
+    writeFileSync(join(folder, 'terms.txt'), 'clock face\nKeep the label\nKettle\n')
     writeFileSync(join(folder, '01-anna.wav'), wav(tone(200)))
     writeFileSync(join(folder, '1-bert.wav'), wav(tone(200, 300)))
     writeFileSync(join(folder, 'loud.wav'), wav(tone(200), 44_100))
     const lines: string[] = []
     expect(await measure(folder, { apiKey: 'key', lang: 'en', snr: 10, url, chunkMs: 0 }, (line) => lines.push(line))).toBe(true)
     expect(streams).toHaveLength(4)
-    expect(streams.filter(({ terms }) => terms.length > 0).map(({ terms }) => terms)).toEqual([['block page', 'Keep the music', 'Moss'], ['block page', 'Keep the music', 'Moss']])
+    expect(streams.filter(({ terms }) => terms.length > 0).map(({ terms }) => terms)).toEqual([['clock face', 'Keep the label', 'Kettle'], ['clock face', 'Keep the label', 'Kettle']])
     // Each sound went out once without them and once with them.
     expect(new Set(streams.map(({ pcm }) => pcm.toString('base64'))).size).toBe(2)
     expect(lines).toEqual([
       'loud.wav is no 16 kHz mono WAV of 16 bits: left out.',
       '',
       '01-anna.wav',
-      '  said     Keep the music on the block page.',
-      '  without  Trouble music on block.  · doubts Trouble, block',
-      '  with     Keep the music on the block page.  · doubts music',
+      '  said     Keep the label on the clock face.',
+      '  without  Trouble label on clock.  · doubts Trouble, clock',
+      '  with     Keep the label on the clock face.  · doubts label',
       '',
       '1-bert.wav',
-      '  said     Keep the music on the block page.',
-      '  without  Trouble music on block.  · doubts Trouble, block',
-      '  with     Keep the music on the block page.  · doubts music',
+      '  said     Keep the label on the clock face.',
+      '  without  Trouble label on clock.  · doubts Trouble, clock',
+      '  with     Keep the label on the clock face.  · doubts label',
       '',
       '2 recordings, en, an office 10 dB under the voice, 3 terms',
       '         words wrong   terms missed   terms nobody said   of the wrong ones, doubted   of the right ones, doubted',
@@ -96,9 +96,9 @@ describe('heard right', () => {
   })
 
   it('counts the words said that came out otherwise, or not at all, and one that nobody said', () => {
-    expect(compared('Keep the music on.', 'keep THE Music, on')).toEqual({ words: 4, errors: 0, wrong: [], heard: ['keep', 'the', 'music', 'on'] })
-    expect(compared('Tell lamp arm to wait', 'Tell lamb arm wait now')).toEqual({ words: 5, errors: 3, wrong: [1, 4], heard: ['tell', 'lamb', 'arm', 'wait', 'now'] })
-    expect(compared('Giữ nhạc', '')).toEqual({ words: 2, errors: 2, wrong: [], heard: [] })
+    expect(compared('Keep the label on.', 'keep THE Label, on')).toEqual({ words: 4, errors: 0, wrong: [], heard: ['keep', 'the', 'label', 'on'] })
+    expect(compared('Tell desk plants to wait', 'Tell desk plans wait now')).toEqual({ words: 5, errors: 3, wrong: [2, 4], heard: ['tell', 'desk', 'plans', 'wait', 'now'] })
+    expect(compared('Giữ nhãn', '')).toEqual({ words: 2, errors: 2, wrong: [], heard: [] })
   })
 
   it('puts an office as far under the voice as it is told, the same one each time', () => {

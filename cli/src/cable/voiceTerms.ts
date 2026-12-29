@@ -1,7 +1,7 @@
 /**
  * The words a note is likely to hold, for the recognizer that makes it out: what a person says is mostly the names of their
- * agents and the words of what waits, and it was told none of them ("Trouble music on block." went to an agent as an answer,
- * 2026-12-29). They go with the sound to the speech service, and from there to the recognizer
+ * agents and the words of what waits, and it was told none of them, so that what it made of an answer went to an agent as one
+ * (2026-12-29). They go with the sound to the speech service, and from there to the recognizer
  * (devices/harness-pro/docs/chief.md, "Heard right"), so nothing is among them that is not said aloud: no key, by the filter
  * that keeps keys out of what Chief remembers, no path, no address, no id.
  */

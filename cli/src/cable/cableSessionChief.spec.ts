@@ -375,19 +375,19 @@ describe('what the person says to Chief', () => {
 
 describe('the words a note is likely to hold', () => {
   it('go with it, to Chief or to an agent, and the ones doubted come back to Chief', async () => {
-    const voiceTerms = vi.fn((to?: string) => to === '@chief' ? ['Camera prices'] : ['lamp arm'])
+    const voiceTerms = vi.fn((to?: string) => to === '@chief' ? ['Phone prices'] : ['desk plants'])
     const transcribe = vi.fn(async (_pcm: Buffer, _rate: number, _lang: string, _signal?: AbortSignal, _options?: TranscribeOptions): Promise<Transcription> =>
-      ({ transcript: 'Trouble music on block.', fallback: false, unsure: ['Trouble', 'block'] }))
+      ({ transcript: 'Trouble label on clock.', fallback: false, unsure: ['Trouble', 'clock'] }))
     const { greet, host, lines, logged, note, notes } = await plugged({ voiceTerms, transcribe } as Partial<CableHost>)
     await greet()
     note()
     await vi.waitFor(() => expect(notes()).toHaveLength(1))
-    expect(lines.find((line) => 'heard' in line)).toEqual({ heard: { id: expect.any(String), text: 'Trouble music on block.', ms: expect.any(Number), unsure: ['Trouble', 'block'] } })
+    expect(lines.find((line) => 'heard' in line)).toEqual({ heard: { id: expect.any(String), text: 'Trouble label on clock.', ms: expect.any(Number), unsure: ['Trouble', 'clock'] } })
     note(undefined, { agentId: 'a1' })
     await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledOnce())
     expect(voiceTerms.mock.calls).toEqual([['@chief'], ['a1']])
-    expect(transcribe.mock.calls.map(([, , , , options]) => options)).toEqual([{ terms: ['Camera prices'] }, { terms: ['lamp arm'] }])
-    expect(logged.join('\n')).not.toMatch(/Camera|lamp|block/)
+    expect(transcribe.mock.calls.map(([, , , , options]) => options)).toEqual([{ terms: ['Phone prices'] }, { terms: ['desk plants'] }])
+    expect(logged.join('\n')).not.toMatch(/Phone|plants|clock/)
   })
 
   it('are none of what an answer asked for once more by another transcriber doubts', async () => {
