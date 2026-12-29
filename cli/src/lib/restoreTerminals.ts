@@ -15,7 +15,7 @@ import type { AgentEngine } from '../engines/types.js'
 import { lookupPaneEngineProcess, resolvePaneEngineProcess } from './paneEngineProcess.js'
 import { codeOrLength } from './log.js'
 import { paneServers } from './paneServers.js'
-import { restoreRuntimeOf, terminalSurvey, type RestoreAgentsDeps, type SurveyListing } from './restoreAgents.js'
+import { restoreRuntimeOf, terminalSurvey, type RestoreAgentsDeps, type RestoreLaunch, type SurveyListing } from './restoreAgents.js'
 import { canRestart, type RestartableBackend, type TerminalBackend } from './terminalBackend.js'
 import { terminalRuntimeLabel } from './terminalRuntime.js'
 import type { TerminalRuntimeRef } from './terminalTypes.js'
@@ -71,6 +71,9 @@ export function restoreTerminals(options: RestoreTerminalsOptions): RestoreTermi
     const instead = options.newPanesOn?.(own)
     return instead && canRestart(instead) ? instead : own
   }
+  /** The launch's variables over those its pane adds on Windows, as a new agent's (createAgentPane.ts). */
+  const paneEnv = ({ env, paneLaunch }: Pick<RestoreLaunch, 'env' | 'paneLaunch'>) =>
+    env || paneLaunch?.env ? { env: { ...paneLaunch?.env, ...env } } : {}
   return {
     restorable,
     survey,
@@ -83,8 +86,8 @@ export function restoreTerminals(options: RestoreTerminalsOptions): RestoreTermi
         label: options.label(entry.engine),
         command: launch.argv,
         ...control,
-        ...(launch.env ? { env: launch.env } : {}),
         ...launch.paneLaunch,
+        ...paneEnv(launch),
       })
       if (created.state !== 'succeeded') return { ok: false, reason: created.reason }
       paneServers.made(entry.agentId, created.runtime, created.server)
@@ -97,8 +100,8 @@ export function restoreTerminals(options: RestoreTerminalsOptions): RestoreTermi
         ...control,
         ...(server ? { server } : {}),
         cwd: options.cwd,
-        ...(launch.env ? { env: launch.env } : {}),
         ...launch.paneLaunch,
+        ...paneEnv(launch),
       })
       // As the core starts no pass has named the server of a pane older than it: the respawn did, and proved the pane.
       if (result.state === 'succeeded' && !server) paneServers.made(agentId, runtime, result.server)
