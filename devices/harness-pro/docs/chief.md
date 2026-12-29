@@ -242,6 +242,13 @@ Chief to devices:
   day before that, of every conversation it had: those come as a change marked `older`, with lower numbers, and are no news.
   A message's time is when it was heard, or, of one from before that, near it: a history has no times, so it is spread
   between what the search index knows, half of them within 42 s of the truth.
+- **Whose words a prompt is** (`listen/authors.ts`, `listen/again.ts`). What Harness or an engine marks as another's is never
+  the person's. A timer's and a script's have no mark in what a computer gives of a conversation, and count as theirs to every
+  part of Chief unless Listen finds out: by the call that set the timer, or because nobody types the same 80 letters three
+  times in a day. So prompts to one agent that begin with the same 80 letters, but for the numbers in them, are a program's
+  from the third in a day on, the earlier ones with them, and each one that begins so after that; shorter ones, from 40
+  letters on, where they come by the clock. Whether they are there and when they last wrote to an agent is put right with it.
+  What Chief hands over for them ("That is my answer to …") is theirs however often it comes.
 - **Presence** (no model, `listen/presence.ts`). They are there for ten minutes after the last thing they did: wrote to an
   agent on any of their computers, spoke to Chief, touched a Pro, unlocked this computer; and not while it is locked. Back
   is there again after ten minutes with none of that at any of their computers: who unlocks this one and was at another all
@@ -501,7 +508,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 
 | Record | Made | Size | Removed |
 |---|---|---|---|
-| `events/<machine>/<agent>.jsonl`: each message, with its number and time | as an agent or the person writes | about 7 MB a day for 50 busy agents | 30 days, and the oldest first past 1 GB; an agent's file when the agent is purged |
+| `events/<machine>/<agent>.jsonl`: each message, with its number and time | as an agent or the person writes; written anew where a prompt turns out to be a program's | about 7 MB a day for 50 busy agents | 30 days, and the oldest first past 1 GB; an agent's file when the agent is purged |
 | `state.json`: computers and agents, no model involved | on each change | under 100 KB | replaced |
 | `page.md`: what matters now, a time on every line; of each project what is said in passing | by Think | 8 KB, and what is said in passing | replaced; a line after three days |
 | `read.json`: the last message of each agent that Think was told | after each time | under 100 KB | replaced |

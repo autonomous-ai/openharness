@@ -13,13 +13,17 @@ const LOOK_MS = 60_000
  *  now. */
 const JUST_NOW_MS = 60_000
 
-/** What of it outlives a restart. */
-export interface Seen { there: boolean; since: number; seenAt: number; wentAt?: number }
+/** What of it outlives a restart. `didAt`: the last thing they did that was no word to an agent. */
+export interface Seen { there: boolean; since: number; seenAt: number; wentAt?: number; didAt?: number }
 
 export interface PresenceWatch {
   now(): Presence
-  /** They did something: now, or [at] a time that is only read of now. */
-  seen(at?: number): void
+  /** They did something at a Pro. */
+  seen(): void
+  /** They last wrote to an agent at [at], which is only read of now. */
+  wrote(at: number): void
+  /** What was taken for their word to an agent at [was] was a program's: they last wrote at [at], 0 for never. */
+  tookBack(was: number, at: number): void
   locked(isLocked: boolean): void
   known(): Seen
   close(): void
@@ -29,7 +33,7 @@ const iso = (at: number): string => (at ? new Date(at).toISOString() : '')
 
 /** [changed] is told as they come and as they go. */
 export function openPresence(changed: (presence: Presence) => void, before?: Seen, clock: () => number = Date.now): PresenceWatch {
-  let { there, since, seenAt, wentAt }: Seen = before ?? { there: false, since: 0, seenAt: 0 }
+  let { there, since, seenAt, wentAt, didAt = 0 }: Seen = before ?? { there: false, since: 0, seenAt: 0 }
   /** Null until the devices have said. */
   let isLocked: boolean | null = null
   let timer: NodeJS.Timeout | undefined
@@ -59,27 +63,36 @@ export function openPresence(changed: (presence: Presence) => void, before?: See
   }
   look()
   isTold = true
+  const wrote = (at: number): void => {
+    look()
+    const lastAt = seenAt
+    if (!isTold || Math.min(at, clock()) <= lastAt) return
+    seenAt = at
+    look(lastAt)
+  }
 
   return {
     // By the clock, whatever the timer did.
     now: () => { look(); return known() },
-    seen(at = clock()) {
+    seen() { didAt = clock(); wrote(didAt) },
+    wrote,
+    tookBack(was, at) {
+      // They did something else since.
+      if (!isTold || seenAt > was) return
+      seenAt = Math.max(at, didAt)
+      if (!there && !isLocked) since = seenAt
       look()
-      const lastAt = seenAt
-      if (!isTold || Math.min(at, clock()) <= lastAt) return
-      seenAt = at
-      look(lastAt)
     },
     locked(locked) {
       look()
       const lastAt = seenAt
       if (!isTold || locked === isLocked) return
       // Unlocked is something they did; that it is not locked, as the devices are first heard, is none.
-      if (isLocked && !locked) seenAt = clock()
+      if (isLocked && !locked) seenAt = didAt = clock()
       isLocked = locked
       look(lastAt)
     },
-    known: () => ({ there, since, seenAt, ...(wentAt ? { wentAt } : {}) }),
+    known: () => ({ there, since, seenAt, ...(wentAt ? { wentAt } : {}), ...(didAt ? { didAt } : {}) }),
     close() { clearTimeout(timer); isTold = false; isClosed = true },
   }
 }

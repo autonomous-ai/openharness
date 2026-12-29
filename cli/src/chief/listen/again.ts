@@ -1,0 +1,49 @@
+/**
+ * Words that come again and again. What a daemon gives of a conversation says of no prompt who wrote it: a timer's and a
+ * script's stand there as their agent's person wrote them, though the engine's own file marks a timer's. So their words
+ * tell: nobody types the same 80 letters three times in a day. On one computer (2026-12-29) 1,722 of the 1,814 prompts of
+ * two weeks that were typed in were a script's; all of them began alike three times in a day, though only 362 were the same
+ * to their end, and of 6,174 prompts in 39 days none of the person's own did.
+ */
+
+/** So much of its beginning tells a text by, and so long a text nobody types three times in a day. */
+const LONG = 80
+/** One as long as this may be a timer's too, but only when it comes by the clock: a person gives an order again. */
+const SHORT = 40
+const TIMES = 3
+const DAY_MS = 86_400_000
+/** By the clock: as far apart each time but for so much. A timer may write more than once at one moment. */
+const APART = 0.1
+const MOMENT_MS = 5_000
+/** Where a beginning is looked for, with the numbers in it. */
+const LOOKED_THROUGH = 600
+const NUMBERS = /[\w.,:;/+%$€#@-]*\d[\w.,:;/+%$€#@-]*(?: [\w.,:;/+%$€#@-]*\d[\w.,:;/+%$€#@-]*)*/g
+/** What Chief gives an agent for them (brain/deliver.ts): the same answer to the same question, as often as they give it. */
+const ALOUD = /\n\n(?:That is my answer to|What I said aloud to Chief:) "/
+
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+/** What a prompt is known by when it comes again: how it begins, but for its numbers, as a script has others each time.
+ *  Nothing for one that is too short to tell by, or that is theirs beyond doubt. */
+export function beginningOf(text: string): string {
+  if (ALOUD.test(text)) return ''
+  const beginning = oneLine(text.slice(0, LOOKED_THROUGH)).replace(NUMBERS, '#').slice(0, LONG).trim()
+  return beginning.length < SHORT ? '' : beginning
+}
+
+/** Whether prompts that begin like [text], and came to one agent at [times], are a program's. */
+export function comesByItself(text: string, times: readonly number[]): boolean {
+  const all = [...times].sort((a, b) => a - b)
+  return (oneLine(text).length >= LONG && all.some((time, i) => time - all[i - TIMES + 1] <= DAY_MS)) || isRegular(all)
+}
+
+/** Whether the last of [times], the first first, are even. */
+function isRegular(times: readonly number[]): boolean {
+  const last = times.filter((time, i) => !i || time - times[i - 1] > MOMENT_MS).slice(-(TIMES + 1)), gaps = last.slice(1).map((time, i) => time - last[i])
+  if (gaps.length < TIMES - 1) return false
+  const middle = [...gaps].sort((a, b) => a - b)[gaps.length >> 1]
+  return gaps.every((gap) => Math.abs(gap - middle) <= middle * APART)
+}
+
+/** The longest word of [beginning] that is in each text that begins so, to find their lines by. */
+export const wordOf = (beginning: string): string => beginning.split(' ').filter((word) => !word.includes('#')).reduce((a, b) => (b.length > a.length ? b : a), '')

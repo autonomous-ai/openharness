@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -695,6 +695,10 @@ describe('never another account\'s', () => {
   })
 })
 
+/** A timer's prompt, and a script's: that has other numbers in it each time, and now and then more words behind. */
+const TIMER = 'Look at the open pull requests of the shop, say which of them is stuck and why, and ask whoever holds it what is missing.'
+const watch = (i: number): string => `Watch of ${9 + i}:${10 + i}: ${i * 3 + 1} of ${40 + i} steps are done and ${i} failed. Look at those that failed, mend what you can, and write down the rest.${i % 2 ? ' The last one was slow.' : ''}`
+
 describe('who wrote it', () => {
   it('takes a schedule\'s prompt for a program\'s, whenever the call that set it was made', async () => {
     const agent = here.agent('api')
@@ -736,6 +740,83 @@ describe('who wrote it', () => {
       expect(there(agent).at(-2)).toBe(`person: ${order}`)
     }
     expect(reader!.agent(agent.id)!.answered).toBe((await reader!.read(agent.id)).at(-2)!.n)
+  })
+
+  it.each([['a timer', () => TIMER], ['a script', watch]] as const)('takes the long words of %s for a program\'s from the third time in a day on, and the earlier ones with them', async (_, words) => {
+    const agent = here.agent('shop')
+    here.turn(agent, 'Keep the shop running.', 'I do.')
+    await open()
+    const theirs = structuredClone(reader!.agent(agent.id)!)
+    // It writes when it can, not by the clock: its agent was busy.
+    for (const [i, minutes] of [40, 30, 47, 12].entries()) {
+      here.now += minutes * 60_000
+      here.turn(agent, words(i), `Round ${i}.`)
+      await until(() => expect(there(agent).at(-1)).toBe(`agent: Round ${i}.`))
+    }
+    expect(file('here', agent.id).map(({ from, program }) => [from, program])).toEqual([['person', undefined], ['agent', undefined], ...[0, 1, 2, 3].flatMap(() => [['other', true], ['agent', undefined]])])
+    expect(reader!.agent(agent.id)).toMatchObject({ person: theirs.person, answered: theirs.answered, personAt: theirs.personAt })
+  })
+
+  it('knows them by its computer\'s index as it reads an agent for the first time', async () => {
+    const agent = here.agent('shop')
+    here.turn(agent, 'Keep the shop running.', 'I do.')
+    for (const [i, minutes] of [40, 30, 47, 12].entries()) { here.now += minutes * 60_000; here.turn(agent, watch(i), `Round ${i}.`) }
+    await open()
+    // Before the day behind its last turn is read too.
+    expect(there(agent).at(-2)).toBe(`other: ${watch(3)}`)
+    await until(() => expect(there(agent).map((line) => line.split(':')[0])).toEqual(['person', 'agent', 'other', 'agent', 'other', 'agent', 'other', 'agent', 'other', 'agent']))
+    expect(reader!.agent(agent.id)!.personAt).toBe(file('here', agent.id)[0].at)
+  })
+
+  it('takes each of the rows that a timer writes at one moment for its', async () => {
+    const agent = here.agent('shop')
+    here.turn(agent, 'Keep the shop running.', 'I do.')
+    await open()
+    for (const [i, minutes] of [40, 30].entries()) { here.now += minutes * 60_000; here.turn(agent, TIMER, `Round ${i}.`); await until(() => expect(there(agent).at(-1)).toBe(`agent: Round ${i}.`)) }
+    here.now += 55 * 60_000
+    here.scheduled(agent, TIMER)
+    here.scheduled(agent, TIMER)
+    here.push(agent, 'user_message')
+    await until(() => expect(there(agent)).toHaveLength(8))
+    // The third is read by itself.
+    here.scheduled(agent, TIMER)
+    here.say(agent, 'Round 2.')
+    here.push(agent, 'turn_ended')
+    await until(() => expect(there(agent).at(-1)).toBe('agent: Round 2.'))
+    expect(there(agent).filter((line) => line.startsWith('person'))).toEqual(['person: Keep the shop running.'])
+  })
+
+  it('leaves them what is theirs: short words as often as they like, a long text for three agents, and the same answer through Chief', async () => {
+    const agents = ['shop', 'menu', 'photos'].map((name) => here.agent(name)), [shop] = agents
+    for (const agent of agents) here.turn(agent, 'Please use the photo from the launch on the first page, keep the old one in the folder beside it, and tell me once it is live.', 'It is live.')
+    await open()
+    const answer = 'Put them up today\n\nThat is my answer to "Put them up today, or wait for the two photos from the launch and do it on Monday?" What I said aloud to Chief: "today"'
+    for (const [i, words] of ['ok', 'go on', 'yes', answer, 'ok', 'go on', 'yes', answer, 'ok', 'go on', 'yes', answer].entries()) {
+      here.now += 20 * 60_000
+      here.turn(shop, words, `Did ${i}.`)
+      await until(() => expect(there(shop).at(-1)).toBe(`agent: Did ${i}.`))
+    }
+    for (const agent of agents) expect(file('here', agent.id).filter(({ from }) => from === 'other')).toEqual([])
+    expect(reader!.agent(shop.id)!.person).toBe(file('here', shop.id).at(-2)!.n)
+  })
+
+  it('puts right at a start what a Chief of before kept as theirs, with nothing read anew', async () => {
+    const agent = here.agent('shop'), stateFile = join(folder, 'state.json')
+    here.turn(agent, 'Keep the shop running.', 'I do.')
+    await open()
+    const theirs = structuredClone(reader!.agent(agent.id)!)
+    await reader!.close()
+    const time = (i: number): string => new Date(here.now + (i + 1) * 20 * 60_000).toISOString()
+    const lines = new Kept(folder).append('here', agent.id, [0, 1, 2].flatMap((i) => [{ at: time(i), from: 'person' as const, text: watch(i) }, { at: time(i), from: 'agent' as const, text: `Round ${i}.` }]))
+    const state = JSON.parse(readFileSync(stateFile, 'utf8')), last = lines.at(-2)!, seenAt = Date.parse(last.at)
+    Object.assign(state.agents[0], { last: last.n + 1, person: last.n, answered: last.n, personAt: last.at })
+    writeFileSync(stateFile, JSON.stringify({ ...state, person: { there: true, since: seenAt, seenAt, wentAt: Date.parse(theirs.personAt) } }))
+    here.now = seenAt + 60_000
+    here.isOn = false
+    await open()
+    expect(reader!.agent(agent.id)).toMatchObject({ last: last.n + 1, person: theirs.person, answered: theirs.answered, personAt: theirs.personAt })
+    expect(file('here', agent.id).map(({ from }) => from)).toEqual(['person', 'agent', 'other', 'agent', 'other', 'agent', 'other', 'agent'])
+    expect(reader!.presence()).toEqual({ there: false, since: theirs.personAt, lastWord: theirs.personAt })
   })
 
   it('takes a program\'s reply, and a program\'s own harness, for a program\'s', async () => {
@@ -941,6 +1022,25 @@ describe('whether the person is there', () => {
     await reader!.close()
     await open()
     expect(reader!.presence()).toMatchObject({ there: true, lastWord })
+  })
+
+  it('is not by a script that writes all night, nor is that a coming back; in the morning they are back', async () => {
+    const shop = here.agent('shop'), desk = here.agent('desk'), presences: Presence[] = []
+    here.turn(desk, 'That is all for today.', 'Good night.')
+    await open()
+    const { lastWord } = reader!.presence()
+    here.now += 60 * 60_000
+    for (let i = 0; i < 24; i++) {
+      here.now += [11, 19, 14][i % 3] * 60_000
+      here.turn(shop, watch(i), `Seen ${i}.`)
+      await until(() => expect(there(shop).at(-1)).toBe(`agent: Seen ${i}.`))
+      // The first two of a script that was never heard of may pass.
+      if (i === 2) reader!.followPresence((presence) => presences.push(presence))
+      if (i >= 2) expect(reader!.presence()).toEqual({ there: false, since: lastWord, lastWord })
+    }
+    expect(presences).toEqual([])
+    here.turn(desk, 'Good morning. What happened?', 'A lot.')
+    await until(() => expect(presences).toMatchObject([{ there: true, wentAt: lastWord }]))
   })
 
   it.each([{ touch: 'talk' }, { heard: { id: 'v', text: 'hi' } }, { speaking: true }, { seen: true }] as ChiefLine[])('is by %j', async (line) => {

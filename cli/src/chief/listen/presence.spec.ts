@@ -97,28 +97,60 @@ describe('whether the person is there', () => {
   })
 
   it('is by when they wrote, not by when that was read: of a computer that was away, or an hour ago', () => {
-    person.seen(START - 60 * MINUTE)
+    person.wrote(START - 60 * MINUTE)
     expect(person.now()).toEqual({ there: false, since: at(-60), lastWord: at(-60) })
-    person.seen(START - 4 * MINUTE)
+    person.wrote(START - 4 * MINUTE)
     expect(person.now()).toEqual({ there: true, since: at(-4), lastWord: at(-4) })
-    person.seen(START - 30 * MINUTE)
+    person.wrote(START - 30 * MINUTE)
     expect(person.now().lastWord).toBe(at(-4))
     pass(6)
     expect(person.now().there).toBe(false)
     // A computer whose clock is ahead.
-    person.seen(START + 600 * MINUTE)
+    person.wrote(START + 600 * MINUTE)
     expect(person.now()).toMatchObject({ there: true, lastWord: at(6) })
   })
 
   it('is no coming back while little is known of before: Chief learns at its first start, agent by agent, when they last wrote', () => {
-    person.seen(START - 180 * MINUTE)
+    person.wrote(START - 180 * MINUTE)
     pass(1)
     person.seen()
     expect(told).toEqual([{ there: true, since: at(1), lastWord: at(1) }])
   })
 
+  it('is not by what turns out to be a program\'s: they are gone since the last thing they did themselves, and come back from there', () => {
+    person.seen()
+    pass(60)
+    person.wrote(START + 60 * MINUTE)
+    expect(told.at(-1)).toMatchObject({ there: true, wentAt: at(0) })
+    person.tookBack(START + 60 * MINUTE, START - 30 * MINUTE)
+    expect(told.at(-1)).toEqual({ there: false, since: at(0), lastWord: at(0) })
+    // Found out only once they counted as gone again; and by a computer whose clock is ahead.
+    person.wrote(START + 61 * MINUTE)
+    pass(20)
+    person.tookBack(START + 61 * MINUTE, START - 30 * MINUTE)
+    expect(person.now()).toEqual({ there: false, since: at(0), lastWord: at(0) })
+    pass(10)
+    person.seen()
+    expect(told.at(-1)).toEqual({ there: true, since: at(90), lastWord: at(90), wentAt: at(0) })
+  })
+
+  it('stays by what they did since, or had written since to another agent', () => {
+    person.wrote(START)
+    pass(1)
+    person.seen()
+    person.tookBack(START, 0)
+    expect(person.now()).toEqual({ there: true, since: at(0), lastWord: at(1) })
+    pass(1)
+    person.wrote(START + 2 * MINUTE)
+    const again = openPresence(() => {}, person.known())
+    again.tookBack(START + 2 * MINUTE, START)
+    // What they did at the Pro is known after a restart too.
+    expect(again.now()).toMatchObject({ there: true, lastWord: at(1) })
+    again.close()
+  })
+
   it('goes on where it was after a restart', () => {
-    person.seen(START - 2 * MINUTE)
+    person.wrote(START - 2 * MINUTE)
     const again = openPresence(() => { throw new Error('no news') }, person.known())
     expect(again.now()).toEqual({ there: true, since: at(-2), lastWord: at(-2) })
     again.close()

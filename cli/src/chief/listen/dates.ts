@@ -7,6 +7,7 @@
  */
 import type { Daemon } from '../../agentClient/daemon.js'
 import { personAsk, searchableText } from '../../lib/sessionSearch/turns.js'
+import { beginningOf, comesByItself } from './again.js'
 import { authorOf } from './authors.js'
 import type { Said } from './history.js'
 import type { KeptLine } from './kept.js'
@@ -31,20 +32,6 @@ const START = 80
 const TELLING = 12
 /** How much earlier than it was written a message may be thought to be. */
 const SLACK_MS = 60_000
-/** Words this long may be a schedule's, when they come again and again. */
-export const SAID_AGAIN = 40
-/** So many times at least, and as far apart each time but for so much: a person gives a long order again too, when they
- *  want it. */
-const TIMES = 3
-const APART = 0.1
-/** Whether something that happened at [times] comes by the clock. */
-export function isRegular(times: readonly number[]): boolean {
-  const last = [...new Set(times)].sort((a, b) => a - b).slice(-(TIMES + 1)), gaps = last.slice(1).map((time, i) => time - last[i])
-  if (gaps.length < TIMES - 1) return false
-  const middle = [...gaps].sort((a, b) => a - b)[gaps.length >> 1]
-  return gaps.every((gap) => Math.abs(gap - middle) <= middle * APART)
-}
-
 const string = (value: unknown): string => (typeof value === 'string' ? value : '')
 const wordsOf = (text: string): string => searchableText(personAsk(text.slice(0, 8_000)), 4_000)
 const startOf = (text: string): string => wordsOf(text).slice(0, START).trim()
@@ -160,28 +147,29 @@ export class Turns {
     return null
   }
 
-  /** When the person themselves last wrote, among the newest [most] turns; null for never. */
-  async lastFromPerson(most: number): Promise<number | null> {
-    const schedules = new Set<string>()
+  /** When the person themselves last wrote, among the newest [most] turns; null for never. [isKnown]: a prompt that is known
+   *  for a program's. */
+  async lastFromPerson(most: number, isKnown: (ask: string) => boolean = () => false): Promise<number | null> {
+    const programs = new Set<string>()
     for (let index = 0; index < most; index++) {
       const turn = await this.at(index)
       if (!turn) return null
-      const words = turn.ask && wordsOf(turn.ask)
-      if (!words || schedules.has(words) || authorOf(turn.ask)?.from !== 'person') continue
-      if (!isRegular([turn.at, ...await this.timesOf(turn.ask, index + 1)])) return turn.at
-      schedules.add(words)
+      const words = turn.ask && wordsOf(turn.ask), beginning = beginningOf(words)
+      if (!words || programs.has(beginning) || authorOf(turn.ask)?.from !== 'person' || isKnown(turn.ask)) continue
+      if (!beginning || !comesByItself(words, [turn.at, ...await this.timesOf(turn.ask, index + 1)])) return turn.at
+      programs.add(beginning)
     }
     return null
   }
 
-  /** When [ask], which is long, was said word for word among the turns further back than the first [from]. */
+  /** When something that begins like [ask] was asked, among the turns further back than the first [from]. */
   async timesOf(ask: string, from: number): Promise<number[]> {
-    const words = wordsOf(ask), times: number[] = []
-    if (words.length < SAID_AGAIN) return times
+    const beginning = beginningOf(wordsOf(ask)), times: number[] = []
+    if (!beginning) return times
     for (let index = from; index < from + LOOKED_THROUGH; index++) {
       const turn = await this.at(index)
       if (!turn) break
-      if (turn.ask && wordsOf(turn.ask) === words) times.push(turn.at)
+      if (turn.ask && beginningOf(wordsOf(turn.ask)) === beginning) times.push(turn.at)
     }
     return times
   }

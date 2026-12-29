@@ -70,10 +70,23 @@ describe('an agent\'s file', () => {
   it('takes the day before the first turn in front, numbered up to it', () => {
     const kept = new Kept(folder)
     kept.append('m', 'a', [line('now')], 10_000)
-    expect(kept.prepend('m', 'a', [line('one'), line('two')], 0, (one) => ({ ...one, from: 'other' })).map(({ n }) => n)).toEqual([9_999, 10_000])
+    expect(kept.prepend('m', 'a', [line('one'), line('two')]).map(({ n }) => n)).toEqual([9_999, 10_000])
     expect(texts(new Kept(folder))).toEqual(['9999 one', '10000 two', '10001 now'])
-    expect(kept.read('m', 'a').map(({ from }) => from)).toEqual(['agent', 'agent', 'other'])
     expect(kept.append('m', 'a', [line('next')])[0].n).toBe(10_002)
+  })
+
+  it('writes anew whose a line was, once that is known, and nothing else of it', () => {
+    const kept = new Kept(folder)
+    kept.append('m', 'a', [line('one', NOW, { from: 'person' }), line('two', NOW, { aside: true })])
+    kept.amend('m', 'a', (one) => (one.from === 'person' ? { ...one, from: 'other', program: true } : one))
+    expect(kept.findAll('m', 'a', () => true, '', 9)).toEqual([{ n: 2, ...line('two', NOW, { aside: true }) }, { n: 1, ...line('one', NOW, { from: 'other', program: true }) }])
+    expect(kept.append('m', 'a', [line('three')])[0].n).toBe(3)
+  })
+
+  it('is gone through only as far back as one wants', () => {
+    const kept = new Kept(folder), DAY = 86_400_000
+    kept.append('m', 'a', [line('old', NOW - 3 * DAY), line('late', NOW - DAY), line('new', NOW)])
+    expect(kept.findAll('m', 'a', () => true, '', 9, new Date(NOW - 2 * DAY).toISOString()).map(({ text }) => text)).toEqual(['new', 'late'])
   })
 
   it('takes no more in front than there are numbers for', () => {

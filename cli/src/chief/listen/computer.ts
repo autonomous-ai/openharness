@@ -15,7 +15,8 @@ import { errorKind } from '../../lib/log.js'
 import { engineName, header, type Message } from '../../messages/model.js'
 import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Log, PastAnswer } from '../types.js'
 import { accountsIn, type AccountThere } from './accounts.js'
-import { isRegular, SAID_AGAIN, spread, Turns, type Turn } from './dates.js'
+import { beginningOf, comesByItself, wordOf } from './again.js'
+import { spread, Turns, type Turn } from './dates.js'
 import { keptText, questionIn, saidIn, saidInTurn, SCHEDULED, type Asked, type Said, type Standing } from './history.js'
 import { isFileName, KEPT_DAYS, type Kept, type KeptLine } from './kept.js'
 import { answersIn } from './past.js'
@@ -44,6 +45,8 @@ const TRIES = 5
 const LATE_LOOKS = 5
 /** The turns gone through for the last time the person wrote. */
 const TURNS_MAX = 600
+/** How far back what is kept is gone through as Chief starts, for prompts that came by themselves. */
+const LOOKED_BACK_MS = 2 * DAY_MS
 /** Agents at work are read in their turn, one after the other, and after each its computer has a rest so many times as
  *  long as the read took: the page of a turn that goes on for an hour is 1 MB. */
 const REST = { here: 25, there: 100 }
@@ -101,6 +104,8 @@ export interface ComputerDeps {
   moved(isNews?: boolean): void
   /** Another computer's line fell: it may be off, which the account's list says. */
   fell(): void
+  /** What was taken for the person's words to an agent, last at [was], were a program's. */
+  tookBack(was: string): void
   /** Of this computer's own agents, what only its files say: another account's, a program's. */
   roster: { knows(agentId: string): boolean; isGuest(agentId: string): boolean; isProgram(agentId: string): boolean }
   /** The agent that started this one, by name, as this computer recorded it. */
@@ -260,6 +265,7 @@ export class Computer {
       if (isAhead) { agent.last = f.agent.last = last; f.mark = null; this.recount(f) }
       // What a turn went on to say while Chief was down is new, whatever its row says.
       f.readTo = agent.state === 'working' || agent.state === 'asking' || isAhead ? null : agent.at
+      this.settleKept(f)
     }
   }
 
@@ -893,18 +899,20 @@ export class Computer {
     const others = isBegun ? await this.conversations(id, dayAgo, session) : []
     for (const other of others) rows.push(...await new Turns({ request: this.ask }, other).since(dayAgo))
     const earlier = inRows(rows), said = [...earlier.said, ...day.said.slice(start)], dates = new Map([...earlier.dates, ...[...day.dates].map(([i, at]) => [i - start + earlier.said.length, at] as const)])
-    const byClock = await this.settleAuthors(f, said, dates), times = spread(said, dates, { before: until })
+    const byThemselves = await this.settleAuthors(f, said, dates), times = spread(said, dates, { before: until })
     const timed = said.map((one, i) => lineOf(one, times[i]))
     const lines = inPlace(timed, (await this.handed(f, times[0] ?? until, until)).lines.filter(({ at }) => at < iso(until)))
     if (this.isClosed || this.agents.get(id) !== f) return
     // What came first may be a schedule's, which only what was before it tells.
-    const older = this.deps.kept.prepend(this.id, id, lines, after, (line) => (line.from === 'person' && (this.isScheduled(line, said) || byClock.has(oneLine(line.text))) ? { ...line, from: 'other', program: true } : line))
+    this.takeBack(f, (line) => this.isScheduled(line, said) || byThemselves.has(beginningOf(line.text)))
+    const older = this.deps.kept.prepend(this.id, id, lines, after)
     // Only now: Windows lets no file be written anew while another program has it open, and then the next look tries again.
     f.older = f.day = null
     f.marksBefore.push(...others.map((other) => ({ session: other, cursor: '(index)', taken: 0 })))
     this.recount(f)
     if (older.length) this.deps.changed({ agent: structuredClone(f.agent), messages: older.map(shared), ended: false, older: true })
     this.deps.moved()
+    if (!f.isDated) await this.date(f, { request: this.ask })
   }
 
   /** What [f] had and said after what is [kept], before [session]: the rest of the conversation it left, then each it had
@@ -934,7 +942,30 @@ export class Computer {
     agent.answered = kept.find(this.id, agent.id, (line) => line.from === 'person' || line.from === 'other' && !line.program)?.n ?? 0
     const person = kept.find(this.id, agent.id, (line) => line.from === 'person')
     agent.person = person?.n ?? 0
-    if (person) agent.personAt = person.at
+    if (person) { agent.personAt = person.at; f.isDated = true }
+  }
+
+  /** Of what is kept as the person's, all that [isIts] holds for is a program's. */
+  private takeBack(f: Followed, isIts: (line: KeptLine) => boolean): void {
+    const { agent } = f, { kept } = this.deps, was = agent.personAt, isTaken = (line: KeptLine): boolean => line.from === 'person' && isIts(line)
+    if (!kept.find(this.id, agent.id, isTaken)) return
+    kept.amend(this.id, agent.id, (line) => (isTaken(line) ? { ...line, from: 'other', program: true } : line))
+    this.recount(f)
+    // They may have written to it before all that is kept.
+    if (!agent.person) { agent.personAt = ''; f.isDated = false }
+    this.deps.tookBack(was)
+  }
+
+  /** What came by itself in the last days, and a Chief of before kept as the person's. */
+  private settleKept(f: Followed): void {
+    const since = iso(this.deps.now() - LOOKED_BACK_MS), again = new Map<string, KeptLine[]>()
+    if (f.agent.personAt < since) return
+    for (const line of this.deps.kept.findAll(this.id, f.agent.id, isPrompt, '', Infinity, since)) {
+      const beginning = beginningOf(line.text)
+      if (beginning) again.set(beginning, [...again.get(beginning) ?? [], line])
+    }
+    const known = new Set([...again].flatMap(([beginning, lines]) => (cameByThemselves(lines[0].text, lines) ? [beginning] : [])))
+    if (known.size) this.takeBack(f, (line) => known.has(beginningOf(line.text)))
   }
 
   /** The turns after [time] as the index has them: the one still written on ([isOpen]) waits until it is not. */
@@ -1014,37 +1045,42 @@ export class Computer {
   }
 
   /**
-   * A prompt with no mark is the person's, but for two its agent's history and its computer tell: a schedule's, which a call
-   * of the agent's own set, or which comes by the clock ([dates]: when those that are known came), and a program's (`harness
-   * reply`, a harness a program owns). Gives the words that come by the clock.
+   * A prompt with no mark is the person's, but for those its agent's history and its computer tell: a schedule's, which a
+   * call of the agent's own set, one that comes by itself (again.ts; [dates]: when those that are known came), and a
+   * program's (`harness reply`, a harness a program owns). What was kept as the person's before it was known is put right.
+   * Gives how those begin that come by themselves.
    */
   private async settleAuthors(f: Followed, said: Said[], dates: ReadonlyMap<number, number>): Promise<Set<string>> {
     const notTheirs = (one: Said): void => { one.from = 'other'; one.program = true }
-    const { id } = f.agent, byClock = new Set<string>()
-    if (this.isHere && this.deps.roster.isProgram(id)) { for (const one of said) if (one.from === 'person') notTheirs(one); return byClock }
-    const again = new Map<string, { prompt: string; times: number[] }>()
+    const { id } = f.agent, byThemselves = new Set<string>()
+    if (this.isHere && this.deps.roster.isProgram(id)) { for (const one of said) if (one.from === 'person') notTheirs(one); return byThemselves }
+    const again = new Map<string, { text: string; prompt: string; times: number[] }>()
     for (const [i, one] of said.entries()) {
       if (one.from !== 'person' || one.prompt === undefined) continue
       if (this.isScheduled(one, said) || this.isScheduledIn(id, one)) { notTheirs(one); continue }
-      const words = oneLine(one.text)
-      if (words.length < SAID_AGAIN) continue
-      const its = again.get(words) ?? { prompt: one.prompt, times: [] }
+      const beginning = beginningOf(one.text)
+      if (!beginning) continue
+      const its = again.get(beginning) ?? { text: one.text, prompt: one.prompt, times: [] }
       its.times.push(dates.get(i) ?? this.deps.now())
-      again.set(words, its)
+      again.set(beginning, its)
     }
-    for (const [words, { prompt, times }] of again) {
-      times.push(...this.deps.kept.findAll(this.id, id, ({ from, text }) => (from === 'person' || from === 'other') && oneLine(text) === words, longestIn(words), 4).map(({ at }) => Date.parse(at)))
+    const isLate = new Set<string>()
+    for (const [beginning, { text, prompt, times }] of again) {
+      const before = this.deps.kept.findAll(this.id, id, (line) => isPrompt(line) && beginningOf(line.text) === beginning, wordOf(beginning), 4)
       // Nothing is kept yet: the index knows of before.
       if (!f.agent.last) times.push(...await new Turns({ request: this.ask }, string(f.frame?.sessionId)).timesOf(prompt, 1))
-      if (isRegular(times)) byClock.add(words)
+      if (!cameByThemselves(text, before, times)) continue
+      byThemselves.add(beginning)
+      if (before.some(({ from }) => from === 'person')) isLate.add(beginning)
     }
-    for (const one of said) if (one.from === 'person' && one.prompt !== undefined && byClock.has(oneLine(one.text))) notTheirs(one)
+    for (const one of said) if (one.from === 'person' && one.prompt !== undefined && byThemselves.has(beginningOf(one.text))) notTheirs(one)
+    if (isLate.size) this.takeBack(f, (line) => isLate.has(beginningOf(line.text)))
     if (said.some((one) => one.from === 'person' && one.prompt !== undefined)) {
       const replies = await this.messages({ tabId: 'replied', limit: 50 })
       const words = new Set(replies.filter((row) => isTo(row, id)).map((row) => oneLine(string(row.text))))
       for (const one of said) if (one.from === 'person' && one.prompt !== undefined && words.has(oneLine(one.prompt))) notTheirs(one)
     }
-    return byClock
+    return byThemselves
   }
 
   /** A question may be answered by another agent's keys (`harness keys`): they were pressed after it was asked, which is the
@@ -1079,10 +1115,11 @@ export class Computer {
   }
 
   /** When the person last wrote to it, further back than what is kept: Live's order is by it (chief.md). */
-  private async date(f: Followed, line: Daemon): Promise<void> {
+  private async date(f: Followed, line: Pick<Daemon, 'request'>): Promise<void> {
     const session = string(f.frame?.sessionId)
     if (session) {
-      const at = await new Turns(line, session).lastFromPerson(TURNS_MAX)
+      const isKnown = (ask: string): boolean => { const words = oneLine(ask); return !!this.deps.kept.find(this.id, f.agent.id, ({ program, text }) => program === true && oneLine(text) === words, longestIn(words)) }
+      const at = await new Turns(line, session).lastFromPerson(TURNS_MAX, isKnown)
       if (at !== null && iso(at) > f.agent.personAt) f.agent.personAt = iso(at)
     }
     f.isDated = true
@@ -1145,6 +1182,12 @@ export class Computer {
     for (const done of this.idle.splice(0)) done()
   }
 }
+
+/** A line that was given to its agent with no sign of who wrote it, or is known as a program's. */
+const isPrompt = ({ from, program }: KeptLine): boolean => from === 'person' || program === true
+/** Whether [text] is a program's, as [lines] that begin like it are, or by when they came, and more like it at [times]. */
+const cameByThemselves = (text: string, lines: readonly KeptLine[], times: readonly number[] = []): boolean =>
+  lines.some(({ program }) => program) || comesByItself(text, [...times, ...lines.map(({ at }) => Date.parse(at))])
 
 /** The longest word of [text], to find its line by. */
 const longestIn = (text: string): string => text.slice(0, 1_000).split(' ').reduce((a, b) => (b.length > a.length ? b : a), '')

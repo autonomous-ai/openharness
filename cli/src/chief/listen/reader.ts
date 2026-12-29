@@ -108,10 +108,11 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
     if (state === written) return
     try { atomicWriteFile(stateFile, state, 'cache'); written = state } catch (error) { log(`[chief] listen: state.json was not written · ${errorKind(error)}`) }
   }
+  /** When they last wrote to an agent, wherever it is. */
+  const wroteAt = (): number => Math.max(0, ...agents().map(({ personAt }) => Date.parse(personAt) || 0))
   const moved = (isNews = false): void => {
     if (isClosed) return
-    // Wherever they wrote it, that is the last that is known of them.
-    person.seen(Math.max(0, ...agents().map(({ personAt }) => Date.parse(personAt) || 0)))
+    person.wrote(wroteAt())
     const now = performance.now(), at = now + (isNews ? SAVE_MS : SAVE_LATER_MS)
     if (at >= saveAt) return
     clearTimeout(saving)
@@ -127,6 +128,7 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
   const add = (id: string, name: string): Computer => {
     const computer = new Computer(id, name, {
       where: deps.where, open: deps.open, kept, reads, roster, starterOf: deps.starterOf, ownFolder: folder, log, now: deps.now, pace: deps.pace, moved, fell,
+      tookBack: (was) => person.tookBack(Date.parse(was) || 0, wroteAt()),
       changed: (change) => {
         moved(change.agent.state !== 'working' || !change.messages.length)
         tell(followers, change)

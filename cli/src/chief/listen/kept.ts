@@ -1,7 +1,8 @@
 /**
  * What Chief keeps of every agent's words: `events/<machine>/<agent>.jsonl`, a message a line, its number first
- * (devices/harness-pro/docs/chief.md, "Design: what is stored"). A file is only ever added to, but for what is too old:
- * a line a crash cut is taken off before the next is written, and no number is used twice.
+ * (devices/harness-pro/docs/chief.md, "Design: what is stored"). A file is only ever added to, but for what is too old and
+ * for whose words they were, which may be known only later: a line a crash cut is taken off before the next is written, and
+ * no number is used twice.
  */
 import { appendFileSync, closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -131,15 +132,22 @@ export class Kept {
     return numbered
   }
 
-  /** Puts [lines] before the oldest there is, numbered up to it, as many as there are numbers for past [after]; [amend]
-   *  sees each line that was there. */
-  prepend(machine: string, agent: string, lines: ReadonlyArray<Omit<KeptLine, 'n'>>, after = 0, amend: (line: KeptLine) => KeptLine = (line) => line): KeptLine[] {
-    const there: KeptLine[] = []
-    for (const line of newestFirst(this.path(machine, agent))) { const kept = parseLine(line); if (kept) there.push(amend(kept)) }
+  /** Puts [lines] before the oldest there is, numbered up to it, as many as there are numbers for past [after]. */
+  prepend(machine: string, agent: string, lines: ReadonlyArray<Omit<KeptLine, 'n'>>, after = 0): KeptLine[] {
+    const there = this.findAll(machine, agent, () => true, '', Infinity)
     const first = there.at(-1)?.n ?? this.last(machine, agent) + 1, room = first - 1 - after, put = room > 0 ? lines.slice(-room) : []
     const numbered = put.map((line, i): KeptLine => ({ n: first - put.length + i, ...line }))
-    if (there.length) atomicWriteFile(this.path(machine, agent), [...numbered, ...there.reverse()].map((line) => `${JSON.stringify(line)}\n`).join(''), 'cache')
+    if (there.length) this.write(machine, agent, [...numbered, ...there.reverse()])
     return there.length ? numbered : []
+  }
+
+  /** Writes each line anew as [amend] has it. */
+  amend(machine: string, agent: string, amend: (line: KeptLine) => KeptLine): void {
+    this.write(machine, agent, this.findAll(machine, agent, () => true, '', Infinity).reverse().map(amend))
+  }
+
+  private write(machine: string, agent: string, lines: readonly KeptLine[]): void {
+    atomicWriteFile(this.path(machine, agent), lines.map((line) => `${JSON.stringify(line)}\n`).join(''), 'cache')
   }
 
   /** The newest [count] lines that are in its agent's own history, oldest first. */
@@ -173,13 +181,13 @@ export class Kept {
     return this.findAll(machine, agent, test, word, 1)[0] ?? null
   }
 
-  /** The newest [most] of those, newest first. */
-  findAll(machine: string, agent: string, test: (line: KeptLine) => boolean, word: string, most: number): KeptLine[] {
+  /** The newest [most] of those, newest first, as far back as [since]. */
+  findAll(machine: string, agent: string, test: (line: KeptLine) => boolean, word: string, most: number, since = ''): KeptLine[] {
     const needle = JSON.stringify(word).slice(1, -1), found: KeptLine[] = []
     for (const line of newestFirst(this.path(machine, agent))) {
       if (!line.includes(needle)) continue
       const kept = parseLine(line)
-      if (kept && test(kept) && found.push(kept) >= most) break
+      if (kept && (kept.at < since || (test(kept) && found.push(kept) >= most))) break
     }
     return found
   }
