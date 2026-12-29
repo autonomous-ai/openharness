@@ -1,7 +1,7 @@
 name: Prepare desktop caches
 
-# A tag can restore main's caches, but cannot restore a previous tag's caches.
-# Prepare these once when dependencies/toolchain change, outside any release.
+# For CI and the update pair (its SDK); a signed build restores none.
+# Prepared once when dependencies/toolchain change.
 on:
   push:
     branches: [main]

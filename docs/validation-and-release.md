@@ -446,9 +446,9 @@ PRs. Release calls (`release: true`) neither restore nor save this cache.
 
 Desktop SDK and pub caches are prepared on `main` when their inputs change by
 **Prepare desktop caches**. Run that workflow on `main` after cache eviction if
-needed; it does not publish anything. Release tags restore those caches without
-saving another tag-specific copy. Cache misses still install the pinned SDK and
-resolve dependencies normally. macOS enables Swift Package Manager before pub get.
+needed; it does not publish anything. Release, candidate and internal builds restore
+none of these caches; they download the pinned SDK and packages anew. Cache misses still
+install the pinned SDK and resolve dependencies normally. macOS enables Swift Package Manager before pub get.
 The shared keys include SDK version/commit, OS/architecture, and the dependency
 lockfiles for pub. Desktop SDK caches omit Android/iOS engine artifacts and use
 their own key, with the full SDK for the exact same version as a fallback. Cache
@@ -457,9 +457,9 @@ artifact checks remain required.
 
 Desktop build jobs check out the complete `desktop/` component, their local
 actions and shared packaging helpers. Keep these sparse checkout inputs current
-if a build starts using another component. The existing pub-cache key also reads
-`mobile/pubspec.lock`, which remains included so sparse and full checkouts restore
-the same dependency cache. The Ubuntu jobs that reach the bucket (`upload-linux`,
+if a build starts using another component. The pub-cache key also reads
+`mobile/pubspec.lock`: a job that uses that cache checks it out too, so sparse and
+full checkouts restore the same one. The Ubuntu jobs that reach the bucket (`upload-linux`,
 `publish` and the others; `build-linux` has no Google Cloud access) reuse a working
 Google Cloud CLI at or above the validated version, with the normal install path
 as a fallback.
@@ -500,7 +500,7 @@ Git objects for the whole `desktop/` and `scripts/` trees, the trees the Windows
 builds read, `.github/actions/`, the release workflow (including its SDK/runner
 pins), `device-app/scripts/release-setup.sh` (`sign-linux`'s pinned minisign),
 `device-app/src-tauri/tauri.conf.json` (the key its signatures are checked
-against), `mobile/pubspec.lock` when present, and root `.gitattributes`,
+against), and root `.gitattributes`,
 `.gitignore` and `.gitmodules` files. File contents, additions, removals and
 executable modes are covered. Extend this input contract before a build starts
 reading another component; the process suite checks that it covers every native

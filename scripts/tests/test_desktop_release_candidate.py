@@ -267,7 +267,7 @@ class CandidateIdentityTests(unittest.TestCase):
         candidate.find_candidate(client, VERSION, INPUTS, BUCKET, 456)
         paths = [path for path in client.calls if path.startswith('git/trees/')]
         # The root, then each folder on a build input's path once: cli/scripts/lib holds the macOS upload's gcs.sh.
-        self.assertEqual(len(paths), 11)
+        self.assertEqual(len(paths), 10)
         self.assertEqual(len(paths), len(set(paths)))
         self.assertTrue(all('?' not in path for path in paths))
 
@@ -540,7 +540,7 @@ class BuildInputTests(unittest.TestCase):
             'scripts/validate-change.py': 'shared helper',
             '.github/actions/desktop-flutter/action.yml': 'setup',
             candidate.WORKFLOW: 'toolchain and build flags',
-            'mobile/pubspec.lock': 'shared cache identity', '.gitattributes': '*.png binary\n',
+            'mobile/pubspec.lock': 'phone app', '.gitattributes': '*.png binary\n',
             '.gitignore': 'build/\n', 'cli/main.ts': 'CLI', 'devices/firmware.c': 'firmware',
             'docs/guide.md': 'documentation',
             'installer/src/main.rs': 'Windows installer', 'pty/src/bin/desktop-launcher.rs': 'Windows launcher',
@@ -572,7 +572,7 @@ class BuildInputTests(unittest.TestCase):
                                       lambda sha: candidate.local_tree(sha, cwd=self.root))
 
     def test_unrelated_components_change_the_tree_without_invalidating_inputs(self):
-        for path in ['cli/main.ts', 'devices/firmware.c', 'docs/guide.md', 'tui/src/main.rs']:
+        for path in ['cli/main.ts', 'devices/firmware.c', 'docs/guide.md', 'mobile/pubspec.lock', 'tui/src/main.rs']:
             (self.root / path).write_text('unrelated new behavior')
         self.commit()
         self.assertNotEqual(self.git('rev-parse', 'HEAD^{tree}'), self.original_tree)
@@ -580,7 +580,7 @@ class BuildInputTests(unittest.TestCase):
 
     def test_every_source_dependency_toolchain_and_packaging_scope_invalidates(self):
         for path in self.files:
-            if path.startswith(('cli/main.ts', 'devices/', 'docs/', 'tui/src/')):
+            if path.startswith(('cli/main.ts', 'devices/', 'docs/', 'mobile/', 'tui/src/')):
                 continue
             with self.subTest(path=path):
                 before = self.inputs()
@@ -594,7 +594,6 @@ class BuildInputTests(unittest.TestCase):
             lambda: (self.root / 'desktop/assets/icon.png').unlink(),
             lambda: (self.root / 'scripts/validate-change.py').chmod(0o755),
             lambda: (self.root / '.gitmodules').write_text('new submodule settings'),
-            lambda: (self.root / 'mobile/pubspec.lock').unlink(),
             lambda: (self.root / '.gitattributes').unlink(),
         ]
         for index, edit in enumerate(edits):

@@ -681,7 +681,7 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         run = dict(REF_NAME="v1.2.3_desktop", INPUT_VERSION="", GITHUB_RUN_ID="7", GITHUB_RUN_ATTEMPT="1", GCS_BUCKET="bucket")
         for case, inputs, expected in (
                 ("a release", {}, "https://cdn.autonomous.ai/harness/desktop/1.2.3"),
-                ("another manifest", dict(INPUT_METADATA_PATH="harness/desktop/.ci/metadata.json"), "https://cdn.autonomous.ai/harness/desktop/1.2.3"),
+                ("another manifest", dict(INPUT_METADATA_PATH="harness/desktop/metadata-test.json"), "https://cdn.autonomous.ai/harness/desktop/1.2.3"),
                 ("the promotion check", dict(TEST_REUSE="true"),
                  "https://storage.googleapis.com/bucket/harness/desktop/.candidate-check/7-1/artifacts")):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
@@ -907,6 +907,84 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
                 # They check the Linux signatures against the key Harness Device pins.
                 self.assertIn("            /device-app/src-tauri/tauri.conf.json\n", job)
         self.assertLessEqual({"sign-linux", "upload-linux"}, needs(self.job("cleanup")))
+
+    def test_the_manifest_to_write_is_one_plain_file_name(self):
+        job = self.job("version")
+        step = steps(job)[self.step(job, "id: resolve")]
+        product = "harness/desktop/metadata.json"
+        for given, written in (("", product), (product, product),
+                               ("harness/desktop/metadata-test.json", "harness/desktop/metadata-test.json"),
+                               ("harness/desktop/a.json\nscratch_prefix=harness/desktop", None),
+                               ("harness/desktop/1.5.4/a.json", None), ("harness/desktop/../a.json", None),
+                               ("harness/cli/metadata.json", None), ("harness/desktop/metadata.json ", None),
+                               ("harness/desktop/metadata", None)):
+            with self.subTest(given=given), tempfile.TemporaryDirectory() as folder:
+                done, output = run_step(step, folder, REF_NAME="main", INPUT_VERSION="1.5.4", INPUT_METADATA_PATH=given,
+                                        PREPARE_ONLY="false", TEST_REUSE="false", GCS_BUCKET="bucket", GITHUB_RUN_ID="7",
+                                        GITHUB_RUN_ATTEMPT="1", GITHUB_STEP_SUMMARY=str(Path(folder, "summary")))
+                if written is None:
+                    self.assertNotEqual(done.returncode, 0)
+                    self.assertEqual(output, "")
+                    self.assertIn("::error::metadata_path", done.stdout)
+                else:
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertIn(f"\nmetadata_path={written}\n", output)
+
+    def test_cleanup_removes_only_its_own_runs_objects(self):
+        internal = jobs((ROOT / ".github/workflows/desktop-internal-build.yml").read_text())["build-macos"]
+        cleanup, token = self.job("cleanup"), "a" * 32
+        scratch, check, unlisted = "harness/desktop/.ci/", "harness/desktop/.candidate-check/", "harness/desktop-internal/"
+        for job, name, variable, command, own, others in (
+                (cleanup, "Remove the scratch manifests", "SCRATCH_PREFIX", "rm -r gs://bucket/{}",
+                 (f"{scratch}7-1", f"{scratch}7-12"), (f"{scratch}8-1", f"{scratch}7-1/..", "harness/desktop", "")),
+                (cleanup, "Remove failed or consumed candidate packages", "TEST_PREFIX", "rm --recursive gs://bucket/{}/",
+                 (f"{check}7-1", f"{check}7-12"), (f"{check}8-1", f"{check}7-1/..", "harness/desktop")),
+                (internal, "Remove this test build's disposable objects", "PREFIX", "rm --recursive gs://bucket/{}/",
+                 (unlisted + token,), (f"{unlisted}{token}/..", "harness/desktop", ""))):
+            step = steps(job)[self.step(job, f"name: {name}")]
+            for prefix in own + others:
+                with self.subTest(step=name, prefix=prefix), tempfile.TemporaryDirectory() as folder:
+                    tool, calls = Path(folder, "gcloud"), Path(folder, "calls")
+                    tool.write_text('#!/bin/bash\necho "$*" >> "$CALLS"\n')
+                    tool.chmod(0o755)
+                    calls.write_text("")
+                    given = {"OWN_CANDIDATE": "", "REUSED_CANDIDATE": "", "CANDIDATE_RESULT": "", "PUBLISH_RESULT": "",
+                             "METADATA_PATH": "", "BUILD_OUTCOME": "success", variable: prefix}
+                    # The second attempt: a rerun of the failed jobs alone keeps the first one's prefix.
+                    done, _ = run_step(step, folder, **given, CALLS=str(calls), GCS_BUCKET="bucket", GITHUB_RUN_ID="7",
+                                       GITHUB_RUN_ATTEMPT="2", PATH=f"{folder}{os.pathsep}{os.environ['PATH']}")
+                    self.assertEqual(done.returncode == 0, prefix in own, done.stderr)
+                    self.assertEqual("::error::" in done.stdout, prefix in others)
+                    self.assertEqual(calls.read_text(),
+                                     f"storage {command.format(prefix)}\n" if prefix in own else "")
+
+    def test_a_signed_build_uses_nothing_an_earlier_run_kept(self):
+        # Reuse compares a candidate's source, not what its build restored.
+        used = set()
+        for workflow, builds in (("release-desktop.yml", 3), ("desktop-internal-build.yml", 1)):
+            text = code((ROOT / ".github/workflows" / workflow).read_text())
+            self.assertNotIn("actions/cache", text, workflow)
+            used.update(re.findall(r"uses: \./\.github/actions/([\w-]+)", text))
+            setups = [step for job in jobs(text).values() if "\n    steps:\n" in job for step in steps(job)
+                      if "uses: ./.github/actions/desktop-flutter" in step]
+            self.assertEqual(len(setups), builds, workflow)
+            for step in setups:
+                self.assertIn("\n          restore-cache: 'false'", step, workflow)
+        self.assertLessEqual({"desktop-flutter", "desktop-flutter-arm64", "windows-signing"}, used)
+        for name in used:
+            action = code((ROOT / ".github/actions" / name / "action.yml").read_text())
+            for step in re.split(r"(?m)^    - ", action):
+                with self.subTest(action=name, step=step.split("\n", 1)[0]):
+                    if "uses: actions/cache/restore@" in step:
+                        self.assertIn("\n      if: inputs.restore-cache == 'true'\n", step)
+                    elif "uses: actions/cache/save@" in step:
+                        self.assertIn("\n      if: inputs.save-cache == 'true' && ", step)
+                    else:
+                        self.assertNotIn("actions/cache", step)
+                    if "uses: subosito/flutter-action@" in step:
+                        self.assertIn("\n        cache: false\n        pub-cache: false\n", step)
+                    if "uses: azure/artifact-signing-action@" in step:   # it caches what it signs with, unless told not to
+                        self.assertIn("\n        cache-dependencies: false\n", step)
 
     def test_only_a_release_removes_the_candidate_it_reused(self):
         job = self.job("cleanup")

@@ -62,6 +62,41 @@ class CliReleaseWorkflowTests(unittest.TestCase):
         lines = (ROOT / ".gitattributes").read_text().splitlines()
         self.assertIn("scripts/check-recorded.sh text eol=lf", lines)
 
+    def test_the_manifest_to_write_is_one_plain_file_name(self):
+        job = self.release["version"]
+        step = steps(job)[self.step(job, "id: resolve")]
+        product = "harness/cli/metadata.json"
+        for given, written, staging in (
+                ("", product, "harness/staging"), (product, product, "harness/staging"),
+                ("harness/cli/metadata-test.json", "harness/cli/metadata-test.json", "harness/staging-dry-run"),
+                ("harness/cli/a.json\nversion=1.0.0", None, None), ("harness/cli/../a.json", None, None),
+                ("harness/desktop/metadata.json", None, None), ("harness/cli/metadata", None, None)):
+            with self.subTest(given=given), tempfile.TemporaryDirectory() as folder:
+                done, output = run_step(step, folder, REF_NAME="main", INPUT_VERSION="1.5.4", INPUT_METADATA_PATH=given,
+                                        GITHUB_STEP_SUMMARY=os.devnull)
+                if written is None:
+                    self.assertNotEqual(done.returncode, 0)
+                    self.assertEqual(output, "")
+                    self.assertIn("::error::metadata_path", done.stdout)
+                else:
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertEqual(output, f"version=1.5.4\nmetadata_path={written}\nstaging_prefix={staging}\n")
+
+    def test_a_release_uses_nothing_an_earlier_run_kept(self):
+        # The local actions it uses: test_desktop_release_workflow.py.
+        called = {"inputs.release": True}
+        for workflow in ("release.yml", "windows.yml"):
+            for name, job in jobs((WORKFLOWS / workflow).read_text()).items():
+                never = "\n    steps:\n" not in job or "\n    if: ${{ !inputs.release }}\n" in f"\n{header(job)}\n"
+                for step in () if never else steps(job):
+                    with self.subTest(workflow=workflow, job=name, step=step.split("\n", 1)[0]):
+                        skipped = re.search(r"(?m)^        if: \$\{\{ (!inputs\.release) \}\}$", step)
+                        if "uses: actions/cache" in step or "uses: Swatinem/rust-cache@" in step:
+                            self.assertTrue(skipped)
+                        for kept in () if skipped else re.findall(r"(?m)^          cache: (.+)$", step):
+                            self.assertRegex(kept, r"^\$\{\{ .+ \}\}$")
+                            self.assertEqual(expression(kept[3:-2], called), "")
+
     def test_the_cli_takes_only_the_macos_helper_its_job_recorded(self):
         job = self.release["process-images"]
         self.assertIn("    outputs:\n      recorded: ${{ steps.record.outputs.recorded }}", header(job))
