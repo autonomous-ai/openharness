@@ -3650,8 +3650,8 @@ export class CableSession {
       return sent
     }
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
-    /** No word of it has shown and one is still looked for, which may take two seconds: the Pro is told that it is over, and its
-     *  microphone opens meanwhile, so that what they add is heard. */
+    /** They said something, no word of it has shown, and one is still looked for, which may take two seconds: the Pro is told that
+     *  it is over, and its microphone opens meanwhile, so that what they add is heard. */
     let isLate = false
     let opens: NodeJS.Timeout | undefined
     const openEarly = () => {
@@ -3716,13 +3716,14 @@ export class CableSession {
     const seconds = turn.bytes / (turn.rate * 2)
     this.log(`cable: voice ${seconds.toFixed(1)}s (${Math.round(turn.bytes / 1024)} KB) → stt`)
 
-    if (note && !note.before && segments.soFar?.()?.text === '') opens = setTimeout(openEarly, NO_WORD_MS)
+    const isWordless = segments.soFar?.()?.text === ''
     // Numbers only: how many segments went up while the person talked, and how long Done waited for the rest.
     const finished = segments.finish(isVoice).finally(() => {
       const { segments: uploaded, early, retries } = segments.counts()
       this.log(`cable: voice segments=${uploaded} early=${early} retries=${retries} ` +
         `tail=${Math.round(performance.now() - arrived)}ms`)
     })
+    if (note && !note.before && isWordless && (isVoice || segments.level().heard)) opens = setTimeout(openEarly, NO_WORD_MS)
     // One line per turn, numbers only: whether an empty transcript was silence on the dial or words the
     // transcriber missed, and for which agent (OPENHARNES-18); and whether it went to transcription at all, as a short
     // recording with no speech in it does not (voiceSegments.ts). No audio and no text. The level is read once the

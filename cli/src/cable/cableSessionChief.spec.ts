@@ -494,7 +494,8 @@ describe('a note to Chief whose words are still looked for', () => {
     await one.sound(Buffer.concat(heardClip()))
     const at = performance.now()
     one.over()
-    await vi.waitFor(() => expect(one.port.of('chief.end')).toHaveLength(1))
+    // Anew: without that, a talk whose recording they ended by a tap would be over with it.
+    await vi.waitFor(() => expect(one.port.of('chief.end')).toEqual([{ t: 'chief.end', renews: true }]))
     const openedAfter = performance.now() - at
     expect(one.port.of('voice.')).toEqual([{ t: 'voice.transcript', agentId: '', text: '', routeId: '', uploadId: 'u1' }])
     expect(one.notes()).toEqual([])
@@ -524,6 +525,16 @@ describe('a note to Chief whose words are still looked for', () => {
     second('Hello?')
     await vi.waitFor(() => expect(notes()).toEqual(['Hello?']))
     expect(desk.say({ id: 5, text: 'Here.', answers: noteOf(lines).id })).toBe(false)
+  })
+
+  it('stays shut where nobody was heard: the stream\'s last word is all that is waited for', async () => {
+    const one = await streamed()
+    await one.sound(unspoken(1_500, 110))
+    one.over()
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    expect(one.port.of('chief.end')).toEqual([])
+    one.say({ type: 'done', text: '' })
+    await vi.waitFor(() => expect(one.port.of('chief.end')).toEqual([{ t: 'chief.end' }]))
   })
 
   it('is nothing in the end when nobody finds a word, and the microphone stays as it is', async () => {

@@ -497,10 +497,11 @@ export class ChiefPro {
     this.desk.tell({ speaking: is })
   }
 
-  /** No word of their note has shown, and one is still looked for: the microphone opens meanwhile. */
+  /** They said something that is still being made out: the microphone opens meanwhile. Anew, or a talk whose recording they ended
+   *  by a tap would be over with it. */
   listensOn(): void {
     this.listens = performance.now() + LISTEN_MS
-    void this.port.send({ t: 'chief.end' })
+    void this.port.send({ t: 'chief.end', renews: true })
   }
 
   /** What a note to Chief says, [ms] after its end, '' when nothing was made out of it. Whatever was being said is over: they
