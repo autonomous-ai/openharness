@@ -542,7 +542,8 @@ model ProductUsagePreference {
   userId   String  @unique
   enabled  Boolean
   revision Int     @default(1)
-  /// The first UTC day whose counts may be kept by account (lib/accountUsage.ts). Unset: none are taken. Unset by turning sharing off.
+  /// The first UTC day whose counts may be kept by account (lib/accountUsage.ts). Never set: none are taken yet. Null: cleared, by turning
+  /// sharing off or erasing the rows, so the next one is a later day.
   accountUsageFrom DateTime?
 
   @@map("product_usage_preferences")
