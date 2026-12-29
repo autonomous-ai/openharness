@@ -49,6 +49,9 @@ export interface Exchange {
   began?: string[]
   /** They said later to that: Chief begins none for an hour. */
   busy?: true
+  /** The talk ended here: nothing it asked is before them any more, on no computer. No exchange of its own; [table] is the
+   *  decision it had asked last. */
+  over?: true
   /** What came of words that an agent did not have yet when they were sent, by their id: no exchange of its own. */
   landed?: { id: string; ok: boolean }
 }

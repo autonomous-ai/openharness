@@ -453,3 +453,45 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     expect(await say('tell Lamps to wait until tomorrow, and are the prices live')).toMatch(/The prices are live since ten\.$/)
   })
 })
+
+describe('a word that the recognizer itself doubts', () => {
+  const doubt = async (text: string, ...unsure: string[]): Promise<string> => {
+    const from = devices.clips.length
+    talk.line({ heard: { id: `v${++voices}`, text, unsure } })
+    await devices.until(() => devices.clips.length > from)
+    while (talk.turn()) await new Promise((done) => setImmediate(done))
+    return devices.clips.at(-1)!.text
+  }
+  it('sends nothing that rests on it before they said yes to it, whoever would send it', async () => {
+    const d = beta()
+    await tap()
+    expect(await doubt('yes', 'yes')).toBe('Open it, yes?')
+    expect(devices.sends).toEqual([])
+    expect(await say('yes')).toMatch(/^(?:Sent|Done|They have)/)
+    expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
+    // Their own words for it, an order, and one that a model would send.
+    const e = beta()
+    await tap()
+    expect(await doubt('only for the US', 'US')).toBe('Shall I tell Site: only for the US?')
+    expect(await say('yes')).toMatch(/^(?:Sent|Done|They have)/)
+    expect(decisions.get(e.id)!.how).toBe('said')
+    expect(devices.sends.at(-1)!.text).toMatch(/^only for the US\n/)
+    expect(await doubt('tell Docs to wait until tomorrow', 'wait')).toBe('Shall I tell Docs: wait until tomorrow?')
+    tries = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Wait until Friday.', words: 'Docs should wait until Friday' }) }
+    expect(await doubt('Docs should wait until Friday', 'Friday')).toBe('Shall I tell Docs: wait until Friday?')
+    expect(devices.sends).toHaveLength(2)
+    // An unsure yes to that is asked again, and a sure one sends.
+    expect(await doubt('yes', 'yes')).toBe('Shall I tell Docs: wait until Friday?')
+    expect(devices.sends).toHaveLength(2)
+    expect(await say('yes')).toMatch(/Docs/)
+    expect(devices.sends).toHaveLength(3)
+  })
+
+  it('and changes nothing where it carries nothing', async () => {
+    const d = beta()
+    await tap()
+    expect(await doubt('yes please', 'please')).toMatch(/^(?:Sent|Done|They have)/)
+    expect(decisions.get(d.id)!.how).toBe('said')
+    expect(await doubt('tell the Docs agent to wait', 'the')).not.toBe('')
+  })
+})

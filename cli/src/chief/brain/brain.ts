@@ -14,6 +14,7 @@ import { prompt } from './prompts.js'
 import { pickBeside } from './recall.js'
 import { holdLooks, reason, untilFree } from './reason.js'
 import { SECOND_MS, SECOND_TOKENS } from './second.js'
+import { bareOption } from './speech.js'
 import { openSession, type Session } from './session.js'
 import { chained, decisionStep, untraced } from './steps.js'
 import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
@@ -98,7 +99,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let shown: string | undefined
   /** DECISIONS on the Pro, sent again when a row came, went or moved; and with why each stands there, for whoever watches. */
   const show = (): void => {
-    const all = rowsOf(decisions.open(), reader, Date.now()), rows = all.map(({ why: _, ...row }) => row), now = JSON.stringify(rows)
+    const all = rowsOf(decisions.open(), reader, Date.now()), rows = all.map(({ why: _, ...row }) => ({ ...row, options: decisions.get(row.id)?.options.map(bareOption) })), now = JSON.stringify(rows)
     if (now === shown) return
     shown = now
     void devices.list(rows)

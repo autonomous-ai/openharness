@@ -108,6 +108,14 @@ it.each(['tell Docs to cancel that', 'tell Docs to forget it', 'tell Docs to for
   // It goes, or they hear that it did not. "Okay." alone tells them that it is done.
   expect(devices.sends.length === 1 || /\?$|not sent|chưa gửi/i.test(said) ? 'told' : `sent nothing, and said: ${said}`).toBe('told')
 })
+it.each(['launch the beta on Friday', 'do the beta launch on Friday', 'move the beta launch to Friday', 'the beta launch on Monday', 'hold the beta launch until Friday', 'push the beta launch to next week', 'keep the beta launch for Monday'])('S2 a time for the work, of one that was not just put to them, is not taken for a time to ask and said as if it were done: "%s"', async (words) => {
+  const d = launch()
+  mind = () => 'Okay.'
+  hear(words); await answered(); await settle()
+  const said = devices.clips.at(-1)?.text ?? '', off = decisions.get(d.id)!.how === 'later'
+  // Put off is right where they hear that they are asked again then.
+  expect(off && !/ask|bring|again|remind|hỏi|nhắc/i.test(said) ? `put off, nothing sent, and said: ${said}` : 'told').toBe('told')
+})
 it('S3 what never arrived is told later when the Pro does not take it now', async () => {
   devices.taking = async () => ({ ok: true, held: true, id: 'h1' }) as never
   hear('tell Docs to stop until tomorrow'); await answered(); await settle()

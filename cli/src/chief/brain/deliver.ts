@@ -6,7 +6,7 @@
 import type { ChiefAgent, Decision, Devices, Reader, Trace } from '../types.js'
 import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
-import { against, agrees, chooses, clauses, content, doubts, forbidden, isBare, isNo, isPlainYes, isRetry, isSameWay, isYesOrNo, misheard, nearest, optionOf, ordersIt, plain, readsAsAnswer, restates, saysAll, saysEachOf, saysEveryone, saysTheRest, saysWhat, shares, takenBack, tellsWhat, theirWords, understood, within, type Put } from './heard.js'
+import { against, agrees, chooses, clauses, content, doubts, forbidden, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isYesOrNo, misheard, nearest, optionOf, ordersIt, plain, readsAsAnswer, restates, saysAll, saysEachOf, saysEveryone, saysTheRest, saysWhat, shares, takenBack, tellsWhat, theirWords, understood, within, type Put } from './heard.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
 import { questionsIn, takesYes } from './speech.js'
 import { untraced } from './steps.js'
@@ -55,6 +55,8 @@ export interface Turn {
   signal: AbortSignal
   /** They only paused, and may go on: nothing is sent, decided or kept on it. */
   isGuess?: boolean
+  /** The words of [heard] that the recognizer itself doubts. */
+  unsure?: string[]
   /** What the deliveries of this turn answered, in order. */
   sent: Sent[]
   /** The same thing asked for twice in a turn is done once (a session that died and was asked again). */
@@ -80,6 +82,8 @@ export interface Turn {
   onUnclear?: (decision: Decision, option?: number) => void
   /** Told when nobody can say whom they mean, with those it could be. */
   onWhich?: (agents: string[]) => void
+  /** Told when an order rests on a word that may have been heard wrong: it goes once they said yes to it. */
+  onShaky?: (order: { agents: string[]; message: string; words: string }) => void
   /** Told when an order is for many: it goes once they said yes to that. */
   onCrowd?: (order: { agents: string[]; message: string; words: string }) => void
 }
@@ -251,6 +255,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       const picked = exact ?? (given === undefined || given === null || given === '' ? null
         : optionOf(d.options, String(given)) ?? (/^\d$/.test(String(given)) && d.options[Number(given) - 1] !== undefined ? Number(given) - 1 : undefined))
       const back = 'In their language, say back the one they most likely mean as one short yes-or-no question.'
+      if (!said.turn.isOffered && isShaky(said.turn.heard, said.turn.unsure)) {
+        said.turn.onUnclear?.(d, picked ?? undefined)
+        return no(`One of these words may have been heard wrong: "${said.turn.heard}". Nothing was sent. ${back}`)
+      }
       if (picked === undefined) return no(`option is one of: ${d.options.map((option) => `"${option}"`).join(', ')}. Leave it out when they want something else. Nothing was sent.`)
       if (exact === undefined && !isYesOrNo(words) && !said.turn.isOffered) {
         // The owner said "Drop the music", it was heard as "Trouble music on block", and that went to the agent (2026-12-29).
@@ -344,6 +352,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       const faithful = message !== '' && isTheirs && (isOffered || tellsWhat(message, named)) && message.length <= 2_000 && within(message, `${heard} ${before} ${earlier ?? ''} ${asked?.spoken ?? ''} ${to.map((agent) => `${agent.name} ${nameOf(agent)}`).join(' ')}`)
       // "Site" only says who gets it: the order is in what they had said before.
       const own = faithful ? message : its
+      if (!input.isSure && !isOffered && isShaky(heard, said.turn.unsure)) {
+        said.turn.onShaky?.({ agents: to.map((agent) => agent.id), message: own, words: aloud })
+        return no(`One of these words may have been heard wrong: "${heard}". Nothing was sent: they are asked first.`)
+      }
       if (!input.isSure && to.length > A_FEW) {
         said.turn.onCrowd?.({ agents: to.map((agent) => agent.id), message: own, words: aloud })
         return no(`That is for ${to.length} agents. Nothing was sent: they are asked first whether all of them should have it.`)
