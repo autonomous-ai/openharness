@@ -21,7 +21,8 @@ import { isOpen } from './check.js'
 import type { Again, Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { handsTo } from './hands.js'
-import { asksAgain, asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, content, doubts, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, tongueOf, type Tongue, usualTongue, wantsMore, wantsQuiet } from './heard.js'
+import { asksAgain, asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, content, doubts, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, type Tongue, tongueOf, usualTongue, wantsMore, wantsQuiet } from './heard.js'
+import { withoutLead } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn } from './names.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
@@ -345,7 +346,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       return true
     }
     const { before } = talk, here = talk.past.filter((one) => Date.parse(one.t) >= (talk.talking?.at ?? 0))
-    const odds = await talk.whom({ heard: turn.heard, past: here, ...(before && { before: { text: before.text, ago: talk.now() - before.at } }) }, turn.signal)
+    const odds = await talk.whom({ heard: turn.whole ?? turn.heard, past: here, ...(before && { before: { text: before.text, ago: talk.now() - before.at } }) }, turn.signal)
     if (odds === undefined || turn.signal.aborted) return true
     // What code saw in it speaks for Chief, and more so where it reads as an answer or a known ask, is the first after Chief began or was
     // stopped by a touch, comes right after it sent something, or is said for the second time.
@@ -361,9 +362,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return sure >= 0
   }
 
-  const answer = (id: string, heard: string, ms?: number, unsure?: string[], loud?: number): Promise<void> => open(id, heard, ms, unsure, false, loud).done
-  /** Begins to answer [heard]. */
-  const open = (id: string, heard: string, ms?: number, unsure?: string[], isGuess = false, loud?: number): { turn: Answering; done: Promise<void> } => {
+  const answer = (id: string, heard: string, ms?: number, unsure?: string[], loud?: number, whole?: string): Promise<void> => open(id, heard, ms, unsure, false, loud, whole).done
+  /** Begins to answer [heard]. [whole]: what they said, where something only led up to that (lead.ts). */
+  const open = (id: string, heard: string, ms?: number, unsure?: string[], isGuess = false, loud?: number, whole?: string): { turn: Answering; done: Promise<void> } => {
     const abort = new AbortController()
     const last = talk.recent(), asked = talk.onTable()
     // A new order, or a question, leaves the one before it.
@@ -374,13 +375,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       talkBegins('person', 'they spoke')
       stayOn()
     }
-    const isFresh = talk.talking?.isFresh === true, looks = looksLike(heard, asked, earlier)
+    const isFresh = talk.talking?.isFresh === true, isCalled = whole !== undefined && /(?:^| )chief(?= |$)/.test(plain(whole)), looks = looksLike(heard, asked, earlier)
     const tongueWas = talk.tongue
     talk.tongue = tongueOf(heard, talk.tongue)
     const isAfterStop = talk.talking?.isStopped
     if (talk.talking && !isGuess) talk.talking.isFresh = talk.talking.isStopped = false
     const turn: Answering = {
-      id, heard, ...(unsure?.length && { unsure }), since: talk.now(), from: talk.now() - (ms ?? 0), over: new AbortController(), tongueWas, ...looks, isOurs: looks.isOurs || isFresh, isSure: looks.isSure || isFresh, ...(loud !== undefined && { loud }), ...(isFresh && { isFresh }), ...(isAfterStop && { isAfterStop }), before: last?.text ?? '', ...(own && { question: own }), ...(asked && last?.isBack && { isBack: true }), stands: last ? standsOf(last) : {}, ...(own && talk.past.at(-1)?.heard && { wish: talk.past.at(-1)!.heard }), about: spokenOf(last, asked), ...(earlier && { earlier }), ...(asked && { asked, table: asked.id, tableAt: talk.table!.at }), ...(asked && last?.put && { put: last.put }),
+      id, heard, ...(whole && { whole }), ...(unsure?.length && { unsure }), since: talk.now(), from: talk.now() - (ms ?? 0), over: new AbortController(), tongueWas, ...looks, isOurs: looks.isOurs || isFresh || isCalled, isSure: looks.isSure || isFresh || isCalled, ...(loud !== undefined && { loud }), ...(isFresh && { isFresh }), ...(isAfterStop && { isAfterStop }), before: last?.text ?? '', ...(own && { question: own }), ...(asked && last?.isBack && { isBack: true }), stands: last ? standsOf(last) : {}, ...(own && talk.past.at(-1)?.heard && { wish: talk.past.at(-1)!.heard }), about: spokenOf(last, asked), ...(earlier && { earlier }), ...(asked && { asked, table: asked.id, tableAt: talk.table!.at }), ...(asked && last?.put && { put: last.put }),
       signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, words: '', told: 0, code: [], runs: [], release: [isGuess ? undefined : spoke()].filter((one) => one !== undefined), ...(isGuess && { isGuess: talk.drop }),
       step: isGuess ? talk.listening?.step ?? '' : heardStep({ title: `They said: ${heard}`, in: heard, ...(last?.step && { from: [last.step] }), ...(asked && { decision: asked.id }) }, ms),
     }
@@ -569,11 +570,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       } else if ('nothing' in line) {
         go(lead())
       } else if ('perhaps' in line) {
-        const heard = redact(line.perhaps.text.trim())
+        const heard = withoutLead(redact(line.perhaps.text.trim()))
         talk.drop()
         if (heard) talk.guessAt(line.perhaps.id, heard)
       } else if ('heard' in line) {
-        const heard = redact(line.heard.text.trim())
+        const said = redact(line.heard.text.trim()), heard = withoutLead(said)
         if (talk.guess && talk.guess.id === line.heard.id && heard) return talk.stand(heard, line.heard.ms, line.heard.unsure, line.heard.loud)
         talk.drop()
         // Nothing made out of it: the devices have told the Pro so. A microphone that closed on silence is no new talk.
@@ -596,7 +597,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         }
         if (isAnswering || !(isHum(heard) || isNoise(heard))) {
           // Put together from two recordings it is doubted as a whole: what would be sent of it is asked first.
-          return go(answer(line.heard.id, whole, line.heard.ms, cutOff ? whole.split(/\s+/) : line.heard.unsure, cutOff?.loud !== undefined && line.heard.loud !== undefined ? Math.max(cutOff.loud, line.heard.loud) : line.heard.loud ?? cutOff?.loud))
+          return go(answer(line.heard.id, whole, line.heard.ms, cutOff ? whole.split(/\s+/) : line.heard.unsure, cutOff?.loud !== undefined && line.heard.loud !== undefined ? Math.max(cutOff.loud, line.heard.loud) : line.heard.loud ?? cutOff?.loud, said === heard ? undefined : cutOff ? `${cutOff.text} ${said}` : said))
         }
         spoke()?.()
         if (isHum(heard)) {

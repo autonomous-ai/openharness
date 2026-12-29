@@ -60,6 +60,8 @@ export interface Turn {
   /** What they had said before that question. */
   wish?: string
   /** Aborted by a cut-in: nothing more is sent. */
+  /** What they said in all, where [heard] is less of it. */
+  whole?: string
   signal: AbortSignal
   /** They only paused, and may go on: nothing is sent, decided or kept on it. What wants to ends it with this, and is asked for
    *  anew once they are done. */
@@ -243,15 +245,17 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       // into its free answer.
       const alone = picked !== null && first === d.options[picked] && (isYesOrNo(heard) || within(heard, `${first} ${d.spoken}`))
       const asked = turn.table === d.id
+      // All of it, with what led up to it (lead.ts).
+      const said = turn.whole !== undefined && heard === turn.heard ? turn.whole : heard
       // Its yes is to what they heard: one that joined since then waits on, and is asked for in one breath (decisions.ts).
       const heardOf = (side: { since?: string }): boolean => !asked || turn.tableAt === undefined || side.since === undefined || Date.parse(side.since) <= turn.tableAt
       const sent = await Promise.all([d.agent, ...d.also?.filter(heardOf).map((side) => side.agent) ?? []]
-        .map((agent) => send(turn, agent, same?.find((one) => one.agent === agent)?.text ?? (onScreen(agent) && alone ? first : answerText(d, first, heard)), { decision: d.id, ...(!asked && { name: true as const }) })))
+        .map((agent) => send(turn, agent, same?.find((one) => one.agent === agent)?.text ?? (onScreen(agent) && alone ? first : answerText(d, first, picked === null ? heard : said)), { decision: d.id, ...(!asked && { name: true as const }) })))
       const reason = why ? theirWords(turn.heard, why) : undefined
       // "Yes, but not on Friday" goes in their own words, and is the yes all the same to who counts what they chose.
       const led = picked === null && asked && !turn.question ? [/^[^,.;!?…]+/u.exec(heard)?.[0] ?? '', /^\s*(\p{L}+)(?=[\s,.!–-])/u.exec(heard)?.[1] ?? ''] : []
       const call = picked ?? led.flatMap((words, at) => { const choice = words && (at === 0 || isYesOrNo(words)) ? understood(d, words, turn.put, turn.before, turn.isBack) : undefined; return typeof choice === 'object' && choice.sure ? [choice.option] : [] })[0] ?? null
-      decisions.called(d.id, { call, words: heard, ...(reason && { reason }), sent: sent.map(({ name: _, text: __, decision: ___, id: ____, ...one }) => one) })
+      decisions.called(d.id, { call, words: said, ...(reason && { reason }), sent: sent.map(({ name: _, text: __, decision: ___, id: ____, ...one }) => one) })
       turn.onSent?.(words)
       return { ok: true, sent }
     } finally { release() }

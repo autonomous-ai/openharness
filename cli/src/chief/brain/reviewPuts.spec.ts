@@ -140,8 +140,8 @@ it('P12 where two agents wait on the answer, both are named before it goes to bo
   await talk.close(); const shelf = reader.add('Shelf')
   const d = waits('Lamp update', { ...LAMPS, spoken: 'Two agents ask this. The lamp update has four fixes. Ship it to customers tomorrow at 8?', also: [{ agent: shelf.id, message: reader.write(shelf, 'agent', 'Ship the lamps?').n }] } as Partial<Decision>)
   await start(); talk.line({ touch: 'next', decision: d.id }); await pass(50); mind = () => 'Which one?'
-  const text = await say('okay, Docs can do it'), first = reader.agent(d.agent)!.name
-  expect(text).toMatch(new RegExp(`Shall I tell ${first} and Shelf: okay, Docs can do it\\?`))
+  const text = await say('yes, Docs can do it'), first = reader.agent(d.agent)!.name
+  expect(text).toMatch(new RegExp(`Shall I tell ${first} and Shelf: yes, Docs can do it\\?`))
   await say('yes')
   expect(GOT().map((one) => one.split(':')[0]).sort()).toEqual([first, 'Shelf'].sort())
 })

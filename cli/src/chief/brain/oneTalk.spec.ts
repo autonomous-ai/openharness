@@ -602,8 +602,9 @@ describe('Chief reports back', () => {
     await pass(27_000)
     mind = () => '<say></say>'
     await say('good, tell it to publish it')
-    expect(asked.at(-1)).toContain('Site')
-    expect(asked.at(-1)).toContain('The launch photo is on the first page now.')
+    const about = asked.find((one) => one.includes('They said: "tell it to publish it"'))
+    expect(about).toContain('Site')
+    expect(about).toContain('The launch photo is on the first page now.')
     expect(site.id).toBe(agents[0].id)
   })
 

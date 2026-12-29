@@ -8,6 +8,7 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
+import { withoutLead } from './lead.js'
 import type { Session } from './session.js'
 import { tellSaid } from './speech.js'
 import { tellsUndone, undoneIn } from './undone.js'
@@ -52,7 +53,7 @@ describe('goes to the agent that asks at once, in their words', () => {
     ['Leave it to my sister', 'your sister'], ['để Mia quyết đi', 'Mia'], ['hỏi Mia đi', 'Mia'], ['cái đó để Mia lo', 'Mia'], ['tuỳ Mia', 'Mia'],
   ])('"%s"', async (words, who) => {
     const said = await say(words)
-    expect(sends()).toEqual([`Bakery: ${words}`])
+    expect(sends()).toEqual([`Bakery: ${withoutLead(words)}`])
     expect(asked).toEqual([])
     expect(said).toMatch(/đ|ơ|ă/iu.test(words) || words === 'tuỳ Mia' ? new RegExp(`Bakery.*${who}`) : new RegExp(`Bakery settles it with ${who}\\.`))
     expect(said).not.toContain('?')
