@@ -13,7 +13,7 @@ import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, bakery: ChiefAgent, voices: number
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, bakery: ChiefAgent, voices: number, odds: number | undefined
 let mind: (text: string) => string | Promise<string>
 beforeEach(async () => {
   const book = new Book(folder())
@@ -24,7 +24,8 @@ beforeEach(async () => {
   mind = () => '<say>[concerned] Bakery is stuck: nobody has asked Mia about the prices.</say>'
   const session: Session = { ask: async (text) => ({ text: await mind(text), tokens: 1 }), close: async () => {} }
   // The judge lets all of it through.
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, whom: async () => 6 })
+  odds = 6
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, whom: async () => odds })
   talk.line({ touch: 'talk' })
   await say('what is going on with Bakery?')
   mind = () => '<say></say>'
@@ -57,7 +58,8 @@ it('and with a model that has nothing for it even then they are not left without
   expect(await say('Mia knows all of the prices by heart')).toMatch(/\p{L}/u)
   expect(sends()).toEqual([])
 })
-it.each(['did you see the match last night', 'see you on Monday then', 'the coffee is ready', 'someone could open a window'])('and what has no name out of it may stay the room\'s: "%s"', async (words) => {
+it.each(['did you see the match last night', 'the bus was late again', 'the coffee is ready', 'someone could open a window'])('and what has no name out of it may stay the room\'s, where there is no judge: "%s"', async (words) => {
+  odds = undefined
   expect(await say(words)).toBe('')
 })
 it('reads what is said of an agent, and no question, no wish not to, and nothing it is', () => {

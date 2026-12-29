@@ -69,7 +69,10 @@ export function aloud(text: string): { said?: string; aside: string } {
   const marked = [...text.replace(NAMES_MARKS, ' ').matchAll(SAY)].map(([, words]) => words.replace(TAG, ' ').trim()).filter((words) => words === '' || isSentence(words))
   const all = sentences(marked.join(' '))
   const itself = all.filter((one) => [TO_ITSELF, NOT_ITS].some((what) => what.test(one.replace(/^\[[^\]]*\]\s*/, ''))) && !one.endsWith('?'))
-  return { ...(marked.length > 0 && { said: itself.length ? all.filter((one) => !itself.includes(one)).join(' ') : marked.join(' ').trim() }), aside: [text.replace(SAY, '\n').replace(TAG, ' ').trim(), ...itself].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n') }
+  // Where all that was marked is what it said to itself, it marked nothing: an empty mark, or that it was for somebody else, says that it means
+  // to be silent.
+  const said = itself.length ? all.filter((one) => !itself.includes(one)).join(' ') : marked.join(' ').trim()
+  return { ...(marked.length > 0 && (said !== '' || itself.every((one) => NOT_ITS.test(one.replace(/^\[[^\]]*\]\s*/, '')))) && { said }), aside: [text.replace(SAY, '\n').replace(TAG, ' ').trim(), ...itself].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n') }
 }
 
 const HEAR_IT = 'Do you want to hear it?'

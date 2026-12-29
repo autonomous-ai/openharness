@@ -2,7 +2,8 @@
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Talked } from '../brief.js'
 import { alike } from '../check.js'
-import { answersIt, asksBackground, asksDecided, asksPicture, asksStatus, asksView, asksWhatFor, content, doubts, echoes, isAnswer, isForChief, isOrder, isQuestion, leavesIt, ordersIt, passesOn, plain, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, viewOf, wantsMore, within, wrongTongue, type Put } from '../heard.js'
+import { answersIt, asksBackground, asksDecided, asksPicture, asksStatus, asksView, asksWhatFor, content, doubts, echoes, isAnswer, isForChief, isOrder, isQuestion, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, viewOf, wantsMore, within, wrongTongue } from '../heard.js'
+import { asSaid } from '../lead.js'
 import { mentioned, named } from '../names.js'
 import { nearTo } from '../near.js'
 import { inWords, wantsTopic } from '../picking.js'
@@ -147,7 +148,9 @@ export function openByModel(talk: Talking): ByModel {
         const heardOf = reply.run ? hearRun(turn, reply.run).said : aloud(reply.text).said
         const said = withoutClaims(sayable(talk.feelings.words(heardOf ?? ''), 1_000), { acting: strict || turn.sent.length > 0, ordered: isStated && !turn.sent.length, sentBefore })
         for (const claim of said.out) code.push(`took out "${claim}": ${turn.sent.length ? 'what became of it is said by code' : 'nothing was sent or done'}`)
-        return { claimed: said.claimed, text: /^[\s.–—-]*$/.test(said.text) ? '' : said.text, isMarked: heardOf !== undefined, isLost: reply.run?.strayed }
+        const text = /^[\s.–—-]*$/.test(said.text) ? '' : said.text
+        // Only an empty mark says that it means to be silent: a path, a link or a thought of its own that is left out is an answer that failed.
+        return { claimed: said.claimed, text, isMarked: heardOf !== undefined && (text !== '' || said.claimed || talk.feelings.words(heardOf).trim() === ''), isLost: reply.run?.strayed }
       } catch (error) {
         if (error instanceof SessionFailed) hearRun(turn, error.run)
         if (turn.over.signal.aborted && !signal.aborted && error instanceof SessionFailed && error.kind === 'cancelled') throw new SessionFailed('timeout', error.given, error.run)
@@ -305,18 +308,26 @@ export function openByModel(talk: Talking): ByModel {
       if (rest.length < reply.text.length && (talk.put.has(asked.id) || !isAsking || isChat)) {
         code.push(isChat ? 'they just talk: what waits is not brought up' : isAsking ? 'the question was put to them again already: it is left out' : 'they gave no answer to it, so the question is not put again')
         reply.text = rest
-        if (!rest && !turn.words) { turn.spoken = true; return await talk.listenOn(isAsking || undefined) }
+        if (!rest && !turn.words && (turn.clip || (turn.isMine && (isQuestion(heard) || isForChief(heard))))) {
+          code.push('and nothing is left of its answer: they hear what code knows of it')
+          reply.text = await talk.known(turn) ?? talk.unseen(heard).text
+        } else if (!rest && !turn.words) { turn.spoken = true; return await talk.listenOn(isAsking || undefined) }
       } else if (rest.length < reply.text.length) talk.put.add(asked.id)
     }
     if (!turn.words && isEcho(reply.text)) {
       code.push('it only said back what it had heard: that is no answer')
       reply.text = ''
     }
-    // With a name out of what Chief has just said they speak to Chief: there silence is no answer, whatever the model takes it for.
-    if (!reply.text && reply.isMarked && !turn.words && !turn.spoken && !turn.clip && !did() && !acting && !turn.isRefused && !turn.mayBeCall && speaksOfIt(turn.before, heard, talk.reader.agents())) {
-      code.push('they speak of what Chief has just said, with a name out of it: that is for Chief, so the model is asked for an answer')
-      reply = await ask(`They speak to you, of what you have just said: "${turn.before}" If an agent is to do something, ask whether you shall tell it, and say what. Else say one short sentence to what they said. Answer ${inSay(talk.tongue)}`)
-      reply.text ||= SAID.sorry[talk.tongue]
+    /** They have heard nothing yet, or no more than that it takes a moment. */
+    const isBare = (): boolean => !turn.words && !turn.spoken && !did() && (!turn.clip || turn.clip.text === turn.held)
+    // What is for Chief gets an answer, whatever the model takes it for: a question of theirs had met silence (2026-12-29). It is that where the
+    // judge says so, and with a name out of what Chief has just said.
+    const speaks = speaksOfIt(turn.before, heard, talk.reader.agents())
+    if (!reply.text && reply.isMarked && isBare() && !acting && !turn.isRefused && !turn.mayBeCall && (turn.isMine || (speaks && !turn.clip))) {
+      code.push(speaks ? 'they speak of what Chief has just said, with a name out of it: that is for Chief, so the model is asked for an answer' : 'that was for Chief, and the model had nothing to say to it: it is asked for an answer')
+      reply = await ask(`They speak to you${speaks ? `, of what you have just said: "${turn.before}"` : `: "${asSaid(turn)}"`} If an agent is to do something, ask whether you shall tell it, and say what. Else say one short sentence to what they said${speaks ? '' : ', and where you do not know it, say so'}. Answer ${inSay(talk.tongue)}`)
+      if (!reply.text) code.push('and nothing again: they hear what code knows of it')
+      reply.text ||= await lastWord(turn, isChat)
     }
     const whole = once(reply.text)
     reply.text = few(whole, wantsMore(heard) ? MORE : background ? { sentences: 3, letters: 170 } : FEW, turn.words)
@@ -337,11 +348,11 @@ export function openByModel(talk: Talking): ByModel {
       return await talk.listenOn()
     }
     // It read something, or wrote its thinking alone: code knows more than that.
-    if (!acting && !asked && !turn.words && !turn.clip && !turn.spoken && ((saysUnseen(whole) && turn.hasFound) || (!whole && !reply.isMarked))) {
+    if (!acting && isBare() && ((!asked && !turn.clip && saysUnseen(whole) && turn.hasFound) || (!whole && !reply.isMarked))) {
       const own = await talk.known(turn)
       if (own) return await talk.finish(turn, own, { heardBySession: true })
-      if (!whole && !turn.isAgain) return await onceMore(turn)
-      if (!whole) reply.text = talk.unseen(heard).text
+      if (!whole && !asked && !turn.isAgain) return await onceMore(turn)
+      if (!whole) reply.text = await lastWord(turn, isChat)
     }
     if (!acting && !isChat && saysUnseen(whole)) reply.text = turn.words ? talk.unseen(heard, '').text.trim() : talk.unseen(heard, reply.text).text
     await talk.finish(turn, reply.text || (turn.clip || turn.sent.length ? '' : turn.did ? SAID.okay[talk.tongue] : SAID.sorry[talk.tongue]), { heardBySession: true, put: !reply.text && !turn.words ? undefined : turn.unclear !== undefined && reply.text.endsWith('?') ? { option: turn.unclear, how: 'back' } : put, view: told.view, ...(background && { asks: asked!.id }) })
@@ -353,6 +364,14 @@ export function openByModel(talk: Talking): ByModel {
     const order = near.findLast((one) => one.from === 'person') ?? near.findLast((one) => one.from === 'other')
     const wrote = near.find((one) => one.n === d.message)
     return { who: talk.nameOf(d.agent), ...(order && { order: oneLine(order.text, 400) }), ...(wrote && { wrote: oneLine(wrote.text, 700) }) }
+  }
+
+  /** The model had nothing for them, however often it was asked: what code knows of the one they ask about, that Chief has seen nothing of it, or
+   *  that they may say it once more. What only tells something gets an "Okay.". With a question before them it is neither: "okay" could be taken
+   *  for its answer, and whether they had meant that one nobody knows. */
+  const lastWord = async (turn: Answering, isChat: boolean): Promise<string> => {
+    const { heard, asked } = turn
+    return await talk.known(turn) ?? (isQuestion(heard) && !isChat && !asked ? talk.unseen(heard).text : SAID[isQuestion(heard) || isForChief(heard) || asked ? 'sorry' : 'okay'][talk.tongue])
   }
 
   /** The model looked something up for [turn], or wrote something. */

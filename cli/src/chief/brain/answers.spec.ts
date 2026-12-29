@@ -1,0 +1,107 @@
+/** Nothing that is for Chief ends in silence: a question of theirs had met none but that, as the model had marked nothing to be heard, twice
+ *  (2026-12-29). Whatever the model does with it, they hear an answer. Made-up words only. */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import { SessionFailed, type Session } from './session.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent, voices: number, odds: number | undefined, mind: (text: string) => Promise<string>, asked: string[]
+beforeEach(async () => {
+  const book = new Book(folder())
+  reader = new FakeReader()
+  devices = new FakeDevices()
+  ;[site] = ['Site', 'Shelf'].map((name) => reader.add(name))
+  reader.write(site, 'agent', 'The winter catalogue has all of its forty pages now, and the cover is red.')
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+  asked = []
+  voices = 0
+  odds = 4
+  const session: Session = { ask: async (text) => { asked.push(text); return { text: await mind(text), tokens: 1 } }, close: async () => {} }
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds })
+  mind = async () => '<say>[calm] It is fine.</say>'
+  talk.line({ touch: 'talk' })
+  await say('how is Site')
+})
+afterEach(async () => { await talk.close(); decisions.stop() })
+const say = async (text: string): Promise<string> => {
+  const from = devices.clips.length, ends = devices.ends + devices.missed
+  talk.line({ heard: { id: `v${++voices}`, text } })
+  await devices.until(() => devices.clips.length > from || devices.ends + devices.missed > ends)
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  return devices.clips.slice(from).map((clip) => clip.text).join(' ')
+}
+const puts = async (): Promise<void> => {
+  const d = decisions.add({
+    kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Should I open it?').n, question: 'Open the beta to everyone?', options: ['Yes, open it', 'No, keep it closed'],
+    facts: [], spoken: 'The beta is ready. Open it to everyone tonight?', pick: 0, why: 'It is green.', topic: 'Open the beta', yes: 0, no: 1,
+  })
+  talk.line({ touch: 'next', decision: d.id })
+  await devices.until(() => devices.clips.some((clip) => clip.text.includes('Open it to everyone')))
+}
+
+/** What the model gives instead of an answer. */
+const NOTHING: Array<[string, string]> = [
+  ['nothing at all', ''], ['an empty mark', '<say></say>'], ['a feeling and no word', '<say>[calm]</say>'], ['what it thinks, unmarked', 'They ask something. I should look at the pages first.'],
+  ['what it thinks, marked', '<say>[calm] The user asks something I have to look at first.</say>'], ['a path', '<say>[calm] `src/pages/cover/index.ts`</say>'],
+]
+/** About an agent, about what one of them works on, and about nothing in particular. */
+const ASKS = ['does Shelf ever sleep', 'why is Site so slow today', 'has the winter catalogue got a cover', 'what colour is the winter catalogue', 'how long does an egg take', 'where do swallows go in winter', 'tell me a joke', 'can you sing something for me', 'I had such a long day', 'my sister is coming over tonight']
+
+describe.each(NOTHING)('with a model that gives %s', (_, out) => {
+  it.each(ASKS)('"%s" is answered', async (words) => {
+    mind = async () => out
+    const text = await say(words)
+    expect(text).toMatch(/\p{L}{2}/u)
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['how long does an egg take', 'where do swallows go in winter', 'has the winter catalogue got a cover', 'what happens when it rains'])('and so is "%s", with a question before them', async (words) => {
+    await puts()
+    mind = async () => out
+    expect(await say(words)).toMatch(/\p{L}{2}/u)
+    expect(devices.sends).toEqual([])
+  })
+})
+
+it('says what it knows of the agent they ask about, that it has seen nothing of what they ask, and to say it once more where they want something', async () => {
+  mind = async () => '<say></say>'
+  expect(await say('why is Site so slow today')).toMatch(/Site/)
+  expect(await say('where do swallows go in winter')).toMatch(/have not seen anything about that/)
+  expect(await say('tell me a joke')).toBe('Say that once more?')
+  expect(await say('I had such a long day')).toBe('Okay.')
+  await puts()
+  // With a question before them an "Okay." could be taken for its answer.
+  expect(await say('I had such a long day')).toBe('Say that once more?')
+})
+it('asks the model once more first: that is an answer of its own', async () => {
+  let times = 0
+  mind = async () => (times++ ? '<say>[cheerful] Seven minutes, for a hard one.</say>' : '<say></say>')
+  expect(await say('how long does an egg take')).toBe('Seven minutes, for a hard one.')
+  expect(asked.at(-1)).toMatch(/^They speak to you: "how long does an egg take"/)
+})
+it('puts no question again as the answer to theirs', async () => {
+  await puts()
+  mind = async () => '<say>[curious] Open it to everyone tonight?</say>'
+  await say('what happens when it rains')
+  expect(await say('where do swallows go in winter')).toMatch(/have not seen anything about that/)
+})
+it('says that it takes a moment, and never ends there', async () => {
+  mind = async () => { await new Promise((done) => setTimeout(done, 30)); return '<say></say>' }
+  const text = await say('how long does an egg take')
+  expect(text).toMatch(/have not seen anything about that|once more/)
+})
+it('is silent all the same where the judge gives it to the room, or was not there and the model means that', async () => {
+  mind = async () => '<say></say>'
+  odds = -9
+  expect(await say('my sister is coming over tonight')).toBe('')
+  odds = undefined
+  expect(await say('there is a sale at the market on Sunday')).toBe('')
+})
+it('and with a model that is late they hear that there is no answer', async () => {
+  mind = async () => { throw new SessionFailed('timeout', true) }
+  expect(await say('my sister is coming over tonight')).toMatch(/\p{L}{2}/u)
+})

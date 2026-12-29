@@ -167,7 +167,7 @@ export function openSays(talk: Talking): Says {
   /** Nothing was said yet, or no more than "Okay.": a few words by code. */
   const hold = (turn: Answering, isLast = false): void => {
     // What may be for somebody else in the room gets no word before the model has said that it is for Chief.
-    if (turn.spoken || turn.signal.aborted || (!turn.isOurs && !turn.underway)) return
+    if (turn.spoken || turn.signal.aborted || (!turn.isOurs && !turn.isMine && !turn.underway)) return
     if (turn.clip && !(turn.isGot && turn.underway && turn.clip.text === turn.held)) return
     if (turn.isWriting && !turn.underway && !isLast) return void turn.release.push(clearing(setTimeout(() => hold(turn, true), WRITING_MS)))
     turn.isGot = undefined

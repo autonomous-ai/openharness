@@ -298,7 +298,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       return await talk.onceMore(turn).catch((again: unknown) => failed(turn, again))
     }
     // Words that may be for somebody else, and nobody has said that they are for Chief: nothing is said to them.
-    if (!turn.isOurs && !own && !turn.sent.length && !turn.words && !isMissing && !talk.wasAtIt(turn) && (error.kind === 'timeout' || !isQuestion(turn.heard))) {
+    if (!turn.isOurs && !turn.isMine && !own && !turn.sent.length && !turn.words && !isMissing && !talk.wasAtIt(turn) && (error.kind === 'timeout' || !isQuestion(turn.heard))) {
       turn.spoken = true
       turn.code.push('no answer came, and they may not have spoken to Chief: nothing is said')
       return await talk.listenOn()
@@ -322,6 +322,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** The same thing said again, in the same words or nearly. */
   const isSame = (a: string, b: string): boolean => { const [few, many] = [content(a), content(b)].sort((x, y) => x.length - y.length) as [string[], string[]]; return few.length > 0 && few.length * 2 >= many.length && few.every((word) => many.includes(word)) }
   const isForUs = async (turn: Answering): Promise<boolean> => {
+    if (turn.isSure && turn.forRoom === undefined && !turn.isCall) turn.isMine = true
     if (turn.isGuess || talk.isOut()) return true
     // Code itself is sure whose they are.
     const isTheirs = turn.isCall || (turn.forRoom !== undefined && !turn.isDoubt && !turn.isFresh)
@@ -343,6 +344,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (wasPassed && room.lean() > 0) {
       room.forget()
       if (turn.isDoubt) turn.forRoom = turn.isDoubt = undefined
+      turn.isMine = true
       return true
     }
     const { before } = talk, here = talk.past.filter((one) => Date.parse(one.t) >= (talk.talking?.at ?? 0))
@@ -357,6 +359,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     turn.code.push(`for ${sure >= 0 ? 'Chief' : 'the room'}, the model says: its words ${signed(odds)}, what code saw in them ${signed(seen)}, the voice ${signed(voice)}, what else was heard here ${signed(lean)}`)
     // Where code was in doubt for want of any sign, this is one.
     if (sure >= 0 && turn.isDoubt) turn.forRoom = turn.isDoubt = undefined
+    if (sure >= 0 && odds >= 0) turn.isMine = true
     if (sure < 0) passed = { heard: turn.heard, at: talk.now() }
     else doubtsFar()
     return sure >= 0
