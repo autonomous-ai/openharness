@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, readState } from '../../lib/secureState.js'
 import { redact } from '../listen/redact.js'
-import type { ChiefLine, Decision, Devices, Log, Reader, Trace } from '../types.js'
+import type { ChiefAgent, ChiefLine, Decision, Devices, Log, Reader, Trace } from '../types.js'
 import { EXCHANGES, LATELY_MS, openBrief, took, type Exchange } from './brief.js'
 import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
@@ -28,8 +28,9 @@ import { stamp } from './page.js'
 import { holdLooks } from './reason.js'
 import { openSecond, type Reason } from './second.js'
 import { SessionFailed, type Run, type Session } from './session.js'
-import { arrivedSaid, backSaid, bareOption, behindSaid, countSaid, firstSaid, isBehind, nothingSaid, optionsSaid, outcomeSaid, questionsIn, sayable, withoutClaims, SAID, type Behind } from './speech.js'
+import { arrivedSaid, backSaid, bareOption, behindSaid, countSaid, firstSaid, glanceSaid, isBehind, nothingSaid, optionsSaid, outcomeSaid, questionsIn, sayable, withoutClaims, SAID, type Behind } from './speech.js'
 import { untraced } from './steps.js'
+import { messageLine } from './tools.js'
 
 export interface Talk {
   line(line: ChiefLine): void
@@ -102,6 +103,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
   /** What Chief said last. [put]: the option of the decision on the table that it put forward with that. */
   let before: { text: string; at: number; listen: boolean; put?: Put; step: string } | undefined
   let current: Answering | undefined
+  let glancing: AbortController | undefined
   // Anywhere: a Pro still holds the clips of a Chief that ended a moment ago, and refuses another by one of their numbers.
   let clip = randomInt(2_000_000_000)
   /** Clips the Pro took, until it says what came of them. */
@@ -456,16 +458,50 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     }
   }
 
+  /** A touch on an agent asks about that agent, and about nothing else: what it does, or did last, in one sentence. */
+  const glance = async (agent: ChiefAgent, from: string): Promise<void> => {
+    const stop = glancing = new AbortController()
+    const release = holdLooks()
+    const name = nameOf(agent.id)
+    try {
+      const said = (await reader.read(agent.id, { limit: 14 })).filter((one) => one.from !== 'tool').slice(-4)
+      const asking = `They touched ${name} on the screen. In one sentence: what is it doing now, or what did it finish last?\n${brief.line(agent)}\nIts newest messages:\n${said.map((one) => messageLine(one, name, 600)).join('\n') || 'none'}\n`
+        + `Say it in one plain sentence of at most 20 words that begins with "${name}", in ${tongue === 'vi' ? 'Vietnamese' : 'English'}. Nothing of another agent, nothing of what waits for them, no question. Call no tool.`
+      const step = trace({ kind: 'talk', title: `Looking up ${name}`, from: [from], prompt: 'talk', in: asking, agent: agent.id })
+      let text = ''
+      let how = 'the model did not answer at once: code says it from what the agent wrote last'
+      try {
+        const reply = await session.ask(asking, { timeoutMs: QUICK_MS, signal: stop.signal })
+        const words = withoutClaims(sayable(reply.text, 170)).text
+        if (words && !words.includes('?') && words !== '-' && !wrongTongue(words, tongue)) { text = words; how = 'one sentence about this agent alone' }
+        trace({ id: step, title: `${name}: ${text || 'nothing that can be said'}`, ...(reply.run && { runs: [reply.run], ms: reply.run.ms }) })
+      } catch (error) {
+        if (!(error instanceof SessionFailed)) throw error
+        if (error.run) trace({ id: step, runs: [error.run] })
+        if (error.kind === 'cancelled' || error.kind === 'closed' || stop.signal.aborted) return
+      }
+      text ||= glanceSaid({ name, state: agent.state, at: agent.at, words: said.findLast((one) => one.from === 'agent')?.text ?? '' }, tongue)
+      // That it needs nothing comes after what it does, and only where that is known: not of one that failed or nobody looked at.
+      const isCalm = agent.state === 'working' || (agent.state === 'idle' && !isBehind(behind()))
+      if (isCalm) text = `${/[.!?…]$/.test(text) ? text : `${text}.`} ${SAID.calm[tongue]}`
+      keep({ t: iso(now()), heard: '', said: text, tap: name }, false)
+      await speak({ text, listen: false, from: [step], code: [how, ...(isCalm ? ['it waits for nothing of theirs'] : [])] })
+    } finally { release() }
+  }
+
   const touched = async (light: number, agent?: string): Promise<void> => {
     const open = decisions.open()
     const from = trace({ kind: 'touch', title: agent ? `Tapped ${nameOf(agent)} on Live` : light ? `Tapped small light ${light}` : 'Tapped the light', code: [`${open.length} ${open.length === 1 ? 'decision waits' : 'decisions wait'}`, ...(isBehind(behind()) ? [behindSaid(behind(), 'en')] : [])] })
     if (agent === undefined) return bring(open[light] ?? open[0], nothingSaid(behind(), tongue), { from })
-    const its = open.find((d) => d.agent === agent || d.also?.some((side) => side.agent === agent))
-    const waits = reader.agent(agent)
-    if (its || waits?.state !== 'asking' || !waits.question) return bring(its, nothingSaid(behind(), tongue), { from })
+    // One they had put off is brought all the same: they came for it.
+    const its = [...open, ...decisions.all().filter((d) => d.how === 'later')].find((d) => d.agent === agent || d.also?.some((side) => side.agent === agent))
+    const one = reader.agent(agent)
+    if (its) return bring(its, '', { from })
+    if (!one) return void await speak({ text: SAID.unknown[tongue], listen: false, from: [from] })
+    if (one.state !== 'asking' || !one.question) return glance(one, from)
     // No decision was made of it: they hear its own question.
-    const text = sayable(`${nameOf(agent)}: ${waits.question.text}`)
-    keep({ t: iso(now()), heard: '', said: text }, false)
+    const text = sayable(`${nameOf(agent)}: ${one.question.text}`)
+    keep({ t: iso(now()), heard: '', said: text, tap: nameOf(agent) }, false)
     await speak({ text, listen: true, from: [from], code: ['no decision was made of it: these are the agent\'s own words'] })
   }
   const putOff = (): void => {
@@ -476,6 +512,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
 
   const cut = (): void => {
     second?.drop()
+    glancing?.abort()
     current?.abort.abort()
     current = undefined
   }

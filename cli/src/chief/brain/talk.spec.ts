@@ -308,7 +308,62 @@ describe('a decision', () => {
   it('that no one made of an agent\'s question is told as the agent asks it', async () => {
     reader.write(docs, 'agent', 'Blue?', { state: 'asking', question: { id: 'q', text: 'Use the **blue** picture?', options: ['Yes', 'No'] } })
     expect(await tap(0, docs.id)).toMatchObject({ text: 'Docs: Use the blue picture?', listen: true })
-    expect(await tap(0, site.id)).toMatchObject({ text: 'Nothing needs you right now.' })
+  })
+})
+
+describe('a touch on an agent', () => {
+  it('is a question about that agent, with five decisions waiting elsewhere (the owner\'s first try)', async () => {
+    for (let i = 0; i < 5; i++) open(reader.add(`Asker ${i}`), `Shall we do number ${i}?`)
+    reader.write(site, 'person', 'Put the new prices on the site.')
+    reader.write(site, 'agent', 'The price page is live since this morning, with the three new plans.')
+    mind = () => 'Site put the new prices live this morning.'
+    for (let i = 0; i < 2; i++) expect(await tap(0, site.id)).toMatchObject({ text: 'Site put the new prices live this morning. It needs nothing from you.', listen: false })
+    // What it is asked is that one agent, and nothing of the rest.
+    expect(asked[0]).toMatch(/^They touched Site on the screen\. In one sentence: what is it doing now, or what did it finish last\?\nSite · Claude Code on Mac 1 · idle since .*\nIts newest messages:\n#1 .* THE PERSON: Put the new prices on the site\.\n#2 .* Site: The price page is live/)
+    expect(asked[0]).not.toContain('Asker')
+    expect(asked[0].length).toBeLessThan(1_500)
+    // The next turn knows what "it" is.
+    mind = () => 'Since eight this morning.'
+    await say('since when')
+    expect(asked[2]).toMatch(/They touched Site\. You: "Site put the new prices live/)
+  })
+
+  it('is answered from what it wrote when the model does not at once, and in their language', async () => {
+    reader.write(docs, 'agent', '**The start page** is written. The rest follows tomorrow.', { state: 'working' })
+    for (const slow of [() => { throw new SessionFailed('timeout', true) }, () => 'Shall I look it up?', () => '-']) {
+      mind = slow
+      expect((await tap(0, docs.id)).text).toBe('Docs is at work. It last said: The start page is written. It needs nothing from you.')
+    }
+    mind = () => 'Docs đang viết trang đầu.'
+    await say('Docs sao rồi')
+    mind = () => 'Docs is writing the start page.'
+    expect((await tap(0, docs.id)).text).toBe('Docs đang làm. Lần cuối nó viết: The start page is written. Không cần làm gì thêm.')
+  })
+
+  it('does not say that it needs nothing when it failed, or when nobody looked at it yet', async () => {
+    reader.write(site, 'agent', 'The key is missing.', { state: 'failed' })
+    mind = () => 'Site stopped: its key is missing.'
+    expect((await tap(0, site.id)).text).toBe('Site stopped: its key is missing.')
+    await talk.close()
+    talk = openTalk({ folder: dir, reader, decisions, notes, delivery, devices, session, log: () => {}, behind: () => ({ agents: 3, starting: false }) })
+    reader.write(docs, 'agent', 'The page is written.')
+    mind = () => 'Docs finished the page.'
+    expect((await tap(0, docs.id)).text).toBe('Docs finished the page.')
+    expect((await tap(0, 'nobody')).text).toBe('I do not know that agent yet.')
+  })
+
+  it('brings what they had put off, and stops at the next touch', async () => {
+    const beta = open(site, 'Open the beta to everyone tonight?')
+    decisions.close(beta.id, 'later')
+    expect(await tap(0, site.id)).toMatchObject({ text: beta.spoken, listen: true })
+    let given: AbortSignal | undefined
+    mind = (_, { signal }) => { given = signal; return new Promise(() => {}) }
+    talk.line({ touch: 'next', light: 0, agent: docs.id })
+    while (!given) await new Promise((done) => setImmediate(done))
+    talk.line({ touch: 'stop' })
+    expect(given.aborted).toBe(true)
+    await untilFree()
+    expect(devices.clips).toHaveLength(1)
   })
 })
 

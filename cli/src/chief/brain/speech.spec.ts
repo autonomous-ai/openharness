@@ -91,6 +91,9 @@ describe('what is said aloud', () => {
     expect(sayable(long)).toMatch(/is here\.$/)
     expect(sayable('word '.repeat(200)).length).toBeLessThanOrEqual(MOST_LETTERS)
     expect(sayable('Version 1.2 is out. Site has it.', 20)).toBe('Version 1.2 is out.')
+    // What they are asked is never what is cut.
+    expect(sayable(`${long} Open it tonight?`)).toMatch(/^Sentence number 0 is here\. .* Open it tonight\?$/)
+    expect(sayable(`${long} Open it tonight?`).length).toBeLessThanOrEqual(MOST_LETTERS)
   })
   it('is only a question when that is all that may be said', () => {
     expect(questionsIn('Opening it now. For everyone, or only the US?')).toBe('For everyone, or only the US?')

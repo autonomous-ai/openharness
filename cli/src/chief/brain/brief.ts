@@ -8,7 +8,7 @@ import type { ChiefAgent, Decision, Log, Reader } from '../types.js'
 import type { Decisions } from './decisions.js'
 import type { Turn } from './deliver.js'
 import { asksDecided, asksPicture, asksStuck, asksView, type Tongue } from './heard.js'
-import { letters, named, namesOf } from './names.js'
+import { letters, named, namesOf, type Name } from './names.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
 import { freshPage, stamp } from './page.js'
@@ -30,7 +30,7 @@ const PAUSE_MS = 10 * 60_000
 const NEWS = 8
 
 /** [sent]: what the delivery to each agent answered. [view]: they had heard what Chief would do. */
-export interface Exchange { t: string; heard: string; said: string; table?: string; sent?: Array<{ agent: string; ok: boolean; held?: boolean }>; ms?: number; view?: true }
+export interface Exchange { t: string; heard: string; said: string; table?: string; sent?: Array<{ agent: string; ok: boolean; held?: boolean }>; ms?: number; view?: true; /** The agent they touched, by name, when that was their question. */ tap?: string }
 /** The agents that took their words. */
 export const took = (one: Exchange): string[] => [...new Set(one.sent?.filter((to) => to.ok).map((to) => to.agent))]
 
@@ -49,6 +49,8 @@ export interface Talked {
 export interface Brief {
   /** What the model reads this turn, and whether its own view is in it. */
   compose(turn: Turn, talked: Talked): { text: string; view: boolean }
+  /** One agent's line, as the model reads it. */
+  line(agent: ChiefAgent): string
   /** The session is a new one, or did not get the last: all of it is told again. */
   fresh(): void
   close(): void
@@ -109,7 +111,17 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
     return now() - LATELY_MS
   }
 
+  const agentLine = (agent: ChiefAgent, { say, full }: Name): string => {
+    const words = lastWords.get(agent.id)
+    return [
+      `${say}${full.length > say.length ? ` (whole title: ${full})` : ''}`, `${agent.engine} on ${agent.machineName}`, `${agent.state} since ${stamp(agent.at)}`,
+      ...(agent.startedBy ? [`works for ${agent.startedBy}`] : []),
+      ...(agent.state === 'asking' && agent.question ? [`asks: "${oneLine(agent.question.text, 200)}"`] : words ? [`said: "${words.text}"`] : []),
+    ].join(' · ')
+  }
+
   return {
+    line: (agent) => agentLine(agent, namesOf(reader.agents()).get(agent.id)!),
     compose(turn, { asked, past, unheard, tongue, behind }) {
       const at = now()
       const all = reader.agents()
@@ -144,15 +156,6 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
           .map((one): [string, string, string] => [one.t, `the order of ${stamp(one.t)}`, `${stamp(one.t)} · they told ${took(one).map(nameOf).join(' and ')}: "${oneLine(one.heard, 160)}" ${since(took(one), one.t)}`]),
       ].sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-DONE_SHOWN)
 
-      const agentLine = (agent: ChiefAgent): string => {
-        const words = lastWords.get(agent.id)
-        const { say, full } = names.get(agent.id)!
-        return [
-          `${say}${full.length > say.length ? ` (whole title: ${full})` : ''}`, `${agent.engine} on ${agent.machineName}`, `${agent.state} since ${stamp(agent.at)}`,
-          ...(agent.startedBy ? [`works for ${agent.startedBy}`] : []),
-          ...(agent.state === 'asking' && agent.question ? [`asks: "${oneLine(agent.question.text, 200)}"`] : words ? [`said: "${words.text}"`] : []),
-        ].join(' · ')
-      }
       const brought = new Set(waiting.flatMap(sides))
       const unbrought = (state: ChiefAgent['state']): ChiefAgent[] => agents.filter((agent) => agent.state === state && !brought.has(agent.id)).slice(0, NEWS)
       const stuck: Array<[string, string]> = [
@@ -169,10 +172,10 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       text += told.part('done', done.map(([, key, words]) => [key, words]), 'Nothing yet.')
       text += told.part('stuck', stuck, 'No agent is stuck.')
       text += told.part('agents', [
-        ...within(ROOM.agents, agents.map((agent) => [nameOf(agent.id), agentLine(agent)]), (n) => `And ${n} more that were quiet for longer: search finds them.`),
+        ...within(ROOM.agents, agents.map((agent) => [nameOf(agent.id), agentLine(agent, names.get(agent.id)!)]), (n) => `And ${n} more that were quiet for longer: search finds them.`),
         ...reader.machines().filter((machine) => !machine.reachable).map(({ name }): [string, string] => [name, `${name} cannot be reached now: its agents are as they last were.`]),
       ], 'No agent is running.')
-      if (unheard.length) text += `<before>\n${unheard.slice(-EXCHANGES).map((one) => `${stamp(one.t)} ${one.heard ? `They: "${oneLine(one.heard, 300)}" ` : ''}You: "${one.said}"`).join('\n')}\n</before>\n\n`
+      if (unheard.length) text += `<before>\n${unheard.slice(-EXCHANGES).map((one) => `${stamp(one.t)} ${one.heard ? `They: "${oneLine(one.heard, 300)}" ` : one.tap ? `They touched ${one.tap}. ` : ''}You: "${one.said}"`).join('\n')}\n</before>\n\n`
 
       if (isBehind(behind)) {
         text += `You have not looked at ${behind.agents ? `${behind.agents} of their agents` : 'all of their agents'} yet${behind.since ? `, since ${stamp(behind.since)}` : ''}. More may wait for them: never say that nothing does, or that all is well.\n`

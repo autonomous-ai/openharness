@@ -3,6 +3,7 @@
  * delivery answered; a sentence of the model's that says so is taken out (it once said "I'm sending PM the go-ahead" with
  * no tool to send with).
  */
+import type { ChiefState } from '../types.js'
 import type { Tongue } from './heard.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
@@ -30,11 +31,15 @@ export function sayable(text: string, most = MOST_LETTERS): string {
     .replace(ID, nameless)
     .replace(/\s+/g, ' ').replace(/ (?=[.,!?;:](?:\s|$))/g, '').trim()
   if (bare.length <= most) return bare
+  // What they are asked comes last, and is what they answer: the rest is cut before it.
+  const all = sentences(bare)
+  const asks = all.at(-1)!.endsWith('?') && all.length > 1 && all.at(-1)!.length <= most * 0.7 ? all.pop()! : ''
   let kept = ''
-  for (const one of sentences(bare)) {
-    if (kept.length + one.length + 1 > most) break
+  for (const one of all) {
+    if (kept.length + one.length + 1 + (asks ? asks.length + 1 : 0) > most) break
     kept = kept ? `${kept} ${one}` : one
   }
+  if (asks) return kept ? `${kept} ${asks}` : asks
   return kept || `${bare.slice(0, most - 1).replace(/\s+\S*$/, '')}…`
 }
 
@@ -166,6 +171,19 @@ export function arrivedSaid(last: { who: string[]; how: 'has' | 'held' | 'not' }
   return last.how === 'has' ? `Yes, ${who} ${one ? 'has' : 'have'} it.` : last.how === 'held' ? `Not yet: ${who} ${one ? 'is' : 'are'} busy, and ${one ? 'gets' : 'get'} it when ${one ? 'it finishes' : 'they finish'}.` : `No, it did not reach ${who}.`
 }
 
+/** One agent in a sentence of code's own, when the model's does not come at once: [words] is the last thing it wrote. */
+export function glanceSaid({ name, state, at, words }: { name: string; state: ChiefState; at: string; words: string }, tongue: Tongue): string {
+  const first = sentences(sayable(words, 400))[0] ?? ''
+  const said = first.length <= 130 ? first : `${first.slice(0, 129).replace(/\s+\S*$/, '')}…`
+  const told = said && !/[.!?…]$/.test(said) ? `${said}.` : said
+  if (tongue === 'vi') {
+    const is = state === 'working' ? `${name} đang làm.` : state === 'failed' ? `${name} dừng vì lỗi.` : state === 'idle' || state === 'asking' ? `${name} xong lúc ${clock(at)}.` : `${name} đã đóng.`
+    return told ? `${is} Lần cuối nó viết: ${told}` : is
+  }
+  const is = state === 'working' ? `${name} is at work.` : state === 'failed' ? `${name} stopped on a failure.` : state === 'idle' || state === 'asking' ? `${name} finished at ${clock(at)}.` : `${name} is closed.`
+  return told ? `${is} It last said: ${told}` : is
+}
+
 /** What is said when there is no answer to give. */
 export const SAID = {
   nothing: { en: 'Nothing needs you right now.', vi: 'Hiện không có gì cần quyết.' },
@@ -173,6 +191,9 @@ export const SAID = {
   later: { en: 'Later, then.', vi: 'Để sau vậy.' },
   sorry: { en: 'Say that once more?', vi: 'Nói lại giúp nhé?' },
   okay: { en: 'Okay.', vi: 'Rồi nhé.' },
+  /** After what one agent does, and only then. */
+  calm: { en: 'It needs nothing from you.', vi: 'Không cần làm gì thêm.' },
+  unknown: { en: 'I do not know that agent yet.', vi: 'Chưa biết agent đó.' },
   neither: { en: 'What would you like instead?', vi: 'Vậy muốn thế nào?' },
   unsent: { en: 'That is not sent yet. Say it once more?', vi: 'Chưa gửi được gì. Nói lại giúp nhé?' },
   down: { en: 'I cannot think right now. Try again in a minute.', vi: 'Giờ chưa trả lời được. Thử lại sau một phút nhé.' },
