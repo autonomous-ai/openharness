@@ -107,6 +107,23 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     }
   })
 
+  story('a pause in what they say sends nothing: Chief may think about the first half, and their agent gets the whole', async (it) => {
+    const site = await it.agent('site')
+    await it.plug()
+    await it.says(site, CAMERA.words)
+    await it.pro.light(1)
+    await hears(it, () => it.pro.tap())
+    const since = it.pro.heard.length
+    // Longer than Chief waits to begin on it, and shorter than what ends a note.
+    it.backend.speech = 'Yes … but not on Friday.'
+    await it.pro.speakOut(800)
+    expect((await it.pro.says(since)).text).toMatch(SAYS_SENT)
+    expect(await it.given(site, 'Friday')).toMatch(/^Yes\b.*but not on Friday/)
+    await sleep(2_000)
+    expect(it.allGiven(site), 'what it was given').toHaveLength(1)
+    expect(it.pro.heard.slice(since), 'said to the first half').toHaveLength(1)
+  })
+
   story('they touch it and say nothing: after two and a half seconds Chief brings what waits first; with nothing waiting it says nothing', async (it) => {
     const site = await it.agent('site')
     await it.plug()

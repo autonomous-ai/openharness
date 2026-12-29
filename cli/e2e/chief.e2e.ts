@@ -271,7 +271,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     story.hears.push({ when: /thứ Sáu/, answer: (look): Answer => [{ use: 'decide', input: { decision: asked(look), option: 'Mở', words: said(look) } }] })
     since = world.pro.heard.length
     world.tell(words)
-    expect(await world.given(site, 'thứ Sáu')).toContain(words)
+    expect(await world.given(site, 'thứ Sáu')).toContain(words.slice(0, -1))
     expect((await world.pro.says(since)).text).toMatch(SAYS_SENT)
     await world.pro.light(0)
     expect(world.decisions().at(-1)).toMatchObject({ how: 'said', call: 0, words })

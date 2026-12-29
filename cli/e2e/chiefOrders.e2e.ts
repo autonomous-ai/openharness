@@ -1,0 +1,74 @@
+/**
+ * Orders to agents by their names: code sends one to a name said as it is written, or to a part of it of
+ * two words or more that no other agent has. An ordinary word that is a name too, a pronoun, or Chief itself is asked back about. And
+ * after an order the person hears who got it. The world of chief.e2e.ts, with a model that is no help: whatever is right here is code's.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
+import { SAYS_SENT, StoryMind } from './harness/chiefMind.js'
+import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
+import { until } from './harness/daemon.js'
+
+const AGENTS = ['sort the photo albums', 'kitchen', 'price page', 'menu'] as const
+
+describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
+  let world: ChiefWorld
+  const story = new StoryMind(), ids = new Map<string, string>()
+  beforeAll(async () => {
+    world = await ChiefWorld.start()
+    world.relay.mind = story.mind
+    for (const names of [AGENTS.slice(0, 2), AGENTS.slice(2)]) for (const [i, id] of (await Promise.all(names.map((name) => world.agent(name)))).entries()) ids.set(names[i], id)
+    await world.plug()
+  }, 200_000)
+  // Each is a talk of its own: nobody was just spoken of.
+  beforeEach(() => world.pro.hangUp())
+  afterEach(() => { expect(world.pro.broken, 'the contract on the cable').toEqual([]) })
+  afterAll(async () => { await world?.close() })
+  const failure = () => onTestFailed(() => {
+    console.log(`---- the Pro heard\n${world.pro.heard.slice(-6).map(({ text }) => text).join('\n')}\n---- why\n${world.why(6)}`)
+    console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /\[chief\]|\[inject\]/.test(line)).slice(-24).join('\n')}`)
+  })
+  /** What each agent was given so far that no story typed. */
+  const given = (): string[] => AGENTS.flatMap((name) => world.allGiven(ids.get(name)!).map((text) => `${name}: ${text}`))
+  const say = async (words: string): Promise<string> => {
+    const { pro } = world, since = pro.heard.length
+    world.tell(words)
+    await until(`an end to “${words}”`, () => (pro.thinking === null && pro.heard.length > since) || null, 45_000, 25)
+    return pro.heard.slice(since).map(({ text }) => text).join(' ')
+  }
+  /** The one agent that got something since [before], and what. */
+  const got = async (before: string[]): Promise<string[]> => {
+    await new Promise((done) => setTimeout(done, 1_500))
+    return given().slice().filter((line, i, all) => !before.includes(line) || all.filter((one) => one === line).length > before.filter((one) => one === line).length)
+  }
+
+  it.each([
+    ['Tell sort the photo albums to stop.', 'sort the photo albums'], ['Tell photo albums to stop.', 'sort the photo albums'], ['Tell the price page to use euros.', 'price page'],
+  ])('goes to the agent that is named, with no model, and the person hears which: %s', async (words, agent) => {
+    failure()
+    const before = given(), heard = await say(words), gets = await got(before)
+    expect(gets.map((line) => line.split(':')[0]), `sent; heard “${heard}”`).toEqual([agent])
+    expect(gets[0]).toMatch(words.includes('euros') ? /euros/ : /stop/)
+    expect(heard).toMatch(SAYS_SENT)
+    expect(heard.toLowerCase(), 'who got it').toMatch(agent === 'price page' ? /price page/ : /photo albums/)
+  })
+
+  it.each(['Tell the kitchen to stop.', 'Stop the menu.', 'Tell it to stop.', 'Chief, stop.', 'Tell them to go on.'])('is asked back about when it is not plain whom they mean, and nobody gets a word: %s', async (words) => {
+    failure()
+    const before = given(), heard = await say(words)
+    expect(await got(before), `sent; heard “${heard}”`).toEqual([])
+    expect(heard).not.toMatch(SAYS_SENT)
+    expect(heard, 'asked, or nothing to do').toMatch(/\?$|okay|bye/i)
+  })
+
+  it('goes once they said yes to who was meant', async () => {
+    failure()
+    const before = given(), asked = await say('Tell the kitchen to use the short title.')
+    expect(asked).toMatch(/kitchen/i)
+    expect(asked).toMatch(/\?$/)
+    expect(await got(before)).toEqual([])
+    const heard = await say('Yes.')
+    const gets = await got(before)
+    expect(gets.map((line) => line.split(':')[0]), `sent; heard “${heard}”`).toEqual(['kitchen'])
+    expect(gets[0]).toContain('short title')
+  })
+})
