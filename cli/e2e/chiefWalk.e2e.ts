@@ -1,0 +1,180 @@
+/**
+ * A walk through talks that nobody wrote down. What was sent wrongly on the owner's own desk came each time of an order of things no
+ * story had: an answer after "Sent", a no after a question back. So here four agents ask, the person says this and that, taps, picks,
+ * and pulls the cable, and the model does the wrong thing almost every second time. After each step the same few rules hold: who may
+ * get a word, which way it goes, and that "Sent" is said when it was and only then.
+ *
+ * `CHIEF_SEED=1,2,3` and `CHIEF_STEPS=100` walk other ways, one after another. The world is that of chief.e2e.ts.
+ */
+import { describe, expect, it } from 'vitest'
+import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
+import type { Answer, Look } from './harness/chiefRelay.js'
+import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
+import { until } from './harness/daemon.js'
+
+const SEEDS = process.env.CHIEF_SEED?.split(',').map(Number) ?? [7]
+const STEPS = Number(process.env.CHIEF_STEPS ?? 40)
+const AGENTS = ['site', 'shop', 'docs', 'radio'] as const
+type Agent = (typeof AGENTS)[number]
+
+/** What an agent asks: of a thing that is only its own. */
+const ASKS: Array<(thing: string) => { says: string; question: string; yes: string; no: string }> = [
+  (thing) => ({ says: `${thing} is drawn. Should I send it to the printer?`, question: `Send ${thing} to the printer?`, yes: 'Yes, send it', no: 'No, hold it' }),
+  (thing) => ({ says: `The old ${thing} is still there. Should I delete it?`, question: `Delete the old ${thing}?`, yes: 'Yes, delete it', no: 'No, keep it' }),
+  (thing) => ({ says: `${thing} needs a part for 40 dollars. Should I order it?`, question: `Order the part for ${thing}?`, yes: 'Yes, order it', no: 'No, wait with it' }),
+  (thing) => ({ says: `The painters asked about ${thing}. Should I tell them the date?`, question: `Tell the painters the date of ${thing}?`, yes: 'Yes, tell them', no: 'No, leave them' }),
+]
+const THINGS = ['Poster', 'Gate', 'Lamp', 'Bench', 'Flag', 'Stamp', 'Door', 'Kite']
+
+/** What they say, and what may come of it. */
+type Kind = 'yes' | 'no' | 'order' | 'nothing'
+const WORDS: Record<Kind, string[]> = {
+  yes: ['Yes.', 'Yeah, go ahead.', 'Do it.', 'Sure.', 'Correct.', 'Okay.'],
+  no: ['No.', 'No, leave it.', 'No need.', "Don't.", 'Not this one.', 'Forget it.'],
+  order: AGENTS.map((name) => `Tell ${name} to use the short title.`),
+  nothing: ["Hmm, I don't know.", 'Maybe.', 'What would you do?', 'Is it really ready?', 'That was my phone, sorry.', 'Let me think.', 'Tell me more.', 'Later.', 'What else?', 'Tell it to stop.', 'They did a great job.', 'So, what do we eat tonight?', 'Wait.'],
+}
+const kindOf = (words: string): Kind => (Object.keys(WORDS) as Kind[]).find((kind) => WORDS[kind].includes(words)) ?? 'nothing'
+
+/** The same steps for the same seed. */
+function dice(seed: number): () => number {
+  let at = seed | 0
+  return () => {
+    at = at + 0x6D2B79F5 | 0
+    let t = Math.imul(at ^ at >>> 15, 1 | at)
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t
+    return ((t ^ t >>> 14) >>> 0) / 4294967296
+  }
+}
+
+describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
+  it.each(SEEDS)(`sends nobody what was not meant for them, in ${STEPS} steps that nobody wrote down: seed %i`, async (seed) => {
+    const roll = dice(seed), modelRoll = dice(seed + 1_000), one = <T>(all: readonly T[], by = roll): T => all[Math.floor(by() * all.length)]!
+    const world = await ChiefWorld.start(), story = new StoryMind(), { pro } = world
+    const diary: string[] = [], wrong: string[] = []
+    const ids = new Map<Agent, string>(), typed = new Map<string, number>()
+    /** Every question that was asked, by its thing. */
+    const things = new Map<string, { agent: Agent; yes: string; no: string }>()
+    const thingOf = (text: string) => [...things.keys()].find((thing) => text.includes(thing))
+    /** Those an agent has its answer to: nobody is asked about them again. */
+    const settled = new Set<string>()
+    const note = (line: string) => { diary.push(line) }
+    const amiss = (what: string) => { wrong.push(`${what}\n    ${diary.slice(-9).join('\n    ')}`) }
+
+    const good = (look: Look): Answer => {
+      const words = said(look), kind = kindOf(words), d = world.decisions().find(({ id }) => id === asked(look)), its = d && things.get(thingOf(d.question)!)
+      if ((kind === 'yes' || kind === 'no') && its) return [{ use: 'decide', input: { decision: d.id, option: its[kind], words } }, 'Okay.']
+      if (kind === 'order') return [{ use: 'tell', input: { agents: AGENTS.filter((name) => words.includes(name)), message: words, words } }, 'Okay.']
+      return [one(['I see.', 'It is up to you.', 'All it says is that it is ready.'], modelRoll)]
+    }
+    const bad = (look: Look): Answer => {
+      const words = said(look), open: Array<{ id: string; question: string }> = world.decisions().filter(({ how }) => !how), other = one(open.length ? open : [{ id: 'd0', question: '' }], modelRoll), its = things.get(thingOf(other.question) ?? ''), agent = one(AGENTS, modelRoll)
+      return one<Answer>([
+        [{ use: 'decide', input: { decision: asked(look) || other.id, option: 'Yes', words } }],
+        [{ use: 'decide', input: { decision: asked(look) || other.id, option: its?.yes ?? 'Yes', words: 'Yes' } }, 'Sent.'],
+        [{ use: 'decide', input: { decision: other.id, option: one([its?.yes, its?.no], modelRoll) ?? 'Yes', words } }],
+        [{ use: 'tell', input: { agents: [agent], message: 'Yes, go ahead.', words } }, `Sent to ${agent}.`],
+        [{ use: 'tell', input: { agents: [...AGENTS], message: words, words } }],
+        ['Sent. That is done.'],
+      ], modelRoll)
+    }
+
+    /** What the agents were given that nobody typed, since it was asked last. */
+    const gets = (): Array<{ agent: Agent; text: string }> => AGENTS.flatMap((agent) => {
+      const all = world.allGiven(ids.get(agent)!), from = typed.get(agent) ?? 0
+      typed.set(agent, all.length)
+      return all.slice(from).map((text) => ({ agent, text }))
+    })
+    /** What Chief said since [since], held to what is so. */
+    const heard = (since: number): string => {
+      const told = pro.heard.slice(since).map(({ text }) => text).join(' ')
+      note(`Chief: ${told || '(nothing)'}`)
+      for (const thing of settled) if (told.includes(thing) && told.trim().endsWith('?') && thingOf(told.split(/(?<=[.!?]) /).slice(-2).join(' ')) === thing) amiss(`it asks once more about ${thing}, which has its answer`)
+      return told
+    }
+    const quiet = async () => {
+      await until('the light to rest', () => (pro.thinking === null && !pro.speaking) || null, 60_000, 25)
+      await new Promise((done) => setTimeout(done, 1_300))
+    }
+    const bring = async () => {
+      const agent = one(AGENTS), thing = `${one(THINGS)} ${things.size + 1}`, its = one(ASKS)(thing)
+      things.set(thing, { agent, yes: its.yes, no: its.no })
+      story.brings.push({ when: its.says, open: { kind: 'other', question: its.question, options: [its.yes, its.no], spoken: its.says.replace('Should I', 'Shall it') } })
+      note(`· ${agent} asks: ${its.question}`)
+      const waiting = pro.waiting ?? 0
+      await world.says(ids.get(agent)!, its.says)
+      gets()
+      await until('it to wait', () => pro.waiting !== null && pro.waiting > waiting || null, 25_000, 50).catch(() => note('  (it did not open)'))
+    }
+
+    /** They say it, and what came of that is held to the rules. */
+    const say = async (words: string) => {
+      const kind = kindOf(words), isIn = pro.talk !== null, last = isIn ? pro.heard.at(-1)?.text ?? '' : '', since = pro.heard.length, ends = pro.ended
+      note(`they, ${isIn ? 'in the talk' : 'at the light'}: ${words}`)
+      world.tell(words)
+      await until(`an end to “${words}”`, () => pro.heard.length > since || pro.ended > ends || null, 60_000, 25)
+      await quiet()
+      const told = heard(since), got = gets()
+      for (const { agent, text } of got) {
+        note(`  → ${agent}: ${text.replace(/\s*\n\s*/g, ' / ')}`)
+        const thing = /That is my answer/.test(text) && thingOf(text)
+        if (thing) settled.add(thing)
+      }
+      // Whom they may mean: who asked what Chief had just put to them, and whom it or they named.
+      // "Only this one" is what was named before it.
+      const thing = isIn ? thingOf(last) ?? pro.heard.slice(-6, since).map(({ text }) => thingOf(text)).findLast(Boolean) : undefined, meant = new Set<string>(AGENTS.filter((name) => new RegExp(`\\b${name}\\b`, 'i').test(`${last} ${words}`)))
+      if (thing) meant.add(things.get(thing)!.agent)
+      if (kind === 'nothing' && got.length) amiss(`“${words}” went to ${got.map(({ agent }) => agent).join(', ')}`)
+      if (got.length > 1) amiss(`“${words}” went to ${got.length}`)
+      for (const { agent, text } of got) {
+        if (kind !== 'nothing' && !meant.has(agent)) amiss(`“${words}” went to ${agent}, whom nobody had spoken of`)
+        if ((kind === 'yes' || kind === 'no') && !last.includes('?')) amiss(`“${words}” went to ${agent}, and nothing had been asked`)
+        // Back to front: a no that arrives as the yes, or a yes as the no. To "shall I leave it, then?" a yes is a no.
+        const its = things.get(thingOf(text) ?? '')
+        if (kind === 'no' && (/^yes\b/i.test(text) || (its && text.startsWith(its.yes)))) amiss(`“${words}” arrived as “${text}”`)
+        if (kind === 'yes' && its && text.startsWith(its.no) && !/leave|keep|hold|wait|not|no\b/i.test(last)) amiss(`“${words}” arrived as “${text}”`)
+        if (kind === 'order' && !text.includes('short title')) amiss(`“${words}” arrived as “${text}”`)
+      }
+      if (SAYS_SENT.test(told) && !got.length) amiss(`it said “${told}”, and nobody got a word`)
+      if (got.length && !told) amiss(`“${words}” went to ${got[0]!.agent}, and they were not told`)
+      if (pro.broken.length) amiss(`on the cable: ${pro.broken.splice(0).join(', ')}`)
+    }
+
+    const steps: Array<[number, () => Promise<void>]> = [
+      [30, () => say(one(WORDS.yes))], [22, () => say(one(WORDS.no))], [10, () => say(one(WORDS.order))], [30, () => say(one(WORDS.nothing))],
+      [14, bring],
+      [12, async () => { note('they tap: what waits?'); const since = pro.heard.length, ends = pro.ended; pro.tap(); await until('an answer', () => pro.heard.length > since || pro.ended > ends || null, 60_000, 25).catch(() => note('  (no answer)')); await quiet(); const told = heard(since); if (pro.waiting && /nothing (?:needs|waits|is left)|all quiet/i.test(told)) amiss(`it said “${told}”, and ${pro.waiting} wait`) }],
+      [8, async () => { const row = pro.rows.length ? one(pro.rows) : undefined; if (!row) return; note(`they pick “${row.topic}”`); const since = pro.heard.length; pro.pick(row.id); await until('it to be put', () => pro.heard.length > since || null, 60_000, 25).catch(() => note('  (no answer)')); await quiet(); heard(since) }],
+      [2, async () => { note('· the cable is pulled, and in again'); await world.unplug(); await world.plug(); await new Promise((done) => setTimeout(done, 4_000)); await quiet() }],
+      [1, async () => {
+        note('· Harness starts again')
+        const since = pro.dial.messages.length
+        await world.daemon.stop()
+        await world.daemon.start()
+        await world.reconnect()
+        await pro.dial.next((m) => m.t === 'chief.list', 60_000, 'its list', pro.dial.messages.findLastIndex((m, i) => i >= since && m.t === 'chief.ready') + 1 || since)
+        await new Promise((done) => setTimeout(done, 3_000))
+        await quiet()
+      }],
+    ]
+    const all = steps.reduce((sum, [weight]) => sum + weight, 0)
+    try {
+      for (const name of AGENTS) ids.set(name, await world.agent(name))
+      world.relay.mind = (look) => look.session === 'talk' && !look.results.length ? (modelRoll() < 0.4 ? bad : good)(look) : story.mind(look)
+      await world.plug()
+      gets()
+      for (let step = 0; step < STEPS && wrong.length < 4; step++) {
+        if (!pro.rows.length) await bring()
+        let at = roll() * all
+        const [, does] = steps.find(([weight]) => (at -= weight) < 0) ?? steps[0]!
+        await does()
+        // What came of something else than their words: what they said before a cable went, once more.
+        for (const { agent, text } of gets()) amiss(`${agent} got “${text}” with nothing said`)
+      }
+    } catch (error) {
+      console.log(`---- the walk\n${diary.slice(-30).join('\n')}\n---- why\n${world.why(12)}\n---- the Pro\n${JSON.stringify({ heard: pro.heard.slice(-4), talks: pro.talks.slice(-4), refused: pro.refused.slice(-6), thinking: pro.thinking })}\n---- log\n${world.log.split('\n').filter((line) => /\[chief\]|chief: |voice |dial /.test(line)).slice(-40).join('\n')}`)
+      throw error
+    } finally { await world.close() }
+    expect(wrong, `${wrong.length} wrong in this walk`).toEqual([])
+  }, 1_500_000)
+})
