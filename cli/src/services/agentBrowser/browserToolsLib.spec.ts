@@ -499,6 +499,20 @@ describe('typeWithin', () => {
     expect(made[0]!.detach).not.toHaveBeenCalled()
   })
 
+  // A window waits as long as its own call may (TOOL_MS); a text's looks stay at LOOK_MS.
+  it('each ask may name its own bound: one of 1 s takes a session that opens in 500 ms', async () => {
+    vi.useFakeTimers()
+    const { page, make } = keeping()
+    const open = vi.fn(() => new Promise<ReturnType<typeof make>>((done) => { setTimeout(() => done(make()), 500) }))
+    const sessionOf = keptSessions(open)
+    const text = sessionOf(page).then(() => 'opened', (error: Error) => error.message)
+    const window = sessionOf(page, 1_000).then(() => 'opened', (error: Error) => error.message)
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(text).resolves.toMatch(/timed out/)
+    await expect(window).resolves.toBe('opened')
+    expect(open).toHaveBeenCalledTimes(1)
+  })
+
   // Chrome can detach a session under a live tab (a prerendered page swapped in): its sends reject from then on, with
   // playwright-core 1.58.2's TargetClosedError. A look that fails on a live session (a navigation) keeps it.
   it('a session whose send rejects as gone is dropped, never detached, and the next ask opens a fresh one; an ordinary error keeps it', async () => {

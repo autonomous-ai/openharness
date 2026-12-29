@@ -326,6 +326,11 @@ export const chromium = { connectOverCDP: async () => browser }
     await expect(windowOf(0)).resolves.toEqual({ jsonrpc: '2.0', id: 1, result: { width: 900, height: 700 } })
   })
 
+  // A window waited up to 20 s for a session of its own; the tab's kept one may take as long to open.
+  it('a window whose session takes 500 ms to open sizes the window', async () => {
+    await expect(windowOf(500)).resolves.toEqual({ jsonrpc: '2.0', id: 1, result: { width: 900, height: 700 } })
+  })
+
   it('browser-tools.json names exactly the eleven tools', () => {
     const { tools } = browserTools()
     expect(tools.map(tool => tool.name)).toEqual([
