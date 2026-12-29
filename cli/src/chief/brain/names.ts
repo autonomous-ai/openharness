@@ -264,7 +264,7 @@ function nearest(agents: ChiefAgent[], names: Map<string, Name>, weigh: (word: s
 /** Right before an agent's name, with or without "the": "tell dogs to wait". Not "to": that is before what it should do. */
 const BEFORE_A_NAME = new Set('tell ask is has does did about with how s from remind and or bảo nhắn với của hỏi kêu nhờ cho và hoặc'.split(' '))
 /** Whoever else is spoken of. By its sound alone none of these is a name: "tell them to wait" went to Thyme. */
-const NOBODY = new Set('them they team everyone everybody all him her he she it its us we me you i anyone anybody someone somebody nobody people guys folks others other both who nó họ tụi bọn mấy đứa tất cả mọi người ai mình'.split(' '))
+const NOBODY = new Set('them they team everyone everybody all him her he she it its us we me you i anyone anybody someone somebody nobody people guys folks others other both who nó họ tụi bọn mấy đứa thằng tất cả mọi người ai mình đúng vâng'.split(' '))
 const isNobody = (words: string[]): boolean => words.every((word) => NOBODY.has(word) || FUNCTION.has(word))
 /** Beside a name, and no part of it unless it is written so. Taken in with it they make another's name by chance: "Ben to" sounds
  *  like Painter, "time doing" like Tasting. */
@@ -334,9 +334,10 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
       // Two of its words, one of them its own; or that one alone, where a name stands.
       const own = telling(form)
       if (own.length < 2) continue
-      const there = words.flatMap((word, at) => (own.some((one) => one === word || (!NOBODY.has(word) && sameWord(word, one))) ? [{ word, at }] : []))
-      const rare = there.filter(({ word }) => weigh(word) === 1)
-      if (rare.length && there.length >= 2 && there.length / Math.min(own.length, 3) >= 0.6) take(agent, there.map(({ word }) => word).join(' '), SURE)
+      const there = words.flatMap((word, at) => { const is = own.find((one) => one === word || (!NOBODY.has(word) && sameWord(word, one))); return is === undefined ? [] : [{ word, at, is }] })
+      // Two of them, and not one twice: "đúng, đúng, thằng" all sound like the "think" of a name (2026-12-29).
+      const rare = there.filter(({ word }) => weigh(word) === 1), several = new Set(there.map(({ is }) => is)).size
+      if (rare.length && several >= 2 && several / Math.min(own.length, 3) >= 0.6) take(agent, there.map(({ word }) => word).join(' '), SURE)
       else if (rare.length) take(agent, rare[0].word, rare.some(({ word, at }) => word.length >= 4 && stands(at)) ? SURE : 0.5)
     }
   }

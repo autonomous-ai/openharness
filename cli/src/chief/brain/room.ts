@@ -112,7 +112,8 @@ export function forWhom(heard: string, { agents, waits, asked, before = '', isNe
   return { to: 'unsure', isTheirs: isOurs, why: against && isOurs ? `it ${signs[0].is}, and may be about something of theirs` : isOurs ? 'it may be about something of theirs' : 'nothing in it tells' }
 }
 
-/** So many words, in another language than they talk to Chief in, and none about anything of theirs, are a call beside the Pro. */
+/** So many words, in another language than they talk to Chief in, and none about anything of theirs, are a call beside the Pro. One word of a
+ *  call is in what one of a hundred agents wrote last: that is no sign. */
 const CALL = 16
 export function isCall(heard: string, { agents, waits, asked, isNear }: Stood): boolean {
   const said = plain(heard)

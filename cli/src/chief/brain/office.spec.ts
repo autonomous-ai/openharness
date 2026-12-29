@@ -95,6 +95,8 @@ it('what is long is not dropped for that: the model tells whom it is for', async
 
 it('a call beside the Pro, in another language than they talk to Chief in, is no answer, however often "right" comes in it', async () => {
   await say('what is Shelf doing')
+  // One word of the call is in what an agent wrote last.
+  reader.write(van, 'agent', 'Hết giấy in rồi.')
   const from = asked.length, call = 'Dạ, đúng xe đó nha. Tự lái về. Đúng rồi, đúng rồi, đúng rồi. Thì chiếc xe màu trắng là xe của anh Tư, không có đồ gì trong đó hết, mai em qua lấy.'
   for (const words of [call, 'Đúng rồi.', 'Dạ, vâng.', call, 'Ừ.']) expect(await say(words), words).toBe('')
   expect(asked).toHaveLength(from)

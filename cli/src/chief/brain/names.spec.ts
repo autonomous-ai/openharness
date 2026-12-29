@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent } from '../types.js'
-import { findAgent, handles, mentioned, named, namesOf, shorten, SURE } from './names.js'
+import { findAgent, handles, mentioned, NAMED, named, namesOf, shorten, SURE } from './names.js'
 
 let count = 0
 const agent = (name: string, more: Partial<ChiefAgent> = {}): ChiefAgent => ({
@@ -127,4 +127,11 @@ it('names a thousand agents in the time of a glance', () => {
   const from = performance.now()
   namesOf(all)
   expect(performance.now() - from).toBeLessThan(500)
+})
+
+it('one word of a name, however often something like it is said, is not the name', () => {
+  const all = [agent('Garden think'), agent('Shelf')]
+  // All of these sound like "think" to a transcriber.
+  for (const text of ['Đúng rồi, đúng rồi, đúng rồi. Thì chiếc xe là của thằng đó', 'think think think again']) expect(mentioned(all, text).filter(({ score }) => score >= NAMED), text).toEqual([])
+  expect(mentioned(all, 'think of the garden').filter(({ score }) => score >= SURE).map((one) => one.agent.name)).toEqual(['Garden think'])
 })
