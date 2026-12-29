@@ -380,6 +380,35 @@ describe('Chief reports back', () => {
     expect(site.id).toBe(agents[0].id)
   })
 
+  it.each(['okay', 'great', 'cool, good job', 'tốt lắm'])('and is not answered back: "%s" says that they heard it', async (words) => {
+    const site = await orders('Site', 'use the photo from the launch')
+    await pass(5 * 60_000)
+    ends(site, 'The launch photo is on the first page now.')
+    await pass(27_000)
+    expect(last()).toMatch(/^Site is done/)
+    expect(await say(words)).toBe('')
+    expect(asked).toEqual([])
+  })
+
+  it('and not once more of what they have just heard as they asked for it', async () => {
+    const site = await orders('Site', 'use the photo from the launch')
+    await pass(5 * 60_000)
+    talk.line({ touch: 'talk' })
+    ends(site, 'The launch photo is on the first page now.')
+    await pass(10_000)
+    mind = () => '<say>[calm] Site is done, the launch photo is on the first page.</say>'
+    expect(await say('how is Site doing')).toContain('Site is done')
+    const heard = devices.clips.length
+    talk.line({ over: 'silence' })
+    await pass(20 * 60_000)
+    expect(devices.clips).toHaveLength(heard)
+    // Also not by a Chief that has started again since.
+    await talk.close()
+    await start()
+    await pass(20 * 60_000)
+    expect(devices.clips).toHaveLength(heard)
+  })
+
   it('and never while they talk, nor of what they typed themselves', async () => {
     const site = await orders('Site', 'use the photo from the launch')
     reader.write(agents[1], 'person', 'clean the list', { state: 'working' })

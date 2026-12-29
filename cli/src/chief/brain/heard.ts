@@ -549,7 +549,7 @@ const BYE = whole('(?:(?:ok|okay|alright|all right|great|good|cool|perfect|well|
 export const saysBye = (text: string): boolean => BYE.test(plain(text))
 const THANKS = whole('(?:(?:ok|okay|great|cool|perfect|good|nice) )*(?:thanks|thank you|many thanks|thanks a lot|thank you (?:so|very) much|cảm ơn|cám ơn)(?: (?:chief|a lot|so much|very much|nhiều|nhé|nha))*')
 /** They like what they hear, and say nothing else: "good", "oh nice", "tốt lắm". */
-const GLAD = whole('(?:(?:oh|ok|okay|wow|ah|very|that s|that is|so|à|ồ) )*(?:good|great|nice|cool|perfect|excellent|awesome|amazing|wonderful|lovely|brilliant|fantastic|good (?:job|work|to know|to hear|news)|nice (?:one|work|job)|well done|got it|i see|finally|tốt|hay|giỏi|ngon|tuyệt|tuyệt vời|quá tốt|được đó|biết rồi|vậy hả)(?: (?:chief|then|now|lắm|quá|đó|đấy|rồi|nhé|em))*')
+const GLAD = whole('(?:(?:oh|ok|okay|wow|ah|very|that s|that is|so|à|ồ) )*(?:good|great|nice|cool|perfect|excellent|awesome|amazing|wonderful|lovely|brilliant|fantastic|good (?:job|work|to know|to hear|news)|nice (?:one|work|job)|well done|got it|i see|finally|tốt|hay|giỏi|ngon|tuyệt|tuyệt vời|quá tốt|được đó|biết rồi|vậy hả)(?: (?:chief|then|now|lắm|quá|đó|đấy|rồi|nhé|em|good job|well done|nice work|thanks|thank you))*')
 export const isGlad = (text: string): boolean => GLAD.test(plain(text))
 /** They thank, and say nothing else. */
 export const saysThanks = (text: string): boolean => THANKS.test(plain(text))

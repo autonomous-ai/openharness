@@ -47,6 +47,8 @@ export interface Exchange {
   stands?: Stands
   /** Chief began the talk with it, for these decisions. */
   began?: string[]
+  /** What came of these orders was in it, as they had asked about the agent: it is not told by itself any more. */
+  told?: string[]
   /** They said not now to that: Chief begins none before this, ISO. */
   busy?: string
   /** The talk ended here: nothing it asked is before them any more, on no computer. No exchange of its own; [table] is the

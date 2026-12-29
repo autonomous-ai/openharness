@@ -260,7 +260,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       return
     }
     const asks = one.stands?.asks ?? one.table
-    if (asks !== undefined) raise(asks, at)
+    for (const id of [...(asks === undefined ? [] : [asks]), ...one.told ?? []]) raise(id, at)
     if (!one.heard) return
     // They were there to hear it. "Later" is until then, for these as for any other.
     // A line of before it had a time says `true`: an hour, as it was then.
@@ -486,7 +486,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const put = stands.put ?? (turn.asked && !stands.isBack && !brought && text.endsWith('?') ? putIn(turn.asked, text) : undefined)
     const asks = stands.asks ?? brought?.id ?? (turn.asked && (!text.endsWith('?') || put || stands.isBack || isItsQuestion(turn.asked, questionsIn(text))) ? turn.asked.id : undefined)
     const its: Stands = standsOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: stands.offer ?? offerIn(text, turn.heard), ...(queue.length && { queue }) })
-    keep({ ...exchange(turn, text), ms: now() - turn.since, ...(view && { view: true }), ...(busy && { busy: iso(busy) }), stands: its }, heardBySession)
+    // They asked about an agent, and hear of it: what came of their order to it is no news any more.
+    const names = text.includes('?') ? [] : namedIn(reader.agents(), text).map((agent) => agent.id), told = news().filter((one) => names.includes(one.agent)).map((one) => one.id)
+    keep({ ...exchange(turn, text), ms: now() - turn.since, ...(view && { view: true }), ...(busy && { busy: iso(busy) }), ...(told.length && { told }), stands: its }, heardBySession)
     // It was for Chief, and there is nothing to say to it: they are listened to anew.
     if (!text && !on) return await devices.end(true)
     const more = { ...its, from: [turn.step], decision: brought?.id ?? turn.asked?.id, ...(ends && { ends }) }
