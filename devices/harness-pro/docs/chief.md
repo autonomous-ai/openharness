@@ -334,8 +334,9 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `rules.jsonl`: how the person wants things done, in their words, a line each time one is kept or dropped | when they say so | 200 bytes each | kept: the newest word on a rule stands |
 | `rules.md`: the rules that hold, for the person to read and change; `rules.was`: how Chief wrote it last | with each | 8 KB | replaced |
 | `settings.jsonl`: each Pro's loudness, by a digest of its mac | as they ask for another | 120 bytes each | kept |
-| `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends | about 3.5 KB each | kept: Chief learns from it. `harness chief forget` |
+| `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends; and those they made before Chief was there, once, 200 at most, `imported` | about 3.5 KB each | kept: Chief learns from it. `harness chief forget` |
 | `night.log`: how often recalling and the trained model had the person's call, and which is used | by `training/night.sh`, each night | 100 bytes a night | kept: it has none of their words |
+| `past.json`: from when to when Chief looks back, how many answers it looked at, and how far back each computer is done | as it goes, once ([Learning](#learning)) | 300 bytes | kept: it says that it is done |
 | `talk.jsonl`: what was said, both ways | each turn of talk | 1 KB a turn | 30 days |
 | `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken | about 100 MB a busy day | 7 days, and the oldest first past 500 MB |
 | `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself | when they do | about 20 KB each | kept, with `decisions.jsonl` |
@@ -508,7 +509,7 @@ server has it until a release.
 
 | What | Goes to | Kept |
 |---|---|---|
-| What agents and the person wrote, keys and tokens taken out; Chief's page, decisions and prompts | the Harness server, the relay, our GPUs | nowhere: in the server's memory while the request passes |
+| What agents and the person wrote, keys and tokens taken out; Chief's page, decisions and prompts. Once, of the month before Chief: what the person answered an agent that had asked them something, and the end of what it had said, 800 at most | the Harness server, the relay, our GPUs | nowhere: in the server's memory while the request passes |
 | The words Chief says | the Harness server, the relay, ElevenLabs | nowhere: each request asks ElevenLabs to keep nothing (`enable_logging=false`) |
 | What the person says to the Pro | the Harness server and its transcriber, as every voice note (`backend/README.md`, Voice) | as every voice note |
 | The computer and session Claude Code names in `metadata`, and its headers | the Harness server, which takes them off | nowhere |
@@ -583,6 +584,23 @@ times of 51, and the look's pick 24: 14 calls that only it had right, against 3 
   look's comes from a call that is shown no past call. When they ask why, Chief says that it also went by what they chose
   before.
 - Every decision they take is one more, through Chief or at a keyboard, on every computer of theirs.
+
+**Chief looks back, once** (`brain/past.ts`), as somebody new has no past calls, and their first weeks would be the look's
+pick. In what their agents and they wrote in the 30 days before Chief first ran, on each of their computers, it finds where
+an agent ended its turn on something to settle and the person's own next words settled it. For everyone, with no switch.
+
+- From each computer's own search index (`listen/past.ts`), stopped agents too. Never what another agent, a schedule, a
+  program or a guest wrote, and never what they chose on an agent's screen, which that index does not have.
+- Two calls to the model make a decision of it. The first is shown what stood there before they answered, and writes the
+  question, the options and the facts. The second is shown the answer too, and says which option that was. None of them, or
+  several: it is dropped. So no question is written by one who knew the answer.
+- Kept with `"imported": true`, `how` typed, no `pick`, and an id that the same answer has on every computer (`p…`). The
+  store gives them for the pick alone (`Decisions.past`): they are in no list, light, count or talk. Whoever watches sees one
+  line, "Looked back: 51 calls you made before".
+- The newest first, until 200 are kept or 800 were looked at. Two calls at a time, behind every look, and none while the
+  person talks. A restart goes on where it was. A computer that is off, or a model out of reach, is tried again every ten
+  minutes; a computer that stays away for a month is left.
+- By the Chief that thinks. Where another computer's has done it, it is done.
 
 **Each night**, by hand for now, a model of their own learns to give their call: a LoRA adapter per person, never mixed
 ([how](../training/README.md)). It is held against recalling on the newest calls, which neither has seen, and is what the
