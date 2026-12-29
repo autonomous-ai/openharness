@@ -257,11 +257,13 @@ const FOCUS = {
 /**
  * Chrome as typeWithin sees it. Its window is at 0,0, 1000 x 800, with 80 pixels of toolbars above the page. Its target
  * list names the tab the person last brought in front first. Each tab has two worlds: the page's own, where it has
- * faked innerHeight and hasFocus, and the isolated world its session creates, which sees Chrome's.
+ * faked its size and hasFocus, and the isolated world its session creates, which sees Chrome's (`view`).
  */
 function chrome(ids: string[], front = ids[0]!) {
   /** Each tab's window, by target id: one window unless the spec moves a tab. */
   const windows: Record<string, number> = Object.fromEntries(ids.map(id => [id, 1]))
+  /** The window and the page as the isolated world reads them. */
+  const view: Record<string, number | undefined> = { outerWidth: 1000, outerHeight: 800, innerWidth: 1000, innerHeight: 720, devicePixelRatio: 1 }
   const tabs = ids.map((id) => {
     const tab = {
       id,
@@ -286,9 +288,13 @@ function chrome(ids: string[], front = ids[0]!) {
           if (method === 'Page.createIsolatedWorld') return params.frameId === `frame-${id}` ? { executionContextId: 7 } : {}
           if (method === 'Runtime.evaluate') {
             const isolated = params.contextId === 7
-            vi.stubGlobal('outerHeight', 800)
-            vi.stubGlobal('innerHeight', isolated ? 720 : 800)
-            vi.stubGlobal('devicePixelRatio', 1)
+            for (const [name, value] of Object.entries(view)) vi.stubGlobal(name, value)
+            // The page says it fills its window.
+            if (!isolated) {
+              vi.stubGlobal('innerWidth', 1000)
+              vi.stubGlobal('innerHeight', 800)
+              vi.stubGlobal('devicePixelRatio', 1)
+            }
             vi.stubGlobal('document', { activeElement: isolated ? tab.focus : FOCUS.input, hasFocus: () => true, visibilityState: 'visible' })
             try {
               return { result: { value: (0, eval)(params.expression as string) as unknown } }
@@ -308,6 +314,7 @@ function chrome(ids: string[], front = ids[0]!) {
   const chromeOf = {
     tabs,
     windows,
+    view,
     targets: async () => list,
     pages: async () => tabs.map(tab => tab.page),
     open: async (page: { id: string }) => tabs.find(tab => tab.page === page)!.session,
@@ -343,6 +350,47 @@ describe('typeWithin', () => {
       expect(c.tabs[0]!.text).toBe('')
     }
     await expect(type(chrome(['a']), { x: 0, y: 80, tabbed: false })).resolves.toBe('typed')
+  })
+
+  // Split view shows two tabs side by side in one window, and the first page of Chrome's list is the one shown last,
+  // not the pane pressed; a side panel or DevTools docked at the side narrows the page too. DevTools docked below makes
+  // the bars above the page look taller by its own height (#6424).
+  it('a page narrower than its window, or bars taller than Chrome\'s own, refuses; a border\'s few pixels do not', async () => {
+    for (const view of [
+      { innerWidth: 500 }, // split view, each tab half the window
+      { innerWidth: 680 }, // a side panel, or DevTools docked at the side
+      { innerWidth: 983 },
+      { innerHeight: 400 }, // DevTools docked below
+      { innerHeight: 800 - 145 },
+    ]) {
+      const c = chrome(['a'])
+      Object.assign(c.view, view)
+      await expect(type(c), JSON.stringify(view)).resolves.toBe('refused')
+      expect(c.tabs[0]!.text).toBe('')
+      expect(c.tabs[0]!.sent).not.toContain('Input.insertText')
+    }
+    for (const view of [
+      { innerWidth: 984 }, // a frame's border on each side
+      { innerHeight: 800 - 144 }, // the tab strip, the toolbar and the bookmarks bar
+      { innerWidth: 500, innerHeight: 360, devicePixelRatio: 2 }, // the page zoomed to 200 %
+      { innerHeight: 800 }, // full screen: no bars
+    ]) {
+      const c = chrome(['a'])
+      Object.assign(c.view, view)
+      await expect(type(c, { x: 500, y: 700, tabbed: false }), JSON.stringify(view)).resolves.toBe('typed')
+    }
+  })
+
+  it('a window or page whose size it cannot tell refuses', async () => {
+    for (const view of [
+      { outerWidth: 0 }, { outerHeight: 0 }, { innerWidth: 0 }, { innerHeight: 0 }, { devicePixelRatio: undefined },
+      { outerWidth: Number.NaN }, { innerHeight: 900 },
+    ]) {
+      const c = chrome(['a'])
+      Object.assign(c.view, view)
+      await expect(type(c), JSON.stringify(view)).resolves.toBe('refused')
+      expect(c.tabs[0]!.text).toBe('')
+    }
   })
 
   // The find box stands over the page, under the toolbars (#6424): a press there is in the box, not the page. Chrome
