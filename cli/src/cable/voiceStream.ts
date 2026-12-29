@@ -59,7 +59,8 @@ type StreamEnd = 'done' | 'batch' | 'again' | 'error'
  * spent ends the turn in the daily limit's words instead: today's path would be refused the same way.
  *
  * A note to Chief (`short`) that no word came of is none of these: it is the room, which ends a recording many times in a
- * talk, and the microphone stays shut until it is answered. Raised, it was an "I" that Chief answered (2026-12-29).
+ * talk, and the microphone stays shut until it is answered. Raised, it was an "I" that Chief answered (2026-12-29). Only one
+ * in which the dial's gate heard somebody is asked for once more: no noise was that loud for that long.
  */
 export class VoiceStream implements VoiceRecording {
   private readonly rate: number
@@ -309,7 +310,7 @@ export class VoiceStream implements VoiceRecording {
       // asks the fallback. Read only here, so a turn with words, or speech the gate heard, does not pay for it.
       if (!text && !this.short && !this.level().heard && raisesAny(this.clip(), this.rate)) return this.takeOver('quiet')
       this.phase = 'done'
-      this.emptyDone = !text && !this.short
+      this.emptyDone = !text && (!this.short || this.level().heard)
       this.doubted = wordsOf(frame.unsure)
       this.end = 'done'
       this.leave()
@@ -376,6 +377,7 @@ export class VoiceStream implements VoiceRecording {
     this.phase = 'done'
     this.end = 'done'
     this.kind = kind
+    this.emptyDone = this.meter!.heard
     this.leave()
     this.settle('')
   }

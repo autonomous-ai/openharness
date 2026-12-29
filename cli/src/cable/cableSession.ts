@@ -241,6 +241,8 @@ const VOICE_WAIT_MS = 65_000
 /** How long after Done the retry of an empty transcript may run until: the words it finds still have to reach their
  *  agent within the dial's wait. */
 const VOICE_RETRY_BY_MS = VOICE_WAIT_MS - 10_000
+/** And a note to Chief, whose microphone is shut meanwhile: it takes 1.3 to 1.8 s. */
+const CHIEF_RETRY_MS = 2_500
 
 /** How long a stop waits, in all, for what is being written before the port closes: a dial that takes nothing must not hold
  *  it. At the 238 KB/s measured while a firmware image was sent (devices/harness-device/firmware/main/audio_capture.h:11) the
@@ -3739,7 +3741,7 @@ export class CableSession {
     // when it went up raised (#5173: Diego's 6 s Vietnamese Reply, heard=1 gain=4 transcript=0) or when the answer offered
     // the backend's fallback, which it then asks for (#5574). One that went up as it came with none offered, here or in
     // a stream before it, is not, as it would be the same request (#5340). Lengths only in the log.
-    const retry = !transcript && (level.speech || turn.chief) ? segments.again(VOICE_RETRY_BY_MS - (performance.now() - arrived)) : undefined
+    const retry = !transcript && (level.speech || turn.chief) ? segments.again(turn.chief ? CHIEF_RETRY_MS : VOICE_RETRY_BY_MS - (performance.now() - arrived)) : undefined
     if (retry) {
       const again = await retry
       transcript = again.text

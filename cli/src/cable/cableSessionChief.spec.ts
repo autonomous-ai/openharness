@@ -443,6 +443,15 @@ describe('a note to Chief that is only the room', () => {
       expect(performance.now() - at).toBeLessThan(500)
     })
 
+  it('is asked of the second transcriber where somebody was clearly heard, and what that makes of it is theirs', async () => {
+    const { sound, over, say, notes, transcribe } = await streamed()
+    await sound(Buffer.concat(heardClip()))
+    over()
+    say({ type: 'done', text: '' })
+    await vi.waitFor(() => expect(notes()).toEqual([WORDS]))
+    expect(transcribe.mock.calls.map(([, , , , options]) => options)).toEqual([{ fallback: true }])
+  })
+
   it('is no letter and no hum, not in a pause either; one that somebody said is', async () => {
     const quiet = await streamed()
     await quiet.sound(unspoken(1_500, 110))

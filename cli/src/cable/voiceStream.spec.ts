@@ -299,6 +299,9 @@ describe('VoiceStream: the words to expect, and the words it doubts', () => {
 // The room ended a recording to Chief with nobody heard, and the microphone stayed shut for 2.6 s: 1.3 s for the raised retry of
 // it, and as long again for the fallback (the owner's Pro, 2026-12-29 13:54). Words show 250 ms after they are said.
 describe('VoiceStream: a note to Chief that no word came of', () => {
+  /** A voice over the dial's gate, and one under it that still stands over its room. */
+  const LOUD = hum(1, 3000), LOW = hum(1, 800)
+
   it('is nothing at once where nobody spoke, whatever the stream still has to say', async () => {
     const { stream, peer, push, calls, lines, pending } = await setup({ short: true })
     const p = await peer()
@@ -317,7 +320,7 @@ describe('VoiceStream: a note to Chief that no word came of', () => {
     const { stream, peer, push, fire, pending, calls, lines } = await setup({ short: true })
     const p = await peer()
     p.ready()
-    push(hum(1, 3000))
+    push(LOW)
     await vi.waitFor(() => expect(p.pcm()).toHaveLength(SECOND))
     const finished = stream.finish()
     await vi.waitFor(() => expect(p.types()).toEqual(['finalize']))
@@ -334,7 +337,7 @@ describe('VoiceStream: a note to Chief that no word came of', () => {
       const { stream, peer, push, calls } = await setup({ short: true })
       const p = await peer()
       p.ready()
-      push(hum(1, 3000))
+      push(LOW)
       await vi.waitFor(() => expect(p.pcm()).toHaveLength(SECOND))
       const finished = stream.finish()
       await vi.waitFor(() => expect(p.types()).toEqual(['finalize']))
@@ -344,9 +347,30 @@ describe('VoiceStream: a note to Chief that no word came of', () => {
     }
   })
 
+  // The stream had nothing of a clear voice, and the fallback a word (the owner's Pro, 2026-12-29 14:24). No noise was heard so.
+  it('is asked of the fallback once where the dial\'s own gate heard somebody', async () => {
+    for (const says of ['done', 'nothing']) {
+      const { stream, peer, push, fire, calls } = await setup({ short: true })
+      const p = await peer()
+      p.ready()
+      push(LOUD)
+      await vi.waitFor(() => expect(p.pcm()).toHaveLength(SECOND))
+      const finished = stream.finish()
+      await vi.waitFor(() => expect(p.types()).toEqual(['finalize']))
+      if (says === 'done') p.say({ type: 'done', text: '', ms: 9 })
+      else fire(NO_WORD_MS)
+      await expect(finished).resolves.toBe('')
+      const again = stream.again(2_500)
+      expect(calls.map(({ fallback }) => fallback)).toEqual([true])
+      calls[0]!.resolve('Yeah.')
+      await expect(again).resolves.toEqual({ text: 'Yeah.', end: 'answered' })
+      expect(stream.again(2_500)).toBeUndefined()
+    }
+  })
+
   // Far from the service, a "Yes." had not come back by the end of its note, and each one would have been the room's.
   it('is waited for as much longer as the way to the service and back takes, where that is long', async () => {
-    for (const [trip, sound, wait] of [[700, room(1), 700], [700, hum(1, 3000), 700 + NO_WORD_MS], [200, hum(1, 3000), NO_WORD_MS]] as const) {
+    for (const [trip, sound, wait] of [[700, room(1), 700], [700, LOW, 700 + NO_WORD_MS], [200, LOW, NO_WORD_MS]] as const) {
       const { stream, peer, push, tick, pending, fire, lines } = await setup({ short: true, autoPong: false })
       const p = await peer()
       const asked = new Promise((resolve) => p.ws.once('ping', resolve))
@@ -370,14 +394,14 @@ describe('VoiceStream: a note to Chief that no word came of', () => {
     const { stream, peer, push, heard, pending } = await setup({ short: true })
     const p = await peer()
     p.ready()
-    push(hum(1, 3000))
+    push(LOW)
     p.partial('Yes', false, 0, 0.7)
     await heard(1)
     stream.finish().catch(() => undefined)
     expect([pending(NO_WORD_MS), pending(2_500)]).toEqual([false, true])
 
     const late = await setup({ short: true })
-    late.push(hum(1, 3000))
+    late.push(LOW)
     late.stream.finish().catch(() => undefined)
     expect([late.pending(NO_WORD_MS), late.pending(2_500)]).toEqual([false, true])
   })
