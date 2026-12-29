@@ -31,7 +31,7 @@ export type Hears = { when: RegExp; answer: Answer | ((look: Look) => Answer) }
 
 /** The decision they were just asked, as Talk is told it; else the first that waits. */
 export function asked(look: Look): string {
-  const id = /^They were just asked (d\d+):/m.exec(look.asked)?.[1] ?? [...look.text.matchAll(/^(d\d+) · /gm)].at(-1)?.[1]
+  const id = /^They were just asked (d[\w-]+):/m.exec(look.asked)?.[1] ?? [...look.text.matchAll(/^(d[\w-]+) · /gm)].at(-1)?.[1]
   if (!id) throw new Error('Talk was told of no decision')
   return id
 }
