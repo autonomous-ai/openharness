@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { against, agrees, asksAgain, asksAPerson, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAbout, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, letsItBe, misheard, nearest, readsAsAnswer, optionOf, saysWhat, shortOf, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put } from './heard.js'
+import { against, agrees, asksAgain, asksAPerson, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAbout, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, letsItBe, misheard, nearest, readsAsAnswer, optionOf, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -213,11 +213,16 @@ it('they speak of what is asked by the things they name, and not by a verb alone
 })
 
 it('they want what is before them left, or the last thing said again', () => {
-  for (const words of ["I'm not really sure. Let's skip this for now.", 'skip this one', "let's leave it for now", 'just leave that', 'not this one now', 'bỏ qua cái này đi']) expect(letsItBe(words), words).toBe(true)
+  for (const words of ["Hm, hard to say. Skip that one for now.", 'skip this one', "let's leave it for now", 'just leave that', 'not this one now', 'bỏ qua cái này đi']) expect(letsItBe(words), words).toBe(true)
   for (const words of ['should I skip this?', 'leave the video in', 'skip the primer', 'tell Docs to leave it', 'open it']) expect(letsItBe(words), words).toBe(false)
-  for (const words of ['What was said? What did you say?', 'say that again', 'sorry, what was that?', "I didn't hear you", 'nói gì vậy']) expect(asksAgain(words), words).toBe(true)
+  for (const words of ['Come again? What was that?', 'say that again', 'sorry, what was that?', "I didn't hear you", 'nói gì vậy']) expect(asksAgain(words), words).toBe(true)
   for (const words of ['what did Site say', 'what', 'sorry', 'say it to Docs again', 'try again', 'what was said about the beta']) expect(asksAgain(words), words).toBe(false)
   expect([asksAPerson('did you see the match last night?'), asksAPerson('did you send it'), asksAPerson('did the bank call back?')]).toEqual([true, false, false])
+})
+
+it('what they say stops in the middle, as a pause cut it', () => {
+  for (const words of ['What is the state of', 'tell Docs to', 'how about the', 'I want', 'I want to', 'can you ask', 'yes, but', 'open it and', 'hỏi thằng', 'cái vụ', 'what is the state of']) expect(stopsShort(words), words).toBe(true)
+  for (const words of ['who is it for', 'what are you waiting for', 'what is it about', "what's going on", 'go on', 'tell the lamps one to go on', 'turn it on', 'what is Chief for', 'how is the page coming on', 'what are they up to', 'yes', 'no', 'how is Site', 'open it', 'What is the state of?', 'tell Docs to wait', 'I think so', 'to', 'sao vậy', 'mở đi', 'what is that']) expect(stopsShort(words), words).toBe(false)
 })
 
 it('they take it back in the same breath', () => {

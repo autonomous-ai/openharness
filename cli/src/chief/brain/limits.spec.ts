@@ -11,7 +11,7 @@ const account = (name: string, machine: string, limits: Array<{ window: 'session
 
 describe('they ask how much is left', () => {
   it.each([
-    "how's the limit", "How's the limit? Are we at risk?", 'how are we on limits', 'how much usage is left', 'how many tokens do we have left', "what's our usage", 'are we going to run out', 'are we close to the limit', 'will we hit the limit today', 'are we at risk', 'do we have enough left for tonight', 'any risk of hitting the limit', 'how is the token limit looking',
+    "how's the limit", "How are the limits? Will they last?", 'how are we on limits', 'how much usage is left', 'how many tokens do we have left', "what's our usage", 'are we going to run out', 'are we close to the limit', 'will we hit the limit today', 'are we at risk', 'do we have enough left for tonight', 'any risk of hitting the limit', 'how is the token limit looking',
     'còn bao nhiêu token', 'hết hạn mức chưa', 'hạn mức còn nhiều không', 'limit sao rồi', 'sắp hết token chưa',
   ])('"%s"', (words) => { expect(asksLimits(words)).toBe(true) })
   it.each([

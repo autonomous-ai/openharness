@@ -19,7 +19,7 @@ const ASKS = new RegExp(`^(?:(?:so|and|hey|chief|ok|okay|well|now|then) )*(?:${[
   `(?:are|is|will|do|did|have) (?:we|i|it|they|any(?:one|thing)|all|claude|codex)(?: (?:be|get|going to|gonna|close to|near|about to|at|hit|hitting|still))* (?:(?:run|running) out(?: of (?:${LIMIT}))?|out of ${LIMIT}|(?:the |our |a |any )?${LIMIT}|at risk)(?: (?:soon|today|tonight|this week|yet|left|now))*`,
   `(?:any|is there(?: any| a)?) (?:risk|danger)(?: (?:of|with|on|from) (?:running out|hitting)?(?: ?(?:the |our )?${LIMIT})?)?`, `(?:do|have) (?:we|i) (?:have |got )?(?:enough|any)(?: ${LIMIT})?(?: left)?(?: for (?:today|tonight|the week|this week))?`,
   `(?:còn|hết|dùng hết|xài hết|tới|đụng|chạm)(?: (?:bao nhiêu|được bao nhiêu|nhiều))? ${HẠN}(?: (?:không|chưa|hả|vậy|nữa|rồi))*`, `${HẠN}(?: (?:còn|đang|sao|thế nào|ra sao|tới đâu|bao nhiêu|được|nhiều|không|chưa|rồi|vậy|hết))+`, `(?:có )?(?:sắp )?(?:hết|cạn) ${HẠN}(?: (?:không|chưa))?`,
-].join('|')})(?: (?:are we at risk|any risk|is it enough|có ổn không|ổn không))?(?: (?:chief|please|then|nhỉ|vậy))*$`, 'u')
+].join('|')})(?: (?:are we at risk|any risk|is it enough|(?:will|do|does) (?:they|it) last|có ổn không|ổn không))?(?: (?:chief|please|then|nhỉ|vậy))*$`, 'u')
 /** They ask how much is left of what they may use, or whether it lasts. */
 export const asksLimits = (words: string): boolean => ASKS.test(plain(words))
 

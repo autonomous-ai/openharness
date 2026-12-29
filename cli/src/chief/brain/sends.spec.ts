@@ -113,7 +113,7 @@ it('answers a question with a fact and what they were asked, when the model did 
 
 describe('sends at once, with no question back', () => {
   it.each([
-    'yes', 'yeah', 'yep', 'Mhmm.', 'sure', 'go ahead', 'do it', 'open it', 'okay open it', "yes, but not in Europe", 'open it but not for Europe', 'only for the US', 'yes and close it again on Friday',
+    'yes', 'yeah', 'yep', 'sure', 'go ahead', 'do it', 'open it', 'okay open it', "yes, but not in Europe", 'open it but not for Europe', 'only for the US', 'yes and close it again on Friday',
     'no', 'nope', "don't", 'not yet', 'keep it closed', 'wait until Monday', 'hold it until the euros are tested', "I'd rather wait for the euros", 'leave it closed until Friday',
     'ừ', 'dạ', 'được', 'đồng ý', 'mở đi', 'mở đi nhưng đừng mở cho châu Âu', 'chỉ mở cho Mỹ thôi', 'không', 'đừng mở', 'để thứ hai đi', 'đợi test xong euro đã',
   ])('"%s", to "Open it to everyone tonight?"', async (words) => {
@@ -349,7 +349,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     expect(decisions.all()[0].how).toBe('said')
   })
 
-  it('one that they name gets what they want of it in their own words; what is not so is never said (the lead, 13:10 and 14:05)', async () => {
+  it('one that they name gets what they want of it in their own words; what is not so is never said', async () => {
     const screen = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Add the short screen?').n, question: 'Add the short screen to the guide?', options: ['Add it', 'Leave it out'], facts: [], spoken: 'The guide needs a start. Add the short screen?', pick: 0, why: 'x', topic: 'Menu layout' })
     claims = 'The docs guide will use topics instead of the short screen.'
     // Who says the one answers that question.

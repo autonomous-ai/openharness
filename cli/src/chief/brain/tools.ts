@@ -51,8 +51,8 @@ const BODY_BYTES = 1024 * 1024
 const LETTERS = { think: 14_000, talk: 6_000 }
 const MESSAGE_LETTERS = 1_800
 /** What one answer may look up. Asked for the token limit, it searched 45 times in 44 s and never answered (2026-12-29). */
-const MOST_LOOKS = 3
-const ANSWER_NOW = 'Answer now with what you have, and say in a few words what you have not seen.'
+const MOST_LOOKS = 2
+const ANSWER_NOW = 'Answer now with what you have, in one sentence. If you did not find it, say so and ask which one they mean.'
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '')
 const count = (value: unknown, least: number, most: number, otherwise: number): number => {
   const n = Math.floor(Number(value))
@@ -315,7 +315,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     },
   ]
 
-  /** A look for an answer that the person waits for: three of them, none twice, and none once it is late. */
+  /** A look for an answer that the person waits for: two of them, none twice, and none once it is late. */
   const forAnswer = (tool: Tool): Tool => ({
     ...tool,
     async run(input) {
