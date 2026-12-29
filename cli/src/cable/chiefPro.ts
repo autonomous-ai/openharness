@@ -313,6 +313,9 @@ interface Clip {
   ends: boolean
   /** Its last piece came. */
   isWhole: boolean
+  /** The Pro speaks it already. */
+  sounds?: true
+  after?(): void
   /** The devices say it themselves, and Chief is told of no such clip. `isOut`: that Chief is out, which begins no talk. `isAnswer`:
    *  the Pro's light thinks still, though nothing is thought here any more. */
   own?: { isOut: boolean; isAnswer?: boolean }
@@ -394,6 +397,11 @@ export class ChiefPro {
 
   /** Chief's process went: what it was saying or was asked is over. */
   gone(says: boolean): void {
+    if (says && this.clip?.sounds) {
+      // As far as it was made it is said, and then why no more comes.
+      this.clip.after = () => { if (this.desk.outSince !== undefined) this.gone(true) }
+      return
+    }
     const isTalking = this.talk !== undefined, isAnswer = this.thinking !== undefined
     this.over('lost')
     // The light goes once it was said, or could not be.
@@ -734,6 +742,7 @@ export class ChiefPro {
         }
         if (!own) this.desk.tell({ said: { id: clip.id, ok } })
         else if (own.isOut && this.desk.outSince !== undefined && !this.isGone) this.leavesLight()
+        mine.after?.()
       } }
     this.clip = mine
     this.add(clip)
@@ -793,6 +802,7 @@ export class ChiefPro {
       let first: number | undefined
       const played = await this.play(clip, speech, { answer, about }, (more) => { grew = more }, () => {
         first = performance.now()
+        clip.sounds = true
         if (clip.own?.isOut) return
         const talk = this.goes('Chief')
         talk.turns++

@@ -1059,6 +1059,38 @@ describe('a voice or a model that is out', () => {
       expect(lines).toHaveLength(2)
     })
 
+    it('after what it was saying, as far as that was made', async () => {
+      const { desk, deps, lines, plug } = deskOf()
+      const said: string[] = []
+      vi.mocked(deps.voice).mockImplementation(async () => ({ async *speak(text, signal) {
+        said.push(text)
+        // As the voice's watch has it: Chief is out before the piece is given up.
+        if (text === 'And the button.') { desk.isOut('voice', true); throw new Error('refused') }
+        yield* voiceOf().speak(text, signal)
+      } }))
+      const pro = plug()
+      pro.plays = false
+      pro.control('talk')
+      pro.pro.begun()
+      pro.note('What waits?')
+      const answers = lines.flatMap((line) => 'heard' in line ? [line.heard.id] : [])[0]
+      lines.length = pro.frames.length = 0
+      expect(desk.say({ id: 7, text: 'The phone prices.', answers, more: true })).toBe(true)
+      await pass(300)
+      expect(desk.say({ id: 7, text: 'And the button.', answers })).toBe(true)
+      await pass(300)
+      expect(said).toEqual(['The phone prices.', 'And the button.'])
+      // It is said on the glass still.
+      expect(pro.frames.map(({ t }) => t)).toEqual(['chief.say'])
+      expect(lines).toContainEqual({ out: ISO })
+      pro.plays = true
+      pro.say({ t: 'chief.played', id: 7, ok: true })
+      await pass(3_000)
+      expect(pro.frames).toEqual([expect.objectContaining({ id: 7 }), { t: 'chief.say', id: expect.any(Number), answer: false, ends: true }, { t: 'chief.gone' }])
+      expect(said.at(-1)).toBe(OUT)
+      expect(lines.filter((line) => 'said' in line || 'over' in line)).toEqual([{ said: { id: 7, ok: false } }, { over: 'lost' }])
+    })
+
     it('and at a touch while it is out, once a minute at most', async () => {
       const { desk, deps, plug } = deskOf()
       const spoke = texts(deps), pro = plug()
