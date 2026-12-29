@@ -10,7 +10,7 @@ from test_desktop_release_workflow import header, jobs, needed, steps
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github/workflows"
-# By its commit: a tag can be moved, and these jobs sign and publish what they fetch.
+# One version, because landed() below decides folders as this one does.
 DOWNLOAD = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2"
 # Every workflow that signs in to the bucket.
 RELEASES = sorted(path for path in WORKFLOWS.glob("*.y*ml") if "google-github-actions/auth@" in path.read_text())

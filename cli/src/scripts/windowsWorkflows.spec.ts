@@ -83,7 +83,7 @@ describe('the Windows release workflows', () => {
 
   it("checks out the head CI tested: the pull request's, else the run's commit", () => {
     // The steps are written once and named in the other job.
-    expect(read('windows.yml')).toMatch(/- &checkout\n(?: {8}.*\n)*? {8}uses: actions\/checkout@v7\n(?: {8}.*\n)*? {8}with: &checkout-of\n {10}ref: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}\n/)
+    expect(read('windows.yml')).toMatch(/- &checkout\n(?: {8}.*\n)*? {8}uses: actions\/checkout@.+\n(?: {8}.*\n)*? {8}with: &checkout-of\n {10}ref: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}\n/)
     for (const id of ['windows-pty', 'install']) expect(job(read('windows.yml'), id)).toMatch(/\n {4}steps:\n(?: +#.*\n)*(?: {6}- \*checkout\n| {6}- &checkout\n)/)
   })
 
@@ -108,7 +108,7 @@ describe('the Windows release workflows', () => {
 
   // The payload and the install logs serve this run and its re-runs: the repository's default would keep them 90 days.
   it('keeps its artifacts for a week', () => {
-    const uploads = [...read('windows.yml').matchAll(/- uses: actions\/upload-artifact@v4\n((?: {8}[^\n]*\n)*)/g)].map((found) => found[1])
+    const uploads = [...read('windows.yml').matchAll(/- uses: actions\/upload-artifact@.+\n((?: {8}[^\n]*\n)*)/g)].map((found) => found[1])
     expect(uploads).toHaveLength(2)
     for (const upload of uploads) expect(upload).toMatch(/^ {10}retention-days: 7$/m)
   })
@@ -281,8 +281,8 @@ describe('the Windows release workflows', () => {
       "if: ${{ !cancelled() && inputs.prepare_only && needs.version.result == 'success' && needs.upload-macos.result == 'success' && needs.upload-linux.result == 'success' && needs.upload-windows.result == 'success' }}",
     )
     const action = readFileSync(join(workflows, '..', 'actions', 'windows-signing', 'action.yml'), 'utf8')
-    expect(action).toContain('uses: azure/login@v3')
-    expect(action).toContain('uses: azure/artifact-signing-action@v2')
+    expect(action).toContain('uses: azure/login@')
+    expect(action).toContain('uses: azure/artifact-signing-action@')
     expect(action).toContain('timestamp-rfc3161: http://timestamp.acs.microsoft.com')
     expect(action).not.toMatch(/client-secret|azure-password/)
   })

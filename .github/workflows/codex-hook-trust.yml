@@ -48,7 +48,7 @@ jobs:
     timeout-minutes: 40
     steps:
       # The repository is public and nothing here pushes: no credentials left on disk.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Pick the CLI under test
@@ -82,13 +82,13 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo "own=$own" >> "$GITHUB_OUTPUT"
       # The CLI under test comes from its own ref; the check itself (the e2e file, run.sh) from this run's.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.ref.outputs.own != 'true'
         with:
           ref: ${{ steps.ref.outputs.ref }}
           path: under-test
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: npm
@@ -116,7 +116,7 @@ jobs:
       # result.json and each version's evidence.log, daemon.log and pane snapshots; two weekly runs' worth.
       - name: Keep the evidence
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: codex-hook-trust
           path: ${{ runner.temp }}/codex-hook-trust/
@@ -136,10 +136,10 @@ jobs:
       claude: ${{ steps.versions.outputs.claude }}
       codex: ${{ steps.versions.outputs.codex }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
       # A version is a build argument, a package name and a step output below: npm's answer is taken only as a plain

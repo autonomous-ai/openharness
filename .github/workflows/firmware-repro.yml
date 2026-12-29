@@ -41,11 +41,11 @@ jobs:
     steps:
       # One commit twice, at paths of different lengths: a path that reaches the image changes its bytes. Nothing here
       # pushes: no credentials left on disk.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: a
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: b/build-twice
           persist-credentials: false
@@ -109,7 +109,7 @@ jobs:
           [[ "$line" == "$DEVICE same "* ]]
       - name: Keep the verdict
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: repro-${{ matrix.device }}
           path: repro.txt
@@ -129,7 +129,7 @@ jobs:
       issues: write
     steps:
       # A leg that never uploaded its line leaves that device with no verdict, never the issue unwritten.
-      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         continue-on-error: true
         with:
           pattern: repro-*

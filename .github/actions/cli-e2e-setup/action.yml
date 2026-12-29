@@ -13,7 +13,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/setup-node@v7
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: ${{ inputs.node-version }}
         cache: npm
@@ -74,7 +74,7 @@ runs:
         echo "HARNESS_E2E_REDIS_SERVER=$(command -v redis-server)" >> "$GITHUB_ENV"
     - id: mongod
       if: inputs.real-backend == 'true'
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ runner.temp }}/mongodb-binaries
         key: cli-e2e-mongod-${{ steps.services.outputs.mongodb-memory-server }}-${{ runner.os }}-${{ runner.arch }}
@@ -103,7 +103,7 @@ runs:
         echo "::warning title=mongod::mongod could not download after $ATTEMPTS attempts; the real-backend specs will try again"
         exit 1
     - if: inputs.real-backend == 'true' && steps.mongod-download.outcome == 'success' && github.ref == 'refs/heads/main'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ runner.temp }}/mongodb-binaries
         key: cli-e2e-mongod-${{ steps.services.outputs.mongodb-memory-server }}-${{ runner.os }}-${{ runner.arch }}
