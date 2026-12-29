@@ -51,12 +51,22 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   }
 
   /// The web view under [point] (window coordinates), if the press lands on one.
+  ///
+  /// Asks each view laid in the window, top first. desktop_drop lays a bare view over the whole of
+  /// Flutter's for drags, and every press hit-tests to it; it is passed over. Flutter's own view
+  /// answers with the web view, or with itself where Flutter draws over the page (a menu, a dialog).
   static func webView(at point: NSPoint, in content: NSView?) -> WKWebView? {
-    guard let content, let frame = content.superview else { return nil }
-    var view = frame.hitTest(point)
-    while let current = view {
-      if let webView = current as? WKWebView { return webView }
-      view = current.superview
+    guard let content else { return nil }
+    let local = content.convert(point, from: nil)
+    for layer in content.subviews.reversed() {
+      guard let hit = layer.hitTest(local) else { continue }
+      if hit === layer && layer.subviews.isEmpty { continue }
+      var view: NSView? = hit
+      while let current = view {
+        if let webView = current as? WKWebView { return webView }
+        view = current.superview
+      }
+      return nil
     }
     return nil
   }
