@@ -21,7 +21,7 @@ import { isOpen } from './check.js'
 import type { Again, Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { handsTo } from './hands.js'
-import { asksAgain, asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, asksWhy, content, doubts, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, tongueOf, type Tongue, usualTongue, wantsMore, wantsQuiet } from './heard.js'
+import { asksAgain, asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, content, doubts, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, tongueOf, type Tongue, usualTongue, wantsMore, wantsQuiet } from './heard.js'
 import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn } from './names.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
@@ -86,6 +86,8 @@ const ASKED_MS = 45_000
 const SPEAKING_MS = 60_000
 /** So long nothing of an agent's is quoted, once one of their messages was refused. */
 const BARE_MS = 10 * 60_000
+/** A word more on what was just sent is no longer than this. */
+const A_FEW_WORDS = 6
 /** This far under how loud they mostly are (toWhom.ts `nearer`), it is more often somebody else. */
 const FAR = -1.5
 /** Who got silence says it again within this. */
@@ -217,7 +219,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isAsked_ = talk.before?.text.endsWith('?') === true, answers_ = asked !== undefined && isAnswer(asked, heard)
     /** For nobody else, whoever is in the room. */
     const isPlain = (whom.to === 'chief' && !whom.isLoose) || (answers_ && onlyAnswers(heard, `${asked!.question} ${asked!.spoken} ${asked!.options.join(' ')} ${asked!.topic ?? ''} ${asked!.facts.join(' ')}`)) || (talk.before?.opens !== undefined && (isYesOrNo(heard) || wantsIt(heard)))
-      || /(?:^| )chief(?= |$)/.test(plain(heard)) || wantsQuiet(heard) || (hasSent && halts(heard)) || (isAsked_ && (asksAgain(heard) || asksWhy(heard) || agrees_(heard)))
+      || /(?:^| )chief(?= |$)/.test(plain(heard)) || wantsQuiet(heard) || (hasSent && halts(heard)) || (isAsked_ && (asksAgain(heard) || asksWhy(heard) || asksWhatFor(heard) || agrees_(heard)))
     const isKnown = isPlain || whom.to === 'chief' || answers_ || (talk.before?.opens !== undefined && (isBusy(heard) || letsItBe(heard))) || isForChief(heard) || asksPicture(heard) || asksStatus(heard) || asksView(heard) || wantsMore(heard) || asksBackground(heard) || asksDecided(heard) || asksLater(heard) || shortOf(heard) !== undefined || saysBye(heard) || asksAgain(heard) || loudness(heard, asked, names.length > 0 || isOrder(heard)) !== undefined
     // One word that a topic has too makes nothing sure either: "close the window please".
     const topic = wantsTopic(talk.waits(), heard), isNamed = names.some(({ score }) => score >= EXACT) || (topic !== undefined && namesThing(heard, talk.waits().find(({ id }) => id === topic)?.topic ?? heard))
@@ -225,8 +227,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // or no to what was just asked is that in any.
     // What only sounds like a name may be any word: "is this seat free", with an agent called Site.
     const reads = isKnown || names.some(({ score }) => score >= NAMED) || (asked !== undefined && (handsTo(heard, asked, () => undefined) !== undefined || wantsTime(heard, asked) || letsGo(heard, asked) !== undefined))
-    // Where nobody else was heard lately, whatever Chief knows how to answer is for it.
-    const isSure = isNamed || (isPlain && (!isOther || (isAsked_ && (isYesOrNo(heard) || agrees_(heard))))) || (reads && room.lean() > 0), isLikely = reads && !isSure
+    // Where nobody else was heard lately, whatever Chief knows how to answer is for it, and so is what they say in a few words right after
+    // "Sent!": "no, yellow".
+    const isMore = hasSent && whom.to !== 'room' && plain(heard).split(' ').length <= A_FEW_WORDS
+    const isSure = isNamed || (isPlain && (!isOther || (isAsked_ && (isYesOrNo(heard) || agrees_(heard) || asksWhatFor(heard))))) || ((reads || isMore) && room.lean() > 0), isLikely = reads && !isSure
     const isOurs = whom.to !== 'room' && (isKnown || isNamed || speaksOfIt(talk.before?.text ?? '', heard, talk.reader.agents()) || (isQuestion(heard) && !asksAPerson(heard)) || does.acting || does.maybe || names.length > 0 || talk.brief.near(heard) !== undefined || (asked !== undefined && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')}`)))
     // A question is the model's to tell: "Will it rain?" is asked of Chief as well, and it says that it does not know.
     const isAsked = isQuestion(heard) && !asksAPerson(heard)

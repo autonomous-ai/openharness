@@ -97,6 +97,22 @@ describe('a judge that is wrong as it can be', () => {
     await office(); odds = 6; mind = '<say>[curious] So no sign is needed?</say>'; await say('how is Shelf'); mind = '<say>[calm] I see.</say>'; odds = -6
     const of = overheard.length; expect(await say(words)).not.toBe(''); expect(overheard.length - of).toBe(0)
   })
+  // Right after "Sent!".
+  const CHANGES = ['no, yellow', 'yellow', 'not blue', 'I meant yellow', 'the other colour', 'a bit darker', 'and the frame white', 'only the front', 'neither', 'that was wrong', 'you got that wrong', 'on second thought yellow', 'at nine tonight', 'sorry', 'xin lỗi', 'I didn\'t say blue']
+  it.each(CHANGES)('S2 "%s" in a quiet room: nobody is asked whose that was', async (words) => {
+    await say('tell Shelf to paint it blue'); odds = -6
+    const of = overheard.length; expect(await say(words)).not.toBe(''); expect(overheard.length - of).toBe(0)
+  })
+  it('S3 in a full office it is asked, and so is a long one, one that is somebody else\'s by its words, and the next that comes', async () => {
+    await say('tell Shelf to paint it blue'); odds = 6
+    const asks = async (words: string): Promise<number> => { const of = overheard.length; await say(words); return overheard.length - of }
+    expect(await asks('we took the early train and sat there for more than an hour')).toBe(1)
+    await say('tell Shelf to paint it blue'); expect(await asks('a bit darker')).toBe(0); expect(await asks('and the frame white')).toBe(1)
+    await office(); odds = 6; await say('tell Shelf to paint it blue'); expect(await asks('a bit darker')).toBe(1)
+  })
+  it.each(['what is that?', 'what is it for?', 'what is the key for?', 'cái này để làm gì vậy'])('A5 "%s" to its question is for Chief, in a full office too', async (words) => {
+    await office(); await puts(); const of = overheard.length; expect(await say(words)).not.toBe(''); expect(overheard.length - of).toBe(0)
+  })
   // What the room says right after a question, with a word of its options in it or a yes at its head.
   const MIXED = ['hold that door', 'keep that chair', 'no the other table', 'the second floor is locked', 'I will bring it down later', 'no, she told me yesterday', 'yes we had that last week', 'open the window please', 'wait for me downstairs', 'leave the keys with Tom', 'open that window for me', 'just leave the cups there', 'how is it going', 'bye', 'okay put the kettle on', 'is this seat free']
   it.each(MIXED)('A1 "%s" in a full office: the model is asked, and nothing is said or sent where it gives it to the room', async (words) => {
