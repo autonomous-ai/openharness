@@ -1,16 +1,16 @@
 /**
  * What Chief would say by itself of made-up orders that are done, with the real model: whether the prompt got better or worse.
  *
- *   npx tsx src/chief/brain/reportScore.ts [--runs 1]
+ *   npx tsx src/chief/brain/testing/reportScore.ts [--runs 1]
  *
  * One call for each ending. It prints what is said and counts those that say what they must, or say nothing where nothing may be
  * said. Where code does not let through what the model writes, the agent's own words are said, and counted apart.
  */
 import { parseArgs } from 'node:util'
-import { tongueOf } from './heard.js'
-import { reason } from './reason.js'
+import { tongueOf } from '../heard.js'
+import { reason } from '../reason.js'
 import { command, rehearsalModel } from './rehearse.js'
-import { REPORT_TOKENS, reportSaid, writeReport } from './report.js'
+import { REPORT_TOKENS, reportSaid, writeReport } from '../report.js'
 
 /** [says]: each has to be in what is said; none: nothing may be said. */
 interface Ending { who: string; heard: string; given: string; wrote: string; says?: RegExp[] }

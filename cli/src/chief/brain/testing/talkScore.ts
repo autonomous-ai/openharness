@@ -1,7 +1,7 @@
 /**
  * Talk's score on made-up conversations, with the real model: what Chief said and sent, and what it should not have.
  *
- *   npx tsx src/chief/brain/talkScore.ts [words of a case…] [--at-once 3] [--all]
+ *   npx tsx src/chief/brain/testing/talkScore.ts [words of a case…] [--at-once 3] [--all]
  *
  * --all prints every conversation, not only those that went wrong. Nothing is sent to an agent, and nothing is kept.
  */
@@ -9,20 +9,20 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { Book } from '../shared/book.js'
-import type { ChiefAgent, ChiefClip, ChiefMessage, Devices, Log, ModelAccess, Reader } from '../types.js'
-import { openDecisions } from './decisions.js'
-import { openDelivery } from './deliver.js'
-import { wrongTongue } from './heard.js'
-import { openNotes } from './notes.js'
-import { stamp, writeSection } from './page.js'
-import { prompt } from './prompts.js'
-import { openSession, type Session, type SessionOptions } from './session.js'
-import { reason } from './reason.js'
-import { LIMITS, openTalk, TALK_HOLDS, type Limits, type Talk } from './talk.js'
+import { Book } from '../../shared/book.js'
+import type { ChiefAgent, ChiefClip, ChiefMessage, Devices, Log, ModelAccess, Reader } from '../../types.js'
+import { openDecisions } from '../decisions.js'
+import { openDelivery } from '../deliver.js'
+import { wrongTongue } from '../heard.js'
+import { openNotes } from '../notes.js'
+import { stamp, writeSection } from '../page.js'
+import { prompt } from '../prompts.js'
+import { openSession, type Session, type SessionOptions } from '../session.js'
+import { reason } from '../reason.js'
+import { LIMITS, openTalk, TALK_HOLDS, type Limits, type Talk } from '../talk.js'
 import { COMES, AGENTS, DECISIONS, PAGE, TALK_CASES, type TalkCase, type Turn } from './talkCases.js'
 import { TURNED_CASES } from './talkCasesTurned.js'
-import { openTools } from './tools.js'
+import { openTools } from '../tools.js'
 
 const MINUTE = 60_000
 /** A turn that has said nothing by then says nothing. */

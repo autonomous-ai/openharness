@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Decision } from '../types.js'
+import type { Decision } from '../../types.js'
 import { CASE_NOW, caseId, CASES, scene, type Case } from './cases.js'
 import { EDGES } from './casesEdges.js'
 import { AT_WORK } from './casesWork.js'

@@ -4,8 +4,8 @@ import type { Tongue } from './heard.js'
 import type { Notes } from './notes.js'
 import { sectionsOf, stamp, writeSection } from './page.js'
 import { asOf, fromPoints, hasFailed, isBroken, openPassing, passingFaults, passingOf } from './passing.js'
-import { PASSING } from './casesPassing.js'
-import { passingScore } from './passingScore.js'
+import { PASSING } from './testing/casesPassing.js'
+import { passingScore } from './testing/passingScore.js'
 import { LookFailed } from './reason.js'
 
 // A Tuesday.

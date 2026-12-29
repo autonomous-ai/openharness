@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { Daemon } from '../../agentClient/daemon.js'
 import { Turns } from './dates.js'
 import type { KeptLine } from './kept.js'
-import { FakeComputer, type FakeAgent } from './fakeHarness.js'
+import { FakeComputer, type FakeAgent } from './testing/fakeHarness.js'
 import { saidIn, type Said } from './history.js'
 
 let computer: FakeComputer

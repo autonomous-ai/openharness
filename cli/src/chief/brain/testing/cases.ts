@@ -3,7 +3,7 @@
  * each: bring the one decision in it, or stay silent. score.ts puts them to Think. Half need nothing from the person.
  */
 import { createHash } from 'node:crypto'
-import type { ChiefAgent, ChiefMessage, ChiefState, DecisionKind } from '../types.js'
+import type { ChiefAgent, ChiefMessage, ChiefState, DecisionKind } from '../../types.js'
 import type { Kept } from './kept.js'
 
 /** Written this many minutes from the last turn: -30 is half an hour before it. */

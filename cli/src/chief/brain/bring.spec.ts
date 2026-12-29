@@ -3,7 +3,7 @@ import type { Decision } from '../types.js'
 import { answers, bring, join, onScreen, repeats, shorter, wordings, type Desk, type Seen } from './bring.js'
 import { unspeakable } from './check.js'
 import type { Decisions, NewDecision } from './decisions.js'
-import { clock, type Kept } from './kept.js'
+import { clock, type Kept } from './testing/kept.js'
 import type { Answer } from './look.js'
 
 const NOW = new Date(2026, 11, 29, 14, 0).getTime()

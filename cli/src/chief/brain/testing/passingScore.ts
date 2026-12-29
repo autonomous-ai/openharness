@@ -2,19 +2,19 @@
  * The sentence that is said of a project in passing (passing.ts), by the real model on 24 made-up projects, in English and
  * Vietnamese: what it wrote, what code refused of it and why, and what "how is everything going" is answered with them.
  *
- *   npx tsx src/chief/brain/passingScore.ts [--runs 1]
+ *   npx tsx src/chief/brain/testing/passingScore.ts [--runs 1]
  *
  * Some 35 calls a run, of forty words each and no thinking. CHIEF_SCORE_CALLS: at most so many at once, 4 unless it says
  * another number.
  */
 import { parseArgs } from 'node:util'
-import type { Trace } from '../types.js'
+import type { Trace } from '../../types.js'
 import { PASSING, type PassingCase } from './casesPassing.js'
-import { everything } from './going.js'
-import { asking, type Asking } from './look.js'
-import type { Notes } from './notes.js'
-import { sectionsOf, stamp, writeSection } from './page.js'
-import { openPassing, passingOf } from './passing.js'
+import { everything } from '../going.js'
+import { asking, type Asking } from '../look.js'
+import type { Notes } from '../notes.js'
+import { sectionsOf, stamp, writeSection } from '../page.js'
+import { openPassing, passingOf } from '../passing.js'
 import { command, rehearsalModel } from './rehearse.js'
 import { each } from './score.js'
 

@@ -2,7 +2,7 @@
  * The looks alone on the made-up moments, with no session of Think's: whether their prompt got better or worse, for few
  * enough calls to run beside a person who talks to Chief.
  *
- *   npx tsx src/chief/brain/lookScore.ts [--runs 1] [--all | --still] [--prompt <file>] [--thinking 1500]
+ *   npx tsx src/chief/brain/testing/lookScore.ts [--runs 1] [--all | --still] [--prompt <file>] [--thinking 1500]
  *
  * One look at each of the 12 agents in TELLING, those on which prompts and models have differed most: 12 calls. That tells a
  * worse prompt from a better one, not a good one from one a little better. --all does: three looks at every agent of all 46
@@ -17,14 +17,14 @@ import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { CASE_NOW, CASES, caseId, scene, type Case } from './cases.js'
 import { EDGES } from './casesEdges.js'
-import { asking, lookOnce, type Answer, type Asking } from './look.js'
-import { handles } from './names.js'
-import type { ChiefMessage } from '../types.js'
-import type { LookAccess } from './reason.js'
+import { asking, lookOnce, type Answer, type Asking } from '../look.js'
+import { handles } from '../names.js'
+import type { ChiefMessage } from '../../types.js'
+import type { LookAccess } from '../reason.js'
 import { command, rehearsalModel, rehearse, type Rehearsal } from './rehearse.js'
 import { each, lengths, score } from './score.js'
-import type { Session } from './session.js'
-import { readStill, stillText } from './still.js'
+import type { Session } from '../session.js'
+import { readStill, stillText } from '../still.js'
 import { STILL } from './stillCases.js'
 
 const MINUTE = 60_000

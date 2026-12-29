@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
-import type { ModelAccess } from '../types.js'
-import { SessionFailed, type Session } from './session.js'
+import type { ModelAccess } from '../../types.js'
+import { SessionFailed, type Session } from '../session.js'
 import { TALK_CASES } from './talkCases.js'
 import { converse, faults } from './talkScore.js'
 

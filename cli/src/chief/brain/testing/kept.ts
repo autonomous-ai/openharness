@@ -4,7 +4,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Reader } from '../types.js'
+import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Reader } from '../../types.js'
 
 export interface Kept {
   machines: ReturnType<Reader['machines']>

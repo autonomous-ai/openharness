@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefChange, ChiefLine, Presence, Reader } from '../types.js'
 import { PACE, type Pace } from './computer.js'
-import { FakeComputer, type FakeAgent } from './fakeHarness.js'
+import { FakeComputer, type FakeAgent } from './testing/fakeHarness.js'
 import { Kept } from './kept.js'
 import { createReader, ownComputers, type Listed, type ReaderDeps } from './reader.js'
 

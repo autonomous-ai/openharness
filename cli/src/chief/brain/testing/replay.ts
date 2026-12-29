@@ -2,17 +2,17 @@
  * Kept events run through Think at speed, with the real model: every decision it would have opened, beside the message
  * it came from and what the person wrote to that agent afterwards. Nothing is sent, and nothing is kept.
  *
- *   npx tsx src/chief/brain/replay.ts <Chief's folder, or its events/> [--since 6h] [--every 30s] [--all]
+ *   npx tsx src/chief/brain/testing/replay.ts <Chief's folder, or its events/> [--since 6h] [--every 30s] [--all]
  *
  * --since: only the last so many hours or days of it (24h unless said). --every: how often Think takes a turn, by the
  * events' own clock; longer is faster. --all: also what each look said, and what Think wrote.
  */
 import { parseArgs } from 'node:util'
-import { accountHome } from '../../lib/accountHome.js'
-import type { ChiefMessage, Decision } from '../types.js'
+import { accountHome } from '../../../lib/accountHome.js'
+import type { ChiefMessage, Decision } from '../../types.js'
 import { clock, readKept, type Kept } from './kept.js'
-import { handles } from './names.js'
-import { stamp } from './page.js'
+import { handles } from '../names.js'
+import { stamp } from '../page.js'
 import type { Moment, Rehearsal } from './rehearse.js'
 
 const UNITS = { s: 1_000, m: 60_000, h: 60 * 60_000, d: 24 * 60 * 60_000 }

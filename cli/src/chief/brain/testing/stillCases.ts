@@ -2,8 +2,8 @@
  * Made-up moments after a question was asked: whether it still waits. `lookScore.ts --still` puts them to the model. An open
  * question that is called answered or moot is lost to the person; one called open is only asked about once more.
  */
-import type { ChiefMessage } from '../types.js'
-import type { Still } from './still.js'
+import type { ChiefMessage } from '../../types.js'
+import type { Still } from '../still.js'
 
 export interface StillCase {
   name: string

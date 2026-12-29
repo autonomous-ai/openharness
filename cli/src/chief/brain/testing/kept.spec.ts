@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import { Kept } from '../listen/kept.js'
+import { Kept } from '../../listen/kept.js'
 import { clock, readKept } from './kept.js'
 
 // What Think is tested and replayed on must read as what it runs on: with `after` it gave the newest messages, where

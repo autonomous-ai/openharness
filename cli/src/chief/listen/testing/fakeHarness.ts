@@ -2,9 +2,9 @@
  * Computers for Listen's specs. Only the line to them is made up: a conversation is Claude Code's own transcript lines,
  * read by Harness's own reader and dated by its own search index, as a daemon answers `session_get` and `session_tail`.
  */
-import { AgentClientError, type Daemon, type PushedEvent } from '../../agentClient/daemon.js'
-import { lineToEvents, messagesToEvents, newTurnState, windowRawLines } from '../../engines/claude/normalize.js'
-import { TurnCollector } from '../../lib/sessionSearch/turns.js'
+import { AgentClientError, type Daemon, type PushedEvent } from '../../../agentClient/daemon.js'
+import { lineToEvents, messagesToEvents, newTurnState, windowRawLines } from '../../../engines/claude/normalize.js'
+import { TurnCollector } from '../../../lib/sessionSearch/turns.js'
 
 let ids = 0
 const id = (): string => `u${++ids}`

@@ -2,7 +2,7 @@
  * Conversations with Chief about made-up work, each with what must and must not be heard and sent. A prompt can only be
  * judged on the real model: talkScore.ts has these with it. The first seven are what the first real run got wrong.
  */
-import type { ChiefMessage, ChiefState, Decision } from '../types.js'
+import type { ChiefMessage, ChiefState, Decision } from '../../types.js'
 
 const MINUTE = 60_000
 

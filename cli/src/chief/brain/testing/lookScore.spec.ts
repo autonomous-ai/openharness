@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { CASES } from './cases.js'
 import { EDGES } from './casesEdges.js'
-import type { Answer, Looks } from './look.js'
+import type { Answer, Looks } from '../look.js'
 import { limited, lookText, stillScore, TELLING, twelve } from './lookScore.js'
 import { STILL } from './stillCases.js'
 

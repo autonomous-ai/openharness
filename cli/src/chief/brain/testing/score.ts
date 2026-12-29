@@ -1,7 +1,7 @@
 /**
  * Think's score on the made-up cases: how many decisions it brought rightly, missed, and brought for nothing.
  *
- *   npx tsx src/chief/brain/score.ts [words of a case…] [--edges | --work] [--at-once 10] [--all]
+ *   npx tsx src/chief/brain/testing/score.ts [words of a case…] [--edges | --work] [--at-once 10] [--all]
  *
  * --edges: the 16 in pairs, one on each side of a rule, in place of the 30. --work: the 6 about a question that is asked in
  * the middle of work, and what is said after it. --all prints what Think was given and wrote in
@@ -9,13 +9,13 @@
  * than 24 calls wait for each other.
  */
 import { parseArgs } from 'node:util'
-import type { Decision } from '../types.js'
-import { isOpen } from './check.js'
+import type { Decision } from '../../types.js'
+import { isOpen } from '../check.js'
 import { CASE_NOW, caseId, CASES, scene, type Case } from './cases.js'
 import { EDGES } from './casesEdges.js'
 import { AT_WORK } from './casesWork.js'
 import type { Moment, Rehearsal } from './rehearse.js'
-import { namesTwoWays, stiff } from './sound.js'
+import { namesTwoWays, stiff } from '../sound.js'
 
 const MINUTE = 60_000
 
