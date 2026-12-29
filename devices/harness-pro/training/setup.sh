@@ -11,11 +11,11 @@ stop() { echo "setup: $1" >&2; exit 1; }
 UV=0.13.10
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64)
-    system=x86_64-unknown-linux-gnu sum=bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c
+    system=x86_64-unknown-linux-gnu check=sha256sum sum=bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c
     driver=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1) || true
     [ -n "$driver" ] || stop "no NVIDIA card answers here (nvidia-smi)"
     [ "${driver%%.*}" -ge 525 ] || stop "the NVIDIA driver is $driver, and PyTorch needs 525 or newer" ;;
-  Darwin-arm64) system=aarch64-apple-darwin sum=e419bf07533bdbf48795fc793601c834dd79db57a8c49ce8e25cfe3a8639958d ;;
+  Darwin-arm64) system=aarch64-apple-darwin check="shasum -a 256" sum=e419bf07533bdbf48795fc793601c834dd79db57a8c49ce8e25cfe3a8639958d ;;
   *) stop "not a computer this runs on: $(uname -sm)" ;;
 esac
 
@@ -25,7 +25,7 @@ export UV_NO_CACHE=1 UV_NO_CONFIG=1 UV_PYTHON_PREFERENCE=only-managed UV_PYTHON_
 
 if [ "$(home/bin/uv --version 2>/dev/null | cut -d' ' -f2)" != "$UV" ]; then
   curl -fsSL --retry 3 -o home/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/$UV/uv-$system.tar.gz"
-  echo "$sum  home/uv.tar.gz" | shasum -a 256 -c - >/dev/null || stop "uv is not the one this was written for"
+  echo "$sum  home/uv.tar.gz" | $check -c - >/dev/null || stop "uv is not the one this was written for"
   tar -xzf home/uv.tar.gz -C home/bin --strip-components 1
   rm home/uv.tar.gz
 fi

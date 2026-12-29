@@ -51,7 +51,8 @@ class NothingLeaks(unittest.TestCase):
             "call": 0, "words": "canary words", "reason": "canary reason", "how": "typed", "called": "2026-12-19T01:00:00Z",
             "sent": [{"agent": "canary", "ok": False, "reason": "canary"}], "outcome": "canary outcome", "pick": 1,
             "why": "canary why", "by": "canary", "agent": "canary", "machine": "canary", "message": 7,
-            "also": [{"agent": "canary", "message": 1}], "screen": "canary", "until": "2026-12-19T01:00:00Z", "imported": True, "a field of tomorrow": "canary",
+            "also": [{"agent": "canary", "message": 1}], "screen": "canary", "until": "2026-12-19T01:00:00Z", "imported": True, "on": "canary", "n": 7,
+            "w": "2026-12-19T01:00:00Z", "saw": {"at": "canary", "digest": "canary"}, "a field of tomorrow": "canary",
         }
         self.assertEqual({*other} - {"a field of tomorrow"}, {*ANSWERED, *LEFT_OUT} - {"id"})
         [one], _ = reading([answered()])
@@ -120,17 +121,43 @@ class WhatIsRead(unittest.TestCase):
         questions, _ = reading([answered(call=0), answered(call=1)])
         self.assertEqual([question.call for question in questions], [1])
 
+    def test_of_the_lines_of_several_computers_what_was_said_to_chief_stands(self):
+        """The other computer had not heard, and wrote later that the agent went on without them."""
+        said = answered(w="2026-12-18T10:45:00Z", on="aaaaaaaa")
+        other = answered(call=None, how="moved_on", called=None, w="2026-12-18T10:47:00Z", on="bbbbbbbb")
+        for lines in ([said, other], [other, said]):
+            questions, aside = reading(lines)
+            self.assertEqual(([question.call for question in questions], aside), ([1], {}))
+
+    def test_with_nothing_said_the_newest_line_stands_wherever_it_is_in_the_file(self):
+        old = answered(call=0, how="typed", w="2026-12-18T10:45:00Z")
+        new = answered(call=1, how="typed", w="2026-12-18T10:50:00Z")
+        for lines in ([old, new], [new, old]):
+            self.assertEqual([question.call for question in reading(lines)[0]], [1])
+
+    def test_a_line_of_another_computer_from_after_the_answer_is_not_shown(self):
+        """It is first in the file, does not have the answer, and was worded once that was known."""
+        waiting = {field: value for field, value in answered().items() if field not in ANSWERED}
+        after = {**waiting, "question": "They keep it closed: tell the others?", "pick": 1, "w": "2026-12-18T11:00:00Z"}
+        [question], _ = reading([after, {**waiting, "w": "2026-12-18T10:40:00Z"}, answered(w="2026-12-18T10:45:00Z")])
+        self.assertEqual((question.asked["question"], question.pick), ("Open the beta tonight?", 0))
+
+    def test_chiefs_pick_is_the_one_from_before_the_answer(self):
+        waiting = {field: value for field, value in answered().items() if field not in ANSWERED}
+        [question], _ = reading([waiting, answered(pick=1)])
+        self.assertEqual(question.pick, 0)
+
     def test_put_off_and_answered_the_next_day_is_an_answer(self):
         waiting = {field: value for field, value in answered().items() if field not in ANSWERED}
         questions, aside = reading([waiting, {**waiting, "how": "later", "until": "2026-12-19T01:00:00Z"}, answered()])
         self.assertEqual(([question.call for question in questions], aside), ([1], {}))
 
-    def test_a_line_that_is_cut_off_costs_that_line_alone(self):
+    def test_a_line_that_cannot_be_read_costs_that_line_alone(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "decisions.jsonl")
-            path.write_text(json.dumps(answered()) + "\n" + json.dumps(answered("d2"))[:80])
+            path.write_text(json.dumps(answered()) + "\n" + json.dumps(answered("d2", called="soon")) + "\n" + json.dumps(answered("d3"))[:80])
             questions, aside = read(path)
-        self.assertEqual((len(questions), aside), (1, {"not a decision": 1}))
+        self.assertEqual((len(questions), aside), (1, {"not a decision": 2}))
 
     def test_the_day_is_the_persons_own(self):
         """18:30 on a Thursday in London is Friday morning in Ho Chi Minh City."""

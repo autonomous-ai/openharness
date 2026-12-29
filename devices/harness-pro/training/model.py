@@ -101,6 +101,8 @@ def answers(model, tokenizer, questions, zone):
 def main():
     import made_up
 
+    if device() == "cpu":
+        raise SystemExit("PyTorch finds no GPU here that it can use")
     name, revision = BASE.split("@")
     snapshot_download(name, revision=revision, allow_patterns=["*.json", "*.jinja", "*.txt", "*.safetensors"])
     asked = next(made_up.decisions(1))

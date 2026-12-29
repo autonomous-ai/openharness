@@ -20,7 +20,7 @@ ASKED = ("t", "kind", "question", "options", "facts", "spoken")
 ANSWERED = ("call", "words", "reason", "how", "until", "called", "sent", "outcome")
 # Names and numbers of the record, which say nothing of the decision, and Chief's own pick: a model shown the pick can
 # copy it, and once this model makes the pick it would be reading its own answers.
-LEFT_OUT = ("id", "agent", "machine", "message", "also", "screen", "pick", "why", "by", "imported")
+LEFT_OUT = ("id", "on", "n", "w", "agent", "machine", "message", "saw", "also", "screen", "pick", "why", "by", "imported")
 
 SYSTEM = (
     "You know one person well: how they decide, and what they always or never do. An agent that works for them needs a "
@@ -52,6 +52,18 @@ def is_option(value, options):
     return isinstance(value, int) and not isinstance(value, bool) and 0 <= value < len(options)
 
 
+def written(record):
+    """When a line was written. Each of a person's computers adds its lines to those of the others: their order in the file
+    says nothing."""
+    return moment(record.get("w") or record.get("called") or record["t"])
+
+
+def as_it_stands(history):
+    """What the person said to Chief stands; with none, the newest line."""
+    said = [record for record in history if record.get("how") == "said"]
+    return (said or history)[-1]
+
+
 def as_asked(history):
     """The record as it stood while the person had not answered: a later line may be reworded with the answer known."""
     waiting = []
@@ -70,13 +82,16 @@ def read(path):
             continue
         try:
             record = json.loads(line)
+            for time in ("t", "called", "w"):
+                moment(record.get(time) or record["t"])
             histories.setdefault(record["id"], []).append(record)
         except (ValueError, KeyError, TypeError):
             aside["not a decision"] += 1
 
     questions = []
     for id, history in histories.items():
-        last, first = history[-1], as_asked(history)
+        history.sort(key=written)
+        last, first = as_it_stands(history), as_asked(history)
         options, how, call = first.get("options") or [], last.get("how"), last.get("call")
         if how in ("later", "moved_on"):
             aside[how.replace("_", " ")] += 1
@@ -87,18 +102,12 @@ def read(path):
         elif not is_option(call, options) or not 2 <= len(options) <= len(ascii_uppercase):
             aside["not a decision"] += 1
         else:
-            try:
-                at = moment(last.get("called") or last["t"])
-                moment(first["t"])
-            except (ValueError, KeyError, TypeError):
-                aside["not a decision"] += 1
-                continue
             questions.append(Question(
                 id=id,
                 asked={field: first.get(field) for field in ASKED},
                 call=call,
-                pick=last.get("pick") if is_option(last.get("pick"), options) else None,
-                at=at,
+                pick=first.get("pick") if is_option(first.get("pick"), options) else None,
+                at=moment(last.get("called") or last["t"]),
                 imported=bool(last.get("imported")),
             ))
     return sorted(questions, key=lambda question: (question.at, question.id)), aside
