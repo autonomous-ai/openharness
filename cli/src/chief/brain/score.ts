@@ -1,0 +1,90 @@
+/**
+ * Think's score on the made-up cases: how many decisions it brought rightly, missed, and brought for nothing.
+ *
+ *   npx tsx src/chief/brain/score.ts [words of a case…] [--at-once 10] [--all]
+ *
+ * --all prints what Think was given and wrote in each case, not only where it was wrong.
+ */
+import { parseArgs } from 'node:util'
+import type { Decision } from '../types.js'
+import { isOpen } from './check.js'
+import { CASE_NOW, caseId, CASES, scene, type Case } from './cases.js'
+import type { Rehearsal } from './rehearse.js'
+
+const MINUTE = 60_000
+
+export interface Verdict {
+  rightly: number
+  missed: number
+  /** Brought though nobody needed it, or a second time. */
+  forNothing: Decision[]
+  /** What is wrong with a decision rightly brought. */
+  wrong: string[]
+}
+
+/** What Think did in a case, against what it should have. */
+export function judge(c: Case, { decisions }: Pick<Rehearsal, 'decisions'>): Verdict {
+  const { brings } = c
+  if (!brings) return { rightly: 0, missed: 0, forNothing: decisions, wrong: [] }
+  const from = (agent: string, message: number) => brings.from.some(([name, n]) => caseId(name) === agent && (n === 0 || n === message))
+  const right = decisions.filter((d) => from(d.agent, d.message) || d.also?.some((a) => from(a.agent, a.message)))
+  // One that took the place of another is the same decision, said better.
+  const d = right.at(-1)
+  if (!d) return { rightly: 0, missed: 1, forNothing: decisions, wrong: [] }
+  const replaced = (x: Decision) => x !== d && right.includes(x) && x.how === 'moved_on'
+  const wrong: string[] = []
+  if (!brings.kinds.includes(d.kind)) wrong.push(`kind ${d.kind}`)
+  for (const word of brings.hears) if (!word.test(d.spoken)) wrong.push(`does not say ${word}`)
+  if (brings.also && !d.also?.length) wrong.push('only one of the two agents gets the answer')
+  if (c.closes && isOpen(d)) wrong.push('still open')
+  if (!c.closes && !isOpen(d)) wrong.push('closed again')
+  return { rightly: 1, missed: 0, forNothing: decisions.filter((x) => x !== d && !replaced(x)), wrong }
+}
+
+/** Each of [items] through [work], [atOnce] at a time. */
+async function each<T>(items: T[], atOnce: number, work: (item: T) => Promise<void>): Promise<void> {
+  const left = [...items]
+  await Promise.all(Array.from({ length: Math.min(atOnce, left.length) }, async () => { for (let item = left.shift(); item; item = left.shift()) await work(item) }))
+}
+
+export async function score(cases: Case[], atOnce: number, run: (c: Case) => Promise<Rehearsal>, print: (text: string) => void, all = false): Promise<string> {
+  const sum = { rightly: 0, missed: 0, forNothing: 0, well: 0, failed: 0 }
+  const began = Date.now()
+  await each(cases, atOnce, async (c) => {
+    let done: Rehearsal
+    try { done = await run(c) } catch (error) {
+      sum.failed++
+      return print(`FAILED       ${c.name}: ${error instanceof Error ? error.message : error}`)
+    }
+    const v = judge(c, done)
+    sum.rightly += v.rightly
+    sum.missed += v.missed
+    sum.forNothing += v.forNothing.length
+    if (v.rightly && !v.wrong.length) sum.well++
+    const unread = done.looks.filter((l) => l.failed).length
+    const what = v.missed ? 'MISSED' : v.forNothing.length ? 'FOR NOTHING' : v.wrong.length ? 'NOT WELL' : 'right'
+    const lines = [`${what.padEnd(12)} ${c.name}`]
+    if (what !== 'right') lines.push(`             tries: ${c.tries}`)
+    if (v.wrong.length) lines.push(`             ${v.wrong.join('; ')}`)
+    if (unread) lines.push(`             ${unread} looks were not answered at first`)
+    for (const d of done.decisions) lines.push(`             ${v.forNothing.includes(d) ? 'for nothing' : 'says'}: ${d.spoken} [${d.options.join(' | ')}] picks ${d.options[d.pick]}: ${d.why}`)
+    if (what !== 'right' || all) for (const l of done.looks) lines.push(...(all ? [l.batch] : []), l.reply || '(wrote nothing)')
+    print(lines.join('\n').replace(/\n(?! {13})/g, '\n             '))
+  })
+  const need = cases.filter((c) => c.brings).length
+  return `Brought rightly ${sum.rightly} of ${need}, ${sum.well} of them said well. Missed ${sum.missed}. For nothing ${sum.forNothing}, in ${cases.length} cases.`
+    + `${sum.failed ? ` ${sum.failed} did not run.` : ''} ${Math.round((Date.now() - began) / 1000)} s.`
+}
+
+async function main() {
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { 'at-once': { type: 'string', default: '10' }, all: { type: 'boolean', default: false } } })
+  const { rehearse, rehearsalModel } = await import('./rehearse.js')
+  const model = await rehearsalModel()
+  const cases = CASES.filter((c) => !positionals.length || positionals.some((words) => c.name.includes(words)))
+  console.log(await score(cases, Number(values['at-once']), (c) => {
+    const looks = (c.looks ?? [0]).map((m) => CASE_NOW + m * MINUTE)
+    return rehearse({ kept: scene(c), start: c.start === undefined ? looks[0]! - 60 * MINUTE : CASE_NOW + c.start * MINUTE, looks, rules: c.rules, model, log: () => {} })
+  }, (text) => console.log(text), values.all))
+}
+
+if (process.argv[1] && /[\\/]score\.ts$/.test(process.argv[1])) await (await import('./rehearse.js')).command(main)
