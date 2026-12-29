@@ -41,7 +41,7 @@ const sends = (): string[] => devices.sends.map(({ agentId, text }) => `${agentI
 
 it.each([
   ["Oh, I'm sure the Bakery one could chat to Mia.", 'Shall I tell Bakery: chat to Mia?', 'chat to Mia'], ['Bakery can ask her about it', 'Shall I tell Bakery: ask her about it?', 'ask her about it'], ['I think Bakery could just call Mia', 'Shall I tell Bakery: call Mia?', 'call Mia'],
-  ['well, Garden could water the roses then', 'Shall I tell Garden: water the roses then?', 'water the roses then'], ['Bakery có thể hỏi Mia mà', 'Nói Bakery: hỏi Mia mà nhé?', 'hỏi Mia mà'],
+  ['well, Garden could water the roses then', 'Shall I tell Garden: water the roses?', 'water the roses'], ['Bakery có thể hỏi Mia mà', 'Nói Bakery: hỏi Mia mà nhé?', 'hỏi Mia mà'],
 ])('asks whether an agent is told what it could do: "%s"', async (words, back, goes) => {
   expect(await say(words)).toBe(back)
   expect(sends()).toEqual([])
@@ -63,7 +63,7 @@ it.each(['did you see the match last night', 'see you on Monday then', 'the coff
 it('reads what is said of an agent, and no question, no wish not to, and nothing it is', () => {
   const read = (words: string) => couldDo(words, reader.agents())
   expect(read('Bakery could ask Mia')).toEqual({ agent: bakery.id, words: 'ask Mia' })
-  for (const words of ['could Bakery ask Mia?', 'Bakery could not ask Mia', 'Bakery could be faster', 'Bakery could have asked Mia', 'Bakery asked Mia', 'Mia could ask Bakery', 'Bakery and Garden could ask Mia', 'can you ask Bakery', 'Bakery could']) expect(read(words), words).toBeUndefined()
+  for (const words of ['could Bakery ask Mia?', 'Bakery could not ask Mia', 'Bakery could be faster', 'Bakery could have asked Mia', 'Bakery asked Mia', 'Mia could ask Bakery', 'Bakery and Garden could ask Mia', 'can you ask Bakery', 'Bakery could', 'Bakery might fail', 'Bakery may know more', 'Bakery could break again', 'Bakery could need more time', 'Bakery could take an hour', 'Bakery could get stuck', 'Bakery có thể bị lỗi']) expect(read(words), words).toBeUndefined()
   expect(nameOf('Bakery is stuck: nobody has asked Mia about it.', 'well, Mia never answers')).toBe('Mia')
   for (const [before, heard] of [['Mia has the prices.', 'the prices are high'], ['It is done since Monday.', 'see you on Monday'], ['', 'Mia called'], ['I see. All of them.', 'I see nothing']]) expect(nameOf(before!, heard!), heard).toBeUndefined()
 })

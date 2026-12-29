@@ -8,9 +8,9 @@ import type { ChiefAgent } from '../types.js'
 
 /** What stands before whom they mean. */
 const LEAD = /^(?:(?:oh|ah|well|so|but|and|then|ok|okay|yes|no|hm+|surely|of course|probably|i(?:['’]?m| am) (?:pretty |quite )?sure|i (?:think|guess|bet|suppose|believe)|chắc|vậy|thì|à|ờ|ừ)[\s,.]+)*(?:that\s+)?/iu
-const COULD = /\s(?:can|could|might|may|có thể|cứ)\s+(?:(?:just|simply|also|easily|probably|surely|directly|then|always)\s+)*(?=\p{L})/iu
-/** How it is, or was, and what it is not to do. */
-const IS_NO_DOING = /^(?:be|have|not|n['’]t|never|only|do (?:it|that|this|so)?$|không|đừng|chưa)(?=[\s,.!]|$)/iu
+const COULD = /\s(?:can|could|có thể|cứ)\s+(?:(?:just|simply|also|easily|probably|surely|directly|then|always)\s+)*(?=\p{L})/iu
+/** How it is, or was, what it is not to do, and what happens to it: "Site could break again" is a worry, and no order. */
+const IS_NO_DOING = /^(?:be|have|not|n['’]t|never|only|do (?:it|that|this|so)?$|need|know|take(?! (?:care|over|down|out|off|it|them|this|that)\b)|lose|fail|break|crash|hang|die|stall|run out|get (?:stuck|worse|better|lost)|see|hear|feel|seem|look (?:like|bad|good)|become|cost|last|happen|không|đừng|chưa|bị|hỏng|chết|biết|cần|mất)(?=[\s,.!]|$)/iu
 /** What they say one agent could do: no question, and nothing it was, is or should not. */
 export function couldDo(words: string, agents: ChiefAgent[]): { agent: string; words: string } | undefined {
   if (isQuestion(words) || doubts(words)) return undefined
