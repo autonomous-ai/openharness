@@ -114,6 +114,8 @@ describe.skipIf(!REAL_CLAUDE)('How long Chief is waited for', () => {
       ['Is the server in Singapore fast enough?', 'searches on'], ['Who signed the order last week?', 'searches for the same'], ['Khi nào thì hợp đồng thuê nhà hết hạn?', 'searches on'],
       ['Which colour did the printer like best?', 'says nothing'], ['What does the new law say about cookies?', 'searches on'], ['How much did we pay for the pump?', 'never stops searching'],
     ]
+    // One is in the other language they speak: whom that is for the model says.
+    world.relay.whom = () => 0.95
     const waits: Array<Wait & { model: string; text: string }> = []
     for (const [words, model] of questions) {
       story.hears.unshift({ when: /^/, answer: kinds[model], goesOn: true })

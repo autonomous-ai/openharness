@@ -43,8 +43,6 @@ const LEAD_MS = 2_500
 /** A light that thinks for so long is answered by nobody; and a tap so soon after a pause ended their words means only that pause. */
 const THINK_MS = 60_000
 const LATE_TAP_MS = 1_000
-/** From the eye to the finger: a tap so soon after a talk is over was for that talk. */
-const SAW_MS = 400
 /** What it draws beside Chief, none of which comes in a talk; and so long after one began, what comes was on its way. */
 const LISTS = new Set(['machines.begin', 'machine', 'machines.end', 'machine.updated', 'swarms', 'agents.begin', 'agent', 'agents.end', 'apps', 'notif.replace', 'needs', 'clock'])
 const ON_ITS_WAY_MS = 2_000
@@ -208,20 +206,16 @@ export class ChiefPro {
       if (light) return this.pick(this.rows[light].id)
       // A talk that is on would end by it: this one begins anew. With nothing said, Chief brings the first.
       if (this.talk) this.ends('tap')
-      return this.tapped()
+      return this.touch()
     }
     this.thinking = 'touch'
     this.dial.send({ t: 'chief.control', op: 'next', id: light, ...(agentId ? { agentId } : {}) })
   }
   later(): void { this.dial.send({ t: 'chief.control', op: 'later', id: 0 }) }
 
-  /** A tap on the light, which they go to first where they are elsewhere: what it does goes by what is on. */
+  /** A tap on the light, which they go to first where they are elsewhere: what it does goes by what is on. The real one takes a tap within
+   *  0.4 s of a talk's end for that talk; a story is faster than a finger, and means the next. */
   touch(): void {
-    // A finger that was on its way as the talk ended.
-    if (!this.talk && this.isThere && Date.now() - (this.talks.at(-1)?.overAt ?? 0) < SAW_MS) return
-    this.tapped()
-  }
-  private tapped(): void {
     if (this.screen !== 'light') this.swipe('light')
     if (this.wishes()) return
     this.seen()
@@ -426,7 +420,7 @@ export class ChiefPro {
    *  touch the light first. [isLoud]: the room goes on after their words, and this Pro hears no pause in it. */
   press(isLoud = false): string {
     if (this.isTalker) {
-      if (!this.mic) this.tapped()
+      if (!this.mic) this.touch()
       const { mic } = this
       if (!mic) throw new Error('no microphone to speak into: the light thinks')
       mic.isHeard = true

@@ -158,8 +158,8 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     pro.tap()
     expect((await pro.says(since)).text).toMatch(/delete it\?/i)
     // The model has no word for that: so they are asked to say it once more.
-    story.hears.push({ when: /which one is that/i, answer: ['-'] })
-    const between = await say('Which one is that?')
+    story.hears.push({ when: /the thing from before/i, answer: ['-'] })
+    const between = await say('Well, and the thing from before, with the paint?')
     expect(between).toMatch(/once more/i)
     const told = await say(words)
     expect(await got(before), `heard “${between}” “${told}”`).toEqual([])
