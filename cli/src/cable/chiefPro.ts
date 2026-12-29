@@ -479,8 +479,9 @@ export class ChiefPro {
   /** Chief's process went: what it was saying or was asked is over. */
   gone(says: boolean): void {
     if (says && this.clip?.sounds) {
-      // As far as it was made it is said, and then why no more comes.
+      // As far as it was made it is said, and then why no more comes: a next piece of it is refused from here on.
       this.clip.after = () => { if (this.desk.outSince !== undefined) this.gone(true) }
+      this.add({ id: this.clip.id, text: '' })
       return
     }
     const isTalking = this.talk !== undefined, { lightThinks } = this

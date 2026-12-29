@@ -1334,6 +1334,21 @@ describe('a voice or a model that is out', () => {
       expect([spoke, pro.frames.at(-1)]).toEqual([[], expect.objectContaining({ t: 'chief.keys' })])
     })
 
+    // The voice is found out by any clip of it, those that are made to be kept too. The next piece of an answer is refused then, and the
+    // light thought on for 25 s with the first.
+    it('right after what there is of an answer that comes in pieces', async () => {
+      const { desk, deps, noted, plug } = deskOf()
+      const spoke = texts(deps), pro = plug()
+      pro.note('How is api?')
+      expect(desk.say(clip({ answers: noted(), text: 'It still runs.', more: true }))).toBe(true)
+      await settled()
+      desk.isOut('voice', true)
+      expect(desk.say(clip({ text: 'Two tests are left.' }))).toBe(false)
+      await pass(1_500)
+      expect(spoke).toEqual(['It still runs.', OUT])
+      expect(pro.sentOf('chief.gone')).toHaveLength(1)
+    })
+
     it('is cut by a touch, and the light goes with it', async () => {
       for (const touch of [{ op: 'stop' }, { op: 'over', by: 'tap' }]) {
         const { desk, deps, plug } = deskOf()
