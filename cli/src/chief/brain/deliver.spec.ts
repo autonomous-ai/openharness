@@ -151,6 +151,19 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     expect(devices.sends.some((one) => one.agentId === other.id)).toBe(false)
   })
 
+  // "They named camera, not the PM": they were asked which agent should check the camera, right after "Sent to the PM!" (2026-12-30).
+  it('"tell it" is the one just spoken of, also where another is called as the thing it should look at', async () => {
+    const camera = reader.add('camera'), words = 'Yeah. Tell tell it to check the camera, microphone, and speaker.', message = 'Check the camera, microphone, and speaker.'
+    expect(await delivery.tell(turn(words, { about: [docs.id] }), { agents: ['Docs'], message, words })).toMatchObject({ ok: true })
+    expect(await delivery.tell(turn('bảo nó kiểm tra camera đi', { about: [docs.id] }), { agents: ['Docs'], message: 'Kiểm tra camera đi.', words: 'bảo nó kiểm tra camera đi' })).toMatchObject({ ok: true })
+    expect(devices.sends.map((one) => one.agentId)).toEqual([docs.id, docs.id])
+    // Named before it, that is "it"; and with several just spoken of, or another one than the model means, nobody can tell.
+    for (const [heard, about, agents] of [['How is camera? Tell it to wait.', [docs.id], ['Docs']], ['tell it to check the camera', [docs.id, site.id], ['Docs']], ['tell it to check the camera', [site.id], ['Docs']], ['tell Site to check the camera', [docs.id], ['Docs']], ['check the camera', [docs.id], ['Docs']]] as const) {
+      expect(await delivery.tell(turn(heard, { about: [...about] }), { agents: [...agents], message: 'Check the camera.', words: heard }), heard).toMatchObject({ ok: false })
+    }
+    expect(devices.sends.some((one) => one.agentId === camera.id)).toBe(false)
+  })
+
   it('takes a bare yes for an order only when Chief had asked', async () => {
     expect(await delivery.tell(turn('yes', { before: 'Docs is done.' }), { agents: ['Docs'], message: 'Go on.', words: 'yes' })).toMatchObject({ ok: false })
     expect(await delivery.tell(turn('yes', { before: 'Do you want Docs to go on with the video?', about: [docs.id] }), { agents: ['Docs'], message: 'Go on with the video.', words: 'yes' })).toMatchObject({ ok: true })

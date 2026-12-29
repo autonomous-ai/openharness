@@ -118,6 +118,9 @@ export interface Turn {
   onCrowd?: (order: { agents: string[]; message: string; words: string }) => void
 }
 
+/** "Tell it to check the camera": who is told is "it", and what comes after that is what it should do. */
+const TELLS_IT = /(?:^| )(?:tell|ask|remind|message|notify|bảo|nhắn|nói với|nói cho|kêu|nhờ|dặn) (?:it|them|him|her|this one|that one|nó|con (?:đó|này)|thằng (?:đó|này))(?= )/u
+
 /** What one answer may look up. Asked for the token limit, it searched 45 times in 44 s and never answered (2026-12-29). */
 const MOST_LOOKS = 2
 /** The tools that only look something up. */
@@ -222,7 +225,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
     // One that does not run is named all the same: the order is not for whoever does.
     const resting = named.length ? [] : restingIn(reader.agents(), said)
     if (resting.length) return { ok: true, to: [], resting }
-    const theirs = named.length ? named : isEach || about.length === 1 ? about : running.length === 1 ? [running[0].id] : []
+    // Of two readers, and only where no name came before "it": "How is Docs? Tell it to wait."
+    const told = plain(turn.heard), it = TELLS_IT.exec(told), isIt = it !== null && about.length === 1 && to.every(({ id }) => id === about[0]) && all.every(({ heard }) => told.indexOf(heard) > it.index)
+    const theirs = named.length && !isIt ? named : isEach || about.length === 1 ? about : running.length === 1 ? [running[0].id] : []
     if (!theirs.length) return { ok: false, could: about, why: `They named nobody${about.length ? `, and it could be ${list(about)}` : ', and nobody was just spoken of'}. Nothing was sent. Ask which one they mean.` }
     const other = to.find((agent) => !theirs.includes(agent.id))
     if (other) return { ok: false, why: `They named ${list(theirs)}, not ${names.get(other.id)}. Nothing was sent.` }
