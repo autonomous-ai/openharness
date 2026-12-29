@@ -4,7 +4,7 @@
  */
 import { sawOf } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
-import { alike, checkOpen, isOpen, namesTwoWays, SPOKEN_CHARS, unspeakable, type OpenInput } from './check.js'
+import { alike, checkOpen, isOpen, namesTwoWays, SPOKEN_CHARS, terms, unspeakable, type OpenInput } from './check.js'
 import type { Decisions } from './decisions.js'
 import { flat } from './describe.js'
 import type { Answer } from './look.js'
@@ -200,9 +200,6 @@ export async function bring(seen: Seen, desk: Desk): Promise<Brought> {
   }
   return { code: [...code, 'Not opened: none of the looks\' words passed the checks.'] }
 }
-
-/** Names that mean one thing in the code: a path, a setting, a version. */
-const terms = (text: string) => new Set((text.match(/[\w./@-]*[/_.@][\w./@-]*\w/g) ?? []).filter((t) => t.length > 4 && /[a-z]/i.test(t)).map((t) => t.toLowerCase()))
 
 /**
  * Whether [seen] can be the same choice as [d]: its question is like it, or both agents write of the same thing in the

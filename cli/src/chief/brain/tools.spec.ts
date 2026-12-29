@@ -9,6 +9,7 @@ import { openTools, type ToolServer } from './tools.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, tools: ToolServer
+let docs: ChiefAgent
 let site: ChiefAgent
 let turn: Turn | undefined
 let logged: string[]
@@ -28,7 +29,8 @@ const use = async (session: 'think' | 'talk', name: string, args: unknown): Prom
   return { text: body.result.content[0].text, refused: body.result.isError === true }
 }
 const saying = (heard: string, more: Partial<Turn> = {}): Turn => turn = { heard, before: '', signal: new AbortController().signal, sent: [], done: new Map(), step: '', ...more }
-const beta = { agent: 'Site', kind: 'ship', question: 'Open the beta to everyone tonight?', options: ['Yes', 'Keep it closed'], facts: ['All 31 checks pass'], spoken: 'The beta is ready. Open it to everyone tonight?', pick: 1, why: 'Euros are untested.' }
+/** What Think's session gives when it opens one. */
+const one = { agent: 'Site', kind: 'ship', question: 'Open the beta to everyone tonight?', options: ['Yes', 'Keep it closed'], facts: ['All 31 checks pass'], spoken: 'The beta is ready. Open it to everyone tonight?', pick: 1, why: 'Euros are untested.' }
 
 beforeEach(async () => {
   const dir = folder()
@@ -37,7 +39,7 @@ beforeEach(async () => {
   reader = new FakeReader()
   devices = new FakeDevices()
   site = reader.add('Site')
-  reader.add('Docs')
+  docs = reader.add('Docs')
   const log = (line: string): void => { logged.push(line) }
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log })
   notes = await openNotes({ book: new Book(dir), log })
@@ -151,7 +153,11 @@ describe('reading', () => {
 })
 
 describe('Think', () => {
+  /** The other side of it: what Docs wrote of the same beta. */
+  const also = () => [{ agent: 'Docs', message: reader.write(docs, 'agent', 'I closed the beta to everyone again: the checks for tonight do not pass on its page.').n }]
+
   it('opens a decision only on a message that is there and still waits', async () => {
+    const beta = { ...one, also: also() }
     reader.write(site, 'person', 'Get the beta ready')
     const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to everyone tonight?')
     expect(await use('think', 'open_decision', { ...beta, message: 99 })).toMatchObject({ refused: true })
@@ -162,7 +168,23 @@ describe('Think', () => {
     expect(await use('think', 'open_decision', { ...beta, message: n })).toMatchObject({ refused: true })
   })
 
+  // It opened a routine restart that all three looks had left alone, and a helper's question to its lead (2026-12-29).
+  it('opens none for one agent alone, or for two that write of different things or answer each other', async () => {
+    const { n } = reader.write(site, 'agent', 'The simulator shows the old faces until it is restarted. That takes a minute. Shall I restart it?')
+    const restart = { ...one, message: n, question: 'Restart the simulator?', spoken: 'The simulator has to restart. Do it now?', facts: [] }
+    expect(await use('think', 'open_decision', restart)).toEqual({ refused: true, text: expect.stringMatching(/^Site alone asks that, .*looked at three times by itself.*what lies between two agents/) })
+    expect(await use('think', 'open_decision', { ...restart, also: [{ agent: 'Site', message: n }] })).toMatchObject({ refused: true, text: expect.stringContaining('Site alone') })
+    const other = reader.write(docs, 'agent', 'All 12 pages of the guide are translated.')
+    expect(await use('think', 'open_decision', { ...restart, also: [{ agent: 'Docs', message: other.n }] })).toMatchObject({ refused: true, text: expect.stringContaining(`#${other.n} of Docs is about something else than #${n} of Site`) })
+    const helper = reader.add('Helper', { startedBy: 'Docs' })
+    const asks = reader.write(helper, 'agent', 'Text or mail for the reminders? Text is read by everyone and costs 4 cents a message.')
+    const lead = reader.write(docs, 'agent', 'Helper found that text costs 4 cents a message, and mail for the reminders is not read by everyone.')
+    expect(await use('think', 'open_decision', { ...restart, agent: 'Helper', message: asks.n, also: [{ agent: 'Docs', message: lead.n }] })).toMatchObject({ refused: true, text: expect.stringContaining('One of Helper and Docs started the other') })
+    expect(decisions.all()).toEqual([])
+  })
+
   it('opens none that was answered while its messages were read', async () => {
+    const beta = { ...one, also: also() }
     const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to everyone tonight?')
     const read = reader.read.bind(reader)
     reader.read = async (...args) => {
@@ -175,6 +197,7 @@ describe('Think', () => {
   })
 
   it('does not take a decision from under the person as they answer it', async () => {
+    const beta = { ...one, also: also() }
     const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to everyone tonight?')
     await use('think', 'open_decision', { ...beta, message: n })
     const later = reader.write(site, 'agent', 'All 31 checks pass. Or open it to half of them tonight?')
@@ -196,6 +219,7 @@ describe('Think', () => {
   })
 
   it('writes down what came of a decision, once it was made', async () => {
+    const beta = { ...one, also: also() }
     const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to everyone tonight?')
     await use('think', 'open_decision', { ...beta, message: n })
     expect(await use('think', 'set_outcome', { id: 'd1-aaa', outcome: 'It is live.' })).toMatchObject({ refused: true })
@@ -206,7 +230,7 @@ describe('Think', () => {
 })
 
 describe('Talk', () => {
-  const open = () => decisions.add({ kind: 'ship', agent: site.id, message: reader.write(site, 'agent', 'Open the beta?').n, question: beta.question, options: beta.options, facts: [], spoken: beta.spoken, pick: 1, why: beta.why })
+  const open = () => decisions.add({ kind: 'ship', agent: site.id, message: reader.write(site, 'agent', 'Open the beta?').n, question: one.question, options: one.options, facts: [], spoken: one.spoken, pick: 1, why: one.why })
 
   it('acts for the person only while they are heard', async () => {
     const d = open()

@@ -102,8 +102,6 @@ export async function lookAt(text: string, access: LookAccess, { onAnswer, ...op
   return { answers: looks.flatMap((l) => l.answer ?? []), failed: looks.flatMap((l) => l.failed ?? []), runs: looks.map((l) => l.run) }
 }
 
-/** What a check may take: past it the choice opens unchecked. */
-const CHECK_MS = 10_000
 const CHECK_THINKING = 1_000
 /** Its standing prompt, `prompts/think-check.md`. */
 export const CHECK_PROMPT = 'think-check'
@@ -114,7 +112,8 @@ export const STILL_PROMPT = 'think-still'
 /** What Think asks the model itself, with no session. */
 export interface Asking {
   look(text: string, options: LookOptions): Promise<Looks>
-  /** Whether a choice is covered already (unseen.ts). Before every look that waits: the person's light waits for it. */
+  /** Whether a choice is covered already (unseen.ts). Before every look that waits: the person's light waits for it, for a
+   *  while. What it says after that counts all the same. */
   check(text: string, signal: AbortSignal): Promise<Reasoning>
   /** Whether a question still waits after more was said (still.ts). */
   still(text: string, signal: AbortSignal): Promise<Reasoning>
@@ -122,7 +121,7 @@ export interface Asking {
 
 export const asking = (access: LookAccess): Asking => ({
   look: (text, options) => lookAt(text, access, options),
-  check: (text, signal) => reason({ system: prompt(CHECK_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: CHECK_MS, signal, first: true }),
+  check: (text, signal) => reason({ system: prompt(CHECK_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true }),
   // Nothing waits for it but the light, which stays on until it says otherwise: it may take a look's time.
   still: (text, signal) => reason({ system: prompt(STILL_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true }),
 })

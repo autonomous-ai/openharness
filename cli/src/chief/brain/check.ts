@@ -41,8 +41,9 @@ export interface CloseInput {
   call?: number
 }
 
-/** The decisions as they stand, one of each, and the time it is. */
-export interface World { reader: Reader; decisions: Decision[]; now: number }
+/** The decisions as they stand, one of each, and the time it is. [between]: Think's session opens it, so it must lie between
+ *  two agents. */
+export interface World { reader: Reader; decisions: Decision[]; now: number; between?: true }
 
 /**
  * [why] is for the model. [because] is for code that opens one itself: `over`, nobody waits for it any more; `own`, the
@@ -95,6 +96,16 @@ export function alike(a: string, b: string): number {
   const least = Math.min(x.size, y.size)
   if (least < 2) return 0
   return [...x].filter((w) => y.has(w)).length / least
+}
+
+/** Names that mean one thing in the code: a path, a setting, a version. */
+export const terms = (text: string): Set<string> => new Set((text.match(/[\w./@-]*[/_.@][\w./@-]*\w/g) ?? []).filter((t) => t.length > 4 && /[a-z]/i.test(t)).map((t) => t.toLowerCase()))
+/** From here two messages may be about one thing. Of 1,682 pairs in the made-up cases that have nothing to do with each
+ *  other three share as many words. */
+const SHARED_WORDS = 5
+const mayBeAboutOne = (a: string, b: string): boolean => {
+  const [x, y] = [terms(a), words(b)]
+  return [...terms(b)].some((t) => x.has(t)) || [...words(a)].filter((w) => y.has(w)).length >= SHARED_WORDS
 }
 
 /** Words a question about any choice is asked in: they are Chief's, and say nothing about what the message holds. */
@@ -168,6 +179,9 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   const also: NonNullable<Decision['also']> = []
   const near = [...from.near]
   const names = [from.name]
+  /** What each wrote of late, up to the message named. */
+  const lately = (side: { near: ChiefMessage[] }) => side.near.filter((m) => m.from === 'agent').slice(-3).map((m) => m.text).join('\n')
+  const wrote = [lately(from)]
   for (const other of (Array.isArray(input.also) ? input.also : []).slice(0, 5)) {
     const side = await waiting(world, other)
     if (!side.ok) return no(`In also: ${side.why}`)
@@ -175,6 +189,18 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
     also.push({ agent: side.agent.id, message: side.message.n, saw: sawOf(side.message) })
     near.push(...side.near)
     names.push(side.name)
+    wrote.push(lately(side))
+  }
+
+  if (world.between) {
+    // The looks at each agent alone have brought what is the person's. It opened a routine restart all three had left alone,
+    // and a helper's question to its lead (2026-12-29).
+    if (!also.length) return no(`${from.name} alone asks that, and each such message is looked at three times by itself: what is for the person is open already, and the rest is not. You open only what lies between two agents. Name the second one in also, with its own message about the same choice.`)
+    for (const [i, side] of also.entries()) {
+      const other = world.reader.agent(side.agent)
+      if (agent.startedBy === other?.name || other?.startedBy === agent.name) return no(`One of ${names[0]} and ${names[i + 1]} started the other and reads its answers. What is open between those two is theirs to settle.`)
+      if (!mayBeAboutOne(wrote[0]!, wrote[i + 1]!)) return no(`#${side.message} of ${names[i + 1]} is about something else than #${message.n} of ${names[0]}. Two agents wait on one choice only when both write of it.`)
+    }
   }
 
   if (!DECISION_KINDS.includes(input.kind as DecisionKind)) return no(`kind is one of ${DECISION_KINDS.join(', ')}.`)

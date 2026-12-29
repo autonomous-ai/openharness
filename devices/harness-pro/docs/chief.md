@@ -171,23 +171,33 @@ Chief to devices:
   next. Two things are code's and no look's: words in an agent's text that give Chief orders are left out before any model reads them,
   and an agent that another one started, to which the person never wrote, is its starter's to answer: it is looked at only
   when nobody has for half an hour. What the person answered within the hour is not brought again to them because the agent
-  asks it once more in the same words, until it has stood so for half an hour.
+  asks it once more in the same words, until it has stood so for half an hour. A look is about one message, so each message
+  in which an agent asks something while it works on is looked at too, and one under way is taken anew when somebody writes to
+  the agent, with those words in it.
 - **Opening a decision** (`brain/think.ts`, `brain/bring.ts`). Two of the three would bring it: it is the person's, and
-  opens within seconds of the agent's stop. With all three it opens at once. With two it opens once it is checked, and the
-  check begins at the second yes. Code opens it in the best of the looks' words, held to `brain/check.ts`: the agent's own
+  opens within seconds of the agent's stop. With all three it opens at once. With two it opens once it is checked, or after
+  10 s, and the check begins at the second yes. Code opens it in the best of the looks' words, held to `brain/check.ts`: the agent's own
   message, unanswered; no number that is in no message; nothing that cannot be said aloud; the screen's own options where
   a question is open there. No session stands in the way.
 - **The check** (`brain/unseen.ts`). What no look at one agent can see: the same choice is open for another, or a message
   elsewhere settles it. Code finds what could, in the last day's words, which it holds in memory; only then is the model
-  asked, in one reasoned call of 10 s at most. What it says is held to the messages, and no answer counts as nothing
-  found. What is found after a decision opened takes it back, joined or settled, unless the person is hearing it.
+  asked, in one reasoned call, and once more when that gives no answer. What it says is held to the messages, and no answer
+  counts as nothing found. What is found after a decision opened takes it back, joined or settled, unless the person is
+  hearing it. Of two that open in the same seconds the later one is checked against the earlier.
+- **A question stays open until it is answered or moot** (`brain/still.ts`), whatever else is said to its agent and whether
+  that works on. Words to the agent, the person's or another agent's, close nothing by themselves. What can mean nothing else
+  does, with no model: one of the options, a yes or no to it, the agent saying that it took one of its own options or needs
+  no answer. The rest is asked of the model in one call, 25 messages at a time and none left out, and no answer from it means
+  that it stays. What was read and answers nothing is marked (`still`), so it is asked once. Right before Chief says a
+  decision, this is asked once more when anything was written since.
 - **Behind.** Think knows how many agents stopped and are not looked at yet, and since when no look gets an answer. "Nothing
   needs you" is said only when none is behind. At a start those that ask are looked at first, then those the person wrote
   to last.
 - **Think.** A Claude Code session on Qwen4, which reasons too. All that happened reaches it as news, at most every 30 s:
   also what opened, and what one look of three would have brought. It keeps one page, closes what was settled, writes down
-  what came of a decision, and opens one itself only for what lies between two agents. An agent that nobody answered for
-  half an hour is looked at once more: then all three must agree. News of an agent starts its looks over.
+  what came of a decision, and opens one itself only for what lies between two agents that both write of it, neither having
+  started the other: code refuses all else. An agent that nobody answered for half an hour is looked at once more: then all
+  three must agree.
 - **Talk.** Code answers what needs no model: a tap, one of the options, a plain yes or no, "next", "later", "again", "what
   needs me", "did you send it", "louder". The rest goes to a second Claude Code session on Qwen4, which does not reason, as
   the person waits for it: what they said, with what is new since it last heard of the page, the open decisions, what they
@@ -468,7 +478,7 @@ The types the parts share are `cli/src/chief/types.ts`: `Reader` (Listen), `Brai
   "saw": { "at": "…", "text": "<digest>" },
   "question": "Open the beta to everyone tonight?", "options": ["Yes", "Keep it closed"],
   "facts": ["31 of 31 checks pass"], "spoken": "The beta is ready. Open it to everyone tonight?",
-  "pick": 0, "why": "…", "by": "<model>", "beside": 16,
+  "pick": 0, "yes": 0, "no": 1, "why": "…", "by": "<model>", "beside": 16, "still": "…",
   "call": 1, "words": "not europe yet", "reason": "euros untested", "how": "said",
   "sent": [{ "agent": "<id>", "ok": true }], "outcome": "done" }
 ```
@@ -480,7 +490,8 @@ that wrote the line, 0 where it had not read it; `saw` is the same message for e
 `how` is `said` (to Chief), `typed` (to the agent), `later` or `moved_on`. One put off comes back at `until`, two hours on
 unless they said when. `also` names the other agents that wait on the same answer, `[{"agent":"<id>","message":88}]`: the
 person is asked once, and the answer goes to each. `screen` is the question open on the agent's screen it is about, and
-once that is gone the decision is too. Kinds: `ship`, `design`, `scope`, `order`, `access`, `spend`, `delete`, `fix`, `other`.
+once that is gone the decision is too. `yes` and `no`: the option a bare yes or no to `spoken` takes, left out when that names
+two ways. `still`: nothing said until then answers it. Kinds: `ship`, `design`, `scope`, `order`, `access`, `spend`, `delete`, `fix`, `other`.
 
 ## Learning
 

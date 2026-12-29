@@ -9,7 +9,7 @@ import { clock, type Kept } from './kept.js'
 import type { Notes } from './notes.js'
 import { LookFailed, type Answer, type LookOptions, type Looks as Taken, type Run } from './look.js'
 import { SessionFailed, type Session } from './session.js'
-import { BATCH_TOKENS, CIRCLE, NEWS_MS, openThink, STARTING_MS, type ThinkOptions } from './think.js'
+import { BATCH_TOKENS, CHECK_WAIT_MS, CIRCLE, NEWS_MS, openThink, STARTING_MS, type ThinkOptions } from './think.js'
 
 const START = new Date(2026, 11, 29, 14, 0).getTime()
 const MINUTE = 60_000
@@ -353,6 +353,30 @@ describe('what two of three looks would bring', () => {
     const waits = both.made.filter((d) => d.how === undefined)
     expect(waits).toHaveLength(1)
     expect([waits[0]!.agent, waits[0]!.also?.[0]?.agent].sort()).toEqual(['shop', 'site'])
+  })
+
+  // One price, asked for by two agents, stood there twice: each check between the two was cut off at 10 s (2026-12-29).
+  it('is one decision for two agents also when their checks give no answer at first, or a late one', async () => {
+    const stands = (made: Decision[]) => made.filter((d) => d.how === undefined)
+    const as = (text: string) => same(/Open already:\n(d\d)/.exec(text)?.[1] ?? '')
+    let calls = 0
+    const again = open(kept({ shop, site: shop }), { looks: () => three(3), check: (text) => { if (++calls <= 2) throw new LookFailed('timeout'); return as(text) } })
+    await again.turn(0)
+    expect(stands(again.made)).toMatchObject([{ also: [{ message: 2 }] }])
+    expect(again.steps.filter((one) => one.kind === 'check').map((one) => one.title)).toContainEqual(expect.stringMatching(/^The check of (shop|site) gave no answer$/))
+    await think!.close()
+
+    vi.useFakeTimers({ now: START })
+    const late = open(kept({ shop, site: shop }), { ...live, looks: () => three(2), check: async (text) => { await new Promise((next) => setTimeout(next, 25_000)); return as(text) } })
+    late.go(0)
+    await vi.advanceTimersByTimeAsync(CHECK_WAIT_MS - 100)
+    expect(late.made).toEqual([])
+    // The light waits no longer for it.
+    await vi.advanceTimersByTimeAsync(200)
+    expect(stands(late.made)).toHaveLength(2)
+    expect(late.steps.findLast((one) => one.kind === 'decision')!.code).toContain('The check takes longer than 10 seconds, so it opens before that is done.')
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(stands(late.made)).toMatchObject([{ also: [{ message: 2 }] }])
   })
 
   it('is held back or taken back only by a message the looks were not shown', async () => {
