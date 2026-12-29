@@ -426,6 +426,41 @@ describe('the talk', () => {
     expect(devices.sends).toEqual([])
   })
 
+  it('that is over has no question before them: an answer to it is no answer any more, and it is put to them again', async () => {
+    const [camera] = await there('Camera prices', 'Lamp arms')
+    for (const [over, words] of [['silence', 'yes'], ['tap', 'no'], ['end', 'yes, do it']] as const) {
+      talk.line({ touch: 'next', decision: camera.id })
+      await pass(50)
+      talk.line({ over })
+      await pass(60_000)
+      talk.line({ touch: 'talk' })
+      expect(await say(words), words).toBe(camera.spoken)
+      expect(devices.sends).toEqual([])
+      talk.line({ over: 'silence' })
+    }
+    // A name that is only mentioned answers nothing, whatever a model makes of it.
+    talk.line({ touch: 'talk' })
+    mind = () => '<say>[calm] Good to hear.</say>'
+    expect(await say('No, Site is fine.')).toBe('Good to hear.')
+    talk.line({ over: 'silence' })
+    // Its last words can still be heard again, and on another computer it is over as well.
+    talk.line({ touch: 'talk' })
+    expect(await say('say that again')).toBe('Good to hear.')
+    talk.line({ touch: 'next', decision: camera.id })
+    await pass(50)
+    talk.line({ over: 'silence' })
+    await talk.close()
+    await start()
+    talk.line({ touch: 'talk' })
+    expect(await say('yes')).toBe(camera.spoken)
+    expect(devices.sends).toEqual([])
+    // Asked in this one, it is what a yes is to; and where only the cable was lost the talk goes on.
+    talk.line({ over: 'lost' })
+    talk.line({ touch: 'talk' })
+    expect(await say('yes')).toMatch(WENT)
+    expect(devices.sends).toHaveLength(1)
+  })
+
   it('goes on at another computer, or after Chief started again: a yes there is to what was asked here', async () => {
     const [camera, lamp] = await there('Camera prices', 'Lamp arms')
     talk.line({ touch: 'talk' })

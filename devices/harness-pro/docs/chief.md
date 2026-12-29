@@ -29,7 +29,11 @@ one Chief to the person ([One Chief, every computer](#one-chief-every-computer))
 ## What code decides, never the model
 
 1. "Sent" is said, and the light turns green, only when the delivery answered that the agent took the words.
-2. Chief sends nothing the person did not decide in that same turn of talk.
+2. Chief sends nothing the person did not decide in that same turn of talk. An answer goes only to the question before them, or
+   to one they name with words about that very question; a sentence that merely names an agent is none ("no, Docs is fine"). An
+   order goes only to an agent it is said to ("tell Docs to wait", "Docs should wait"), never to one it is about. What they take
+   back in the same breath, and what they said into a pause and went on from, goes nowhere. In doubt Chief asks: one question
+   too many is better than one message nobody meant.
 3. A decision is opened only on a message that is there, from an agent that has had no answer since. It is closed when the
    person answers the agent themselves or the agent moves on.
 4. Chief reads the person's own agents only: never another account's in a shared tab, and never its own two sessions.
@@ -39,7 +43,8 @@ one Chief to the person ([One Chief, every computer](#one-chief-every-computer))
    heard it, then all they said. An assent ("okay, do that") is to the option Chief put forward last, its own view among
    them, and a yes to "do this, or not?" is to this. Where it could be another option, or it cannot be undone and says more
    than they heard, that one option is said back in a few words of their language and goes at their next yes. The list is
-   read only when they ask for it. An order goes in the model's words only when each of them was said.
+   read only when they ask for it. The option, or an order in the model's words, goes first only when nothing they said is left
+   over: "open it tomorrow" is no "open it tonight". Else their own words do.
 8. "Nothing needs you" is said only when every agent that stopped was looked at. Until then Chief says how many are left, or
    since when it could not look.
 9. An answer that rests on a word the recognizer itself doubts (`unsure`) is asked back in a few words, and not sent. A sure
@@ -234,27 +239,35 @@ Chief to devices:
   came of a decision, and opens one itself only for what lies between two agents that both write of it, neither having started
   the other: code refuses all else. An agent that nobody answered for half an hour is looked at once more: then all three must
   agree.
-- **Talk.** Code answers what needs no model: a tap, one of the options, a plain yes or no, "next", "later", "again", "what
-  needs me", "did you send it", "louder". The rest goes to a second Claude Code session on Qwen4, which does not reason, as
-  the person waits for it: what they said, with what is new since it last heard of the page, the open decisions, what they
+- **Talk.** Code answers what needs no model, at once: an option, a yes or no, their own words for the open question ("only for
+  the US"), a row or a topic, picking and putting off (`brain/picking.ts`, `brain/when.ts`), an order with an agent's name in
+  it and whether it was done (`brain/plain.ts`), "why" and "what would you do" from what Think wrote down, what they decided
+  last, "did you send it", "louder", a goodbye. The rest goes to a second Claude Code session on Qwen4, which does not reason,
+  as the person waits for it: what they said, with what is new since it last heard of the page, the open decisions, what they
   decided and what came of it, who is stuck, and one line per agent, about 5,000 tokens at most. It answers in one or two
-  sentences, in the language they just spoke. With an answer or an order that no tool was called for, only a question of its
-  is said. How work stands is told as to its owner: what they can use or see now, what comes next, what is stuck. An answer
-  longer than a clip, or in the words of those who build it, is asked for again, not cut.
-- **An answer is over in twelve seconds** from their last word, and takes three looks (`read_agent`, `search`) at most: asked
-  for the token limit it once searched 45 times and never answered. With no word by the sixth second it is told to answer
-  with what it has. When nobody has said it, Chief says so and offers to ask the agent that may know; a yes sends that agent
-  the question. "I cannot think right now" is only for a model that gave no sign at all.
+  sentences, in the language they just spoke, and only what it marks to be heard is spoken. With an answer or an order that no
+  tool was called for, only a question of its is said; and what an agent "will do" is never said unless something was sent to
+  it in that turn. How work stands is told as to its owner: what they can use or see now, what comes next, what is stuck.
+- **The clock of a turn** runs from their last word, and a slow model is never stopped for being slow: asked again it stands at
+  the end of the same line. Nothing said by the fourth second: a few words by code ("One moment."), as the first piece of the
+  answer's clip, so no microphone opens in between, and only where the words were surely for Chief. By the tenth, what code
+  knows of the agent they ask about, or that nobody has said it and whom it could ask. No look after the twelfth, and three at
+  most (`read_agent`, `search`): asked for the token limit it once searched 45 times and never answered. At the twenty-fifth it
+  is over: "I can't think right now." An order still on its way then is told of once it is there.
+- **At their pause** the model is asked already what only it can answer. Its answer is made, and said once they are done; when
+  they go on, all that the turn changed is put back (`early.spec.ts`).
+- **What was held for a busy agent and never got there** is told once, "Your answer to Docs did not arrive. Send it again?",
+  and goes again word for word with their yes, never by itself.
 - **The way it is said** (`brain/feeling.ts`). Each answer begins with a feeling in brackets, one of nine, that the voice
   plays and does not read. It is taken off where words are made and put back only as they are spoken: what is kept,
   checked, counted or sent never has one. Bad news is never cheerful. "Sent" is said in a few ways, never the same twice.
-- **What may be sent** (`brain/deliver.ts`, `sends.spec.ts`). A choice or an order that one who heard nothing of the talk can
-  carry out, and for whom they said: by name, by sound, by its work, the one just spoken of, or all. "Them" with more than
-  one it could be is asked back; more than two are said back with how many. A doubt, a question, how something looks, and
-  words nobody can follow are never sent, whatever the model calls.
-- **A tap on an agent** is a question about that agent alone: its decision, else in one sentence what it does or did last,
-  and that it needs nothing only where that is known. The session has 2.5 s for that sentence; then code says it from the
-  agent's own last words.
+- **What may be sent** (`brain/deliver.ts`, held by `sends.spec.ts` and the review's own specs beside it). A choice or an order
+  that one who heard nothing of the talk can carry out. With no model, an order goes to one agent alone: named as written, or
+  by two words of its name that no other has. By one ordinary word, a sound, or a wish it is asked first: "Shall I tell Mirror
+  PM: stop?". Two or more are said back with how many. A doubt, a question, how something looks, and words nobody can follow are
+  never sent, whatever the model calls. One that does not run gets nothing, and neither does another in its place.
+- **A talk that is over** has no question before them, on no computer: a yes in the next one is to nothing, and what was asked
+  last is put to them again.
 - **They come first** (`brain/reason.ts`). While they talk with Chief no look begins, one that runs is stopped and begins again
   later, and Think's session does the same: the turn it is in is stopped, and it is told the same again once the talk is over.
   The first word took 4.7 s with looks on the same model, 0.5 s without.
@@ -384,7 +397,7 @@ each of their own computers that is on. What agents wrote is not copied: every c
 | What | How two copies join |
 |---|---|
 | `decisions.jsonl` | Every line of every computer. Of one decision's lines, what the person said to Chief stands; with none, the newest. |
-| `talk.jsonl` | Every line, by its time. The newest says what the talk stands on. |
+| `talk.jsonl` | Every line, by its time. The newest says what the talk stands on, or that it is over. A line may tell only what came of words that were held (`landed`). |
 | `rules.jsonl`: a line each time a rule is kept or dropped | Every line. The newest word on a rule stands. `rules.md` is written from it, and what the person changed there by hand is taken up. |
 | `settings.jsonl`: how loud each Pro speaks, a line each time the person asks for another | Every line. The newest stands, for the Pro it is about, wherever that is plugged in. |
 | `page.md` | The newest. A Chief that thinks keeps its own. |
