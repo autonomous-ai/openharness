@@ -110,6 +110,10 @@ export type ChiefLine =
   | { pro: boolean; quiet: boolean }
   /** They began to say something to Chief, or stopped with nothing to hear: `heard` follows otherwise. */
   | { speaking: boolean }
+  /** They paused, and this may be all they say. It is thought about, and may be answered by its [id]: that is said once they
+   *  are done. Nothing is sent, decided or kept on it. A `heard` under the same id: it was all, and what was begun stands.
+   *  `speaking` again, or a `heard` under another id: it was not, and what was begun is dropped. */
+  | { perhaps: { id: string; text: string } }
   /** [ms]: from the end of their words to the words read. */
   | { heard: { id: string; text: string; ms?: number } }
   /** [agent]: a waiting agent's own tile was touched. */
