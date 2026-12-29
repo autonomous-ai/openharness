@@ -12,7 +12,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { Answer } from './harness/chiefRelay.js'
 import { HAS_TALKS } from './harness/chiefPro.js'
-import { ChiefWorld, REAL_CLAUDE, type WorldOptions } from './harness/chiefWorld.js'
+import { ChiefWorld, isMine, ONE_BY_ONE, REAL_CLAUDE, type WorldOptions } from './harness/chiefWorld.js'
 import { CLI_ROOT, until } from './harness/daemon.js'
 import { atVersion } from './harness/release.js'
 
@@ -38,7 +38,7 @@ const matter = (topic: string, question: string, options = ['Yes', 'Not now']) =
 const CAMERA = matter('Camera prices', 'Put them up today?'), LAMP = matter('Lamp arm', 'Order the longer one?'), MAC = matter('Mac 2', 'Restart it tonight?')
 
 describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
-  const story = (name: string, tell: (world: ChiefWorld, mind: StoryMind) => Promise<void>, { ms = 240_000, version, ...options }: WorldOptions & { ms?: number; version?: string } = {}) => it.concurrent(name, async () => {
+  const story = (name: string, tell: (world: ChiefWorld, mind: StoryMind) => Promise<void>, { ms = 240_000, version, ...options }: WorldOptions & { ms?: number; version?: string } = {}) => (ONE_BY_ONE ? it.skipIf(!isMine()) : it.concurrent)(name, async () => {
     const world = await ChiefWorld.start({ ...options, ...(version && { build: await buildOf(version) }) })
     const tellOf = () => {
       const { pro } = world, from = pro.talks[0]?.at ?? Date.now(), at = (ms?: number) => ms === undefined ? '' : `${((ms - from) / 1_000).toFixed(1)} s`
@@ -324,7 +324,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
 
 /** DECISIONS with twenty rows, in one world: it takes a while to have so many. */
 describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('Twenty that wait', () => {
-  it('stays still under a finger, is picked from by a touch and by voice, and goes on by itself with the second of two', async ({ onTestFailed }) => {
+  it.skipIf(!isMine())('stays still under a finger, is picked from by a touch and by voice, and goes on by itself with the second of two', async ({ onTestFailed }) => {
     const names = Array.from({ length: 10 }, (_, n) => ['lamp', 'camera', 'shelf', 'music', 'garden', 'radio', 'kitchen', 'poster', 'window', 'ladder'][n])
     const all = names.flatMap((name) => [matter(`The ${name} price`, 'Raise it by five?'), matter(`The ${name} photo`, 'Use the blue one?')])
     const world = await ChiefWorld.start()

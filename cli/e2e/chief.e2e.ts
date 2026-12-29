@@ -33,8 +33,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     const { text, answer, after } = await answered('What is going on?')
     expect(text).toContain('Two checks still fail on phones')
     expect(answer).toBe(true)
-    // The model, both speeches and the cable have no time of their own here: what is left of the five seconds is ours.
-    expect(after).toBeLessThan(1_500)
+    // How long it takes is in chiefTimes.e2e.ts, at the pace of real ones; here it only is not long.
+    expect(after).toBeLessThan(5_000)
     console.log(`first sound ${after} ms after the end of speech, of our own making`)
   })
 

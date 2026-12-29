@@ -25,6 +25,13 @@ import { signedInDaemon, startFleet, writeE2ee, type Fleet } from './fleet.js'
 /** The person's own Claude Code, by the worker's PATH; a developer's Mac keeps it in ~/.local/bin. */
 export const REAL_CLAUDE = resolveBinaryOnPath('claude', { ...process.env, PATH: `${process.env.PATH}:${join(homedir(), '.local', 'bin')}` })
 
+/** `E2E_STORIES=2/5`: of the stories that each have a world of their own, every fifth from the second on, one after another. So a long
+ *  file runs in five processes: a world that starts or ends holds up every other one in its process, for seconds. */
+const [MINE, OF] = (process.env.E2E_STORIES ?? '1/1').split('/').map(Number)
+let stories = 0
+export const isMine = (): boolean => stories++ % OF === MINE - 1
+export const ONE_BY_ONE = process.env.E2E_STORIES !== undefined
+
 const person = (letter: string, name: string) => ({
   machineId: `${letter}1`.repeat(16), computerId: `e2e-computer-0000-0000-00000000000${letter}`, name: `${name}-mac`, token: `e2e-token-machine-${letter}`,
   account: name, email: `${name}@acme.example`, identity: newIdentity(),

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { BusyEngine } from './harness/busyEngine.js'
 import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { Answer, Mind } from './harness/chiefRelay.js'
-import { ChiefWorld, REAL_CLAUDE, type WorldOptions } from './harness/chiefWorld.js'
+import { ChiefWorld, isMine, ONE_BY_ONE, REAL_CLAUDE, type WorldOptions } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
 const WORDS = 'The beta is ready. Should I open it tonight?'
@@ -19,7 +19,7 @@ const signal = (pid: number, name: NodeJS.Signals): boolean => { try { return pr
 
 describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
   /** A story in a world of its own, beside others: most of it is waiting. */
-  const story = (name: string, tell: (world: ChiefWorld, mind: StoryMind) => Promise<void>, options: WorldOptions & { ms?: number } = {}) => it.concurrent(name, async () => {
+  const story = (name: string, tell: (world: ChiefWorld, mind: StoryMind) => Promise<void>, options: WorldOptions & { ms?: number } = {}) => (ONE_BY_ONE ? it.skipIf(!isMine()) : it.concurrent)(name, async () => {
     const world = await ChiefWorld.start(options)
     const tellOf = () => {
       console.log(`---- the Pro heard ${JSON.stringify(world.pro.heard)} · frames ${world.pro.dial.messages.map((m) => String(m.t)).filter((t) => t.startsWith('chief') || t.startsWith('voice')).join(' ')}`)
