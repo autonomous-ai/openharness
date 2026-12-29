@@ -633,6 +633,9 @@ add a kind there, not at the call site.
 - `macos/Runner/MainFlutterWindow.swift` installs native menu items and calls into Dart over the
   `harness/app_menu` MethodChannel (`checkForUpdates`, `showShortcuts`, terminal font
   size). Keep the menu in Swift; only the handler lives in `RootShell`.
+  A ⌘V another app posts (dictation tools, clipboard managers) has the Command flag but not which Command key, the
+  only thing Flutter reads (flutter/flutter#184571); `PostedKeys` there names the left one
+  (`tool/posted_keys_checks.swift`).
 - `macos/Runner/SurfaceCacheGuard.swift` patches Flutter's private macOS back-buffer cache, which can
   hand a frame a surface of another size after an A → B → A resize or a display replug; Impeller then
   dereferences a null color texture in `Canvas::SetupRenderPass` ([flutter#185394](https://github.com/flutter/flutter/issues/185394)).
