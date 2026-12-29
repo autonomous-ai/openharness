@@ -6,7 +6,7 @@ import { DECISION_KINDS, type ChiefAgent, type ChiefMessage, type Decision, type
 import type { NewDecision } from './decisions.js'
 import { stamp } from './page.js'
 
-/** What the model gives `open_decision`. An agent goes by its name as the batch gives it, or its id. */
+/** What the model gives `open_decision`. */
 export interface OpenInput {
   agent: string
   message: number
@@ -57,24 +57,34 @@ const line = (value: unknown, most: number): string => (typeof value === 'string
 /** It waits for the person, put off or not. */
 export const isOpen = (d: Decision): boolean => d.how === undefined || d.how === 'later'
 
-/** What Think calls each agent, by id: its name, with the start of its id only where another has the same name. */
+const HANDLE_CHARS = 40
+
+/**
+ * What Chief calls each agent, by id: its name, short enough to be written again without a slip, and the start of its id
+ * only where two would be called the same.
+ */
 export function handles(agents: ChiefAgent[]): Map<string, string> {
+  const short = (a: ChiefAgent) => {
+    const name = a.name.replace(/[\s"“”]+/g, ' ').trim()
+    return name.length <= HANDLE_CHARS ? name : name.slice(0, HANDLE_CHARS).replace(/\s+\S*$/, '')
+  }
   const count = new Map<string, number>()
-  const key = (a: ChiefAgent) => a.name.trim().toLowerCase()
-  for (const a of agents) count.set(key(a), (count.get(key(a)) ?? 0) + 1)
-  return new Map(agents.map((a) => [a.id, a.name.trim() && count.get(key(a)) === 1 ? a.name.trim() : `${a.name.trim() || 'agent'}-${a.id.slice(0, 4)}`]))
+  for (const a of agents) count.set(short(a).toLowerCase(), (count.get(short(a).toLowerCase()) ?? 0) + 1)
+  return new Map(agents.map((a) => [a.id, short(a) && count.get(short(a).toLowerCase()) === 1 ? short(a) : `${short(a) || 'agent'}-${a.id.slice(0, 4)}`]))
 }
 
-/** The agent [said] means: its id, or its handle, with or without what the batch says after it in brackets. */
+/** The agent [said] means: its handle, with or without what the batch says after it, its id or the start of it, or its whole name. */
 export function findAgent(agents: ChiefAgent[], said: unknown): { ok: true; agent: ChiefAgent } | Refused {
   const want = line(said, 200).toLowerCase()
   const names = handles(agents)
-  const found = agents.find((a) => a.id.toLowerCase() === want) ?? agents.find((a) => names.get(a.id)!.toLowerCase() === want)
-    ?? agents.find((a) => want.startsWith(`${names.get(a.id)!.toLowerCase()} (`))
-  if (found) return { ok: true, agent: found }
-  const twins = agents.filter((a) => a.name.trim().toLowerCase() === want).map((a) => names.get(a.id)!)
-  return no(twins.length > 1 ? `${twins.length} agents have that name: say which, ${twins.slice(0, 5).join(' or ')}.`
-    : `No agent is called "${line(said, 60)}". Use its name as the batch gives it.`)
+  const called = (a: ChiefAgent) => names.get(a.id)!.toLowerCase()
+  const exact = agents.find((a) => a.id.toLowerCase() === want) ?? agents.find((a) => called(a) === want) ?? agents.find((a) => want.startsWith(`${called(a)} ·`))
+  if (exact) return { ok: true, agent: exact }
+  const named = want ? agents.filter((a) => line(a.name, 200).toLowerCase() === want) : []
+  const found = named.length ? named : want.length < 4 ? [] : agents.filter((a) => a.id.toLowerCase().startsWith(want))
+  if (found.length === 1) return { ok: true, agent: found[0]! }
+  return no(found.length ? `${found.length} agents fit that name: say which, ${found.slice(0, 5).map((a) => names.get(a.id)).join(' or ')}.`
+    : `No agent is called "${line(said, 60)}". Use its name as it is written after ===.`)
 }
 
 const COMMON = new Set(('the an and or but of to in on at for from by with is are was were be been it its this that these those has have had do '
@@ -122,18 +132,20 @@ export function unspeakable(spoken: string): string | undefined {
 }
 
 /** The agent's own message [n], one that nobody has answered. */
-async function waiting(world: World, said: { agent: unknown; message: unknown }): Promise<{ ok: true; agent: ChiefAgent; near: ChiefMessage[]; message: ChiefMessage } | Refused> {
-  const found = findAgent(world.reader.agents(), said.agent)
+async function waiting(world: World, said: { agent: unknown; message: unknown }): Promise<{ ok: true; agent: ChiefAgent; name: string; near: ChiefMessage[]; message: ChiefMessage } | Refused> {
+  const agents = world.reader.agents()
+  const found = findAgent(agents, said.agent)
   if (!found.ok) return found
   const { agent } = found
+  const name = handles(agents).get(agent.id)!
   const n = Number(said.message)
   const near = Number.isInteger(n) && n > 0 ? await world.reader.read(agent.id, { before: n + 1, limit: FACT_MESSAGES }) : []
   const message = near.find((m) => m.n === n)
-  if (!message) return no(`${agent.name} has no message #${line(String(said.message), 12)}. Use the number in front of the message.`)
-  if (message.from === 'person' || message.from === 'other') return no(`#${n} was written to ${agent.name}, not by it. Name the agent's own message that needs the person.`)
-  if (agent.state === 'gone') return no(`${agent.name} is gone: nobody is there to take an answer.`)
-  if (n <= agent.answered) return no(`${agent.name} has had an answer since #${n}. Nothing is left to decide there.`)
-  return { ok: true, agent, near, message }
+  if (!message) return no(`${name} has no message #${line(String(said.message), 12)}. Use the number in front of the message.`)
+  if (message.from === 'person' || message.from === 'other') return no(`#${n} was written to ${name}, not by it. Name the agent's own message that needs the person.`)
+  if (agent.state === 'gone' || agent.state === 'stopped') return no(`${name} is closed: nobody is there to take an answer. If it matters, it belongs on the page.`)
+  if (n <= agent.answered) return no(`${name} has had an answer since #${n}. Nothing is left to decide there.`)
+  return { ok: true, agent, name, near, message }
 }
 
 /** Whether this decision may be opened, and what is kept of it. */
@@ -143,14 +155,14 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   const { agent, message } = from
   const also: NonNullable<Decision['also']> = []
   const near = [...from.near]
-  const names = [agent.name]
+  const names = [from.name]
   for (const other of (Array.isArray(input.also) ? input.also : []).slice(0, 5)) {
     const side = await waiting(world, other)
     if (!side.ok) return no(`In also: ${side.why}`)
     if (side.agent.id === agent.id || also.some((a) => a.agent === side.agent.id)) continue
     also.push({ agent: side.agent.id, message: side.message.n })
     near.push(...side.near)
-    names.push(side.agent.name)
+    names.push(side.name)
   }
 
   if (!DECISION_KINDS.includes(input.kind as DecisionKind)) return no(`kind is one of ${DECISION_KINDS.join(', ')}.`)
@@ -177,16 +189,16 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
     if (d.agent === agent.id && d.message === message.n) return no(`#${message.n} was already brought to the person, as ${d.id}.`)
     const itsOwn = sides.has(d.agent) || !!d.also?.some((a) => sides.has(a.agent))
     if (isOpen(d) && itsOwn) {
-      if (!despite.has(d.id)) return no(`${agent.name} already waits on the person in ${d.id}: "${d.question}". If that still stands, leave it. If this takes its place, call again with despite ["${d.id}"].`)
+      if (!despite.has(d.id)) return no(`${from.name} already waits on the person in ${d.id}: "${d.question}". If that still stands, leave it. If this takes its place, call again with despite ["${d.id}"].`)
       replaces.push(d.id)
       continue
     }
     if (itsOwn || despite.has(d.id) || d.how === 'moved_on' || world.now - Date.parse(d.t) > SAME_MS) continue
     if (alike(`${question} ${options.join(' ')}`, `${d.question} ${d.options.join(' ')}`) < ALIKE) continue
-    const theirs = handles(world.reader.agents()).get(d.agent) ?? 'another agent'
+    const theirs = handles(world.reader.agents()).get(d.agent) ?? 'an agent that is gone'
     return no(isOpen(d)
       ? `This looks like ${d.id}, already open for ${theirs}: "${d.question}". If one answer settles both, call again with also [{"agent":"${theirs}","message":${d.message}}] and despite ["${d.id}"], and say in spoken that both wait. If they are different choices, call again with despite ["${d.id}"] and a question that says what is different.`
-      : `The person decided this for ${theirs} in ${d.id}: "${line(d.words, 200) || d.options[d.call ?? -1] || 'answered'}". If ${agent.name} needs an answer of its own, ask whether the same goes for it, with despite ["${d.id}"].`)
+      : `The person decided this for ${theirs} in ${d.id}: "${line(d.words, 200) || d.options[d.call ?? -1] || 'answered'}". If ${from.name} needs an answer of its own, ask whether the same goes for it, with despite ["${d.id}"].`)
   }
   if (world.decisions.filter(isOpen).length - replaces.length >= OPEN_LIMIT) return no(`${OPEN_LIMIT} decisions are open. Close those that no longer matter first.`)
 
@@ -211,7 +223,7 @@ export async function checkClose(input: CloseInput, world: World): Promise<Close
   const { agent } = found
   const n = Number(input.message)
   const message = Number.isInteger(n) && n > 0 ? (await world.reader.read(agent.id, { before: n + 1, limit: 1 })).find((m) => m.n === n) : undefined
-  if (!message) return no(`${agent.name} has no message #${line(String(input.message), 12)}. Name the message that settled it.`)
+  if (!message) return no(`${handles(world.reader.agents()).get(agent.id)} has no message #${line(String(input.message), 12)}. Name the message that settled it.`)
   if (message.from === 'person' && Date.parse(message.at) > Date.parse(d.t)) return { ok: true, id: d.id, how: 'typed', settled: { words: line(message.text, 500), ...(call === undefined ? {} : { call }) } }
   const from = agent.id === d.agent ? d.message : d.also?.find((a) => a.agent === agent.id)?.message
   if (from === undefined || n <= from || message.from === 'other' || message.from === 'person') return no('Only a later message of an agent that waits on it, or the person\'s own words since, settle a decision.')
