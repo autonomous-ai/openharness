@@ -40,6 +40,8 @@ const AT_WORK_MS = 1_500, READS = 5
 const SOON_MS = 5
 /** What is said of words that wait. */
 const WAITS = Object.values(OWN.waits)
+/** By then they may have forgotten that their words wait there. */
+const WAITS_AGAIN_MS = 10 * 60_000
 /** A line that nobody closed, as its Pro is gone without a word. */
 const LEFT_MS = 5 * 60_000
 /** So many of their first words after a press tell how loud they are. */
@@ -199,6 +201,10 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   }
 
   /** They heard that, or as much of it as they wanted. */
+  /** Since when they know that what they say to an agent waits there. They hear it once, until it has all of that: while it speaks their microphone is shut, and said after each of
+   *  their sentences it was a cut, with what they said right behind in no recording (2026-12-30). */
+  const waitsSaid = new Map<string, number>()
+  const knowsWait = ({ to, said }: Clip): void => { if (WAITS.includes(said)) waitsSaid.set(to, now()) }
   const wasHeard = ({ to, said, item, told }: Clip): void => {
     if (item) news.heard(to, { at: item.at, of: item.of })
     keep({ heard: '', said, to, ...(item && item.of !== 'own' && { upTo: item.at, words: sawOf(item).text }), ...(told.length && { told }) })
@@ -341,7 +347,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     if (answer.ok) {
       trace({ id: step, title: `${nameOf(to)} has it: ${words}` })
       // It lies behind a draft, or its turn has to end first. Behind a question of its own they hear that, and no more.
-      if (answer.held && !(answer.asks && news.asks(to))) became = OWN.waits[its]
+      if (answer.held && !(answer.asks && news.asks(to))) became = now() - (waitsSaid.get(to) ?? -Infinity) < WAITS_AGAIN_MS ? undefined : OWN.waits[its]
       else if (!reader.agent(to) && !outside.has(to)) { outside.add(to); became = OWN.outside[its] }
     } else {
       if (!answer.unknown) asked.delete(to)
@@ -440,6 +446,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         if (to === undefined) return false
         underway.delete(id)
         // They are there, and wait no more.
+        if (![...underway.values()].includes(to)) waitsSaid.delete(to)
         if (ok) { if (WAITS.includes(news.of(to)?.text ?? '')) news.lost(to) }
         else { asked.delete(to); news.nowhere(to); news.lost(to, whyNot({ reason }, tongueWith(to))) }
         look()
@@ -449,7 +456,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         const clip = clips.get(line.said.id)
         if (!clip) return false
         clips.delete(line.said.id)
-        if (line.said.ok) wasHeard(clip)
+        if (line.said.ok) { knowsWait(clip); wasHeard(clip) }
         // One whose voice had not begun yet they have heard nothing of.
         stopped = line.said.ok || !clip.hasBegun ? undefined : { ...clip, at: now() }
         if (on && clip.key !== undefined && on.saying === clip.key) Object.assign(on, { cut: line.said.ok ? undefined : clip.key, saying: undefined })
@@ -460,6 +467,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         const clip = clips.get(line.speaks.id)
         if (!clip) return false
         clip.hasBegun = true
+        knowsWait(clip)
         lastSaid.set(clip.to, clip.said)
         return true
       }

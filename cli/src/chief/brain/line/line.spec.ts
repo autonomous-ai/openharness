@@ -75,6 +75,35 @@ describe('what they say', () => {
       await tells(site, 'Ship it tonight.')
       expect([last()!.text, green()]).toEqual(['That waits until my prompt is free.', []])
     })
+    // It speaks with their microphone shut: after each of their sentences that was a cut, and what they said right behind was in no recording (chiefLivePro.e2e.ts, 2026-12-30).
+    it('is told once, whatever they say behind it, and again once it has all of that', async () => {
+      let n = 0
+      devices.taking = async () => ({ ok: true, held: true, id: `h${++n}` })
+      const waits = (): number => devices.clips.filter(({ text }) => text === 'That waits until my prompt is free.').length
+      await press(site)
+      await tells(site, 'Ship it tonight.')
+      await hears()
+      await tells(site, 'And the menu.')
+      expect([devices.sends.length, waits(), green()]).toEqual([2, 1, []])
+      // One of the two is there, and one waits still.
+      await take({ sent: { id: 'h1', agentId: site.id, ok: true } })
+      await tells(site, 'And the door.')
+      expect(waits()).toBe(1)
+      for (const id of ['h2', 'h3']) await take({ sent: { id, agentId: site.id, ok: true } })
+      vi.setSystemTime(Date.now() + 5_000)
+      await tells(site, 'One more thing.')
+      expect([devices.sends.length, waits()]).toEqual([4, 2])
+    })
+    it('and again after ten minutes, on another line', async () => {
+      await press(site)
+      await tells(site, 'Ship it tonight.')
+      await heard()
+      vi.setSystemTime(Date.now() + 11 * 60_000)
+      await press(site)
+      await tells(site, 'And the menu.')
+      expect(last()!.text).toBe('That waits until my prompt is free.')
+      expect(devices.clips).toHaveLength(2)
+    })
     it('turns its key green where that is over, and is told with a press', async () => {
       await press(site)
       await says(site, 'Ship it tonight.', true)

@@ -99,7 +99,7 @@ What they said, and nothing else: no model writes a word of it, and nobody asks 
 An agent with a question on its screen gets them as its answer, where they had heard that question as they began: one that opens while they talk is said behind their words, and those
 are none to it. Where it takes one of its own answers alone, "the blue one" is that one, by code. A permission prompt is never answered by voice: the agent says that it waits at the
 computer. Of an agent that does not get them the key turns green, and a press says why: "That did not reach me. I'm
-offline." So it does for words that wait, behind a draft in its prompt or for the end of its turn: "That waits until my prompt is free.", until they are there.
+offline." So it does for words that wait, behind a draft in its prompt or for the end of its turn: "That waits until my prompt is free.", until they are there. It says so once, and not after each sentence: while it speaks their microphone is shut.
 
 A tile may be an agent outside Harness, as Claude Code in another terminal or a thread of the ChatGPT app. It has their words, but what it writes is never read here: its key is green once,
 for "I'm in another app, and I answer there.", and then never.
