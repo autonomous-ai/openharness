@@ -290,3 +290,14 @@ describe('what the delivery answered is what stands', () => {
     expect(decisions.all().map((d) => d.how)).toEqual(['said'])
   })
 })
+
+// "Why not tonight?", after "Open it to everyone tonight?", went to the agent as their answer where the model was sure of it (2026-12-30).
+describe('why not something is a question of theirs, however sure the model is of it', () => {
+  const asked = (): Decision => { const { n } = reader.write(site, 'agent', 'Open the beta to everyone tonight?'); return decisions.add({ kind: 'ship', agent: site.id, message: n, question: 'Open the beta to everyone tonight?', options: ['Yes, open it', 'No, keep it closed'], facts: ['All 31 checks pass.'], spoken: 'The beta is ready and all checks pass. Open it to everyone tonight?', pick: 1, yes: 0, no: 1, why: 'Untested.' }) }
+  const decide = async (words: string, option?: string): Promise<boolean> => { devices.sends.length = 0; const d = asked(), { ok } = await delivery.decide(turn(words, { table: d.id }), { decision: d.id, ...(option && { option }), words, clear: true }); decisions.close(d.id, 'moved_on'); if (devices.sends.length > 0 !== ok) throw new Error('it says otherwise than it did'); return ok }
+  it.each([
+    'why not tonight?', 'Why not tonight', 'So why not tonight?', 'But why not tonight?', 'Hmm, why not today?', 'I see. Why not tonight?', 'Why not to everyone?', 'Why not now?', 'why not open it tonight?', 'Why not keep it closed?', "Why don't we open it tonight?", "Why shouldn't we open it tonight?", 'Why can we not open it tonight?', 'Why not Friday?',
+    'sao không làm tối nay?', 'Sao không mở tối nay?', 'sao không mở tối nay', 'Tại sao không mở tối nay?', 'Vậy sao không tối nay?', 'Sao lại không mở tối nay?', 'Sao chưa mở tối nay?', 'Sao mình không mở tối nay?',
+  ])('"%s" is not sent', async (words) => { for (const option of ['Yes, open it', 'No, keep it closed', undefined]) expect(await decide(words, option), option).toBe(false) })
+  it.each(['Why not, open it.', 'Why not! Open it tonight.', 'Yes, why not, open it.', 'Sure, why not.', 'Ừ, sao không, mở đi.'])('and "%s" goes', async (words) => { expect(await decide(words, 'Yes, open it')).toBe(true) })
+})

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { choiceOf } from './choice.js'
 import { bareWords } from './lead.js'
-import { against, agrees, answersIt, askedBehindYes, asksAFact, asksAgain, asksAPerson, asksBackground, asksByNo, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, ordersIt, passesOn, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, type Put, understood, usualTongue, viewOf, wantsAnswer, wantsForMe, within, wrongTongue } from './heard.js'
+import { against, agrees, answersIt, askedBehindYes, asksAFact, asksWhyNot, asksAgain, asksAPerson, asksBackground, asksByNo, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, ordersIt, passesOn, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, type Put, understood, usualTongue, viewOf, wantsAnswer, wantsForMe, within, wrongTongue } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -507,3 +507,7 @@ describe('what wants an answer, in Vietnamese', () => {
   it('a yes, and a question of the thing itself, is answered first in either way of saying yes', () => { for (const words of ['Ừ, nhưng test chưa?', 'Ừ em, nhưng test chưa?', 'Ừ em. Mấy trang vậy?']) expect(both(words)[1], words).toBe(both('Ừ. Mấy trang vậy?')[1]) })
 })
 
+it('"why not" by itself asks nothing, and with something behind it does', () => {
+  for (const words of ['Why not?', 'Why not!', 'why not', 'Sure, why not?', 'Why not then?', 'Why not, open it.', 'Why not? Tonight.', 'Yes, why not tonight?', 'Sao không?', 'Sao không em?', 'Ừ, sao không.', 'Sao không, mở đi.', 'Open it, why not.', 'I know why not to open it.']) expect(asksWhyNot(words), words).toBe(false)
+  for (const words of ['Why not tonight?', 'why not tonight', 'So why not open it?', 'I see. Why not tonight?', 'Sao không làm tối nay?', 'sao chưa mở', 'Vậy sao mình không mở tối nay?']) expect(asksWhyNot(words), words).toBe(true)
+})

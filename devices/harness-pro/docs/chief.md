@@ -557,7 +557,8 @@ Chief to devices:
   it that, they hear "Let me look that up." and it is asked again, with its tools. An answer, an order and a wish ("can you ask Docs for the
   plan?") have their tools from the start, and so has what may be their answer to the decision before them: "What if we wait until Monday?"
   And so has whatever stands beside a question: "How many pages are there? Yes, print it.", also where no mark stands between the
-  two: "is it tested open it" (`brain/behind.ts`). It is a question alone only where each part of it asks, or wants nothing itself ("Hey Chief", "by the way"). A tool that the model calls all the same is refused. So is an answer
+  two: "is it tested open it" (`brain/behind.ts`). It is a question alone only where each part of it asks, or wants nothing itself ("Hey Chief", "by the way"). "Why not tonight?" asks
+  what there is against it and is sent to nobody, while "why not" by itself is a yes. A tool that the model calls all the same is refused. So is an answer
   that says something was sent or done ("Sent. Site opens it now."): nothing of it is said, it is asked for once more, and after that they
   hear "I have no answer to that."
 - **What was written of what they ask** (`brain/beside.ts`, `listen/search.ts`) stands beside their question before the model begins, as
