@@ -5,6 +5,7 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
+import { isUrgent } from './list.js'
 import { openNotes, type Notes } from './notes.js'
 import { OTHERS_LETTERS } from './outward.js'
 import { stamp } from './page.js'
@@ -22,7 +23,7 @@ const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; ste
 const start = async (book = new Book(dir)): Promise<Talk> => {
   notes = await openNotes({ book, log: () => {} })
   const session: Session = { ask: async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery: openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => d.due !== undefined, ...(whom && { whom }) })
+  talk = openTalk({ book, reader, decisions, notes, delivery: openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }) })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -424,6 +425,33 @@ describe('Chief begins', () => {
     reader.still.set(agents[0]!.id, 0)
     await pass(61_000)
     expect(last()).toMatch(/phone prices/i)
+  })
+
+  it('names a working agent’s choice and its time once, before the deadline', async () => {
+    reader.change(agents[0]!, { state: 'working' })
+    const d = waits('Phone prices', { due: new Date(Date.now() + 10 * 60_000).toISOString() })
+    await pass(5 * 60_000 - 1)
+    expect(devices.clips).toHaveLength(0)
+    await pass(101)
+    expect(last()).toMatch(/phone prices/i)
+    expect(last()).toContain('12:10')
+    expect(devices.clips.at(-1)?.about).toBe(d.id)
+    talk.line({ over: 'silence' })
+    await pass(6 * 60_000)
+    const at = new Date().toISOString()
+    reader.goes({ there: true, since: at, lastWord: at, wentAt: new Date(Date.now() - 15 * 60_000).toISOString() })
+    await pass(2_100)
+    expect(devices.clips).toHaveLength(1)
+  })
+
+  it('gathers two deadlines in one sentence, naming the earlier one first', async () => {
+    for (const agent of agents.slice(0, 2)) reader.change(agent, { state: 'working' })
+    waits('Button edges', { due: new Date(Date.now() + 45 * 60_000).toISOString() })
+    waits('Phone prices', { due: new Date(Date.now() + 30 * 60_000).toISOString() })
+    await pass(15 * 60_000 + 100)
+    expect(devices.clips).toHaveLength(1)
+    expect(last()).toMatch(/two things.*phone prices.*12:30\.$/i)
+    expect(last().match(/[.!?]/g)).toHaveLength(1)
   })
 
   // Part 13a: not while they work, and at the next prompt they send.

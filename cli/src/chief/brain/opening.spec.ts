@@ -4,11 +4,12 @@ import type { Waits } from './picking.js'
 
 const topics: Record<string, string> = { a: 'Phone prices', b: 'Button edge', c: 'Mac 5' }
 let open: string[], around: Around, begun: { raised: Map<string, Raised>; at: number; until: number; times: number; shutAt: number }
+let deadlines: Map<string, number>
 let urgent: Set<string>, news: Set<string>, leaves: Set<string>, moving: Set<string>, said: Array<{ ids: string[]; back?: { finished: number } }>, held: string[], isTaken: boolean, opening: Opening
 const waits = (): Waits[] => open.map((id) => ({ id, topic: topics[id] ?? id, agent: id }))
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 const start = (): Opening => opening = openOpening({
-  waits, isUrgent: (id) => urgent.has(id), isNews: (id) => news.has(id), isLeave: (id) => leaves.has(id), isStill: async (id) => !moving.has(id), around: () => around, begun: () => begun,
+  waits, deadline: (id) => deadlines.get(id), isUrgent: (id) => urgent.has(id), isNews: (id) => news.has(id), isLeave: (id) => leaves.has(id), isStill: async (id) => !moving.has(id), around: () => around, begun: () => begun,
   begin: async (ids, back) => {
     if (!isTaken) return undefined
     said.push({ ids, ...(back && { back }) })
@@ -28,6 +29,7 @@ beforeEach(() => {
   open = []
   around = { pro: true, quiet: false, locked: false, there: true, isHere: true, didAt: 0, isTalking: false, endedAt: 0 }
   begun = { raised: new Map(), at: 0, until: 0, times: 0, shutAt: 0 }
+  deadlines = new Map()
   urgent = new Set()
   news = new Set()
   leaves = new Set()
@@ -421,6 +423,142 @@ describe('Chief begins a talk', () => {
       await pass(61_000)
       expect(said).toEqual([{ ids: ['a'] }])
     })
+  })
+
+  describe('a deadline while the agent works on', () => {
+    const due = (id: string, minutes = 10): void => {
+      deadlines.set(id, Date.now() + minutes * MINUTE)
+      moving.add(id)
+      opens(id)
+    }
+
+    it('speaks once halfway through a short window, even if they return or other news comes', async () => {
+      due('a')
+      await pass(5 * MINUTE - 1)
+      expect(said).toEqual([])
+      await pass(1)
+      expect(said).toEqual([{ ids: ['a'] }])
+      opening.back(0)
+      await pass(2_100)
+      opens('b')
+      await pass(2 * HOUR)
+      expect(said.filter(({ ids }) => ids.includes('a'))).toHaveLength(1)
+    })
+
+    it('does not wait out a short deadline, or ask after it', async () => {
+      due('a', 1)
+      await pass(30_000)
+      expect(said).toEqual([{ ids: ['a'] }])
+      await pass(2 * MINUTE)
+      opening.back(0)
+      await pass(2_100)
+      expect(said).toHaveLength(1)
+    })
+
+    it('gathers deadlines within fifteen minutes of each other, with fifteen minutes to act on the first', async () => {
+      due('a', 30)
+      due('b', 45)
+      due('c', 46)
+      await pass(15 * MINUTE - 1)
+      expect(said).toEqual([])
+      await pass(1)
+      expect(said).toEqual([{ ids: ['a', 'b'] }])
+      await pass(16 * MINUTE)
+      expect(said).toEqual([{ ids: ['a', 'b'] }, { ids: ['c'] }])
+    })
+
+    it.each(['answered', 'expired', 'quiet'] as const)('does not speak when %s', async (how) => {
+      if (how !== 'answered') around.quiet = true
+      due('a')
+      await pass(4 * MINUTE)
+      if (how === 'answered') { open = []; opening.changed() }
+      await pass(7 * MINUTE)
+      expect(said).toEqual([])
+      around.quiet = false
+      opening.back(0)
+      await pass(2_100)
+      opens('b')
+      await pass(2 * HOUR)
+      expect(said.every(({ ids }) => !ids.includes('a'))).toBe(true)
+    })
+
+    it('checks again after a slow look, before it speaks', async () => {
+      opening.close()
+      let finish!: () => void
+      opening = openOpening({
+        waits, deadline: (id) => deadlines.get(id), isUrgent: () => false,
+        around: () => around, begun: () => begun, held: () => {},
+        isStill: () => new Promise<boolean>((resolve) => { finish = () => resolve(true) }),
+        begin: async (ids) => { said.push({ ids }); return ids },
+      })
+      due('a')
+      await pass(20_100)
+      open = []
+      opening.changed()
+      finish()
+      await pass(MINUTE)
+      expect(said).toEqual([])
+    })
+  })
+
+  // Identical eight-hour fixtures on both sides of the change. Judge an opening by what happens afterwards, not by
+  // the scheduler's inputs. Watching an agent is known to the fixture alone, as is an agent finishing by itself.
+  it.each(['busy', 'quiet'] as const)('counts unsolicited openings on a made-up %s working day', async (day) => {
+    const start = Date.now()
+    const value = new Map<string, 'useful' | 'finished' | 'watching' | 'repeated'>()
+    const count = { openings: 0, useful: 0, deadlines: 0, finished: 0, watching: 0, repeated: 0, working: 0 }
+    const seen = new Set<string>()
+    const record = (): void => {
+      for (const { ids } of said.splice(0)) {
+        count.openings++
+        if (ids.some((id) => deadlines.has(id))) count.deadlines++
+        const why = ids.find((id) => value.has(id))
+        const reason = why === undefined ? 'working' : seen.has(why) ? 'repeated' : value.get(why)!
+        count[reason]++
+        for (const id of ids) seen.add(id)
+      }
+    }
+    const clear = (): void => {
+      record()
+      open = []
+      moving.clear()
+      value.clear()
+      opening.changed()
+    }
+    for (let hour = 0; hour < 8; hour++) {
+      around.didAt = Date.now()
+      const stopped = `stopped${hour}`, working = `working${hour}`, timed = `timed${hour}`
+      if (day === 'busy' || hour % 4 === 0) {
+        value.set(stopped, hour === 1 ? 'finished' : hour === 4 ? 'watching' : hour === 6 ? 'repeated' : 'useful')
+        if (hour === 6) begun.raised.set(stopped, { times: 1, at: Date.now(), due: Date.now() + 20_000 })
+        opens(stopped)
+      }
+      moving.add(working)
+      opens(working)
+      await pass(30_000)
+      around.didAt = Date.now()
+      opening.poke()
+      await pass(hour === 1 ? MINUTE : 3 * MINUTE)
+      clear()
+      if (day === 'busy' || hour === 3) {
+        value.set(timed, hour % 4 === 2 ? 'finished' : 'useful')
+        deadlines.set(timed, Date.now() + 10 * MINUTE)
+        moving.add(timed)
+        opens(timed)
+        if (hour % 4 === 2) {
+          await pass(4 * MINUTE)
+          clear()
+        } else {
+          await pass(9 * MINUTE)
+          clear()
+        }
+      }
+      await pass(start + (hour + 1) * HOUR - Date.now())
+      record()
+    }
+    expect(count).toEqual(day === 'busy'
+      ? { openings: 14, useful: 11, deadlines: 6, finished: 1, watching: 1, repeated: 1, working: 0 }
+      : { openings: 3, useful: 2, deadlines: 1, finished: 0, watching: 1, repeated: 0, working: 0 })
   })
 
   // Of several that are brought again, one opening: never one each (part 13a, the leader's point 2).

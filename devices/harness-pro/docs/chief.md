@@ -173,7 +173,12 @@ biggest feature"). `brain/opening.ts`:
   last ten minutes); otherwise it waits for their coming back. That they type is not known: a minute with no prompt is taken
   for a pause. What is urgent, leave to run a command, a time they said and the first words go as before, and take the rest with
   them. What came up meanwhile is in the same opening.
-- Again, for as long as it waits: an hour after it was last put to them, then two, four and so on up to a day. With one that is
+- While the agent works on, its question stays on the list. A deadline the agent named can bring it up once even then.
+  Chief gives fifteen minutes to act. If it first hears of the deadline with less time left, it waits half of what remains.
+  Deadlines within fifteen minutes of the first go together in one sentence, with the earliest time named. Before speaking,
+  Chief checks that the choice still waits and there is time left. It leaves a settled or expired choice alone, even on
+  a return. An explicit request to ask again has its own time, provided the deadline has yet to pass.
+- Again, for as long as an ordinary question waits: an hour after it was last put to them, then two, four and so on up to a day. With one that is
   brought again come all that are brought again within the hour: of several, one opening, never one each. "Later" and
   "not now" are an hour, a time they say is that time ("one second" is two minutes, "next month" the 1st, `brain/when.ts`): then it comes
   back by itself. Of several that they gave a minute for, "later" is to the one before them, and the next comes with it.
