@@ -95,8 +95,8 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   const told = new Map<string, Told>(), asked = new Map<string, Asked>(), clips = new Map<number, { to: string; upTo?: string }>(), versions = new Map<string, { key: string; text: Promise<string> }>(), spoken = new Map<string, Tongue>()
   /** It has something for them, and the Pro takes none as they speak, or as it does: next, once that is over. */
   let next: New | undefined
-  /** Who has their words on the way to it, and whose answer is being put in words: these tiles do not turn green meanwhile. */
-  const sending = new Set<string>(), offering = new Set<string>()
+  /** Who has their words on the way to it, and how many of whose are on the way to them: these tiles do not turn green meanwhile. */
+  const sending = new Set<string>(), offering = new Map<string, number>()
   /** A Pro that knows no lines: that agent answered a note, and what they say next goes to it. */
   let noted: string | undefined
   let hold: (() => void) | undefined
@@ -187,20 +187,29 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     keep({ heard: '', said: text, to, ...(upTo && { upTo }), ...(its.length && { told: its }) })
     return true
   }
+  /** So many of [to]'s are on their way to them, with [more] of them. */
+  const onItsWay = (to: string, more = 0): number => {
+    const n = (offering.get(to) ?? 0) + more
+    if (n) offering.set(to, n); else offering.delete(to)
+    return n
+  }
   /** What was last offered of each. */
   const offered = new Map<string, string>()
   /** Something that [to] has for them: spoken where they are with it. Else its tile turns green. [hasWaited]: for the end of a turn, and they were with it as it came. */
   const offer = async (to: string, item: New, hasWaited = false): Promise<void> => {
     const isTheirs = (): boolean => (hasWaited ? screen === 'live' && at === to && !isTalking() : isWith(to))
     offered.set(to, item.at)
-    if (isTheirs()) offering.add(to)
+    const mine = isTheirs() ? 1 : 0
+    onItsWay(to, mine)
     try {
       const text = await version(to, item)
       if (!text) return news.heard(to, item.at)
       if (told.get(to)?.isNote) return void (isLately(to) && !isTalking() && await say(to, text, { upTo: item.at, isNote: true }))
-      if (isTheirs() && !await say(to, text, { upTo: item.at }) && (on?.to === to || sending.has(to))) next = item
+      // Refused as they speak, or as something else of its is on the way: it is next.
+      if (isTheirs() && !await say(to, text, { upTo: item.at }) && (on?.to === to || sending.has(to) || onItsWay(to) > mine)) next = item
     } finally {
-      offering.delete(to)
+      // What waited for the other one, where the Pro did not take that either.
+      if (!onItsWay(to, -mine) && next?.agent === to && !on && !sending.has(to)) goesOn()
       look()
     }
   }

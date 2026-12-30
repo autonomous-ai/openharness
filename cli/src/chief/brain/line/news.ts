@@ -4,6 +4,7 @@
  */
 import type { ChiefAgent, ChiefChange, ChiefMessage, Decision, Reader } from '../../types.js'
 import { isIdea, isOpen } from '../check.js'
+import { plain } from '../heard.js'
 import { saysNothingYet } from './says.js'
 
 /** What is older is no news. */
@@ -38,18 +39,19 @@ export interface NewsOf {
 }
 
 export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'agents' | 'agent' | 'read'>; decisions: () => Decision[]; now: () => number }): NewsOf {
-  const latest = new Map<string, ChiefMessage>(), notices = new Map<string, ChiefMessage>(), upTo = new Map<string, string>(), theirs = new Map<string, ChiefMessage>(), undelivered = new Map<string, New>(), screens = new Map<string, { id?: string; at: string }>()
+  const latest = new Map<string, ChiefMessage>(), notices = new Map<string, ChiefMessage>(), upTo = new Map<string, string>(), theirs = new Map<string, ChiefMessage>(), undelivered = new Map<string, New>(), screens = new Map<string, { asks?: string; at: string }>()
   const put = (id: string, message: ChiefMessage): void => { if (message.from === 'harness') notices.set(id, message); if (message.from === 'agent' && message.text.trim() && message.n > (latest.get(id)?.n ?? 0)) latest.set(id, message) }
   const isFresh = (at: string): boolean => now() - Date.parse(at) < NEWS_MS
   /** They have heard it, or have written to that agent since. */
   const isKnown = (agent: ChiefAgent, at: string): boolean => (upTo.get(agent.id) ?? '') >= at || (agent.personAt !== '' && agent.personAt > at)
 
-  /** What stands on its screen, and since when: that is what they have heard of it or not. */
-  const see = ({ id, state, question }: ChiefAgent): { id?: string; at: string } | undefined => {
+  /** What stands on its screen, and since when: that is what they have heard of it or not. By its words, as a form is read in the conversation first, and a moment later
+   *  from the screen under another id. */
+  const see = ({ id, state, question }: ChiefAgent): { asks?: string; at: string } | undefined => {
     if (state !== 'asking') return void screens.delete(id)
-    const was = screens.get(id)
-    if (was && was.id === question?.id) return was
-    const is = { ...(question && { id: question.id }), at: new Date(now()).toISOString() }
+    const was = screens.get(id), asks = question && plain([question.text, ...question.options].join(' '))
+    if (was && was.asks === asks) return was
+    const is = { ...(asks !== undefined && { asks }), at: new Date(now()).toISOString() }
     screens.set(id, is)
     return is
   }

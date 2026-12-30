@@ -47,6 +47,8 @@ const PAUSE_MS = 450
 /** And so long without a word after one, as far as the recognizer has listened: it tells about once a second, now a little sooner and now a
  *  little later. */
 const WORDLESS_MS = 900
+/** A microphone that they opened on LIVE and forgot, with no word in it. */
+const FORGOT_MS = 60_000
 /** A green tile thinks so long at most, and is at rest again. */
 const NEWS_MS = 10_000
 /** On LIVE they lead: Chief begins nothing at a Pro that shows it and was touched, or spoken to, so lately. */
@@ -444,6 +446,7 @@ export class ChiefPro {
   private speaking = false
   /** The agent on whose line the recording under way is, though that may be over by now. None: it is to Chief. */
   private saidTo: string | undefined
+  private forgotten: NodeJS.Timeout | undefined
   /** So many letters of the recording under way the Pro was told were made out. */
   private madeOut = 0
   /** How far the recognizer had listened as the last new word of it came, and that none came for a second after that was told. */
@@ -597,6 +600,14 @@ export class ChiefPro {
     return talk
   }
 
+  /** On LIVE they opened the microphone and forgot it. The Pro shuts it a minute after the last word, or after the last voice where it was told of none, and in
+   *  a loud room there is one all the time. Whoever makes out the words knows that there was none, and what was recorded is nothing. */
+  private forgets(): void {
+    if (this.port.talking() !== 'chief' || this.port.words()?.text !== '') return
+    void this.port.send({ t: 'chief.over' })
+    this.over('silence')
+  }
+
   /** It goes on at another Pro. */
   leaves(): void {
     if (!this.talk) return
@@ -660,6 +671,8 @@ export class ChiefPro {
     if (!this.talk || this.talk.to !== to) this.touched({ t: 'chief.control', op: 'talk', ...(to !== undefined && { to }) })
     this.goes('they', to).hasRecorded = true
     this.saidTo = to
+    clearTimeout(this.forgotten)
+    if (to !== undefined) this.forgotten = setTimeout(() => this.forgets(), FORGOT_MS).unref()
     this.paused = undefined
     this.drops()
     this.isShut = false
