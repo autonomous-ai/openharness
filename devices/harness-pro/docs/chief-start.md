@@ -65,7 +65,7 @@ Chief's own pick is made with what a person chose before: by their past calls be
 them ([training](../training/README.md)). That model, its training and its server stay with those who began it. The border is small. Please
 tell them before you change one of these:
 
-- `cli/src/chief/brain/own.ts` asks it as a decision opens, and `better.ts` takes its pick. Nobody waits for it: with no answer within five seconds
+- `cli/src/chief/decide/own.ts` asks it as a decision opens, and `better.ts` takes its pick. Nobody waits for it: with no answer within five seconds
   the pick by past calls (`recall.ts`) stands. It proposes, it never sends.
 - `decisions.jsonl` is what it learns from: the question, the options, the facts, what the agent proposed, what they chose and said, and what came
   of it (`Decision` in `cli/src/chief/types.ts`). A field that changes its meaning teaches it something wrong.

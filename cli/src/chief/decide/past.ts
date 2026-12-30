@@ -22,13 +22,13 @@ import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
 import type { Book } from '../shared/book.js'
 import { DECISION_KINDS, type Decision, type Log, type PastAnswer, type Reader, type Trace } from '../types.js'
-import type { Decisions } from './decisions.js'
-import { quoted } from './describe.js'
-import { prompt } from './prompts.js'
+import type { Decisions } from '../brain/decisions.js'
+import { quoted } from '../brain/describe.js'
+import { prompt } from '../brain/prompts.js'
 import { proposes } from './proposes.js'
-import { jsonIn, type LookAccess, LookFailed, reason } from './reason.js'
+import { jsonIn, type LookAccess, LookFailed, reason } from '../brain/reason.js'
 import { known } from './recall.js'
-import { asks } from './still.js'
+import { asks } from '../brain/still.js'
 
 /**
  * Which pass this is. Raise it when one went wrong, by taking what was not the person's or by reading it wrongly: at the next

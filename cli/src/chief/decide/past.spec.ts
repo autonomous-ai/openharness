@@ -9,10 +9,10 @@ import { FakeComputer, type FakeAgent } from '../listen/testing/fakeHarness.js'
 import { createReader } from '../listen/reader.js'
 import { Book } from '../shared/book.js'
 import type { Decision, Reader, Step, Trace } from '../types.js'
-import { openDecisions, type Decisions } from './decisions.js'
+import { openDecisions, type Decisions } from '../brain/decisions.js'
 import { AT_ONCE, ENOUGH, leaves, LOOKED_MOST, openPast, PASS, pastId, type Past } from './past.js'
-import { prompt } from './prompts.js'
-import { holdLooks, reason, underWay, type LookAccess } from './reason.js'
+import { prompt } from '../brain/prompts.js'
+import { holdLooks, reason, underWay, type LookAccess } from '../brain/reason.js'
 import { known, nearest } from './recall.js'
 
 /**

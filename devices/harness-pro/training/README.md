@@ -52,7 +52,7 @@ a tester's computer reaches it through ssh, `ssh -N -L 51840:127.0.0.1:51840 ser
 "http://127.0.0.1:51840"}` in their [key file](../docs/chief.md#trying-it). A question is asked once for each order of its
 options, all at once, and answered in 0.3 s (a 4090 at the other end of the tunnel). The first after a new adapter takes
 longer than the 5 s Chief gives it, and recalling's pick stands for that one. Nothing asked is kept or logged. Asked so, by
-Chief's own code (`cli/src/chief/brain/own.ts`), it chose as in the test before on 177 of 178 calls: all but that first one,
+Chief's own code (`cli/src/chief/decide/own.ts`), it chose as in the test before on 177 of 178 calls: all but that first one,
 which a start now asks itself.
 
 ## What the model is asked
@@ -114,7 +114,7 @@ right of 600; asked alone 308) recalling is ahead at every size:
 | Trained on them | 301 | 284 | 327 | 323 | 332 |
 
 Nothing has to be trained up to there, and 35 to 70 past calls give most of what more would. So recalling is what Chief does
-from the first day, and wherever a person's own model does not answer (`cli/src/chief/brain/recall.ts`; `test_recall.py` and
+from the first day, and wherever a person's own model does not answer (`cli/src/chief/decide/recall.ts`; `test_recall.py` and
 `recall.spec.ts` hold the two to the same words). `recall.py` measures it: Chief's own model on the relay, or with `--here`
 this computer's.
 

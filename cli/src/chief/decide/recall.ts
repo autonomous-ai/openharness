@@ -12,8 +12,8 @@
  * why: then Chief says that it also went by what they chose before.
  */
 import type { Decision } from '../types.js'
-import { prompt } from './prompts.js'
-import { chancesOf, LookFailed, reason, type LookAccess } from './reason.js'
+import { prompt } from '../brain/prompts.js'
+import { chancesOf, LookFailed, reason, type LookAccess } from '../brain/reason.js'
 
 const NEAREST = 16
 /** About 2,500 tokens. */

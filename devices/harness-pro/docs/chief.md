@@ -1031,11 +1031,11 @@ of one, and it is no past call to recall: `pick` is always the yes.
 
 **From the first day** Chief's pick is made with the person's own past calls beside the question: the 16 most like it, of
 the same kind first and then by the words they share, each with its options, what they chose and what they said
-(`brain/recall.ts`, about 2,500 tokens). Fewer than 16: all there are. On real calls that was what the person then chose 35
+(`decide/recall.ts`, about 2,500 tokens). Fewer than 16: all there are. On real calls that was what the person then chose 35
 times of 51, and the look's pick 24: 14 calls that only it had right, against 3 (p 0.01).
 
 - What the agent itself proposes is its first fact, before all others: it says more than any other (who goes by it alone has
-  513 of 678 calls of one person right, recalling 521). It is asked by itself (`brain/proposes.ts`): one word of the model, from the
+  513 of 678 calls of one person right, recalling 521). It is asked by itself (`decide/proposes.ts`): one word of the model, from the
   end of the agent's message, the question and the options, and one thought where that word is less than 60% sure.
 - It is asked for one letter, once for each order of the options and all at once; the mean of the logs is the pick, there within
   a second or two. Three thoughts, which took 20 to 60 seconds, were right as often (521 and 523 of 678). Its why is a call of its
@@ -1048,7 +1048,7 @@ times of 51, and the look's pick 24: 14 calls that only it had right, against 3 
   before.
 - Every decision they take is one more, through Chief or at a keyboard, on every computer of theirs.
 
-**Chief looks back, once** (`brain/past.ts`), as somebody new has no past calls, and their first weeks would be the look's
+**Chief looks back, once** (`decide/past.ts`), as somebody new has no past calls, and their first weeks would be the look's
 pick. In what their agents and they wrote in the 30 days before Chief first ran, on each of their computers, it finds where
 an agent ended its turn on something to settle and the person's own next words settled it. For everyone, with no switch.
 
@@ -1070,13 +1070,13 @@ an agent ended its turn on something to settle and the person's own next words s
 - A restart goes on where it was. A slow model, or one or a computer out of reach, is tried again every ten minutes; a
   computer that stays away for a month is left.
 - By the Chief that thinks. Where another computer's has done it, it is done.
-- When a pass went wrong, `PASS` in `brain/past.ts` is raised: at its next start Chief takes back all that the older one
+- When a pass went wrong, `PASS` in `decide/past.ts` is raised: at its next start Chief takes back all that the older one
   brought in, for every computer, and does it anew. What was brought in by hand stays.
 
 **A model of their own**, where there is one, picks before all others. On 678 calls of one person that nothing had been chosen by
 it was right 543 times, and recalling 521 (44 to 22, p 0.009).
 
-- Chief asks it (`brain/own.ts`) in the very words it was trained on: recalling's, with no past call. One letter back, once for
+- Chief asks it (`decide/own.ts`) in the very words it was trained on: recalling's, with no past call. One letter back, once for
   each order of the options, all at once; the mean of the logs is the pick. It has five seconds, and nobody waits for it. Not
   there, not trained yet (409), busy (503), slow or with no letter: recalling, as without one.
 - Its pick is `pick` as soon as it is there, and recalling's is kept beside it, so that each morning tells which of the two is

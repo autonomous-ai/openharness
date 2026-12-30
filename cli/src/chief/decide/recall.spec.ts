@@ -3,8 +3,8 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
-import { prompt } from './prompts.js'
-import type { LookAccess } from './reason.js'
+import { prompt } from '../brain/prompts.js'
+import type { LookAccess } from '../brain/reason.js'
 import { known, nearest, pickBeside, put } from './recall.js'
 
 /** Made by devices/harness-pro/training/test_recall.py, which says how: what was measured there is what is asked here. */

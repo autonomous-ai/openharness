@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
 import { ownPick, type OwnAccess } from './own.js'
-import { prompt } from './prompts.js'
+import { prompt } from '../brain/prompts.js'
 import { orders, put } from './recall.js'
 
 const FENCE: Pick<Decision, 'kind' | 't' | 'question' | 'options' | 'facts' | 'spoken' | 'proposed'> = {

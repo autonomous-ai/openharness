@@ -4,9 +4,9 @@
  * where the writer of the options had marked it as well, 291 marks of 2,634 were wrong. Under [SURE] one thought says it.
  */
 import type { Decision } from '../types.js'
-import { quoted } from './describe.js'
-import { prompt } from './prompts.js'
-import { chancesOf, LookFailed, reason, type LookAccess } from './reason.js'
+import { quoted } from '../brain/describe.js'
+import { prompt } from '../brain/prompts.js'
+import { chancesOf, LookFailed, reason, type LookAccess } from '../brain/reason.js'
 
 /** Its standing prompt, `prompts/think-proposes.md`. */
 export const PROPOSES_PROMPT = 'think-proposes'

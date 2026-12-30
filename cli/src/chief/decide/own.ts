@@ -8,7 +8,7 @@
  * no letter, recalling's pick stands.
  */
 import type { Decision, OwnAccess } from '../types.js'
-import { prompt } from './prompts.js'
+import { prompt } from '../brain/prompts.js'
 import { likeliest, PICK_PROMPT, put } from './recall.js'
 
 export type { OwnAccess }

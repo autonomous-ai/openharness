@@ -305,7 +305,7 @@ export interface Decision {
   about?: string
   /** The time today by which it has to be settled, ISO, where a message says one. Urgent only while its agent stands still. */
   due?: string
-  /** Which of [options] the agent itself proposes, -1 where it proposes none of them (brain/proposes.ts). Left out where nobody asked that. */
+  /** Which of [options] the agent itself proposes, -1 where it proposes none of them (decide/proposes.ts). Left out where nobody asked that. */
   proposed?: number
   /** Chief's own choice, written before the person answers: an index of [options]. */
   pick: number
@@ -315,7 +315,7 @@ export interface Decision {
   /** Why it would pick that, said when they ask what it would do: one sentence to them ("you"), 90 letters at most (brain/sound.ts). Empty where only
    *  their own model picked it: that gives no reason. */
   why: string
-  /** Which model picked: Chief's, or `own`, the one that learned from this person's calls (brain/own.ts). */
+  /** Which model picked: Chief's, or `own`, the one that learned from this person's calls (decide/own.ts). */
   by: string
   /** How sure their own model was of [pick], 0 to 1: only where that one picked. */
   sure?: number
@@ -325,7 +325,7 @@ export interface Decision {
    *  circles. 'think' for what Think opened itself, 'again' for what a second look brought, 'them' for what they put off and want asked again, 'idea' for one of Chief's own: those are not read anew.
    *  'back': read anew it was not theirs, and it was taken back; another look may bring it again. */
   brought?: string
-  /** How many of their own past calls were beside the question when [pick] was made (brain/recall.ts). None: the look's pick. */
+  /** How many of their own past calls were beside the question when [pick] was made (decide/recall.ts). None: the look's pick. */
   beside?: number
   /** The person's call: an index of [options], or null for an answer that is none of them. */
   call?: number | null
@@ -371,7 +371,7 @@ export interface ModelAccess {
   own?(): OwnAccess | undefined
 }
 
-/** The model of the person's own (brain/own.ts): its address, and a key of its own that opens this person's and no other. */
+/** The model of the person's own (decide/own.ts): its address, and a key of its own that opens this person's and no other. */
 export interface OwnAccess { url: string; key: string }
 
 /** Chief's voice (chief/model.ts `voiceAccess`). */

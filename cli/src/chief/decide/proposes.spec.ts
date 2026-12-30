@@ -1,9 +1,9 @@
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { prompt } from './prompts.js'
+import { prompt } from '../brain/prompts.js'
 import { proposes } from './proposes.js'
-import type { LookAccess } from './reason.js'
+import type { LookAccess } from '../brain/reason.js'
 
 const ASKED = { question: 'Paint the fence blue or white?', options: ['Blue', 'White'] }
 const SAID = 'The fence is sanded and dry. I would paint it white, as the gate is white already. Blue is here too, if you like that more. Shall I begin?'

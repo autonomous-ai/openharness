@@ -91,11 +91,11 @@ export class ChiefRelay {
   /** Whether the notes of a project bear out what is to be said of it, where Chief asks the model for that one word (brain/passing.ts): how
    *  likely it is a yes, 0 to 1. Without it the server has no such question, as before. */
   bears?: (sentence: string) => number | { status: number }
-  /** Which option the agent itself proposes, by its letter, where Chief asks the model for that one word (brain/proposes.ts). Without it the
+  /** Which option the agent itself proposes, by its letter, where Chief asks the model for that one word (decide/proposes.ts). Without it the
    *  server has no such question, as before. */
   proposes?: (question: string) => string
   /** Which of the options the person would choose, by what they chose before, where Chief asks the model for its letter once for each order of
-   *  them (brain/recall.ts). Without it the server has no such question, as before. */
+   *  them (decide/recall.ts). Without it the server has no such question, as before. */
   recalls?: (options: string[]) => string
   /** The words it was asked that of. */
   readonly judged: string[] = []

@@ -209,7 +209,7 @@ def known(question, past):
 def nearest(question, past, zone, count=16, letters=10_000):
     """The past calls most like it, the most like last: those of its kind before others, then by the words they share, where
     one that few have counts for more. As many as fit in `letters`, about 2,500 tokens: Chief's own pick is made with the
-    same ones (cli/src/chief/brain/recall.ts), and test_recall.py holds the two to each other."""
+    same ones (cli/src/chief/decide/recall.ts), and test_recall.py holds the two to each other."""
     held = {one.id: terms(one, zone) for one in past}
     common, mine = Counter(word for words in held.values() for word in words), terms(question, zone)
 
