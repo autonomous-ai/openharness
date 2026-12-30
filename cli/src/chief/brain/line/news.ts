@@ -70,8 +70,8 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
   const isForVoice = (agent: ChiefAgent): boolean => (agent.question?.options.length ?? 0) > 0 && !wantsLeave(agent)
   /** What it does now it does for them. */
   const isTheirs = (agent: ChiefAgent): boolean => calls.has(agent.id) && agent.person > 0 && agent.answered === agent.person
-  /** Which agents have a question before them that is open: the first of several. */
-  const waiting = (): Map<string, Decision> => { const all = new Map<string, Decision>(); for (const d of decisions()) if (isOpen(d) && !isIdea(d) && d.how === undefined && d.message > 0 && d.message < (all.get(d.agent)?.message ?? Infinity)) all.set(d.agent, d); return all }
+  /** Which agents have a question before them that is open: the first of several. Leave to run a command is a row of Chief's, and no word here gives it. */
+  const waiting = (): Map<string, Decision> => { const all = new Map<string, Decision>(); for (const d of decisions()) if (isOpen(d) && !isIdea(d) && !d.isAtKeyboard && d.how === undefined && d.message > 0 && d.message < (all.get(d.agent)?.message ?? Infinity)) all.set(d.agent, d); return all }
   const of = (id: string, waits = waiting()): New | undefined => {
     const own = undelivered.get(id), agent = reader.agent(id)
     if (own) return own
