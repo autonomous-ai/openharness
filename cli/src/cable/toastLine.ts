@@ -1,4 +1,5 @@
 import { hostDisplayName } from './hosts/hostDetect.js'
+import { HELD_LINES } from './paneDelivery.js'
 
 /** A toast's `{name}`: the agent's name, cut to this many characters and "…", so every line fits the Pro's notice (#5364):
  *  the largest cut at which every line, with this many of the Pro's widest glyph ("@") and the "..." it draws for "…",
@@ -40,6 +41,8 @@ export const TOAST_LINES = {
   model_failed: 'Could not change it.',
   // The device restarted while it recorded (#6430).
   voice_lost: 'Voice not sent. Say it again.',
+  // Typed, their Enter withheld (#6372): the words of a card's answer that ends the same.
+  withheld: HELD_LINES.withheld,
 } as const
 
 export type ToastKind = keyof typeof TOAST_LINES
