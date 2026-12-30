@@ -12,7 +12,7 @@ import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { everything, project, troubles } from '../going.js'
 import { afterYes, answersIt, asksAgain, asksBackground, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
-import { asksForIdea, asksWhose, declines, givesTo, IDEA_SAID, ideaView, takesIt } from '../initiative.js'
+import { asksForIdea, asksWhose, givesTo, IDEA_SAID, ideaView, saysOfIdea } from '../initiative.js'
 import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
 import { type Mention, mentioned, NAMED, named, namedIn, whichOf } from '../names.js'
@@ -305,10 +305,16 @@ export function openByCode(talk: Talking): ByCode {
     // An idea of Chief's own: nobody waits for it, so a no to it is told to nobody, and whoever they give it to has it.
     const idea = asked && isIdea(asked) && !turn.question && !turn.isBack && isAt(turn, asked) === 'said' && !turn.stands.offer && !turn.stands.crowd && !turn.stands.which && !turn.stands.again && !turn.stands.opens && !isQuestion(heard) && !isShaky(heard, turn.unsure) ? asked : undefined
     if (idea) {
-      const whom = givesTo(heard, talk.reader.agents()), isTaken = !whom && takesIt(heard), isDeclined = !whom && (declines(heard) || (beginsNo(heard) && !isOrder(afterYes(heard)) && !readsAsWish(afterYes(heard)) && !turnsYes(heard, afterYes(heard), idea)))
-      const gone = whom ? await talk.delivery.entrust(turn, idea.id, whom.agent) : isTaken || isDeclined ? await talk.delivery.choose(turn, isTaken ? idea.yes ?? 0 : idea.no ?? 1) : undefined
+      const whom = givesTo(heard, talk.reader.agents()), says = whom ? undefined : saysOfIdea(heard)
+      if (says === 'later') {
+        const now = talk.now(), until = enoughUntil(heard, now), isNamed = whenIn(heard, now) !== undefined || until - now > 2 * 60 * 60_000
+        talk.decisions.close(idea.id, 'later', { until: talk.iso(until) }, 'they want it another time')
+        talk.table = undefined
+        return did("Chief's own idea, and they want it another time: it is put off", () => talk.finish(turn, isNamed ? thenSaid(until, now, talk.tongue) : SAID.later[talk.tongue], { goesOn: true }))
+      }
+      const gone = whom ? await talk.delivery.entrust(turn, idea.id, whom.agent) : says ? await talk.delivery.choose(turn, says === 'yes' ? idea.yes ?? 0 : idea.no ?? 1) : undefined
       if (turn.asking) return await asks()
-      if (gone?.ok) return sentThen(turn, whom ? `Chief's own idea, and they give it to ${talk.nameOf(whom.agent)}` : isTaken ? "Chief's own idea, and they want it done" : "they want none of Chief's idea: it is closed, and nobody is told", turn.rest || undefined, did)
+      if (gone?.ok) return sentThen(turn, whom ? `Chief's own idea, and they give it to ${talk.nameOf(whom.agent)}` : says === 'yes' ? "Chief's own idea, and they want it done" : "they want none of Chief's idea: it is closed, and nobody is told", turn.rest || undefined, did)
       if (gone?.elsewhere) return did('they have answered it at another computer: nothing is sent', () => talk.finish(turn, SAID.elsewhere[talk.tongue]))
     }
     // "Any ideas?": the one that is open is put, or the next that was checked. With a question of an agent's before them it is what Chief thinks of that.

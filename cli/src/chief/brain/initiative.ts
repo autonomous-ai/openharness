@@ -3,11 +3,11 @@
  * waits. What a yes sends and to whom, what is a no to it, how Chief brings it, and what they say to have one.
  */
 import type { ChiefAgent, Decision } from '../types.js'
-import { isYesOrNo, plain, type Tongue, tongueOf } from './heard.js'
+import { isNo, isYes, isYesOrNo, plain, saysWhen, type Tongue, tongueOf } from './heard.js'
 import { bareWords } from './lead.js'
 import { inWords } from './picking.js'
 import { mentioned, NAMED } from './names.js'
-import { led } from './words.js'
+import { holdsBack, led } from './words.js'
 
 /** What thinks them up. */
 export interface Ideas {
@@ -31,22 +31,37 @@ const DECLINES = whole([
   '(?:no )?not (?:interested|needed|necessary|worth it|a good idea|for us|important)', '(?:no )?(?:bad idea|no need|never ?mind|forget (?:it|that|about it)|drop (?:it|that)|skip (?:it|that)|leave (?:it|that)(?: be| alone| as it is)?|pass|i d rather not|rather not|let it be|don t bother)', '(?:no )?i (?:don t|do not) (?:want|need|like) (?:it|that|this)', '(?:no )?(?:we|i) (?:don t|do not) need (?:it|that|this)',
   '(?:cái đó|cái này|việc đó|việc này|vụ đó|vụ này) (?:có rồi|làm rồi|xong rồi|không cần|khỏi|không quan trọng)', '(?:có|làm|xong|sửa) rồi', '(?:có |đang có )?(?:người|ai đó|\\p{L}+) (?:đang )?làm (?:rồi|cái đó rồi)', '(?:không|chưa) (?:cần|đáng|quan trọng|hay lắm|thích|ổn)(?: (?:đâu|lắm|thiết))*', 'thôi(?: (?:khỏi|bỏ|không cần|bỏ qua))?', 'khỏi(?: cần)?', 'bỏ (?:đi|qua)', 'kệ(?: đi| nó)?', 'để (?:đó|nguyên)', 'quên đi', 'dở',
 ])
-export const declines = (words: string): boolean => DECLINES.test(plain(words))
+const declines = (words: string): boolean => DECLINES.test(plain(words))
 /** They want it, in other words than a yes. */
 const TAKES_IT = whole(['(?:let s |lets )?(?:give it a (?:try|go|shot)|try (?:it|that)(?: out)?|make it (?:so|happen)|get (?:it|that|them) (?:done|going|started)|get (?:on|to) it)', '(?:that s |it s |is )?worth (?:a try|it|doing)', 'why not', '(?:thử|làm thử|triển|triển khai|chạy|quất|chơi|tiến hành|bắt đầu)(?: (?:đi|xem|luôn|thử|nhé))*', '(?:cho|để) (?:nó )?(?:làm|chạy)(?: (?:đi|luôn|thử))*'], true)
-export const takesIt = (words: string): boolean => TAKES_IT.test(plain(words))
+const takesIt = (words: string): boolean => TAKES_IT.test(plain(words))
 
-/** Whom they give it to: "give it to Docs instead", "let Docs do it", "giao cho Docs". Undefined where they name nobody, or more than one. [isAll]: that is all they say. */
+/** Whom they give it to: "give it to Docs instead", "let Docs do it", "giao cho Docs". Undefined where they name nobody, or more than one, or say more in that
+ *  breath: "tell Docs to do what we discussed" is an order of its own. [isAll]: that is all they say. */
 export function givesTo(words: string, agents: ChiefAgent[]): { agent: string; isAll: boolean } | undefined {
   const named = mentioned(agents, words).filter(({ score }) => score >= NAMED), ids = [...new Set(named.map(({ agent }) => agent.id))]
   if (ids.length !== 1) return undefined
-  const said = plain(words).replace(named[0]!.heard, 'x'), it = '(?:it|that|this|that one|this one)', cai = '(?:nó|cái đó|cái này|việc đó|việc này|vụ đó|vụ này)', head = led(['sounds', 'joins', 'calls', 'okays', 'yes', 'no', 'kind'], 'i d|i would|rather|better|maybe')
-  const ways = `(?:${[
-    `(?:give|hand|pass|assign|send|move) (?:${it} )?(?:over )?to (?:the )?x`, `(?:let|have|make|get|ask|tell) (?:the )?x (?:to )?(?:do|take|handle|look at|look into|fix|get on)(?: (?:care of|on))? ?(?:${it})?`, `(?:the )?x (?:can|could|should|shall|will|would|is to) (?:do|take|handle|look at|look into|fix)(?: (?:care of|on))? ?(?:${it})?`, `(?:with |to |by |ask |take |use )?(?:the )?x instead`, `(?:the )?x (?:is|s|would be) (?:better|the better one|the right one)(?: (?:for|at) ${it})?`,
-    `(?:giao|đưa|chuyển|gửi)(?: ${cai})? (?:cho|qua|sang) x`, `(?:để|cho|nhờ|bảo|kêu|nói) x (?:làm|lo|xử lý|coi|xem)(?: ${cai})?`, `x (?:làm|lo|xử lý)(?: ${cai})?(?: (?:đi|được|cũng được|thì hơn|hợp hơn))*`, `x (?:thì hơn|hợp hơn|tốt hơn)`,
-  ].join('|')})(?: (?:instead|please|then|better|thay|đi|nhé|nha|luôn|giúp|vậy|em|ạ|thì hơn|cũng được))*`
-  if (new RegExp(`^${head}${ways}$`, 'u').test(said)) return { agent: ids[0]!, isAll: true }
-  return new RegExp(`(?:^| )${ways}(?= |$)`, 'u').test(said) ? { agent: ids[0]!, isAll: false } : undefined
+  const it = '(?:it|that|this|that one|this one)', cai = '(?:nó|cái đó|cái này|việc đó|việc này|vụ đó|vụ này)', head = led(['sounds', 'joins', 'calls', 'okays', 'yes', 'no', 'kind'], 'i d|i would|rather|better|maybe')
+  const ways = new RegExp(`^${head}(?:${[
+    `(?:give|hand|pass|assign|send|move) (?:${it} )?(?:over )?to (?:the )?x`, `(?:let|have|make|get|ask|tell) (?:the )?x (?:to )?(?:do|take|handle|look at|look into|fix|get on)(?: care of)? ${it}`, `(?:let|have) (?:the )?x`, `(?:the )?x (?:can|could|should|shall|will|would|is to) (?:do|take|handle|look at|look into|fix)(?: care of)? ${it}`, `(?:with |to |by |ask |take |use )?(?:the )?x instead`, `(?:the )?x (?:is|s|would be) (?:better|the better one|the right one)(?: (?:for|at) ${it})?`,
+    `(?:giao|đưa|chuyển|gửi)(?: ${cai})? (?:cho|qua|sang) x`, `(?:để|cho|nhờ|bảo|kêu|nói) x (?:làm|lo|xử lý)(?: ${cai})?`, `x (?:làm|lo|xử lý)(?: ${cai})?`, `x (?:thì hơn|hợp hơn|tốt hơn)`,
+  ].join('|')})(?: (?:instead|please|then|better|thay|đi|nhé|nha|luôn|giúp|vậy|em|ạ|thì hơn|cũng được|được|hợp hơn))*$`, 'u')
+  const all = words.split(/[,.;!?…]+\s*/u).map((one) => plain(one).replace(named[0]!.heard, 'x')).filter(Boolean), at = all.findIndex((one) => ways.test(one))
+  return at < 0 ? undefined : { agent: ids[0]!, isAll: all.every((one, index) => index === at || isYesOrNo(one)) }
+}
+
+/** A reason against it, behind a no: "too expensive", "we have one", "nobody needs that". "No, the page order first" and "no, on Friday" have none. */
+const REASON = /^(?:(?:because|since|as|cause|vì|tại|bởi vì|do) )?(?:it|that|this|these|those|we|they|he|she|there|nobody|nothing|too|not|never|already|(?:nó|cái đó|cái này|việc đó|việc này|mình|họ|quá|tốn|có rồi|đang)|i (?:don t|do not|won t|like|think|know|have|had))(?= |$)/u
+/** What they say to it: to have it done, that they want none of it, or another time. Undefined where that is neither, and the model has to tell. */
+export function saysOfIdea(words: string): 'yes' | 'no' | 'later' | undefined {
+  const said = plain(words), [first = '', ...more] = words.split(/[,.;!?…–]+\s+/u), rest = more.join(', '), isLate = (some: string): boolean => holdsBack(plain(some)) || /(?:^| )(?:not (?:today|tonight|now|yet|right now|this (?:week|month|time)|before|until|till)|for (?:now|today)|(?:chưa|đừng) vội|để (?:sau|mai))(?= |$)/u.test(plain(some))
+  if (takesIt(words)) return 'yes'
+  if (declines(words)) return 'no'
+  if (isLate(words) || (isNo(first) && rest && isLate(rest)) || (saysWhen(words) && !isYes(first) && !/^(?:but )?(?:only|just|chỉ)(?= )/u.test(said))) return 'later'
+  if (isNo(words)) return 'no'
+  if (isNo(first) && rest && !isYes(rest) && !takesIt(rest) && (declines(rest) || REASON.test(plain(rest)))) return 'no'
+  // "Only for the shop" is a yes with its limit.
+  return /^(?:but )?(?:only|just|except|chỉ|trừ)(?= )(?! if you)/u.test(said) ? 'yes' : undefined
 }
 
 /** What [d]'s agent reads: the job, as the person would give it, and that the idea was Chief's. [heard]: what they said beside their yes, '' for nothing. */

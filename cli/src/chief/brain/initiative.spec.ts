@@ -4,7 +4,7 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
-import { asksForIdea, declines, givesTo, takesIt } from './initiative.js'
+import { asksForIdea, givesTo, saysOfIdea } from './initiative.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
@@ -240,9 +240,32 @@ describe('they ask for one', () => {
   })
 })
 
+// Read by eye out of 1,882 sentences said to an open idea (2026-12-30): "not today" had sent the job, "no, the page order first" had closed it for good, and
+// "tell Docs to do what we discussed" had given it to Docs.
+describe('what is neither a yes nor a no to it', () => {
+  it.each(['Not today.', 'Not tonight.', 'Not yet.', 'Not now.', 'After lunch.', 'After dinner.', 'Wait until Monday.', 'No, not today.', 'Not before breakfast.', 'Hold off.', "Let's leave it for now.", 'Chưa.', 'Chưa em.', 'Để mai.', 'Để sau nhé em.', 'Mai nhé.'])('"%s" puts it off: nothing goes, and it comes again', async (words) => {
+    const d = idea(); await put(d)
+    const said = await say(words)
+    expect(said).not.toBe('')
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], 'later'])
+  })
+  it.each(['No, the page order first.', 'No, on Friday.', 'No, green.', 'No, I meant Docs.', 'No, go ahead.', 'No, do it.', 'No, yes.', 'No, the other one.', 'No, make it ten seconds.', 'Only if you want to.', 'Maybe.', 'I am not sure.', 'Hmm.'])('"%s" sends nothing by code, and does not close it', async (words) => {
+    const d = idea(); await put(d)
+    mind = () => '<say></say>'
+    await say(words)
+    expect(sent()).toEqual([])
+    expect(decisions.get(d.id)!.how).not.toBe('said')
+  })
+  it.each(['Tell Docs to do what we discussed.', 'Tell Docs to do it like last time.', 'Tell Shop to do whatever.', 'Bảo Docs xem rồi báo anh biết.'])('"%s" is an order of its own, and not the job', async (words) => {
+    const d = idea(); await put(d)
+    mind = () => '<say></say>'
+    await say(words)
+    expect(sent().join()).not.toContain(ORDER)
+  })
+})
+
 it('knows them from what only sounds like it', () => {
-  for (const words of ['yes', 'no', 'how is Docs', 'the idea was good', 'leave the light on', 'I have an idea', 'we have two of those', 'somebody is at the door']) expect([asksForIdea(words), takesIt(words)], words).toEqual([false, false])
-  for (const words of ['yes', 'how is Docs', 'leave the light on', 'skip the second page', 'done with lunch', 'it is raining']) expect(declines(words), words).toBe(false)
-  for (const words of ['Docs is fine', 'how is Docs', 'yes', 'tell Docs to stop', 'Docs asked for it', 'give Docs a break', 'let Docs wait']) expect(givesTo(words, agents), words).toBeUndefined()
+  for (const words of ['how is Docs', 'the idea was good', 'leave the light on', 'I have an idea', 'we have two of those', 'somebody is at the door', 'skip the second page', 'done with lunch', 'it is raining', 'maybe', 'the green one']) expect([asksForIdea(words), saysOfIdea(words)], words).toEqual([false, undefined])
+  for (const words of ['Docs is fine', 'how is Docs', 'yes', 'tell Docs to stop', 'Docs asked for it', 'give Docs a break', 'let Docs wait', 'tell Docs to do the thing', 'only for the shop', 'yes, but only for the shop', 'it is for the shop']) expect(givesTo(words, agents), words).toBeUndefined()
   for (const words of ['any ideas?', 'Do you have an idea?', 'what would you suggest?', 'What should we do next?', 'so what should I do now?', 'any suggestions for today?', 'give me an idea', "what's your idea?", 'có ý gì hay không?', 'em có ý gì không', 'có ý tưởng gì mới không em?', 'mình nên làm gì tiếp?', 'làm gì tiếp theo?', 'đề xuất gì đi']) expect(asksForIdea(words), words).toBe(true)
 })

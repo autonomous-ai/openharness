@@ -5,7 +5,7 @@
  */
 import type { ChiefAgent, Decision, Devices, Reader, Trace } from '../types.js'
 import { isIdea, isOpen } from './check.js'
-import { declines, givesTo, ideaText, takesIt } from './initiative.js'
+import { givesTo, ideaText, saysOfIdea } from './initiative.js'
 import { goesAhead } from './choice.js'
 import type { Decisions } from './decisions.js'
 import { endsUnasked } from './ending.js'
@@ -257,13 +257,12 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
     || (isYesOrNo(turn.heard) && (turn.put?.option !== undefined || plain(turn.before).includes(plain(questionsIn(d.spoken) || d.spoken))))))
   /** An idea of Chief's own: a yes sends the job, whatever more they said with it. A no is told to nobody, and closes it. What is neither goes nowhere. */
   const ideaGoes = async (turn: Turn, d: Decision, picked: number | null, { said, words, why, same, isOver, to }: { said: string; words: string; why?: string; same?: Again[]; isOver?: true; to?: string }): Promise<Delivered> => {
-    // What it begins with, up to where they pause: "yes" of "yes, but only for the shop". "No problem, do it" begins with no no.
-    const [yes, none] = [d.yes ?? 0, d.no ?? 1], first = /^[^,.;!?…–-]+/u.exec(said)?.[0] ?? '', led = isYes(first) ? yes : isNo(first) || declines(said) ? none : undefined
-    // "Only for the shop" and "tomorrow" are a yes with its limit.
-    const call = isOver ? none : to !== undefined ? yes : picked ?? led ?? (takesIt(said) || saysWhen(said) || /^(?:but )?(?:only|just|except|chỉ|trừ)(?= )/u.test(plain(said)) ? yes : undefined), reason = why ? theirWords(turn.heard, why) : undefined
+    const [yes, none] = [d.yes ?? 0, d.no ?? 1], says = saysOfIdea(said), first = /^[^,.;!?…–]+/u.exec(said)?.[0] ?? ''
+    // "Yes, but only for the shop" is a yes, with all they said. "Not today" is neither.
+    const call = isOver ? none : to !== undefined ? yes : picked === none && says !== 'later' ? none : says === 'no' ? none : says === 'yes' || (says === undefined && (picked === yes || isYes(first))) ? yes : undefined, reason = why ? theirWords(turn.heard, why) : undefined
     if (call === undefined) {
       turn.onUnclear?.(d)
-      return no(`"${said}" is neither a yes nor a no to ${d.id}, which is your own idea. Nothing was sent. Answer what they said, or ask whether you shall have it done.`)
+      return no(`"${said}" is neither a yes nor a no to ${d.id}, which is your own idea. Nothing was sent. ${says === 'later' ? 'They want it another time: put it off.' : 'Answer what they said, or ask whether you shall have it done.'}`)
     }
     if (call !== yes) {
       decisions.called(d.id, { call, words: said, ...(reason && { reason }) })
