@@ -1,8 +1,10 @@
 /** Words of theirs that were held for a busy agent and never got there: they are asked once whether those go again. */
 import { errorKind } from '../../../lib/log.js'
 import type { Exchange, Stands } from '../brief.js'
+import { toldTo, type Again, type Turn } from '../deliver.js'
+import { plain } from '../heard.js'
 import type { Waits } from '../picking.js'
-import { lostSaid } from '../speech.js'
+import { arrivedSaid, lostSaid } from '../speech.js'
 import type { Talking } from './talking.js'
 
 export interface Lost {
@@ -13,12 +15,56 @@ export interface Lost {
   /** They want these no more, and nobody knows whether they went: whichever computer holds one drops it. */
   unwant(ids: string[]): void
   lostRows(): Waits[]
+  /** These never got there, of what they said at [at]: they are asked about it. */
+  loses(id: string, one: Again, at: number): void
+  /** Its agent took these, of what they said at [at]: the same words that never got there before are settled. */
+  took(sent: Turn['sent'], at: number): void
   /** Asks whether what never arrived goes again. Nothing is sent again by itself. */
   askAgain(ids: string[]): Promise<{ text: string; stands: Stands }>
 }
 
+/** "Don't tell Docs.", with nothing after it: they want it no more. */
+const NOT_TO = /^(?:(?:no|okay|ok|please|and|never ?mind|forget it|cancel that|à|ừ|thôi) )*(?:(?:don t|do not|no need to) (?:tell|ask|bother|send (?:it|that) to)|(?:đừng|khỏi|không cần) (?:nhắn|gửi|bảo|nói)(?: cho)?) (.+?)(?: (?:any ?more|then|now|please|nữa|nhé|đâu))*$/u
+/** Said alone, it is to the one thing that went last. */
+const NO_MORE = /^(?:never ?mind|forget it|cancel (?:it|that)|don t send (?:it|that)|thôi khỏi|đừng gửi nữa)(?: (?:please|then|thanks|thank you|nhé|nha))*$/u
+const pieces = (words: string): string[] => words.split(/[.!?;]+/u).map(plain).filter(Boolean)
+/** So many of what was taken are remembered: what is lost is asked about as soon as Chief may speak. */
+const TAKEN = 50
+const order = (text: string): string => plain(text.split('\n')[0]!).replace(/(?: please)+$/u, '')
+
 export function openLost(talk: Talking): Lost {
-  const lostRows = (): Waits[] => [...talk.lost].filter(([, one]) => !one.decision).map(([id, one]) => ({ id, topic: talk.nameOf(one.agent), agent: talk.nameOf(one.agent) }))
+  /** When what was lost had been said, and to whom: also of what is settled since. */
+  const since = new Map<string, { agent: string; at: number }>()
+  const taken: Array<{ agent: string; order: string; at: number }> = []
+  const took = (sent: Turn['sent'], at: number): void => {
+    for (const one of sent) if (one.ok && one.text) taken.push({ agent: one.agent, order: order(one.text), at })
+    taken.splice(0, taken.length - TAKEN)
+  }
+  const loses = (id: string, one: Again, at: number): void => {
+    // The same order said again, and refused again: one yes sends it once.
+    if (!one.decision) for (const [was, { agent, text, decision }] of [...talk.lost]) if (!decision && agent === one.agent && order(text) === order(one.text)) talk.lost.delete(was)
+    talk.lost.set(id, one); since.delete(id); since.set(id, { agent: one.agent, at })
+    if (since.size > TAKEN) since.delete(since.keys().next().value!)
+  }
+  /** An order has no question that closes: it is settled where that agent took the same since, or they took it back in so many words. In doubt they are
+   *  asked: that costs a "no", and a refusal that is never told costs the order. */
+  const isSettled = ([id, { agent, text }]: [string, Again]): boolean => taken.some((one) => one.agent === agent && one.order === order(text) && one.at >= (since.get(id)?.at ?? Infinity)) || talk.past.some(({ t, heard, said: told, sent }, i) => {
+    if (Date.parse(t) <= (since.get(id)?.at ?? Infinity)) return false
+    // They asked whether it got there, and were told: of the last one.
+    const isLast = ![...since.values()].some((one) => one.agent === agent && one.at > since.get(id)!.at && one.at < Date.parse(t))
+    if (isLast && (['en', 'vi'] as const).some((tongue) => told.includes(arrivedSaid({ who: [talk.nameOf(agent)], how: 'not' }, tongue)))) return true
+    // At another computer: the same order, read out of their words as it is where it is sent (deliver.ts).
+    const all = talk.reader.agents(), its = all.find((one) => one.id === agent)
+    if (its && sent?.length === 1 && sent[0]!.agent === agent && sent[0]!.ok && order(toldTo(its, heard, all) ?? '') === order(text)) return true
+    // "The logo is new. Don't tell Docs." is about the logo.
+    const said = pieces(heard), notTo = said.filter((one) => NOT_TO.exec(one)?.[1] === plain(talk.nameOf(agent)))
+    if (!sent?.length && notTo.length && said.every((one) => notTo.includes(one) || NO_MORE.test(one))) return true
+    return NO_MORE.test(plain(heard)) && talk.lost.size === 1 && !talk.past[i - 1]?.said.trim().endsWith('?')
+  })
+  const lostRows = (): Waits[] => {
+    for (const row of [...talk.lost]) if (!row[1].decision && isSettled(row)) talk.lost.delete(row[0])
+    return [...talk.lost].filter(([, one]) => !one.decision).map(([id, one]) => ({ id, topic: talk.nameOf(one.agent), agent: talk.nameOf(one.agent) }))
+  }
   /** Asks whether what never arrived goes again. Nothing is sent again by itself. */
   const askAgain = async (ids: string[]): Promise<{ text: string; stands: Stands }> => {
     const again = ids.map((id) => talk.lost.get(id)!)
@@ -40,7 +86,7 @@ export function openLost(talk: Talking): Lost {
     // An answer that is none of theirs any more: its question is open and asked again as itself, or gone. It never goes alone.
     if (one.decision !== undefined && !d) return talk.opening.changed()
     const key = d?.id ?? `lost:${id}`
-    talk.lost.set(key, { agent: agentId, text: one.text, ...(d && { decision: d.id }) })
+    loses(key, { agent: agentId, text: one.text, ...(d && { decision: d.id }) }, talk.now())
     talk.trace({ kind: 'sent', title: `${talk.nameOf(agentId)} never got what was held for it`, agent: agentId, ...(d && { decision: d.id }), code: ['it is not sent again by itself: they are asked'] })
     // In a talk, between two turns, it is said as it is known. Else Chief begins one with it.
     if (talk.isQuiet() || !talk.talking || talk.current || talk.speaking) return talk.opening.changed()
@@ -55,5 +101,5 @@ export function openLost(talk: Talking): Lost {
     talk.keep({ t: talk.iso(talk.now()), heard: '', said: talk.feelings.words(text), stands, began: [key] }, false)
   }
 
-  return { landed, forgo: (id) => write({ landed: { id, ok: false } }), unwant: (ids) => write({ unwanted: ids }), lostRows, askAgain }
+  return { loses, took, landed, forgo: (id) => write({ landed: { id, ok: false } }), unwant: (ids) => write({ unwanted: ids }), lostRows, askAgain }
 }

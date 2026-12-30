@@ -546,7 +546,8 @@ export function openByCode(talk: Talking): ByCode {
     const isTheirs = !(turn.isGuess || turn.isWhose || turn.spoken || turn.signal.aborted || (turn.forRoom && !turn.isDoubt)), whole = turn.whole ?? heard
     const isNew = isTheirs && turn.unsent === undefined, alone = isNew ? unsentBy(turn, whole) : [], part = isNew && !alone.length ? unsentFirst(turn, whole) : undefined
     // "Never mind, okay.": that is no yes to what its agent asks.
-    const isNoMore = part !== undefined && piecesOf(part.rest).every((one) => agrees_(one) || isYes(one) || isGladYes(one) || saysThanks(one)), unsent = isNoMore ? part.ids : alone, unsentBefore = isNoMore ? undefined : part
+    const isNoWork = (one: string): boolean => agrees_(one) || isYes(one) || isGladYes(one) || saysThanks(one)
+    const isNoMore = part !== undefined && piecesOf(part.rest).every(isNoWork), unsent = isNoMore ? part.ids : alone, unsentBefore = isNoMore ? undefined : part
     if (unsentBefore) {
       turn.early?.drop()
       turn.early = undefined
@@ -555,7 +556,7 @@ export function openByCode(talk: Talking): ByCode {
       turn.whole = whole
       turn.heard = unsentBefore.rest
       // What is left is the wish for quiet itself: nothing of theirs is undone.
-      if (turn.hush !== undefined && quietWish(turn.heard, talk.now())?.rest === '') turn.isOwed = false
+      if (turn.hush !== undefined && piecesOf(quietWish(turn.heard, talk.now())?.rest ?? turn.heard).every((one) => saysThanks(one) || (asked === undefined && isNoWork(one)))) turn.isOwed = false
       return await byCode(turn)
     }
     if (unsent.length) return did('they want no more of the order that waited behind a question: it goes nowhere, and the question waits on', async () => {
