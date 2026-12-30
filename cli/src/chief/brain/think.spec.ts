@@ -1719,6 +1719,16 @@ describe('by itself', () => {
       expect(made).toEqual([])
     })
 
+    it('keeps only the instruction that forbade the act even if the look quoted a whole message', async () => {
+      const did = 'I switched the gift cards on.'
+      const answer = { ...warning, forbidden_by: before[2], did }
+      const { turn, made } = open(kept({ shop: [before, [-135, 'agent', did]] }), {
+        looks: () => [answer, answer, no],
+      }, start)
+      await turn(-135)
+      expect(made[0].warning?.against).toBe(word)
+    })
+
     it('records a confirmed breach as news, never a choice after the time', async () => {
       const did = 'I switched the gift cards on.'
       const { turn, made } = open(kept({ shop: [before, [-182, 'agent', plan], [-135, 'agent', did]] }), {
