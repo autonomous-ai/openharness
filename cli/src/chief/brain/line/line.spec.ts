@@ -28,6 +28,8 @@ const has = (agent: ChiefAgent, text: string): void => { reader.write(agent, 'pe
 const calls = (agent: ChiefAgent, text: string): void => { new Book(dir).write('talk', { t: new Date().toISOString(), heard: text, said: '', to: agent.id }); line.shared(); vi.setSystemTime(Date.now() + 1); has(agent, text) }
 const writesTo = async (agent: ChiefAgent, text: string): Promise<void> => { reader.write(agent, 'agent', text); await pass() }
 const last = (): ChiefClip | undefined => devices.clips.at(-1)
+/** Its voice begins at the Pro. */
+const begins = async (clip = last()): Promise<void> => { await take({ speaks: { id: clip!.id, voice: 300, began: 400 } }) }
 /** They heard it to its end, and that is a turn as well. */
 const heard = async (clip = last()): Promise<void> => { await take({ said: { id: clip!.id, ok: true } }); await take({ over: 'end' }) }
 /** Which keys are green. */
@@ -355,6 +357,7 @@ describe('a press', () => {
     calls(docs, 'Write it.')
     await writesTo(docs, 'It is written.')
     await take({ touch: 'next', to: docs.id })
+    await begins()
     await pass(3_000)
     // As the cable tells it: the clip first, then the talk that ends with it, and then the touch that did both.
     await take({ said: { id: last()!.id, ok: false } })
@@ -364,11 +367,24 @@ describe('a press', () => {
     await pass(3_000)
     expect(devices.green.at(-1)).toEqual([])
   })
+  it.each([['another', () => site], ['the very tile, which is the microphone then', () => docs]])('on %s before its voice begins: they have heard nothing, and it is green still', async (_, pressed) => {
+    calls(docs, 'Write it.')
+    await writesTo(docs, 'It is written.')
+    await take({ touch: 'next', to: docs.id })
+    await pass(700)
+    await take({ said: { id: last()!.id, ok: false } })
+    await take({ over: 'tap' })
+    await take({ touch: 'talk', to: pressed().id })
+    await take({ over: 'tap' })
+    expect(devices.green.at(-1)).toEqual([docs.id])
+    expect(await hear(docs)).toBe('It is written.')
+  })
   it('on a stroke or a press that ends it, too; what the voice failed, or the cable, is still news', async () => {
     calls(docs, 'Write it.')
     await writesTo(docs, 'It is written.')
     for (const over of ['end', 'lost', 'elsewhere', 'silence'] as const) {
       await take({ touch: 'next', to: docs.id })
+      await begins()
       await take({ said: { id: last()!.id, ok: false } })
       await take({ over })
       expect(devices.green.at(-1)).toEqual([docs.id])
@@ -378,6 +394,7 @@ describe('a press', () => {
       expect(devices.green.at(-1)).toEqual([docs.id])
     }
     await take({ touch: 'next', to: docs.id })
+    await begins()
     await take({ said: { id: last()!.id, ok: false } })
     await take({ over: 'tap' })
     expect(devices.green.at(-1)).toEqual([])

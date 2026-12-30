@@ -86,7 +86,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   /** The turn that is on. */
   let on: Turn | undefined
   let press = 0, touchedAt = -Infinity, number = randomInt(2_000_000_000), green = '', isOver = false
-  const told = new Map<string, Told>(), asked = new Map<string, Asked>(), clips = new Map<number, { to: string; upTo?: string }>(), versions = new Map<string, { key: string; text: Promise<string> }>(), spoken = new Map<string, Tongue>()
+  const told = new Map<string, Told>(), asked = new Map<string, Asked>(), clips = new Map<number, { to: string; upTo?: string; hasBegun?: true }>(), versions = new Map<string, { key: string; text: Promise<string> }>(), spoken = new Map<string, Tongue>()
   /** What was not heard to its end. The cable tells that first, and right after it how the talk ended. */
   let stopped: { to: string; upTo?: string } | undefined
   /** A Pro that knows no lines: that agent answered a note, and what they say next goes to it. */
@@ -333,11 +333,16 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         if (!clip) return false
         clips.delete(line.said.id)
         if (line.said.ok && clip.upTo) news.heard(clip.to, clip.upTo)
-        stopped = line.said.ok ? undefined : clip
+        // One whose voice had not begun yet they have heard nothing of.
+        stopped = line.said.ok || !clip.hasBegun ? undefined : clip
         look()
         return true
       }
-      if ('speaks' in line) return clips.has(line.speaks.id)
+      if ('speaks' in line) {
+        const clip = clips.get(line.speaks.id)
+        if (clip) clip.hasBegun = true
+        return clip !== undefined
+      }
       if ('touch' in line) {
         noted = undefined
         // The light, or a row of DECISIONS: they are with Chief then.
