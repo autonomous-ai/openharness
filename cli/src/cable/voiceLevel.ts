@@ -68,6 +68,9 @@ export class VoiceLevel {
   private frameSquares = 0
   private frameSamples = 0
   private readonly frameRms: number[] = []
+  /** The loudest of the seconds that are whole, and where the first one begins that is not. */
+  private loudSoFar = 0
+  private loudFrom = 0
 
   constructor(rate: number) {
     this.block = Math.floor(rate / 100)
@@ -120,13 +123,14 @@ export class VoiceLevel {
     return frames * 20
   }
 
-  private room(): number { return [...this.frameRms].sort((a, b) => a - b)[Math.floor(ROOM_SHARE * this.frameRms.length)] ?? 0 }
+  // Both are asked for about once a second while somebody speaks to Chief: a typed array sorts its numbers with no call for each two.
+  private room(): number { return Float64Array.from(this.frameRms).sort()[Math.floor(ROOM_SHARE * this.frameRms.length)] ?? 0 }
 
   private loudest(): number {
-    let most = 0
-    for (let from = 0; from < this.frameRms.length; from += STEP_FRAMES) {
-      most = Math.max(most, this.frameRms.slice(from, from + SECOND_FRAMES).sort((a, b) => b - a)[LOUD_FRAMES - 1] ?? 0)
-    }
+    const loudIn = (from: number) => Float64Array.from(this.frameRms.slice(from, from + SECOND_FRAMES)).sort().at(-LOUD_FRAMES) ?? 0
+    for (; this.loudFrom + SECOND_FRAMES <= this.frameRms.length; this.loudFrom += STEP_FRAMES) this.loudSoFar = Math.max(this.loudSoFar, loudIn(this.loudFrom))
+    let most = this.loudSoFar
+    for (let from = this.loudFrom; from < this.frameRms.length; from += STEP_FRAMES) most = Math.max(most, loudIn(from))
     return most
   }
 

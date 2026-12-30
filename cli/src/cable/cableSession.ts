@@ -266,7 +266,7 @@ const CHIEF_RETRY_MS = 2_500
  *  of seven made-up voices nobody did, in a quiet room or an office, and in 567 that were cut off somebody did each time (2026-12-30). */
 const HUSH_MS = 350, CUT_OFF_MS = 60
 /** Some of what they said to Chief is not in these [words]: there is far more speech than they can take, or more of it behind the last one. */
-const isCutShort = (words: string, level: RecordingLevel, of: VoiceRecording): boolean => isTooFew(words, level.spoken) || (of.spokenAfter?.() ?? 0) > AFTER_WORDS_MS
+const isCutShort = (words: string, of: VoiceRecording): boolean => isTooFew(words, of.spokenFrom(0)) || (of.spokenAfter?.() ?? 0) > AFTER_WORDS_MS
 
 /** How long a stop waits, in all, for what is being written before the port closes: a dial that takes nothing must not hold
  *  it. At the 238 KB/s measured while a firmware image was sent (devices/harness-device/firmware/main/audio_capture.h:11) the
@@ -3155,10 +3155,9 @@ export class CableSession {
       words: () => {
         const words = this.voice?.chief ? this.voiceSegments?.soFar?.() : undefined
         if (!words?.text) return words
-        const level = this.voiceSegments!.level()
-        if (isLetter(words.text) && !level.heard) return { ...words, text: '' }
+        if (isLetter(words.text) && !this.voiceSegments!.level().heard) return { ...words, text: '' }
         // There is more in it than these: they are not all of it.
-        return words.isFinal && isCutShort(words.text, level, this.voiceSegments!) ? { ...words, isFinal: false } : words
+        return words.isFinal && isCutShort(words.text, this.voiceSegments!) ? { ...words, isFinal: false } : words
       },
       speaks: (wordMs) => this.voiceSegments?.speaks?.(wordMs) ?? false,
       loud: () => this.voiceSegments && loudnessOf(this.voiceSegments.level().loud),
@@ -3891,7 +3890,7 @@ export class CableSession {
     }
     this.voice = null
     /** [words] are not all of it, by how long they spoke. */
-    const isShort = (words: string | undefined) => !!words && !!segments && isCutShort(words, segments.level(), segments)
+    const isShort = (words: string | undefined) => !!words && !!segments && isCutShort(words, segments)
     /** They spoke on in the pause for which it was ended. */
     const isCutOff = () => turn?.pause !== undefined && (segments?.spokenFrom(turn.pause.atMs - HUSH_MS) ?? 0) > CUT_OFF_MS
     // Words that are known already are told now, but behind those of a note before it, and not where they are not all.

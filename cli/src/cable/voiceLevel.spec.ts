@@ -241,6 +241,17 @@ describe('VoiceLevel speech', () => {
 })
 
 describe('for how long somebody spoke', () => {
+  it('is the same whether it is asked for as it goes or once at the end', () => {
+    const clip = Buffer.concat([unspoken(700, 270), spoken('a sentence with pauses', { rms: 1_500, room: 270 }), spoken('two syllables', { rms: 3_300, room: 270 }), unspoken(900, 270)])
+    const asked = new VoiceLevel(16_000)
+    for (let at = 0; at < clip.length; at += 3_200) {
+      asked.add(clip.subarray(at, at + 3_200))
+      const once = new VoiceLevel(16_000)
+      once.add(clip.subarray(0, at + 3_200))
+      expect(asked.read()).toEqual(once.read())
+    }
+  })
+
   const spokenIn = (clip: Buffer, from = 0) => { const level = new VoiceLevel(16_000); level.add(clip); return level.spokenFrom(from) }
 
   it('is the words alone, whatever room and pauses are round them', () => {
