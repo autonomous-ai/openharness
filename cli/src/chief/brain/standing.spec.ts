@@ -846,3 +846,38 @@ describe('a yes with another thing than what was read back, where it cannot be t
   })
 })
 
+describe('an idea of Chief\'s own, that they change with their yes', () => {
+  it.each([
+    ['Yes, five seconds instead.', 'Make each reminder come within five seconds'], ['Yes, make it five seconds.', 'Make each reminder come within five seconds'], ['Yes, within five seconds.', 'Make each reminder come within five seconds'],
+    ['Yes, but under five seconds is fine.', 'Make each reminder come under five seconds'], ['Yes, but five seconds, not two.', 'Make each reminder come within five seconds, not two'],
+  ])('only the order it has become is asked back and goes: "%s"', async (words, want) => {
+    await put(IDEA())
+    expect([(await say(words)).toLowerCase(), sent()]).toEqual([`should i ask timer to ${want.toLowerCase()}?`, []])
+    await say('Yes.')
+    expect(sent()).toEqual([`Timer: ${want}.`])
+    // The old one stands nowhere in it, and it says no second time what they changed.
+    expect(devices.sends[0]!.text).not.toMatch(/within two|counts with it/)
+  })
+  it.each([
+    ['Ừ, năm giây thôi.', 'Cho mỗi lời nhắc đến trong vòng năm giây'], ['Ừ, đổi thành năm giây nhé.', 'Cho mỗi lời nhắc đến trong vòng năm giây'], ['Được, nhưng dưới năm giây là ổn rồi.', 'Cho mỗi lời nhắc đến dưới năm giây'],
+  ])('the same in Vietnamese: "%s"', async (words, want) => {
+    await put({ ...IDEA(), order: 'Cho mỗi lời nhắc đến trong vòng hai giây.', question: 'Cho Timer nhắc nhanh hơn nhé?', options: ['Ừ, làm đi', 'Thôi, để đó'], spoken: 'Lời nhắc tới trễ. Bảo Timer làm nhanh hơn nhé?' })
+    expect([(await say(words)).toLowerCase(), sent()]).toEqual([`bảo timer ${want.toLowerCase()}, đúng không?`, []])
+    await say('Ừ.')
+    expect(sent()).toEqual([`Timer: ${want}.`])
+    expect(devices.sends[0]!.text).not.toMatch(/hai giây|counts with it/)
+  })
+  it.each([['Yes, but only the morning ones.', 'only the morning ones'], ['Yes, but let it finish first.', 'let it finish first']])('a limit stands beside it as before: "%s"', async (words, limit) => {
+    await put(IDEA())
+    expect(await say(words)).toBe(`Should I ask Timer to make each reminder come within two seconds, but ${limit}?`)
+    await say('Yes.')
+    expect(devices.sends.map(({ text }) => text)).toEqual([expect.stringContaining(`Make each reminder come within two seconds.\n\nAnd this from me counts with it: ${limit}.`)])
+  })
+  it('and where it is not clear what it has become, nothing goes, nor with the next yes', async () => {
+    await put(IDEA())
+    expect(await say('Yes, I mean the loud ones from Bob.')).toMatch(/say the whole message again/)
+    await say('Yes.')
+    expect(sent()).toEqual([])
+  })
+})
+
