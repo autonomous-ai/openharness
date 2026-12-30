@@ -2311,6 +2311,13 @@ describe('a card\'s own need, for a dial that says needs', () => {
       expect(news(rig)).toEqual([[cid(1), 0]])
     })
 
+    it('ends none on a dial with a ✕ for it, and says it is such a caller\'s', () => {
+      const rig = twoCallers()
+      expect(rig.notices.tapped('a', cid(2), true)).toBe(true)
+      expect(rig.notices.tapped('a', 'ffffffff', true)).toBe(false)
+      expect(rig.ends).toEqual([])
+    })
+
     it('ends nothing by an id no card has or another agent\'s, the card shown least of all', () => {
       const rig = twoCallers()
       rig.notices.tapped('a', 'ffffffff')

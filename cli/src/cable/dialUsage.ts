@@ -61,6 +61,8 @@ export interface DialUsage {
    *  says, not by a clock (#6372); one the window delivered was handed over there, and has its 10 s. */
   wordsGiven(agentId: string): (fate: WordsFate) => void
   opened(agentId: string, end: DialOpenEnd): void
+  /** A tap on a card of an agent no list holds: nothing could open it, so it is no failed open, and of no app (#6459). */
+  openUnlisted(): void
   /** [byPerson]: its hook says the person, or the dial's words, started it; a turn whose source can't be told is not. */
   turnStarted(agentId: string, byPerson?: boolean): void
   /** A turn began in an agent of this computer, whoever began it, with a dial attached or none. */
@@ -659,6 +661,12 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
         words.fate = fate
         words.heard?.()
       }
+    },
+
+    openUnlisted() {
+      used()
+      add('dial_open_installation_days')
+      add('dial_open_unlisted')
     },
 
     turnStarted(agentId, byPerson = false) {

@@ -696,7 +696,7 @@ export interface CableHost {
    * is counted as no tap, and with no window starts no Desktop, and opens another app's not at all (the session rests
    * on it, as on the round dial's focus); never with a reason or a row.
    */
-  openAgent(agentId: string, reason?: OpenReason, rowId?: string, swipe?: boolean): void | Promise<void | 'superseded' | { ok: false; line: ToastLine }>
+  openAgent(agentId: string, reason?: OpenReason, rowId?: string, swipe?: boolean, clears?: boolean): void | Promise<void | 'superseded' | { ok: false; line: ToastLine }>
   readNotification?(agentId: string, readToken: string): void
   /** The dial asked for a fork of this agent — a second one with its history, opened in the window. */
   forkAgent(agentId: string): Promise<{ ok: true; agentId: string } | { ok: false; error: string; detail?: string }>
@@ -2445,7 +2445,10 @@ export class CableSession {
           // The dial is on its face now: one the dial cannot bring forward would only add a toast.
           if (this.lacks(agentId, 'f')) return
         }
-        const opening = swipe ? this.host.openAgent(agentId, undefined, undefined, true) : this.host.openAgent(agentId, reason, ...row)
+        const opening = swipe ? this.host.openAgent(agentId, undefined, undefined, true)
+          // Only the Pro and the Max have a ✕ on a row: a card their tap cannot open stays for it (#6459).
+          : row.length && !reason && this.swarmMembers ? this.host.openAgent(agentId, undefined, row[0], false, true)
+            : this.host.openAgent(agentId, reason, ...row)
         void Promise.resolve(opening).then((result) => {
           // A later tap or Pro swipe replaced this one before it acted: that one toasts or moves the face for itself.
           if (result === 'superseded') return

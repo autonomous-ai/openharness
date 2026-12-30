@@ -1954,10 +1954,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     failedRows: (needs) => [...failedLast].reverse().filter(([agentId, { opened }]) => !opened && !(needs && quotaEnds.has(agentId)))
       .map(([agentId, { text }]) => ({ agentId, text })),
     // A caller no list holds has no face on the dial to ask on, and with no session its next turn is never heard: kept,
-    // its card would stay pinned until the devices restart. The tap is that card's end, as its leaving would be. Only a
-    // card its notice found no list for (`who`): a router that has read no list yet, as while the fleet is unavailable,
-    // finds no machine for a Harness agent either, whose card waits for its agent to close it.
-    tappedUnlisted: (agentId, rowId) => part.call('notices', () => notices.tapped(agentId, rowId)),
+    // its card would stay pinned until the devices restart. The tap is that card's end, as its leaving would be, but on a
+    // dial whose ✕ ends it (#6459). Only a card its notice found no list for (`who`): a router that has read no list yet,
+    // as while the fleet is unavailable, finds no machine for a Harness agent either, whose card waits for its agent to
+    // close it.
+    tappedUnlisted: (agentId, rowId, clears) => {
+      let own = false
+      part.call('notices', () => { own = notices.tapped(agentId, rowId, clears) })
+      if (own) count((usage) => usage.openUnlisted())
+      return own
+    },
     // The notices and the waits are questions only the devices ask: what is unread replaces the dial's whole drawer,
     // which holds them too.
     noticeRows: () => {
@@ -2887,8 +2893,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // typed or any other words of the dial that reached it, or a Harness agent's next turn (`prompted`), and as its agent
   // leaves; a waiting or plain one leaves the dial then, kept for the same session to come back to (Ken, 2026-12-07;
   // docs/plans/2026-12-08-dial-needs-list-design.md; cable/notices.ts). A tap that opens it in its app keeps it, so the
-  // dial's face of that agent still asks; a tap on a caller no list holds opens nothing and ends it. It takes its own path
-  // to the dials, never `tell` or `showWaits`: it is the agent asking for the person, so it rings with a window open on its
+  // dial's face of that agent still asks; a tap on a caller no list holds opens nothing, and ends it but on a
+  // dial with a ✕. It takes its own path to the dials, never `tell` or `showWaits`: it is the agent asking for the person, so it rings with a window open on its
   // tab too, which holds an outside agent's turns (heldOnTab), and `showWaits` closes any question `shown` does not hold
   // (docs/plans/2026-11-16-dial-agent-notify-design.md, "Which agents it covers").
   /** Whose notice it is, read from what the devices hold, with no wait: the listener gives a connection 2 s. */
@@ -3573,10 +3579,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** The cards on the dials as drawer rows, newest first, as a card here is one. */
   const remoteDrawer = (): UnreadNotification[] => [...remoteFaces.values()].reverse()
     .map(({ agentId, machineId, line }) => ({ agentId, machineId, question: true, text: line }))
-  /** The computer a tapped card or row is on: its row's, or the one its agent's card shows on the dials. None for any other
-   *  tap, a pane agent of that computer with no card here among them, which opens as it did. */
+  /** The computer a tapped card or row is on: its row's, or with none named the one its agent's card shows on the dials, or
+   *  the row of an agent known here by an id of its own alone (RemoteNotices.agentOf, #6459). None for any other tap, a pane
+   *  agent of that computer with no card here among them, which opens as it did. */
   const remoteWhere = (agentId: string, rowId?: string): string | undefined => {
-    const held = rowId === undefined ? remoteFaces.get(agentId) : remoteHeld(rowId)
+    const held = rowId !== undefined ? remoteHeld(rowId) : remoteFaces.get(agentId)
+      ?? remote.remoteRows().find((row) => row.agentId === agentId && row.agent.id !== agentId)
     return held?.agentId === agentId ? machineName(held.machineId) : undefined
   }
   /** Who an agent outside a pane there is: no list here holds it. */
