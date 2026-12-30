@@ -6,7 +6,7 @@ import { isIdea } from '../check.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
 import { nameCue } from '../byName.js'
-import { afterYes, breaksOff, content, doubts, forbidden, isAllDoubted, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, stopsShort, tongueOf, wishesForWork, within, wrongTongue, type Choice, type Put } from '../heard.js'
+import { afterYes, breaksOff, content, doubts, forbidden, isAllDoubted, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, shares, stopsShort, tongueOf, wishesForWork, within, wrongTongue, type Choice, type Put } from '../heard.js'
 import { toldOf } from '../deliver.js'
 import { giveSaid, ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
@@ -16,11 +16,11 @@ import { CHANGE_MS, othersNamed, yesOrNoIn } from '../other.js'
 import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
-import { asksNow, yesSaid, yesTo, yesWords } from '../ownOffer.js'
-import { blindSaid, hasAll, isMore as saysMore, keyOf, limitToIdea, namesSaid, wholeSaid, type Second } from '../second.js'
+import { asksNow, asTold, yesSaid, yesTo, yesWords } from '../ownOffer.js'
+import { blindSaid, hasAll, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, wholeSaid, type Second } from '../second.js'
 import { ideaWith } from '../withChange.js'
 import { SessionFailed } from '../session.js'
-import { asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, tellAsked, tellSaid, whatSaid } from '../speech.js'
+import { asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid } from '../speech.js'
 import { unsaidOfIdea } from '../unsaid.js'
 import { BACK_LETTERS, heardFirst, inSay, type Talking, type Answering } from './talking.js'
 
@@ -46,6 +46,8 @@ export interface AsksBack {
   askWhole(turn: Answering, d?: Decision): Promise<void> | undefined
   /** What they said cannot be put to them: they are asked for all of it. */
   sayNotIn(turn: Answering, d?: Decision): Promise<void>
+  /** [text], what the model asks them back of their answer: their yes to it sends just that. Undefined: it asks for something else. */
+  askOwn(turn: Answering, d: Decision, text: string): Promise<void> | undefined
   askHeld(turn: Answering, order: { agents: string[]; words: string; decision?: string }, d?: Decision): Promise<void>
   /** What would end a whole project is said back first, with its name: it goes with their yes. */
   askEnding(turn: Answering, more: { agent: string; words: string; decision?: string }, heardBySession?: boolean): Promise<void>
@@ -190,6 +192,16 @@ export function openAsksBack(talk: Talking): AsksBack {
   const sayNotIn = (turn: Answering, d?: Decision): Promise<void> => {
     turn.code.push('what they said is not in what was put to them: they are asked for all of it, and no yes sends anything')
     return talk.finish(turn, SAID.notIn[talk.tongue], { ...(d && !isIdea(d) && { asks: d.id }) })
+  }
+  /** [text], what the model asks them back of their answer to [d]: their yes to it sends just that. Where it cannot go as it is, or leaves out what they said beside
+   *  their yes, their own words are said back. Undefined: it asks for something else. */
+  const askOwn = (turn: Answering, d: Decision, text: string): Promise<void> | undefined => {
+    const question = questionsIn(text), isLimited = turn.unclear !== undefined && limitsIt(turn.heard)
+    const isOwn = sentences(question).length === 1 && !hasAll(turn.before, question) && !hasAll(d.spoken, question) && !isItsQuestion(d, question) && !putIn(d, question) && !offersToAsk(question) && takesYes(question) && shares(question, `${turn.heard} ${wordsOf(d)}`)
+    if (!isOwn && !isLimited) return undefined
+    const words = isOwn ? asTold(question, talk.tongue) : undefined
+    turn.code.push(words === undefined ? 'what they said is said back in their own words: a yes sends that' : 'it asks them back in its own words: a yes sends just that')
+    return talk.finish(turn, words === undefined ? tellSaid(talk.whoHas(d.id), turn.heard, talk.tongue) : text, { offer: { agent: d.agent, words: words ?? turn.heard, decision: d.id, ...(words !== undefined && { isChiefs: true as const }) }, heardBySession: true })
   }
   /** Their yes was to a question that does not hold what would go: it is asked with that in it. */
   const askHeld = (turn: Answering, { agents, words, decision }: { agents: string[]; words: string; decision?: string }, d?: Decision): Promise<void> => {
@@ -360,5 +372,5 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   const isTwice = ({ stands: { offer: now }, refused: offer = now }: Answering, agent: string, words: string): boolean => offer?.agent === agent && (plain(offer.words) === plain(words) || !(isOrder(words) || ordersIt(words, [talk.nameOf(agent)]) || ordersIt(words, [])))
 
-  return { isTwice, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, askName, askNeeded, askWhether, inOwnWords, notSent }
+  return { isTwice, askOwn, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, askName, askNeeded, askWhether, inOwnWords, notSent }
 }

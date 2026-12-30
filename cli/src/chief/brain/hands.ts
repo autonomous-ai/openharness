@@ -4,6 +4,7 @@
  * times instead, "hold it until you have talked to her?" among them, by one who had just got rid of it (2026-12-29).
  */
 import { content, doubts, isOrder, isQuestion, isYesOrNo, understood, type Tongue } from './heard.js'
+import { asksEither } from './speech.js'
 import type { Decision } from '../types.js'
 
 /** What may stand before it. "I'll ask Mia" and "let me ask Mia" are no such thing: they do that themselves, and want time for it. */
@@ -96,7 +97,8 @@ const SPEAKS = /(?<!\p{L})(?:talk|speak|chat|ask|nói chuyện|trao đổi|hỏi
 export function handsTo(words: string, d: Pick<Decision, 'question' | 'options' | 'spoken' | 'topic' | 'facts' | 'why' | 'yes' | 'no'>, isOf: (name: string) => 'asker' | 'other' | undefined): { name?: string; isAsker?: boolean } | undefined {
   // Not clauses(): for that "talk to Mia" is about the talk.
   const all = words.normalize('NFC').replace(/[’`]/g, '\'').split(/[.!?;…]+(?=\s|$)|,\s+|\s[–-]\s/u).map((one) => one.trim()).filter((one) => /\p{L}/u.test(one))
-  if (!all.length || isQuestion(words) || doubts(words) || /\b(?:maybe|perhaps|might|don't|do not|not|never|didn't)\b|(?:^|\s)(?:đừng|không phải|có lẽ|chắc là|chưa)(?=\s)/iu.test(words)) return undefined
+  // "By region, or by city": they think aloud, and hand it to nobody.
+  if (!all.length || isQuestion(words) || doubts(words) || asksEither(words) || /\b(?:maybe|perhaps|might|don't|do not|not|never|didn't)\b|(?:^|\s)(?:đừng|không phải|có lẽ|chắc là|chưa)(?=\s)/iu.test(words)) return undefined
   const found = all.map((one) => handsIn(one) ?? VI.map((pattern) => pattern.exec(one)).flatMap((at) => (at ? [{ name: at[1]!.trim().replace(AFTER_VI, '') }] : []))[0])
   // One of them at least is of this. Another that names the same one may say more of it: "work with Mia on the release".
   const known = new Set(content(`${d.spoken} ${d.question} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')} ${d.why}`)), first = found.find((one, at) => one && isOfIt(all[at]!, one.name, known))

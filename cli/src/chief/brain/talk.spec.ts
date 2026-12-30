@@ -844,8 +844,8 @@ describe('a decision', () => {
     ["The personal trainer's page is done. Publish it?", 'Publish it?'], ['Everyone agreed on the colour. Print it?', 'Print it?'], ['The private room page is done. Publish it?', 'Publish it?'], ['The court booking page is done. Publish it?', 'Publish it?'], ["The children's menu is done. Print it?", 'Print it?'], ['Trang phụ kiện xong rồi. Đăng luôn nhé?', 'Đăng luôn nhé?'],
     ['Trang điều kiện xong rồi. Đăng luôn nhé?', 'Đăng luôn nhé?'], ['Bản đồ đại lộ xong rồi. In luôn nhé?', 'In luôn nhé?'],
   ])('and nothing that is no reason: "%s"', async (spoken, said) => {
-    open(site, 'Do it?', { spoken })
-    expect(await tap()).toMatchObject({ text: said })
+    open(site, 'Do it?', { spoken, topic: 'The old one' })
+    expect(await tap()).toMatchObject({ text: `The old one: ${said}` })
   })
 
   // "Cleaner is deleting the old pictures, so I'll tell it to leave the 2022 ones alone.": nothing went, nothing was asked, and they
