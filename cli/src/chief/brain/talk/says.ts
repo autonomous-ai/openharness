@@ -193,11 +193,12 @@ export function openSays(talk: Talking): Says {
   /** Gives a turn its answer, once: what became of what was sent, then [said]. [goesOn]: with the next of what they picked after it. */
   const finish = async (turn: Answering, said_: string, { heardBySession = false, view, goesOn, told: gone = [], isTold = false, ends, busy, quiet, ...stands }: { heardBySession?: boolean; view?: boolean; goesOn?: true; told?: string[]; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; quiet?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
+    const bare = stands.second === undefined ? ideaOf(turn, stands.offer) : undefined, back = bare && ideaBack(bare, turn.whole ?? turn.heard, talk.tongue, turn.put)
+    if (bare && back?.limit !== undefined) return talk.askOptions(turn, bare)
     turn.spoken = true
     if (talk.talking) talk.talking.hasAsked = turn.asksWhat
-    const bare = stands.second === undefined ? ideaOf(turn, stands.offer) : undefined
-    if (bare) {
-      const { offer: _, ...rest } = stands, back = ideaBack(bare, turn.whole ?? turn.heard, talk.tongue, turn.put)
+    if (bare && back) {
+      const { offer: _, ...rest } = stands
       turn.code.push("it is an idea of Chief's own, and no agent waits for their words: the idea itself is asked back")
       said_ = back.text
       stands = { ...rest, asks: bare.id, ...(back.option !== undefined && { put: { option: back.option, how: 'back' } }) }

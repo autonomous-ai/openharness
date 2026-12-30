@@ -174,9 +174,8 @@ const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIde
   }
   /** An idea of Chief's own, and words that are no clear yes and no clear no to it. */
   const askIdea = async (turn: Answering, d: Decision): Promise<void> => {
-    const heard = turn.whole ?? turn.heard, { text, option, rest = '' } = ideaBack(d, heard, talk.tongue, turn.put)
+    const { text, option, limit } = ideaBack(d, turn.whole ?? turn.heard, talk.tongue, turn.put)
     // What is asked back holds what they said beside their yes: "Do it, yes?" had lost it, and the next yes sent all.
-    const limit = option === (d.yes ?? 0) ? limitToIdea(heard, talk.reader.agents().map(({ name }) => name)) ?? (saysMore(rest) ? rest : undefined) : undefined
     if (limit !== undefined) return askLimited(turn, d, limit, turn.put?.to)
     turn.code.push("it is an idea of Chief's own: what they may have meant is asked back, and nothing is sent")
     await talk.finish(turn, text, { asks: d.id, heardBySession: true, ...(option !== undefined && { put: { option, how: 'back' } }) })

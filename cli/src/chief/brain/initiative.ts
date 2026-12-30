@@ -8,7 +8,7 @@ import { bareWords } from './lead.js'
 import { inWords } from './picking.js'
 import { mentioned, NAMED } from './names.js'
 import { hasNoTime, isWait } from './opening.js'
-import { limitOf } from './second.js'
+import { isMore, limitToIdea } from './second.js'
 import { backSaid, questionsIn } from './speech.js'
 import { dateIn, onlyDate, whenSaid } from './when.js'
 import { holdsBack, led } from './words.js'
@@ -160,7 +160,7 @@ export function saysToIdea(words: string, d: Pick<Decision, 'no'>, put?: Put): R
 
 /** What [d]'s agent reads: the job, as the person would give it, and that the idea was Chief's. [heard]: what they said beside their yes, '' for nothing. */
 export function ideaText(d: Pick<Decision, 'spoken' | 'order'>, heard: string): string {
-  const bare = bareWords(heard), more = bare && !isYesOrNo(bare) && !takesIt(bare) ? ` What I said aloud to Chief: "${heard.trim()}"` : '', limit = more ? limitOf(heard)?.replace(/^(?:but|nhưng)\s+/iu, '') : undefined
+  const bare = bareWords(heard), more = bare && !isYesOrNo(bare) && !takesIt(bare) ? ` What I said aloud to Chief: "${heard.trim()}"` : '', limit = more ? limitToIdea(heard, [''])?.replace(/^(?:but|nhưng)\s+/iu, '') : undefined
   return `${d.order}${limit ? `\n\nAnd this from me counts with it: ${limit}.` : ''}\n\nThat is Chief's idea, and I said yes to it: "${d.spoken}" I agreed to that${limit ? ', with what I added' : ''}, and to nothing beside it.${more}`
 }
 
@@ -186,9 +186,10 @@ export const ideaLater = (at: number, now: number, tongue: Tongue): string => {
 }
 /** To what is no clear yes and no clear no: "Do it, yes?" where it began as one, and else the idea's own question once more: also where "Leave it, yes?" was
  *  asked already, and got one more no. */
-export function ideaBack(d: Pick<Decision, 'spoken' | 'options' | 'yes' | 'no'>, words: string, tongue: Tongue, put?: Put): { text: string; option?: number; /** What they said behind their yes. */ rest?: string } {
+export function ideaBack(d: Pick<Decision, 'spoken' | 'options' | 'yes' | 'no'>, words: string, tongue: Tongue, put?: Put): { text: string; option?: number; /** What they said beside their yes. */ limit?: string } {
   const [first = ''] = words.split(/[,.;!?…–]+\s+|\s+(?=(?:but|nhưng|though)\s)/iu), option = isYes(first) || takesIt(first) || likesIdea(first) ? d.yes ?? 0 : isNo(first) ? d.no ?? 1 : undefined
-  return option === undefined || (option === (d.no ?? 1) && put?.option === option) ? { text: questionsIn(d.spoken) || d.spoken } : { text: backSaid(d.options[option]!, tongue), option, ...(option === (d.yes ?? 0) && { rest: words.slice(first.length).replace(/^[\s,.;:!?…–-]+|[\s.!…]+$/gu, '') }) }
+  const rest = words.slice(first.length).replace(/^[\s,.;:!?…–-]+|[\s.!…]+$/gu, ''), limit = option === (d.yes ?? 0) ? limitToIdea(words, ['']) ?? (isMore(rest) ? rest : undefined) : undefined
+  return option === undefined || (option === (d.no ?? 1) && put?.option === option) ? { text: questionsIn(d.spoken) || d.spoken } : { text: backSaid(d.options[option]!, tongue), option, ...(limit !== undefined && { limit }) }
 }
 /** "Docs could do it." */
 export const giveSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `[curious] Giao cho ${who} nhé?` : `[curious] Shall I give it to ${who}?`)

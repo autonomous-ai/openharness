@@ -372,7 +372,7 @@ describe('there is one door, and every sender goes through it', () => {
   it('what cannot be put into it is said not to be in it, and a yes to that sends nothing', async () => {
     const d = await ask('Delete the old list?', { kind: 'delete' }); await say('Yes.')
     eager = async () => { const turn = talk.turn(); if (turn) await delivery.decide(turn, { decision: d.id, option: 'Yes', words: turn.heard, clear: true }) }
-    expect(await say('The doubles are enough.')).toBe("That isn't in it yet. What should I say, all of it?")
+    expect(await say('The doubles are enough.')).toBe("That isn't in it yet. Say the whole thing again?")
     await say('Yes.')
     expect(sent()).toEqual([])
   })
