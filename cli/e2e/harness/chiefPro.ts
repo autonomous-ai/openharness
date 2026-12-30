@@ -151,6 +151,8 @@ export class ChiefPro {
 
   /** The versions it was updated to, in order, and why it refused others. */
   readonly updates: string[] = []
+  /** When the last of them was whole. */
+  updatedAt = 0
   readonly refusedUpdates: string[] = []
   private image: { version: string; size: number; sha256: string; parts: Buffer[]; held: number } | null = null
   /** How its flash takes an image: so long for each slice, and none after so many bytes, of which it says nothing: it gives up after ten
@@ -701,6 +703,7 @@ export class ChiefPro {
     }
     this.dial.send({ t: 'fw.done' })
     this.updates.push(image.version)
+    this.updatedAt = Date.now()
     // It starts again on the new image, which has Chief when its sources do.
     this.greeting.fw = image.version
     if (whole.includes('chief.say')) this.greeting.chief = PRO.chief

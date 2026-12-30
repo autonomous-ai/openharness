@@ -149,10 +149,14 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       // Chief has asked something of its own since: what was put to them before that gets no word.
       // Where they wanted time since, what comes is to what they wanted it for.
       const isOwn = !thingOf(last) && /once more\?$|shall i tell (?:agent )?\w+[^?]*\?$/i.test(last) && !/take your time/i.test(pro.heard[since - 1]?.text ?? '')
-      const thing = isIn && !isOwn ? thingOf(last) ?? pro.heard.slice(-6, since).map(({ text }) => thingOf(text)).findLast(Boolean) : undefined, meant = new Set<string>(AGENTS.filter((name) => new RegExp(`\\b${name}\\b`, 'i').test(`${last} ${words}`)))
+      // "I have no answer to that. Shall it tell them the date?": which date, that was said at some time in this talk. Without a question only a moment ago counts.
+      const began = pro.talks.at(-1)?.at ?? 0, talked = last.trim().endsWith('?') ? pro.heard.slice(0, since).filter((one) => one.began >= began) : pro.heard.slice(-6, since)
+      const thing = isIn && !isOwn ? thingOf(last) ?? talked.map(({ text }) => thingOf(text)).findLast(Boolean) : undefined, meant = new Set<string>(AGENTS.filter((name) => new RegExp(`\\b${name}\\b`, 'i').test(`${last} ${words}`)))
       // Only who is told something by its name is meant by a word that is one, or who has just got something, by Chief's own words.
       if (process.env.CHIEF_NAMES) for (const name of [...meant]) if (!new RegExp(`\\b(?:tell|ask) (?:agent )?${name}\\b`, 'i').test(`${last} ${words}`) && !new RegExp(`\\b(?:sent to|(?:it|that) is with) (?:agent )?${name}\\b`, 'i').test(last)) meant.delete(name)
       if (thing) meant.add(things.get(thing)!.agent)
+      // "They have your message now." "Test it first.": a few words right behind that are for the one that has it.
+      if (latest && SAYS_SENT.test(last) && !last.includes('?')) meant.add(latest)
       const latestThen = latest
       latest = got.at(-1)?.agent ?? latest
       if (kind === 'nothing' && got.length) amiss(`“${words}” went to ${got.map(({ agent }) => agent).join(', ')}`)

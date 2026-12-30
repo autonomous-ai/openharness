@@ -3,6 +3,8 @@
  * off, ours answers that very question, soon, and the next ones at once; after a minute the other is asked again. What they stop themselves says nothing of
  * it. What they decide goes all the same. The way in between is brain/door.ts. The world of chief.e2e.ts, with a clock that is moved on.
  */
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
 import { SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { ChiefRelay } from './harness/chiefRelay.js'
@@ -107,9 +109,21 @@ describe.skipIf(!REAL_CLAUDE)('The model of the talk is not ours', () => {
     expect(await world.given(site, 'Yes')).toMatch(/^Yes/)
   }, 90_000)
 
-  it('no key goes to it, though one stands in what was kept', () => {
+  // What was kept before the mask knew the form of a key still has it.
+  it('no key goes to it, though one stands in the notes that it answers from', async () => {
+    failure()
+    const key = 'sk-ant-api03-Zk3PqLw8Xv2Rt6Yb9Nc4Md7Hf1Jg5Ks0AaBbCcDdEeFfGgHhIiJjKkLlMmNnOoPpQq-RrSsTtAA'
+    await world.daemon.stop()
+    const now = new Date().toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).replace(',', '')
+    writeFileSync(join(world.folder, 'page.md'), `## Orders\n- The orders of each day are counted at the gate, and the key to them is ${key} for whoever asks (${now})\n`)
+    await world.daemon.start()
+    await world.reconnect()
+    await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 60_000, 50)
+    await sleep(2_000)
+    const { heard, n } = await ask(), sent = world.relay.sent.filter((one) => one.startsWith('POST /deepseek/') && one.includes('counted at the gate'))
+    expect(heard).toContain(`Theirs says ${n}.`)
+    expect(sent.length, 'the notes went to it').toBeGreaterThan(0)
+    expect(sent.filter((one) => one.includes(key.slice(13, 40)))).toEqual([])
     expect(world.pro.broken).toEqual([])
-    const sent = world.relay.sent.filter((one) => one.startsWith('POST /deepseek/'))
-    expect(sent.length).toBeGreaterThan(5)
-  })
+  }, 120_000)
 })
