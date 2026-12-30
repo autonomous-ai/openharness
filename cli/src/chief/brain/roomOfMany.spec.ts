@@ -118,6 +118,12 @@ describe('people beside the Pro', () => {
     expect(await say(words, -26)).not.toBe('')
     expect(devices.sends).toEqual([])
   })
+  it.each(['It is done.', 'never mind', 'forget it', 'xong rồi'])('"%s", and no verdict: it may be a colleague\'s, and closes no idea of Chief\'s', async (words) => {
+    await others(...CHAT); const row = await puts('poster'); Object.assign(row, { kind: 'idea', order: 'Print the poster.' })
+    await others('are you coming'); odds = undefined
+    expect(await say(words, -21)).not.toBe('')
+    expect([devices.sends, decisions.open().map(({ id }) => id)]).toEqual([[], [row.id]])
+  })
   it.each(['how was the soup', 'Can you hear me?', 'it is over there'])('"%s" between talks, and no verdict: silence', async (words) => {
     await others(...CHAT); later(10_000); odds = undefined
     expect(await say(words, -26)).toBe('')

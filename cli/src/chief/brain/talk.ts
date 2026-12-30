@@ -527,9 +527,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
      *  In a room of many no loudness tells the one beside the desk from them, nor what they say to a colleague
      *  (measured on made-up days, 2026-12-30). So whatever would go is said back while others are about; and all day what comes from far away, or
      *  has something in it that Chief had not spoken of: "Yes, until six." A yes to that is one that says no more, with nobody in between. */
-    const doubtsWhose = (isUnjudged = false): void => {
-      // In a place with people no word sends anything, whosever it is: it is read back once, for their tap.
-      if (isMany) return
+    const doubtsWhose = (isUnjudged = false, isAnybodys = false): void => {
+      // In a place with people no word sends anything, whosever it is: it is read back once, for their tap. But "later" and "never mind" send
+      // nothing, and would put off or close what waits: with nobody to say whose they are, they are asked about first.
+      if (isMany && !isAnybodys) return
       const isToThem = askedAfter !== undefined && askedAfter === talk.before && isYesOrNo(turn.heard), isFar = known.length > 0 && voice <= FAR
       // It was asked back: a doubt of a question, for which nothing is sent, says nothing of what comes after that.
       const { offer, crowd, again, later, leaves } = turn.stands, isBack = turn.put?.how === 'back' || [offer, crowd, again, later, leaves].some((one) => one !== undefined)
@@ -588,8 +589,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // No verdict in time, which is every third on a bad evening: in the middle of a talk they get an answer, as silence says that Chief is gone.
     // Between talks, while others talk, silence for what code can't tell either. In a room of many nothing goes on it.
     if (odds === undefined) {
-      if (room.said().length && !here.length && !isTold && !wasPassed && !turn.isSure) return isRooms()
-      if (isMany || isToAnother) doubtsWhose(true)
+      const isAnybodys = room.said().length > 0 && !isTold && !wasPassed && !turn.isSure
+      if (isAnybodys && !here.length) return isRooms()
+      if (isMany || isToAnother) doubtsWhose(true, isAnybodys)
       return true
     }
     // What code saw in it speaks for Chief, and more so where it reads as an answer or a known ask, is the first after Chief began or was
