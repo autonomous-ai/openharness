@@ -1332,6 +1332,24 @@ describe('the talk', () => {
     expect(devices.clips).toHaveLength(then)
   })
 
+  it.each([['before', 1], ['after', 10]] as const)('tapped shut at another computer %s a talk ended by itself here, and heard of late: Chief begins none for %d minutes', async (when, minutes) => {
+    const [phone] = await there('Phone prices')
+    const here = new Book(dir), other = new Book(folder('bbbbbbbb')), over = { t: '', heard: '', said: '', over: true, by: 'tap' }
+    const taps = (): void => { other.write('talk', { ...over, t: new Date().toISOString() }) }
+    if (when === 'before') { taps(); await pass(60_000) }
+    talk.line({ touch: 'next', decision: phone!.id }); await pass(50)
+    talk.line({ over: 'silence' })
+    if (when === 'after') { await pass(1_000); taps() }
+    other.readOn(); here.readOn(); const had = here.have(); here.take(other.after(had, 1e6).lines, had)
+    talk.shared()
+    const from = devices.clips.length
+    waits('Button edges'); talk.changed()
+    await pass((minutes - 1) * 60_000 + 30_000)
+    expect(devices.clips).toHaveLength(from)
+    await pass(2 * 60_000)
+    expect(devices.clips.length).toBeGreaterThan(from)
+  })
+
   it('goes on at another computer, or after Chief started again: a yes there is to what was asked here', async () => {
     const [phone, button] = await there('Phone prices', 'Button edges')
     talk.line({ touch: 'talk' })

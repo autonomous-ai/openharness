@@ -21,7 +21,7 @@ import { afterPutOff, asksOfItself, asksWhatsNew, busyUntil, enoughUntil, greetS
 import { couldDo } from '../could.js'
 import { answeredLately, CHANGE_MS, namesOther, othersNamed, yesOrNoIn } from '../other.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stuckSaid, wantsTopic } from '../picking.js'
-import { asksIfDone, order, orderForOne, sinceSaid, whetherDone } from '../plain.js'
+import { asksOwn, asksReady, order, orderForOne, sinceSaid, whetherDone } from '../plain.js'
 import { anotherSaid, arrivedSaid, asksThemAgain, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whichSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
@@ -54,8 +54,6 @@ function passes(heard: string): string | undefined {
 }
 /** An agent has an order of Chief's as the person's own words within this. */
 const TAKEN_MS = 60_000
-/** It names one, and asks something of it: "How is the bakery?", "And the bakery?". A name with its mark alone, "Docs?", says which. */
-const asksOf = ({ heard, whole = heard }: Answering): boolean => isQuestion(heard.replace(/[?\s]+$/u, '')) || /^(?:and|còn)\s.*\?\s*$|,\s*(?:is|was) (?:it|that)\s*\?\s*$/iu.test(whole)
 const AFTER_NO = /^\s*(?:no|nope|nah|không|thôi)\s*[,.!–-]\s*(?=\S)/iu
 
 export interface ByCode {
@@ -641,7 +639,7 @@ export function openByCode(talk: Talking): ByCode {
       if ((await talk.delivery.tell(turn, { agents, message, words: heard, isSure: true })).ok) return did(`they said yes to all ${agents.length}: it goes to each`, () => talk.finish(turn, ''))
     } else if (crowd && (isNo(heard) || NONE.test(plain(heard)))) return did('they do not want it sent to all of them', () => aside(SAID.okay[talk.tongue]))
     // "How is the bakery?" names one of them too, and is no answer: "Stop." went to it (2026-12-30). "The bakery one?", with its mark alone, is.
-    const { which } = turn.stands, theOne = which && !asksOf(turn) ? whichOf(talk.reader.agents(), which.agents, heard) : undefined
+    const { which } = turn.stands, theOne = which && !asksOwn(turn.whole ?? heard) ? whichOf(talk.reader.agents(), which.agents, heard) : undefined
     if (which && theOne) {
       turn.earlier = which.words
       turn.isOffered = true
@@ -649,7 +647,7 @@ export function openByCode(talk: Talking): ByCode {
       if (given.ok) return sentThen(turn, 'they say which of those they mean: it goes to that one, in their own words', which.besides, did)
     } else if (which && (isNo(heard) || NONE.test(plain(heard)) || beginsNo(heard))) return did('they want it told to none of them', () => aside(SAID.okay[talk.tongue]))
     // Whose work they meant. A name says only that, and is no order, whatever they had been asked back about before.
-    const { whose } = turn.stands, meant = whose && !asksOf(turn) && (whichOf(talk.reader.agents(), whose.agents, heard) ?? whichOf(talk.reader.agents(), talk.reader.agents().map(({ id }) => id), heard.replace(AFTER_NO, '')))
+    const { whose } = turn.stands, meant = whose && !asksOwn(turn.whole ?? heard) && (whichOf(talk.reader.agents(), whose.agents, heard) ?? whichOf(talk.reader.agents(), talk.reader.agents().map(({ id }) => id), heard.replace(AFTER_NO, '')))
     if (whose && meant) {
       Object.assign(turn, { heard: whose.words, whole: heard, before: '', stands: {}, earlier: undefined, acting: false, maybe: false, means: meant === 'each' ? whose.agents : [meant] })
       turn.code.push('they say whose work they had asked about: that is answered')
@@ -865,7 +863,7 @@ export function openByCode(talk: Talking): ByCode {
       return { who: talk.nameOf(id), state: talk.reader.agent(id)?.state ?? 'gone', ...(last && { sent: { ok: last.ok, held: last.held } }), ...(wrote && { wrote }) }
     })), talk.tongue, isDid))
     // "Is it ready?": first of all whose work that is. With a decision before them it is of that, and the model has all that is known of it.
-    const isMany = turn.means ? 'many' : asksIfDone(heard)
+    const isMany = turn.means ? 'many' : asksReady(heard)
     if (isMany && asked) return false
     const whom = turn.means ?? (isMany ? whoseWork(talk.reader.agents(), { about: turn.about ?? [], sent: gone, now: talk.now() }) : [])
     if (whom.length > 1 && isMany === 'one') return did('they ask whether it is ready, and it could be the work of each of these: they are asked whose', () => talk.finish(turn, whichSaid(whom.map(talk.nameOf), talk.tongue), { whose: { agents: whom, words: heard } }))

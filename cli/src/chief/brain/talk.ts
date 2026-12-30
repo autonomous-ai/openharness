@@ -25,7 +25,8 @@ import { handsTo } from './hands.js'
 import { asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, type Tongue, tongueOf, usualTongue, wantsMore, wantsQuiet } from './heard.js'
 import { bareWords, callsChief, callsEm } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
-import { EXACT, handles, mentioned, NAMED, named, namedIn } from './names.js'
+import { EXACT, handles, mentioned, NAMED, named, namedIn, whichOf } from './names.js'
+import { asksOwn } from './plain.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
 import { isBusy, isNear, newsAndSaid, openingSaid, openOpening, restMs, wantsIt } from './opening.js'
 import { wantsTopic } from './picking.js'
@@ -277,6 +278,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const names = mentioned(talk.reader.agents(), heard).map((one) => one.heard)
     return { acting, maybe: ((names.length > 0 || wantsTopic(talk.waits(), heard) !== undefined) && ordersIt(heard, names)) || talk.saidOfOne(heard, asked) !== undefined }
   }
+  /** Asked back after [last], they ask something of their own: of what has a "?" only a name is an answer, "Docs?". Where nothing but the agent
+   *  was missing, whatever is for Chief to do is that too: "check on the bakery". */
+  const isOwnAsk = (heard: string, last: Exchange | undefined): boolean => {
+    const agents = talk.reader.agents()
+    return asksOwn(heard) || (isQuestion(heard) && whichOf(agents, agents.map(({ id }) => id), heard) === undefined) || (last?.stands?.which !== undefined && isForChief(heard))
+  }
   /** Their order that Chief asked back about, when these words answer that. */
   const unfinished = (): string | undefined => {
     const said: string[] = []
@@ -288,8 +295,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (!one.heard || one.sent?.length || !one.said.includes('?') || asksWhole(one.said) || from - at > ORDER_MS) return undefined
       said.unshift(one.heard)
       if (isOrder(one.heard)) return said.join(' … ')
-      // They asked something of their own meanwhile, and Chief's "?" since is about that: "Want to see it?" "Yes." sent the "Stop." (2026-12-30).
-      if (isQuestion(one.heard)) return undefined
+      // Chief's "?" since is about that: "Want to see it?" "Yes." sent the "Stop." (2026-12-30).
+      if (isOwnAsk(one.heard, talk.past[talk.past.indexOf(one) - 1])) return undefined
       from = at
     }
     return undefined
@@ -461,7 +468,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (isSince && talk.table) talk.askedLast = { id: talk.table.id, at: talk.now() }
     const last = isSince ? undefined : talk.recent(), asked = isSince ? undefined : talk.onTable()
     // A new order, or a question, leaves the one before it.
-    const earlier = isOrder(heard) || isQuestion(heard) ? undefined : unfinished()
+    const earlier = isOrder(heard) || isQuestion(heard) || isOwnAsk(whole ?? heard, talk.past.at(-1)) ? undefined : unfinished()
     const own = last?.text.endsWith('?') && last.asks !== asked?.id ? questionsIn(last.text) : undefined
     const isFresh = talk.talking?.isFresh === true, isCalled = callsChief(heard, whole), isToEm = callsEm(heard, whole), looks = isChiefs(whole ?? heard, room.hasChief()) ? ANOTHER_CHIEF : looksLike(heard, asked, earlier)
     const tongueWas = talk.tongue, stood = { before: talk.before, table: talk.table }

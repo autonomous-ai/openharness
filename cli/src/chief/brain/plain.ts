@@ -6,7 +6,7 @@
  * a sentence, a condition that only they can know, a thought, what they told already or do not want told.
  */
 import type { ChiefAgent, ChiefState } from '../types.js'
-import { content, plain, saysBye, saysThanks, tongueOf, type Tongue } from './heard.js'
+import { content, isQuestion, plain, saysBye, saysThanks, tongueOf, type Tongue } from './heard.js'
 import { mentioned, NAMED, named, namesOf, SURE } from './names.js'
 import { arrivedSaid, sayable, sentences } from './speech.js'
 
@@ -296,11 +296,17 @@ const bareAsk = (said: string, it: string): string => said.trim().replace(/(?:^|
   .replace(/^(?:(?:and|so|ok|okay|hey|chief|well|but|then|vậy|thế|à|ờ|rồi|chief ơi|em ơi) )+/u, '').replace(/(?: (?:em|vậy|thế|nhỉ|ạ|chief|please|do you know))+$/u, '')
 
 /** "Is it ready?", "xong chưa?": whether something is done, and nothing says what. 'many': "are they done?". */
-export function asksIfDone(heard: string): 'one' | 'many' | undefined {
+export function asksReady(heard: string): 'one' | 'many' | undefined {
   const one = bareAsk(unshort(heard), 'it').replace(/^(is|was|has|did) (?:this|that)(?: one| thing)?(?= )/u, '$1 it').replace(/^(?:cái|việc|vụ|chuyện) (?:đó|này|kia|ấy)(?= )/u, 'nó'), did = DID_IT.exec(one)?.groups
   if (!did || !DONE.test(did.en ?? did.vi ?? did.no ?? 'done')) return undefined
   return /(?:^| )(?:they|them|all|tụi nó|bọn nó)(?= |$)/u.test(one) ? 'many' : 'one'
 }
+
+const ASKS_TO_HEAR = new RegExp(`^(?:(?:and|so|ok|okay|hey|chief|well|but|please|can you|vậy|thế|à|ờ|rồi) )*(?:(?:tell|show|read|remind|let|update) (?:me|us)|(?:i|we) (?:want|need|d like|would like|wanna) (?:to )?(?:know|hear|see)|cho (?:tôi|anh|em|chị|mình) (?:biết|xem|nghe))(?= |$)|(?:^| )(?:status|news|tình hình)$`, 'u')
+const AND_THAT = /^(?:(?:ok|okay|well|oh|thế|vậy|à|ờ|ừ|rồi)[\s,]+)*(?:(?:and|but|so)\s.*\?\s*$|còn\s)|,\s*(?:is|was) (?:it|that)\s*\?\s*$/iu
+/** They ask something of their own, and answer nothing that Chief had asked back: "How is the bakery?", "And the bakery?", "Tell me about the bakery",
+ *  "done yet". A name with its mark alone, "Docs?", says which. */
+export const asksOwn = (heard: string): boolean => isQuestion(heard.replace(/[?\s]+$/u, '')) || asksReady(heard) !== undefined || ASKS_TO_HEAR.test(plain(heard)) || AND_THAT.test(heard)
 
 /** The agents whose doing they ask about: whether they have it, answered it or did it. Those they name, or else those that the
  *  last of [sent] went to. Nothing: they ask something else, or of something else than what was sent. */

@@ -633,12 +633,15 @@ describe('how fast it is, whose voice it has, and what is new on the Pro', () =>
     await puts('Use the new voice for the film?')
     for (const words of [...LOOSE.slice(0, 4), 'Do you have another voice?', 'Can I pick another voice?', 'How many voices do you have?']) expect(await say(words), words).not.toBe(VOICE)
     expect(await say('Whose voice do you have?')).toBe(VOICE)
+    await puts('Keep the narrator of the film?')
+    expect(await say('Can I pick another voice?')).not.toBe(VOICE)
+    expect(await say('Whose voice do you have?')).toBe(VOICE)
     // What it has just said of its own has the word as well.
     expect(await say('Which voice is that?')).toBe(VOICE)
   })
   it('is so: the voice that both ways ask for is Will', () => { expect(VOICE_ID).toContain('/bIHbv24MWmeRgasZH58o/') })
   it.each([
-    'How fast is the shop?', 'How fast does the page answer?', 'How long does the build take?', 'Why is Site so slow?', 'Why are you?', 'Why are you so sure?', 'Em mất bao lâu?', 'Why did it take so long?', 'How long will it take?', 'How fast can you get it done?', 'How fast can Site answer?', 'Which voice does the film have?', 'Which voice did Docs pick?', 'tell Site to change its voice', 'Is the voice ready?',
+    'How fast is the shop?', 'How fast does the page answer?', 'How long does the build take?', 'Why is Site so slow?', 'Why are you?', 'Why are you so sure?', 'Em mất bao lâu?', 'Why did it take so long?', 'How long will it take?', 'How fast can you get it done?', 'How fast can Site answer?', 'Which voice does the film have?', 'Which voice did Docs pick?', 'Can we use another voice?', 'tell Site to change its voice', 'Is the voice ready?',
     "What's new on the Pro page?", "What's new with our Pro?", 'What changed in our Pro?', "What's new in my shop?", 'What is my Pro?', 'Tell me about my Pro.', 'What did my Pro cost?', 'Site trả lời nhanh không?', 'Sao Site chậm vậy?', 'Giọng của phim là giọng ai?',
   ])('and "%s" is none of these', async (words) => {
     talk.line({ touch: 'talk' }); await pass(50)

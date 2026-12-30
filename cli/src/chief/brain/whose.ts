@@ -1,5 +1,5 @@
 /**
- * Whose work "is it ready?" is about, where they name nobody (`asksIfDone`, plain.ts): of the one that was just spoken of, else of what they
+ * Whose work "is it ready?" is about, where they name nobody (`asksReady`, plain.ts): of the one that was just spoken of, else of what they
  * asked an agent for in the last hour, themselves or through Chief. Where that is several, code asks which, and no model picks one.
  */
 import type { ChiefAgent } from '../types.js'

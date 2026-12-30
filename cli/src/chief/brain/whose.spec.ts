@@ -6,7 +6,8 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
-import { asksIfDone } from './plain.js'
+import { tongueOf } from './heard.js'
+import { asksReady } from './plain.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
@@ -18,7 +19,7 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, 
 let up = UP
 let site: ChiefAgent, docs: ChiefAgent, shop: ChiefAgent
 const start = async (): Promise<void> => {
-  const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); return { text: `<say>[calm] ${text.includes('Answer in Vietnamese') ? UP_VI : up}</say>`, tokens: 1 } }, close: async () => {} }
+  const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); return { text: `<say>[calm] ${text.includes('Answer in Vietnamese') ? up === UP ? UP_VI : 'Nó lên rồi. Muốn xem không?' : up}</say>`, tokens: 1 } }, close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {} })
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -160,13 +161,20 @@ describe('"Is it ready?" with nobody named', () => {
   })
 })
 
+/** None has the form of a question. */
+const ASKS = ['Okay, and the bakery?', 'So the bakery?', 'But the bakery?', 'còn bakery', 'Tell me how the bakery is.', 'Tell me about the bakery.', 'Show me the bakery.', 'Check on the bakery.', 'I want to know how the bakery is doing.', 'the bakery status', 'the bakery running?', 'cho anh nghe về bakery', 'làm xong chưa em', 'done yet']
 describe('"Which one?" to an order for one of two that are called the same', () => {
   beforeEach(() => { for (const at of ['shop', 'bakery']) reader.add('web', { id: `web-${at}-0000`, folder: `/w/${at}` }) })
-  it.each(['How is the bakery?', 'How is the web in the bakery?', 'What is the bakery one?', 'Is it the bakery?', 'Web bakery sao rồi?', 'Bakery xong chưa?', 'And the bakery?', 'Còn bakery?', 'the bakery one, is it?'])('"%s" is no answer to it: the order goes to nobody', async (words) => {
+  it.each(['How is the bakery?', 'How is the web in the bakery?', 'What is the bakery one?', 'Is it the bakery?', 'Web bakery sao rồi?', 'Bakery xong chưa?', 'And the bakery?', 'Còn bakery?', 'the bakery one, is it?', ...ASKS])('"%s" is no answer to it: the order goes to nobody', async (words) => {
     await taps()
-    expect(await say('tell web to stop')).toBe('Which one, web in shop or web in bakery?')
+    // In their language: another than they talk in is somebody else's in the room.
+    if (tongueOf(words, 'en') === 'vi') expect(await say('bảo web dừng lại')).toBe('Web in shop hay web in bakery?')
+    else expect(await say('tell web to stop')).toBe('Which one, web in shop or web in bakery?')
+    up = 'It is up. Want to see it?'
     await say(words)
-    expect(devices.sends).toEqual([])
+    // Nor is the model told that these words, or a yes after them, make that order whole.
+    await say(tongueOf(words, 'en') === 'vi' ? 'Ừ.' : 'Yes.')
+    expect([devices.sends, asked.filter((text) => text.includes('about this order of theirs'))]).toEqual([[], []])
   })
   it.each(['Yes.', 'Okay.', 'bakery', 'Do it.'])('and after such a question the order waits no longer: "%s" sends nothing', async (words) => {
     up = 'It is up. Want to see it?'
@@ -175,6 +183,14 @@ describe('"Which one?" to an order for one of two that are called the same', () 
     expect(await say('How is the bakery?')).toBe(up)
     await say(words)
     expect([devices.sends, asked.filter((text) => text.includes('about this order of theirs'))]).toEqual([[], []])
+  })
+  it.each([['Docs?', 'Yes.'], ['Docs', undefined], ['the docs one I think', undefined], ['Say it again?', 'Docs.']])('what the model asked back about goes on: "%s", "%s"', async (words, then) => {
+    up = 'Which one do you mean, Docs or Site?'
+    await taps()
+    await say('Tell it to stop.')
+    await say(words)
+    if (then) await say(then)
+    expect(asked.slice(1).join('\n')).toContain('about this order of theirs')
   })
   it.each(['the bakery one', 'The bakery one?', 'bakery'])('"%s" is', async (words) => {
     await taps()
@@ -197,7 +213,7 @@ describe('whose work it is', () => {
     expect(whose(team(['a', 5], ['b', NaN], ['c', 1]), ['b', 'a'])).toBe('a')
     expect(whose(team(['a', NaN], ['b', NaN], ['c', 1]), ['b', 'a'])).toBe('b a')
   })
-  it.each(['Is it ready?', 'is it done', 'So, is it finished yet?', 'Is this done?', 'Is that one ready?', "Isn't it ready yet?", 'Has it finished?', 'Did it work?', 'Ready yet?', 'xong chưa', 'Nó xong chưa?', 'Cái đó xong chưa em?', 'Sẵn sàng chưa?', 'nó làm xong chưa'])('"%s" names nobody', (words) => { expect(asksIfDone(words)).toBe('one') })
-  it.each(['Are they done?', 'are they all ready', 'Tụi nó xong chưa?'])('"%s" is of several', (words) => { expect(asksIfDone(words)).toBe('many') })
-  it.each(['Is Site ready?', 'Is the page ready?', 'Is my cover ready?', 'Is it ready to print?', 'Is it cheap?', 'It is ready.', 'When is it ready?', 'Is dinner done?', 'Are you ready?', 'Trang giá xong chưa?', 'Site xong chưa?', 'Xong rồi.', 'did it stop', 'does it have it'])('"%s" is none of these', (words) => { expect(asksIfDone(words)).toBeUndefined() })
+  it.each(['Is it ready?', 'is it done', 'So, is it finished yet?', 'Is this done?', 'Is that one ready?', "Isn't it ready yet?", 'Has it finished?', 'Did it work?', 'Ready yet?', 'xong chưa', 'Nó xong chưa?', 'Cái đó xong chưa em?', 'Sẵn sàng chưa?', 'nó làm xong chưa'])('"%s" names nobody', (words) => { expect(asksReady(words)).toBe('one') })
+  it.each(['Are they done?', 'are they all ready', 'Tụi nó xong chưa?'])('"%s" is of several', (words) => { expect(asksReady(words)).toBe('many') })
+  it.each(['Is Site ready?', 'Is the page ready?', 'Is my cover ready?', 'Is it ready to print?', 'Is it cheap?', 'It is ready.', 'When is it ready?', 'Is dinner done?', 'Are you ready?', 'Trang giá xong chưa?', 'Site xong chưa?', 'Xong rồi.', 'did it stop', 'does it have it'])('"%s" is none of these', (words) => { expect(asksReady(words)).toBeUndefined() })
 })

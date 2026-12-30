@@ -543,8 +543,9 @@ Chief to devices:
   of, else of the one they asked for something in the last hour, themselves or through Chief, else of the one Chief sent something to last. Where two or
   more fit they are asked, "Which one, Docs or Site?", and the name they say then is the answer to that alone: it sends nothing. With a question just
   put to them it is of that, and nothing is asked back.
-- **An order that is asked back about** ("Which one, web in shop or web in bakery?") waits for the next words alone. A question of theirs ends it: "How
-  is the bakery?" is answered, the order goes to nobody, and no "yes" after that sends it. "The bakery one?" is a choice; "And the bakery?" is not.
+- **An order that is asked back about** ("Which one, web in shop or web in bakery?") waits for its answer alone. Whatever they
+  ask instead ends it, with a question's form or not (`asksOwn` in `brain/plain.ts`): "How is the bakery?", "Tell me about the bakery", "Done yet?". That
+  is answered, the order goes to nobody, and no "yes" after it sends it. A name with its mark alone, "Docs?", is a choice; "And the bakery?" is not.
 - **What Chief is asked of itself** code says, with no model (`ITS_OWN`, there): who it is, how to use it or have it quiet, when it listens, who hears them
   and what is kept, how fast it answers, whose voice it has, and what is new on their Pro. Each says only what is so in the code: whoever changes the voice
   (`VOICE` in `model.ts`, and in the backend's `chiefRelay.ts`) changes that sentence too. "Which voice is that?" is of the film where the question before
