@@ -42,11 +42,13 @@ const ALONE = /^(?:(?:but|nhưng|mà) \S+|only|except|without|minus|chỉ|trừ)
 export const NO_LIMIT = /(?<!\p{L})(?:not (?:a |any )?(?:problem|issue|trouble)|(?:that['’]?s|that is|it['’]?s|it is|this is) the only (?:way|thing|choice|option)|but of course|without (?:a |any )?(?:doubt|question|hesitation)|after all(?:,? why not)?|once and for all|if you (?:don['’]?t|do not) mind|if (?:it|that) helps|before it['’]?s too late)(?=\s*(?:[,.!;…]|$))/giu
 /** The limit in what they say to a question: "without the video" of "yes, but without the video", "No, on Monday". Undefined: "yes, mum" has none. */
 export function limitOf(heard: string): string | undefined {
-  const all = heard.replace(NO_LIMIT, ' ').trim().replace(/[\s,]*[.!?…]*$/, ''), then = afterYes(all).replace(/^[\s,.;–-]+/u, ''), said = plain(then)
+  const all = heard.replace(NO_LIMIT, ' ').trim().replace(/[\s,]*[.!?…]*$/, ''), after = afterYes(all).replace(/^[\s,.;–-]+/u, '')
+  // "Ừ, không phải ảnh xanh, chỉ ảnh đỏ": its "không" is no no beside the yes, but the first word of what they want.
+  const [, lead = '', own = ''] = /^([^,.;!…]+)[,.;!…]+\s+((?:không|chẳng) \p{L}[^]*)$/iu.exec(all) ?? [], then = own !== '' && isYes(lead) && own.length > after.length ? own : after, said = plain(then)
   if (then === all) return ALONE.test(said) ? inside(all) : undefined
   const head = all.slice(0, all.length - then.length)
   // Behind a yes, whatever is no mere chatter is part of it: what was not understood is read back to them, and never left out.
-  if (isYes(head)) return said === '' || CHATTER.test(said) || stopsShort(all) ? undefined : inside(then)
+  if (isYes(head)) return said === '' || CHATTER.test(said) || (stopsShort(all) && !/ only$/u.test(said)) ? undefined : inside(then)
   return isNo(head) && (LIMITS.test(said) || saysWhen(then)) && !/^(?:but |nhưng )?(?:not|đừng|không)(?= )/u.test(said) ? inside(then) : undefined
 }
 const LEADS_IN = /^(?:(?:and|but|only|just|yes|no|và|nhưng|mà|chỉ)(?: |$))*/u
@@ -132,7 +134,10 @@ export function repeatsLimit(heard: string, words: string): boolean {
   if (!first || !isYes(heard.slice(0, heard.length - tail.length)) || isQuestion(heard)) return false
   const rest = plain(tail), action = rest.replace(/^(?:only|just|chỉ) | (?:only|thôi)$/gu, '')
   const original = plain(first).replace(/^(?:just|only|chỉ) /u, '')
-  return action !== rest && action !== '' && (original === action || original.startsWith(action + ' '))
+  // "Draft only" is all of "draft the letter for me". Of "archive the May photos and the June ones", "archive the May photos only" is less: with
+  // a plain yes the June ones would go too.
+  const isLess = original !== action && (action.includes(' ') || /,|(?:^| )(?:and|or|plus|then|và|với|hoặc|rồi|cùng)(?= )/iu.test(first))
+  return action !== rest && action !== '' && !isLess && (original === action || original.startsWith(action + ' '))
 }
 
 /** All that would be done, and by whom, as one question. */
@@ -210,6 +215,20 @@ export function forgets(last: string, question: string, goes: string, known: str
   const asked = new Set(content(question)), has = new Set(content(`${goes} ${known}`))
   return content(last).some((word) => asked.has(word) && !has.has(word) && !MARKS.has(word))
 }
+/** Another act in place of the one that was read back: "Yes, actually only archive them." to "delete the old drafts". The two together would be done one after
+ *  the other, and which of them they want is theirs to say (2026-12-30). */
+export function otherAct(heard: string, question: string): boolean {
+  const all = plain(afterYes(heard)), said = all.replace(OPENS_ANEW, ''), isLed = said !== all, asked = plain(question).split(' ')
+  const is = (act: string): boolean => !asked.includes(act.split(' ')[0]!) && !ACTS.some((alike) => alike.test(act) && asked.some((word) => alike.test(word)))
+  const [, only, act = '', instead] = /^(only |just )?(\p{L}+) (?:it|them|that|those|these)( instead)?$/u.exec(said) ?? []
+  if (act !== '') return (isLed || only !== undefined || instead !== undefined) && !/^(?:do|let|keep|leave|have|get)$/u.test(act) && is(act)
+  const acts = /^chỉ (.+?)(?: (?:nó|chúng))?(?: ra)?(?: thôi)?$/u.exec(said)?.[1]
+  return acts !== undefined && ACTS_VI.test(acts) && is(acts)
+}
+const OPENS_ANEW = /^(?:(?:no|nope|wait|hold on|hang on|actually|oh|uh|um|hm+|sorry|well|à|ơ|khoan|không|mà|thôi|nhầm)(?= |$) ?)+/u
+const ACTS_VI = /^(?:lưu trữ|lưu|cất|ẩn|in|gửi|đăng|xoá|xóa|bỏ|sửa|đổi|chép|sao lưu|đọc|xem)(?= |$)/u
+/** These say the same: "just send it", to "email the newsletter". */
+const ACTS = [/^(?:send|email|mail|post|share|publish|put|release|ship|launch|gửi|đăng|chuyển)(?= |$)/u, /^(?:delete|remove|clear|wipe|erase|drop|clean|xoá|xóa|bỏ|dọn)(?= |$)/u]
 /** "Good idea, wrong one though": it is for somebody else, and nobody can tell for whom. */
 export const isWrongOne = (words: string): boolean => /(?:^| )(?:(?:the )?wrong (?:one|agent|person)|not the right (?:one|agent|person)|nhầm người|sai người)(?= |$)/u.test(plain(words))
 /** A limit stands somewhere in [words]. */
@@ -219,6 +238,6 @@ const SAYS_NOT = /(?:^| )(?:not|no|never|without|don|doesn|don t|doesn t|không|
 const CALLS_OFF = /(?:^| )(?:cancel|call (?:it )?off|stop|keep|drop|hủy|huỷ|giữ|dừng|bỏ)(?= |$)/u
 const LEADS_LIMIT = /^(?:but|only|except|unless|until|nhưng|chỉ|trừ|miễn)(?= )/u
 const LOST = /(?:^| )(?:(?:do not|don t|didn t|did not|can t|cannot) (?:really |quite )?(?:understand|get it|get that|follow|hear)|not sure i (?:understand|follow)|không hiểu|chưa hiểu|không nghe)(?: |$)/u
-const MARKS = new Set(content('never instead scrap except only wait hold leave later enough yet give tell cancel meant changed everyone everybody all them trừ chỉ khoan bảo nhắn tất cả'))
+const MARKS = new Set(content('never instead scrap except only wait hold leave later enough yet give tell cancel meant changed everyone everybody all them trừ chỉ khoan bảo nhắn tất cả nhưng'))
 export const takesIt = (words: string): boolean => /^(?:(?:yes|yeah|ok|okay|ừ|please|just) )*(?:do it|go ahead|go on|làm đi|ừa)$/u.test(plain(words))
 export const keyOf = (agents: string[], words: string, decision?: string): string => `${decision ?? ''}|${[...agents].sort().join()}|${plain(words)}`

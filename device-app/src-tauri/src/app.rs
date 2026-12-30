@@ -82,6 +82,8 @@ pub struct App {
     install_held: bool,
     /// Why the login item could not be read, last said: a read every 5 s (Linux) says it once.
     login_unread: Option<String>,
+    /// Chief models' page holds what the person typed, or an ask under way, as it last said; closing empties it.
+    chief_held: bool,
 }
 
 impl App {
@@ -130,6 +132,7 @@ impl App {
             install_exits_app,
             install_held: false,
             login_unread: None,
+            chief_held: false,
         };
         let mut effects = Vec::new();
         if !saved.login_item {
@@ -377,6 +380,8 @@ impl App {
                 }
                 MenuAction::Update => effects.push(Effect::OpenUrl(DEVICE_PAGE.into())),
                 MenuAction::OpenHarness => effects.push(Effect::OpenDesktop),
+                // Shown again when it shows already, so the window comes forward and reads afresh.
+                MenuAction::ChiefModels => self.show(Some(self.view_of(Screen::ChiefModels)), effects),
                 MenuAction::About => effects.push(Effect::ShowAbout(about_credits(&self.state))),
                 MenuAction::Quit => {
                     self.stop_watch(effects);
@@ -392,8 +397,11 @@ impl App {
                 }
             },
             Event::Act(action) => self.act(action, effects),
+            Event::ChiefHeld(held) => self.chief_held = held,
             // Decision 2: closing answers an offer, and never stops what runs.
             Event::WindowClosed => {
+                // The page is emptied, and what was typed in it with it.
+                self.chief_held = false;
                 // Closing Sign in is its Later.
                 if self.showing(Screen::SignIn) {
                     self.remember(|saved| saved.asked_sign_in = true, effects);
@@ -507,10 +515,11 @@ impl App {
     }
 
     /// The relaunch, and an install that ends the app, would cut short a run or a daemon start, so they wait for
-    /// them, each bounded by its deadline. Never for the window: it has no deadline, so it held the update for as
-    /// long as it stayed open, and its screens hold nothing typed, so the new process shows them again.
+    /// them, each bounded by its deadline. For the window only while Chief models holds what the person typed, or an
+    /// ask under way: the new process would show it empty, and an answer would be lost. The other screens hold
+    /// nothing typed, and the new process shows them again; an open window alone never holds an update.
     fn relaunch_waits(&self) -> bool {
-        self.running() || self.keep.starting()
+        self.running() || self.keep.starting() || (self.chief_held && self.showing(Screen::ChiefModels))
     }
 
     /// The process ends with the window open, its screen never answered, so the new process asks again: Sign in opened
@@ -523,7 +532,7 @@ impl App {
             |saved| match screen {
                 Screen::SignIn if !signed_in => saved.asked_sign_in = false,
                 Screen::SignIn => {}
-                Screen::Install => {}
+                Screen::Install | Screen::ChiefModels => {}
             },
             effects,
         );
@@ -681,6 +690,7 @@ impl App {
         match screen {
             Screen::Install => screen_at(screen, Phase::Working, vec![self.step.to_string()]),
             Screen::SignIn => self.login.clone().unwrap_or_else(|| screen_at(screen, Phase::Offer, Vec::new())),
+            Screen::ChiefModels => screen_at(screen, Phase::Offer, Vec::new()),
         }
     }
 
@@ -1942,6 +1952,32 @@ mod tests {
         assert!(app.handle(tick(B + 15)).ends_with(&[Effect::StopWatch, Effect::Relaunch]));
     }
 
+    // Chief models holds what the person typed, or an ask under way: the relaunch waits for it to be empty or closed.
+    #[test]
+    fn chief_models_holding_what_is_typed_delays_the_relaunch() {
+        let mut app = found();
+        answer(&mut app, true);
+        app.handle(Event::Menu(MenuAction::ChiefModels));
+        app.handle(Event::ChiefHeld(true));
+        app.handle(Event::UpdateInstalled);
+        assert!(!has(&app.handle(tick(B + 10)), &Effect::Relaunch));
+        app.handle(Event::ChiefHeld(false));
+        assert!(app.handle(tick(B + 15)).ends_with(&[Effect::StopWatch, Effect::Relaunch]));
+
+        let mut app = found();
+        answer(&mut app, true);
+        app.handle(Event::Menu(MenuAction::ChiefModels));
+        app.handle(Event::ChiefHeld(true));
+        app.handle(Event::UpdateInstalled);
+        assert!(!has(&app.handle(tick(B + 10)), &Effect::Relaunch));
+        // Closing empties the page.
+        app.handle(Event::WindowClosed);
+        assert!(app.handle(tick(B + 15)).ends_with(&[Effect::StopWatch, Effect::Relaunch]));
+        // Shown again, it holds nothing until it says so.
+        app.handle(Event::Menu(MenuAction::ChiefModels));
+        assert!(!app.relaunch_waits());
+    }
+
     /// The first check finds 0.1.3, downloads it and installs it.
     fn installed(app: &mut App) {
         assert!(has(&app.handle(tick(B + 5)), &Effect::CheckUpdate));
@@ -2477,5 +2513,36 @@ mod tests {
             ["Harness removed", "Install", "Start at login", "Export failed: Harness did not answer", "About", "Quit"]
         );
         assert_eq!(logs(&effects), ["logs: export failed: Harness did not answer"]);
+    }
+
+    #[test]
+    fn chief_models_opens_from_the_menu_of_a_signed_in_account() {
+        let mut app = found();
+        assert!(rows(&answer(&mut app, true)).contains(&"Chief models…".to_string()));
+        let chief = shown(Screen::ChiefModels, Phase::Offer, &[]);
+        assert_eq!(shows(&app.handle(Event::Menu(MenuAction::ChiefModels))), [chief.clone()]);
+        assert_eq!(app.view(), chief);
+        // Its buttons are the window's own, through its own command: none of the other screens' does anything here.
+        for action in [Action::Retry, Action::SignIn, Action::Later, Action::Cancel] {
+            let effects = app.handle(Event::Act(action));
+            assert!(shows(&effects).is_empty(), "{action:?}");
+            assert!(!has(&effects, &Effect::RunLogin), "{action:?}");
+        }
+        // A second click brings it forward again, read afresh.
+        assert_eq!(shows(&app.handle(Event::Menu(MenuAction::ChiefModels))), [chief]);
+        // Closing it closes it, and saves nothing.
+        let closed = app.handle(Event::WindowClosed);
+        assert_eq!(shows(&closed), [None]);
+        assert!(!closed.iter().any(|effect| matches!(effect, Effect::Save(_))));
+    }
+
+    #[test]
+    fn chief_models_goes_with_the_cli() {
+        let mut app = found();
+        answer(&mut app, true);
+        app.handle(Event::Menu(MenuAction::ChiefModels));
+        let effects = app.handle(Event::Cli(false));
+        assert_eq!(shows(&effects), [None]);
+        assert!(!rows(&effects).contains(&"Chief models…".to_string()));
     }
 }

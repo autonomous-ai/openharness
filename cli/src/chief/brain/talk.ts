@@ -23,7 +23,7 @@ import { ideaOpening } from './initiative.js'
 import { isBareYes, type Again, type Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { handsTo } from './hands.js'
-import { asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, type Tongue, tongueOf, usualTongue, wantsMore, wantsQuiet } from './heard.js'
+import { asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isHum, isNoise, isNote, isOrder, isQuestion, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, type Tongue, tongueOf, usualTongue, wantsMore, wantsQuiet } from './heard.js'
 import { bareWords, callsChief, callsEm } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn, yourComputer } from './names.js'
@@ -318,7 +318,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** Something in it says that it is somebody else's in the room. */
   const isRooms = (heard: string): boolean => { const looks = looksLike(heard, talk.onTable(), undefined); return looks.forRoom !== undefined && !looks.isDoubt }
   const doesWhat = (heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe'> => {
-    const acting = (asked !== undefined && isAnswer(asked, heard) && !doubts(heard)) || isOrder(heard) || earlier !== undefined
+    const acting = (!isNote(heard) && ((asked !== undefined && isAnswer(asked, heard) && !doubts(heard)) || isOrder(heard))) || earlier !== undefined
     if (acting || isQuestion(heard) || isForChief(heard)) return { acting, maybe: false }
     const names = mentioned(talk.reader.agents(), heard).map((one) => one.heard)
     return { acting, maybe: ((names.length > 0 || wantsTopic(talk.waits(), heard) !== undefined) && ordersIt(heard, names)) || talk.saidOfOne(heard, asked) !== undefined }
@@ -398,8 +398,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isActing = turn.acting || turn.maybe, isMissing = error.kind === 'missing'
     const own = turn.sent.length || turn.words || isActing || isMissing ? undefined : await talk.known(turn)
     talk.trace({ kind: 'fault', title: { timeout: 'The model did not answer in time', model: 'The model answered with an error', refused: 'The model server refused us', crashed: 'Claude Code ended in the middle, twice', missing: 'Claude Code is not on this computer' }[error.kind], from: [turn.step], code: turn.sent.length ? ['what was sent is told, and nothing else'] : [] })
-    // One text may be refused, where all else is answered: that has failed as any other.
-    if (error.kind === 'refused' && !own) {
+    // One text may be refused, where all else is answered: that has failed as any other. A refusal of their own model says nothing of ours.
+    if (error.kind === 'refused' && !own && talk.isTheirs !== true) {
       if (await talk.checkOut()) return await talk.toldOut(turn)
       talk.bareUntil = talk.now() + BARE_MS
       talk.brief.fresh()
@@ -985,7 +985,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         else if (line.quiet !== talk.pro?.quiet) talk.trace({ kind: 'touch', title: line.quiet ? 'Set the Pro quiet' : 'Took quiet off' })
         if (line.pro && !talk.pro?.pro) talk.proAt = talk.now()
         talk.pro = { pro: line.pro, quiet: line.quiet }
-        if ((!line.pro || line.quiet) && talk.before?.offer?.fact !== undefined) talk.before = undefined
+        if (!line.pro || line.quiet) {
+          // A yes after quiet cannot confirm what was read back before it.
+          if (talk.before?.second || talk.before?.offer?.fact !== undefined) talk.before = undefined
+        }
         talk.opening.poke()
       } else if ('seen' in line) {
         // They touched a Pro that shows no Chief: it is tried now.

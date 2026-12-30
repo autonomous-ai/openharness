@@ -507,17 +507,17 @@ const NOT_THAT = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', 'no', 
 const STOPS_SELF = 'no|nope|nah|wait|hang on|hold on|hold it|on second thoughts?|actually no|không|khoan|khoan đã|thôi|à thôi|à mà thôi|à không|ấy|ấy ấy|chết|nhầm', OPENS = 'actually|oh|uh|um|hm+|sorry|well|then|just|please|à|ơ|ờ|ừm|mà'
 const HALT = new RegExp(`^(?:${STOPS_SELF})(?= |$)`, 'u'), LEAD = new RegExp(`^(?:${STOPS_SELF}|${OPENS})(?: |$)`, 'u')
 const THAT = '(?:it|that|this|them|those|these|one|ones|any|all|of|everything|anything|nó|cái đó|cái này|gì|hết|nữa|đi|nha|nhé|đã|vậy)'
-const LEAVES_IT = new RegExp(`^(?:(?:leave|keep|let) ${THAT}(?: (?:alone|be|there|for now|as (?:it|they) (?:is|are)|how (?:it|they) (?:is|are)))*|(?:cứ )?(?:để (?:đó|yên|im|nguyên)|giữ (?:lại|nguyên))(?: ${THAT})*)$`, 'u')
+const LEAVES_IT = new RegExp(`^(?:(?:leave|keep|let) ${THAT}(?: (?:alone|be|there|for now|private|secret|hidden|as (?:it|they) (?:is|are)|how (?:it|they) (?:is|are)|(?:until|till) .+))*|(?:cứ )?(?:để (?:đó|yên|im|nguyên)|giữ (?:lại|nguyên|kín))(?: ${THAT})*)$`, 'u')
 const FORGETS = new RegExp(`^(?:forget|ignore|disregard|scratch|scrap|skip) (?:${THAT}|what i said|(?:that )?i (?:just )?said(?: (?:that|it|so|anything|yes))?)$`, 'u')
-const DO_NOT = /^(?:don t|do not|never|đừng|khỏi|không|chớ)(?: (.+))?$/u
+const DO_NOT = /^(?:don t|do not|let s not|never|đừng|khỏi|không|chớ)(?: (.+))?$/u
 /** What comes behind a yes or an order turns it round, and puts nothing else in its place: "Wait, no, don't pay that." "Keep the ones from May" is less of
- *  it, and "open the other one" something else. */
-function turnsRound(parts: string[]): boolean {
+ *  it, and "open the other one" something else. [question]: what it is said to, with the act in it that a bare "yes" does not name. */
+function turnsRound(parts: string[], question: string): boolean {
   // "No, no, leave them be." and "Wait, don't." are a no from the first word.
   const first = parts.findIndex((one) => !LEAD.test(one) && !isNo(one) && !saysNot(one))
   if (first < 0) return false
   let isStopped = false, isOpened = false
-  const before = new Set(parts.slice(0, first + 1).flatMap((one) => content(one)))
+  const before = new Set(parts.slice(0, first + 1).flatMap((one) => content(one))), asks = new Set(content(question)), isAct = (its: string): boolean => question !== '' && !` ${plain(question)} `.includes(` ${its.split(' ')[0]} `)
   for (let at = first + 1; at < parts.length; at++) {
     let its = parts[at]!
     for (let lead = LEAD.exec(its); lead && its !== ''; lead = LEAD.exec(its)) {
@@ -526,21 +526,31 @@ function turnsRound(parts: string[]): boolean {
       if (HALT.test(its)) isStopped = true; else isOpened = true
       its = its.slice(lead[0].length)
     }
-    const not = DO_NOT.exec(its), isLeft = LEAVES_IT.test(its), isSaidBefore = not?.[1] === undefined || content(not[1]).every((word) => before.has(word))
-    const turns = (not && isSaidBefore && (isStopped || isOpened || (not[1] !== undefined && content(not[1]).length > 0))) || (FORGETS.test(its) && (isStopped || isOpened)) || (isLeft && (isStopped || (isOpened && parts.slice(first, at).some((one) => !isYes(one) && !LEAD.test(one)))))
+    // "Tháng hai, không phải tháng một" says which one, and calls nothing off.
+    const not = !isStopped && /^không phải \S/u.test(its) ? null : DO_NOT.exec(its), isLeft = LEAVES_IT.test(its), isSaidBefore = not?.[1] === undefined || content(not[1]).every((word) => before.has(word)), isAsked = !isSaidBefore && content(not![1]!).every((word) => before.has(word) || asks.has(word))
+    const turns = (isAsked && (isStopped || isOpened)) || (isLeft && isOpened && isAct(its)) || (not && isSaidBefore && (isStopped || isOpened || (not[1] !== undefined && content(not[1]).length > 0))) || (FORGETS.test(its) && (isStopped || isOpened)) || (isLeft && (isStopped || (isOpened && parts.slice(first, at).some((one) => !isYes(one) && !LEAD.test(one)))))
     // Why, may stand behind it: "don't, it is not ready". What is an order of its own is the last word then.
     if (turns) return parts.slice(at + 1).every((one) => !isYes(one) && (STATES.test(one) || LEAD.test(one) || LEAVES_IT.test(one) || DO_NOT.test(one)))
     for (const word of content(its)) before.add(word)
   }
   return false
 }
+/** One of the ways they were asked about, in its own words: "wait with it", of "Order it, or wait with it?". That is the answer, whatever else it sounds like. */
+export function isOneAsked(words: string, options: string[], question: string): boolean {
+  const said = plain(words).replace(/(?: (?:please|then|nhé|nha|đi|ạ))+$/u, ''), behind = plain(afterYes(words)).replace(/(?: (?:please|then|nhé|nha|đi|ạ))+$/u, '').replace(new RegExp(`^(?:(?:${OPENS}) )+`, 'u'), '')
+  const named = question.split(/[?.!:;]/u).filter((one) => /(?:^|[\s,])(?:or|hay|hoặc)\s/iu.test(one)).flatMap((one) => one.split(/,\s*(?:(?:or|hay|hoặc)\s+)?|\s(?:or|hay|hoặc)\s/iu)).map(plain)
+  const own = options.map((one) => ({ way: plain(afterYes(one)), isNo: /^(?:no|không)(?!\p{L})/iu.test(one.trim()) }))
+  // Behind a yes the option that says no is not what they want.
+  return [...named.map((way) => ({ way, isNo: false })), ...own].some(({ way, isNo }) => way !== '' && !isYesOrNo(way) && (way === said || (way === behind && !(isNo && afterYes(words) !== words))))
+}
 /** They take back in the same breath what they said: nothing of it goes to anyone. "Yes, cancel it" is the answer where [asked] is
  *  whether to cancel it. */
-export function takenBack(words: string, asked?: Pick<Decision, 'options' | 'spoken'>): boolean {
+export function takenBack(words: string, asked?: Pick<Decision, 'options' | 'spoken'>, question = ''): boolean {
+  if (question && isOneAsked(words, asked?.options ?? [], question)) return false
   // Piece by piece: "open it, wait, no" says it in two, and "open it but never mind" has no comma.
   const parts = piecesOf(words), last = parts.at(-1) ?? '', two = parts.length > 2 ? `${parts.at(-2)} ${last}` : ''
   const isAnswer = asked !== undefined && shares(last, `${asked.spoken} ${asked.options.join(' ')}`)
-  return (parts.length > 1 && NOT_THAT.test(last) && !isAnswer) || (NOT_MEANT.test(last) && !(parts.length === 1 && NOT_MEANT.exec(last)!.index === 0)) || NOT_MEANT.exec(two)?.index === 0 || turnsRound(parts)
+  return (parts.length > 1 && NOT_THAT.test(last) && !isAnswer) || (NOT_MEANT.test(last) && !(parts.length === 1 && NOT_MEANT.exec(last)!.index === 0)) || NOT_MEANT.exec(two)?.index === 0 || turnsRound(parts, question)
 }
 /** It is only a taking back, of what they said before it: "Scratch that.", "Thôi bỏ đi." */
 export function takesBackBefore(words: string): boolean {
@@ -641,7 +651,10 @@ export function wishesForWork(words: string): boolean {
 }
 const TO_CHIEF = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:(?:show|give|tell|read|get|let|send|bring|remind|play|find|explain|say|ask|keep|help|wake|call) (?:me|us)|(?:check|look|see|watch|find out|figure out|explain|describe|summari[sz]e|say|speak|repeat|read|talk|list|compare|think|remember|note|forget|kiểm tra|xem|coi|đọc|nói|kể|giải thích|tóm tắt|nhớ|ghi nhớ|cho (?:tôi|anh|em|chị|mình) (?:biết|xem|nghe)))(?= |$)`, 'u')
 /** Said to Chief itself, though it begins as an order does: "show me what Docs did". */
-export const isForChief = (words: string): boolean => TO_CHIEF.test(plain(words))
+export const isForChief = (words: string): boolean => TO_CHIEF.test(plain(words)) || isNote(words)
+const NOTES = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:(?:keep|bear|have) in mind|(?:please )?note that|(?:just )?so you know|for the record|for your information|fyi|(?:don t|do not|never) forget that|remember that|(?:xin )?lưu ý(?: là| rằng)?|(?:ghi )?nhớ (?:(?:giúp|giùm|hộ|cho) )?(?:(?:tôi|anh|em|chị|mình) )?(?:là|rằng))(?= )`, 'u')
+/** They tell Chief something to know: "keep in mind that Ben is away". It is no order, whatever verb it begins with, and nothing that Chief cannot do. */
+export function isNote(words: string): boolean { return NOTES.test(plain(words)) }
 /** Verbs that only say to pass something on, and words that only say to whom. */
 const PASSING = new Set(['everyone', 'everybody', 'both', 'others', 'rest', 'tất', 'cả', 'mọi', 'người', 'tell', 'ask', 'have', 'let', 'get', 'make', 'remind', 'order', 'message', 'send', 'notify', 'say', 'agent', 'agents', 'one', 'bảo', 'nhắn', 'nói', 'kêu', 'nhờ', 'nhắc', 'gửi', 'báo', 'yêu', 'cầu', 'dặn', 'con', 'thằng', 'đứa'].flatMap((word) => [word, stem(word)]))
 /**

@@ -2324,8 +2324,8 @@ need no setting: Harness sets them up once a dial is plugged in. The desktop
 app offers and installs it ([Surface families](#surface-families), Menu-bar app offer).
 
 Its menu is the native menu; a row with nothing to say is absent. Its window
-has two screens, Install and Sign in,
-at 420 × 320, in plain HTML and CSS (`device-app/ui/src/styles.css`)
+has three screens: Install and Sign in at 420 × 320, and Chief models at
+420 × 600, whose content scrolls; all in plain HTML and CSS (`device-app/ui/src/styles.css`)
 with this document's tokens and type. Hover and press fills are precomputed per
 theme: the app runs from macOS 13, older than WebKit's `color-mix()`.
 
@@ -2367,6 +2367,20 @@ theme: the app runs from macOS 13, older than WebKit's `color-mix()`.
   the one in force checked. Notifications is the first.
 - A menu action that asks for more before it is done ends in `…`; one that acts at
   once has none.
+- **Chief models…** is there once Harness is installed and the person is signed
+  in, after Open Tim. Its screen, `Chief models`: the two intro lines, then one
+  row a task (Talk, Ideas, Think), each above a hairline rim: its name 13
+  semibold, a muted 12 line under it, and a trailing pair of radios, `Harness`
+  and `Your own`, in `--accent`. `Your own` opens the fields under the row:
+  each a 13 medium label over an input 32 high, radius 8, `--control` fill and
+  `--rim` edge, a muted 12 help line under the address. The key is masked, and
+  where one is saved for the address it shows `Key saved`. The row's state is a
+  muted 12 line, `--danger` for `API key rejected` and `Model not responding`.
+  A test's result is one body line over the buttons, in `--danger` unless it
+  passed. Buttons as everywhere here: `Use Harness`, `Test`, and
+  `Save` last as the primary, enabled only after a test passed for the values
+  now in the fields. Under the rows: the key line, and the providers in a
+  details element, muted 12.
 - The dial line names no firmware version: it reads `Updating device…`
   while the firmware updates. **About** opens macOS's standard About panel,
   brought to the front, with the app's name and version and one credits line,
@@ -2404,6 +2418,7 @@ The menu, top to bottom:
 ✓ Start at login
 ──────────
   Open Tim
+  Chief models…
   Export logs
   Saved to ~/Desktop/harness-logs-20261118-1030.zip
   About

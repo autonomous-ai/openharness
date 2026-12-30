@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { act, onView, view, type View } from './api'
+import { act, chiefModels, onView, view, type View } from './api'
 
 vi.mock('@tauri-apps/api/core')
 vi.mock('@tauri-apps/api/event')
@@ -21,6 +21,18 @@ describe('api', () => {
     vi.mocked(invoke).mockResolvedValue(undefined)
     await act('later')
     expect(invoke).toHaveBeenCalledWith('act', { action: 'later' })
+  })
+
+  it('asks Chief models through its own command, the ask whole', async () => {
+    vi.mocked(invoke).mockResolvedValue({ saved: true })
+    const ask = { verb: 'set', mind: 'talk', fields: { url: 'https://models.example', model: 'their-talk' } } as const
+    await expect(chiefModels(ask)).resolves.toEqual({ saved: true })
+    expect(invoke).toHaveBeenCalledWith('chief_models', { ask })
+  })
+
+  it('a refused ask is no answer', async () => {
+    vi.mocked(invoke).mockRejectedValue('invalid args')
+    await expect(chiefModels({ verb: 'read' })).resolves.toEqual({ error: 'no answer' })
   })
 
   it('hands each view event its payload and resolves to the unlisten function', async () => {
