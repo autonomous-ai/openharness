@@ -48,5 +48,9 @@ bool audio_speech_waits(void);
 unsigned audio_speech_level(void);   // 0..100, from the latest speaker block, no audio retained
 void audio_silence(void);
 
+// The amplifier, both codecs and I2S off, whatever left them on: first thing at a start, and last before a restart on purpose, which resets the
+// CPUs alone (sys/start_box.h). How the codecs were found, for the log.
+const char *audio_quiet(void);
+
 // A beep is playing, from the speaker's open to its close: the Pro's supply read keeps off the I2C bus meanwhile (#5474).
 bool audio_beep_active(void);

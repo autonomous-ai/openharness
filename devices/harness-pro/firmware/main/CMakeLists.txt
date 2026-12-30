@@ -68,6 +68,7 @@ idf_component_register(
         "sys/fw_update.c"
         "sys/last_words.c"
         "sys/ram_telemetry.c"
+        "sys/start_box.c"
     INCLUDE_DIRS
         "."
         "audio"

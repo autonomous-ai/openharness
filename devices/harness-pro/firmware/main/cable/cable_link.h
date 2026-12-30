@@ -37,6 +37,9 @@
 // is cut at CABLE_LOG_LINE_MAX - 1 bytes.
 #define CABLE_LOG_LINE_MAX 512
 
+// One line to the computer's log from before cable_link_start, whose port may be open through a restart. Bounded: with nobody there it is lost.
+void cable_link_log_early(const char *line);
+
 // Install the USB-Serial-JTAG driver and start the reader task.
 //
 // `cb` is invoked once per decoded frame, ON THE READER TASK, with the payload pointing into the

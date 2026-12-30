@@ -91,7 +91,6 @@ void pro_display_init(void)
     ESP_ERROR_CHECK(pro_panel_bus_open(&s_panel, NULL));
     const esp_lcd_dpi_panel_event_callbacks_t cbs = { .on_color_trans_done = color_done };
     ESP_ERROR_CHECK(esp_lcd_dpi_panel_register_event_callbacks(s_panel, &cbs, NULL));
-    pro_backlight_set(255);
 
     s_touch_wake = xSemaphoreCreateBinary();
     assert(s_touch_wake);
@@ -185,3 +184,15 @@ bool pro_touch_read(int *x, int *y) { return pro_touch_poll(x, y) == PRO_TOUCH_O
 void pro_display_set_brightness(uint8_t level) { pro_backlight_set(level < 20 ? 20 : level); }
 
 void pro_display_power(bool on) { pro_backlight_enable(on); }
+
+void pro_display_dark(void) { pro_backlight_off(); }
+
+void pro_display_light_up(uint8_t level)
+{
+    enum { STEPS = 25, STEP_MS = 10 };
+    if (level < 20) level = 20;
+    for (int i = 1; i <= STEPS; i++) {
+        pro_backlight_set((uint8_t)(level * i / STEPS));
+        vTaskDelay(pdMS_TO_TICKS(STEP_MS));
+    }
+}

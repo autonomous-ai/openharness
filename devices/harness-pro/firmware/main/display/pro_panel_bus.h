@@ -24,6 +24,9 @@ void pro_backlight_init(void);
 // 0 = dimmest, 255 = brightest.
 void pro_backlight_set(uint8_t level);
 
+// The boost off, from whatever state, also before pro_backlight_init.
+void pro_backlight_off(void);
+
 // The hard enable, for the idle blank. This panel is backlit, so "off" is the light rather than the
 // pixels: cutting the DSI stream instead would need a full re-init to come back from.
 void pro_backlight_enable(bool on);

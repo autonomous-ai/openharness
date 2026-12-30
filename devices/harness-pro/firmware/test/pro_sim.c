@@ -42,6 +42,8 @@
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_random.h"
+#include "esp_system.h"
+#include "sys/start_box.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -483,6 +485,8 @@ uint32_t pro_frame_present(const ht_scene_t *prev, const ht_scene_t *next, uint3
 }
 void pro_frame_hold_line(const char *line, const ht_pro_font_t *font) { (void)line; (void)font; }
 void pro_display_init(void) {}
+void pro_display_dark(void) {}
+void pro_display_light_up(uint8_t level) { (void)level; vTaskDelay(250); }
 void pro_display_set_brightness(uint8_t level) { (void)level; }
 void pro_display_power(bool on) { (void)on; }
 // What app_main starts besides the app: nothing of it is here, but a finger on the side button from the first moment.
@@ -497,6 +501,9 @@ void board_detect(void) {}
 i2c_master_bus_handle_t board_i2c_get(void) { return NULL; }
 void config_store_init(void) {}
 void audio_beep_init(void) {}
+const char *audio_quiet(void) { return ""; }
+void start_box_open(const char *found) { (void)found; }
+void start_step(start_step_t step) { if (step < START_CABLE) vTaskDelay(250); }   // its pauses (test_start_box.c has the rest)
 void ram_telemetry_init(void) {}
 void ram_telemetry_checkpoint(const char *stage) { (void)stage; }
 void last_words_boot(void) {}

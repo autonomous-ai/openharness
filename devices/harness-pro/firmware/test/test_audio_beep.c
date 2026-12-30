@@ -137,6 +137,38 @@ esp_err_t i2s_channel_read(i2s_chan_handle_t h, void *data, size_t len, size_t *
 esp_err_t i2s_channel_disable(i2s_chan_handle_t h) { (void)h; return ESP_OK; }
 esp_err_t i2s_del_channel(i2s_chan_handle_t h) { (void)h; return ESP_OK; }
 i2c_master_bus_handle_t board_i2c_get(void) { return (i2c_master_bus_handle_t)(void *)&s_bus_tok; }
+// The two codecs as audio_quiet finds and leaves them: their registers, by address. s_deaf: the one that does not answer.
+static uint8_t s_chip[128][256];
+static int s_deaf, s_handles;
+esp_err_t i2c_master_bus_add_device(i2c_master_bus_handle_t bus, const i2c_device_config_t *cfg, i2c_master_dev_handle_t *dev)
+{
+    CHECK(bus == board_i2c_get() && (cfg->device_address == 0x18 || cfg->device_address == 0x40));
+    char word[8];
+    snprintf(word, sizeof word, "i2c:%02x", cfg->device_address);
+    note(word);
+    *dev = (i2c_master_dev_handle_t)(void *)s_chip[cfg->device_address];
+    s_handles++;
+    return ESP_OK;
+}
+esp_err_t i2c_master_bus_rm_device(i2c_master_dev_handle_t dev) { (void)dev; s_handles--; return ESP_OK; }
+static bool deaf(i2c_master_dev_handle_t dev) { return (void *)dev == (void *)s_chip[s_deaf]; }
+esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t dev, const uint8_t *w, size_t wn, uint8_t *r, size_t rn, int timeout_ms)
+{
+    CHECK(wn == 1 && rn == 1 && timeout_ms > 0 && timeout_ms <= 50);
+    if (deaf(dev)) return ESP_FAIL;
+    *r = ((uint8_t *)(void *)dev)[*w];
+    return ESP_OK;
+}
+esp_err_t i2c_master_transmit(i2c_master_dev_handle_t dev, const uint8_t *w, size_t n, int timeout_ms)
+{
+    CHECK(n == 2 && timeout_ms > 0 && timeout_ms <= 50 && !deaf(dev));
+    ((uint8_t *)(void *)dev)[w[0]] = w[1];
+    return ESP_OK;
+}
+void i2s_ll_tx_disable_clock(i2s_dev_t *hw) { (void)hw; note("i2s:tx"); }
+void i2s_ll_rx_disable_clock(i2s_dev_t *hw) { (void)hw; note("i2s:rx"); }
+void i2s_ll_reset_register(int id) { CHECK(id == I2S_NUM_0); note("i2s:reset"); }
+void i2s_ll_enable_bus_clock(int id, bool enable) { CHECK(id == I2S_NUM_0 && !enable); note("i2s:off"); }
 
 const audio_codec_data_if_t *audio_codec_new_i2s_data(audio_codec_i2s_cfg_t *cfg)
 {
@@ -518,6 +550,24 @@ int main(void)
 {
     const int blocks = (int)((beep_tone_samples() + TONE_BLOCK_SAMPLES - 1) / TONE_BLOCK_SAMPLES);
     CHECK(blocks > 3);
+
+    // What the image before this one left on goes off: the amplifier first, as the rest may be heard in it, then both codecs in their own
+    // driver's words, then the clock they run on. How they were found is told as they say it.
+    clear();
+    s_chip[0x18][0x0D] = 0x01;
+    s_chip[0x18][0x32] = 0xBF;
+    CHECK(!strcmp(audio_quiet(), "es8311 0D=01 es7210 06=00"));
+    CHECK(!strcmp(s_log, "pa=0 pa:out i2c:18 i2c:40 i2s:tx i2s:rx i2s:reset i2s:off") && !s_handles);
+    CHECK(!s_chip[0x18][0x32] && s_chip[0x18][0x0D] == 0xFC && !s_chip[0x18][0x01] && s_chip[0x18][0x00] == 0x1F);
+    CHECK(s_chip[0x40][0x06] == 0x07 && s_chip[0x40][0x01] == 0x7F && s_chip[0x40][0x40] == 0xC0);
+    for (int reg = 0x47; reg <= 0x4C; reg++) CHECK(s_chip[0x40][reg] == 0xFF);
+    // One that does not answer keeps nothing else on.
+    clear();
+    s_deaf = 0x18;
+    s_chip[0x40][0x06] = 0x00;
+    CHECK(!strcmp(audio_quiet(), "es8311 0D=? es7210 06=00") && s_chip[0x40][0x06] == 0x07 && !s_handles);
+    CHECK(!strcmp(s_log, "pa=0 pa:out i2c:18 i2c:40 i2s:tx i2s:rx i2s:reset i2s:off"));
+    s_deaf = 0;
 
     // Init: the pin is low before it is an output, and nothing else touches it; the codec can drive no pin. Both codecs are opened,
     // the microphone last. A speaker that does not open then is tried again as it is needed, and the amplifier is never raised without it.

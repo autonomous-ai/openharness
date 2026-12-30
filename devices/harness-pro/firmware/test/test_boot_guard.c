@@ -63,7 +63,7 @@ int main(void)
     // re-enumerations a Mac stops serving.
     CHECK(bg_usj_hold_ms(0) == 0);
     CHECK(bg_usj_hold_ms(1) == 1000 && bg_usj_hold_ms(2) == 2000 && bg_usj_hold_ms(3) == 4000);
-    CHECK(bg_usj_hold_ms(4) == 6000 && bg_usj_hold_ms(40) == 6000 && bg_usj_hold_ms(UINT32_MAX) == 6000);
+    CHECK(bg_usj_hold_ms(4) == 5000 && bg_usj_hold_ms(40) == 5000 && bg_usj_hold_ms(UINT32_MAX) == 5000);
     // Never near the daemon's silent-Pro rule (cli cableSession.ts: a new session that hears nothing from a known Pro for
     // 20 s resets it; silent again in the next, it asks for a replug and never reopens the port): the longest hold plus
     // the boot to the cable's start stays within BG_USJ_QUIET_BUDGET_MS, half the daemon's 20 s.

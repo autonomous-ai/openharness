@@ -14,14 +14,17 @@
 #include "sys/last_words.h"
 #include "task_stacks.h"
 #include "driver/gpio.h"
+#include "driver/i2c_master.h"
 #include "driver/i2s_std.h"
 #include "esp_codec_dev.h"
 #include "esp_codec_dev_defaults.h"
 #include "esp_log.h"
+#include "esp_private/periph_ctrl.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "hal/i2s_ll.h"
 
 static const char *TAG = "audio_cap";
 
@@ -71,6 +74,48 @@ static bool codec_on(esp_codec_dev_handle_t dev, bool *on)
         esp_codec_dev_set_in_gain(s_mic, 37.5);   // higher analog mic gain
     }
     return *on;
+}
+
+// How esp_codec_dev puts each of them to sleep (es8311_suspend, es7210_stop), and the register that tells whether it was on: written straight
+// to the chips, as at a start nobody has them open.
+static const uint8_t ES8311_SLEEP[][2] = {{0x32, 0x00}, {0x17, 0x00}, {0x0E, 0xFF}, {0x12, 0x02}, {0x14, 0x00}, {0x0D, 0xFA}, {0x15, 0x00}, {0x02, 0x10},
+                                          {0x00, 0x00}, {0x00, 0x1F}, {0x01, 0x30}, {0x01, 0x00}, {0x45, 0x00}, {0x0D, 0xFC}, {0x02, 0x00}};
+static const uint8_t ES7210_SLEEP[][2] = {{0x47, 0xFF}, {0x48, 0xFF}, {0x49, 0xFF}, {0x4A, 0xFF}, {0x4B, 0xFF}, {0x4C, 0xFF}, {0x40, 0xC0}, {0x01, 0x7F}, {0x06, 0x07}};
+
+static void codec_sleeps(uint8_t addr, uint8_t tells, const uint8_t (*regs)[2], size_t n, char found[4])
+{
+    enum { WAIT_MS = 20 };   // a chip that does not answer must not hold the start
+    const i2c_device_config_t cfg = {.dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = addr >> 1, .scl_speed_hz = BSP_I2C_FREQ_HZ};
+    const i2c_master_bus_handle_t bus = board_i2c_get();
+    i2c_master_dev_handle_t dev;
+    uint8_t was;
+    strcpy(found, "?");
+    if (!bus || i2c_master_bus_add_device(bus, &cfg, &dev) != ESP_OK) return;
+    if (i2c_master_transmit_receive(dev, &tells, 1, &was, 1, WAIT_MS) == ESP_OK) {
+        snprintf(found, 4, "%02X", was);
+        for (size_t i = 0; i < n && i2c_master_transmit(dev, regs[i], 2, WAIT_MS) == ESP_OK; i++) {}
+    }
+    (void)i2c_master_bus_rm_device(dev);
+}
+
+const char *audio_quiet(void)
+{
+    static char found[40];
+    char speaker[4], mic[4];
+    // The amplifier first: all that follows may be heard in it.
+    (void)gpio_set_level(BSP_PA_IO, 0);
+    const gpio_config_t pa = {.pin_bit_mask = 1ULL << BSP_PA_IO, .mode = GPIO_MODE_OUTPUT};
+    (void)gpio_config(&pa);
+    codec_sleeps(ES8311_CODEC_DEFAULT_ADDR, 0x0D, ES8311_SLEEP, sizeof ES8311_SLEEP / sizeof ES8311_SLEEP[0], speaker);
+    codec_sleeps(ES7210_CODEC_DEFAULT_ADDR, 0x06, ES7210_SLEEP, sizeof ES7210_SLEEP / sizeof ES7210_SLEEP[0], mic);
+    PERIPH_RCC_ATOMIC() {   // the two clocks of its own, its registers, and with the bus clock the one at the codecs' pin
+        i2s_ll_tx_disable_clock(I2S_LL_GET_HW(I2S_NUM_0));
+        i2s_ll_rx_disable_clock(I2S_LL_GET_HW(I2S_NUM_0));
+        i2s_ll_reset_register(I2S_NUM_0);
+        i2s_ll_enable_bus_clock(I2S_NUM_0, false);
+    }
+    snprintf(found, sizeof found, "es8311 0D=%s es7210 06=%s", speaker, mic);
+    return found;
 }
 
 static bool capture_init_failed(const char *why)

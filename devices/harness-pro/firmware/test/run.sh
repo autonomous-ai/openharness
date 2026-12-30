@@ -151,6 +151,9 @@ cc "${cc_flags[@]}" -o "$out/test_hello_pace" "$here/test_hello_pace.c" "$out/ca
 # Its fake NVS is in host_nvs/, not host_esp/: the Eye's builds take host_esp/ for theirs, and read no NVS.
 cc "${cc_flags[@]}" -I"$here/host_nvs" -I"$fw/main/sys" -o "$out/test_config_store" "$here/test_config_store.c" "$fw/main/sys/config_store.c"
 "$out/test_config_store"
+# start_box: the steps of a start, each said and kept before it begins, and what the next start tells of one that was cut.
+cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -I"$here/host_nvs" -I"$fw/main/sys" -I"$fw/main/board" -o "$out/test_start_box" "$here/test_start_box.c"
+"$out/test_start_box"
 
 # cable_link: the reader's partial-frame timeout and counters. The test includes cable_link.c (to drive its static
 # reader step on a fake clock) with the USB driver and FreeRTOS as stubs; the file itself is also built stack-capped.
