@@ -1,6 +1,6 @@
 /** What of this computer's agents only its own files say, read as they change: an agent that is new, one a guest of this
  *  computer started, one a program owns, one a guest may control. Read only, and nothing is asked of the daemon. */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { ProgramRecords } from '../../agentClient/program.js'
 import { watchReplaced } from '../../lib/replacedFile.js'
@@ -42,8 +42,9 @@ export function remainsIn(dataDir: string): Set<string> | null {
     const running = idsIn('registry.json')
     // One set aside before any word that is kept was said says nothing of them.
     const broken = readdirSync(dataDir).filter((name) => name.startsWith(BROKEN) && Date.now() - statSync(join(dataDir, name)).mtimeMs < KEPT_DAYS * 86_400_000).flatMap(idsIn)
-    // After the registry: one that stops is kept there before it leaves that. None ever stopped where there is no folder.
-    const stopped = existsSync(folder) ? namesIn(folder) : [], aside = stopped.includes(ASIDE) ? namesIn(join(folder, ASIDE)) : []
+    // After the registry: one that stops is kept there before it leaves that. With no folder nothing is known: one that is deleted
+    // for good is stopped first, and so was kept there.
+    const stopped = namesIn(folder), aside = stopped.includes(ASIDE) ? namesIn(join(folder, ASIDE)) : []
     return new Set([...running, ...broken, ...stopped, ...aside])
   } catch { return null }
 }
@@ -52,16 +53,19 @@ export function remainsIn(dataDir: string): Set<string> | null {
 const HOLDS_MS = 1_000
 
 /** Tells [gone] of each agent whose record leaves the folder of the stopped, until the returned function is called: it was deleted
- *  for good, set aside or started again. */
+ *  for good, set aside or started again. Of a folder that is moved away, or is another, nothing is told. */
 export function watchStopped(dataDir: string, gone: (agent: string) => void): () => void {
   const folder = join(dataDir, STOPPED)
-  let before = new Set<string>(), again: NodeJS.Timeout | undefined
+  let before = new Set<string>(), itself: bigint | undefined, again: NodeJS.Timeout | undefined
   const look = (): void => {
-    let now: Set<string>
-    try { now = new Set(namesIn(folder)) } catch { return }
-    const left = [...before].filter((id) => !now.has(id))
-    before = now
-    left.forEach(gone)
+    const was = { names: before, itself }
+    before = new Set()
+    itself = undefined
+    try {
+      itself = statSync(folder, { bigint: true }).ino
+      before = new Set(namesIn(folder))
+    } catch { return }
+    if (itself === was.itself) for (const id of was.names) if (!before.has(id)) gone(id)
   }
   look()
   const stop = watchReplaced(folder, 200, () => { look(); clearTimeout(again); again = setTimeout(look, HOLDS_MS) })
