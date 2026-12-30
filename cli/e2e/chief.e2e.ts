@@ -250,13 +250,20 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     await world.daemon.microphone(true)
     try {
       await asks(site, 'The shelf is full. Order one more?', { ...BETA, kind: 'spend', question: 'Order one more shelf?', options: ['Yes', 'Not now'], spoken: 'The shelf is full. Order one more?' })
-      // Long past the twenty seconds after which it would have begun.
-      await new Promise((done) => setTimeout(done, 45_000))
+      // It would have begun in a pause of theirs, and sees that the microphone is taken.
+      await until('Chief to look at the microphone', () => world.why().includes("another app has the computer's microphone") || null, 150_000, 500)
+      await new Promise((done) => setTimeout(done, 5_000))
       expect(world.pro.heard).toHaveLength(since)
     } finally { await world.daemon.microphone(false) }
     // It looks again a minute after it last did.
     const brought = await world.pro.says(since, 120_000, 'what waited')
     expect(brought.text).toMatch(/^One thing still needs your attention\. The shelf is full\. Order one more\?$/)
+    // A call comes in while the Pro listens: the talk is over at once.
+    const again = world.pro.heard.length, sent = world.allGiven(site).length
+    await world.daemon.microphone(true)
+    try { await until('the talk to be over', () => world.pro.talk ? null : world.pro.talks.at(-1)!.over, 5_000, 20) } finally { await world.daemon.microphone(false) }
+    expect([world.pro.talks.at(-1)!.over, world.allGiven(site).length]).toEqual(['elsewhere', sent])
+    expect((await world.pro.says(again, 120_000, 'what the call cut off')).text).toBe(brought.text)
     world.tell('Not now')
     await world.given(site, 'Not now')
     await world.pro.light(0)

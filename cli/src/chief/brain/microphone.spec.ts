@@ -1,8 +1,9 @@
+import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
-import { isMicHeld } from './microphone.js'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { isMicHeld, watchMic } from './microphone.js'
 
 /** What osascript would print, and what it was asked. */
 const ran = (out: string) => {
@@ -41,5 +42,53 @@ describe('whether another app has the computer\'s microphone', () => {
       await expect(isMicHeld({ platform, run: none.run })).rejects.toThrow()
       expect(none.calls).toEqual([])
     }
+  })
+})
+
+describe('the microphone while a talk is on', () => {
+  afterEach(() => { vi.useRealTimers() })
+  /** The one osascript that stays, by hand. */
+  const child = () => {
+    const calls: Array<[file: string, args: readonly string[]]> = [], stdout = new EventEmitter()
+    const its = Object.assign(new EventEmitter(), { stdout, kill: vi.fn(() => true) })
+    return { calls, its, says: (text: string) => stdout.emit('data', Buffer.from(text)), run: (file: string, args: readonly string[]) => { calls.push([file, args]); return its } }
+  }
+
+  it('on a Mac: one osascript tells each change until it is stopped, and ends by itself without Chief', () => {
+    const { calls, its, says, run } = child(), told: boolean[] = [], log = vi.fn()
+    const stop = watchMic((is) => told.push(is), { platform: 'darwin', run, log, file: undefined })
+    expect(calls).toEqual([['/usr/bin/osascript', ['-l', 'JavaScript', '-e', expect.stringContaining('getppid')]]])
+    // A line may come in two halves, and two in one.
+    says('0\n'); says('1'); says('\n0\n1\n'); says('err\n')
+    expect(told).toEqual([false, true, false, true])
+    stop()
+    says('0\n'); its.emit('exit', null)
+    expect([told.length, its.kill.mock.calls.length, log.mock.calls]).toEqual([4, 1, []])
+  })
+
+  it('goes on as it would where it cannot be watched, and says so once in the log', () => {
+    const { its, run } = child(), told: boolean[] = [], log = vi.fn()
+    watchMic((is) => told.push(is), { platform: 'darwin', run, log, file: undefined })
+    its.emit('error', Object.assign(new Error('spawn /usr/bin/osascript'), { code: 'ENOENT' })); its.emit('exit', 1)
+    expect([told, log.mock.calls]).toEqual([[], [['microphone: not watched in this talk']]])
+  })
+
+  it('runs nothing on another system', () => {
+    for (const platform of ['linux', 'win32'] as const) {
+      const { calls, run } = child()
+      watchMic(() => {}, { platform, run, log: () => {}, file: undefined })()
+      expect(calls).toEqual([])
+    }
+  })
+
+  it('end to end, as the story sets it, and never the real one', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'chief-mic-')), file = join(dir, 'microphone'), told: boolean[] = [], { calls, run } = child()
+    const stop = watchMic((is) => told.push(is), { platform: 'darwin', run, log: () => {}, file })
+    try {
+      await vi.waitFor(() => expect(told).toEqual([false]), { timeout: 5_000 })
+      writeFileSync(file, 'held')
+      await vi.waitFor(() => expect(told).toEqual([false, true]), { timeout: 5_000 })
+      expect(calls).toEqual([])
+    } finally { stop(); rmSync(dir, { recursive: true, force: true }) }
   })
 })

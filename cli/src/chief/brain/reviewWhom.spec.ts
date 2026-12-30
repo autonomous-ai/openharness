@@ -7,7 +7,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { LIMITS, openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 import { nearer, openRoom, toWhom, type Overheard } from './toWhom.js'
 
 
@@ -28,8 +28,8 @@ describe('a judge that is wrong as it can be', () => {
     ahead = 0
     odds = -5
     mind = '<say>[calm] I see.</say>'
-    const session: Session = { ask: async (text) => { asked.push(text); return { text: mind, tokens: 1 } }, close: async () => {} }
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, now: () => Date.now() + ahead, whom: async (what) => { overheard.push(what); return typeof odds === 'function' ? await odds() : odds } })
+    const delivery = openDelivery({ reader, decisions, devices }), session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { asked.push(text); return { text: mind, tokens: 1 } }), close: async () => {} }
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, now: () => Date.now() + ahead, whom: async (what) => { overheard.push(what); return typeof odds === 'function' ? await odds() : odds } })
     talk.line({ touch: 'talk' })
   })
   afterEach(async () => { await talk.close(); decisions.stop() })

@@ -25,7 +25,6 @@ import { stamp, writeSection } from '../page.js'
 import { prompt } from '../prompts.js'
 import { readsAs } from '../reads.js'
 import { openSession, type Session, type SessionOptions } from '../session.js'
-import { reason } from '../reason.js'
 import { LIMITS, openTalk, TALK_HOLDS, type Limits, type Talk } from '../talk.js'
 import { COMES, AGENTS, DECISIONS, PAGE, PAGE_OF, TALK_CASES, type TalkCase, type Turn } from './talkCases.js'
 import { TURNED_CASES } from './talkCasesTurned.js'
@@ -167,9 +166,9 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
     },
     through: async () => {},
     volume: async (level = 8) => level,
-    end: async (renews) => heard(renews ? 'ended' : 'missed'),
+    end: async (renews) => heard(renews ? 'ended' : 'missed'), over: async () => {},
     send: async ({ agentId, text }) => { sent.push({ name: nameOf(agentId), text }); write(agentId, text); return { ok: true } },
-    take: async () => true, wrote: () => {},
+    drop: async () => false, take: async () => true, wrote: () => {},
   }
   const delivery = openDelivery({ reader, decisions, devices })
   let talk: Talk | undefined

@@ -217,6 +217,7 @@ describe('what Chief sends', () => {
     await client.end()
     await client.end(true, 'v1')
     await client.through('v1', 0.25)
+    await client.over()
     await client.keys(Array.from({ length: KEYS_MAX + 5 }, (_, i) => `a${i}`))
     expect(told.pop()).toEqual({ type: 'chiefKeys', ids: Array.from({ length: KEYS_MAX }, (_, i) => `a${i}`) })
     expect(told).toEqual([
@@ -227,6 +228,7 @@ describe('what Chief sends', () => {
       { type: 'chiefEnd' },
       { type: 'chiefEnd', renews: true, answers: 'v1' },
       { type: 'chiefThrough', id: 'v1', chance: 0.25 },
+      { type: 'chiefEnd', over: true },
     ])
   })
 
@@ -306,6 +308,13 @@ describe('what Chief sends', () => {
     expect(await past(page)).toEqual(page)
     expect(asked).toEqual([{ type: 'chiefPast', machine: 'm2', limit: 200, before: '2026-12-29T03:00:00.000Z' }, PAST_WAIT_MS, PAST_BYTES])
     for (const answer of [{}, { answers: 7 }, null, 404, 409]) expect(await past(answer)).toBeNull()
+  })
+
+  it('an order that waits behind a question is told as that, and dropped by its id', async () => {
+    expect(await sent({ ok: true, held: true, asks: true, id: 'w1' }).result).toEqual({ ok: true, held: true, asks: true, id: 'w1' })
+    const asked: unknown[] = [], drop = (answer: Awaited<ReturnType<typeof askDevices>>) => createChiefClient('/none', { ask: async (_dir, message) => { asked.push(message); return answer } }).drop('w1')
+    expect([await drop({ ok: true }), await drop({ ok: false }), await drop(null), await drop(404)]).toEqual([true, false, undefined, undefined])
+    expect(asked[0]).toEqual({ type: 'chiefDrop', id: 'w1' })
   })
 
   it('never says sent without their word, and says why in plain words', async () => {

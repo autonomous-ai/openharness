@@ -82,6 +82,16 @@ describe('what is open on their screens', () => {
     expect(open.of('a')).toBeUndefined()
   })
 
+  it('tells once that one is over, and not where a newer one stands there', () => {
+    const over = vi.fn(), open = new OpenQuestions(over)
+    open.asked('a', { ...claude(['Red']), requestId: 'one' })
+    open.asked('a', { ...claude(['Red']), requestId: 'two' })
+    open.closed('a', 'one')
+    expect(over).not.toHaveBeenCalled()
+    for (let i = 0; i < 2; i++) open.closed('a', 'two')
+    expect(over.mock.calls).toEqual([['a']])
+  })
+
   it('is waited for where nothing is known yet, a few seconds and no more', async () => {
     vi.useFakeTimers()
     const open = new OpenQuestions()

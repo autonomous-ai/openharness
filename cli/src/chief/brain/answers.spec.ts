@@ -188,6 +188,24 @@ it('says that it takes a moment, and never ends there', async () => {
   const text = await say('how long does an egg take')
   expect(text).toMatch(/have not seen anything about that|once more/)
 })
+it.each([
+  ['The checkout fix is ready. Send it to the testers?', 'Has anyone actually checked that fix on a tablet?'],
+  ['Bản sửa giỏ hàng đã xong. Gửi cho nhóm thử nhé?', 'Có ai đã kiểm tra bản sửa này trên máy tính bảng chưa?'],
+])('answers the follow-up on the same work even with no judge and an empty answer: "%s"', async (spoken, words) => {
+  const d = decisions.add({
+    kind: 'other', agent: site.id, message: reader.write(site, 'agent', spoken).n, question: spoken, options: ['Yes', 'No'],
+    facts: [], spoken, pick: 0, why: '', yes: 0, no: 1,
+  })
+  const from = devices.clips.length
+  talk.line({ touch: 'next', decision: d.id })
+  await devices.until(() => devices.clips.length > from)
+  expect(devices.clips.at(-1)?.text).toMatch(/testers|nhóm thử/i)
+  odds = undefined
+  mind = async () => '<say></say>'
+  expect(await say(words)).toMatch(/\p{L}{2}/u)
+  expect(devices.sends).toEqual([])
+  expect(decisions.get(d.id)?.how).toBeUndefined()
+})
 it('is silent all the same where the judge gives it to the room, or was not there and the model means that', async () => {
   mind = async () => '<say></say>'
   odds = -9

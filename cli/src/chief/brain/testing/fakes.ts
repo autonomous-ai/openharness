@@ -5,14 +5,48 @@ import { join } from 'node:path'
 import { searchIn, type Found, type SearchOptions } from '../../listen/search.js'
 import type { PageMarks } from '../../shared/book.js'
 import type { About, ChiefAccount, ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, ChiefRow, Devices, Mode, Reader } from '../../types.js'
+import type { Delivery } from '../deliver.js'
 import { plain } from '../heard.js'
 import { sectionsOf } from '../page.js'
+import type { Session } from '../session.js'
+import type { Talk } from '../talk.js'
+import type { Answering } from '../talk/talking.js'
 
 /** Chief's folder on one computer: what is opened there is `d1-aaa`, `d2-aaa` and on. */
 export const folder = (letters = 'aaaaaaaa'): string => {
   const at = mkdtempSync(join(tmpdir(), 'chief-brain-'))
   writeFileSync(join(at, 'book.json'), JSON.stringify({ me: letters }))
   return at
+}
+
+/** An order for an agent that they call by its very name, or by two last words of it, as Talk's model hands it to its `tell`; and in [first] what they said before it. */
+export function told(heard: string, agents: ReadonlyArray<Pick<ChiefAgent, 'name'>>): { first: string; agents: string[]; message: string; who: string; words: string } | undefined {
+  const [, before = '', all = ''] = /^(?:(.+?)[,.;!]? (?:(?:and|then|và|rồi) )?)??((?:tell|ask|have|bảo|nhắn) .+)$/isu.exec(heard.trim().replace(/[.,](?= (?:to|that|là) )/u, '')) ?? []
+  // "Okay, tell Shelf to wait" begins as any sentence does. "Yes" is an answer, before the order or behind it.
+  const first = /^(?:ok|okay|sure|go ahead|al(?:l )?right|fine|exactly|so|well|and|please|hey|chief|được|rồi)$/iu.test(before) ? '' : before || (/,? and (yes|no)[.!]?$/iu.exec(all)?.[1] ?? '')
+  const words = all.split(/(?<=[.!?]) |,? and (?=(?:tell|ask|is|are|did|what|how|yes|no)(?: |[.!]?$))/u)[0]!, rest = words.replace(/^\S+ (?:the )?/iu, '')
+  const called = agents.flatMap(({ name }) => name.split(' ').map((_, i, parts) => ({ name, who: parts.slice(i).join(' ') })).filter(({ who }) => who === name || who.includes(' ')))
+  const at = (text: string): (typeof called)[number] | undefined => called.filter(({ who }) => new RegExp(`^${who}[ ,]`, 'iu').test(text)).sort((a, b) => b.who.length - a.who.length)[0]
+  const whom: typeof called = []
+  let left = rest
+  // "Site, Docs and Shop".
+  const next = /^(?:,|and|và|với) /iu
+  for (let one = at(left); one; one = next.test(left) ? at(left.replace(next, '')) : undefined) {
+    left = left.replace(next, '').slice(one.who.length).trim()
+    whom.push(one)
+  }
+  const own = whom.length && !/^(?:as well|too)[.!]?$/iu.test(left) && left.replace(/^(?:(?:one|agent) )?(?:(?:to|that|là) )?/iu, '')
+  return own ? { first, agents: whom.map(({ name }) => name), who: whom.map(({ who }) => who).join(' and '), message: `${own[0]!.toUpperCase()}${own.slice(1).replace(/[.!?…]*$/u, '')}${/^(?:how|what|when|who|where)(?= )/iu.test(own) ? '?' : '.'}`, words } : undefined
+}
+/** Talk's model does what it is there for with such an order, and with an answer before it, and [ask] all else. For specs in which an order is only how they got where they
+ *  are: whom the real one takes an order to be for is orderCases.ts's. */
+export const obeys = (talk: () => Pick<Talk, 'turn'>, delivery: Pick<Delivery, 'tell' | 'decide'>, agents: () => ChiefAgent[], ask: Session['ask']): Session['ask'] => async (text, options) => {
+  const turn = talk().turn() as Partial<Answering> & ReturnType<Talk['turn']>, asked = turn?.asked, its = turn && told(turn.heard, agents())
+  // "Yes. Tell Site to stop", to Site's own question, is no yes with an order for another beside it.
+  if (its?.first && (!asked || agents().some(({ id, name }) => id === asked.agent && its.agents.includes(name)))) return await ask(text, options)
+  const option = asked && (/^(?:no|nope|không)$/iu.test(its?.first ?? '') ? asked.options[asked.no ?? 1] : /^(?:yes|yeah|có)$/iu.test(its?.first ?? '') ? asked.options[asked.yes ?? 0] : undefined)
+  if (its?.first && asked) await delivery.decide(turn, { decision: asked.id, option, words: its.first, clear: true })
+  return its && (await delivery.tell(turn, its)).ok && !turn.left ? { text: '<say></say>', tokens: 1, run: { out: '<say></say>', ms: 1 } } : await ask(text, options)
 }
 
 export class FakeReader implements Reader {
@@ -142,8 +176,16 @@ export class FakeDevices implements Devices {
   /** The note that each silence ended. */
   ended: Array<string | undefined> = []
   async end(renews?: true, answers?: string): Promise<void> { this.ends++; this.ended.push(answers); if (!renews) this.missed++; this.wake() }
+  /** How often it ended the talk that is on, as another app took the microphone. */
+  overs = 0
+  async over(): Promise<void> { this.overs++ }
   /** Those they answered at another computer. */
   readonly elsewhere = new Set<string>()
+  /** Orders that wait behind a question, by their ids, and those they dropped. */
+  readonly waiting_ = new Set<string>()
+  readonly dropped: string[] = []
+  isAway = false
+  async drop(id: string): Promise<boolean | undefined> { this.dropped.push(id); return this.isAway ? undefined : this.waiting_.delete(id) }
   async take(id: string, _forThem?: true): Promise<boolean> { return !this.elsewhere.has(id) }
   wrote(): void { /* no other computer */ }
   /** That the model is out, or answers again, each time it was told. */
@@ -156,7 +198,9 @@ export class FakeDevices implements Devices {
     this.abouts.push(to.about)
     this.resting.push(to.rests)
     this.wake()
-    return this.taking(to)
+    const took = await this.taking(to)
+    if (took.asks && took.id) this.waiting_.add(took.id)
+    return took
   }
   /** What Chief says next. */
   async says(): Promise<ChiefClip> {

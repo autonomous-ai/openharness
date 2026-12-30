@@ -27,10 +27,9 @@ export const AFTER_WORDS_MS = 400
 export function isTooFew(text: string, spokenMs: number): boolean {
   return spokenMs > WORD_MS + LETTER_MS * lettersOf(text)
 }
-/** More letters than [soundedMs] of sound could have carried: the recognizer filled silence, or a bang. A short yes still counts at zero. Measured in frames of loud
- *  speech it had dropped 133 of 140 sentences of a low voice, and 82 of 140 in an office; by whatever stands over the room it drops none (2026-12-30). */
-export function isTooMany(text: string, soundedMs: number): boolean {
-  return lettersOf(text) > SHORT_ANSWER_LETTERS + LETTERS_PER_SECOND * soundedMs / 1000
+/** More letters than can be said in [mostMs], the most that somebody may have spoken: the recognizer filled silence, or a bang. A short yes still counts at zero. */
+export function isTooMany(text: string, mostMs: number): boolean {
+  return lettersOf(text) > SHORT_ANSWER_LETTERS + LETTERS_PER_SECOND * mostMs / 1000
 }
 /** How many letters it takes to write what is said in [text]: a digit or a sign is a word of its own. */
 export function lettersOf(text: string): number {
@@ -121,8 +120,13 @@ export class VoiceLevel {
   }
 
   /** For how many ms somebody spoke, from [fromMs] on, and behind the word that was made out as the sound was at [wordMs]. */
-  spokenFrom(fromMs: number, wordMs?: number): number {
-    const bar = this.spokenBar()
+  spokenFrom(fromMs: number, wordMs?: number): number { return this.over(this.spokenBar(), fromMs, wordMs) }
+
+  /** The most ms that somebody may have spoken in it: all that stands over the room, be it ever so low, and all that is loud beside its loudest. A voice below 300 has
+   *  nothing of the one, and one in a loud room, or with no quiet around it, nothing of the other: of true sentences 95 % and 60 % were taken for nothing (2026-12-30). */
+  mayHaveSpoken(): number { return this.over(Math.min(OVER_ROOM * this.room(), Math.max(SPEECH_RMS, SPOKEN_OF_VOICE * this.loudest())), 0) }
+
+  private over(bar: number, fromMs: number, wordMs?: number): number {
     if (wordMs !== undefined) fromMs = Math.max(fromMs, this.wordEndMs(wordMs, bar))
     let frames = 0, run = 0
     for (let i = Math.max(0, Math.ceil(fromMs / 20)); i <= this.frameRms.length; i++) {
@@ -133,13 +137,6 @@ export class VoiceLevel {
       }
     }
     return frames * 20
-  }
-
-  /** For how many ms anything stood over the room, be it ever so low: who speaks softly, or among others, is not silent. A room as loud as a voice is none that
-   *  this can be told by: somebody speaks there all the time, or their words are the recording from end to end. */
-  soundedMs(): number {
-    const room = this.room()
-    return room >= SPEECH_RMS ? Infinity : this.frameRms.filter((rms) => rms > OVER_ROOM * room).length * 20
   }
 
   /** A word that was made out as the sound was at [ms] may still sound then: where it ends. 0 where there is none. */

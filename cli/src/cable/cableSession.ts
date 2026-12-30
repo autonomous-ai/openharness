@@ -1575,6 +1575,8 @@ export class CableSession {
    *  which `voice.end` clears at once, so an abort, a new recording or the port closing still stops what is in flight. */
   private voiceSegments?: VoiceRecording
   private voiceUploadId = ''
+  /** The last recording to Chief, or on a line of LIVE, that is over. */
+  private chiefEnded?: string
   /** The last frame a voice was answered with, and when, by performance.now(): a resync sends it once more (resync).
    *  Cleared by the next voice.begin, so it never answers a newer voice. */
   private voiceAnswer?: { frame: Message; at: number }
@@ -2872,6 +2874,7 @@ export class CableSession {
           this.voiceCarryId = str('carryId')
         }
         this.voiceUploadId = str('uploadId') ?? ''
+        this.chiefEnded = undefined
         // Presence, even malformed, selects this purpose. It can never fall back
         // to task routing or an agent's terminal.
         const formVoice = 'formId' in msg || 'formRevision' in msg
@@ -3027,7 +3030,8 @@ export class CableSession {
         this.abortRecording()
         return
       case 'voice.end':
-        if (str('uploadId') && str('uploadId') !== this.voiceUploadId) return
+        // One to Chief is over once: here already, where its sound had stopped and this came late.
+        if (str('uploadId') && (str('uploadId') !== this.voiceUploadId || str('uploadId') === this.chiefEnded)) return
         if (this.voice?.chief) this.chief!.recorded(typeof msg.heard === 'boolean' ? msg.heard : undefined)
         await this.finishVoice(msg.review === true)
         return
@@ -3854,6 +3858,7 @@ export class CableSession {
     if (turn?.chief) {
       // Its own from here on.
       this.voiceSegments = undefined
+      this.chiefEnded = this.voiceUploadId
       note = this.chiefNote = { uploadId: this.voiceUploadId, talk: turn.talk ?? null, ...(turn.line !== undefined && { to: turn.line }), over: new Promise((resolve) => { isOver = resolve }), before }
     }
     const isAgents = turn !== null && !note
@@ -3913,12 +3918,12 @@ export class CableSession {
     }
     /** A note to Chief is over on the Pro with no word of it on the glass, and what it says goes to Chief, in the order it was
      *  said: '' when nothing was made out of it, whatever the reason. [unsure]: the words of it that are doubted. */
-    const toChief = async (words: string, unsure?: string[]): Promise<boolean> => {
+    const toChief = async (words: string, unsure?: string[], tooMany = false): Promise<boolean> => {
       const ms = performance.now() - arrived
       clearTimeout(opens)
       await note?.before?.over
       const sent = note?.isLate || await isOver()
-      if (current()) chief?.heard(words, ms, note?.known, unsure, note?.isLate, segments && loudnessOf(segments.level().loud), note?.talk, note?.to)
+      if (current()) chief?.heard(words, ms, note?.known, unsure, note?.isLate, segments && loudnessOf(segments.level().loud), note?.talk, note?.to, tooMany)
       return sent
     }
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
@@ -3937,7 +3942,7 @@ export class CableSession {
     /** [words] are not all of it, by how long they spoke. */
     const isShort = (words: string | undefined) => !!words && !!segments && isCutShort(words, segments)
     /** Nor can so little sound have said so much: the recognizer made it up. What is said to an agent on LIVE goes to it as it was made out. */
-    const isMadeUp = (words: string | undefined) => !!words && !!segments && note?.to === undefined && isTooMany(words, segments.soundedMs())
+    const isMadeUp = (words: string | undefined) => !!words && !!segments && note?.to === undefined && isTooMany(words, segments.mayHaveSpoken())
     /** They spoke on in the pause for which it was ended. */
     const isCutOff = () => turn?.pause !== undefined && (segments?.spokenFrom(turn.pause.fromMs, turn.wordMs) ?? 0) > CUT_OFF_MS
     // Words that are known already are told now, but behind those of a note before it, and not where they are not all.
@@ -4061,13 +4066,15 @@ export class CableSession {
     }
     // "Yes" may have been "Yes, but …": nobody has the rest, so Chief asks back.
     isDoubted ||= isCutOff()
-    if (note && isMadeUp(transcript)) transcript = ''
+    const tooMany = !!note && isMadeUp(transcript)
+    if (tooMany) transcript = ''
     if (!transcript) {
       // Speech with no word in the transcript is the transcriber's miss (language, noise, clipping), not a press with
       // nothing said; that one is told apart at a second, under which segments upload none (voiceSegments.ts, #6372).
       decide({ outcome: 'failed', code: level.speech ? 'speech_no_words' : seconds < 1 ? 'too_short' : 'silent', agentId: turn.agentId })
       cancelOthers()
-      await reply({ t: 'voice.error', message: "Didn't catch that" })
+      if (tooMany) await toChief('', undefined, true)
+      else await reply({ t: 'voice.error', message: "Didn't catch that" })
       return
     }
 

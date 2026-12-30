@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { ChiefAgent } from '../types.js'
+import type { ChiefAgent, Decision } from '../types.js'
 import type { Exchange } from './brief.js'
-import { freshFor, NEWS_AGENTS } from './fresh.js'
+import { freshFor, NEWS_AGENTS, unknownStates } from './fresh.js'
+import { stamp } from './page.js'
 
 const agent = (name: string, more: Partial<ChiefAgent> = {}): ChiefAgent => ({
   id: name.toLowerCase(), machine: 'm1', machineName: 'MacBook', name, engine: 'Codex', folder: `/work/${name}`, state: 'idle', last: 10, answered: 0, person: 0, personAt: '',
@@ -61,5 +62,24 @@ describe('what is new since the page', () => {
     const agents = [agent('Shop'), agent('Old', { state: 'gone', last: 11 })]
     const fresh = freshFor({ agents, machines: [...here, { id: 'm2', name: 'Mac Studio', reachable: false }], marks: { read: { shop: 10 } } })
     expect([fresh.news, fresh.away]).toEqual([[], ['Mac Studio']])
+  })
+})
+
+// Part 6: "all is well" is never from the page alone where an agent stands otherwise than its lines tell.
+describe('an agent that stands otherwise than the page tells', () => {
+  const now = Date.parse('2026-12-30T09:00:00.000Z'), at = stamp(now - 3_600_000)
+  const page = `## Shop\n- Stuck: card payments fail (${at})\n## Docs\n- The guide is written (${at})\n`, marks = { of: { shop: ['shop'], docs: ['docs'] } }
+  const of = (agents: ChiefAgent[], asking = true, open: Decision[] = []): string[] => unknownStates({ agents, page, marks, open, now, asking }).map((one) => one.name)
+
+  it('is one that failed where its project tells no failure, or that is of no project the page knows of', () => {
+    expect(of([agent('Shop', { state: 'failed' }), agent('Docs', { state: 'failed' }), agent('Mail', { state: 'failed' }), agent('Site')])).toEqual(['Docs', 'Mail'])
+  })
+
+  it('is one that asks where nothing on the page waits and no question of it is open, for the whole picture alone', () => {
+    const docs = agent('Docs', { state: 'asking' })
+    expect(of([docs])).toEqual(['Docs'])
+    expect(of([docs], false)).toEqual([])
+    expect(of([docs], true, [{ agent: 'docs' } as Decision])).toEqual([])
+    expect(of([agent('Shop', { state: 'asking' })])).toEqual([])
   })
 })

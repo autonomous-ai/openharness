@@ -46,7 +46,7 @@ import { openToldChief } from './toldChief.js'
 import { openTools } from './tools.js'
 import { accessOf, openMindDoor, openTalkDoor } from './door.js'
 import { openOwnState, type Heard, type Mind } from '../shared/ownModel.js'
-import { isMicHeld } from './microphone.js'
+import { isMicHeld, watchMic } from './microphone.js'
 
 /** Lines that are written together are told of together. */
 const WROTE_MS = 100
@@ -89,7 +89,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let talk: Talk | undefined
   /** What is sent and kept in a talk is part of it. */
   const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
-  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy(model) })
+  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy({ ...model, ...model.minds?.word }) })
   let think: { think: Think; session: Session; past: Past; trainer: Trainer; ideas: IdeaMind } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
   let wished: number | undefined
@@ -192,6 +192,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     bears: (asked, signal) => bears(asked, accessFor('talk'), signal),
     tryNow: () => { void reach.tryNow() },
     isMicHeld: () => isMicHeld(),
+    watchMic: (told) => watchMic(told, { log }),
     ended: () => auto?.look(),
     onLive: () => line?.isBusy() === true,
     heardThere: (agent, message) => line?.hasHeard(agent, message) === true,
