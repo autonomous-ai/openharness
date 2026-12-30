@@ -246,6 +246,37 @@ describe('Agent Messages\' mailbox', () => {
     expect(t.inbox.waiting('%3', left.key)).toBe(false)
   })
 
+  // Its Enter went in and its engine has yet to say it took it (lib/sessionInput.ts `onWord`): parked in those seconds, or
+  // taken back as its core or this service stopped, the hook gave it too, and the agent read it twice (#6398).
+  it('never gives one whose Enter went in to the hook as well, however late its engine says it took it', () => {
+    const t = setup()
+    const slow = t.accept()
+    t.event(slow.attempt!.id, 'queued')
+    t.tick(PARK_MS - 1)
+    t.event(slow.attempt!.id, 'queued', 'entered')
+    t.tick(3_000)
+    t.mailbox.pump()
+    expect(t.inbox.waiting('%3', slow.key)).toBe(false)
+    t.event(slow.attempt!.id, 'delivered')
+    expect(slow.state).toBe('delivered')
+    // Parked as it was being typed: the hook's copy goes.
+    const parked = t.accept(message('m0000002'))
+    t.event(parked.attempt!.id, 'queued')
+    t.tick(PARK_MS)
+    t.mailbox.pump()
+    expect(t.inbox.waiting('%3', parked.key)).toBe(true)
+    t.event(parked.attempt!.id, 'queued', 'entered')
+    expect(t.inbox.waiting('%3', parked.key)).toBe(false)
+    // Its tab's messages turned off, which takes a parked one back: this one is with its engine.
+    t.refuse({ reason: deliveryLine('OFF_ENDED'), code: 'OFF_ENDED' })
+    t.mailbox.refuseAll()
+    t.mailbox.pump()
+    expect(parked).toMatchObject({ state: 'queued', attempt: { entered: true } })
+    t.mailbox.takeBackAttempts()
+    expect(parked).toMatchObject({ state: 'delivered', reason: 'unconfirmed: inspect its pane' })
+    expect(t.inbox.waiting('%3', parked.key)).toBe(false)
+  })
+
   it('ends a delivery a refusal may have typed, never giving it to the hook as well', () => {
     const t = setup()
     const withheld = t.accept()
@@ -1175,6 +1206,8 @@ describe('a Stop while a message is on its way into the pane', () => {
     const at = (now: Moment, first: boolean): void => { if (sent && first && now === moment && seen.stops++ === 0) void input.cancel('api') }
     const read = (text: string): void => { pane.read.push(text); void wait(10).then(() => input.onTurnStarted('api', text)) }
     const enter = (): void => {
+      // Its prompt hook says it took what is in its box, half a second after (core/main.ts `onPromptHook`).
+      if (pane.box) void wait(500).then(() => input.promptTaken('api'))
       if (pane.box && pane.working) pane.queued.push(pane.box)
       else if (pane.box) read(pane.box)
       pane.box = ''

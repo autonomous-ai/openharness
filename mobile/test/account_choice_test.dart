@@ -95,6 +95,10 @@ class _Conn extends EdgeConn {
   }
 }
 
+/// What stands under the line of a switch that waits: its buttons, and what Now costs.
+const _nowAndCancel =
+    'Now | Cancel | Stops everything it runs. | Unsent text is lost.';
+
 /// The page of agent `b`, on a phone.
 class _Page {
   _Page(this.tester, {this.engine = 'claude', Machine? machine}) {
@@ -288,7 +292,7 @@ void main() {
       {'agentId': 'b', 'stop': 'stop-1', 'action': 'switch', 'to': 'id-to'},
     ]);
     await page.frame({...choiceState, 'show': 'waiting'});
-    expect(page.shown, 'Switches to Work when this turn ends | Now | Cancel');
+    expect(page.shown, 'Switches to Work when this turn ends | $_nowAndCancel');
     await page.tap('Cancel');
     expect(page.sent.last, {'agentId': 'b', 'action': 'cancel'});
     await page.frame({...choiceState, 'show': 'moving'});
@@ -313,13 +317,16 @@ void main() {
       // The phone names the accounts of an offer, and keeps them through its switch.
       await page.open(choiceState);
       await page.frame({...choiceState, 'show': 'waiting'});
-      expect(page.shown, 'Switches to Work when this turn ends | Now | Cancel');
+      expect(
+        page.shown,
+        'Switches to Work when this turn ends | $_nowAndCancel',
+      );
       final typed = page.conn.frames.length;
       // The press is the consent: nothing asks again.
       await page.tap('Now');
       expect(find.byType(Dialog), findsNothing);
       expect(page.sent, [
-        {'agentId': 'b', 'action': 'now', 'mayEnd': 0},
+        {'agentId': 'b', 'action': 'now', 'mayEnd': 0, 'stopsWork': true},
       ]);
       await page.frame({...choiceState, 'show': 'moving'});
       expect(page.shown, 'Switching to Work…');
@@ -339,29 +346,22 @@ void main() {
   );
 
   testWidgets(
-    "Now where its commands can't be counted says it stops them, and sends none",
-    (tester) async {
-      final page = _Page(tester);
-      await page.open(choiceState);
-      await page.frame({...choiceState, 'show': 'waiting', 'uncounted': true});
-      expect(page.shown, endsWith('| Now · stops its commands | Cancel'));
-      await page.tap('Now · stops its commands');
-      expect(page.sent.single, {'agentId': 'b', 'action': 'now', 'mayEnd': 0});
-      await page.close();
-    },
-  );
-
-  testWidgets(
-    'Now names the background commands it stops, and says what outlived it',
+    'Now says what it costs, whatever the agent runs, and what outlived it',
     (tester) async {
       final page = _Page(tester);
       await loadPictureFonts(tester);
       await page.open(choiceState);
       await page.frame({...choiceState, 'show': 'waiting', 'commands': 1});
-      expect(page.shown, endsWith('| Now · stops 1 command | Cancel'));
+      expect(page.shown, endsWith('| $_nowAndCancel'));
       await page.frame({...choiceState, 'show': 'waiting', 'commands': 2});
-      await page.tap('Now · stops 2 commands');
-      expect(page.sent.single, {'agentId': 'b', 'action': 'now', 'mayEnd': 2});
+      expect(page.shown, endsWith('| $_nowAndCancel'));
+      await page.tap('Now');
+      expect(page.sent.single, {
+        'agentId': 'b',
+        'action': 'now',
+        'mayEnd': 2,
+        'stopsWork': true,
+      });
       await page.frame({
         ...choiceState,
         'show': 'moved',
@@ -403,7 +403,38 @@ void main() {
       await page.frame(moved);
       expect(page.shown, '');
       await page.frame({...choiceState, 'show': 'waiting'});
-      expect(page.shown, endsWith('| Now | Cancel'));
+      expect(page.shown, endsWith('| $_nowAndCancel'));
+      await page.close();
+    },
+  );
+
+  testWidgets(
+    'after a Now the card says the waiting message that was lost, also back on the old account; a smooth one says nothing (#6398)',
+    (tester) async {
+      final page = _Page(tester);
+      await page.open(choiceState);
+      await page.frame({...choiceState, 'show': 'waiting'});
+      await page.tap('Now');
+      await page.frame({...choiceState, 'show': 'moving'});
+      await page.frame({...choiceState, 'show': 'moved', 'messageLost': true});
+      expect(page.shown, 'On Work · A waiting message was lost. | Dismiss');
+      await page.tap('Dismiss');
+      expect(page.sent.last, {'agentId': 'b', 'action': 'dismissLeft'});
+      // The next one goes through whole.
+      await page.frame({...choiceState, 'show': 'moved'});
+      expect(page.shown, '');
+      await page.frame({
+        ...choiceState,
+        'show': 'refused',
+        'why': 'went_back',
+        'messageLost': true,
+      });
+      expect(
+        page.shown,
+        'Work did not start. Still on Personal. A waiting message was lost. | Switch to Work | Not now',
+      );
+      await page.tap('Not now');
+      expect(page.sent.last['action'], 'dismiss');
       await page.close();
     },
   );
@@ -425,7 +456,7 @@ void main() {
     await page.tap('Now');
     expect(
       page.shown,
-      "Couldn't switch the account. Try again. | Now | Cancel",
+      "Couldn't switch the account. Try again. | $_nowAndCancel",
     );
     await page.close();
   });
@@ -435,8 +466,8 @@ void main() {
     'a switch that waits says it waits for an answer while the agent asks',
     (tester) async {
       final page = _Page(tester);
-      const onTurn = 'Switches to Work when this turn ends | Now | Cancel';
-      const onChoice = 'Switches to Work once you answer | Now | Cancel';
+      const onTurn = 'Switches to Work when this turn ends | $_nowAndCancel';
+      const onChoice = 'Switches to Work once you answer | $_nowAndCancel';
       await page.open(choiceState);
       await page.frame({...choiceState, 'show': 'waiting'});
       expect(page.shown, onTurn);
@@ -685,9 +716,14 @@ void main() {
       {'agentId': 'b', 'stop': 'stop-1', 'action': 'switch', 'to': 'id-to'},
     ]);
     await page.frame({...choiceState, 'show': 'waiting'});
-    expect(page.shown, 'Switches to Work when this turn ends | Now | Cancel');
+    expect(page.shown, 'Switches to Work when this turn ends | $_nowAndCancel');
     await page.tap('Now');
-    expect(page.sent.last, {'agentId': 'b', 'action': 'now', 'mayEnd': 0});
+    expect(page.sent.last, {
+      'agentId': 'b',
+      'action': 'now',
+      'mayEnd': 0,
+      'stopsWork': true,
+    });
     await page.close();
   });
 
@@ -1509,7 +1545,12 @@ void main() {
         expect(page.button('Now'), findsOneWidget);
         expect(page.button('Cancel'), findsOneWidget);
         await page.tap('Now');
-        expect(page.sent.last, {'agentId': 'b', 'action': 'now', 'mayEnd': 0});
+        expect(page.sent.last, {
+          'agentId': 'b',
+          'action': 'now',
+          'mayEnd': 0,
+          'stopsWork': true,
+        });
         await page.close();
       },
     );

@@ -55,7 +55,9 @@ describe.skipIf(!REAL_CLAUDE)('The model of the talk is not ours', () => {
     expect(ms).toBeLessThan(ELSE_MS)
   }, 60_000)
 
-  const WAYS: Array<[string, NonNullable<ChiefRelay['elsewhere']>, number]> = [['refuses', { status: 529 }, 0], ['refuses the key', { status: 401 }, 0], ['is gone', { status: 502 }, 0], ['never answers', 'hangs', LATE_MS], ['answers and then says nothing', 'is silent', LATE_MS], ['breaks off in the middle', 'breaks', LATE_MS]]
+  const WAYS: Array<[string, NonNullable<ChiefRelay['elsewhere']>, number]> = [['refuses', { status: 529 }, 0], ['refuses the key', { status: 401 }, 0], ['is gone', { status: 502 }, 0], ['never answers', 'hangs', LATE_MS], ['answers and then says nothing', 'is silent', LATE_MS], ['breaks off before a word', 'breaks', LATE_MS],
+    ['breaks off behind a question', { says: '<say>Shall I ask Site for that? The number of', then: 'breaks' }, 0],
+    ['breaks off in its first sentence', { says: '<say>Theirs says that on', then: 'breaks' }, 0], ['falls silent in its first sentence', { says: '<say>Theirs says that on', then: 'is silent' }, LATE_MS]]
   it.each(WAYS)('it %s: ours answers that question, and the next at once, and after a minute the other is asked again', async (_, how, waits) => {
     failure()
     world.relay.elsewhere = how
@@ -74,6 +76,25 @@ describe.skipIf(!REAL_CLAUDE)('The model of the talk is not ours', () => {
     const later = await ask()
     expect(later.heard).toBe(`Theirs says ${later.n}.`)
   }, 180_000)
+
+  it('it is slow, and is writing by the fourth second: they hear its answer, and nothing before it', async () => {
+    failure()
+    // Its first words are there at once then, and the sentence is whole a second later.
+    world.relay.pace = { firstMs: 3_300, lettersMs: 1_200 }
+    try {
+      const { heard, ms, n } = await ask()
+      console.log(`DOOR slow: “${heard}” after ${(ms / 1_000).toFixed(1)} s`)
+      expect(heard).toBe(`Theirs says ${n}.`)
+    } finally { world.relay.pace = { firstMs: 0, lettersMs: 0 } }
+  }, 60_000)
+
+  it('it breaks off behind a whole sentence: they hear that one, and nothing of it twice', async () => {
+    failure()
+    world.relay.elsewhere = { says: '<say>Theirs has it. The number of', then: 'breaks' }
+    const { heard } = await ask()
+    console.log(`DOOR behind a sentence: “${heard}”`)
+    expect(heard).toBe('Theirs has it.')
+  }, 60_000)
 
   it('they stop it while it is waited for: nothing is said to that, and the other is not taken for gone', async () => {
     failure()

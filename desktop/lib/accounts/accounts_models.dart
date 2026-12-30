@@ -70,8 +70,9 @@ class AgentAccountState {
     this.to,
     this.resetsAt,
     this.commands = 0,
-    this.uncounted = false,
     this.survivors = 0,
+    this.messageLost = false,
+    this.commandNotRun = false,
     this.paused = false,
     this.back = false,
   });
@@ -89,11 +90,12 @@ class AgentAccountState {
   /// The background commands that a switch ends: of one made at once, those it stopped.
   final int commands;
 
-  /// Its background commands can't be counted on its computer (Windows), so a Now says it stops them, with no count.
-  final bool uncounted;
-
   /// The background commands still running after a switch made at once.
   final int survivors;
+
+  /// Of what waited in the engine's own queue as a Now stopped it: a message could not be sent again, a command of the
+  /// engine's own was not run (#6398).
+  final bool messageLost, commandNotRun;
 
   /// Of [AgentAccountShow.none]: an account would have been offered but for the person's Pause.
   final bool paused;
@@ -119,13 +121,7 @@ class AgentAccountState {
     if (show == null || said != null && why == null) return null;
     final commands = _number(value['commands']) ?? 0;
     final survivors = _number(value['survivors']) ?? 0;
-    // A switch that went through asks nothing, and its line stayed until the agent's next turn ended (#5852). This
-    // release's daemon sends none; an older one's is none here too, wherever it runs, a Now's as well (#6380): only a
-    // command that outlived it is said.
-    if (show == AgentAccountShow.moved && why == null && survivors <= 0) {
-      return null;
-    }
-    return AgentAccountState(
+    final state = AgentAccountState(
       show: show,
       stop: _text(value['stop']),
       why: why,
@@ -133,12 +129,25 @@ class AgentAccountState {
       to: _text(value['to']),
       resetsAt: _time(value['resetsAt']),
       commands: commands > 0 ? commands : 0,
-      uncounted: value['uncounted'] == true,
       survivors: survivors > 0 ? survivors : 0,
+      messageLost: value['messageLost'] == true,
+      commandNotRun: value['commandNotRun'] == true,
       paused: value['paused'] == true,
       back: value['back'] == true,
     );
+    // A switch that went through asks nothing, and its line stayed until the agent's next turn ended (#5852). This
+    // release's daemon sends none; an older one's is none here too, wherever it runs.
+    return state.isDone ? null : state;
   }
+
+  /// Whether a switch went through with nothing to say of it (#5852), a Now's too: only what it left behind is said, a command
+  /// that outlived it (#6380) or what waited (#6398; cli/src/services/accounts.ts `isDone`).
+  bool get isDone =>
+      show == AgentAccountShow.moved &&
+      why == null &&
+      survivors == 0 &&
+      !messageLost &&
+      !commandNotRun;
 
   /// Whether the person is asked what to do at a limit.
   bool get isOffer =>
@@ -160,8 +169,8 @@ class AgentAccountState {
       stop != null &&
       (isOffer || show == AgentAccountShow.refused && why != SwitchWhy.stopped);
 
-  /// How many background commands a tap under the line about it may end: the [commands], where it or its button names
-  /// them.
+  /// How many background commands a tap under the line about it may end: the [commands], where it names them, or its
+  /// computer says them of a switch that waits.
   int get mayEnd =>
       why == SwitchWhy.commands ||
           why == null &&
@@ -184,8 +193,9 @@ class AgentAccountState {
     to: this.to ?? to,
     resetsAt: resetsAt,
     commands: commands,
-    uncounted: uncounted,
     survivors: survivors,
+    messageLost: messageLost,
+    commandNotRun: commandNotRun,
     paused: paused,
     back: back,
   );
@@ -198,8 +208,9 @@ class AgentAccountState {
     to,
     resetsAt,
     commands,
-    uncounted,
     survivors,
+    messageLost,
+    commandNotRun,
     paused,
     back,
   );
@@ -218,7 +229,7 @@ typedef AgentOn = ({String? id, bool leaves});
 
 /// What a person can answer about an agent's account. [go]: switch it. [wait]: at its limit, in Claude Code's own menu as
 /// well. [dismiss]: the line alone goes. [cancel]: not the switch that waits, or the line of one that was not made is read.
-/// [now]: the switch that waits stops the agent's turn and is made at once. [dismissLeft]: the commands a Now left are read.
+/// [now]: the switch that waits is made at once, and stops everything the agent runs. [dismissLeft]: what a Now left is read.
 enum SwitchTap { go, wait, dismiss, back, cancel, now, dismissLeft }
 
 /// What an agent's pane shows its owner of the account, as `AccountsController.choice` has it now.

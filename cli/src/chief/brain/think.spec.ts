@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefAgent, ChiefChange, ChiefMessage, Decision, Step, Trace } from '../types.js'
 import type { Decisions, NewDecision } from './decisions.js'
 import { tokens } from './describe.js'
+import { LEAVE } from '../listen/computer.js'
 import { clock, type Kept } from './testing/kept.js'
 import type { Notes } from './notes.js'
 import { LookFailed, type Answer, type LookOptions, type Looks as Taken, type Run } from './look.js'
@@ -231,6 +232,17 @@ describe('a look', () => {
     // What it wrote is news all the same.
     expect(agents(asked.at(-1))).toEqual(expect.arrayContaining(['api', 'shut']))
     expect(await turn(3)).toBeUndefined()
+  })
+
+  // Leave to run a command is answered on its computer: Chief tells where, asks nothing, and never says the command (part 8).
+  it('opens a request to run a command by itself, said by where to answer it, never looked at, and once', async () => {
+    const leave = { state: 'asking' as const, machineName: 'MacBook.m2m', question: { id: 'p1', text: LEAVE, options: [], isLeave: true as const } }
+    const { turn, looked, made } = open(kept({ shop: [[-9, 'person', 'publish it'], [0, 'agent', 'I need to run git push --force origin main to publish this.']] }, { shop: leave }))
+    await turn(0)
+    await turn(1)
+    expect(looked).toEqual([])
+    expect(made).toEqual([expect.objectContaining({ kind: 'access', agent: 'shop', options: [], isAtKeyboard: true, spoken: "On your MacBook, review shop's request to run a command." })])
+    expect(JSON.stringify(made)).not.toContain('git push')
   })
 
   it('is taken again when the question on its screen is another, and not when Listen tells the same one twice', async () => {
@@ -1011,12 +1023,120 @@ describe('a question that nobody answered', () => {
 })
 
 describe('what the session is told', () => {
+  it('keeps an omitted correction unread until Think sees it, even after thanks', async () => {
+    const of = kept({ film: [
+      [0, 'agent', `Friday, not Wednesday. ${'x'.repeat(1200)}`],
+      ...Array.from({ length: 12 }, (): Said => [0, 'agent', 'x'.repeat(1200)]),
+      [0, 'agent', 'y'.repeat(12_000)],
+      [1, 'person', 'thanks'],
+    ] })
+    const reached: string[] = []
+    const { turn, asked } = open(of, { folder, reached: (to) => reached.push(to) })
+    await turn(0)
+    expect(asked[0]).not.toContain('Friday, not Wednesday')
+    const seen = () => JSON.parse(readFileSync(join(folder, 'read.json'), 'utf8'))
+    expect(seen().read.film ?? 0).toBe(0)
+    expect(seen().gaps).toEqual({ film: 1 })
+    expect(Date.parse(reached.at(-1)!)).toBeLessThan(START)
+    await turn(1)
+    expect(asked.slice(1).join('\n')).toContain('Friday, not Wednesday')
+    expect(asked.at(-1)).toContain('thanks')
+    expect(seen().told.film).toBe(15)
+    expect(seen().gaps).toEqual({})
+    expect(Date.parse(reached.at(-1)!)).toBeGreaterThanOrEqual(START + MINUTE)
+  })
+
+  it('recovers an omitted correction across restart even beyond the newest 80 messages', async () => {
+    const of = kept({ film: [
+      [0, 'agent', `Friday, not Wednesday. ${'x'.repeat(1200)}`],
+      ...Array.from({ length: 12 }, (): Said => [0, 'agent', 'x'.repeat(1200)]),
+      [0, 'agent', 'y'.repeat(12_000)],
+      [1, 'person', 'thanks'],
+      ...Array.from({ length: 80 }, (_, i): Said => [1, 'agent', `Scene ${i}`]),
+    ] })
+    const first = open(of, { folder })
+    await first.turn(0)
+    expect(first.asked[0]).not.toContain('Friday, not Wednesday')
+    await think!.close()
+    vi.useFakeTimers({ now: START + MINUTE })
+    const second = open(of, { ...live, folder, reader: clock(of, Date.now()).reader })
+    await vi.advanceTimersByTimeAsync(2 * MINUTE)
+    const news = second.asked.join('\n')
+    expect(news).toContain('Friday, not Wednesday')
+    expect(news).toContain('Scene 0')
+    expect(news).toContain('thanks')
+    expect(JSON.parse(readFileSync(join(folder, 'read.json'), 'utf8')).read.film).toBe(95)
+  })
+
+  const longTurn = (): Said[] => [
+    [0, 'agent', `Friday, not Wednesday. ${'x'.repeat(1200)}`],
+    ...Array.from({ length: 30 }, (_, i): Said => [0, 'agent', `Scene ${i}. ${'y'.repeat(1200)}`]),
+    [0, 'agent', 'z'.repeat(12_000)],
+  ]
+
+  it('reads two gaps of a quiet agent in order, each within ten minutes, then stops', async () => {
+    vi.useFakeTimers({ now: START })
+    const { go, asked } = open(kept({ film: longTurn() }), { ...live, folder })
+    go(0)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).not.toContain('Friday, not Wednesday')
+    await vi.advanceTimersByTimeAsync(10 * MINUTE)
+    expect(asked).toHaveLength(2)
+    expect(asked[1]).toContain('Friday, not Wednesday')
+    expect(asked[1]).not.toContain('Scene 21.')
+    await vi.advanceTimersByTimeAsync(10 * MINUTE)
+    expect(asked[2]).toContain('Scene 21.')
+    expect(JSON.parse(readFileSync(join(folder, 'read.json'), 'utf8')).read.film).toBe(32)
+    await vi.advanceTimersByTimeAsync(10 * MINUTE)
+    expect(asked).toHaveLength(3)
+  })
+
+  it('brings a gap forward with the next news of another agent', async () => {
+    vi.useFakeTimers({ now: START })
+    const { go, asked } = open(kept({ film: longTurn(), shop: [[1, 'agent', 'Open.']] }), live)
+    go(0)
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    go(1)
+    await vi.advanceTimersByTimeAsync(NEWS_MS)
+    expect(asked[1]).toContain('Open.')
+    expect(asked[1]).toContain('Friday, not Wednesday')
+  })
+
+  it.each(['stopped', 'gone'] as const)('reads what was left out once when an agent is %s', async (state) => {
+    let tell: (change: ChiefChange) => void = () => {}
+    const at = clock(kept({ film: longTurn().slice(-14) }), START)
+    const agent = at.reader.agent('film')!
+    let closed = false
+    const reader = {
+      ...at.reader,
+      follow: (changed: (change: ChiefChange) => void) => { tell = changed; return () => {} },
+      agents: () => closed && state === 'gone' ? [] : [{ ...agent, state: closed ? state : agent.state }],
+      agent: () => reader.agents()[0],
+      read: async (id: string, options?: Parameters<typeof at.reader.read>[1]) => closed && state === 'gone' ? [] : at.reader.read(id, options),
+    }
+    const { asked } = open(kept({}), { reader, now: () => START })
+    tell({ agent, messages: await reader.read('film'), ended: true })
+    await think!.turn()
+    expect(asked[0]).not.toContain('Scene 17.')
+    closed = true
+    tell({ agent: { ...agent, state }, messages: [], ended: false })
+    await think!.turn()
+    expect(asked[1]).toContain('Scene 17.')
+    await think!.turn()
+    expect(asked).toHaveLength(2)
+  })
+
   it('stays under its size: the rest is told next, and none is lost', async () => {
     const names = Array.from({ length: 30 }, (_, i) => `agent${i}`)
     const { turn, asked } = open(kept(Object.fromEntries(names.map((name, i): [string, Said[]] => [name, [[-50, 'person', 'Do it'], ...Array.from({ length: 30 }, (_, j): Said => [-40 + j, 'agent', 'words '.repeat(400)]), [-i / 60, 'agent', `Done ${name}. ${'More words. '.repeat(1500)}`]]]))))
     await turn(0)
-    for (const batch of asked) expect(tokens(batch)).toBeLessThanOrEqual(BATCH_TOKENS)
-    expect(asked.flatMap(agents)).toEqual(names)
+    for (const batch of asked) {
+      expect(tokens(batch)).toBeLessThanOrEqual(BATCH_TOKENS)
+      expect(new Set(agents(batch)).size).toBe(agents(batch).length)
+    }
+    // A gap can use spare room after the new agents, once per round.
+    expect([...new Set(asked.flatMap(agents))]).toEqual(names)
     expect(asked.length).toBeGreaterThan(2)
   })
 

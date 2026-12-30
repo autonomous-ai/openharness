@@ -223,6 +223,18 @@ describe('a Pro that says hello', () => {
     expect(pro.frames).toEqual([VOLUME, { t: 'chief.ready' }, ...shown(5), { t: 'chief.keys', ids: ['a2', 'a1'] }])
   })
 
+  // Harness ends on purpose (an update, a restart, a quit): each Pro is told at once, and does not open its microphone for nobody for the
+  // 15 s it takes to find out by itself (chief-firmware.md, point 4).
+  it('Harness ending tells each Pro that Chief is gone, as it closes them', async () => {
+    const { desk, plug } = deskOf()
+    const one = plug(), two = plug()
+    await Promise.all([one.pro.ready(), two.pro.ready()])
+    one.frames.length = two.frames.length = 0
+    desk.stop()
+    await settled()
+    expect([one.frames, two.frames]).toEqual([[{ t: 'chief.gone' }], [{ t: 'chief.gone' }]])
+  })
+
   it('Chief going ends what it was saying and what it was asked', async () => {
     const { desk, lines, noted, plug } = deskOf({ voice: async () => voiceOf(10) })
     const pro = plug()

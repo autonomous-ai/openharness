@@ -6,8 +6,8 @@
  * a sentence, a condition that only they can know, a thought, what they told already or do not want told.
  */
 import type { ChiefAgent, ChiefState } from '../types.js'
-import { content, plain, saysBye, saysThanks, tongueOf, type Tongue } from './heard.js'
-import { mentioned, NAMED, named, namesOf, SURE } from './names.js'
+import { content, isForChief, isQuestion, plain, saysBye, saysThanks, tongueOf, type Tongue } from './heard.js'
+import { mentioned, NAMED, named, namesOf, SURE, whichOf } from './names.js'
 import { arrivedSaid, sayable, sentences } from './speech.js'
 
 export type Order = {
@@ -279,9 +279,9 @@ const WROTE_IT = whole([
 /** They ask whether it was told, and the last of it is what. */
 const TOLD_IT = new RegExp(`^(?:(?:did|have) you (?:tell|told|ask|asked|message|messaged|write|written)(?: to)? ${IT}(?: (?:not )?(?:to|that) (?<en>.+?))?${YET}|(?:em |đã |em đã )?(?:bảo|nhắn|nói|báo|kêu|dặn)(?: cho| với)? ${NÓ}(?: (?:là )?(?<vi>.+?))? ${CHƯA})$`, 'u')
 /** They ask whether it did something, the last of it being what. */
-const DID_IT = new RegExp(`^(?:(?:did|has|have|is|are|was|were) ${IT} (?:all )?(?<en>.+?)${YET}|${NÓ} (?:đã |có )?(?<vi>.+?) ${CHƯA}|${NÓ} (?:vẫn )?(?:chưa|không) (?<no>.+?) (?:hả|à|sao)|(?<done>(?:${IT} |all )?(?:done|finished|ready) yet|(?:làm )?xong ${CHƯA}))$`, 'u')
+const DID_IT = new RegExp(`^(?:(?:did|has|have|is|are|was|were) ${IT} (?:all )?(?<en>.+?)${YET}|${NÓ} (?:đã |có )?(?<vi>.+?) ${CHƯA}|${NÓ} (?:vẫn )?(?:chưa|không) (?<no>.+?) (?:hả|à|sao)|(?<done>(?:${IT} |all )?(?:done|finished|ready) yet|(?:làm )?(?:xong|sẵn sàng) ${CHƯA}))$`, 'u')
 /** Done or being done, whatever it was. */
-const DONE = whole('do it|done it|done|finished|finish|ready|complete|completed|work|worked|working|running|going|busy|at work|on it|at it|manage|managed|xong|xong việc|làm|làm xong|làm được|làm theo|hoàn thành')
+const DONE = whole('do it|done it|done|finished|finish|ready|complete|completed|work|worked|working|running|going|busy|at work|on it|at it|manage|managed|xong|xong việc|làm|làm xong|làm được|làm theo|hoàn thành|sẵn sàng')
 const HALT = '(?:stop|stopped|wait|waited|waiting|pause|paused|hold|dừng|dừng lại|ngưng|ngưng lại|nghỉ|chờ|đợi)', HALTS = whole(HALT), TO_HALT = has(HALT)
 /** Words that change nothing of what is asked. */
 const REALLY = / (?:really|actually|even|ever|finally|just|still|thật|thiệt|hẳn|thật sự)(?= )/gu
@@ -290,12 +290,46 @@ const near = (a: string, b: string): boolean => { const least = Math.min(a.lengt
 /** [what] says something, and each word of it that does is in [words]. */
 const isOf = (what: string, words: string): boolean => { const known = content(words), said = content(what); return said.length > 0 && said.every((word) => known.some((one) => near(word, one))) }
 
+const unshort = (heard: string): string => ` ${plain(clean(heard)).replace(/(?<=^| )(did|has|have|is|are|was|were|does)n t(?= )/g, '$1')} `.replace(REALLY, '')
+/** Without what only stands around the question, and with one "it" for whatever was called that. */
+const bareAsk = (said: string, it: string): string => said.trim().replace(/(?:^|(?<= ))(?:the|my|our|con|thằng|đứa|bên|cái) (?=(?:it|nó)(?: |$))/gu, '').replace(/(?<=(?:^| )(?:it|nó)) (?:agent|one|guy|session|bot)(?= |$)/gu, '').replace(/(?:it|nó)(?: (?:and|và|với) (?:it|nó))+/gu, it)
+  .replace(/^(?:(?:and|so|ok|okay|hey|chief|well|but|then|vậy|thế|à|ờ|rồi|chief ơi|em ơi) )+/u, '').replace(/(?: (?:em|vậy|thế|nhỉ|ạ|chief|please|do you know))+$/u, '')
+
+/** "Is it ready?", "xong chưa?": whether something is done, and nothing says what. 'many': "are they done?". */
+export function asksReady(heard: string): 'one' | 'many' | undefined {
+  const one = bareAsk(unshort(heard), 'it').replace(/^(is|was|has|did) (?:this|that)(?: one| thing)?(?= )/u, '$1 it').replace(/^(?:cái|việc|vụ|chuyện) (?:đó|này|kia|ấy)(?= )/u, 'nó'), did = DID_IT.exec(one)?.groups
+  if (!did || !DONE.test(did.en ?? did.vi ?? did.no ?? 'done')) return undefined
+  return /(?:^| )(?:they|them|all|tụi nó|bọn nó)(?= |$)/u.test(one) ? 'many' : 'one'
+}
+
+/** What stands around a name and changes nothing of it: "Docs, I think", "no, wait, Docs", "Docs đúng không". */
+const AROUND = /(?<=^| )(?:i (?:think|guess|mean|meant|said)|let me (?:see|think)|give me|it s|it is|that s|give it to|of course|definitely|surely|maybe|perhaps|probably|right|well|hmm+|um+|uh+|oh|ok|okay|yes|yeah|sorry|wait|actually|just|only|please|chắc(?: là)?|hình như|có lẽ|(?:anh|chị|tôi|mình) (?:nghĩ|nói)(?: là)?|ý (?:anh|chị|tôi|mình)(?: là)?|của (?:anh|chị|tôi|mình)|(?:đúng|phải) không|hả|à|ạ|ừ|ờ|dạ|nhé|nha|thôi$|em|chief)(?= |$)/gu
+/** A no to the one they name, wherever it stands: "Docs, no", "anyone but Docs". */
+const NOT_THAT = /(?<=^| )(?:no|nope|nah|not|never|(?:do|is|was)n? t|but|except|without|skip|leave|không|đừng|trừ|khỏi|chưa|bỏ|thôi|đâu phải)(?= |$)/u
+/** And to what went before it, where a pause parts them: "No, Docs". "No Docs" is to that one. */
+const NO_FIRST = /^\s*(?:(?:no|nope|nah|không|thôi)\s*[,.!–-]+\s*)+/iu
+const aroundOff = (heard: string): string => plain(heard.replace(NO_FIRST, '')).replace(AROUND, ' ').replace(/ +/g, ' ').trim()
+const WANTS_NEWS = /^(?:i|we) (?:(?:want|need|d like|would like|wanna) (?:to )?(?:know|hear|see)|wonder)(?= |$)|(?:^| )(?:status|news|latest|update|tình hình|cập nhật|muốn biết|(?:ra )?sao(?: rồi)?|thế nào(?: rồi)?)(?= |$)/u
+const AND_THAT = /^(?:thế |vậy )?(?:and|but|so|then|or|còn)(?= )/u
+/** Asked back about an order, they ask something of their own. [ofAgents]: what Chief asked is which agent, and then whatever is no name is that. Else it
+ *  is a question, or what they want to hear of an agent: "The blue one?" and "the news" are answers, "How is Docs?" and "the news on Docs" are not. */
+export function asksOwn(agents: ChiefAgent[], heard: string, ofAgents: boolean): boolean {
+  const said = aroundOff(heard), isAnd = AND_THAT.test(said) && (/\?\s*$/.test(heard) || /^(?:thế |vậy )?còn /u.test(said)), isTag = /,\s*(?:is|was) (?:it|that)\s*\?\s*$/iu.test(heard)
+  if (isQuestion(said) || asksReady(heard)) return true
+  // Its name alone, or what sounds like it.
+  const isName = (one: string): boolean => whichOf(agents, agents.map(({ id }) => id), one) !== undefined || mentioned(agents, one).some(({ heard: name, score }) => score >= NAMED && one.replace(name, '').replace(/(?<=^| )(?:the|one|agent|con|cái)(?= |$)/gu, '').trim() === '')
+  const isNot = isAnd || isTag || NOT_THAT.test(said)
+  // "Yes." is to what Chief asked since.
+  if (ofAgents && said) return isNot || !said.split(/ (?:and|và|với) /u).every(isName)
+  return mentioned(agents, said).some((one) => one.score >= NAMED) && (isNot || isForChief(said) || WANTS_NEWS.test(said))
+}
+
 /** The agents whose doing they ask about: whether they have it, answered it or did it. Those they name, or else those that the
  *  last of [sent] went to. Nothing: they ask something else, or of something else than what was sent. */
 export const asksDone = (heard: string, agents: ChiefAgent[], sent: readonly SentTo[]): string[] | undefined => whetherDone(heard, agents, sent)?.whom
 /** The same, and whether they ask if it was done, and not only if it has their word. */
 export function whetherDone(heard: string, agents: ChiefAgent[], sent: readonly SentTo[]): { whom: string[]; isDid: boolean } | undefined {
-  let said = ` ${plain(clean(heard)).replace(/(?<=^| )(did|has|have|is|are|was|were|does)n t(?= )/g, '$1')} `.replace(REALLY, '')
+  let said = unshort(heard)
   // Where a name stands nothing else could: what is around it has to be the question.
   const names = mentioned(agents, said).filter((one) => one.score >= NAMED), ids: string[] = []
   const isVi = tongueOf(said) === 'vi', it = isVi ? 'nó' : 'it'
@@ -306,8 +340,7 @@ export function whetherDone(heard: string, agents: ChiefAgent[], sent: readonly 
     said = said.replace(` ${name} `, ` ${it} `)
     ids.push(same[0].agent.id)
   }
-  const one = said.trim().replace(/(?:^|(?<= ))(?:the|my|our|con|thằng|đứa|bên|cái) (?=(?:it|nó)(?: |$))/gu, '').replace(/(?<=(?:^| )(?:it|nó)) (?:agent|one|guy|session|bot)(?= |$)/gu, '').replace(/(?:it|nó)(?: (?:and|và|với) (?:it|nó))+/gu, it)
-    .replace(/^(?:(?:and|so|ok|okay|hey|chief|well|but|then|vậy|thế|à|ờ|rồi|chief ơi|em ơi) )+/u, '').replace(/(?: (?:em|vậy|thế|nhỉ|ạ|chief|please|do you know))+$/u, '')
+  const one = bareAsk(said, it)
   const last = sent.at(-1)
   // "It" beside a name is what was said to it.
   const whom = ids.length ? ids : last ? sent.filter(({ at }) => at === last.at).map(({ agent }) => agent) : []

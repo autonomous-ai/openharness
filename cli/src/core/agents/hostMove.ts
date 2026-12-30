@@ -167,7 +167,8 @@ export function hostMoveDeps(session: RegisteredSession, current: () => boolean,
       // A restart in the old pane, as `agent_restart` runs it, with the overrides and permission the move's launch was
       // built with. The conversation was prepared before the respawn when that step ran; otherwise here.
       if (!owns()) return false
-      const swap = w.paneSwapDeps(recorded, place, deferred.overrides, deferred.permission.permissionMode ?? null, owns)
+      const swap = w.paneSwapDeps(recorded, place, deferred.overrides, deferred.permission.permissionMode ?? null, owns, undefined,
+        home ? { ...recorded, transcriptPath: home.transcriptPath } : recorded)
       const stopped = recorded.processIdentity
       const outcome = await restartAgent(
         { engine: recorded.engine, sessionId: recorded.sessionId, ...(recorded.resumeOnly ? { resumeOnly: true as const } : {}) },

@@ -190,7 +190,8 @@ export class ChiefDesk {
 
   stop(): void {
     this.stopped = true
-    for (const pro of [...this.pros]) pro.close()
+    // Harness ends on purpose: each Pro is told at once, or a tap opens its microphone for nobody until it finds out by itself.
+    for (const pro of [...this.pros]) { pro.gone(false); pro.close() }
     this.process?.stop()
     this.process = undefined
   }

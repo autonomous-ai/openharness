@@ -84,10 +84,10 @@ describe('between Talk and the model', () => {
   })
 
   describe('with ours to answer where that one does not', () => {
-    let ours: Server, asks: string[], time: number, two: Door
+    let ours: Server, asks: string[], time: number, two: Door, writes: number
     const say = async (): Promise<unknown> => (await fetch(`${two.url}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) })).text()
     beforeEach(async () => {
-      asks = []; time = 0
+      asks = []; time = writes = 0
       ours = createServer(async (request, response) => {
         let body = ''
         for await (const part of request) body += part
@@ -96,7 +96,7 @@ describe('between Talk and the model', () => {
       })
       await new Promise<void>((done) => ours.listen(0, '127.0.0.1', done))
       const at = (server: Server): string => `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-      two = await openDoor({ baseUrl: at(model), instead: { baseUrl: at(ours), model: 'our own' }, isPlain: () => isPlain, log: (line) => logged.push(line), now: () => time, lateMs: 200 })
+      two = await openDoor({ baseUrl: at(model), instead: { baseUrl: at(ours), model: 'our own' }, isPlain: () => isPlain, log: (line) => logged.push(line), now: () => time, lateMs: 200, writes: () => { writes++ } })
       answers = (_, response) => { response.writeHead(200).end('theirs') }
     })
     afterEach(async () => { await two.close(); ours.closeAllConnections(); await new Promise((done) => ours.close(done)) })
@@ -129,20 +129,79 @@ describe('between Talk and the model', () => {
     })
 
     const event = (name: string, of: object = {}): string => `event: ${name}\ndata: ${JSON.stringify({ type: name, ...of })}\n\n`
-    const BEGINS = event('message_start'), WORD = event('content_block_delta', { delta: { text: 'theirs' } })
+    const BEGINS = event('message_start'), TEXT = event('content_block_start', { content_block: { type: 'text' } }), ENDS = event('message_delta', { delta: { stop_reason: 'end_turn' } }) + event('message_stop')
+    const says = (text: string): string => event('content_block_delta', { delta: { type: 'text_delta', text } })
     it.each<[string, (response: ServerResponse) => void]>([
       ['is taken at once and held open, with a comment now and then', (response) => { response.write(': keep-alive\n\n') }],
       ['has begun, and no word comes', (response) => { response.write(BEGINS) }],
       ['fails before its first word', (response) => { response.write(BEGINS); response.end(event('error', { error: { type: 'overloaded_error' } })) }],
       ['ends before its first word', (response) => { response.end(BEGINS) }],
-    ])('and where a request %s', async (_, says) => {
-      answers = (_request, response) => { response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' }); says(response) }
+      ['breaks off in its first sentence', (response) => { response.write(BEGINS + TEXT + says('<say>The lamp is')); setTimeout(() => response.destroy(), 20) }],
+      ['ends in its first sentence', (response) => { response.end(BEGINS + TEXT + says('<say>The lamp is')) }],
+      ['fails in its first sentence', (response) => { response.end(BEGINS + TEXT + says('<say>The lamp is') + event('error', { error: { type: 'overloaded_error' } })) }],
+      ['breaks off behind a question, which is said only with all the rest', (response) => { response.write(BEGINS + TEXT + says('<say>Shall I ask Site? The lamp is')); setTimeout(() => response.destroy(), 20) }],
+      ['falls silent in its first sentence', (response) => { response.write(BEGINS + TEXT + says('<say>The lamp is')) }],
+      ['says one word more, and falls silent', (response) => { response.write(BEGINS + TEXT + says('<say>The lamp')); setTimeout(() => response.write(says(' is')), 100) }],
+    ])('and where a request %s', async (_, does) => {
+      answers = (_request, response) => { response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' }); does(response) }
+      // Of theirs not a word is given on: ours is all that is heard.
       expect(await say()).toBe('ours')
       expect(asks).toHaveLength(1)
+      expect(logged).toHaveLength(1)
+    })
+
+    it.each([
+      ['its first sentence', TEXT + says('<say>The lamp is on. It')],
+      ['a mark that is closed', TEXT + says('<say>Yes</say>')],
+      ['a tool that it calls', event('content_block_start', { content_block: { type: 'tool_use', name: 'send' } })],
+      ['more than it should think aloud', TEXT + says(`I look at this first, ${'and at that, '.repeat(16)}`)],
+    ])('gives on what there is with %s, and what breaks off after that is no more asked of ours', async (_, some) => {
+      let breaks = (): void => {}
+      answers = (_request, response) => { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write(BEGINS + some); breaks = () => response.destroy() }
+      const response = await fetch(`${two.url}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) }), reader = response.body!.getReader()
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe(BEGINS + some)
+      breaks()
+      await expect(reader.read()).rejects.toThrow()
+      expect(asks).toEqual([])
+    })
+
+    it('waits for the first sentence as long as it goes on, word by word, however its pieces are cut', async () => {
+      const all = BEGINS + TEXT + ['<say>Đèn', ' đang', ' sáng', ' rồi', ' anh', ' nhé.</say>'].map(says).join('') + ENDS, bytes = Buffer.from(all), size = Math.ceil(bytes.length / 9)
+      answers = (_, response) => {
+        response.writeHead(200, { 'content-type': 'text/event-stream' })
+        for (let n = 0; n < 9; n++) setTimeout(() => { response.write(bytes.subarray(n * size, (n + 1) * size)); if (n === 8) response.end() }, n * 60)
+      }
+      expect(await say()).toBe(all)
+      expect([asks, logged]).toEqual([[], []])
+    })
+
+    it('tells at once that it writes, though the sentence is not whole yet', async () => {
+      let ends = (): void => {}
+      const all = BEGINS + TEXT + says('<say>The lamp') + says(' is on.</say>') + ENDS
+      answers = (_, response) => { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write(BEGINS + TEXT + says('<say>The lamp')); ends = () => response.end(says(' is on.</say>') + ENDS) }
+      const got = say()
+      await expect.poll(() => writes).toBe(1)
+      ends()
+      expect(await got).toBe(all)
+    })
+
+    it('takes a piece whole that has a line break of another kind in it', async () => {
+      const all = BEGINS + TEXT + event('content_block_delta', { delta: { type: 'text_delta', text: '<say>The lamp\u2028is on.</say>' } }) + ENDS
+      answers = (_, response) => { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.end(all) }
+      expect(await say()).toBe(all)
+      expect(asks).toEqual([])
+    })
+
+    it('gives on an answer that ends with no mark and no full stop', async () => {
+      const all = BEGINS + TEXT + says('fine') + ENDS
+      answers = (_, response) => { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.end(all) }
+      expect(await say()).toBe(all)
+      expect(asks).toEqual([])
     })
 
     it('gives on all of an answer that has begun, piece by piece, however long it takes from there', async () => {
       let more = (): void => {}
+      const WORD = TEXT + says('<say>One. Two')
       answers = (_, response) => { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write(BEGINS); response.write(WORD); more = () => response.end(event('message_stop')) }
       const response = await fetch(`${two.url}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) }), reader = response.body!.getReader(), decoder = new TextDecoder()
       let text = ''

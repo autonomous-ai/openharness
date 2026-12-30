@@ -1124,7 +1124,7 @@ per account of the engine there with its usage line, the one it runs on saying
 another sends `accounts_switch {agentId, to}`, as the Models picker's `Switch
 this pane`, once until it is answered; the agent page's account card then says
 the rest (`Switches to Work when this turn ends`, or `once you answer`,
-`Now`, `Cancel`). Those it
+`Now`, `Cancel`, and under them `Stops everything it runs. Unsent text is lost.`). Those it
 can't go on with are dimmed with the Accounts page's line
 (`Sign in to see usage`, `Limited · resets …` where an agent stopped there, `Uses an API key`), as the
 picker offers them no button. One Limited only by its reading says so and still switches (#6267). Where its background commands would stop, a
@@ -1882,10 +1882,17 @@ and `Cancel` (a turn that hasn't ended in 30 minutes says `Its turn didn't end i
 while a question is open in the agent's terminal (a menu, a permission, a dialog), `Switches to Work once you
 answer`, with the same two;
 `Switching to Work…`, and `Switched to Work. Check that it went on.` where it may not have. A switch
-that went through asks nothing, so the line goes, also after `Now`. `Now` stops the turn and switches at once; it reads `Now · stops 2 commands` where background
-commands run, and sends that count, or `Now · stops its commands` where they can't be counted (Windows). The press is the consent: no dialog follows. The agent is then told to go
-on, with the background commands that stopped named, and only one that outlived it is said (#6380): `On Work · 1 command
-didn't stop` with `Dismiss`. It goes by itself at the next switch or once the agent's next turn ends. A switch that was not made says why, such as `Send or clear your
+that went through asks nothing, so the line goes, also after `Now`, which stops everything the agent runs and
+switches at once (#6398). Under the buttons, wherever `Now` can be pressed and nowhere else, a quiet line (metadata in `textMuted`) says what that costs: `Stops everything it runs. Unsent text is lost.` The text is the terminal's;
+words in the message box stay. `Now` is never in sight without the whole of its line (#6398): a note taller than its pane keeps
+its end, the phone's card scrolls its words over the two, and Move all's question scrolls over its buttons. Where an edge of the
+scrolled pane area cuts the line off, a press on `Now` only brings it into view; the next one switches. The press is the consent: no dialog follows. The agent is then told to go
+on, with the background commands that stopped named, and gets the messages that waited in its queue. Only what a `Now` left
+behind is said, with `Dismiss`: `On Work · 1 command didn't stop` where one outlived it (#6380), `On Work · A waiting
+message was lost.` where one couldn't be sent again, `A waiting command was not run.` of a command of the engine's own, and
+both one after the other. It goes by itself at the next switch or once the agent's next turn ends. Where the switch was not
+made, it comes after that line's own words: `Work did not start. Still on Personal. A waiting message was lost.` A switch
+that was not made says why, such as `Send or clear your
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
 already has another copy of this conversation` and `Work keeps its own history. Still
@@ -2096,7 +2103,8 @@ Studio`, the account's usage line, `11 agents are running on other accounts. Mov
 but uses some of Work's quota.`, then `Cancel`, `New only` and, filled, `Move all`. Return is `New only`; Esc and a
 click outside cancel. With none to move, or a Harness too old to name them, `Use` asks nothing. `Move all agents here`
 asks `Move 6 agents to Work?`, the computer, `2 are working. Background commands stop; each agent is told to start
-them again.` and `Cancel`, `When idle` and, filled, `Now`; with none working, the line alone and `Move`. Return
+them again.` and `Cancel`, `When idle` and, filled, `Now`, with `Stops everything they run. Unsent text is lost.` quiet
+under it (`it runs` for one agent); with none working, the first line alone and `Move`. Return
 cancels. Under the account, in its row and in the accounts menu, `Moving · 7 left` in secondary tabular figures with
 `Stop`; once it ends, `10 moved · 1 stayed`, whose tooltip names each agent that stayed and why (`Unsent text`, `Work
 hit its limit`; a lab's refusal as its agent's line says it, `Codex can't continue this conversation on Work. Still on

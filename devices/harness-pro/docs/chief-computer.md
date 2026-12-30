@@ -43,9 +43,9 @@ Red, and why:
    Why: while few others were heard lately (`room.lean() > 0`), what reads as an order or a known ask is theirs without asking the model (`isHome` in `looksLike`, `talk.ts`).
    See: in `reviewWhom.spec.ts`, `puts()`, "Can you say that again?", the lunch question with the judge at -3.5, then the order: the judge is never asked.
    Do: ask it whenever somebody else spoke within the last minute.
-4. **A `voice.end` lost on the wire leaves the recording open at the computer.** Chief then begins nothing on that Pro until they speak or touch it. The same with a recording that began before a new Harness had greeted the Pro. Rare.
-   Why: `voice` in `cableSession.ts` ends with its end, the next begin, an abort or the cable; `talking()` stays "chief". Noticed beside `real_cable.sh`; there is no spec.
-   Do: a red spec, then take `chief.control` `last` and `over` for its end too.
+4. **Mended: a `voice.end` lost on the wire left the recording open at the computer.** Now two seconds with no sound in a recording to Chief end it
+   there as its `voice.end` would, and what they said is heard (`watchChiefSound` in `cableSession.ts`; "a recording whose voice.end never comes" in
+   `cableSessionChief.spec.ts`). Not `last` or `over`, as first proposed: both may come before that recording's `voice.end`.
 5. **A sentence said twice within 45 seconds is his, whoever said it.** A colleague who repeats something at home gets an answer. On purpose: the person who got silence and says it again must be heard (`wasPassed` in `isForUs`).
 
 ## Measured and dropped

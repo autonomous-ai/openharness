@@ -233,6 +233,30 @@ describe('what the person says to Chief', () => {
     expect(logged.join('\n')).not.toContain('europe')
   })
 
+  // Its voice.end lost on the cable: frames of the Pro's are not acknowledged, and the light thought for a minute with nothing to come
+  // (chief-computer.md point 4, chief-firmware.md point 3). The Pro sends its sound the whole time it records, a second of it held at
+  // most: two seconds of none, and it is over there. Neither `last` nor `over` tells it: both may come before that recording's voice.end
+  // ("nor does a word begin a talk by itself", below).
+  it('a recording whose voice.end never comes is over here once no sound at all came from the Pro for two seconds (not two seconds of a silent room), and what they said is heard', async () => {
+    const { port, greet, notes, logged, transcribe } = await plugged()
+    await greet()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u1' })
+    await vi.advanceTimersByTimeAsync(1_500)
+    port.pcm(Buffer.concat(heardClip()))
+    await vi.advanceTimersByTimeAsync(1_900)
+    expect(transcribe).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(200)
+    await vi.waitFor(() => expect(notes()).toEqual([WORDS]))
+    expect(port.of('voice.')).toEqual([{ t: 'voice.transcript', agentId: '', text: '', routeId: '', uploadId: 'u1' }])
+    expect(logged).toContainEqual(expect.stringMatching(/Chief's recording .*no sound for 2 s/))
+    // Its voice.end, should it come after all, ends nothing more.
+    port.say({ t: 'voice.end', uploadId: 'u1' })
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect([transcribe.mock.calls.length, notes()]).toEqual([1, [WORDS]])
+  })
+
   it('is heard whatever they record after it: a note to an agent, or more to Chief, in the order it was said', async () => {
     const answers: Array<(said: Transcription) => void> = []
     const { lines, port, host, desk, greet, note, notes } = await plugged({ transcribe: () => new Promise((resolve) => { answers.push(resolve) }) })

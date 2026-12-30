@@ -15,7 +15,8 @@ more agents and pull requests at the cost of people's attention or quality.
 Not built: our own agent or model, but for [Chief](../devices/harness-pro/docs/chief.md) on the Harness Pro (anh Dee,
 2026-12-29); what one lab already gives away, unless ours works across vendors, machines or accounts; chat for people
 talking to people; work beyond code (CAD, music, games, new viewers, Store growth are paused); new surfaces or hardware.
-The terminal interface is maintenance only.
+The terminal interface is maintenance only. Harness OS gets no further release; its code is kept on the branch
+`archive/harness-os`, and `os/` here is what sets up an Intern 3.
 
 Chief is the chief of staff of a person who runs many agents: it reads what the agents write, brings the person the
 decisions only they can make, and passes their answers on. The agents stay the labs' own.

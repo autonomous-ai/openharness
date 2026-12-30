@@ -13,10 +13,16 @@ export const TERMINATE_CHECK_MS = 0
 /** After SIGTERM. Matches the daemon's own stop sequence rather than inventing a tighter one. */
 export const FALLBACK_KILL_GRACE_MS = 3_000
 const POLL_MS = 250
+/** What is being typed into an engine is waited for this long before it is stopped for another (core/agents/swap.ts). */
+export const TYPED_WAIT_MS = 3_000
+/** The longest such a stop is waited for, by each that has one: those words, its native conversation released, SIGTERM and,
+ *  after a grace, SIGKILL. */
+export const ENGINE_STOP_LIMIT_MS = TYPED_WAIT_MS + 10_000
 
 /** The stop's checks when one cannot tell (a `ps` past its 3 s timeout under load, #5972), all within [STOP_CHECK_DEADLINE_MS]. */
 const STOP_CHECKS = 3
-/** From the first check: a restart's stop step (HOME_RESTART_MS.stop, 10 s) still has the 3 s grace after SIGTERM. */
+/** From the first check: a restart's stop step ([ENGINE_STOP_LIMIT_MS]) has the 3 s for what is being typed before, and the 3 s
+ *  grace after SIGTERM. */
 const STOP_CHECK_DEADLINE_MS = 7_000
 
 export interface PidRuntimeDeps {

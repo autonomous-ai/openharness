@@ -3,13 +3,14 @@
  *
  * Moved verbatim out of `runForeground` (the core boundary, step 11: docs/design/2026-10-03-harnessd.md).
  */
+import { isOtherEngine } from '../../engines/otherEngines.js'
 import { isTerminalEngine, type AgentEngine } from '../../engines/types.js'
 import { engineBin, enginePathOverride } from '../../lib/engineBin.js'
 import { engineInstallRecipe } from '../../lib/engineInstall.js'
 import { buildEngineLaunchArgv, commandAvailableInInteractiveShell } from '../../lib/engineLaunch.js'
 import { launchedGrid, type GridAssignment } from '../../lib/gridAssignmentWire.js'
 import { windowsPaneLaunch } from '../../lib/windows/engineStart.js'
-import { sid } from '../../lib/log.js'
+import { errorKind, sid } from '../../lib/log.js'
 import { heldFirstLaunch, matchesLaunchReceipt, REGISTRY_HOLDS, type LaunchPublicationInput, type PaneLaunch, type ProcessIdentity, type registry, takePaneLaunch,
   type RegisteredSession } from '../../lib/registry.js'
 import { publishEngine, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
@@ -28,7 +29,7 @@ import type { createLaunchHelpers } from './launch.js'
 import type { RestartAgent } from './launches.js'
 import { homeFrom, homeRefusal, inItsHome, type createHomeRestart } from './restartHome.js'
 import type { PaneSwap } from './swap.js'
-import { moveHeldLine } from '../../lib/hostMove/moveAgent.js'
+import { bounded, moveHeldLine } from '../../lib/hostMove/moveAgent.js'
 import { guardHold, legacyNativeHold } from '../../lib/restoreAgents.js'
 import type { LaunchOverridesDeps } from '../../lib/launchOverrides.js'
 import { GUEST_HARNESS_REFUSAL } from '../guestPolicy.js'
@@ -108,6 +109,10 @@ export const namingEnded = (rows: Pick<typeof registry, 'clearProcessIdentity' |
   else rows.clearProcessIdentity(agentId)
 }
 
+/** Reads the conversation of [row]'s new engine before its restart is over, 5 s at most (#6398): a turn the restart cut ends by that. */
+const follow = (attachSession: (row: RegisteredSession) => Promise<unknown>, row: RegisteredSession): Promise<unknown> =>
+  bounded(() => attachSession(row).catch((error) => console.error(`[restart] ${sid(row.agentId)} attach failed · ${errorKind(error)}`)), 5_000, 'attach')
+
 /**
  * The row learns the engine a restart relaunched in [place] (restart, and a move's fallback to the old pane:
  * core/agents/hostMove.ts): its process and [grid], the one its launch put it on, active again, the pane handed back to
@@ -182,6 +187,7 @@ export interface RestartDeps {
   announceSession: (session: RegisteredSession) => void
   /** A look at the relaunched agent, as a create's: what its new engine draws is read as a launch's (#6250). */
   attach: (session: RegisteredSession) => void
+  attachSession: (session: RegisteredSession) => Promise<unknown>
   refreshGridAssignment: (session: RegisteredSession) => void
   relaunchOverrides: LaunchHelpers['relaunchOverrides']
   downgradedPermission: LaunchHelpers['downgradedPermission']
@@ -202,7 +208,7 @@ export function createAgentRestarter({
   native: inspectNative,
   restartJobs, registry, purgeBusy, stopJobs, pinnedControls, terminals, sameRestartTarget, agentReconciler,
   terminalHintMachineName, announceSession, attach, refreshGridAssignment, relaunchOverrides, downgradedPermission,
-  liveBypassPermission, paneSwapDeps, restartHeld, moveHeld, startAgain, homeRestart,
+  liveBypassPermission, paneSwapDeps, attachSession, restartHeld, moveHeld, startAgain, homeRestart,
 }: RestartDeps) {
   /**
    * Web or device restarted an agent (`agent_restart`): exit the live engine process and relaunch it in
@@ -369,7 +375,7 @@ export function createAgentRestarter({
         await bypassPermissionFor(row, () => liveBypassPermission(session)), 'restart', built.overrides.native)
       if (restartPermission.nativeHold || built.overrides.native?.current() === false) return { ok: false, error: 'NATIVE_LAUNCH_HELD', detail: restartPermission.nativeHold ?? 'Waiting for fresh executable and hook evidence.' }
       const dispatchCurrent = () => current() && built.overrides.native?.current() !== false
-      const swap = paneSwapDeps(session, place, built.overrides, restartPermission.permissionMode ?? null, dispatchCurrent)
+      const swap = paneSwapDeps(session, place, built.overrides, restartPermission.permissionMode ?? null, dispatchCurrent, undefined, source)
       // What the row is to stand for once its engine is back, written beside its wait at the respawn.
       const relaunched: PaneLaunch = { launchArgs, grid: launchedGrid(built.overrides.gridLaunchRecord?.override),
         ...(built.overrides.gridLaunchRecord ? { gridLaunchRecord: built.overrides.gridLaunchRecord } : {}),
@@ -433,6 +439,8 @@ export function createAgentRestarter({
           ...homeFrom(session, source) }, operation)
       if (typeof refreshed === 'string') return changed
       attach(refreshed)
+      // The other engines' is read as they say which conversation they are in.
+      if (!isOtherEngine(engine) && refreshed.sessionId) await follow(attachSession, refreshed)
       // A grid's name is one the person can choose, short enough to be guessed from a hash: the log says only that it is one.
       console.log(`[restart] ${sid(session.agentId)} ${engine} · ${outcome.resumed ? 'resumed' : 'fresh session'}`
         + (session.gridLaunch ? ' · on a grid' : ''))

@@ -115,7 +115,7 @@ describe('a question of theirs that the model tried to send', () => {
     const { d, said } = await asksOf(words, 'Four boats are in. The lights are green over there. Two boats are out.')
     expect(said).toBe('Four boats are in. Two boats are out.')
     expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
-    expect(judged.map(({ sentences }) => sentences)).toEqual([['Four boats are in.', 'The lights are green over there.', 'Two boats are out.']])
+    expect(judged.map(({ asked, sentences }) => ({ asked, sentences }))).toEqual([{ asked: words, sentences: ['Four boats are in.', 'The lights are green over there.', 'Two boats are out.'] }])
   })
   it('what sounds as if it was done is not even asked of', async () => {
     borne = () => true

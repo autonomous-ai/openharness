@@ -59,9 +59,13 @@ export interface Exchange {
   told?: string[]
   /** They said not now to that: Chief begins none before this, ISO. */
   busy?: string
+  /** They asked for an idea, and there was no other: the Chief that thinks, on whichever computer, comes with one. */
+  wished?: true
   /** The talk ended here: nothing it asked is before them any more, on no computer. No exchange of its own; [table] is the
    *  decision it had asked last. */
   over?: true
+  /** And they had tapped it shut. */
+  by?: 'tap'
   /** What came of words that an agent did not have yet when they were sent, by their id: no exchange of its own. */
   landed?: { id: string; ok: boolean }
 }
@@ -81,6 +85,8 @@ export interface Stands {
   crowd?: { agents: string[]; message: string; words: string }
   /** Their order fits each of these by name, and it asked which. */
   which?: { agents: string[]; message: string; words: string; besides?: string }
+  /** They asked whether it is ready, it could be the work of each of these, and it asked whose. */
+  whose?: { agents: string[]; words: string }
   /** What did not arrive, and is sent again with their yes. */
   again?: Again[]
   /** It asked whether this decision is still needed: a yes lets go of it. */
@@ -332,6 +338,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         ...one.filter(({ agent, heard }) => letters(heard) !== letters(nameOf(agent.id))).map(({ agent, heard }) => `By "${heard}" they mean ${nameOf(agent.id)}: do not ask whether they do.`),
         ...either.map((group) => `"${group[0].heard}" could be ${group.map(({ agent }) => nameOf(agent.id)).join(' or ')}: ask which, with both names.`),
       ]
+      if (turn.means?.length) meant.push(`By "${turn.means.length > 1 ? 'they' : 'it'}" they mean ${turn.means.map(nameOf).join(' and ')}: do not ask whether they do, and say the name.`)
       if (meant.length) text += `${meant.join(' ')}\n`
       return { text: `${text}They said: "${asSaid(turn)}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, ${wantsMore(turn.heard) ? 'in up to four short sentences' : background ? 'in three short sentences' : isStatus ? 'in two short sentences' : 'in one short sentence'}, as <say>[feeling] …</say>.`, view: viewed.length > 0 }
     },

@@ -9,11 +9,12 @@ import { untilFree } from './reason.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 /** Each session that is open, by its name. */
-const { sessions } = vi.hoisted(() => ({ sessions: [] as string[] }))
+const { sessions, opened } = vi.hoisted(() => ({ sessions: [] as string[], opened: [] as string[] }))
 vi.mock('./session.js', async (original) => ({
   ...await original<typeof import('./session.js')>(),
   openSession: ({ name }: { name: string }) => {
     sessions.push(name)
+    opened.push(name)
     return { ask: async () => ({ text: 'ok', tokens: 1 }), close: async () => { sessions.splice(sessions.indexOf(name), 1) } }
   },
 }))
@@ -26,7 +27,7 @@ const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 
 beforeEach(async () => {
   vi.useFakeTimers({ now: START, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
-  sessions.length = 0
+  sessions.length = opened.length = 0
   at = folder()
   reader = new FakeReader()
   site = reader.add('Site')
@@ -39,8 +40,8 @@ beforeEach(async () => {
 afterEach(async () => { await brain.close(); vi.useRealTimers() })
 
 /** What another computer wrote is put in this one's files, and Chief is told so. */
-const there = async (write: (book: Book) => void): Promise<void> => {
-  const other = new Book(folder('bbbbbbbb')), here = new Book(at)
+const there = async (write: (book: Book) => void, on = 'bbbbbbbb'): Promise<void> => {
+  const other = new Book(folder(on)), here = new Book(at)
   write(other)
   other.readOn(); here.readOn()
   const base = here.have()
@@ -91,6 +92,45 @@ describe('who thinks', () => {
     const lines: unknown[] = []
     new Book(at).news('decisions', (line) => lines.push([line.on, line.how]))
     expect(lines).toEqual([['bbbbbbbb', undefined], ['aaaaaaaa', 'typed']])
+  })
+})
+
+describe('they ask for an idea at a computer that does not think', () => {
+  const rounds = (): number => opened.filter((name) => name === 'ideas').length
+  /** As another Chief keeps it with the talk, where it had none. */
+  const wished = (on?: string): Promise<void> => there((book) => { book.write('talk', { t: new Date().toISOString(), heard: 'Any ideas?', said: 'Nothing good enough yet.', wished: true }) }, on)
+  // As much as a day of work leaves behind.
+  beforeEach(() => { for (let i = 0; i < 40; i++) reader.write(site, 'person', `Please make the ${i}th part of the shop as good as the first one, ${'and tell me what the people who buy there get out of it, '.repeat(3)}`) })
+
+  it('the one that thinks begins at once', async () => {
+    brain.line({ thinks: true })
+    await pass(0)
+    await wished()
+    await vi.waitFor(() => expect(rounds()).toBe(1))
+  })
+
+  it('and where it may not think again yet, it does as soon as it may: that is when they were told', async () => {
+    brain.line({ thinks: true })
+    await pass(2 * 60_000)
+    await wished()
+    await vi.waitFor(() => expect(rounds()).toBe(1))
+    // That one had no answer, so the next is after half an hour: not at the next look, which is three minutes later.
+    await pass(5 * 60_000)
+    await wished('cccccccc')
+    await pass(24 * 60_000)
+    expect(rounds()).toBe(1)
+    await pass(60_000 + 5_000)
+    await vi.waitFor(() => expect(rounds()).toBe(2))
+  })
+
+  it('and one that comes to think only after that begins with it', async () => {
+    brain.line({ thinks: false })
+    await wished()
+    expect(rounds()).toBe(0)
+    reader.is = { there: false, lastWord: new Date(START - 5 * 60 * 60_000).toISOString() } as typeof reader.is
+    brain.line({ thinks: true })
+    await pass(5 * 60_000)
+    await vi.waitFor(() => expect(rounds()).toBe(1))
   })
 })
 

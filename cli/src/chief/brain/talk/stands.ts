@@ -60,9 +60,12 @@ export function openStandsOn(talk: Talking): StandsOn {
     }
     return news
   }
+  /** When the last talk ended that was heard of, at whichever computer. */
+  let overAt = 0
   const heed = (one: Exchange): void => {
     const at = Date.parse(one.t)
     talk.reports.line(one)
+    if (one.wished) talk.ideas?.wish?.(at)
     for (const to of one.sent ?? []) if (to.id) talk.underWay.set(to.id, to)
     if (one.landed) {
       const to = talk.underWay.get(one.landed.id)
@@ -76,6 +79,8 @@ export function openStandsOn(talk: Talking): StandsOn {
       talk.begun.times++
       return
     }
+    // The end of an older one, at another computer, may be heard of late.
+    if (one.over && at > Math.max(overAt, talk.endedAt)) { overAt = at; talk.begun.shutAt = one.by === 'tap' ? at : 0 }
     const asks = one.stands?.asks ?? one.table
     for (const id of [...(asks === undefined ? [] : [asks]), ...one.told ?? []]) talk.raise(id, at)
     if (!one.heard) return

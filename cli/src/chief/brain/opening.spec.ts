@@ -3,12 +3,12 @@ import { type Around, busyUntil, hasNoTime, isBusy, isNear, isWait, newsAndSaid,
 import type { Waits } from './picking.js'
 
 const topics: Record<string, string> = { a: 'Phone prices', b: 'Button edge', c: 'Mac 5' }
-let open: string[], around: Around, begun: { raised: Map<string, Raised>; at: number; until: number; times: number }
-let urgent: Set<string>, news: Set<string>, said: Array<{ ids: string[]; back?: { finished: number } }>, held: string[], isTaken: boolean, opening: Opening
+let open: string[], around: Around, begun: { raised: Map<string, Raised>; at: number; until: number; times: number; shutAt: number }
+let urgent: Set<string>, news: Set<string>, leaves: Set<string>, said: Array<{ ids: string[]; back?: { finished: number } }>, held: string[], isTaken: boolean, opening: Opening
 const waits = (): Waits[] => open.map((id) => ({ id, topic: topics[id] ?? id, agent: id }))
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 const start = (): Opening => opening = openOpening({
-  waits, isUrgent: (id) => urgent.has(id), isNews: (id) => news.has(id), around: () => around, begun: () => begun,
+  waits, isUrgent: (id) => urgent.has(id), isNews: (id) => news.has(id), isLeave: (id) => leaves.has(id), around: () => around, begun: () => begun,
   begin: async (ids, back) => {
     if (!isTaken) return undefined
     said.push({ ids, ...(back && { back }) })
@@ -27,9 +27,10 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
   open = []
   around = { pro: true, quiet: false, locked: false, there: true, isTalking: false, endedAt: 0 }
-  begun = { raised: new Map(), at: 0, until: 0, times: 0 }
+  begun = { raised: new Map(), at: 0, until: 0, times: 0, shutAt: 0 }
   urgent = new Set()
   news = new Set()
+  leaves = new Set()
   said = []
   held = []
   isTaken = true
@@ -38,6 +39,20 @@ beforeEach(() => {
 afterEach(() => { opening.close(); vi.useRealTimers() })
 
 describe('Chief begins a talk', () => {
+  // Leave to run a command is answered on its computer: it is let be for two minutes, then told with those that come up with it, and once (part 8).
+  it('tells of leave to run a command after two minutes, with another that came up meanwhile, and never again', async () => {
+    const leave = (id: string): void => { news.add(id); leaves.add(id); opens(id) }
+    leave('l1')
+    await pass(10_000)
+    leave('l2')
+    await pass(109_000)
+    expect(said).toEqual([])
+    await pass(2_000)
+    expect(said).toEqual([{ ids: ['l1', 'l2'] }])
+    await pass(5 * HOUR)
+    expect(said).toHaveLength(1)
+  })
+
   it('as a decision opens, once for all that open within twenty seconds', async () => {
     opens('a')
     await pass(15_000)
@@ -140,6 +155,36 @@ describe('Chief begins a talk', () => {
     expect(held.at(-1)).toMatch(/: Chief began a talk less than ten minutes ago$/)
     await pass(2 * MINUTE)
     expect(said.at(-1)).toEqual({ ids: ['c', 'd'] })
+  })
+
+  it('not for ten minutes after a talk they tapped shut, but with what is urgent, at the time they said, and as they come back', async () => {
+    const shut = (): void => { begun.shutAt = around.endedAt = Date.now(); opening.poke() }
+    shut()
+    opens('a')
+    await pass(9 * MINUTE)
+    expect(said).toEqual([])
+    expect(held.at(-1)).toBe('a: they tapped the last talk shut')
+    await pass(MINUTE + 100)
+    expect(said).toEqual([{ ids: ['a'] }])
+    // Theirs to say when.
+    answered('a', { due: Date.now() + 2 * MINUTE, isTheirs: true })
+    shut()
+    await pass(2 * MINUTE + 100)
+    expect(said).toHaveLength(2)
+    answered('a')
+    shut()
+    urgent.add('b')
+    opens('b')
+    await pass(MINUTE + 100)
+    expect(said.at(-1)).toEqual({ ids: ['b'] })
+    answered('b')
+    shut()
+    opens('c')
+    await pass(2 * MINUTE)
+    expect(said).toHaveLength(3)
+    opening.back(0)
+    await pass(2_100)
+    expect(said.at(-1)).toMatchObject({ ids: ['c'], back: { finished: 0 } })
   })
 
   it('not within a minute of a talk, nor twice in ten minutes with what they have heard of, nor before they want one', async () => {

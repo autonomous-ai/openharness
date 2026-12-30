@@ -62,6 +62,8 @@ export interface Answering extends Turn {
   id: string
   /** They said something of their own beside their answer: the next of what they picked comes after that. */
   goesOn?: true
+  /** They asked for an idea, and there was no other. */
+  wished?: true
   /** Nothing could be made of their words, and Chief only asks what they meant. */
   asksWhat?: true
   since: number
@@ -88,8 +90,6 @@ export interface Answering extends Turn {
   held?: string
   /** That is "I'm passing that on." alone, for a word of theirs that is on its way. */
   isGot?: true
-  /** The model has begun to write. */
-  isWriting?: boolean
   /** What Chief had offered to tell an agent, and they said no to in the same breath as this. */
   refused?: Stands['offer']
   /** They are being asked what a second reader was not sure of. */
@@ -165,7 +165,7 @@ export interface Before extends Stands { text: string; at: number; step: string;
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; keeps?: Before }
 /** What of a line stands for their next words. */
-export const standsOf = ({ put, asks, offer, isBack, later, crowd, which, again, leaves, left, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, offer, isBack, later, crowd, which, again, leaves, left, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ put, asks, offer, isBack, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, offer, isBack, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {

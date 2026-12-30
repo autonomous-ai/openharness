@@ -19,11 +19,11 @@ import { bring, join, openFor, settles, type Seen } from './bring.js'
 import { openBetter, type OwnAsk, type Proposes, type Recall } from './better.js'
 import { alike, isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
-import { describe, flat, has, LEFT_OUT, shown, today, tokens } from './describe.js'
+import { describe, flat, LEFT_OUT, shown, today, tokens } from './describe.js'
 import { openHolds, type Holds, type Over } from './holds.js'
 import { CHECK_PROMPT, LOOK_PROMPT, LOOKS, NUMBERS, UNLIKE_PROMPT, type Answer, type Asking, type Run } from './look.js'
 import { openLookBook, type KeptLook } from './lookBook.js'
-import { handles } from './names.js'
+import { handles, yourComputer } from './names.js'
 import type { Notes } from './notes.js'
 import { freshPage, projects, sectionsOf, sectionsOn, stamp } from './page.js'
 import { openPassing } from './passing.js'
@@ -33,6 +33,8 @@ import { checkText, hadToCheck, openMemory, readCover, type Cover } from './unse
 import { tongueOf, type Tongue } from './heard.js'
 import { theirTongue } from './sound.js'
 import { asks, writtenSince } from './still.js'
+import { leaveSaid } from './speech.js'
+import { LEAVE } from '../listen/computer.js'
 import { askedToo, isNoMore, sameOption, wasAnswered } from './too.js'
 import { areIts, firstSaid, mayBeSame, readUnlike, takenFor, unlikeText, type Taken, type Unlike } from './unlike.js'
 import { openWaits } from './waits.js'
@@ -45,6 +47,8 @@ const AGREE = 2
 /** One that works on is told of this long after it wrote something. Some wrote for five hours without a stop, and the page still said what
  *  had been so before (2026-12-29). */
 const WORKS_ON_MS = 10 * MINUTE
+/** Try a gap in the next round, even if nothing new is written. */
+const GAP_WAIT_MS = 10 * MINUTE
 /** News is told at most once in this time. */
 export const NEWS_MS = 30 * SECOND
 const LONGEST_WAIT_MS = 5 * MINUTE
@@ -146,6 +150,11 @@ export interface ThinkOptions {
 
 interface News {
   messages: ChiefMessage[]
+  /** First message left out for want of room, even if newer news has filled the window. */
+  gap?: ChiefMessage
+  retryAt?: number
+  /** Its history is gone. Keep the last window just long enough to finish reading it. */
+  gone?: ChiefAgent
   /** It has something to tell. News of an agent at work waits until it stops, or has written of its work for ten minutes. */
   due: boolean
   /** Told until this message while it worked on. They are kept, as the looks at its end read them all. */
@@ -207,7 +216,7 @@ interface Told { taken?: Taken; is?: Unlike; step?: string; code: string[] }
 
 /** How far each agent was told and looked at, so a restart brings nothing twice. [told]: of one that worked on, how far the page has it: what it
  *  leaves open is looked at once it stops, after a restart as well. */
-interface Read { read: Record<string, number>; lying: Record<string, number>; told: Record<string, number>; /** The agents of each project on the page (holds.ts). */ of: Record<string, string[]> }
+interface Read { read: Record<string, number>; gaps: Record<string, number>; lying: Record<string, number>; told: Record<string, number>; /** The agents of each project on the page (holds.ts). */ of: Record<string, string[]> }
 
 /** The newest of them. Its words stay longer than its steps: of one that had taken a hundred since, there was nothing left to tell. */
 const newest = (all: ChiefMessage[]): ChiefMessage[] => {
@@ -286,12 +295,12 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   /** Since when no look got an answer. */
   let mute: string | undefined
   const kept = readState(file, 'cache', (text): Read => {
-    const { read, lying, told, of } = jsonObject(text)
+    const { read, gaps, lying, told, of } = jsonObject(text)
     const map = <T>(v: unknown, is: (one: unknown) => one is T) => Object.fromEntries(Object.entries(v && typeof v === 'object' ? v : {}).filter((e): e is [string, T] => is(e[1])))
     const isNumber = (one: unknown): one is number => Number.isInteger(one), isNames = (one: unknown): one is string[] => Array.isArray(one) && one.every((id) => typeof id === 'string')
-    return { read: map(read, isNumber), lying: map(lying, isNumber), told: map(told, isNumber), of: map(of, isNames) }
+    return { read: map(read, isNumber), gaps: map(gaps, isNumber), lying: map(lying, isNumber), told: map(told, isNumber), of: map(of, isNames) }
   })
-  const seen: Read = kept.state === 'ok' ? kept.value : { read: {}, lying: {}, told: {}, of: {} }
+  const seen: Read = kept.state === 'ok' ? kept.value : { read: {}, gaps: {}, lying: {}, told: {}, of: {} }
   const stop = new AbortController()
   const desk = { reader, decisions, now }
   /** What is said of each project aloud. The replay has no use for it. */
@@ -390,7 +399,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   /** Until when everything was thought about: before the first that stopped and was not looked at or told of yet. */
   const upTo = (): string => {
     const waiting = [...looks.values()].filter((l) => !l.isDone && l.why !== 'again').map((l) => l.agent.at)
-    for (const [id, { due, messages, told = 0 }] of news) {
+    for (const [id, { due, messages, told = 0, gap }] of news) {
+      if (gap) waiting.push(gap.at)
       const agent = reader.agent(id)
       if (due && agent && agent.state !== 'working') waiting.push(messages.find((m) => m.n > told)?.at ?? agent.at)
     }
@@ -402,6 +412,18 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
    *  read by anyone, so that is looked at now. */
   const isItsStarters = (a: ChiefAgent) => !!a.startedBy && a.person === 0 && a.state === 'idle'
 
+  /** The screens whose leave to run a command has its row: one each, however often Listen tells it. */
+  const leaves = new Set<string>()
+  /** Opens the row of leave to run a command that [agent]'s screen [screen] asks: said by where it is answered, with nothing to choose. */
+  const openLeave = (agent: ChiefAgent, screen: string, messages: ChiefMessage[]) => {
+    const key = `${agent.id} ${screen}`
+    if (leaves.has(key) || decisions.all().some((d) => d.isAtKeyboard && d.agent === agent.id && d.screen === screen)) return
+    leaves.add(key)
+    const tongue = theirTongue(messages.filter((m) => m.from === 'person').map((m) => m.text))
+    decisions.add({ kind: 'access', agent: agent.id, message: agent.last, question: LEAVE, options: [], facts: [], spoken: leaveSaid([nameOf(agent)], yourComputer(agent, reader.agents()), tongue ?? 'en'),
+      pick: -1, why: '', isAtKeyboard: true, brought: 'think' })
+  }
+
   const take = ({ agent, messages, ended, older }: ChiefChange) => {
     const { id } = agent
     memory.hear(id, messages)
@@ -409,9 +431,15 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     if (older) return
     if (agent.state === 'gone') {
       for (const l of looksAt(id)) drop(l)
-      for (const map of [news, marks, circles, stops]) map.delete(id)
+      const had = news.get(id)
+      if (had?.gap) {
+        had.gone = agent
+        had.due = true
+      } else news.delete(id)
+      for (const map of [marks, circles, stops]) map.delete(id)
       memory.forget(id)
       book?.forget(id)
+      schedule()
       return
     }
     const circle = circling(id, messages)
@@ -421,6 +449,9 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     if ((!messages.length && !isNew) || isOld(agent) || (isFirst && isElsewhere(agent))) return
     const had = hold(id)
     had.messages = newest([...had.messages, ...messages])
+    // Leave to run a command is answered on its computer: its row is code's, and no look reads its screen for it.
+    const leave = agent.state === 'asking' && agent.question?.isLeave ? agent.question : undefined
+    if (leave) openLeave(agent, leave.id, had.messages)
     const isOver = ended || agent.state !== 'working'
     const isTold = messages.some((m) => m.from === 'person' || m.from === 'other')
     for (const l of looksAt(id)) {
@@ -440,17 +471,18 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       const isLooked = agent.state !== 'stopped' && agent.last > agent.answered && !isItsStarters(agent)
       const step = stopped(agent, had.messages, isLooked, circle && !isOver ? circleOf(id) : undefined)
       if (isLooked && circle && !isOver) startLook(agent, 'circle', agent.last, step)
-      else if (isLooked && !looks.has(keyOf(id, words))) startLook(agent, 'stopped', words, step)
+      else if (isLooked && !leave && !looks.has(keyOf(id, words))) startLook(agent, 'stopped', words, step)
       marks.set(id, mark(agent))
     }
     // What it writes while it works on for long is news for the page too, with no look: at its end it is looked at with all of it.
+    if (had.gap && messages.length) had.due = true
     const untold = had.messages.filter((m) => m.n > (had.told ?? 0)), wroteAt = untold.find((m) => m.from === 'agent')?.at
     if (!isOver && !had.due && wroteAt && now() - Date.parse(wroteAt) >= WORKS_ON_MS) {
       had.due = true
       stops.set(id, trace({ kind: 'message', title: `${nameOf(agent)} works on: ${gist(untold.findLast((m) => m.from === 'agent')!.text)}`, agent: id, in: wrote(untold), code: ['It has worked for long without a stop: what it wrote meanwhile is news for the page.'] }))
     }
     if (agent.state !== 'stopped') for (const m of messages.filter((one) => one.from === 'agent' && asks(one.text)).slice(-ASKED_MOST)) askedIn(agent, m)
-    if (messages.length) for (const d of decisions.all()) if (openFor(d, id)) waits.weigh(d.id, id, isTold || isOver)
+    if (messages.length) for (const d of decisions.all()) if (openFor(d, id) && !d.isAtKeyboard) waits.weigh(d.id, id, isTold || isOver)
     schedule()
   }
 
@@ -486,16 +518,17 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const told = await toldBefore(agent, messages[0]?.n ?? agent.last + 1)
     const rules = rulesText()
     const page = sectionsOn(freshPage(notes.page(), now()), `${agent.name} ${agent.folder}`)
+    const included = new Set<number>()
     const parts = [
       today(now()),
       ...(rules ? [`How the person wants things done, in their own words:\n${rules}`] : []),
       ...(page ? [`What is known of this work:\n${page}`] : []),
-      describe(agent, name, { news: messages, told, circle: circleOf(agent.id), waits: waitsIn(agent.id).filter((d) => d.message !== l.message), judge: l.message, now: now() }),
+      describe(agent, name, { news: messages, told, circle: circleOf(agent.id), waits: waitsIn(agent.id).filter((d) => d.message !== l.message), judge: l.message, now: now(), included }),
       ...(l.why === 'again' ? [LYING] : []),
     ]
     const read = [...told, ...messages]
     const text = parts.join('\n\n')
-    const isIn = (m: ChiefMessage) => m.from === 'tool' || has(text, m)
+    const isIn = (m: ChiefMessage) => m.from === 'tool' || included.has(m.n)
     l.shown = new Set(read.filter(isIn).map((m) => m.n))
     l.upTo = messages.at(-1)
     l.about = messages.find((m) => m.n === l.message)
@@ -897,11 +930,16 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const agents = reader.agents().sort(firstAtStart)
     for (const { id } of agents) met.add(id)
     for (const agent of agents) {
-      if (agent.state === 'gone' || isOld(agent) || isElsewhere(agent)) continue
+      const gap = seen.gaps[agent.id]
+      if (agent.state === 'gone' || (gap === undefined && (isOld(agent) || isElsewhere(agent)))) continue
       // The newest that it was not told of, of a long history too: with the first of them, every start began a little later.
       const unread = (await reader.read(agent.id, { before: agent.last + 1, limit: KEEP })).filter((m) => m.n > (seen.read[agent.id] ?? 0))
-      const messages = since === undefined || agent.state === 'working' ? unread : unread.filter((m, i) => m.at > since || i === unread.length - 1)
+      const messages = gap !== undefined || since === undefined || agent.state === 'working' ? unread : unread.filter((m, i) => m.at > since || i === unread.length - 1)
       const had = hold(agent.id)
+      if (gap !== undefined) {
+        had.gap = messages.find((m) => m.n === gap) ?? (await reader.read(agent.id, { before: gap + 1, limit: 1 })).find((m) => m.n === gap)
+        had.due = !!had.gap
+      }
       const first = had.messages[0]?.n ?? Infinity
       had.messages = newest([...messages.filter((m) => m.n < first), ...had.messages])
       const asked = had.messages.filter((m) => m.from === 'agent' && asks(m.text) && now() - Date.parse(m.at) < ASKED_MS)
@@ -955,9 +993,24 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
 
   // --- The session ---
 
-  /** Told as news: nothing more comes of its looks, or it needed none. */
-  const ready = (agents: ChiefAgent[]) => agents.filter((a) => news.get(a.id)?.due && looksAt(a.id).every((l) => l.isDone))
-    .sort((a, b) => rank(a) - rank(b) || Date.parse(b.at) - Date.parse(a.at))
+  /** A gap joins the next round. By itself it waits, without holding up other work. */
+  const ready = () => {
+    const agents = [...reader.agents()]
+    for (const { gone } of news.values()) if (gone && !agents.some((a) => a.id === gone.id)) agents.push(gone)
+    const at = now()
+    const waiting = agents.filter((a) => {
+      const had = news.get(a.id)
+      return (had?.due || had?.gap) && looksAt(a.id).every((l) => l.isDone)
+    })
+    const nextGap = Math.min(Infinity, ...waiting.map((a) => news.get(a.id)!.retryAt ?? Infinity))
+    // A gap can fill spare room. It never displaces new words until its own wait is up.
+    const order = (a: ChiefAgent) => {
+      const had = news.get(a.id)!
+      return (had.retryAt ?? Infinity) <= at ? 0 : had.due ? 1 : 2
+    }
+    waiting.sort((a, b) => order(a) - order(b) || rank(a) - rank(b) || Date.parse(b.at) - Date.parse(a.at))
+    return { agents, waiting, nextGap, quiet: waiting.every((a) => !news.get(a.id)?.due) }
+  }
 
   const standing = (names: Map<string, string>, reading: Set<string>): string[] => {
     const parts: string[] = []
@@ -988,22 +1041,27 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
 
   /** What the session is told now. */
   const compose = async () => {
-    const agents = reader.agents()
+    const { agents, waiting: readyNow, quiet, nextGap } = ready()
     const names = handles(agents)
-    const waiting = ready(agents).slice(0, BATCH_AGENTS), over = holds?.some() ?? []
-    if (!waiting.length && !over.length) return undefined
+    const waiting = readyNow.slice(0, BATCH_AGENTS), over = holds?.some() ?? []
+    if (!over.length && (!waiting.length || (quiet && now() < nextGap))) return undefined
     const parts = [today(now()), ...(isCut ? ['The last message was cut off. This one takes its place.'] : []), ...standing(names, new Set(waiting.map((a) => a.id)))]
     if (over.length) parts.push(['OVER ON YOUR PAGE: a line there does not hold any more, as the message under it says. Write that project again: what holds now in its place, or nothing, and its other lines as they are.', ...ended(over)].join('\n\n'))
     if (waiting.length) parts.push('WHAT IS NEW, one part for each agent:')
     // What the model could not answer is told again smaller: one agent's words never hold up all the others.
     let room = Math.floor(BATCH_TOKENS / 2 ** Math.min(failures, 3)) - tokens(parts.join('\n\n'))
-    const taken: Array<{ agent: ChiefAgent; messages: ChiefMessage[]; /** It was told until there before. */ before: number; looks: Looked[] }> = []
+    const taken: Array<{ agent: ChiefAgent; messages: ChiefMessage[]; /** It was told until there before. */ before: number; until: number; priorGap?: ChiefMessage; gap?: ChiefMessage; looks: Looked[] }> = []
     for (const agent of waiting) {
       const taken_ = looksAt(agent.id)
-      const { messages: all, told: before = 0 } = news.get(agent.id)!, messages = all.filter((m) => m.n > before)
-      const first = messages[0]?.n ?? agent.last + 1, told = await toldBefore(agent, first)
+      const { messages: all, told: before = 0, gap, gone } = news.get(agent.id)!
+      // The newest window can have moved past the gap. Read from it, with one more to tell if there is a next page.
+      const window = gap && !gone ? await reader.read(agent.id, { after: gap.n - 1, limit: KEEP + 1 }) : all.filter((m) => m.n > before)
+      if (gone && gap && window[0]?.n !== gap.n) window.unshift(gap)
+      const messages = window.slice(0, KEEP)
+      const included = new Set<number>()
+      const first = messages[0]?.n ?? agent.last + 1, told = gone ? [] : await toldBefore(agent, first)
       const text = [
-        describe(agent, names.get(agent.id) ?? agent.name, { news: messages, told, asked: await askedFor(agent, told, first), circle: circleOf(agent.id), waits: waitsIn(agent.id), now: now() }),
+        describe(agent, names.get(agent.id) ?? agent.name, { news: messages, told, asked: gone ? [] : await askedFor(agent, told, first), circle: circleOf(agent.id), waits: waitsIn(agent.id), now: now(), included, oldestFirst: !!gap }),
         ...taken_.flatMap((l) => {
           const [yes] = would(l)
           if (l.note) return [`It has a choice for the person, which was not opened. ${l.note}`]
@@ -1013,7 +1071,10 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       if (taken.length && tokens(text) > room) break
       room -= tokens(text)
       parts.push(text)
-      taken.push({ agent, messages, before, looks: taken_ })
+      // Calls are deliberately sampled. For words, stop at the first omission, even if later ones fit.
+      const missing = messages.findIndex((m) => m.from !== 'tool' && !included.has(m.n))
+      const until = (missing < 0 ? messages.at(-1) : messages[missing - 1])?.n ?? before
+      taken.push({ agent, messages, before, until, priorGap: gap, gap: missing < 0 ? window[KEEP] : messages[missing], looks: taken_ })
     }
     parts.push(waiting.length ? 'Now one short line for each agent: what it did or needs. Then your tools.' : 'Now your tools.')
     return { batch: parts.join('\n\n'), taken, names, over }
@@ -1053,14 +1114,15 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const made = await compose()
     if (!made || stop.signal.aborted) return undefined
     lastNews = now()
-    for (const { agent, messages, before, looks: told } of made.taken) {
+    for (const { agent, messages, before, until, gap, looks: told } of made.taken) {
       // What came while the batch was made is for the next one.
       const upTo = messages.at(-1)?.n ?? before
       const all = news.get(agent.id)?.messages ?? [], later = all.filter((m) => m.n > upTo)
       for (const l of told) if (looks.get(keyOf(agent.id, l.message)) === l) looks.delete(keyOf(agent.id, l.message))
       // One that stopped again meanwhile has its own looks by now, or none, and is told of all the same.
       const newer = looksAt(agent.id).length > 0, live = reader.agent(agent.id) ?? agent, due = newer || (live.state !== 'working' && (later.length > 0 || agent.state === 'working'))
-      if (live.state === 'gone') news.delete(agent.id)
+      if (agent.state === 'gone') news.delete(agent.id)
+      else if (gap) news.set(agent.id, { messages: all, due: due || later.length > 0, told: until, gap, retryAt: lastNews + GAP_WAIT_MS })
       else if (agent.state === 'working') news.set(agent.id, { messages: all, due, told: upTo })
       else if (later.length) news.set(agent.id, { messages: later, due })
       else news.delete(agent.id)
@@ -1078,9 +1140,10 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     /** Put back as it was, to be told again. */
     const putBack = (): void => {
       isFresh ||= wasFresh
-      for (const { agent, messages, before, looks: told } of made.taken) {
+      for (const { agent, messages, before, priorGap, looks: told } of made.taken) {
         const since = news.get(agent.id)
-        news.set(agent.id, since?.told !== undefined ? { ...since, due: true, told: before } : { messages: newest([...messages, ...(since?.messages ?? [])]), due: true })
+        const all = since?.told !== undefined ? since.messages : newest([...messages, ...(since?.messages ?? [])])
+        news.set(agent.id, { messages: all, due: true, told: before, gap: priorGap, gone: agent.state === 'gone' ? agent : since?.gone })
         for (const l of told) if (!looks.has(keyOf(agent.id, l.message))) looks.set(keyOf(agent.id, l.message), l)
       }
     }
@@ -1095,13 +1158,14 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       holds?.told(made.over)
       did(run, step, made.taken)
       const here = new Set(reader.agents().map((a) => a.id))
-      for (const { agent, messages, before } of made.taken) {
-        const until = messages.at(-1)?.n ?? before
+      for (const { agent, until, gap } of made.taken) {
+        if (gap) seen.gaps[agent.id] = gap.n
+        else delete seen.gaps[agent.id]
         if (agent.state === 'working') { seen.told[agent.id] = until; continue }
         seen.read[agent.id] = Math.max(until, seen.read[agent.id] ?? 0)
         delete seen.told[agent.id]
       }
-      for (const map of [seen.read, seen.lying, seen.told]) for (const id of Object.keys(map)) if (!here.has(id)) delete map[id]
+      for (const map of [seen.read, seen.lying, seen.told, seen.gaps]) for (const id of Object.keys(map)) if (!here.has(id)) delete map[id]
       save()
       reached?.(upTo())
       log(`[chief] think: ${made.taken.length} agents told, in ${(took / SECOND).toFixed(1)} s, ${tokens(made.batch)} tokens at most, ${held} held`)
@@ -1136,16 +1200,26 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   /** What is behind it waits from when it is due until it has thought (reason.ts). */
   let due: (() => void) | undefined
   const letGo = (): void => { due?.(); due = undefined }
+  let timerAt = Infinity
   const schedule = () => {
-    if (!timed || stop.signal.aborted || timer || running || !(ready(reader.agents()).length || holds?.some().length)) return
-    due ??= underWay()
+    if (!timed || stop.signal.aborted || running) return
+    const { waiting, quiet, nextGap } = ready()
+    const extra = holds?.some().length
+    if (!waiting.length && !extra) return
+    const aloneWithGaps = quiet && !extra
     const wait = failures ? Math.min(NEWS_MS * 2 ** failures, LONGEST_WAIT_MS) : NEWS_MS
+    const at = aloneWithGaps ? nextGap : Math.min(nextGap, lastNews + wait)
+    if (timer && at >= timerAt) return
+    if (timer) clearTimeout(timer)
+    timerAt = at
+    if (!aloneWithGaps) due ??= underWay()
     timer = setTimeout(() => {
       timer = undefined
+      due ??= underWay()
       alone(once).catch((error: unknown) => {
         if (!stop.signal.aborted) log(`[chief] think: no answer (${error instanceof SessionFailed ? error.kind : errorKind(error)}), told again later`)
       }).finally(() => { letGo(); schedule() })
-    }, Math.max(0, lastNews + wait - now()))
+    }, Math.max(0, at - now()))
   }
 
   const unfollow = reader.follow(take)

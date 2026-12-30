@@ -148,7 +148,11 @@ export class RunningSubagents {
     for (const [id, said] of this.running) if (!this.inBackground(id) && !this.after(said.at, at)) this.running.delete(id)
   }
 
-  clear(): void { this.running.clear(); this.count = 0 }
+  /** All of them, or with [until] those whose hook ran by then. A number tells none apart. */
+  clear(until = Infinity): void {
+    this.count = 0
+    for (const [id, said] of this.running) if (!this.after(said.at, until)) this.running.delete(id)
+  }
 
   /**
    * Nothing was heard of them for SUBAGENT_TIMEOUT_MS. A subagent sends no hook while it works, but its transcript grows:

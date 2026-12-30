@@ -33,6 +33,13 @@ it('takes a turn\'s asking and its open call as short text, or none', () => {
   for (const question of [false, null, 'yes']) expect(liveTurn({ ...turn, question })).toBe(false)
 })
 
+// A restart asks whether the turn it cut has an end of its own in the file, and which (#6398).
+it('takes a reading whose last turn was cut as a flag only', () => {
+  const turn = { identity: 't:1', turnOpen: false, continued: false }
+  for (const aborted of [undefined, true]) expect(liveTurn({ ...turn, aborted })).toBe(true)
+  for (const aborted of [false, null, 'yes']) expect(liveTurn({ ...turn, aborted })).toBe(false)
+})
+
 // #6170: a failed turn's end says so with a flag, never with the error's words.
 it('takes a turn end that failed as a flag only, beside aborted or alone', () => {
   for (const payload of [{}, { aborted: true }, { error: true }, { aborted: true, error: true }]) {

@@ -470,30 +470,28 @@ INLINE_APT = re.compile(
 )
 
 
-def maintained_workflows_and_actions():
-    """Every workflow and action but Harness OS's (os.yml, os-*.yml, vm-tools), which is no longer maintained."""
+def workflows_and_actions():
+    """Every workflow and action."""
     workflows = [
         path for path in sorted((ROOT / ".github/workflows").glob("*.y*ml"))
-        if path.suffix in (".yml", ".yaml") and not path.name.startswith("os")
+        if path.suffix in (".yml", ".yaml")
     ]
     actions = [
         path for path in sorted((ROOT / ".github/actions").glob("*/action.y*ml"))
-        if path.suffix in (".yml", ".yaml") and path.parent.name != "vm-tools"
+        if path.suffix in (".yml", ".yaml")
     ]
     return workflows + actions
 
 
 class OneInstallScriptTests(unittest.TestCase):
-    """Every maintained workflow and action installs from apt one way: apt-install.sh's retries and dropped sources hold
+    """Every workflow and action installs from apt one way: apt-install.sh's retries and dropped sources hold
     for each."""
 
-    def test_every_maintained_workflow_and_action_installs_from_apt_only_through_apt_install_sh(self):
-        files = maintained_workflows_and_actions()
+    def test_every_workflow_and_action_installs_from_apt_only_through_apt_install_sh(self):
+        files = workflows_and_actions()
         read = {str(path.relative_to(ROOT)) for path in files}
         self.assertIn(".github/workflows/ci.yml", read)
         self.assertIn(".github/actions/cli-e2e-setup/action.yml", read)
-        self.assertNotIn(".github/workflows/os.yml", read)
-        self.assertNotIn(".github/actions/vm-tools/action.yml", read)
         own_apt = [
             f"{path.relative_to(ROOT)}:{number}: {line.strip()}"
             for path in files
@@ -504,7 +502,7 @@ class OneInstallScriptTests(unittest.TestCase):
 
     def test_every_caller_tells_apt_install_sh_it_runs_on_a_github_hosted_runner(self):
         # Only what process-checks' sparse checkout holds: device-app/scripts' own tests check its callers.
-        files = maintained_workflows_and_actions()
+        files = workflows_and_actions()
         runs = [
             (path, number, line.strip())
             for path in files

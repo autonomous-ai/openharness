@@ -22,14 +22,17 @@ export interface TerminalControlDeps {
   resolve: (target: string) => RegisteredSession | undefined
   terminals: TerminalControlBackend
   refused?: (agentId: string) => boolean
+  /** What was typed into its pane is in: a long message takes half a second (agents/swap.ts). */
+  landed?: (agentId: string) => void
 }
 
-export function createTerminalControl({ resolve, terminals, refused }: TerminalControlDeps) {
+export function createTerminalControl({ resolve, terminals, refused, landed }: TerminalControlDeps) {
   const terminalSession = (target: string): RegisteredSession | undefined => resolve(target)
   const controlLeases = new Map<string, { lease: Awaited<ReturnType<typeof terminals.acquireLease>> & { state: 'succeeded' }; expiresAt: number }>()
   const pinnedControls = new Set<string>()
   const invalidControls = new Set<string>()
   const CONTROL_LEASE_IDLE_MS = 15_000
+  const typed = <T>(session: RegisteredSession, typing: Promise<T>): Promise<T> => typing.finally(() => landed?.(session.agentId))
   const leasedTerminal = async (session: RegisteredSession): Promise<Extract<Awaited<ReturnType<typeof terminals.acquireLease>>, { state: 'succeeded' }> | null> => {
     if (refused?.(session.agentId)) return null
     const pinned = pinnedControls.has(session.agentId)
@@ -103,9 +106,9 @@ export function createTerminalControl({ resolve, terminals, refused }: TerminalC
     if (!lease) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
     if (options?.allowed && !options.allowed()) return terminalActionNotStarted('terminal control revoked')
     const guarded = { ...options, allowed: () => !refused?.(session.agentId) && options?.allowed?.() !== false }
-    const result = pinnedControls.has(session.agentId)
-      ? await terminals.submitTextLease(lease.value, text, guarded)
-      : await terminals.submitTextForLease(session, lease.value, text, guarded)
+    const result = await typed(session, pinnedControls.has(session.agentId)
+      ? terminals.submitTextLease(lease.value, text, guarded)
+      : terminals.submitTextForLease(session, lease.value, text, guarded))
     if (result.state !== 'succeeded' && pinnedControls.has(session.agentId)) invalidateTerminalControl(session.agentId)
     return result
   }
@@ -117,7 +120,7 @@ export function createTerminalControl({ resolve, terminals, refused }: TerminalC
     if (!session) return false
     const lease = await leasedTerminal(session)
     if (!lease) return false
-    const succeeded = terminalActionSucceeded(await terminals.typeLiteralLease(lease.value, text, () => !refused?.(session.agentId)))
+    const succeeded = terminalActionSucceeded(await typed(session, terminals.typeLiteralLease(lease.value, text, () => !refused?.(session.agentId))))
     if (!succeeded && pinnedControls.has(session.agentId)) invalidateTerminalControl(session.agentId)
     return succeeded
   }
@@ -128,7 +131,7 @@ export function createTerminalControl({ resolve, terminals, refused }: TerminalC
     if (!lease) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
     const current = () => !refused?.(session.agentId) && allowed?.() !== false
     if (!current()) return terminalActionNotStarted('terminal control revoked')
-    const result = await (leaveScroll ? terminals.sendLegacyKeyLease(lease.value, key, current, leaveScroll) : terminals.sendLegacyKeyLease(lease.value, key, current))
+    const result = await typed(session, leaveScroll ? terminals.sendLegacyKeyLease(lease.value, key, current, leaveScroll) : terminals.sendLegacyKeyLease(lease.value, key, current))
     if (result.state !== 'succeeded' && pinnedControls.has(session.agentId)) invalidateTerminalControl(session.agentId)
     return result
   }

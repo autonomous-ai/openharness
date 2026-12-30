@@ -24,8 +24,10 @@ nobody meant. Code never turns their meaning round. Nothing goes because the mod
 - Red without a fault, above a load of about 40: `watch/page.spec.ts` (a hook's time runs out), `pairs.spec.ts`, and stories whose log has `no_word` or a clip "not
   taken": the stand-ins for voice and recognizer have 1.5 s. Look at `uptime` first, then at the first failure only: stories of a file share their agents.
 - A story run that is stopped from outside leaves its agents and their terminals behind, and a Mac has 511 terminals: let it end by itself, or end what it started.
-- Not in the repository: the nets. 1,882 everyday sentences, each said in six situations with a stand-in model, one line for each of 32,295 rows (what went to whom,
-  what was said, what a "Yes." after it does), compared by commit in about four minutes. They found more than the specs did. They are in a zip that Ken and Diego have been given.
+- The net: `npx tsx src/chief/brain/testing/net.ts --out <file>`, about seven minutes with half a Mac's cores. 1,890 made-up sentences, English and Vietnamese
+  (`netWords.ts`), each said in six situations with a model that does nothing and one that takes everything for a yes, and "Yes.", "No." or an order behind each:
+  56,700 rows of what went to whom and what was said, and a list by kind of what looks like a word nobody meant, to be read by eye. `--against <file>` prints what is
+  not as at an earlier commit. It is no gate. The first one, of 1,882 other sentences, is not in the repository.
 
 ## How to change something here without sending what nobody meant
 1. Compare the reader before and after over a long list of sentences: the old file beside the new one, every exported function, print what differs. Twenty seconds.
@@ -37,20 +39,16 @@ nobody meant. Code never turns their meaning round. Nothing goes because the mod
 1. **An order behind a question, with no mark between them, can be lost.** "How many pages are there print it" and "is it tested open it" are answered, and nothing
    is done: about one in six of such sentences, English and Vietnamese. With any mark between them none is lost. `wantsAnswer` and `RUNS_ON` in `heard.ts`: a plain
    question is asked of the model with no tool. I would give it the tools wherever a verb of doing stands behind the question.
-2. **A tap on a row says all of it.** They have just read the topic, and hear up to 20 words before they can answer. `words()` in `talk/says.ts`, called by `bring` from
-   `touched` in `talk.ts`. I would say the question alone (`questionOf` in `sound.ts`, eight words at most by `stiff`), with the topic before it where it names
-   nothing ("The new price page: put it up tonight?"), and what stood before it on "tell me more". Never `question` in place of `spoken`: a yes may mean the opposite
-   of it. An idea stays whole, nobody can guess it. Tried on the last day: thirty lines, but 41 spec files and 17 stories put a question by a tap and wait for all of
-   it, and in the first three files 15 specs were red. That is the work, so it is not in.
-3. **A yes to a colleague, right after Chief has asked, counts as the answer** where nobody else was heard lately: "Yes, tomorrow at ten." Code is sure of it
-   (`isSure` in `talk.ts`), so nobody is asked whose it was. In a room with others it is said back first.
+2. **Mended: a tap on a row said all of it.** It says the question alone now (`tappedSaid` in `sound.ts`, eight words at most as `stiff` holds every
+   question), with the topic before it where it names nothing, and what stood before it on "tell me more" (`talk/byCode.ts`). An idea stays whole.
+3. **Mended in part: a yes and a time.** Where the question names a time and their yes names another, it is said back first (`strays` in
+   `talk/byCode.ts`).
 4. **A no in unknown words closes an idea** when the model reads it as one ("No, the map first."). Nobody is told anything, and the idea is gone. `ideaGoes` in
    `deliver.ts`. I would ask back, as for a yes.
 5. **"Yes, in spring", "yes, sounds good but wait"** to an idea get "Do it, yes?". Nothing goes, but it is clumsy: `saysOfIdea` in `initiative.ts` knows weeks and months,
    no seasons.
 6. **A name of six letters or more is still found by its letters anywhere in a sentence**: "bacon" is one called Beacon. `mentioned` in `names.ts`, wanted so.
-7. **Not measured on a real model:** how often an answer to a question has to be asked for a second time with no tool, and what is said after a refused send.
-8. **Never run:** a net with a yes, a no or an order behind each of the 1,882 sentences. The one before each of them found 184 wrong sends in its first hour.
+7. **The net's list is to be read by eye** (`brain/testing/net.ts`, above): run it before and after a change to what is sent, and read what differs.
 
 ## Measured, and dropped
 - A list of the words that may follow a yes ("not", "keep", "if"): 17 of 165 sentences gave an idea away ("Yes, but not now."). Only what is surely a limit passes.

@@ -9,6 +9,7 @@ import { stamp } from './page.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { LEAVE } from '../listen/computer.js'
 
 const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now\.)/
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, talk: Talk, dir: string
@@ -312,7 +313,8 @@ describe('they begin', () => {
     const [, button] = await there('Phone prices', 'Button edges')
     talk.line({ touch: 'next', decision: button.id })
     await pass(50)
-    expect(devices.clips.at(-1)).toMatchObject({ text: button.spoken, about: button.id })
+    // A tap says the question alone, with what it is about where the question names nothing (chief-brain.md, open 2).
+    expect(devices.clips.at(-1)).toMatchObject({ text: 'Button edges: Shall we take them?', about: button.id })
     await say('yes')
     talk.line({ touch: 'next', decision: button.id })
     await pass(50)
@@ -321,6 +323,26 @@ describe('they begin', () => {
 })
 
 describe('Chief begins', () => {
+  // Leave to run a command is answered on its computer: Chief tells where, never the command, asks nothing and tells it once (part 8).
+  it('tells of leave to run a command after two minutes, in one sentence for each computer, and once', async () => {
+    const leave = (agent: ChiefAgent, machineName: string, screen: string): Decision => {
+      const { n } = reader.write(agent, 'agent', 'Publishing it now.', { state: 'asking', machineName, question: { id: screen, text: LEAVE, options: [], isLeave: true } })
+      return decisions.add({ kind: 'access', agent: agent.id, message: n, question: LEAVE, options: [], facts: [], spoken: 'Review it.', pick: -1, why: '', isAtKeyboard: true })
+    }
+    const [site, docs, shop] = agents
+    leave(shop!, 'MacBook.m2m', 'p1')
+    await pass(5_000)
+    leave(docs!, 'MacBook.m2m', 'p2')
+    leave(site!, 'MacStudio.m2u', 'p3')
+    await pass(114_000)
+    expect(devices.clips).toEqual([])
+    await pass(2_000)
+    expect(last()).toBe("On your MacBook, review the commands Shop and Docs want to run. On your MacStudio, review Site's request to run a command.")
+    expect(devices.clips.at(-1)).not.toHaveProperty('answers')
+    await pass(5 * 60 * 60_000)
+    expect(devices.clips).toHaveLength(1)
+  })
+
   it('as decisions open: once for all within twenty seconds, and a yes brings them one after the other', async () => {
     const phone = waits('Phone prices')
     await pass(10_000)
@@ -807,6 +829,8 @@ describe('what waits', () => {
     const beta = waits('Beta', { spoken: 'The beta is ready. Open it tonight?', about: 'It is the first version of your site that others can use.', facts: ['Prices in euros were not tested.', 'It can be closed again within a minute.'] })
     talk.line({ touch: 'next', decision: beta.id })
     await pass(50)
+    // The tap said the question alone: what stood before it comes first (chief-brain.md, open 2).
+    expect(await say('tell me more')).toBe('The beta is ready. Open it tonight?')
     expect(await say('tell me more')).toBe('It is the first version of your site that others can use. Open it tonight?')
     expect(asked).toEqual([])
     mind = () => '<say>[calm] Prices in euros were not tested. It can be closed again within a minute.</say>'
@@ -1297,6 +1321,59 @@ describe('the talk', () => {
     expect(devices.sends).toHaveLength(1)
   })
 
+  it.each([['tap', [false, true], 10], ['silence', [false], 1]] as const)('over by a %s, after Chief started again too (%s), Chief begins none for %d minutes', async (over, starting, minutes) => {
+    const [phone] = await there('Phone prices')
+    for (const starts of starting) {
+      talk.line({ touch: 'next', decision: phone!.id }); await pass(50)
+      talk.line({ over })
+      if (starts) { await talk.close(); await start() }
+      const from = devices.clips.length
+      waits('Button edges'); talk.changed()
+      await pass((minutes - 1) * 60_000 + 30_000)
+      expect(devices.clips).toHaveLength(from)
+      await pass(2 * 60_000)
+      expect(devices.clips.length).toBeGreaterThan(from)
+      talk.line({ over: 'silence' })
+      for (const d of decisions.open()) if (d.id !== phone!.id) decisions.close(d.id, 'moved_on')
+      await pass(11 * 60_000)
+    }
+  })
+
+  it('tapped shut, is begun anew at the time they had said in it, and not again for ten minutes where they tap that one shut', async () => {
+    const [phone] = await there('Phone prices')
+    talk.line({ touch: 'next', decision: phone!.id }); await pass(50)
+    await say('Ask me again in three minutes.')
+    expect(decisions.get(phone!.id)!.how).toBe('later')
+    talk.line({ over: 'tap' })
+    const from = devices.clips.length
+    await pass(2.5 * 60_000)
+    expect(devices.clips).toHaveLength(from)
+    await pass(2 * 60_000)
+    expect(devices.clips.length).toBeGreaterThan(from)
+    talk.line({ over: 'tap' })
+    const then = devices.clips.length
+    await pass(9 * 60_000)
+    expect(devices.clips).toHaveLength(then)
+  })
+
+  it.each([['before', 1], ['after', 10]] as const)('tapped shut at another computer %s a talk ended by itself here, and heard of late: Chief begins none for %d minutes', async (when, minutes) => {
+    const [phone] = await there('Phone prices')
+    const here = new Book(dir), other = new Book(folder('bbbbbbbb')), over = { t: '', heard: '', said: '', over: true, by: 'tap' }
+    const taps = (): void => { other.write('talk', { ...over, t: new Date().toISOString() }) }
+    if (when === 'before') { taps(); await pass(60_000) }
+    talk.line({ touch: 'next', decision: phone!.id }); await pass(50)
+    talk.line({ over: 'silence' })
+    if (when === 'after') { await pass(1_000); taps() }
+    other.readOn(); here.readOn(); const had = here.have(); here.take(other.after(had, 1e6).lines, had)
+    talk.shared()
+    const from = devices.clips.length
+    waits('Button edges'); talk.changed()
+    await pass((minutes - 1) * 60_000 + 30_000)
+    expect(devices.clips).toHaveLength(from)
+    await pass(2 * 60_000)
+    expect(devices.clips.length).toBeGreaterThan(from)
+  })
+
   it('goes on at another computer, or after Chief started again: a yes there is to what was asked here', async () => {
     const [phone, button] = await there('Phone prices', 'Button edges')
     talk.line({ touch: 'talk' })
@@ -1328,7 +1405,7 @@ describe('the talk', () => {
     await pass(60_000)
     second.line({ touch: 'next', decision: phone.id })
     await pass(50)
-    expect(laptop.clips.at(-1)?.text).toBe(phone.spoken)
+    expect(laptop.clips.at(-1)?.text).toBe('Phone prices: Shall we take them?')
     second.line({ over: 'elsewhere' })
     give(other, here)
     talk.shared()
@@ -1930,7 +2007,7 @@ describe('what Chief asked last is what they turn down, and the question before 
     expect(decisions.get(d.id)).toMatchObject({ call: yes === 'No.' ? 1 : 0, how: 'said' })
   })
   // "Louder now." "Yes.": they were glad, and the question was answered. It is said again at that loudness, and then a yes is to it.
-  it.each([['louder', 'Louder now. Shall we take them?'], ["you're too loud", 'Quieter now. Shall we take them?']])('"%s" has the question said again as loud as they want it', async (words, said) => {
+  it.each([['louder', 'Louder now. Doors: Shall we take them?'], ["you're too loud", 'Quieter now. Doors: Shall we take them?']])('"%s" has the question said again as loud as they want it', async (words, said) => {
     const d = await asks()
     expect(await say(words)).toBe(said)
     await say('Yes.')

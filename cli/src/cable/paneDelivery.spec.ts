@@ -382,6 +382,17 @@ describe('PaneDelivery.sendTold', () => {
     expect(t.lines).toStrictEqual([])
   })
 
+  it('tells nothing of words in its prompt while the core waits to press their Enter, then that they wait there once it gives up', () => {
+    const r = rig()
+    const t = told()
+    r.pane.sendTold('h', 'hello', 'docs', t.tell)
+    r.tell(r.id(1), 'queued', 'enter_withheld')
+    r.to(60_000)
+    expect(t.lines).toStrictEqual([])
+    r.tell(r.id(1), 'rejected', 'enter_withheld')
+    expect(t.lines).toStrictEqual([{ kind: 'withheld' }])
+  })
+
   // The core's own reasons (lib/sessionInput.ts, core/deviceInput.ts): an agent or its engine gone is said gone; any other
   // refusal, refused.
   it.each<[string, ToastLine]>([
@@ -393,6 +404,8 @@ describe('PaneDelivery.sendTold', () => {
     ['permission_open', { kind: 'refused', app: 'harness' }],
     ['draft_open', { kind: 'refused', app: 'harness' }],
     ['queue_expired', { kind: 'refused', app: 'harness' }],
+    // In its prompt box, their Enter withheld: said so, as the person who hears nothing believes them sent (#6372).
+    ['enter_withheld', { kind: 'withheld' }],
   ])('tells words the core refused (%s) did not reach it', (reason, line) => {
     const r = rig()
     const t = told()
@@ -415,12 +428,11 @@ describe('PaneDelivery.sendTold', () => {
       expect(t.lines).toStrictEqual([{ kind: 'refused', app: 'harness' }])
     })
 
-  // `unknown` may be words already pasted (an Enter not seen taken, the engine gone after the paste), and `enter_withheld`
-  // is words typed into its prompt box, their Enter withheld: "Not sent" there would have the person say them again, and
-  // they would land twice. So is a wait that ends with nothing heard.
+  // `unknown` may be words already pasted (an Enter not seen taken, the engine gone after the paste): "Not sent" there would
+  // have the person say them again, and they would land twice. So is a wait that ends with nothing heard.
   it.each<[TurnDelivery['state'], string]>([
     ['unknown', 'dispatch_ambiguous'], ['unknown', 'runtime_gone_post_paste'], ['unknown', 'prompt_mismatch'],
-    ['rejected', 'enter_withheld'],
+    ['unknown', 'enter_withheld'],
   ])('tells nothing of words that may be in its pane (%s %s)', (state, reason) => {
     const r = rig()
     const t = told()
@@ -687,11 +699,13 @@ describe('PaneDelivery into the core\'s session input, with a working agent', ()
       }
       now = at
     }
-    const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+    const controller: SessionInputController = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
       getSession: () => agentRow(engine), validateRuntime: async () => true,
       inject: async (_target, text, delivery) => {
         if (delivery && now < draftFor) return DRAFT
         typed.push(text)
+        // Claude Code's prompt hook says it took them a moment after (core/main.ts `onPromptHook`).
+        if (engine === 'claude') setTimeout(() => controller.promptTaken('h1'))
         return true
       },
       sendKey: async () => true,

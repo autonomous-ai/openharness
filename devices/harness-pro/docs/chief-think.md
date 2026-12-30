@@ -15,6 +15,7 @@ For whoever takes over Listen (`cli/src/chief/listen/`), Think and Ideas (`cli/s
 | What would they choose? | `brain/better.ts`, `recall.ts`, `past.ts`; `own.ts` is [not yours](chief-start.md#the-decision-model-is-not-yours) |
 | What does Chief know of the whole? | `brain/think.ts`, `page.ts`, `notes.ts`; `holds.ts` (a line that is over), `passing.ts` and `going.ts` (how it is said) |
 | What is worth beginning? | `brain/ideas.ts` with `prompts/ideas.md`, `ideas-check.md`; `initiative.ts` once an idea is open |
+| Whose work is "is it ready?" about? | `brain/whose.ts` |
 | When does Chief speak by itself? | `brain/opening.ts` |
 
 What must stay so: a look brings something only for a reason it can name and with words that are in a message. Two looks have to agree. What the agent's
@@ -39,13 +40,15 @@ The specs hold the code. A prompt or a model is judged on the real one, in `cli`
 
 ## Open, the worst first
 
-1. **"Is it ready?" without a name.** With several agents at work it answers about one of them, and not always the one they mean. `about.ts` knows what
-   was spoken of last; what they asked an agent for themselves in the last hour should count for more. I would ask back when two fit.
-2. **What Chief does not know of itself**: "how fast do you answer?", "which voice is that?", "what's new on my Pro?" get something vague from the model.
-   Only the questions in `opening.ts` (`ITS_OWN`, `WHATS_NEW`) have a fixed answer. `WHATS_NEW` is written anew with each release.
-3. **An answer that is not said.** Each sentence is held against what the model was told (`borne.ts`), and in some runs one to four of 46 right
-   answers were taken for made up; then they hear the bare fact. Compare before you loosen it: without it, wrong ones are said as surely as right ones.
-4. **A talk they tapped shut** is quiet for as long as any other. I would leave them alone for longer after that (`opening.ts`).
+1. **"Is it ready?" without a name**: mended (`whose.ts`). It is of the one just spoken of, else of what they asked an agent for in the last hour, and where
+   two fit they are asked which. What they wrote to an agent counts whether it was an order or a question, so now and then they are asked where one was meant.
+2. **What Chief does not know of itself**: "how fast do you answer?", "which voice is that?" and "what's new on my Pro?" have a fixed answer now, as the others
+   in `opening.ts` (`ITS_OWN`, `WHATS_NEW`). Any other question of that kind still gets something vague from the model. `WHATS_NEW` is written anew with each release.
+3. **An answer that is not said, and one that should not be.** After a refused send each sentence is held against what the model was told, with their
+   question beside it (`borne.ts`). Of 68 right answers one or two are still taken for made up, and of 46 wrong ones five to nine pass: "No, once it is
+   open it stays open." did, three times. Without the question it was one to four, and 12 to 15. Compare before you loosen it (`testing/measureBorne.ts`).
+4. **A talk they tapped shut**: mended, Chief begins none for ten minutes after it (`SHUT_MS` in `opening.ts`). The Pro says `tap` as well where they had
+   gone to another screen when the microphone was to open, so that is ten minutes too.
 5. **Ideas need the page to be good.** They see the notes alone: what Think has left out cannot become one. Read the page before you change the prompt.
 6. **DECISIONS after a long night** can get long. The order is right (`list.ts`), but nobody goes through all of it. Several of one project could be one talk.
 

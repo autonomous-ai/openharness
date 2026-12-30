@@ -196,7 +196,7 @@ import { createExternalResumes } from './agents/externalResume.js'
 import { createExternalPreflight } from './agents/externalPreflight.js'
 import { createAgentCreator } from './agents/create.js'
 import { createAgentForker } from './agents/fork.js'
-import { createPaneSwap } from './agents/swap.js'
+import { createPaneSwap, type Door } from './agents/swap.js'
 import { createAgentRetargeter } from './agents/retarget.js'
 import { createAgentRestarter } from './agents/restart.js'
 import { createHomeRestart, defaultHome } from './agents/restartHome.js'
@@ -539,6 +539,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // (`removeOrphanMovePanes` below), held this start: neither restored, nor discovered, nor moved.
   const hostQuiet = new QuietClock({ now: Date.now })
   const moveHeld = new Set<string>()
+  /** What is typed into the agents whose engine a swap stops or has stopped, as it says (agents/swap.ts `door`). */
+  const doors = new Map<string, () => Door>()
   /** The conversations of the agents in [moveHeld]: an adoption of one would start a second engine on it too. */
   const moveHeldConversations = new Map<string, string>()
   const moveGate = new MoveGate(id => moveHeld.has(id), id => {
@@ -553,7 +555,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   let hostMover: HostMover | null = null
   let homeRestart: ReturnType<typeof createHomeRestart> | undefined
   // Every removal of a row goes through here: its clocks go with it.
-  const forgetRestartRevision = (agentId: string): void => { restartJobs.forget(agentId); hostQuiet.forget(agentId) }
+  const forgetRestartRevision = (agentId: string): void => { restartJobs.forget(agentId); hostQuiet.forget(agentId); doors.delete(agentId) }
   const restoreRevision = (agentId: string): number => restartJobs.revision(agentId)
   let externalResumes: ReturnType<typeof createExternalResumes> | null = null
   let searchGeneration = 0
@@ -740,7 +742,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   }
 
   // Reading and writing panes through control leases (core/terminals/control.ts).
-  const terminalControl = createTerminalControl({ resolve: (target) => registry.resolve(target), terminals, refused: id => moveGate.refused(id) })
+  const terminalControl = createTerminalControl({ resolve: (target) => registry.resolve(target), terminals,
+    refused: id => moveGate.refused(id) || doors.get(id)?.() === 'shut', landed: id => hostQuiet.noteLanded(id) })
   const pinnedControls = terminalControl.pinnedControls
   restoreCancelled = (agentId) => pinnedControls.has(agentId) || moveHeld.has(agentId)
   const invalidateTerminalControl = terminalControl.invalidateTerminalControl
@@ -1332,7 +1335,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // makes no harness anyone's.
     onUnmarkedPut: (agentId) => personTyped?.(agentId),
     onArrow: (agentId) => arrowPressed?.(agentId),
-    onLanded: (agentId) => landed?.(agentId),
+    onLanded: (agentId) => { hostQuiet.noteLanded(agentId); landed?.(agentId) },
     onOutput: () => discoveryActivity(),
     moveGate,
   })
@@ -1508,6 +1511,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     settled: (sessionId) => mirror.settled(sessionId),
     // Built further down: asked when an attach follows Harness's relaunch of an engine, never now.
     turnStarted: (sessionId) => turnStartedAt.get(sessionId),
+    turnOver: (sessionId, until) => turnHooksRef?.closed(sessionId, until),
+    turnGoesOn: (sessionId) => turnHooksRef?.goesOn(sessionId) ?? false,
     // Built further down: asked when an attach has folded a transcript, never now.
     tokenUsage: { changed: target => usageLink.port.changed(target) },
   })
@@ -1542,6 +1547,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     resolve: (id) => registry.resolve(id),
     byAgent: (agentId) => registry.byAgent(agentId),
     writesUnderWay: (agentId) => terminalStreams.writesUnderWay(agentId),
+    begins: (agentId) => (doors.get(agentId)?.() ?? 'open') === 'open',
     terminal: terminalControl,
     deliveries: {
       settled: (event) => deliveries.settled(event),
@@ -2444,7 +2450,13 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // A paneless agent's event goes on to the devices process and stays nowhere in the core; no devices, no forward.
     onObserved: observedHook.onObserved,
     onInbox: deviceHookCalls.onInbox,
-    onPromptHook: turnHooks.onPromptHook,
+    onPromptHook: (sessionId, firedAt) => {
+      // A prompt its engine took, whoever typed it, is written down a moment after: a restart waits for that as for a write
+      // (agents/swap.ts).
+      const agentId = registry.resolve(sessionId)?.agentId
+      if (agentId) { hostQuiet.noteLanded(agentId); inputs.input.promptTaken(agentId) }
+      turnHooks.onPromptHook(sessionId, firedAt)
+    },
     stopHookDelayMs: Number(harnessd.HARNESSD_TEST_STOP_HOOK_DELAY_MS) || 0,
     onStatus: async () => statusBody(await gatewayOps.status()),
     onMachinesList: () => gatewayOps.machines(true),
@@ -3081,6 +3093,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     stopNative: (session, current) => nativeControls.stop(session, current),
     relaunchMarks,
     askRunning: launchHelpers.askRunning,
+    typedAgo: (id) => inputs.input.typing(id) || inputs.deviceInput.paneHeld(id) || terminalStreams.writesUnderWay(id) ? 0 : hostQuiet.sinceLanded(id),
+    door: (id, now) => { doors.set(id, now) },
+    ending: (id) => inputs.input.engineEnds(id),
   })
   // A message sent while an engine is being replaced waits for the new one instead of being refused.
   terminals.whileChanging(runtimeChanging)
@@ -3233,6 +3248,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     refreshGridAssignment: gridAssignments.refresh,
     announceSession,
     attach: agentHere,
+    attachSession: (session) => attachSession(session),
     relaunchOverrides,
     downgradedPermission,
     liveBypassPermission,

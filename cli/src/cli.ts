@@ -3076,7 +3076,7 @@ switch (cmd) {
     accountsCommand(rest, { machines: ownedMachines }).then(code => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'switch':
-    switchCommand(rest, { machines: usableMachines }).then(code => { process.exitCode = code }).catch(onErrorExit)
+    switchCommand(rest, { machines: usableMachines, terminal: process.stdin.isTTY === true && process.stdout.isTTY === true }).then(code => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'close':
     closeCommand(rest, { machines: usableMachines, ask: askLine, terminal: process.stdin.isTTY === true && process.stdout.isTTY === true }).then(code => { process.exitCode = code }).catch(onError)

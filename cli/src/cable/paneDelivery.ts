@@ -115,10 +115,10 @@ function heldBy(hold: MessageHold): string {
 }
 
 /** The toast for words the core refused (sendTold): an agent or its engine gone before the paste (`stopped`: a restart
- *  started none again) is gone; words typed, their Enter withheld, are in its prompt box, and none; any other refusal (a
- *  screen open, a draft, a queue full or expired) refused. */
-function refusedLine(name: string, reason?: string): ToastLine | undefined {
-  if (reason === 'enter_withheld') return undefined
+ *  started none again) is gone; words typed, their Enter withheld, wait in its prompt box, which said again they would
+ *  land behind (#6372); any other refusal (a screen open, a draft, a queue full or expired) refused. */
+function refusedLine(name: string, reason?: string): ToastLine {
+  if (reason === 'enter_withheld') return { kind: 'withheld' }
   return reason === 'agent_gone' || reason === 'runtime_gone_pre_paste' || reason === 'stopped' ? { kind: 'gone', name } : { kind: 'refused', app: 'harness' }
 }
 

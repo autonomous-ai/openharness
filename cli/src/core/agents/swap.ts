@@ -5,7 +5,7 @@
  *
  * Moved verbatim out of `runForeground` (the core boundary, step 11: docs/design/2026-10-03-harnessd.md).
  */
-import { checkPidRuntime, terminateDeletedAgent } from '../../lib/deleteAgentFallback.js'
+import { checkPidRuntime, terminateDeletedAgent, TYPED_WAIT_MS, type TerminateOutcome } from '../../lib/deleteAgentFallback.js'
 import { engineDescendants, treeSurvivors } from '../../lib/processTree.js'
 import { buildEngineCommandArgv, buildEngineLaunchArgv, engineLaunchEnv } from '../../lib/engineLaunch.js'
 import { engineBin } from '../../lib/engineBin.js'
@@ -30,6 +30,10 @@ import { keptArgs, type RestartAnswer } from '../../engines/worker/restartProtoc
 import type { LaunchOverrides } from '../../lib/launchOverrides.js'
 import type { RunningLaunch } from './launch.js'
 
+/** What is typed into an agent's engine around its replacement (#6398): all of it; only the rest of what has begun, while its
+ *  end is waited for; or nothing, from the stop to the respawn. */
+export type Door = 'open' | 'begun' | 'shut'
+
 export interface PaneSwapDeps {
   restartJobs?: AgentRestartCoordinator
   byAgent: (agentId: string) => RegisteredSession | undefined
@@ -44,11 +48,21 @@ export interface PaneSwapDeps {
   stopBackgroundJob?: ClearBackgroundJob
   /** Where a new engine's writing begins in its conversation, for the attach that follows (core/transcripts/relaunch.ts). */
   relaunchMarks?: Pick<RelaunchMarks, 'note'>
+  /** How long ago something was last typed into the agent's pane, by anyone: 0 while something is. */
+  typedAgo: (agentId: string) => number
+  /** Its engine is about to be stopped: what is typed into it goes by [now] from here on. */
+  door: (agentId: string, now: () => Door) => void
+  /** Its engine is being stopped: what was typed into it is told as it stands (#6398). */
+  ending: (agentId: string) => void
   /** What the conversation runs now, read from its own file once its old engine has stopped (core/agents/launch.ts). */
   askRunning: (session: RegisteredSession, launch: RunningLaunch) => Promise<RestartAnswer | null>
 }
 
-export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedConversation, serverOf, stopNative, stopBackgroundJob, relaunchMarks, askRunning, restartJobs = new AgentRestartCoordinator() }: PaneSwapDeps) {
+/** An engine writes down what was typed a moment after its Enter (Claude Code 63 to 110 ms, 319 on a slow computer), and
+ *  stopped before that it lost it (#6398): it is stopped this long after the last of it, and in [TYPED_WAIT_MS] at the latest. */
+const WRITTEN_DOWN_MS = 500, TYPED_POLL_MS = 25
+
+export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedConversation, serverOf, stopNative, stopBackgroundJob, relaunchMarks, askRunning, typedAgo, door, ending, restartJobs = new AgentRestartCoordinator() }: PaneSwapDeps) {
   /**
    * The dependencies a pane-process swap needs, for both callers that do one.
    *
@@ -90,6 +104,8 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
        *  or that leaves them, would otherwise have them run on beside the new one. */
       endTree?: boolean
     },
+    /** The row as its engine reopens it, whose file the new engine is marked in: a Restart can bring it back in another home. */
+    reopens: RegisteredSession = into?.row ?? session,
   ): RestartAgentDeps => {
     const target = { ...session, processIdentity: session.processIdentity && { ...session.processIdentity } }
     const stopped = into ? { ...target, processIdentity: into.process && { ...into.process } } : target
@@ -99,6 +115,7 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
     let kept: RestartAnswer | null = null
     const extraArgs = () => keptArgs(session.engine, launch.extraArgs ?? [], kept)
     const identity = paneReadIdentity(target)
+    let types: Door = 'open'
     const ownsOriginal = () => current?.() !== false && sameRestartTarget(target)
       && paneReadIdentity(byAgent(target.agentId)) === identity
     /** The server the agent's pane is on, `true` where it needs none (`TerminalBackend.server`). Null when the pane of its
@@ -163,30 +180,47 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
       },
       terminate: async (checkAfterMs) => {
         const why = stopped.processIdentity ? null : await left()
-        if (why || !ownsOriginal()) return why ?? 'not-ours'
-        into?.stopping()
-        // A failed native turn can leave the shared app-server holding its writer lock.
-        // Release that conversation before stopping its terminal client.
-        await stopNative(stopped, ownsOriginal)
-        if (!ownsOriginal()) return 'not-ours'
-        // The row names none after a restart that did not see its engine (restart.ts `namingNone`): it can be up since.
-        if (!stopped.processIdentity) {
-          const found = await lookupPaneEngineProcess(backend, runtime, session.engine, await serverOf(session.agentId, runtime))
-          const since = await left()
-          if (since || !ownsOriginal()) return since ?? 'not-ours'
-          if (!found.ok) return found.unknown ? 'failed' : 'gone'
-          stopped.processIdentity = found.identity
+        if (why) return why
+        let outcome: TerminateOutcome | undefined
+        // A message that began now would go with this engine: it waits for the next one, as one sent during the stop does.
+        types = 'begun'
+        door(session.agentId, () => ownsOriginal() ? types : 'open')
+        try {
+          for (const until = performance.now() + TYPED_WAIT_MS; typedAgo(session.agentId) < WRITTEN_DOWN_MS && performance.now() < until && ownsOriginal();) {
+            await new Promise((resolve) => setTimeout(resolve, TYPED_POLL_MS))
+          }
+          if (!ownsOriginal()) return 'not-ours'
+          // An Enter from here would go to an engine on its way out, its message in no file (#6398): none until the respawn, the
+          // engine found not stopped, or the row another's.
+          types = 'shut'
+          ending(session.agentId)
+          into?.stopping()
+          // A failed native turn can leave the shared app-server holding its writer lock.
+          // Release that conversation before stopping its terminal client.
+          await stopNative(stopped, ownsOriginal)
+          if (!ownsOriginal()) return 'not-ours'
+          // The row names none after a restart that did not see its engine (restart.ts `namingNone`): it can be up since.
+          if (!stopped.processIdentity) {
+            const found = await lookupPaneEngineProcess(backend, runtime, session.engine, await serverOf(session.agentId, runtime))
+            const since = await left()
+            if (since || !ownsOriginal()) return since ?? 'not-ours'
+            if (!found.ok) return found.unknown ? 'failed' : 'gone'
+            stopped.processIdentity = found.identity
+          }
+          return outcome = await terminateDeletedAgent(stopped, {
+            checkRuntime: checkPidRuntime,
+            kill: (pid, signal) => { signalAgentProcess(pid, signal); into?.signalled() },
+            sleep: (ms) => new Promise((resolve) => { const t = setTimeout(resolve, ms); t.unref?.() }),
+            log: (message) => console.log(message),
+            current: ownsOriginal,
+            ...(into?.endTree ? { descendants: () => engineDescendants(stopped.processIdentity!), survivors: treeSurvivors } : {}),
+          }, checkAfterMs)
+        } finally {
+          if (outcome !== 'terminated' && outcome !== 'killed' && outcome !== 'gone') types = 'open'
         }
-        return terminateDeletedAgent(stopped, {
-          checkRuntime: checkPidRuntime,
-          kill: (pid, signal) => { signalAgentProcess(pid, signal); into?.signalled() },
-          sleep: (ms) => new Promise((resolve) => { const t = setTimeout(resolve, ms); t.unref?.() }),
-          log: (message) => console.log(message),
-          current: ownsOriginal,
-          ...(into?.endTree ? { descendants: () => engineDescendants(stopped.processIdentity!), survivors: treeSurvivors } : {}),
-        }, checkAfterMs)
       },
       respawn: async (argv) => {
+        types = 'open'
         // Windows: the variables the argv's `/usr/bin/env` prefix carries elsewhere, last (engineLaunchEnv).
         const env = mergedLaunchEnv(launch.env, engineLaunchEnv(session.engine, launch.native))
         const pane = windowsPaneLaunch(session.engine, { ...relaunchOptions({ bypassPermission: false }), held: isWindowsHeldPane(argv) })
@@ -250,12 +284,10 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
         // into it), and `engineLaunchEnv` adds Windows's own-process variables.
         stopBackgroundJob(session.engine, { bin: engineBin(session.engine), sessionId: session.sessionId,
           env: { ...process.env, ...launch.env, ...engineLaunchEnv(session.engine, launch.native) } }, line => console.log(`[resume] ${line}`)) } : {}),
-      // A file engine only: at a mark Claude Code's and Codex's parser closes the old turn silently, so the next prompt's
-      // record, which tells its end today, would not. A store engine's worker reads no bytes to mark.
-      // Into another home, theirs is marked too, as a resume marks it: the attach that follows reads another file.
-      ...(relaunchMarks && (into || isOtherEngine(session.engine) && !keepsStore(session.engine)) ? { relaunching: () => {
-        const offset = reopened.sessionId && reopened.transcriptPath ? transcriptSize(reopened.transcriptPath) : null
-        if (offset !== null) relaunchMarks.note(reopened.sessionId, offset, true)
+      // A file engine only: a store engine's worker reads no bytes to mark.
+      ...(relaunchMarks && !(isOtherEngine(session.engine) && keepsStore(session.engine)) ? { relaunching: () => {
+        const offset = reopens.sessionId && reopens.transcriptPath ? transcriptSize(reopens.transcriptPath) : null
+        if (offset !== null) relaunchMarks.note(reopens.sessionId, offset, true)
       } } : {}),
       log: (message) => console.log(message),
     }

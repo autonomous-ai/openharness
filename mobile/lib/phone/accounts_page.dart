@@ -7,8 +7,10 @@ import 'package:harness_mobile/accounts/account_lines.dart';
 import 'package:harness_mobile/accounts/accounts_controller.dart';
 import 'package:harness_mobile/accounts/accounts_models.dart';
 import 'package:harness_mobile/accounts/automatic_setting.dart';
+import 'package:harness_mobile/accounts/now_line.dart';
 import 'package:harness_mobile/accounts/sign_in_sheet.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
+import 'package:harness_mobile/shared/theme/app_type.dart';
 import 'package:harness_mobile/shared/widgets/app_dialog.dart';
 import 'package:harness_mobile/shared/widgets/skeleton.dart';
 import 'package:harness_mobile/state/app_state.dart';
@@ -842,40 +844,66 @@ class _ComputerAccounts extends StatelessWidget {
       choices: working == 0
           ? const [(kMove, false)]
           : const [(kWhenIdle, false), (kNow, true)],
+      nowMoves: working == 0 ? null : ids.length,
     );
     if (now == null) return;
     await accounts.moveAllHere(_id, account, now: now);
   }
 
-  /// Null: Cancel.
+  /// Null: Cancel. [nowMoves]: how many agents Now moves, where it is the last of [choices].
   Future<bool?> _ask(
     BuildContext context, {
     required String title,
     required String line,
     required List<(String, bool)> choices,
+    int? nowMoves,
   }) async {
     // Its computer may have left the account under the sheet.
     if (!context.mounted) return null;
     return showAppDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        // The question scrolls where it doesn't fit, and never pushes Now's line out of sight (#6398).
+        scrollable: true,
         title: Text(title),
         content: Text(line),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text(kCancel),
-          ),
-          for (final (i, (label, value)) in choices.indexed)
-            i == choices.length - 1
-                ? FilledButton(
-                    onPressed: () => Navigator.of(context).pop(value),
-                    child: Text(label),
-                  )
-                : TextButton(
-                    onPressed: () => Navigator.of(context).pop(value),
-                    child: Text(label),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              OverflowBar(
+                alignment: MainAxisAlignment.end,
+                spacing: 8,
+                overflowAlignment: OverflowBarAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text(kCancel),
                   ),
+                  for (final (i, (label, value)) in choices.indexed)
+                    i == choices.length - 1
+                        ? FilledButton(
+                            onPressed: () => Navigator.of(context).pop(value),
+                            child: Text(label),
+                          )
+                        : TextButton(
+                            onPressed: () => Navigator.of(context).pop(value),
+                            child: Text(label),
+                          ),
+                ],
+              ),
+              if (nowMoves != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: NowLine(
+                    agents: nowMoves,
+                    alignment: WrapAlignment.end,
+                    style: AppType.caption(color: AppPalette.textSecondary),
+                  ),
+                ),
+            ],
+          ),
         ],
       ),
     );

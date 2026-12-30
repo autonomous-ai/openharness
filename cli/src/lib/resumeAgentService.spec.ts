@@ -83,7 +83,7 @@ vi.mock('./windows/engineStart.js', async (original) => {
   const actual = await original<typeof import('./windows/engineStart.js')>()
   return { ...actual, windowsPaneLaunch: vi.fn(actual.windowsPaneLaunch) }
 })
-vi.mock('./deleteAgentFallback.js', () => ({ checkPidRuntime: vi.fn() }))
+vi.mock('./deleteAgentFallback.js', async original => ({ ...await original<object>(), checkPidRuntime: vi.fn() }))
 vi.mock('./resumeStoppedAgent.js', async original => {
   const actual = await original<typeof import('./resumeStoppedAgent.js')>()
   return { ...actual, waitForResumedAgent: vi.fn(actual.waitForResumedAgent) }

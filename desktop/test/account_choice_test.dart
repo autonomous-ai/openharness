@@ -596,7 +596,7 @@ void main() {
       (
         _state(AgentAccountShow.waiting, to: 'lab', stop: null),
         SwitchTap.now,
-        {'action': 'now', 'mayEnd': 0},
+        {'action': 'now', 'mayEnd': 0, 'stopsWork': true},
       ),
       (_choice, SwitchTap.dismiss, {'stop': 'stop-1', 'action': 'dismiss'}),
       (

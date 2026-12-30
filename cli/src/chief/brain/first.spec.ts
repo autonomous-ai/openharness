@@ -1,11 +1,13 @@
 /** The first words somebody hears who has never spoken with Chief. They had been "Got a minute? Three things, the phone prices first.": from nobody
  *  they knew, twenty seconds after the first of thirty agents was read, and with a number that was wrong a minute later. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { VOICE_ID } from '../model.js'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
+import { ofItselfSaid } from './opening.js'
 import { untilFree } from './reason.js'
 import type { Session } from './session.js'
 import type { Behind } from './speech.js'
@@ -37,6 +39,7 @@ beforeEach(async () => {
 })
 afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
 const waits = (topic: string, n = 0): Decision => decisions.add({ kind: 'design', agent: agents[n]!.id, message: reader.write(agents[n]!, 'agent', `${topic}?`).n, question: `${topic}?`, options: ['Yes, take them', 'No, leave them'], facts: [], spoken: `The ${topic.toLowerCase()} are ready. Take them?`, pick: 0, why: 'x', yes: 0, no: 1, topic })
+const bare = (text: string): string => text.replace(/\[\w+\] /g, '')
 const last = (): string => devices.clips.at(-1)?.text ?? ''
 const say = async (text: string): Promise<string> => { const from = devices.clips.length; talk.line({ heard: { id: `v${++voices}`, text } }); await pass(100); return devices.clips.slice(from).map((clip) => clip.text).join(' ') }
 
@@ -591,5 +594,57 @@ describe('who hears them, and what is kept', () => {
     talk.line({ touch: 'talk' }); await pass(50)
     const said = await say(words)
     expect([NEAR, KEPT]).not.toContain(said)
+  })
+})
+
+// The model had been told nothing of these either, and made something up (2026-12-30).
+describe('how fast it is, whose voice it has, and what is new on the Pro', () => {
+  const FAST = 'I answer in a few seconds, mostly. When I have to look something up it takes longer, and I tell you so.', FAST_VI = 'Chief thường trả lời trong vài giây. Phải đi tìm thì lâu hơn, và Chief sẽ nói trước.'
+  const VOICE = 'My voice is called Will. A computer makes it, at ElevenLabs, and I have no other.', VOICE_VI = 'Giọng của Chief tên là Will. Máy của ElevenLabs tạo ra, và Chief không có giọng khác.'
+  const NEW = bare(ofItselfSaid('new', 'en')), NEW_VI = bare(ofItselfSaid('new', 'vi'))
+  const rows = (words: string[], said: string): Array<[string, string]> => words.map((one) => [one, said])
+  const OF_FAST = ['How fast do you answer?', 'how quickly do you reply', 'How fast can you respond?', 'How fast are you?', 'So how quick are you?', 'How long do you take to answer?', 'How long does it take you to answer?', 'Why are you so slow?', 'Why do you take so long?', 'Why does it take you so long to answer?', 'How long does it take for you to answer?']
+  const OF_VOICE = ['What voice do you use?', 'Whose voice do you have?', "What's your voice called?", 'Is your voice real?', 'Is that your real voice?', 'Can you change your voice?', 'Can I change your voice?', 'Do you have another voice?', 'Do you have a different voice?', 'Can I pick another voice?', 'How many voices do you have?']
+  /** Said of "that" alone. */
+  const LOOSE = ['Which voice is that?', 'Whose voice is this?', 'What voice is that?', 'Is that a real voice?', 'Đây là giọng của ai?']
+  const OF_NEW = ["What's new on my Pro?", 'what is new on this Pro', "What's new with my Harness Pro?", 'What changed on my Pro?', 'Anything new on my Pro?', 'Is there anything new on my Pro?']
+  const all = [
+    ...rows(OF_FAST, FAST), ...rows(['Em trả lời nhanh cỡ nào?', 'Em trả lời mất bao lâu?', 'Sao em trả lời lâu vậy?', 'Sao Chief chậm thế?'], FAST_VI),
+    ...rows([...OF_VOICE, ...LOOSE.slice(0, 4)], VOICE), ...rows(['Em dùng giọng gì vậy?', 'Giọng của em là giọng ai?', 'Em đổi giọng được không?', LOOSE[4]!], VOICE_VI),
+    ...rows(OF_NEW, NEW), ...rows(['Pro này có gì mới?', 'Có gì mới trên con Pro của anh không?'], NEW_VI),
+  ]
+  const puts = async (question: string): Promise<Decision> => {
+    const d = decisions.add({ kind: 'design', agent: agents[0]!.id, message: reader.write(agents[0]!, 'agent', question).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: 'x', yes: 0, no: 1, topic: 'Poster' })
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    return d
+  }
+  it.each(all)('"%s": code says it, with no model', async (words, said) => {
+    talk.line({ touch: 'talk' }); await pass(50)
+    expect(await say(words)).toBe(said)
+    expect([asked, devices.sends]).toEqual([[], []])
+  })
+  it.each(all)('"%s", with a question before them: it is answered, and a yes to that answers nothing', async (words, said) => {
+    const d = await puts('The poster is done. Hang it up?')
+    expect(await say(words)).toBe(said)
+    expect(await say('Yes.')).toContain('Hang it up?')
+    expect([asked, devices.sends, decisions.get(d.id)!.how]).toEqual([[], [], undefined])
+  })
+  it('and the voice of a film is that of the film, where the question has one', async () => {
+    await puts('Use the new voice for the film?')
+    for (const words of [...LOOSE.slice(0, 4), 'Do you have another voice?', 'Can I pick another voice?', 'How many voices do you have?']) expect(await say(words), words).not.toBe(VOICE)
+    expect(await say('Whose voice do you have?')).toBe(VOICE)
+    await puts('Keep the narrator of the film?')
+    expect(await say('Can I pick another voice?')).not.toBe(VOICE)
+    expect(await say('Whose voice do you have?')).toBe(VOICE)
+    // What it has just said of its own has the word as well.
+    expect(await say('Which voice is that?')).toBe(VOICE)
+  })
+  it('is so: the voice that both ways ask for is Will', () => { expect(VOICE_ID).toContain('/bIHbv24MWmeRgasZH58o/') })
+  it.each([
+    'How fast is the shop?', 'How fast does the page answer?', 'How long does the build take?', 'Why is Site so slow?', 'Why are you?', 'Why are you so sure?', 'Em mất bao lâu?', 'Why did it take so long?', 'How long will it take?', 'How fast can you get it done?', 'How fast can Site answer?', 'Which voice does the film have?', 'Which voice did Docs pick?', 'Can we use another voice?', 'tell Site to change its voice', 'Is the voice ready?',
+    "What's new on the Pro page?", "What's new with our Pro?", 'What changed in our Pro?', "What's new in my shop?", 'What is my Pro?', 'Tell me about my Pro.', 'What did my Pro cost?', 'Site trả lời nhanh không?', 'Sao Site chậm vậy?', 'Giọng của phim là giọng ai?',
+  ])('and "%s" is none of these', async (words) => {
+    talk.line({ touch: 'talk' }); await pass(50)
+    expect([FAST, FAST_VI, VOICE, VOICE_VI, NEW, NEW_VI]).not.toContain(await say(words))
   })
 })

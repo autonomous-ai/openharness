@@ -11,7 +11,8 @@ import { processRows } from '../../lib/processTable.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { windowsStartTime } from '../../lib/windows/treeKill.js'
 import { frontAppId } from './frontApp.js'
-import { APP_IDS, UNKNOWN_APP } from './hostDetect.js'
+import { APP_IDS, bundleProduct, UNKNOWN_APP } from './hostDetect.js'
+import type { DialOtherApp } from '../../lib/dialUsageContract.js'
 import { accountHome } from '../../lib/accountHome.js'
 
 /** All the walk reads of a process: no command line to hand on. */
@@ -107,6 +108,9 @@ export interface ScannedAppDeps {
   bundleId(bundle: string): Promise<string | undefined>
   /** The home whose iTerm2 folders hold iTerm2's server; accountHome() when absent. */
   home?: string
+  /** Filled on macOS for each pid no app is named for: the nearest product of the dial's fixed list above it, for the
+   *  counts of the Other page (#6463). */
+  others?: Map<number, DialOtherApp>
 }
 
 const ITERM_SERVER = /^iTermServer-[0-9][0-9A-Za-z.-]{0,31}$/
@@ -182,24 +186,28 @@ export async function scannedApps(pids: readonly number[], deps: ScannedAppDeps)
   const read = [...new Set(steps.flatMap(([, of]) => of.flatMap((step) => ('bundle' in step ? [step.bundle] : []))))].slice(0, BUNDLES_A_PASS)
   const ids = new Map(await Promise.all(read.map(async (bundle) => [bundle, await deps.bundleId(bundle).catch(() => undefined)] as const)))
   for (const [pid, of] of steps) {
-    const app = nearestApp(of, ids)
+    const { app, other } = nearestApp(of, ids)
     if (app) apps.set(pid, app)
+    else if (other) deps.others?.set(pid, other)
   }
   return apps
 }
 
 /** The nearest listed app of a walk's steps. A bundle with no id (not read this pass, or unreadable) ends the walk
  *  with none: it may be the session's own app, and an outer one would be a guess. One read but no table lists is
- *  passed over: a helper or an engine of its own. */
-function nearestApp(steps: readonly Step[], ids: ReadonlyMap<string, string | undefined>): string | undefined {
+ *  passed over: a helper or an engine of its own. `other`: the nearest product of the counts' list passed on the way. */
+function nearestApp(steps: readonly Step[], ids: ReadonlyMap<string, string | undefined>): { app?: string; other?: DialOtherApp } {
+  let other: DialOtherApp | undefined
   for (const step of steps) {
-    if ('app' in step) return step.app
+    if ('app' in step) return { app: step.app }
     const id = ids.get(step.bundle)
-    if (!id) return undefined
+    if (!id) break
     const app = frontAppId(id)
-    if (listed(app)) return app
+    if (listed(app)) return { app }
+    const product = bundleProduct(id)
+    if (product !== 'unlisted') other ??= product
   }
-  return undefined
+  return { other }
 }
 
 /** A process and up to WALK_PARENTS of its parents, nearest first, from one read of the table: a pid the table does not
@@ -413,13 +421,13 @@ export async function readMadeBy(
  *  Windows, which has no `ps`, from the PTY host's table [windowsRows] cut to four columns (readWindowsProcesses). */
 export function learnApps(
   pids: readonly number[], rows?: readonly ProcessName[], exec: Exec = execText, platform: NodeJS.Platform = process.platform,
-  windowsRows: typeof processRows = processRows,
+  windowsRows: typeof processRows = processRows, others?: Map<number, DialOtherApp>,
 ): Promise<Map<number, string>> {
   // Each row's four columns are taken by name, so its command line is never copied (the scan's files spec).
   const windows = async (): Promise<WindowsProcess[]> => ((await windowsRows()) ?? [])
     .map(({ pid, parentPid, executable, startMarker }) => ({ pid, ppid: parentPid, executable, startMarker }))
   const read = (): Promise<readonly WindowsProcess[]> => (platform === 'win32' ? readWindowsProcesses(windows) : readProcessNames(exec))
   return scannedApps(pids, {
-    platform, roots: appRoots(accountHome()), processes: () => (rows ? Promise.resolve(rows) : read()), bundleId: readBundleId,
+    platform, roots: appRoots(accountHome()), processes: () => (rows ? Promise.resolve(rows) : read()), bundleId: readBundleId, others,
   })
 }

@@ -99,11 +99,34 @@ describe('a decision', () => {
   it('is told at once in the words it has, and the microphone opens', async () => {
     const beta = open(site, 'Open the beta to everyone tonight?')
     open(docs, 'Drop the video?')
-    expect(await tap()).toMatchObject({ text: beta.spoken })
-    expect(await tap(1)).toMatchObject({ text: 'The work is ready. Drop the video?' })
+    // A tap says the question alone: its row has just been read (chief-brain.md, open 2).
+    expect(await tap()).toMatchObject({ text: beta.question })
+    expect(await tap(1)).toMatchObject({ text: 'Drop the video?' })
     expect(devices.clips.every((clip) => clip.answers === undefined)).toBe(true)
     expect(new Set(devices.clips.map((clip) => clip.id)).size).toBe(2)
     expect(asked).toEqual([])
+  })
+
+  // Twenty words before they could answer were too many: on a tap its row has just been read (chief-brain.md, open 2).
+  it('on a tap is the question alone, with what it is about where the question names nothing, and the rest when they ask for more', async () => {
+    const beta = open(site, 'Open the beta to everyone tonight?')
+    expect(await tap()).toMatchObject({ text: 'Open the beta to everyone tonight?' })
+    mind = () => '<say>Something of its own.</say>'
+    expect((await say('tell me more')).text).toBe(beta.spoken)
+    open(docs, 'Shall we take them?', { topic: 'the video edges', spoken: 'The video edges are cut. They look clean on both phones. Shall we take them?' })
+    expect(await tap(1)).toMatchObject({ text: 'The video edges: Shall we take them?' })
+    expect((await say('yes')).text).toMatch(WENT)
+    expect(devices.sends.at(-1)).toMatchObject({ agentId: docs.id })
+  })
+
+  // A yes without it would be one to something they were not told.
+  it.each([
+    ['This deletes the old orders for good. Delete them?', 'This deletes the old orders for good. Delete them?'],
+    ['The sheet is cleaned up. It cannot be undone. Wipe the old rows?', 'It cannot be undone. Wipe the old rows?'],
+    ['Đã dọn xong bảng. Xoá rồi là mất vĩnh viễn. Xoá hàng cũ nhé?', 'Xoá rồi là mất vĩnh viễn. Xoá hàng cũ nhé?'],
+  ])('on a tap keeps what says it cannot be taken back: "%s"', async (spoken, said) => {
+    open(site, 'Delete them?', { spoken })
+    expect(await tap()).toMatchObject({ text: said })
   })
 
   it('is said in a clip that no Chief just before this one has numbered', async () => {
@@ -932,10 +955,11 @@ describe('it begins to speak with its first sentence', () => {
 
   it('puts the question again behind what they asked before their yes, or wanted more of', async () => {
     const beta = open(site, 'Open the beta to everyone tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?', yes: 0, no: 1 })
-    for (const words of ['Yes, but is it tested?', 'tell me more']) {
+    // After a tap that said the question alone, "more" is first the words it left out.
+    for (const [words, said] of [['Yes, but is it tested?', 'All 31 checks pass. Open it to everyone tonight?'], ['tell me more', beta.spoken]]) {
       await tap()
       mind = () => 'All 31 checks pass.'
-      expect((await say(words)).text, words).toBe('All 31 checks pass. Open it to everyone tonight?')
+      expect((await say(words)).text, words).toBe(said)
       await answered()
     }
     expect(devices.sends).toEqual([])
@@ -1482,8 +1506,8 @@ describe('how loud it is', () => {
     const beta = open(site, 'Open the beta to everyone tonight?', { options: ['Yes', 'Keep it closed'] })
     await tap()
     expect(await say('louder')).toMatchObject({ text: 'Louder now. Open the beta to everyone tonight?' })
-    expect(await say("I can't hear you")).toMatchObject({ text: `That is as loud as I go. ${beta.spoken}` })
-    expect((await say('say that again')).text).toBe(beta.spoken)
+    expect(await say("I can't hear you")).toMatchObject({ text: `That is as loud as I go. ${beta.question}` })
+    expect((await say('say that again')).text).toBe(beta.question)
     await say('quieter')
     expect((await say('yes')).text).toMatch(WENT)
     expect(asked).toEqual([])
@@ -1696,7 +1720,7 @@ describe('for whoever watches', () => {
     await say('yes')
     await settle()
     expect(story()).toEqual([
-      's1 conversation: They began to talk', 's2 touch: Tapped on the list: Open the beta to everyone tonight?', 's3 said from s2: Said: The work is ready. Open the beta to everyone tonight?', 's4 heard from s3: They said: yes',
+      's1 conversation: They began to talk', 's2 touch: Tapped on the list: Open the beta to everyone tonight?', 's3 said from s2: Said: Open the beta to everyone tonight?', 's4 heard from s3: They said: yes',
       's5 sent from s4: Site took it', 's6 said from s4: Said: Sent!',
     ])
     expect(steps.get('s3')!.code).toEqual(['its own words, written when it was opened', 'they heard it to its end'])

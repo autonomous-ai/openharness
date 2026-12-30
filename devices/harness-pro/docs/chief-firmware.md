@@ -56,12 +56,14 @@ stories in `cli/e2e` run in real time and slow down with the Mac. Two `golden.sh
    died after 1.1 s, at the same instruction as our resets (`0x480075a0`); the new one lost no byte in 5 minutes. With Chief it has not run yet.
    *See it:* count `usj.reset`, and `seq_gaps` in the `alive` line; `scripts/usj_flood.py` provokes it on a board. The computer waits 300 ms before an
    image's first bytes (`FW_DRAWS_MS`, `cli/src/cable/cableSession.ts`): keep that.
-3. **They say something, the light thinks for up to a minute, and nothing comes.** One frame from the Pro was lost, the `voice.end`. Nothing tells the Pro:
-   its frames are not acknowledged, only the computer's are numbered. *See it:* `real_cable.sh 8 <seed>` with a seed that divides by 3 damages bytes.
-   *Next:* the computer ends a recording itself where `last` came, or no sound for two seconds.
+3. **Mended at the computer: they said something, the light thought for up to a minute, and nothing came.** One frame from the Pro was lost, the
+   `voice.end`, and its frames are not acknowledged. The computer now ends a recording to Chief itself after two seconds with no sound in it
+   (`watchChiefSound` in `cableSession.ts`). *See it:* `real_cable.sh 8 <seed>` with a seed that divides by 3 damages bytes.
 4. **Harness has ended, and the light still looks alive.** For up to 15 s (`SILENCE_MS` in `pro_cable.c`) a tap opens the microphone for nobody. The
-   tap is kept for the next Harness (from 0.1.6427), what they said is not. *See it:* the flows "after Harness ended". *Next:* Harness says
-   `chief.gone` as it ends on purpose, and a tap on that dim light waits as an early one does (`early_at` in `pro_app.c`).
+   tap is kept for the next Harness (from 0.1.6427), what they said is not. *See it:* the flows "after Harness ended". The computer's half is
+   mended: Harness says `chief.gone` to each Pro as it ends on purpose (`ChiefDesk.stop` in `chiefPro.ts`); a Pro moved to another computer is
+   told nothing, and one whose Harness restarts is greeted again. *Next:* a tap on that dim light waits as an early one does (`early_at` in
+   `pro_app.c`): the Pro's half.
 5. **The Mac is locked, an agent ends its turn, and the glass lights for a minute with "Waiting for Mac".** The older rule for alerts (#5553,
    `PRO_WAKE_ALERT` in `pro_app.c`). With Chief, who speaks after the unlock, it may be one thing too many. A decision about the product, not a bug.
 6. **Quiet is forgotten when the Pro is unplugged.** It lives in memory alone (`quiet` in `struct pod_chief`). *Next:* keep it in `config_store.c`.

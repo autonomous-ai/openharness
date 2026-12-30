@@ -40,6 +40,8 @@ export function transcriptSize(path: string, platform: NodeJS.Platform = process
 export interface RelaunchMark {
   offset: number
   engineStarted: boolean
+  /** When it was noted: a turn begun later is the new engine's. */
+  at: number
 }
 
 export function createRelaunchMarks() {
@@ -47,7 +49,7 @@ export function createRelaunchMarks() {
   return {
     /** Before the engine is launched: its own writing starts at `offset`. */
     note(sessionId: string, offset: number, engineStarted = false): void {
-      marks.set(sessionId, { offset, engineStarted })
+      marks.set(sessionId, { offset, engineStarted, at: Date.now() })
     },
     /** A restore rebuilt this conversation's pane, so its engine is a new one. */
     engineStarted(sessionId: string): void {

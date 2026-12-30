@@ -12,7 +12,7 @@
 
 import type { AgentEngine } from '../../engines/types.js'
 import { codeOrLength } from '../log.js'
-import type { TerminateOutcome } from '../deleteAgentFallback.js'
+import { ENGINE_STOP_LIMIT_MS, type TerminateOutcome } from '../deleteAgentFallback.js'
 import { PANE_START_TIMEOUT_MS } from '../ptyHost/client.js'
 import type { LaunchPublication, RegisteredSession } from '../registry.js'
 import { AtomicWriteUnconfirmed } from '../secureState.js'
@@ -41,15 +41,13 @@ export const MOVE_PROBE_INTERVAL_MS = 500
  * (PANE_START_TIMEOUT_MS, 15 s): a move onto a host just installed is their cold start, and a shorter bound here wins.
  *
  * Before the hold: capture 5 + launch 10 + create 15 = 30 s. Held, on the longest path (a fallback whose every step
- * takes its whole bound): stop 10 + prepare 5 + respawn 15 + probe 30 + close the new pane 5 + relaunch 20 = 85 s.
- * Held, on the longest success: stop 10 + prepare 5 + respawn 15 + probe 30 + retarget 5 + release 5 + close the old
- * pane 5 = 75 s. At most 115 s in all.
+ * takes its whole bound): stop 13 + prepare 5 + respawn 15 + probe 30 + close the new pane 5 + relaunch 20 = 88 s.
+ * Held, on the longest success: stop 13 + prepare 5 + respawn 15 + probe 30 + retarget 5 + release 5 + close the old
+ * pane 5 = 78 s. At most 118 s in all.
  */
 export const MOVE_CAPTURE_TIMEOUT_MS = 5_000
 /** Restore's launch waits for the grid's or the Store's answer (`relaunchOverrides`) and the permission check. */
 export const MOVE_LAUNCH_TIMEOUT_MS = 10_000
-/** The old engine's stop: its native conversation released, then SIGTERM and, after a grace, SIGKILL. */
-export const MOVE_STOP_TIMEOUT_MS = 10_000
 /** Each single host or core call while held but the respawn: preparing the conversation, retarget, release, a pane's close. */
 export const MOVE_STEP_TIMEOUT_MS = 5_000
 /** What the conversation's repair leaves of its step's bound: a chunk read and the flushes after it. */
@@ -341,7 +339,7 @@ export async function moveAgent(session: RegisteredSession, deps: MoveAgentDeps)
     // 5. The old engine stops; its pane stays, for the fallback. Only then is the conversation prepared for its resume,
     // as a restart prepares after its kill.
     stopped = true
-    const stop = await bounded(() => deps.stopEngine(session), MOVE_STOP_TIMEOUT_MS, `stopping ${engine}`)
+    const stop = await bounded(() => deps.stopEngine(session), ENGINE_STOP_LIMIT_MS, `stopping ${engine}`)
     if (!stop.done) return await recover(stop.reason)
     if (!KILL_CONFIRMED.has(stop.value)) return await recover(`could not confirm the old ${engine} process stopped (${stop.value})`)
     if (!deps.current()) return await recover(CANCELLED)
