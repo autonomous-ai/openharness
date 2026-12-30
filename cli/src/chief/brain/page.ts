@@ -1,5 +1,5 @@
 /**
- * page.md: what every project is doing, in plain words, for Talk to speak from. Think writes it one project at a time;
+ * The page: what every project is doing, in plain words, for Talk to speak from. Think writes it one project at a time;
  * code keeps the times honest and takes old news off it. Beside a project's points stands what is said of it aloud (passing.ts), in lines
  * that begin with ">": code speaks them, and the model that talks reads them.
  */
@@ -13,7 +13,7 @@ export const PAGE_MOST = 2 * PAGE_BYTES
 const SECTION_LINES = 6
 const LINE_CHARS = 240
 /** A line this old says nothing about now. Three days, so Monday morning still knows of Friday. */
-const OLD_MS = 72 * 60 * 60_000
+export const OLD_MS = 72 * 60 * 60_000
 /** A clock read a little ahead of ours. */
 const AHEAD_MS = 5 * 60_000
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -95,6 +95,11 @@ function whole(sections: Section[]): string {
   return joined(kept, true)
 }
 
+/** Every project that [page] has, old lines too. */
+export const sectionsIn = (page: string, now: number): Section[] => parse(page, now)
+/** A page of [sections], with old lines gone and no longer than one may be. */
+export const fitted = (sections: Section[], now: number): string => whole(sectionsOf(joined(sections, true), now))
+
 /** The page as a model reads it: the points alone. */
 export const freshPage = (page: string, now: number): string => joined(sectionsOf(page, now), false)
 
@@ -125,7 +130,7 @@ export function writeSection(page: string, project: string, said: string | strin
   const asWritten = (all: string[]): string => all.map((line) => `${new Date(lineTime(line, now) ?? 0).toDateString()} ${bare(line)}`).join('\n')
   const isSame = had !== undefined && asWritten(had.lines) === asWritten(lines)
   const next = lines.length ? [{ project: name, lines: lines.map((l) => `- ${l}`), passing: isSame ? had.passing : {} }, ...others] : others
-  return { ok: true, page: whole(sectionsOf(joined(next, true), now)) }
+  return { ok: true, page: fitted(next, now) }
 }
 
 /** The page with what is said of a project beside the points it was made from. Undefined once these are others. */

@@ -6,6 +6,7 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
+import { Book } from '../src/chief/shared/book.js'
 import { SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { ChiefRelay } from './harness/chiefRelay.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
@@ -136,7 +137,7 @@ describe.skipIf(!REAL_CLAUDE)('The model of the talk is not ours', () => {
     const key = 'sk-ant-api03-Zk3PqLw8Xv2Rt6Yb9Nc4Md7Hf1Jg5Ks0AaBbCcDdEeFfGgHhIiJjKkLlMmNnOoPpQq-RrSsTtAA'
     await world.daemon.stop()
     const now = new Date().toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).replace(',', '')
-    writeFileSync(join(world.folder, 'page.md'), `## Orders\n- The orders of each day are counted at the gate, and the key to them is ${key} for whoever asks (${now})\n`)
+    new Book(world.folder).writePage(`## Orders\n- The orders of each day are counted at the gate, and the key to them is ${key} for whoever asks (${now})\n`)
     await world.daemon.start()
     await world.reconnect()
     await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 60_000, 50)

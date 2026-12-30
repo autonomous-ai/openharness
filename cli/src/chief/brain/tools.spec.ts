@@ -7,7 +7,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Turn } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
 import { CODE_LEFT_OUT, CUT_END, CUT_MIDDLE, OTHERS_LETTERS } from './outward.js'
-import { stamp } from './page.js'
+import { sectionsOf, stamp } from './page.js'
 import { openTools, type ToolServer } from './tools.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
@@ -35,8 +35,11 @@ const saying = (heard: string, more: Partial<Turn> = {}): Turn => turn = { heard
 /** What Think's session gives when it opens one. */
 const one = { agent: 'Site', kind: 'ship', question: 'Open the beta to the testers tonight?', options: ['Yes', 'Keep it closed'], facts: ['All 31 checks pass'], spoken: 'The beta is ready. Open it to the testers tonight?', pick: 1, why: 'Euros are untested.' }
 
+/** The folder that Chief keeps its notes in. */
+let at: string
+
 beforeEach(async () => {
-  const dir = folder()
+  const dir = at = folder()
   logged = []
   turn = undefined
   reader = new FakeReader()
@@ -294,6 +297,22 @@ describe('Think', () => {
     turn = undefined
     expect(await use('think', 'open_decision', { ...beta, message: later.n, question: 'Open it to half?', despite: ['d1-aaa'] })).toMatchObject({ refused: false })
     expect(decisions.all().map((d) => d.how)).toEqual(['moved_on', undefined])
+  })
+
+  it('writes over no line that another computer put there meanwhile, before it was given it', async () => {
+    const line = (text: string): string => `${text} (${stamp(Date.now())})`
+    await use('think', 'write_page', { project: 'Beta', text: line('Ready') })
+    notes.give(sectionsOf(notes.page(), Date.now()), true)
+    const there = new Book(folder())
+    there.takePage(new Book(at).page()!)
+    there.page()
+    there.writePage(`## Beta\n- ${line('Sold out')}\n`)
+    new Book(at).takePage(there.page()!)
+    const said = await use('think', 'write_page', { project: 'beta', text: line('Live') })
+    expect(said.text).toMatch(/^Not written[^]*- Sold out/)
+    expect(notes.page()).toContain('Sold out')
+    expect(await use('think', 'write_page', { project: 'Beta', text: line('Live and sold out') })).toMatchObject({ text: 'Written.' })
+    expect(await use('think', 'write_page', { project: 'Beta', text: line('Live') })).toMatchObject({ text: 'Written.' })
   })
 
   it('keeps the page, a project at a time, and takes one off', async () => {

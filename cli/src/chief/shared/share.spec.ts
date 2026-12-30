@@ -271,20 +271,33 @@ describe('what is written on one computer', () => {
 })
 
 describe('the page', () => {
-  it('goes to a Chief that rests, and one that thinks keeps its own', async () => {
+  const page = (projects: Record<string, string>): string => Object.entries(projects).map(([name, line]) => `## ${name}\n- ${line} (${stamp(Date.now())})\n`).join('\n')
+  const writes = (one: Computer, projects: Record<string, string>): void => { one.chief!.writePage(page(projects), { read: { [one.id]: 7 } }); one.share.wrote() }
+  it('goes to a Chief that rests', async () => {
     const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
     await desk.plug()
     await pass(1_000)
     await laptop.plug()
-    laptop.chief!.writePage('from the laptop, which thinks')
-    laptop.share.wrote()
+    writes(laptop, { Shop: 'Live' })
     await pass(SOON_MS)
-    expect(desk.chief!.page()!.text).toBe('from the laptop, which thinks')
-    await pass(5_000)
-    desk.chief!.writePage('from the desk')
-    desk.share.wrote()
+    expect(desk.chief!.page()).toEqual(laptop.chief!.page())
+  })
+  it('of two that thought apart has the projects of both on both, and is given no more after that', async () => {
+    const [desk, laptop] = [await new Computer('desk').plug(), await new Computer('laptop').plug()]
     await pass(SOON_MS)
-    expect(laptop.chief!.page()!.text).toBe('from the laptop, which thinks')
+    cut.add('desklaptop')
+    writes(desk, { Shop: 'Live' })
+    await pass(1_000)
+    writes(laptop, { Docs: 'Done' })
+    await pass(GONE_MS)
+    cut.clear()
+    laptop.share.back('desk'); desk.share.back('laptop')
+    await pass(AGAIN_MS + 5_000)
+    for (const one of [desk, laptop]) expect(one.chief!.page()).toMatchObject({ text: expect.stringMatching(/## Docs\n- Done[^]*## Shop\n- Live/), read: { desk: 7, laptop: 7 } })
+    expect(desk.chief!.page()).toEqual(laptop.chief!.page())
+    const crossed = sent.length
+    await pass(60_000)
+    for (const { text } of sent.slice(crossed)) expect(text).not.toContain('Done')
   })
 })
 
@@ -1029,7 +1042,7 @@ describe('the journal', () => {
     for (let i = 0; i < 2; i++) { desk.share.wrote(); await pass(1_000) }
     expect(new Book(laptop.folder).page()!.text).toContain(facts[23])
     laptop.isOn = false
-    for (let i = 0; i * 3_000 < 2 * PAGE_BYTES; i++) desk.decide(`d${i}-abc`, { question: `${i}`.padEnd(3_000, 'q') })
+    for (let i = 0; i * 30_000 < 2 * PAGE_BYTES; i++) desk.decide(`d${i}-abc`, { question: `${i}`.padEnd(30_000, 'q') })
     notes.writePage(`## Shop\n- New (${at})\n`)
     desk.share.wrote()
     await pass(1_000)

@@ -103,7 +103,7 @@ export function makeSteps({ count = 300, now = Date.now(), over = 10 * 3_600_000
   for (const day of new Set(steps.map((step) => step.at.slice(0, 10)))) writeFileSync(join(stepsFolder(folder), `${day}.jsonl`), lines(steps.filter((step) => step.at.startsWith(day))))
   writeFileSync(join(folder, 'decisions.jsonl'), lines(decisions))
   if (waits.length) writeFileSync(join(folder, 'list.json'), JSON.stringify({ at: new Date(now - 20_000).toISOString(), rows: [{ id: 'w2-k3f', topic: 'Old photos', agent: 'agent-2', why: 'the agent stands still on it, and it cannot be undone' }, { id: 'w7-k3f', topic: 'Installer icon', agent: 'agent-7', why: 'the agent works on meanwhile' }] }))
-  writeFileSync(join(folder, 'page.md'), '## shop\n- 14:02 checkout is done and waits for the sale\n- 13:40 billing asked for the price\n\n## photos\n- 12:15 the import runs again from batch 40\n')
+  writeFileSync(join(folder, 'page.json'), JSON.stringify({ w: new Date(now).toISOString(), text: '## shop\n- 14:02 checkout is done and waits for the sale\n- 13:40 billing asked for the price\n\n## photos\n- 12:15 the import runs again from batch 40\n' }))
   writeFileSync(join(folder, 'state.json'), JSON.stringify({ machines: [{ id: 'machine-0', name: 'Studio', reachable: true }, { id: 'machine-1', name: 'Laptop', reachable: true }, { id: 'machine-2', name: 'Build box', reachable: false }], agents }))
   for (const agent of agents) {
     mkdirSync(join(folder, 'events', agent.machine), { recursive: true })

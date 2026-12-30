@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFailed } from 'vitest'
+import { Book } from '../src/chief/shared/book.js'
 import { SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { Answer, Look } from './harness/chiefRelay.js'
 import { ChiefWorld, isMine, ONE_BY_ONE, REAL_CLAUDE } from './harness/chiefWorld.js'
@@ -50,7 +51,7 @@ describe.skipIf(!REAL_CLAUDE)('The third mind', () => {
       await world.daemon.stop()
       // Enough to think over, and a key among it.
       const now = new Date(Date.now()).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).replace(',', '')
-      writeFileSync(join(world.folder, 'page.md'), ['Shop', 'Books', 'Garden', 'Letters'].map((project) => `## ${project}\n${Array.from({ length: 9 }, (_, n) => `- ${project} has part ${n + 1} of the size guide in place, and what people wrote of it lies beside it for whoever takes it up next (${now})`).join('\n')}`).join('\n\n').replace('part 1 of', `the key ${SECRET} and part 1 of`))
+      new Book(world.folder).writePage(['Shop', 'Books', 'Garden', 'Letters'].map((project) => `## ${project}\n${Array.from({ length: 9 }, (_, n) => `- ${project} has part ${n + 1} of the size guide in place, and what people wrote of it lies beside it for whoever takes it up next (${now})`).join('\n')}`).join('\n\n').replace('part 1 of', `the key ${SECRET} and part 1 of`))
       await world.daemon.start()
       await world.reconnect()
       await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 60_000, 50)

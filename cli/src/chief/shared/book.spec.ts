@@ -6,7 +6,8 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FileLockBusy } from '../../lib/fileLock.js'
 import { setProcessTableSource } from '../../lib/processTable.js'
-import { Book, empty, holding, JOURNAL_BYTES, JOURNAL_DAYS, KINDS, none, TALK_DAYS, writtenAt, type Have, type Line } from './book.js'
+import type { Left } from '../brain/page.js'
+import { Book, empty, holding, JOURNAL_BYTES, JOURNAL_DAYS, KINDS, none, PAGE_TEXT_BYTES, pageIn, TALK_DAYS, writtenAt, type Have, type Line } from './book.js'
 
 const root = mkdtempSync(join(tmpdir(), 'chief-book-'))
 let folders = 0, clock: number
@@ -395,19 +396,21 @@ describe('the journal', () => {
     b.writePage(`## Shop\n- The cart was broken (${at})\n- Billing waits (${at})\n`)
     a.write('journal', { at: new Date(2026, 11, 29, 9).toISOString(), project: 'Shop', text: 'The cart was broken' })
     give(a, b)
-    expect(b.takePage({ w: '2099-01-01T00:00:00.000Z', text: a.page()!.text })).toBe(true)
+    // Written there with this one's page in sight.
+    expect(b.takePage({ ...a.page()!, w: '2099-01-01T00:00:00.000Z', at: { shop: { ...b.page()!.at!.shop, there: '2099-01-01T00:00:00.000Z' } } })).toBe(true)
     expect(texts(b)).toEqual(['The cart was broken', 'Billing waits'])
   })
 
+  const leave = (of: Book, one: Left): void => { (of as unknown as { leave(left: Left[]): void }).leave([one]) }
   it('is written once, whoever wrote between and however often the page is tried', () => {
     const a = book(), one = left('The cart was broken')
-    a.leave([one])
-    for (let i = 0; i < 5; i++) { a.write('journal', left(`Point ${i}`)); a.leave([one]) }
+    leave(a, one)
+    for (let i = 0; i < 5; i++) { a.write('journal', left(`Point ${i}`)); leave(a, one) }
     expect(texts(a).filter((text) => text === one.text)).toHaveLength(1)
     // The same hours apart is another time zone's, and days apart it was so again.
-    a.leave([{ ...one, at: new Date(clock - 7 * 3_600_000).toISOString() }])
+    leave(a, { ...one, at: new Date(clock - 7 * 3_600_000).toISOString() })
     expect(texts(a).filter((text) => text === one.text)).toHaveLength(1)
-    a.leave([{ ...one, at: new Date(clock + 3 * DAY).toISOString() }])
+    leave(a, { ...one, at: new Date(clock + 3 * DAY).toISOString() })
     expect(texts(a).filter((text) => text === one.text)).toHaveLength(2)
   })
 
@@ -415,8 +418,11 @@ describe('the journal', () => {
     const a = book()
     a.writePage(`## Shop\n- Old (29 Dec 09:00)\n`)
     vi.spyOn(a as unknown as { locked: (body: () => unknown) => unknown }, 'locked').mockImplementation(() => { throw new FileLockBusy() })
-    expect(() => a.leave([left('Old')])).toThrow(FileLockBusy)
-    expect(a.takePage({ w: '2027-01-01T00:00:00.000Z', text: '## Shop\n- New (29 Dec 10:00)\n' })).toBe(true)
+    const unkept: unknown[] = []
+    a.unkept = (error) => unkept.push(error)
+    a.writePage('## Shop\n- New (29 Dec 10:00)\n')
+    expect([a.page()!.text, unkept]).toEqual(['## Shop\n- New (29 Dec 10:00)\n', [expect.any(FileLockBusy)]])
+    expect(() => a.takePage({ w: '2027-01-01T00:00:00.000Z', text: '## Shop\n- Newer (29 Dec 11:00)\n' })).toThrow(FileLockBusy)
     expect(existsSync(join(a.folder, 'journal.jsonl'))).toBe(false)
   })
 })
@@ -428,10 +434,44 @@ describe('the page', () => {
     expect(b.takePage({ w: '2026-12-29T03:00:00.000Z', text: 'from a' })).toBe(true)
     expect(b.page()).toEqual({ w: '2026-12-29T03:00:00.000Z', text: 'from a' })
     expect(b.takePage({ w: '2026-12-29T02:59:59.000Z', text: 'older' })).toBe(false)
-    expect(b.takePage({ w: '2026-12-29T03:00:00.000Z', text: 'the same' })).toBe(false)
     b.writePage('mine')
     expect(b.page()!.text).toBe('mine')
     expect(b.page()!.w > '2026-12-29T03:00:00.000Z').toBe(true)
+  })
+
+  describe('and its marks', () => {
+    const marks = { read: { site: 7, docs: 3 }, of: { shop: ['site'] } }
+    it('are one write and one file, and stay as they are where only the words are written', () => {
+      const a = book()
+      a.writePage('## Shop\n- One (29 Dec 09:00)\n', marks)
+      expect(readdirSync(a.folder).filter((name) => name.startsWith('page'))).toEqual(['page.json'])
+      a.writePage('## Shop\n- Two (29 Dec 09:00)\n')
+      expect(a.page()).toMatchObject({ text: '## Shop\n- Two (29 Dec 09:00)\n', ...marks })
+      a.writePage(a.page()!.text, { read: { site: 8 } })
+      expect(a.page()).toMatchObject({ read: { site: 8 }, of: marks.of })
+      const { w } = a.page()!
+      a.writePage(a.page()!.text, { read: { site: 8 } })
+      expect(a.page()!.w).toBe(w)
+    })
+    it('go with it to another computer that has none, as they are', () => {
+      const [a, b] = [book(), book()]
+      a.writePage('## Shop\n- One (29 Dec 09:00)\n', marks)
+      expect(b.takePage(pageIn(JSON.parse(JSON.stringify(a.page())))!)).toBe(true)
+      expect(b.page()).toEqual(a.page())
+    })
+    it('are none where they are not what they should be, and a page that is none is not taken', () => {
+      const w = '2026-12-29T03:00:00.000Z'
+      expect(pageIn({ w, text: 'x', read: { a: 1, b: -1, c: '2' }, at: { a: { x: w, y: 'soon' }, b: 'soon' }, of: { a: ['x'], b: [1], c: 'x' }, apart: ['a', 1], more: 1 })).toEqual({ w, text: 'x', read: { a: 1 }, at: { a: { x: w } }, of: { a: ['x'] }, apart: ['a'] })
+      expect(pageIn({ w, text: 'x', read: [1], at: 7, of: null, apart: 'a' })).toEqual({ w, text: 'x' })
+      for (const bad of [null, 'x', { w: 1, text: 'x' }, { w, text: 1 }, { w, text: 'x'.repeat(PAGE_TEXT_BYTES + 1) }]) expect(pageIn(bad)).toBeUndefined()
+    })
+    it('and a page from before it was one file is read as it was, and gives way to the first that is written', () => {
+      const a = book()
+      writeFileSync(join(a.folder, 'page.md'), 'old')
+      expect(a.page()).toEqual({ w: new Date(statSync(join(a.folder, 'page.md')).mtimeMs).toISOString(), text: 'old' })
+      a.writePage('new')
+      expect([a.page()!.text, existsSync(join(a.folder, 'page.md'))]).toEqual(['new', false])
+    })
   })
 })
 

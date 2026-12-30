@@ -815,7 +815,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 |---|---|---|---|
 | `events/<machine>/<agent>.jsonl`: each message, with its number and time | as an agent or the person writes; written anew where a prompt turns out to be a program's | about 7 MB a day for 50 busy agents | 30 days, and the oldest first past 1 GB; an agent's file when the agent is purged |
 | `state.json`: computers and agents, no model involved | on each change | under 100 KB | replaced |
-| `page.md`: what matters now, a time on every line; of each project what is said aloud | by Think | 8 KB of lines, 16 KB with what is said aloud | replaced; a line after three days |
+| `page.json`: what matters now, a time on every line; of each project what is said aloud, when it was last written and which agents it is of; how far each agent was read. All in one write | by Think | 8 KB of lines, 16 KB with what is said aloud; 40 bytes an agent | replaced; a line after three days |
 | `read.json`: the last message of each agent that Think was told, and the agents of each project on the page | after each time | under 100 KB | replaced |
 | `looks.json`: what the three looks made of each agent's last messages | as they land, every two seconds at most | about 3 KB an agent | after a day, or as the agent is purged |
 | `ideas.json`: when Chief last thought for itself, three ideas that are ready at most, those that are still to be held, and forty it dropped, each with why | before each round, every two hours at most, and with what comes of it | under 40 KB | replaced; a dropped one after seven days |
@@ -864,7 +864,7 @@ each of their own computers that is on. What agents wrote is not copied: every c
 | `rules.jsonl`: a line each time a rule is kept or dropped | Every line. The newest word on a rule stands. `rules.md` is written from it, and what the person changed there by hand is taken up. |
 | `settings.jsonl`: how loud each Pro speaks, a line each time the person asks for another | Every line. The newest stands, for the Pro it is about, wherever that is plugged in. |
 | `quiet.jsonl`: quiet or not, held or said, until when | Every line, sent at once. The newest by its count `q` stands, never by a clock: each is one more than the highest its computer held, ties by `on`. Only `until` is a time. |
-| `page.md` | The newest. A Chief that thinks keeps its own. |
+| `page.json` | Project by project, also at a Chief that thinks (`shared/pages.ts`): the form that was written with the other in sight. Two that were written apart stand there both, the newest line first, until Think writes that project as one, which it is asked for at once. A project taken off is off, unless it was written meanwhile. Of each agent the further of the two marks: the lines that were made of it came along. |
 
 - **A line is known by where it was written:** `on`, eight letters made with the folder that name no computer; `n`, 1, 2, 3
   there; `w`, when, never before the line it changes. A computer says how far it has each `on` and is given what comes after,

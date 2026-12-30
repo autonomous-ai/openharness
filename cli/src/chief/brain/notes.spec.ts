@@ -180,10 +180,8 @@ describe('the page', () => {
   it('is written whole, and is another computer\'s once that one came', () => {
     expect(notes.page()).toBe('')
     notes.writePage('Site: ready')
-    expect(readFileSync(join(at, 'page.md'), 'utf8')).toBe('Site: ready')
-    new Book(at).takePage({ w: '2099-01-01T00:00:00.000Z', text: 'Site: live' })
-    expect(notes.page()).toBe('Site: ready')
-    notes.shared()
+    expect(new Book(at).page()!.text).toBe('Site: ready')
+    new Book(at).takePage({ w: '2099-01-01T00:00:00.000Z', text: 'Site: live', at: {} })
     expect(notes.page()).toBe('Site: live')
     expect(() => notes.writePage('x'.repeat(PAGE_MOST + 1))).toThrow('too long')
     expect(existsSync(join(at, 'rules.jsonl'))).toBe(false)
@@ -194,6 +192,18 @@ describe('the page', () => {
     const { w } = new Book(at).page()!
     notes.writePage('Site: ready')
     expect(new Book(at).page()!.w).toBe(w)
+  })
+
+  it('goes with its marks, also where only those move, and is not written again where nothing does', async () => {
+    const at = folder(), book = new Book(at), notes = await openNotes({ book, log: () => {} })
+    expect(notes.marks()).toEqual({})
+    let writes = 0
+    book.wrote = () => { writes++ }
+    notes.writePage('Site: ready', { read: { site: 7 }, of: { site: ['site'] } })
+    notes.writePage(notes.page(), { read: { site: 8 } })
+    notes.writePage(notes.page(), { read: { site: 8 } })
+    expect(notes.marks()).toEqual({ read: { site: 8 }, of: { site: ['site'] } })
+    expect(writes).toBe(2)
   })
 
   it('leaves what is on it no more in the journal, with no key in it, and is written also where that cannot be', async () => {

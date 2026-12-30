@@ -19,8 +19,10 @@ import { appendFileSync, closeSync, fstatSync, openSync, readdirSync, readFileSy
 import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
+import { isDeepStrictEqual } from 'node:util'
 import { isLevel } from '../../cable/chiefVolume.js'
 import { leftBehind, type Left } from '../brain/page.js'
+import { joinedPage, written, type Written } from './pages.js'
 import { lockOwnerReused } from '../../lib/engineRuns.js'
 import { FileLockBusy, withFileLock, withFileLockSync } from '../../lib/fileLock.js'
 import { atomicWriteFile, jsonObject, readState, secureStateDirectory } from '../../lib/secureState.js'
@@ -209,8 +211,39 @@ function isOne(kind: Kind, line: string, record: Line): boolean {
   return typeof record.pro === 'string' && /^[0-9a-f]{16}$/.test(record.pro) && isLevel(record.volume)
 }
 
-export interface Page { w: string; text: string }
-
+/** What goes with the page's words, always in the same write. */
+export interface PageMarks {
+  /** How far each agent's conversation was read by whoever wrote it: a message's number, as that agent's own computer counts. One that is not here is behind. */
+  read?: Record<string, number>
+  /** The agents each project is of, the newest first. */
+  of?: Record<string, string[]>
+}
+export interface Page extends PageMarks {
+  w: string
+  text: string
+  /** When each project was last written, by each computer that did (pages.ts); also of one that was taken off since. */
+  at?: Record<string, Written>
+  /** Written on two computers apart: both forms stand there until Think has written them as one. */
+  apart?: string[]
+}
+/** A page's words are 16 KB at most, as this many bytes of another computer's are taken. */
+export const PAGE_TEXT_BYTES = 64 * 1024
+const PAGE_AGENTS = 12, PAGE_NAMES = 5_000
+const entriesIn = <T>(value: unknown, of: (one: unknown) => T | undefined): Record<string, T> | undefined => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const all = Object.entries(value).slice(0, PAGE_NAMES).flatMap(([name, one]) => { const its = of(one); return its === undefined ? [] : [[name, its] as const] })
+  // A name is anything a project may be called, "__proto__" too.
+  return Object.fromEntries(all)
+}
+/** A page out of a file or from another computer; undefined for what is none. Marks that are none are left out: what they tell of is then unknown. */
+export function pageIn(value: unknown): Page | undefined {
+  const { w, text, read, at, of, apart } = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
+  if (!isDate(w) || typeof text !== 'string' || Buffer.byteLength(text) > PAGE_TEXT_BYTES) return undefined
+  const reads = entriesIn(read, (n) => (Number.isSafeInteger(n) && (n as number) >= 0 ? n as number : undefined)), ats = entriesIn(at, (one) => entriesIn(one, (when) => (isDate(when) ? when : undefined)))
+  const ofs = entriesIn(of, (ids) => (Array.isArray(ids) && ids.every((id) => typeof id === 'string') ? (ids as string[]).slice(0, PAGE_AGENTS) : undefined))
+  const aparts = Array.isArray(apart) ? apart.filter((name): name is string => typeof name === 'string').slice(0, PAGE_NAMES) : []
+  return { w, text, ...(reads && { read: reads }), ...(ats && { at: ats }), ...(ofs && { of: ofs }), ...(aparts.length && { apart: aparts }) }
+}
 // A book.json written before a kind was added names none of it: nothing of that kind was forgotten.
 const isForgotten = (forgot: Forgot | undefined, kind: Kind, { on, n, w }: Stamp): boolean => forgot !== undefined && (n <= (forgot.have[kind]?.[on] ?? 0) || w <= forgot.w)
 /** What was written down only after the forgetting, and is from before it: a call of theirs that Chief looked back at (brain/past.ts), by when they
@@ -236,6 +269,10 @@ export class Book {
   readonly me: string
   /** Run once something of this computer's own was written. */
   wrote?: () => void
+  /** Told why what left the page could not be kept in the journal. */
+  unkept?: (error: unknown) => void
+  /** What `page` gave last. */
+  private pageRead: Page | null | undefined
   private readonly logs: Record<Kind, Log>
   /** Other computers' lines, read and not asked for yet. */
   private readonly pending = each((): Line[] => [])
@@ -269,9 +306,9 @@ export class Book {
 
   private locked<T>(body: () => T): T { return withFileLockSync(join(this.folder, 'book.lock'), body, { waitMs: LOCK_MS }) }
   /** A line of the person's is never lost to a lock that is not let go: then it is written beside it. */
-  private lockedOrNot<T>(body: () => T): T {
-    try { return this.locked(body) } catch (error) {
-      if (error instanceof FileLockBusy) return body()
+  private lockedOrNot<T>(body: (isLocked: boolean) => T): T {
+    try { return this.locked(() => body(true)) } catch (error) {
+      if (error instanceof FileLockBusy) return body(false)
       throw error
     }
   }
@@ -416,55 +453,78 @@ export class Book {
 
   // ── The page ──────────────────────────────────────────────────────────────────────────────────────
 
-  /** When it was written is its file's own time. */
-  page(): Page | null {
-    const file = join(this.folder, 'page.md')
-    const read = readState(file, 'cache', (text) => text)
-    if (read.state !== 'ok') return null
-    try { return { w: new Date(statSync(file).mtimeMs).toISOString(), text: read.value } } catch { return null }
+  /** As it stands now: Chief's process writes it, and the exchange with the other computers joins theirs to it. */
+  page(): Page | null { return this.pageRead = this.readPage() }
+  private readPage(): Page | null {
+    const read = readState(join(this.folder, 'page.json'), 'cache', (text) => pageIn(JSON.parse(text)))
+    if (read.state === 'ok') return read.value ?? null
+    // From before it was one file with its marks: when it was written is that file's own time, and nobody knows what had been read.
+    const file = join(this.folder, 'page.md'), old = readState(file, 'cache', (text) => text)
+    if (old.state !== 'ok') return null
+    try { return { w: new Date(statSync(file).mtimeMs).toISOString(), text: old.value } } catch { return null }
   }
+  private laterThan(...all: Array<string | undefined>): string { return writtenAt(this.now(), all.reduce((a = '', b = '') => (a > b ? a : b)) || undefined) }
 
-  writePage(text: string): void {
-    atomicWriteFile(join(this.folder, 'page.md'), text, 'cache')
+  /** Its words and its marks in one write: a crash leaves both or neither. The marks that are not given stay as they are. [text] was made of what
+   *  `page` gave last: what another process wrote since is joined to it. */
+  writePage(text: string, marks: PageMarks = {}): void {
+    const from = this.pageRead === undefined ? this.page() : this.pageRead
+    if (from && text === from.text && isDeepStrictEqual({ read: from.read, of: from.of, ...marks }, { read: from.read, of: from.of })) return
+    this.lockedOrNot((isLocked) => {
+      const here = this.readPage(), mine = written(from, text, marks, this.me, this.laterThan(here?.w, from?.w, this.forgot?.w))
+      const next = here && here.w !== from?.w ? { ...joinedPage(mine, here, this.now()), w: mine.w } : mine
+      this.keepPage(next, isLocked, here, mine)
+    })
     this.wrote?.()
   }
+  private keepPage(page: Page, isLocked: boolean, ...before: Array<Page | null>): void {
+    // First: one that breaks off in between has a line in both, and none in neither. The page is what they need now, and goes on without.
+    try {
+      const left = before.flatMap((one) => (one && one !== page ? leftBehind(one.text, page.text, this.now()) : []))
+      if (left.length && !isLocked) throw new FileLockBusy()
+      this.leave(left)
+    } catch (error) { this.unkept?.(error) }
+    atomicWriteFile(join(this.folder, 'page.json'), JSON.stringify(page), 'cache')
+    rmSync(join(this.folder, 'page.md'), { force: true, maxRetries: 10, retryDelay: 50 })
+    this.pageRead = page
+  }
 
-  /** Another computer's page, where it is newer. */
-  takePage({ w, text }: Page): boolean {
-    const here = this.page(), { forgot } = this
-    if ((here && here.w >= w) || (forgot && w <= forgot.w)) return false
-    // Busy, or no room on the disk: the page is what they need now.
-    if (here) try { this.leave(leftBehind(here.text, text, this.now())) } catch { /* it goes without */ }
-    this.writePage(text)
-    const at = new Date(w)
-    utimesSync(join(this.folder, 'page.md'), at, at)
-    return true
+  /** Another computer's page, joined to this one's project by project. True when there is something new here. */
+  takePage(there: Page): boolean {
+    const isNew = this.locked(() => {
+      const here = this.readPage(), { forgot } = this
+      if (forgot && there.w <= forgot.w) return false
+      const next = here ? joinedPage(here, there, this.now()) : there
+      if (next === here && here.w >= there.w) return false
+      // As it stands there it has nothing to go back for. With more than that it is later than both, so that the other fetches it.
+      this.keepPage(next === there ? there : { ...next, w: this.laterThan(here?.w, there.w) }, true, here, there)
+      return next !== here
+    })
+    if (isNew) this.wrote?.()
+    return isNew
   }
 
   /**
    * Keeps what left the page: not what the journal's last two megabytes have already, as another computer's page brings its lines too, and as a page that
    * could not be written is written again. The page has no time zone, so one fact may be some hours apart on two computers. Nor what is from
-   * before the last forgetting, as no other computer takes that. Two processes write these lines, so never beside the lock: it throws where that is busy.
+   * before the last forgetting, as no other computer takes that. Two processes write these lines, so only with the lock.
    */
-  leave(left: Left[]): void {
+  private leave(left: Left[]): void {
     const { forgot } = this, all = left.filter((one) => !isFromBefore(forgot, 'journal', one as unknown as Line))
     if (!all.length) return
-    this.locked(() => {
-      this.readOn()
-      const log = this.logs.journal, had = new Map<string, number[]>(), keyOf = ({ project, text }: Left | Line): string => `${String(project).toLowerCase()}\n${String(text)}`
-      let blocksRead = 0
-      for (const lines of log.back()) {
-        for (const line of lines) { had.set(keyOf(line), [...had.get(keyOf(line)) ?? [], Date.parse(String(line.at))]); }
-        if (++blocksRead === 3) break
-      }
-      const news = all.filter((one) => !had.get(keyOf(one))?.some((at) => Math.abs(at - Date.parse(one.at)) <= ZONES_MS))
-      if (!news.length) return
-      let n = log.have[this.me] ?? 0
-      const w = writtenAt(this.now(), forgot?.w)
-      appendFileSync(log.path, `${log.isCut ? '\n' : ''}${news.map(({ at, project, text }) => `${JSON.stringify({ on: this.me, n: ++n, w, at, project, text })}\n`).join('')}`, { mode: 0o600 })
-      this.readOn()
-    })
-    this.wrote?.()
+    this.readOn()
+    const log = this.logs.journal, had = new Map<string, number[]>(), keyOf = ({ project, text }: Left | Line): string => `${String(project).toLowerCase()}\n${String(text)}`
+    let blocksRead = 0
+    for (const lines of log.back()) {
+      for (const line of lines) { had.set(keyOf(line), [...had.get(keyOf(line)) ?? [], Date.parse(String(line.at))]); }
+      if (++blocksRead === 3) break
+    }
+    const news = all.filter((one) => !had.get(keyOf(one))?.some((at) => Math.abs(at - Date.parse(one.at)) <= ZONES_MS))
+    if (!news.length) return
+    let n = log.have[this.me] ?? 0
+    const w = writtenAt(this.now(), forgot?.w)
+    appendFileSync(log.path, `${log.isCut ? '\n' : ''}${news.map(({ at, project, text }) => `${JSON.stringify({ on: this.me, n: ++n, w, at, project, text })}\n`).join('')}`, { mode: 0o600 })
+    this.readOn()
   }
 
   // ── Forgetting ────────────────────────────────────────────────────────────────────────────────────

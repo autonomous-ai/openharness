@@ -13,7 +13,7 @@ import { gunzip, gzip } from 'node:zlib'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
 import type { ChiefLine } from '../types.js'
-import { Book, empty, holding, KINDS, none, type Forgot, type Have, type Kind, type Line, type Lines, type Page } from './book.js'
+import { Book, empty, holding, KINDS, none, pageIn, type Forgot, type Have, type Kind, type Line, type Lines, type Page } from './book.js'
 
 /** After a line, for those that come with it. */
 export const SOON_MS = 300
@@ -53,7 +53,6 @@ export const PACK_BYTES = 160 * 1024
 const OPEN_BYTES = 4 * 1024 * 1024
 /** More rounds than a hundred years of decisions take. */
 const ROUNDS = 10_000
-const PAGE_MD_BYTES = 64 * 1024
 
 const pack = promisify(gzip), unpack = promisify(gunzip)
 /** One word on quiet: `q` counts them, each one more than the highest its computer held. */
@@ -579,16 +578,14 @@ export class Share {
       if (said.pack) {
         const opened = object(JSON.parse((await unpack(Buffer.from(said.pack, 'base64'), { maxOutputLength: OPEN_BYTES })).toString('utf8')))
         lines = Object.fromEntries(KINDS.map((kind) => [kind, (Array.isArray(object(opened.lines)[kind]) ? object(opened.lines)[kind] as unknown[] : []).filter((line): line is string => typeof line === 'string')])) as Lines
-        const { w, text } = object(opened.page)
-        if (isTime(w) && typeof text === 'string' && Buffer.byteLength(text) <= PAGE_MD_BYTES) page = { w, text }
+        page = pageIn(opened.page)
       }
       // It gave this before it knew of a forgetting that is known here: what it wrote since may be about something from before, and its page of it. It
       // hears of that now, and gives what is left then.
       if (book.forgot && !(said.forgot && said.forgot.w >= book.forgot.w)) { lines = empty(); page = undefined }
       const count = book.take(lines, said.base)
       this.prune()
-      // A Chief that thinks keeps its own page.
-      const isNew = page && !this.thinks && book.takePage(page)
+      const isNew = page && book.takePage(page)
       // It has told more of itself since it was asked, and this was still on its way: that its Chief has opened meanwhile stands. Its clock
       // tells the order of those two alone, as one that was set back would silence it for as long.
       const isPast = (peer.heardAt ?? 0) >= askedAt && (said.t ?? '') < (peer.said?.t ?? '')

@@ -23,7 +23,7 @@ import { around } from './outward.js'
 import { withoutOrders } from './describe.js'
 import { findAgent, handles } from './names.js'
 import type { Notes } from './notes.js'
-import { sectionsOf, stamp, writeSection } from './page.js'
+import { sectionsOf, stamp, writeSection, type Section } from './page.js'
 import { readRule } from './rules.js'
 import { untraced } from './steps.js'
 import type { Mind } from './session.js'
@@ -204,9 +204,13 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const all = text(input.text).split('\n'), kept = all.filter((line) => !tellsUndone(line)), isCut = kept.length < all.length
         const cut = 'What the person ordered and nobody did is no news, and no fault of an agent\'s: the part of you that talks to them sees to it.'
         if (isCut && !kept.some((line) => line.trim())) return `Not written. ${cut}`
+        const its = (one: Section): boolean => one.project.toLowerCase() === text(input.project).trim().toLowerCase(), other = notes.unread().find(its)
+        // It came from another computer since this session was given the page: written over, that computer's lines were gone and Think knew nothing of them.
+        if (other) { notes.give([other]); return `Not written: another computer wrote it too. There it says:\n${other.lines.join('\n')}\nWrite it again with what holds of both.` }
         const page = writeSection(notes.page(), text(input.project), kept.join('\n'), now())
         if (!page.ok) throw new Refused(page.why)
         notes.writePage(page.page)
+        notes.give(sectionsOf(page.page, now()).filter(its))
         return isCut ? `Written, but for ${all.length - kept.length} of its lines. ${cut}` : 'Written.'
       },
     },
