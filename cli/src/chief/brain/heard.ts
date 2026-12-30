@@ -209,7 +209,7 @@ export interface Choice {
 }
 
 /** The question [spoken] ends in: what it offers first, and second. "Do this, or not?" offers one thing. [one]: it has no "or". */
-function offers(spoken: string): { first: string; second?: string; orNot: boolean; one: boolean } {
+export function offers(spoken: string): { first: string; second?: string; orNot: boolean; one: boolean } {
   const asks = spoken.split(/(?<=[.!?…])\s+/).findLast((sentence) => sentence.endsWith('?')) ?? spoken
   const [first, ...more] = asks.replace(/\?+$/, '').split(/,?\s+(?:or|hay(?: là)?|hoặc)\s+/iu)
   const second = more.length === 1 ? more[0] : undefined
@@ -350,6 +350,9 @@ export function readsAsAnswer(words: string, about: string): 'plain' | 'maybe' |
 }
 const FINAL = /(?<=^| )(?:delete|drop|remove|erase|wipe|purge|clear|destroy|discard|overwrite|reset|revert|cancel|terminate|disable|uninstall|pay|buy|spend|order|charge|refund|transfer|publish|ship|release|deploy|launch|merge|push|send|post|email|invite|announce|grant|revoke|share|sign|xoá|xóa|huỷ|hủy|mua|trả|chuyển tiền|thanh toán|phát hành|triển khai|công bố|gửi|đăng|cấp)(?= |$)/gu
 const FINAL_KINDS = ['delete', 'spend', 'ship', 'access']
+/** What nobody can take back once it is done: by its kind, or by a word in the question or in any of its options. Chief never decides it itself (decide/auto.ts), and
+ *  how sure their own model has to be is found on calls that are none of these (training). */
+export const cannotBeUndone = ({ kind, question, options }: Pick<Decision, 'kind' | 'question' | 'options'>): boolean => FINAL_KINDS.includes(kind) || [question, ...options].some((text) => (plain(text).match(FINAL) ?? []).length > 0)
 /**
  * They know what they say yes to. An option may say more than they heard where nothing is lost with it. What cannot be taken
  * back, by its kind or by what the option says, is done only when they heard it: "Run the cleanup?" had a yes that was "Yes, and

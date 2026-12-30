@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import type { Decision } from '../types.js'
 import { choiceOf } from './choice.js'
 import { bareWords } from './lead.js'
-import { against, agrees, answersIt, askedBehindYes, asksAFact, asksAgain, asksAPerson, asksBackground, asksByNo, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, passesOn, type Put, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, usualTongue, viewOf, wantsAnswer, wantsForMe, within, wrongTongue } from './heard.js'
+import { against, agrees, answersIt, askedBehindYes, asksAFact, asksAgain, asksAPerson, asksBackground, asksByNo, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksView, asksWhatFor, beforeDoubt, buildersWords, cannotBeUndone, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, passesOn, type Put, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, usualTongue, viewOf, wantsAnswer, wantsForMe, within, wrongTongue } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -210,6 +211,17 @@ it('its view is its pick, whatever other words that shares', () => {
   expect(viewOf(key(1), 'Add it, there is time tonight.')).toBe(1)
   // It said another one outright.
   expect(viewOf(key(0), 'I would skip it tonight.')).toBe(2)
+})
+
+it('what nobody can take back: by its kind, or by a word in the question or in any option', () => {
+  const of = (kind: Decision['kind'], question: string, ...options: string[]) => ({ kind, question, options })
+  for (const d of [
+    of('ship', 'Open it tonight?', 'Yes', 'No'), of('delete', 'Tidy up?', 'Yes', 'No'), of('spend', 'Two samples?', 'Both', 'One'), of('access', 'Let Tom in?', 'Yes', 'No'),
+    of('other', 'Delete the old recordings?', 'Yes', 'No'), of('design', 'Which one?', 'Keep the draft', 'Publish it'), of('fix', 'Now or later?', 'Merge it now', 'Wait'), of('other', 'Gửi cho khách nhé?', 'Gửi', 'Để đó'), of('scope', 'Both of them?', 'Yes, and send it', 'No'),
+  ]) expect([d.question, cannotBeUndone(d)]).toEqual([d.question, true])
+  for (const d of [of('design', 'Topics or dates on the page?', 'Topics', 'Dates'), of('order', 'The page first?', 'Yes, the page', 'No, the lamp'), of('other', 'Make the lamp red?', 'Yes, make it red', 'No, leave it'), of('fix', 'Sender or receiver first?', 'The sender', 'The receiver')]) {
+    expect([d.question, cannotBeUndone(d)]).toEqual([d.question, false])
+  }
 })
 
 it('they know what they say yes to: what cannot be taken back is done only when they heard it, by its kind and by its words', () => {

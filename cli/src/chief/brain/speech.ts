@@ -7,6 +7,7 @@ import type { ChiefState, Decision } from '../types.js'
 import { FEELINGS } from './feeling.js'
 import { AWAY, SHORT, WENT } from '../standby.js'
 import { buildersWords, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { DOES_VI } from './words.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
 export interface Told { who: string; ok: boolean; held?: boolean; unknown?: true; reason?: string; name?: true; resting?: true }
@@ -370,6 +371,11 @@ function goesOut(words: string, tongue: Tongue): string {
 /** Whether they want that told to [who], in their own words. */
 export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = goesOut(words, tongue); return tongue === 'vi' ? `[curious] Nói ${who}: ${what} nhé?` : `[curious] Shall I tell ${who}: ${what}?` }
 const VERB = /^(?:add|allow|ask|begin|bring|build|buy|change|check|clean|close|continue|copy|cut|delay|delete|deploy|do|double|drop|finish|fix|give|go|hold|keep|leave|let|make|merge|move|open|pause|pay|pick|play|post|publish|put|raise|remove|rename|replace|restart|run|save|send|set|share|ship|show|skip|start|stay|stop|swap|switch|take|test|try|turn|use|wait|write)(?= |$)/i
+/** It says what is done, and not which one: "keep it closed", and not "Monday". */
+export const startsDoing = (option: string, tongue: Tongue): boolean => (tongue === 'vi' ? DOING_VI.has(plain(option).split(' ')[0]!) : VERB.test(option))
+const DOING_VI = new Set([...DOES_VI, ...'đợi chờ khoan hoãn ngưng tắt bật nghỉ đi chuyển dời nhắc hỏi kiểm chạy'.split(' ')])
+/** As it stands within a sentence. */
+export const inSentence = (option: string): string => option.replace(INSIDE, (first) => first.toLowerCase())
 /** Chief's own view, by code: what it would pick, and why. Both were written as the decision was opened. Undefined when they are in
  *  another language than theirs. */
 export function viewSaid(d: { options: string[]; pick: number; why: string }, tongue: Tongue): string | undefined {
