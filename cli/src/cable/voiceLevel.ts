@@ -110,7 +110,7 @@ export class VoiceLevel {
   spokenFrom(fromMs: number): number {
     const bar = Math.max(SPEECH_RMS, SPOKEN_OVER_ROOM * this.room(), SPOKEN_OF_VOICE * this.loudest())
     let frames = 0, run = 0
-    for (let i = Math.ceil(fromMs / 20); i <= this.frameRms.length; i++) {
+    for (let i = Math.max(0, Math.ceil(fromMs / 20)); i <= this.frameRms.length; i++) {
       if ((this.frameRms[i] ?? 0) > bar) run++
       else {
         if (run >= SPOKEN_FRAMES) frames += run

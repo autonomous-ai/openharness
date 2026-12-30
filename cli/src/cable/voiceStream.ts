@@ -225,7 +225,7 @@ export class VoiceStream implements VoiceRecording {
   /** The kept clip read as VoiceSegments reads a recording, with no gain: the stream sends it as it came. A takeover's
    *  is today's path's own, of the rest alone, but for how long somebody spoke. */
   level(): RecordingLevel {
-    return this.batch ? { ...this.batch.level(), spoken: this.heardIn.spokenFrom(0) } : this.meter ?? this.read()
+    return this.batch ? { ...this.batch.level(), spoken: this.spokenFrom(0) } : this.meter ?? this.read()
   }
 
   /**
@@ -279,8 +279,10 @@ export class VoiceStream implements VoiceRecording {
 
   /** Of a stream only: how far it had listened as it was sure of them is known. Speech that it missed before that is not behind them. */
   spokenAfter(): number {
-    return !this.confirmed || (this.batch ? !this.isRestWordless : this.tentative) ? 0 : this.heardIn.spokenFrom(this.confirmedMs)
+    return !this.confirmed || (this.batch ? !this.isRestWordless : this.tentative) ? 0 : this.spokenFrom(this.confirmedMs)
   }
+
+  spokenFrom(fromMs: number): number { return this.heardIn.spokenFrom(fromMs) }
 
   private soundMs(): number { return this.bytes / 2 / this.rate * 1_000 }
 

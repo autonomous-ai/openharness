@@ -1003,6 +1003,10 @@ has it until a release.
   voices none is asked again in a quiet room or with others 14 dB under the voice, and 4 with others 10 dB under it; of 50 such halves it
   finds 50, 50 and 45. Not found: a few words lost off the end of a long sentence with no pause before them, and those said far lower than the rest, or
   hardly over the room: under a third of the loudest, or three times the room, is no speech here.
+- **Nor do words that they were cut off in.** A recording ends for a pause, of which the Pro tells (`chief.control pause`) or this
+  computer (`chief.heard over`). Where somebody speaks in that very pause, for more than 60 ms from 0.35 s before it was told, their
+  next word was missed: every word is doubted and Chief asks back, and nothing is told at the pause. With no wait for anybody: of 189
+  made-up plain answers none is, in a quiet room or an office, and of 567 cut off each is. A tap that ends it in no pause is not looked at.
 
 What it is worth is measured by `backend/src/heardRight.ts`: a folder of recordings with an office under them, each heard twice,
 without the words and with them, and scored by what was said. Thirty sentences and the words a computer would name are beside it.

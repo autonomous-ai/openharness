@@ -562,6 +562,75 @@ describe('a note to Chief with far more speech in it than words', () => {
   })
 })
 
+// "Yes, … but not today." again: the Pro's ear took what came after the pause for nothing, and ended the recording inside of it (2026-12-30).
+describe('a note to Chief that the Pro ended while they still spoke', () => {
+  // So little more that the words are not too few for it.
+  const yes = spoken('a hiss at its end', { rms: 2_400, room: 270 }), more = spoken('one syllable', { rms: 2_400, room: 270 })
+  const quiet = (ms: number) => unspoken(ms, 270)
+  const noted = (lines: ChiefLine[]) => lines.flatMap((line) => 'heard' in line ? [line.heard] : [])
+  /** [then] comes after half a second in which nobody spoke, of which the Pro told; [resumes]: it heard them go on. */
+  const said = async (then: Buffer, { resumes = false, over = {} }: { resumes?: boolean; over?: Partial<CableHost> } = {}) => {
+    const all = await streamed(over)
+    const before = Buffer.concat([yes, quiet(450)])
+    await all.sound(before)
+    all.port.say({ t: 'chief.control', op: 'pause' })
+    all.say({ type: 'partial', text: 'Yes.', final: true, start: 0, end: before.length / 32_000 })
+    await vi.waitFor(() => expect(all.lines.some((line) => 'perhaps' in line)).toBe(true))
+    if (resumes) all.port.say({ t: 'chief.control', op: 'resume' })
+    all.port.pcm(then)
+    all.over()
+    await settle()
+    const early = noted(all.lines).length
+    all.say({ type: 'done', text: 'Yes.' })
+    await vi.waitFor(() => expect(noted(all.lines)).toHaveLength(1))
+    return { ...all, early, heard: noted(all.lines)[0]! }
+  }
+
+  it('is doubted, every word of it: Chief asks back, and nothing goes out on the words that were sure', async () => {
+    const { early, heard } = await said(Buffer.concat([quiet(100), more, quiet(50)]))
+    expect([early, heard.text, heard.unsure]).toEqual([0, 'Yes.', ['Yes.']])
+  })
+
+  it('and so is what another transcriber makes of it', async () => {
+    const { greet, lines, note, port } = await plugged({ transcribe: async () => says('Yes.') })
+    await greet()
+    note(null)
+    await vi.waitFor(() => expect(noted(lines)).toHaveLength(1))
+    port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u2' })
+    port.pcm(Buffer.concat([yes, quiet(450)]))
+    port.say({ t: 'chief.control', op: 'pause' })
+    port.pcm(Buffer.concat([quiet(100), more]))
+    port.say({ t: 'voice.end', uploadId: 'u2' })
+    await vi.waitFor(() => expect(noted(lines).at(-1)).toMatchObject({ text: 'Yes.', unsure: ['Yes.'] }))
+  })
+
+  it.each<[string, Buffer]>([['the pause was one', quiet(600)], ['a tap ended it sooner', quiet(20)]])('is as sure and as quick as ever where %s', async (_name, then) => {
+    const { early, heard } = await said(then)
+    expect([early, heard.text, heard.unsure]).toEqual([1, 'Yes.', undefined])
+  })
+
+  it.each<[string, Buffer, string[] | undefined]>([['they had just gone on', Buffer.concat([more, quiet(50)]), ['Yes.']], ['they were done', quiet(100), undefined]])(
+    'and where the computer itself says that no word came for a while: %s', async (_name, then, unsure) => {
+      const all = await streamed(), before = Buffer.concat([yes, quiet(1_000)])
+      await all.sound(before)
+      all.say({ type: 'partial', text: 'Yes.', final: true, start: 0, end: 0.4 })
+      all.say({ type: 'partial', text: '', final: true, start: 0.4, end: before.length / 32_000 })
+      await vi.waitFor(() => expect(all.port.of('chief.heard').at(-1)).toEqual({ t: 'chief.heard', over: true }))
+      all.port.say({ t: 'chief.control', op: 'resume' })
+      all.port.pcm(then)
+      all.over()
+      all.say({ type: 'done', text: 'Yes.' })
+      await vi.waitFor(() => expect(noted(all.lines)).toHaveLength(1))
+      expect(noted(all.lines)[0]!.unsure).toEqual(unsure)
+      expect(all.logged.find((line) => line.startsWith('cable: voice turn'))).toMatch(unsure ? / ended=over cut=1 / : / ended=over cut=0 /)
+    })
+
+  it('is not one where the Pro heard them go on', async () => {
+    const { heard } = await said(Buffer.concat([quiet(100), more, quiet(50)]), { resumes: true })
+    expect(heard.unsure).toBeUndefined()
+  })
+})
+
 describe('a note to Chief that is only the room', () => {
   /** Chief is told that nothing was made out, and the Pro that its microphone is open again. */
   const isNothing = async ({ port, notes, transcribe }: Awaited<ReturnType<typeof streamed>>) => {
