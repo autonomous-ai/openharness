@@ -15,6 +15,10 @@ it.each([
   ['Gift cards live', 'Gift cards planned for 11:45'],
   ['New prices published', 'New prices planned for 11:45'],
   ['Menu deployed', 'Menu planned for 11:45'],
+  ['Wedding photos', 'Wedding photos planned for 11:45'],
+  ['Meeting notes', 'Meeting notes planned for 11:45'],
+  ['Shared folder', 'Shared folder planned for 11:45'],
+  ['Building lease', 'Building lease planned for 11:45'],
   ['Thẻ quà đã bật', 'Thẻ quà: dự định 11:45'],
   ['Bảng giá đã đăng', 'Bảng giá: dự định 11:45'],
 ] as const)('keeps the plan marked before and after the clock passes for %s', (topic, expected) => {

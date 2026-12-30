@@ -56,7 +56,9 @@ function rowTopic(d: Decision, agent: string): string {
   const time = d.due ? stamp(d.due).slice(-5) : ''
   const tail = vi ? `: dự định${time ? ' ' + time : ''}` : ` planned${time ? ' for ' + time : ''}`
   const words = topic.split(/\s+/u)
-  const end = words.findIndex((word) => {
+  const end = words.findIndex((word, index) => {
+    // The first word can name the subject, as in "Wedding photos" and "Shared folder".
+    if (index === 0) return false
     const lower = word.toLowerCase()
     return vi ? DOES_VI.has(lower) || /^(?:đã|xong|bật|tắt|hoàn tất|sẽ|dự|đang)$/u.test(lower)
       : DOES_EN.has(lower) || /(?:ed|ing)$|^(?:live|done|sent|ready|complete|finished|on|off|up|out|now|was|is|will|has|already|went|gone|built|made|at|by|for)$/u.test(lower)
