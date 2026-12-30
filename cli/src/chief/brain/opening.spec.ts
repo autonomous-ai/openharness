@@ -330,6 +330,30 @@ describe('Chief begins a talk', () => {
     expect(said.filter(({ back }) => back?.isQuiet)).toHaveLength(1)
   })
 
+  it('not where they set it quiet, begin to talk or answer it while the look is taken, which can be over a second', async () => {
+    micHeld = () => new Promise((done) => setTimeout(() => done(false), 1_600))
+    opens('a')
+    await pass(20_500)
+    expect(looks).toBe(1)
+    around.quiet = true
+    opening.poke()
+    await pass(HOUR)
+    expect([said, looks]).toEqual([[], 1])
+    around.quiet = false
+    opening.poke()
+    while (looks < 2) await pass(100)
+    around.isTalking = true
+    await pass(2_000)
+    expect(said).toEqual([])
+    around = { ...around, isTalking: false, endedAt: Date.now() }
+    opens('b')
+    opening.poke()
+    while (looks < 3) await pass(100)
+    open = ['b']
+    await pass(5_000)
+    expect(said.map(({ ids }) => ids)).toEqual([['b']])
+  })
+
   it('as today where the look fails', async () => {
     micHeld = async () => { throw new Error('no answer') }
     opens('a')

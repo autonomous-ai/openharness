@@ -5,7 +5,7 @@ import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Since, type Talked } from '../brief.js'
 import { alike, isIdea } from '../check.js'
-import { answersIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, isAnswer, isForChief, isOrder, isQuestion, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wishesForWork, within, wrongTongue } from '../heard.js'
+import { answersIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, isAnswer, isForChief, isNote, isOrder, isQuestion, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wishesForWork, within, wrongTongue } from '../heard.js'
 import { asSaid } from '../lead.js'
 import { mentioned, named } from '../names.js'
 import { asksPast, dated, followsPast, missingTime, namesPast } from '../back.js'
@@ -392,6 +392,9 @@ export function openByModel(talk: Talking): ByModel {
         code.push('what it wanted to send was refused, and it asked nothing: code answers')
         return await talk.inOwnWords(turn)
       }
+    } else if (!did() && reply.claimed && !acting && !maybe && !turn.spoken && isNote(heard)) {
+      // "Noted." to "keep in mind that Ben is away" claims nothing: there is nothing to send.
+      reply.text ||= SAID.okay[talk.tongue]
     } else if (!did() && (reply.claimed || acting || maybe) && !turn.spoken && !(turn.words && !acting && !maybe)) {
       // Nothing goes to an agent because the model did nothing with it: they are asked whether it is for that one.
       if (asked && !turn.question && !isOrder(heard) && !turnsAway(heard, talk.nameOf(asked.agent)) && othersNamed(heard, asked, talk.reader.agents()).every((one) => one.agent.id === asked.agent) && !turn.isRefused && !questionsIn(reply.text) && (readsAsAnswer(heard, '') === 'plain' || saysWhen(heard)) && answersIt(heard, asked) === true && !loudness(heard, asked) && !talk.isTwice(turn, asked.agent, heard)) {
@@ -507,7 +510,7 @@ export function openByModel(talk: Talking): ByModel {
         reply.text = rest
         if (!rest && !turn.words && (turn.clip || ((isQuestion(heard) || isForChief(heard)) && await isMeant()))) {
           code.push('and nothing is left of its answer: they hear what code knows of it')
-          reply.text = await talk.known(turn) ?? talk.unseen(heard).text
+          reply.text = isNote(heard) ? SAID.okay[talk.tongue] : await talk.known(turn) ?? talk.unseen(heard).text
         } else if (!rest && !turn.words) { turn.spoken = true; return await talk.listenOn(isAsking || undefined) }
       } else if (rest.length < reply.text.length) talk.put.add(asked.id)
     }

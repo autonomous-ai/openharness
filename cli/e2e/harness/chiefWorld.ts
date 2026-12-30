@@ -288,7 +288,15 @@ export class ChiefWorld {
   tell(words: string, pro = this.pro, gain = 1): string {
     this.backend.speech = words
     this.said = { at: Date.now(), heard: pro.heard.length }
-    return pro.speak(gain)
+    return pro.speak(gain, words.replace(/\P{L}/gu, '').length)
+  }
+  /** The light is held, and Chief says nothing of its own from here. It reaches Chief a moment later and ends the talk that is on: what is begun
+   *  before that would be cut by it. */
+  async quiets(pro = this.pro): Promise<void> {
+    const words = (): number => { try { return readFileSync(join(this.folderOn(this.desk), 'quiet.jsonl'), 'utf8').split('\n').length } catch { return 0 } }, before = words()
+    pro.setQuiet(true)
+    await until('quiet to reach Chief', () => words() > before || null, 10_000, 20)
+    await new Promise((done) => setTimeout(done, 200))
   }
   private said = { at: 0, heard: 0 }
   /** Nothing more is to come to what they said last. The light alone does not tell: before a last word that is made out late it listens
