@@ -21,13 +21,13 @@ const RESULTS: Record<Said, string> = {
   format: "This address didn't return an Anthropic Messages API response.",
   https: 'Use an HTTPS address.',
   unsaved: "Couldn't save. Try again.",
-  no_answer: 'Harness did not answer.',
+  no_answer: 'Harness didn’t respond.',
 }
 
 const STATES: Record<NonNullable<Shown['state']>, string> = {
   down: 'Model not responding',
   key: 'API key rejected',
-  waiting: 'Waiting for the API key to sync to this computer',
+  waiting: 'Waiting for your API key on this computer.',
 }
 
 type Said = Tested | 'unsaved' | 'no_answer'
@@ -224,7 +224,7 @@ function fill(screen: HTMLElement, page: Page, hands: (mind: Mind, sync: () => v
     element(
       'summary',
       'meta',
-      "Harness still handles speech and uses parts of your conversations, agent messages and choices to check what you meant and flag actions that can't be undone.",
+      "Harness still handles speech. Its servers use parts of your conversations, agent messages and choices to check what you meant and flag actions you can’t undo.",
     ),
   )
   const providers = element('ul', 'meta providers')
