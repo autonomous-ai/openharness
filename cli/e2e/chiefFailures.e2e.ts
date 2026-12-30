@@ -199,6 +199,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     const isSent = await wasSent(it)
     it.relay.isKeyRefused = false
     if (!isSent) {
+      // A tap on a Pro that shows no Chief has the model tried again, and begins no talk.
+      await it.pro.light(1)
       await hear(it)
       it.tell(YES)
     }
