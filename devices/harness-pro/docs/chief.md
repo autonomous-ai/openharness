@@ -182,6 +182,10 @@ biggest feature"). `brain/opening.ts`:
   for their coming back. That they type is not known: a minute with no prompt is taken for a pause. What is urgent, leave to
   run a command, a time they said and the first words go as before, and take the rest with them. What came up
   meanwhile is in the same opening.
+- Nothing of the agent they are talking with (part 5): the one they wrote to last, while they have been here since. Not its
+  questions, its leave to run a command, its news or what is urgent of it: they see it in its own window. Only a deadline it named
+  comes, once, at the last useful moment, and a time they said themselves. Leaving it is a prompt to another agent, going away, a
+  talk with Chief or its closing; what waited then comes at that pause. What Chief typed for them to an agent is no talk with it.
 - While the agent works on, its question stays on the list. A deadline the agent named can bring it up once even then.
   Chief gives fifteen minutes to act. If it first hears of the deadline with less time left, it waits half of what remains.
   Deadlines within fifteen minutes of the first go together in one sentence, with the earliest time named. Before speaking,
