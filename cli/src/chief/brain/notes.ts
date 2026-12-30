@@ -118,7 +118,7 @@ export async function openNotes({ book, log, now = () => Date.now() }: { book: B
   book.news('rules', (line) => hear(line as unknown as Said))
   hearAll()
 
-  const marks = (): PageMarks => { const { read, of } = book.page() ?? {}; return { ...(read && { read }), ...(of && { of }) } }
+  const marks = (): PageMarks => { const { read, of, told } = book.page() ?? {}; return { ...(read && { read }), ...(of && { of }), ...(told && { told }) } }
   const sections = (): Section[] => sectionsOf(book.page()?.text ?? '', now())
   const keyFor = ({ project }: Section): string => project.toLowerCase()
   let given: ReadonlyMap<string, readonly string[]> | undefined

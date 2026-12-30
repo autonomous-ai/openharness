@@ -507,6 +507,9 @@ Chief to devices:
   after “thanks”. A message counts as read even when Think rightly adds nothing. After each round the page carries these marks, in
   the same write as its words (`page.json`): of each agent the newest message Think was shown, never past a gap; and of each
   project the agents it is of. A page without them, from a computer of an older version, has taken in nothing.
+  It also carries, for each computer, up to when what the person said to Chief there was taken in: the time of the round, or
+  just before the first line of that computer's talk Think was not told yet. What they told Chief or decided after it, on any
+  computer, is not on the page: a question that the page would answer goes to the model, with the talk beside the page.
 - **Ideas** (`brain/ideas.ts`). Where nobody asked anything, the third mind thinks for itself: what is new and worth beginning (for those
   who use the product, for the person's own day, or as two things that are worth more together), and what has slipped through (they asked
   for it and never heard what came of it; it is broken and in nobody's hands; the same trouble for the third time; two agents at the same

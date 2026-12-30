@@ -1831,19 +1831,22 @@ describe('what the person told Chief', () => {
   it('is told in a round, and its mark moves once that round is taken', async () => {
     let said: Told | undefined = told('The demo has moved to Friday.')
     const had: number[] = []
-    const toldChief: ToldChief = { since: () => said, part: (one) => `WHAT THE PERSON TOLD CHIEF\n- "${one.lines[0]!.heard}"`, had: (one) => { had.push(one.upTo); said = undefined }, due: () => said !== undefined }
-    const { turn, asked } = open(kept({}), { toldChief })
+    const toldChief: ToldChief = { since: () => said, part: (one) => `WHAT THE PERSON TOLD CHIEF\n- "${one.lines[0]!.heard}"`, had: (one) => { had.push(one.upTo); said = undefined }, due: () => said !== undefined,
+      takenUpTo: () => ({ m1: '2026-12-30T08:00:01.000Z' }) }
+    const { turn, asked, notes } = open(kept({}), { toldChief })
     await turn(1)
     expect(asked).toHaveLength(1)
     expect(asked[0]).toContain('- "The demo has moved to Friday."')
     expect(had).toEqual([3])
+    // The page says how far it took in what they said to Chief (part 6).
+    expect(notes.marks().told).toEqual({ m1: '2026-12-30T08:00:01.000Z' })
     await turn(2)
     expect(asked).toHaveLength(1)
   })
   it('comes within a minute of the talk\'s end, with nothing else new', async () => {
     vi.useFakeTimers({ now: START })
     let said: Told | undefined
-    const toldChief: ToldChief = { since: () => said, part: () => 'WHAT THE PERSON TOLD CHIEF', had: () => { said = undefined }, due: () => said !== undefined }
+    const toldChief: ToldChief = { since: () => said, part: () => 'WHAT THE PERSON TOLD CHIEF', had: () => { said = undefined }, due: () => said !== undefined, takenUpTo: () => undefined }
     const { go, asked } = open(kept({}), { ...live, toldChief })
     await go(0)
     await vi.advanceTimersByTimeAsync(5 * MINUTE)
@@ -1854,7 +1857,7 @@ describe('what the person told Chief', () => {
   })
   it('is told again where the round gave no answer', async () => {
     const had: number[] = []
-    const toldChief: ToldChief = { since: () => told('The demo has moved to Friday.'), part: () => 'WHAT THE PERSON TOLD CHIEF', had: (one) => had.push(one.upTo), due: () => true }
+    const toldChief: ToldChief = { since: () => told('The demo has moved to Friday.'), part: () => 'WHAT THE PERSON TOLD CHIEF', had: (one) => had.push(one.upTo), due: () => true, takenUpTo: () => undefined }
     const { turn } = open(kept({}), { toldChief, answer: () => { throw new SessionFailed('timeout') } })
     await expect(turn(1)).rejects.toThrow()
     expect(had).toEqual([])

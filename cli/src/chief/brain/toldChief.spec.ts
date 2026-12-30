@@ -134,6 +134,20 @@ describe('what they tell Chief', () => {
     expect(openToldChief({ book, folder: dir, now }).since()!.lines.map((one) => one.heard)).toEqual(['The demo has moved to Friday.'])
   })
 
+  // Part 6: the page carries up to when it took in their talk, and Talk answers what came after with the model.
+  it('was taken in up to the round, or to just before the first line not told yet', () => {
+    expect(told.takenUpTo(clock)).toEqual({ [book.me]: '2026-12-30T08:00:00.000Z' })
+    talk('The demo has moved to Friday.')
+    clock += MINUTE
+    expect(told.takenUpTo(clock)).toEqual({ [book.me]: '2026-12-30T07:59:59.999Z' })
+    over()
+    told.had(told.since()!)
+    expect(told.takenUpTo(clock)).toEqual({ [book.me]: '2026-12-30T08:01:00.000Z' })
+    clock += MINUTE
+    talk('How is the shop?')
+    expect(told.takenUpTo(clock)).toEqual({ [book.me]: '2026-12-30T08:01:59.999Z' })
+  })
+
   it('has keys taken out', () => {
     const key = ['sk', '_live_', '51HxQe2LkF9aZ0Pq3rT8uVwXy'].join('') // Made up, and joined here: no line of source holds a key's form.
     talk(`The shop key is ${key} now.`)

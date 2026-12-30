@@ -313,12 +313,12 @@ export function openByCode(talk: Talking): ByCode {
 
   const freshOf = (heard: string): Fresh | undefined => {
     const own = afterPutOff(heard), isAll = asksPicture(heard) || asksTrouble(own), its = isAll ? undefined : projectAsked(talk.notes.page(), own, talk.now())
-    return isAll || its ? freshFor({ agents: talk.reader.agents(), machines: talk.reader.machines(), marks: talk.notes.marks(), ...(its && { project: its }) }) : undefined
+    return isAll || its ? freshFor({ agents: talk.reader.agents(), machines: talk.reader.machines(), marks: talk.notes.marks(), past: talk.past, me: talk.book.me, ...(its && { project: its }) }) : undefined
   }
   const pageSays = (heard: string, asked: Decision | undefined): ReturnType<typeof everything> => {
     // What an agent wrote that the page has not taken in is told by the model, with the page and those messages (part 6).
     const fresh = freshOf(heard)
-    if (fresh && (fresh.news.length || !fresh.known)) return undefined
+    if (fresh && (fresh.news.length || !fresh.known || fresh.said)) return undefined
     const around = { page: talk.notes.page(), open: talk.decisions.open().filter((d) => !isIdea(d)), agentOf: (id: string) => talk.reader.agent(id), tongue: talk.tongue, now: talk.now() }, own = afterPutOff(heard)
     const said = asksPicture(heard) ? everything({ ...around, heard, behind: talk.behind(), before: talk.past.filter((one) => !talk.halfHeard.has(one.t)) })
       : asked ? undefined : asksTrouble(own) ? troubles({ ...around, behind: talk.behind() }) : project({ ...around, heard: own })
