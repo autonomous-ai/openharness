@@ -16,6 +16,8 @@ const counted = (said: string): string => said
   .replace(new RegExp(`(?<=^| )(?:${TEENS.join('|')})(?= |$)`, 'g'), (word) => String(13 + TEENS.indexOf(word)))
   .replace(new RegExp(`(?<=^| )(${TENS.join('|')})(?: (${ONES.join('|')}))?(?= |$)`, 'g'), (_, tens: string, one?: string) => String(20 + 10 * TENS.indexOf(tens) + (one ? unit(one) : 0)))
   .replace(new RegExp(`(?<=^| )(?:(${ONES_VI.slice(1).join('|')}) mươi|mười)(?: (mốt|tư|lăm|${ONES_VI.join('|')}))?(?= |$)`, 'gu'), (_, tens?: string, one?: string) => String((tens ? unit(tens) * 10 : 10) + (one ? unit(one) : 0)))
+/** The words of [text], with what is a number in figures: "twenty minutes" and "20 minutes" are one. [is]: what a word is as a number, though it may be none ("năm", "a"). */
+export const figures = (text: string): Array<{ word: string; is?: number }> => counted(plain(text)).split(' ').filter(Boolean).map((word) => ({ word, is: number(word) }))
 const N = '(\\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)'
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
 const DAYS_VI = ['chủ nhật', 'thứ hai', 'thứ ba', 'thứ tư', 'thứ năm', 'thứ sáu', 'thứ bảy']
