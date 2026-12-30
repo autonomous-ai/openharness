@@ -116,6 +116,8 @@ const BARE_MS = 10 * 60_000
 const A_FEW_WORDS = 6
 /** This far under how loud they mostly are (toWhom.ts `nearer`), it is more often somebody else. */
 const FAR = -1.5
+/** From here on nobody can be sure that they are not. */
+const FARTHER = -1
 /** Where others are about, words that call nobody and answer nothing are taken from [SURELY] on, and less by [BETWEEN] where somebody else has spoken since
  *  Chief did. On 24 made-up half days (2026-12-31) half of the person's own got through, and four a day of others'. */
 const BETWEEN = 1.5
@@ -553,6 +555,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return isBare && turn.needsName === true && turn.asked !== undefined && questionsIn(turn.before) !== ''
       && Object.entries(stands).every(([its, is]) => is === undefined || its === 'asks' || (its === 'byName' && !isNo_))
   }
+  /** Chief has spoken to what may have been somebody else's: one line, with no word of theirs. One line alone proves nothing, as many are the
+   *  person's own; their number a day is about that of the times Chief spoke to others on made-up days: 35, 25 and 40 for 32, 25 and 43, and in a full run 37 for 32 (2026-12-31). */
+  const counts = (turn: Answering): void => {
+    if (!turn.isOthers || !talk.before || talk.before.at < turn.since) return
+    talk.log(`talk: spoke among others · ${turn.isOthers} · ${talk.before.byName ? 'cue' : isQuestion(turn.heard) ? 'answer' : 'other'}`)
+  }
   const isForUs = async (turn: Answering): Promise<boolean> => {
     if (turn.isByName || turn.isNamedLate) return true
     if (turn.isEcho) return false
@@ -567,6 +575,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // theirs, "how loud they mostly are" sank to the next desk's loudness, and nothing from there was far any more (2026-12-30).
     turn.isMeasure = turn.isNamed === true || ((turn.isFresh === true || turn.isAfterTouch === true) && voice > FAR) || (turn.isSure && known.length > 0 && voice >= 0)
     const isBetween = room.saidSince(Math.max(talk.before?.at ?? 0, touchedAt)), isMany = room.isOfMany()
+    const isOthers = (odds: number | undefined): Answering['isOthers'] => (!isMany ? undefined : voice <= FAR || (odds ?? 0) < 0 ? 'other' : odds === undefined || odds < SURELY || voice <= FARTHER ? 'unsure' : undefined)
+    // Without the judge its loudness alone tells.
+    turn.isOthers = isOthers(SURELY)
     /** By name, or the first words after a touch: nothing of the room is that, but where somebody else has spoken since. */
     // "Chief?" is all of it: nothing was taken off.
     const isNamed = turn.isNamed === true || callsChief(turn.heard, turn.whole) || /^(?:\S+ )?chief$/.test(plain(turn.heard))
@@ -657,6 +668,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     passed = undefined
     const odds = await judged
     if (turn.signal.aborted) return true
+    turn.isOthers = isOthers(odds)
     const isRooms = (isMaybe = false): false => { if (!isMaybe) notesOther(turn.heard); passed = { heard: turn.heard, at: talk.now(), isMaybe, isAgainst: odds !== undefined && odds <= AGAINST }; return false }
     // No verdict in time, which is every third on a bad evening: in the middle of a talk they get an answer, as silence says that Chief is gone.
     // Between talks, while others talk, silence for what code can't tell either. In a room of many nothing goes on it.
@@ -850,6 +862,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         const text = aloud(turn.runs.at(-1)?.out ?? '').said || 'nothing that is to be heard'
         talk.trace({ id: turn.step, title: turn.signal.aborted ? `Cut off while answering: ${heard}` : `Answered: ${text}`, ms: talk.now() - turn.since, runs: turn.runs, ...(turn.code.length && { code: turn.code }) })
       }
+      if (!turn.signal.aborted) counts(turn)
       // They heard the first of it: the next turn knows.
       const partly = !turn.spoken && turn.clip && !turn.isWithNext ? talk.exchange(turn, turn.clip.text) : undefined, isGoing = !!turn.underway, isUntold = !turn.spoken
       if (partly && !isGoing) talk.keep(partly, true)
