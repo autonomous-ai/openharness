@@ -145,6 +145,22 @@ describe('"Is it ready?" with nobody named', () => {
   })
 })
 
+describe('"Which one?" to an order for one of two that are called the same', () => {
+  beforeEach(() => { for (const at of ['shop', 'bakery']) reader.add('web', { id: `web-${at}-0000`, folder: `/w/${at}` }) })
+  it.each(['How is the bakery?', 'How is the web in the bakery?', 'What is the bakery one?', 'Is it the bakery?', 'Web bakery sao rồi?', 'Bakery xong chưa?'])('"%s" is no answer to it: the order goes to nobody', async (words) => {
+    await taps()
+    expect(await say('tell web to stop')).toBe('Which one, web in shop or web in bakery?')
+    await say(words)
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['the bakery one', 'The bakery one?', 'bakery'])('"%s" is', async (words) => {
+    await taps()
+    await say('tell web to stop')
+    await say(words)
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual(['web-bakery-0000'])
+  })
+})
+
 describe('whose work it is', () => {
   const NOW = Date.parse('2026-12-30T10:00:00.000Z'), ago = (minutes: number): string => new Date(NOW - minutes * MINUTE).toISOString()
   const team = (...of: Array<[string, number, ChiefAgent['state']?]>): ChiefAgent[] => of.map(([id, minutes, state = 'working']) => ({ id, state, personAt: Number.isFinite(minutes) ? ago(minutes) : '' }) as ChiefAgent)

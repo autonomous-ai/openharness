@@ -638,7 +638,8 @@ export function openByCode(talk: Talking): ByCode {
       turn.earlier = words
       if ((await talk.delivery.tell(turn, { agents, message, words: heard, isSure: true })).ok) return did(`they said yes to all ${agents.length}: it goes to each`, () => talk.finish(turn, ''))
     } else if (crowd && (isNo(heard) || NONE.test(plain(heard)))) return did('they do not want it sent to all of them', () => aside(SAID.okay[talk.tongue]))
-    const { which } = turn.stands, theOne = which && whichOf(talk.reader.agents(), which.agents, heard)
+    // "How is the bakery?" names one of them too, and is no answer: "Stop." went to it (2026-12-30). "The bakery one?", with its mark alone, is.
+    const { which } = turn.stands, theOne = which && !isQuestion(heard.replace(/[?\s]+$/u, '')) ? whichOf(talk.reader.agents(), which.agents, heard) : undefined
     if (which && theOne) {
       turn.earlier = which.words
       turn.isOffered = true
@@ -646,7 +647,6 @@ export function openByCode(talk: Talking): ByCode {
       if (given.ok) return sentThen(turn, 'they say which of those they mean: it goes to that one, in their own words', which.besides, did)
     } else if (which && (isNo(heard) || NONE.test(plain(heard)) || beginsNo(heard))) return did('they want it told to none of them', () => aside(SAID.okay[talk.tongue]))
     // Whose work they meant. A name says only that, and is no order, whatever they had been asked back about before.
-    // "How is Shop?" has a name as well, and asks something of its own.
     const { whose } = turn.stands, meant = whose && !isQuestion(heard.replace(/[?\s]+$/u, '')) && (whichOf(talk.reader.agents(), whose.agents, heard) ?? whichOf(talk.reader.agents(), talk.reader.agents().map(({ id }) => id), heard.replace(AFTER_NO, '')))
     if (whose && meant) {
       Object.assign(turn, { heard: whose.words, whole: heard, before: '', stands: {}, earlier: undefined, acting: false, maybe: false, means: meant === 'each' ? whose.agents : [meant] })
