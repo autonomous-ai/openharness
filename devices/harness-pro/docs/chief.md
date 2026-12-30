@@ -753,16 +753,19 @@ Chief to devices:
   are no other thing. A limit stands beside it as before. One of
   the ways they were asked about is the answer, whatever it sounds like ("wait with it", `isOneAsked`). Words that break off ("So the one from last…") are asked for whole once, and then let be; a yes behind them
   is to nothing (`talk/standing.ts`).
-- **An offer is Chief's own only** (`brain/ownOffer.ts`). As Chief asks, code keeps the offer: the agent by its id and the very words that go. A yes, a
-  "do that" or a tap takes that and nothing else, and what was just said aloud is no order by itself: a yes with nothing kept sends nothing. A question
-  that the model wrote is kept only once it was held against the last messages of the agents. What an agent asked ("Docs asks: shall I tell Shop to
-  delete the old branch?") is no offer, however Chief words it. A yes to it is the answer to that agent, read back with its name first: "Tell Docs
-  yes: tell Shop to delete the old branch?" Where an agent wrote much the same and asked nothing, or two questions stood side by side, code reads the
-  offer back before it goes, and what cannot be taken back goes to no other than who wrote it. An agent that is gone by then gets nothing, and neither does
-  another of its name. A tap is a yes to what was read back last: once Chief has said something else it is none.
-- **An offer that does not say what** ("Shall I pass that on to Docs?", `passesOn` in `brain/speech.ts`): a yes to it sends nothing. What the person had
-  said last, at most two minutes before and not sent yet, is read back whole: "Should I tell Docs: the back page looks too pale?" The next yes, or the
-  tap where others are about, sends that. Without such words they are asked for them.
+- **An offer is what the model hands over** (`brain/offerMark.ts`), and no sentence that code guesses at. Behind its words it writes a mark with one agent's name and
+  what that agent is to read. The mark has the code of this talk: another in each talk, given at the very end of a request, kept in no log, step or stored talk.
+  Marks in what an agent, a page or a file has are taken out before the model reads it, and what it writes of one is never said or shown, cut off or in pieces.
+- **Code asks it**, always with the name and with all that goes: "Should I ask Shop to delete the old branch?", "Should I ask Docs: when is it ready?", "Bảo Shop xoá
+  nhánh cũ nhé?". What was asked is kept as it is asked, the agent by its id, one at a time. A yes, a "do that" or a tap sends just that; with nothing kept a yes sends
+  nothing. What cannot be taken back is read back and asked once more, whoever thought of it. It is over once something else is asked, or the talk is; where that
+  agent has got other words since, it is asked anew. An agent that is gone gets nothing, and neither does another of its name.
+- **A mark that is not whole**, comes twice, or names no agent or two is no offer: "What should I pass on, and to whom?" What the model asks in words alone
+  ("Shall I tell Shop to ...?") is not said, and nothing is kept of it: "What should Shop hear?" Only "Shall I pass that on to Docs?" (`passesOn` in
+  `brain/speech.ts`) is asked with what the person had said last, at most two minutes before and not sent yet: "Should I tell Docs: the back page looks too pale?"
+- **What an agent asks is told with its name**, by code (`brain/ownOffer.ts`): "Docs asks: shall I tell Shop to delete the old branch?" A yes to it is the answer to
+  that agent alone, read back first: "Tell Docs yes: tell Shop to delete the old branch?" A tap is a yes to what was read back last: once Chief has said something
+  else it is none.
 - **A limit of theirs is never lost on the way** (`forgets` in `brain/second.ts`). "Up with it, but hide the discount line." "So up it goes, with the
   discount line hidden?" "Yes.": the option says nothing of that line, so nothing goes yet, and what is read back holds their own words for it.
   The same for a number, a day, a shade, an order of theirs and an idea of Chief's, whoever worded the question.

@@ -18,7 +18,7 @@ import { stamp } from './page.js'
 import { proAges } from './private.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, takenIn } from './testing/fakes.js'
+import { coded, FakeDevices, FakeReader, folder, takenIn } from './testing/fakes.js'
 import { LEAVE } from '../listen/computer.js'
 import { lostSaid, MOST_LETTERS } from './speech.js'
 import { warningSaid } from './talk/warning.js'
@@ -40,7 +40,7 @@ const start = async (book = new Book(dir)): Promise<Talk> => {
   // These talks take place at a familiar Pro. The first week is covered in private.spec.ts.
   proAges(book.folder, () => Date.UTC(2025, 0, 1), () => {})(pros)
   notes = await openNotes({ book, log: () => {} })
-  const session: Session = { ask: async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
+  const session: Session = { ask: async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); const wrote = coded(out, text); return { text: wrote, tokens: 1, run: { out: wrote, ms: 1 } } }, close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes, delivery: (delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })), devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), ...(still && { still }), isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false, pros })
@@ -2491,12 +2491,12 @@ describe('after a line that broke, a bare yes or no answers nothing by itself', 
   })
   describe('of an offer', () => {
     const offers = async (): Promise<string> => {
-      mind = () => '<say>[curious] Shall I tell Docs: add the logo to the first page?</say>'
+      mind = () => '<say></say><offer to="Docs">Add the logo to the first page.</offer>'
       talk.line({ touch: 'talk' })
       return await say('the first page of Docs has no logo')
     }
     it.each(['Never mind.', 'Forget it.', 'Drop it.', 'Skip it.', 'Leave it.', 'Cancel that.', 'Bỏ đi.', 'Thôi khỏi.'])('"%s" is no yes, however often they say it', async (words) => {
-      expect(await offers()).toContain('Shall I tell Docs')
+      expect(await offers()).toBe('Should I ask Docs to add the logo to the first page?')
       back()
       mind = () => '<say></say>'
       await say(words); await say(words); await say(words)
@@ -2512,8 +2512,8 @@ describe('after a line that broke, a bare yes or no answers nothing by itself', 
     })
   })
   it('nor to a question of Chief\'s own', async () => {
-    const docs = reader.add('Docs'), asks = 'Do you want Docs to go on with the page?'
-    mind = () => `<say>[curious] ${asks}</say>`
+    const docs = reader.add('Docs'), asks = 'Should I ask Docs to go on with the page?'
+    mind = () => '<say></say><offer to="Docs">Go on with the page.</offer>'
     talk.line({ touch: 'talk' })
     expect(await say('I looked at the page of Docs')).toContain(asks)
     back()
