@@ -80,6 +80,7 @@ export function openStandsOn(talk: Talking): StandsOn {
       talk.begun.times++
       return
     }
+    if (one.many && one.on === talk.book.me) talk.wasOfMany(at)
     // The end of an older one, at another computer, may be heard of late.
     if (one.over && at > Math.max(overAt, talk.endedAt)) { overAt = at; talk.begun.shutAt = one.by === 'tap' ? at : 0 }
     const asks = one.stands?.asks ?? one.table

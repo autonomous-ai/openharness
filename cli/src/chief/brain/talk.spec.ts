@@ -1471,7 +1471,8 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
       expect(devices.pieces, words).toEqual([])
       expect(devices.missed, words).toBe(missed + 1)
     }
-    // A question that nothing marks as the room's is for the one who has just answered.
+    // Their own is heard after a touch: with no word from the judge nothing else tells it from the room's.
+    talk.line({ touch: 'talk' })
     mind = after(8_000, () => 'I only follow your agents, so I do not know.')
     hear('did the bank call back?')
     await pass(9_000)

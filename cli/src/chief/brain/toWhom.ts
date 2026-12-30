@@ -7,6 +7,7 @@
  * Pro had heard in an office, whom each was for known, 4 of 53 of theirs were lost and 5 of 39 of the room's answered, where all of those
  * had been.
  */
+import { content } from './heard.js'
 import type { LookAccess } from './reason.js'
 import { oddsOf } from './reason.js'
 import { prompt } from './prompts.js'
@@ -17,18 +18,23 @@ export interface Overheard {
   past: ReadonlyArray<{ heard: string; said: string }>
   /** What Chief said last, and how long ago it began to. */
   before?: { text: string; ago: number }
+  /** What other people in the room said in the last minute, the newest last. "Why is that?", to a colleague, was one to Chief without it. */
+  room?: readonly string[]
 }
 
 /** Nobody waits longer for a word: they get an answer then, or none, as code thinks. */
 const WHOM_MS = 2_500
 const PAST = 2
 
+/** Only beside what others said: told always, it made the judge a worse one where nobody else speaks (whomScore.ts, 2026-12-30). */
+const TWO_TALKS = "So two talks go on side by side: theirs, and the one with Chief. Tell by the meaning which of the two the words heard now go on with. What speaks of the same thing as Chief's last words is for Chief, however lively the room is."
 /** The log of the odds that it was for Chief: over 0, it more likely was. Undefined: the model told nothing. */
 export async function toWhom(asked: Overheard, access: LookAccess, signal: AbortSignal): Promise<number | undefined> {
   const { before, past, heard } = asked, isLast = before !== undefined && past.at(-1)?.said === before.text
   const lines = past.slice(-PAST - 1).flatMap((one, i, all) => [one.heard && `They: ${one.heard}`, one.said && !(isLast && i === all.length - 1) && `Chief: ${one.said}`]).filter(Boolean)
   const last = before && `Chief spoke last, ${Math.round(before.ago / 1000)} seconds ago: "${before.text}"\n${before.text.trim().endsWith('?') ? 'It asked them that, and waits for an answer.' : 'It asked them nothing.'}`
-  const text = [lines.length ? `Before:\n${lines.join('\n')}` : '', last, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
+  const others = asked.room?.length ? `\nOther people in the room said in the last minute:\n${asked.room.map((one) => `Somebody: ${one}`).join('\n')}\n${TWO_TALKS}` : ''
+  const text = [lines.length ? `Before:\n${lines.join('\n')}` : '', last, others, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
   return await oddsOf({ system: prompt('whom'), text, access, of: 'chief', against: 'room', timeoutMs: WHOM_MS, signal }).catch(() => undefined)
 }
 
@@ -41,7 +47,27 @@ const LEAST = -1.5
 const ROOM_MS = 10 * 60_000
 /** And that another Chief stands in it for a working day, as desks stay where they are. */
 const DESKS_MS = 8 * 60 * 60_000
+/** And that others work there for a long weekend: their first two sentences of a day were taken for the person's, and what they agreed on among
+ *  themselves went (2026-12-30). */
+const MANY_MS = 4 * 24 * 60 * 60_000
+/** What others said lately, as the judge is told it. */
+const TOLD_MS = 60_000, TOLD = 4
 export interface Room {
+  /** [words] were taken for somebody else's. */
+  others(words: string): void
+  /** Those that [are] were the person's after all. */
+  theirs(are: (words: string) => boolean): void
+  /** What others said in the last minute, in a room of many. */
+  said(): string[]
+  /** Somebody else has spoken since [at]. */
+  saidSince(at: number): boolean
+  /** Somebody else has spoken in the last ten minutes, in a room of many. */
+  isLively(): boolean
+  /** Others work here, too: heard twice within a working day, in the last four days. One sentence may be the person's own, taken wrongly, and "Good." or "Thanks." is
+   *  theirs to Chief: alone in their room nothing changes for them. */
+  isOfMany(): boolean
+  /** So it was [at] that time, as the book says of a talk before this Chief began. */
+  wasOfMany(at: number): void
   /** Words were heard, and are the room's by [odds] of the same kind as the model's: under 0, more likely so. */
   heard(odds: number): void
   /** Another Chief was: its person speaks to it here as well, so this is no home. */
@@ -57,11 +83,27 @@ export interface Room {
 }
 export function openRoom(now: () => number): Room {
   let theirs: Array<{ at: number; of: number }> = [], chiefAt = -Infinity
+  let said: Array<{ at: number; words: string }> = [], manyAt = -Infinity, manyBefore = -Infinity
   const hasChief = (): boolean => now() - chiefAt < DESKS_MS
+  const within = (ms: number): typeof said => said.filter(({ at }) => now() - at < ms), isOfMany = (): boolean => now() - manyAt < MANY_MS
+  const areMany = (): boolean => within(DESKS_MS).filter(({ words }) => content(words).length > 0).length > 1
   const lately = (): typeof theirs => theirs = theirs.filter(({ at }) => now() - at < ROOM_MS)
   return {
     heard(odds) { theirs.push({ at: now(), of: 1 / (1 + Math.exp(odds)) }) },
     heardChief() { chiefAt = now() },
+    others(words) {
+      said = [...within(DESKS_MS), { at: now(), words }].slice(-20)
+      if (areMany()) manyAt = now()
+    },
+    theirs(are) {
+      said = said.filter(({ words }) => !are(words))
+      if (!areMany()) manyAt = manyBefore
+    },
+    wasOfMany(at) { manyBefore = Math.max(manyBefore, at); manyAt = Math.max(manyAt, at) },
+    said: () => isOfMany() ? within(TOLD_MS).slice(-TOLD).map(({ words }) => words) : [],
+    saidSince: (since) => said.some(({ at }) => at > since),
+    isLively: () => isOfMany() && within(ROOM_MS).length > 0,
+    isOfMany,
     forget() { theirs.pop() },
     lean: () => Math.max(LEAST, Math.min(hasChief() ? 0 : QUIET, QUIET - EACH * lately().reduce((sum, { of }) => sum + of, 0))),
     hasOthers: () => hasChief() || lately().some(({ of }) => of > 1 / 2),

@@ -32,7 +32,7 @@ import { isBusy, isNear, newsAndSaid, openingSaid, openOpening, quietOverSaid, r
 import { wantsTopic } from './picking.js'
 import { holdLooks } from './reason.js'
 import { openReports, reportSaid, type Report } from './report.js'
-import { forWhom, isCall, isChiefs, withoutChiefs } from './room.js'
+import { callsSomebody, forWhom, isCall, isChiefs, withoutChiefs } from './room.js'
 import { SessionFailed } from './session.js'
 import { aloud, asksWhole, leaveSaid, MOST_LETTERS, questionsIn, SAID } from './speech.js'
 import { untraced } from './steps.js'
@@ -194,7 +194,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (!goesOn && (talk.before || talk.table)) {
       const d = talk.onTable()
       talk.forget(d && { id: d.id, at: talk.now() })
-      try { talk.lastAt = talk.book.write('talk', { t: iso(talk.now()), heard: '', said: '', over: true, ...(how === 'touch' && { by: 'tap' }), ...(d && { table: d.id }) }, talk.lastAt).w } catch (error) { talk.log(`talk: its end was not kept: ${errorKind(error)}`) }
+      try { talk.lastAt = talk.book.write('talk', { t: iso(talk.now()), heard: '', said: '', over: true, ...(how === 'touch' && { by: 'tap' }), ...(talk.talking && room.isOfMany() && room.saidSince(talk.talking.at) && { many: true }), ...(d && { table: d.id }) }, talk.lastAt).w } catch (error) { talk.log(`talk: its end was not kept: ${errorKind(error)}`) }
     }
     if (talk.talking) talk.write({ id: talk.talking.step, ended: talk.talking.isLater && how === 'goodbye' ? 'later' : how, ms: talk.now() - talk.talking.at, ...(code.length && { code }) })
     talk.talking = undefined
@@ -376,16 +376,25 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** And these came from much farther away than theirs mostly do. */
   let wasFar = false
   /** They have touched the Pro, and said nothing since. */
-  let isTouched = false
+  let isTouched = false, touchedAt = 0
   /** The same thing said again, in the same words or nearly. */
   const isSame = (a: string, b: string): boolean => { const [few, many] = [content(a), content(b)].sort((x, y) => x.length - y.length) as [string[], string[]]; return few.length > 0 && few.length * 2 >= many.length && few.every((word) => many.includes(word)) }
   /** What they said in this talk. */
   const saidHere = (): Exchange[] => talk.past.filter((one) => Date.parse(one.t) >= (talk.talking?.at ?? 0))
+  const isWordForWord = (a: string, b: string): boolean => plain(a) === plain(b)
+  /** They say again what had got silence: also "No, to the right.", none of whose words is one of its own. Not what only agrees. */
+  const isSaidAgain = (heard: string): boolean => passed !== undefined && talk.now() - passed.at < AGAIN_MS && (isSame(heard, passed.heard) || (isWordForWord(heard, passed.heard) && heard.trim().split(/\s+/).length > 2 && (isQuestion(heard) || !isYes(yesOrNoIn(heard) ?? ''))))
+  /** Something in what they said was in nothing that Chief had asked or told, and is no agent's name. */
+  const hasNew = ({ heard, before, asked }: Answering): boolean => {
+    const spoken = content([before, asked?.question, asked?.spoken, asked?.topic, ...asked?.options ?? [], ...talk.reader.agents().map((one) => one.name)].filter(Boolean).join(' '))
+    return content(heard).some((word) => !spoken.includes(word))
+  }
   talk.oddsOf = (turn) => {
-    const { before } = talk
-    return turn.odds ??= talk.whom({ heard: turn.whole ?? turn.heard, past: saidHere(), ...(before && { before: { text: before.text, ago: talk.now() - before.at } }) }, turn.signal)
+    const { before } = talk, others = room.said().filter((one) => !isSame(turn.heard, one) && !isWordForWord(turn.heard, one))
+    return turn.odds ??= talk.whom({ heard: turn.whole ?? turn.heard, past: saidHere(), ...(others.length && { room: others }), ...(before && { before: { text: before.text, ago: talk.now() - before.at } }) }, turn.signal)
   }
   talk.isCrowded = () => room.lean() <= 0
+  talk.wasOfMany = room.wasOfMany
   const isForUs = async (turn: Answering): Promise<boolean> => {
     if ((callsChief(turn.heard, turn.whole) || /(?:^| )chief(?= |$)/.test(plain(turn.heard))) && turn.isSure && turn.forRoom === undefined && !turn.isCall) turn.isMine = true
     if (talk.isOut()) return true
@@ -398,51 +407,79 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // Their own agent by its name, or the first after a touch, or one that came from as near as theirs do. Learned from whatever was taken for
     // theirs, "how loud they mostly are" sank to the next desk's loudness, and nothing from there was far any more (2026-12-30).
     turn.isMeasure = turn.isNamed === true || ((turn.isFresh === true || turn.isAfterTouch === true) && voice > FAR) || (turn.isSure && known.length > 0 && voice >= 0)
+    const isBetween = room.saidSince(Math.max(talk.before?.at ?? 0, touchedAt)), isMany = room.isOfMany()
+    /** By name, or the first words after a touch: nothing of the room is that, but where somebody else has spoken since. */
+    const isNamed = turn.isNamed === true || callsChief(turn.heard, turn.whole), isTold = isNamed || ((turn.isFresh === true || turn.isAfterTouch === true) && !isBetween)
     /** "Yeah", at the next table, right after "Open it to everyone tonight?": what they would send is said back first, as soon as anybody else
      *  was heard here lately. So is, in a full office, the first of somebody new, whose voice nothing tells from the others yet. What they say
      *  to that is theirs from wherever they stand: who is farther away themselves would be asked for ever. But a yes that does not say what it
      *  is to is not, from there: "Not yet." and "Yes.", both to the other Chief, were one order (2026-12-30). And so is a bare yes or no after
-     *  somebody else has asked something: it is to whoever asked last. */
-    const doubtsWhose = (): void => {
+     *  somebody else has asked something: it is to whoever asked last.
+     *
+     *  In a room of many no loudness tells the one beside the desk from them, nor what they say to a colleague
+     *  (measured on made-up days, 2026-12-30). So whatever would go is said back while others are about; and all day what comes from far away, or
+     *  has something in it that Chief had not spoken of: "Yes, until six." A yes to that is one that says no more, with nobody in between. */
+    const doubtsWhose = (isUnjudged = false): void => {
       const isToThem = askedAfter !== undefined && askedAfter === talk.before && isYesOrNo(turn.heard), isFar = known.length > 0 && voice <= FAR
       // It was asked back: a doubt of a question, for which nothing is sent, says nothing of what comes after that.
       const { offer, crowd, again, later, leaves } = turn.stands, isBack = turn.put?.how === 'back' || [offer, crowd, again, later, leaves].some((one) => one !== undefined)
       const others = room.hasOthers(), isEnough = isDoubted && isBack && !(isFar && others && isYes(yesOrNoIn(turn.heard) ?? '') && !shares(turn.heard, turn.before))
+        && !(isMany && (isBetween || (!isYesOrNo(turn.heard) && !shares(turn.heard, turn.before))))
+      const isNew = isMany && !turn.isNamed && !isYesOrNo(turn.heard) && hasNew(turn)
       // Nobody else was heard yet, and what Chief asked back came from far away as this does: it may have been the first of somebody else.
       const isPair = isBack && wasFar
-      isDoubted = isToThem || (turn.loud !== undefined && (known.length ? isFar && (others || isPair) : room.lean() <= 0) && !isEnough)
+      isDoubted = isToThem || isUnjudged || isNew || (isMany && !isEnough && (isFar || (room.isLively() && !turn.isNamed))) || (turn.loud !== undefined && (known.length ? isFar && (others || isPair) : room.lean() <= 0) && !isEnough)
       wasFar = isFar
       // With nothing known, what they say to that is the first to learn from.
       if (!isDoubted) return void (turn.isMeasure ||= isEnough && !known.length)
       Object.assign(turn, { unsure: turn.heard.split(/\s+/), isWhose: true, isMeasure: turn.isNamed === true || (turn.isMeasure === true && !known.length) })
-      turn.code.push(`${isToThem ? 'somebody else has just asked something, and that may be the answer to them' : known.length ? 'they were heard from much farther away than they mostly are, and that may be somebody else' : 'their voice is not known yet, in a full office'}: what that would send is asked first`)
+      turn.code.push(`${isToThem ? 'somebody else has just asked something, and that may be the answer to them' : isNew ? 'something in it Chief had not spoken of, and others are about' : isMany && !isFar ? 'others were heard here just now' : known.length ? 'they were heard from much farther away than they mostly are, and that may be somebody else' : 'their voice is not known yet, in a full office'}: what that would send is asked first`)
     }
-    if (isTheirs) return true
+    if (isTheirs) {
+      if (!turn.isChiefs) room.others(turn.heard)
+      return true
+    }
     // But what makes it sure may be that nobody else was heard, or that they have just tapped: from much farther away it is somebody else's
     // first, as who tapped stands at the Pro.
     const isAcross = voice <= FAR
     // Nor is it sure where somebody else has asked something since, and theirs begins with a yes or a no to it: "Yes, I am coming." has nothing of
     // what Chief had asked. A bare one is asked back.
-    const isToThem = askedAfter !== undefined && askedAfter === talk.before && yesOrNoIn(turn.heard) !== undefined && !isYesOrNo(turn.heard)
+    const isToThem = askedAfter !== undefined && askedAfter === talk.before && yesOrNoIn(turn.heard) !== undefined && !isYesOrNo(turn.heard) && !isQuestion(turn.heard)
       && ![turn.before, turn.asked?.question, ...turn.asked?.options ?? []].some((words) => words && shares(turn.heard, words))
-    if (turn.isSure && !isToThem && !(isAcross && (turn.isHome || turn.isFresh) && !turn.isNamed)) { doubtsWhose(); return true }
-    const wasPassed = !isToThem && passed && talk.now() - passed.at < AGAIN_MS && isSame(turn.heard, passed.heard)
-    passed = undefined
+    // What code knows how to answer is asked of a colleague as well: "What is next?" In a room of many the judge tells of all but a yes or a no to
+    // Chief's question that nobody else has spoken before.
+    const isToJudge = isMany && !isTold && (room.said().length > 0 || !(isYesOrNo(turn.heard) && turn.before.endsWith('?')))
+    if (isToJudge && turn.isSure) turn.isLikely = true
+    // "I deleted it, Mum, the photo's gone" was put into Chief's question, and a yes to that sent it (2026-12-30).
+    const isToAnother = !isNamed && turn.before.endsWith('?') && callsSomebody(turn.heard, talk.reader.agents())
+    if (!isToJudge && !isToAnother && turn.isSure && !isToThem && !(isAcross && (turn.isHome || turn.isFresh) && !turn.isNamed)) { doubtsWhose(); return true }
+    const wasPassed = !isToThem && isSaidAgain(turn.heard), isAsWas = (one: string): boolean => isSame(turn.heard, one) || isWordForWord(turn.heard, one)
     // They say again what had got silence, and nobody else is there: it was theirs the first time too. Another Chief says its question again as well,
     // and what answers a question has its words in it: "Yes, I am coming."
     if (wasPassed && room.lean() > 0 && !isAcross) {
       room.forget()
+      room.theirs(isAsWas)
+      passed = undefined
       if (turn.isDoubt) turn.forRoom = turn.isDoubt = undefined
       turn.isMine = true
       return true
     }
-    const here = saidHere(), odds = await talk.oddsOf(turn)
-    if (odds === undefined || turn.signal.aborted) return true
+    const here = saidHere(), judged = talk.oddsOf(turn)
+    passed = undefined
+    const odds = await judged
+    if (turn.signal.aborted) return true
+    const isRooms = (): false => { room.others(turn.heard); passed = { heard: turn.heard, at: talk.now() }; return false }
+    // No verdict in time: while others talk, silence for what code can't tell either. In a room of many nothing goes on it.
+    if (odds === undefined) {
+      if (room.said().length && !isTold && !wasPassed && !turn.isSure) return isRooms()
+      if (isMany || isToAnother) doubtsWhose(true)
+      return true
+    }
     // What code saw in it speaks for Chief, and more so where it reads as an answer or a known ask, is the first after Chief began or was
     // stopped by a touch, comes right after it sent something, or is said for the second time. The first are mostly theirs, but for "Are you
     // coming for lunch?", to a colleague, as Chief has just asked for a minute; and what answers that colleague reads as an answer too.
     const isFirst = !isAcross && !turn.isOfRoom && (!here.some((one) => one.heard !== '') || here.at(-1)?.sent?.length || turn.isAfterStop)
-    const seen = (isToThem ? 0 : (turn.isOurs ? 1 : 0) + (turn.isLikely ? 2 : 0) + (isFirst ? 2 : 0)) + (wasPassed ? 3 : 0)
+    const seen = (isToThem || isToAnother ? 0 : (turn.isOurs ? 1 : 0) + (turn.isLikely ? 2 : 0) + (isFirst ? 2 : 0)) + (wasPassed ? 3 : 0)
     // Where nobody else is, a near voice says who speaks and not to whom: "are we going for lunch?" to a colleague is as loud.
     const lean = room.lean(), near = lean > 0 ? Math.min(0, voice) : voice, sure = odds + seen + near + lean
     room.heard(odds + voice)
@@ -451,9 +488,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // Where code was in doubt for want of any sign, this is one.
     if (sure >= 0 && turn.isDoubt) turn.forRoom = turn.isDoubt = undefined
     if (sure >= 0 && odds >= 0) turn.isMine = true
-    if (sure < 0) passed = { heard: turn.heard, at: talk.now() }
-    else doubtsWhose()
-    return sure >= 0
+    if (sure < 0) return isRooms()
+    if (wasPassed) room.theirs(isAsWas)
+    doubtsWhose()
+    return true
   }
 
   const afterWhat = (): 'question' | undefined => talk.recent()?.text.endsWith('?') ? 'question' : undefined
@@ -893,6 +931,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         talk.trace({ kind: 'touch', title: 'Shut the microphone', code: ['what they said until then is answered, and it opens again only for what Chief asks'] })
       } else if ('touch' in line) {
         isTouched = true
+        touchedAt = talk.now()
         cut()
         if (talk.talking) talk.talking.isShut = undefined
         if (line.touch === 'next') go(touched(line.decision))

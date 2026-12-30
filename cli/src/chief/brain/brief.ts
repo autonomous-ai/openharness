@@ -76,6 +76,8 @@ export interface Exchange {
   /** The talk ended here: nothing it asked is before them any more, on no computer. No exchange of its own; [table] is the
    *  decision it had asked last. */
   over?: true
+  /** And others spoke in it, beside this computer's Pro: that they did, and no word of theirs. */
+  many?: true
   /** And they had tapped it shut. */
   by?: 'tap'
   /** What came of words that an agent did not have yet when they were sent, by their id: no exchange of its own. */

@@ -16,7 +16,7 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, van: ChiefAgent, note: Decision
 /** What the model does with their words, and says. */
 let mind: (heard: string) => string | Promise<string>
-let asked: string[], voices: number, isWriting: boolean
+let asked: string[], voices: number, isWriting: boolean, odds: number | undefined
 
 beforeEach(async () => {
   const book = new Book(folder())
@@ -28,6 +28,7 @@ beforeEach(async () => {
   asked = []
   voices = 0
   isWriting = false
+  odds = undefined
   mind = () => '<say>[calm] I see.</say>'
   const session: Session = {
     ask: async (text, options) => {
@@ -40,7 +41,7 @@ beforeEach(async () => {
     },
     close: async () => {},
   }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {} })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, whom: async () => odds })
   note = decisions.add({
     kind: 'other', agent: van.id, message: reader.write(van, 'agent', 'The gate is stuck, and the painters come at nine. I can paste them a note. Should I?').n, question: 'Paste the painters a note about the gate?', options: ["I'll paste it to the painters", 'No, leave it'],
     facts: ['They come at nine'], spoken: 'The gate is stuck, and the painters come at nine. Paste them a note about it?', pick: 0, why: 'They would stand outside.', topic: 'Gate note', yes: 0, no: 1,
@@ -112,8 +113,10 @@ it('a call beside the Pro, in another language than they talk to Chief in, is no
   for (const words of [call, 'Đúng rồi.', 'Dạ, vâng.', call, 'Ừ.']) expect(await say(words), words).toBe('')
   expect(asked).toHaveLength(from)
   expect(devices.sends).toEqual([])
-  // It is still before them, and what they say to Chief itself is heard as before.
-  await say('yes, paste it')
+  // It is still before them, and what they say to Chief itself is heard as before: said back once, as somebody else has just been on.
+  odds = 3
+  expect(await say('yes, paste it')).toMatch(/\?$/)
+  await say('yes')
   expect(devices.sends).toHaveLength(1)
 })
 
@@ -140,7 +143,9 @@ it('and where the model says nothing to it, it was a call: so is each "right" of
   for (const words of ['Đúng rồi.', 'Ừ.', LONG, 'Dạ, vâng.']) expect(await say(words), words).toBe('')
   expect([asked.length, devices.clips.length, devices.sends]).toEqual([from + 1, clips, []])
   // The talk is in its own language still.
-  await say('yes, paste it')
+  odds = 3
+  expect(await say('yes, paste it')).toMatch(/\?$/)
+  await say('yes')
   expect(devices.sends).toHaveLength(1)
 })
 
