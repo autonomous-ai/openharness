@@ -539,6 +539,10 @@ Chief to devices:
 - **A new version**, in a test build (`-dev`), says once that it runs, as soon as it can think and is heard: "The new version is
   on. Ready when you are." To a "What's new?" right after that, and to whoever asks what this version brings, code says it: a thing or two
   that they see or hear. That is one constant, `WHATS_NEW` in `brain/opening.ts`, **set anew with each release**, in both languages.
+- **What Chief is asked of itself** code says, with no model (`ITS_OWN`, there): who it is, how to use it or have it quiet, when it listens, who hears them
+  and what is kept, how fast it answers, whose voice it has, and what is new on their Pro. Each says only what is so in the code: whoever changes the voice
+  (`VOICE` in `model.ts`, and in the backend's `chiefRelay.ts`) changes that sentence too. "Which voice is that?" is of the film where the question before
+  them, or the answer, has a voice in it, and "What's new on the Pro?" is of their agents' work: theirs is "my Pro" or "this Pro".
 - **What a pause cut in the middle** ("tell Docs to") is not answered: the microphone opens with its 20 s anew, and what comes
   within 12 s is heard as one with it. An answer that they broke off ("sure. Just", "yes, but") is not lost: with nothing behind it for three
   seconds it is said back in one go ("Open it, yes?"), and nothing goes before their yes to that.

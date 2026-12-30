@@ -41,8 +41,8 @@ The specs hold the code. A prompt or a model is judged on the real one, in `cli`
 
 1. **"Is it ready?" without a name.** With several agents at work it answers about one of them, and not always the one they mean. `about.ts` knows what
    was spoken of last; what they asked an agent for themselves in the last hour should count for more. I would ask back when two fit.
-2. **What Chief does not know of itself**: "how fast do you answer?", "which voice is that?", "what's new on my Pro?" get something vague from the model.
-   Only the questions in `opening.ts` (`ITS_OWN`, `WHATS_NEW`) have a fixed answer. `WHATS_NEW` is written anew with each release.
+2. **What Chief does not know of itself**: "how fast do you answer?", "which voice is that?" and "what's new on my Pro?" have a fixed answer now, as the others
+   in `opening.ts` (`ITS_OWN`, `WHATS_NEW`). Any other question of that kind still gets something vague from the model. `WHATS_NEW` is written anew with each release.
 3. **An answer that is not said.** Each sentence is held against what the model was told (`borne.ts`), and in some runs one to four of 46 right
    answers were taken for made up; then they hear the bare fact. Compare before you loosen it: without it, wrong ones are said as surely as right ones.
 4. **A talk they tapped shut**: mended, Chief begins none for ten minutes after it (`SHUT_MS` in `opening.ts`). The Pro says `tap` as well where they had
