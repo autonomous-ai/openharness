@@ -759,7 +759,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         talk.trace({ id: turn.step, title: turn.signal.aborted ? `Cut off while answering: ${heard}` : `Answered: ${text}`, ms: talk.now() - turn.since, runs: turn.runs, ...(turn.code.length && { code: turn.code }) })
       }
       // They heard the first of it: the next turn knows.
-      const partly = !turn.spoken && turn.clip ? talk.exchange(turn, turn.clip.text) : undefined, isGoing = !!turn.underway, isUntold = !turn.spoken
+      const partly = !turn.spoken && turn.clip && !turn.isWithNext ? talk.exchange(turn, turn.clip.text) : undefined, isGoing = !!turn.underway, isUntold = !turn.spoken
       if (partly && !isGoing) talk.keep(partly, true)
       // Cut off while it was on its way: the next turn knows what became of it, as soon as that is known. "I'm passing that on." alone was remembered,
       // and the sending never: "Don't." a second later heard "Noted.", and the agent had it.
@@ -883,7 +883,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
    *  and what it had asked was lost with the first word of the other. What stood before them then stands again. */
   const overtaken = (heard: string, ms: number | undefined): Answering | undefined => {
     const { turn, before, table, isHeard } = newest ?? {}
-    if (!turn || ms === undefined || turn.isGuess || isHeard || talk.now() - ms >= turn.from - EARLIER_MS || isSame(heard, turn.whole ?? turn.heard) || turn.sent.length || turn.underway || !isQuestion(turn.whole ?? turn.heard)) return undefined
+    if (!turn || ms === undefined || turn.isGuess || isHeard || talk.now() - ms >= turn.from - EARLIER_MS || isSame(heard, turn.whole ?? turn.heard) || turn.sent.length || turn.goes || !isQuestion(turn.whole ?? turn.heard)) return undefined
     if (talk.current !== turn && talk.now() - turn.since > OVERTAKEN_MS) return undefined
     const its = iso(turn.since)
     ;[talk.past, talk.unheard] = [talk.past, talk.unheard].map((all) => all.filter((one) => one.t !== its || one.heard === '')) as [Exchange[], Exchange[]]
@@ -899,11 +899,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const cutOff = isWhole ? undefined : begunHere()
     return { cutOff, whole: cutOff ? `${cutOff.text} ${bareWords(said, 'half')}` : heard, all: cutOff ? `${cutOff.said} ${said}` : said }
   }
-  /** What is being thought about as they go on, where nothing was said and nothing went: "Yes.", and a second later "How many orders came in?". That yes was with
+  /** What is being thought about as they go on, where nothing was heard beside "One moment." and nothing goes: "Yes.", and a second later "How many orders came in?". That yes was with
    *  nobody any more (chiefTalk.e2e.ts, 2026-12-31). Not where [next] is the same recording, made out whole, or the same words once more: that takes its place. */
   const unanswered = (next: string, ms = 0): Ahead[] => {
     const turn = talk.current
-    if (!turn || turn.isGuess || turn.spoken || turn.clip || turn.asking || turn.sent.length || turn.underway || turn.isRooms || turn.isCall || turn.isHalf || turn.hush !== undefined
+    if (!turn || turn.isGuess || turn.spoken || (turn.clip?.hasSound && turn.clip.text !== turn.held) || turn.asking || turn.sent.length || turn.goes || turn.isRooms || turn.isCall || turn.isHalf || turn.hush !== undefined
       || talk.now() - ms < turn.from + EARLIER_MS || isWordForWord(next, turn.whole ?? turn.heard) || isSame(next, turn.whole ?? turn.heard)) return []
     const { id, heard, whole, unsure, loud, from, isWhose, isFresh, isAfterTouch, verdict } = turn
     return [...turn.ahead ?? [], { id, heard, from, isFresh, isAfterTouch, ...(whole && { whole }), ...(unsure && { unsure }), ...(loud !== undefined && { loud }), ...(isWhose && { isWhose }), ...(verdict !== undefined && { verdict }) }]
@@ -1336,6 +1336,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           spoke()?.()
           return void heardStep({ title: `They said: ${heard}`, in: heard, code: ['nothing to answer, while what they said before it is thought about: that goes on'] }, line.heard.ms)
         }
+        if (ahead.length && talk.current) talk.current.isWithNext = true
         if (!isStill) cut()
         const to = saidTo()
         // What they had begun waits for its rest while another Chief speaks.

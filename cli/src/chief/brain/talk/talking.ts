@@ -161,6 +161,8 @@ export interface Answering extends Turn {
   rest?: string
   /** What they had said right before this and got no answer to, as this came while it was thought about: the first of it first. */
   ahead?: Ahead[]
+  /** They went on, and its words are heard again with the next ones: it is no exchange of its own. */
+  isWithNext?: true
   /** Whose words these are is known already, and nobody is asked again. */
   verdict?: boolean
   /** What came of the orders that they took back first, before [heard]. */

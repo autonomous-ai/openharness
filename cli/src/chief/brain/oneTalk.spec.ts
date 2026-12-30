@@ -4035,6 +4035,15 @@ describe('what they say while Chief still thinks about what they said a moment b
     expect(decisions.get(d.id)!.how).toBe('said')
     expect(said).toContain(FOUR)
   })
+  // Their other computers are asked first whether they have answered it there, and what they go on to say calls it off until then.
+  it('a yes that was on its way, and not gone yet: it goes once, and the question is answered', async () => {
+    const takes = devices.take.bind(devices)
+    devices.take = async (id) => { await new Promise((done) => { setTimeout(done, 1_500) }); return await takes(id) }
+    const { d, said } = await inARow(['Yes.', ORDERS])
+    expect(sent()).toHaveLength(1)
+    expect(decisions.get(d.id)!.how).toBe('said')
+    expect(said).toContain(FOUR)
+  })
   // As where it is all they say, and where both are in one breath.
   it.each(YESES.slice(1))('"%s", and a question behind it: that yes is read back, and not lost', async (yes) => {
     const { d, said } = await inARow([yes, ORDERS])

@@ -576,7 +576,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     const site = await it.agent('site')
     await it.plug()
     it.backend.speechStream = { wordMs: 20, finalMs: 700 }
-    mind.hears.unshift({ when: /orders/i, answer: ['Four came in this morning.'] })
+    mind.hears.unshift({ when: /orders/i, answer: (look) => [...(/^yes/i.test(said(look)) ? [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: 'Yes.' } }] : []), 'Four came in this morning.'] })
     const without: string[] = []
     for (const [at, after] of [0, 150, 300, 450, 600].entries()) {
       const lamp = matter(`Lamp ${at + 1}`, 'Hang it up today?')
