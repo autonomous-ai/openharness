@@ -80,7 +80,7 @@ describe('a question of Chief\'s own, answered in words code does not know', () 
   it('a no to it: nothing goes, nothing stands, and a yes after it sends nothing', async () => {
     await say('tell Docs to send the letter to all guests')
     takes['they had enough post from us this month'] = 1
-    expect(await say('they had enough post from us this month')).toBe("I won't send that to Docs.")
+    expect(await say('they had enough post from us this month')).toBe("Nothing sent.")
     await say('Yes.')
     expect(sent()).toEqual([])
   })

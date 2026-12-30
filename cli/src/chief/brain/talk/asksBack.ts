@@ -5,23 +5,23 @@ import type { ChiefAgent, Decision } from '../../types.js'
 import { isIdea } from '../check.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
-import { afterYes, breaksOff, content, doubts, forbidden, isAllDoubted, isOrder, isQuestion, isYes, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, stopsShort, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
+import { afterYes, breaksOff, content, doubts, forbidden, isAllDoubted, isOrder, isQuestion, isYes, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, stopsShort, tongueOf, wishesForWork, within, wrongTongue, type Choice, type Put } from '../heard.js'
 import { isBareYes, toldOf } from '../deliver.js'
 import { giveSaid, ideaBack } from '../initiative.js'
 import { lastingOf } from '../lasting.js'
 import { agrees_, leaving } from '../letgo.js'
 import { mentioned, named, namedIn } from '../names.js'
 import { inWords } from '../picking.js'
-import { saidFor } from '../plain.js'
-import { CHANGE_MS, yesOrNoIn } from '../other.js'
+import { saidFor, order } from '../plain.js'
 import { bareWords } from '../lead.js'
+import { CHANGE_MS, yesOrNoIn } from '../other.js'
 import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
 import { asksNow, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { hasAll, isMore as saysMore, keyOf, limitToIdea, namesSaid, wholeSaid, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
-import { askSaid, asksEither, backSaid, bareOption, bothSaid, asksSaid, crowdSaid, few, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, offerSaid, notSentTo, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, tapSaid, tellAsked, tellSaid, whatSaid } from '../speech.js'
+import { askSaid, asksEither, backSaid, bareOption, bothSaid, asksSaid, crowdSaid, few, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, offerSaid, notSentTo, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, tapSaid, tellAsked, tellSaid, whatSaid, notSentSaid } from '../speech.js'
 import { unsaidOfIdea } from '../unsaid.js'
 import { BACK_LETTERS, heardFirst, inSay, type Talking, type Answering } from './talking.js'
 
@@ -74,6 +74,8 @@ export interface AsksBack {
   /** What code says when the model may not: to one in doubt a fact and an offer to wait; to a question a fact and what they were
    *  asked again; else that with its options. */
   inOwnWords(turn: Answering): Promise<void>
+  /** Nothing of what they said went: whose words that is said of. Right behind a sending, a remark that orders nothing is only noted. */
+  notSent(turn: Answering): string
 }
 
 export function openAsksBack(talk: Talking): AsksBack {
@@ -333,12 +335,17 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   /** What code says when the model may not: to one in doubt a fact and an offer to wait; to a question a fact and what they were
    *  asked again; else that with its options. */
+  const notSent = (turn: Answering): string => {
+    const words = turn.whole ?? turn.heard, last = talk.past.at(-1), hasGone = last?.sent?.some((one) => one.ok) && turn.since - Date.parse(last.t) < CHANGE_MS
+    const isOne = turn.acting || isOrder(words) || wishesForWork(words) || order(words, talk.reader.agents()) !== undefined
+    return hasGone && !isOne ? SAID.okay[talk.tongue] : notSentSaid(words, talk.tongue)
+  }
   const inOwnWords = async (turn: Answering): Promise<void> => {
     const { asked, heard } = turn
     if (await askOwed(turn)) return
     if (!asked) {
       if (leavesAsIs(turn.whole ?? heard, false, questionsIn(turn.before))) return await talk.finish(turn, SAID.okay[talk.tongue], { heardBySession: true })
-      const { text, offer } = isQuestion(heard) ? unseen(heard) : { text: SAID.unsent[talk.tongue], offer: undefined }
+      const { text, offer } = isQuestion(heard) ? unseen(heard) : { text: notSent(turn), offer: undefined }
       return await talk.finish(turn, text, { offer, heardBySession: true })
     }
     if (turn.isAside) {
@@ -366,5 +373,5 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   const isTwice = ({ stands: { offer: now }, refused: offer = now }: Answering, agent: string, words: string): boolean => offer?.agent === agent && (plain(offer.words) === plain(words) || !(isOrder(words) || ordersIt(words, [talk.nameOf(agent)]) || ordersIt(words, [])))
 
-  return { isTwice, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, askTapAgain, asItStood, stillWaits, askNeeded, askWhether, askOwed, inOwnWords }
+  return { isTwice, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, askTapAgain, asItStood, stillWaits, askNeeded, askWhether, askOwed, inOwnWords, notSent }
 }

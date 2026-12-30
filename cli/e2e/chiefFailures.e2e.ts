@@ -486,7 +486,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     for (let tries = 0; ; tries++) {
       expect(tries, 'times it was said to a computer that is awake').toBeLessThan(6)
       const told = () => it.pro.heard.slice(since).map(({ text }) => text).join(' ')
-      if (await until(`what became of it (heard: ${told()})`, () => it.pro.greens ? 'sent' : /did not reach|not sent|no answer/i.test(told()) ? 'not' : null, 60_000, 100) === 'sent') break
+      if (await until(`what became of it (heard: ${told()})`, () => it.pro.greens ? 'sent' : /did not reach|not sent|didn't send|no answer/i.test(told()) ? 'not' : null, 60_000, 100) === 'sent') break
       await hear(it)
       since = it.pro.heard.length
       it.tell(YES)

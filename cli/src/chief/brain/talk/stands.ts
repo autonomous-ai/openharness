@@ -81,7 +81,7 @@ export function openStandsOn(talk: Talking): StandsOn {
     for (const id of one.unwanted ?? []) { const to = talk.underWay.get(id); if (to) { to.unwanted = true; to.ok = false; delete to.held; delete to.asks } }
     if (one.landed) {
       const to = talk.underWay.get(one.landed.id)
-      if (to) { to.ok = one.landed.ok; delete to.held; delete to.asks; delete to.unwanted }
+      if (to) { to.ok = one.landed.ok; delete to.unknown; delete to.held; delete to.asks; delete to.unwanted }
       talk.underWay.delete(one.landed.id)
     }
     if (one.began) {
@@ -143,7 +143,8 @@ export function openStandsOn(talk: Talking): StandsOn {
   const ideaRows = (): Waits[] => talk.decisions.open().filter(isIdea).map(row)
 
   const keep = (exchange: Exchange, heardBySession: boolean): void => {
-    talk.past = [...talk.past, exchange].slice(-PAST)
+    // Of one that was cut off while something of it was on its way, it is there already, and whole by now.
+    if (!talk.past.includes(exchange)) talk.past = [...talk.past, exchange].slice(-PAST)
     heed(exchange)
     if (!heardBySession) talk.unheard.push(exchange)
     try {
