@@ -521,6 +521,34 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     await until('that answer to be heard, or to wait as green', () => pro.heard.slice(since).some(({ text }) => /white now|second/.test(text)) || pro.news.includes(quay) || null, 30_000, 20)
   }, 120_000)
 
+  it('a lamp beside the Pro takes every sentence of an agent for its own person\'s, and says that it has no answer: nobody is given that', async () => {
+    failure()
+    const lamp = 'Sorry. I couldn\'t answer that. Could you ask me again?', pier = await world.agent('pier')
+    // It has just heard Chief, or the agent before, as they press the tile: the first words after a press are theirs, and these are not.
+    await live.picksUp(pier)
+    world.tell(lamp)
+    await sleep(2_500)
+    expect(live.given(pier), 'its words went to an agent').toEqual([])
+    if (!pro.isListening || pro.line !== pier) await live.picksUp(pier)
+    for (const words of ['How long is the pier?', 'Make it longer.', 'Now the rail.']) {
+      const since = pro.heard.length
+      await live.says(pier, words)
+      await live.hears(pier, since)
+      await live.listens(pier)
+      const heard = pro.heard.length, had = live.given(pier).length
+      world.tell(lamp)
+      await sleep(2_500)
+      expect(live.given(pier).slice(had), 'its words went to an agent').toEqual([])
+      expect(pro.heard.slice(heard).map(({ text }) => text), 'an answer to a lamp').toEqual([])
+      if (!pro.isListening || pro.line !== pier) await live.picksUp(pier)
+    }
+    // Both in one breath: theirs goes, and that alone.
+    const had = live.given(pier).length
+    world.tell(`${lamp} Paint it green.`)
+    await until('it to have that', () => live.given(pier).length > had || null, 20_000, 20)
+    expect(live.given(pier).slice(had)).toEqual(['Paint it green.'])
+  }, 120_000)
+
   it('one that is offline says so, and nothing is kept for it', async () => {
     failure()
     const gone = await world.agent('gone')
