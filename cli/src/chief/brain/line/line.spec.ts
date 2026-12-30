@@ -137,6 +137,15 @@ describe('its answer', () => {
     await writesTo(site, 'The lamp hangs.')
     expect(last()).toMatchObject({ text: 'The lamp hangs.', to: site.id })
   })
+  it('to what they had typed before is heard as well, where they are on its line as it comes', async () => {
+    reader.write(site, 'person', 'Paint the door.', { state: 'working' })
+    await press(site)
+    await take({ nothing: true, to: site.id })
+    await heard()
+    reader.write(site, 'agent', 'The door is painted.', { state: 'idle' })
+    await pass()
+    expect(devices.clips.map((clip) => clip.text)).toEqual(["I'm still at it.", 'The door is painted.'])
+  })
   it.each<[string, () => Promise<void>]>([
     ['later than that', async () => { await take({ over: 'silence' }); await pass(61_000) }], ['from another line', async () => { await press(docs) }], ['on another screen', async () => { await take({ screen: 'light' }) }], ['while they talk with Chief', async () => { await take({ over: 'silence' }); talking = true }],
     ['where the Pro does not take it, as they had begun to speak', async () => { devices.takes = () => false }],
