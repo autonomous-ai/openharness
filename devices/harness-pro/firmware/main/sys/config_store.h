@@ -29,10 +29,6 @@ void config_store_flush(void);
 uint8_t config_load_brightness(void);
 void    config_save_brightness(uint8_t level);
 
-// One Live grid preference for all filters on this display.
-uint8_t config_load_columns(void);
-bool config_save_columns(uint8_t columns);
-
 // Starts muted. The saved preference survives firmware updates.
 bool config_load_muted(void);
 bool config_save_muted(bool muted);

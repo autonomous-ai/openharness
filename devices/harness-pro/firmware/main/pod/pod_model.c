@@ -1210,6 +1210,11 @@ bool pod_model_news(pod_model_t *m, const char *const ids[], int n)
     return fresh;
 }
 
+bool pod_is_green(const pod_model_t *m, const pod_agent_t *a)
+{
+    return m->chief.ready && m->chief.lines ? pod_has_news(m, a->id) : pod_home_request(m, a) || pod_model_eff(m, a) == POD_ASKING;
+}
+
 void pod_live_arrange(pod_model_t *m)
 {
     unsigned pos = 0;

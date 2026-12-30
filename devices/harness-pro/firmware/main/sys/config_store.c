@@ -15,7 +15,6 @@ static const char *NS = "pair";
 // hello. This file is the namespace's only writer, so RAM and NVS agree but for a brightness held back by the bound.
 // Brightness and muted are read lock-free; the language, a string, and the writers' state are under s_lock.
 static _Atomic uint8_t s_bright = 220;   // an explicit saved level still wins
-static _Atomic uint8_t s_columns = 3;
 static _Atomic bool s_muted = true;      // starts quiet
 static char s_lang[CFG_VLANG_MAX] = "en";   // factory default: English (Settings › Voice flips it)
 static SemaphoreHandle_t s_lock;
@@ -45,20 +44,18 @@ void config_store_init(void)
     }
     ESP_ERROR_CHECK(err);
     if (!s_lock) s_lock = xSemaphoreCreateMutex();
-    uint8_t bright = 220, muted = 1, columns = 3;
+    uint8_t bright = 220, muted = 1;
     char lang[CFG_VLANG_MAX] = "";
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READONLY, &h) == ESP_OK) {
         nvs_get_u8(h, "bright", &bright);   // each leaves its default if its key is absent
         nvs_get_u8(h, "muted", &muted);
-        nvs_get_u8(h, "grid", &columns);
         read_str(h, "vlang", lang, sizeof lang);
         nvs_close(h);
     }
     lock();
     atomic_store(&s_bright, bright);
     atomic_store(&s_muted, muted != 0);
-    atomic_store(&s_columns, columns >= 1 && columns <= 3 ? columns : 3);
     strncpy(s_lang, lang[0] ? lang : "en", sizeof s_lang - 1);
     s_lang[sizeof s_lang - 1] = '\0';
     s_bright_stored = bright;
@@ -149,19 +146,6 @@ void config_store_flush(void)
     lock();
     commit_bright(true);
     unlock();
-}
-
-uint8_t config_load_columns(void) { return atomic_load(&s_columns); }
-
-bool config_save_columns(uint8_t n)
-{
-    if (n < 1 || n > 3) return false;
-    lock();
-    bool ok = n == config_load_columns() || commit_u8("grid", n);
-    if (ok) atomic_store(&s_columns, n);
-    else ESP_LOGW(TAG, "Live grid preference could not be saved");
-    unlock();
-    return ok;
 }
 
 bool config_load_muted(void) { return atomic_load(&s_muted); }

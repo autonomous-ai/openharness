@@ -46,7 +46,14 @@ int pod_ui_take_outs(pod_ui_t *u, pod_out_t out[], int max)
 static bool on_line(const struct pod_chief *c) { return c->talk && c->line[0]; }
 
 static bool toast_due(pod_ui_t *u, uint32_t now_ms);
+static uint32_t talk_of(const pod_ui_t *u);
 static bool at_top(const pod_ui_t *u) { return !(u->nav.team_id[0] ? u->nav.members_y : u->nav.live_y); }
+
+// A key of Live that a finger is on goes in at once. It comes up again as that turns into a stroke or a swipe, or the finger leaves.
+static bool on_key(const pod_ui_t *u)
+{
+    return u->down && !u->cancelled && u->hit_valid && u->hit.action == POD_A_FOLLOW && u->nav.screen == POD_LIVE && !u->nav.agent[0];
+}
 
 // Live's tiles change places by themselves: a question comes first, an agent leaves. A finger that is on its way then still
 // means the tile it saw, so where they stood is kept for a moment. What the person moved they have seen move.
@@ -61,6 +68,7 @@ static void draw(pod_ui_t *u, uint32_t now_ms)
         u->was.ms = 0;
     }
     u->moved = false;
+    set_id(u->frame.finger, on_key(u) ? u->hit.id : "");
     ph_render(&u->frame, &u->nav, &u->model, now_ms);
     u->tiles = live ? u->frame.hit_count : 0;
     for (int i = 0; i < u->frame.hit_count && i < u->was.count; i++) {
@@ -81,14 +89,14 @@ static void reveal(pod_ui_t *u)
     if (!strcmp(u->nav.agent, id)) return;
     u->nav.agent[0] = 0;
     for (int all = 0; all < 2; all++) {
-        const int n = pod_members(&u->nav, &u->model, list), cols = pod_live_cols(&u->nav), step = pod_live_step(cols);
+        const int n = pod_members(&u->nav, &u->model, list);
         int *offset = u->nav.team_id[0] ? &u->nav.members_y : &u->nav.live_y;
-        *offset -= *offset % step;   // a stroke under way ends on a whole row
+        *offset -= *offset % POD_LIVE_STEP;   // a stroke under way ends on a whole row
         for (int i = 0; i < n; i++) {
             if (strcmp(list[i]->id, id)) continue;
-            const int row = i / cols, top = *offset / step;
-            if (row < top) *offset = row * step;
-            else if (row >= top + cols) *offset = (row - cols + 1) * step;
+            const int row = i / POD_LIVE_COLS, top = *offset / POD_LIVE_STEP;
+            if (row < top) *offset = row * POD_LIVE_STEP;
+            else if (row >= top + POD_LIVE_COLS) *offset = (row - POD_LIVE_COLS + 1) * POD_LIVE_STEP;
             return;
         }
         u->nav.team_id[0] = 0;   // not among these: all of them
@@ -127,17 +135,17 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
     }
     draw(u, now_ms);
     if (u->notice_on && u->model.linked && u->nav.screen == POD_LIVE) {   // the other two show no words but the topics
-        // Two runs: the pill and its line. Present or absent is a different state, each constant.
+        // Two runs: the pill, with a rim that stands out from a black key, and its line. Present or absent is a different state, each constant.
         const ht_pro_font_t *font = &ht_pro_24;
         int w = ht_pro_width(font, u->notice);
         if (w > 600) w = 600;
         const int pw = w + 40;
-        const int ny = POD_TRANSPORT_Y - 8 - 40;   // the agent's name is up top
         const uint16_t bg = ht_rgb(u->notice_bad ? 0xb3261e : 0x111111);
-        ht_pro_rect(scene, (POD_W - pw) / 2, ny, pw, 40, 20, bg);
-        ht_pro_text(scene, (POD_W - w) / 2, ny + 7, w, font, ht_rgb(0xffffff), u->notice);
+        ht_pro_rect_aa_stroke(scene, (POD_W - pw) / 2, POD_NOTICE_Y, pw, 40, 20, ht_rgb(u->notice_bad ? 0xe0665e : 0x5d6169), bg);
+        ht_pro_text(scene, (POD_W - w) / 2, POD_NOTICE_Y + 7, w, font, ht_rgb(0xffffff), u->notice);
     }
     u->seen_revision = u->model.revision;
+    u->seen_talk = talk_of(u);
     u->dirty = false;
 }
 
@@ -311,11 +319,26 @@ void pod_ui_recap(pod_ui_t *u, const char *id, const char *recap, bool restore)
     synced(u);
 }
 
+// What Live's keys show of a talk or a note, in one number. It changes in many places, and a Live on which nothing moves is not drawn again by itself.
+static uint32_t talk_of(const pod_ui_t *u)
+{
+    const struct pod_chief *c = &u->model.chief;
+    const char *const whom[] = {c->talk ? c->line : "", c->recording || c->sent_until ? c->direct : "", c->told_until ? c->told : "", c->heard_by ? c->line : ""};
+    uint32_t all = (uint32_t)(c->ready && c->lines) | (uint32_t)c->recording << 1 | (uint32_t)c->sending << 2;
+    for (size_t i = 0; i < sizeof whom / sizeof whom[0]; i++) {
+        for (const char *p = whom[i]; *p; p++) all = (all ^ (unsigned char)*p) * 16777619u;
+        all = (all ^ 0x100u) * 16777619u;
+    }
+    return all;
+}
+
 bool pod_ui_take_changed(pod_ui_t *u)
 {
-    if (u->dirty) { u->dirty = false; u->seen_revision = u->model.revision; return true; }
-    if (u->model.revision == u->seen_revision) return false;
+    const uint32_t talk = u->nav.screen == POD_LIVE ? talk_of(u) : u->seen_talk;
+    if (!u->dirty && u->model.revision == u->seen_revision && talk == u->seen_talk) return false;
+    u->dirty = false;
     u->seen_revision = u->model.revision;
+    u->seen_talk = talk;
     return true;
 }
 
@@ -672,8 +695,8 @@ static int *travels(pod_ui_t *u, int *limit, int *step)
         return &u->nav.filters_x;
     }
     const bool members = u->nav.team_id[0];
-    *limit = pod_live_max(&u->nav, members ? pod_members(&u->nav, &u->model, NULL) : pod_home_keys(&u->model));
-    *step = pod_live_step(pod_live_cols(&u->nav));
+    *limit = pod_live_max(members ? pod_members(&u->nav, &u->model, NULL) : pod_home_keys(&u->model));
+    *step = POD_LIVE_STEP;
     return members ? &u->nav.members_y : &u->nav.live_y;
 }
 
@@ -823,10 +846,6 @@ static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
         if (on_line(c) && !shown(u, c->line)) line_closes(u, now);
         break;
     }
-    case POD_A_LAYOUT:
-        u->moved = true;
-        pod_nav_size(&u->nav);
-        break;
     default:
         break;
     }
@@ -840,7 +859,7 @@ void pod_ui_touched(pod_ui_t *u, uint32_t now_ms)
     say(u, "seen", "");
 }
 
-void pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *changed)
+static void touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *changed)
 {
     *changed = false;
     if (u->ota) return;
@@ -940,8 +959,16 @@ void pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
     if (taps) tapped(u, now_ms, changed);
 }
 
+void pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *changed)
+{
+    const bool was = on_key(u);
+    touch(u, down, x, y, now_ms, changed);
+    *changed |= on_key(u) != was;
+}
+
 void pod_ui_touch_cancel(pod_ui_t *u)   // a recording a tap started does not depend on this contact: the next tap sends it
 {
+    u->dirty |= on_key(u);
     u->down = u->sideways = u->hit_valid = false;
     u->cancelled = true;
 }
@@ -1005,8 +1032,12 @@ static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
     enum { TALKS_MS = 33 };
     const bool shakes = c->refused_at && now_ms - c->refused_at < CHIEF_NO_MS, light = u->nav.screen == POD_LIGHT;
     const bool goes = (c->over_at && now_ms - c->over_at < CHIEF_FADE_MS) || (c->gone_at && now_ms - c->gone_at < CHIEF_FADE_MS);
-    const uint32_t step = u->nav.screen == POD_LIVE && on_line(c) ? TALKS_MS : light && ((c->talk && !c->line[0]) || goes || shakes || (c->sent_at && now_ms - c->sent_at < CHIEF_SENT_MS)) ? TALKS_MS : POD_PH_ANIM_MS;
-    uint32_t edge = light && !c->ready && !c->talk && !goes && !shakes ? 1000 : step - now_ms % step;
+    const bool live = live_grid(u);   // it stands still, but for a line, a key that comes up and a figure at work; and the lamps have a clock of their own
+    const bool fast = live ? on_line(c) || u->frame.moves : u->nav.screen == POD_LIVE ? on_line(c) : light && ((c->talk && !c->line[0]) || goes || shakes || (c->sent_at && now_ms - c->sent_at < CHIEF_SENT_MS));
+    const bool rests = live ? !fast && !u->frame.works && !(c->recording && c->direct[0]) : light && !c->ready && !c->talk && !goes && !shakes;
+    const uint32_t step = fast ? TALKS_MS : POD_PH_ANIM_MS;
+    uint32_t edge = rests ? 1000 : step - now_ms % step;
+    if (live && u->frame.blinks && ph_blink_ms(now_ms) < edge) edge = ph_blink_ms(now_ms);
     if (u->nav.screen == POD_DECISIONS && (shakes || decisions_moving(&u->model.decisions, now_ms)) && edge > 30) edge = 30;
     if (u->notice_on) {   // a notice clears on time, not at the pet's next step
         int32_t left = (int32_t)(u->notice_until - now_ms);

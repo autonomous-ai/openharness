@@ -131,8 +131,6 @@ static const char *RENDER_PHASE;   // the render task's crumb, as last_words wou
 void last_words_phase(lw_task_t t, const char *p) { if (t == LW_RENDER) RENDER_PHASE = p; }
 size_t heap_caps_get_free_size(unsigned c) { (void)c; return 0; }
 size_t heap_caps_get_largest_free_block(unsigned c) { (void)c; return 0; }
-uint8_t config_load_columns(void) { return 3; }
-bool config_save_columns(uint8_t n) { return n>=1 && n<=3; }
 uint8_t config_load_brightness(void) { return 220; }
 static bool MUTED = false;   // the Sound setting the beep reads
 static int BEEPS, READS;
@@ -562,7 +560,7 @@ static void sweep_schedule(void) {
     CHECK(pod_ui_library_page(&U, r, 1, 0, 50, 910002) == -1 && !pod_ui_sweeping(&U));
 }
 
-enum { K_TEXT = 1, K_RECT = 2, K_RECT_AA = 4 };
+enum { K_TEXT = 1, K_RECT_AA = 4, K_RECT_RIM = 5 };
 #define STACK_BYTES 16384   // the smallest stack pthreads accept everywhere (macOS refuses less)
 #define CABLE_STACK_BUDGET 3584   // of the device's 12 KB: kept at its old, tighter figure (the parser alone is ~7 KB of the rest)
 static void *idle_task(void *arg) { (void)arg; return NULL; }
@@ -1364,8 +1362,9 @@ static void notice_shows_three_seconds(void) {
     pod_ui_notice(&U, "Still sending the last message", now);
     CHECK(pod_ui_take_changed(&U));
     render();
-    CHECK(S.count == base + 2 && S.runs[base].pro_kind == K_RECT);   // the pill and its line
-    CHECK(S.runs[base].y + 40 == POD_TRANSPORT_Y - 8 && abs(S.runs[base].x * 2 + S.runs[base].w - 720) <= 1);
+    CHECK(S.count == base + 2 && S.runs[base + 1].pro_kind == K_TEXT);   // the pill and its line
+    // Between two rows of keys: over the side of one and the top edge of the next, and over no name and no figure.
+    CHECK(S.runs[base].y == POD_NOTICE_Y && S.runs[base].pro_height == 40 && abs(S.runs[base].x * 2 + S.runs[base].w - 720) <= 1);
     now += 2900; render();
     CHECK(S.count == base + 2);
     now += 200; render();
@@ -1811,7 +1810,7 @@ static void toast_clips_a_name_it_cannot_draw(void) {
     const size_t n = strlen(words->text);
     CHECK(words->pro_kind == K_TEXT && n > 3 && !strcmp(words->text + n - 3, "...") &&
           !strncmp(words->text, "Queued for [U+1F600]", 20));
-    CHECK(pill->pro_kind == K_RECT && pill->x == 40 && pill->w == 640 && words->x == 60 && words->w <= 600);
+    CHECK(pill->pro_kind == K_RECT_RIM && pill->x == 40 && pill->w == 640 && words->x == 60 && words->w <= 600);
 }
 
 // Every line the daemon toasts (test/toast_lines.txt, each at its worst case, written by the CLI's toast test), its cut
@@ -2535,6 +2534,30 @@ static void *cable_task(void *arg) {
     return NULL;
 }
 
+// Where nothing moves on Live the Pro wakes once a second. While a voice comes in it looks after it at its usual pace, else one that comes slowly would begin a second late.
+static void a_slow_voice_on_a_still_live(void) {
+    setup();
+    to_live();
+    (void)pro_app_chief_ready(true);
+    pod_ui_turn(&U, "a1", "done", "", 0, now);   // nobody works
+    render();
+    CHECK(pro_app_next_wake_ms() == 1000);
+    static uint8_t pcm[4096];
+    pro_app_chief_say(1, false, "", true, "a1");
+    CHECK(pro_app_next_wake_ms() <= 66);
+    CHECK(pro_app_chief_audio(1, 0, 0, pcm, sizeof pcm) == 4096 && pro_app_chief_audio(1, 4096, 0, pcm, sizeof pcm) == 8192);
+    now += 60;
+    pro_app_tick();
+    render();
+    CHECK(!U.model.chief.speaking && pro_app_next_wake_ms() <= 66);
+    now += 50;
+    pro_app_tick();
+    bool ok;
+    const char *over;
+    (void)pro_app_chief_played(&ok, &over);
+    CHECK(U.model.chief.speaking && !strcmp(U.model.chief.line, "a1"));
+}
+
 static void small_cable_stack(void) {
     looked_a_while_at("a1");               // the feeds move a closer look
     size_t base = stack_used(idle_task);   // what the thread itself puts on it (TLS, start frames)
@@ -2547,6 +2570,7 @@ static void small_cable_stack(void) {
 
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } tests[] = {
+        {"a_slow_voice_on_a_still_live", a_slow_voice_on_a_still_live},
         {"live_wants_a_real_swipe", live_wants_a_real_swipe},
         {"a_tile_resolves_by_its_agent", a_tile_resolves_by_its_agent},
         {"notice_shows_three_seconds", notice_shows_three_seconds},

@@ -61,6 +61,8 @@ class Day:
         self.ident = self.waiting = 0
         self.loud, self.heard_at = 0, 0                # how loud they speak now, and when they last did
         self.noise = 0                                 # how loud the desk is without them
+        self.going = False   # Chief is about to go
+        self.finger, self.touched, self.on, self.on_at = False, 0, set(), 0   # a finger is on the glass, and when it last came or went; whom they were with at the last look, and since when
         self.looks, self.talked, self.swiped = 0, False, 0   # looks at the glass; a talk was on at the last one; when they last went to another screen
         self.thinks_since = None
         self.counts = {}
@@ -93,6 +95,8 @@ class Day:
         if set(c) - {"at", "pcm"}:
             self.log.append(c if len(json.dumps(c)) < 200 else {k: (v if len(json.dumps(v)) < 80 else "...") for k, v in c.items()})
         del self.log[:-900]
+        if "touch" in c:
+            self.finger, self.touched = bool(c["touch"][-1][0]), c["at"]
         a = self.sim.cmd(c)
         looks = self.looks
         self.rule(a.get("fault") is None, f"a fault: {a.get('fault')}")
@@ -152,6 +156,8 @@ class Day:
         self.rule(s["page"] != "agent" or not s["line"] or s["look"] == s["line"], "a closer look at another than the one they talk with")
         self.rule(not self.chief or not self.welcomed or not self.lines or self.shown - self.came < 2600 or set(s["news"]) == set(self.fresh), f"green is {s['news']}, and should be {self.fresh}")
         self.rule(not s["mic"] or not s["note"] or s["page"] in ("live", "agent"), "a note is open where nobody sees its tile")
+        if s["page"] == "live":
+            self.look_at_keys(s)
         self.rule(s["talk"] or s["light"] == "rests" and not s["lit"], f"no talk is on, and the light {s['light']}, lit {s['lit']}")
         since = self.t - self.mode_tap[1] if self.mode_tap else 9999
         if s["page"] == "decisions" and self.chief and self.mode_said != "?" and not 2900 < since < 3200:
@@ -166,6 +172,20 @@ class Day:
         elif self.thinks_since is None:
             self.thinks_since = self.t
         self.rule(self.thinks_since is None or self.t - self.thinks_since < 130000, "it thinks for ever")   # a minute, and one more for bytes on their way
+
+    def look_at_keys(self, s):   # as they are drawn: none of them while the grid is between two rows
+        keys, on = s["keys"], {s["line"], s["note"]} - {""}
+        if on != self.on:
+            self.on, self.on_at = on, self.shown
+        for k, b in keys.items():
+            self.rule((b["look"] == "glass") == (k in on), f"they are with {on}, and the key of {k} is {b['look']}")
+            self.rule(b["figure"] != (b["look"] == "glass"), f"on the key of {k}, {b['look']}, is {'a' if b['figure'] else 'no'} figure")
+            self.rule(b["in"] == 0 or self.finger or k in on or self.shown - max(self.touched, self.on_at) < 300, f"the key of {k} stays {b['in']} px in")
+            self.rule(b["in"] < 11 or self.finger or self.shown - self.touched < 150, f"the key of {k} is held, and by no finger")
+        green = {k for k, b in keys.items() if b["look"] == "green"}
+        self.rule(len({b["lamp"] for b in keys.values() if b["look"] == "green" and b["in"] == 0}) < 2, "they do not blink together")
+        if self.chief and self.welcomed and self.lines and not self.going:
+            self.rule(green <= set(s["news"]) and len({*s["news"]} & {*keys} - green - on) < 2, f"green are {green} of {set(keys)}, and new is {s['news']}")
 
     @staticmethod
     def mode_word(s):   # what stands at the top right
@@ -288,9 +308,9 @@ class Day:
     def chief_gone(self):
         if self.session and self.chief and not self.held:
             self.count("Chief ended")
-            self.fresh = []   # what is new is his to say
+            self.fresh, self.going = [], True   # what is new is his to say, and from here on green is who asks
             self.rx({"t": "chief.gone"})   # first: with it comes what the Pro still said
-            self.chief = self.talk = False
+            self.chief = self.talk = self.going = False
             self.think = None
             self.at(R.randint(500, 20000), self.chief_ready)
 
@@ -480,7 +500,8 @@ class Day:
                 {"t": "voice.transcript", "uploadId": u["id"], "text": "" if chief else "go on", **({} if chief else {"agentId": u["to"]})})
         if u["line"] and not refuse:   # it goes to that agent, whomever they are with by now; and the agent says something, soon or late
             self.rx({"t": "chief.sent", "id": "s1", "to": u["line"]})
-            self.rule("Sent" in [r.get("text") for r in self.screen()["runs"]] or self.screen()["page"] != "live" or not self.sim.hit("follow", u["line"]) or self.screen()["dark"], "its tile does not say Sent")
+            key = self.screen()["keys"].get(u["line"]) if self.screen()["page"] == "live" and not self.screen()["dark"] else None
+            self.rule(key is None or key["works"] or key["look"] == "glass", "its figure does not set to work")
             self.at(R.randint(1500, 50000), self.agent_says, u["line"])
             if not self.talk or self.line != u["line"]:
                 return
@@ -633,6 +654,7 @@ class Day:
 
     def touch(self, *points):   # [down, x, y, ms from now]. What the glass shows as the finger comes down stays under it
         at = self.t
+        self.cmd()   # up to now: the glass may have changed by itself since it was last looked at
         before = self.screen()
         self.rows_seen = {r["id"] for r in before["rows"]}
         self.mode_seen = self.mode_word(before)
@@ -798,7 +820,7 @@ class Day:
             self.run(self.t + 50)
             self.rule(self.upload is None and self.noted == tile["id"], "a second tap does not send it")
             self.run(self.t + 1200)
-            self.rule("Sent" in [r.get("text") for r in self.screen()["runs"]], "the tile does not say that it was sent")
+            self.rule(self.screen()["keys"][tile["id"]]["works"], "its figure does not set to work as it was sent")
         self.run(self.t + 3000)
         self.swipe(110, 610)
         self.run(self.t + 300)

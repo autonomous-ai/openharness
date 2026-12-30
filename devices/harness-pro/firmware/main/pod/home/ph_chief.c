@@ -56,7 +56,7 @@ void ph_chief_agent(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t 
     ph_title(s,a->name,75);
     const bool direct=!strcmp(c->direct,a->id);
     if (pod_on_line(m,a->id) || (direct && c->recording && !c->sending)) {
-        ph_line_light(f,m,360,365,1,now);
+        ph_agent_light(f,m,360,365,false,now);
         if (pod_told(m,a->id)) centered(s,360,365,&ph_sb_34,PH_LIGHT_INK,"Sent");
     } else {
         ph_room_pet(s,m,a,ph_room_scene(m,a),360,464,now,0);
@@ -105,11 +105,11 @@ static int open(const struct pod_chief *c, uint32_t now)
     return STEP + (int)((100 - STEP) * x * x * (3 - 2 * x));
 }
 
-void ph_line_light(pod_out_frame_t *f, const pod_model_t *m, int x, int y, int cols, uint32_t now)
+void ph_agent_light(pod_out_frame_t *f, const pod_model_t *m, int x, int y, bool key, uint32_t now)
 {
     const struct pod_chief *c = &m->chief;
-    const ph_motion_t mode = c->recording && c->direct[0] ? PH_LIGHT_LISTEN : motion(c);   // a note
-    ph_tile_light(f->scene, x, y, cols, now, mode, energy(f, mode), 100);   // it stands open until their second press
+    const ph_motion_t mode = c->sending ? PH_LIGHT_THINK : c->recording && c->direct[0] ? PH_LIGHT_LISTEN : motion(c);   // the first two: a note
+    ph_line_light(f->scene, x, y, key, now, mode, energy(f, mode));
 }
 
 void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)

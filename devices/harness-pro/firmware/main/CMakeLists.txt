@@ -55,6 +55,7 @@ idf_component_register(
         "pod/pod_apps.c"
         "pod/pod_wake.c"
         "pod/pod_draw.c"
+        "pod/pod_key.c"
         "pod/pod_model.c"
         "pod/pod_time.c"
         "pod/decisions.c"

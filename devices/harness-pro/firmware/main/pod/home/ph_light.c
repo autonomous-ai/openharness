@@ -1,4 +1,4 @@
-// Chief's light, and that of a line or a note on its agent's tile. The render task owns both the scene request and the frame.
+// Chief's light, and that of a line or a note on its agent's key. The render task owns both the scene request and the frame.
 // Each spoke of the light moves independently. Polar coordinates and the base
 // filaments stay cached, so the moving edge needs no per-pixel trigonometry.
 #include <math.h>
@@ -7,13 +7,13 @@
 #include "pod/pod_mem.h"
 #include "pro_canvas.h"
 
-enum { LARGE=400, SMALL=216, TILE=156, NIGHT=0x03060B };
+enum { LARGE=400, TILE=148, CUT=6, NIGHT=0x03060B };   // CUT: dark rows above and below the ring on a key, which has no room for them
 enum { THEMES = PH_OFF + 1, STATES = PH_LIGHT_SPEAK + 1 };
 // A texture row runs from 0.5 to 1.5 radii. Each word of the polar map stores an angle in its high byte, of 256 in this half of
 // the picture, and the distance in its low byte. Outside its row's two spans, left and right of the hole, the picture is dark.
-static EXT_RAM_BSS_ATTR uint16_t full[LARGE*LARGE], inset[SMALL*SMALL], tile[TILE*TILE];
+static EXT_RAM_BSS_ATTR uint16_t full[LARGE*LARGE], tile[TILE*TILE];
 typedef struct { int16_t from, hole, on, to; } span_t;
-static EXT_RAM_BSS_ATTR span_t full_spans[LARGE], inset_spans[SMALL], tile_spans[TILE];
+static EXT_RAM_BSS_ATTR span_t full_spans[LARGE], tile_spans[TILE];
 // The whole light of this frame along its spokes: every layer, glint and glow. A pixel only looks it up. The odd spokes are the
 // mean of their neighbours, so a thread that swings has no steps.
 static EXT_RAM_BSS_ATTR uint16_t spun[512*256];
@@ -65,8 +65,9 @@ static void light(ht_scene_t *s, int x, int y, int side, int theme, uint32_t now
     ring->open=open;
     const unsigned revision = (now&0x7ffff) | ((unsigned)motion<<19) | ((unsigned)theme<<21) | ((unsigned)energy<<24);
     ring->revision=revision;
-    const ht_pro_bitmap_t image = { frame, NULL, side, side, revision, NULL };
-    ht_pro_image(s,x-side/2,y-side/2,&image);
+    const int cut = side==TILE ? CUT : 0;
+    const ht_pro_bitmap_t image = { frame+cut*side, NULL, side, side-2*cut, revision, NULL };
+    ht_pro_image(s,x-side/2,y-side/2+cut,&image);
 }
 
 void ph_light(ht_scene_t *s, uint32_t now, ph_colour_t rest, ph_motion_t motion, int energy, int open)
@@ -74,9 +75,9 @@ void ph_light(ht_scene_t *s, uint32_t now, ph_colour_t rest, ph_motion_t motion,
     light(s,360,356,LARGE,rest,now,motion,energy,open);
 }
 
-void ph_tile_light(ht_scene_t *s, int x, int y, int cols, uint32_t now, ph_motion_t motion, int energy, int open)
+void ph_line_light(ht_scene_t *s, int x, int y, bool key, uint32_t now, ph_motion_t motion, int energy)
 {
-    light(s,x,y,cols==3 ? TILE : cols==2 ? SMALL : LARGE,PH_DIM,now,motion,energy,open);
+    light(s,x,y,key ? TILE : LARGE,PH_DIM,now,motion,energy,100);   // it stands open until their second press
 }
 
 // What the person decided is on its way: the light turns green and leaves by the top.
@@ -287,8 +288,8 @@ static void paint(ring_t *ring)
     // A colour takes a while to bake. All are, one with each frame of the light at rest, before a talk needs them.
     static int ahead;
     if (ring->motion==PH_LIGHT_IDLE && ring->painted && ahead<THEMES) bake(ahead++);
-    uint16_t *map=side==LARGE ? full : side==SMALL ? inset : tile;
-    span_t *spans=side==LARGE ? full_spans : side==SMALL ? inset_spans : tile_spans;
+    uint16_t *map=side==LARGE ? full : tile;
+    span_t *spans=side==LARGE ? full_spans : tile_spans;
     map_ring(map,spans,side);
     if (side!=ring->painted_side) for (int i=0; i<side*side; i++) frame[i]=ht_rgb(NIGHT);   // what is outside the spans stays so
     moves(ring);
