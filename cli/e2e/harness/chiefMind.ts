@@ -72,7 +72,7 @@ export class StoryMind {
     if (/\bmoot\b/.test(prompt)) return this.still(look)
     if (prompt.includes('{\\"done\\":')) {
       const { done, said } = this.comes.find(({ when }) => holds(look.asked, when)) ?? { done: 'no', said: '' }
-      return [JSON.stringify({ done, said })]
+      return [JSON.stringify({ done, said, isPrivate: false })]
     }
     // An idea of Chief's own, held against what was written before it is brought (brain/ideas.ts hold): in a story it is so, and nobody has it.
     if (prompt.includes('\\"taken\\"')) return [JSON.stringify({ is: 'It is so.', true: true, taken: false, by: '', same: true, more: '' })]
@@ -84,8 +84,8 @@ export class StoryMind {
     const last = onScreen ?? (judge === undefined ? all.findLast(({ who }) => who === 'the agent') : all.find(({ n }) => n === Number(judge)))?.text ?? ''
     const it = isEcho(last) ? undefined : this.brings.find(({ when }) => holds(last, when))
     if (!it) return [JSON.stringify({ asks: '', if_silent: 'Nothing.', bring: false, why: 'A report.' })]
-    const { question, options, spoken, topic, facts = [], pick = 0, why = 'It is ready.' } = it.open
-    return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, spoken, topic, facts })]
+    const { question, options, spoken, topic, facts = [], pick = 0, why = 'It is ready.', isPrivate = false } = it.open
+    return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, spoken, topic, facts, isPrivate })]
   }
 
   /** Whether what waits was settled by what was said since (brain/still.ts, brain/prompts/think-still.md). */
@@ -109,7 +109,7 @@ export class StoryMind {
       const at = this.brought.has(when) ? undefined : said.find(({ text }) => holds(text, when))
       if (!at) return []
       this.brought.add(when)
-      return [{ use: 'open_decision', input: { agent: at.agent, message: at.n, kind: 'ship', facts: [], pick: 0, why: 'It is ready.', ...open } }]
+      return [{ use: 'open_decision', input: { agent: at.agent, message: at.n, kind: 'ship', facts: [], pick: 0, why: 'It is ready.', isPrivate: false, ...open } }]
     })
     const now = new Date(), clock = [now.getHours(), now.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':')
     const pages = this.writes.flatMap(({ when, project, text }) => {
