@@ -2,10 +2,10 @@
  * The usage report's counters for what the core tells of its requests (core/api.ts `UsageEvent`, core/usageOutcomes.ts):
  * named here, in the gateway, with the backend's vocabulary (lib/productUsageSignals.ts), which the core's process no
  * longer loads (the core audit of 2026-11-12, section 2). The names and totals are the ones the core counted itself before
- * (gateway/usageEvents.spec.ts holds them side by side): each event goes through the same reductions, unchanged, as they
- * ran in the core. An answer runs its request's reduction again with its start not counted twice, and its clock set to
- * the time the core measured, so the gateway keeps nothing between a request and its answer, and a gateway that
- * restarted in between counts the answer as the one before it would have.
+ * (gateway/usageEvents.spec.ts holds them side by side), but for an `agent_close` that closes nothing: each event goes
+ * through the same reductions, unchanged, as they ran in the core. An answer runs its request's reduction again with its
+ * start not counted twice, and its clock set to the time the core measured, so the gateway keeps nothing between a request
+ * and its answer, and a gateway that restarted in between counts the answer as the one before it would have.
  */
 import type { UsageEvent } from '../core/api.js'
 import type { ProductUsageMetric } from '../lib/productUsageContract.js'
@@ -19,6 +19,8 @@ export function countUsage(event: UsageEvent, counter: (metric: ProductUsageMetr
     return
   }
   const { request } = event
+  // A look at what an agent still runs, or a queued Stop called off, ends no agent: neither is a close (#6480).
+  if (request.type === 'agent_close' && (request.mode === 'inspect' || request.mode === 'cancel')) return
   const source = productUsageSource(request.local, request.tool, request.role, request.phone ? { usageSurface: 'phone' } : undefined)
   const launching = (emit: (signal: ProductUsageLaunchSignal) => void) => productUsageLaunch(request.type, request.creationId, emit,
     request.engine, request.agentStarted === true)
