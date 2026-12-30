@@ -1,11 +1,14 @@
 // What the Pro draws, whatever the model holds: every page fits its runs, its hits and the glass. The light shows no words in
-// any state; Live's tiles keep their names, times and touches inside themselves in each size; a closer look's words end before
-// its edge. The pictures themselves are golden.sh's.
+// any state; Live's keys keep their names and touches to themselves, are green for who has something new and for nobody else, and blink together; a closer
+// look's words end before its edge. The pictures themselves are golden.sh's.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "pod/home/ph.h"
+#include "pod/pod_apps.h"
+#include "pod/pod_draw.h"
+#include "pod/pod_key.h"
 #include "pod/pod_model.h"
 #include "pod/pod_nav.h"
 #include "pod/pod_view.h"
@@ -46,6 +49,8 @@ static void fresh(void)
 {
     pod_model_reset(&M);
     memset(&N, 0, sizeof N);
+    memset(F.keys, 0, sizeof F.keys);
+    F.finger[0] = 0;
     N.screen = POD_LIGHT;
     pod_model_link(&M, true);
 }
@@ -74,6 +79,30 @@ static void the_light_has_no_words(void)
             }
         }
     }
+}
+
+// The light says whether they are heard. As long as the microphone is open it listens, in a pause of theirs as well, whatever the computer begins on meanwhile; it thinks once that is shut.
+static void the_light_listens_as_long_as_it_hears(void)
+{
+    enum { SPEAK, PAUSE, SHUT, WAYS };
+    static uint16_t seen[WAYS][POD_W * POD_W];
+    for (int way = 0; way < WAYS; way++) {
+        fresh();
+        C->ready = C->talk = C->recording = true;
+        C->heard_at = C->turn_at = NOW;
+        F.mic_level = 0;
+        for (uint32_t t = 0; t < 1500; t += 33) {
+            if (t >= 450 && way == PAUSE) C->hushed = true;
+            if (t >= 450 && way == SHUT) { C->recording = false; C->thinking = true; }
+            render(NOW + t);
+            ph_light_paint();
+        }
+        ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, seen[way]);
+    }
+    CHECK(!memcmp(seen[SPEAK], seen[PAUSE], sizeof seen[0]));
+    int apart = 0;
+    for (int i = 0; i < POD_W * POD_W; i++) apart += seen[PAUSE][i] != seen[SHUT][i];
+    CHECK(apart > 20000);
 }
 
 // DECISIONS, wherever it is scrolled and whatever slides: a row's words stay inside it, a touch is on what is in sight, no
@@ -107,7 +136,7 @@ static void decisions_keep_to_their_rows(void)
             for (int i = 0; i < F.hit_count; i++) {
                 if (F.hits[i].action != POD_A_DECISION) continue;
                 rows++;
-                CHECK(F.hits[i].x == 24 && F.hits[i].w == 672 && F.hits[i].y >= POD_LIVE_TOP);
+                CHECK(F.hits[i].x == 24 && F.hits[i].w == 672 && F.hits[i].y >= DEC_TOP);
                 for (int k = 0; k < i; k++) CHECK(F.hits[k].action != POD_A_DECISION || F.hits[k].y + F.hits[k].h <= F.hits[i].y);
             }
             CHECK(rows <= DEC_ROWS + 1 && (n < 1 || rows >= 1 || n == 3));
@@ -159,7 +188,8 @@ static void decisions_say_since_when(void)
             decisions_set(&M.decisions, &one, 1);
             (void)decisions_step(&M.decisions, (decisions_eye_t){0}, NOW);
             render(NOW);
-            CHECK(drawn(ages[i].says) == (known == 2) && texts() == (known == 2 ? 4 : 3));
+            CHECK(drawn(ages[i].says) == (known == 2) && texts() == (known == 2 ? 5 : 4));   // the title, two lines of the topic, its agent
+            for (int k = 0; k < S.count; k++) CHECK(S.runs[k].pro_kind != K_TEXT || (!strstr(S.runs[k].text, "...") && !strstr(S.runs[k].text, "\xe2\x80\xa6")));
             for (int k = 0; k < S.count && known == 2; k++) {
                 const ht_run_t *r = &S.runs[k];
                 if (r->pro_kind != K_TEXT || !strcmp(r->text, "Decisions")) continue;
@@ -180,26 +210,21 @@ static char IDS[POD_AGENTS_MAX][8];
 
 static void people(int n)
 {
-    static cable_swarm_t sw[SWARMS_MAX];
-    static const char *list[SWARMS_MAX][POD_PANES_MAX];
-    static const char *const *lists[SWARMS_MAX];
-    static uint8_t counts[SWARMS_MAX];
-    memset(sw, 0, sizeof sw); memset(counts, 0, sizeof counts);
+    static pod_app_t apps[POD_APPS_MAX];
+    memset(apps, 0, sizeof apps);
+    for (int k = 0; k < POD_APPS_MAX; k++) {
+        snprintf(apps[k].id, sizeof apps[k].id, k ? "k%d" : POD_APP_HARNESS, k);
+        snprintf(apps[k].name, sizeof apps[k].name, "%.20s", NAMES[k % NAMES_N]);
+    }
     pod_model_agents_begin(&M);
     for (int i = 0; i < n; i++) {
         snprintf(IDS[i], sizeof IDS[i], "a%d", i);
         pod_model_agent(&M, IDS[i], NAMES[i % NAMES_N], ENGINES[i % 6], "Mac");
-        pod_model_agent_app(&M, IDS[i], NULL, POD_CAPS_ALL);
+        pod_model_agent_app(&M, IDS[i], apps[i % POD_APPS_MAX].id, POD_CAPS_ALL);
+        apps[i % POD_APPS_MAX].count++;
     }
     pod_model_agents_end(&M);
-    for (int t = 0; t < NAMES_N; t++) {
-        snprintf(sw[t].id, sizeof sw[t].id, "t%d", t);
-        snprintf(sw[t].name, sizeof sw[t].name, "%s", NAMES[t]);
-        for (int i = t; i < n && counts[t] < POD_PANES_MAX; i += NAMES_N) list[t][counts[t]++] = IDS[i];
-        sw[t].agents = sw[t].panes = counts[t];
-        lists[t] = list[t];
-    }
-    pod_model_swarms(&M, sw, lists, counts, NAMES_N, "t0", NULL, 0);
+    pod_model_apps(&M, apps, POD_APPS_MAX, "");
     static const char *const kinds[] = {"started", "done", "error"};
     for (int i = 0; i < n; i++) {   // working for up to eleven days, done, failed, asking, and one nothing is known of
         if (i % 5 < 3) pod_model_turn(&M, IDS[i], "started", "Reading", i % 5 ? 0 : i * 15000, 1000);
@@ -209,84 +234,573 @@ static void people(int n)
     }
 }
 
-// Each tile keeps what is its own inside itself. Its bounds are its hit; the strip on top is checked by its hits alone, since
-// its names slide under its ends.
-static void live_keeps_to_its_tiles(void)
+static bool inside(const pod_hit_t *h, const ht_run_t *r)
+{
+    const int x = r->x + r->w / 2, y = r->y + r->pro_height / 2;
+    return x >= h->x && x < h->x + h->w && y >= h->y && y < h->y + h->h;
+}
+static const pod_hit_t *hit_of(const char *id)
+{
+    for (int i = 0; i < F.hit_count; i++) if (F.hits[i].action == POD_A_FOLLOW && !strcmp(F.hits[i].id, id)) return &F.hits[i];
+    return NULL;
+}
+static pod_key_t key_of(const char *id)
+{
+    const pod_hit_t *h = hit_of(id);
+    CHECK(h);
+    return pod_key_read(&S, h->x, h->y);
+}
+static const uint16_t *plate_of(int y)   // a row of the plate as it is, with nothing on it
+{
+    static uint16_t px[POD_W * POD_W];
+    static ht_scene_t bare;
+    if (!bare.count) {
+        ht_scene_clear(&bare, 0);
+        pod_key_plate(&bare, 0, POD_W, 0);
+        ht_raster(&bare, (ht_rect_t){0, 0, POD_W, POD_W}, px);
+    }
+    return px + y * POD_W;
+}
+static bool works(const char *id)
+{
+    const pod_key_t k = key_of(id);
+    CHECK(k.figure);
+    return k.works;
+}
+static void settle(uint32_t now) { render(now); render(now + 40); render(now + 300); }   // all that comes and goes has done so
+
+// Three by three, whatever number of them: the keys lie side by side with no gap for a finger to miss, and each has its name, on two rows at most, inside itself.
+static void live_keeps_to_its_keys(void)
 {
     static const int crowd[] = {0, 1, 2, 5, 9, 10, 23, POD_AGENTS_MAX};
     for (unsigned k = 0; k < sizeof crowd / sizeof crowd[0]; k++) {
-        for (int cols = 1; cols <= 3; cols++) {
-            fresh();
-            N.screen = POD_LIVE;
-            people(crowd[k]);
-            N.live_cols = (uint8_t)cols;
-            const int limit = pod_live_max(&N, pod_members(&N, &M, NULL)), step = pod_live_step(cols);
-            for (int y = 0; ; y = y + step > limit ? limit : y + step) {
-                N.live_y = y;
-                for (int slid = 0; slid <= 1; slid++) {
-                    N.filters_x = slid ? 100000 : 0;
-                    render(NOW);
-                    int tiles = 0;
-                    for (int i = 0; i < F.hit_count; i++) {
-                        const pod_hit_t *h = &F.hits[i];
-                        if (h->y < POD_LIVE_TOP) { CHECK(h->y + h->h <= POD_LIVE_TOP); continue; }
-                        tiles++;
-                        for (int j = 0; j < i; j++) {
-                            const pod_hit_t *o = &F.hits[j];
-                            CHECK(h->x >= o->x + o->w || o->x >= h->x + h->w || h->y >= o->y + o->h || o->y >= h->y + h->h);
-                        }
-                    }
-                    const int left = crowd[k] - y / step * cols;
-                    CHECK(tiles == (left < cols * cols ? left : cols * cols));
-                    for (int i = 0; i < S.count; i++) {
-                        const ht_run_t *r = &S.runs[i];
-                        if (r->pro_kind != K_TEXT || r->y < POD_LIVE_TOP) continue;
-                        const int w = ht_pro_width(r->pro_font, r->text), cx = r->x + w / 2;
-                        bool inside = false;
-                        for (int j = 0; j < F.hit_count && !inside; j++) {
-                            const pod_hit_t *h = &F.hits[j];
-                            inside = h->y >= POD_LIVE_TOP && cx >= h->x && cx < h->x + h->w && r->y >= h->y && r->y + r->pro_font->height <= h->y + h->h &&
-                                     r->x >= h->x && r->x + w <= h->x + h->w;
-                        }
-                        if (!inside) fprintf(stderr, "%d agents, %d across, y %d: \"%s\" leaves its tile (%d,%d %d wide)\n", crowd[k], cols, y, r->text, r->x, r->y, w);
-                        CHECK(inside);
+        fresh();
+        N.screen = POD_LIVE;
+        people(crowd[k]);
+        const int limit = pod_live_max(pod_members(&N, &M, NULL));
+        for (int y = 0; ; y = y + POD_LIVE_STEP > limit ? limit : y + POD_LIVE_STEP) {
+            N.live_y = y;
+            for (int slid = 0; slid <= 1; slid++) {
+                N.apps_x = slid ? 100000 : 0;
+                render(NOW);
+                int keys = 0;
+                for (int i = 0; i < F.hit_count; i++) {
+                    const pod_hit_t *h = &F.hits[i];
+                    if (h->y < POD_LIVE_TOP) { CHECK(h->y == 0 && h->h == POD_LIVE_TOP); continue; }
+                    CHECK(h->action == POD_A_FOLLOW && h->x == 12 + 232 * (keys % 3) && h->y == 78 + 210 * (keys / 3) && h->w == 232 && h->h == 210);
+                    keys++;
+                    CHECK(pod_key_read(&S, h->x, h->y).figure);
+                }
+                const int left = crowd[k] - y / POD_LIVE_STEP * 3;
+                CHECK(keys == (left < 9 ? left : 9));
+                int named = 0, first = -1;
+                for (int i = 0; i < S.count; i++) {
+                    const ht_run_t *r = &S.runs[i];
+                    if (r->pro_kind != K_TEXT || r->pro_font != &ph_sb_24) continue;
+                    CHECK(!strstr(r->text, "...") && !strstr(r->text, "\xe2\x80\xa6"));   // it ends with the key, and nothing says so
+                    const int w = ht_pro_width(r->pro_font, r->text), cx = r->x + w / 2;
+                    for (int j = 0; j < F.hit_count; j++) {
+                        const pod_hit_t *h = &F.hits[j];
+                        if (h->y < POD_LIVE_TOP || cx < h->x || cx >= h->x + h->w || r->y < h->y || r->y >= h->y + h->h) continue;
+                        CHECK(w <= 178 && r->x >= h->x + 27 && r->x + w <= h->x + h->w - 27 && r->y >= h->y + 95 + 12 && r->y + r->pro_font->height <= h->y + POD_LIVE_STEP - 20);
+                        named += j != first;
+                        first = j;
                     }
                 }
-                if (y >= limit) break;
+                CHECK(named == keys);
             }
-            // Halfway between two rows no tile is there for a finger, and what is drawn still fits.
-            if (limit) {
-                N.live_y = step / 2;
-                render(NOW);
-                for (int i = 0; i < F.hit_count; i++) CHECK(F.hits[i].y < POD_LIVE_TOP);
+            if (y >= limit) break;
+        }
+        // Halfway between two rows no key is there for a finger, and what is drawn still fits.
+        if (limit) {
+            N.live_y = POD_LIVE_STEP / 2;
+            render(NOW);
+            for (int i = 0; i < F.hit_count; i++) CHECK(F.hits[i].y < POD_LIVE_TOP);
+        }
+    }
+}
+
+// The keys go in under the plate's edges, above and below: the shadow of an edge is there as soon as they are, and whole once one has gone 24 px in. At rest there is none. Past its first and
+// its last row the grid shows the bare plate.
+static void its_edges_throw_a_shadow(void)
+{
+    enum { LOW = POD_LIVE_TOP + 3 * POD_LIVE_STEP };
+    static uint16_t px[POD_W * POD_W], rests[POD_W * POD_W];
+    fresh();
+    N.screen = POD_LIVE;
+    people(30);
+    const int limit = pod_live_max(30);
+    unsigned was = 0;
+    for (int y = 0; y <= limit; y++) {
+        N.live_y = y;
+        render(NOW);
+        const int in = y % POD_LIVE_STEP, under = in < POD_LIVE_STEP - in ? in : POD_LIVE_STEP - in;
+        const unsigned is = pod_key_read_shade(&S, POD_LIVE_TOP, true);
+        CHECK(is == (under >= 24 ? 255 : 255u * (unsigned)under / 24) && is == pod_key_read_shade(&S, LOW, false));
+        CHECK(is <= was + 11 && was <= is + 11);   // it never jumps
+        was = is;
+    }
+    // It is the darkest at the edge, and gone 14 px from there. Nothing else gets darker, and nothing lighter.
+    N.live_y = 0;
+    render(NOW);
+    ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, rests);
+    for (int low = 0; low < 2; low++) {
+        ht_scene_clear(&S, 0);
+        pod_key_plate(&S, 0, POD_W, 0);
+        pod_key_shade(&S, low ? LOW : POD_LIVE_TOP, !low, 255);
+        ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, px);
+        long last = -1;
+        for (int d = 0; d < 20; d++) {
+            const int y = low ? LOW - 1 - d : POD_LIVE_TOP + d;
+            long bright = 0;
+            for (int x = 0; x < 8; x++) bright += px[y * POD_W + x] >> 5 & 63;   // of the bare plate beside the keys
+            CHECK(bright >= last - 4);
+            if (d >= 14) CHECK(!memcmp(px + y * POD_W, plate_of(y), POD_W * 2));
+            if (d == 0) CHECK(bright * 2 < 8 * 9);
+            last = bright;
+        }
+        for (int y = 0; y < POD_W; y++) if (low ? y < LOW - 14 || y >= LOW : y < POD_LIVE_TOP || y >= POD_LIVE_TOP + 14) CHECK(!memcmp(px + y * POD_W, plate_of(y), POD_W * 2));
+    }
+    // Pulled past an end by a little: the first row stands so much lower, and over it is the plate and no key.
+    for (int low = 0; low < 2; low++) for (int by = 1; by <= POD_GIVE; by++) {
+        N.live_y = low ? limit : 0;
+        N.away = low ? by : -by;
+        render(NOW);
+        if (by <= POD_NEARLY) CHECK(F.hit_count >= 9 && F.hits[low ? 8 : 0].action == POD_A_FOLLOW && !strcmp(F.hits[low ? 8 : 0].id, low ? "a29" : "a0"));   // which is as good as at rest
+        ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, px);
+        for (int d = 0; d < by; d++) for (int x = 0; x < POD_W; x++) CHECK((px[(low ? LOW - 1 - d : POD_LIVE_TOP + d) * POD_W + x] >> 5 & 63) <= 11);   // no key's rim, which shines
+    }
+    N.away = 0;
+}
+
+// The light of a green key that is out of sight comes out under the edge of the plate, in its column and on its side, and calls as the keys do. It goes as the key itself comes into sight.
+static void green_keys_out_of_sight(void)
+{
+    enum { LOW = POD_LIVE_TOP + 3 * POD_LIVE_STEP };
+    fresh();
+    N.screen = POD_LIVE;
+    people(30);
+    pod_model_agents_begin(&M);                      // and they are at rest
+    for (int i = 0; i < 30; i++) M.agents[i].state = POD_IDLE;
+    for (int i = 0; i < 30; i++) pod_model_agent(&M, IDS[i], IDS[i], "claude", "Mac");
+    pod_model_agents_end(&M);
+    C->ready = C->lines = true;
+    static const char *news[] = {"a1", "a29"};       // the middle of the first row, and the right of the last
+    pod_model_news(&M, news, 2);
+    const int limit = pod_live_max(30);
+    N.live_y = 3 * POD_LIVE_STEP;
+    settle(NOW);
+    for (uint32_t t = 0; t < 4000; t += 33) {
+        render(NOW + 1000 + t);
+        for (int c = 0; c < 3; c++) {
+            const unsigned above = pod_key_read_glow(&S, 12 + 232 * c, POD_LIVE_TOP, true), below = pod_key_read_glow(&S, 12 + 232 * c, LOW, false);
+            CHECK((above != 0) == (c == 1) && (below != 0) == (c == 2) && (above | below) <= 255);
+            if (c == 1) CHECK(above >= 41);          // it is never quite out
+        }
+        CHECK(F.blinks && F.hit_count >= 9);
+    }
+    // While it calls, only that light is drawn anew.
+    static ht_scene_t was;
+    ht_damage_t d;
+    uint32_t t = (NOW / 2000 + 3) * 2000 + 250;
+    render(t);
+    const unsigned one = pod_key_read_glow(&S, 12 + 232, POD_LIVE_TOP, true);
+    was = S;
+    render(t + 66);
+    CHECK(pod_key_read_glow(&S, 12 + 232, POD_LIVE_TOP, true) < one);
+    ht_damage(&was, &S, &d);
+    CHECK(d.pixels > 0 && d.pixels <= 2 * 232 * 16);
+    // From row to row: the key comes into sight, and what came out under the edge goes, by little and little.
+    unsigned last = 255;
+    t = (NOW / 2000 + 6) * 2000 + 120;                // the lamps are full
+    for (int y = POD_LIVE_STEP; y >= 0; y--) {
+        N.live_y = y;
+        render(t);
+        const unsigned is = pod_key_read_glow(&S, 12 + 232, POD_LIVE_TOP, true);
+        CHECK(is <= last && last - is <= 5 && (y == POD_LIVE_STEP ? is == 255 : y <= POD_LIVE_STEP - 60 ? is == 0 : 1));
+        last = is;
+    }
+    N.live_y = limit;
+    render(t);
+    for (int c = 0; c < 3; c++) CHECK(!pod_key_read_glow(&S, 12 + 232 * c, LOW, false));   // the last row is in sight
+    pod_model_news(&M, NULL, 0);
+    render(t);
+    for (int c = 0; c < 3; c++) CHECK(!pod_key_read_glow(&S, 12 + 232 * c, POD_LIVE_TOP, true) && !F.blinks);
+}
+
+// The rows of the name on the one key there is, and that they stand in their places.
+static int name_rows(const char *name, const char *row[2])
+{
+    fresh();
+    N.screen = POD_LIVE;
+    pod_model_agent(&M, "a", name, "codex", "Mac");
+    render(NOW);
+    int n = 0;
+    row[0] = row[1] = "";
+    for (int r = 0; r < S.count; r++) {
+        const ht_run_t *t = &S.runs[r];
+        if (t->pro_kind != K_TEXT || t->y <= POD_LIVE_TOP) continue;
+        CHECK(n < 2 && t->pro_font == &ph_sb_24 && t->y + 24 == POD_LIVE_TOP + POD_KEY_FACE + (n ? 69 : 43));   // their baselines, whatever its length
+        row[n++] = t->text;
+    }
+    return n;
+}
+
+// One row where that is enough, else two. It breaks where the longer one is as short as can be, and rather at a space (2026-12-30). What two rows do not hold ends with the last
+// whole word, and nothing hangs there; no dots.
+static void a_long_name_has_two_rows(void)
+{
+    static const struct { const char *name, *up, *low; } NAMES2[] = {
+        {"docs", "docs", ""}, {" x", "x", ""}, {"  ", "", ""}, {"firmware-pro", "firmware-pro", ""},
+        {"checkout-flow redesign", "checkout-flow", "redesign"}, {"payments-integration", "payments-", "integration"}, {"Weekly report for finance", "Weekly report", "for finance"},
+        {"Investigate the flaky payment", "Investigate the", "flaky payment"}, {"Shop monitor requests", "Shop monitor", "requests"}, {"docs_of_the_whole_api/v2", "docs_of_the_", "whole_api/v2"},
+        {"mobile-release-candidate-build-forty-two", "mobile-", "release"}, {"Internationalisationsgesetz of all", "Internationalis", "of all"},
+        {"CheckoutFlowRedesign", "Checkout", "FlowRedesign"}, {"DiskCleanup", "DiskCleanup", ""}, {"PriceList-CheckoutFlowTests", "PriceList-", "CheckoutFlow"},
+        {"Thi\xe1\xba\xbft k\xe1\xba\xbf l\xe1\xba\xa1i trang ch\xe1\xbb\xa7", "Thi\xe1\xba\xbft k\xe1\xba\xbf l\xe1\xba\xa1i", "trang ch\xe1\xbb\xa7"}, {"l\xe2\x80\x99\xc3\xa9t\xc3\xa9 indien et plus", "l\xe2\x80\x99\xc3\xa9t\xc3\xa9 indien", "et plus"}};
+    const char *row[2];
+    for (size_t i = 0; i < sizeof NAMES2 / sizeof NAMES2[0]; i++) {
+        (void)name_rows(NAMES2[i].name, row);
+        if (strcmp(row[0], NAMES2[i].up) || strcmp(row[1], NAMES2[i].low)) fprintf(stderr, "\"%s\": \"%s\" / \"%s\"\n", NAMES2[i].name, row[0], row[1]);
+        CHECK(!strcmp(row[0], NAMES2[i].up) && !strcmp(row[1], NAMES2[i].low));
+    }
+    CHECK(ht_pro_width(&ph_sb_24, "Internationalis") <= 178 && ht_pro_width(&ph_sb_24, "Internationalisa") > 178);   // to its last whole letter that fits
+    srand(24);
+    for (int round = 0; round < 3000; round++) {   // whatever they are called: whole words in their order, no wider than the glass, and all of it where that is possible
+        static const char *const PARTS[] = {"a", "of", "shop", "Weekly", "integration", "checkout", "international", "WWWWWWWWWW", "\xc4\x91\xc6\xb0\xe1\xbb\x9dng", "v2"};
+        char name[CABLE_NAME_MAX] = "", rest[CABLE_NAME_MAX];
+        for (int k = 1 + rand() % 6; k; k--) {
+            const size_t n = strlen(name);
+            snprintf(name + n, sizeof name - n, "%s%c", PARTS[rand() % 10], " -./_  "[rand() % 7]);
+        }
+        const int n = name_rows(name, row);
+        CHECK(n >= 1 && ht_pro_width(&ph_sb_24, row[0]) <= 178 && ht_pro_width(&ph_sb_24, row[1]) <= 178);
+        const char *at = name + strspn(name, " ");
+        CHECK(!strncmp(at, row[0], strlen(row[0])));
+        if (n < 2) continue;
+        const char *low = strstr(at + strlen(row[0]), row[1]);
+        CHECK(low && row[1][0] != ' ' && row[1][strlen(row[1]) - 1] != ' ' && (strchr(" -./_", low[-1])));
+        pod_copy_str(rest, sizeof rest, low + strlen(row[1]));
+        if (strspn(rest, " ") < strlen(rest)) CHECK(!strchr("-./_", row[1][strlen(row[1]) - 1]));   // it goes on: nothing hangs at the end
+    }
+}
+
+// Green is for those that have something new, and for nobody else: the computer tells which they are, and to one that knows no lines it is who asks. Nothing else has a colour, nothing
+// is amber, and the one that they talk with has the light instead, and no figure.
+static void green_is_what_is_new(void)
+{
+    static uint16_t px[POD_W * POD_W];
+    for (int lines = 0; lines < 2; lines++) for (int with = -1; with < 9; with++) {
+        fresh();
+        N.screen = POD_LIVE;
+        people(9);
+        for (int i = 0; i < 9; i++) snprintf(M.agents[i].engine, sizeof M.agents[i].engine, "pi");   // a mark in black and white
+        C->ready = true;
+        C->lines = lines;
+        static const char *const NEWS[] = {"a7", "a2"};
+        pod_model_news(&M, NEWS, 2);
+        if (with >= 0 && lines) { C->talk = C->recording = true; snprintf(C->line, sizeof C->line, "a%d", with); }
+        if (with >= 0 && !lines) { C->recording = true; C->sending = with & 1; snprintf(C->direct, sizeof C->direct, "a%d", with); }
+        settle(NOW + 100);
+        const int lit = C->sending ? -1 : with;   // the key with the light. A note that is on its way has none any more
+        for (int i = 0; i < 9; i++) {
+            const bool asks = i % 5 == 3, new = i == 7 || i == 2;
+            const pod_key_t k = key_of(IDS[i]);
+            CHECK(k.green == (i != lit && (lines ? new : asks) ? 255 : 0) && k.depth == POD_KEY_UP && k.light == (i == lit ? 255 : 0) && !k.figure == (i == lit));   // the light has its key to itself
+        }
+        for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == K_TEXT) CHECK(S.runs[i].fg != ht_rgb(PH_NOTICE1) && strcmp(S.runs[i].text, "?") && strcmp(S.runs[i].text, "Sending") && strcmp(S.runs[i].text, "New"));
+        ph_light_paint();
+        ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, px);
+        for (int i = 0; i < POD_W * POD_W; i++) {   // no point is more red than green by a shade: no amber
+            const int r = (px[i] >> 11) * 255 / 31, g = (px[i] >> 5 & 63) * 255 / 63, b = (px[i] & 31) * 255 / 31;
+            CHECK(r <= g + 30 || b > g);
+        }
+    }
+}
+
+// The words on an agent's key.
+static int words_on(const char *id)
+{
+    const pod_hit_t *h = hit_of(id);
+    int n = 0;
+    for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == K_TEXT && inside(h, &S.runs[i]);
+    return n;
+}
+static bool light_on_a_key(void)
+{
+    for (int i = 0; i < F.hit_count; i++) if (F.hits[i].action == POD_A_FOLLOW && pod_key_read(&S, F.hits[i].x, F.hits[i].y).light) return true;
+    return false;
+}
+static int imin(int a, int b) { return a < b ? a : b; }
+static int imax(int a, int b) { return a > b ? a : b; }
+static int more_of(uint16_t a, uint16_t b)   // by how much the brightest of its three colours is brighter
+{
+    const int r = (a >> 11) - (b >> 11), g = (a >> 5 & 63) - (b >> 5 & 63), l = (a & 31) - (b & 31);
+    const int most = r * 255 / 31 > g * 255 / 63 ? r * 255 / 31 : g * 255 / 63;
+    return l * 255 / 31 > most ? l * 255 / 31 : most;
+}
+
+// The key they are on is the light's alone, black and up: no name on it and no figure. The ring stands in the middle of its face. However loud they are, neither it nor its glow reaches the
+// edge of the key (the owner, 2026-12-30), and the glass round it gets nothing of it.
+static void the_light_has_its_key_to_itself(void)
+{
+    static uint16_t px[POD_W * POD_W], bare[POD_W * POD_W];
+    fresh();
+    N.screen = POD_LIVE;
+    people(9);
+    C->ready = C->lines = true;
+    render(NOW);
+    const pod_hit_t at = *hit_of("a4");
+    const int words = words_on("a4"), cx = at.x + at.w / 2, cy = at.y + POD_KEY_FACE - 2;
+    CHECK(words > 0 && !light_on_a_key());
+    ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, bare);
+    C->talk = C->recording = true;
+    snprintf(C->line, sizeof C->line, "a4");
+    settle(NOW);
+    int most = 0;
+    for (int loud = 0; loud <= 100; loud += 50) {
+        F.mic_level = loud;
+        for (uint32_t t = 300; t < 3300; t += 100) {
+            render(NOW + t);
+            ph_light_paint();
+            const pod_key_t k = key_of("a4");
+            CHECK(k.light == 255 && !k.figure && !words_on("a4") && !k.green && k.depth == POD_KEY_UP && F.moves);
+            ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, px);
+            int left = POD_W, right = 0, top = POD_W, bottom = 0;
+            for (int y = 0; y < POD_W; y++) for (int x = 0; x < POD_W; x++) {
+                const uint16_t is = px[y * POD_W + x], was = bare[y * POD_W + x];
+                if (y < at.y || y >= at.y + at.h || x < at.x || x >= at.x + at.w) { CHECK(is == was || y > at.y + at.h || y < at.y || x < at.x || x > at.x); continue; }
+                if (abs(x - cx) > 72 || abs(y - cy) > 72) CHECK(is == was || (y > cy + 20 && y < cy + 80) || (y < cy && y > cy - 78));   // but for the figure and the name that were there
+                if (more_of(is, was) < 90) continue;
+                left = imin(left, x); right = imax(right, x); top = imin(top, y); bottom = imax(bottom, y);
+            }
+            CHECK(right - left >= 70 && bottom - top >= 70 && right - left <= 136 && bottom - top <= 130);
+            most = imax(most, right - left);
+        }
+    }
+    CHECK(most > 100);
+    C->talk = C->recording = false;
+    settle(NOW + 9000);
+    CHECK(words_on("a4") == words && !light_on_a_key() && !F.moves);
+}
+
+// What a press begins, picture by picture. They talk: figure and name go, and the light comes. They press again: it goes, and they come back. A green one that they press stays lit until its agent
+// speaks; then its green goes, and only then its light comes. Never is there both.
+static void a_key_says_what_is_so(void)
+{
+    enum { REST, TALK, WAYS, AWAITED, SPEAKS, ENDS, PARTS };   // WAYS: their words are on the way
+    static const char *const NEWS[] = {"a4"};
+    for (int green = 0; green < 2; green++) {   // the computer has it in its list of the green ones, or not any more
+        fresh();
+        N.screen = POD_LIVE;
+        people(9);
+        C->ready = C->lines = true;
+        snprintf(C->line, sizeof C->line, "a4");
+        pod_model_news(&M, NEWS, green);
+        for (int part = REST; part < PARTS; part++) {
+            const uint32_t from = NOW + 3000 * (unsigned)part;
+            C->talk = part != REST && part != ENDS;
+            C->recording = part == TALK;
+            C->thinking = part == WAYS || part == AWAITED;
+            C->fresh = part == AWAITED;
+            C->speaking = part == SPEAKS;
+            const bool talks = part == TALK || part == SPEAKS, news = part == AWAITED || (green && !talks);
+            pod_key_t was = {0};
+            for (uint32_t t = 0; t < 2000; t += 20) {
+                render(from + t);
+                const pod_key_t k = key_of("a4");
+                CHECK(!(k.green && k.light) && k.depth == POD_KEY_UP && !words_on("a4") == !k.figure);
+                if (t) CHECK(news ? k.green >= was.green : k.green <= was.green && (talks ? k.light >= was.light : k.light <= was.light));   // one way, and never back
+                if (t > 400) CHECK(k.green == (news ? 255 : 0) && k.light == (talks ? 255 : 0) && !k.figure == talks && F.moves == talks);
+                if (part == AWAITED) CHECK(!k.green || k.lamp == POD_KEY_LAMPS - 1);   // lit, and it does not blink
+                if (t > 400) CHECK(F.blinks == (news && part != AWAITED));
+                was = k;
             }
         }
     }
 }
 
-// An open note, its way out and its "Sent" are its own tile's, which stays under the finger.
-static void a_note_is_its_tiles(void)
+// All green keys blink together: twice in two seconds, never quite dark, and ph_blink_ms tells when the next picture of it is due.
+static void they_blink_together(void)
 {
-    for (int cols = 1; cols <= 3; cols++) {
-        fresh();
-        N.screen = POD_LIVE;
-        people(9);
-        N.live_cols = (uint8_t)cols;
-        snprintf(C->direct, sizeof C->direct, "a0");
-        render(NOW);
-        pod_hit_t was = {0};
-        for (int i = 0; i < F.hit_count; i++) if (!strcmp(F.hits[i].id, "a0")) was = F.hits[i];
-        CHECK(was.w);
-        for (int step = 0; step < 3; step++) {
-            C->recording = step < 2; C->sending = step == 1; C->sent_until = step == 2 ? NOW + 900 : 0;
-            F.mic_level = step ? 0 : 100;
-            render(NOW);
-            CHECK(drawn("Sending") == (step == 1) && drawn("Sent") == (step == 2));
-            const pod_hit_t *h = NULL;
-            for (int i = 0; i < F.hit_count; i++) if (!strcmp(F.hits[i].id, "a0")) h = &F.hits[i];
-            CHECK(h && h->x == was.x && h->y == was.y && h->w == was.w && h->h == was.h && h->action == POD_A_FOLLOW);
+    fresh();
+    N.screen = POD_LIVE;
+    people(9);
+    C->ready = C->lines = true;
+    static const char *const NEWS[] = {"a7", "a2", "a4", "a0"};
+    pod_model_news(&M, NEWS, 4);
+    int full = 0, was = -1, held = -1;
+    uint32_t due = 0;
+    for (uint32_t at = 0; at < 6000; at += 5) {
+        render(at + 60000);
+        const pod_key_t k = key_of("a7");
+        for (int i = 1; i < 4; i++) CHECK(key_of(NEWS[i]).green == 255 && key_of(NEWS[i]).lamp == k.lamp);
+        CHECK(F.blinks && !F.moves);
+        full += k.lamp == POD_KEY_LAMPS - 1 && was != POD_KEY_LAMPS - 1;
+        was = k.lamp;
+        // A Pro that draws only when it is told to is never more than a step of the lamp behind.
+        if (at >= due) { held = k.lamp; due = at + ph_blink_ms(at + 60000); CHECK(due > at && due <= at + 2000); }
+        CHECK(abs(held - k.lamp) <= 9);
+        if (at % 2000 > 910) CHECK(k.lamp == 0 && held == 0);
+    }
+    CHECK(full == 6);
+}
+
+// Under a finger a key is all the way down in the same picture. However short the touch, it is down for 190 ms, then half for 60, then up; figure and name go with it. Two may be on their way.
+static void a_key_goes_down_and_comes_up(void)
+{
+    static const int32_t HELD[] = {1, 40, 189, 190, 600, 5000};
+    fresh();
+    N.screen = POD_LIVE;
+    people(9);
+    C->ready = C->lines = true;
+    render(NOW);
+    CHECK(key_of("a1").depth == POD_KEY_UP && !F.moves);
+    for (int i = 0; i < 6; i++) {
+        const uint32_t from = NOW + 10000 * (unsigned)i;
+        snprintf(F.finger, sizeof F.finger, "a1");
+        render(from);
+        CHECK(key_of("a1").depth == POD_KEY_DOWN && key_of("a2").depth == POD_KEY_UP && !F.moves);
+        F.finger[0] = 0;
+        const int32_t up = HELD[i] < 190 ? 190 : HELD[i];
+        for (int32_t t = HELD[i]; t < up + 100; t++) {
+            render(from + (uint32_t)t);
+            CHECK(key_of("a1").depth == (t < up ? POD_KEY_DOWN : t < up + 60 ? POD_KEY_HALF : POD_KEY_UP) && F.moves == (t < up + 60));
         }
     }
+    snprintf(F.finger, sizeof F.finger, "a1");
+    render(NOW + 90000);
+    F.finger[0] = 0;
+    C->talk = C->recording = true;   // a press to talk: the light comes on the key while that is still down
+    snprintf(C->line, sizeof C->line, "a1");
+    render(NOW + 90100);
+    CHECK(key_of("a1").depth == POD_KEY_DOWN && key_of("a1").light);
+    snprintf(F.finger, sizeof F.finger, "a2");   // and they go on to the next one before the first is up
+    render(NOW + 90200);
+    CHECK(key_of("a2").depth == POD_KEY_DOWN && key_of("a1").depth == POD_KEY_HALF && F.moves);
+    F.finger[0] = 0;
+    C->talk = C->recording = false;
+    settle(NOW + 90500);
+    CHECK(key_of("a2").depth == POD_KEY_UP && key_of("a1").depth == POD_KEY_UP && !F.moves);
+    for (int i = 0; i < 3; i++) {    // days later nothing of it comes back
+        render(NOW + 90500 + 0x7FFFFFF0u + (unsigned)i * 0x20000000u);
+        CHECK(key_of("a2").depth == POD_KEY_UP && key_of("a1").depth == POD_KEY_UP && !F.moves);
+    }
+    people(14);              // one that was off the glass as it was let go, on another page of them, is up as it comes back
+    snprintf(F.finger, sizeof F.finger, "a1");
+    render(NOW + 100000);
+    CHECK(key_of("a1").depth == POD_KEY_DOWN);
+    N.live_y = POD_LIVE_STEP;
+    render(NOW + 100030);
+    CHECK(!hit_of("a1"));
+    F.finger[0] = 0;
+    render(NOW + 100060);
+    N.live_y = 0;
+    render(NOW + 100090);
+    CHECK(key_of("a1").depth == POD_KEY_UP && !F.moves);
+}
+
+// Before its pictures are unpacked, in the first moment after a start, nothing of Live is drawn, and it is asked for again at once.
+static void live_waits_for_its_pictures(void)
+{
+    fresh();
+    N.screen = POD_LIVE;
+    people(9);
+    render(NOW);
+    CHECK(!S.count && !F.hit_count && F.moves);
+    pod_key_unpack();
+    render(NOW + 33);
+    CHECK(S.count && F.hit_count >= 9 && !F.moves);
+}
+
+// Whatever changes on Live, what is on the glass is what is so: only what differs is painted, as the Pro does it, and it comes to the same as painting all of it.
+static void what_changed_is_drawn_anew(void)
+{
+    static ht_scene_t was;
+    static uint16_t shown[POD_W * POD_W], whole[POD_W * POD_W], part[POD_W * POD_W];
+    static const char *const KINDS[] = {"claude", "codex", "muse", "fo", "cursor", "nobody-knows-it"};
+    fresh();
+    N.screen = POD_LIVE;
+    people(23);
+    C->ready = C->lines = true;
+    srand(6434);
+    uint32_t now = NOW;
+    render(now);
+    ph_light_paint();
+    ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, shown);
+    int little = 0;
+    for (int step = 0; step < 700; step++) {
+        was = S;
+        const int who = rand() % 23;
+        const char *const id = IDS[who];
+        now += (uint32_t)(1 + rand() % 90);
+        switch (rand() % 12) {
+        case 0: snprintf(M.agents[who].name, sizeof M.agents[who].name, "%s %d", NAMES[rand() % 4], step); break;
+        case 1: snprintf(M.agents[who].engine, sizeof M.agents[who].engine, "%s", KINDS[rand() % 6]); break;
+        case 2: case 3: pod_model_turn(&M, id, rand() % 2 ? "started" : "done", "", 0, now); break;
+        case 4: { const char *const ids[] = {IDS[rand() % 9], id}; pod_model_news(&M, ids, rand() % 3); break; }
+        case 5: snprintf(F.finger, sizeof F.finger, "%s", rand() % 2 ? IDS[rand() % 9] : ""); break;
+        case 6: C->talk = C->recording = rand() % 2; snprintf(C->line, sizeof C->line, "%s", IDS[rand() % 9]); F.mic_level = rand() % 100; break;
+        case 7: C->thinking = C->talk && rand() % 2; C->fresh = rand() % 2; C->speaking = C->talk && !C->thinking && rand() % 2; break;
+        case 8: N.live_y = rand() % 3 ? rand() % 3 * POD_LIVE_STEP : rand() % 1000; break;
+        case 9: pod_model_link(&M, rand() % 4 != 0); C->ready = C->lines = true; break;
+        case 10: N.apps_x = rand() % 300; snprintf(N.app, sizeof N.app, "%s", rand() % 3 ? "" : "k1"); break;
+        case 11: {   // it glides, or is pulled past an end
+            const int limit = pod_live_max(pod_members(&N, &M, NULL)), rests = rand() % (limit / POD_LIVE_STEP + 1) * POD_LIVE_STEP;
+            N.live_y = N.app_y = rests;
+            N.away = rand() % 3 ? rand() % (limit + 2 * POD_GIVE + 1) - POD_GIVE - rests : 0;
+            N.apps_away = rand() % 60 - 30;
+            break;
+        }
+        default: break;   // only time goes on
+        }
+        if (N.away) {   // whoever else moved it
+            const int limit = pod_live_max(pod_members(&N, &M, NULL)), y = N.app[0] ? N.app_y : N.live_y, at = (y > limit ? limit : y) + N.away;
+            if (at < -POD_GIVE || at > limit + POD_GIVE) N.away = 0;
+        }
+        render(now);
+        ph_light_paint();
+        ht_damage_t d;
+        ht_damage(&was, &S, &d);
+        for (int i = 0; i < d.count; i++) {
+            const ht_rect_t r = d.rect[i];
+            ht_raster(&S, r, part);
+            for (int y = 0; y < r.h; y++) memcpy(shown + (r.y + y) * POD_W + r.x, part + y * r.w, (size_t)r.w * sizeof *part);
+        }
+        little += d.pixels < POD_W * POD_W / 4;
+        ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, whole);
+        CHECK(!memcmp(shown, whole, sizeof whole));
+    }
+    CHECK(little > 350);   // and most of the time that is little
+}
+
+// An open note is its own key's, which stays where it is until the note is through. The figure works when its agent does, and not for a note.
+static void a_note_is_its_keys(void)
+{
+    fresh();
+    N.screen = POD_LIVE;
+    people(9);
+    snprintf(C->direct, sizeof C->direct, "a6");
+    render(NOW);
+    const pod_hit_t was = *hit_of("a6");
+    CHECK(!works("a6") && key_of("a6").depth == POD_KEY_UP);
+    for (int step = 0; step < 3; step++) {
+        C->recording = step < 2; C->sending = step == 1; C->sent_until = step == 2 ? NOW + 900 : 0;
+        F.mic_level = step ? 0 : 100;
+        settle(NOW + 1000 * (unsigned)(step + 1));
+        CHECK(!key_of("a6").green && key_of("a6").depth == POD_KEY_UP && !light_on_a_key() == (step > 0) && !words_on("a6") == !step && (!step || !works("a6")));
+        CHECK(!drawn("Sending") && !drawn("Sent"));
+        const pod_hit_t *h = hit_of("a6");
+        CHECK(h && h->x == was.x && h->y == was.y && h->w == was.w && h->h == was.h);
+    }
+    C->sent_until = 0;
+    render(NOW + 9000);
+    CHECK(!works("a6"));
+    pod_model_turn(&M, "a6", "started", "", 0, NOW);
+    render(NOW + 9000);
+    CHECK(works("a6") && F.works);
+    pod_model_link(&M, false);   // no computer: dim, and still
+    render(NOW + 9000);
+    CHECK(!works("a6") && !F.works);
 }
 
 // A closer look: the agent's name on top, at most three lines under it, all between the edges, and the whole glass one touch.
@@ -352,18 +866,30 @@ static void live_names_run_to_the_edge(void)
     }
     for (int i = 0; i < F.hit_count; i++)
         if (F.hits[i].y < POD_LIVE_TOP && F.hits[i].x + F.hits[i].w > touch) touch = F.hits[i].x + F.hits[i].w;
-    CHECK(words > POD_W && touch == POD_W && F.filters_max > 0);
+    CHECK(words > POD_W && touch == POD_W && F.apps_max > 0);
 }
 
 int main(void)
 {
+    live_waits_for_its_pictures();
+    the_light_has_its_key_to_itself();   // first, as on a Pro that starts on Live: before the large light has been drawn
     the_light_has_no_words();
+    the_light_listens_as_long_as_it_hears();
     decisions_keep_to_their_rows();
     decisions_say_when_none_waits();
     decisions_say_since_when();
-    live_keeps_to_its_tiles();
+    live_keeps_to_its_keys();
     live_names_run_to_the_edge();
-    a_note_is_its_tiles();
+    its_edges_throw_a_shadow();
+    green_keys_out_of_sight();
+    a_long_name_has_two_rows();
+    green_is_what_is_new();
+    the_light_has_its_key_to_itself();
+    a_key_says_what_is_so();
+    they_blink_together();
+    a_key_goes_down_and_comes_up();
+    what_changed_is_drawn_anew();
+    a_note_is_its_keys();
     a_closer_look_ends_before_its_edge();
     the_update_screen_fits();
     printf("test_ph_views: %d checks passed\n", checks);

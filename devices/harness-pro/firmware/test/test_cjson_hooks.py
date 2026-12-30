@@ -7,8 +7,8 @@ import unittest
 
 FIRMWARE = Path(__file__).resolve().parents[1]
 APP_MAIN = FIRMWARE / "main/app_main.c"
-# The calls allowed before the allocator: the pins this board holds from its first instant.
-PINS = {"power_hold_init();", "board_pro_hold_coprocessor();"}
+# The calls allowed before the allocator: the pins this board holds from its first instant, and what the image before left on (start_box.h).
+PINS = {"power_hold_init();", "board_pro_hold_coprocessor();", "const char *found = all_off();"}
 
 
 def statements(source):

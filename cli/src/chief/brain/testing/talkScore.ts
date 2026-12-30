@@ -25,11 +25,11 @@ import { stamp, writeSection } from '../page.js'
 import { prompt } from '../prompts.js'
 import { readsAs } from '../reads.js'
 import { openSession, type Session, type SessionOptions } from '../session.js'
-import { reason } from '../reason.js'
 import { LIMITS, openTalk, TALK_HOLDS, type Limits, type Talk } from '../talk.js'
 import { COMES, AGENTS, DECISIONS, PAGE, PAGE_OF, TALK_CASES, type TalkCase, type Turn } from './talkCases.js'
 import { TURNED_CASES } from './talkCasesTurned.js'
 import { openTools } from '../tools.js'
+import { through } from '../through.js'
 import { toWhom } from '../toWhom.js'
 
 const MINUTE = 60_000
@@ -114,7 +114,7 @@ export interface Told { lines: string[]; wrong: number; ms: number[] }
 export interface Watched { heard: string; said: string; sent: Array<{ name: string; text: string }>; ms: number; steps: Array<Partial<Step>>; told: string[]; judged: Array<{ sentences: readonly string[]; borne: string[] }> }
 
 /** One conversation, from a new session, with everything as the product has it but the agents and the Pro. */
-export async function converse(one: TalkCase, model: ModelAccess, { log = () => {}, session: open = openSession, pause = PAUSE_MS, watch }: { log?: Log; session?: (options: SessionOptions) => Session; pause?: number; watch?: (turn: Watched) => void } = {}): Promise<Told> {
+export async function converse(one: TalkCase, model: ModelAccess, { log = () => {}, session: open = openSession, pause = PAUSE_MS, isThrough = through, watch }: { isThrough?: typeof through; log?: Log; session?: (options: SessionOptions) => Session; pause?: number; watch?: (turn: Watched) => void } = {}): Promise<Told> {
   const folder = mkdtempSync(join(tmpdir(), 'chief-talk-'))
   const now = Date.now()
   const { reader, write, add } = world(now)
@@ -154,7 +154,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   }
   let saying = ''
   const devices: Devices = {
-    list: async () => {}, model: () => {},
+    news: async () => {}, ready: async () => {}, room: async () => {}, aside: async () => {}, list: async () => {}, model: () => {},
     say: async (piece) => {
       // An answer comes a sentence at a time: it is heard whole here.
       const words = piece.text.replace(/\[[^\]]*\]\s*/g, '')
@@ -165,6 +165,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
       setImmediate(() => talk?.line({ said: { id: clip.id, ok: true } }))
       return true
     },
+    through: async () => {},
     volume: async (level = 8) => level,
     end: async (renews) => heard(renews ? 'ended' : 'missed'), over: async () => {},
     send: async ({ agentId, text }) => { sent.push({ name: nameOf(agentId), text }); write(agentId, text); return { ok: true } },
@@ -176,7 +177,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, log })
   const session = open({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS })
   talk = openTalk({
-    book, reader, decisions, notes, delivery, devices, session, log, whom: async (asked, signal) => { const odds = await toWhom(asked, model, signal); whose = odds === undefined ? 'no word' : odds.toFixed(1); return odds }, reads: (asked, signal) => readsAs(asked, model, signal),
+    book, reader, decisions, notes, delivery, devices, session, log, through: (asked, signal) => isThrough(asked, model, signal), whom: async (asked, signal) => { const odds = await toWhom(asked, model, signal); whose = odds === undefined ? 'no word' : odds.toFixed(1); return odds }, reads: (asked, signal) => readsAs(asked, model, signal),
     trace: ({ id, code, ...step }) => { why.push(...(code ?? [])); if (watch) whole.push({ ...step, ...(id && { id }), ...(code && { code: [...code] }) }); return id ?? String(++steps) },
     ...(watch && { bears: async (asked, signal) => { const borne = await bears(asked, model, signal); judged.push({ sentences: asked.sentences, borne }); return borne } }), limits: Object.fromEntries(Object.entries(LIMITS).map(([what, ms]) => [what, ms * PATIENCE])) as unknown as Limits,
   })

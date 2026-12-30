@@ -30,7 +30,7 @@ describe.skipIf(!REAL_CLAUDE)('What the model is asked at their pause', () => {
     await world.plug()
     world.pro.setQuiet(true)
   }, 200_000)
-  beforeEach(async () => { model = undefined; world.relay.isWilful = false; world.relay.whom = undefined; world.relay.whomMs = 0; world.relay.pace = { firstMs: 0, lettersMs: 0 }; world.pro.hangUp(); await sleep(600) })
+  beforeEach(async () => { model = undefined; world.relay.isWilful = false; world.relay.whom = () => 0.95; world.relay.whomMs = 0; world.relay.pace = { firstMs: 0, lettersMs: 0 }; world.pro.hangUp(); await sleep(600) })
   afterAll(async () => { await world?.close() })
   const failure = () => onTestFailed(() => { console.log(`---- heard\n${world.pro.heard.slice(-5).map(({ text }) => text).join('\n')}\n---- given\n${given().slice(-5).join('\n')}\n---- why\n${world.why(9)}`) })
   const given = (): string[] => AGENTS.flatMap((name) => world.allGiven(ids.get(name)!).map((text) => `${name}: ${text.split('\n')[0]}`))
@@ -52,7 +52,7 @@ describe.skipIf(!REAL_CLAUDE)('What the model is asked at their pause', () => {
   const goesOn = async (first: string, then: string, meanwhile?: () => unknown): Promise<string> => {
     const { pro } = world, since = pro.heard.length, ends = pro.ended
     world.backend.speech = `${first} … ${then}`
-    const over = pro.speakOut(0, STOP_MS)
+    const over = pro.speakOut(STOP_MS)
     if (meanwhile) { await sleep(STOP_MS + 100); await meanwhile() }
     await over.catch(() => {})
     await until(`an end to “${first} … ${then}”`, () => (pro.thinking === null && !pro.speaking && (pro.heard.length > since || pro.ended > ends)) || null, 30_000, 25).catch(() => {})
@@ -123,7 +123,7 @@ describe.skipIf(!REAL_CLAUDE)('What the model is asked at their pause', () => {
   it('what code answers is code\'s, whatever the model wrote at the pause', async () => {
     failure()
     const { pro } = world
-    for (const [words, says] of [['Are you always listening?', /while the light is bright/i], ['Can you hear me?', /loud and clear|hear you/i], ['How do I turn you off?', /say "be quiet"/i], ['What waits?', /nothing|card/i]] as const) {
+    for (const [words, says] of [['Are you always listening?', /only after a tap/i], ['Can you hear me?', /loud and clear|hear you/i], ['How do I turn you off?', /hold it/i], ['What waits?', /nothing|card/i]] as const) {
       if (!pro.isListening) pro.touch()
       await until('it to listen', () => pro.isListening || null, 10_000, 20)
       const heard = await goesOn(words, '')

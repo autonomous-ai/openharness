@@ -16,10 +16,10 @@
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
 
-// ---- the fake NVS: one namespace's three keys, as stored; what is set is stored at the commit ----
+// ---- the fake NVS: one namespace's keys, as stored; what is set is stored at the commit ----
 static int opens, commits;
 static bool fail_commit;
-static struct { bool has_bright, has_muted, has_lang; uint8_t bright, muted, columns; char lang[16]; } stored, staged;
+static struct { bool has_bright, has_muted, has_lang; uint8_t bright, muted; char lang[16]; uint64_t speech; } stored, staged;
 static int64_t now_us;
 
 int64_t esp_timer_get_time(void) { return now_us; }
@@ -39,7 +39,6 @@ esp_err_t nvs_get_u8(nvs_handle_t h, const char *key, uint8_t *out)
 {
     (void)h;
     if (!strcmp(key, "bright") && stored.has_bright) { *out = stored.bright; return ESP_OK; }
-    if (!strcmp(key, "grid") && stored.columns) { *out = stored.columns; return ESP_OK; }
     if (!strcmp(key, "muted") && stored.has_muted) { *out = stored.muted; return ESP_OK; }
     return ESP_FAIL;
 }
@@ -47,8 +46,20 @@ esp_err_t nvs_set_u8(nvs_handle_t h, const char *key, uint8_t value)
 {
     (void)h;
     if (!strcmp(key, "bright")) { staged.has_bright = true; staged.bright = value; }
-    if (!strcmp(key, "grid")) staged.columns = value;
     if (!strcmp(key, "muted")) { staged.has_muted = true; staged.muted = value; }
+    return ESP_OK;
+}
+esp_err_t nvs_get_u64(nvs_handle_t h, const char *key, uint64_t *out)
+{
+    (void)h;
+    if (strcmp(key, "speech") || !stored.speech) return ESP_FAIL;
+    *out = stored.speech;
+    return ESP_OK;
+}
+esp_err_t nvs_set_u64(nvs_handle_t h, const char *key, uint64_t value)
+{
+    (void)h;
+    if (!strcmp(key, "speech")) staged.speech = value;
     return ESP_OK;
 }
 esp_err_t nvs_get_str(nvs_handle_t h, const char *key, char *out, size_t *len)
@@ -157,6 +168,26 @@ static void test_muted_and_language_commit_at_once(void)
     CHECK(!config_load_muted());
 }
 
+// What the speaker knows of the port is there after a start, is written at once, and the same again writes nothing. One that did not get there is tried again.
+static void test_speech_is_kept(void)
+{
+    boot(100, true, "en");
+    CHECK(!config_load_speech());
+    const int before = commits;
+    config_save_speech(0x11F82D3C2Dull);
+    CHECK(commits == before + 1 && stored.speech == 0x11F82D3C2Dull && config_load_speech() == 0x11F82D3C2Dull);
+    config_save_speech(0x11F82D3C2Dull);
+    CHECK(commits == before + 1);
+    config_store_init();
+    CHECK(config_load_speech() == 0x11F82D3C2Dull && config_load_brightness() == 100);
+    fail_commit = true;
+    config_save_speech(5);
+    fail_commit = false;
+    CHECK(config_load_speech() == 0x11F82D3C2Dull);
+    config_save_speech(5);
+    CHECK(stored.speech == 5);
+}
+
 static void test_flush_before_a_restart(void)
 {
     boot(100, true, "en");
@@ -197,15 +228,10 @@ int main(void)
 {
     test_read_once();
     boot(100, true, "en");
-    CHECK(config_load_columns()==3);
-    const int before=commits;
-    CHECK(config_save_columns(2) && config_save_columns(2));
-    CHECK(commits==before+1 && !config_save_columns(4));
-    config_store_init();
-    CHECK(config_load_columns()==2);
     test_no_commit_when_unchanged();
     test_brightness_drag_commits_once_a_second_and_its_last_level();
     test_muted_and_language_commit_at_once();
+    test_speech_is_kept();
     test_flush_before_a_restart();
     test_a_failed_commit_is_said_and_kept_pending();
     if (failures) return 1;

@@ -63,6 +63,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
   /** Whether their words went all the same, by code. What is on its way is waited for. */
   const wasSent = async (it: ChiefWorld): Promise<boolean> => {
     await until('what became of it', () => it.pro.greens > 0 || (!it.pro.speaking && !/on its way/i.test(it.pro.heard.at(-1)?.text ?? '')) || null, 60_000, 50)
+    // It may be on its way with nothing said of it yet.
+    if (!it.pro.greens) await new Promise((done) => setTimeout(done, 4_000))
     return it.pro.greens > 0
   }
   /** The light thinks no more: it spoke, or was told there is nothing to say. */
@@ -198,6 +200,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     await rested(it, 70_000)
     const isSent = await wasSent(it)
     it.relay.isKeyRefused = false
+    // Where it was refused no Chief is on the Pro, until the model answers again.
+    await until('Chief to be back', () => it.pro.dial.messages.findLast(({ t }) => t === 'chief.ready' || t === 'chief.gone')?.t === 'chief.ready' || null, 45_000, 50)
     if (!isSent) {
       // A tap on a Pro that shows no Chief has the model tried again, and begins no talk.
       await it.pro.light(1)

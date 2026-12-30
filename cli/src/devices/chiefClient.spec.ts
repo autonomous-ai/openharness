@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import type { ServerResponse } from 'node:http'
 import type { ChiefLine } from '../chief/types.js'
 import { listenLocalSocket, type LocalSocketServer } from '../lib/localSocket.js'
-import { createChiefClient, KEYS_MAX, OPTION_MAX, OPTIONS_MAX, SAY_WAIT_MS, SEND_WAIT_MS, TAKE_WAIT_MS } from './chiefClient.js'
+import { createChiefClient, KEYS_MAX, OPTION_MAX, OPTIONS_MAX, SAY_WAIT_MS, SEND_WAIT_MS, TAKE_WAIT_MS, PAST_BYTES, PAST_WAIT_MS } from './chiefClient.js'
 import type { askDevices, streamDevices, tellDevices } from './listenerClient.js'
 import { devicesListenerPath } from './listenerPath.js'
 
@@ -45,10 +45,12 @@ describe('the stream', () => {
     const good = [PRO, { speaking: true }, { speaking: false }, { perhaps: { id: 'v1', text: 'Yes' } }, { heard: { id: 'v1', text: 'Yes.' } }, { heard: { id: 'v2', text: '', ms: 640 } }, { perhaps: { id: 'v3', text: 'Keep the label', unsure: ['label'] } }, { heard: { id: 'v3', text: 'Keep the label', ms: 9, unsure: ['label'] } }, { speaks: { id: 7, voice: 700, began: 900 } }, { touch: 'talk' },
       { touch: 'next', decision: 'd1' }, { touch: 'stop' }, { touch: 'shut' }, { nothing: true }, { over: 'silence' }, { over: 'tap' }, { over: 'end' }, { over: 'lost' }, { over: 'elsewhere' }, { talks: true }, { talks: false }, { seen: true }, { opened: 'site-1' }, { locked: true }, { locked: false }, { said: { id: 7, ok: true } },
       { sent: { id: 'h1', agentId: 'a1', ok: true } }, { sent: { id: 'h2', agentId: 'a1', ok: false, reason: 'It was closed before it took them.' } },
-      { thinks: true, from: '2026-12-29T03:00:00.000Z' }, { thinks: false }, { plugged: true }, { plugged: false }, { shared: true }, { taken: 'd1-aaa' }, { out: '2026-12-29T08:11:26.000Z' }, { back: '2026-12-29T08:11:26.000Z' }]
+      { thinks: true, from: '2026-12-29T03:00:00.000Z' }, { thinks: false }, { plugged: true }, { plugged: false }, { shared: true }, { taken: 'd1-aaa' }, { out: '2026-12-29T08:11:26.000Z' }, { back: '2026-12-29T08:11:26.000Z' }, { mode: 'auto' },
+      // Of a line on LIVE.
+      { touch: 'talk', to: 'a1' }, { touch: 'next', to: 'a1' }, { heard: { id: 'v7', text: 'Make it blue.', ms: 9, to: 'a1' } }, { screen: 'live' }, { screen: 'light' }, { screen: 'decisions' }, { note: { to: 'a1', text: 'Make it blue.' } }]
     opens[0]!.say(...good)
     opens[0]!.say({ pro: true }, { speaking: 1 }, { perhaps: { id: 1, text: 'no' } }, { perhaps: null }, { sent: { id: 'h1', ok: true } }, { heard: { id: 1, text: 'no' } }, { heard: null }, { speaks: { id: 7, voice: 700 } }, { touch: 'next' }, { touch: 'next', decision: 7 }, { touch: 'later' }, { nothing: false }, { over: 'dance' }, { over: true }, { talks: 1 }, { seen: false }, { locked: 'yes' },
-      { touch: 'jump' }, { said: { id: '7', ok: true } }, { said: { id: 7 } }, { thinks: 1 }, { plugged: 1 }, { shared: false }, { taken: 7 }, [PRO], null, 7, {})
+      { touch: 'jump' }, { mode: 'next' }, { mode: 1 }, { said: { id: '7', ok: true } }, { said: { id: 7 } }, { thinks: 1 }, { plugged: 1 }, { shared: false }, { taken: 7 }, { screen: 'phone' }, { note: null }, { note: { to: 'a1' } }, { note: { text: 'Yes.' } }, { touch: 'next', to: 7 }, [PRO], null, 7, {})
     opens[0]!.raw('not json\n')
     expect(lines).toEqual(good)
     opens[0]!.say({ heard: { id: 'v4', text: 'Yes.', unsure: 'Yes' } }, { heard: { id: 'v5', text: 'Yes.', unsure: [7], loud: '-20' } })
@@ -174,6 +176,9 @@ describe('the stream', () => {
     opens[1]!.say(PRO, { touch: 'stop' })
     await settled()
     expect(told).toEqual([{ type: 'chiefList', rows: Array.from({ length: 49 }, () => ROW) }, { type: 'chiefKeys', ids: ['a2', 'a1'] }])
+    // The mode with them, as it stands now.
+    await client.list([{ ...ROW, pick: 'Take them' }], 'advice')
+    expect(told.at(-1)).toEqual({ type: 'chiefList', rows: [{ ...ROW, pick: 'Take them' }], mode: 'advice' })
     // How far it has thought, once it has.
     client.wrote('2026-12-29T03:00:00.000Z')
     await vi.waitFor(() => expect(told.at(-1)).toEqual({ type: 'chiefWrote', to: '2026-12-29T03:00:00.000Z' }))
@@ -208,8 +213,13 @@ describe('what Chief sends', () => {
     await client.list([ROW])
     await client.say({ id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true })
     await client.say({ id: 8, text: 'The beta is ready.' })
+    await client.say({ id: 9, text: 'It is blue now.', to: 'a1', voice: 'v1' })
     await client.end()
     await client.end(true, 'v1')
+    await client.through('v1', 0.25)
+    await client.ready('v1')
+    await client.ready('v2', true)
+    await client.room('v2')
     await client.over()
     await client.keys(Array.from({ length: KEYS_MAX + 5 }, (_, i) => `a${i}`))
     expect(told.pop()).toEqual({ type: 'chiefKeys', ids: Array.from({ length: KEYS_MAX }, (_, i) => `a${i}`) })
@@ -217,8 +227,10 @@ describe('what Chief sends', () => {
       { type: 'chiefList', rows: [ROW] },
       { type: 'chiefSay', id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true },
       { type: 'chiefSay', id: 8, text: 'The beta is ready.' },
+      { type: 'chiefSay', id: 9, text: 'It is blue now.', to: 'a1', voice: 'v1' },
       { type: 'chiefEnd' },
       { type: 'chiefEnd', renews: true, answers: 'v1' },
+      { type: 'chiefThrough', id: 'v1', chance: 0.25 }, { type: 'chiefThrough', id: 'v1', ready: true }, { type: 'chiefThrough', id: 'v2', ready: true, plain: true }, { type: 'chiefThrough', id: 'v2', room: true },
       { type: 'chiefEnd', over: true },
     ])
   })
@@ -248,7 +260,7 @@ describe('what Chief sends', () => {
     expect(landed.at(-1)).toEqual([])
   })
 
-  const sent = (answer: Awaited<ReturnType<typeof askDevices>>, why?: string, more: { machine?: string } = {}) => {
+  const sent = (answer: Awaited<ReturnType<typeof askDevices>>, why?: string, more: { machine?: string; rests?: true } = {}) => {
     const asked: unknown[] = []
     const ask: typeof askDevices = async (_dir, message, options) => {
       asked.push(message, options?.timeoutMs)
@@ -263,6 +275,7 @@ describe('what Chief sends', () => {
     expect(await result).toEqual({ ok: true, held: false })
     expect(asked).toEqual([{ type: 'chiefSend', agentId: 'a1', text: 'Ship it.' }, SEND_WAIT_MS])
     expect(sent({ ok: true }, undefined, { machine: 'm2' }).asked[0]).toEqual({ type: 'chiefSend', agentId: 'a1', text: 'Ship it.', machine: 'm2' })
+    expect(sent({ ok: true }, undefined, { rests: true }).asked[0]).toEqual({ type: 'chiefSend', agentId: 'a1', text: 'Ship it.', rests: true })
     expect(await sent({ ok: true, held: true }).result).toEqual({ ok: true, held: true })
     expect(await sent({ ok: false, reason: 'It has a question open.' }).result).toEqual({ ok: false, reason: 'It has a question open.' })
   })
@@ -284,6 +297,20 @@ describe('what Chief sends', () => {
     expect(await take({ ok: false })).toBe(false)
     expect(asked).toEqual([{ type: 'chiefTake', id: 'd1-aaa' }, TAKE_WAIT_MS])
     for (const answer of [{ ok: true }, {}, null, 404, 429]) expect(await take(answer)).toBe(true)
+    // Chief's own go only on a yes.
+    const own = (answer: Awaited<ReturnType<typeof askDevices>>) => createChiefClient('/none', { ask: async (_dir, message) => { asked.push(message); return answer } }).take('d1-aaa', true)
+    expect(await own({ ok: true })).toBe(true)
+    expect(asked.at(-1)).toEqual({ type: 'chiefTake', id: 'd1-aaa', forThem: true })
+    for (const answer of [{ ok: false }, {}, null, 404, 429]) expect(await own(answer)).toBe(false)
+  })
+
+  it('a page of what they answered before is what the devices give, and none is none', async () => {
+    const asked: unknown[] = [], page = { answers: [{ agent: 's1', machine: 'm2', project: 'garden', at: '2026-11-20T09:01:00.000Z', said: 'Paint it red?', began: '', words: 'yes, red' }], more: true }
+    const past = (answer: Awaited<ReturnType<typeof askDevices>>) =>
+      createChiefClient('/none', { ask: async (_dir, message, options) => { asked.push(message, options?.timeoutMs, options?.maxBytes); return answer } }).past('m2', { limit: 200, before: '2026-12-29T03:00:00.000Z' })
+    expect(await past(page)).toEqual(page)
+    expect(asked).toEqual([{ type: 'chiefPast', machine: 'm2', limit: 200, before: '2026-12-29T03:00:00.000Z' }, PAST_WAIT_MS, PAST_BYTES])
+    for (const answer of [{}, { answers: 7 }, null, 404, 409]) expect(await past(answer)).toBeNull()
   })
 
   it('an order that waits behind a question is told as that, and dropped by its id', async () => {

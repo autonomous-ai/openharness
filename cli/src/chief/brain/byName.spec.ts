@@ -7,7 +7,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { SAID } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { obeys, FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, shop: ChiefAgent, clock: number, voices: number, odds: number | undefined, reply: string
 const now = (): number => clock
@@ -17,7 +17,8 @@ beforeEach(async () => {
   reader = new FakeReader(now); devices = new FakeDevices()
   ;[shop] = ['Shop', 'Docs'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session: { ask: async () => ({ text: `<say>${reply}</say>`, tokens: 1 }), close: async () => {} }, log: () => {}, whom: async () => odds, now })
+  const delivery = openDelivery({ reader, decisions, devices })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: `<say>${reply}</say>`, tokens: 1 })), close: async () => {} }, log: () => {}, whom: async () => odds, now })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
   for (let n = 0; n < 6; n++) await say('how is Shop')
@@ -152,6 +153,30 @@ describe('where others are about', () => {
   it('an order with the name goes at once', async () => {
     await say('Tell Shop to use the short title.')
     expect(sent()).toEqual([expect.stringMatching(/use the short title/i)])
+  })
+  it('nor does an order need the name where nothing was asked, or something else was', async () => {
+    await say('Tell Shop to wait.'); await ask('The poster is ready. Print it?'); await say('Tell Docs to stop.')
+    expect(devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]}`)).toEqual(['Shop: Wait.', 'Docs: Stop.'])
+  })
+  // They go on before that yes has gone: its name is out of its words by then, and it counts all the same.
+  it('a yes with the name, and a question a second later: it goes once, and is not asked for the name', async () => {
+    const takes = devices.take.bind(devices)
+    let took = (): void => {}
+    devices.take = async (id) => { await new Promise<void>((done) => { took = done }); return await takes(id) }
+    await ask('The poster is ready. Print it?')
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } })
+    const from = devices.clips.length
+    clock += 2_000
+    talk.line({ heard: { id: 'one', text: 'Yes, Shop.', ms: 100, loud: -20 } })
+    for (let n = 0; n < 20; n++) await new Promise((done) => setImmediate(done))
+    clock += 1_000
+    devices.take = takes
+    talk.line({ heard: { id: 'two', text: 'How many orders came in?', ms: 100, loud: -20 } })
+    took()
+    await devices.until(() => devices.sends.length > 0)
+    while (talk.turn()) await new Promise((done) => setImmediate(done))
+    expect(sent()).toEqual(['Print it now'])
+    expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).not.toMatch(/To confirm/)
   })
   it('without a verdict of the judge a bare yes sends nothing, and one with the name goes', async () => {
     odds = -5; await say('she is back on Thursday'); odds = 4

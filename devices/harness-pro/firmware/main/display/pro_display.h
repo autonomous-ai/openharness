@@ -29,6 +29,11 @@ bool pro_touch_wait(uint32_t timeout_ms);
 // cuts the light (a wake must feel instant), on restores it.
 void pro_display_set_brightness(uint8_t level);
 void pro_display_power(bool on);
+// At a start, from dark to this level in a quarter of a second, and never above it. It used to stand at full from the panel's init until the app
+// had its own level, brighter than anybody set it and the most the board drew in its start (sys/start_box.h).
+void pro_display_light_up(uint8_t level);
+// The light off, from whatever state, also before pro_display_init: first thing at a start, where the image before may have left it on.
+void pro_display_dark(void);
 
 // Strip buffers: two internal, DMA-capable buffers of PRO_STRIP_PX pixels each, a band of the glass's full width and
 // PRO_STRIP_LINES rows (24 unless the build sets it). The renderer rasterises into one while the DMA of the other is in

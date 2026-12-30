@@ -175,7 +175,7 @@ function distance(a: string, b: string): number {
 }
 const like = (a: string, b: string): number => (a && b ? 1 - distance(a, b) / Math.max(a.length, b.length) : 0)
 /** What is worked out for a text, kept: the same few words and names meet some ten thousand times in one turn. */
-function kept<T>(of: (text: string) => T): (text: string) => T {
+export function kept<T>(of: (text: string) => T): (text: string) => T {
   const known = new Map<string, T>()
   return (text) => {
     let one = known.get(text)
@@ -393,7 +393,7 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   const spelt = words.map((_, at) => { const end = words.findIndex((word, i) => i >= at && counted(word).length > 1); return (end < 0 ? words.length : end) - at })
   for (const agent of called) {
     const name = names.get(agent.id)!
-    // "The lampOS PM", of "lampOS First Builder PM", also as "lamp OSPM": nobody says the middle of it, and the three that are called "lamp"
+    // "The gateUS TV", of "gateUS Night Shift TV", also as "gate USTV": nobody says the middle of it, and the three that are called "gate"
     // were asked about (2026-12-30).
     const its = telling(name.full), ends = its.length > 2 ? `${its[0]}${its.at(-1)}` : ''
     if (ends) for (let from = 0; from < words.length; from++) for (let length = 2; length <= Math.min(4, words.length - from); length++) if (windowAt(from, length).said === ends && stands(from)) take(agent, windowAt(from, length).heard, 1)
@@ -425,16 +425,6 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   // A name inside another's ("Site" in "Site planner") is not said when the longer one is.
   return [...best.values()].sort((a, b) => b.score - a.score || b.heard.length - a.heard.length)
     .filter((one, index, all) => !all.slice(0, index).some((other) => other.heard !== one.heard && ` ${other.heard} `.includes(` ${one.heard} `)))
-}
-
-/** Right before the name of one that something is done with: "stop Site". */
-const DONE_WITH = new Set('stop pause start restart resume wake close open for from to dừng mở tắt bật chạy cho'.split(' '))
-/** The agents that do not run and are named in [text] where a name stands, while no running one is: nothing reaches them. "Tell
- *  Site to stop" went to the only one that ran. */
-export function restingIn(agents: ChiefAgent[], text: string): ChiefAgent[] {
-  const words = tokens(text), said = words.join(' ')
-  const stands = (heard: string): boolean => { const at = said.indexOf(heard); if (at < 0) return false; const before = said.slice(0, at).trim().split(' ').filter((word) => word && !DETERMINERS.has(word)).at(-1); return before === undefined || BEFORE_A_NAME.has(before) || DONE_WITH.has(before) }
-  return mentioned(agents, text, (agent) => !runs(agent)).filter((one) => one.score >= NAMED && stands(one.heard)).map((one) => one.agent)
 }
 
 /** Those that run and are named in what Chief said itself, in that order: its names are written as they are, so nothing is matched

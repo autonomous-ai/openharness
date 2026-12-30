@@ -54,6 +54,16 @@ export interface SessionOptions {
   trace?: Trace
 }
 
+/** What it calls in one message of its own. Claude Code runs them one after another, and the first while the next is still being written (measured with
+ *  2.1.358, 2026-12-30). */
+export interface Calls {
+  all: Array<{ name: string; input: unknown }>
+  /** The message is written to its end: no more come. */
+  whole: Promise<void>
+  /** So many of them were run, or are. */
+  begun: number
+}
+
 export interface AskOptions {
   /** From the moment it is asked. */
   timeoutMs?: number
@@ -66,6 +76,8 @@ export interface AskOptions {
   onText?: (soFar: string, besideTool: boolean) => void
   /** All it has thought and written so far in this answer, for someone who watches. */
   onWords?: (soFar: string) => void
+  /** It begins a message, and again at each call in it: what it calls in that, which grows. */
+  onCalls?: (calls: Calls) => void
 }
 
 /**
@@ -238,6 +250,7 @@ interface Turn {
   text: string
   onText?: AskOptions['onText']
   onWords?: (soFar: string) => void
+  onCalls?: AskOptions['onCalls']
   begins?: Begins
   /** It thought in writing, and is stopped for that; and how often it was. */
   strays?: 'before' | 'after'
@@ -261,6 +274,8 @@ interface Turn {
   thought: string[]
   wrote: string[]
   tools: NonNullable<Run['tools']>
+  /** The message that it writes now: what it calls in it, and what is done as it is whole. */
+  message?: { calls: Calls; over: () => void }
   /** Tools called and not answered yet, by the call's id. */
   calls: Map<string, { name: string; in: string; at: number }>
 }
@@ -376,7 +391,8 @@ export function openSession(options: SessionOptions): Session {
           turn.current = {}
           turn.said = ''
           turn.usesTool = false
-        }
+          beginMessage(turn)
+        } else if (event.delta?.stop_reason) turn.message?.over()
         count(turn.current, event.type === 'message_start' ? event.message?.usage : event.usage)
         // The conversation holds only the last request, not the sum of all the times it was read.
         const current = turn.current
@@ -419,11 +435,24 @@ export function openSession(options: SessionOptions): Session {
     }
   }
 
+  const beginMessage = (of: Turn): void => {
+    of.message?.over()
+    let over!: () => void
+    const calls: Calls = { all: [], whole: new Promise<void>((done) => { over = done }), begun: 0 }
+    of.message = { calls, over }
+    of.onCalls?.(calls)
+  }
   /** A whole block of a turn, for its Run. */
   const keepBlock = (of: Turn, block: any): void => {
     if (block?.type === 'thinking' && block.thinking) of.thought.push(block.thinking)
     else if (block?.type === 'text' && block.text) of.wrote.push(block.text)
-    else if (block?.type === 'tool_use') of.calls.set(block.id, { name: toolName(block.name), in: JSON.stringify(block.input ?? {}), at: Date.now() })
+    else if (block?.type === 'tool_use') {
+      of.calls.set(block.id, { name: toolName(block.name), in: JSON.stringify(block.input ?? {}), at: Date.now() })
+      if (of.message) {
+        of.message.calls.all.push({ name: toolName(block.name), input: block.input ?? {} })
+        of.onCalls?.(of.message.calls)
+      }
+    }
     else if (block?.type === 'tool_result') {
       const call = of.calls.get(block.tool_use_id)
       if (!call) return
@@ -530,10 +559,10 @@ export function openSession(options: SessionOptions): Session {
 
   return {
     between() { if (full && !turn && !closed) replace() },
-    ask(text, { timeoutMs = ASK_MS, signal, onText, onWords, begins } = {}) {
+    ask(text, { timeoutMs = ASK_MS, signal, onText, onWords, onCalls, begins } = {}) {
       return new Promise<Reply>((resolve, reject) => {
         const asked: Turn = {
-          text, onText, onWords, begins, prior: {}, current: {}, strayed: 0, live: '', usesTool: false, settled: false, since: 0, at: Date.now(), said: '', thought: [], wrote: [], tools: [], calls: new Map(),
+          text, onText, onWords, onCalls, begins, prior: {}, current: {}, strayed: 0, live: '', usesTool: false, settled: false, since: 0, at: Date.now(), said: '', thought: [], wrote: [], tools: [], calls: new Map(),
           settle(outcome) {
             if (asked.settled) return
             asked.settled = true

@@ -219,6 +219,8 @@ static void clean_boot(void)
 }
 #endif
 
+void start_box_report(void) {}   // at the first session, behind the supply's line
+
 int main(void)
 {
     power_hold_init();

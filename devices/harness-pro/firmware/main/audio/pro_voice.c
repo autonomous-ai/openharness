@@ -67,7 +67,7 @@ extern void pro_voice_test_step(int step);
 #define TEST_STEP(n) ((void)0)
 #endif
 
-void pro_voice_begin(const char *agent_id, const char *reply_id, const char *upload_id)
+void pro_voice_begin(const char *agent_id, const char *reply_id, const char *upload_id, const char *to)
 {
     bool expected = false;
     if (!atomic_compare_exchange_strong(&s_starting, &expected, true)) return;   // another begin is mid-flight
@@ -98,7 +98,7 @@ void pro_voice_begin(const char *agent_id, const char *reply_id, const char *upl
     atomic_store(&s_waiting, false);
     TEST_STEP(4);
     // False: unavailable, or the last clip is still finishing.
-    const bool started = pro_rec_start(agent_id, lang, upload, reply_id);
+    const bool started = pro_rec_start(agent_id, lang, upload, reply_id, to);
     TEST_STEP(5);
     if (!started) atomic_store(&s_open, false);
     atomic_store(&s_starting, false);
@@ -106,6 +106,16 @@ void pro_voice_begin(const char *agent_id, const char *reply_id, const char *upl
     // microphone is never left streaming for a recording that is no longer open. The sender's voice.begin may be out:
     // its voice.abort follows unless the cable is dead (pro_cable ends its session before the link drop reaches here).
     if (started && !atomic_load(&s_open)) pro_rec_abort(!pro_cable_connected());
+}
+
+bool pro_voice_next(const char *upload_id)
+{
+    if (!atomic_load(&s_open) || atomic_load(&s_waiting) || pro_voice_start_pending() || !pro_rec_next(upload_id)) return false;
+    portENTER_CRITICAL(&s_mux);
+    snprintf(s_upload, sizeof s_upload, "%s", upload_id);
+    s_started_ms = ms();
+    portEXIT_CRITICAL(&s_mux);
+    return true;
 }
 
 // Discard the utterance and tell the daemon once (A_VOICE_ABORT): the recorder sends voice.abort, also after the clip

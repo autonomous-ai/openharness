@@ -15,3 +15,8 @@ size_t beep_tone_samples(void);
 
 // Writes samples [offset, offset + count) of the beep into out; any split into blocks gives the same beep.
 void beep_tone_render(int16_t *out, size_t offset, size_t count);
+
+// The chime of a green tile (live-talk.md), rendered the same way: after the lead one tone of 1 kHz that swells for 10 ms and dies away over half a
+// second, never louder than half the beep.
+size_t chime_tone_samples(void);
+void chime_tone_render(int16_t *out, size_t offset, size_t count);

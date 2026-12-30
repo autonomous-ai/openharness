@@ -91,12 +91,12 @@ describe('where others may hear', () => {
     const said = await ask('Có gì cần tôi không?')
     expect(said).not.toContain('sáu triệu')
     expect(said).toBe('Shop có câu hỏi. Nghe luôn nhé?')
-    expect(rowsOf([d], reader, Date.now(), talk.mayBeHeard())[0]?.cover).toBeDefined()
+    expect(rowsOf([d], reader, Date.now(), 'ask', talk.mayBeHeard())[0]?.cover).toBeDefined()
   })
   it('from its first minute a Pro that heard nobody else speaks as to one alone', async () => {
     await start(undefined, true)
     const d = row('Refund $340 to Mary')
-    expect(rowsOf([d], reader, Date.now(), talk.mayBeHeard())[0]?.cover).toBeUndefined()
+    expect(rowsOf([d], reader, Date.now(), 'ask', talk.mayBeHeard())[0]?.cover).toBeUndefined()
     await pass(25_000)
     expect(last()).toContain('Mary')
   })
@@ -106,7 +106,7 @@ describe('where others may hear', () => {
   ] as const)('uses the same guard for voice and row on an unmarked %s', async (topic, hidden) => {
     await start()
     const d = row(topic, { isPrivate: undefined })
-    expect(!!rowsOf([d], reader, Date.now(), talk.mayBeHeard())[0]?.cover).toBe(hidden)
+    expect(!!rowsOf([d], reader, Date.now(), 'ask', talk.mayBeHeard())[0]?.cover).toBe(hidden)
     await pass(25_000)
     expect(/có câu hỏi\. |has a question for you\. /.test(last() ?? '')).toBe(hidden)
   })
@@ -174,7 +174,7 @@ describe('where others may hear', () => {
       await start()
       const d = breach()
       expect(decisions.open()).toEqual([])
-      expect(rowsOf(decisions.rows(), reader, Date.now(), talk.mayBeHeard())).toMatchObject([{
+      expect(rowsOf(decisions.rows(), reader, Date.now(), 'ask', talk.mayBeHeard())).toMatchObject([{
         id: d.id, topic: 'Mary · Went against instructions at 11:45',
         cover: 'Private · Went against instructions at 11:45',
       }])

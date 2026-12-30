@@ -1,15 +1,15 @@
 /**
- * Orders to agents by their names: code sends one to a name said as it is written, or to a part of it of
- * two words or more that no other agent has. An ordinary word that is a name too, a pronoun, or Chief itself is asked back about. And
- * after an order the person hears who got it. The world of chief.e2e.ts, with a model that is no help: whatever is right here is code's.
+ * Orders to agents. Whom one is for the model of the talk says, as it holds all that was said: its `tell` goes to those and to nobody else, once, with what they
+ * said beneath, and the person hears who got it. Code adds no name of its own. It lets nothing through that nobody said, or that is turned round, and asks first
+ * where many would get it or it cannot be taken back. The world of chief.e2e.ts, with a model that does just what each story says.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
 import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
-import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
+import { ChiefWorld, isMine, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
 /** What cannot be taken back, read back whole. */
-const READ_BACK = /should I ask price page to delete the old banner \d+\?$/i
+const READ_BACK = /should I ask (?:the )?price page to delete the old banner \d+\?$/i
 const AGENTS = ['sort the photo albums', 'kitchen', 'price page', 'menu'] as const
 
 describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
@@ -21,8 +21,13 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     world.relay.mind = story.mind
     for (const names of [AGENTS.slice(0, 2), AGENTS.slice(2)]) for (const [i, id] of (await Promise.all(names.map((name) => world.agent(name)))).entries()) ids.set(names[i], id)
     await world.plug()
+    // Whoever is spoken of has to be known by then.
+    await until('Chief to know all four', () => /\[chief\] ready · 4 agents/.test(world.log) || [...ids.values()].every((id) => world.pro.dial.messages.some((m) => m.t === 'chief.keys' && (m.ids as string[]).includes(id))) || null, 60_000, 50)
+    await new Promise((done) => setTimeout(done, 2_500))
   }, 200_000)
   // Each is a talk of its own: nobody was just spoken of.
+  // `E2E_STORIES=1/3`: every third of them.
+  beforeEach((story) => { if (!isMine()) story.skip() })
   beforeEach(() => world.pro.hangUp())
   afterEach(() => { expect(world.pro.broken, 'the contract on the cable').toEqual([]) })
   afterAll(async () => { await world?.close() })
@@ -48,7 +53,7 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
 
   it.each([
     ['Tell sort the photo albums to stop.', 'sort the photo albums'], ['Tell photo albums to stop.', 'sort the photo albums'], ['Tell the price page to use euros.', 'price page'],
-  ])('goes to the agent that is named, with no model, and the person hears which: %s', async (words, agent) => {
+  ])('goes to the agent that the model says, and the person hears which: %s', async (words, agent) => {
     failure()
     const before = given(), heard = await say(words), gets = await got(before)
     expect(gets.map((line) => line.split(':')[0]), `sent; heard “${heard}”`).toEqual([agent])
@@ -57,14 +62,51 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     expect(heard.toLowerCase(), 'who got it').toMatch(agent === 'price page' ? /price page/ : /photo albums/)
   })
 
-  it.each(['Tell the kitchen to stop.', 'Stop the menu.', 'Tell it to stop.', 'Chief, stop.', 'Tell them to go on.'])('is asked back about when it is not plain whom they mean, and nobody gets a word: %s', async (words) => {
+  // The model does not know whom, and asks; their answer says it. The order is the one that they gave before.
+  it.each([
+    ['Tell the one with the food to use the short title.', 'The kitchen, or the menu?', 'The kitchen.', 'kitchen'],
+    ['Tell it to use the long title.', 'Which one, the price page or the menu?', 'The second one.', 'menu'],
+  ])('is asked back about where the model cannot tell whom they mean, and goes with their answer to just that one: %s', async (order, asks, answer, agent) => {
     failure()
-    const before = given(), heard = await say(words)
-    expect(await got(before), `sent; heard “${heard}”`).toEqual([])
-    expect(heard).not.toMatch(SAYS_SENT)
-    expect(heard, 'asked, or nothing to do').toMatch(/\?$|noted|here if you need me|talk to you later|keep an eye/i)
-    // That one is a wish for quiet too, and the next stories speak aloud.
-    if (words === 'Chief, stop.') { world.pro.setQuiet(false); world.pro.hangUp() }
+    const message = `${order.replace(/^.* to /, '').replace(/^./, (first) => first.toUpperCase())}`
+    story.hears.unshift({ when: new RegExp(`^${order.slice(0, -1)}`), answer: [asks] }, { when: new RegExp(`^${answer.slice(0, -1)}`), answer: [{ use: 'tell', input: { agents: [agent], message, words: answer } }] })
+    try {
+      const before = given(), asked = await say(order)
+      expect(await got(before), `sent; heard “${asked}”`).toEqual([])
+      expect(asked).toBe(asks)
+      const heard = await say(answer), gets = await got(before)
+      expect(gets.map((line) => line.split(':')[0]), `sent; heard “${heard}”`).toEqual([agent])
+      expect(gets[0]).toContain(message.slice(0, -1))
+      expect(heard).toMatch(SAYS_SENT)
+    } finally { story.hears.splice(0, 2) }
+  })
+
+  // What no model gets through, whomever it means.
+  it.each([
+    ['says more than anybody has said', 'Tell the menu to use euros.', 'Use euros, and delete the old releases.'],
+    ['is turned round', 'Tell the menu not to print the prices.', 'Print the prices.'],
+    ['says no more than to whom', 'Tell the menu.', 'Menu.'],
+  ])('that %s goes to nobody, and nobody hears that it went', async (_, words, message) => {
+    failure()
+    story.hears.unshift({ when: new RegExp(`^${words.slice(0, -1)}`), answer: [{ use: 'tell', input: { agents: ['menu'], message, words } }], goesOn: true })
+    try {
+      const before = given(), heard = await say(words)
+      expect(await got(before), `sent; heard “${heard}”`).toEqual([])
+      expect(heard).not.toMatch(SAYS_SENT)
+    } finally { story.hears.shift() }
+  })
+
+  it('for all of them is asked about first, and at their yes each has it once', async () => {
+    failure()
+    story.hears.unshift({ when: /^Tell all of them/, answer: [{ use: 'tell', input: { agents: ['everyone'], message: 'Save your work.', words: 'Tell all of them to save their work.' } }] })
+    try {
+      const before = given(), asked = await say('Tell all of them to save their work.')
+      expect(await got(before), `sent; heard “${asked}”`).toEqual([])
+      expect(asked).toMatch(/\?$/)
+      const heard = await say('Yes.'), gets = await got(before)
+      expect(gets.map((line) => line.split(':')[0]).sort(), `heard “${heard}”`).toEqual([...AGENTS].sort())
+      for (const line of gets) expect(line).toMatch(/save/i)
+    } finally { story.hears.shift() }
   })
 
   // "It is with menu now." "Correct." And the old banner was gone (chiefWalk.e2e.ts, seed 2).
@@ -202,11 +244,10 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
   })
 
   // The same behind whatever else Chief asks back.
-  it.each([
-    ['Tell the kitchen to use the short title.', 'Never mind.'], ['Tell the kitchen to use the short title.', 'Forget it.'], ['Tell the kitchen to use the short title.', 'No, leave it.'],
-    ['Tell the kitchen to stop.', 'Never mind.'], ['Tell the kitchen to stop.', "Don't."],
-  ])('leaves the question before it as it was when they take it back: %s %s', async (order, no) => {
+  it.each(['Never mind.', 'Forget it.', 'No, leave it.', "Don't."])('leaves the question before it as it was when they take it back, asked whom they mean: %s', async (no) => {
     failure()
+    const order = 'Tell the one with the food to use the short title.'
+    story.hears.unshift({ when: /^Tell the one with the food/, answer: ['The kitchen, or the menu?'] })
     const { pro } = world, price = ids.get('price page')!, gate = `gate ${++banners}`
     story.brings.push({ when: `asked about ${gate}`, open: { kind: 'other', question: `Tell the painters the date of ${gate}?`, options: ['Yes, tell them', 'No, leave them'], spoken: `The painters asked about ${gate}. Tell them the date?` } })
     await world.says(price, `The painters asked about ${gate}. Should I tell them the date?`)
@@ -224,6 +265,7 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     await pro.says(from)
     await say('No, leave them.')
     await pro.light(0)
+    story.hears.shift()
   })
 
   // A model that knows what waits makes it the answer to that (chiefWalk.e2e.ts, seed 73).
@@ -331,13 +373,31 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
 
   it('goes once they said yes to who was meant', async () => {
     failure()
-    const before = given(), asked = await say('Tell the kitchen to use the short title.')
-    expect(asked).toMatch(/kitchen/i)
-    expect(asked).toMatch(/\?$/)
-    expect(await got(before)).toEqual([])
-    const heard = await say('Yes.')
-    const gets = await got(before)
-    expect(gets.map((line) => line.split(':')[0]), `sent; heard “${heard}”`).toEqual(['kitchen'])
-    expect(gets[0]).toContain('short title')
+    const order = 'Tell the one that cooks to use the short title.'
+    story.hears.unshift({ when: /^Tell the one that cooks/, answer: ['The kitchen?'] }, { when: /^Yes\.$/, answer: [{ use: 'tell', input: { agents: ['kitchen'], message: 'Use the short title.', words: 'Yes.' } }] })
+    try {
+      const before = given(), asked = await say(order)
+      expect(asked).toBe('The kitchen?')
+      expect(await got(before)).toEqual([])
+      const heard = await say('Yes.')
+      const gets = await got(before)
+      expect(gets.map((line) => line.split(':')[0]), `sent; heard “${heard}”`).toEqual(['kitchen'])
+      expect(gets[0]).toContain('short title')
+    } finally { story.hears.splice(0, 2) }
+  })
+
+  // Two orders in one breath are two calls: each has its own, and nothing of the other's.
+  it('two in one breath go each to its own', async () => {
+    failure()
+    const words = 'Tell the kitchen to use euros and the menu to use the long title.'
+    story.hears.unshift({ when: /^Tell the kitchen to use euros and/, answer: [
+      { use: 'tell', input: { agents: ['kitchen'], message: 'Use euros.', words: 'Tell the kitchen to use euros' } }, { use: 'tell', input: { agents: ['menu'], message: 'Use the long title.', words: 'the menu to use the long title' } }] })
+    try {
+      const before = given(), heard = await say(words), gets = await got(before)
+      expect(gets.map((line) => line.split('\n')[0]).sort(), `heard “${heard}”`).toEqual(['kitchen: Use euros.', 'menu: Use the long title.'])
+      expect(heard).toMatch(SAYS_SENT)
+      expect(heard).toMatch(/kitchen/i)
+      expect(heard).toMatch(/menu/i)
+    } finally { story.hears.shift() }
   })
 })

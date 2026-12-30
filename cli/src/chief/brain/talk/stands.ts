@@ -1,5 +1,6 @@
 /** What the talk stands on: what was said, on every computer of theirs, what their next words are to, and what comes next. */
 import { errorKind } from '../../../lib/log.js'
+import { asHeard, type Advised } from '../../decide/advice.js'
 import { redact } from '../../listen/redact.js'
 import type { Decision } from '../../types.js'
 import type { Exchange } from '../brief.js'
@@ -16,7 +17,7 @@ const PAST = 50
 export interface StandsOn {
   readOn(): Exchange[]
   /** The decision they were just asked, while it still waits. */
-  onTable(): Decision | undefined
+  onTable(): Advised | undefined
   /** A talk that is over has no question before them. */
   forget(last: { id: string; at: number } | undefined): void
   breaks(): void
@@ -44,10 +45,11 @@ export function openStandsOn(talk: Talking): StandsOn {
     const all: Array<Exchange & { w: string }> = []
     talk.book.news('talk', (line) => { all.push(line as unknown as Exchange & { w: string }) })
     all.sort((a, b) => (a.t < b.t ? -1 : 1))
-    for (const one of all) heed(one)
+    // What was said on a line of LIVE was to an agent, and by it. What they heard there is told.
+    for (const one of all) if (one.to) for (const id of one.told ?? []) talk.raise(id, Date.parse(one.t)); else heed(one)
     // Dropped at another computer, an order may wait at this one.
     for (const id of all.flatMap(({ unwanted }) => unwanted ?? [])) if (talk.underWay.has(id)) void talk.devices.drop(id).then((isOff) => { if (isOff) talk.forgo(id) }).catch(() => {})
-    const lines = all.filter((one) => !one.landed && !one.lost && !one.unwanted), news = lines.filter((one) => !one.over)
+    const lines = all.filter((one) => !one.landed && !one.to && !one.lost && !one.unwanted), news = lines.filter((one) => !one.over)
     talk.past = [...talk.past, ...news].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-PAST)
     if (!talk.talking) talk.tongue = usualTongue(talk.past, talk.tongue)
     const newest = lines.length ? lines.reduce((a, b) => (a.w > b.w ? a : b)) : undefined
@@ -57,7 +59,7 @@ export function openStandsOn(talk: Talking): StandsOn {
       talk.lastAt = newest.w
       if (newest.over) forget(newest.table === undefined ? undefined : { id: newest.table, at: Date.parse(newest.t) })
       else {
-        talk.before = { ...newest.stands, text: newest.said, at: Date.parse(newest.t), step: '' }
+        talk.before = { ...newest.stands, ...asHeard(newest.said, newest.stands?.advice), at: Date.parse(newest.t), step: '' }
         talk.queue = newest.stands?.queue ?? []
         if (newest.stands?.asks) talk.table = { id: newest.stands.asks, at: talk.before.at }
         // Chief began anew there: what was asked before that is before them no more.
@@ -123,9 +125,11 @@ export function openStandsOn(talk: Talking): StandsOn {
   }
 
   /** The decision they were just asked, while it still waits. */
-  const onTable = (): Decision | undefined => {
+  const onTable = (): Advised | undefined => {
     const d = talk.table && talk.now() - talk.table.at < TABLE_MS ? talk.decisions.get(talk.table.id) : undefined
-    return d && isOpen(d) && (d.how !== 'later' || talk.table?.kept !== undefined) ? d : undefined
+    if (!d || !isOpen(d) || (d.how === 'later' && talk.table?.kept === undefined)) return undefined
+    const { asks, advice } = recent() ?? {}
+    return advice && asks === d.id && d.options[advice.option] !== undefined ? { ...d, advice } : d
   }
   const recent = (): Before | undefined => (talk.before && talk.now() - talk.before.at < TABLE_MS ? talk.before : undefined)
   /** They have heard this one: a "yes" is about it. */

@@ -45,7 +45,7 @@ it.each([
 it('a private topic has a cover only where others can hear it', () => {
   const secret = decision('first', 'idle', at(10), { topic: 'Refund 340 to Mary', isPrivate: true })
   const ordinary = decision('second', 'idle', at(10), { topic: 'Button colour', isPrivate: false })
-  const [one, two] = rowsOf([secret, ordinary], reader, NOW, true)
+  const [one, two] = rowsOf([secret, ordinary], reader, NOW, 'ask', true)
   expect(one).toMatchObject({ cover: 'Private', topic: secret.topic })
   expect(two).not.toHaveProperty('cover')
   expect(rowsOf([secret], reader, NOW)[0]).not.toHaveProperty('cover')
@@ -56,7 +56,7 @@ it.each([
   ['Hoàn tiền', 'Trả tiền cho Hà?', 'Riêng tư', 'Riêng tư · trước 11:45', 'Riêng tư · Đã làm trái lời dặn, 11:45'],
 ] as const)('covers a question, a plan and a breach for %s within 48 bytes', (topic, spoken, question, plan, breach) => {
   const d = decision('private', 'working', at(10), { topic, spoken, isPrivate: true, due: at(11, 45) })
-  const cover = (row: Decision, now = Date.parse(at(11))) => rowsOf([row], reader, now, true)[0]!.cover
+  const cover = (row: Decision, now = Date.parse(at(11))) => rowsOf([row], reader, now, 'ask', true)[0]!.cover
   expect(cover(d)).toBe(question)
   expect(cover({ ...d, isPlan: true })).toBe(plan)
   expect(cover({ ...d, isPlan: true }, Date.parse(at(11, 45)))).toBe(question)
@@ -117,6 +117,16 @@ it('is a row each, named also when nobody named it, with why it stands there', (
     { id: 'd1', topic: 'Monthly price', agent: 'the asking one', since: Date.parse(at(12)) / 1_000, why: 'its agent stands still on it, open since 29 Dec 12:00' },
     { id: 'd2', topic: 'the working one\'s question', agent: 'the working one', since: Date.parse(at(11)) / 1_000, why: 'its agent works on beside it, open since 29 Dec 11:00' },
   ])
+})
+
+// The first drawing did not show what Chief would choose (2026-12-30).
+it('has what Chief would choose, in the option\'s own words, but with the question alone', () => {
+  const beta = decision('d1', 'idle', at(12), { options: ['Yes, open it to everyone', 'No, keep it closed'], pick: 1 }), of = (d: Decision, mode?: 'advice' | 'auto' | 'ask', now = NOW) => rowsOf([d], reader, now, mode)[0]!.pick
+  expect([of(beta, 'advice'), of(beta, 'auto'), of(beta, 'ask'), of(beta)]).toEqual(['Keep it closed', 'Keep it closed', undefined, undefined])
+  // The first seconds are for their own model, and for what they chose before.
+  const soon = Date.parse(beta.t) + 5_000
+  expect([of(beta, 'advice', soon), of({ ...beta, by: 'own', sure: 0.9, pick: 0 }, 'advice', soon), of({ ...beta, beside: 12 }, 'advice', soon)]).toEqual([undefined, 'Open it to everyone', 'Keep it closed'])
+  expect(rowsOf([beta], reader, NOW, 'ask')[0]).not.toHaveProperty('pick')
 })
 
 // Nobody asked for it, and nobody waits.

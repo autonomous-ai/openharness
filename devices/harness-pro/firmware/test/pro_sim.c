@@ -29,6 +29,7 @@
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
 #include "pod/pod_apps.h"
+#include "pod/pod_key.h"
 #include "pro_display.h"
 #include "pro_frame.h"
 #include "sys/config_store.h"
@@ -42,6 +43,8 @@
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_random.h"
+#include "esp_system.h"
+#include "sys/start_box.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -153,8 +156,9 @@ enum { FIRST_FRAME_MS = 350 };
 BaseType_t xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name, uint32_t stack, void *arg, unsigned prio,
                                    TaskHandle_t *out, int core)
 {
-    (void)fn; (void)stack; (void)arg; (void)prio; (void)out; (void)core;
+    (void)stack; (void)prio; (void)out; (void)core;
     if (!strcmp(name, "pro_render")) g_render_at = g_now_ms + FIRST_FRAME_MS;
+    if (!strcmp(name, "live_art")) fn(arg);   // Live's pictures: on the board they are there before that first turn is over
     return pdPASS;
 }
 void vTaskDelete(TaskHandle_t t) { (void)t; }
@@ -268,22 +272,31 @@ static struct {
     // judged the start pending (pro_voice_start_pending). It stays tried until the next start.
     bool mic_tried;
     enum { UPLOAD_SENDING, UPLOAD_ENDED, UPLOAD_CLOSED } phase;
-    char upload[24];
+    char upload[24], agent[ID_MAX], to[ID_MAX];
 } g_rec;
 
-// The sender's end of an utterance: voice.end, or voice.abort unless the cable is dead.
+// The sender's end of an utterance: voice.end, or voice.abort unless the cable is dead. On the board it is a task of its own, which still sends the last of the sound:
+// that takes it g_send_ms, 0 none. What is told meanwhile goes before it.
+static int g_send_ms;
+static int64_t g_send_at = INT64_MAX;
 bool pro_rec_voice(void) { return g_rec.activity.heard; }
-static void rec_finish(void)
+static void rec_sent(void)
 {
-    g_rec.recording = false;
+    g_send_at = INT64_MAX;
     g_rec.phase = g_rec.aborted ? UPLOAD_CLOSED : UPLOAD_ENDED;
     if (!g_rec.aborted) pro_cable_voice_end(g_rec.upload, pro_rec_voice());
     else if (!g_rec.quiet) pro_cable_voice_abort(g_rec.upload, "capture or cable interrupted");
     g_rec.active = false;
 }
+static void rec_finish(void)
+{
+    if (g_rec.recording && g_send_ms) g_send_at = g_now_ms + g_send_ms;
+    g_rec.recording = false;
+    if (g_send_at == INT64_MAX) rec_sent();
+}
 
 bool pro_rec_init(void) { return true; }
-bool pro_rec_start(const char *agent, const char *lang, const char *upload, const char *reply)
+bool pro_rec_start(const char *agent, const char *lang, const char *upload, const char *reply, const char *to)
 {
     if (g_rec.active || (reply && strlen(reply) >= 16)) return false;
     const unsigned room = g_rec.activity.room;   // the codec's bang at the start is the real recorder's to test
@@ -291,12 +304,26 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     voice_activity_start(&g_rec.activity, room);
     g_rec.active = g_rec.recording = true;
     snprintf(g_rec.upload, sizeof g_rec.upload, "%s", upload ? upload : "");
-    if (!pro_cable_voice_begin(agent, lang, AUDIO_SAMPLE_RATE, upload, reply && reply[0] ? reply : NULL)) {
+    snprintf(g_rec.agent, sizeof g_rec.agent, "%s", agent);
+    snprintf(g_rec.to, sizeof g_rec.to, "%s", to ? to : "");
+    if (!pro_cable_voice_begin(agent, lang, AUDIO_SAMPLE_RATE, upload, reply && reply[0] ? reply : NULL, to)) {
         g_rec.aborted = true;
         rec_finish();
     }
     return true;
 }
+// The next one begins with the next sample. That none is lost between the two is the real recorder's to test.
+bool pro_rec_next(const char *upload)
+{
+    if (!g_rec.recording || g_rec.aborted) return false;
+    pro_cable_voice_end(g_rec.upload, pro_rec_voice());
+    snprintf(g_rec.upload, sizeof g_rec.upload, "%s", upload);
+    voice_activity_start(&g_rec.activity, g_rec.activity.room);
+    g_rec.speaking = false;
+    pro_cable_voice_begin(g_rec.agent, "", AUDIO_SAMPLE_RATE, upload, NULL, g_rec.to);
+    return true;
+}
+bool pro_rec_turns(void) { return false; }
 void pro_rec_stop(void)
 {
     if (g_rec.active) rec_finish();
@@ -324,12 +351,17 @@ bool pro_rec_recording(void) { return g_rec.recording; }
 bool pro_rec_mic_tried(void) { return g_rec.mic_tried; }
 bool pro_rec_speaking(void) { return g_rec.speaking; }
 void pro_rec_word(void) { voice_activity_word(&g_rec.activity); }
+unsigned pro_rec_level(void) { return g_rec.activity.theirs; }
+static unsigned g_person;
+void pro_rec_person(unsigned level) { g_person = level; }
+unsigned pro_rec_near(void) { return voice_activity_near(&g_rec.activity, g_person); }
 unsigned pro_rec_since(void) { return voice_activity_since(&g_rec.activity); }
 unsigned pro_rec_loudness(void) { return g_rec.activity.loudness; }
 bool audio_capture_init(void) { return true; }
 // Only the simulated clock advances the speaker: how much of the clip there is, how far it is, and for how long it has been
 // dry. No PCM leaves the simulator.
 static int64_t g_chime_end;
+static unsigned g_chimes;
 static bool g_speaker = true;
 static struct { bool on, whole, played; int64_t have, at, ms, dry, cut; } g_say;   // cut: when it was silenced, 0 not
 static void say_run(void)   // up to now
@@ -366,10 +398,24 @@ bool audio_speak(const int16_t *samples, uint32_t count, bool whole)
 void audio_silence(void) { if (!g_say.cut) g_say.cut = g_now_ms + !g_now_ms; }
 unsigned audio_speech_level(void) { return 0; }
 bool audio_speech_waits(void) { say_run(); return g_say.on && g_say.dry >= SPEECH_GAP_MS; }
+static struct { unsigned mv, volume; bool took; } g_supply;   // what the port gives; mv 0: not known
+static bool g_settling;   // the start is not over: the supply does not stand still yet
+bool audio_speech_ready(void) { return !g_settling; }
+bool audio_supply(unsigned *mv, unsigned *volume, bool *took_power) { *mv = g_supply.mv; *volume = g_supply.volume; *took_power = g_supply.took; return g_supply.mv && !g_settling; }
 static unsigned g_volume = 60;
 void audio_speech_volume(unsigned percent) { g_volume = percent > 60 ? 60 : percent; }   // audio_capture.c's most
 bool audio_beep_active(void) { return audio_speaking() || g_now_ms < g_chime_end; }
-void audio_beep(void) { if (!audio_beep_active() && !g_rec.recording) g_chime_end = g_now_ms + beep_tone_samples() * 1000LL / AUDIO_SAMPLE_RATE; }
+void audio_beep(void)
+{
+    if (audio_beep_active() || g_rec.recording) return;
+    g_chime_end = g_now_ms + beep_tone_samples() * 1000LL / AUDIO_SAMPLE_RATE;
+}
+void audio_chime(void)
+{
+    if (audio_beep_active() || g_rec.recording) return;
+    g_chimes++;
+    g_chime_end = g_now_ms + chime_tone_samples() * 1000LL / AUDIO_SAMPLE_RATE;
+}
 
 static void rec_pcm(const uint8_t *pcm, size_t n)
 {
@@ -391,9 +437,6 @@ static void rec_pcm(const uint8_t *pcm, size_t n)
 static uint8_t g_brightness = 220;   // config_store.c's factory defaults
 static bool g_muted = true;
 static char g_voicelang[CFG_VLANG_MAX] = "en";
-static uint8_t g_columns=3;
-uint8_t config_load_columns(void) { return g_columns; }
-bool config_save_columns(uint8_t n) { g_columns=n; return true; }
 uint8_t config_load_brightness(void) { return g_brightness; }
 void config_save_brightness(uint8_t level) { g_brightness = level; }
 bool config_load_muted(void) { return g_muted; }
@@ -484,6 +527,8 @@ uint32_t pro_frame_present(const ht_scene_t *prev, const ht_scene_t *next, uint3
 }
 void pro_frame_hold_line(const char *line, const ht_pro_font_t *font) { (void)line; (void)font; }
 void pro_display_init(void) {}
+void pro_display_dark(void) {}
+void pro_display_light_up(uint8_t level) { (void)level; vTaskDelay(250); }
 void pro_display_set_brightness(uint8_t level) { (void)level; }
 void pro_display_power(bool on) { (void)on; }
 // What app_main starts besides the app: nothing of it is here, but a finger on the side button from the first moment.
@@ -498,6 +543,9 @@ void board_detect(void) {}
 i2c_master_bus_handle_t board_i2c_get(void) { return NULL; }
 void config_store_init(void) {}
 void audio_beep_init(void) {}
+const char *audio_quiet(void) { return ""; }
+void start_box_open(const char *found) { (void)found; }
+void start_step(start_step_t step) { if (step < START_CABLE) vTaskDelay(250); }   // its pauses (test_start_box.c has the rest)
 void ram_telemetry_init(void) {}
 void ram_telemetry_checkpoint(const char *stage) { (void)stage; }
 void last_words_boot(void) {}
@@ -536,9 +584,11 @@ static void run_due(int64_t t, bool inclusive)
         int64_t due = g_hello_at < g_tick_at ? g_hello_at : g_tick_at;
         if (g_render_at < due) due = g_render_at;
         if (g_greet_at < due) due = g_greet_at;
+        if (g_send_at < due) due = g_send_at;
         if (inclusive ? due > t : due >= t) return;
         if (due > g_now_ms) g_now_ms = due;
-        if (due == g_greet_at) greet();
+        if (due == g_send_at) rec_sent();
+        else if (due == g_greet_at) greet();
         else if (due == g_hello_at) run_hello();
         else if (due == g_tick_at) link_read(NULL, 0);
         else render();
@@ -695,8 +745,8 @@ static void answer(void)
 // ---- screen: what the person sees ------------------------------------------------------------------------------
 
 static const char *const ACTION[] = {
-    [POD_A_NONE] = "none", [POD_A_CHIEF] = "chief", [POD_A_DECISION] = "decision", [POD_A_FOLLOW] = "follow",
-    [POD_A_OPEN_TAB] = "open_tab", [POD_A_PICK_APP] = "pick_app", [POD_A_LAYOUT] = "layout",
+    [POD_A_NONE] = "none", [POD_A_CHIEF] = "chief", [POD_A_DECISION] = "decision", [POD_A_MODE] = "mode", [POD_A_FOLLOW] = "follow",
+    [POD_A_PICK_APP] = "pick_app",
 };
 #define NAME_OF(names, v) ((unsigned)(v) < sizeof names / sizeof names[0] && names[v] ? names[v] : "?")
 static const char *const STATE[] = {
@@ -706,6 +756,32 @@ static void put_action(pod_action_t a)
 {
     if ((unsigned)a < sizeof ACTION / sizeof ACTION[0] && ACTION[a]) fprintf(g_out, "\"%s\"", ACTION[a]);
     else fprintf(g_out, "\"action_%d\"", (int)a);   // a newer firmware's: the table above wants it
+}
+
+// Live's keys as they are drawn. green, seen and light: how much there is of the green, of its figure and of the ring, of 255.
+static void put_keys(const pod_ui_t *u)
+{
+    static const char *const DEPTH[] = {[POD_KEY_UP] = "up", [POD_KEY_HALF] = "half", [POD_KEY_DOWN] = "down"};
+    bool first = true;
+    fputs(",\"keys\":{", g_out);
+    for (int h = 0; h < u->frame.hit_count; h++) {
+        const pod_hit_t *hit = &u->frame.hits[h];
+        if (hit->action != POD_A_FOLLOW || u->nav.agent[0]) continue;
+        const pod_key_t k = pod_key_read(&g_scene, hit->x, hit->y);
+        if (!first) fputc(',', g_out);
+        first = false;
+        put_str(hit->id, sizeof hit->id);
+        fprintf(g_out, ":{\"green\":%u,\"lamp\":%u,\"is\":\"%s\",\"seen\":%u,\"works\":%s,\"light\":%u}", k.green, k.lamp, DEPTH[k.depth], k.much, k.works ? "true" : "false", k.light);
+    }
+    fputc('}', g_out);
+    // The light that comes out under the plate's edge, in each column, above and below; and the shadow of that edge.
+    enum { FIRST = 12, LOW = POD_LIVE_TOP + POD_LIVE_COLS * POD_LIVE_STEP };
+    for (int top = 1; top >= 0; top--) {
+        fprintf(g_out, ",\"%s\":[", top ? "above" : "below");
+        for (int c = 0; c < POD_LIVE_COLS; c++) fprintf(g_out, "%s%u", c ? "," : "", pod_key_read_glow(&g_scene, FIRST + c * POD_KEY_W, top ? POD_LIVE_TOP : LOW, top));
+        fputc(']', g_out);
+    }
+    fprintf(g_out, ",\"shade\":%u", pod_key_read_shade(&g_scene, POD_LIVE_TOP, true));
 }
 
 static void put_screen(void)
@@ -720,7 +796,18 @@ static void put_screen(void)
             c->recording && !c->direct[0] ? "listens" : c->thinking || (c->speaking && c->gap) ? "thinks" : c->speaking ? "speaks" : "rests",
             pod_ui_screen_name(u), c->talk ? "true" : "false", g_volume);
     put_str(c->recording ? c->direct : "", sizeof c->direct);
-    fputs(",\"look\":", g_out);
+    fputs(",\"line\":", g_out);   // whom the talk is with on Live, what is awaited there, and the green tiles
+    put_str(c->talk ? c->line : "", sizeof c->line);
+    fprintf(g_out, ",\"awaits\":\"%s\",\"news\":[", !c->talk || !c->line[0] || !c->thinking ? "" : c->fresh ? "its voice" : "their words");
+    for (int i = 0; i < m->news_count; i++) {
+        if (i) fputc(',', g_out);
+        put_str(m->news[i], ID_MAX);
+    }
+    fputc(']', g_out);
+    put_keys(u);
+    fputs(",\"app\":", g_out);   // the one chosen in the line over Live
+    put_str(u->nav.app, sizeof u->nav.app);
+    fprintf(g_out, ",\"chimes\":%u,\"look\":", g_chimes);
     put_str(u->nav.agent, sizeof u->nav.agent);
     fputs(",\"lit\":", g_out);
     put_str(m->decisions.lit, sizeof m->decisions.lit);
@@ -736,19 +823,21 @@ static void put_screen(void)
     put_str(m->app_shown, sizeof m->app_shown);
     fputs(",\"apps\":[", g_out);
     for (int i = 0; i < m->app_count; i++) {
-        const pod_agent_t *ring[POD_AGENTS_MAX];
-        const int n = pod_app_agents(m, m->apps[i].id, ring, POD_AGENTS_MAX);
         fputs(i ? ",{\"id\":" : "{\"id\":", g_out);
         put_str(m->apps[i].id, sizeof m->apps[i].id);
         fprintf(g_out, ",\"count\":%d,\"agents\":[", m->apps[i].count);
-        for (int k = 0; k < n; k++) {
-            fputs(k ? ",{\"id\":" : "{\"id\":", g_out);
-            put_str(ring[k]->id, sizeof ring[k]->id);
+        bool first = true;
+        for (int k = 0; k < m->agent_count; k++) {
+            const pod_agent_t *a = &m->agents[k];
+            if (!pod_in_app(a, m->apps[i].id)) continue;
+            fputs(first ? "{\"id\":" : ",{\"id\":", g_out);
+            first = false;
+            put_str(a->id, sizeof a->id);
             fputs(",\"name\":", g_out);
-            put_str(ring[k]->name, sizeof ring[k]->name);
+            put_str(a->name, sizeof a->name);
             // failed beside the state: a failed turn leaves the agent idle, and only the flag tells the two apart.
-            fprintf(g_out, ",\"state\":\"%s\",\"failed\":%s}", NAME_OF(STATE, pod_model_eff(m, ring[k])),
-                    ring[k]->failed ? "true" : "false");
+            fprintf(g_out, ",\"state\":\"%s\",\"failed\":%s}", NAME_OF(STATE, pod_model_eff(m, a)),
+                    a->failed ? "true" : "false");
         }
         fputs("]}", g_out);
     }
@@ -904,6 +993,14 @@ static void timed(const cJSON *c, const cJSON *at_item)
         g_speaker = cJSON_IsTrue(speaker);
         if (!g_speaker) audio_silence();
     }
+    const cJSON *settling = item(c, "settling"), *supply = item(c, "supply");
+    if (settling) g_settling = cJSON_IsTrue(settling);
+    if (supply) {   // [mV, the volume it bears, a clip took the power]
+        if (cJSON_GetArraySize(supply) != 3) fail("supply is [mv, volume, took]");
+        g_supply.mv = (unsigned)cJSON_GetArrayItem(supply, 0)->valueint;
+        g_supply.volume = (unsigned)cJSON_GetArrayItem(supply, 1)->valueint;
+        g_supply.took = cJSON_IsTrue(cJSON_GetArrayItem(supply, 2));
+    }
     if (host) {
         if (!cJSON_IsBool(host)) fail("host is a bool");
         g_host = cJSON_IsTrue(host);
@@ -963,7 +1060,7 @@ static void command(const cJSON *c)
 
 void app_main(void);
 
-// pro_sim [dark] [greet=<base64>] [random=<n>] [version=<x.y.z> [updated]]: dark: the side button is held from the start. greet: a computer is on the cable and
+// pro_sim [dark] [greet=<base64>] [random=<n>] [sends=<ms>] [version=<x.y.z> [updated]]: sends: what the last of a recording takes. dark: the side button is held from the start. greet: a computer is on the cable and
 // answers the Pro's first hello with these bytes. random: where esp_random counts from, for a Pro that has started again: its
 // recordings are numbered by it, and a real one never gives a number twice. version: what it runs, and so it takes images; updated: for the
 // first time. An answer with `restart` asks for the start of the image that it took.
@@ -976,7 +1073,8 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "random=", 7)) g_random = (uint32_t)strtoul(argv[i] + 7, NULL, 0);
         else if (!strncmp(argv[i], "version=", 8)) g_version = argv[i] + 8;
         else if (!strcmp(argv[i], "updated")) g_updated = true;
-        else fail("pro_sim [dark] [greet=<base64>] [random=<n>] [version=<x.y.z> [updated]]");
+        else if (!strncmp(argv[i], "sends=", 6)) g_send_ms = atoi(argv[i] + 6);
+        else fail("pro_sim [dark] [greet=<base64>] [random=<n>] [sends=<ms>] [version=<x.y.z> [updated]]");
     }
     g_host = g_greeting != NULL;
     g_booting = true;

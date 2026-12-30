@@ -93,11 +93,16 @@ void pro_app_swarms(const cable_swarm_t *items, int n, const cable_swarm_members
     if (members) memcpy(&rec_members, members, sizeof rec_members);
     memcpy(rec_tiles, tiles, (size_t)tile_n * sizeof *tiles);
 }
+static struct { unsigned mv, volume; bool took; } port;   // what the speaker says of it; mv 0: it does not know yet
+bool audio_supply(unsigned *mv, unsigned *volume, bool *took_power) { *mv = port.mv; *volume = port.volume; *took_power = port.took; return port.mv != 0; }
+static char lib_app[12][16];
+static uint8_t lib_off[12];
 void pro_app_library(const pro_library_row_t *rows, int count, int offset, int total)
 {
     ev_t *e = add(EV_LIBRARY, NULL);
     e->n1 = count; e->n2 = offset; e->n3 = total;
     if (count > 0) { put(e->a, rows[0].name); put(e->b, rows[0].machine); put(e->c, rows[0].status); e->n4 = rows[0].age_s; }
+    for (int i = 0; i < count && i < 12; i++) { snprintf(lib_app[i], sizeof lib_app[i], "%s", rows[i].app); lib_off[i] = rows[i].caps_off; }
 }
 void pro_app_context(const char *id, const char *machine, const char *project, const char *branch, const char *engine)
 {
@@ -175,31 +180,41 @@ static bool chief_quiet;
 static int chief_next = 4096;
 static struct { uint32_t id; bool ok; const char *by; } chief_over;   // a clip that ended on the speaker, told at the next tick, and a talk with it
 static ev_t *chief(const char *what) { return add(EV_CHIEF, what); }
-bool pro_app_chief_ready(void) { chief("ready"); return chief_quiet; }
+bool pro_app_chief_ready(bool lines, bool overs) { chief("ready")->n1 = lines + 2 * overs; return chief_quiet; }
 void pro_app_chief_gone(void) { chief("gone"); }
-static char chief_about[32], chief_took[32];
-void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends)
+static char chief_about[32], chief_took[32], chief_to[ID_MAX];   // chief_to: whose line of Live
+void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends, const char *to)
 {
     ev_t *e = chief("say"); e->n1 = id; e->n2 = answer; e->n3 = ends;
     snprintf(chief_about, sizeof chief_about, "%s", about);
+    snprintf(chief_to, sizeof chief_to, "%s", to);
 }
-void pro_app_chief_end(bool renews) { chief("end")->n1 = renews; }
-void pro_app_chief_heard(bool over) { chief(over ? "heard over" : "heard"); }
-void pro_app_chief_sent(const char *decision) { chief("sent"); snprintf(chief_took, sizeof chief_took, "%s", decision); }
+void pro_app_chief_end(const char *to, bool renews) { ev_t *e = chief("end"); e->n1 = renews; snprintf(e->a, sizeof e->a, "%s", to); }
+void pro_app_chief_heard(bool over, bool hold) { chief(over ? "heard over" : hold ? "heard hold" : "heard"); }
+void pro_app_chief_sent(const char *decision, const char *to)
+{
+    chief("sent");
+    snprintf(chief_took, sizeof chief_took, "%s", decision);
+    snprintf(chief_to, sizeof chief_to, "%s", to);
+}
 void pro_app_chief_over(void) { chief("over"); }
 static decision_t chief_rows[12];
+static char chief_mode[12];
 void pro_app_wall(uint32_t epoch_s) { chief("clock")->n1 = epoch_s; }
-void pro_app_chief_list(int total, int at, const decision_t *rows, int n)
+void pro_app_chief_list(int total, int at, const decision_t *rows, int n, const char *mode)
 {
     ev_t *e = chief("list"); e->n1 = total; e->n2 = at; e->n3 = n;
+    snprintf(chief_mode, sizeof chief_mode, "%s", mode ? mode : "-");
     memcpy(chief_rows, rows, (size_t)n * sizeof *rows);
 }
 void pro_app_chief_volume(int percent) { chief("volume")->n1 = percent; }
-void pro_app_chief_keys(const char *const ids[], int n)
+static void chief_ids(const char *what, const char *const ids[], int n)
 {
-    ev_t *e = chief("keys"); e->n1 = n;
+    ev_t *e = chief(what); e->n1 = n;
     if (n) { put(e->a, ids[0]); put(e->b, ids[n - 1]); }
 }
+void pro_app_chief_keys(const char *const ids[], int n) { chief_ids("keys", ids, n); }
+void pro_app_chief_news(const char *const ids[], int n) { chief_ids("news", ids, n); }
 int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint8_t *pcm, unsigned bytes)
 {
     ev_t *e = chief("audio"); e->n1 = id; e->n2 = offset; e->n3 = total; e->n4 = bytes; e->n5 = bytes ? pcm[0] << 8 | pcm[bytes - 1] : 0;
@@ -821,10 +836,25 @@ static void test_session_machines_library_voice(void)
     feedf(page, 7);
     CHECK(nev == 1 && evs[0].kind == EV_LIBRARY && evs[0].n1 == 2 && evs[0].n3 == 2);
     CHECK(!strcmp(evs[0].a, "Alpha") && !strcmp(evs[0].b, "Box") && !strcmp(evs[0].c, "working") && evs[0].n4 == 5);
-    reset();   // a count that does not match min(6, total - offset) rejects the whole page
-    feed("{\"t\":\"player.library\",\"request\":7,\"offset\":0,\"total\":3,\"machines\":1,\"rows\":[{\"id\":\"a\",\"machineId\":\"m\",\"name\":\"A\",\"engine\":\"e\",\"status\":\"idle\",\"ageSeconds\":0}]}");
+    CHECK(!lib_app[0][0] && !lib_app[1][0] && !lib_off[0] && !lib_off[1]);   // of our own, and nothing withheld
+    reset();   // one bad row rejects the whole page, and so does a page with nobody on it, or with more than there are
     feed("{\"t\":\"player.library\",\"request\":7,\"offset\":0,\"total\":1,\"machines\":1,\"rows\":[{\"id\":\"a\",\"machineId\":\"m\",\"name\":\"A\",\"engine\":\"e\",\"status\":\"sleeping\",\"ageSeconds\":0}]}");
+    feed("{\"t\":\"player.library\",\"request\":7,\"offset\":0,\"total\":3,\"machines\":1,\"rows\":[]}");
+    feed("{\"t\":\"player.library\",\"request\":7,\"offset\":3,\"total\":3,\"machines\":1,\"rows\":[{\"id\":\"a\",\"machineId\":\"m\",\"name\":\"A\",\"engine\":\"e\",\"status\":\"idle\",\"ageSeconds\":0}]}");
     CHECK(nev == 0);
+    for (int n = 11; n <= 13; n++) {   // up to twelve on a page, each with its app; an app that does not fit whole is none, and names none of ours
+        static char many[4096];
+        int at = snprintf(many, sizeof many, "{\"t\":\"player.library\",\"request\":7,\"offset\":4,\"total\":40,\"machines\":1,\"rows\":[");
+        for (int i = 0; i < n; i++)
+            at += snprintf(many + at, sizeof many - (size_t)at, "%s{\"id\":\"a%d\",\"machineId\":\"m\",\"name\":\"A\",\"engine\":\"e\",\"status\":\"idle\",\"ageSeconds\":0%s}", i ? "," : "", i,
+                           i == 1 ? ",\"app\":\"codex\",\"caps\":\"sv\"" : i == 2 ? ",\"caps\":\"s\"" : i == 3 ? ",\"app\":\"ghostty\"" : i == 4 ? ",\"app\":\"a-name-of-sixteen\"" : "");
+        snprintf(many + at, sizeof many - (size_t)at, "]}");
+        reset();
+        feed(many);
+        CHECK(nev == (n <= 12) && (n > 12 || (evs[0].n1 == n && evs[0].n2 == 4)));
+        if (n <= 12) CHECK(!strcmp(lib_app[1], "codex") && lib_off[1] == (POD_CAPS_ALL & ~(POD_CAP_S | POD_CAP_V)) && !lib_app[2][0] && lib_off[2] == (POD_CAPS_ALL & ~POD_CAP_S) &&
+                           !strcmp(lib_app[3], "ghostty") && !lib_off[3] && !lib_app[4][0]);
+    }
 
     // questions
     reset();
@@ -842,12 +872,15 @@ static void test_session_machines_library_voice(void)
     feed("{\"t\":\"player.context\",\"id\":\"a\",\"machine\":\"Mac\",\"project\":\"p\",\"branch\":\"main\",\"engine\":\"claude\"}");
     CHECK(nev == 1 && evs[0].kind == EV_CONTEXT && !strcmp(evs[0].a, "Mac"));
 
-    // voice: replies for another upload are dropped; a route that needs confirming is confirmed
+    // voice: replies for another upload are dropped, but for an error on the Pro, which goes on with its id: a line of Live may have gone on to the next recording.
+    // A route that needs confirming is confirmed
     reset();
-    CHECK(pro_cable_voice_begin("a", NULL, 16000, "up1", NULL) && nsent == 1 && strstr(sent[0], "\"lang\":\"en\"") && strstr(sent[0], "\"uploadId\":\"up1\""));
+    CHECK(pro_cable_voice_begin("a", NULL, 16000, "up1", NULL, NULL) && nsent == 1 && strstr(sent[0], "\"lang\":\"en\"") && strstr(sent[0], "\"uploadId\":\"up1\""));
     feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up0\",\"agentId\":\"a\"}");
-    feed("{\"t\":\"voice.error\",\"uploadId\":\"up0\",\"message\":\"no\"}");
     CHECK(nev == 0);
+    feed("{\"t\":\"voice.error\",\"uploadId\":\"up0\",\"message\":\"no\"}");
+    CHECK(PRO ? nev == 1 && !strcmp(evs[0].id, "up0") : nev == 0);
+    nev = 0;
     feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\",\"needsConfirm\":true,\"routeId\":\"r1\"}");
     CHECK(nev == 1 && evs[0].kind == EV_VOICE && evs[0].n1 == PRO_VOICE_OK && !strcmp(evs[0].a, "a"));
     CHECK(nsent == 2 && strstr(sent[1], "voice.confirm") && strstr(sent[1], "\"routeId\":\"r1\""));
@@ -863,7 +896,7 @@ static void test_session_machines_library_voice(void)
     nowait_sent = 0;   // the open, a tap, may wait
     CHECK(pro_cable_request_library(0, 77) && nowait_sent == 1 && strstr(sent[nsent - 1], "player.library.get"));
     voice_sent = 0;
-    CHECK(pro_cable_voice_begin("a", NULL, 16000, "up1", NULL) && pro_cable_voice_pcm((const uint8_t *)"ab", 2) &&
+    CHECK(pro_cable_voice_begin("a", NULL, 16000, "up1", NULL, NULL) && pro_cable_voice_pcm((const uint8_t *)"ab", 2) &&
           pro_cable_voice_end("up1", true) && pro_cable_voice_abort("up1", "short") && pro_cable_voice_cancel("up1"));
     CHECK(voice_sent == 5);   // all on the voice sender's own path, never the queue: no PCM frame overtakes its voice.begin
 
@@ -2823,17 +2856,17 @@ static void sleep_in(void)
 static void voice_reply_of_a_discarded_upload(void)
 {
     welcome();
-    CHECK(pro_cable_voice_begin("a", "en", 16000, "up1", NULL) && pro_cable_voice_cancel("up1"));
+    CHECK(pro_cable_voice_begin("a", "en", 16000, "up1", NULL, NULL) && pro_cable_voice_cancel("up1"));
     reset();
     feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\",\"text\":\"x\"}");
-    feed("{\"t\":\"voice.error\",\"uploadId\":\"up1\",\"message\":\"Didn't catch that\"}");
     CHECK(nev == 0);
-    CHECK(pro_cable_voice_begin("a", "en", 16000, "up2", NULL) && pro_cable_voice_abort("up2", "discarded"));
+    feed("{\"t\":\"voice.error\",\"uploadId\":\"up1\",\"message\":\"Didn't catch that\"}");
+    CHECK(PRO ? nev == 1 && !strcmp(evs[0].id, "up1") : nev == 0);   // pro_app knows that it was dropped
+    CHECK(pro_cable_voice_begin("a", "en", 16000, "up2", NULL, NULL) && pro_cable_voice_abort("up2", "discarded"));
     reset();
-    feed("{\"t\":\"voice.error\",\"uploadId\":\"up2\",\"message\":\"Didn't catch that\"}");
     feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up2\",\"agentId\":\"a\",\"text\":\"x\"}");
     CHECK(nev == 0);
-    CHECK(pro_cable_voice_begin("a", "en", 16000, "up3", NULL) && pro_cable_voice_cancel("up2"));
+    CHECK(pro_cable_voice_begin("a", "en", 16000, "up3", NULL, NULL) && pro_cable_voice_cancel("up2"));
     reset();
     feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up3\",\"agentId\":\"a\",\"text\":\"x\"}");
     CHECK(nev == 1 && evs[0].kind == EV_VOICE && !strcmp(evs[0].id, "up3"));
@@ -2847,7 +2880,7 @@ static void voice_reply_of_a_discarded_upload(void)
 static void voice_partial_of_an_old_daemon(void)
 {
     welcome();
-    CHECK(pro_cable_voice_begin("a", "en", 16000, "up1", NULL));
+    CHECK(pro_cable_voice_begin("a", "en", 16000, "up1", NULL, NULL));
     uint32_t bad0, unknown0, bad1, unknown1;
     pro_cable_counters(&bad0, &unknown0);
     reset();
@@ -3046,15 +3079,15 @@ static void sends_needs(void)
 
     feed(NEEDS_WELCOME);
     reset();
-    CHECK(pro_cable_voice_begin("a1", "en", 16000, "up1", "0a1b2c3d") && nsent == 1);
+    CHECK(pro_cable_voice_begin("a1", "en", 16000, "up1", "0a1b2c3d", NULL) && nsent == 1);
     CHECK(!strcmp(sent[0], "{\"t\":\"voice.begin\",\"agentId\":\"a1\",\"lang\":\"en\",\"sr\":16000,\"uploadId\":\"up1\","
                            "\"replyId\":\"0a1b2c3d\"}"));
-    CHECK(pro_cable_voice_begin("a1", "en", 16000, "up2", NULL) && pro_cable_voice_begin("a1", "en", 16000, "up2", "") &&
+    CHECK(pro_cable_voice_begin("a1", "en", 16000, "up2", NULL, NULL) && pro_cable_voice_begin("a1", "en", 16000, "up2", "", NULL) &&
           nsent == 3);
     CHECK(!strcmp(sent[1], "{\"t\":\"voice.begin\",\"agentId\":\"a1\",\"lang\":\"en\",\"sr\":16000,\"uploadId\":\"up2\"}"));
     CHECK(!strcmp(sent[2], sent[1]));
-    CHECK(!pro_cable_voice_begin("a1", "en", 16000, "up3", "0123456789abcdef") && nsent == 3);
-    CHECK(pro_cable_voice_begin("@chief", "en", 16000, "up4", NULL) && nsent == 4);   // the person's words to Chief
+    CHECK(!pro_cable_voice_begin("a1", "en", 16000, "up3", "0123456789abcdef", NULL) && nsent == 3);
+    CHECK(pro_cable_voice_begin("@chief", "en", 16000, "up4", NULL, NULL) && nsent == 4);   // the person's words to Chief
     CHECK(!strcmp(sent[3], "{\"t\":\"voice.begin\",\"agentId\":\"@chief\",\"lang\":\"en\",\"sr\":16000,\"uploadId\":\"up4\"}"));
 }
 
@@ -3138,6 +3171,8 @@ static void hello_names_chief(void)
     cJSON *hello = a_hello();
     const cJSON *chief_v = cJSON_GetObjectItemCaseSensitive(hello, "chief");
     CHECK(PRO ? cJSON_IsString(chief_v) && !strcmp(chief_v->valuestring, "v5") : !chief_v);
+    const cJSON *lines = cJSON_GetObjectItemCaseSensitive(hello, "lines");   // a tile of Live is a line to its agent (live-talk.md)
+    CHECK(PRO ? cJSON_IsString(lines) && !strcmp(lines->valuestring, "v3") : !lines);
     CHECK(!cJSON_GetObjectItemCaseSensitive(hello, "played"));
     cJSON_Delete(hello);
     end_session();
@@ -3157,7 +3192,7 @@ static void chief_frames_in(void)
     if (!PRO) return;
     chief_session();
     feed("{\"t\":\"chief.ready\"}");
-    CHECK(nev == 1 && is_chief(0, "ready") && nsent == 0);
+    CHECK(nev == 1 && is_chief(0, "ready") && !evs[0].n1 && nsent == 0);
     chief_quiet = true;   // the Pro is quiet: said again to every Chief that comes
     feed("{\"t\":\"chief.ready\"}");
     CHECK(nev == 2 && nsent == 1 && !strcmp(sent[0], "{\"t\":\"chief.control\",\"op\":\"quiet\"}"));
@@ -3166,7 +3201,7 @@ static void chief_frames_in(void)
     feed("{\"t\":\"chief.light\",\"p\":{\"waiting\":49}}");
     CHECK(nev == 0);   // the light says nothing of what waits
     feed("{\"t\":\"chief.say\",\"id\":1,\"answer\":true,\"about\":\"d142-k3f\",\"ends\":false}");
-    CHECK(!strcmp(chief_about, "d142-k3f"));
+    CHECK(!strcmp(chief_about, "d142-k3f") && !chief_to[0]);
     feed("{\"t\":\"chief.say\",\"id\":4294967295,\"answer\":false,\"ends\":true}");
     CHECK(!chief_about[0] && nev == 2 && is_chief(0, "say") && evs[0].n1 == 1 && evs[0].n2 && !evs[0].n3 && evs[1].n1 == 4294967295 && !evs[1].n2 && evs[1].n3);
     feed("{\"t\":\"chief.end\",\"renews\":true}");
@@ -3175,17 +3210,33 @@ static void chief_frames_in(void)
     CHECK(!strcmp(chief_took, "d142-k3f"));
     feed("{\"t\":\"chief.gone\"}");
     CHECK(nev == 6 && is_chief(2, "end") && evs[2].n1 && is_chief(3, "end") && !evs[3].n1 && is_chief(4, "sent") && is_chief(5, "gone"));
+    CHECK(!evs[2].a[0] && !evs[3].a[0]);   // the light's
     feed("{\"t\":\"chief.sent\"}");
     feed("{\"t\":\"chief.over\"}");
     CHECK(nev == 8 && is_chief(6, "sent") && !chief_took[0] && is_chief(7, "over"));
+    feed("{\"t\":\"chief.end\",\"to\":\"a1\",\"renews\":true}");   // of a turn on a line of Live, and whose
+    CHECK(nev == 9 && is_chief(8, "end") && !strcmp(evs[8].a, "a1") && evs[8].n1);
+    nev = 8;
     feed("{\"t\":\"chief.heard\"}");
     CHECK(nev == 9 && is_chief(8, "heard"));
+    feed("{\"t\":\"chief.heard\",\"over\":true}");
+    feed("{\"t\":\"chief.heard\",\"hold\":true}");
+    CHECK(nev == 11 && is_chief(9, "heard over") && is_chief(10, "heard hold"));
+    // On a line of Live an agent speaks itself, and has their words.
+    reset();
+    feed("{\"t\":\"chief.ready\",\"lines\":true}");
+    feed("{\"t\":\"chief.say\",\"id\":5,\"to\":\"a1\",\"answer\":true}");
+    CHECK(nev == 2 && is_chief(0, "ready") && evs[0].n1 && is_chief(1, "say") && evs[1].n2 && !strcmp(chief_to, "a1"));
+    feed("{\"t\":\"chief.say\",\"id\":6}");
+    CHECK(!chief_to[0]);
+    feed("{\"t\":\"chief.sent\",\"id\":\"s1\",\"to\":\"a2\"}");
+    CHECK(nev == 4 && is_chief(3, "sent") && !strcmp(chief_to, "a2"));
     // Out of the contract: dropped, and counted.
     pro_cable_counters(&bad0, &unknown0);
     reset();
     static const char *const wrong[] = {
         "{\"t\":\"chief.say\",\"answer\":true}",
-        "{\"t\":\"chief.say\",\"id\":0}", "{\"t\":\"chief.say\",\"id\":4294967296}", "{\"t\":\"chief.keys\"}", "{\"t\":\"chief.keys\",\"ids\":[1]}",
+        "{\"t\":\"chief.say\",\"id\":0}", "{\"t\":\"chief.say\",\"id\":4294967296}", "{\"t\":\"chief.keys\"}", "{\"t\":\"chief.keys\",\"ids\":[1]}", "{\"t\":\"chief.news\",\"ids\":\"a1\"}",
         "{\"t\":\"chief.keys\",\"ids\":[\"a1\",\"\"]}"};
     const uint32_t n = sizeof wrong / sizeof wrong[0];
     for (uint32_t i = 0; i < n; i++) feed(wrong[i]);
@@ -3236,13 +3287,19 @@ static void chief_list_in(void)
     if (!PRO) return;
     chief_session();
     feed("{\"t\":\"chief.list\",\"total\":0,\"at\":0,\"items\":[]}");
-    CHECK(nev == 1 && is_chief(0, "list") && !evs[0].n1 && !evs[0].n2 && !evs[0].n3);
-    feed("{\"t\":\"chief.list\",\"total\":14,\"at\":12,\"items\":[{\"id\":\"d142-k3f\",\"topic\":\"Open the beta\",\"agent\":\"site\",\"since\":1798000000,\"urgent\":true},{\"id\":\"123456789012345678901234\",\"topic\":\"x\",\"since\":\"9m\"}]}");
-    CHECK(nev == 2 && evs[1].n1 == 14 && evs[1].n2 == 12 && evs[1].n3 == 2);
+    CHECK(nev == 1 && is_chief(0, "list") && !evs[0].n1 && !evs[0].n2 && !evs[0].n3 && !strcmp(chief_mode, "-"));
+    feed("{\"t\":\"chief.list\",\"total\":0,\"at\":0,\"mode\":\"auto\",\"items\":[]}");
+    CHECK(nev == 2 && !strcmp(chief_mode, "auto"));
+    feed("{\"t\":\"chief.list\",\"total\":0,\"at\":0,\"mode\":7,\"items\":[]}");
+    CHECK(nev == 3 && !strcmp(chief_mode, "-"));   // no word: none told
+    reset();
+    feed("{\"t\":\"chief.list\",\"total\":14,\"at\":12,\"items\":[{\"id\":\"d142-k3f\",\"topic\":\"Open the beta\",\"agent\":\"site\",\"since\":1798000000,\"urgent\":true,\"pick\":\"Open it now\"},{\"id\":\"123456789012345678901234\",\"topic\":\"x\",\"since\":\"9m\"}]}");
+    CHECK(nev == 1 && evs[0].n1 == 14 && evs[0].n2 == 12 && evs[0].n3 == 2);
     CHECK(!strcmp(chief_rows[0].id, "d142-k3f") && !strcmp(chief_rows[0].topic, "Open the beta") && !strcmp(chief_rows[0].agent, "site") && chief_rows[0].urgent && chief_rows[0].since == 1798000000);
+    CHECK(!strcmp(chief_rows[0].pick, "Open it now") && !chief_rows[1].pick[0]);
     CHECK(!strcmp(chief_rows[1].id, "123456789012345678901234") && !chief_rows[1].agent[0] && !chief_rows[1].urgent && !chief_rows[1].since);
     feed("{\"t\":\"chief.list\",\"total\":1,\"at\":0,\"items\":[{\"id\":\"v\",\"topic\":\"\u0110\u1eb7t ph\u00f2ng kh\u00e1ch s\u1ea1n \u0110\u00e0 N\u1eb5ng cho c\u1ea3 nh\u00e0\",\"agent\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}");
-    CHECK(nev == 3 && strlen(chief_rows[0].topic) <= 48 && strlen(chief_rows[0].topic) >= 45 && strlen(chief_rows[0].agent) == 48);
+    CHECK(nev == 2 && strlen(chief_rows[0].topic) <= 48 && strlen(chief_rows[0].topic) >= 45 && strlen(chief_rows[0].agent) == 48);
     for (const unsigned char *p = (const unsigned char *)chief_rows[0].topic; *p; p++)   // whole letters only
         if (*p >= 0xc0) for (int more = *p >= 0xe0 ? 2 : 1; more; more--) CHECK((*++p & 0xc0) == 0x80);
     const int before = nev;
@@ -3267,17 +3324,19 @@ static void chief_list_in(void)
     free(long_page);
 }
 
-static void chief_keys_in(void)
+static void chief_ids_in(const char *what)   // Live's order, and the agents with news
 {
     if (!PRO) return;
     chief_session();
-    feed("{\"t\":\"chief.keys\",\"ids\":[]}");
-    CHECK(nev == 1 && is_chief(0, "keys") && evs[0].n1 == 0);
+    char none[48];
+    snprintf(none, sizeof none, "{\"t\":\"chief.%s\",\"ids\":[]}", what);
+    feed(none);
+    CHECK(nev == 1 && is_chief(0, what) && evs[0].n1 == 0);
     for (int extra = 0; extra <= 1; extra++) {
         char *s = NULL;
         size_t len = 0;
         FILE *f = open_memstream(&s, &len);
-        fputs("{\"t\":\"chief.keys\",\"ids\":[", f);
+        fprintf(f, "{\"t\":\"chief.%s\",\"ids\":[", what);
         for (int i = 0; i < POD_FAMILIAR_MAX + extra; i++) fprintf(f, "%s\"%046d\"", i ? "," : "", i);   // ids of 46 B, near the 47 an agent has
         fputs("]}", f);
         fclose(f);
@@ -3287,6 +3346,47 @@ static void chief_keys_in(void)
         CHECK(nev == !extra);
         if (!extra) CHECK(evs[0].n1 == POD_FAMILIAR_MAX && strtol(evs[0].a, NULL, 10) == 0 && strtol(evs[0].b, NULL, 10) == POD_FAMILIAR_MAX - 1);
     }
+}
+
+// What the port gives is said where it is too little for a loud voice, once and as it changes, not more than every ten seconds. Of a good one there is no word. Each session is told
+// anew, and that a clip took the power is said once to each.
+static char told_supply[128];
+static int supply_for(int ms)   // how often it is said in that time
+{
+    int n = 0;
+    for (int at = 0; at < ms; at += 100) {
+        now_us += 100000;
+        reset();
+        if (at % 5000 == 0) feed("{\"t\":\"ping\"}");
+        pro_cable_tick(NULL);
+        for (int i = 0; i < nsent; i++) if (strstr(sent[i], "\"supply\"")) { n++; snprintf(told_supply, sizeof told_supply, "%s", sent[i]); }
+    }
+    return n;
+}
+static void gives(unsigned mv, unsigned volume, bool took) { port.mv = mv; port.volume = volume; port.took = took; }
+static void a_weak_port_is_told(void)
+{
+    if (!PRO) return;
+    chief_session();
+    CHECK(!supply_for(12000));   // the speaker does not know it yet
+    gives(4790, 60, false);
+    CHECK(!supply_for(30000));
+    gives(4600, 44, true);
+    CHECK(supply_for(1000) == 1 && !strcmp(told_supply, "{\"t\":\"supply\",\"mv\":4600,\"volume\":44,\"tookPower\":true}"));
+    gives(4610, 46, true);
+    CHECK(!supply_for(30000));   // the same for them
+    gives(4550, 34, true);
+    CHECK(supply_for(1000) == 1 && !strcmp(told_supply, "{\"t\":\"supply\",\"mv\":4550,\"volume\":34}"));
+    gives(4600, 44, true);
+    CHECK(!supply_for(8000) && supply_for(3000) == 1);
+    gives(4790, 60, true);
+    CHECK(supply_for(11000) == 1 && !strcmp(told_supply, "{\"t\":\"supply\",\"mv\":4790,\"volume\":60}"));
+    CHECK(!supply_for(30000));
+    end_session();
+    chief_session();             // another one, on a good port: it is told once why the Pro was gone
+    CHECK(supply_for(1000) == 1 && strstr(told_supply, "\"tookPower\":true") && !supply_for(30000));
+    end_session();
+    gives(0, 0, false);
 }
 
 // A clip's bytes: id, offset and total ahead of them, none to 4096 at a time, each answered by how many the Pro holds.
@@ -3314,13 +3414,26 @@ static void chief_audio_in(void)
     }
 }
 
+// What a press on a tile of Live asks, where they are, and whom a recording is for.
+static void lines_out(void)
+{
+    if (!PRO) return;
+    chief_session();
+    CHECK(pro_cable_line("talk", "a1") && pro_cable_line("next", "a2") && pro_cable_chief("screen", "live"));
+    CHECK(nsent == 3 && !strcmp(sent[0], "{\"t\":\"chief.control\",\"op\":\"talk\",\"to\":\"a1\"}") && !strcmp(sent[1], "{\"t\":\"chief.control\",\"op\":\"next\",\"to\":\"a2\"}") &&
+          !strcmp(sent[2], "{\"t\":\"chief.control\",\"op\":\"screen\",\"screen\":\"live\"}"));
+    reset();
+    CHECK(pro_cable_voice_begin("@chief", "en", 16000, "up7", NULL, "a1") && strstr(sent[0], "\"agentId\":\"@chief\"") && strstr(sent[0], "\"to\":\"a1\""));
+    CHECK(pro_cable_voice_begin("@chief", "en", 16000, "up8", NULL, "") && nsent == 2 && !strstr(sent[1], "\"to\""));
+}
+
 // What the person's touch asks of Chief, and the end of a clip on the speaker: said once, in a session only.
 static void chief_out(void)
 {
     if (!PRO) return;
     chief_session();
-    CHECK(pro_cable_chief("next", "d142-k3f") && pro_cable_chief("over", "silence") && pro_cable_chief("talk", "") && pro_cable_chief("seen", NULL) && pro_cable_chief("last", "tap") && pro_cable_chief("quiet", "hold"));
-    CHECK(nsent == 6 && !strcmp(sent[5], "{\"t\":\"chief.control\",\"op\":\"quiet\",\"by\":\"hold\"}") && !strcmp(sent[4], "{\"t\":\"chief.control\",\"op\":\"last\",\"by\":\"tap\"}") && !strcmp(sent[0], "{\"t\":\"chief.control\",\"op\":\"next\",\"decision\":\"d142-k3f\"}") &&
+    CHECK(pro_cable_chief("next", "d142-k3f") && pro_cable_chief("over", "silence") && pro_cable_chief("talk", "") && pro_cable_chief("seen", NULL) && pro_cable_chief("last", "tap") && pro_cable_chief("quiet", "hold") && pro_cable_chief("mode", "auto"));
+    CHECK(nsent == 7 && !strcmp(sent[6], "{\"t\":\"chief.control\",\"op\":\"mode\",\"mode\":\"auto\"}") && !strcmp(sent[5], "{\"t\":\"chief.control\",\"op\":\"quiet\",\"by\":\"hold\"}") && !strcmp(sent[4], "{\"t\":\"chief.control\",\"op\":\"last\",\"by\":\"tap\"}") && !strcmp(sent[0], "{\"t\":\"chief.control\",\"op\":\"next\",\"decision\":\"d142-k3f\"}") &&
           !strcmp(sent[1], "{\"t\":\"chief.control\",\"op\":\"over\",\"by\":\"silence\"}") &&
           !strcmp(sent[2], "{\"t\":\"chief.control\",\"op\":\"talk\"}") && !strcmp(sent[3], "{\"t\":\"chief.control\",\"op\":\"seen\"}"));
     reset();
@@ -3332,6 +3445,10 @@ static void chief_out(void)
     pro_cable_tick(NULL);
     CHECK(nsent == 3 && !strcmp(sent[1], "{\"t\":\"chief.played\",\"id\":9,\"ok\":false}") &&
           !strcmp(sent[2], "{\"t\":\"chief.control\",\"op\":\"over\",\"by\":\"tap\"}"));   // in that order
+    chief_over.by = "silence";   // a line of Live is over, once its last recording has gone: no clip with it
+    pro_cable_tick(NULL);
+    pro_cable_tick(NULL);
+    CHECK(nsent == 4 && !strcmp(sent[3], "{\"t\":\"chief.control\",\"op\":\"over\",\"by\":\"silence\"}"));
     end_session();
     reset();
     chief_over.id = 9;
@@ -3453,9 +3570,12 @@ int main(void)
     chief_volume_in();
     chief_list_in();
     chief_clock_in();
-    chief_keys_in();
+    chief_ids_in("keys");
+    chief_ids_in("news");
+    a_weak_port_is_told();
     chief_audio_in();
     chief_out();
+    lines_out();
     a_new_session_forgets_chief();
     printf("test_pro_cable (board %s): %d checks passed\n", CABLE_BOARD, checks);
     return 0;

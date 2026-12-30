@@ -5,7 +5,7 @@
 #include <string.h>
 
 #include "pod/pod_model.h"
-#include "pod/home/ph.h"   // ph_room_scene, ph_card_scene: the scene a working agent plays
+#include "pod/home/ph.h"   // ph_room_scene: the scene a working agent plays
 
 static int checks;
 #define CHECK(c) do { assert(c); checks++; } while (0)
@@ -443,7 +443,7 @@ static void pod_model_test_library_sweep_drops_stale(void) {
     cable_swarm_t sw = {.agents = 1, .panes = 1};
     snprintf(sw.id, sizeof sw.id, "s0");
     pod_model_swarms(&M, &sw, lists, counts, 1, "s0", NULL, 0);
-    CHECK(M.tabs[0].agent[0] == (int8_t)(pod_model_find(&M, "b2") - M.agents));
+    CHECK(M.tabs[0].agent[0] == (int16_t)(pod_model_find(&M, "b2") - M.agents));
     pod_model_library_begin(&M);
     pod_model_library_end(&M);                      // an empty sweep drops b2
     CHECK(pod_model_find(&M, "b2") == NULL && M.tabs[0].agent[0] == -1 && M.agent_count == 1);
@@ -488,6 +488,40 @@ static void pod_model_test_library_cap_preference(void) {
     // a tab agent (agents.*) always makes room, evicting a library-only one
     pod_model_agent(&M, "tabby", "tabby", "claude", "");
     CHECK(pod_model_find(&M, "tabby") && M.agent_count == POD_AGENTS_MAX);
+}
+
+// Everybody is in the library, each with its app and what it takes. What agents.* says of one that it lists stands; a computer that says no app leaves both alone. And at the
+// cap an agent of another app keeps its place as a member of a tab does: none but these rows tell of it.
+static void pod_model_test_apps_in_the_library(void) {
+    fresh();
+    pod_model_library_app_row(&M, "t1", "T1", "codex", "mac", "idle", 5, "codex", POD_CAP_S | POD_CAP_V, 10);
+    const pod_agent_t *t1 = pod_model_find(&M, "t1");
+    CHECK(t1 && !strcmp(t1->host, "codex") && t1->caps == (POD_CAP_S | POD_CAP_V));
+    uint32_t was = M.revision;
+    pod_model_library_app_row(&M, "t1", "T1", "codex", "mac", "idle", 6, "codex", POD_CAP_S | POD_CAP_V, 20);
+    pod_model_library_row(&M, "t1", "T1", "codex", "mac", "idle", 7, 30);
+    CHECK(M.revision == was && !strcmp(t1->host, "codex") && t1->caps == (POD_CAP_S | POD_CAP_V));
+    pod_model_library_app_row(&M, "t1", "T1", "codex", "mac", "idle", 8, "", POD_CAPS_ALL, 40);   // it runs in a shell of ours now
+    CHECK(M.revision != was && !t1->host[0] && t1->caps == POD_CAPS_ALL);
+    pod_model_agent_app(&M, "a1", "harness", POD_CAP_S);                                            // a1 is on the window's list
+    pod_model_library_app_row(&M, "a1", "Alpha", "claude", "mac", "idle", 1, "codex", POD_CAPS_ALL, 50);
+    CHECK(!strcmp(pod_model_find(&M, "a1")->host, "harness") && pod_model_find(&M, "a1")->caps == POD_CAP_S);
+
+    pod_model_reset(&M);
+    char id[16];
+    for (int i = 0; i < POD_AGENTS_MAX; i++) {
+        snprintf(id, sizeof id, "m%d", i);
+        pod_model_library_app_row(&M, id, id, "claude", "", "idle", 100 + i, i == POD_AGENTS_MAX - 1 ? "codex" : "", POD_CAPS_ALL, 10);
+    }
+    for (int i = 0; i < 3; i++) {   // old and idle all the same, and they come in
+        snprintf(id, sizeof id, "x%d", i);
+        pod_model_library_app_row(&M, id, id, "claude", "", "idle", 99999, "orca", POD_CAPS_ALL, 10);
+        CHECK(pod_model_find(&M, id) && M.agent_count == POD_AGENTS_MAX);
+    }
+    snprintf(id, sizeof id, "m%d", POD_AGENTS_MAX - 1);
+    CHECK(pod_model_find(&M, id));          // the oldest of all, and of another app
+    snprintf(id, sizeof id, "m%d", POD_AGENTS_MAX - 4);
+    CHECK(!pod_model_find(&M, id));
 }
 
 // A full roster of window agents: the next ring's new agents take the places of the ones it has not re-sent, which
@@ -1333,12 +1367,12 @@ static void pod_model_test_work_alt(void) {
     fresh();
     const pod_agent_t *a = pod_model_find(&M, "a1");
     pod_model_turn(&M, "a1", "started", "", 0, 1000);
-    CHECK(a->state == POD_WORKING && !a->work_alt && ph_room_scene(&M, a) == POD_SCENE_WORK && ph_card_scene(&M, a) == POD_SCENE_WORK);
+    CHECK(a->state == POD_WORKING && !a->work_alt && ph_room_scene(&M, a) == POD_SCENE_WORK);
     pod_model_turn(&M, "a1", "done", "", 3, 1500);
     pod_model_random(rnd_count);
     rnd_n = 1;
     pod_model_turn(&M, "a1", "started", "", 0, 2000);
-    CHECK(a->work_alt && rnd_n == 2 && ph_room_scene(&M, a) == POD_SCENE_WORK_ALT && ph_card_scene(&M, a) == POD_SCENE_WORK_ALT);
+    CHECK(a->work_alt && rnd_n == 2 && ph_room_scene(&M, a) == POD_SCENE_WORK_ALT);
     pod_model_turn(&M, "a1", "activity", "Reading files", 2, 2100);
     pod_model_turn(&M, "a1", "verb", "Infusing", 2, 2200);
     pod_model_turn(&M, "a1", "step", "Read · a.c", 3, 2300);
@@ -1353,7 +1387,7 @@ static void pod_model_test_work_alt(void) {
     rnd_n = 1;
     pod_model_turn(&M, "a2", "started", "", 0, 3000);   // Codex has no builder: a drawn builder plays its one WORK
     const pod_agent_t *b = pod_model_find(&M, "a2");
-    CHECK(b->work_alt && ph_room_scene(&M, b) == POD_SCENE_WORK && ph_card_scene(&M, b) == POD_SCENE_WORK);
+    CHECK(b->work_alt && ph_room_scene(&M, b) == POD_SCENE_WORK);
     // The room draws the builder at exactly 2x, as the chef (its 273 px gets the wider square).
     for (int k = 0; k < 2; k++) {
         ht_scene_t s; ht_scene_clear(&s, 0);
@@ -1751,6 +1785,7 @@ static void pod_model_test_tab_agents(void) {
 
 int main(void) {
     pod_model_test_work_alt();
+    pod_model_test_apps_in_the_library();
     pod_model_test_states();
     pod_model_test_stale_busy();
     pod_model_test_library_vs_turn_order();

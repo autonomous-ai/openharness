@@ -46,6 +46,8 @@ python3 "$here/test_cjson_hooks.py"   # cJSON's PSRAM allocator installed at boo
 python3 "$here/test_pro_codex.py"
 python3 "$fw/scripts/gen_pro_ask.py" --check   # the asking look: the "?" bubble and Claude's raised hand
 python3 "$here/test_pro_ask.py"
+python3 "$fw/scripts/gen_live_art.py" --check   # Live's keys and the figures on them, which are cut from the pets
+python3 "$here/test_pod_inflate.py"   # ... and what unpacks them
 python3 "$here/codex_size.py"   # Codex's on-screen size against the pre-change baseline
 python3 "$here/test_sanitize_recover.py"   # every sanitizer build here aborts on a report
 python3 "$here/test_no_inbox_mode.py"   # the Inbox mode is gone: no firmware source reads or names what only it used
@@ -71,7 +73,7 @@ build_obj() {   # build_obj <limit-bytes> <source>...
 }
 cable_task=("$pod/pod_model.c" "$pod/pod_nav.c" "$pod/decisions.c" "$pod/needs.c" "$pod/pod_card.c" "$pod/pod_apps.c")
 cable_task+=("$fw/main/app/pod_glue.c")
-render_task=("$pod/pod_draw.c" "$pod/pod_pet.c" "$pod/pod_shared.c" "$pod/pod_time.c" "$pod"/home/*.c)
+render_task=("$pod/pod_draw.c" "$pod/pod_key.c" "$pod/pod_pet.c" "$pod/pod_shared.c" "$pod/pod_time.c" "$pod"/home/*.c)
 other=()
 for f in "$pod"/*.c; do
     case " ${cable_task[*]} ${render_task[*]} " in *" $f "*) ;; *) other+=("$f") ;; esac
@@ -155,7 +157,7 @@ cc -std=c11 -D_DEFAULT_SOURCE -w -O1 -g -c -o "$out/cJSON.o" "$cjson/cJSON.c"
 # needs.c, whose menu keys (ht_need_keys) the cable reads and writes (#5326).
 for build in pro max; do
     modes=()
-    if [[ "$build" == max ]]; then modes=(-DCABLE_BOARD=\"max\" -DCABLE_HELLO_OTA=1); fi
+    if [[ "$build" == max ]]; then modes=(-DCABLE_BOARD=\"max\" -DCABLE_HELLO_OTA=1 -DPOD_AGENTS_MAX=100); fi
     cc "${cc_flags[@]}" ${modes[@]+"${modes[@]}"} -DHOST_ESP_LOG_HOOK -Wframe-larger-than=1024 -c \
        -o "$out/pro_cable_$build.o" "$cable/pro_cable.c"
     cc "${cc_flags[@]}" ${modes[@]+"${modes[@]}"} -DHOST_ESP_LOG_HOOK -o "$out/test_pro_cable_$build" \
@@ -169,6 +171,9 @@ cc "${cc_flags[@]}" -o "$out/test_hello_pace" "$here/test_hello_pace.c" "$out/ca
 # Its fake NVS is in host_nvs/, not host_esp/: the Eye's builds take host_esp/ for theirs, and read no NVS.
 cc "${cc_flags[@]}" -I"$here/host_nvs" -I"$fw/main/sys" -o "$out/test_config_store" "$here/test_config_store.c" "$fw/main/sys/config_store.c"
 "$out/test_config_store"
+# start_box: the steps of a start, each said and kept before it begins, and what the next start tells of one that was cut.
+cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -I"$here/host_nvs" -I"$fw/main/sys" -I"$fw/main/board" -o "$out/test_start_box" "$here/test_start_box.c"
+"$out/test_start_box"
 
 # cable_link: the reader's partial-frame timeout and counters. The test includes cable_link.c (to drive its static
 # reader step on a fake clock) with the USB driver and FreeRTOS as stubs; the file itself is also built stack-capped.
@@ -240,8 +245,11 @@ cc "${cc_flags[@]}" -o "$out/test_beep_tone" "$here/test_beep_tone.c" "$fw/main/
 # audio_capture.c's speaker path (#4851): the amplifier pin low before it is an output, the codec given none, and the pin
 # high only between the codec's open and close on every path, each step's crumb before the step. And Chief's words: their
 # volume, the fade in, and the lines that say what they drew.
-cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -I"$fw/main/board" -o "$out/test_audio_beep" "$here/test_audio_beep.c" "$fw/main/audio/beep_tone.c" -lm
+cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -I"$fw/main/board" -o "$out/test_audio_beep" "$here/test_audio_beep.c" "$fw/main/audio/beep_tone.c" "$fw/main/audio/speech_power.c" -lm
 "$out/test_audio_beep"
+# speech_power.c: how loud a port lets Chief be, and what the flash is told so that a clip that took the power does not again.
+cc "${cc_flags[@]}" -o "$out/test_speech_power" "$here/test_speech_power.c" "$fw/main/audio/speech_power.c"
+"$out/test_speech_power"
 # pro_button_filter.h: the side button's active level, then the debounce.
 cc "${cc_flags[@]}" -o "$out/test_pro_button" "$here/test_pro_button.c"
 "$out/test_pro_button"

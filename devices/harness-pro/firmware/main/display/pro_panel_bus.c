@@ -29,18 +29,15 @@ static esp_ldo_channel_handle_t  s_phy_pwr;
  *
  * This is real dimming: the boost converter is the only thing between the PWM and the light.
  */
+void pro_backlight_off(void)
+{
+    gpio_set_level(BSP_LCD_BL_EN, 0);   // the level first, so the pin never drives high as it becomes an output
+    const gpio_config_t en = {.pin_bit_mask = 1ULL << BSP_LCD_BL_EN, .mode = GPIO_MODE_OUTPUT};
+    gpio_config(&en);
+}
+
 void pro_backlight_init(void)
 {
-    const gpio_config_t en = {
-        .pin_bit_mask = 1ULL << BSP_LCD_BL_EN,
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    gpio_config(&en);
-    gpio_set_level(BSP_LCD_BL_EN, 1);
-
     const ledc_timer_config_t timer = {
         .speed_mode = LEDC_LOW_SPEED_MODE,
         .duty_resolution = BSP_LCD_BL_RES_BITS,
@@ -60,6 +57,17 @@ void pro_backlight_init(void)
         .flags.output_invert = true,
     };
     ledc_channel_config(&ch);
+
+    // The boost only now: after a restart the PWM runs on as the image before had it, and the light would come up with that.
+    const gpio_config_t en = {
+        .pin_bit_mask = 1ULL << BSP_LCD_BL_EN,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&en);
+    gpio_set_level(BSP_LCD_BL_EN, 1);
 }
 
 void pro_backlight_set(uint8_t level)

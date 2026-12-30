@@ -6,5 +6,5 @@ const here = fileURLToPath(new URL('.', import.meta.url)), cli = fileURLToPath(n
 export default {
   root: cli,
   resolve: { alias: { ws: `${cli}node_modules/ws/wrapper.mjs`, vitest: `${cli}node_modules/vitest` } },
-  test: { ...base.test, include: [`${here}real_cable.spec.ts`], testTimeout: 1_800_000 },
+  test: { ...base.test, include: [`${here}real_cable.spec.ts`, `${here}real_lines.spec.ts`], testTimeout: 1_800_000 },
 }

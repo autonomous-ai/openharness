@@ -1,5 +1,5 @@
 // Where the person is on the glass: the light, the decisions left of it, Live right of it. Pure C11: no drawing, no I/O, no
-// clock. Agents, tabs and apps are named by id, so a change of the model leaves nothing dangling.
+// clock. Agents and apps are named by id, so a change of the model leaves nothing dangling.
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
@@ -13,31 +13,40 @@ typedef struct {
     pod_screen_t screen;
     // Live
     char agent[ID_MAX];           // a closer look at this agent, "" the grid
-    char team_id[SWARM_ID_MAX];   // the tab or app the grid is of, "" everyone
-    bool team_app;                // team_id is an app's: apps and tabs are named apart
-    int live_y, members_y;        // how far everyone's grid is scrolled, and that of the tab or app
-    int filters_x;                // and the names over it
-    uint8_t live_cols;            // tiles in a row, one size for every grid; 0, never set, is three
+    char app[CABLE_APP_ID_MAX];   // the app whose agents the grid shows, "" everyone
+    int live_y, app_y;            // how far everyone's grid is scrolled, and that of the app
+    int apps_x;                   // and the line of the apps over it
+    int away, apps_away;          // how far from there the grid and that line are drawn: they glide to their place, or are pulled past their end
 } pod_nav_t;
 
-// The next size of the tiles. The first one shown stays in sight.
-void pod_nav_size(pod_nav_t *);
-// After every change of the model: what is gone is left. A closer look at an agent that went is the grid again, and a tab
-// or an app with nobody in it is everyone.
+// After every change of the model: what is gone is left. A closer look at an agent that went is the grid again, and an app
+// that is no longer in the line is everyone.
 void pod_nav_sync(pod_nav_t *, const pod_model_t *);
 
-// The names over the grid: tab indices, then POD_TEAM_APP + an app's index. Who the grid shows, in its order.
-enum { POD_TEAM_APP = 32 };
-_Static_assert(POD_TEAM_APP >= POD_TABS_MAX, "an app is never taken for a tab");
-int pod_teams(const pod_model_t *, int *rows);
+// The line over the grid, after All: the apps that have agents, as rows of the model's, our own first. With one alone there is
+// nothing to choose, and the line is All. Who the grid shows, in its order.
+int pod_line(const pod_model_t *, uint8_t rows[POD_APPS_MAX]);
 int pod_members(const pod_nav_t *, const pod_model_t *, const pod_agent_t **out);
 
-enum { POD_LIVE_TOP = 84, POD_LIVE_HEIGHT = 630 };
-static inline int pod_live_cols(const pod_nav_t *nav) { return nav->live_cols ? nav->live_cols : 3; }
-static inline int pod_live_step(int cols) { return POD_LIVE_HEIGHT / cols; }
-static inline int pod_live_max(const pod_nav_t *nav, int count)
+// Live's keys, three by three: where the first row begins, under the names, and how far it is from one to the next.
+enum { POD_LIVE_TOP = 78, POD_LIVE_COLS = 3, POD_LIVE_STEP = 210 };
+static inline int pod_live_max(int count)
 {
-    const int cols = pod_live_cols(nav);
-    const int rows = (count + cols - 1) / cols;
-    return rows > cols ? (rows - cols) * pod_live_step(cols) : 0;
+    const int rows = (count + POD_LIVE_COLS - 1) / POD_LIVE_COLS;
+    return rows > POD_LIVE_COLS ? (rows - POD_LIVE_COLS) * POD_LIVE_STEP : 0;
 }
+
+// ---- what goes on by itself -----------------------------------------------------------------------------------
+// A finger leaves, and what it moved goes on: as fast as the finger was, slower and slower, until it rests at its place.
+typedef struct {
+    int from;         // how far it was from its place as this began. For 0 ms: there it stays, under a finger
+    float speed;      // and how fast it went, px a ms
+    uint32_t at, takes;
+} pod_glide_t;
+int pod_glide(const pod_glide_t *, uint32_t now_ms);   // how far from its place it is now
+enum { POD_GIVE = 14, POD_GOES_ON = 250, POD_NEARLY = 12 };   // px past an end that it gives way, at the most; px a second from which a finger means the next row; px before its place where it is as good as there
+int pod_give(int past);                                // how far it follows a finger that pulls it so far past its end
+// It stands at `from` and is let go at `speed`, px a second. Where it comes to rest, between 0 and `limit`: on a whole `step`, or for a step of 0 anywhere.
+int pod_glide_go(pod_glide_t *, int from, int speed, int limit, int step, uint32_t now_ms);
+// It goes to `to`, `give` px past it at the most.
+void pod_glide_to(pod_glide_t *, int from, int to, int speed, int give, uint32_t now_ms);

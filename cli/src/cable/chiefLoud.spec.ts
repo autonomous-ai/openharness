@@ -51,6 +51,15 @@ describe('Chief\'s voice, as a Pro says it', () => {
     for (const each of [quiet, voice(0.05, 9), voice(0.3), sound(1, tone(700, 1))]) expect(highest(loud(each))).toBeLessThanOrEqual(0.981)
   })
 
+  it('is as loud as Chief\'s where another\'s comes softer or louder', () => {
+    const his = loud(voice(0.08))
+    for (const level of [0.02, 0.04, 0.16]) {
+      const made = loud(voice(level), 0.08 / level)
+      expect(Math.abs(dB(strength(made, 800, 0, 4) / strength(his, 800, 0, 4)))).toBeLessThan(0.5)
+      expect(highest(made)).toBeLessThanOrEqual(0.981)
+    }
+  })
+
   it('has no low part, which that speaker does not play, and more of what tells words apart', () => {
     const all = sound(2, (t) => tone(100, 0.05)(t) + tone(1_000, 0.05)(t) + tone(2_450, 0.05)(t))
     const [before, after] = [all, loud(all)].map((pcm) => [100, 1_000, 2_450].map((hz) => dB(strength(pcm, hz, 0.5, 1.5))))

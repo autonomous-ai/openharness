@@ -35,7 +35,7 @@ describe('One talk on two Pros at two computers', () => {
     [studio, laptop] = await Promise.all([fleet.a, fleet.b].map(async ({ daemon }, at): Promise<Desk> => {
       const told: Desk['told'] = []
       relay.serves(daemon.env.HOME!)
-      const pro = await ChiefPro.open({ mac: `e2:e0:00:00:00:0${at + 1}` })
+      const pro = await ChiefPro.open({ backend: fleet.backend, mac: `e2:e0:00:00:00:0${at + 1}` })
       writeFileSync(dials[at]!, JSON.stringify([{ serial: `E2E-PRO-${at}`, path: pro.path }]))
       pro.dial.keepGreeting()
       await pro.dial.next((m) => m.t === 'agents.end', 60_000, 'its greeting')

@@ -21,7 +21,7 @@ import { errorKind } from '../lib/log.js'
 import { readPrivateStateFile } from '../lib/secureState.js'
 import { chiefFolder } from './folder.js'
 import { chosenOf, MINDS, readOwn, type Mind, type OwnModels } from './shared/ownModel.js'
-import type { Log, ModelAccess, OwnAccess, VoiceAccess } from './types.js'
+import type { Log, ModelAccess, OwnPlace, VoiceAccess } from './types.js'
 
 /** `CLAUDE_CODE_API_KEY_HELPER_TTL_MS` of Chief's sessions: well inside the 30 minutes a token lives. */
 export const KEY_HELPER_TTL_MS = 20 * 60_000
@@ -35,9 +35,9 @@ const MODEL = 'qwen/qwen4-35b-a3b'
  * more right than ours, and in 1.6 s instead of 3.1; of 82 made-up talks 81 were right, and 78. And the ideas: of 16 that ours thought of on a real
  * morning not one was worth a minute. What reads along all day stays on ours, which is there for that and costs nothing.
  */
-const DEEPSEEK = '/deepseek/anthropic', RELAY_MINDS = { talk: 'deepseek-flash', ideas: 'deepseek-v4-pro' }
+const DEEPSEEK = '/deepseek', AS_MESSAGES = `${DEEPSEEK}/anthropic`, RELAY_MINDS = { talk: 'deepseek-flash', ideas: 'deepseek-v4-pro' }
 /** Will, one of ElevenLabs' voices: young, American, at ease (2026-12-30). As loud on a Pro as the one before (cable/chiefLoud.ts). */
-const VOICE = { path: '/elevenlabs/text-to-speech/bIHbv24MWmeRgasZH58o/stream?output_format=pcm_16000', model: 'eleven_v4_turbo', settings: { speed: 1.04 } }
+const VOICE = { id: 'bIHbv24MWmeRgasZH58o', path: '/elevenlabs/text-to-speech/', sound: '/stream?output_format=pcm_16000', model: 'eleven_v4_turbo', settings: { speed: 1.04 } }
 /** The voice's maker keeps neither the words nor the sound, as behind the sign-in. No setting of the voice: what is kept of it here stays its own. */
 const KEEPS_NOTHING = '&enable_logging=false'
 /** Which voice that is, to its last setting: the sound that is kept of it is no other's (cable/chiefKept.ts). */
@@ -78,7 +78,7 @@ export async function modelAccess(log: Log, theirs: () => OwnModels = ownNow): P
       let held = file.key
       // Refused, it is looked for again: its tester may have put another in the file.
       const key = async (refused?: string) => { if (refused === held) held = keyFile()?.key ?? held; return held }
-      return { baseUrl: `${file.url}/qwen`, model: MODEL, keyHelper: keyHelper(), key, minds: { talk: { baseUrl: `${file.url}${DEEPSEEK}`, model: RELAY_MINDS.talk, isOurs: true }, ideas: { baseUrl: `${file.url}${DEEPSEEK}`, model: RELAY_MINDS.ideas, isOurs: true } }, own: () => ownModel(log) }
+      return { baseUrl: `${file.url}/qwen`, model: MODEL, keyHelper: keyHelper(), key, minds: { talk: { baseUrl: `${file.url}${AS_MESSAGES}`, model: RELAY_MINDS.talk, isOurs: true }, word: { baseUrl: `${file.url}${DEEPSEEK}`, model: RELAY_MINDS.talk }, ideas: { baseUrl: `${file.url}${AS_MESSAGES}`, model: RELAY_MINDS.ideas, isOurs: true } }, own: () => ownModel(log) }
     }
     const accessToken = ownSignIn()
     const first = await chiefToken(accessToken)
@@ -94,6 +94,8 @@ export async function modelAccess(log: Log, theirs: () => OwnModels = ownNow): P
     const key = async () => ownKey(theirs(), mind, chosen.url)
     minds[mind] = { baseUrl: chosen.url, model: chosen.model, keyHelper: keyHelper(undefined, undefined, mind, chosen.url), key, isTheirs: true }
   }
+  // On a model of theirs the talk has none for its one word, which gives odds: ours is asked, and nothing goes to one that they did not choose.
+  if (minds.talk?.isTheirs) delete minds.word
   return Object.keys(minds).length ? { ...access, minds } : access
 }
 
@@ -122,7 +124,7 @@ export async function voiceAccess(log: Log, accessToken: AccessToken): Promise<V
   return found('voice', log, async () => {
     const file = keyFile()
     if (file) {
-      return { speak: (text, signal) => spoken(signal, (over) => fetch(`${file.url}${VOICE.path}${KEEPS_NOTHING}`, {
+      return { speak: (text, signal, voice = VOICE.id) => spoken(signal, (over) => fetch(`${file.url}${VOICE.path}${voice}${VOICE.sound}${KEEPS_NOTHING}`, {
         method: 'POST', redirect: 'error', signal: over, headers: { 'content-type': 'application/json', 'xi-api-key': file.key },
         body: JSON.stringify({ text, model_id: VOICE.model, voice_settings: VOICE.settings }),
       })) }
@@ -200,19 +202,23 @@ function whyMissing(error: unknown, asked = 'the Harness server'): string {
   return `${asked} cannot be reached (${errorKind(error)})`
 }
 
-const OWN_WRONG = '"own" in ~/.config/harness/pro-relay.key must be {"key":"…","url":"https://…"}'
-/** The model that learned from this person's calls, as the file has it now. One that is not right is said once, and not asked: Chief has its own. */
-function ownModel(log: Log): OwnAccess | undefined {
-  let own: unknown
-  try { own = keyFile()?.own } catch { return undefined }
-  const found = own === undefined ? undefined : opens(own as { key: unknown; url: unknown })
-  if (own === undefined || found) said.delete('own')
+const OWN_WRONG = '"own" in ~/.config/harness/pro-relay.key must be {"url":"https://…"}'
+/** Where the models are that learn from one person's calls each, by the file as it is now: at the relay, or where `own` says. Which one is this person's is told
+ *  by a key of theirs (decide/key.ts). An address that is not right is said once. */
+function ownModel(log: Log): OwnPlace | undefined {
+  let file: ReturnType<typeof keyFile>
+  try { file = keyFile() } catch { return undefined }
+  if (!file) return undefined
+  const { key: pass, url, own } = file, there = own === undefined ? undefined : opens({ url: (own as { url: unknown } | null)?.url, key: pass })
+  // Somewhere else the relay's key is nobody's business.
+  const found = own === undefined ? { url: `${url}/own`, pass } : there && { url: there.url }
+  if (found) said.delete('own')
   else if (said.get('own') !== OWN_WRONG) { log(`[chief] no model of their own: ${OWN_WRONG}`); said.set('own', OWN_WRONG) }
   return found
 }
 
 /** A key and an address as they may be used, or undefined. A test's server is on this computer. */
-function opens(given: { key: unknown; url: unknown } | null): OwnAccess | undefined {
+function opens(given: { key: unknown; url: unknown } | null): { key: string; url: string } | undefined {
   try {
     const { key, url } = given ?? {}, { protocol, hostname } = new URL(url as string)
     return typeof key === 'string' && /^[\x21-\x7e]+$/.test(key) && (protocol === 'https:' || (protocol === 'http:' && hostname === '127.0.0.1')) ? { key, url: (url as string).replace(/\/+$/, '') } : undefined
@@ -221,7 +227,7 @@ function opens(given: { key: unknown; url: unknown } | null): OwnAccess | undefi
 
 /** The tester's key and the relay's root, null when there is no such file. One that is there and is not right is not passed
  *  over: the tester would be using their sign-in without knowing. */
-function keyFile(): OwnAccess & { own?: unknown } | null {
+function keyFile(): { key: string; url: string; own?: unknown } | null {
   let text: string
   try {
     text = readPrivateStateFile(join(accountHome(), '.config', 'harness', 'pro-relay.key'), 4_096)

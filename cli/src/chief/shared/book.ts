@@ -1,7 +1,7 @@
 /**
  * What Chief remembers, in files that every computer of the person's has a copy of (devices/harness-pro/docs/chief.md,
- * "One Chief, every computer"): `decisions.jsonl`, `talk.jsonl`, `rules.jsonl`, `settings.jsonl` (whether the log of its steps is kept, how loud each Pro
- * speaks), `quiet.jsonl` (whether Chief is to be quiet) and `journal.jsonl` (what left the page), a record a line, and `page.md`.
+ * "One Chief, every computer"): `decisions.jsonl`, `talk.jsonl`, `rules.jsonl`, `settings.jsonl` (how loud each Pro
+ * speaks, the mode, and whether the log of its steps is kept), `quiet.jsonl` (whether Chief is to be quiet) and `journal.jsonl` (what left the page), a record a line, and `page.md`.
  *
  * A line is known by where and when it was written, which is how it begins: `on`, letters made with the folder; `n`, its
  * number there; `w`. So two copies join by adding what is missing, and a line that comes twice is one.
@@ -26,6 +26,7 @@ import { joinedPage, written, type Written } from './pages.js'
 import { lockOwnerReused } from '../../lib/engineRuns.js'
 import { FileLockBusy, withFileLock, withFileLockSync } from '../../lib/fileLock.js'
 import { atomicWriteFile, jsonObject, readState, secureStateDirectory } from '../../lib/secureState.js'
+import { MODES } from '../types.js'
 
 /** The journal last: a year of it holds up nothing else that another computer lacks. */
 export const KINDS = ['decisions', 'talk', 'rules', 'settings', 'quiet', 'journal'] as const
@@ -198,6 +199,8 @@ class Log {
   }
 }
 
+/** The key of their own model (decide/key.ts), as its server takes one. */
+export const OWN_KEY = /^[\w-]{43}$/
 const isDate = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && Number.isFinite(Date.parse(value))
 /** Whether a line of another computer's, read as [record], is one of these files': the words in it are for whoever reads the file. */
 function isOne(kind: Kind, line: string, record: Line): boolean {
@@ -208,8 +211,10 @@ function isOne(kind: Kind, line: string, record: Line): boolean {
   if (kind === 'quiet') return Number.isSafeInteger(record.q) && (record.q as number) > 0 && typeof record.is === 'boolean' && (record.by === 'hold' || record.by === 'said')
     && (record.until === undefined || (typeof record.until === 'string' && ISO.test(record.until)))
   if (kind === 'journal') return isDate(record.at) && typeof record.project === 'string' && typeof record.text === 'string'
-  // A line of the settings says how loud a Pro speaks, or whether the log of Chief's steps is kept (watch/store.ts).
-  return typeof record.steps === 'boolean' || typeof record.pro === 'string' && /^[0-9a-f]{16}$/.test(record.pro) && isLevel(record.volume)
+  if (typeof record.agent === 'string' && typeof record.voice === 'string') return /^[\w-]{1,80}$/.test(record.voice)
+  if (typeof record.own === 'string') return OWN_KEY.test(record.own)
+  // Else a line of the settings says whether the log of Chief's steps is kept (watch/store.ts), the mode, or how loud a Pro speaks.
+  return typeof record.steps === 'boolean' || (MODES as readonly unknown[]).includes(record.mode) || (typeof record.pro === 'string' && /^[0-9a-f]{16}$/.test(record.pro) && isLevel(record.volume))
 }
 
 /** What goes with the page's words, always in the same write. */

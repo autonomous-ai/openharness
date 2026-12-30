@@ -55,7 +55,7 @@ describe('Chief on a Harness Pro\'s cable', () => {
     relay.serves(daemon.env.HOME!)
     await daemon.start()
     window = await LocalClient.connect(daemon, { machineId: MACHINE.machineId })
-    pro = await ChiefPro.open()
+    pro = await ChiefPro.open({ backend })
     writeFileSync(dials, JSON.stringify([{ serial: 'E2E-PRO', path: pro.path }]))
     pro.dial.keepGreeting()
     await pro.dial.next((m) => m.t === 'welcome', 60_000, 'its welcome')

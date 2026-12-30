@@ -650,7 +650,7 @@ static void open_swiped(const char *id)
 // over a firmware write, and Talk backs out with "Updating". test_max_talk_voice.c's feed_begin holds this order.
 static void begin_voice(const char *agent, const char *reply)
 {
-    pro_voice_begin(agent, reply[0] ? reply : NULL, NULL);   // the recorder makes the id: no words are bound to it
+    pro_voice_begin(agent, reply[0] ? reply : NULL, NULL, NULL);   // the recorder makes the id: no words are bound to it
     lock();
     const bool held = s_feed.update.held;
     unlock();

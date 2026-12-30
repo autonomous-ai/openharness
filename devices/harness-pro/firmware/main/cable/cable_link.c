@@ -15,6 +15,8 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "hal/usb_serial_jtag_ll.h"
+#include "soc/soc.h"
+#include "soc/usb_serial_jtag_reg.h"
 #include "sys/ram_telemetry.h"
 
 static const char *TAG = "cable";
@@ -198,6 +200,20 @@ static int log_vprintf(const char *fmt, va_list args)
     }
     xSemaphoreGive(s_tx_lock);
     return n;
+}
+
+// Straight into the block, as the console does until the driver is there, and written alone: EP1 is never read, which would take a byte of what
+// waits in it (#5191).
+void cable_link_log_early(const char *line)
+{
+    if (s_running) return;
+    static uint8_t frame[160];
+    const int n = cable_frame_encode(CABLE_TYPE_LOG, (const uint8_t *)line, strlen(line), frame, sizeof frame);
+    const int64_t until = esp_timer_get_time() + 5000;
+    for (int i = 0; i < n && esp_timer_get_time() < until; ) {
+        if (REG_READ(USB_DEVICE_EP1_CONF_REG) & USB_SERIAL_JTAG_SERIAL_IN_EP_DATA_FREE) REG_WRITE(USB_DEVICE_EP1_REG, frame[i++]);
+    }
+    usb_serial_jtag_ll_txfifo_flush();
 }
 
 void cable_link_set_log_framing(bool on)

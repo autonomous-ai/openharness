@@ -11,7 +11,7 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 /** Each session that is open, by its name. */
 const { sessions, opened } = vi.hoisted(() => ({ sessions: [] as string[], opened: [] as string[] }))
 // This computer's own microphone tells nothing here.
-vi.mock('./microphone.js', () => ({ isMicHeld: async () => false, watchMic: () => () => {} }))
+vi.mock('./microphone.js', async (real) => ({ ...await real<object>(), isMicHeld: async () => false, watchMic: () => () => {} }))
 vi.mock('./session.js', async (original) => ({
   ...await original<typeof import('./session.js')>(),
   openSession: ({ name }: { name: string }) => {
@@ -42,8 +42,8 @@ beforeEach(async () => {
 afterEach(async () => { await brain.close(); vi.useRealTimers() })
 
 /** What another computer wrote is put in this one's files, and Chief is told so. */
-const there = async (write: (book: Book) => void, on = 'bbbbbbbb'): Promise<void> => {
-  const other = new Book(folder(on)), here = new Book(at)
+const there = async (write: (book: Book) => void, on: string | Book = 'bbbbbbbb'): Promise<void> => {
+  const other = typeof on === 'string' ? new Book(folder(on)) : on, here = new Book(at)
   write(other)
   other.readOn(); here.readOn()
   const base = here.have()
@@ -195,6 +195,152 @@ describe('what another computer wrote', () => {
     expect((await devices.says()).text).toBe('Open it now?')
     brain.line({ taken: 'd1-bbb' })
     expect(devices.lights.at(-1)).toBe(0)
+  })
+  it('is green on LIVE as it is on the list, and not with the next word of some agent', async () => {
+    const message = reader.write(site, 'agent', 'Open it?')
+    await there((book) => { book.write('decisions', { id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'ship', agent: site.id, machine: 'm1', message: 1, saw: sawOf(message), question: 'Open it?', options: ['Yes', 'No'], facts: [], spoken: 'Open it now?', pick: 0, why: 'x', by: 'm' }) })
+    expect([devices.lights.at(-1), devices.green.at(-1)]).toEqual([1, [site.id]])
+  })
+})
+
+describe('how Chief goes about them, and what it would choose', () => {
+  const decision = (agent = site) => ({ id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'ship', agent: agent.id, machine: 'm1', message: 7, saw: sawOf(reader.write(agent, 'agent', 'Open it?')), question: 'Open it?', options: ['Yes, open it', 'No, wait'], facts: [], spoken: 'Open it now?', pick: 0, why: 'x', by: 'm' })
+  it('stands with the list from the first: advice, until they went to another, here or at another computer', async () => {
+    expect([devices.rows, devices.modes]).toEqual([[[]], ['advice']])
+    brain.line({ mode: 'ask' })
+    brain.line({ mode: 'ask' })
+    expect(devices.modes).toEqual(['advice', 'ask'])
+    vi.setSystemTime(START + 5_000)
+    await there((book) => { book.write('settings', { mode: 'auto' }) })
+    expect(devices.modes).toEqual(['advice', 'ask', 'auto'])
+    // Nothing is said to a tap: the Pro shows the word itself.
+    expect(devices.clips).toEqual([])
+  })
+  it('its choice is on the row as soon as it is there, and gone with the question alone', async () => {
+    const d = decision(), other = new Book(folder('bbbbbbbb'))
+    await there((book) => { book.write('decisions', d) }, other)
+    expect(devices.rows.at(-1)).toEqual([expect.not.objectContaining({ pick: expect.anything() })])
+    await there((book) => { book.write('decisions', { ...d, pick: 1, by: 'own', sure: 0.9 }) }, other)
+    expect(devices.rows.at(-1)).toEqual([expect.objectContaining({ id: d.id, pick: 'Wait', options: ['Open it', 'Wait'] })])
+    brain.line({ mode: 'ask' })
+    expect(devices.rows.at(-1)).toEqual([expect.not.objectContaining({ pick: expect.anything() })])
+    // One that nobody gave a pick of theirs for has the look's a little later.
+    brain.line({ mode: 'advice' })
+    await there((book) => { book.write('decisions', { ...decision(reader.add('Docs')), id: 'd2-bbb', options: ['Close it', 'Leave it'] }) }, other)
+    expect(devices.rows.at(-1)!.find((row) => row.id === 'd2-bbb')).not.toHaveProperty('pick')
+    // At once, and not as the list is looked at again.
+    await pass(20_100)
+    expect(devices.rows.at(-1)!.find((row) => row.id === 'd2-bbb')).toMatchObject({ pick: 'Close it' })
+  })
+})
+
+describe('in Auto', () => {
+  const page = () => ({ id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'design', agent: site.id, machine: 'm1', message: 7, saw: sawOf(reader.write(site, 'agent', 'Topics or dates?')), question: 'Topics or dates?', options: ['Topics', 'Dates'], facts: [], spoken: 'Topics, or dates?', pick: 0, why: '', by: 'own', sure: 0.95, enough: true, proposed: 0 })
+  /** The model's one word on whether it is a small thing (decide/final.ts). */
+  let word: string
+  beforeEach(() => {
+    word = 'free'
+    vi.stubGlobal('fetch', async (_: string, { body }: { body: string }) => {
+      if (!body.includes('Write one word: free or ask.')) throw new Error('unreachable')
+      return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: word, logprob: -0.01 }] }] } }] }))
+    })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+  it('what the model does not call a small thing waits for them, and is on the light', async () => {
+    word = 'ask'
+    brain.line({ thinks: true })
+    await pass(0)
+    brain.line({ mode: 'auto' })
+    await there((book) => { book.write('decisions', page()) })
+    await pass(40_000)
+    expect([devices.sends, devices.lights.at(-1)]).toEqual([[], 1])
+  })
+  it('the Chief that thinks answers for them, and neither the light nor a word is of it', async () => {
+    brain.line({ thinks: true })
+    await pass(0)
+    brain.line({ mode: 'auto' })
+    await there((book) => { book.write('decisions', page()) })
+    await pass(40_000)
+    expect(devices.sends).toEqual([{ agentId: site.id, text: 'Topics\n\nMy answer to "Topics, or dates?", given for me by Chief.' }])
+    expect([devices.lights.at(-1), devices.clips]).toEqual([0, []])
+  })
+  it('one that rests leaves it to the other, and in Advice nobody does', async () => {
+    brain.line({ mode: 'auto' })
+    await there((book) => { book.write('decisions', page()) })
+    await pass(25_000)
+    expect(devices.sends).toEqual([])
+    brain.line({ mode: 'advice' })
+    brain.line({ thinks: true })
+    await pass(60_000)
+    expect(devices.sends).toEqual([])
+    // As soon as they go there it is answered.
+    brain.line({ mode: 'auto' })
+    await pass(5_000)
+    expect(devices.sends).toHaveLength(1)
+  })
+})
+
+// A timer does not count the time that a Mac sleeps: what they had put off came as late as it had slept, unless something else woke Chief (chiefReaches, 2026-12-30).
+describe('though this Mac slept in between', () => {
+  const asks = (): string[] => devices.clips.map(({ text }) => text).filter((text) => /(?:minute|time)\?|Blue|One thing needs you/.test(text)), t = new Date(START).toISOString()
+  const over = (): void => { const clip = devices.clips.at(-1); if (clip) brain.line({ said: { id: clip.id, ok: true } }); brain.line({ over: 'silence' }) }
+  /** Chief has said who it is, and one of another computer's is there. */
+  const waits = async (more: Record<string, unknown> = {}): Promise<void> => {
+    brain.line({ pro: true, quiet: false }); brain.line({ locked: false }); brain.line({ screen: 'light' })
+    await pass(5 * 60_000); over(); await pass(5 * 60_000); over()
+    await there((book) => { book.write('decisions', { id: 'd1-bbb', t, kind: 'design', agent: site.id, machine: 'm1', message: 7, saw: sawOf(reader.write(site, 'agent', 'Blue or red?')), question: 'Blue or red?', options: ['Blue', 'Red'], facts: [], isPrivate: false, spoken: 'Blue, or red?', pick: 0, why: 'x', by: 'm', ...more }) })
+  }
+  it('what they put off comes in time', async () => {
+    await waits({ how: 'later', called: t, until: new Date(START + 2 * 60 * 60_000).toISOString() })
+    await pass(2 * 60_000)
+    expect(asks()).toEqual([])
+    vi.setSystemTime(Date.now() + 3 * 60 * 60_000)
+    await pass(5 * 60_000)
+    expect(asks()).toHaveLength(1)
+  })
+  it('and so does what they had said "not now" to', async () => {
+    await waits()
+    await pass(5 * 60_000)
+    expect(asks()).toHaveLength(1)
+    brain.line({ said: { id: devices.clips.at(-1)!.id, ok: true } }); brain.line({ heard: { id: 'n1', text: 'Not now.' } })
+    await pass(1_000); over()
+    await pass(5 * 60_000)
+    expect(asks()).toHaveLength(1)
+    vi.setSystemTime(Date.now() + 3 * 60 * 60_000)
+    await pass(5 * 60_000)
+    expect(asks()).toHaveLength(2)
+  })
+})
+
+describe('LIVE, where they talk with an agent themselves', () => {
+  it('the line has it, in a voice of its own, and Chief begins nothing meanwhile', async () => {
+    brain.line({ pro: true, quiet: false }); brain.line({ locked: false }); brain.line({ screen: 'live' })
+    brain.line({ touch: 'talk', to: site.id })
+    brain.line({ heard: { id: 'n1', text: 'Is the page ready?', to: site.id } })
+    await pass(10)
+    expect(devices.sends).toEqual([{ agentId: site.id, text: 'Is the page ready?' }])
+    brain.line({ over: 'tap' })
+    reader.write(site, 'person', 'Is the page ready?')
+    reader.write(site, 'agent', 'It is ready.')
+    await pass(10)
+    // Nothing speaks there by itself: its tile is green, and says it with a press.
+    expect([devices.clips, devices.green.at(-1)]).toEqual([[], [site.id]])
+    brain.line({ touch: 'next', to: site.id })
+    await pass(10)
+    expect(devices.clips).toEqual([expect.objectContaining({ text: 'It is ready.', to: site.id, voice: expect.any(String) })])
+    brain.line({ said: { id: devices.clips[0]!.id, ok: true } }); brain.line({ over: 'silence' })
+    // Something waits for them: it is on DECISIONS, and Chief says no word of it here.
+    const shop = reader.add('Shop')
+    await there((book) => { book.write('decisions', { id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'design', agent: shop.id, machine: 'm1', message: 7, saw: sawOf(reader.write(shop, 'agent', 'Blue or red?')), question: 'Blue or red?', options: ['Blue', 'Red'], facts: [], spoken: 'Blue, or red?', pick: 0, why: 'x', by: 'm' }) })
+    await pass(5 * 60_000)
+    expect([devices.lights.at(-1), devices.clips.length]).toEqual([1, 1])
+  })
+  it('and what they said and heard there is none of the talk with Chief', async () => {
+    brain.line({ screen: 'live' }); brain.line({ touch: 'talk', to: site.id }); brain.line({ heard: { id: 'n1', text: 'Is the page ready?', to: site.id } })
+    await pass(10)
+    brain.line({ over: 'tap' }); brain.line({ screen: 'light' }); brain.line({ touch: 'talk' }); brain.line({ heard: { id: 'v1', text: 'Say that again?' } })
+    await pass(3_000)
+    expect(devices.clips.map((clip) => clip.text).join(' ')).not.toMatch(/page ready/)
   })
 })
 

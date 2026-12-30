@@ -93,9 +93,9 @@ class WhatIsShown(unittest.TestCase):
         self.assertEqual({len(chosen) for chosen in picks.values()}, {len(held)})
 
 
-# What both sides must say, word for word: made here, and read by cli/src/chief/brain/recall.spec.ts.
+# What both sides must say, word for word: made here, and read by cli/src/chief/decide/recall.spec.ts.
 #   python test_recall.py write
-SAME = Path(__file__).parents[3] / "cli/src/chief/brain/testing/recall.json"
+SAME = Path(__file__).parents[3] / "cli/src/chief/decide/testing/recall.json"
 
 
 def as_the_cli_says_it():

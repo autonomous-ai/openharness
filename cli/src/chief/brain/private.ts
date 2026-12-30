@@ -88,7 +88,7 @@ export async function checkNames(d: Matter, agents: ChiefAgent[], ask: ((questio
   return answer.trim().toLowerCase() === 'no' ? { isPrivate: false, checkedNames: check.key } : { isPrivate: true }
 }
 
-/** Never "check the screen": what is private is offered aloud, and a yes hears it (anh Dee, 2026-12-30: always voice, never UI). */
+/** Never "check the screen": what is private is offered aloud, and a yes hears it (owner, 2026-12-30: always voice, never UI). */
 const HEAR: Record<Tongue, string> = { en: 'Want to hear it?', vi: 'Nghe luôn nhé?' }, DETAILS: Record<Tongue, string> = { en: 'Want the details?', vi: 'Nghe chi tiết nhé?' }
 export const screenQuestion = (who: string, tongue: Tongue): string => tongue === 'vi'
   ? who + ' có câu hỏi. ' + HEAR.vi

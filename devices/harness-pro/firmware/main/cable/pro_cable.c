@@ -24,6 +24,8 @@
 #include "freertos/task.h"
 #include "hello_pace.h"
 #include "app/pro_voice.h"
+#include "audio/audio_capture.h"
+#include "audio/speech_power.h"
 #include "pod/pod_mem.h"
 #include "pod/pod_model.h"
 #include "pro_app_api.h"
@@ -39,6 +41,9 @@
 #ifndef CABLE_BOARD
 #define CABLE_BOARD "pro"
 #define PRO_CHIEF 1
+#define CABLE_HELLO_APPS "all"   // every app's agents are in the library, each with its app: a tap on one over Live asks for nothing
+#else
+#define CABLE_HELLO_APPS "v1"    // the ring of one app at a time, the one picked
 #endif
 #ifndef CABLE_HELLO_OTA
 #define CABLE_HELLO_OTA 1
@@ -192,7 +197,15 @@ bool pro_cable_chief(const char *op, const char *what)
 {
     cJSON *root = msg("chief.control");
     msg_string(&root, "op", op);
-    if (what && what[0]) msg_string(&root, !strcmp(op, "next") ? "decision" : "by", what);
+    if (what && what[0]) msg_string(&root, !strcmp(op, "next") ? "decision" : !strcmp(op, "mode") || !strcmp(op, "screen") ? op : "by", what);
+    return send_json(root);
+}
+
+bool pro_cable_line(const char *op, const char *to)
+{
+    cJSON *root = msg("chief.control");
+    msg_string(&root, "op", op);
+    msg_string(&root, "to", to);
     return send_json(root);
 }
 
@@ -279,7 +292,7 @@ static void send_hello(void)
     msg_string(&root, "stats", "turn-v1");
     msg_string(&root, "player", "library-v1");
     if (CABLE_HELLO_OTA) msg_string(&root, "ota", "v1");
-    msg_string(&root, "appFilter", "v1");
+    msg_string(&root, "appFilter", CABLE_HELLO_APPS);
     msg_string(&root, "questionTier", "v1");
     msg_string(&root, "appCards", "v1");
     char mac[24] = "";
@@ -293,6 +306,7 @@ static void send_hello(void)
     msg_string(&root, "wake", "v1");
 #ifdef PRO_CHIEF
     msg_string(&root, "chief", "v5");
+    msg_string(&root, "lines", "v3");   // a tile of Live is a line to its agent, on which they talk back and forth (live-talk.md)
     msg_string(&root, "clock", "v1");   // a row of DECISIONS says how long ago it opened
 #endif
     msg_string(&root, "glass", "v1");   // dark only after `sleep`, the button's hold or the locked minute (#5553)
@@ -420,7 +434,7 @@ static bool upload_matches(const char *upload_id)
 }
 
 bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_rate, const char *upload_id,
-                           const char *reply_id)
+                           const char *reply_id, const char *to)
 {
     if (!upload_id || !upload_id[0] || !row_fits(reply_id)) return false;
     remember_upload(upload_id);
@@ -431,6 +445,7 @@ bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_ra
     msg_number(&root, "sr", sample_rate);
     msg_string(&root, "uploadId", upload_id);
     if (reply_id && reply_id[0]) msg_string(&root, "replyId", reply_id);
+    if (to && to[0]) msg_string(&root, "to", to);
     return send_voice_json(root);
 }
 
@@ -528,7 +543,7 @@ typedef struct {
     uint8_t caps_off;
 } agent_store_t;
 static EXT_RAM_BSS_ATTR agent_store_t s_agent_store[POD_AGENTS_MAX];
-static pro_agent_row_t s_agent_rows[POD_AGENTS_MAX];
+static EXT_RAM_BSS_ATTR pro_agent_row_t s_agent_rows[POD_AGENTS_MAX];
 static int  s_agent_count;
 
 // As the round dial's caps_of: no `caps` grants all four; a string grants exactly its letters (s v f a, others nothing).
@@ -1015,10 +1030,34 @@ static void handle_clarify_result(const cJSON *p)
     pro_app_clarify_result(id, request, cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "ok")), message);
 }
 
+#ifdef PRO_CHIEF
+// What the port gives, where that is less than a loud voice needs: once a session, again as it changes, and as it is enough again. Of a good port nothing is said.
+static unsigned s_supply_told = SPEECH_MOST;
+static bool s_took_told;
+static int64_t s_supply_at_us;
+static void tell_supply(int64_t now)
+{
+    unsigned mv, volume;
+    bool took;
+    if (!audio_supply(&mv, &volume, &took)) return;
+    const unsigned by = volume > s_supply_told ? volume - s_supply_told : s_supply_told - volume;
+    const bool news = by >= 5 || (by && volume == SPEECH_MOST) || (took && !s_took_told);
+    if (!news || (s_supply_at_us && now - s_supply_at_us < 10 * 1000000LL)) return;
+    cJSON *root = msg("supply");
+    msg_number(&root, "mv", mv);
+    msg_number(&root, "volume", volume);
+    if (root && took && !s_took_told) msg_check(&root, cJSON_AddBoolToObject(root, "tookPower", true) != NULL);
+    if (!send_json(root)) return;
+    s_supply_told = volume;
+    s_took_told |= took;
+    s_supply_at_us = now;
+}
+#endif
+
 // ── the player library ──────────────────────────────────────────────────────────────────────────────
 
-#define LIB_ROWS 6   // the page size
-typedef struct { char id[ID_MAX], machine_id[ID_MAX], name[96], engine[16], status[16]; int32_t age; } lib_store_t;
+#define LIB_ROWS 12   // the most that a page holds
+typedef struct { char id[ID_MAX], machine_id[ID_MAX], name[96], engine[16], status[16], app[CABLE_APP_ID_MAX]; int32_t age; uint8_t caps_off; } lib_store_t;
 static lib_store_t s_lib_store[LIB_ROWS];
 static pro_library_row_t s_lib_rows[LIB_ROWS];
 
@@ -1051,7 +1090,6 @@ static void handle_library(const cJSON *p)
     if (!whole_number(p, "machines", 0, 1000000, &n)) return;
     // Only the answer to the latest request: an older reply is a page nobody is waiting for.
     if (!atomic_load(&s_lib_requested) || request != atomic_load(&s_lib_request)) return;
-    if (offset > (total > LIB_ROWS ? total - LIB_ROWS : 0)) return;
     const cJSON *rows = cJSON_GetObjectItemCaseSensitive(p, "rows");
     if (!cJSON_IsArray(rows) || cJSON_GetArraySize(rows) > LIB_ROWS) return;
     static const char *const states[] = { "idle", "working", "question", "finished", "failed", "paused", "offline" };
@@ -1066,17 +1104,19 @@ static void handle_library(const cJSON *p)
             !exact_string(r, "status", row->status, sizeof row->status) ||
             !whole_number(r, "ageSeconds", -1, 315360000, &n)) return;
         row->age = (int32_t)n;
+        if (!exact_string(r, "app", row->app, sizeof row->app)) row->app[0] = 0;   // left out: one of our own
+        row->caps_off = POD_CAPS_ALL & ~caps_of(str_of(r, "caps"));
         bool known = false;
         for (unsigned i = 0; i < sizeof states / sizeof states[0]; i++) known = known || !strcmp(row->status, states[i]);
         if (!known) return;
         for (int i = 0; i < count; i++) if (!strcmp(s_lib_store[i].id, row->id)) return;
         count++;
     }
-    if (count != (total - offset < LIB_ROWS ? total - offset : LIB_ROWS)) return;
+    if (offset + count > total || (!count && offset < total)) return;
     for (int i = 0; i < count; i++) {
         const lib_store_t *row = &s_lib_store[i];
         const cable_machine_t *m = cable_machines_find(&s_machines, row->machine_id);
-        s_lib_rows[i] = (pro_library_row_t){ row->id, row->name, row->engine, m ? m->name : "", row->status, row->age };
+        s_lib_rows[i] = (pro_library_row_t){ row->id, row->name, row->engine, m ? m->name : "", row->status, row->age, row->app, row->caps_off };
     }
     pro_app_library(s_lib_rows, count, offset, total);
 }
@@ -1110,7 +1150,9 @@ static void handle_voice_transcript(const char *agent_id, const cJSON *p)
 
 static void handle_voice_error(const cJSON *p)
 {
+#ifndef PRO_CHIEF   // on a line of Live the next recording is open by then: pro_app tells them apart
     if (!upload_matches(str_of(p, "uploadId"))) return;
+#endif
     const char *message = cut_of(p, "message", s_verb, sizeof s_verb);
     pro_app_voice_result(PRO_VOICE_ERROR, message ? message : "", str_of(p, "uploadId"));
 }
@@ -1148,6 +1190,9 @@ static void session_up(const cJSON *p)
     // cancellation for the old host may be sent to the new one.
     pro_app_needs_on(supports(CABLE_FEATURE_NEEDS), supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT));
     atomic_store(&s_session, true);
+#ifdef PRO_CHIEF
+    if (!was || moved) { s_supply_told = SPEECH_MOST; s_took_told = false; s_supply_at_us = 0; }
+#endif
     if (!was) {
         // Route the log through the link only once a peer is listening. Unplugged, the port stays an ordinary
         // console and `idf.py monitor` behaves as it always has.
@@ -1227,8 +1272,8 @@ static void session_down(const char *why)
 // ── Chief (chief.md, "On the cable") ────────────────────────────────────────────────────────────────
 
 static bool agent_fits(const char *id) { return id && id[0] && strnlen(id, ID_MAX) < ID_MAX; }
-// Live's order: a list with an id that does not fit is not this Pro's to cut.
-static void handle_chief_keys(const cJSON *p)
+// Live's order, or the agents with news: a list with an id that does not fit is not this Pro's to cut.
+static void handle_chief_ids(const cJSON *p, void (*take)(const char *const ids[], int n))
 {
     const cJSON *list = cJSON_GetObjectItemCaseSensitive(p, "ids"), *key;
     if (!cJSON_IsArray(list)) { s_bad++; return; }
@@ -1238,7 +1283,7 @@ static void handle_chief_keys(const cJSON *p)
         if (n == POD_FAMILIAR_MAX || !cJSON_IsString(key) || !agent_fits(key->valuestring)) { s_bad++; return; }
         ids[n++] = key->valuestring;
     }
-    pro_app_chief_keys(ids, n);
+    take(ids, n);
 }
 
 // One page of DECISIONS. A row without an id or a topic spoils its page, and with it the list: the glass keeps the one it has.
@@ -1251,18 +1296,19 @@ static void handle_chief_list(const cJSON *p)
     const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *row;
     int n = 0;
     cJSON_ArrayForEach(row, items) {
-        const char *id = str_of(row, "id"), *topic = str_of(row, "topic"), *agent = str_of(row, "agent");
+        const char *id = str_of(row, "id"), *topic = str_of(row, "topic"), *agent = str_of(row, "agent"), *pick = str_of(row, "pick");
         if (n == PAGE || !id || !id[0] || strlen(id) >= DEC_ID_MAX || !topic || !topic[0]) { s_bad++; return; }
         decision_t *d = &rows[n++];
         memset(d, 0, sizeof *d);
         copy_cut(d->id, sizeof d->id, id);
         copy_cut(d->topic, sizeof d->topic, topic);
         copy_cut(d->agent, sizeof d->agent, agent ? agent : "");
+        copy_cut(d->pick, sizeof d->pick, pick ? pick : "");
         d->urgent = flag(row, "urgent");
         double since;
         d->since = whole_number(row, "since", 0, UINT32_MAX, &since) ? (uint32_t)since : 0;
     }
-    pro_app_chief_list((int)total, (int)at, rows, n);
+    pro_app_chief_list((int)total, (int)at, rows, n, str_of(p, "mode"));
 }
 
 // `clock` {epochS}: what time it is at the computer. An age by a wrong one would be shown as true, so another frame changes nothing.
@@ -1276,28 +1322,31 @@ static void handle_clock(const cJSON *p)
 static void handle_chief(const char *t, const cJSON *p)
 {
     double n;
+    const char *line = str_of(p, "to"), *to = line ? line : "";   // whose line of Live it belongs to
     if (!strcmp(t, "chief.ready")) {
-        if (pro_app_chief_ready()) (void)pro_cable_chief("quiet", NULL);
+        if (pro_app_chief_ready(flag(p, "lines"), flag(p, "overs"))) (void)pro_cable_chief("quiet", NULL);
     } else if (!strcmp(t, "chief.gone")) {
         pro_app_chief_gone();
     } else if (!strcmp(t, "chief.light")) {   // how many wait, from a computer before 0.1.6415: the light says nothing of it
     } else if (!strcmp(t, "chief.say")) {
         const char *about = str_of(p, "about");
-        if (whole_number(p, "id", 1, UINT32_MAX, &n)) pro_app_chief_say((uint32_t)n, flag(p, "answer"), about ? about : "", flag(p, "ends"));
+        if (whole_number(p, "id", 1, UINT32_MAX, &n)) pro_app_chief_say((uint32_t)n, flag(p, "answer"), about ? about : "", flag(p, "ends"), to);
         else s_bad++;
     } else if (!strcmp(t, "chief.end")) {
-        pro_app_chief_end(flag(p, "renews"));
+        pro_app_chief_end(to, flag(p, "renews"));
     } else if (!strcmp(t, "chief.heard")) {
-        pro_app_chief_heard(flag(p, "over"));
+        pro_app_chief_heard(flag(p, "over"), flag(p, "hold"));
     } else if (!strcmp(t, "chief.sent")) {
         const char *id = str_of(p, "id");
-        pro_app_chief_sent(id ? id : "");
+        pro_app_chief_sent(id ? id : "", to);
     } else if (!strcmp(t, "chief.over")) {
         pro_app_chief_over();
     } else if (!strcmp(t, "chief.list")) {
         handle_chief_list(p);
     } else if (!strcmp(t, "chief.keys")) {
-        handle_chief_keys(p);
+        handle_chief_ids(p, pro_app_chief_keys);
+    } else if (!strcmp(t, "chief.news")) {
+        handle_chief_ids(p, pro_app_chief_news);
     } else if (!strcmp(t, "chief.control")) {   // the one thing the computer sets on the Pro
         const char *op = str_of(p, "op");
         if (!op || strcmp(op, "volume")) s_unknown++;
@@ -1553,8 +1602,9 @@ void pro_cable_tick(void *ctx)
             msg_number(&root, "id", id);
             if (root) msg_check(&root, cJSON_AddBoolToObject(root, "ok", ok) != NULL);
             if (!send_json(root)) ESP_LOGW(TAG, "chief.played %lu not sent", (unsigned long)id);
-            if (over && !pro_cable_chief("over", over)) ESP_LOGW(TAG, "chief: over not sent");
         }
+        if (over && !pro_cable_chief("over", over)) ESP_LOGW(TAG, "chief: over not sent");
+        tell_supply(now);
     }
 #endif
     // No host is the link's own rule (HOST_GONE_MS): the self re-plug and a misread of the bus take the host away for less,

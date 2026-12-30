@@ -1,7 +1,7 @@
 /**
- * Chief's first day (devices/harness-pro/docs/chief.md, "Learning"): what the person decided at the keyboard before there was
- * a Chief is found, once, in what the real daemon's own search index has of their agents. The model is a fake one here: what
- * the real one makes of real words is not shown.
+ * Chief's first day (devices/harness-pro/docs/decision-model.md, "How it builds itself"): what the person decided at the keyboard before there was a Chief
+ * is found, once, in the sessions that lie on their computer: the devices process reads the files as the engine wrote them, and Chief reads what was
+ * decided. The model is a fake one here: what the real one makes of real words is not shown.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { prompt } from '../src/chief/brain/prompts.js'
@@ -10,21 +10,32 @@ import type { Look } from './harness/chiefRelay.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
-const ASK = prompt('past-ask'), WHICH = prompt('past-which')
+const ASK = prompt('past-ask')
 const QUESTION = 'Which settings page is built?'
+
+/** The model of [world] reads what they typed: [its] answer settles which page is built, and any other nothing. What it was asked for one word is kept in [words]. */
+function reads(world: ChiefWorld, its: RegExp, words: string[]): void {
+  const story = new StoryMind()
+  world.relay.mind = (look) => look.request.system === ASK
+    ? [JSON.stringify({ question: QUESTION, options: ['One page', 'Three tabs'], agent: 0, facts: ['Tabs read quicker on a phone'], kind: 'design' })] : story.mind(look)
+  world.relay.says = (system, told) => {
+    const step = (['past-who', 'past-settles', 'past-which', 'past-so', 'think-proposes'] as const).find((name) => prompt(name) === system)
+    if (step) words.push(`${step}: ${told}`)
+    return step && { 'past-who': 'person', 'past-settles': its.test(told) ? 'decides' : 'other', 'past-which': 'a', 'past-so': 'yes', 'think-proposes': '0' }[step]
+  }
+}
 
 describe.skipIf(!REAL_CLAUDE)('Chief\'s first day', () => {
   let world: ChiefWorld, site: string
-  const asked = (what: string): Look[] => world.relay.looks.filter(({ request }) => request.system === what)
+  const asked = (): Look[] => world.relay.looks.filter(({ request }) => request.system === ASK)
+  /** What was asked for one word, of whose words and what they settle. */
+  const words: string[] = []
   const steps = (): string => world.files().filter(({ path }) => /\/steps\//.test(path)).map(({ text }) => text).join('')
   const thinks = (): number => world.log.split('the Chief of this computer thinks').length - 1
 
   beforeAll(async () => {
     world = await ChiefWorld.start()
-    const story = new StoryMind()
-    world.relay.mind = (look) => look.request.system === ASK ? [JSON.stringify({ routine: false, question: QUESTION, options: ['One page', 'Three tabs'], facts: ['Tabs read quicker on a phone'], spoken: 'One page, or three tabs?', kind: 'design' })]
-      : look.request.system === WHICH ? [JSON.stringify({ call: /owner answered:\n\| one page/i.test(look.asked) ? 0 : null, reason: 'people print it' })]
-        : story.mind(look)
+    reads(world, /One page, because/, words)
     site = await world.agent('site')
   }, 180_000)
   afterAll(async () => { await world?.close() })
@@ -42,16 +53,18 @@ describe.skipIf(!REAL_CLAUDE)('Chief\'s first day', () => {
     // Only now does Chief start, for the first time.
     await world.plug()
     const found = await until('the call they made before', () => world.decisions().find(({ imported }) => imported) ?? null, 150_000, 250)
-    expect(found).toMatchObject({ how: 'typed', agent: site, kind: 'design', question: QUESTION, options: ['One page', 'Three tabs'], call: 0, words: 'One page, because people print it', reason: 'people print it', pick: -1 })
-    expect(found.id).toMatch(/^p[0-9a-f]{10}$/)
-    await until('the end of it', () => world.log.includes('past: looked back, 1 answers looked at, 1 kept') || null, 30_000, 250)
+    expect(found).toMatchObject({ how: 'typed', kind: 'design', question: QUESTION, options: ['One page', 'Three tabs'], call: 0, words: 'One page, because people print it', pick: -1 })
+    expect(found.id).toMatch(/^p\d+-[0-9a-f]{10}$/)
+    // With what tells the agent of this story what to say.
+    await until('the end of it', () => /past: looked back, 4 answers looked at, 1 kept, 1 settles nothing, 2 /.test(world.log) || null, 30_000, 250)
     expect(world.decisions()).toHaveLength(1)
 
-    // The question was written by one who had not seen the answer, and nothing else was asked about.
-    expect(asked(ASK)).toHaveLength(1)
-    expect(asked(ASK)[0]!.asked).toContain('| I made two versions: one page with everything on it, and three tabs.')
-    expect(asked(ASK)[0]!.asked).not.toMatch(/print|grey|Anything else/i)
-    expect(asked(WHICH)).toHaveLength(1)
+    // The question was written by one who had not seen the answer, and another agent's words were not asked about at all.
+    expect(asked()).toHaveLength(1)
+    expect(asked()[0]!.asked).toContain('| I made two versions: one page with everything on it, and three tabs.')
+    expect(asked()[0]!.asked).not.toMatch(/print|grey|Anything else/i)
+    expect(words.filter((told) => told.startsWith('past-who'))).toHaveLength(2)
+    expect(words.join('\n')).not.toMatch(/as the others are/)
     // The person sees one line of it on the page, and nothing on the Pro.
     expect(steps()).toContain('Looked back: 1 call you made before')
     expect(world.pro.waiting).toBe(0)
@@ -59,12 +72,36 @@ describe.skipIf(!REAL_CLAUDE)('Chief\'s first day', () => {
   }, 300_000)
 
   it('is once: Chief starts again, and asks nothing of it', async () => {
-    const [{ chief: [before] }, had] = [world.chiefPids(), thinks()]
-    process.kill(before!, 'SIGKILL')
+    const [{ chief: [pid] }, had, before] = [world.chiefPids(), thinks(), { words: words.length }]
+    process.kill(pid!, 'SIGKILL')
     await until('Chief again, and that it thinks', () => thinks() > had || null, 90_000, 250)
     // Longer than the quiet that it would wait for.
     await new Promise((done) => setTimeout(done, 10_000))
-    expect([asked(ASK).length, asked(WHICH).length]).toEqual([1, 1])
+    expect([asked().length, words.length]).toEqual([1, before.words])
     expect(world.decisions()).toHaveLength(1)
   }, 150_000)
+})
+
+describe.skipIf(!REAL_CLAUDE)('Chief\'s first day, with two computers', () => {
+  it('has what they decided on the other one as well, the newest first', async () => {
+    const world = await ChiefWorld.start({ second: true }), second = world.second!, words: string[] = []
+    try {
+      reads(world, /One page|Three tabs/, words)
+      const [site, docs] = [await world.agent('site', world.desk), await world.agent('docs', second)]
+      await world.says(site, 'I made two versions of the settings. Which one should I build?', world.desk)
+      await world.desk.window.turn(site, 'One page, as people print it')
+      await world.says(docs, 'I drew two versions of the guide. Which one should I write?', second)
+      await second.window.turn(docs, 'Three tabs, it is long')
+      await world.plug()
+      const found = await until('a call from each', () => { const all = world.decisions().filter(({ imported }) => imported); return all.length === 2 ? all : null }, 150_000, 250)
+      expect(found.map((one) => one.words).sort()).toEqual(['One page, as people print it', 'Three tabs, it is long'])
+      expect(new Set(found.map(({ machine }) => machine)).size).toBe(2)
+      await until('the end of it', () => /past: looked back, \d+ answers looked at, 2 kept/.test(world.log) || null, 30_000, 250)
+      const which = words.filter((told) => told.startsWith('past-which'))
+      expect(which.map((told) => /The owner answered:\n\| (\w+)/.exec(told)?.[1])).toEqual(['Three', 'One'])
+    } catch (error) {
+      console.log([world.desk, second].map(({ daemon }) => daemon.log().split('\n').filter((line) => /\[chief\]|past|notice/.test(line)).slice(-20).join('\n')).join('\n----\n'))
+      throw error
+    } finally { await world.close() }
+  }, 300_000)
 })

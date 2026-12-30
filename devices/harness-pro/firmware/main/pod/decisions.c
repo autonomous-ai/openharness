@@ -11,9 +11,32 @@ static int listed(const decisions_t *l, const char *id)
 void decisions_set(decisions_t *l, const decision_t *list, int count)
 {
     l->known = list != NULL;
+    if (!list) l->mode = l->mode_told = DEC_MODE_NONE;
     l->count = 0;
     for (int i = 0; i < count && l->count < DEC_MAX; i++)
         if (listed(l, list[i].id) < 0) l->list[l->count++] = list[i];   // one twice in a list is one
+}
+
+static const char *const MODE[] = {[DEC_MODE_NONE] = "", [DEC_MODE_ADVICE] = "advice", [DEC_MODE_AUTO] = "auto", [DEC_MODE_ASK] = "ask"};
+
+static void mode_settle(decisions_t *l)
+{
+    l->mode = l->mode_told;
+    l->mode_ms = 0;
+}
+
+void decisions_mode(decisions_t *l, const char *told, uint32_t now_ms)
+{
+    l->mode_told = DEC_MODE_NONE;
+    for (int i = DEC_MODE_ADVICE; told && i <= DEC_MODE_ASK; i++) if (!strcmp(told, MODE[i])) l->mode_told = (uint8_t)i;
+    if (!l->mode_ms || l->mode == l->mode_told || now_ms - l->mode_ms >= DEC_MODE_MS) mode_settle(l);
+}
+
+const char *decisions_mode_next(decisions_t *l, dec_mode_t seen, uint32_t now_ms)
+{
+    l->mode = seen == DEC_MODE_ASK ? DEC_MODE_ADVICE : seen + 1;
+    l->mode_ms = now_ms ? now_ms : 1;
+    return MODE[l->mode];
 }
 
 static int find(const decisions_t *l, const char *id)
@@ -88,14 +111,18 @@ static bool same(const decisions_t *l)   // the rows are the list, in its order
 
 bool decisions_step(decisions_t *l, decisions_eye_t eye, uint32_t now_ms)
 {
+    bool changed = false;
+    if (l->mode_ms && now_ms - l->mode_ms >= DEC_MODE_MS) {   // the computer does not say so
+        changed = l->mode != l->mode_told;
+        mode_settle(l);
+    }
     if (!eye.looked) {
-        if (same(l) && !l->offset) return false;
+        if (same(l) && !l->offset) return changed;
         arrange(l);
         l->offset = 0;
         return true;
     }
-    if (eye.held) return false;
-    bool changed = false;
+    if (eye.held) return changed;
     for (int i = 0; i < l->rows; ) {
         decision_row_t *r = &l->row[i];
         const int at = listed(l, r->d.id);

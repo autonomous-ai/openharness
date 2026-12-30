@@ -33,8 +33,9 @@ const ASK_MS = 25_000
 /** Within which it answers that it is there: its devices may have to start first, as they do where nobody has a dial or a Pro. */
 const READY_MS = 12_000
 
-/** [machine]: the computer that agent is on, where Chief knows it. [decision]: the one the person answered, and [about] what it asked. */
-export interface ChiefWords { agentId: string; text: string; machine?: string; decision?: string; about?: About }
+/** [machine]: the computer that agent is on, where Chief knows it. [decision]: the one the person answered, and [about] what it asked. [rests]: Chief's own, in Auto.
+ *  They go only to an agent that rests with an empty box: held for one at work, or behind what the person types there, they came right after the person's own answer. */
+export interface ChiefWords { agentId: string; text: string; machine?: string; decision?: string; about?: About; rests?: true }
 
 export interface ChiefSendDeps {
   /** This computer. */
@@ -70,6 +71,7 @@ export const REASONS = {
   screen: BLOCKED.screen.reason,
   draft: BLOCKED.draft.reason,
   full: 'Too many messages wait for it already.',
+  busy: 'It is at work, or somebody types to it.',
   refused: 'It did not take them. Try again.',
   unknown: 'No answer came from it. They may have arrived: look before sending them again.',
   changed: 'It asks something else now.',
@@ -86,6 +88,7 @@ export function paneReason(reason = ''): string {
   // A screen that could not be read may be read a moment later.
   if (isMessageHold(reason) && reason !== 'screen_unreadable' && reason !== 'prompt_hidden') return REASONS.screen
   if (reason === 'agent_gone' || reason.startsWith('runtime_gone') || reason === 'stopped') return REASONS.gone
+  if (reason === 'not_resting' || reason === 'cancelled') return REASONS.busy
   return reason === 'queue_full' ? REASONS.full : REASONS.refused
 }
 
@@ -141,7 +144,7 @@ export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords, waited
   }
   return async ({ machine: known, ...words }, waited) => {
     const began = performance.now(), at = Date.now(), id = randomUUID(), machine = known ?? deps.machineOf(words.agentId)
-    const { agentId, text, decision, about } = words, send: Send = { id, agentId, text, ...(decision !== undefined && { decision }), ...(about && { about }) }
+    const { agentId, text, decision, about, rests } = words, send: Send = { id, agentId, text, ...(decision !== undefined && { decision }), ...(about && { about }), ...(rests && { rests }) }
     const waits = (sent: Sent): Sent => (waited !== undefined || deps.wait({ ...words, id, machine }) ? { ok: true, held: true, asks: true, id: waited ?? id } : sent)
     const told = (sent: Sent): Sent => {
       // One of our own sentences by its name. Any other may hold a computer's name or the agent's own choices.

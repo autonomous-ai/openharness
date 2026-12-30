@@ -6,7 +6,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, shop: ChiefAgent, clock: number, voices: number, odds: number | undefined, reply: string, delivery: Delivery, does: () => Promise<unknown>
 const now = (): number => clock
@@ -16,7 +16,7 @@ beforeEach(async () => {
   reader = new FakeReader(now); devices = new FakeDevices()
   ;[shop] = ['Shop', 'Docs'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: delivery = openDelivery({ reader, decisions, devices }), devices, session: { ask: async () => { await does(); return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, whom: async () => odds, now })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: delivery = openDelivery({ reader, decisions, devices }), devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { await does(); return { text: `<say>${reply}</say>`, tokens: 1 } }), close: async () => {} }, log: () => {}, whom: async () => odds, now })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
   for (let n = 0; n < 6; n++) await say('how is Shop')
@@ -161,7 +161,7 @@ describe('where others are about', () => {
     await say('How is Docs?'); odds = -4
     expect([await say(words), sent()]).toEqual(['', []])
   })
-  it.each(['Ask the shop to use blue.', 'On Friday.'])('"%s", which the judge is against, is taken once it is said again, after a touch too', async (words) => {
+  it.each(['On Friday.'])('"%s", which the judge is against, is taken once it is said again, after a touch too', async (words) => {
     await ask(POSTER); odds = -1
     expect(await say(words)).toBe('')
     talk.line({ touch: 'talk' })
@@ -188,6 +188,12 @@ describe('where others are about', () => {
     for (let n = 0; n < 2; n++) await say('On Friday.')
     talk.line({ over: 'silence' }); await ask('The label is ready. Print it?'); odds = -4
     expect([await say('Yes.'), sent()]).toEqual([CUE, []])
+  })
+  // On made-up orders the real judge was against 22 in 100 of their own, and against about half of those said to a colleague (2026-12-31).
+  it.each(['Tell Shop to use blue.', 'Ask the shop to use blue.'].flatMap((words) => [4, 0.6, -1, -3, undefined].map((says) => [words, says] as const)))('"%s", an order by name, goes at once whatever the judge says: %s', async (words, says) => {
+    await say('How is Docs?'); odds = says
+    await say(words)
+    expect(sent()).toEqual(['Use blue.'])
   })
   it.each(['Actually, cancel that.', 'Sorry, cancel that.', 'Scratch that.', 'I changed my mind.', 'Bỏ đi.'])('"%s" stops what just went, too', async (words) => {
     await say('Tell Shop to print the poster.'); odds = 0.6

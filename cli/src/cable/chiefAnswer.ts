@@ -44,8 +44,8 @@ export interface Place {
   grewAt?: number
 }
 
-/** The person's words for an agent of this computer. [decision]: the one they answer. */
-export interface Send { id: string; agentId: string; text: string; decision?: string; about?: About }
+/** The person's words for an agent of this computer. [decision]: the one they answer. [rests]: Chief's own, in Auto (chiefSend.ts). */
+export interface Send { id: string; agentId: string; text: string; decision?: string; about?: About; rests?: true }
 
 export interface ChiefAnswersDeps {
   file: string
@@ -101,8 +101,8 @@ const shownOf = (open: OpenQuestion): string | undefined => {
 }
 
 const isSend = (value: unknown): value is Send => {
-  const { id, agentId, text, decision, about } = (value ?? {}) as Record<string, unknown>
-  return isShort(id) && isShort(agentId, 128) && isShort(text, TEXT_MAX) && (decision === undefined || isShort(decision)) && (about === undefined || isAbout(about))
+  const { id, agentId, text, decision, about, rests } = (value ?? {}) as Record<string, unknown>
+  return isShort(id) && isShort(agentId, 128) && isShort(text, TEXT_MAX) && (decision === undefined || isShort(decision)) && (about === undefined || isAbout(about)) && (rests === undefined || rests === true)
 }
 const isKept = (value: unknown): value is Kept => {
   const { id, agent, about, at, became } = (value ?? {}) as Record<string, unknown>
@@ -226,6 +226,11 @@ export class ChiefAnswers {
     if (outside !== undefined) return no(outside)
     const stands = this.stands(about, place, open)
     if ('ok' in stands) return had && !stands.ok && stands.over === 'closed' ? over('answered') : stands
+    if (send.rests) {
+      // What asks on its screen is the person's to answer.
+      if (open) return no(REASONS.question)
+      if (place?.rests !== true) return no(REASONS.busy)
+    }
     let answer: QuestionAnswer | undefined
     if (stands.on) {
       const given = answerTo(stands.on, (about?.option !== undefined ? labelOf(stands.on, about.option) : undefined) ?? send.text)

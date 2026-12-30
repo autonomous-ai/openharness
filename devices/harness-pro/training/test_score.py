@@ -11,7 +11,7 @@ from pathlib import Path
 
 import made_up
 from dataset import read, split
-from score import CHIEF, ENOUGH, beside, interval, luck, marks, right, said, table, unseen, without_a_model
+from score import ALONE, CHIEF, ENOUGH, MANY, READ, alone, beside, interval, luck, marks, right, said, table, unseen, without_a_model
 
 
 class Score(unittest.TestCase):
@@ -75,6 +75,36 @@ class Score(unittest.TestCase):
         self.assertEqual(marks(self.held, [None, *calls[1:]]), "0" + "1" * (len(self.held) - 1))
         text = re.sub(" +", " ", table(self.held, without_a_model(self.train, self.held)))
         self.assertIn(f"{CHIEF} {marks(self.held, [question.pick for question in self.held])}", text)
+
+    def calls(self, *some, **other):
+        """Calls that Chief may decide, with what a model said to each: (how many, how sure, how many of them right)."""
+        held, answers = [], []
+        for count, sure, theirs in some:
+            for place in range(count):
+                held.append(replace(self.held[0], call=1, final=False, asked={**self.held[0].asked, "options": ["Now", "Later"], "proposed": 1 if place < theirs else 0}, **other))
+                answers.append((1 if place < theirs else 0, sure))
+        return held, answers
+
+    def test_chief_decides_alone_from_where_on_nine_in_ten_were_theirs(self):
+        self.assertEqual(alone(*self.calls((60, 0.97, 58), (40, 0.8, 34), (30, 0.6, 15))), {"sure": 0.8, "share": 0.77, "right": 0.92})
+        self.assertIsNone(alone(*self.calls((60, 0.97, 50), (40, 0.8, 34))))
+
+    def test_of_few_calls_nothing_is_said(self):
+        self.assertIsNone(alone(*self.calls((MANY - 1, 0.97, MANY - 1))))
+        self.assertEqual(alone(*self.calls((MANY, 0.97, MANY)))["right"], 1)
+
+    def test_those_as_sure_as_each_other_are_taken_together(self):
+        """Ten right ones of sixty stand first only because they were sorted so."""
+        self.assertIsNone(alone(*self.calls((60, 0.9, 60 * ALONE - 1))))
+
+    def test_what_it_would_choose_against_its_agent_or_cannot_be_undone_is_never_taken(self):
+        held, answers = self.calls((60, 0.97, 60))
+        self.assertIsNone(alone([replace(one, final=True) for one in held], answers))
+        self.assertIsNone(alone([replace(one, asked={**one.asked, "proposed": other}) for one, other in zip(held, [0, -1, None] * 20)], answers))
+
+    def test_a_call_that_was_read_unsurely_does_not_judge_it(self):
+        sure, unsure = self.calls((60, 0.97, 60)), self.calls((60, 0.97, 0), read=READ - 0.01)
+        self.assertEqual(alone(sure[0] + unsure[0], sure[1] + unsure[1]), {"sure": 0.97, "share": 1.0, "right": 1.0})
 
     def test_no_pick_is_a_wrong_pick(self):
         self.assertEqual(right(self.held, [None for _ in self.held]), 0)

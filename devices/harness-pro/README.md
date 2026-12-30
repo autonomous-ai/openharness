@@ -17,10 +17,10 @@ swipe apart, and starts on the one in the middle.
 Tap the light and speak, about anything. When something needs you, Chief begins by itself. After each answer the microphone is
 open for 20 seconds, so neither of you starts over. Say bye, or nothing, and the talk is over. Whatever you were looking at, the
 light comes as a talk begins and goes again when it is over. The microphone is open on the light and nowhere else: swipe away
-while Chief listens and it shuts, swipe away while Chief speaks and you hear the end of it, but nobody listens after that.
+while you talk and what you said is sent, swipe away while Chief speaks and you hear the end of it, but nobody listens after that.
 
-- Tap while Chief speaks and it stops to listen. Tap while it listens and the microphone is shut: what you said until then is
-  answered, and it listens again only where it asks you something. Tap while it thinks and the talk is over.
+- Tap while you talk and what you said is sent at once: Chief answers, and listens again. Tap with nothing said, or while Chief thinks, and
+  it rests. Tap while Chief speaks and it stops to listen.
 - In a loud office Chief goes by your voice, the nearest one, and answers when you are done.
 - Hold the light for more than a second for quiet, and again to end it. Chief says each time what that does, and begins nothing while it
   is quiet.

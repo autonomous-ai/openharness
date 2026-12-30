@@ -31,6 +31,7 @@ code = r'''
 #include "board/power.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
+#include "pod/pod_key.h"
 #include "pod/home/ph.h"
 #include "pro_app_api.h"
 #include "pro_canvas.h"
@@ -75,6 +76,7 @@ BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t m) { (void)m; CHECK(LOCK_DE
 int64_t esp_timer_get_time(void) { return (int64_t)now * 1000; }
 BaseType_t xTaskCreatePinnedToCore(TaskFunction_t f, const char *n, uint32_t s, void *a, unsigned p, TaskHandle_t *o, int core) { (void)f; (void)n; (void)s; (void)a; (void)p; (void)o; (void)core; return pdPASS; }
 BaseType_t xTaskNotifyGive(TaskHandle_t t) { (void)t; return pdTRUE; }
+void vTaskDelete(TaskHandle_t t) { (void)t; }
 uint32_t ulTaskNotifyTake(BaseType_t c, TickType_t w) { (void)c; (void)w; return 0; }
 void vTaskDelay(TickType_t t) { (void)t; }
 uint32_t uxTaskGetStackHighWaterMark(TaskHandle_t t) { (void)t; return 0; }
@@ -84,8 +86,6 @@ void last_words_phase(lw_task_t t, const char *p) { (void)t; (void)p; }
 void last_words_rx(uint32_t ms) { (void)ms; }
 size_t heap_caps_get_free_size(unsigned c) { (void)c; return 0; }
 size_t heap_caps_get_largest_free_block(unsigned c) { (void)c; return 0; }
-uint8_t config_load_columns(void) { return 3; }
-bool config_save_columns(uint8_t n) { return n>=1 && n<=3; }
 uint8_t config_load_brightness(void) { return 220; }
 bool config_load_muted(void) { return true; }
 bool pro_settings_muted(void) { return true; }
@@ -97,8 +97,10 @@ bool audio_speaking(void) { return false; }
 bool audio_beep_active(void) { return false; }
 bool audio_played(void) { return true; }
 bool audio_speech_waits(void) { return false; }
+bool audio_speech_ready(void) { return true; }
 unsigned audio_speech_level(void) { return 0; }
 void audio_beep(void) {}
+void audio_chime(void) {}
 bool pro_cable_send_notif_read(const char *a, const char *t) { (void)a; (void)t; return true; }
 void config_load_voicelang(char *out, size_t cap) { snprintf(out, cap, "vi"); }
 void ram_telemetry_periodic(const char *tag, const field_measures_t *m) { (void)tag; (void)m; }
@@ -127,12 +129,16 @@ bool pro_cable_chief(const char *op, const char *what) {
     CAB.controls++;
     return true;
 }
+bool pro_cable_line(const char *op, const char *to) {
+    CHECK(LOCK_DEPTH == 0 && op && to[0]);
+    CAB.controls++;
+    return true;
+}
 static void on_wire(const char *what, const char *id) {
     const size_t n = strlen(CAB.wire);
     snprintf(CAB.wire + n, sizeof CAB.wire - n, "%s %s;", what, id);
 }
 bool pro_cable_send_open(const char *id, const char *row, bool swipe) { CHECK(LOCK_DEPTH == 0); (void)id; (void)row; (void)swipe; return true; }
-bool pro_cable_send_app_pick(const char *app) { CHECK(LOCK_DEPTH == 0); (void)app; return true; }
 bool pro_cable_request_library(int offset, uint32_t request) { CHECK(LOCK_DEPTH == 0); (void)offset; (void)request; return true; }
 bool pro_cable_library_supported(void) { return false; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
@@ -150,16 +156,17 @@ static struct {
     bool init_ok, refuse, active, recording, mic_tried, speaking, finalising;
     bool abort, quiet, ended;   // what the sender decides on, and whether its voice.end went
     int starts, stops, aborts, aborts_quiet;
-    char agent[ID_MAX], lang[CFG_VLANG_MAX], upload[24], reply[16];
+    char agent[ID_MAX], to[ID_MAX], lang[CFG_VLANG_MAX], upload[24], reply[16];
 } REC;
 bool pro_rec_init(void) { return REC.init_ok; }
-bool pro_rec_start(const char *agent, const char *lang, const char *upload, const char *reply) {
+bool pro_rec_start(const char *agent, const char *lang, const char *upload, const char *reply, const char *to) {
     CHECK(LOCK_DEPTH == 0);
     if (REC.refuse || REC.active) return false;
     REC.starts++;
     REC.active = REC.recording = true;
     REC.mic_tried = REC.speaking = REC.abort = REC.quiet = REC.ended = false;
     snprintf(REC.agent, sizeof REC.agent, "%s", agent);
+    snprintf(REC.to, sizeof REC.to, "%s", to ? to : "");
     snprintf(REC.reply, sizeof REC.reply, "%s", reply ? reply : "");
     snprintf(REC.lang, sizeof REC.lang, "%s", lang);
     snprintf(REC.upload, sizeof REC.upload, "%s", upload);
@@ -168,6 +175,16 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     if (pro_test_in_start) pro_test_in_start();
     return true;
 }
+bool pro_rec_next(const char *upload) {
+    CHECK(LOCK_DEPTH == 0);
+    if (!REC.recording || REC.abort || REC.refuse) return false;
+    on_wire("end", REC.upload);
+    snprintf(REC.upload, sizeof REC.upload, "%s", upload);
+    on_wire("begin", upload);
+    REC.speaking = false;
+    return true;
+}
+bool pro_rec_turns(void) { return false; }
 void pro_rec_stop(void) { CHECK(LOCK_DEPTH == 0); REC.stops++; REC.recording = false; }   // the sender then finalises
 void pro_rec_abort(bool quiet) {
     CHECK(LOCK_DEPTH == 0);
@@ -197,6 +214,9 @@ bool pro_rec_mic_tried(void) { return REC.mic_tried; }
 bool pro_rec_voice(void) { return REC.speaking; }
 bool pro_rec_speaking(void) { return REC.speaking; }
 void pro_rec_word(void) {}
+unsigned pro_rec_level(void) { return 0; }
+void pro_rec_person(unsigned level) { (void)level; }
+unsigned pro_rec_near(void) { return 500; }
 unsigned pro_rec_since(void) { return 500; }
 unsigned pro_rec_loudness(void) { return 0; }
 // The capture task opened the mic, and (later) the sender finished with the clip.
@@ -260,7 +280,7 @@ static void situation(void) {
     ROWS[2] = (pro_agent_row_t){"a3", "Charlie", "claude", "m-b", "Box", NULL, 0};
     pro_app_agents(ROWS, 3, false, true);
     machines("online", "online");
-    pro_app_chief_ready();
+    pro_app_chief_ready(false, false);
     render();
 }
 static void swipe_to(const char *screen, bool right) {
@@ -330,7 +350,7 @@ static void in_roster(void) {
 // carry exactly it. With none, the recorder makes one.
 static void begin_takes_the_callers_id(void) {
     situation();
-    pro_voice_begin("a1", NULL, "0123456789abcdef");
+    pro_voice_begin("a1", NULL, "0123456789abcdef", NULL);
     CHECK(pro_voice_open() && !strcmp(REC.upload, "0123456789abcdef") && wire_is("begin"));
     CHECK(!strcmp(CAB.wire, "begin 0123456789abcdef;"));
     pro_voice_end(false); sender_done(); pro_voice_close();
@@ -342,7 +362,7 @@ static void begin_takes_the_callers_id(void) {
 }
 static void library_only(void) {   // an agent only the library lists: no pane, no roster row
     situation();
-    pro_library_row_t lib[1] = {{"lib-7", "Library", "claude", "Mac", "idle", 5}};
+    pro_library_row_t lib[1] = {{"lib-7", "Library", "claude", "Mac", "idle", 5, NULL, 0}};
     pro_app_library(lib, 1, 0, 1);
     live();
     focus_key("lib-7");
@@ -385,16 +405,16 @@ static void busy_cable_says_why(void) {
     press();
     mic_opens();
     press();
-    CHECK(pro_voice_waiting() && note(true) && shows("Sending"));
+    CHECK(pro_voice_waiting() && note(true) && !shows("Sending"));   // nothing says that it is on its way
     press();
     CHECK(REC.starts == 1 && REC.stops == 1 && note(true) && !U.notice_on);
     now += POD_SENT_WAIT_MS; pro_app_tick(); render();
     press();
-    CHECK(REC.starts == 1 && REC.stops == 1 && note(true) && pro_voice_waiting() && shows("Sending"));
+    CHECK(REC.starts == 1 && REC.stops == 1 && note(true) && pro_voice_waiting());
     // The gate must also explain a send that became busy between DOWN and UP.
     situation(); to_agent(0);
     CHECK(pro_app_touch(true, 360, 400));
-    pro_voice_begin("a2", NULL, NULL);
+    pro_voice_begin("a2", NULL, NULL, NULL);
     mic_opens();
     pro_voice_end(true);
     now += 80;
@@ -414,7 +434,7 @@ static void turn_start_ends_lost_result(void) {
     pro_app_turn("a1", "started", "", 0); // the turn begins; the result never comes
     CHECK(LOCK_DEPTH == 0 && !pro_voice_open() && !pro_voice_waiting());
     render();
-    CHECK(on("agent") && !U.model.chief.sending && !pod_ui_talking(&U) && !U.notice_on && shows("Sent"));
+    CHECK(on("agent") && !U.model.chief.sending && !pod_ui_talking(&U) && !U.notice_on && !shows("Sent"));
     CHECK(CAB.cancels == 0 && wire_is("begin end"));
     now += 70000; pro_app_tick(); render();
     CHECK(!U.notice_on && CAB.cancels == 0 && on("agent"));
@@ -482,14 +502,14 @@ static void send_and_result(void) {
     press(); mic_opens();
     CHECK(!pro_voice_start_pending());
     press();
-    CHECK(REC.stops == 1 && pro_voice_waiting() && pro_voice_open() && note(true) && shows("Sending"));
+    CHECK(REC.stops == 1 && pro_voice_waiting() && pro_voice_open() && note(true));
     sender_done();
     pro_app_voice_result(PRO_VOICE_OK, "a1", REC.upload);
     CHECK(!pro_voice_open() && !pro_voice_waiting() && CAB.cancels == 0 && wire_is("begin end"));
     const pod_agent_t *sent = pod_model_find(&U.model, "a1");
     CHECK(sent && !sent->sent && pod_model_eff(&U.model, sent) != POD_WORKING);
     pro_app_tick(); render();
-    CHECK(on("agent") && !pod_ui_talking(&U) && !U.model.chief.sending && shows("Sent") && !shows("Sending"));
+    CHECK(on("agent") && !pod_ui_talking(&U) && !U.model.chief.sending && !shows("Sent") && !shows("Sending"));
     pro_app_turn("a1", "started", "", 0);
     CHECK(on("agent") && pod_model_eff(&U.model, sent) == POD_WORKING);
     render();
@@ -567,7 +587,7 @@ static void capped_note_changes_host(void) {
     capped_note();
     pro_app_chief_disconnect(false);
     pro_app_link(true, "other");
-    pro_app_chief_ready();
+    pro_app_chief_ready(false, false);
     CHECK(!pro_voice_open() && !pro_voice_waiting());
     now += 65000; pro_app_tick(); render();
     CHECK(!U.notice_on && CAB.cancels == 0 && wire_is("begin end"));
@@ -610,7 +630,7 @@ static void voice_link_drop_ends_the_note(void) {
     pro_app_link(true, "mac");
     pro_app_agents(ROWS, 3, false, true);
     machines("online", "online");
-    pro_app_chief_ready();
+    pro_app_chief_ready(false, false);
     render();
     to_agent(0);
     press();
@@ -681,7 +701,7 @@ void pro_voice_test_step(int step) {
 static void begin_is_atomic_to_the_tick(void) {
     situation();
     STEPS_SEEN = 0; HOOK_ON = true; REC.tick_inside = true;
-    pro_voice_begin("a1", NULL, NULL);
+    pro_voice_begin("a1", NULL, NULL, NULL);
     HOOK_ON = false; REC.tick_inside = false;
     CHECK(STEPS_SEEN == 0x3e);                         // steps 1..5 all interleaved
     CHECK(pro_voice_open() && REC.active && REC.recording && !strcmp(REC.agent, "a1"));
@@ -689,11 +709,11 @@ static void begin_is_atomic_to_the_tick(void) {
     // A start the recorder refuses, ticked the same way, closes cleanly and the next begin is not blocked.
     pro_voice_close(); sender_done();
     REC.aborts = REC.aborts_quiet = 0; REC.refuse = true; STEPS_SEEN = 0; HOOK_ON = true;
-    pro_voice_begin("a1", NULL, NULL);
+    pro_voice_begin("a1", NULL, NULL, NULL);
     HOOK_ON = false;
     CHECK(!pro_voice_open() && !REC.active && REC.starts == 1);
     REC.refuse = false;
-    pro_voice_begin("a1", NULL, NULL);
+    pro_voice_begin("a1", NULL, NULL, NULL);
     CHECK(pro_voice_open() && REC.active && REC.starts == 2);
     // A link drop that lands while the recorder is starting must not leave the microphone streaming.
     pro_voice_close(); sender_done();
@@ -704,7 +724,7 @@ static void link_lost_mid_start_leaves_no_stream(void) {
     REC.tick_inside = false;
     // Drop the link from inside pro_rec_start (the cable_link task against the touch task's begin).
     pro_test_in_start = pro_voice_link_lost;
-    pro_voice_begin("a1", NULL, NULL);
+    pro_voice_begin("a1", NULL, NULL, NULL);
     pro_test_in_start = NULL;
     CHECK(!pro_voice_open());
     CHECK(!REC.recording && REC.aborts >= 1);          // the stream that began mid-drop was aborted afterwards
@@ -721,14 +741,14 @@ static void discard_mid_begin(void) {
         pro_app_voice_result(PRO_VOICE_OK, "a1", NULL);
         CAB.wire[0] = 0;
         STEP_AT = step; STEP_DO = button_discards;
-        pro_voice_begin("a1", NULL, NULL);
+        pro_voice_begin("a1", NULL, NULL, NULL);
         STEP_AT = 0;
         sender_done();
         CHECK(!pro_voice_open() && REC.starts == 2 && wire_is("begin abort"));
     }
     situation();
     STEP_AT = 4; STEP_DO = cable_drops;
-    pro_voice_begin("a1", NULL, NULL);
+    pro_voice_begin("a1", NULL, NULL, NULL);
     STEP_AT = 0;
     sender_done();
     CHECK(!pro_voice_open() && REC.starts == 1 && wire_is("begin"));
@@ -744,7 +764,7 @@ static void pending_mid_begin(void) {
         pro_app_voice_result(PRO_VOICE_OK, "a1", NULL);
         CHECK(REC.mic_tried);
         STEP_AT = step; STEP_DO = pending_now;
-        pro_voice_begin("a1", NULL, NULL);
+        pro_voice_begin("a1", NULL, NULL, NULL);
         STEP_AT = 0;
         CHECK(pro_voice_open() && pro_voice_start_pending());
         mic_opens();
@@ -788,7 +808,7 @@ static void chief_interrupted_start(void) {
             CHECK(!REC.stops && !CAB.cancels && (!CAB.wire[0] || wire_is("begin") || (lock && wire_is("begin abort"))));
             CHECK(lock ? pro_app_asleep() : !U.model.chief.ready);
             if (lock) pro_app_host_wake();
-            else { pro_app_relink(); pro_app_chief_ready(); }   // the next session: its welcome, then Chief
+            else { pro_app_relink(); pro_app_chief_ready(false, false); }   // the next session: its welcome, then Chief
             render();
             now += POD_TWICE_MS;
             tap(POD_A_CHIEF, 0);
@@ -851,6 +871,36 @@ static void chief_after_note(void) {
 }
 
 // The side button can land before pro_voice_begin claims the mic, or after the recorder has started.
+// On Live each tile is a line: what they were saying to one goes whole, however long the recorder still needs for it, and the next one's begins after that.
+static void next_line_loses_nothing(void) {
+    situation();
+    pro_app_chief_ready(true, false);
+    live();
+    CAB.wire[0] = 0;
+    tap(POD_A_FOLLOW, 0);
+    mic_opens();
+    CHECK(REC.starts == 1 && !strcmp(REC.agent, "@chief") && !strcmp(REC.to, "a1"));
+    char first[24], wire[128];
+    snprintf(first, sizeof first, "%s", REC.upload);
+    REC.speaking = true;
+    now += 800;
+    pro_app_tick();
+    render();
+    tap(POD_A_FOLLOW, 1);   // with a word on their lips
+    CHECK(REC.stops == 1 && !REC.aborts && REC.starts == 1);
+    for (int i = 0; i < 20; i++) { now += 33; pro_app_tick(); }   // the last of it is still on its way
+    CHECK(REC.starts == 1 && !REC.aborts && pod_ui_talking(&U));
+    sender_done();
+    REC.speaking = false;
+    now += 33;
+    pro_app_tick();
+    CHECK(REC.starts == 2 && !strcmp(REC.to, "a2"));
+    mic_opens();
+    now += 100;
+    pro_app_tick();
+    snprintf(wire, sizeof wire, "begin %s;end %s;begin %s;", first, first, REC.upload);
+    CHECK(!strcmp(CAB.wire, wire) && pod_ui_talking(&U) && pro_voice_open());
+}
 static void back_at_start(void) {
     CHECK(LOCK_DEPTH == 0 && pod_ui_talking(&U));
     STEP_AT = 0;
@@ -902,6 +952,7 @@ static void tick_before_begin(void) {
 }
 
 int main(int argc, char **argv) {
+    pod_key_unpack();
     typedef struct { const char *name; void (*run)(void); } replay_t;
     static const replay_t tests[] = {
         {"in_roster", in_roster}, {"library_only", library_only}, {"roster_not_yet_refreshed", roster_not_yet_refreshed},
@@ -923,7 +974,7 @@ int main(int argc, char **argv) {
         {"late_result_after_turn_start", late_result_after_turn_start},
         {"chief_after_note", chief_after_note}, {"chief_update_gate", chief_update_gate},
         {"chief_interrupted_start", chief_interrupted_start}, {"capped_note_changes_host", capped_note_changes_host},
-        {"button_during_start", button_during_start},
+        {"button_during_start", button_during_start}, {"next_line_loses_nothing", next_line_loses_nothing},
     };
     CHECK(argc <= 2);
     int ran = 0;

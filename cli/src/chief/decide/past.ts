@@ -1,0 +1,209 @@
+/**
+ * Chief looks back, once: at what the person decided by typing to their agents before it was there, over all their computers and all the sessions these
+ * still have (collect.ts), the newest first. What it reads out of that (read.ts) is what its pick goes by from the first day (recall.ts), and what a model
+ * of their own learns from (trainer.ts): somebody new would else be somebody unknown for weeks.
+ *
+ * Each is kept as a decision that was `imported` (`Decisions.past`). It waits for nobody, and is in no list, light or count.
+ *
+ * The person's talk goes before all of it, and what Chief looks at now goes before it in the line (brain/reason.ts). While the model is slow nothing is
+ * read: on the day this was made it wrote 25 tokens a second in place of 110.
+ */
+import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { errorKind } from '../../lib/log.js'
+import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
+import type { Book } from '../shared/book.js'
+import type { Log, PastAnswer, Reader, Trace } from '../types.js'
+import type { Decisions } from '../brain/decisions.js'
+import { type LookAccess, LookFailed } from '../brain/reason.js'
+import { flat, isOlder, type None, PASS, pastId, read as readOne } from './read.js'
+
+/** So many decisions are enough: a model that learned from 600 of one person's had 805 right of 1,007, from 300 of them 793, and from all 2,439 of them
+ *  807 (2026-12-30). */
+export const ENOUGH = 1_000
+/** So many answers are looked at for them at most: of one person's every seventh had decided something. */
+export const LOOKED_MOST = 10_000
+/** Read at once while the model is as fast as ever, and one while nobody can tell. */
+export const AT_ONCE = 4
+/** Asked of a computer at once. */
+export const PAGE = 200
+/** While the model is slow it looks so often whether it still is. */
+const SLOW_MS = 30_000
+/** It goes on later where the model gives no answer, or a computer is out of reach. An answer that the model fails at so often is left out. */
+const AGAIN_MS = 10 * 60_000
+const TRIES = 3
+/** The first times after a start: no other computer is within reach at the moment that Chief begins, and one that has just come on still reads what it has. */
+const SOON_MS = 10_000, SOON = 3
+/** A computer that was not there for so long is not waited for. */
+const GONE_MS = 7 * 24 * 60 * 60_000
+
+/** `past.json`: which pass it is, since when, how many answers it looked at, and for each computer how far back that is done: all since then, or `all` of it. */
+interface Saved { pass: number; began: string; looked: number; machines: Record<string, string>; isOver?: true }
+const ALL = 'all'
+
+export interface Past {
+  /** Whether nothing more of it is to come. */
+  isOver(): boolean
+  close(): Promise<void>
+}
+
+/** What a computer has that was not looked at yet, the newest first, a page at a time. */
+interface Shelf { id: string; answers: PastAnswer[]; before?: string; more: boolean }
+
+/** Looks back where that is not done yet, and goes on where it was cut short. By the Chief that thinks. [told]: of each it kept, and of the end. */
+export function openPast({ book, reader, decisions, access, checks = access, log, trace, pace, told, read = readOne, now = Date.now, againMs = AGAIN_MS, soonMs = SOON_MS, slowMs = SLOW_MS }: {
+  book: Pick<Book, 'folder' | 'forgot'>
+  reader: Pick<Reader, 'machines' | 'past'>
+  decisions: Pick<Decisions, 'all' | 'past' | 'bringIn' | 'takeBack'>
+  access: LookAccess
+  /** Ours, for the one word that stays ours whatever they chose (read.ts). */
+  checks?: LookAccess
+  log: Log
+  trace: Trace
+  pace?: Trace['pace']
+  told?: () => void
+  read?: typeof readOne
+  now?: () => number
+  againMs?: number
+  soonMs?: number
+  slowMs?: number
+}): Past {
+  const file = join(book.folder, 'past.json'), stop = new AbortController(), tries = new Map<string, number>(), none = new Map<None, number>()
+  /** Computers that are there and gave no page the last time they were asked. */
+  const silent = new Set<string>()
+  let again: NodeJS.Timeout | undefined
+  const kept = readState(file, 'cache', jsonObject)
+  const is: Saved = kept.state === 'ok' && kept.value.pass === PASS ? kept.value as unknown as Saved : { pass: PASS, began: new Date(now()).toISOString(), looked: 0, machines: elsewhere() }
+  /** How far back another computer's Chief had come, which did this before: what it kept is here. */
+  function elsewhere(): Record<string, string> {
+    const far: Record<string, string> = {}
+    for (const { id, machine, called = '' } of decisions.past()) if (id.startsWith(`p${PASS}-`) && called < (far[machine] ?? '~')) far[machine] = called
+    return far
+  }
+  const save = (): void => { atomicWriteFile(file, JSON.stringify(is), 'cache') }
+
+  /** The model gives no answer, a computer is out of reach, or it is to stop: what is left is looked at later. */
+  class Later extends Error {}
+
+  /** [more]: those under way, each of which may be one. */
+  const isEnough = (more = 0): boolean => is.looked + more >= LOOKED_MOST || decisions.past().length + more >= ENOUGH
+  /** How many answers may be under way: none while the model is slow, or does not answer. */
+  const room = (): number => { const its = pace?.(); return its === 'usual' ? AT_ONCE : its === undefined ? 1 : 0 }
+
+  const lookAt = async (answer: PastAnswer): Promise<void> => {
+    try {
+      const found = await read(answer, access, stop.signal, checks)
+      if (typeof found === 'string') return void none.set(found, (none.get(found) ?? 0) + 1)
+      decisions.bringIn(found)
+      told?.()
+    } catch (error) {
+      if (!(error instanceof LookFailed)) throw error
+      const id = pastId(answer), isIts = ['timeout', 'model', 'unreadable'].includes(error.kind)
+      if (isIts) tries.set(id, (tries.get(id) ?? 0) + 1)
+      if ((tries.get(id) ?? 0) < TRIES) throw new Later()
+    }
+  }
+
+  /** What they typed on [ids], the newest of all of them first, and each once: a session that was copied to another computer, or a message they answered twice in
+   *  the same words, is one call. What they had Chief forget is not found again: past.json is gone with the rest, and it begins anew from there. */
+  async function* newest(ids: string[]): AsyncGenerator<{ answer: PastAnswer; isKnown: boolean }> {
+    const marks = ({ words, at, said, form }: Pick<PastAnswer, 'words' | 'at'> & Partial<PastAnswer>): string[] => {
+      const mine = `${flat(words).slice(0, 200)} ${form?.question ?? ''}`
+      return [`${at.slice(0, 16)} ${mine}`, ...(said ? [`${flat(said).slice(-300)} ${mine}`] : [])]
+    }
+    const seen = new Set(decisions.past().flatMap(({ words = '', called = '' }) => marks({ words, at: called }))), have = new Set(decisions.past().map(({ id }) => id))
+    // What they decided since Chief is there it saw itself.
+    const own = decisions.all()[0]?.t
+    const shelves: Shelf[] = ids.map((id) => ({ id, answers: [], before: is.machines[id] ?? own, more: true }))
+    for (;;) {
+      await Promise.all(shelves.map(async (shelf) => {
+        while (!shelf.answers.length && shelf.more) {
+          const page = await reader.past!(shelf.id, { before: shelf.before, limit: PAGE })
+          if (!page) {
+            // It still reads, most likely, and the newest of all of them go first: it is waited for once. One whose Harness is older has none to give
+            // for as long as nobody updates it, and nobody else's wait for that.
+            if (!silent.has(shelf.id)) { silent.add(shelf.id); throw new Later() }
+            shelf.more = false
+            continue
+          }
+          silent.delete(shelf.id)
+          shelf.answers = page.answers.filter(({ at }) => !book.forgot || at > book.forgot.w)
+          shelf.before = page.answers.at(-1)?.at
+          shelf.more = page.more && shelf.answers.length === page.answers.length
+        }
+      }))
+      const next = shelves.filter(({ answers }) => answers.length).sort((a, b) => b.answers[0]!.at.localeCompare(a.answers[0]!.at))[0]
+      if (!next) return
+      const answer = next.answers.shift()!, its = marks(answer), isKnown = have.has(pastId(answer)) || its.some((mark) => seen.has(mark))
+      for (const mark of its) seen.add(mark)
+      yield { answer, isKnown }
+    }
+  }
+
+  /** Reads them, the newest first. What is saved is how far back all of them are done. */
+  const walk = async (ids: string[]): Promise<void> => {
+    const answers = newest(ids), under = new Set<Promise<void>>(), order: Array<{ machine: string; at: string; isDone: boolean }> = []
+    let cut: unknown, isAll = false
+    while (!cut && !stop.signal.aborted && !isEnough()) {
+      const most = room()
+      if (!most) { await sleep(slowMs, undefined, { signal: stop.signal }).catch(() => {}); continue }
+      if (under.size >= most || isEnough(under.size)) { await Promise.race(under); continue }
+      const next = await answers.next().catch((error: unknown) => { cut = error; return undefined })
+      if (!next) break
+      if (next.done) { isAll = true; break }
+      const { answer, isKnown } = next.value, one = { machine: answer.machine, at: answer.at, isDone: false }
+      order.push(one)
+      const done = (): void => {
+        one.isDone = true
+        const first = order.findIndex(({ isDone }) => !isDone)
+        for (const { machine, at } of order.splice(0, first < 0 ? order.length : first)) is.machines[machine] = at
+        save()
+      }
+      if (isKnown) { done(); continue }
+      const mine: Promise<void> = lookAt(answer).then(() => { is.looked++; done() }).catch((error: unknown) => { cut ??= error }).finally(() => { under.delete(mine) })
+      under.add(mine)
+    }
+    await Promise.all(under)
+    if (cut) throw cut
+    if (isAll) for (const id of ids) if (!silent.has(id)) is.machines[id] = ALL
+  }
+
+  const lookBack = async (): Promise<void> => {
+    const older = decisions.past().filter(isOlder)
+    for (const { id } of older) decisions.takeBack(id)
+    if (older.length) log(`[chief] past: ${older.length} of an older pass are taken back`)
+    if (is.isOver || !reader.past) return
+    const left = (): Array<{ id: string; reachable: boolean }> => reader.machines().filter(({ id }) => is.machines[id] !== ALL)
+    if (!isEnough()) await walk(left().filter(({ reachable }) => reachable).map(({ id }) => id))
+    if (stop.signal.aborted) return
+    if (!isEnough() && left().length && now() - Date.parse(is.began) < GONE_MS) { save(); throw new Later() }
+    is.isOver = true
+    save()
+    const count = decisions.past().length
+    log(`[chief] past: looked back, ${is.looked} answers looked at, ${count} kept${[...none].map(([why, times]) => `, ${times} ${why}`).join('')}`)
+    if (is.looked && count) trace({ kind: 'think', title: `Looked back: ${count} ${count === 1 ? 'call' : 'calls'} you made before`, ms: now() - Date.parse(is.began) })
+    told?.()
+  }
+
+  let working: Promise<void> = Promise.resolve(), wasAway: boolean | undefined, soon = SOON
+  const begin = (): void => {
+    working = lookBack().catch((error: unknown) => {
+      if (stop.signal.aborted) return
+      const isAway = error instanceof Later
+      // Once: a laptop may be off for days.
+      if (isAway !== wasAway) log(isAway ? '[chief] past: it goes on later, as the model or a computer is out of reach' : `[chief] past: it goes on later (${errorKind(error)})`)
+      wasAway = isAway
+      again = setTimeout(begin, isAway && soon-- > 0 ? soonMs : againMs)
+    })
+  }
+  begin()
+
+  return {
+    isOver: () => is.isOver === true,
+    async close() {
+      stop.abort()
+      clearTimeout(again)
+      await working
+    },
+  }
+}

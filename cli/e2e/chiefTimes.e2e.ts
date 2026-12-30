@@ -53,7 +53,7 @@ describe.skipIf(!REAL_CLAUDE)('How long Chief is waited for', () => {
   const say = async (words: string, ms = 60_000) => {
     const { heard, waits } = world.pro, since = heard.length, before = waits.length
     world.backend.speech = words
-    await world.pro.speakOut(words.replace(/\P{L}/gu, '').length)
+    await world.pro.speakOut()
     const first = await world.pro.says(since, ms, `an answer to “${words}”`)
     return { ...first, after: waits[before] }
   }

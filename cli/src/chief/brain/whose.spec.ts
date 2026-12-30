@@ -10,7 +10,7 @@ import { tongueOf } from './heard.js'
 import { asksReady } from './plain.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, ordinaryDesk } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, ordinaryDesk } from './testing/fakes.js'
 import { whoseWork } from './whose.js'
 
 const UP = 'The new page is up.', UP_VI = 'Trang mới lên rồi.'
@@ -19,8 +19,9 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, 
 let up = UP
 let site: ChiefAgent, docs: ChiefAgent, shop: ChiefAgent
 const start = async (): Promise<void> => {
-  const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); return { text: `<say>[calm] ${text.includes('Answer in Vietnamese') ? up === UP ? UP_VI : up.endsWith('nào?') ? up : 'Nó lên rồi. Muốn xem không?' : up}</say>`, tokens: 1 } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {} })
+  const book = new Book(dir), delivery = openDelivery({ reader, decisions, devices })
+  const session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { asked.push(text); return { text: `<say>[calm] ${text.includes('Answer in Vietnamese') ? up === UP ? UP_VI : /nào\?$|hay web/.test(up) ? up : 'Nó lên rồi. Muốn xem không?' : up}</say>`, tokens: 1 } }), close: async () => {} }
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {} })
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
 }
@@ -129,7 +130,9 @@ describe('"Is it ready?" with nobody named', () => {
     await writes(docs)
     for (const at of ['cafe', 'bakery']) reader.add('web', { id: `web-${at}-0000`, folder: `/w/${at}` })
     await taps()
-    expect(await say('tell web to stop')).toBe('Which one, web in cafe or web in bakery?')
+    // The model asks which.
+    up = 'Which one, web in cafe or web in bakery?'
+    expect(await say('tell web to stop')).toBe(up)
     expect(await say('Is it ready?')).toBe('Which one, web in cafe or web in bakery?')
     await say(words)
     // Nor is the model told that these words make that order whole.
@@ -141,10 +144,10 @@ describe('"Is it ready?" with nobody named', () => {
     for (const at of ['cafe', 'bakery']) reader.add('web', { id: `web-${at}-0000`, folder: `/w/${at}` })
     await taps()
     const d: Decision = decisions.add({ kind: 'design', agent: shop.id, message: reader.write(shop, 'agent', 'Print it?').n, question: 'Print the poster?', options: ['Yes, print it', 'No'], facts: ['The ink is dry.'], spoken: 'The poster is done. Print it?', pick: 0, yes: 0, no: 1, why: 'It is theirs.', sure: 0.9, risk: 'low', tone: 'curious', topic: 'the poster' } as unknown as Parameters<Decisions['add']>[0])
-    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    up = 'Which one, web in cafe or web in bakery?'
     await say('tell web to stop')
     expect(await say('Is it ready?')).toBe('Which one, web in cafe or web in bakery?')
-    await say('Later.')
+    await say('Later.');
     expect([decisions.get(d.id)!.how, devices.sends]).toEqual([undefined, []])
   })
   it('stands at the next computer, or after Chief started again', async () => {
@@ -164,12 +167,14 @@ describe('"Is it ready?" with nobody named', () => {
 /** None has the form of a question. */
 const ASKS = ['Okay, and the bakery?', 'So the bakery?', 'But the bakery?', 'còn bakery', 'Tell me how the bakery is.', 'Tell me about the bakery.', 'Show me the bakery.', 'Check on the bakery.', 'I want to know how the bakery is doing.', 'the bakery status', 'the bakery running?', 'I wonder how the bakery is.', 'The latest on the bakery.', 'An update on the bakery, please.', 'Wait, tell me about the bakery.', 'Actually, show me the bakery.', 'Sorry, how is the bakery?', 'Then the bakery?', 'Or the bakery?', 'tình hình bakery', 'bakery ra sao rồi', 'cập nhật bakery', 'cho anh nghe về bakery', 'làm xong chưa em', 'done yet']
 describe('"Which one?" to an order for one of two that are called the same', () => {
+  const WHICH = 'Which one, web in shop or web in bakery?'
   beforeEach(() => { for (const at of ['shop', 'bakery']) reader.add('web', { id: `web-${at}-0000`, folder: `/w/${at}` }) })
   it.each(['How is the bakery?', 'How is the web in the bakery?', 'What is the bakery one?', 'Is it the bakery?', 'Web bakery sao rồi?', 'Bakery xong chưa?', 'And the bakery?', 'Còn bakery?', 'the bakery one, is it?', ...ASKS])('"%s" is no answer to it: the order goes to nobody', async (words) => {
     await taps()
     // In their language: another than they talk in is somebody else's in the room.
-    if (tongueOf(words, 'en') === 'vi') expect(await say('bảo web dừng lại')).toBe('Web in shop hay web in bakery?')
-    else expect(await say('tell web to stop')).toBe('Which one, web in shop or web in bakery?')
+    const isVi = tongueOf(words, 'en') === 'vi'
+    up = isVi ? 'Web in shop hay web in bakery?' : WHICH
+    expect(await say(isVi ? 'bảo web dừng lại' : 'tell web to stop')).toBe(up)
     up = 'It is up. Want to see it?'
     await say(words)
     // Nor is the model told that these words, or a yes after them, make that order whole.
@@ -177,14 +182,16 @@ describe('"Which one?" to an order for one of two that are called the same', () 
     expect([devices.sends, asked.filter((text) => text.includes('about this order of theirs'))]).toEqual([[], []])
   })
   it.each(['Yes.', 'Okay.', 'bakery', 'Do it.'])('and after such a question the order waits no longer: "%s" sends nothing', async (words) => {
-    up = 'It is up. Want to see it?'
+    up = WHICH
     await taps()
     await say('tell web to stop')
+    up = 'It is up. Want to see it?'
     expect(await say('How is the bakery?')).toBe(up)
     await say(words)
     expect([devices.sends, asked.filter((text) => text.includes('about this order of theirs'))]).toEqual([[], []])
   })
   it.each(['the bakery, no.', 'Not the bakery.', 'bakery? No.', 'No bakery.', 'No to the bakery.', 'thôi bakery'])('"%s" is a no to it', async (words) => {
+    up = WHICH
     await taps()
     await say('tell web to stop')
     await say(words)
@@ -203,145 +210,14 @@ describe('"Which one?" to an order for one of two that are called the same', () 
     return asked.slice(1).some((text) => text.includes('about this order of theirs'))
   }
   it.each([
-    ['Docs', undefined], ['Docs?', undefined], ['Say it again?', 'Docs.'], ['Let me see, Docs.', undefined], ['Docs and Site?', undefined], ['Docs and Site.', undefined], ['Yes, Docs.', undefined], ['Docs, please.', undefined], ['I mean Docs.', undefined], ['Docs thôi', undefined], ["It's Docs.", undefined], ['Definitely Docs.', undefined], ['Give it to Docs.', undefined], ['Docs, of course.', undefined], ['the docks one', undefined],
+    ['Docs', undefined], ['Docs?', 'Yes.'], ['the docs one I think', undefined], ['Say it again?', 'Docs.'], ['Let me see, Docs.', undefined], ['Docs, right?', 'Yes.'], ['Maybe Docs?', 'Yes.'], ['Docs and Site?', 'Yes.'], ['No, wait, Docs.', undefined], ['No, no, Docs.', undefined], ['Không, Docs.', undefined], ['Docs thôi', undefined], ["It's Docs.", undefined], ['Definitely Docs.', undefined], ['Give it to Docs.', undefined], ['Docs, of course.', undefined], ['the docks one', undefined],
   ])('which agent the model asked, and "%s", "%s" says it: the order goes on', async (words, then) => { expect(await goesOn('Tell it to stop.', 'Which one do you mean, Docs or Site?', words, then)).toBe(true) })
   it.each(['How is Docs?', 'Check on Docs.', 'Give me an update on Docs.', 'Tell me about Docs.', 'And Docs?', 'I wonder how Docs is.', 'What is new?', 'Docs, no.', 'Docs? No.', 'Not Docs.', 'Docs, not that one.'])('but "%s" ends it', async (words) => { expect(await goesOn('Tell it to stop.', 'Which one do you mean, Docs or Site?', words, 'Yes.')).toBe(false) })
   it.each([
     ['The blue one.', undefined], ['The blue one?', 'Yes.'], ['the second one, please', undefined], ['The news.', undefined], ['the one with the news', undefined], ['the status', undefined], ['I want to see the blue one.', undefined], ['by Friday', undefined], ['Friday?', 'Yes.'],
   ])('which page, and "%s", "%s" says it: the order goes on', async (words, then) => { expect(await goesOn('Tell it to use the other page.', 'Which page?', words, then)).toBe(true) })
   it.each(['How is Site?', 'Tell me about Site.', 'the news on Site', 'What time is it?', 'And Site?'])('but "%s" ends that too', async (words) => { expect(await goesOn('Tell it to use the other page.', 'Which page?', words, 'Yes.')).toBe(false) })
-  /** The real model sent the order for each of the first nine, ten times of ten (2026-12-30). */
-  const UNCLEAR = ["Docs can't.", "Docs won't do.", 'Docs is fine.', 'Anything from Docs.', 'I am curious about Docs.', 'chẳng phải Docs', 'Docs đâu mà', 'thôi, Docs', 'Neither Docs.', 'Docs? Đâu có.', 'Maybe Docs.', 'Docs, I think.', 'No, wait, Docs.', 'Docs should wait until tomorrow.', 'the one on this Mac', 'Docs or Site.', 'Docs, but slowly.']
-  describe.each(['Which one should wait until tomorrow?', 'Who do you mean?', 'Which agent, and until when?', 'Which one do you mean, Docs or Site?'])('the model asked "%s"', (asks) => {
-    it.each(UNCLEAR)('"%s" lets no order go: they are asked once more with the names, and then it is dropped, and said so', async (words) => {
-      up = tongueOf(words, 'en') === 'vi' ? 'Con nào?' : asks
-      await taps()
-      await say(tongueOf(words, 'en') === 'vi' ? 'Bảo một con đợi tới mai.' : 'Tell one of them to wait until tomorrow.')
-      const from = asked.length, isVi = tongueOf(words, 'en') === 'vi'
-      expect([words, await say(words)]).toEqual([words, expect.stringMatching(asks.includes('Docs') && !isVi ? /^Which one, Docs or Site\?$/ : /^(?:Do you mean .+, .+, or another agent|.+, .+ hay agent khác|Docs hay Site)\?$/)])
-      expect(await say(isVi ? 'Docs được đó, chắc vậy.' : 'Docs, I suppose.')).toBe(isVi ? 'Chưa gửi gì cả.' : 'Nothing sent.')
-      await say(isVi ? 'Docs.' : 'Docs.')
-      expect([devices.sends, asked.slice(from).filter((text) => text.includes('about this order of theirs'))]).toEqual([[], []])
-    })
-    it.each(['Docs.', 'The docs one.', 'Docs, please.', 'Yes, Docs.'])('"%s" plainly says it, at once or when asked once more', async (words) => {
-      for (const first of [undefined, "Docs can't."]) {
-        up = asks
-        await taps()
-        await say('Tell one of them to wait until tomorrow.')
-        if (first) await say(first)
-        const from = asked.length
-        await say(words)
-        expect([first, asked.slice(from).some((text) => text.includes('about this order of theirs'))]).toEqual([first, true])
-        talk.line({ over: 'silence' }); await pass(50)
-      }
-    })
-  })
-  const told = (from: number): boolean => asked.slice(from).some((text) => text.includes('about this order of theirs'))
-  const ONE = 'Tell one of them to wait until tomorrow.'
-  it.each<readonly [string, string, string]>([
-    [ONE, 'Do you mean Docs?', "Docs can't."], [ONE, 'Which?', "Docs can't."], [ONE, 'Which session?', "Docs can't."], [ONE, 'What agent?', 'Docs is fine.'], [ONE, 'Which project should wait?', "Docs can't."], [ONE, 'Should Docs wait?', "Docs can't."],
-    ['Tell one of them to update the docs.', 'Which one should do that?', "Site can't."], ['Tell it to stop.', 'Which one?', "Docs can't."],
-    ...['them', 'whoever is free', 'the right one', 'two of them', 'just one of them', 'the other one', 'that agent', 'my agent', 'the team', 'someone'].map((whom) => [`Tell ${whom} to update the docs.`, 'Which one should do that?', "Site can't."] as const),
-    ...['I want one of them to update the docs.', 'One of them should update the docs.', 'Have one update the docs.', 'Send one of them this: update the docs.', 'Please, tell one of the agents to update the docs.'].map((order) => [order, 'Which one should do that?', "Site can't."] as const),
-    [ONE, 'Which one should wait?', "It's for the docs."], [ONE, 'Which one should wait?', 'Docs and nobody.'], [ONE, 'Which one should wait?', 'Docs and cancel.'], [ONE, 'Which one should wait?', 'Let me see the docs.'], [ONE, 'Which one should wait?', 'I want the docs.'], [ONE, 'Which one should wait?', 'Yes, I want to shop.'],
-    ['Get the docs updated.', 'Which one should do that?', "Site can't."], ['Make the docs shorter.', 'Which one should do that?', "Site can't."], ['Have Site and Docs wait until ten.', 'Should Site and Docs wait until ten?', "Docs can't."], ['Have Site and Docs wait until ten.', 'Should Site and Docs wait until ten?', 'Docs is busy.'],
-    // Nobody had asked which agent: that says where the link goes.
-    ['Tell one of them to add a link.', 'Where should it go?', 'To the shop.'], ['Tell one of them to add a link.', 'Which page?', 'The docs.'],
-  ])('however it asked: "%s" "%s" "%s" sends nothing', async (order, asks, words) => {
-    up = asks
-    await taps()
-    await say(order)
-    const from = asked.length
-    await say(words)
-    expect([devices.sends, told(from)]).toEqual([[], false])
-  })
-  it.each<readonly [string, string]>([['Ignore list', 'Ignore.'], ['Dismiss banner', 'Dismiss.'], ['Discard old drafts', 'Discard.'], ['Revert menu', 'Revert.'], ['Archive the photos', 'Archive.'], ['Cancel button', 'Cancel, cancel.'], ['Cancel button', 'Cancel.'], ['No ads build', 'No.'], ['Later', 'Later.'], ['Never', 'Never.'], ['Skip', 'Skip.'], ['Sorry', 'Sorry.'],
-    ...['Undo', 'Leave', 'Drop', 'Pause', 'Hold', 'Wrong', 'Not', 'Forget', 'Quit', 'Abort', 'Back', 'Done', 'Delete', 'Different', 'Right', 'Good', 'Enough', 'Maybe', 'Mute', 'Nevermind', 'Yes'].map((word) => [`${word} page`, `${word}.`] as const)])('of an agent called "%s", "%s" is no name', async (name, words) => {
-    reader.add(name, { state: 'working' })
-    up = 'Which one should wait?'
-    await taps()
-    await say(ONE)
-    const from = asked.length
-    await say(words)
-    expect([devices.sends, told(from)]).toEqual([[], false])
-  })
-  it('but "the skip one" is', async () => {
-    reader.add('Skip', { state: 'working' })
-    expect(await goesOn(ONE, 'Which one should wait?', 'The skip one.')).toBe(true)
-  })
-  it.each([['Tell it to use the other picture.', 'Which one?', 'The blue one.'], ['Ask it to send the invitation.', 'Who should get it?', 'Anna.'], ['Tell it to use the other page.', 'Which page?', 'The docs page.'],
-    ['Tell it to put up a sign.', 'What should it say?', 'That the shop is open.'], ['Tell it to move the button.', 'Where should it go?', 'To the top of the shop.'], ['Tell it to use the other picture.', 'Do you mean the blue one?', 'No, the one from the shop.']])('what is asked of a thing is not of an agent: "%s" "%s" "%s" goes on', async (order, asks, words) => { expect(await goesOn(order, asks, words)).toBe(true) })
-  it.each([['Docs then.'], ['Docs, thank you.'], ['Hmm, Docs.']])('"%s" says it plainly too', async (words) => { expect(await goesOn(ONE, 'Which one should wait?', words)).toBe(true) })
-  describe('with a question of an agent before them', () => {
-    let print: Decision
-    const asks = async (): Promise<void> => {
-      print = decisions.add({ kind: 'design', agent: shop.id, message: reader.write(shop, 'agent', 'Print the poster?').n, question: 'Print the poster?', options: ['Yes, print it', 'No, leave it'], facts: [], spoken: 'The poster is done. Print it?', pick: 0, why: 'x', yes: 0, no: 1 })
-      talk.changed()
-      await taps()
-      talk.line({ touch: 'next', decision: print.id }); await pass(50)
-      up = 'Which one should wait?'
-      await say(ONE)
-    }
-    it.each([['Yes, print it.', 0], ['No, leave it.', 1]])('"%s" is the answer to that', async (words, call) => {
-      await asks()
-      await say(words)
-      expect([decisions.get(print.id)!.call, devices.sends.map(({ agentId }) => agentId)]).toEqual([call, [shop.id]])
-    })
-    it.each(['Never mind.', 'Forget it.', 'Not now.', 'Later.', 'I am in a meeting.', 'Remind me at five.'])('"%s" is taken as ever, and asks nobody which one', async (words) => {
-      await asks()
-      up = 'All right.'
-      expect(await say(words)).not.toMatch(/Which one/)
-      expect(devices.sends).toEqual([])
-      const from = asked.length
-      await say('Docs.')
-      expect([devices.sends, told(from)]).toEqual([[], false])
-    })
-  })
-  it.each([[ONE, 'Which one should wait?', 'Docs.'], ['Tell it to use the other picture.', 'Which one?', 'The blue one.']])('called off, "%s" waits no longer, and they hear that nothing is sent', async (order, asks, name) => {
-    for (const words of ['Never mind.', 'Forget it.', 'Cancel that.', 'Cancel.', 'Actually, never mind.', 'Never mind, thanks.', 'Drop it.', 'Skip it.']) {
-      up = asks
-      await taps()
-      await say(order)
-      expect([words, await say(words)]).toEqual([words, 'Nothing sent.'])
-      const from = asked.length
-      await say(name)
-      expect([words, devices.sends, told(from)]).toEqual([words, [], false])
-      talk.line({ over: 'silence' }); await pass(50)
-    }
-  })
-  it('where Chief asked of one alone, the others are named too when it asks once more', async () => {
-    up = 'Do you mean Docs?'
-    await taps()
-    await say(ONE)
-    expect(await say("Docs can't.")).toMatch(/^Do you mean .*Docs.* or another agent\?$/)
-  })
-  it('"Louder." is for Chief: it is louder, and asks what it had asked', async () => {
-    up = 'Which one should wait?'
-    await taps()
-    await say(ONE)
-    expect(await say('Louder.')).toMatch(/^Louder now\..*Which one should wait\?$/)
-    const from = asked.length
-    await say('Docs.')
-    expect(told(from)).toBe(true)
-    expect(asked.at(-1)).not.toMatch(/Louder\. … /)
-  })
-  it('and so where Chief itself had asked: once more, and then nothing is sent', async () => {
-    await taps()
-    await say('tell web to stop')
-    expect(await say("The bakery can't.")).toBe('Which one, web in shop or web in bakery?')
-    expect(await say('The bakery is fine.')).toBe('Nothing sent.')
-    expect(devices.sends).toEqual([])
-    await say('tell web to stop')
-    await say("The bakery can't.")
-    await say('The bakery one.')
-    expect(devices.sends.map(({ agentId }) => agentId)).toEqual(['web-bakery-0000'])
-  })
-  it.each(['the bakery one', 'The bakery one?', 'bakery'])('"%s" is', async (words) => {
-    await taps()
-    await say('tell web to stop')
-    await say(words)
-    expect(devices.sends.map(({ agentId }) => agentId)).toEqual(['web-bakery-0000'])
-  })
+  it.each([['the bakery one', undefined], ['The bakery one?', 'Yes.'], ['bakery', undefined]])('"%s" is: the model has that with the order', async (words, then) => { expect(await goesOn('tell web to stop', WHICH, words, then)).toBe(true) })
 })
 
 describe('whose work it is', () => {

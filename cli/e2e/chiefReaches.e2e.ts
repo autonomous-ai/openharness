@@ -8,7 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, expect, it } from 'vitest'
 import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { Answer } from './harness/chiefRelay.js'
-import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
+import { BY_ITS_LEAD, ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 import { RealPro } from './harness/realPro.js'
 
@@ -24,15 +24,19 @@ const PHONE = matter('Phone prices', 'Put them up today?'), BUTTON = matter('But
 const decides = (look: Parameters<typeof asked>[0]): Answer => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }]
 
 /** Somebody at a desk, with three agents and a Pro. */
+/** What waits is gathered for twenty seconds, and then he waits for a pause of theirs, for two minutes in all at most. */
+const BEGINS_MS = 140_000
 class Desk {
   private readonly from = Date.now()
   private readonly log: string[] = []
   /** How far the computer's clock was moved on. */
   private moved = 0
-  private onLive = false
+  private isAside = false
   site = ''
   shop = ''
   lamp = ''
+  /** The one that they type to themselves: it asks nothing. */
+  own = ''
   private constructor(readonly world: ChiefWorld, readonly mind: StoryMind, readonly pro: RealPro) {}
 
   static async start(): Promise<Desk> {
@@ -41,9 +45,11 @@ class Desk {
     world.relay.mind = mind.mind
     const desk = new Desk(world, mind, await RealPro.open(world))
     try {
-      ;[desk.site, desk.shop, desk.lamp] = [await world.agent('site'), await world.agent('shop'), await world.agent('lamp')]
+      ;[desk.site, desk.shop, desk.lamp, desk.own] = [await world.agent('site'), await world.agent('shop'), await world.agent('lamp'), await world.agent('notes')]
       await desk.pro.plug()
       await until('the light', () => desk.pro.screen.page === 'chief' || null, 60_000, 50)
+      // They are there: they type to an agent that has no question for them.
+      world.desk.window.send('message', { agentId: desk.own, content: 'Good morning.' })
     } catch (error) {
       await desk.close()
       throw error
@@ -64,14 +70,14 @@ class Desk {
   async worksOn(minutes: number, what: string): Promise<void> {
     this.note(`-- ${what}`)
     for (let at = 0; at < minutes * 60; at += STEP_S) {
-      if (at % 300 === 0) this.world.desk.window.send('message', { agentId: this.lamp, content: 'Go on.' })
+      if (at % 300 === 0) this.world.desk.window.send('message', { agentId: this.own, content: 'Go on.' })
       this.world.later(STEP_S * 1_000)
       this.moved += STEP_S * 1_000
       await sleep(250)
     }
   }
-  /** A finger that moves to the next screen, or back: somebody is there. */
-  touches(what: string): void { this.note(what); this.pro.swipe(this.onLive ? 'right' : 'left'); this.onLive = !this.onLive }
+  /** A finger that moves to DECISIONS, or back: somebody is there. On LIVE they are with their agents, and Chief would begin nothing. */
+  touches(what: string): void { this.note(what); this.pro.swipe(this.isAside ? 'left' : 'right'); this.isAside = !this.isAside }
 
   private get isOpen(): boolean { return this.pro.screen.mic && !this.pro.screen.note }
   get heard(): string[] { return this.pro.heard.filter(({ ok }) => ok).map(({ text }) => text) }
@@ -80,9 +86,9 @@ class Desk {
 
   /** The agent ends its turn with that question. */
   async asks(agent: string, of: Matter): Promise<void> { await (await this.works(agent))(of) }
-  /** They give it something to do, and are gone by the time it asks. */
+  /** Another agent gave it something to do: of the one that they type to he begins nothing. */
   async works(agent: string): Promise<(of: Matter) => Promise<void>> {
-    const says = await this.world.works(agent)
+    const says = await this.world.works(agent, undefined, BY_ITS_LEAD)
     return async ({ words }) => { await says(words); this.note(`an agent asks: “${words}”`) }
   }
   /** He begins, within [ms], and listens as soon as he has said it. */
@@ -113,7 +119,12 @@ class Desk {
     return clip.text
   }
   /** Nobody says anything, and the talk is over by itself. */
-  async rests(): Promise<void> { await until('the talk to be over', () => !this.pro.screen.talk || null, 45_000, 50); this.note('the talk is over') }
+  async rests(): Promise<void> {
+    await until('the talk to be over', () => !this.pro.screen.talk || null, 45_000, 50)
+    // Chief knows that too, before the clock is moved on.
+    await sleep(1_500)
+    this.note('the talk is over')
+  }
   /** Nothing is heard for so long. */
   async isStill(seconds: number): Promise<void> {
     const n = this.pro.heard.length
@@ -142,12 +153,12 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
     }
   }, 420_000)
 
-  story('to somebody who sits there while the Pro rests: twenty seconds after an agent asked, and never again once it is answered', async (desk) => {
+  story('to somebody who sits there while the Pro rests: twenty seconds after an agent asked, in a pause of theirs that is a minute at most, and never again once it is answered', async (desk) => {
     await desk.asks(desk.site, PHONE)
     const { text, afterMs } = await desk.reachesAsTheyLeave(PHONE)
     expect(text).toMatch(/phone prices/i)
     expect(afterMs).toBeGreaterThan(18_000)
-    expect(afterMs).toBeLessThan(25_000)
+    expect(afterMs).toBeLessThan(65_000)
     await desk.settles(text, PHONE, 'Yes, put them up.')
     await desk.rests()
     desk.later(11, 'eleven minutes later')
@@ -220,7 +231,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
     expect(desk.heard.slice(n)).toEqual([])
     desk.note('nothing in all that time')
     await desk.worksOn(6, 'and six more')
-    const { text } = await desk.reaches(30_000, n)
+    const { text } = await desk.reaches(BEGINS_MS, n)
     expect(text).toMatch(/phone prices/i)
     await desk.settles(text, PHONE, 'Yes, put them up.')
   })
@@ -237,7 +248,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
       desk.touches('they touch the Pro')
       await desk.isStill(20)
       desk.later(late - early, `${late} minutes after it`)
-      const { text } = await desk.reaches(80_000)
+      const { text } = await desk.reaches(BEGINS_MS)
       expect(text).toMatch(/phone prices/i)
       await desk.settles(text, PHONE, 'Yes, put them up.')
     })

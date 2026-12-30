@@ -17,10 +17,11 @@ import { outweighs } from '../../src/chief/brain/decisions.js'
 import { chiefFolder } from '../../src/chief/folder.js'
 import { Book } from '../../src/chief/shared/book.js'
 import { stepsFolder } from '../../src/chief/watch/store.js'
-import type { Decision } from '../../src/chief/types.js'
+import type { Decision, Mode } from '../../src/chief/types.js'
 import { tellDevices } from '../../src/devices/listenerClient.js'
 import { ChiefPro, MACS } from './chiefPro.js'
 import { ChiefRelay } from './chiefRelay.js'
+import { ChiefTrainer } from './chiefTrainer.js'
 import { LocalClient, type Frame } from './client.js'
 import { CLI_ROOT, until, type DaemonOptions, type IsolatedDaemon } from './daemon.js'
 import { FakeBackend } from './fakeBackend.js'
@@ -42,6 +43,10 @@ const person = (letter: string, name: string) => ({
 })
 const MACHINE = person('a', 'kim'), COLLEAGUE = person('d', 'dee')
 
+/** `CHIEF_MODE=advice`: the stories that say nothing of it go in that one, with a model of the person's own that would say yes to everything. What they
+ *  hear is more than those stories expect; what is sent has to be the same. */
+const MODE = process.env.CHIEF_MODE as Mode | undefined
+
 export interface WorldOptions {
   /** A second computer of the person's, paired with the first: a Pro may be plugged into either. */
   second?: boolean
@@ -54,17 +59,25 @@ export interface WorldOptions {
   build?: string
   /** Run before the computer's daemon first starts: what its home holds already. */
   before?(daemon: IsolatedDaemon): Promise<void> | void
-  /** Nobody has ever spoken with Chief here: its folder is empty, and it says first who it is. */
+  /** Nobody has ever spoken with Chief here: it says first who it is. */
   isNew?: true
+  /** The Pro they have, where it is not the newest. */
+  pro?: Omit<Parameters<typeof ChiefPro.open>[0], 'backend'>
+  /** How Chief goes about what waits (chief/decide/mode.ts). Left out, with the question alone, as most stories are about something else; `null`: as it is
+   *  where nobody ever chose. */
+  mode?: Mode | null
   /** Others were heard here this week: what is private is only offered (brain/private.ts). */
   isOfMany?: true
 }
 
-/** They spoke with Chief two days ago. */
-function knowsChief({ daemon, machineId }: { daemon: IsolatedDaemon; machineId: string }): void {
+/** What is there of Chief already: they spoke with it two days ago, and said how it goes about what waits. */
+function knowsChief({ daemon, machineId }: { daemon: IsolatedDaemon; machineId: string }, { isNew, mode = MODE ?? 'ask' }: WorldOptions): void {
+  if (isNew && mode === null) return
   const folder = chiefFolder(machineId, daemon.dataDir)!
   mkdirSync(folder, { recursive: true, mode: 0o700 })
-  new Book(folder).write('talk', { t: new Date(Date.now() - 48 * 60 * 60_000).toISOString(), heard: 'bye', said: 'Bye.' })
+  const book = new Book(folder)
+  if (mode !== null) book.write('settings', { mode })
+  if (!isNew) book.write('talk', { t: new Date(Date.now() - 48 * 60 * 60_000).toISOString(), heard: 'bye', said: 'Bye.' })
 }
 
 /** Somebody else was heard beside this Pro two days ago. */
@@ -95,8 +108,14 @@ async function signIn(backend: FakeBackend, who: typeof MACHINE, env: DaemonOpti
   return daemon
 }
 
+/** What stands over a word of another agent's. */
+export const BY_ITS_LEAD = '[from lead · Claude Code · kim-mac, the harness that started you. It reads your answer itself.]\n\n'
+
 /** One of the person's computers. [dials]: the list of what is on its cable, in the person's hand. */
 export interface Desk { readonly daemon: IsolatedDaemon; readonly machineId: string; window: LocalClient; readonly dials: string }
+
+/** What a tap on a row says of [spoken]: the question alone, with the row's name before it where that names nothing. The rest is for who asks for more. */
+export const asTapped = (spoken: string): RegExp => new RegExp(`^(?:[^.?!:]+: )?${spoken.split(/(?<=[.!?]) /).at(-1)!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)
 
 export class ChiefWorld {
   private words = 0
@@ -114,6 +133,11 @@ export class ChiefWorld {
     const dials = ['dials.json', 'dials-second.json'].map((name) => join(folder, name))
     for (const list of dials) writeFileSync(list, '[]')
     const relay = await ChiefRelay.start()
+    if (MODE) {
+      relay.trainer = new ChiefTrainer(true)
+      // What a yes to the question takes, so that a bare yes is the same with its advice and without.
+      relay.trainer.picks = ({ options }) => ({ option: options.find((one) => /^(?:yes|có)\b/i.test(one)) ?? [...options].sort()[0]!, sure: 0.8 })
+    }
     const clock = join(folder, 'clock')
     writeFileSync(clock, '0')
     const [env, envB] = dials.map((list): Record<string, string> => ({
@@ -147,7 +171,7 @@ export class ChiefWorld {
         desks = [{ daemon, machineId: MACHINE.machineId }]
       }
       // Chief starts once a Pro is there.
-      if (!options.isNew) desks.forEach(knowsChief)
+      for (const desk of desks) knowsChief(desk, options)
       if (options.isOfMany) desks.forEach(heardOthers)
       // Its steps are kept, as for one who has watched it: what a story prints as it fails is read from them.
       for (const { daemon, machineId } of desks) mkdirSync(stepsFolder(chiefFolder(machineId, daemon.dataDir)!), { recursive: true, mode: 0o700 })
@@ -155,7 +179,7 @@ export class ChiefWorld {
       // As the owner's Pro is heard: while they speak, and not once all of it was uploaded. `CHIEF_FINAL_MS=300`: their last word is made
       // out as late as a real one is, by which the computer has begun on it and may have the microphone open again.
       backend.speechStream = { wordMs: 20, finalMs: Number(process.env.CHIEF_FINAL_MS ?? 20) }
-      pro = await ChiefPro.open()
+      pro = await ChiefPro.open({ ...options.pro, backend })
       return new ChiefWorld(backend, relay, pro, desk, second ?? null, folder, fleet)
     } catch (error) {
       await pro?.close()
@@ -185,7 +209,7 @@ export class ChiefWorld {
   }
   /** The person has another Pro. */
   async anotherPro(): Promise<ChiefPro> {
-    const pro = await ChiefPro.open({ mac: MACS.another })
+    const pro = await ChiefPro.open({ mac: MACS.another, backend: this.backend })
     this.more.push(pro)
     return pro
   }
@@ -230,11 +254,16 @@ export class ChiefWorld {
   async says(agentId: string, text: string, desk: Desk = this.desk): Promise<void> {
     await (await this.works(agentId, desk))(text)
   }
+  /** It goes on by itself, with no word of the person's: the agent it works for gave it something to do, and its turn ends with [text]. Chief begins with that by itself, and never
+   *  with what comes from the agent that they are typing to. */
+  async goesOn(agentId: string, text: string, desk: Desk = this.desk): Promise<void> {
+    await (await this.works(agentId, desk, BY_ITS_LEAD))(text)
+  }
   /** The person has the agent work, now, until it ends its turn with what the function is given: long after they left, it may be. */
-  async works(agentId: string, desk: Desk = this.desk): Promise<(text: string) => Promise<void>> {
+  async works(agentId: string, desk: Desk = this.desk, header = '', tells: (content: string) => unknown = (content) => desk.window.send('message', { agentId, content })): Promise<(text: string) => Promise<void>> {
     const gate = `says-${++this.words}`
     const since = desk.window.frames.length
-    desk.window.send('message', { agentId, content: `!until ${gate} 240` })
+    await tells(`${header}!until ${gate} 240`)
     await desk.window.waitFor(isTurn('turn_started', agentId), 45_000, `${agentId}'s turn`, since)
     return async (text) => {
       // Whole or not at all: the engine looks for it many times a second, and takes an empty one for no words.
@@ -289,7 +318,7 @@ export class ChiefWorld {
   }
   /** Every message the agent was given, `says`'s own aside. */
   allGiven(agentId: string, desk: Desk = this.desk): string[] {
-    return desk.window.frames.filter(isTurn('turn_started', agentId)).map((f) => String(f.payload?.userMessage)).filter((text) => !text.startsWith('!until says-'))
+    return desk.window.frames.filter(isTurn('turn_started', agentId)).map((f) => String(f.payload?.userMessage)).filter((text) => !/^(?:\[from lead [^\]]*\]\s*)?!until says-/.test(text))
   }
 
   /** Every message in the agent's own conversation, also what it took while no window was there to see it: Harness started again. */
@@ -303,7 +332,7 @@ export class ChiefWorld {
   tell(words: string, pro = this.pro, gain = 1): string {
     this.backend.speech = words
     this.said = { at: Date.now(), heard: pro.heard.length }
-    return pro.speak(gain, words.replace(/\P{L}/gu, '').length)
+    return pro.speak(gain)
   }
   /** The light is held, and Chief says nothing of its own from here. It reaches Chief a moment later and ends the talk that is on: what is begun
    *  before that would be cut by it. */
@@ -312,6 +341,16 @@ export class ChiefWorld {
     pro.setQuiet(true)
     await until('quiet to reach Chief', () => words() > before || null, 10_000, 20)
     await new Promise((done) => setTimeout(done, 200))
+  }
+  /** They say it, and it goes: what cannot be taken back Chief reads back whole first, and it goes at their yes to that. What was read back, or ''. */
+  async decides(words: string, pro = this.pro): Promise<string> {
+    const since = pro.heard.length
+    this.tell(words, pro)
+    const { text } = await pro.says(since, 30_000)
+    if (!/\bshould I (?:ask|tell)\b[^?]*\?$/i.test(text)) return ''
+    await until('it to listen', () => pro.isListening || null, 15_000, 20)
+    this.tell('Yes.', pro)
+    return text
   }
   private said = { at: 0, heard: 0 }
   /** Nothing more is to come to what they said last. The light alone does not tell: before a last word that is made out late it listens
@@ -337,7 +376,9 @@ export class ChiefWorld {
    *  slept, and opens its cables anew, and what is touched meanwhile it never hears of. Once Chief begins they listen: a touch would end
    *  its talk. */
   async back(ms: number): Promise<void> {
+    const readies = (): number => this.pro.dial.messages.filter(({ t }) => t === 'chief.ready').length, before = readies()
     this.later(ms)
+    await until('its cable to be open again', () => readies() > before || null, 16_000, 100).catch(() => {})
     for (const screen of ['live', 'light', 'decisions', 'light'] as const) {
       if (this.pro.talk) return
       this.pro.passes(60_000)
@@ -388,9 +429,9 @@ export class ChiefWorld {
   /** What Chief did last on [desk] and why, as whoever watches it reads that: a line for each step that code had a say in. */
   why(last = 14, desk = this.desk): string {
     try {
-      const steps = new Map<string, { title?: string; code?: string[] }>()
+      const steps = new Map<string, { title?: string; code?: string[]; t?: string; at?: string }>()
       for (const { path, text } of this.files(desk)) if (/\/steps\/[^/]*\.jsonl$/.test(path)) for (const line of text.split('\n')) if (line) { const step = JSON.parse(line); steps.set(step.id, { ...steps.get(step.id), ...step }) }
-      return [...steps.values()].filter(({ code }) => code?.length).slice(-last).map(({ title, code }) => `${title}\n${code!.map((line) => `    ${line}`).join('\n')}`).join('\n')
+      return [...steps.values()].filter(({ title, code }) => code?.length || /^(?:They said|Heard)/.test(title ?? '')).slice(-last).map(({ title, code = [], t, at }) => [`${(t ?? at ?? '').slice(14, 23)} ${title}`, ...code.map((line) => `    ${line}`)].join('\n')).join('\n')
     } catch (error) { return `not known: ${(error as Error).message}` }
   }
 

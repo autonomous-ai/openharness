@@ -180,11 +180,12 @@ const pod_agent_t *pod_model_find(const pod_model_t *m, const char *id) {
 
 // Remove the agents flagged in drop[], compacting the roster and the tabs' indices.
 static bool remove_agents(pod_model_t *m, const bool drop[]) {
-    int map[POD_AGENTS_MAX], out = 0;
+    int16_t map[POD_AGENTS_MAX];
+    int out = 0;
     bool dropped = false;
     for (int i = 0; i < m->agent_count; i++) {
         if (!drop[i]) {
-            map[i] = out;
+            map[i] = (int16_t)out;
             if (out != i) m->agents[out] = m->agents[i];
             out++;
         } else {
@@ -198,8 +199,8 @@ static bool remove_agents(pod_model_t *m, const bool drop[]) {
     // the tabs hold roster indices: follow the compaction
     for (int t = 0; t < m->tab_count; t++)
         for (int k = 0; k < POD_PANES_MAX; k++) {
-            int8_t v = m->tabs[t].agent[k];
-            if (v >= 0) m->tabs[t].agent[k] = (int8_t)map[v];
+            const int v = m->tabs[t].agent[k];
+            if (v >= 0) m->tabs[t].agent[k] = map[v];
         }
     m->revision++;
     return true;
@@ -227,7 +228,7 @@ bool pod_model_tab_names(const pod_model_t *m, int tab, const char *id) {
     return false;
 }
 
-// The cap's ranking of a library-only agent: member of a tab, then working or asking, then most recent.
+// The cap's ranking of a library-only agent: member of a tab or of another app, then working or asking, then most recent.
 typedef struct { bool member, busy; int32_t age; } rank_t;
 static int32_t age_key(int32_t a) { return a < 0 ? INT32_MAX : a; }
 static bool rank_worse(rank_t a, rank_t b) {   // a ranks below b
@@ -237,7 +238,8 @@ static bool rank_worse(rank_t a, rank_t b) {   // a ranks below b
 }
 static rank_t rank_of(const pod_model_t *m, const pod_agent_t *a) {
     pod_state_t st = pod_model_eff(m, a);
-    return (rank_t){is_member(m, a->id), st == POD_WORKING || st == POD_ASKING, a->age_s};
+    const bool other = a->host[0] && strcmp(a->host, "harness");
+    return (rank_t){other || is_member(m, a->id), st == POD_WORKING || st == POD_ASKING, a->age_s};
 }
 
 // A free slot for a new agent, or -1. When full it evicts the lowest-ranked library-only agent if the newcomer
@@ -429,14 +431,14 @@ static void push_step(pod_agent_t *a, const char *old, uint32_t now_ms) {
 
 static void set_state(pod_model_t *m, pod_agent_t *a, pod_state_t s, uint32_t now_ms);
 
-void pod_model_library_row(pod_model_t *m, const char *id, const char *name, const char *engine, const char *machine,
-                           const char *status, int32_t age_s, uint32_t now_ms) {
+void pod_model_library_app_row(pod_model_t *m, const char *id, const char *name, const char *engine, const char *machine,
+                               const char *status, int32_t age_s, const char *app, uint8_t caps, uint32_t now_ms) {
     if (!id || !*id) return;
     pod_model_clock(m, now_ms);
     pod_state_t st = state_of_status(status ? status : "idle");
     int i = find_idx(m, id);
     if (i < 0) {
-        rank_t r = {is_member(m, id), st == POD_WORKING || st == POD_ASKING, age_s};
+        rank_t r = {(app && *app) || is_member(m, id), st == POD_WORKING || st == POD_ASKING, age_s};
         if (make_room(m, &r) < 0) return;
         i = m->agent_count++;
         memset(&m->agents[i], 0, sizeof m->agents[i]);
@@ -450,6 +452,7 @@ void pod_model_library_row(pod_model_t *m, const char *id, const char *name, con
     if (!tab_owned || !a->name[0]) copy_str(a->name, sizeof a->name, name);
     if (!tab_owned || !a->engine[0]) copy_str(a->engine, sizeof a->engine, engine);
     if (!tab_owned || !a->machine[0]) copy_str(a->machine, sizeof a->machine, machine);
+    if (!tab_owned && app) pod_model_agent_app(m, id, app, caps);
     a->src |= POD_SRC_LIBRARY;
     a->lib_seen = true;
     a->age_s = age_s;
@@ -567,7 +570,7 @@ void pod_model_swarms_meta(pod_model_t *m, const cable_swarm_t *items, const cha
             t->members_known = true;
             t->count = (uint8_t)ids;
             for (int k = 0; k < ids; k++) {
-                t->agent[k] = (int8_t)find_idx(m, agent_ids[i][k]);
+                t->agent[k] = (int16_t)find_idx(m, agent_ids[i][k]);
                 t->member_hash[k] = id_hash(agent_ids[i][k]);
             }
         } else {
@@ -583,7 +586,7 @@ void pod_model_swarms_meta(pod_model_t *m, const cable_swarm_t *items, const cha
             for (int k = 0; k < POD_PANES_MAX; k++) { t->agent[k] = -1; t->member_hash[k] = 0; }
             for (int k = 0; k < tile_count; k++) {
                 t->rect[k] = (pod_rect_t){tiles[k].x1, tiles[k].y1, tiles[k].x2, tiles[k].y2};
-                t->agent[k] = (int8_t)find_idx(m, tiles[k].agent_id);
+                t->agent[k] = (int16_t)find_idx(m, tiles[k].agent_id);
                 if (tiles[k].agent_id[0]) t->member_hash[k] = id_hash(tiles[k].agent_id);
             }
             int slot = tile_count;
@@ -1167,6 +1170,55 @@ int pod_home_keys(const pod_model_t *m)
 }
 
 // Take a snapshot on entry or a new prompt. Agent activity alone never shuffles the keys.
+bool pod_on_line(const pod_model_t *m, const char *id) { return m->chief.talk && m->chief.line[0] && !strcmp(m->chief.line, id); }
+
+bool pod_has_tile(const pod_model_t *m, const char *id)
+{
+    const pod_agent_t *a = pod_model_find(m, id);
+    return a && pod_home_key(m, a);
+}
+
+bool pod_talks_on(const pod_model_t *m, const char *id)
+{
+    const struct pod_chief *c = &m->chief;
+    return (pod_on_line(m, id) && !c->thinking) || (c->recording && !c->sending && c->direct[0] && !strcmp(c->direct, id));
+}
+
+bool pod_is_awaited(const pod_model_t *m, const char *id) { return pod_on_line(m, id) && m->chief.fresh && m->chief.thinking; }
+
+bool pod_has_news(const pod_model_t *m, const char *id)
+{
+    for (int i = 0; i < m->news_count; i++) if (!strcmp(m->news[i], id)) return true;
+    return false;
+}
+
+bool pod_model_news(pod_model_t *m, const char *const ids[], int n)
+{
+    static EXT_RAM_BSS_ATTR char was[POD_NEWS_MAX][ID_MAX];   // under the app's lock, as the model is
+    const int had = m->news_count;
+    memcpy(was, m->news, sizeof was);
+    int count = 0;
+    bool fresh = false;
+    for (int old = 0; old < 2; old++) {   // those that were none before, then the others in their order
+        for (int i = 0; i < (old ? had : n); i++) {
+            const char *id = old ? was[i] : ids[i];
+            bool stays = false;
+            for (int k = 0; k < (old ? n : had) && !stays; k++) stays = !strcmp(old ? ids[k] : was[k], id);
+            if (stays != old || count == POD_NEWS_MAX) continue;
+            pod_copy_str(m->news[count++], ID_MAX, id);
+            fresh |= !old;
+        }
+    }
+    m->news_count = (uint8_t)count;
+    m->revision++;
+    return fresh;
+}
+
+bool pod_is_green(const pod_model_t *m, const pod_agent_t *a)
+{
+    return m->chief.ready && m->chief.lines ? pod_has_news(m, a->id) : pod_home_request(m, a) || pod_model_eff(m, a) == POD_ASKING;
+}
+
 void pod_live_arrange(pod_model_t *m)
 {
     unsigned pos = 0;
@@ -1187,6 +1239,32 @@ void pod_live_arrange(pod_model_t *m)
             if (group == 0 && state != POD_ASKING && !pod_home_request(m, a)) continue;
             if (group == 1 && state != POD_WORKING) continue;
             a->live_order = ++pos;
+        }
+    }
+    if (!m->chief.lines) return;
+    // Where a tile is a line nothing moves while they are on Live, so what is for them stands in front from here on: what is new, the newest first, then who asks.
+    uint8_t was[POD_AGENTS_MAX];
+    const unsigned all = pos;
+    pos = 0;
+    for (int i = 0; i < m->agent_count; i++) {
+        was[i] = m->agents[i].live_order;
+        m->agents[i].live_question = false;
+    }
+    for (int k = 0; k < m->news_count; k++) {
+        for (int i = 0; i < m->agent_count; i++) {
+            if (!was[i] || strcmp(m->agents[i].id, m->news[k])) continue;
+            m->agents[i].live_order = ++pos;
+            was[i] = 0;
+        }
+    }
+    for (int asks = 1; asks >= 0; asks--) {
+        for (unsigned at = 1; at <= all; at++) {
+            for (int i = 0; i < m->agent_count; i++) {
+                const pod_agent_t *a = &m->agents[i];
+                if (was[i] != at || (pod_model_eff(m, a) == POD_ASKING || pod_home_request(m, a)) != asks) continue;
+                m->agents[i].live_order = ++pos;
+                was[i] = 0;
+            }
         }
     }
 }

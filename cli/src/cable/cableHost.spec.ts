@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import { CIRCLE_OTA_KEY, PRO_OTA_KEY } from './fwPush.js'
 import { hour24, localOffsetMin } from './dialClock.js'
-import { DaemonCableHost, HARNESS_OPEN_WAIT_MS, cableEventFor, cableQuestionFor, cableStepFor, type CableHostWiring, type RingScope } from './cableHost.js'
+import { DaemonCableHost, HARNESS_OPEN_WAIT_MS, OUTSIDE_MAX, cableEventFor, cableQuestionFor, cableStepFor, type CableHostWiring, type RingScope } from './cableHost.js'
 import { FleetError, type FleetMachine, type MachineFleet } from './machineFleet.js'
 import type { FleetRouting } from '../services/fleet.js'
 import { ServiceUnavailableError } from '../core/serviceHost.js'
@@ -536,28 +536,43 @@ describe('DaemonCableHost.voiceTerms', () => {
     return host
   }
 
-  it('to Chief: what waits, with the options of what they talk about, whom they talk about, the tab in front, the computers, and the other options last', () => {
+  it('to Chief: what is said for many, the question they talk about with its options, whom they wrote to last, what else waits, the tab in front, the computers, and the other options last', () => {
     const waits: ChiefRow[] = [{ id: 'd2', topic: 'The label', agent: 'Porch', options: ['Keep the label', 'Drop it'] }, { id: 'd1', topic: 'Phone prices', agent: 'desk plants', options: ['Take them', 'The small one'] }, { id: 'd3', topic: 'A key', agent: 'Porch' }]
     expect(hostWith({ waits, order: ['h4', 'h2'] }).voiceTerms(CHIEF)).toEqual(
-      ['The label', 'Porch', 'Keep the label', 'Phone prices', 'desk plants', 'A key', 'Garden image', 'shop checkout fix', 'login', 'Shop', 'MacbookPro', 'The small one'])
-    expect(hostWith({ waits: [], order: [] }).voiceTerms(CHIEF)).toEqual(['shop checkout fix', 'login', 'Shop', 'MacbookPro'])
+      ['Shop', 'Plants', 'The label', 'Porch', 'Keep the label', 'Garden image', 'Desk plants', 'shop checkout fix', 'login', 'Phone prices', 'A key', 'MacbookPro', 'The small one'])
+    expect(hostWith({ waits: [], order: [] }).voiceTerms(CHIEF)).toEqual(['Shop', 'Plants', 'shop checkout fix', 'login', 'MacbookPro'])
   })
 
   // Somebody's first hour: thirty agents, and twenty of them have asked something.
   it('to Chief with twenty that wait, those they talk with are among them all the same', () => {
     const waits: ChiefRow[] = Array.from({ length: 20 }, (_, i) => ({ id: `d${i}`, topic: `Topic ${'abcdefghijklmnopqrst'[i]}a`, agent: `Agent ${'abcdefghijklmnopqrst'[i]}b`, options: ['Yes', `Way ${'abcdefghijklmnopqrst'[i]}c`] }))
     const terms = hostWith({ waits, order: ['h4', 'h2'] }).voiceTerms(CHIEF)
-    expect(terms.slice(0, 3)).toEqual(['Topic aa', 'Agent ab', 'Way ac'])
-    expect(terms.slice(17, 23)).toEqual(['Garden image', 'Desk plants', 'shop checkout fix', 'login', 'Shop', 'MacbookPro'])
-    expect(terms.slice(45)).toEqual(['Topic ta', 'Agent tb', 'Way bc', 'Way cc', 'Way dc'])
+    expect(terms.slice(0, 9)).toEqual(['Shop', 'Plants', 'Topic aa', 'Agent ab', 'Way ac', 'Garden image', 'Desk plants', 'shop checkout fix', 'login'])
+    expect(terms.slice(21, 26)).toEqual(['Topic ha', 'Agent hb', 'MacbookPro', 'Topic ia', 'Agent ib'])
+    expect(terms).toHaveLength(50)
+  })
+
+  // They were asked about one agent, turned to another by its project's name, and seven times nobody understood whom they meant (2026-12-30).
+  it('to Chief with a question before them, the name of a project that ten agents have in theirs stands before it, and whom they wrote to today right behind', () => {
+    const parts = ['Night Shift // PM', 'Night Shift // Builder 1', 'Night Shift // Builder 2', 'Day // PM', 'Day // Reviewer'], ids = Array.from({ length: 125 }, (_, i) => `a${i}`)
+    const nameOf = (i: number): string => i < 5 ? `gateUS // ${parts[i]}` : i < 25 ? `Harbor ${'abcdefghijklmnopqrst'[i - 5]}q map` : `Agent ${'bcdfghjklm'[i % 10]}${'aeiou'[Math.floor(i / 10) % 5]}${'nprst'[Math.floor(i / 50)]}`
+    const listed = ids.map((agentId, i) => ({ agentId, engine: 'claude', active: true, terminalAvailable: true, registeredAt: 1, cwd: `/Users/kim/work/${i < 5 ? 'gateUS' : agentId}` }))
+    const waits: ChiefRow[] = Array.from({ length: 20 }, (_, i) => ({ id: `d${i}`, topic: `Topic ${'abcdefghijklmnopqrst'[i]}a`, agent: `Harbor ${'abcdefghijklmnopqrst'[i]}q map`, options: ['Yes', `Way ${'abcdefghijklmnopqrst'[i]}c`] }))
+    const host = new DaemonCableHost(wiring({ sessions: () => listed as unknown as RegisteredSession[], displayName: ({ agentId }) => nameOf(Number(agentId.slice(1))), chief: { waits, order: ['a0', 'a3', 'a30', 'a1'] } as unknown as ChiefDesk }))
+    host.setSwarms({ active: 't2', swarms: [{ id: 't1', name: 'gateUS', agentIds: ids.slice(0, 5), panes: 5 }, { id: 't2', name: 'Harbor maps', agentIds: ids.slice(5, 25), panes: 20 }], tiles: [] })
+    const terms = host.voiceTerms(CHIEF)
+    expect(terms.slice(0, 6)).toEqual(['Harbor maps', 'gateUS', 'Night Shift', 'PM', 'Day', 'Builder'])
+    const at = terms.indexOf('Topic aa')
+    expect(terms.slice(at, at + 7)).toEqual(['Topic aa', 'Harbor aq map', 'Way ac', 'gateUS Night Shift PM', 'gateUS Day PM', 'Agent bon', 'Shift Builder 1'])
+    expect([at < 20, terms.length]).toEqual([true, 50])
   })
 
   it('to an agent its own name and its tab\'s, and to whomever the words turn out to be for, the tab in front', () => {
     const host = hostWith()
-    expect(host.voiceTerms('h2')).toEqual(['Desk plants', 'Plants'])
-    expect(host.voiceTerms('h3')).toEqual(['login', 'shop checkout fix', 'Shop'])
-    expect(host.voiceTerms('h4')).toEqual(['Garden image'])
-    expect(host.voiceTerms()).toEqual(['shop checkout fix', 'login', 'Shop'])
+    expect(host.voiceTerms('h2')).toEqual(['Plants', 'Shop', 'Desk plants'])
+    expect(host.voiceTerms('h3')).toEqual(['Shop', 'Plants', 'login', 'shop checkout fix'])
+    expect(host.voiceTerms('h4')).toEqual(['Shop', 'Plants', 'Garden image'])
+    expect(host.voiceTerms()).toEqual(['Shop', 'Plants', 'shop checkout fix', 'login'])
     host.setSwarms(null)
     expect(host.voiceTerms()).toEqual([])
     expect(host.voiceTerms('h2')).toEqual(['Desk plants'])
@@ -3317,6 +3332,87 @@ describe('the dial that shows one app at a time', () => {
     const host = setup(others.map((app) => agent(`a-${app}`, app)), { sessions })
     onTab(host, ['h1'])
     expect((await host.listAgentSnapshot({ apps: true, withHarness: true })).apps?.apps.map((a) => a.id)).toEqual(['harness', ...others.slice(0, 15)])
+  })
+
+  // The line at the top of LIVE: All, then a word for each app they have agents in, and a tap there asks the computer nothing.
+  describe('for a Pro that holds every agent of every app (`everyApp`)', () => {
+    const line = async (host: DaemonCableHost) => (await host.listAgentSnapshot({ everyApp: true })).apps!.apps.map(({ name, count }) => `${name} ${count}`)
+
+    it('the line is Tim and then each app as it came, by its name, each agent counted once: one in tmux in Ghostty is Ghostty\'s', async () => {
+      const agents = [...five(), agent('t1', 'ghostty', { nest: 'tmux' }), agent('t2', 'terminal', { nest: 'tmux' }), agent('c1', 'codex', { resting: true })]
+      const host = setup(agents, { sessions })
+      const all = ['Tim 2', 'Ghostty 4', 'VS Code 2', 'tmux 1', 'Codex 1']
+      expect(await line(host)).toEqual(all)
+      // The same with a window, whatever its tab holds, and whatever app is in front: nothing of the round dial's page is asked or turned.
+      onTab(host, ['h2'])
+      expect(await line(host)).toEqual(all)
+      expect((await host.listAgentSnapshot({ everyApp: true })).agents.map(({ id }) => id)).toEqual(['h2'])
+      // Another gets its first agent: it comes in at its place, and no other moves.
+      agents.unshift(agent('o1', 'orca'))
+      expect(await line(host)).toEqual([...all, 'Orca 1'])
+      // One whose last agent goes is out of it.
+      agents.splice(agents.findIndex(({ id }) => id === 'c1'), 1)
+      expect(await line(host)).toEqual(['Tim 2', 'Ghostty 4', 'VS Code 2', 'tmux 1', 'Orca 1'])
+    })
+
+    it('with one app alone there is nothing to filter, and none is named', async () => {
+      expect(await line(setup([], { sessions }))).toEqual([])
+      expect(await line(setup([agent('g1', 'ghostty')]))).toEqual([])
+      expect(await line(setup([agent('g1', 'ghostty')], { sessions }))).toEqual(['Tim 2', 'Ghostty 1'])
+      expect(await line(setup([]))).toEqual([])
+    })
+
+    it('it is told again as somebody comes or goes, also one for another, and not as they work', async () => {
+      const agents = five(), host = setup(agents, { sessions })
+      const said = async () => JSON.stringify((await host.listAgentSnapshot({ everyApp: true })).apps)
+      const before = await said()
+      agents[0] = agent('g1', 'ghostty', { state: 'working', lastActivityAt: 9 })
+      expect(await said()).toBe(before)
+      agents[0] = agent('g9', 'ghostty')
+      expect(await said()).not.toBe(before)
+    })
+
+    it('without a window a row says the same app as the library does, and not the terminal it is nested in', async () => {
+      const host = setup([agent('t1', 'ghostty', { nest: 'tmux', host: 'tmux' }), agent('v1', 'vscode')], { sessions })
+      const { agents, view } = await host.listAgentSnapshot({ everyApp: true })
+      expect([view, agents.map(({ id, host: app }) => [id, app])]).toEqual(['machine', [['h1', 'harness'], ['h2', 'harness'], ['t1', 'ghostty'], ['v1', 'vscode']]])
+    })
+
+    it('no more than the Pro keeps, Tim among them', async () => {
+      const others = APP_IDS.filter((app) => app !== 'harness')
+      const host = setup(others.map((app) => agent(`a-${app}`, app)), { sessions })
+      expect((await host.listAgentSnapshot({ everyApp: true })).apps!.apps.map(({ id }) => id)).toEqual(['harness', ...others.slice(0, 15)])
+    })
+
+    it('the library has all of them behind everybody of Tim\'s, each with its app, what it may be asked and how it stands', async () => {
+      const agents = [agent('g1', 'ghostty', { state: 'working', lastActivityAt: 7_000 }), agent('t1', 'ghostty', { nest: 'tmux', state: 'needs-you' }), agent('c1', 'claude', { name: 'A\u0007 long '.repeat(20), engine: 'claude', state: 'error', resting: true })]
+      const host = setup(agents, { sessions })
+      const tims = await host.playerLibrary()
+      expect(tims.map(({ id }) => id)).toEqual(['h1', 'h2'])
+      expect(await host.playerLibrary({ everyApp: true })).toEqual([...tims,
+        { id: 'g1', machineId: 'mine', name: 'g1', engine: 'claude', status: 'working', lastActivityAt: 7_000, app: 'ghostty', caps: 's' },
+        { id: 't1', machineId: 'mine', name: 't1', engine: 'claude', status: 'question', lastActivityAt: null, app: 'ghostty', caps: 's' },
+        { id: 'c1', machineId: 'mine', name: expect.stringMatching(/^A  long A  long .{40,}$/), engine: 'claude', status: 'failed', lastActivityAt: null, app: 'claude', caps: 's' }])
+      // As long as the Pro takes one: a longer one had cost the page that it is on.
+      expect((await host.playerLibrary({ everyApp: true })).every(({ name }) => Buffer.byteLength(name) <= 95)).toBe(true)
+    })
+
+    it('one that has moved into a pane of Tim\'s since, or runs in a shell of his, is Tim\'s and listed once', async () => {
+      const host = setup([agent('g1', 'ghostty', { sessionId: 's-h1' }), agent('g2', 'ghostty', { sessionId: 's-g2' }), agent('x1', 'harness')], { sessions })
+      expect(await line(host)).toEqual(['Tim 3', 'Ghostty 1'])
+      expect((await host.playerLibrary({ everyApp: true })).map(({ id, app }) => [id, app])).toEqual([['h1', undefined], ['h2', undefined], ['g2', 'ghostty'], ['x1', undefined]])
+    })
+
+    it('of very many the library has those that were at work last, in the order in which they are listed', async () => {
+      const host = setup(Array.from({ length: OUTSIDE_MAX + 6 }, (_, i) => agent(`o${i}`, 'orca', { lastActivityAt: i === 2 ? 0 : 1_000 + (i * 7) % 97 })))
+      const rows = await host.playerLibrary({ everyApp: true })
+      expect(rows).toHaveLength(OUTSIDE_MAX)
+      const at = rows.map(({ id }) => Number(id.slice(1)))
+      expect(at).toEqual([...at].sort((a, b) => a - b))
+      expect(at).not.toContain(2)
+      const least = Math.min(...rows.map(({ lastActivityAt }) => lastActivityAt!))
+      expect(Array.from({ length: OUTSIDE_MAX + 6 }, (_, i) => i).filter((i) => !at.includes(i) && i !== 2).every((i) => 1_000 + (i * 7) % 97 <= least)).toBe(true)
+    })
   })
 
   it('on the tab the list of apps switches no filter', async () => {

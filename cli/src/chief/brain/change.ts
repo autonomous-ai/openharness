@@ -136,6 +136,11 @@ const HALT = /^(?:(?:no|nope|nah|wait|oh|sorry|actually|not yet|à|ơ|không|kho
 /** So does this, where nothing was asked since: "never mind", right after "Sent to Van!", was met with silence, and Van went on with it. */
 const NEVER = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'no', 'stops'], 'you know what')}(?:never ?mind|forget (?:it|that|about (?:it|that))|bỏ đi|quên đi)(?: (?:it|that|then|please|now|nhé|đi))*$`, 'u')
 
+/** All of it only stops: "Wait, stop.", "Hold on.", "No, don't do that." What they had said a moment before, and Chief was still thinking about, goes nowhere then. */
+const ONLY_STOPS = /^(?:(?:no|nope|nah|wait|stop|oh|sorry|actually|please|chief|hold (?:on|off|it|that)|hang on|not (?:that|yet|now)|don t(?: do| send)?(?: (?:it|that))?|do not(?: do| send)?(?: (?:it|that))?|(?:leave|stop|scratch|cancel|forget) (?:it|that)|không|khoan|đã|nhầm|thôi|dừng(?: lại)?|đừng|ơi|em|à|ơ)(?: |$))+$/u
+const STOPS = /(?:^| )(?:no|nope|nah|wait|stop|hold|hang|not|don t|leave|scratch|cancel|forget|không|khoan|nhầm|thôi|dừng|đừng)(?= |$)/u
+export const onlyStops = (heard: string): boolean => { const words = plain(heard); return ONLY_STOPS.test(words) && STOPS.test(words) }
+
 /** They stop what has just been sent, whatever else is before them: "wait, no", "undo that". */
 export const halts = (heard: string): boolean => { const words = plain(heard); return BACK.test(words) || NEVER.test(words) || (HALT.test(words) && HALTS.test(words)) }
 

@@ -8,6 +8,7 @@
 #include "board_pins.h"
 #include "audio/audio_capture.h"
 #include "audio/pro_recorder.h"
+#include "sys/start_box.h"
 #include "driver/gpio.h"
 #include "esp_check.h"
 #include "esp_log.h"
@@ -104,6 +105,7 @@ void power_report(void)
     if (s_reported || !s_power[0]) return;
     s_reported = true;
     ESP_LOGI(TAG, "%s", s_power);
+    start_box_report();
 }
 
 bool power_supply(unsigned *vbus_mv, unsigned *vsys_mv, bool *limited)

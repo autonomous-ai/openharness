@@ -14,7 +14,8 @@
  * Eye's module (cable/eye/eye.ts); the Desktop, as the watch does, that the computer unlocked (`unlock`), which wakes a
  * Pro's glass, or locked (`lock`), which turns it off; Chief's process what it wrote for the person's other computers (`chiefWrote`), that
  * an answer is about to go (`chiefTake`), what a Harness Pro shows, says and sends for it (`chiefList`,
- * `chiefSay`, `chiefEnd`, `chiefKeys`, `chiefVolume`, `chiefSend`), and holds the stream it hears the person on (`chief`); and `harness
+ * `chiefSay`, `chiefThrough`, `chiefEnd`, `chiefKeys`, `chiefVolume`, `chiefSend`), what the person answered in old sessions (`chiefPast`), and
+ * holds the stream it hears the person on (`chief`); and `harness
  * chief forget` that all Chief keeps is to be deleted (`chiefForget`), answered once it is;
  * later device routes register a handler of their own beside these, each with its own body and rate limit.
  *
@@ -66,7 +67,8 @@ import { isQuotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { NOTICE_TAKE_MS } from '../cable/noticePosts.js'
 import { isAbout } from '../cable/chiefSend.js'
 import { isLevel } from '../cable/chiefVolume.js'
-import type { About, ChiefClip, ChiefLine, ChiefRow } from '../chief/types.js'
+import type { PastPage } from '../chief/decide/collect.js'
+import { type ChiefRead, MODES, type About, type ChiefClip, type ChiefLine, type ChiefRow, type Mode } from '../chief/types.js'
 import { addressOf, isKey, isModel, MINDS, type Chosen, type Mind } from '../chief/shared/ownModel.js'
 
 /** Connections at once for messages, beside every stream the handlers may hold open (`streamsAtMost`). Each type's rate
@@ -1200,37 +1202,47 @@ export const CHIEF_SAY_MS = 12_000
 export const CHIEF_SEND_MS = 45_000
 /** Forgetting: Chief's process ends (5 s at most), a gigabyte is deleted, and each other computer does the same (15 s). */
 export const CHIEF_FORGET_MS = 60_000
+/** A page of what they answered before: past how long it is waited for (chief/decide/pages.ts WAIT_MS, and one question more). */
+export const CHIEF_PAST_MS = 80_000
+export const CHIEF_PAST_LIMIT = 500
 /** The decisions a Pro holds, and the longest a topic or a name may come. */
 export const CHIEF_ROWS_MAX = 49
 export const CHIEF_ROW_TEXT_MAX = 200
 /** Of a decision's options, so many and so much of each: words to be heard by (cable/voiceTerms.ts). */
 export const CHIEF_OPTIONS_MAX = 8
 export const CHIEF_OPTION_MAX = 100
-/** Two texts and the options a row, six bytes a letter at most once escaped, and its id. */
-const CHIEF_LIST_MAX_BYTES = CHIEF_ROWS_MAX * (6 * (2 * CHIEF_ROW_TEXT_MAX + CHIEF_OPTIONS_MAX * CHIEF_OPTION_MAX) + 160)
+/** Two texts, the options and one of them again a row, six bytes a letter at most once escaped, and its id. */
+const CHIEF_LIST_MAX_BYTES = CHIEF_ROWS_MAX * (6 * (2 * CHIEF_ROW_TEXT_MAX + (CHIEF_OPTIONS_MAX + 1) * CHIEF_OPTION_MAX) + 160)
 /** On a connection. Chief's list changes a few times a minute; a decision several agents wait on goes to each at once. */
 export const CHIEF_MESSAGES_PER_SECOND = 10
 
 /** What the devices do for Chief (cable/chiefPro.ts, cable/chiefSend.ts). */
 export interface ChiefActs {
-  list(rows: ChiefRow[]): void
+  list(rows: ChiefRow[], mode?: Mode): void
   /** False: no Pro to say it now. Of what begins a talk that is known once it sounds. */
   say(clip: ChiefClip): boolean | Promise<boolean>
+  /** What Chief knows of what `perhaps` [id] told. */
+  through(id: string, read: ChiefRead): void
   /** [renews]: what was heard was for Chief, and is not answered. [answers]: the note that was. */
   end(renews: boolean, answers?: string): void
   /** The talk that is on is over, on every Pro. */
   over(): void
   keys(ids: string[]): void
+  /** The agents with news for them: their tiles on LIVE are green. */
+  news(ids: string[]): void
   /** How loud Chief speaks, after [level] when there is one. Undefined: no Pro. */
   volume(level?: number): number | undefined
-  /** [machine]: the computer that agent is on, where Chief knows it. [decision]: the one the person answered. */
-  send(words: { agentId: string; text: string; machine?: string; decision?: string; about?: About }): Promise<{ ok: true; held: boolean; asks?: true; id?: string } | { ok: false; reason: string; unknown?: true; id?: string }>
+  /** [machine]: the computer that agent is on, where Chief knows it. [decision]: the one the person answered. [rests]: Chief's own, only while
+   *  that agent rests. */
+  send(words: { agentId: string; text: string; machine?: string; decision?: string; about?: About; rests?: true }): Promise<{ ok: true; held: boolean; asks?: true; id?: string } | { ok: false; reason: string; unknown?: true; id?: string }>
   /** Chief wrote in its files. [to]: it has thought about everything until then. */
   wrote(to?: string): void
   /** Its model is refused, or answers again. */
   model(out: boolean): void
-  /** Whether the person's words for a decision may go from here, or they answered it at another computer. */
-  take(id: string): Promise<boolean>
+  /** Whether the person's words for a decision may go from here, or they answered it at another computer. [forThem]: Chief's own, in Auto. */
+  take(id: string, forThem?: true): Promise<boolean>
+  /** What they answered in old sessions on that computer, before a time or up to now. Null: it does not answer now, or still reads. */
+  past(machine: string, ask: { before?: string; limit: number }): Promise<PastPage | null>
   drop(id: string): Promise<boolean | undefined>
   forget(): Promise<{ ok: true; later: string[] } | { ok: false }>
   /** `harness chief model set|clear`: [mind] to the person's own model, or back to ours with null (chief/shared/ownModel.ts). */
@@ -1247,38 +1259,58 @@ const isRowText = (text: unknown, max = CHIEF_ROW_TEXT_MAX): text is string => t
 /** Seconds since 1970, as a Pro holds them. */
 const isSecond = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0 && value < 2 ** 32
 const isChiefRow = (row: unknown): row is ChiefRow => {
-  const { id, topic, agent, since, urgent, options, cover } = (row ?? {}) as Record<string, unknown>
+  const { id, topic, agent, since, urgent, options, pick, cover } = (row ?? {}) as Record<string, unknown>
   if (cover !== undefined && !isRowText(cover)) return false
   return isDecisionId(id) && isRowText(topic) && isRowText(agent) && (since === undefined || isSecond(since)) && (urgent === undefined || isRowText(urgent))
     && (options === undefined || (Array.isArray(options) && options.length <= CHIEF_OPTIONS_MAX && options.every((one) => isRowText(one, CHIEF_OPTION_MAX))))
+    && (pick === undefined || isRowText(pick, CHIEF_OPTION_MAX))
 }
 const isChiefText = (text: unknown): text is string => typeof text === 'string' && text.trim() !== '' && text.length <= CHIEF_TEXT_MAX
 
 /** Chief's messages, each checked and handed on as its fields alone. They keep nothing and log nothing: a clip and what is
  *  sent are words between the person and their agents. */
-export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefWrote' | 'chiefModel' | 'chiefTake' | 'chiefDrop' | 'chiefForget' | 'chiefOwnModel', ListenerHandler> {
+export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews' | 'chiefSay' | 'chiefThrough' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefWrote' | 'chiefModel' | 'chiefTake' | 'chiefPast' | 'chiefDrop' | 'chiefForget' | 'chiefOwnModel', ListenerHandler> {
   const perSecond = CHIEF_MESSAGES_PER_SECOND
+  const agents = (tell: (ids: string[]) => void): ListenerHandler => ({
+    maxBytes: CHIEF_KEYS_MAX_BYTES,
+    perSecond,
+    handle: ({ ids }) => {
+      if (!Array.isArray(ids) || ids.length > CHIEF_KEYS_MAX || !ids.every((id): id is string => isAgentId(id, PRO_AGENT_ID_BYTES - 1))) return REFUSED
+      tell([...new Set(ids)])
+    },
+  })
   return {
     chiefList: {
       maxBytes: CHIEF_LIST_MAX_BYTES,
       perSecond,
-      handle: ({ rows }) => {
-        if (!Array.isArray(rows) || rows.length > CHIEF_ROWS_MAX || !rows.every(isChiefRow)) return REFUSED
-        chief.list(rows.map(({ id, topic, agent, since, urgent, options, cover }) => ({ id, topic, agent, ...(since && { since }), ...(urgent && { urgent }), ...(options && { options }), ...(cover && { cover }) })))
+      handle: ({ rows, mode }) => {
+        if (!Array.isArray(rows) || rows.length > CHIEF_ROWS_MAX || !rows.every(isChiefRow) || (mode !== undefined && !MODES.includes(mode as Mode))) return REFUSED
+        chief.list(rows.map(({ id, topic, agent, since, urgent, options, pick, cover }) => ({ id, topic, agent, ...(since && { since }), ...(urgent && { urgent }), ...(options && { options }), ...(pick && { pick }), ...(cover && { cover }) })), mode as Mode | undefined)
       },
     },
     chiefSay: {
       maxBytes: CHIEF_TEXT_MAX_BYTES,
       perSecond,
       answerMs: CHIEF_SAY_MS,
-      handle: ({ id, text, answers, about, ends, more, quiet }) => {
+      handle: ({ id, text, answers, about, to, voice, ends, more, quiet }) => {
         // The last piece of a clip may have no text.
         if (typeof id !== 'number' || !Number.isInteger(id) || id < 1 || id > CHIEF_CLIP_ID_MAX || (text !== '' && !isChiefText(text))
           || (answers !== undefined && (typeof answers !== 'string' || answers === '')) || (about !== undefined && !isDecisionId(about))
+          || (to !== undefined && !isAgentId(to, PRO_AGENT_ID_BYTES - 1)) || (voice !== undefined && !(typeof voice === 'string' && /^[A-Za-z0-9]{1,64}$/.test(voice)))
           || (ends !== undefined && ends !== true) || (more !== undefined && more !== true) || (quiet !== undefined && (typeof quiet !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(quiet)))) return REFUSED
-        const taken = chief.say({ id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }) })
+        const taken = chief.say({ id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(to !== undefined && { to }), ...(voice !== undefined && { voice }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }) })
         const answer = (is: boolean) => is ? { ok: true } : NOT_NOW
         return typeof taken === 'boolean' ? answer(taken) : taken.then(answer)
+      },
+    },
+    chiefThrough: {
+      maxBytes: 256,
+      perSecond,
+      handle: ({ id, chance, ready, plain, room, aside, isTheirs }) => {
+        if (typeof id !== 'string' || id === '' || (chance !== undefined && !(typeof chance === 'number' && chance >= 0 && chance <= 1))
+          || [ready, plain, room].some((one) => one !== undefined && one !== true) || (chance === undefined && !ready && !room && aside === undefined)
+          || (aside === undefined ? isTheirs !== undefined : !Number.isInteger(aside) || typeof isTheirs !== 'boolean')) return REFUSED
+        chief.through(id, { ...(chance !== undefined && { chance }), ...(ready === true && { ready }), ...(plain === true && { plain }), ...(room === true && { room }), ...(typeof aside === 'number' && { aside: { n: aside, isTheirs: isTheirs === true } }) })
       },
     },
     chiefEnd: {
@@ -1290,22 +1322,16 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay'
         chief.end(renews === true, answers)
       },
     },
-    chiefKeys: {
-      maxBytes: CHIEF_KEYS_MAX_BYTES,
-      perSecond,
-      handle: ({ ids }) => {
-        if (!Array.isArray(ids) || ids.length > CHIEF_KEYS_MAX || !ids.every((id): id is string => isAgentId(id, PRO_AGENT_ID_BYTES - 1))) return REFUSED
-        chief.keys([...new Set(ids)])
-      },
-    },
+    chiefKeys: agents((ids) => chief.keys(ids)),
+    chiefNews: agents((ids) => chief.news(ids)),
     chiefVolume: { maxBytes: 64, perSecond, handle: ({ level }) => level === undefined || isLevel(level) ? { level: chief.volume(level) } : REFUSED },
     chiefSend: {
       maxBytes: CHIEF_SEND_MAX_BYTES,
       perSecond,
       answerMs: CHIEF_SEND_MS,
-      handle: ({ agentId, text, machine, decision, about }) => isAgentId(agentId, 128) && isChiefText(text) && (machine === undefined || isAgentId(machine, 128))
-        && (decision === undefined || isDecisionId(decision)) && (about === undefined || isAbout(about))
-        ? chief.send({ agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(about !== undefined && { about }) }) : REFUSED,
+      handle: ({ agentId, text, machine, decision, about, rests }) => isAgentId(agentId, 128) && isChiefText(text) && (machine === undefined || isAgentId(machine, 128))
+        && (decision === undefined || isDecisionId(decision)) && (about === undefined || isAbout(about)) && (rests === undefined || rests === true)
+        ? chief.send({ agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(about !== undefined && { about }), ...(rests && { rests }) }) : REFUSED,
     },
     chiefWrote: {
       maxBytes: 128,
@@ -1316,7 +1342,17 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay'
       },
     },
     chiefModel: { maxBytes: 64, perSecond, handle: ({ out }) => typeof out === 'boolean' ? chief.model(out) : REFUSED },
-    chiefTake: { maxBytes: 128, perSecond, handle: ({ id }) => isDecisionId(id) ? chief.take(id).then((ok) => ({ ok })) : REFUSED },
+    chiefTake: { maxBytes: 128, perSecond, handle: ({ id, forThem }) => isDecisionId(id) && (forThem === undefined || forThem === true) ? chief.take(id, forThem).then((ok) => ({ ok })) : REFUSED },
+    chiefPast: {
+      maxBytes: 512,
+      perSecond,
+      answerMs: CHIEF_PAST_MS,
+      handle: ({ machine, before, limit }) => {
+        if (!isAgentId(machine, 128) || (before !== undefined && !(typeof before === 'string' && CHIEF_TIME.test(before)))
+          || typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > CHIEF_PAST_LIMIT) return REFUSED
+        return chief.past(machine, { limit, ...(before !== undefined && { before }) }).then((page) => page ? { ...page } : NOT_NOW)
+      },
+    },
     chiefDrop: { maxBytes: 128, perSecond, handle: ({ id }) => isAgentId(id, 64) ? chief.drop(id).then((ok) => (ok === undefined ? {} : { ok })) : REFUSED },
     chiefForget: { maxBytes: 64, perSecond: 1, answerMs: CHIEF_FORGET_MS, handle: () => chief.forget() },
     // The key comes here and goes nowhere but the file: this line, like every other, logs no word of what it was given.

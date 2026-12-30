@@ -1,7 +1,7 @@
 /**
  * The third of Chief's minds. Think reads all that the agents write and keeps the notes, Talk speaks with the person, and this one thinks up what
- * nobody asked for: what has slipped through, and what is new and worth beginning. The owner had missed it: "observe, think of new ideas for the
- * team to do and discuss with you", and wanted "three different brains" on "the same shared data" (2026-12-30).
+ * nobody asked for: what has slipped through, and what is new and worth beginning. The owner had missed that, and
+ * decided on three minds that share one set of notes (2026-12-30).
  *
  * It is a Claude Code of its own, on a smarter model (model.ts), and is there for one round of thought alone, every two hours while they are about.
  * That model is paid for by the word and is not on our own servers. So it is given Think's notes, not the conversations, with every key masked, and

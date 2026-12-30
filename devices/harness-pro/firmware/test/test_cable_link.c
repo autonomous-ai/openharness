@@ -547,12 +547,56 @@ static void replug_restores_the_pullup(void)
     CHECK(conf0.dp_pullup && !conf0.dp_pulldown && !conf0.dm_pullup && !conf0.dm_pulldown && !conf0.override);
 }
 
+// ---- a line from before the driver, straight into the block ----
+static uint8_t fifo[256];
+static size_t fifo_len, fifo_room;
+static int fifo_flushes;
+uint32_t host_reg_read(uint32_t addr)
+{
+    CHECK(addr == USB_DEVICE_EP1_CONF_REG);   // never EP1: a read takes a byte of what waits there
+    now_us += 1;
+    return fifo_len < fifo_room ? USB_SERIAL_JTAG_SERIAL_IN_EP_DATA_FREE : 0;
+}
+void host_reg_write(uint32_t addr, uint32_t value)
+{
+    CHECK(addr == USB_DEVICE_EP1_REG && fifo_len < fifo_room && value <= 0xFF);
+    fifo[fifo_len++] = (uint8_t)value;
+}
+void usb_serial_jtag_ll_txfifo_flush(void) { fifo_flushes++; }
+static char early_line[96];
+static void early_frame(uint8_t version, uint8_t type, const uint8_t *payload, size_t n, void *ctx)
+{
+    (void)version; (void)ctx;
+    CHECK(type == CABLE_TYPE_LOG && n < sizeof early_line);
+    memcpy(early_line, payload, n);
+    early_line[n] = 0;
+}
+static void line_before_the_driver(void)
+{
+    static cable_decoder_t d;
+    cable_decoder_init(&d);
+    fifo_room = sizeof fifo;
+    cable_link_log_early("start: panel next, vbus 5012 vsys 4790 at 1990 ms");
+    cable_decoder_feed(&d, fifo, fifo_len, early_frame, NULL);
+    CHECK(!strcmp(early_line, "start: panel next, vbus 5012 vsys 4790 at 1990 ms") && fifo_flushes == 1);   // a frame as any other
+    // Nobody reads: it is lost, and the start does not wait for it.
+    fifo_len = 0;
+    fifo_room = 64;
+    const int64_t from = now_us;
+    cable_link_log_early("start: a line that is longer than what the block holds while nobody takes it");
+    CHECK(fifo_len == 64 && now_us - from >= 5000 && now_us - from < 5100);
+}
+
 int main(void)
 {
+    line_before_the_driver();
     // The link as it starts, its room semaphore what cable_link_start makes; the queue's lock told from the port's.
     CHECK(cable_link_start(on_frame, NULL, NULL) && s_running && s_tx_room == &a_binary);
     s_tx = &tx_handle;
     s_tx_queue_lock = &queue_mutex;
+    fifo_len = 0;
+    cable_link_log_early("the driver has it now");
+    CHECK(!fifo_len);
 
     reader_timeout();
     reader_never_waits_on_a_send();

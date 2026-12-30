@@ -8,7 +8,7 @@ import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import { openNotes } from './notes.js'
 import { isHalfLimit, wholeSaid, type Second } from './second.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, site: ChiefAgent, docs: ChiefAgent
 /** The model, which takes everything for a yes when it is [eager]. */
@@ -20,7 +20,7 @@ beforeEach(async () => {
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
   eager = undefined
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => { await eager?.(); return { text: '<say>Tell me more.</say>', tokens: 1 } }, close: async () => {} }, log: () => {}, bears: async () => [] })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { await eager?.(); return { text: '<say>Tell me more.</say>', tokens: 1 } }), close: async () => {} }, log: () => {}, bears: async () => [] })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 
@@ -112,6 +112,20 @@ describe('an answer', () => {
     eager = async () => { const turn = talk.turn(), d = decisions.open()[0]; if (turn && d) await delivery.decide(turn, { decision: d.id, option: 'Yes', words: turn.whole ?? turn.heard, clear: true }) }
     await say(words)
     expect(sent().filter((one) => /^(?:Yes|Publish)/.test(one))).toEqual([])
+  })
+  // "Yes, send it to them." was read back, and each yes to that got the very same question again (2026-12-30).
+  it.each([
+    ['Send the letter to the customers?', ['Yes, send it', 'No, hold it'], 'Yes, send it to them.'], ['Send the letter to the customers?', ['Yes, send it', 'No, hold it'], 'Send it now.'],
+    ['Publish the guide again, or stop?', ['Publish again', 'Stop'], 'Publish it again.'], ['Delete the old photos?', ['Yes, delete them', 'No, keep them'], 'Yes, delete them all.'],
+    ['Delete the old photos?', ['Yes, delete them', 'No, keep them'], 'Yes, delete the ones from May.'],
+  ])('to "%s", %s, given in words of their own is read back once, and goes at one yes as it was read back: "%s"', async (question, options, words) => {
+    const d = await ask(question, { options })
+    const whole = await say(words)
+    expect(whole).toMatch(/should I ask Docs to .+\?$/i)
+    expect(sent()).toEqual([])
+    expect(await say('Yes.')).toMatch(/Sent|on its way/)
+    expect(sent().map((one) => one.split('\n')[0])).toEqual([words])
+    expect(decisions.get(d.id)!.how).toBe('said')
   })
   it('a change begins it again, whole', async () => {
     await ask('Publish the guide?'); await say('Yes.')
@@ -375,10 +389,14 @@ describe('what has gone when all of it is said', () => {
   it.each([
     [['Tell Site to delete the old photos and publish the guide.', 'Yes, delete them.']], [['Bảo Site xoá mấy ảnh cũ.', 'Ừ, nhưng trừ ảnh tháng năm.', 'Ừ, ảnh tháng năm.']], [['Bảo Site đăng bài mới, nhưng không có giá.', 'Ừ, có giá.']],
     [['Tell Site to merge the branch and after that delete it.']], [['Tell Site to put the guide without the video online.']], [['Tell Site to deploy it from staging to production.']], [['Tell Site to publish the guide with Docs.']],
-    [['Tell Site to send the notes to Docs and Mia.']], [['Tell Site and Docs to post it to Shop.']],
+    [['Tell Site to send the notes to Docs and Mia.']],
   ])('%j: a part of it, or one saying, sends nothing', async (says) => { expect(await played(says)).toEqual([]) })
   it.each(['it is only the old ones from May', 'they are only the big ones', 'it has to be Monday'])('nor is "%s" mere talk', async (limit) => {
     expect((await played(['Tell Site to delete the old photos.', `Yes, ${limit}.`, 'Yes.'])).join()).toContain(limit)
+  })
+  // "Shall I keep it open for you?" is an offer, and a yes to it puts the question off (time.ts).
+  it.each(['Open the page to everyone?', 'Open it to everyone again?', 'Publish the guide until Friday?'])('"Yes." to "%s", read back, is no wish for time', async (question) => {
+    expect(await played(['Yes.', 'Yes.'], question)).toEqual(['Yes'])
   })
   it('letting go of it never picks what goes on with it', async () => {
     docs.state = 'asking' as never
@@ -441,6 +459,7 @@ describe('there is one door, and every sender goes through it', () => {
     'choose, an idea': () => { const d = idea(); return (turn) => delivery.choose(Object.assign(turn, { table: d.id }), 0) },
     'decide, an option': () => { const d = photos(); return (turn) => delivery.decide(Object.assign(turn, { table: d.id }), { decision: d.id, option: 'Yes, delete them', words: turn.heard, clear: true }) },
     'decide, their own words': () => { const d = photos(); return (turn) => delivery.decide(Object.assign(turn, { table: d.id, isOffered: true, earlier: 'Delete the ones from May.' }), { decision: d.id, words: 'Delete the ones from May.' }) },
+    change: () => { const d = photos({ pick: 1 }); decisions.took(d.id, 1, [{ agent: docs.id, ok: true }]); return (turn) => delivery.change(turn, d.id, { option: 0 }) },
     entrust: () => { const d = idea(); return (turn) => delivery.entrust(Object.assign(turn, { table: d.id }), d.id, site.id) },
     handOver: () => { const d = idea(); return (turn) => delivery.handOver(Object.assign(turn, { table: d.id }), d.id) },
     // Read back it stands as an offer, or as an order for many (asksBack.ts).

@@ -143,12 +143,11 @@ it('says nothing in the morning of ten minutes at night, whoever was there then'
   }
 })
 
-it('what the code can carry out goes, and an order that only the model could read is told as not sent', async () => {
+it('an order, which only the model can read, is told as not sent', async () => {
   isOut = true
   went(true)
-  expect(await say('tell Docs to stop')).toBe('Sent to Docs!')
-  expect(devices.sends).toMatchObject([{ agentId: docs.id }])
-  expect(await say('ask the one with the pages whether the second one could be a little shorter')).toMatch(/^That is not sent\. I can't think right now\.$|^I can't think right now\./)
+  for (const words of ['tell Docs to stop', 'ask the one with the pages whether the second one could be a little shorter']) expect(await say(words)).toMatch(/^That is not sent\. I can't think right now\.$|^I can't think right now\./)
+  expect(devices.sends).toEqual([])
   expect(asked).toEqual([])
 })
 

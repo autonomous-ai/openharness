@@ -5,16 +5,20 @@ computer. All of it is C11 on an ESP32-P4 (ESP-IDF 5.5.4) under `devices/harness
 screens" is what a person gets, "On the cable" is the contract with the computer, frame by frame. Change a row there in the commit that changes the
 code, with "(from firmware x.y.z)": both ends are built from it.
 
-**The image to use is 0.1.6428** (commit 7e41008f3f): it runs on a board. This branch builds its very code, plus main's USB driver once main is
-merged. Never put 0.1.6429 or 0.1.6430 on a Pro, and read point 1 before you put on any other.
+**Images.** 0.1.6437 runs on a board since 30 December. 0.1.6440 (a weak port), 0.1.6441 (the new look of LIVE) and 0.1.6442 (back and forth on it) were
+built that evening, and no board had shown them yet. All are without main's USB driver. Never put 0.1.6429 or 0.1.6430 on a Pro, and read point 1 before you put
+on any other.
 
 ## Where things are (`main/`)
 - `app/pod_glue.c`: what a touch means and how a talk goes: `light_tap`, `begin_talk`, `pod_ui_talk_over`, `pod_ui_return`. Times in `pod_glue.h`.
 - `app/pro_app.c`: the app under one recursive lock. `settle()` queues what is to be done, `leave()` does it after the lock. Chief's clips
   (`pro_app_chief_say`, `_audio`, `_played`), the microphone, the tick, the times at the top (`CHIEF_PAUSE_MS` 1050, `CHIEF_ASKED_MS` 10000 ...).
 - `pod/pod_model.h`, `struct pod_chief`: all that a talk knows, each field with why. `pod/decisions.c`: the rows. `pod/home/ph_light.c`: the light.
+- LIVE: `pod/home/ph_overview.c` says what a key shows and how it changes, `pod/pod_key.c` lays it into the picture. The keys are pictures
+  (`assets/live`), the figures are cut from the pets by `scripts/live_figures.c`; after a change of either run `scripts/gen_live_art.py`.
 - `cable/pro_cable.c`: every frame in and out (`handle_chief`). `cable/cable_link.c`: the USB driver, its reader and its sender.
-- `audio/audio_capture.c`: codecs, amplifier, supply. `audio/voice_buffer.c`: the ear that tells a voice from a room.
+- `audio/audio_capture.c`: codecs, amplifier, supply. `audio/speech_power.c`: how loud a port lets Chief be. `audio/voice_buffer.c`: the ear that tells a voice from a room.
+  `audio/pro_recorder.c`: one recording goes on as the next with no sample lost (`pro_rec_next`), for the turns on a line of LIVE.
 - `app_main.c`: the order of the start. `sys/fw_update.c`: images, trial, way back. `sys/last_words.c`: what the last start died of.
 Harness Max builds on the same `pod/`, `cable/` and `sys/` without Chief (`PRO_CHIEF`): run its suite after a change there.
 
@@ -37,19 +41,18 @@ only a higher number than its own (`shouldOffer` in `cli/src/cable/fwPush.ts`): 
 **Flaky.** Nothing is known to be on the simulator's own clock: a red run repeats with its seed. A red day by chance is more often a slip of the day
 than of the firmware (the last four stops all were): read its log to the end, and check a loosened rule against a firmware broken on purpose. The
 stories in `cli/e2e` run in real time and slow down with the Mac. Two `golden.sh` in one folder break each other.
-**What no test here shows:** the supply, the USB stall below, the flash's time, loudness, brightness, a real finger. Only a board does.
+**What no test here shows:** what a port really gives, the USB stall below, the flash's time, loudness, brightness, a real finger. Only a board does.
 
 ## Open, the worst first
-1. **An update took a Pro's power, twice. The cause is not known.** 0.1.6430, put on over 0.1.6428, went dark 2.27 s after its restart, both times to the
-   millisecond. The supply itself dipped (`on=0x04`, no crumbs); once 0.1.6428 was back by itself, once only after the cable was pulled.
-   *Known:* 2.27 s is where a start sets up I2S and the codecs, with the backlight at full for 80 ms. The cable and its driver start later, and up to
-   there 0.1.6430 runs the code of 0.1.6428, built with the same settings. *Best guess, even odds:* the restart *out of* 0.1.6428, the first image
-   that leaves both codecs on: a restart resets the CPUs alone, I2S and codecs run on. Then any update from 0.1.6428 can do it. Against it: they were
-   on once after a reset of the whole chip, and that start went well; and the amplifier, the one load big enough, should be off by its pin.
-   *Next,* on a board whose owner sits beside it, its cable in a port of the Mac itself (or write the image with `idf.py flash`, which starts it from a clean reset): (a) 0.1.6428's own code over it, under a higher number: if
-   that dies too, it is the restart and not the image; (b) an image that waits 2 s before each step of that start: the time of `closed` names the step;
-   (c) then switch amplifier, codecs, I2S and backlight off before `esp_restart` (`fw_update_restart`) and first thing in `app_main`, and let the
-   light come up low: `pro_display_init` sets it to full, whatever brightness is kept.
+1. **A weak port takes the Pro's power as Chief speaks.** 30 December: a second device came onto the hub, the supply stood at 4.60 V in place of 4.80, and the
+   Pro restarted forty times, 0.1 to 0.6 s into his voice each time. The power chip said `on=0x04 off=0x00`: the port itself broke down, under 3.75 V.
+   *Mended from 0.1.6440 on, and no board has shown it yet:* his volume comes from the supply before the first sample, nothing is heard until the start
+   has settled, and a clip that took the power is known to the next start (`speech_power.h` has the numbers and where they are from).
+   *See it:* `chief plays volume= vbus_mv=` and `chief played ... vbus_min_mv=` in the log. *Next,* with a meter in the cable: what the amplifier really
+   pulls at 60, and whether the backlight should go down a little while he speaks on such a port. The chip's input limit (`vindpm`, 4.36 V) stays: lower, the
+   Pro would only pull harder there.
+   An **update took a Pro's power, twice** (0.1.6430 over 0.1.6428, `on=0x04` too). Both codecs were still on from the image before. Since 0.1.6431 a start puts the
+   amplifier, both codecs and I2S to sleep before anything else (`audio_quiet`, `sys/start_box.h`), and each update since came up at the first try.
 2. **The Pro goes dark in the middle of something and is back after four seconds** (`crumbs: usj.reset`, #4851). Its USB block does not answer a read, and
    the firmware resets at once; an image in its first minute is taken back and offered again, three times an hour at most. **Main's driver most
    likely has the cure** (`usj_fifo.h`, #5191): the old one read the block's data register before every byte it *sent*, too. At full load on one Pro it
@@ -67,16 +70,29 @@ stories in `cli/e2e` run in real time and slow down with the Mac. Two `golden.sh
 5. **The Mac is locked, an agent ends its turn, and the glass lights for a minute with "Waiting for Mac".** The older rule for alerts (#5553,
    `PRO_WAKE_ALERT` in `pro_app.c`). With Chief, who speaks after the unlock, it may be one thing too many. A decision about the product, not a bug.
 6. **Quiet is forgotten when the Pro is unplugged.** It lives in memory alone (`quiet` in `struct pod_chief`). *Next:* keep it in `config_store.c`.
-7. **Not measured on a board:** double taps and the hold of 1.2 s in many hands, how loud Chief is across a desk, pictures a second while it listens.
+7. **Not measured on a board:** double taps and the hold of 1.2 s in many hands, how loud Chief is across a desk; what the new LIVE costs a picture (by this Mac's
+   time 3 ms for a key that calls, 21 of 33 for a talk with eight agents at work: `frames screen=live`); and in a real office whether "half as loud as they" tells the
+   person from the next desk (`theirs` in `struct pod_chief`, `LINE_NEAR_MS` in `pro_app.c`). *See it:* an agent that is refused on its open line says `chief: clip N not taken`.
+8. **A press on another key of LIVE while they still speak loses about 25 ms of sound, 50 at worst.** The recording for the next agent begins when the last one has let go (4 ms after
+   its last sample, by ten recordings of a real board), at the app's next pass (33 ms) and at a block of 10. No word is lost by it. *See it:* `pro_sim` with `sends=250` makes it as long
+   as a sentence's first word. *Next, if a board ever needs it:* let the recording go on from the next sample, as a turn on one line does (`pro_rec_next`, with a `to`). Ask for it
+   through `s_want`, where the latest wins: a pause that ends in one task and a press in another could else swap, and words would go to the wrong agent.
 
 ## Tried or thought through, and dropped
 - **Opening and closing the codecs at every turn** (measured): in that very millisecond fell 18 of a day's 27 lost frames and all three of its resets.
   Both are opened once, before the cable starts, the speaker first, and stay open. We took the I2S clocks for the cause; it may have been the log
   lines of the opening, sent while his voice came in (point 2). And codecs that stay on are what point 1 suspects: with main's driver, measure it again.
 - **Volume over 60 of 100** (measured at 90): the board lost all power as Chief began to speak.
+- **Holding down his peaks alone on a weak port** (measured on two voices): one dB louder than turning him down, as the computer has pressed them flat already.
+- **A guard that watches the supply while he speaks** and turns him down: it is over within a millisecond, and the chip is read every 20.
 - **A hold of 0.55 s for quiet** (seen with a newcomer): a slow press set it quiet and nobody knew. 1.2 s now. **Three seconds for a tap** from before
   Chief is there (measured): the first time ever he takes up to 9 s. Ten now.
 - **What a tap means by the light as the finger lifts**: a clip that ended under the finger turned "stop" into "end the talk". It
   counts what the glass showed as the finger came down, less the 0.4 s from the eye to the hand (`POD_SAW_MS`).
 - **A listening light that sinks to the light at rest**: an open microphone looked shut in its last seconds. It stops a step above (`STEP`).
 - **An `over` or `pause` told although the computer knows already** (days by chance): it ended the next talk. A new `talk` or `next` drops a pending one.
+- **Keys of LIVE worked out on the Pro** (measured on a board): 13 to 18 s after a start until the last was there, flat ones until then. Pictures from a computer take half a
+  second, and look as they were drawn.
+- **An agent's clip that waits on the Pro until they pause**: the computer takes the first byte held for "it speaks", and one given back for "they cut it". A plain no (-1) at the
+  first byte is what it understands: it offers the clip again with the next recording.
+- **The light's second of pause on a line**: a computer that sent its first `hold` more than 0.6 s after the pause would have cut a sentence in two. 2.5 s there, as the computer waits itself.

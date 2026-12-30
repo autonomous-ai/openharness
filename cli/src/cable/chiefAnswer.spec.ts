@@ -234,6 +234,36 @@ describe('an order', () => {
   })
 })
 
+// Chief's own, in the mode Auto (chief/decide/auto.ts).
+describe('what Chief answers for them', () => {
+  const own = (about: About) => yes(about, { rests: true as const })
+  it('goes as words to one that rests, and is held to that question as theirs is', async () => {
+    const { deps, gate } = setup()
+    expect(await gate.take(own(IN_WORDS))).toEqual(SENT)
+    expect(deps.words).toHaveBeenCalledWith(expect.objectContaining({ rests: true }))
+    const since = setup({}, { place: { ...PLACE, said: [...PLACE.said, from('to', 'Not yet.')] } })
+    expect(await since.gate.take(own(IN_WORDS))).toEqual(over('closed'))
+  })
+  it.each<[string, Partial<Place>]>([['is at work', { rests: false }], ['has a screen that does not say', { rests: undefined }]])('and waits for none that %s', async (_name, more) => {
+    const { deps, gate } = setup({}, { place: { ...PLACE, ...more } })
+    expect(await gate.take(own(IN_WORDS))).toEqual({ ok: false, reason: REASONS.busy })
+    expect(deps.words).not.toHaveBeenCalled()
+  })
+  it('never answers what asks on a screen, be it that very question', async () => {
+    const { deps, gate } = setup({}, { open: asks('q1') })
+    expect(await gate.take(own(ON_SCREEN))).toEqual({ ok: false, reason: REASONS.question })
+    const beside = setup({}, { open: asks('q2', { queued: true, questions: [{ ...TEA, key: 'Coffee?', q: 'Coffee?' }] }) })
+    expect(await beside.gate.take(own(IN_WORDS))).toEqual({ ok: false, reason: REASONS.question })
+    for (const one of [deps, beside.deps]) { expect(one.answer).not.toHaveBeenCalled(); expect(one.words).not.toHaveBeenCalled() }
+  })
+  it('comes after no answer of their own', async () => {
+    const { deps, gate } = setup()
+    expect(await gate.take(yes(IN_WORDS))).toEqual(SENT)
+    expect(await gate.take(own(IN_WORDS))).toEqual(over('answered'))
+    expect(deps.words).toHaveBeenCalledOnce()
+  })
+})
+
 describe('it is taken once', () => {
   it.each([['in words', IN_WORDS, undefined], ['on a screen', ON_SCREEN, asks('q1')]] as const)('at two Pros at once, %s, a hundred times: typed once each', async (_name, about, open) => {
     for (let i = 0; i < 100; i++) {

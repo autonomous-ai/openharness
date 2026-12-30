@@ -25,8 +25,8 @@ typedef struct { const char *id, *name, *engine, *machine, *host; uint8_t caps_o
 typedef enum { POD_LIGHT_RESTS, POD_LIGHT_LISTENS, POD_LIGHT_THINKS, POD_LIGHT_SPEAKS } pod_light_t;
 
 enum { POD_SAW_MS = 400, POD_SPOKE_MS = 700 };   // from the eye to the finger on the glass; and from Chief's last word, as the light listens 0.3 s later
-enum { POD_TWICE_MS = 700 };   // two taps in quick succession are one
-enum { POD_TILE_SENT_MS = 1800, POD_TILE_SEEN_MS = 1000 };   // a note's tile says Sent; and is seen to, before a talk begins
+enum { POD_TWICE_MS = 700, POD_TWICE_MODE_MS = 350 };   // two taps in quick succession are one; at the mode they read the word and tap on
+enum { POD_TILE_SENT_MS = 1800, POD_TILE_SEEN_MS = 1000 };   // a note's tile shows that it is sent; and is seen to, before a talk begins
 
 typedef struct {
     pod_model_t model;
@@ -35,7 +35,7 @@ typedef struct {
     // Live's tiles as they stood before the last frame, and before they last changed places by themselves (`seen`, at `ms`).
     struct { pod_hit_t hits[32], seen[32]; int count, seen_count; uint32_t ms; } was;
     int tiles;                   // the last frame was Live's grid, with so many hits
-    bool moved;                  // the person moved it since: a stroke, another screen, size, tab or app
+    bool moved;                  // the person moved it since: a stroke, another screen, tab or app
     pod_out_t out[8];            // what the touches and the clock ask of the app (pod_ui_take_outs), in order
     uint8_t outs;
     bool cut;                    // Chief's clip is over: the app silences it, and refuses what is still to come of it
@@ -52,6 +52,7 @@ typedef struct {
     cable_tile_t sw_tiles[SWARM_TILES_MAX];
     int sw_n, sw_tile_n;
     uint32_t seen_revision;
+    uint32_t seen_talk;          // the same of what Live shows of a talk or a note (talk_of)
     uint32_t clock_stamp;
     bool dirty;                  // a change the model's revision does not show (the notice)
     // The one-line notice on Live (a refused start, say).
@@ -75,9 +76,13 @@ typedef struct {
     int sw_vx, sw_last_x;        // finger velocity along x, px per second
     uint32_t sw_last_ms;
     int scroll_px;               // where the rows, the grid or the names above it stood as the finger came down
+    pod_glide_t grid, apps;      // Live's grid and the names above it go on by themselves, or are held by a finger
+    struct { int x, y; uint32_t ms; } trail[8];   // where the finger was last, and when: how fast it leaves
+    unsigned trails;
     pod_hit_t hit;
     uint32_t down_ms, last_touch_ms, seen_ms;   // seen_ms: when the computer was last told that they are here
-    uint32_t tap_ms;             // when the last tap on a screen of Chief's was lifted, 0 never, or a swipe since
+    uint32_t tap_ms;             // when the last tap on a light, a row or a line's tile was lifted, 0 never, or a swipe since
+    char tap_id[ID_MAX];         // … and the tile, "" none
     pod_light_t down_light;      // Chief's light as this contact began: a tap means what the person saw
     pod_screen_t back;           // where the glass goes once the talk is over that brought the light; POD_LIGHT: it stays
     uint32_t came_ms;            // when a screen last came by itself
@@ -122,7 +127,7 @@ void pod_ui_apps_switch(pod_ui_t *, bool on);
 // every POD_SWEEP_MS while linked; one that has run longer than POD_SWEEP_MS is stalled and starts over.
 // pro_app.c owns the request (pinning, the 3 s retry); this owns the walk.
 #define POD_SWEEP_MS 30000
-typedef struct { const char *id, *name, *engine, *machine, *status; int32_t age_s; } pod_library_row_t;
+typedef struct { const char *id, *name, *engine, *machine, *status; int32_t age_s; const char *app; uint8_t caps_off; } pod_library_row_t;
 bool pod_ui_sweep_due(const pod_ui_t *, uint32_t now_ms);
 void pod_ui_sweep_begin(pod_ui_t *, uint32_t now_ms);   // the caller then requests offset 0
 void pod_ui_sweep_abort(pod_ui_t *);                    // the link dropped
@@ -196,10 +201,20 @@ void pod_ui_talk_over(pod_ui_t *, const char *by);
 void pod_ui_turn_over(pod_ui_t *, bool renews, uint32_t now_ms);
 // Chief's open microphone closes, and nothing it heard is sent. A note to an agent stays open.
 void pod_ui_shut(pod_ui_t *);
-// The microphone opens for Chief.
+// It closes for what is said to them now. On a line the words that were made out in it go to the computer, as a turn: they may have been theirs, though nobody near was heard.
+void pod_ui_gives_way(pod_ui_t *, uint32_t now_ms);
+// Live's grid rests at its top: only there its keys may change places by themselves.
+bool pod_ui_at_top(const pod_ui_t *);
+// The microphone opens for Chief, or on the line.
 void pod_ui_listen(pod_ui_t *, uint32_t now_ms);
-// What they said goes to Chief, and the light waits for his words.
+// What they said goes to Chief, and the light waits for his words. On a line it goes to its agent, and they are heard on without a gap.
 void pod_ui_said(pod_ui_t *, uint32_t now_ms);
+// On a line: the recorder could not go on, so the microphone opens again as soon as it has let go.
+void pod_ui_line_again(pod_ui_t *, uint32_t now_ms);
+// Whether the first of their turns on the line that this was not known of was for its agent. One that was not gives nobody more time.
+void pod_ui_turn_was(pod_ui_t *, bool theirs);
+// The line is over `by` this. What they have said goes, and nothing waits for it.
+void pod_ui_line_over(pod_ui_t *, const char *by);
 // The same, and the microphone stays shut: only an answer opens it again, and without one the talk is over `by` this. The
 // computer is told, as it would else open it while it still looks for a word, and that word would find the talk over; and
 // whether it was a tap: then an answer that asks them nothing is the last of the talk.
@@ -210,6 +225,10 @@ void pod_ui_begin(pod_ui_t *, uint32_t now_ms);
 // that screen was, after the green or the fade was `seen`; not if the person went elsewhere meanwhile. True: it went.
 void pod_ui_to_light(pod_ui_t *, uint32_t now_ms);
 bool pod_ui_return(pod_ui_t *, bool seen, uint32_t now_ms);
+// The computer hears which screen the glass is on, where it knows lines: by their own swipe, and as Chief is there.
+void pod_ui_tell_screen(pod_ui_t *);
+// They come to Live, or back to it as the glass is lit again: its tiles take their places.
+void pod_ui_live_enter(pod_ui_t *);
 // A note to an agent has gone (`sent`) or came to nothing. A talk that waited for it goes on.
 void pod_ui_note_over(pod_ui_t *, bool sent, uint32_t now_ms);
 

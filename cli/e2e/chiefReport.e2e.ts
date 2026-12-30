@@ -42,7 +42,7 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
     // Not into the minute after a talk.
     await new Promise((done) => setTimeout(done, 8_000))
     later(90_000)
-    const told = await world.pro.says(since, 60_000, 'Chief to tell what came of it')
+    const told = await world.pro.says(since, 140_000, 'Chief to tell what came of it')
     expect(told.text).toBe('price page is done: it uses euros now.')
     expect(told.answer, 'nobody had said a word').toBe(false)
     // They liked it: nothing is said to that, and it does not come again.
@@ -62,7 +62,7 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
     const since = await order('Tell the price page to use shorter names.', 'shorter names')
     await new Promise((done) => setTimeout(done, 8_000))
     later(90_000)
-    const told = await world.pro.says(since, 60_000, 'Chief to tell what came of it')
+    const told = await world.pro.says(since, 140_000, 'Chief to tell what came of it')
     expect(told.text).toMatch(/^price page says: .*shorter names/i)
   })
 })

@@ -16,7 +16,7 @@ import { isChiefs, withoutChiefs } from './room.js'
 import type { Session } from './session.js'
 import { askSaid, backSaid, decidedSaid, heardSaid, isAnswerAlone, knowsSaid, needlessSaid, nothingSaid, onlyThisSaid, optionsSaid, outcomeSaid, SAID, tellSaid, withoutAnswer, type Told } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, readsHalf } from './testing/fakes.js'
 import { dueSaid } from './time.js'
 import { thenSaid } from './when.js'
 
@@ -34,8 +34,8 @@ describe('what another Chief says beside this one', () => {
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
     asks = voices = 0
     odds = 5
-    const session: Session = { ask: async () => { asks++; return { text: '<say>[calm] I see.</say>', tokens: 1 } }, close: async () => {} }
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => { asks++; return odds } })
+    const delivery = openDelivery({ reader, decisions, devices }), session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { asks++; return { text: '<say>[calm] I see.</say>', tokens: 1 } }), close: async () => {} }
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, whom: async () => { asks++; return odds }, through: readsHalf(new Set(['tell Shelf to'])) })
     talk.line({ touch: 'talk' })
   }
   const closes = async (): Promise<void> => { await talk.close(); decisions.stop() }
@@ -102,6 +102,14 @@ describe('what another Chief says beside this one', () => {
     await heard('yes')
     expect(devices.sends).toHaveLength(1)
   })
+  it('a lamp beside it that has no answer is nobody: no model is asked, nothing is said to it or sent, and what waits still does', async () => {
+    await puts()
+    asks = 0
+    const from = devices.sends.length
+    for (const words of ["Sorry. I couldn't answer that. Could you ask me again?", "Sorry, I'm going to be slower just now."]) expect(await heard(words)).toBe('')
+    expect([asks, devices.sends.length - from, decisions.get(beta.id)?.call]).toEqual([0, 0, undefined])
+    expect(await heard('Yes, open it.')).toContain('Sent')
+  })
   it('and what it goes on to say in words of its own is for the model to tell', async () => {
     await puts()
     odds = -5
@@ -161,7 +169,9 @@ describe('what another Chief says beside this one', () => {
 
   it('is no part of a sentence of theirs that a pause has cut', async () => {
     await puts()
-    expect(await heard('tell Shelf to')).toBe('')
+    talk.line({ perhaps: { id: `v${voices + 1}`, text: 'tell Shelf to' } })
+    await new Promise((done) => setImmediate(done))
+    expect(await heard('tell Shelf to')).toBe('Tell Shelf to… what?')
     expect(await heard('Shall I bring it up again later?')).toBe('')
     expect([devices.sends, asks]).toEqual([[], 0])
     // Theirs goes on where they had stopped.
@@ -181,8 +191,8 @@ describe('what another Chief says beside this one', () => {
     expect(await heard("I'm passing that on. Sent to Docs!")).toBe('')
     expect(await heard('It is green. I would open it.')).toBe('')
     expect(devices.sends).toEqual([])
-    // Their own clear yes, beside the Pro, goes at once there too.
-    await heard('Yes.')
+    // Their own yes, beside the Pro, goes at once there too.
+    await heard('Okay.')
     expect(devices.sends).toHaveLength(1)
   })
 
@@ -200,7 +210,7 @@ describe('what another Chief says beside this one', () => {
 
   // It says the same of itself each time, two or three sentences long.
   describe('what it says of itself', () => {
-    const KINDS = ['new', 'who', 'this', 'how', 'off', 'light', 'near', 'kept', 'hears', 'fast', 'voice'] as const, all = KINDS.flatMap((what) => (['en', 'vi'] as const).map((tongue) => bare(ofItselfSaid(what, tongue))))
+    const KINDS = ['new', 'who', 'this', 'how', 'send', 'off', 'light', 'near', 'kept', 'hears', 'fast', 'voice'] as const, all = KINDS.flatMap((what) => (['en', 'vi'] as const).map((tongue) => bare(ofItselfSaid(what, tongue))))
     it.each([...new Set(all)])('is known too: "%s"', (words) => { expect(isChiefs(words)).toBe(true) })
     it('and with a word of it misheard as far as the rest goes', () => {
       expect(withoutChiefs('Ask me what needs you or how your agents are doing. To pause me tell me be quite now.')).toBe('To pause me tell me be quite now.')

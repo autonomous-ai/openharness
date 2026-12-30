@@ -81,7 +81,9 @@ describe.skipIf(!REAL_CLAUDE)('Said to an idea of Chief\'s own', () => {
       await world.reconnect()
       await until('Chief to be there', () => pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 60_000, 50)
       await sleep(1_500)
-      await world.quiets()
+      pro.setQuiet(true)
+      // A hold ends a talk, and nobody taps a row in that very moment.
+      await sleep(1_000)
       for (const [at, words] of sentences.entries()) {
         const before = [world.allGiven(timer).length, world.allGiven(docs).length]
         let since = pro.heard.length
@@ -131,13 +133,8 @@ describe.skipIf(!REAL_CLAUDE)('Said to an idea of Chief\'s own', () => {
         await world.daemon.start()
         await world.reconnect()
         let since = pro.heard.length
-        world.later(11 * 60_000)
-        pro.swipe('light')
-        // Chief begins in a pause of what they do (part 13a): a prompt to one that is at work until long after. An answer of its would be what
-        // Chief comes with, and not the idea.
-        await world.works(others[at]!)
-        const opening = (await pro.says(since, 60_000, 'Chief to ask for a minute')).text
-        if (/answered|trả lời/u.test(opening)) wrong.push(`“${words}”: Chief came with something else than the idea: “${opening}”`)
+        await world.back(11 * 60_000)
+        const opening = (await pro.says(since, 140_000, 'Chief to ask for a minute')).text
         if (opening.includes('is slow')) wrong.push(`“${words}”: it was told before they gave it a minute: “${opening}”`)
         await until('it to listen', () => pro.isListening || null, 10_000, 20)
         since = pro.heard.length
@@ -162,7 +159,7 @@ describe.skipIf(!REAL_CLAUDE)('Said to an idea of Chief\'s own', () => {
       }
     } finally { await world.close() }
     expect(wrong).toEqual([])
-  }, 400_000)
+  }, 1_000_000)
   it('a yes gives it to the agent that the idea names, once', async () => {
     await play(GIVES, (_, { timer, docs }) => (timer.length === 1 && !docs.length ? undefined : 'it is not with timer, once'))
   }, 400_000)

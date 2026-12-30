@@ -16,6 +16,28 @@ clear, and the model has the rest. Nothing a model says or does sends anything b
 What must stay so: an answer goes only to the question before them, or to one they name. In doubt Chief asks back: one question too many is better than one message
 nobody meant. Code never turns their meaning round. Nothing goes because the model did nothing. No words that are for Chief end in silence.
 
+## Whom an order is for
+The model that holds the talk says so, and nothing else does. Until 2026-12-30 code read orders by names and phrases ("tell Docs to wait"), refused what the model
+picked where no name fitted, and asked "Which one?" by itself. On an afternoon of real use the model had the right agent twice and was refused. The owner decided
+that day: no rule by names beside it, and no second model. Do not put a rule by names back, nor a second reader that checks the first.
+
+- **What it is given** (`brief.ts`): every agent that runs, by its name; the twelve that they wrote to last first, with when and what they wrote; what each said last, as far as
+  there is room; and the twenty that stopped last, as an order for one of them is for no other. Where it picks wrong, look first at what it was not told.
+- **What it calls** (`tools.ts`, `tell`): `agents`, or `["everyone"]`; `message`, the order as the agent is to read it; `who`, their own words for whom it is for ("the PM", "it"),
+  which are left out of the message; `words`, their own words for the order. With another order for each of several agents it calls `tell` for each, all in one message. Claude
+  Code runs those one after another, and the first while the next is still being written (`Calls` in `session.ts`). They hear of all of them at once, and the same order in several
+  calls is one order for all of those agents.
+- **What goes** is `message` as the model wrote it, and beneath it what they said aloud: an agent that finds the two apart sees it. Code never writes a message. Until
+  2026-12-30 it put their whole sentence in its place where it had doubts, and an agent whose order was "Go on." got "Tell Newsletter to stop and Docs to go on.".
+- **What code still holds back** (`deliver.ts`, `tell`). Refused, with the reason, so that the model may say it again: a word that means something, or a number, that nobody said in
+  this talk ("...and delete the old releases"); a message that turns their words round ("don't tell Docs to deploy" and "Deploy."); one that says no more than to whom; a yes or a
+  no that is to something else. The same order goes once in a turn, and one for an agent that does not run goes to nobody, which they are told. Asked first are words the recognizer
+  doubts, the end of a whole project, and more than two agents at once.
+- **In a spec** `obeys` (`testing/fakes.ts`) stands in for it: it calls `tell` for an order that names its agent as it is written. How well the real one does is measured with
+  `testing/orderCases.ts`; `testing/orderCasesUnseen.ts` is for the end, and whoever writes the prompt does not read it.
+- "Yes, and tell Shelf to wait" is the model's whole: `decide` for the one that asked, and `tell` for Shelf. Code sees to it that neither gets the other's words
+  (`theirPart` in `other.ts` for the answer, `starts` in `tell` for the order). It never sends the yes by itself: "yes, tell Docs" may be all one thing.
+
 ## Tests
 - `cd cli && npx vitest run src/chief`: 9,600 specs, a minute and a half with five workers on an idle Mac, three to five minutes under load. One file: seconds.
 - Types: `tsc` over the whole CLI needs `--max-old-space-size=8192`, and dies without a word below that. A tsconfig that includes only `src/chief` takes 15 s.

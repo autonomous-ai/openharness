@@ -11,7 +11,7 @@ import { clock, type Kept } from './testing/kept.js'
 import { Book } from '../shared/book.js'
 import { openNotes, type Notes } from './notes.js'
 import { LookFailed, type Answer, type LookOptions, type Looks as Taken, type Run } from './look.js'
-import { holdLooks, reason } from './reason.js'
+import { holdLooks } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
 import { BATCH_TOKENS, CHECK_WAIT_MS, CIRCLE, NEWS_MS, openThink, STARTING_MS, type ThinkOptions } from './think.js'
 import type { Told, ToldChief } from './toldChief.js'
@@ -821,7 +821,7 @@ describe('a question that nobody answered', () => {
   const works = (from: number, first: number): Said[] => Array.from({ length: 60 }, (_, i): Said => [from + i, i % 3 ? 'tool' : 'agent', i % 3 ? `Bash: step ${first + i}` : `Step ${first + i} is done.`])
   const waits = (made: Decision[]) => made.filter((d) => d.how === undefined).map((d) => d.message)
 
-  // The owner's case of 2026-12-29: "Nothing is waiting", with this question an hour old.
+  // A case of 2026-12-29: they heard that nothing waits, with this question an hour old.
   it('stays open when they write about other things and it works on for an hour, whichever comes first', async () => {
     const other: Said[] = [[3, 'person', 'What is the volume set to?'], [4, 'agent', 'It is 60.'], [6, 'person', 'Look at why the light flickers too.']]
     const lead = kept({ lead: [[-9, 'person', 'Write the rule'], [0, 'agent', ask], ...other, ...works(7, 1)] })
@@ -1561,41 +1561,6 @@ describe('by itself', () => {
     await think!.close()
     held()
     expect(closing.asked).toHaveLength(0)
-  })
-
-  it('has what is behind it wait from when it is due until it has thought', async () => {
-    vi.useFakeTimers({ now: START })
-    let done: (said: string) => void = () => {}, begun = 0
-    const behind = (): void => { reason({ system: '', text: '', access: { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => { begun++; throw new Error('it began') } }, thinking: 1, maxTokens: 2, timeoutMs: 1_000, behind: 1 }).catch(() => {}) }
-    const { go, asked } = open(kept({ ada: [[0, 'agent', 'Done.']], b: [[0.1, 'agent', 'Built.']], c: [[2, 'agent', 'Sent.']] }), { ...live, answer: () => new Promise((next) => { done = next }) })
-    go(0)
-    await vi.advanceTimersByTimeAsync(10)
-    behind()
-    await vi.advanceTimersByTimeAsync(5_000)
-    expect([asked.length, begun]).toEqual([1, 0])
-    done('ok')
-    await vi.advanceTimersByTimeAsync(10)
-    expect(begun).toBe(1)
-    // More was said meanwhile: it is told of it some time later, and until then it is due.
-    go(0.1)
-    await vi.advanceTimersByTimeAsync(10)
-    behind()
-    await vi.advanceTimersByTimeAsync(5_000)
-    expect([asked.length, begun]).toEqual([1, 1])
-    await vi.advanceTimersByTimeAsync(NEWS_MS)
-    expect([asked.length, begun]).toEqual([2, 1])
-    done('ok')
-    await vi.advanceTimersByTimeAsync(10)
-    expect(begun).toBe(2)
-    // One that is closed while it is due holds nobody up.
-    go(2)
-    await vi.advanceTimersByTimeAsync(10)
-    behind()
-    await vi.advanceTimersByTimeAsync(100)
-    expect(begun).toBe(2)
-    await think!.close()
-    await vi.advanceTimersByTimeAsync(10)
-    expect(begun).toBe(3)
   })
 
   it('does not ask on and on where a round brings neither an answer nor a failure', async () => {

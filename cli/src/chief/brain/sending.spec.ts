@@ -7,7 +7,7 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { asksWhole, sendingSaid, toldSaid, notSentSaid, withoutClaims, type Sending } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string, docs: ChiefAgent
 let voices: number, mind: () => string | Promise<string>, delivery: Delivery, odds: number | undefined
@@ -28,7 +28,7 @@ beforeEach(async () => {
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   talk = openTalk({
     book, reader, decisions, notes, devices, log: () => {}, whom: async () => odds, delivery: (delivery = openDelivery({ reader, decisions, devices })),
-    session: { ask: async () => ({ text: await mind(), tokens: 1, run: { out: '', ms: 1 } }), close: async () => {} },
+    session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: await mind(), tokens: 1, run: { out: '', ms: 1 } })), close: async () => {} },
   })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
@@ -169,7 +169,7 @@ describe.each([
     expect(devices.sends).toHaveLength(1)
   })
   it('nor of a remark that the model wanted to send on, and could not', async () => {
-    mind = async () => { await delivery.tell(talk.turn()!, { agents: ['Docs'], message: remark, words: remark }); return '<say></say>' }
+    mind = async () => { await delivery.tell(talk.turn()!, { agents: ['Docs'], message: `${remark} ${tongue === 'en' ? 'Paint the fence.' : 'Sơn hàng rào đi.'}`, words: remark }); return '<say></say>' }
     expect(await say(remark)).toBe(noted)
     expect(devices.sends).toHaveLength(1)
   })

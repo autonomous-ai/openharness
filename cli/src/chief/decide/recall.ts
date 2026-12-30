@@ -1,0 +1,161 @@
+/**
+ * Chief's pick with the person's own past calls beside the question: the 16 most like it, each with what they chose and what
+ * they said. On real calls that was what the person then chose 35 times of 51, and the look's pick 24; without the past
+ * calls the same question gave 22 (2026-12-29).
+ *
+ * What was measured is devices/harness-pro/training/recall.py, and this is the same word for word: testing/recall.json holds
+ * the two to each other.
+ *
+ * It is a call of its own, once a decision is open. The looks, which say whether to bring it, never see a past call: what
+ * someone tends to choose is no reason to ask them less. And nobody is told "you usually": the reason for a pick that is not
+ * the look's comes from another call, which is shown no past call and so cannot say it. `beside` is there for when they ask
+ * why: then Chief says that it also went by what they chose before.
+ */
+import type { Decision } from '../types.js'
+import { prompt } from '../brain/prompts.js'
+import { chancesOf, LookFailed, reason, type LookAccess } from '../brain/reason.js'
+
+const NEAREST = 16
+/** About 2,500 tokens. */
+const LETTERS = 10_000
+/** Three thoughts had said it before, in 20 to 60 seconds: of 678 calls of one person they had 521 right, and one word over every order of the options 523
+ *  (2026-12-30). So it is written down before more of their answers. */
+const PICK_MS = 15_000
+/** A letter that is not among the likeliest. */
+const LEAST = 1e-6
+const WHY_THINKING = 1_000
+/** The light is on already, and the person hears a why only when they ask for it. */
+const WHY_MS = 60_000
+const WHY_CHARS = 400
+/** Its standing prompts, `prompts/think-pick.md` and `prompts/think-why.md`. */
+export const PICK_PROMPT = 'think-pick'
+export const WHY_PROMPT = 'think-why'
+
+/** A pick that takes the place of the look's, while the decision is open and has no answer. */
+export interface Better {
+  pick: number
+  /** How many past calls were beside the question. */
+  beside: number
+  /** Why it would take that, in a call of its own once this is asked for: the look's, where that picked the same. Empty when none comes. */
+  why(): Promise<string>
+}
+
+type Asked = Pick<Decision, 'kind' | 't' | 'question' | 'options' | 'facts' | 'spoken' | 'proposed'>
+
+const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone
+export const letterOf = (option: number): string => String.fromCharCode(65 + option)
+/** Options as a model is shown them, each with its letter. */
+export const laid = (options: readonly string[]): string => options.map((option, place) => `${letterOf(place)}. ${option}`).join('\n')
+const answeredAt = (d: Decision): number => Date.parse(d.called ?? d.t)
+
+export function clip(text: string | undefined, length: number): string {
+  const plain = (text ?? '').split(/\s+/).filter(Boolean).join(' ')
+  const letters = Array.from(plain)
+  return letters.length <= length ? plain : `${letters.slice(0, length - 1).join('')}…`
+}
+
+/** Kept, as it is slow to make: of a thousand past calls each needs it, and 124 ms of Chief went by with each question (2026-12-30). */
+const clocks = new Map<string, Intl.DateTimeFormat>()
+/** Friday 17:40, where the person is: a habit of a Friday is one of their Fridays. */
+function day(t: string, zone: string): string {
+  const clock = clocks.get(zone) ?? new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  clocks.set(zone, clock)
+  const parts = clock.formatToParts(new Date(t))
+  const of = (type: Intl.DateTimeFormatPartTypes): string => parts.find((part) => part.type === type)?.value ?? ''
+  return `${of('weekday')} ${of('hour')}:${of('minute')}`
+}
+
+/** What the person had answered with one of its options when [asked] was opened, the oldest first. */
+export function known(asked: Pick<Decision, 't'>, all: readonly Decision[]): Decision[] {
+  const isTheirs = (d: Decision): boolean => d.how !== 'later' && d.how !== 'moved_on' && d.how !== 'auto' && Number.isInteger(d.call) && d.options.length > 1 && d.options[d.call!] !== undefined
+  return all.filter((d) => isTheirs(d) && answeredAt(d) < Date.parse(asked.t)).sort((a, b) => answeredAt(a) - answeredAt(b) || (a.id < b.id ? -1 : 1))
+}
+
+function terms({ question, options, facts, t }: Asked, zone: string): Set<string> {
+  const text = [question, ...options, ...facts, day(t, zone).split(' ')[0]].join(' ').toLowerCase()
+  return new Set((text.match(/[\p{L}\p{N}_]+/gu) ?? []).filter((word) => Array.from(word).length > 2))
+}
+
+/** The past calls most like it, the most like last: those of its kind before others, then by the words they share, where one
+ *  that few have counts for more. As many as fit in [letters]. */
+export function nearest(asked: Asked, past: readonly Decision[], zone = HERE, letters = LETTERS): Decision[] {
+  const held = past.map((d) => terms(d, zone)), mine = terms(asked, zone), common = new Map<string, number>()
+  for (const words of held) for (const word of words) common.set(word, (common.get(word) ?? 0) + 1)
+  const found = past.map((d, i) => {
+    const shared = [...held[i]].filter((word) => mine.has(word)).reduce((sum, word) => sum + Math.log((1 + past.length) / common.get(word)!), 0)
+    // Rounded: words added up in another order must not put another call first.
+    return { d, isKind: Number(d.kind === asked.kind), shared: Math.round(shared * 1e6) / 1e6 }
+  }).sort((a, b) => a.isKind - b.isKind || a.shared - b.shared || answeredAt(a.d) - answeredAt(b.d)).slice(-NEAREST).map(({ d }) => d)
+  while (found.reduce((sum, d) => sum + Array.from(told(d, zone)).length + 1, 0) > letters) found.shift()
+  return found
+}
+
+/** A past call, as it is shown beside a question. */
+function told(d: Decision, zone: string): string {
+  const words = [d.words, d.reason].filter(Boolean).map((said) => clip(said, 300)).join('; ')
+  return [
+    `- ${clip(d.kind, 40)}, ${day(d.t, zone)}: ${clip(d.question, 300)}`,
+    ...(d.facts.length ? [`  Facts: ${d.facts.slice(0, 5).map((fact) => clip(fact, 160)).join('; ')}`] : []),
+    `  Options: ${d.options.map((option) => clip(option, 120)).join(' / ')}`,
+    `  They chose: ${clip(d.options[d.call!], 120)}${words && `. Their words: "${words}"`}`,
+  ].join('\n')
+}
+
+/** The first fact of all, where it is known: no other says as much of what they will choose. */
+const proposal = ({ proposed, options }: Asked): string[] => (proposed === undefined ? [] : [options[proposed] === undefined ? 'The agent itself proposes none of them' : `The agent itself proposes: ${clip(options[proposed], 200)}`])
+
+/** What the model is asked: the question, with [past] before it. [order]: the options as they are laid out, each by its place. */
+export function put(asked: Asked, past: readonly Decision[], zone = HERE, order: readonly number[] = asked.options.map((_, i) => i)): string {
+  const facts = [...proposal(asked), ...asked.facts.slice(0, 12).map((fact) => clip(fact, 300))]
+  const question = [
+    `Kind: ${clip(asked.kind, 40)}`,
+    `When: ${day(asked.t, zone)}`,
+    `Question: ${clip(asked.question, 600)}`,
+    ...(facts.length ? ['Facts:', ...facts.map((fact) => `- ${fact}`)] : []),
+    ...(asked.spoken ? [`Chief says: ${clip(asked.spoken, 600)}`] : []),
+    'Options:',
+    ...order.map((option, place) => `${letterOf(place)}. ${clip(asked.options[option], 200)}`),
+  ].join('\n')
+  return past.length ? `What they chose before:\n\n${past.map((d) => told(d, zone)).join('\n')}\n\nWhat they are asked now:\n\n${question}` : question
+}
+
+/** The ways the options are laid out: as they are, then turned until each has stood in each place once (training/dataset.py `orders`). */
+export const orders = (count: number): number[][] => Array.from({ length: count }, (_, turn) => Array.from({ length: count }, (_, place) => (place + turn) % count))
+/** The logs of [all] as shares of one. */
+const shared = (all: number[]): number[] => { const most = Math.max(...all), sum = all.reduce((total, one) => total + Math.exp(one - most), 0); return all.map((one) => one - most - Math.log(sum)) }
+/** The likeliest of so many options over every order of them, and its share: a letter may be likely for its place alone. [logsOf]: how likely the letter in
+ *  each place is, for one order. It rejects where one order has no answer. */
+export async function likeliest(count: number, logsOf: (order: number[]) => Promise<number[]>): Promise<{ pick: number; sure: number }> {
+  const mean = await means(count, logsOf), best = Math.max(...mean)
+  return { pick: mean.indexOf(best), sure: Math.exp(best) }
+}
+/** How likely each option is over every order of them, as logs of shares of one. */
+async function means(count: number, logsOf: (order: number[]) => Promise<number[]>): Promise<number[]> {
+  const all = await Promise.all(orders(count).map(async (order) => { const each = shared(await logsOf(order)); return order.map((_, option) => each[order.indexOf(option)]!) }))
+  return shared(Array.from({ length: count }, (_, option) => all.reduce((sum, one) => sum + one[option]!, 0) / all.length))
+}
+
+/** Chief's pick for a decision that is open, with the person's past calls beside it: the likeliest letter over every order of the options, a second in
+ *  all. Undefined when there are none, or the model gave no answer: then the look's stands. */
+export async function pickBeside(decision: Decision, all: readonly Decision[], access: LookAccess, { signal }: { signal?: AbortSignal } = {}): Promise<Better | undefined> {
+  const past = nearest(decision, known(decision, all)), count = decision.options.length, until = signal ?? new AbortController().signal
+  if (!past.length || count < 2 || until.aborted) return undefined
+  const words = decision.options.map((_, i) => letterOf(i).toLowerCase())
+  const mean = await means(count, async (order) => (await chancesOf({ system: prompt(PICK_PROMPT), text: put(decision, past, HERE, order), access, words, timeoutMs: PICK_MS, signal: until })).map((one) => Math.log(Math.max(one, LEAST))))
+    .catch((error: unknown) => { if (error instanceof LookFailed) return undefined; throw error })
+  if (!mean) return undefined
+  // Even: nothing over all orders tells one from another, as where a model with no odds names the same letter in each (part 9).
+  const best = Math.max(...mean), pick = mean.indexOf(best)
+  if (mean.filter((one) => one === best).length > 1) return undefined
+  const why = async (): Promise<string> => {
+    if (pick === decision.pick) return decision.why
+    try {
+      const { text } = await reason({ system: prompt(WHY_PROMPT), text: `${put(decision, [])}\n\nYou would take: ${letterOf(pick)}. ${clip(decision.options[pick], 200)}`, access, thinking: WHY_THINKING, maxTokens: WHY_THINKING + 1_000, timeoutMs: WHY_MS, signal, last: true })
+      return clip(text.trim().split('\n')[0], WHY_CHARS)
+    } catch (error) {
+      if (error instanceof LookFailed) return ''
+      throw error
+    }
+  }
+  return { pick, beside: past.length, why }
+}
