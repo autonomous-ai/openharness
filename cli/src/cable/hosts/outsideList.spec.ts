@@ -11,6 +11,7 @@ import { observedAgentId, ObservedSource, type ObservedDeps } from './observed.j
 import { openOutsideList, type OutsideList } from './outsideList.js'
 import { HostRegistry } from './registry.js'
 import type { HostAgent, HostSource } from './types.js'
+import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 
 const world = vi.hoisted(() => ({
   ask: (async () => ({ told: null })) as (agent: OutsideAgent) => Promise<Verdict>,
@@ -36,7 +37,7 @@ vi.mock('../../chief/shared/outsideFile.js', async (real) => {
 const MINUTE = 60_000, DAY = 86_400_000
 const COMMAND = 'rm -rf ./made-up'
 let folder: string, logged: string[], lists: OutsideList[], asked: OutsideAgent[], observed: ObservedSource, listed: HostAgent[], harness: HostAgent[]
-let own: Array<{ engine: string; sessionId?: string }>, homes: string[]
+let own: Array<{ engine: string; sessionId?: string }>, homes: string[], processes: RunningProcess[] | null
 
 const source = (id: string, list: () => HostAgent[]): HostSource =>
   ({ id, list, capabilities: () => ({ status: true, voice: false, focus: false, answer: false }) })
@@ -56,7 +57,8 @@ const later = async (one: OutsideAgent): Promise<Verdict> => ({ told: { folder: 
 function open(): OutsideList {
   const registry = new HostRegistry([source('harness', () => harness), observed, source('herdr', () => listed)])
   const list = openOutsideList({
-    folder, log: (line) => { logged.push(line) }, entries: () => registry.entries(), own: () => own, observed,
+    folder, log: (line) => { logged.push(line) }, entries: () => registry.entries(), own: () => own, observed, 
+    processes: async () => { if (!processes) throw new RangeError('talk-1'); return processes },
     conversations: { places: { claude: { roots: () => homes }, codex: { roots: () => [] } }, dataDir: '/data' } as unknown as Parameters<typeof openOutsideList>[0]['conversations'],
   })
   observed.onChange(() => list.changed())
@@ -79,7 +81,7 @@ const saved = (): OutsideRow[] => (JSON.parse(text()) as { rows: OutsideRow[] })
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
   folder = mkdtempSync(join(tmpdir(), 'outside-list-'))
-  logged = []; lists = []; asked = []; listed = []; harness = []; own = []; homes = ['/homes']
+  logged = []; lists = []; asked = []; listed = []; harness = []; own = []; homes = ['/homes']; processes = []
   world.ttys.clear(); world.gone.clear(); world.told.length = 0
   world.ask = async (one) => { asked.push(one); return words(one) }
   observed = new ObservedSource({
@@ -172,6 +174,64 @@ describe('how each one stands', () => {
     await soon()
     expect([1, 2, 3].map((n) => row(n)!.hasTerminal)).toEqual([true, false, false])
     expect(asked.map((one) => one.hasTerminal)).toEqual([true, false, false])
+  })
+})
+
+describe('whether a person is at it, where its engine marks nothing', () => {
+  const pi = (n: number): HostAgent => agent(n, { engine: 'pi' })
+  const runs = (pid: number, args: string, ppid = 1): RunningProcess => ({ pid, ppid, executable: args.split(' ')[0], args })
+  const held = (): unknown[] => [1, 2, 3, 4].map((n) => rows().find(({ conversation }) => conversation === `talk-${n}`)?.hasTerminal)
+
+  it('plain Pi in a terminal: yes; `pi -p` in one, an agent\'s child, and one whose command line can\'t be read: no', async () => {
+    for (const n of [1, 2, 3, 4]) world.ttys.set(n, `/dev/ttys00${n}`)
+    processes = [runs(1, 'node /made/bin/pi'), runs(2, `node /made/bin/pi -p ${COMMAND}`), runs(3, 'node /made/bin/pi', 30), runs(30, 'zsh -c tidy', 31), runs(31, 'claude'), runs(4, 'pi')]
+    listed = [1, 2, 3, 4].map(pi)
+    const list = await begun()
+    expect(held()).toEqual([true, false, false, false])
+    expect(asked.map((one) => one.hasTerminal)).toEqual([true, false, false, false])
+    await list.close()
+    expect(text()).not.toMatch(/rm -rf|made/)
+  })
+
+  it('one a hook told of before a scan saw its process: not until that scan, and then asked for again', async () => {
+    world.ttys.set(1, '/dev/ttys001')
+    const list = await begun()
+    listed = [pi(1)]
+    list.changed()
+    await soon()
+    expect(held()[0]).toBe(false)
+    processes = [runs(1, 'node /made/bin/pi')]
+    list.scanned()
+    await soon()
+    expect(held()[0]).toBe(true)
+    expect(asked.map((one) => one.hasTerminal)).toEqual([false, true])
+  })
+
+  it('is judged once a process: neither a name it gives itself later nor a parent that went changes it, another process does', async () => {
+    for (const n of [1, 2, 9]) world.ttys.set(n, `/dev/ttys00${n}`)
+    processes = [runs(1, 'node /made/bin/pi'), runs(2, 'node /made/bin/pi', 31), runs(31, 'claude')]
+    listed = [pi(1), pi(2)]
+    const list = await begun()
+    processes = [runs(1, 'pi'), runs(2, 'node /made/bin/pi'), runs(9, 'node /made/bin/pi --print tidy')]
+    list.scanned()
+    await soon()
+    expect(held().slice(0, 2)).toEqual([true, false])
+    listed[0].callerPid = 9
+    list.changed()
+    await soon()
+    expect(held()[0]).toBe(false)
+  })
+
+  it('a list of processes that can\'t be read: no, and the rest of it is told', async () => {
+    world.ttys.set(1, '/dev/ttys001')
+    const list = open()
+    listed = [pi(1)]
+    processes = null
+    list.scanned()
+    await soon()
+    expect(held()[0]).toBe(false)
+    expect(rows()[0].path).toBeUndefined()
+    expect(rows()[0].state).toBe('idle')
   })
 })
 

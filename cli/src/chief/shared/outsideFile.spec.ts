@@ -259,3 +259,20 @@ it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('is written 
   } finally { chmodSync(folder, 0o700) }
   await until(() => expect(saved()).toEqual([row(1)]), 20)
 })
+
+it('the rows it can\'t hold are told of by their number, once for each number of them', async () => {
+  const keeper = devices(), odd = (n: number): OutsideRow => row(n, { conversation: `shed ${n}/garden` })
+  const tell = async (...rows: OutsideRow[]): Promise<void> => {
+    keeper.tell(rows)
+    await until(() => expect(saved().map(({ since }) => since)).toEqual(rows.filter(({ conversation }) => /^talk-/.test(conversation)).map(({ since }) => since)))
+  }
+  const at = (minute: number): OutsideRow => row(1, { since: `2026-12-30T09:0${minute}:00.000Z` })
+  await tell(at(1))
+  expect(logged).toEqual([])
+  await tell(at(2), odd(2))
+  await tell(at(3), odd(2))
+  await tell(at(4), odd(2), odd(3))
+  await tell(at(5))
+  await tell(at(6), odd(3))
+  expect(logged).toEqual([1, 2].map((n) => `[chief] agents outside Harness that can't be written down: ${n}`))
+})
