@@ -166,7 +166,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
       return true
     },
     volume: async (level = 8) => level,
-    end: async (renews) => heard(renews ? 'ended' : 'missed'),
+    end: async (renews) => heard(renews ? 'ended' : 'missed'), over: async () => {},
     send: async ({ agentId, text }) => { sent.push({ name: nameOf(agentId), text }); write(agentId, text); return { ok: true } },
     take: async () => true, wrote: () => {},
   }

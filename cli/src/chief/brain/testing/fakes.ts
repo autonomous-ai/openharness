@@ -134,6 +134,9 @@ export class FakeDevices implements Devices {
   /** The note that each silence ended. */
   ended: Array<string | undefined> = []
   async end(renews?: true, answers?: string): Promise<void> { this.ends++; this.ended.push(answers); if (!renews) this.missed++; this.wake() }
+  /** How often it ended the talk that is on, as another app took the microphone. */
+  overs = 0
+  async over(): Promise<void> { this.overs++ }
   /** Those they answered at another computer. */
   readonly elsewhere = new Set<string>()
   async take(id: string): Promise<boolean> { return !this.elsewhere.has(id) }

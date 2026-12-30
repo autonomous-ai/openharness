@@ -359,8 +359,13 @@ export class ChiefDesk {
   /** Whether Chief is to be quiet changed, here or at another computer. Quiet cuts what any Pro here says, in the middle of a word, and
    *  nothing is said of it. */
   quieted(): void {
-    if (this.deps.quiet.isQuiet()) for (const pro of this.pros) pro.leaves('lost')
+    if (this.deps.quiet.isQuiet()) this.ends()
     this.changed()
+  }
+
+  /** Another app took the computer's microphone, or it is to be quiet: the talk that is on is over, in the middle of a word. */
+  ends(): void {
+    for (const pro of this.pros) pro.leaves('lost')
   }
 
 

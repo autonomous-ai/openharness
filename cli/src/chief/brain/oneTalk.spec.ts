@@ -24,12 +24,15 @@ let delivery: Delivery
 let voices: number, whom: (() => Promise<number>) | undefined
 /** Another app has the computer's microphone. */
 let isMicHeld: boolean
+/** What each watch of it that is on is told: one while a talk is on, none else. */
+let mics: Set<(isHeld: boolean) => void>
+const mic = (is: boolean): void => { isMicHeld = is; for (const told of mics) told(is) }
 
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const start = async (book = new Book(dir)): Promise<Talk> => {
   notes = await openNotes({ book, log: () => {} })
   const session: Session = { ask: async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery: (delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })), devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), isMicHeld: async () => isMicHeld })
+  talk = openTalk({ book, reader, decisions, notes, delivery: (delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })), devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -63,6 +66,7 @@ beforeEach(async () => {
   voices = 0
   whom = undefined
   isMicHeld = false
+  mics = new Set()
   mind = () => '<say>[calm] It is fine.</say>'
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   await start()
@@ -722,6 +726,50 @@ describe('Chief begins', () => {
     talk.line({ touch: 'next', decision: phone.id }); await pass(50)
     expect(last()).toMatch(/shall we take them\?$/i)
     expect(await say('yes')).toMatch(WENT)
+  })
+
+  // What they say now is for that app.
+  it('and one it began is over as another app takes the microphone: once that is free, what waited comes as after quiet', async () => {
+    const phone = waits('Phone prices')
+    await pass(20_100)
+    expect([devices.clips.length, mics.size]).toEqual([1, 1])
+    mic(false)
+    expect(devices.overs).toBe(0)
+    mic(true)
+    expect(devices.overs).toBe(1)
+    talk.line({ over: 'lost' })
+    expect([...steps.values()].filter((one) => one.kind === 'conversation').at(-1)).toMatchObject({ ended: 'lost', code: ["another app took the computer's microphone"] })
+    expect(mics.size).toBe(0)
+    await pass(30 * 60_000)
+    expect(devices.clips).toHaveLength(1)
+    isMicHeld = false
+    await pass(60_000)
+    expect(last()).toBe(`One thing still needs your attention. ${phone.spoken}`)
+    expect(await say('yes')).toMatch(WENT)
+  })
+
+  it('and one they began beside a call goes on: it is over only as the microphone is taken in it', async () => {
+    isMicHeld = true
+    const phone = waits('Phone prices')
+    talk.line({ touch: 'next', decision: phone.id }); await pass(50)
+    mic(true)
+    expect(devices.overs).toBe(0)
+    mic(false); mic(true); mic(true)
+    expect(devices.overs).toBe(1)
+    talk.line({ over: 'lost' })
+    // The next talk begins with none taken.
+    talk.line({ touch: 'talk' }); await pass(50)
+    expect([mics.size, devices.overs]).toEqual([1, 1])
+    talk.line({ over: 'silence' })
+    expect([...steps.values()].filter((one) => one.kind === 'conversation').at(-1)).toMatchObject({ ended: 'silence' })
+    expect(mics.size).toBe(0)
+  })
+
+  it('and no microphone is watched once Chief itself is over', async () => {
+    talk.line({ touch: 'talk' }); await pass(50)
+    expect(mics.size).toBe(1)
+    await talk.close()
+    expect(mics.size).toBe(0)
   })
 
   it('as they come back to something new, once', async () => {

@@ -204,6 +204,8 @@ export interface TalkOptions {
   tryNow?: () => void
   /** Whether another app has the computer's microphone: Chief begins nothing by itself while it has (microphone.ts). */
   isMicHeld?: () => Promise<boolean>
+  /** Tells that now and at each change, until it is stopped. */
+  watchMic?: (told: (isHeld: boolean) => void) => () => void
   log: Log
   now?: () => number
   limits?: Limits

@@ -122,7 +122,7 @@ const ORDER_MS = 2 * 60_000
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, reads, bears, ideas, isElsewhere = false, isTheirs, tryNow = () => {}, isMicHeld }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, reads, bears, ideas, isElsewhere = false, isTheirs, tryNow = () => {}, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
   const talk = {
     book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, whom, reads, bears, ideas, isElsewhere, isTheirs, tryNow,
     endedAt: 0,
@@ -183,18 +183,38 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return all.length > 1 ? `${all.slice(0, -1).join(', ')} ${talk.tongue === 'vi' ? 'và' : 'and'} ${all.at(-1)}` : all[0] ?? 'it'
   }
 
+  /** The watch of the computer's microphone while a talk is on, and whether another app took it in this one. */
+  let unwatchMic: (() => void) | undefined, isMicTaken = false
+  /** A call, or they dictate: what they say now is for that app. The talk is over the way quiet
+   *  ends one. Whoever began one beside a call wants both: only taking it in the talk ends that. */
+  const watchesMic = (began: 'person' | 'chief'): void => {
+    let isFree = began === 'chief'
+    unwatchMic ??= watchMic((isHeld) => {
+      if (isHeld && isFree) {
+        isMicTaken = true
+        devices.over().catch((error: unknown) => talk.log(`talk: not ended for another app's microphone: ${errorKind(error)}`))
+      }
+      isFree = !isHeld
+    })
+  }
+
   const talkBegins = (began: 'person' | 'chief', why: string, from: string[] = [], isFresh = false): void => {
     // A new talk of Chief's: what a lost one had left before them is no more, and a yes to its opening is none to that.
     if (began === 'chief' && !talk.talking) { const d = talk.onTable(); talk.forget(d ? { id: d.id, at: talk.now() } : talk.askedLast) }
     talk.talking ??= { isFresh, step: talk.write({ kind: 'conversation', title: began === 'person' ? 'They began to talk' : 'Chief began to talk', began, code: [why], ...(from.length && { from }) }), at: talk.now() }
+    watchesMic(began)
     stayOn()
   }
   /** What they said last, what stood before them then, and whether they heard its answer to the end. */
   let newest: { turn: Answering; before: Talking['before']; table: Talking['table']; isHeard?: true } | undefined
   /** [goesOn]: at another Pro, or here once the cable is back. After any other end nothing it asked is before them any more. */
   const talkEnds = (how: 'silence' | 'touch' | 'goodbye' | 'lost' | 'elsewhere', code: string[] = []): void => {
-    const goesOn = how === 'lost' || how === 'elsewhere'
+    const goesOn = how === 'lost' || how === 'elsewhere', isTaken = how === 'lost' && isMicTaken
     newest = undefined
+    unwatchMic?.()
+    unwatchMic = undefined
+    isMicTaken = false
+    if (isTaken) code = [...code, "another app took the computer's microphone"]
     if (goesOn && talk.before?.offer?.fact !== undefined) talk.before = undefined
     if (how === 'lost' && (talk.before || talk.table)) {
       if (talk.before) talk.before = { ...talk.before, broke: true }
@@ -223,6 +243,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       talk.queue = []
       talk.decisions.put()
     }
+    if (isTaken) talk.opening.taken()
     talk.opening.poke()
   }
 
@@ -1033,6 +1054,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       talk.closed = true
       cut()
       letGo()
+      unwatchMic?.()
       talk.unfollow()
       talk.opening.close()
       talk.reports.close()
