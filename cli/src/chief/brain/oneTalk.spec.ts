@@ -4227,7 +4227,7 @@ describe('an answer that comes while Chief still says the one before it', () => 
     expect(last()).toBe('Four came in this morning.')
     expect(devices.clips.at(-1)!.answers).toBeUndefined()
   })
-  it('and not where they speak on, as is told a moment after the no: the light would think about their next words no more', async () => {
+  it.each([['also where only the microphone has opened behind the first, as it does each time', false], ['and not where they have said more: the light thinks about that', true]])('%s', async (_, goesOn) => {
     await there('Beta')
     talk.line({ touch: 'talk' })
     mind = () => '<say>[calm] Four came in this morning.</say>'
@@ -4235,8 +4235,9 @@ describe('an answer that comes while Chief still says the one before it', () => 
     const from = devices.clips.length
     await say('How many orders came in?')
     talk.line({ speaking: true })
+    if (goesOn) talk.line({ perhaps: { id: 'v99', text: 'and how is Site doing' } })
     await pass(5_000)
-    expect(devices.clips).toHaveLength(from)
+    expect(devices.clips).toHaveLength(goesOn ? from : from + 1)
   })
   it('and not where they have said something else by then, nor once the talk is over', async () => {
     const id = await both(), from = devices.clips.length
