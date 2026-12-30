@@ -1,4 +1,4 @@
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -232,6 +232,14 @@ it('looks after a computer\'s folder once, and makes it again where it is gone',
   rmSync(its, { recursive: true })
   expect(kept.append('m', 'a', [line('four')])).toMatchObject([{ n: 4 }])
   expect(texts(kept)).toEqual(['4 four'])
+})
+
+it.skipIf(process.platform === 'win32')('writes nothing into a computer\'s folder that others can write to', () => {
+  const kept = new Kept(folder), its = join(kept.folder, 'm')
+  mkdirSync(its)
+  chmodSync(its, 0o777)
+  expect(() => kept.append('m', 'a', [line('one')])).toThrow('writable')
+  expect(existsSync(kept.path('m', 'a'))).toBe(false)
 })
 
 it('makes nothing again of a folder the person had forgotten', () => {
