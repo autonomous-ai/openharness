@@ -560,7 +560,7 @@ class Day:
         self.rule(op not in ("pause", "resume") or self.upload and self.upload.get("spoken"), f"a {op} in mere noise, or after the end")
         self.rule(op != "nothing" or not self.line or not self.talk, "nothing, on a line")
         if op == "pause" and R.random() < .4:   # their sentence is not finished: the computer waits for the rest of it
-            self.upload["held"] = self.t + R.randint(300, 4050)
+            self.upload["held"] = self.t + R.choice((R.randint(300, 4050), R.randint(300, 4050), R.randint(4050, 14000)))
             self.at(250, self.hold, self.upload)
         elif op == "resume":
             self.upload["held"] = None
