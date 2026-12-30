@@ -464,6 +464,30 @@ it.each([['tell Kite to give the sales team access to the draft., Go ahead and l
   const plainly = (text: string): string => text.replace(/^\[\w+\] /, '')
   expect([plainly(tellSaid('Kite', words, 'en')), plainly(wholeSaid('Kite', { heard: words }, 'en'))]).toEqual([told, whole])
 })
+describe('"and the rest as you said it"', () => {
+  const OWN = "I'll tell Shop to put the soups on the first page, use the blue cover for the summer, and then write to the printers that the old list was wrong."
+  const LONG = 'tell Shop to put the soups on the first page, use the blue cover for the summer, and then write to the printers that the old list was wrong'
+  it('is not said of what the model added: that is read back whole, and only then a yes sends it', async () => {
+    mind = () => `<say>[calm] ${OWN}</say>`
+    const asked_ = await say('get the summer menu done')
+    expect(asked_).not.toMatch(/as you said it/)
+    expect(asked_).toMatch(/put the soups on the first page, use the blue cover for the summer, and then write to the printers that the old list was wrong\?$/)
+    await say('Yes.')
+    expect(sent()).toEqual(['Shop: Put the soups on the first page, use the blue cover for the summer, and then write to the printers that the old list was wrong'])
+  })
+  it('and what is too long to be heard whole is not offered', async () => {
+    mind = () => `<say>[calm] ${OWN.replace(/\.$/, '')}, and move the drinks to the back, and take the prices from the winter list, and ask the kitchen which of the cakes are gone, and leave the photos as they were in the spring one.</say>`
+    expect(await say('get the summer menu done')).not.toMatch(/as you said it|printers|drinks/)
+    await say('Yes.')
+    expect(sent()).toEqual([])
+  })
+  it('of their own long order it is said, and the yes sends all of it', async () => {
+    mind = () => '<say>[calm] Okay.</say>'
+    const heard = await say(LONG)
+    await say('Yes.')
+    expect([heard, sent()]).toEqual([heard, [expect.stringMatching(/old list was wrong/)]])
+  })
+})
 it.each([['Kite needs the winter prices by Monday.', 'Should I tell Kite: Kite needs the winter prices by Monday?', 'en'], ['The back page looks too pale.', 'Should I tell Kite: the back page looks too pale?', 'en'], ['It would be nice if Kite had the hours as well.', 'Should I tell Kite: it would be nice if Kite had the hours as well?', 'en'],
   ['That line under the picture is crooked.', 'Should I tell Kite: that line under the picture is crooked?', 'en'], ['Bìa sách chói quá.', 'Nói Kite: bìa sách chói quá, đúng không?', 'vi'],
   ['Use the short title.', 'Should I ask Kite to use the short title?', 'en'], ['Regrade the lawn before noon.', 'Should I ask Kite to regrade the lawn before noon?', 'en'], ['Only print the first page.', 'Should I ask Kite to only print the first page?', 'en'], ['Prices on it are too high.', 'Should I tell Kite: prices on it are too high?', 'en'], ['See what is ready.', 'Should I ask Kite to see what is ready?', 'en'], ['Print what has changed.', 'Should I ask Kite to print what has changed?', 'en'], ['Sửa bìa sách.', 'Bảo Kite sửa bìa sách, đúng không?', 'vi']] as const)('what is no order is told, and not asked to be done: "%s"', (words, whole, tongue) => {

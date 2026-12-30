@@ -18,12 +18,11 @@ import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import { isMore as saysMore, keyOf, limitToIdea, namesSaid, wholeSaid, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
-import { askSaid, asksEither, backSaid, bareOption, bothSaid, crowdSaid, hasThemDo, heardSaid, needlessSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid, tellAsked } from '../speech.js'
+import { askSaid, asksEither, backSaid, bareOption, bothSaid, crowdSaid, hasThemDo, heardSaid, MOST_WHOLE, needlessSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid, tellAsked } from '../speech.js'
 import { unsaidOfIdea } from '../unsaid.js'
 import { BACK_LETTERS, heardFirst, inSay, type Talking, type Answering } from './talking.js'
 
 /** More than this nobody follows by ear: it is looked at on the computer. */
-const MOST_WHOLE = 260
 
 /** A fact that is said by itself is no longer than this. */
 const FACT_LETTERS = 80
