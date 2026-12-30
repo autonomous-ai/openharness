@@ -196,7 +196,8 @@ terminal to see.
   it moves with the voice of whoever talks, Chief or the person, whose microphone is open as Chief ends: one light for both (the
   owner, 2026-12-29; from firmware 0.1.6425, before it was wide and green for the person). With nobody speaking it sinks over the last
   nine of their twenty seconds to a step above its rest, and takes that one as the microphone shuts: an open one never looks like one
-  that is shut. A white light runs round it: Chief thinks. Green is for "Sent" alone. That something waits never shows here.
+  that is shut. A white light runs round it: Chief thinks, and the microphone is shut (from firmware 0.1.6435: before, it began to run
+  0.45 s into a pause, and nobody could tell that they might go on). Green is for "Sent" alone. That something waits never shows here.
 - A hold of the light sets Chief quiet, and the next ends that. Chief says which, at once, as the light alone told nobody what the hold
   had done or how to undo it: "I'm quiet now. Hold again and I'll speak up." and "I'll speak up again." (`holdSaid` in
   `cable/chiefPro.ts`; the sound is kept on the computer and no model is asked). These two are not Chief beginning a talk: no microphone
