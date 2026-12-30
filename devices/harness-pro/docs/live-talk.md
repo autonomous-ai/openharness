@@ -59,6 +59,9 @@ hold; only a pause is 2 s, not 1.05, and `pause` is not said.
 A press on another tile while a recording is under way ends that with `voice.end`; a talk with Chief is over (`over` by `tap`). The tile of the line is always on the glass: a grid that
 shows another page goes there. On LIVE green is news alone: "Sent" is in the light's blue.
 
+Tiles stand still while they are on LIVE. As they come to it the green ones stand first, the newest news in front, then the agents they talked to last. One that turns green outside
+the glass shows as a short green bar at the edge on its side.
+
 ## Between the processes
 
 `chief/types.ts`: `to` on `touch`, `nothing` and `heard`; `screen`; `ChiefClip.to` and `.voice`; `Devices.news`. `brain/line/`: `line.ts` (which line is open, what goes, what is spoken when),

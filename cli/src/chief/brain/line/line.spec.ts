@@ -173,6 +173,19 @@ describe('a press', () => {
     await take({ touch: 'next', to: docs.id })
     expect([last()!.text, asked.length]).toEqual(['I am done with the page.', 1])
   })
+  it('and nothing said, to one at work: what it has said of this turn, and not what it was done with before', async () => {
+    has(site, 'Do the first.')
+    await writesTo(site, 'The first is done.')
+    reader.write(site, 'person', 'Do the second.', { state: 'working' })
+    await press(site)
+    await take({ nothing: true, to: site.id })
+    expect(last()!.text).toBe("I'm still at it.")
+    await heard()
+    reader.write(site, 'agent', 'Half of the second is there.', { state: 'working' })
+    await press(site)
+    await take({ nothing: true, to: site.id })
+    expect(last()!.text).toBe("I'm still at it. Half of the second is there.")
+  })
   it('and nothing said for a moment: it says where it stands', async () => {
     await press(site)
     await take({ nothing: true, to: site.id })
@@ -257,6 +270,43 @@ describe('what it needs of them', () => {
   })
 })
 
+it('one that answers before the devices say that it was sent is heard, and nothing comes after that', async () => {
+  let took = (_: { ok: boolean }): void => {}
+  devices.taking = () => new Promise((done) => { took = done })
+  await press(site)
+  await says(site, 'How is it?')
+  has(site, 'How is it?')
+  await writesTo(site, 'It is done.')
+  expect(last()!.text).toBe('It is done.')
+  took({ ok: true })
+  await pass()
+  expect(devices.ends).toBe(0)
+})
+it('or right after it, where the Pro did not take it while they were still being answered', async () => {
+  let took = (_: { ok: boolean }): void => {}
+  devices.taking = () => new Promise((done) => { took = done })
+  await press(site)
+  await says(site, 'How is it?')
+  has(site, 'How is it?')
+  devices.takes = () => false
+  await writesTo(site, 'It is done.')
+  devices.takes = () => true
+  took({ ok: true })
+  await pass()
+  expect([devices.ends, last()!.text]).toEqual([1, 'It is done.'])
+})
+it('words that did not reach one, as they are with another already: its tile turns green, and says so then', async () => {
+  let took = (_: { ok: boolean; reason: string }): void => {}
+  devices.taking = () => new Promise((done) => { took = done })
+  await press(site)
+  await says(site, 'Go on.')
+  await press(docs)
+  took({ ok: false, reason: 'It is not running.' })
+  await pass()
+  expect([devices.clips, devices.green.at(-1)]).toEqual([[], [site.id]])
+  await take({ touch: 'next', to: site.id })
+  expect(last()).toMatchObject({ text: "That did not reach me. I'm offline.", to: site.id })
+})
 it('a turn that another agent begins later is no answer to them', async () => {
   await press(site)
   await says(site, 'How is it?')
@@ -315,6 +365,15 @@ describe('what is news', () => {
     while (done.length) { done.shift()!(); made++; await pass() }
     expect([most <= 2, made >= 12, made < 20]).toEqual([true, true, true])
   })
+  it('what tells them nothing is none, by its words or by the model\'s', async () => {
+    writes = () => '-'
+    has(docs, 'Paint it.')
+    await writesTo(docs, 'Let me look at the door first.')
+    has(site, 'Paint it.')
+    await writesTo(site, `I began.\n\n- one\n${'More of it. '.repeat(40)}`)
+    await pass(50)
+    expect(devices.green.at(-1) ?? []).toEqual([])
+  })
   it('is no more after four hours', async () => {
     has(docs, 'Paint it.')
     await writesTo(docs, 'It is painted.')
@@ -346,6 +405,9 @@ it('of a Pro that knows no lines: the answer to a note is told with its name, an
   expect(last()).not.toHaveProperty('to')
   expect(await take({ heard: { id: 'n2', text: 'Good, close it.' } })).toBe(true)
   expect(devices.sends).toEqual([{ agentId: site.id, text: 'Good, close it.' }])
+  has(site, 'Good, close it.')
+  await writesTo(site, 'It is closed.')
+  expect(last()).toMatchObject({ text: 'Site: It is closed.' })
   await take({ over: 'silence' })
   expect(line.takes({ heard: { id: 'n3', text: 'what is new?' } })).toBe(false)
 })
