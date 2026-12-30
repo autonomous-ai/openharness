@@ -737,3 +737,67 @@ describe('a change of mind just after it was sent, with the next question before
     expect(devices.sends).toEqual([])
   })
 })
+
+// "Yes. But Yes." and "Yes. But đợit for me." is what a recognizer made of a yes with a condition: the yes went, and the condition did not (2026-12-30).
+describe('a yes with a limit behind it', () => {
+  const LIMITED = [
+    'Yes. But Yes.', 'Yes. But đợit for me.', 'Yes. But đợit for me. Yes.', 'Yes, but not today.', 'Yes. But not today.', 'Yes. Only the front.', 'Yes but only on Friday',
+    'Yes. Unless it rains.', 'Okay. But wait for me.', 'Sure, go ahead. But not all of it.', 'Yes, do it, only not today.', 'Yes. Except the blue one.', 'Yes. But.', 'Yes. But okay.',
+    'Ừ. Nhưng ừ.', 'Được. Nhưng không phải hôm nay.', 'Ừ. Chỉ cái đầu thôi.', 'Vâng. Trừ cái màu xanh.',
+  ]
+  const offers = (): Promise<string> => say('I want Docs to stop')
+  it.each(LIMITED)('to an order said back sends nothing, and they are asked once: "%s"', async (words) => {
+    expect(await offers()).toBe('Shall I tell Docs: stop?')
+    expect([await say(words), devices.sends]).toEqual([expect.stringMatching(/\?$/), []])
+  })
+  it.each(LIMITED)('to a choice said back sends nothing, and they are asked once: "%s"', async (words) => {
+    const d = beta()
+    await tap()
+    talk.line({ heard: { id: `v${++voices}`, text: 'yes', unsure: ['yes'] } })
+    await devices.until(() => devices.clips.at(-1)?.text === 'Open it, yes?')
+    expect([await say(words), devices.sends, decisions.get(d.id)!.how]).toEqual([expect.stringMatching(/\?$/), [], undefined])
+  })
+  const NO_LIMIT = ['Yes, but yes.', 'Yes, but the.', 'Yes, but.', 'Yes but okay', 'Yes, but well.', 'Ừ, nhưng ừ.']
+  it.each([...LIMITED.filter((words) => /^[^,]+[.] /.test(words)), ...NO_LIMIT])('to what an agent asks, behind a full stop or with no whole limit, sends nothing, and they are asked once: "%s"', async (words) => {
+    const d = beta()
+    await tap()
+    expect([await say(words), devices.sends, decisions.get(d.id)!.how]).toEqual([expect.stringMatching(/\?$/), [], undefined])
+  })
+  it('sends nothing either where it is that they want time: the model answers that', async () => {
+    await offers()
+    await say('Ừ, nhưng đợi anh đã.')
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['Yes, but not in Europe.', 'Yes but only on Friday', 'Yes, but quietly.'])('to what an agent asks, in one breath, goes whole: "%s"', async (words) => {
+    beta()
+    await tap()
+    await say(words)
+    expect(devices.sends).toEqual([expect.objectContaining({ agentId: site.id, text: expect.stringContaining(words.replace(/[.]$/, '')) })])
+  })
+  it('of which another agent is a part is still one of it', async () => {
+    await offers()
+    expect([await say('Yes. But not before Shop is done.'), devices.sends]).toEqual([expect.stringMatching(/^Shall I tell Docs: stop, but not before Shop is done\?$/), []])
+  })
+  it('is none where it belongs to an order for another', async () => {
+    await offers()
+    await say('Yes. And tell Shop to wait until Friday.')
+    expect(devices.sends.find((one) => one.agentId === docs.id)?.text).toMatch(/^Stop[.\n]/)
+  })
+  it('goes with its limit once they said yes to that, and never without it', async () => {
+    await offers()
+    expect(await say('Yes. But only on Friday.')).toBe('Shall I tell Docs: stop, but only on Friday?')
+    await say('Yes.')
+    expect(devices.sends).toEqual([expect.objectContaining({ text: expect.stringMatching(/^Stop, but only on Friday/) })])
+  })
+  it('is said once: the very same limit again is a yes to it', async () => {
+    await offers()
+    await say('Yes. But only on Friday.')
+    await say('Yes, but only on Friday.')
+    expect(devices.sends).toEqual([expect.objectContaining({ text: expect.stringMatching(/^Stop, but only on Friday/) })])
+  })
+  it.each(['Yes.', 'Yes, please.', 'Okay, go ahead.', 'Ừ, làm đi.'])('and one with none goes as before: "%s"', async (words) => {
+    expect(await offers()).toBe('Shall I tell Docs: stop?')
+    await say(words)
+    expect(devices.sends).toHaveLength(1)
+  })
+})

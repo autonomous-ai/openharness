@@ -1056,6 +1056,12 @@ has it until a release.
   of a missed word in them all are in a quiet room, 447 with others 14 dB under it and 425 with them 10 dB under it. A "No"
   drawn out over more than 0.6 s can be, for its few letters. Somebody who talks on beside them within 10 dB of their voice
   counts as they do, and a plain "Yes." is asked back. A tap that ends it in no pause is not looked at.
+- **Nor does a yes with a limit go as a yes alone** ("but", "only", "except", "unless", "until", "nhưng", "chỉ", "trừ"): "Yes, but not today." was
+  made out as "Yes. But Yes.", and the yes went. To what Chief had said back it is said back once more, with the limit in it: "Shall I tell
+  Docs: stop, but only on Friday?" To an agent's own question it goes whole where it was said in one breath, and is asked back behind a full
+  stop, which the recognizer writes for a pause, or where nothing whole stands behind the limit's word. The time of each word is not known here.
+- **Three times in a row** Chief asks for words that were all doubted, and then no more: what waits stays on the screen. Words that may be
+  somebody else's are not counted.
 
 What it is worth is measured by `backend/src/heardRight.ts`: a folder of recordings with an office under them, each heard twice,
 without the words and with them, and scored by what was said. Thirty sentences and the words a computer would name are beside it.

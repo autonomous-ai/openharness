@@ -35,8 +35,19 @@ import { BACK_LETTERS, TABLE_MS, type Talking, type Answering } from './talking.
 
 /** Two times this near are the same: "tonight at ten" to "tonight?". */
 const SAME_TIME_MS = 3 * 60 * 60_000
-/** What limits a yes, and moves nothing: "yes, but only until ten". */
-const LIMITS = /^(?:but|only|just|except|not|unless|until|till|as long as|nhưng|chỉ|trừ|đừng|không|miễn là|đến|tới)(?= |$)/u
+/** What limits a yes, wherever it stands behind it, and what does only right behind it: "yes, but only until ten", "yes. Not today". */
+const LIMIT = 'but|only|except|unless|until|till|as long as|nhưng|chỉ|trừ|miễn là', LIMITS = new RegExp(`^(?:${LIMIT}|just|not|đừng|không|đến|tới)(?= |$)`, 'u')
+const HAS_LIMIT = new RegExp(`(?<!\\p{L})(?:${LIMIT})(?!\\p{L})`, 'iu'), LIMIT_WORDS = new RegExp(`(?<=^| )(?:${LIMIT})(?= |$)`, 'gu')
+/** The limit that they put to a yes, in their words, whether it stands apart from it, and '' where it is no whole one: nothing, a yes again, or
+ *  one word that names no thing and no time. "Yes. But Yes." is what a recognizer
+ *  made of "yes, but not today", and the yes went alone (2026-12-30): code cannot tell which words are missing, so each is asked back. */
+const limitOf = (heard: string): { said: string; isApart: boolean } | undefined => {
+  const rest = afterYes(heard), at = HAS_LIMIT.exec(heard)?.index ?? (rest !== heard && LIMITS.test(plain(rest)) && !isYes(rest) && !/^just /u.test(plain(rest)) ? heard.length - rest.length : -1)
+  if (at < 0 || !piecesOf(heard.slice(0, at)).some((one) => agrees_(one) || isGladYes(one))) return undefined
+  const said = heard.slice(at).replace(/[\s.!…,;]+$/u, ''), what = plain(said).replace(LIMIT_WORDS, ' ').trim()
+  const isNone = what === '' || isYes(what) || (!what.includes(' ') && !/\d/.test(what) && !content(what).length && !saysWhen(what))
+  return { said: isNone ? '' : said, isApart: /[.!?…]\s*$/u.test(heard.slice(0, at)) }
+}
 /** Six words at most, and none that gives an order: "make it five minutes" is about when. */
 const ONLY_WHEN = /^(?!(?:please )?(?:tell|ask|have|send|remind|message|order|let|bảo|nhắn|nhờ|gửi|báo) )(?:\S+ ?){1,6}$/u
 /** Where an order begins after an answer, and an answer after an order: with a word that joins the two, or after a full stop. */
@@ -279,6 +290,11 @@ export function openByCode(talk: Talking): ByCode {
     const { theirs, asking, failed } = talk.brief.cannot()
     return !asksStuck(heard) || asking.length || failed.length ? undefined : stuckSaid(theirs.map(talk.nameOf), true, talk.tongue)
   }
+  /** "Yes, have Shelf wait until tomorrow": what stands right behind the yes is an order for another, and its "until" is that one's. */
+  const ordersNext = (heard: string): boolean => {
+    const next = afterYes(heard).replace(/^(?:(?:but|and|nhưng|và)\s+)+/iu, '')
+    return !LIMITS.test(plain(next)) && order(next, talk.reader.agents())?.agents !== undefined
+  }
   /** What needs no model. True once the turn is answered. */
   const byCode = async (turn: Answering): Promise<boolean> => {
     const { asked, heard } = turn
@@ -297,9 +313,10 @@ export function openByCode(talk: Talking): ByCode {
       return did(`${turn.forRoom}: nothing is said, and they are not listened to for longer`, () => talk.listenOn())
     }
     // Something of what they said is missing. Where that happens a third time the same question had come back for ever: it stays on the screen.
+    // Words that may be somebody else's are all doubted as well, and are asked about each time: a third "Yes." from the next desk had ended the asking.
     const isGarbled = isAllDoubted(heard, turn.unsure), { stands } = turn
-    if (talk.garbled.in !== turn.id) talk.garbled = { in: turn.id, times: isGarbled ? talk.garbled.times + 1 : 0 }
-    if (talk.garbled.times >= GARBLED_TIMES && (asked || stands.offer || stands.crowd || stands.which || stands.again || stands.leaves || stands.later)) {
+    if (talk.garbled.in !== turn.id && !turn.isWhose) talk.garbled = { in: turn.id, times: isGarbled ? talk.garbled.times + 1 : 0 }
+    if (isGarbled && !turn.isWhose && talk.garbled.times >= GARBLED_TIMES && (asked || stands.offer || stands.crowd || stands.which || stands.again || stands.leaves || stands.later)) {
       return did('a third time some of their words are missing: what waits stays on the screen, and they lead from now on', () => talk.finish(turn, SAID.loud[talk.tongue], { ends: true }))
     }
     /** A second reader said something else than code: they are being asked, and that is the answer. */
@@ -360,6 +377,20 @@ export function openByCode(talk: Talking): ByCode {
       if (typeof choice === 'object') return did('they broke off behind their answer: it is said back, and nothing goes', () => talk.sayBack(turn, asked, { ...choice, sure: false }))
     }
     if (half !== undefined && turn.stands.offer && turn.before.endsWith('?')) return did('they broke off behind their answer: they are asked again, and nothing goes', () => talk.finish(turn, questionsIn(turn.before), turn.stands))
+    // A yes with a limit never goes as a yes alone. To what Chief had said back it is said back once more, with the limit in it. To an agent's own
+    // question it goes whole, in their own words, where they said it in one breath: behind a full stop there was a pause, and there words get lost.
+    const limited = turn.saidTwice || (stands.offer && agreesTo(heard, stands.offer.words)) ? undefined : limitOf(heard), limit = limited?.said, asksIt = questionsIn(turn.before)
+    const wasBack = turn.put?.how === 'back' || turn.isBack === true || [stands.offer, stands.crowd, stands.which, stands.again, stands.leaves].some((one) => one !== undefined)
+    const isElsewhere = isQuestion(heard) || isBusyNow(heard) || asksLater(afterYes(heard)) || takenBack(heard, asked) || beforeDoubt(heard) !== undefined || isNo(piecesOf(heard).at(-1) ?? '') || ordersNext(heard)
+    if (limited && limit !== undefined && (wasBack || limited.isApart || limit === '') && !turn.question && !isElsewhere) {
+      const why = 'a yes with a limit: it is said back once, and nothing goes', join = (words: string): string => `${words.replace(/[\s.!…,;]+$/u, '')}, ${limit.charAt(0).toLowerCase()}${limit.slice(1)}`
+      if (stands.offer && limit) return did(why, () => talk.finish(turn, tellSaid(stands.offer!.decision ? talk.whoHas(stands.offer!.decision) : talk.nameOf(stands.offer!.agent), join(stands.offer!.words), talk.tongue), { ...stands, offer: { ...stands.offer!, words: join(stands.offer!.words) } }))
+      if (stands.crowd && limit) return did(why, () => talk.finish(turn, crowdSaid(stands.crowd!.agents.length, join(stands.crowd!.message), talk.tongue), { ...stands, crowd: { ...stands.crowd!, message: join(stands.crowd!.message) } }))
+      if (asksIt && (stands.offer || stands.crowd || stands.which || stands.again || stands.leaves)) return did(why, () => talk.finish(turn, asksIt, stands))
+      if (asked && !isIdea(asked) && limit) return did(why, () => talk.finish(turn, tellSaid(talk.whoHas(asked.id), heard, talk.tongue), { offer: { agent: asked.agent, words: heard, decision: asked.id } }))
+      const option = turn.put?.option ?? asked?.yes
+      if (asked && !isIdea(asked)) return did(why, () => option === undefined ? talk.askWhether(turn, asked, true) : talk.sayBack(turn, asked, { option, sure: false }))
+    }
     // To "Got a minute? I have an idea about the reminders." they want to hear it, in whatever words: "what idea?", "which reminders?", "really?".
     const [brought] = turn.stands.opens?.length === 1 ? talk.openOf(turn.stands.opens).filter(isIdea) : []
     // "Give it to Docs" and "yes, do it tonight" are to what they have not heard yet: it is put, and nothing goes.
