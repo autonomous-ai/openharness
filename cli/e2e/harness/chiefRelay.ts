@@ -173,6 +173,7 @@ export class ChiefRelay {
       const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, word = this.says(messages[0]!.content, messages.at(-1)!.content)
       if (word !== undefined) return this.word([word, word === '0' ? 'a' : '0'], 0.95, res)
     }
+    if (path.endsWith('/chat/completions') && body.includes('The person, since they began: ')) return this.through(body, res)
     if (path.endsWith('/chat/completions') && this.whom && body.includes('Heard now: ')) return this.judge(body, res)
     if (path.endsWith('/chat/completions') && this.reads && body.includes('The ways to answer it:')) return this.read(body, res)
     if (path.endsWith('/chat/completions') && this.bears && body.includes('The sentence: ')) return this.bear(body, res)
@@ -241,6 +242,11 @@ export class ChiefRelay {
   private free(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
     this.word(['free', 'ask'], this.frees!(messages.at(-1)!.content), res)
+  }
+  /** Whether they are through with what they said until a pause (brain/through.ts). */
+  private through(body: string, res: ServerResponse): void {
+    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, said = /The person, since they began: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? ''
+    setTimeout(() => { this.word(['through', 'on'], this.throughs(said), res) }, this.throughMs)
   }
   private propose(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
