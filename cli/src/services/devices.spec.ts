@@ -27294,9 +27294,10 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       const { port, plug, unplug } = desk()
       const says = (heard: object) => on(() => { seen.dial.onDialHeard(heard) })
       plug(); await says({ up: 600_000 })
-      unplug(); plug(); await says({ up: 2_321, reset: 'power' })
-      seen.dial.onSlept(20_000, 90_000)
-      unplug(); plug(); await says({ up: 2_321, reset: 'power' })
+      const away = async (ms: number) => { unplug(); vi.setSystemTime(Date.now() + ms); plug(); await says({ up: 2_321, reset: 'power' }) }
+      await away(3_000)
+      seen.dial.onSlept(Date.now() - 70_000, Date.now())
+      await away(3_000)
       expect(Object.values((await day(port)).dials)[0].counts).toEqual({ connected: 1, disconnects: 2, disconnected_power: 1, disconnected_sleep: 1 })
     })
 

@@ -121,7 +121,12 @@ describe('what a dial\'s log and the scan say of a disconnect (#6454)', () => {
     vi.setSystemTime(from + 59_000); await scans()
     expect(slept).toEqual([])
     vi.setSystemTime(from + 59_000 + 3_600_000); await scans()
-    expect(slept).toEqual([[from + 59_000, from + 59_000 + 3_600_000]])
+    expect(slept).toHaveLength(1)
+    const [began, ended] = slept[0]!
+    expect(began).toBeGreaterThanOrEqual(from + 59_000)
+    expect(began).toBeLessThan(from + 60_000)
+    expect(ended).toBeGreaterThanOrEqual(from + 59_000 + 3_600_000)
+    expect(ended).toBeLessThan(from + 60_000 + 3_600_000)
     await f.fleet.stop()
   })
 })

@@ -15,6 +15,7 @@ import {
 } from '../lib/dialUsageContract.js'
 import { errorKind } from '../lib/log.js'
 import { atomicWriteFile } from '../lib/secureState.js'
+import type { DialHeard } from './dialHeard.js'
 
 /** Changes that come close together are one write. */
 export const ACCOUNT_USAGE_WRITE_MS = 5_000
@@ -22,7 +23,13 @@ export const ACCOUNT_USAGE_WRITE_MS = 5_000
 export const ACCOUNT_CHOICE_READ_MS = 60_000
 /** A dial restarts into its new firmware after the update's last byte: its port closing within this is no disconnect. */
 const UPDATE_RESTART_MS = 120_000
+/** A dial can go a little before the computer sleeps, and be found gone a little after it wakes. */
+const BY_SLEEP_MS = 10_000
+/** How far a start read from a line, the clock less the dial's own time, may be off. */
+const START_OFF_MS = 1_000
 
+/** A disconnect counted without its cause yet: whose day has it, and when the dial was last known to run. */
+interface Drop { machineId: string; startDay: string; day: string; dial: string; at: number; ran: number; slept: boolean }
 
 /** A dial as the fleet's status names it (cableSession.ts DialStatus). */
 export interface SeenDial { id?: string; mac?: string; board?: string; fw?: string; attached: boolean; updating?: string }
@@ -80,6 +87,11 @@ export class AccountUsageFile implements AccountCounts {
   private onDisk = false
   private readonly seen = new Map<string, SeenDial>()
   private readonly updatedAt = new Map<string, number>()
+  /** When each dial was last known to run: it connected, or a line of its log came. */
+  private readonly ran = new Map<string, number>()
+  /** Each dial's last disconnect, until the dial says why it went. In memory alone: one that never does has no cause known. */
+  private readonly drops = new Map<string, Drop>()
+  private sleep = { from: -Infinity, to: -Infinity }
   /** The agents counted today, for each account counted today. */
   private agentsOn = ''
   private readonly agents = new Map<string, Set<string>>()
@@ -105,7 +117,9 @@ export class AccountUsageFile implements AccountCounts {
     const listed = new Map(now.flatMap((dial) => dial.id === undefined ? [] : [[dial.id, dial] as const]))
     for (const [id, was] of this.seen) {
       if (!was.attached || listed.get(id)?.attached) continue
-      if (at - (this.updatedAt.get(id) ?? -Infinity) >= UPDATE_RESTART_MS) this.add(id, 'disconnects')
+      // An earlier one still unexplained stays so: what the dial says next is of this one.
+      this.drops.delete(id)
+      if (at - (this.updatedAt.get(id) ?? -Infinity) >= UPDATE_RESTART_MS) this.dropped(id, at)
       // Its address stays: words sent before it went can still be counted as they arrive.
       this.seen.set(id, { ...was, attached: false })
     }
@@ -115,8 +129,43 @@ export class AccountUsageFile implements AccountCounts {
       // Its end too: a transfer can outlast the restart's wait.
       if (dial.updating !== undefined || was?.updating !== undefined) this.updatedAt.set(id, at)
       this.seen.set(id, dial)
+      if (!was?.attached) this.ran.set(id, at)
       if (!was?.attached || was.fw !== dial.fw) this.add(id, 'connected')
     }
+  }
+
+  /** What a line of the dial's log says: the first that tells why it went counts that, on the day it went. */
+  heard(id: string | undefined, { up, reset }: DialHeard): void {
+    if (id === undefined) return
+    const now = this.deps.now()
+    this.ran.set(id, now)
+    const drop = this.drops.get(id)
+    if (!drop) return
+    const keptRunning = now - up < drop.ran - START_OFF_MS
+    if (!keptRunning && !reset) return
+    this.drops.delete(id)
+    const cause = reset === 'crash' && !keptRunning ? 'crash' : drop.slept ? 'sleep' : keptRunning ? 'link' : reset!
+    const account = this.account()
+    if (!account || this.lookedFor !== drop.machineId || account.startDay !== drop.startDay) return
+    const counts = account.days[drop.day]?.dials[drop.dial]?.counts
+    if (!counts) return
+    counts[`disconnected_${cause}`] = (counts[`disconnected_${cause}`] ?? 0) + 1
+    this.changed()
+  }
+
+  /** The computer slept from one moment to the other. */
+  slept(from: number, to: number): void {
+    this.sleep = { from, to }
+    for (const drop of this.drops.values()) drop.slept ||= this.bySleep(drop.at)
+  }
+
+  private bySleep(at: number): boolean { return at >= this.sleep.from - BY_SLEEP_MS && at <= this.sleep.to + BY_SLEEP_MS }
+
+  private dropped(id: string, at: number): void {
+    const dial = this.add(id, 'disconnects')
+    const startDay = this.accounts?.[this.lookedFor]?.startDay
+    if (dial === undefined || startDay === undefined) return
+    this.drops.set(id, { machineId: this.lookedFor, startDay, day: dayOf(at), dial, at, ran: this.ran.get(id) ?? at, slept: this.bySleep(at) })
   }
 
   connected(): void {
@@ -128,16 +177,17 @@ export class AccountUsageFile implements AccountCounts {
     if (dial?.startsWith(here)) this.add(dial.slice(here.length), name)
   }
 
-  private add(id: string, name: AccountDialCount): void {
+  /** The made-up id of the dial it was counted for, if it was. */
+  private add(id: string, name: AccountDialCount): string | undefined {
     const seen = this.seen.get(id)
-    if (!seen) return
+    if (!seen) return undefined
     const account = this.account()
-    if (!account) return
+    if (!account) return undefined
     const dials = this.today(account).dials
     // The board's address where it says one: a port without a serial number is named by its path, which changes.
     const made = createHmac('sha256', Buffer.from(account.secret, 'hex')).update(seen.mac ?? id).digest('hex').slice(0, 16)
     if (!dials[made]) {
-      if (Object.keys(dials).length >= ACCOUNT_USAGE_DIALS_MAX) return
+      if (Object.keys(dials).length >= ACCOUNT_USAGE_DIALS_MAX) return undefined
       const greeted = this.deps.greetedAt(id)
       dials[made] = { board: boardOf(seen.board), firmware: releaseOf(seen.fw),
         ...(greeted !== undefined && dayOf(greeted) < account.startDay && { earlier: true as const }), counts: {} }
@@ -150,9 +200,10 @@ export class AccountUsageFile implements AccountCounts {
       this.changed()
     }
     const was = day.counts[name] ?? 0
-    if (was >= ceiling(name)) return
+    if (was >= ceiling(name)) return undefined
     day.counts[name] = was + 1
     this.changed()
+    return made
   }
 
   agent(agentId: string, describe: () => ShownAgent | undefined): void {

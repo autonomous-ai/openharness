@@ -65,6 +65,8 @@ export interface CableFleetOptions {
 const FAULTS_TO_DROP = 5
 /** How long a dropped dial's port is left alone before it is looked at again: from here, doubling to the
  *  most, and back to here once it has stayed up for `DROP_FORGIVEN_MS`. */
+/** A scan this late is the computer's sleep: a loaded one's timers come tens of seconds late (wsLiveness.ts). */
+const SLEPT_MS = 60_000
 const DROP_BACKOFF_MS = 5_000
 const DROP_BACKOFF_MAX_MS = 60_000
 const DROP_FORGIVEN_MS = 300_000
@@ -192,7 +194,15 @@ export class CableFleet {
   start(): void {
     if (!this.stopped) return
     this.stopped = false
-    this.timer = setInterval(() => void this.scan(), this.options.intervalMs ?? 2000)
+    const everyMs = this.options.intervalMs ?? 2000
+    let last = Date.now()
+    this.timer = setInterval(() => {
+      // The wall clock: Linux's monotonic one stands still in a sleep.
+      const from = last
+      last = Date.now()
+      if (last - from - everyMs >= SLEPT_MS) this.host.onSlept?.(from, last)
+      void this.scan()
+    }, everyMs)
     try {
       this.unwatchArrivals = this.arrivals?.(() => this.arrived())
     } catch (error) {
