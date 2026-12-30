@@ -11,21 +11,67 @@
 #include "pro_canvas.h"
 
 enum { LEFT = 24, WIDTH = 672, HEIGHT = DEC_PITCH - 12, PAD = 30, TOP = DEC_TOP, END = TOP + DEC_ROWS * DEC_PITCH, SOFT = 20 };
+enum { TWO_UP = 27, TWO_LOW = 57, TWO_UNDER = 87 };   // a topic of two lines, and the line under it: 30 from one to the next
+#define TWO (&ph_sb_26)
 
-// Cut between two words where it does not fit, as the computer cuts it: the last one that has room, and what stands behind it no more.
-static void fit_words(char *out, size_t cap, const char *t, const ht_pro_font_t *face, int w)
+static bool sign(char c) { return c && strchr(" -./_", c); }
+static bool breaks(const char *t, size_t i) { return !t[i] || t[i] == ' ' || (sign(t[i - 1]) && !sign(t[i])); }   // a line may end before i
+
+static int wide(const ht_pro_font_t *face, const char *t, size_t n)
 {
-    ph_fit(out, cap, t, face, w);
-    if (!strcmp(out, t)) return;
-    size_t n = strlen(out) - strlen("\xe2\x80\xa6");
-    if (t[n] != ' ') while (n && out[n - 1] != ' ') n--;
-    while (n && strchr(" ,;:-", out[n - 1])) n--;
-    if (n) strcpy(out + n, "\xe2\x80\xa6");   // one long word is cut where it ends
+    char line[DEC_PICK_MAX];
+    memcpy(line, t, n);
+    line[n] = 0;
+    return ht_pro_width(face, line);
 }
 
-static void row(pod_out_frame_t *f, const decision_t *d, const char *ago, bool green, bool lit, bool there, bool advice, int x, int y)
+// As many whole words of it as have room; where that is less than half of the room, as many letters: "shop-4f2a91c7" is no "shop". No dots (owner, 2026-12-30). Returns where the rest begins.
+static size_t fit_words(char *out, const char *t, const ht_pro_font_t *face, int w)
+{
+    size_t best = 0, all = strlen(t);
+    for (size_t i = 1; i <= all; i++) if (breaks(t, i) && wide(face, t, i) <= w) best = i;
+    if (best < all && wide(face, t, best) < w / 2) for (const char *p = t; *p;) {
+        (void)ht_utf8_next(&p);
+        if (wide(face, t, (size_t)(p - t)) > w) break;
+        best = (size_t)(p - t);
+    }
+    size_t n = best, next = best;
+    while (t[next] == ' ') next++;
+    if (next < all) while (n && strchr(" ,;:-./_", t[n - 1])) n--;   // nothing hangs at the cut
+    memcpy(out, t, n);
+    out[n] = 0;
+    return next;
+}
+
+// In two lines, the longer one as short as can be; what two do not hold ends with its last whole word.
+static void two_lines(char up[DEC_TEXT_MAX], char low[DEC_TEXT_MAX], const char *t, const ht_pro_font_t *face, int w)
+{
+    const size_t all = strlen(t);
+    size_t best = 0, from = 0;
+    int least = w + 1;
+    for (size_t i = 1; i < all; i++) {
+        if (!breaks(t, i)) continue;
+        const size_t next = i + (t[i] == ' ');
+        const int a = wide(face, t, i), b = wide(face, t + next, all - next), longer = a > b ? a : b;
+        if (longer < least) { least = longer; best = i; from = next; }
+    }
+    if (best) {
+        memcpy(up, t, best);
+        up[best] = 0;
+        strcpy(low, t + from);
+    } else fit_words(low, t + fit_words(up, t, face, w), face, w);
+}
+
+static void plain(char *t) { for (; *t; t++) if (*t == '\n' || *t == '\r' || *t == '\t') *t = ' '; }
+
+static void row(pod_out_frame_t *f, const decision_t *told, const char *ago, bool green, bool lit, bool there, bool advice, int x, int y)
 {
     ht_scene_t *s = f->scene;
+    decision_t own = *told;
+    const decision_t *const d = &own;
+    plain(own.topic);
+    plain(own.agent);
+    plain(own.pick);
     const bool urgent = d->urgent && there;
     const unsigned rim = green ? 0x7DE6B0 : lit ? 0x88E7FF : urgent ? PH_NOTICE1 : 0x141E2C;
     const unsigned fill = green ? 0x12332A : lit ? 0x19313F : urgent ? 0x312010 : there ? 0x101926 : 0x10141C;
@@ -34,18 +80,28 @@ static void row(pod_out_frame_t *f, const decision_t *d, const char *ago, bool g
     ht_pro_rect_aa(s, x + border, y + border, WIDTH - 2 * border, HEIGHT - 2 * border, 28 - border, ht_rgb(fill));
     char line[DEC_TEXT_MAX + 4];
     const int at = x + WIDTH - PAD - ht_pro_width(&ph_sb_26, ago), w = at - (ago[0] ? 24 : 0) - (x + PAD);
+    const unsigned ink = there ? 0xF2F7FF : 0x7C8794;
     const ht_pro_font_t *face = ht_pro_width(&ph_sb_40, d->topic) <= w ? &ph_sb_40 : &ph_sb_34;
-    ph_fit(line, sizeof line, d->topic, face, w);
-    ph_text(s, x + PAD, y + 38, w + 2, face, there ? 0xF2F7FF : 0x7C8794, line);
-    // Whose it is, and behind that what they would choose. Of a long name half the line is left for it.
+    int under = y + 81;
+    if (ht_pro_width(face, d->topic) <= w) ph_text(s, x + PAD, y + 38, w + 2, face, ink, d->topic);
+    else {
+        char low[DEC_TEXT_MAX];
+        two_lines(line, low, d->topic, TWO, w);
+        ph_text(s, x + PAD, y + TWO_UP, w + 2, TWO, ink, line);
+        ph_text(s, x + PAD, y + TWO_LOW, w + 2, TWO, ink, low);
+        under = y + TWO_UNDER;
+    }
+    // Whose it is, and behind that what they would choose.
     const bool pick = d->pick[0] && there && advice && !green;
-    ph_fit(line, sizeof line, d->agent, &ph_sb_26, pick ? w / 2 : w);
-    ph_text(s, x + PAD, y + 81, w + 2, &ph_sb_26, green || urgent || (lit && !pick) ? rim : there ? PH_MUTED : 0x55606C, line);
+    // The name has what their choice leaves it, and half where both are long.
+    const int left = pick ? w - 26 - ht_pro_width(&ph_sb_26, d->pick) : w;
+    fit_words(line, d->agent, &ph_sb_26, left > w / 2 ? left : w / 2);
+    ph_text(s, x + PAD, under, w + 2, &ph_sb_26, green || urgent || (lit && !pick) ? rim : there ? PH_MUTED : 0x55606C, line);
     if (pick) {
         char theirs[DEC_PICK_MAX + 4];
         const int from = ht_pro_width(&ph_sb_26, line) + 26;
-        fit_words(theirs, sizeof theirs, d->pick, &ph_sb_26, w - from);
-        ph_text(s, x + PAD + from, y + 81, w - from + 2, &ph_sb_26, 0x88E7FF, theirs);
+        fit_words(theirs, d->pick, &ph_sb_26, w - from);
+        ph_text(s, x + PAD + from, under, w - from + 2, &ph_sb_26, 0x88E7FF, theirs);
     }
     if (ago[0]) ph_text(s, at, y + HEIGHT / 2, x + WIDTH - PAD - at + 2, &ph_sb_26, there ? PH_MUTED : 0x55606C, ago);
 }

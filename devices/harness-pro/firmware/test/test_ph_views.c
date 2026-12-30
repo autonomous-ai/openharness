@@ -188,7 +188,8 @@ static void decisions_say_since_when(void)
             decisions_set(&M.decisions, &one, 1);
             (void)decisions_step(&M.decisions, (decisions_eye_t){0}, NOW);
             render(NOW);
-            CHECK(drawn(ages[i].says) == (known == 2) && texts() == (known == 2 ? 4 : 3));
+            CHECK(drawn(ages[i].says) == (known == 2) && texts() == (known == 2 ? 5 : 4));   // the title, two lines of the topic, its agent
+            for (int k = 0; k < S.count; k++) CHECK(S.runs[k].pro_kind != K_TEXT || (!strstr(S.runs[k].text, "...") && !strstr(S.runs[k].text, "\xe2\x80\xa6")));
             for (int k = 0; k < S.count && known == 2; k++) {
                 const ht_run_t *r = &S.runs[k];
                 if (r->pro_kind != K_TEXT || !strcmp(r->text, "Decisions")) continue;
