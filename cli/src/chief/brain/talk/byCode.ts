@@ -34,6 +34,7 @@ import { BYES } from '../../standby.js'
 import { hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitToIdea, namesSaid, saysWhole } from '../second.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
+import { hushSaid, quietWish } from '../quiet.js'
 import { takenFor } from '../unlike.js'
 import { loudness, setLoudness, type Loudness } from '../volume.js'
 import { drops, hasTime, holdsBack, passedOn, proposes } from '../words.js'
@@ -381,6 +382,18 @@ export function openByCode(talk: Talking): ByCode {
       if (turn.isCall) talk.callAt = talk.now()
       talk.tongue = turn.tongueWas ?? talk.tongue
       return did(`${turn.forRoom}: nothing is said, and they are not listened to for longer`, () => talk.listenOn())
+    }
+    // Before all else: somebody may be there who is not to hear what waits, or what the model would tell.
+    const hush = turn.isLast || (asked && optionOf(asked.options, heard) !== undefined) || wantsQuiet(turn.whole ?? heard) ? undefined : quietWish(turn.whole ?? heard, talk.now())
+    if (hush) {
+      const { rest, until } = hush, goes = rest && (isOrder(rest) || order(rest, talk.reader.agents()) !== undefined || (asked && (isYesOrNo(rest) || optionOf(asked.options, rest) !== undefined)))
+      if (goes) {
+        Object.assign(turn, { whole: turn.whole ?? heard, isLast: true, hush: until, heard: rest }, talk.looksLike(rest, asked, undefined))
+        turn.code.push('they want quiet after that')
+        return await byCode(turn)
+      }
+      // "Docs, be quiet" is to Docs.
+      if (!rest || talk.namesIn(rest).length === 0) return did(`they want quiet, or somebody is there: the talk is over, and Chief begins none for ${Math.round((until - talk.now()) / 60_000)} minutes`, () => talk.finish(turn, hushSaid(until, talk.now(), talk.tongue), { ends: true, quiet: until }))
     }
     const isGarbled = isAllDoubted(heard, turn.unsure), { stands } = turn, asksIt = questionsIn(turn.before)
     const wasBack = turn.put?.how === 'back' || turn.isBack === true || putsOwn(stands)

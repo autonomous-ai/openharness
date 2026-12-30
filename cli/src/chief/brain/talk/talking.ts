@@ -150,6 +150,8 @@ export interface Answering extends Turn {
   whole?: string
   /** They have had enough after this: what they answer goes, and nothing comes after it. */
   isLast?: true
+  /** And want quiet until then (quiet.ts). */
+  hush?: number
   /** It failed once, and was asked again. */
   isAgain?: boolean
   /** A question that came with an order, and stands to be answered. */

@@ -54,6 +54,7 @@ import { openStanding } from './talk/standing.js'
 import { openEarly } from './talk/early.js'
 import { FIRST, HELLO, openSelf, REST } from './talk/self.js'
 import { openLost } from './talk/lost.js'
+import { quietWish } from './quiet.js'
 import { putsOwn, LIMITS, standsOf, type Answering, type Before, type Talking, type TalkOptions } from './talk/talking.js'
 import { openLate } from './talk/late.js'
 import { sentByChief, wasNow, type Was } from './whereWas.js'
@@ -262,7 +263,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isAsked_ = talk.before?.text.endsWith('?') === true, answers_ = asked !== undefined && isAnswer(asked, heard)
     /** For nobody else, whoever is in the room. */
     const isPlain = (whom.to === 'chief' && !whom.isLoose) || (answers_ && onlyAnswers(heard, `${asked!.question} ${asked!.spoken} ${asked!.options.join(' ')} ${asked!.topic ?? ''} ${asked!.facts.join(' ')}`)) || (talk.before?.opens !== undefined && (isYesOrNo(heard) || wantsIt(heard)))
-      || /(?:^| )chief(?= |$)/.test(plain(heard)) || wantsQuiet(heard) || (hasSent && halts(heard)) || (isAsked_ && (asksAgain(heard) || asksWhy(heard) || asksWhatFor(heard) || agrees_(heard)))
+      || /(?:^| )chief(?= |$)/.test(plain(heard)) || wantsQuiet(heard) || quietWish(heard, talk.now()) !== undefined || (hasSent && halts(heard)) || (isAsked_ && (asksAgain(heard) || asksWhy(heard) || asksWhatFor(heard) || agrees_(heard)))
     const isKnown = isPlain || whom.to === 'chief' || answers_ || (talk.before?.opens !== undefined && (isBusy(heard) || letsItBe(heard))) || isForChief(heard) || asksPicture(heard) || asksStatus(heard) || asksView(heard) || wantsMore(heard) || asksBackground(heard) || asksDecided(heard) || asksLater(heard) || shortOf(heard) !== undefined || saysBye(heard) || hadEnough(heard, asked) || asksAgain(heard) || loudness(heard, asked, names.length > 0 || isOrder(heard)) !== undefined
     // One word that a topic has too makes nothing sure either: "close the window please".
     const topic = wantsTopic(talk.waits(), heard), isNamed = names.some(({ score }) => score >= EXACT) || (topic !== undefined && namesThing(heard, talk.waits().find(({ id }) => id === topic)?.topic ?? heard))

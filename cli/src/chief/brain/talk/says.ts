@@ -12,6 +12,7 @@ import { ideaBack, ideaLead } from '../initiative.js'
 import type { Again, Sent } from '../deliver.js'
 import { isAllDoubted, isShaky, plain, saysNot, shares, tongueOf } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
+import { hushSaid } from '../quiet.js'
 import { leftSaid, thoseSaid } from '../picking.js'
 import { handles, mentioned, namedIn } from '../names.js'
 import { asksToLeave, tappedSaid } from '../sound.js'
@@ -213,8 +214,13 @@ export function openSays(talk: Talking): Says {
       talk.queue = []
       goesOn = undefined
       ends = true
-      busy ??= enoughUntil(turn.whole ?? turn.heard, talk.now())
-      if (n) said_ = [said_, leftSaid(n, false, talk.tongue)].filter(Boolean).join(' ')
+      if (turn.hush !== undefined) {
+        quiet = turn.hush
+        said_ = hushSaid(quiet, talk.now(), talk.tongue)
+      } else {
+        busy ??= enoughUntil(turn.whole ?? turn.heard, talk.now())
+        if (n) said_ = [said_, leftSaid(n, false, talk.tongue)].filter(Boolean).join(' ')
+      }
     }
     // They answered, and said something of their own in the same breath: what they picked goes on after that, or after their next word where it is too much for one clip.
     if (turn.goesOn && !goesOn && !ends && talk.queue.length && !said_.includes('?')) {
