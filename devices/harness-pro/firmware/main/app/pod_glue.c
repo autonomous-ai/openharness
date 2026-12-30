@@ -42,7 +42,7 @@ int pod_ui_take_outs(pod_ui_t *u, pod_out_t out[], int max)
     return n;
 }
 
-// The talk is with an agent itself, on its tile of Live (docs/live-talk.md). All rules of a talk hold for it.
+// The talk is with an agent itself, on its tile of Live (docs/live-talk.md). It is one turn long: what they say from press to press, or what the agent says.
 static bool on_line(const struct pod_chief *c) { return c->talk && c->line[0]; }
 
 static bool toast_due(pod_ui_t *u, uint32_t now_ms);
@@ -387,8 +387,8 @@ void pod_ui_talk_over(pod_ui_t *u, const char *by)
 void pod_ui_turn_over(pod_ui_t *u, bool renews, uint32_t now_ms)
 {
     struct pod_chief *c = &u->model.chief;
-    if (c->shut_by) {
-        pod_ui_talk_over(u, c->shut_by);
+    if (c->shut_by || on_line(c)) {   // on a line their press alone opens it
+        pod_ui_talk_over(u, c->shut_by ? c->shut_by : "silence");
         return;
     }
     c->talk = true;
@@ -438,11 +438,11 @@ void pod_ui_shut_for_good(pod_ui_t *u, const char *by, uint32_t now_ms)
 }
 
 // They close the microphone, or are gone before it opens. What was said until then is answered. Where nobody was heard, by the Pro's own
-// ear or by the computer, there is nothing to wait for: the talk is over at once.
+// ear or by the computer, there is nothing to wait for: the talk is over at once. Not so on a line, where they press to say something: a low "yes" goes too.
 static void closes(pod_ui_t *u, uint32_t now)
 {
     const struct pod_chief *c = &u->model.chief;
-    if (hears_chief(c) && !c->heard_at) pod_ui_talk_over(u, "tap");
+    if (hears_chief(c) && !c->heard_at && !on_line(c)) pod_ui_talk_over(u, "tap");
     else pod_ui_shut_for_good(u, "tap", now);
 }
 
@@ -455,7 +455,7 @@ static void leaves(pod_ui_t *u, uint32_t now)
         pod_ui_talk_over(u, "tap");
         return;
     }
-    if (hears_chief(c) && c->heard_at) pod_ui_said(u, now);
+    pod_ui_said(u, now);
     pod_ui_talk_over(u, NULL);
 }
 
@@ -486,7 +486,7 @@ void pod_ui_begin(pod_ui_t *u, uint32_t now_ms)
 // said is answered.
 enum { LIGHT_SAID_MS = 1000, LIGHT_HOLD_MS = 1200 };   // a slow press is no hold: at 550 somebody new had set him quiet and did not know
 
-// A tap on the light, Chief's or that of the line they are on. It means what they saw as the finger came down.
+// A tap on Chief's light. It means what they saw as the finger came down.
 static void light_tap(pod_ui_t *u, uint32_t now)
 {
     struct pod_chief *c = &u->model.chief;
@@ -521,13 +521,20 @@ static void light_hold(pod_ui_t *u, uint32_t now)
     say(u, c->quiet ? "quiet" : "voice", "hold");
 }
 
-// A press on a tile where the computer knows lines, and they are not on this one: it picks the line up. They talk at once, or the agent says first what is new.
+// A press on a tile where the computer knows lines. It ends what they are saying there. Else they talk from here on, whatever its agent does: only a green one
+// says first what is new.
 static void line_press(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
 {
     struct pod_chief *c = &u->model.chief;
-    if (!strcmp(c->line, a->id) && u->down_ms - c->ended_at < c->late_ms) return;   // it ended under the finger
+    const bool its = !strcmp(c->line, a->id);
+    if (its && u->down_light == POD_LIGHT_LISTENS) {
+        if (hears_chief(c)) closes(u, now);   // else it shut by itself under the finger
+        return;
+    }
+    if (its && c->thinking && c->shut_by && !strcmp(c->shut_by, "silence") && u->down_ms - c->said_at < LIGHT_SAID_MS) return;   // or right before it
     if (!pod_has_tile(&u->model, a->id)) return;   // a closer look at a plain terminal
-    if (!pod_has_news(&u->model, a->id)) {
+    if (u->voice_out) { pod_ui_notice(u, "Still sending the last message", now); return; }   // a note, from before the computer knew lines
+    if (!pod_has_news(&u->model, a->id) || pod_on_line(&u->model, a->id)) {
         begin_talk(u, a->id, now);
         return;
     }
@@ -701,7 +708,7 @@ static bool drag(pod_ui_t *u, bool down, int x, int y, uint32_t now, bool *chang
 static void tile_tap(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
 {
     struct pod_chief *c = &u->model.chief;
-    if (pod_on_line(&u->model, a->id)) { light_tap(u, now); return; }
+    if (pod_on_line(&u->model, a->id) && hears_chief(c)) { line_press(u, a, now); return; }   // whatever became of its agent
     if (a->state == POD_OFFLINE) { pod_ui_notice(u, "That machine is offline", now); return; }
     if (!(a->caps & POD_CAP_V)) { put(u, POD_FX_AGENT_OPEN, a->id, ""); return; }
     if (c->ready && c->lines) { line_press(u, a, now); return; }
@@ -919,7 +926,7 @@ void pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
     const bool tile = c->ready && c->lines && u->hit.action == POD_A_FOLLOW;
     if (taps && (u->nav.screen != POD_LIVE || tile)) {
         const bool twice = u->tap_ms && u->down_ms - u->tap_ms < (u->hit.action == POD_A_MODE ? POD_TWICE_MODE_MS : POD_TWICE_MS) &&
-                           (!tile || !strcmp(u->tap_id, u->hit.id));
+                           (!tile || (!strcmp(u->tap_id, u->hit.id) && !(line && hears_chief(c) && c->heard_at)));   // a quick "yes" between them
         u->tap_ms = now_ms ? now_ms : 1;
         set_id(u->tap_id, tile ? u->hit.id : "");
         if (twice) return;

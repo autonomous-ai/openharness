@@ -108,9 +108,8 @@ static int open(const struct pod_chief *c, uint32_t now)
 void ph_line_light(pod_out_frame_t *f, const pod_model_t *m, int x, int y, int cols, uint32_t now)
 {
     const struct pod_chief *c = &m->chief;
-    const bool note = c->recording && c->direct[0];   // it stands open until their second tap
-    const ph_motion_t mode = note ? PH_LIGHT_LISTEN : motion(c);
-    ph_tile_light(f->scene, x, y, cols, now, mode, energy(f, mode), note ? 100 : open(c, now));
+    const ph_motion_t mode = c->recording && c->direct[0] ? PH_LIGHT_LISTEN : motion(c);   // a note
+    ph_tile_light(f->scene, x, y, cols, now, mode, energy(f, mode), 100);   // it stands open until their second press
 }
 
 void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)

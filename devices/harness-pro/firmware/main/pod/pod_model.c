@@ -1183,6 +1183,7 @@ bool pod_told(const pod_model_t *m, const char *id)
 
 bool pod_has_news(const pod_model_t *m, const char *id)
 {
+    if (m->chief.heard_by && !strcmp(m->chief.line, id)) return false;
     for (int i = 0; i < m->news_count; i++) if (!strcmp(m->news[i], id)) return true;
     return false;
 }

@@ -301,7 +301,7 @@ static void send_hello(void)
     msg_string(&root, "wake", "v1");
 #ifdef PRO_CHIEF
     msg_string(&root, "chief", "v5");
-    msg_string(&root, "lines", "v1");   // a tile of Live is a line to its agent (live-talk.md)
+    msg_string(&root, "lines", "v2");   // a tile of Live is a line to its agent, open from press to press (live-talk.md)
     msg_string(&root, "clock", "v1");   // a row of DECISIONS says how long ago it opened
 #endif
     msg_string(&root, "glass", "v1");   // dark only after `sleep`, the button's hold or the locked minute (#5553)

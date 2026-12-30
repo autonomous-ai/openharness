@@ -48,6 +48,7 @@ class Day:
         self.upload = self.clip = self.think = None    # an open recording, a clip on its way or playing, a think Chief owes an answer
         self.talk = False     # a talk is on, as the computer has it from what it heard and said
         self.came = self.shown = 0         # when Chief last came
+        self.spoke = {}       # when an agent's clip was last over
         self.lines, self.line, self.fresh = SEED % 4 != 0, None, []   # the computer knows lines; whom the talk is with, None Chief; the green tiles
         self.list, self.green = [], set()              # the decisions that wait, and those an agent took
         self.rows_seen = set()
@@ -351,7 +352,7 @@ class Day:
         said = [R.randint(400, 4000) * 32 for _ in range(R.choice((1, 1, 2, 3, 4)))]
         while sum(said) > 512000:
             said.pop()
-        c = self.clip = {"id": self.ident, "in": 0, "sent": 0, "total": None, "alone": R.random() < .4, "over": False, "ends": R.random() < .15 and not to, "answer": answers is not None, "since": self.t,
+        c = self.clip = {"id": self.ident, "in": 0, "sent": 0, "total": None, "alone": R.random() < .4, "over": False, "ends": R.random() < .15 or to is not None, "answer": answers is not None, "since": self.t,
                          "about": f"d{R.choice(self.list)}" if self.list and not to and R.random() < .6 else "", "to": {"to": to} if to else {}}
         if self.think is answers:
             self.think = None
@@ -425,6 +426,10 @@ class Day:
         self.rule(c is not None and c["id"] == m["id"], f"chief.played for a clip that is not there: {m}")
         c["over"] = True
         self.clip = None
+        if c["to"] and m["ok"]:
+            self.spoke[c["to"]["to"]] = self.t
+            self.fresh = [k for k in self.fresh if k != c["to"]["to"]]
+            self.at(R.randint(5, 900), lambda: self.chief and self.tell_news(self.fresh))
         self.is_told(c, m["ok"])
 
     def is_told(self, c, ok):   # what came of it. 32 bytes are a millisecond
@@ -489,7 +494,7 @@ class Day:
             return
         if asked.get("line") and ("next" not in asked and (self.held or R.random() < .85)):   # nothing yet: they may go on
             self.think = None
-            self.rx({"t": "chief.end", "renews": self.held or R.random() < .9})
+            self.rx({"t": "chief.end"})
         elif R.random() < .15 and not self.held:
             self.think = None
             self.rx({"t": "chief.end", **({"renews": True} if R.random() < .5 else {})})
@@ -501,18 +506,20 @@ class Day:
         self.count(op)
         # A pause would end the recording, and a voice after it takes back what the computer began.
         self.rule(op not in ("pause", "resume") or self.upload and self.upload.get("spoken") and not self.upload["line"], f"a {op} in mere noise, after the end or on a line")
+        self.rule(op != "nothing" or not self.line or not self.talk, "nothing, on a line")
         to = m.get("to")
         if op == "screen":
             page, there = self.sim.screen()["page"], {"light": LIGHT, "live": ("live", "agent"), "decisions": ("decisions",)}[m["screen"]]
             self.rule(self.lines and (page in there or page in LIGHT), f"it says that they are on {m['screen']}, and the glass shows {page}")
         elif to and op in ("talk", "next"):   # another line: what was on is over with it, and only a talk with Chief is told to be
             self.rule(self.lines and self.chief and (not self.talk or self.line or self.clip and self.clip.get("begun_talk")), f"a line begins in a talk with Chief: {self.talk}, {self.line}")
-            self.rule((op == "next") == (to in self.fresh), f"{op} for a tile that {'is' if to in self.fresh else 'is not'} green")
+            again = self.talk and self.line == to or self.t - self.spoke.get(to, -9999) < 1600   # it speaks, is to say what is new, or has just said it: they talk
+            green = to in self.sim.screen()["news"]   # as they saw it: the computer may know better by now
+            self.rule(op == "next" and green or op == "talk" and (not green or again), f"{op} for a tile that {'is' if green else 'is not'} green")
             self.talk, self.line, self.think = True, to, None
             if op == "next":
                 self.think = ask = {"next": True, "line": to}
                 self.at(R.choice((R.randint(100, 3000), R.randint(100, 3000), R.randint(8000, 14000))), self.reply, ask)
-            self.at(R.randint(5, 60), lambda: self.chief and self.tell_news([k for k in self.fresh if k != to]))
         elif op == "next":
             self.rule(m["decision"] in self.rows_seen, f"a tap for {m['decision']}, which was not there: {self.rows_seen}")
             self.talk, self.line = True, None
@@ -587,6 +594,8 @@ class Day:
     def say_something(self):   # words and pauses, for as long as the microphone is open
         if self.held or self.upload is None:   # in a rest it is the plain talk that speaks
             self.loud = self.loud if self.held else 0
+        elif self.upload["line"] and self.upload.get("spoken") and not self.loud and R.random() < .5:   # they have said it, and press again
+            self.press_again(self.upload)
         elif not self.loud:
             self.loud = R.choice((0, 0, 500, 3000, 9000))
             self.noise = 0 if self.loud else R.choice((0, 0, 700, 3000, 12000))   # keys, paper, a chair
@@ -594,6 +603,14 @@ class Day:
         else:
             self.loud = 0
             self.at(R.choice((R.randint(100, 700), 1300, 3000)), self.say_something)
+
+    def press_again(self, u):
+        tile = self.sim.hit("follow", u["line"])
+        if tile and self.screen()["page"] in ("live", "agent") and self.upload is u and self.t - u["since"] > 750:
+            self.tap(tile)
+            self.rule(self.upload is not u, "the second press does not end it")
+            self.count("pressed again")
+        self.at(500, self.say_something)
 
     def room(self, u):   # what the microphone hears, 50 ms at a time
         if self.upload is not u:
@@ -612,7 +629,7 @@ class Day:
             if self.upload is u:
                 self.cmd(at=self.t + (10 if i else 0), pcm=base64.b64encode(block).decode())
         if self.upload is u and u["to"] == "@chief":
-            self.rule(self.t - self.heard_at < 22500, "Chief's microphone is open though nobody speaks")
+            self.rule(self.t - self.heard_at < (62500 if u["line"] else 22500), "a microphone is open though nobody speaks")
         self.at(10, self.room, u)
 
     def touch(self, *points):   # [down, x, y, ms from now]. What the glass shows as the finger comes down stays under it
@@ -766,17 +783,13 @@ class Day:
             self.run(self.t + 200)
             self.rule(self.upload is not None and self.upload["line"] == tile["id"] and self.screen()["mic"], "a plain press on a tile is no line")
             self.speaks(900)
-            self.run(self.t + 2300)
-            self.rule(self.upload is None, "two seconds do not end their words")
-            for _ in range(60):
-                self.run(self.t + 100)
-                if self.upload:
-                    break
-            self.rule(self.upload is not None and self.upload["line"] == tile["id"], "it does not listen again")
-            self.run(self.t + 800)
+            self.run(self.t + 5000)
+            self.rule(self.upload is not None and self.screen()["mic"], "something else than their press ends their words")
             self.tap(tile)
-            self.run(self.t + 200)
-            self.rule(not self.talk and not self.screen()["talk"], "a press does not close the line")
+            self.run(self.t + 100)
+            self.rule(self.upload is None and not self.screen()["mic"], "their press does not")
+            self.run(self.t + 6000)
+            self.rule(not self.talk and not self.screen()["talk"] and not self.screen()["mic"], "the line is not over with their words")
         elif tile:
             self.tap(tile)
             self.run(self.t + 200)

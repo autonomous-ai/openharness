@@ -163,7 +163,8 @@ typedef struct {
         uint32_t ended_at, late_ms;      // Chief's words or a talk ended, or one began by itself: a finger that comes down so soon after was meant for what was before
         const char *shut_by;             // the microphone is shut for good, by a tap or the silence: without an answer the talk is over by that
         bool led;                        // they began the talk and nothing is heard yet
-        bool fresh;                      // they pressed a green tile: it says what is new, and the microphone opens only after that
+        bool fresh;                      // they pressed a green tile: it says what is new
+        uint32_t heard_by;               // the agent in `line` has just said it: its tile is not green until the computer had the time to say so
         uint32_t turn_at;                // when the last turn was: the 20 s run from here, over all recordings
         uint32_t listen_at;              // when the microphone opens for Chief, 0 never
         uint32_t over_at;                // when a talk ended at the open microphone: the light fades from here
