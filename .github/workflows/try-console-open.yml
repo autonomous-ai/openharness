@@ -1,0 +1,34 @@
+name: A console program's first files
+# A try of one branch; it never goes to main.
+on:
+  push:
+    branches: ['try/console-open']
+permissions:
+  contents: read
+jobs:
+  first:
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+      - name: Build the helper
+        working-directory: pty
+        shell: pwsh
+        run: |
+          cargo build --locked --release --target aarch64-pc-windows-msvc --bin harness-pty
+          if ($LASTEXITCODE -ne 0) { throw "cargo build exited $LASTEXITCODE" }
+      - shell: powershell
+        env:
+          HELPER: ${{ github.workspace }}\pty\target\aarch64-pc-windows-msvc\release\harness-pty.exe
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github/try-open/first.ps1
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: first-files
+          path: ${{ runner.temp }}/fo/out
+          retention-days: 1
