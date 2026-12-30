@@ -31,7 +31,7 @@ const BROKEN = 'registry.json.corrupt-'
 
 const namesIn = (path: string): string[] => readdirSync(path).map((name) => name.split('.')[0]!)
 
-interface Row { agentId?: unknown; sessionId?: unknown; earlierSessionIds?: unknown }
+interface Row { agentId?: unknown; engine?: unknown; sessionId?: unknown; earlierSessionIds?: unknown }
 
 /** Every agent the daemon in [dataDir] still has, running or stopped: by its file's name alone, as one that can't be read is lost
  *  and not deleted. So is one of a registry set aside, which may still run; of those alone that were so since [after], by the
@@ -63,17 +63,18 @@ function rowsOf(dataDir: string, after = -Infinity): Array<Row | null> {
   return [...rowsIn('registry.json'), ...readdirSync(dataDir).filter(isBroken).flatMap(rowsIn)]
 }
 
-/** Whether [agentId] was set aside, as another had its conversation, and no agent there is names that now. That alone says nothing
- *  of a deletion: the daemon may let a conversation go and name it nowhere. False where it can't be told. */
-export function isLeftAlone(dataDir: string, agentId: string): boolean {
+/** The conversation [agentId] had as it was set aside, another having it then, where no agent there is names that now. That alone
+ *  says nothing of a deletion: the daemon may let a conversation go and name it nowhere. Null where it can't be told too. */
+export function leftAlone(dataDir: string, agentId: string): { engine: string; session: string } | null {
   const folder = join(dataDir, STOPPED)
   const rowIn = (...path: string[]): Row => (JSON.parse(readFileSync(join(folder, ...path), 'utf8')) as { session: Row }).session
   try {
-    const { sessionId } = rowIn(ASIDE, `${agentId}.json`)
-    if (!sessionId) return false
+    const { engine, sessionId } = rowIn(ASIDE, `${agentId}.json`)
+    if (typeof engine !== 'string' || typeof sessionId !== 'string' || !sessionId) return null
     const all = [...rowsOf(dataDir), ...readdirSync(folder).filter((name) => name.endsWith('.json')).map((name) => rowIn(name))]
-    return !all.some((row) => row?.sessionId === sessionId || (Array.isArray(row?.earlierSessionIds) && row.earlierSessionIds.includes(sessionId)))
-  } catch { return false }
+    const isHad = all.some((row) => row?.sessionId === sessionId || (Array.isArray(row?.earlierSessionIds) && row.earlierSessionIds.includes(sessionId)))
+    return isHad ? null : { engine, session: sessionId }
+  } catch { return null }
 }
 
 /** A folder's own watch may take so long to take hold, and hears nothing of before (lib/replacedFile.ts). */

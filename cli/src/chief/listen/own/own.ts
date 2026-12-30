@@ -58,6 +58,8 @@ export interface Own {
   kept(): string[]
   /** Those that had a conversation before [agent], which had it last. */
   before(agent: string): string[]
+  /** Who had a conversation last, as far as Own has known. */
+  hadLast(one: Pick<Conversation, 'engine' | 'session'>): string | undefined
   /** Resolves once all that the source has is read to its end. */
   settled(): Promise<void>
   close(): Promise<void>
@@ -173,7 +175,7 @@ const wordsKey = (from: string, text: string): string => createHash('sha256').up
 /** The same of one as it is read, by each way it may be kept (theirs.ts). */
 const keysOf = ({ from, text }: Said): string[] => (from === 'person' || from === 'other' ? [...new Set([text, programWords(text), agentWords(text)])] : [text]).map((words) => wordsKey(from, words))
 /** Not the engine's name nor the conversation's id: a search goes through the whole line (kept.ts `Reached`). */
-const talkOf = ({ engine, session }: Conversation): string => createHash('sha256').update(`${engine}\n${session}`).digest('hex').slice(0, 16)
+const talkOf = ({ engine, session }: Pick<Conversation, 'engine' | 'session'>): string => createHash('sha256').update(`${engine}\n${session}`).digest('hex').slice(0, 16)
 /** Whether its lines tell no time, ever. Of another engine's, one that tells none is of the time of the one before it:
  *  Amp's plugin writes it where a turn starts and ends. */
 const isTimeless = ({ engine }: Conversation): boolean => engine === 'cursor'
@@ -653,7 +655,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     remember([...wanted.values()])
     for (const { agent, engine, session, path, store } of wanted.values()) {
       if (readings.has(agent) || debts.has(agent)) continue
-      const one: Reading = { agent, engine, session, ...(path ? { path } : { store }), key: `k${++keys}`, talk: talkOf({ agent, engine, session }), at: '', isUncut: false, isMet: false, catchingUp: 0, passingOver: 0, waiting: [], released: [], hasCalled: false, isDue: false }
+      const one: Reading = { agent, engine, session, ...(path ? { path } : { store }), key: `k${++keys}`, talk: talkOf({ engine, session }), at: '', isUncut: false, isMet: false, catchingUp: 0, passingOver: 0, waiting: [], released: [], hasCalled: false, isDue: false }
       readings.set(agent, one)
       byKey.set(one.key, one)
       let end = (): void => {}
@@ -719,6 +721,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     },
     kept: () => kept.files().flatMap((file) => (file.machine === machine ? [file.agent] : [])),
     before: (agent) => [...new Set(Object.values(saved.talks).flatMap((had) => (had?.at(-1) === agent ? had.slice(0, -1) : [])))],
+    hadLast: (one) => saved.talks[talkOf(one)]?.at(-1),
     stands: readNow,
     add,
     settled,

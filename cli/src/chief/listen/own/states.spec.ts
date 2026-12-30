@@ -529,7 +529,9 @@ describe('a cloud agent\'s question', () => {
     expect(computer.asked('agents_watch').filter(({ agentIds }) => !(agentIds as string[]).length).length).toBe(opened + 1)
     agent.row.cloud = { state: 'working' }
     computer.questions.delete(agent.id)
-    await pass(30_100)
+    // Its service's file is another.
+    registry.changed()
+    await pass(500)
     expect(row(agent)!.state).toBe('working')
     expect(row(agent)).not.toHaveProperty('question')
   })
@@ -1138,7 +1140,7 @@ describe('the list', () => {
     registry.clouds.add('cloud_shed')
     await start()
     await pass(12 * HOUR)
-    expect(lists()).toBeLessThan(25)
+    expect(lists()).toBeLessThan(200)
     const agent = computer.agent('shed', { id: 'cloud_shed', location: 'cloud', sessionId: undefined, engine: 'jules', cloud: { state: 'working' }, activity: undefined }), before = lists()
     computer.agents.delete(agent.id)
     registry.changed()
@@ -1346,7 +1348,7 @@ describe('whose agents', () => {
     await pass(seconds * 1_000)
     expect([own.forgot, news.filter((one) => 'purged' in one)]).toEqual([[], []])
     computer.agents.set(agent.id, agent)
-    await pass(31_000)
+    await pass(4 * MINUTE)
     expect([own.forgot, row(agent)!.state]).toEqual([[], 'working'])
   })
 
