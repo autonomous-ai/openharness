@@ -32,7 +32,7 @@ import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn, yourComputer } from './names.js'
 import { asksOwn } from './plain.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
-import { asksToHear } from './wayOfYes.js'
+import { asksToHear, isWayOfYes } from './wayOfYes.js'
 import { asksOfItself, isWait, hasNoTime, isBusy, isNear, leadsWithYes, newsAndSaid, JUST_BACK_MS, meanwhileSaid, openingSaid, openOpening, quietOverSaid, restMs, wantsIt } from './opening.js'
 import { whenTaken } from './microphone.js'
 import { openPause } from './pause.js'
@@ -921,7 +921,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     // "Yes, Payments.", to one of which they have only heard whose it is: they have seen it, and nothing is answered before it was read to them.
     const isOfIt = (reads ?? []).some((id) => { const d = covered.find((one) => one.id === id); return d !== undefined && leadsWithYes(turn.heard) && shares(afterYes(turn.heard), `${d.topic ?? ''} ${d.question} ${d.options.join(' ')}`) })
-    if (reads && (read || (isAsked && (isYes(turn.heard) || isOfIt || wantsIt(turn.heard) || HEARS.test(words))))) {
+    // "Go ahead, read it to me.": the same ways as with the agent's name.
+    const wantsRead = isWayOfYes(`${words} @`, { asked: plain(turn.before), isToRead: true })
+    if (reads && (read || (isAsked && (isYes(turn.heard) || isOfIt || wantsIt(turn.heard) || HEARS.test(words) || wantsRead)))) {
       if (await lacksName(turn, reads)) return true
       showing = undefined
       const news = talk.reports.rows().filter(({ id }) => reads.includes(id)), rows = reads.flatMap((id) => covered.filter((d) => d.id === id)), [first, ...rest] = rows
