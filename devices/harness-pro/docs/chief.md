@@ -276,7 +276,8 @@ biggest feature"). `brain/opening.ts`:
 - "Not now, how's the shop?" is an answer to that alone, and Chief begins none for an hour.
 - "Enough for now", "I have to go", "the rest later" and "not now" in the middle of several (`saysEnough`, words.ts) end the talk: nothing
   is answered, sent or put off, and they hear how many wait on their screen. Chief begins none for an hour, "for today" until the
-  morning. "Yes. Enough for now." is the answer, and then the end. Where the question is whether it is enough, it is their answer.
+  morning. They hear whose question they stopped at, as "Stop." may have been
+  meant for another agent: "Nothing sent. Docs' question is still open. Two more are waiting." "Yes. Enough for now." is the answer, and then the end. Where the question is whether it is enough, it is their answer.
 - As they come back after ten minutes away: two seconds later, with what is new and with what nobody had answered. At once it met the
   finger that had brought them back, and a Pro takes nothing that Chief begins with under one. What a Pro does not take is tried again after
   three seconds, then six, and so on up to a minute.

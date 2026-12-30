@@ -11,7 +11,7 @@ import { openDelivery } from './deliver.js'
 import { isAnswer, isYesOrNo } from './heard.js'
 import { openNotes } from './notes.js'
 import { greetSaid, introSaid, ofItselfSaid, quietSaid, restOfFirst } from './opening.js'
-import { leftSaid, stuckSaid } from './picking.js'
+import { leftSaid, stillOpenSaid, stuckSaid } from './picking.js'
 import { isChiefs, withoutChiefs } from './room.js'
 import type { Session } from './session.js'
 import { askSaid, backSaid, decidedSaid, heardSaid, isAnswerAlone, knowsSaid, needlessSaid, nothingSaid, onlyThisSaid, optionsSaid, outcomeSaid, SAID, tellSaid, withoutAnswer, type Told } from './speech.js'
@@ -116,7 +116,7 @@ describe('what another Chief says beside this one', () => {
     backSaid('Yes, ship it', tongue), ...(tongue === 'vi' ? ['Chưa', 'Không', 'Có'] : ['Not yet', 'No', 'Yes', 'Later']).flatMap((option) => [backSaid(option, tongue), heardSaid(option, tongue)]), optionsSaid(['Yes, ship it', 'Not today'], tongue), ...[0, 1, 2].map((way) => outcomeSaid([ok('Kettle')], tongue, way)), outcomeSaid([ok('Kettle'), ok('Porch')], tongue), onlyThisSaid('Ship it on Friday?', tongue), decidedSaid('the print', 'Yes, print it', tongue),
     nothingSaid({ agents: 0, starting: false }, tongue), nothingSaid({ agents: 3, starting: false }, tongue), greetSaid(1, 'the print', 0, tongue), greetSaid(3, 'the print', 1, tongue), quietSaid(0, tongue), quietSaid(1, tongue), needlessSaid('The label', tongue), ...(['there', 'who', 'how', 'off', 'hears', 'light', 'test', 'this', 'near', 'kept', 'new'] as const).map((what) => ofItselfSaid(what, tongue)),
     introSaid(0, { agents: 21, isReading: true, tongue }), introSaid(2, { agents: 21, isReading: false, tongue }), ...[0, 1, 3].map((n) => restOfFirst(n, false, tongue)),
-    leftSaid(1, true, tongue), leftSaid(1, false, tongue), leftSaid(3, false, tongue), stuckSaid(['Kettle'], true, tongue), stuckSaid(['Kettle', 'Porch'], false, tongue),
+    leftSaid(1, true, tongue), leftSaid(1, false, tongue), leftSaid(3, false, tongue), stillOpenSaid(['Kettle'], 2, false, tongue), stillOpenSaid(['Kettle'], 0, true, tongue), stuckSaid(['Kettle'], true, tongue), stuckSaid(['Kettle', 'Porch'], false, tongue),
   ]
   it.each((['en', 'vi'] as const).flatMap((tongue) => [...new Set(MADE(tongue).map((text) => bare(withoutAnswer(text))))].map((text) => [text, tongue] as const)))('nor is what code makes for the moment, whomever the model takes it for: "%s"', async (words, tongue) => {
     for (const is of [-5, 5]) {
