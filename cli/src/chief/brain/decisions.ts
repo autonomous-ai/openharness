@@ -329,6 +329,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       ...(isIts && { screen: question.id, shows }), ...(decision.order !== undefined && { order: decision.order }),
       question: decision.question, options: decision.options, facts: decision.facts, spoken: decision.spoken,
       ...(decision.isPrivate !== undefined && { isPrivate: decision.isPrivate }),
+      ...(decision.checkedNames && { checkedNames: decision.checkedNames }),
       ...(decision.isPlan && { isPlan: true as const }), ...(decision.warning && { warning: decision.warning }),
       // A report has no choice to settle. Its delivery is recorded by the talk, even after the agent moves on.
       ...(decision.tone && { tone: decision.tone }), ...(decision.topic && { topic: decision.topic }), ...(decision.due && { due: decision.due }), ...(decision.because && { because: decision.because }), ...(decision.about && { about: decision.about }), ...(decision.comes && { comes: decision.comes }),

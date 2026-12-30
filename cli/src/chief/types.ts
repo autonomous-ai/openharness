@@ -350,6 +350,8 @@ export interface Decision {
   facts: string[]
   /** Whether the look found private details. An older or uncertain look may have no answer. */
   isPrivate?: boolean
+  /** The look's second check found no private name in these exact words. */
+  checkedNames?: string
   /** What Chief says to bring it: who or what, the one thing that matters, the question, in five seconds (brain/sound.ts).
    *  Ready before it is asked, and never its own pick. */
   spoken: string

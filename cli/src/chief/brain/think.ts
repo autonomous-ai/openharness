@@ -323,7 +323,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       return decisions.add({ ...d, ...(warning && { warning }), ...(at !== undefined && at > now() && { due: new Date(at).toISOString() }) })
     },
   }
-  const desk = { reader, now, decisions: opening }
+  const desk = { reader, now, decisions: opening, ordinary: ask.ordinary && ((question: string) => ask.ordinary!(question, stop.signal)) }
   /** What is said of each project aloud. The replay has no use for it. */
   const passing = timed ? openPassing({ notes, ask, tongues, trace, log, signal: stop.signal, now }) : undefined
   /** For `turn`: the looks taken since it was last called. */

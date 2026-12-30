@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { ChiefAgent, Decision } from '../types.js'
 import { namesIn } from './could.js'
 import { COMMON, has, plain, type Tongue } from './heard.js'
@@ -13,31 +14,61 @@ const SUBJECT = has('pay(?:s|ing|roll|ment|ments|check|slip)?|salar(?:y|ies)|wag
   + 'health|medical|doctors?|clinics?|hospitals?|diagnos(?:is|es)|surgery|medicine|medication|prescriptions?|lab results?|passwords?|passcodes?|home address|'
   + 'lương|thưởng|tiền công|sức khỏe|sức khoẻ|bệnh|bác sĩ|khám|chẩn đoán|phẫu thuật|xét nghiệm|thuốc|mật khẩu|địa chỉ nhà')
 const FILE = /(?<![\p{L}\p{N}])(?:[\p{L}\p{N}_-]+\.)+[a-z\d]{1,8}(?![\p{L}\p{N}])/giu
+const PARTY = has('customers?|clients?|contracts?|deals?|agreements?|khách hàng|hợp đồng|thỏa thuận|thoả thuận')
 // A heading keeps its capital inside the question: "Use Blue cover?".
 const LABEL = new Set(('blue green red white black button menu map poster new old draft photo edit open print save page layout time '
   + 'tựa bố giao màu nút ảnh trang tiêu bản hình đổi mở in lưu').split(' '))
 
-function namesSomeone(text: string, known: Set<string>): boolean {
+function namesSomeone(text: string, known: Set<string>): string[] {
   const words = text.normalize('NFC').replace(FILE, '')
   const names = namesIn(words)
   const owner = /^\s*(\p{Lu}\p{L}+)[’']s\b/u.exec(words)?.[1]
   if (owner) names.push(owner)
-  return names.some(name => {
+  return names.filter(name => {
     const word = plain(name)
     return !COMMON.has(word) && !LABEL.has(word) && !known.has(word)
   })
 }
 
-export function privateRow(d: Decision, agents: ChiefAgent[]): boolean {
-  if (d.isPrivate === true) return true
+type Matter = Pick<Decision, 'agent' | 'message' | 'topic' | 'question' | 'spoken' | 'order' | 'warning' | 'facts' | 'options' | 'isPrivate' | 'checkedNames'>
+
+/** Only a doubtful name can be cleared. A change of words needs a new judgment, also on another computer. */
+function privacy(d: Matter, agents: ChiefAgent[], reviewing = false, disagree = false): boolean | { names: string[]; key: string; words: string[]; particular: boolean } {
+  if (d.isPrivate === true && !disagree) return true
   const w = d.warning
   const words = [d.topic, d.question, d.spoken, d.order, w?.action, w?.did, w?.against, w?.plan, ...d.options, ...d.facts]
-  if (words.some(s => s && (hasMoney(s) || SUBJECT.test(plain(s))))) return true
-  // A look has read it: names alone do not overrule that. A topic's first word has its capital from standing first.
-  if (d.isPrivate === false) return false
+    .filter((s): s is string => !!s)
+  if (words.some(s => hasMoney(s) || SUBJECT.test(plain(s)))) return true
+  // Old public choices predate the extra question. Do not start a new check every time a row is read.
+  if (!reviewing && d.isPrivate === false && !d.checkedNames) return false
   const known = new Set(agents.flatMap(a => plain(a.name + (a.id === d.agent ? ' ' + project(a) : '')).split(' ')))
   const topic = d.topic && !/[’']s\b/u.test(d.topic) ? d.topic.replace(/^\s*\S+\s*/u, '') : d.topic
-  return [topic, ...words.slice(1)].some(s => s && namesSomeone(s, known))
+  const names = [...new Set([topic, d.question, d.spoken].flatMap(s => s ? namesSomeone(s, known) : []))]
+  const particular = d.isPrivate !== undefined && words.some(s => PARTY.test(plain(s)))
+  const disputed = disagree && words.some(s => s.match(FILE) || /\p{N}/u.test(s))
+  if (d.isPrivate === true && !disputed) return true
+  if (!names.length && !particular && !disputed) return false
+  // Message numbers are local. Facts can be added later, and the money and subject checks above still apply to them.
+  const key = createHash('sha256').update(JSON.stringify([d.agent, d.topic, d.question, d.spoken, d.order, w, d.options, names])).digest('hex')
+  return d.checkedNames === key ? false : { names, key, words, particular }
+}
+
+export function privateRow(d: Decision, agents: ChiefAgent[]): boolean {
+  return privacy(d, agents) !== false
+}
+
+export async function checkNames(d: Matter, agents: ChiefAgent[], ask: ((question: string) => Promise<string>) | undefined, disagree: boolean): Promise<Pick<Matter, 'isPrivate' | 'checkedNames'>> {
+  const check = privacy(d, agents, true, disagree)
+  if (typeof check === 'boolean') return { isPrivate: check }
+  if (!ask || check.names.length > 8) return { isPrivate: true }
+  const names = check.names.map(n => JSON.stringify(n)).join(' or ')
+  const question = check.particular || !names ? 'Is this about one particular customer, client, deal or contract, or a person? yes / no / unsure'
+    : `Is ${names} a person, a customer, a company or a deal here? yes / no / unsure`
+  const text = [question, ...check.words].join('\n')
+  const end = Date.now() + 10_000
+  let answer = await ask(text).catch(() => '')
+  if (!answer.trim() && Date.now() < end) answer = await ask(text).catch(() => '')
+  return answer.trim().toLowerCase() === 'no' ? { isPrivate: false, checkedNames: check.key } : { isPrivate: true }
 }
 
 /** Never "check the screen": what is private is offered aloud, and a yes hears it (anh Dee, 2026-12-30: always voice, never UI). */
