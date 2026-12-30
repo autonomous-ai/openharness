@@ -111,5 +111,5 @@ it.each([['tell Docs to stop', 'Stop.'], ['ask Docs to stop it', 'Stop it.'], ['
 it.each(['stop it', 'stop the whole project', 'cancel the project'])('N2 and "%s" is said back, by the name of the one that asks', async (words) => {
   await talk.close(); const d = waits('Beta', { question: 'Open the beta to the testers?', options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?', yes: 0, no: 1, pick: 0 } as Partial<Decision>); await start()
   talk.line({ touch: 'talk' }); await say('how is Docs'); talk.line({ touch: 'next', decision: d.id }); await pass(50)
-  expect(await say(words)).toMatch(/Site|Say it once more/); expect(devices.sends).toEqual([])
+  expect(await say(words)).toMatch(/Site|say the whole message again/); expect(devices.sends).toEqual([])
 })

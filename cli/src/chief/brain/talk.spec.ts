@@ -255,7 +255,7 @@ describe('a fact told to Chief alone', () => {
   })
 
   it.each([
-    ['The demo should be moved to Friday.', 'Should I ask Site to move the demo to Friday?', 'Move the demo to Friday.'],
+    ['The demo should be moved to Friday.', 'Should I tell Site to move the demo to Friday?', 'Move the demo to Friday.'],
     ['Buổi demo cần chuyển sang thứ sáu.', 'Bảo Site chuyển buổi demo sang thứ sáu nhé?', 'Chuyển buổi demo sang thứ sáu.'],
   ])('keeps a wish about the plan distinct from a change that already happened: "%s"', async (words, offer, order) => {
     reader.write(site, 'agent', old)
@@ -941,18 +941,18 @@ describe('a decision', () => {
     expect(await say('tell them to go')).toMatchObject({ text: 'Which one do you mean, Site or Docs?' })
     expect(asked[1]).toContain('You sent nothing')
     mind = () => 'The cleaning is off until tomorrow.'
-    expect(await say('tell them to go')).toMatchObject({ text: 'That is not sent yet. Say it once more?' })
+    expect(await say('tell them to go')).toMatchObject({ text: `I didn't send "tell them to go". Could you say the whole message again?` })
     open(site, 'Open the beta to the testers tonight?')
     for (const claim of ['Okay, opening it now.', 'Your answer went to Site.', 'Approved.', 'All set.', 'It is live.', 'Đã duyệt.']) {
       await tap()
       mind = () => claim
-      expect((await say('yes for the US first')).text, claim).toBe('That is not sent yet. Say it once more?')
+      expect((await say('yes for the US first')).text, claim).toBe(`I didn't send "yes for the US first". Could you say the whole message again?`)
     }
     // Nor when their words are no answer that code knows: with a decision before them, a claim is still one.
     for (const claim of ['Okay, opening it now.', 'All set.', 'Site is on it.', 'Ok, mở luôn tối nay.', 'Okay.']) {
       await tap()
       mind = () => claim
-      expect((await say('the night one sounds about ready I guess')).text, claim).toBe('That is not sent yet. Say it once more?')
+      expect((await say('the night one sounds about ready I guess')).text, claim).toBe(`I didn't send "the night one sounds about ready I guess". Could you say the whole message again?`)
     }
     expect(devices.sends).toEqual([])
   })
@@ -1640,7 +1640,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(24_900)
     expect(devices.clips).toHaveLength(1)
     await pass(200)
-    expect(last()).toMatchObject({ text: 'I nearly have it for you. That is not sent yet. Say it once more?' })
+    expect(last()).toMatchObject({ text: `I nearly have it for you. I didn't send "Site should wait until tomorrow". Could you say the whole message again?` })
   })
 
   it('no few words when it has begun to write, and it is given a moment more', async () => {
@@ -1721,7 +1721,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     expect(devices.sends.slice(-2).map(({ text }) => text)).toEqual(Array(2).fill(expect.stringMatching(/^yes, but without the video\n/)))
     expect(decisions.get(guide.id)).toMatchObject({ how: 'said' })
     expect(asked).toEqual([])
-    expect(devices.clips.map(({ text }) => text).join(' ')).not.toMatch(/say it once more/i)
+    expect(devices.clips.map(({ text }) => text).join(' ')).not.toMatch(/say the whole message again/i)
   })
 
   it('and past the end of the clip it is told by itself, once it is known', async () => {
@@ -2619,7 +2619,7 @@ describe('a yes is to what Chief asked last', () => {
 })
 
 it('asks an agent what nobody had seen, when they say yes to that', async () => {
-  for (const [words, offer, whole, yes, said] of [['how many people signed up', 'Nobody has said. Shall I ask Docs?', 'Nobody has said. Should I ask Docs: how many people signed up?', 'yes', wentTo('Docs')], ['bao nhiêu người đăng ký rồi', 'Chưa ai nói. Hỏi Docs nhé?', 'Chưa ai nói. Hỏi Docs: bao nhiêu người đăng ký rồi nhé?', 'ừ hỏi đi', wentTo('Docs')]] as const) {
+  for (const [words, offer, whole, yes, said] of [['how many people signed up', 'Nobody has said. Shall I ask Docs?', 'Nobody has said. Should I ask Docs, ‘how many people signed up’?', 'yes', wentTo('Docs')], ['bao nhiêu người đăng ký rồi', 'Chưa ai nói. Hỏi Docs nhé?', 'Chưa ai nói. Hỏi Docs ‘bao nhiêu người đăng ký rồi’ nhé?', 'ừ hỏi đi', wentTo('Docs')]] as const) {
     talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
     mind = () => offer
     // It looks for it first, and they hear that it does.
@@ -2822,7 +2822,7 @@ describe('an order Chief asked back about', () => {
     mind = () => 'Which one, Site or Docs?'
     await say('tell them to stop')
     mind = () => 'Okay, Docs is stopped.'
-    expect((await say('Docs')).text).toBe('That is not sent yet. Say it once more?')
+    expect((await say('Docs')).text).toBe(`I didn't send "Docs". Could you say the whole message again?`)
     expect(devices.sends).toEqual([])
   })
 

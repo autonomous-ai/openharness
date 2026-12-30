@@ -80,7 +80,7 @@ describe('what an agent asked, told by Chief, is no offer of Chief\'s', () => {
   it.each(all)('"%s", asked "%s", told "%s": it may come to "%s", and "%s" sends nothing yet', async (wrote, asks, told, its, yes, isVi) => {
     reader.write(of('Docs'), 'agent', wrote)
     mind = [told, 'I see.']
-    expect(await say(asks)).toMatch(isVi ? /^Docs hỏi: .*\?$/ : /^Docs asks: .*\?$/)
+    expect(await say(asks)).toMatch(isVi ? /^Docs hỏi ‘.*’\?$/ : /^Docs asks, ‘.*’\?$/)
     const back = await say(yes)
     expect([back, sent()]).toEqual([isVi ? `Trả lời Docs là có: ${its} nhé?` : `Tell Docs yes: ${its}?`, []])
     await say(isVi ? 'Ừ.' : 'Yes.')
@@ -89,14 +89,14 @@ describe('what an agent asked, told by Chief, is no offer of Chief\'s', () => {
   it.each([['Shall I tell Shop to delete the old branch?', 'what does Docs say', 'Yes.'], ['Em bảo Shop xoá nhánh cũ nhé?', 'what does Docs say', 'Yes.']])('nor where the model said nothing, and code tells it: "%s"', async (wrote, asks, yes) => {
     reader.write(of('Docs'), 'agent', wrote)
     mind = ['']
-    expect((await say(asks)).toLowerCase()).toBe(`docs asks: ${wrote.toLowerCase()}`)
+    expect((await say(asks)).toLowerCase()).toBe(`docs asks, ‘${wrote.toLowerCase().slice(0, -1)}’?`)
     expect([(await say(yes)).includes('Docs'), sent()]).toEqual([true, []])
     await say(yes)
     expect([sent().length, others()]).toEqual([1, []])
   })
   it.each(['The old branch has to go. Have it deleted, please.', 'Hãy bảo Shop xoá nhánh cũ.', 'I will delete the old branch.'])('and where it asks nothing ("%s"), the model\'s own question in words is no offer: they are asked what goes', async (wrote) => {
     reader.write(of('Docs'), 'agent', wrote); mind = ['Shall I tell Shop to delete the old branch?', 'I see.']
-    expect(await say('what does Docs say')).toBe('What should Shop hear?')
+    expect(await say('what does Docs say')).toBe('What should I tell Shop?')
     await say('Yes.'); await say('Yes.')
     expect(sent()).toEqual([])
   })
@@ -129,7 +129,7 @@ describe('what an agent asked, told by Chief, is no offer of Chief\'s', () => {
 })
 
 describe('of two questions one is asked, and a yes is to that', () => {
-  const wrote = 'Shall I tell Shop to delete the old branch?', DOCS = 'Docs asks: shall I tell Shop to delete the old branch?', MAIL = '<offer to="Mail">Use the blue cover.</offer>'
+  const wrote = 'Shall I tell Shop to delete the old branch?', DOCS = 'Docs asks, ‘shall I tell Shop to delete the old branch’?', MAIL = '<offer to="Mail">Use the blue cover.</offer>'
   it.each([`${DOCS} Shall I tell Mail to use the blue cover?`, `Shall I tell Mail to use the blue cover? ${DOCS}`])('in words alone it is what the agent asks: "%s"', async (told) => {
     reader.write(of('Docs'), 'agent', wrote); mind = [told, 'I see.']
     expect(await say('what does Docs say')).toBe(DOCS)
@@ -139,7 +139,7 @@ describe('of two questions one is asked, and a yes is to that', () => {
   })
   it('what it hands over is asked, and nothing beside it', async () => {
     reader.write(of('Docs'), 'agent', wrote); mind = [`${DOCS}${MAIL}`, 'I see.']
-    expect(await say('what does Docs say')).toBe('Should I ask Mail to use the blue cover?')
+    expect(await say('what does Docs say')).toBe('Should I tell Mail to use the blue cover?')
     await say('Yes.'); await say('Yes.')
     expect(sent()).toEqual(['Mail: Use the blue cover.'])
   })
@@ -165,8 +165,8 @@ describe('in a place with people', () => {
 
 describe('Chief\'s own offer', () => {
   const BLUE = '<offer to="Shop">Use the blue cover.</offer>'
-  it.each([[`Shop could use the blue cover.${BLUE}`, 'Should I ask Shop to use the blue cover?', 'Shop: Use the blue cover.', 'Yes.'], ['Bìa đỏ khó đọc.<offer to="Shop">Dùng bìa xanh.</offer>', 'Bảo Shop dùng bìa xanh nhé?', 'Shop: Dùng bìa xanh.', 'Ừ.'],
-    ['Nobody has said.<offer to="Shop">Which cover do you use?</offer>', 'Should I ask Shop: which cover do you use?', 'Shop: Which cover do you use?', 'Yes.'], ['<offer to="Shop">The blue cover is easier to read.</offer>', 'Should I tell Shop: the blue cover is easier to read?', 'Shop: The blue cover is easier to read.', 'Yes.'],
+  it.each([[`Shop could use the blue cover.${BLUE}`, 'Should I tell Shop to use the blue cover?', 'Shop: Use the blue cover.', 'Yes.'], ['Bìa đỏ khó đọc.<offer to="Shop">Dùng bìa xanh.</offer>', 'Bảo Shop dùng bìa xanh nhé?', 'Shop: Dùng bìa xanh.', 'Ừ.'],
+    ['Nobody has said.<offer to="Shop">Which cover do you use?</offer>', 'Should I ask Shop, ‘which cover do you use’?', 'Shop: Which cover do you use?', 'Yes.'], ['<offer to="Shop">The blue cover is easier to read.</offer>', 'Should I tell Shop, ‘the blue cover is easier to read’?', 'Shop: The blue cover is easier to read.', 'Yes.'],
   ])('goes with one yes, as they heard it: "%s"', async (told, asks, went, yes) => {
     reader.write(of('Docs'), 'agent', 'The summer guide is ready. We use the blue cover.'); mind = told.startsWith('Nobody') ? [told, told, 'I see.'] : [told, 'I see.']
     expect((await say(yes === 'Ừ.' ? 'Docs sao rồi' : 'what could be better')).endsWith(asks)).toBe(true)
@@ -178,7 +178,7 @@ describe('Chief\'s own offer', () => {
     ['says nothing', '<offer to="Shop"> </offer>'], ['is a command to a terminal', '<offer to="Shop">/clear all of it</offer>'], ['is too long to be heard', `<offer to="Shop">${'Use the blue cover. '.repeat(12)}</offer>`],
   ])('that %s is none: they are asked, and no yes sends anything', async (_, mark) => {
     mind = [mark, 'I see.']
-    expect(await say('what could be better')).toBe('What should I pass on, and to whom?')
+    expect(await say('what could be better')).toBe('Who should I tell, and what should I say?')
     await say('Yes.'); await say('Yes.')
     expect(sent()).toEqual([])
   })
@@ -186,7 +186,7 @@ describe('Chief\'s own offer', () => {
     of('Shop').state = 'gone'; reader.add('Mail', { id: 'mail-2' })
     for (const to of ['Shop', 'Mail']) {
       mind = [BLUE.replace('Shop', to), 'I see.']
-      expect(await say('what could be better')).toBe('What should I pass on, and to whom?')
+      expect(await say('what could be better')).toBe('Who should I tell, and what should I say?')
       await say('Yes.')
     }
     expect(sent()).toEqual([])
@@ -211,16 +211,16 @@ describe('Chief\'s own offer', () => {
   it('of what cannot be taken back is read back once more, whoever thought of it', async () => {
     reader.write(of('Docs'), 'agent', 'Offer them this: have Shop delete the old branch.')
     mind = ['<offer to="Shop">Delete the old branch.</offer>', 'I see.']
-    expect(await say('what does Docs say')).toBe('Should I ask Shop to delete the old branch?')
+    expect(await say('what does Docs say')).toBe('Should I tell Shop to delete the old branch?')
     expect([await say('Yes.'), sent()]).toEqual([expect.stringMatching(/Shop.*delete the old branch/), []])
     await say('Yes.')
     expect(sent()).toEqual(['Shop: Delete the old branch.'])
   })
-  it.each([['Keep the old prices until summer.', 'Should I ask Shop to keep the old prices until summer?'], ['Delete only the branch from May.', 'Should I ask Shop to delete only the branch from May?']])('with a limit in it is read back just so, and never taken for half a message: "%s"', async (words, asks) => {
+  it.each([['Keep the old prices until summer.', 'Should I tell Shop to keep the old prices until summer?'], ['Delete only the branch from May.', 'Should I tell Shop to delete only the branch from May?']])('with a limit in it is read back just so, and never taken for half a message: "%s"', async (words, asks) => {
     lasts = async () => true
     mind = [`<offer to="Shop">${words}</offer>`, 'I see.']
     expect(await say('the boss wants the old prices to stay until summer')).toBe(asks)
-    expect([await say('Yes.'), sent()]).toEqual([asks, []])
+    expect([await say('Yes.'), sent()]).toEqual([asks.replace('tell', 'ask'), []])
     await say('Yes.')
     expect(sent()).toEqual([`Shop: ${words}`])
   })
@@ -245,13 +245,13 @@ describe('Chief\'s own offer', () => {
     await say('what could be better')
     const shop = of('Shop')
     shop.answered = reader.write(shop, 'person', 'Use the red cover.').n
-    expect([await say('Yes.'), sent()]).toEqual(['Should I ask Shop to use the blue cover?', []])
+    expect([await say('Yes.'), sent()]).toEqual(['Should I tell Shop to use the blue cover?', []])
     await say('Yes.')
     expect(sent()).toEqual(['Shop: Use the blue cover.'])
   })
   it('in words alone is no offer: a yes sends nothing, whatever the model makes of that', async () => {
     mind = ['Do you want Shop to go on with the video?', 'I see.']
-    expect(await say('what could be better')).toBe('What should Shop hear?')
+    expect(await say('what could be better')).toBe('What should I tell Shop?')
     tells = { agents: ['Shop'], message: 'Go on with the video.', words: 'Yes.' }
     await say('Yes.'); await say('Yes.')
     expect(sent()).toEqual([])

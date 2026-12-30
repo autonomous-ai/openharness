@@ -170,7 +170,7 @@ describe('people beside the Pro', () => {
     expect(await say('the small one, please')).not.toBe('')
   })
   it.each([['Yes.', "I'm not sure which part you mean. What should I pass on?"], ['Yeah, go ahead.', "I'm not sure which part you mean. What should I pass on?"], ['Ừ, làm đi.', 'Chưa rõ là đồng ý phần nào. Cần nhắn lại thế nào?'], ['Okay.', '']])('"%s" to “Say it once more?” hears once what is needed instead, but for who is about to say it, and nothing goes', async (words, answer) => {
-    await others(...CHAT); await puts('poster'); said = "[calm] I've sent it to Site."; expect(await say('put the long ladder behind the blue shed')).toMatch(/Say it once more\?$/)
+    await others(...CHAT); await puts('poster'); said = "[calm] I've sent it to Site."; expect(await say('put the long ladder behind the blue shed')).toMatch(/say the whole message again\?$/)
     expect(await say(words)).toBe(answer)
     expect(await say(words)).toBe('')
     expect(devices.sends).toEqual([])

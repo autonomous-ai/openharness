@@ -80,7 +80,7 @@ describe('a question of Chief\'s own, answered in words code does not know', () 
   it('a no to it: nothing goes, nothing stands, and a yes after it sends nothing', async () => {
     await say('tell Docs to send the letter to all guests')
     takes['they had enough post from us this month'] = 1
-    expect(await say('they had enough post from us this month')).toBe("I won't send that to Docs.")
+    expect(await say('they had enough post from us this month')).toBe("Nothing sent.")
     await say('Yes.')
     expect(sent()).toEqual([])
   })
@@ -183,8 +183,8 @@ describe('what needs the whole of it is asked whole at once', () => {
 })
 describe('a question that the model asked in its own words', () => {
   it.each([
-    ['', 'Add the ginger cake to the menu now', 'Should I ask Shop to add the ginger cake to the menu now?', 'Yes.'],
-    ['Nothing of that yet.', 'Add the ginger cake to the menu', 'Nothing of that yet. Should I ask Shop to add the ginger cake to the menu?', 'Yes.'],
+    ['', 'Add the ginger cake to the menu now', 'Should I tell Shop to add the ginger cake to the menu now?', 'Yes.'],
+    ['Nothing of that yet.', 'Add the ginger cake to the menu', 'Nothing of that yet. Should I tell Shop to add the ginger cake to the menu?', 'Yes.'],
     ['', 'Thêm bánh gừng vào thực đơn', 'Bảo Shop thêm bánh gừng vào thực đơn nhé?', 'Ừ.'],
   ])('"%s", and it offers "%s": code asks "%s", and a plain yes sends just that', async (told, words, question, yes) => {
     const went = [`Shop: ${words}`]
@@ -199,7 +199,7 @@ describe('a question that the model asked in its own words', () => {
     ['It is important that the hours are right', 'Yes.'], ['That sign at the door is too dark', 'Yes.'], ['Those two lines under the picture are crooked', 'Yes.'], ['Cái bảng đó ở cửa tối quá', 'Ừ.'], ['Mấy dòng này dưới tấm hình bị lệch', 'Ừ.'],
   ])('their own "%s", offered whole by the model: one yes sends it', async (words, yes) => {
     mind = () => `<say></say><offer to="Shop">${words}</offer>`
-    expect((await say(`${words}, Chief`)).toLowerCase()).toBe((yes === 'Ừ.' ? `Bảo Shop ${words} nhé?` : `Should I tell Shop: ${words}?`).toLowerCase())
+    expect((await say(`${words}, Chief`)).toLowerCase()).toBe((yes === 'Ừ.' ? `Bảo Shop ${words} nhé?` : `Should I tell Shop, ‘${words}’?`).toLowerCase())
     await say(yes)
     expect(sent()).toEqual([`Shop: ${words}`])
   })
@@ -218,7 +218,7 @@ describe('a question that the model asked in its own words', () => {
 })
 it('what it offers beside an answer is asked behind that', async () => {
   mind = () => '<say>[calm] It is not on it yet.</say><offer to="Shop">Add the ginger cake to the menu.</offer>'
-  expect(await say('is the ginger cake on the menu, Chief?')).toBe('It is not on it yet. Should I ask Shop to add the ginger cake to the menu?')
+  expect(await say('is the ginger cake on the menu, Chief?')).toBe('It is not on it yet. Should I tell Shop to add the ginger cake to the menu?')
   await say('Yes.')
   expect(sent()).toEqual(['Shop: Add the ginger cake to the menu.'])
 })
@@ -280,10 +280,10 @@ describe('what the second reader has said already', () => {
   })
   it('it is given all that Chief had said, and not the question alone', async () => {
     mind = () => '<say>[curious] Nothing new so far.</say><offer to="Shop">Look at the oven.</offer>'
-    expect(await say('the cake with the ginger is so good, Chief')).toBe('Nothing new so far. Should I ask Shop to look at the oven?')
+    expect(await say('the cake with the ginger is so good, Chief')).toBe('Nothing new so far. Should I tell Shop to look at the oven?')
     takes['off you go, my dear'] = 0
     await say('off you go, my dear')
-    expect(read.at(-1)!.d).toMatchObject({ question: 'Nothing new so far. Should I ask Shop to look at the oven?' })
+    expect(read.at(-1)!.d).toMatchObject({ question: 'Nothing new so far. Should I tell Shop to look at the oven?' })
   })
   it.each(['keep in mind that Mia is off until the ninth', 'bear in mind the oven is broken', 'note that the spare key is with Mia', 'just so you know, Mia is off until the ninth', 'don’t forget that Mia is off until the ninth', 'nhớ giúp mình là chị Hoa nghỉ tới mùng chín nhé', 'lưu ý là chị Hoa nghỉ tới mùng chín'])('a note to Chief is never met with silence, nor told that it cannot be done: "%s"', async (words) => {
     // The model has nothing to say to it but the question that waits, which is put again for no answer to it.
@@ -407,7 +407,7 @@ describe('what somebody who is new to it says', () => {
   /** The model wants something sent that they did not order, and it is refused. */
   const sendsWrongly = () => { mind = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: ['Shop'], message: 'Leave them off for now.', words: turn.heard }); return '<say></say>' } }
   const LETTER_OUT = { question: 'Confirm the newsletter for tomorrow at nine?', options: ['Yes, confirm it', 'No, keep it back'], spoken: 'The January newsletter can go tomorrow at nine. Confirm it before five?' }
-  it.each([['Should I ask Docs to cancel it and keep it in drafts?', "No. Cancel tomorrow's mailing too.", 'Yes.', 'Docs: Cancel it and keep it in drafts.'],
+  it.each([['Should I tell Docs to cancel it and keep it in drafts?', "No. Cancel tomorrow's mailing too.", 'Yes.', 'Docs: Cancel it and keep it in drafts.'],
     ['Bảo Docs hủy nó và giữ bản nháp nhé?', 'thư ngày mai cũng vậy luôn nha Chief', 'Ừ.', 'Docs: Hủy nó và giữ bản nháp.']])('a yes to "%s", where Docs waits for an answer of just that: it goes to Docs, and nothing else is asked', async (offer, words, yes, went) => {
     await put(LETTER_OUT)
     mind = () => `<say></say><offer to="Docs">${went.slice('Docs: '.length)}</offer>`
@@ -466,10 +466,10 @@ it.each([['tell Kite to give the sales team access to the draft., Go ahead and l
 })
 describe('"Shall I pass that on to Shop?" does not say what', () => {
   it.each([
-    ['The soup page is far too dark.', 'Shall I pass that on to Shop?', 'Yes.', 'Should I tell Shop: the soup page is far too dark?', 'The soup page is far too dark.'],
-    ['The soup page is far too dark.', 'I have not heard of that. Do you want me to tell Shop about that?', 'Yes, please.', 'Should I tell Shop: the soup page is far too dark?', 'The soup page is far too dark.'],
-    ['We need two more tables by Friday.', 'Want me to let Shop know?', 'Sure.', 'Should I tell Shop: we need two more tables by Friday?', 'We need two more tables by Friday.'],
-    ['The menu has the old prices.', 'Is that something for Shop?', 'Yes.', 'Should I tell Shop: the menu has the old prices?', 'The menu has the old prices.'],
+    ['The soup page is far too dark.', 'Shall I pass that on to Shop?', 'Yes.', 'Should I tell Shop, ‘the soup page is far too dark’?', 'The soup page is far too dark.'],
+    ['The soup page is far too dark.', 'I have not heard of that. Do you want me to tell Shop about that?', 'Yes, please.', 'Should I tell Shop, ‘the soup page is far too dark’?', 'The soup page is far too dark.'],
+    ['We need two more tables by Friday.', 'Want me to let Shop know?', 'Sure.', 'Should I tell Shop, ‘we need two more tables by Friday’?', 'We need two more tables by Friday.'],
+    ['The menu has the old prices.', 'Is that something for Shop?', 'Yes.', 'Should I tell Shop, ‘the menu has the old prices’?', 'The menu has the old prices.'],
     ['Trang món canh tối quá.', 'Em chuyển chuyện đó cho Shop nhé?', 'Ừ.', 'Bảo Shop trang món canh tối quá nhé?', 'Trang món canh tối quá.'],
     ['Thực đơn vẫn còn giá cũ.', 'Em báo Shop chuyện đó nhé?', 'Ừ.', 'Bảo Shop thực đơn vẫn còn giá cũ nhé?', 'Thực đơn vẫn còn giá cũ.'],
   ])('to "%s", "%s", they hear their own words whole, and a yes to that sends them', async (words, question, yes, back, went) => {
@@ -479,7 +479,7 @@ describe('"Shall I pass that on to Shop?" does not say what', () => {
     await say(yes)
     expect(sent()).toEqual([`Shop: ${went.replace(/[.]$/, '')}`])
   })
-  it.each([['When is the soup page ready?', 'Should I ask Shop: when is the soup page ready?'], ['Bao giờ trang món canh xong?', 'Hỏi Shop: bao giờ trang món canh xong nhé?']])('a question of theirs is asked: "%s"', async (words, back) => {
+  it.each([['When is the soup page ready?', 'Should I ask Shop, ‘when is the soup page ready’?'], ['Bao giờ trang món canh xong?', 'Hỏi Shop ‘bao giờ trang món canh xong’ nhé?']])('a question of theirs is asked: "%s"', async (words, back) => {
     const isVi = back.startsWith('Hỏi')
     mind = () => `<say>[calm] ${isVi ? 'Chưa ai nói gì về chuyện đó. Em chuyển câu đó cho Shop nhé?' : 'Nobody has said. Shall I pass that on to Shop?'}</say>`
     expect([(await say(words)).endsWith(back), sent()]).toEqual([true, []])
@@ -498,7 +498,7 @@ describe('"Shall I pass that on to Shop?" does not say what', () => {
     mind = () => '<say>[curious] The one with the leek?</say>'
     await say('The soup page is far too dark, Chief.')
     mind = () => '<say>[curious] Shall I pass that on to Shop?</say>'
-    expect([await say('Yes.'), sent()]).toEqual(['Should I tell Shop: the soup page is far too dark?', []])
+    expect([await say('Yes.'), sent()]).toEqual(['Should I tell Shop, ‘the soup page is far too dark’?', []])
   })
   it('a no to it sends nothing', async () => {
     mind = () => '<say>[curious] Shall I pass that on to Shop?</say>'
@@ -843,6 +843,41 @@ describe('a yes with another thing than what was read back, where it cannot be t
   it('nor is one more thing the other of two', async () => {
     await say('tell Docs to delete the photos')
     expect(await say('Yes, the videos too.')).toBe('Should I ask Docs to delete the photos, the videos too?')
+  })
+})
+
+describe('an idea of Chief\'s own, that they change with their yes', () => {
+  it.each([
+    ['Yes, five seconds instead.', 'Make each reminder come within five seconds'], ['Yes, make it five seconds.', 'Make each reminder come within five seconds'], ['Yes, within five seconds.', 'Make each reminder come within five seconds'],
+    ['Yes, but under five seconds is fine.', 'Make each reminder come under five seconds'], ['Yes, but five seconds, not two.', 'Make each reminder come within five seconds, not two'],
+  ])('only the order it has become is asked back and goes: "%s"', async (words, want) => {
+    await put(IDEA())
+    expect([(await say(words)).toLowerCase(), sent()]).toEqual([`should i ask timer to ${want.toLowerCase()}?`, []])
+    await say('Yes.')
+    expect(sent()).toEqual([`Timer: ${want}.`])
+    // The old one stands nowhere in it, and it says no second time what they changed.
+    expect(devices.sends[0]!.text).not.toMatch(/within two|counts with it/)
+  })
+  it.each([
+    ['Ừ, năm giây thôi.', 'Cho mỗi lời nhắc đến trong vòng năm giây'], ['Ừ, đổi thành năm giây nhé.', 'Cho mỗi lời nhắc đến trong vòng năm giây'], ['Được, nhưng dưới năm giây là ổn rồi.', 'Cho mỗi lời nhắc đến dưới năm giây'],
+  ])('the same in Vietnamese: "%s"', async (words, want) => {
+    await put({ ...IDEA(), order: 'Cho mỗi lời nhắc đến trong vòng hai giây.', question: 'Cho Timer nhắc nhanh hơn nhé?', options: ['Ừ, làm đi', 'Thôi, để đó'], spoken: 'Lời nhắc tới trễ. Bảo Timer làm nhanh hơn nhé?' })
+    expect([(await say(words)).toLowerCase(), sent()]).toEqual([`bảo timer ${want.toLowerCase()}, đúng không?`, []])
+    await say('Ừ.')
+    expect(sent()).toEqual([`Timer: ${want}.`])
+    expect(devices.sends[0]!.text).not.toMatch(/hai giây|counts with it/)
+  })
+  it.each([['Yes, but only the morning ones.', 'only the morning ones'], ['Yes, but let it finish first.', 'let it finish first']])('a limit stands beside it as before: "%s"', async (words, limit) => {
+    await put(IDEA())
+    expect(await say(words)).toBe(`Should I ask Timer to make each reminder come within two seconds, but ${limit}?`)
+    await say('Yes.')
+    expect(devices.sends.map(({ text }) => text)).toEqual([expect.stringContaining(`Make each reminder come within two seconds.\n\nAnd this from me counts with it: ${limit}.`)])
+  })
+  it('and where it is not clear what it has become, nothing goes, nor with the next yes', async () => {
+    await put(IDEA())
+    expect(await say('Yes, I mean the loud ones from Bob.')).toMatch(/say the whole message again/)
+    await say('Yes.')
+    expect(sent()).toEqual([])
   })
 })
 

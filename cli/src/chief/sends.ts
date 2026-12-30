@@ -42,7 +42,7 @@ export function keptSends(rows: readonly TalkRow[], landed: ReadonlyMap<string, 
     const these: KeptSend[] = []
     for (const [i, sent] of (row.sent ?? []).entries()) {
       // An end that the devices could not tell is written as that (brain/deliver.ts).
-      const came: Came = (sent as { unknown?: true }).unknown ? 'unknown' : !sent.ok ? 'failed' : !sent.held ? 'taken' : !sent.id || !landed.has(sent.id) ? 'unknown' : landed.get(sent.id) ? 'taken' : 'failed'
+      const came: Came = sent.unknown ? 'unknown' : !sent.ok ? 'failed' : !sent.held ? 'taken' : !sent.id || !landed.has(sent.id) ? 'unknown' : landed.get(sent.id) ? 'taken' : 'failed'
       const text = sent.text ?? '', theirs = new Set(content(row.heard)), known = new Set([...theirs, ...content(before)])
       const words = content(text.replace(FRAME, ' '))
       // A yes alone is to what Chief had said; anything else, and its words there may be an agent's that Chief only quoted.

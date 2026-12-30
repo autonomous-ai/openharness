@@ -81,6 +81,8 @@ export interface Answering extends Turn {
   from: number
   /** Stops the model alone. */
   over: AbortController
+  /** It is over, and what it sent has come to its end: only then is that remembered with it. */
+  ended?: Promise<void>
   abort: AbortController
   asked?: Decision
   /** Its answer was given, or there is none to give. */
@@ -298,6 +300,8 @@ export interface State {
   /** Those the session has not been told of: a new one, what code answered by itself, or what was said at another computer. */
   unheard: Exchange[]
   current?: Answering
+  /** The last one that was cut off while something of it was on its way. */
+  stillSending?: Answering
   readonly feelings: Feelings
   readonly voice: Voice
   /** When what they did not hear to its end was said: that was not told. */
