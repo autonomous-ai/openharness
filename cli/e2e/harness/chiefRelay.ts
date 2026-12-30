@@ -212,8 +212,7 @@ export class ChiefRelay {
     // In a talk they are for Chief, on a line of LIVE for the agent that they pressed.
     const either = [/\bagent or room\b/.test(messages[0]!.content) ? 'agent' : 'chief', 'room'] as const
     this.judged.push(heard)
-    // On a line of LIVE it is that agent, or the room.
-    const is = this.whom!(heard), either = [body.includes('Write one word: agent or room.') ? 'agent' : 'chief', 'room'] as const
+    const is = this.whom!(heard)
     if (typeof is === 'object' && 'hang' in is) return
     if (this.whomMs) return void setTimeout(() => this.word(either, is, res), this.whomMs)
     this.word(either, is, res)
