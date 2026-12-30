@@ -39,7 +39,7 @@ import { CHIEF, type ChiefDesk } from './chiefPro.js'
 import type { ActivitySnapshot, AppSwarms, CableAgent, CableHost, CableMachine, CableMachineSource, CableSwarm, CableTile, ClarifyOutcome, DialAgent, DialStatus, FollowCause, OpenReason, RouteDecision, SendOutcome } from './cableSession.js'
 import type { TranscribeOptions, Transcription } from './voiceSegments.js'
 import { VOICE_STREAM_PATH, wordsOf, type VoiceStreamDial } from './voiceStream.js'
-import { saidName, VOICE_TERMS_HEADER, voiceTerms } from './voiceTerms.js'
+import { commonTerms, saidName, VOICE_TERMS_HEADER, voiceTerms } from './voiceTerms.js'
 import type { WindowRoute } from './windowRoute.js'
 import type { SelectionCommand, SelectionResult } from './windowSelection.js'
 import type { VisitCommand, VisitResult } from './windowVisit.js'
@@ -361,6 +361,8 @@ const MARKING_SOURCES: ReadonlySet<string> = new Set(['observed', 'claude-app', 
 
 /** Of what waits, so many before the names of whom they talk with: with twenty of them those had no place among the words that help. */
 const FIRST_WAITS = 8
+/** So many agents are written to in a day. */
+const LATELY = 12
 
 export class DaemonCableHost implements CableHost {
   /** A third of what a Pro was measured to take before its USB block faulted (105 KB/s, #4851): what it asks for after a
@@ -2124,19 +2126,29 @@ export class DaemonCableHost implements CableHost {
   }
 
   /**
-   * The words a note is likely to hold, the likeliest first (voiceTerms.ts). To Chief: what waits first of all, with the options of the
-   * one they talk about, whom they talked with last, the tab in front, the computers, the rest of what waits, and the other options. To
-   * an agent, or with none to whomever the words turn out to be for: its own name and its tab's.
+   * The words a note is likely to hold, the likeliest first (voiceTerms.ts): before all else what is said for many agents, a project's name or a tab's, as
+   * whoever is asked about one of them turns to another. Then to Chief: the question they talk about, with its options, whom they wrote to last, what else waits
+   * first, the tab in front, the computers, the rest of what waits, and the other options. To an agent, or with none to whomever the words turn out to be for: its
+   * own name and its tab's.
    */
   voiceTerms(to?: string): string[] {
     const chief = to === CHIEF ? this.chief : undefined, waits = chief?.waits ?? []
     const isFor = to === undefined || to === CHIEF ? undefined : to
-    const tab = this.swarms?.swarms.find(({ id, agentIds }) => isFor === undefined ? id === this.swarms!.active : agentIds.includes(isFor))
+    const tabs = this.swarms?.swarms ?? [], tab = tabs.find(({ id, agentIds }) => isFor === undefined ? id === this.swarms!.active : agentIds.includes(isFor))
+    // Everybody they wrote to on any computer, the last first, then all in their tabs, and all of this computer.
+    const sessions = this.wiring.sessions(), folders = new Map(sessions.map(({ agentId, cwd }) => [agentId, cwd ?? undefined]))
+    const known = [...new Set([...(this.chief?.order ?? []), ...(tab?.agentIds ?? []), ...tabs.flatMap(({ agentIds }) => agentIds), ...folders.keys()])]
+      .flatMap((id) => { const name = this.describe(id)?.name; return name ? [{ id, name, folder: folders.get(id) }] : [] })
+    const places = new Map(known.map(({ id }, i) => [id, i]))
+    const common = commonTerms(known, tabs.map((one) => ({ name: one.name, first: one === tab ? -1 : Math.min(...one.agentIds.map((id) => places.get(id) ?? Infinity)) })))
     const agents = [...(isFor === undefined ? chief?.order ?? [] : [isFor]), ...(tab?.agentIds ?? [])].flatMap((id) => this.describe(id) ?? [])
     const named = (some: typeof waits): string[] => some.flatMap(({ topic, agent }, i) => [topic, agent, ...(some[i] === waits[0] ? waits[0].options ?? [] : [])])
     return voiceTerms([
-      ...named(waits.slice(0, FIRST_WAITS)),
-      ...agents.map(({ name }) => saidName(name)),
+      ...common,
+      ...named(waits.slice(0, 1)),
+      ...agents.slice(0, LATELY).map(({ name }) => saidName(name)),
+      ...named(waits.slice(1, FIRST_WAITS)),
+      ...agents.slice(LATELY).map(({ name }) => saidName(name)),
       tab?.name ?? '',
       ...(chief ? [this.wiring.machineName(), ...agents.map(({ machine }) => machine)].map((name) => name.replace(/\.local$/i, '')) : []),
       ...named(waits.slice(FIRST_WAITS)),

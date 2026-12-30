@@ -178,7 +178,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return all.length > 1 ? `${all.slice(0, -1).join(', ')} ${talk.tongue === 'vi' ? 'và' : 'and'} ${all.at(-1)}` : all[0] ?? 'it'
   }
 
+  /** They ended it, and began none since: words that are made out now belong to that one. */
+  let isOver = false
   const talkBegins = (began: 'person' | 'chief', why: string, from: string[] = [], isFresh = false): void => {
+    isOver = false
     talk.talking ??= { isFresh, step: talk.write({ kind: 'conversation', title: began === 'person' ? 'They began to talk' : 'Chief began to talk', began, code: [why], ...(from.length && { from }) }), at: talk.now() }
     stayOn()
   }
@@ -444,8 +447,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
 
   const afterWhat = (): 'question' | undefined => talk.recent()?.text.endsWith('?') ? 'question' : undefined
   const isSaid: Talking['isSaid'] = (turn, { ms, from, code }) => {
-    // A Chief that started in the middle of a talk goes on with it.
-    talkBegins('person', 'they spoke')
+    // A Chief that started in the middle of a talk goes on with it. One that is over is not begun again: nobody would tell of its end.
+    if (!isOver) talkBegins('person', 'they spoke')
     stayOn()
     if (talk.talking) talk.talking.isFresh = talk.talking.isStopped = false
     isTouched = false
@@ -721,6 +724,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       } else if ('over' in line) {
         // What is on its way to an agent goes on.
         cut()
+        // They may have hung up in the middle of a word: Chief thinks, and Auto answers, from here on.
+        spoke()?.()
+        isOver = line.over !== 'lost' && line.over !== 'elsewhere'
         if (line.over === 'elsewhere') talkEnds('lost', ['they took it over at another Pro, where it goes on'])
         else talkEnds(talk.talking?.isShut ? 'touch' : ({ silence: 'silence', tap: 'touch', end: 'goodbye', lost: 'lost' } as const)[line.over])
       } else if ('sent' in line) {

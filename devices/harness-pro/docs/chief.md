@@ -1011,10 +1011,13 @@ has it until a release.
 
 - **The words** (`cli/src/cable/voiceTerms.ts`), the likeliest first, are read from memory as the recording's stream opens. That
   is before the microphone does (`voiceAhead.ts`): as a Pro is plugged in, and while Chief says what it opens after, as a stream
-  takes 0.8 s to open. One that gets no sound within 13 s is closed. To Chief: the first eight that wait, each by its topic and its
-  agent, with the options of the one they talk about; the agents they wrote to last (`chiefKeys`); the tab in front and its agents;
-  their computers; the rest that waits; then the other options. In somebody's first hour twenty wait, and whom they talk with had no
-  place among the words. To an agent: its own name, its tab's and those of the agents there. Each as it is said: a title as Chief
+  takes 0.8 s to open. One that gets no sound within 13 s is closed. Before all else, 20 at most, what is said for many agents: a tab's
+  name, a word or a part of the title that two of them have in their names, a project's folder where two work in it, and a word that no
+  recognizer can know ("gateUS", "T480"), those of the agents they wrote to last first. A term helps the phrase that it is, and none of
+  its words: in "gateUS Night Shift PM" the project's name alone was helped by nothing, and was heard as a person's (2026-12-30). Then to
+  Chief: the question they talk about, with its options; the twelve agents they wrote to last on any computer (`chiefKeys`); the next
+  seven that wait, each by its topic and its agent; the other agents, the tab's too; their computers; the rest that waits; then the
+  other options. To an agent: its own name, its tab's and those of the agents there. Each as it is said: a title as Chief
   calls it, a short choice whole, of a longer one the words that say what it is about. 50 at most: Deepgram advises 20 to 50, as with
   more it hears some where none was said. For the same reason none that is made of everyday words alone ("Yes", "Not yet", "Send it",
   "Để sau", an agent called "Later" or "test"), which are heard right without help: a yes that nobody said would send. A text with a
