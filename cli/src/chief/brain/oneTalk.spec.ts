@@ -1215,32 +1215,51 @@ describe('the talk', () => {
     expect(devices.sends).toHaveLength(1)
   })
 
-  it('of a yes and "but", with nothing behind it, the yes is not lost: it is said back after some seconds', async () => {
-    const [phone] = await there('Phone prices', 'Button edges')
-    const begins = async (words: string): Promise<void> => { talk.line({ over: 'silence' }); await pass(60_000); talk.line({ touch: 'next', decision: phone.id }); await pass(50); expect(await say(words)).toBe('') }
-    await begins('yes, but')
-    const n = devices.clips.length
-    await pass(3_000)
-    expect(devices.clips).toHaveLength(n)
-    await pass(2_000)
-    expect(devices.clips.at(-1)!.text).toMatch(/, yes\?$/)
-    expect(devices.sends).toEqual([])
-    // What they add meanwhile belongs to it, and nothing is said back over that.
-    await begins('yes, but')
-    await pass(2_000)
-    const said = await say('not in Europe'), after = devices.clips.length
-    expect(said).not.toMatch(/, yes\?$/)
-    await pass(9_000)
-    expect(devices.clips).toHaveLength(after)
-    // And while they are speaking it waits.
-    await begins('no, because')
-    talk.line({ speaking: true })
-    const before = devices.clips.length
-    await pass(6_000)
-    expect(devices.clips).toHaveLength(before)
-    talk.line({ speaking: false })
-    await pass(5_000)
-    expect(devices.clips.at(-1)!.text).toMatch(/, yes\?$/)
+  // "Sure. Just", and "And just?" nine seconds later, which nobody could answer (the owner's first day, 2026-12-30).
+  describe('of an answer that they broke off', () => {
+    const begins = async (words: string): Promise<void> => { const [phone] = await there('Phone prices', 'Button edges'); talk.line({ touch: 'next', decision: phone.id }); await pass(50); expect(await say(words)).toBe('') }
+    const later = async (ms: number): Promise<string> => { const from = devices.clips.length; await pass(ms); return devices.clips.slice(from).map(({ text }) => text).join(' ') }
+    it.each(['sure. Just', 'yes, but', 'okay, and', 'yes, but only', 'yeah, maybe', 'no, because', 'yes, I', 'okay, so', 'ừ, mà', 'được, chỉ'])('"%s": with nothing behind it that is not lost, and is said back after some seconds', async (words) => {
+      await begins(words)
+      expect(await later(2_500)).toBe('')
+      expect(await later(1_500)).toMatch(/, (?:yes|đúng không)\?$/)
+      expect(devices.sends).toEqual([])
+    })
+    it('what they add meanwhile belongs to it, and nothing is said back over that', async () => {
+      await begins('yes, but')
+      await pass(1_500)
+      expect(await say('not in Europe')).toMatch(/yes, but not in Europe\?$/i)
+      expect(await later(9_000)).toBe('')
+      expect(devices.sends).toEqual([])
+      await say('yes')
+      expect(devices.sends).toEqual([expect.objectContaining({ text: expect.stringMatching(/^yes, but not in Europe/i) })])
+    })
+    it('the microphone is open meanwhile, and where they go on just then the Pro refuses it: the rest belongs to it all the same', async () => {
+      await begins('yes, but')
+      talk.line({ speaking: true })
+      expect(await later(4_000)).toMatch(/, yes\?$/)
+      await begins('yes, but')
+      talk.line({ speaking: true })
+      devices.takes = () => false
+      expect(await later(4_000)).toBe('')
+      devices.takes = () => true
+      expect(await say('not in Europe')).toMatch(/yes, but not in Europe\?$/i)
+      expect(devices.sends).toEqual([])
+    })
+    it('and what they add once they have heard it belongs to it as well', async () => {
+      await begins('yes, but')
+      expect(await later(4_000)).toMatch(/, yes\?$/)
+      expect(await say('not in Europe')).toMatch(/yes, but not in Europe\?$/i)
+      expect(devices.sends).toEqual([])
+    })
+    it('a touch, or another question of theirs, ends the waiting', async () => {
+      await begins('yes, but')
+      talk.line({ touch: 'stop' })
+      expect(await later(9_000)).toBe('')
+      await begins('yes, but')
+      expect(await say('how is Shelf')).not.toMatch(/, yes\?$/)
+      expect(await later(9_000)).toBe('')
+    })
   })
 
   it('that is over has no question before them: an answer to it is no answer any more, and it is put to them again', async () => {

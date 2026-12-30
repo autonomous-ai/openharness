@@ -189,7 +189,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
     await desk.settles(text, PHONE, 'Yes, put them up.')
   })
 
-  story('while they talk with a colleague: none of that is an answer, and he comes back to it after an hour', async (desk) => {
+  story('while they talk with a colleague: none of that is an answer, and it is once more there as they touch the Pro', async (desk) => {
     desk.world.relay.whom = (heard) => /lunch|table|coming/i.test(heard) ? 0.03 : 0.9
     await desk.asks(desk.site, PHONE)
     await desk.reaches(60_000)
@@ -199,9 +199,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
     desk.later(11, 'eleven minutes later')
     await desk.isStill(20)
     desk.touches('they touch the Pro')
-    await desk.isStill(20)
-    desk.later(55, 'over an hour after he had said it')
-    const { text } = await desk.reaches(60_000)
+    const { text } = await desk.reaches(10_000)
     await desk.settles(text, PHONE, 'Yes, put them up.')
   })
 
