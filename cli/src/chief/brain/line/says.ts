@@ -2,7 +2,7 @@
  * What an agent says on its line of LIVE (devices/harness-pro/docs/live-talk.md): a message of its in one to three short sentences for the ear. A short and plain
  * one is said as it stands. Of any other the talk's model writes a version, as the message comes, so that a press is answered at once.
  */
-import type { ChiefAgent } from '../../types.js'
+import type { ChiefAgent, Over } from '../../types.js'
 import { unsayable } from '../check.js'
 import { tongueOf, type Tongue } from '../heard.js'
 import { CODE_LEFT_OUT, outward } from '../outward.js'
@@ -58,7 +58,7 @@ export async function saysOf({ text, asked, failure, tongue, isSoon }: { text: s
 }
 
 /** What it says of itself, by code. */
-export const OWN: Record<'working' | 'waits' | 'offline' | 'resting' | 'outside' | 'permission' | 'keyboard' | 'screen' | 'failed' | 'prompt' | 'full' | 'unknown' | 'nothing', Record<Tongue, string>> = {
+export const OWN: Record<'working' | 'waits' | 'offline' | 'resting' | 'outside' | 'permission' | 'keyboard' | 'screen' | 'failed' | 'prompt' | 'full' | 'unknown' | 'nothing' | Over, Record<Tongue, string>> = {
   working: { en: "I'm still at it.", vi: 'Vẫn đang làm.' },
   waits: { en: 'That waits until my prompt is free.', vi: 'Lời đó chờ ô nhập trống rồi mới vào.' },
   offline: { en: "That did not reach me. I'm offline.", vi: 'Lời đó chưa tới. Đang tắt rồi.' },
@@ -72,9 +72,13 @@ export const OWN: Record<'working' | 'waits' | 'offline' | 'resting' | 'outside'
   full: { en: 'That did not reach me. Say it once more?', vi: 'Lời đó chưa tới. Nói lại giúp nhé?' },
   unknown: { en: 'I cannot tell whether that reached me. Look before you say it again.', vi: 'Không rõ lời đó tới chưa. Xem lại trước khi nói nữa nhé.' },
   nothing: { en: "I'm here. Nothing new.", vi: 'Vẫn ở đây. Chưa có gì mới.' },
+  changed: { en: 'That did not reach me. I ask something else now.', vi: 'Lời đó chưa tới. Đang hỏi chuyện khác rồi.' },
+  closed: { en: 'That did not reach me. I wait for that answer no more.', vi: 'Lời đó chưa tới. Câu đó không còn chờ trả lời nữa.' },
+  answered: { en: 'I have an answer to that already.', vi: 'Câu đó có trả lời rồi.' },
 }
 /** Why its words did not arrive (cable/chiefSend.ts `REASONS`), as it says it itself. */
-export function whyNot({ reason = '', unknown }: { reason?: string; unknown?: true }, tongue: Tongue): string {
+export function whyNot({ reason = '', unknown, over }: { reason?: string; unknown?: true; over?: Over }, tongue: Tongue): string {
+  if (over) return OWN[over][tongue]
   if (unknown || /may have arrived/i.test(reason)) return OWN.unknown[tongue]
   if (/permission/i.test(reason)) return OWN.permission[tongue]
   if (/at the keyboard/i.test(reason)) return OWN.keyboard[tongue]

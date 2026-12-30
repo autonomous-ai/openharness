@@ -44,7 +44,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out', () =>
   async function opens(topic: string, agent = site): Promise<number> {
     const number = ++n
     story.brings.push({ when: `The ${topic} is ready, number ${number}`, open: { kind: 'ship', topic: `The ${topic}`, question: `Put the ${topic} up?`, options: ['Yes', 'Not yet'], spoken: `The ${topic} is ready. Put it up?` } })
-    await world.says(agent, `The ${topic} is ready, number ${number}, and every check passed. Should I put it up?`)
+    await world.goesOn(agent, `The ${topic} is ready, number ${number}, and every check passed. Should I put it up?`)
     return Date.now()
   }
   /** The next clip of his, once the light begins to speak it. */

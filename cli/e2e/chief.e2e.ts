@@ -243,6 +243,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
 
   it('begins nothing while another app has the computer\'s microphone, and once that is free what waited comes as after quiet', async () => {
     tellIfFailed()
+    // What was said last in the story before is over.
+    await until('nothing more to be said', () => world.isOver || null, 20_000, 50)
+    await new Promise((done) => setTimeout(done, 1_500))
     const since = world.pro.heard.length
     await world.daemon.microphone(true)
     try {

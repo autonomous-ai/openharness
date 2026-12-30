@@ -69,8 +69,9 @@ BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t m, TickType_t w) { (void)w;
 BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t m) { CHECK(t_depth > 0); t_depth--; pthread_mutex_unlock((pthread_mutex_t *)m); return pdTRUE; }
 
 // ---- what the app needs of the device ----------------------------------------------------------------------------------
-BaseType_t xTaskCreatePinnedToCore(TaskFunction_t f, const char *n, uint32_t s, void *a, unsigned p, TaskHandle_t *o, int core) { (void)f; (void)n; (void)s; (void)a; (void)p; (void)o; (void)core; return pdPASS; }
+BaseType_t xTaskCreatePinnedToCore(TaskFunction_t f, const char *n, uint32_t s, void *a, unsigned p, TaskHandle_t *o, int core) { if (!strcmp(n, "live_art")) f(a); (void)s; (void)p; (void)o; (void)core; return pdPASS; }
 BaseType_t xTaskNotifyGive(TaskHandle_t t) { (void)t; return pdTRUE; }
+void vTaskDelete(TaskHandle_t t) { (void)t; }
 uint32_t ulTaskNotifyTake(BaseType_t c, TickType_t w) { (void)c; (void)w; return 0; }
 void vTaskDelay(TickType_t t) { nap(t * 1000 / SPEED + 1); }
 uint32_t uxTaskGetStackHighWaterMark(TaskHandle_t t) { (void)t; return 0; }

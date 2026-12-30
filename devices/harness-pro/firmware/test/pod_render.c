@@ -7,8 +7,8 @@
 //   waiting                                   the computer is locked and its screen is asked to wake
 //   decisions[:off][:none|:1|:3|:6|:49][:long|:viet][:calm][:lit][:green][:down|:drag|:end][:advice|:auto|:ask][:pick]   the list, 20 rows if not said, one row slid to by
 //                                             a finger
-//   live[:note|:sending][:needs][:hundred][:app][:alone][:empty][:news][:finger][:names][:offline][:marks][:flat]   every agent; :news, one has something new; :finger, on
-//                                             a key; :flat, before the keys are worked out
+//   live[:note|:sending][:needs][:hundred][:app][:alone][:empty][:news][:finger][:names][:still][:offline][:marks]   every agent; :news, one has something new; :finger, on
+//                                             a key
 //   live|look:<id>…:line[:listen[:low|:loud]|:think|:waits|:speak]   they are on the line with one: they talk, their words are on their way, it is to say what is new, it speaks
 //   look:<id>[:note|:sending|:needs|:offline|:long]   one agent (fw ota be cli web desk docs vault site cur notes2 kilo)
 //   ota:<pct>|ota:restart                     the update
@@ -218,6 +218,15 @@ static bool build(const char *screen, uint32_t *now, bool relative)
         static const char *const NAMES[] = {"Weekly report for the shop", "mobile-release-candidate-build-forty-two", "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", "Thi\u1ebft k\u1ebf l\u1ea1i trang ch\u1ee7",
                                             "a", "Shop monitor requests", "docs_of_the_api", "Internationalisation", "New price list for Europe"};
         for (int i = 0; has(screen, ":names") && i < 9; i++) snprintf(M.agents[i].name, sizeof M.agents[i].name, "%s", NAMES[i]);
+        // The nine keys of the still that the owner approved on 2026-12-30.
+        static const struct { const char *name, *engine; bool works; } STILL[] = {
+            {"firmware-pro", "claude", true}, {"checkout-flow redesign", "codex", false}, {"backend", "codex", false}, {"Weekly report for finance", "codex", false}, {"website", "muse", false},
+            {"payments-integration", "claude", true}, {"docs", "codex", false}, {"Investigate the flaky payment", "muse", false}, {"landing", "claude", false}};
+        for (int i = 0; has(screen, ":still") && i < 9; i++) {
+            snprintf(M.agents[i].name, sizeof M.agents[i].name, "%s", STILL[i].name);
+            snprintf(M.agents[i].engine, sizeof M.agents[i].engine, "%s", STILL[i].engine);
+            pod_model_turn(&M, M.agents[i].id, STILL[i].works ? "started" : "done", NULL, 0, T0);
+        }
         if (has(screen, ":offline")) pod_model_link(&M, false);
         static const char *const MARKS[] = {"cursor", "opencode", "grok", "amp", "pi", "devin", "nobody-knows-it", "fo", "copilot"};
         for (int i = 0; has(screen, ":marks") && i < 9; i++) snprintf(M.agents[i].engine, sizeof M.agents[i].engine, "%s", MARKS[i]);
@@ -356,7 +365,7 @@ int main(int argc, char **argv)
     const char *screen = argv[1];
     const bool timing = !strncmp(screen, "time:", 5);
     if (timing) screen += 5;
-    while (!has(screen, ":flat") && pod_key_work()) {}
+    pod_key_unpack();
     uint32_t now = argc > 3 ? (uint32_t)strtoul(argv[3], NULL, 10) : T0;
     demo();
     ht_scene_clear(&S, ht_rgb(0xffffffu));
