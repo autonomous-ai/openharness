@@ -27,17 +27,21 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 What they said, and nothing else: no model writes a word of it, and nobody asks "shall I send it". Words the recognizer was not sure of go as they are.
 
 The first words after a press are theirs. Later ones, in the 20 s, may be a colleague's: one word of the model (`prompts/line-whom.md`), and how loud their own first
-words were, say whose, and in doubt they are theirs. Never doubted are a yes, a no or one of the ways to what the agent has just asked, and the same words said again
-within 20 s. What is nobody's goes nowhere.
+words were, say whose, and in doubt they are theirs. That holds as well for what was being recorded as they pressed another tile. Never doubted are a yes, a no or one
+of the ways to what the agent has just asked, the same said again within 20 s, and what they sent with a press on the tile. What is nobody's goes nowhere.
 
 An agent with a question on its screen gets them as its answer; where that takes one of its own answers alone, "the blue one" is that one, by code. A permission prompt
 is never answered by voice: the agent says that it waits at the computer. An agent that does not get them says so: "That did not reach me. I'm offline.", or its tile
 turns green for that, where they are with another by then.
 
+A tile may be an agent outside Harness, as Claude Code in another terminal or a thread of the ChatGPT app. It has their words, but what it writes is never read here: it says once "I'm in
+another app, and I answer there.", and its tile is never green.
+
 ## What is news, and what is spoken
 
 - News: a message of the agent's that they have not heard, and that is for them. Its turn is over and they had begun it, or it was the first thing it wrote after
-  their words of LIVE, or it has a question for them. Of the last four hours. No longer: once they heard it, here or from Chief, or wrote to that agent since.
+  their words of LIVE, or it has a question for them. Of the last four hours. No longer: once they heard it, here or from Chief, or wrote to that agent since. An agent
+  that went on working after its question says the question, and not what it wrote of its work.
 - Of a message that is short and plain (up to 200 letters, no code, no list) its own words are spoken. Of any other a short version by the model of the talk
   (`prompts/line-says.md`): in the first person, in the language they speak, what they asked first, then what it needs of them, as a question. Nothing that is not in the
   message. No path, no hash, no code; "eleven minutes". It is written as the message comes, so that a press is answered at once.
