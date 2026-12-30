@@ -18,12 +18,18 @@ const MADE_OUT_MS = 200
  *  that is not written by its sounds as a syllable or two. Of 435 made-up answers and orders in seven voices, at 110 to 230 words a minute,
  *  none took longer, in a quiet room or in an office; "Yes," for "Yes, but not today." did each time (2026-12-30). */
 const LETTER_MS = 100, WORD_MS = 400, SIGN_LETTERS = 4
+/** Leave room for a whole short answer even if no frame cleared the bar. */
+const SHORT_ANSWER_LETTERS = 10, LETTERS_PER_SECOND = 50
 /** Speech behind the last word that is known to be over: more than the end of that word. */
 export const AFTER_WORDS_MS = 400
 
 /** [text] has far fewer words than can take [spokenMs] to say: some of them were not made out. */
 export function isTooFew(text: string, spokenMs: number): boolean {
   return spokenMs > WORD_MS + LETTER_MS * lettersOf(text)
+}
+/** More letters than the loud speech could have carried. A short yes still counts at zero. */
+export function isTooMany(text: string, spokenMs: number): boolean {
+  return lettersOf(text) > SHORT_ANSWER_LETTERS + LETTERS_PER_SECOND * spokenMs / 1000
 }
 /** How many letters it takes to write what is said in [text]: a digit or a sign is a word of its own. */
 export function lettersOf(text: string): number {
