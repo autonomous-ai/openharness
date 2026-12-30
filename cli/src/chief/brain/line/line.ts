@@ -340,8 +340,8 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     let became: string | undefined
     if (answer.ok) {
       trace({ id: step, title: `${nameOf(to)} has it: ${words}` })
-      // It lies behind a draft, or its turn has to end first.
-      if (answer.held) became = OWN.waits[its]
+      // It lies behind a draft, or its turn has to end first. Behind a question of its own they hear that, and no more.
+      if (answer.held && !(answer.asks && news.asks(to))) became = OWN.waits[its]
       else if (!reader.agent(to) && !outside.has(to)) { outside.add(to); became = OWN.outside[its] }
     } else {
       if (!answer.unknown) asked.delete(to)
@@ -480,7 +480,10 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         // It is LIVE's still, and no end of a talk with Chief: one that they tap shut has him silent for ten minutes.
         const wasLeft = isLeft
         isLeft = false
-        if (!on) return wasLeft
+        if (!on) {
+          look()
+          return wasLeft
+        }
         closes()
         return true
       }
