@@ -79,11 +79,12 @@ export function openSays(talk: Talking): Says {
     if (was) talk.begun.raised.set(laid.id, was)
     else talk.begun.raised.delete(laid.id)
   }
-  /** [clip] is over, and they heard so many letters of it before it was cut off. The half of a question tells them what it is: before that nothing stands
-   *  that it asked, and no yes is to it. */
+  /** A read-back must be heard in full. The part cut off may be the limit on what they are agreeing to. */
   const cutOff = ({ step, text }: Clip, heard: number): void => {
     const question = questionsIn(text), at = question ? text.lastIndexOf(question) : -1
-    if (at < 0 || heard >= at + question.length / (talk.before?.offer?.fact !== undefined ? 1 : 2)) return
+    const before = talk.before?.step === step ? talk.before : undefined
+    const needsWhole = before?.second !== undefined || before?.offer?.fact !== undefined
+    if (at < 0 || heard >= at + question.length / (needsWhole ? 1 : 2)) return
     if (asking.has(step)) takeOff(step)
     else if (talk.before?.step === step) talk.before = undefined
   }
