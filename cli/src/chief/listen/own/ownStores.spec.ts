@@ -1,5 +1,5 @@
 // openOwn (own.ts) with the real stores (stores.ts): what OpenCode and Hermes write is kept and told once, in order, through a
-// stop at any moment and an append that broke off at any byte.
+// stop at any moment and an append that broke off anywhere.
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, truncateSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +9,7 @@ import type { ChiefMessage } from '../../types.js'
 import { parseLine, type KeptLine } from '../kept.js'
 import { openOwn, type Own } from './own.js'
 import { openStores } from './stores.js'
+import { CUTS, cutsIn } from './testing/cuts.js'
 import { Hermes, NOW, Opencode, type App } from './testing/engineApps.js'
 
 const QUESTION = 'Which colour?\n- Red\n- Blue'
@@ -89,12 +90,12 @@ describe.each<[string, (dir: string) => App]>([['OpenCode', (dir) => new Opencod
     await until(() => expect(words(keptIn(folder))).toEqual(all))
     await second.own.close()
     expect(keptIn(folder).filter(({ p }) => p?.m)).toHaveLength(app instanceof Hermes ? 1 : 0)
-    const after = statSync(fileIn(folder)).size
+    const cuts = cutsIn(fileIn(folder), before)
     app.says(one, 'and on', NOW - 1_000)
 
     let tried = 0
-    const cutAt = async (size: number): Promise<void> => {
-      const into = join(work, `cut-${size}`), where = `cut at ${size - before} of ${after - before}`
+    for (const { size, kinds } of cuts) {
+      const into = join(work, `cut-${size}`), where = `cut at ${size - before}: ${kinds.join(', ')}`
       cpSync(folder, into, { recursive: true })
       truncateSync(fileIn(into), size)
       const { own, told } = start(into)
@@ -104,11 +105,14 @@ describe.each<[string, (dir: string) => App]>([['OpenCode', (dir) => new Opencod
       expect(words(kept), where).toEqual([...all, 'and on'])
       expect(isRising(kept), where).toBe(true)
       expect(words(told), where).toEqual(words(kept).slice(-told.length))
+      rmSync(into, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
       tried++
     }
-    for (let from = before; from <= after; from += 8) await Promise.all(Array.from({ length: Math.min(8, after - from + 1) }, (_, i) => cutAt(from + i)))
-    expect(tried).toBe(after - before + 1)
-  }, 300_000)
+    // Each line's start is the end of the one before it.
+    expect(tried).toBeGreaterThan((all.length - 2) * 4)
+    expect(tried).toBe(cuts.length)
+    expect(new Set(cuts.flatMap(({ kinds }) => kinds))).toEqual(new Set(CUTS))
+  }, 60_000)
 
   it('does not come again once it is forgotten, and leaves no name and no word of ours in what is kept', async () => {
     const [one] = app.sessions, first = start()

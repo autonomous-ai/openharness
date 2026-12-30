@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { beginningOf, comesByItself } from './again.js'
+import { beginningOf, comesByItself, timesByItself } from './again.js'
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 const LONG = 'Look at the open pull requests of the shop, say which of them is stuck and why, and ask whoever holds it what is missing.'
@@ -57,5 +57,11 @@ describe('what comes by itself', () => {
     expect(comesByItself(short, [0, 30 * MINUTE, 61 * MINUTE])).toBe(true)
     expect(comesByItself(short, [0, 30 * MINUTE, 60 * MINUTE, 60 * MINUTE + 2_000, 60 * MINUTE + 3_000])).toBe(true)
     expect(comesByItself(LONG, [0, 24 * HOUR, 48 * HOUR])).toBe(true)
+  })
+  it('is told by the times that make it so, and by no others', () => {
+    const short = 'Hourly: look at the open pull requests and say what is stuck', MONTH = 30 * 24 * HOUR
+    expect(timesByItself(LONG, [0, MONTH])).toEqual([])
+    expect(timesByItself(LONG, [MONTH + 3 * HOUR, 0, MONTH, MONTH + HOUR, 2 * MONTH])).toEqual([MONTH, MONTH + HOUR, MONTH + 3 * HOUR])
+    expect(timesByItself(short, [0, 9 * HOUR, 10 * HOUR, 11 * HOUR, 11 * HOUR + 2_000, 12 * HOUR])).toEqual([9 * HOUR, 10 * HOUR, 11 * HOUR, 11 * HOUR + 2_000, 12 * HOUR])
   })
 })

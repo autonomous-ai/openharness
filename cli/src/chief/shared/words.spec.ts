@@ -473,10 +473,8 @@ describe('Listen writes while its words are read', () => {
 describe('lines that were not the person\'s', () => {
   const person = { from: 'person' } as const, PROGRAM = { from: 'other', program: true }
   const numbers = (computer: Computer, agent = 'agent-a'): number[] => computer.has('laptop')[agent]!.map(({ n }) => n)
-  /** As Listen does it (own.ts): the line that tells of them first, then those. */
   const tells = (laptop: Computer, b: number[]): void => {
     laptop.write('agent-a', ['three'], { ...PROGRAM, b } as Partial<KeptLine>)
-    laptop.listen.takeBack('laptop', 'agent-a', { text: 'three', b })
     laptop.words.wrote('words')
   }
 
@@ -499,16 +497,6 @@ describe('lines that were not the person\'s', () => {
     expect(late.has('laptop')['agent-a']).toMatchObject([PROGRAM, PROGRAM, PROGRAM])
   })
 
-  it('are, where the giver was killed before it had them right itself', async () => {
-    const [desk, laptop] = await pair()
-    laptop.write('agent-a', ['one', 'two'], person)
-    const both = laptop.listen.read('laptop', 'agent-a').map(({ n }) => n)
-    laptop.write('agent-a', ['three'], { ...PROGRAM, b: both } as Partial<KeptLine>)
-    laptop.words.wrote('words')
-    await pass(GATHER_MS)
-    expect(desk.has('laptop')['agent-a']).toMatchObject([PROGRAM, PROGRAM, PROGRAM])
-  })
-
   it('are once where the page comes twice, and numbers that are not there are passed over', async () => {
     const [desk, laptop] = await pair()
     laptop.write('agent-a', ['one', 'two'], person)
@@ -524,6 +512,22 @@ describe('lines that were not the person\'s', () => {
     same(laptop, desk)
   })
 
+  it('are told of once where how far it has them can\'t be written down at first', async () => {
+    const [desk, laptop] = await pair()
+    laptop.write('agent-a', ['one', 'two'], person)
+    const both = laptop.listen.read('laptop', 'agent-a').map(({ n }) => n)
+    laptop.words.wrote('words')
+    await pass(GATHER_MS)
+    const saving = vi.spyOn(Words.prototype as unknown as { keep(): Promise<void> }, 'keep').mockRejectedValueOnce(Object.assign(new Error('held'), { code: 'EBUSY' }))
+    tells(laptop, both)
+    await pass(GATHER_MS)
+    expect(saving).toHaveBeenCalled()
+    await pass(MINUTE, RETRY_MS)
+    expect(desk.has('laptop')['agent-a']).toMatchObject([PROGRAM, PROGRAM, PROGRAM])
+    expect(desk.tookBack).toEqual([both])
+    same(laptop, desk)
+  })
+
   it.each<[string, (both: number[]) => unknown]>([
     ['more than 20', (both) => [...both, ...Array.from({ length: 19 }, (_, i) => i + 1)]], ['one that is no number', ([one]) => [one, 'x']],
     ['its own number', ([one, two]) => [one, two! + 1]], ['a later one', ([one, two]) => [one, two! + 50]], ['no list', () => 7],
@@ -531,7 +535,10 @@ describe('lines that were not the person\'s', () => {
     const [desk, laptop] = await pair()
     laptop.write('agent-a', ['one', 'two'], person)
     const both = laptop.listen.read('laptop', 'agent-a').map(({ n }) => n)
-    laptop.write('agent-a', ['three'], { ...PROGRAM, b: b(both) } as Partial<KeptLine>)
+    laptop.write('agent-a', ['three'], PROGRAM as Partial<KeptLine>)
+    // As no Listen writes it.
+    const file = laptop.file('laptop', 'agent-a')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('"from":"other"', `"from":"other","b":${JSON.stringify(b(both))}`))
     laptop.words.wrote('words')
     await pass(GATHER_MS)
     expect(desk.has('laptop')['agent-a']!.map(({ from, text }) => `${from}: ${text}`)).toEqual(['person: one', 'person: two', 'other: three'])
@@ -542,17 +549,19 @@ describe('lines that were not the person\'s', () => {
     const [desk, laptop] = await pair(), long = 'Look at the shed and its doors. '.repeat(20)
     laptop.write('agent-a', [long], person)
     const [n] = laptop.listen.read('laptop', 'agent-a').map((one) => one.n)
-    laptop.write('agent-a', ['two'], { ...PROGRAM, b: [n!] } as Partial<KeptLine>)
+    laptop.write('agent-a', ['two'], PROGRAM as Partial<KeptLine>)
     const lines = Kept.prototype.lines
     const reading = vi.spyOn(Kept.prototype, 'lines').mockImplementationOnce(function (this: Kept, ...asked) {
-      laptop.listen.takeBack('laptop', 'agent-a', { text: 'two', b: [n!] })
+      reading.mockRestore()
+      laptop.write('agent-a', ['three'], { ...PROGRAM, b: [n!] } as Partial<KeptLine>)
       return lines.apply(this, asked)
     })
     laptop.words.wrote('words')
     await pass(GATHER_MS)
     await pass(RETRY_MS)
-    expect(reading).toHaveBeenCalled()
-    expect(desk.has('laptop')['agent-a']).toMatchObject([PROGRAM, PROGRAM])
+    laptop.words.wrote('words')
+    await pass(GATHER_MS)
+    expect(desk.has('laptop')['agent-a']).toMatchObject([PROGRAM, PROGRAM, PROGRAM])
     same(laptop, desk)
   })
 })
@@ -1390,9 +1399,8 @@ describe('the files of one far behind', () => {
 describe('a file that cannot be read or written', () => {
   it('is left out where it is given, said once, and the others go on', async () => {
     const [desk, laptop] = await pair()
-    laptop.write('agent-a', ['a1'])
-    // A folder by a file's name: it opens, and cannot be read.
-    mkdirSync(join(laptop.folder, 'events', 'laptop', 'agent-bad.jsonl'))
+    laptop.write('agent-a', ['a1']); laptop.write('agent-bad', ['x1'])
+    held.add(laptop.file('laptop', 'agent-bad'))
     laptop.words.wrote('words')
     await pass(GATHER_MS)
     await pass(70 * RETRY_MS, RETRY_MS)
@@ -1406,12 +1414,12 @@ describe('a file that cannot be read or written', () => {
 
   it('is left out where it is taken, and the others\' are had', async () => {
     const [desk, laptop] = await pair()
-    mkdirSync(join(desk.folder, 'events', 'laptop', 'agent-bad.jsonl'), { recursive: true })
+    held.add(desk.file('laptop', 'agent-bad'))
     laptop.write('agent-bad', ['x1']); laptop.write('agent-a', ['a1'])
     laptop.words.wrote('words')
     await pass(GATHER_MS)
     await pass(70 * RETRY_MS, RETRY_MS)
-    rmSync(join(desk.folder, 'events', 'laptop', 'agent-bad.jsonl'), { recursive: true })
+    held.clear()
     laptop.say('agent-a', 'a2')
     await pass(GATHER_MS)
     expect(desk.texts('laptop')).toEqual(['a1', 'a2'])
