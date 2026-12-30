@@ -36,6 +36,17 @@ afterEach(() => {
 })
 
 describe('what waits for the person', () => {
+  it('reads an older answer without a view mark as it was', async () => {
+    const before = ask(site, 'Open the beta?')
+    decisions.called(before.id, { call: 0, words: 'yes', sent: [{ agent: site.id, ok: true }] })
+    const line = written().at(-1)!
+    expect(line).not.toHaveProperty('afterView')
+    decisions.stop()
+    decisions = await reopen()
+    expect(decisions.get(before.id)).toMatchObject({ call: 0, how: 'said', words: 'yes' })
+    expect(decisions.get(before.id)).not.toHaveProperty('afterView')
+  })
+
   it('is brought oldest first, and each is written down with its pick before they answer', async () => {
     const first = ask(site, 'Open the beta?')
     vi.advanceTimersByTime(1000)

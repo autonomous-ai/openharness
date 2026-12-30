@@ -64,6 +64,7 @@ export function openStandsOn(talk: Talking): StandsOn {
   let overAt = 0
   const heed = (one: Exchange): void => {
     const at = Date.parse(one.t)
+    if (one.view && one.table) talk.decisions.heardView(one.table)
     talk.reports.line(one)
     if (one.wished) talk.ideas?.wish?.(at)
     for (const to of one.sent ?? []) if (to.id) talk.underWay.set(to.id, to)

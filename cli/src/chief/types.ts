@@ -340,6 +340,8 @@ export interface Decision {
   beside?: number
   /** The person's call: an index of [options], or null for an answer that is none of them. */
   call?: number | null
+  /** They heard Chief's pick on this decision before making their call. */
+  afterView?: true
   words?: string
   reason?: string
   /** `said` to Chief, `typed` to the agent, put off for `later`, or the agent `moved_on` without it. */

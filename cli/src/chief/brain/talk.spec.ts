@@ -241,6 +241,38 @@ describe('a decision', () => {
     expect(devices.sends).toEqual([])
   })
 
+  it.each(['A', 'okay'])('marks the answer %s after they hear the pick on this decision', async answer => {
+    const beta = open(site, 'A or B?', { options: ['A', 'B'], pick: 0, why: 'A passed all the checks.' })
+    await tap()
+    await say('Which would you take?')
+    await answered()
+    expect(decisions.get(beta.id)).not.toHaveProperty('afterView')
+    await say(answer)
+    await answered()
+    const lines = readFileSync(join(dir, 'decisions.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    expect(lines.at(-1)).toMatchObject({ id: beta.id, call: 0, afterView: true })
+  })
+
+  it('leaves a choice unmarked before a view and after a view on another decision', async () => {
+    const first = open(site, 'A or B?', { options: ['A', 'B'], pick: 0 })
+    await tap()
+    await say('A')
+    await answered()
+    expect(decisions.get(first.id)).toMatchObject({ call: 0 })
+    expect(decisions.get(first.id)).not.toHaveProperty('afterView')
+    const other = open(docs, 'Open the guide?')
+    await tap()
+    await say('Which would you take?')
+    await answered()
+    const next = open(site, 'A or B?', { options: ['A', 'B'], pick: 0 })
+    await tap(decisions.open().findIndex(d => d.id === next.id))
+    await say('A')
+    await answered()
+    expect(decisions.get(other.id)).not.toHaveProperty('call')
+    expect(decisions.get(next.id)).toMatchObject({ call: 0 })
+    expect(decisions.get(next.id)).not.toHaveProperty('afterView')
+  })
+
   it('keeps its own pick to itself until they ask for it', async () => {
     const beta = open(site, 'Open the beta to everyone tonight?')
     await tap()
