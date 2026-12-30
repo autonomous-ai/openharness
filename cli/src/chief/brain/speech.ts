@@ -154,6 +154,9 @@ const WILL = [
   claim(`(?:i|we)(?:['’]ll| will| can| am going to|['’]m going to) (?:just |now |also |go ahead and )*(?:${TELLS}|do|make|start|stop|open|close|publish|deploy|merge|delete|cancel|pause|run|fix|have)\\b(?! (?:you|me)\\b)`),
   claim(`${TELLING} (?:it|that|this|them|your|the)\\b(?! (?:is|was|would|could|means|needs)\\b)`),
   claim('(?:will do|on it|consider it done)\\b'),
+  // The same after a clause: "Cleaner is deleting them, so I'll tell it to stop."
+  new RegExp(`(?:[,;:] |\\b(?:so|and|then|now) )(?:i|we)(?:['’]ll| will| am going to|['’]m going to) (?:just |now |also |go ahead and )*${TELLS}\\b(?! (?:you|me)\\b)`, 'iu'),
+  new RegExp(`(?:, |(?:^|[^\\p{L}])(?:nên|và|rồi) )(?:em|tôi|mình) (?:sẽ|đang) ${GUI}`, 'iu'),
   claim(`${ME}(?:đang|sẽ) ${GUI}`), claim(`để (?:em|tôi|mình|chief|tớ) ${GUI}`),
 ]
 /** "Sent.", "I told Site", "Site has your answer": so only when code says it, or when they ask about what was sent before. */
@@ -190,6 +193,17 @@ export function withoutClaims(text: string, { acting = false, ordered = false, s
   const out = all.filter((one) => !one.endsWith('?') && no.some((claimed) => claimed.test(one)))
   const isDone = !sentBefore && out.some((one) => DID.some((claimed) => claimed.test(one)))
   return { text: all.filter((one) => !out.includes(one)).join(' '), claimed: out.length > 0, isDone, out }
+}
+const PROMISES = /(?:^|[,;:] |\b(?:[Ss]o|[Aa]nd|[Tt]hen|[Nn]ow) )(?:I|[Ww]e)(?:['’]ll| will| am going to|['’]m going to) (?:just |now |also |go ahead and )*(?:tell|ask|let) (\p{Lu}[\p{L}\p{N}'’-]*(?: \p{Lu}[\p{L}\p{N}'’-]*)*|it|them|him|her)(?: know)?(?: to| that)? (\p{L}.*?)[.!]*$/u
+/** "So I'll tell Cleaner to leave them alone.": whom it says it will tell, and what. No model sends, so where nothing went this is a
+ *  promise nobody keeps (design part 5, rule 3). [who] is as written: a name, or "it". */
+export function tellPromised(text: string): { sentence: string; who: string; words: string; /** What it said before it, as a sentence. */ before: string } | undefined {
+  for (const sentence of sentences(text)) {
+    const found = !sentence.endsWith('?') && PROMISES.exec(sentence)
+    const before = found ? sentence.slice(0, found.index).replace(/[\s,;:]+$/, '') : ''
+    if (found) return { sentence, who: found[1]!, words: `${found[2]!.charAt(0).toUpperCase()}${found[2]!.slice(1)}`, before: before && `${before}.` }
+  }
+  return undefined
 }
 /** Only what [text] asks them. */
 export const questionsIn = (text: string): string => sentences(text).filter((one) => one.endsWith('?')).join(' ')

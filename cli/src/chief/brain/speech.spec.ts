@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aloud, type Behind, behindSaid, countSaid, isAnswerAlone, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, withoutClaims } from './speech.js'
+import { aloud, type Behind, behindSaid, countSaid, isAnswerAlone, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, tellPromised, viewSaid, whySaid, withoutAnswer, withoutClaims } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -145,4 +145,20 @@ it('a reason of its own is said once, with nothing beside it, and never a second
   expect(whySaid(d, true, 'en', viewSaid(d, 'en'))).toBeUndefined()
   // Nothing was written of why it is theirs: the model says it, and no fact in its place.
   expect(whySaid(d, false, 'en')).toBeUndefined()
+})
+
+// A promise after a clause is one too: no model sends (design part 5, rule 3).
+describe('a promise to tell an agent', () => {
+  it.each([
+    ["Cleaner is deleting them, so I'll tell it to leave the 2022 ones alone.", 'it', 'Leave the 2022 ones alone', 'Cleaner is deleting them.'],
+    ["I'll tell Docs to keep the old video.", 'Docs', 'Keep the old video', ''],
+    ['The demo moved, and we will let Shop know that it is Friday now.', 'Shop', 'It is Friday now', 'The demo moved.'],
+  ])('"%s" is to %s', (text, who, words, before) => {
+    expect(tellPromised(text)).toMatchObject({ who, words, before })
+    expect(withoutClaims(text).claimed).toBe(true)
+  })
+  it.each(["Shall I tell Docs to keep it?", "I'll tell you when it is done.", 'Docs told me it is done.', 'Cleaner is deleting them, nên em sẽ báo nó.'])('"%s" is no promise to read', (text) => {
+    expect(tellPromised(text)).toBeUndefined()
+  })
+  it('nor said, in Vietnamese', () => expect(withoutClaims('Cleaner đang xoá ảnh, nên em sẽ báo nó giữ lại.').claimed).toBe(true))
 })

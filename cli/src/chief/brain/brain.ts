@@ -29,6 +29,7 @@ import { readsAs } from './reads.js'
 import { bears } from './borne.js'
 import { toWhom } from './toWhom.js'
 import { openThink, THINKS, type Think } from './think.js'
+import { openToldChief } from './toldChief.js'
 import { openTools } from './tools.js'
 import { openTalkDoor } from './door.js'
 
@@ -117,6 +118,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
           own: (d, signal) => { const theirs = model.own?.(); return theirs && ownPick(d, theirs, { signal }) },
           proposes: (asked, signal) => proposes(asked, model, signal),
           tongues: () => talk?.tongues() ?? [],
+          toldChief: openToldChief({ book, folder }),
           reached(until) {
             to = until
             book.wrote?.()

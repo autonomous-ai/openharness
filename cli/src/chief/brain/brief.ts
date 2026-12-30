@@ -10,7 +10,7 @@ import { isIdea } from './check.js'
 import type { Decisions } from './decisions.js'
 import type { Again } from './deliver.js'
 import type { Turn } from './deliver.js'
-import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, doubts, leavesIt, wantsMore, type Put, type Tongue } from './heard.js'
+import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, doubts, isQuestion, leavesIt, wantsMore, type Put, type Tongue } from './heard.js'
 import { asSaid } from './lead.js'
 import { letters, named, namesOf, type Name } from './names.js'
 import type { Notes } from './notes.js'
@@ -299,6 +299,9 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       }
       if (asked && doubts(turn.heard)) text += `They are not sure yet: that is no answer, so call nothing. Say the one fact that matters most for it, in a few words, and ask whether to leave it for later.\n`
       const isStatus = asksStatus(turn.heard), words = new Set(content(turn.heard))
+      // What they tell you that names what an agent is at: its own words beside theirs, so that a clash is before your eyes (design part 5).
+      const touched = asked || isStatus || isQuestion(turn.heard) ? [] : agents.filter((agent) => content(lastWords.get(agent.id)?.text ?? '').some((word) => words.has(word))).slice(0, 2)
+      if (touched.length) text += `What they say names what ${touched.map((agent) => nameOf(agent.id)).join(' and ')} works on. ${touched.map((agent) => `${nameOf(agent.id)} wrote at ${stamp(lastWords.get(agent.id)!.at)}: "${oneLine(lastWords.get(agent.id)!.text, 200)}"`).join(' ')} Where what they say goes against it, name the agent and ask once whether to tell it.\n`
       /** The page's lines on what they ask the state of. */
       const its = !isStatus ? undefined : projects.map(({ name, text: part }) => { const own = content(name); return { part, all: own.length, shared: own.filter((word) => words.has(word)).length, isAll: naming(turn.heard).every((word) => own.includes(word)) } })
           .filter(({ shared, all }) => shared > 0 && shared * 2 >= all).sort((a, b) => b.shared - a.shared)[0]

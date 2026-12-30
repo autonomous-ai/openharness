@@ -12,6 +12,7 @@ import { LookFailed, type Answer, type LookOptions, type Looks as Taken, type Ru
 import { holdLooks, reason } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
 import { BATCH_TOKENS, CHECK_WAIT_MS, CIRCLE, NEWS_MS, openThink, STARTING_MS, type ThinkOptions } from './think.js'
+import type { Told, ToldChief } from './toldChief.js'
 
 const START = new Date(2026, 11, 29, 14, 0).getTime()
 const MINUTE = 60_000
@@ -1724,5 +1725,41 @@ describe('by itself', () => {
     expect(second.looked.flatMap(agents)).toEqual(['ada'])
     expect(second.asked).toHaveLength(1)
     expect(second.asked[0]).toMatch(/=== ada[^]*\| Two\./)
+  })
+})
+
+// Design part 5: what the person told Chief is for the page, in a round of its own where nothing else is new.
+describe('what the person told Chief', () => {
+  const told = (heard: string): Told => ({ lines: [{ t: '2026-12-30T08:00:00.000Z', heard, went: [] }], upTo: 3 })
+  it('is told in a round, and its mark moves once that round is taken', async () => {
+    let said: Told | undefined = told('The demo has moved to Friday.')
+    const had: number[] = []
+    const toldChief: ToldChief = { since: () => said, part: (one) => `WHAT THE PERSON TOLD CHIEF\n- "${one.lines[0]!.heard}"`, had: (one) => { had.push(one.upTo); said = undefined }, due: () => said !== undefined }
+    const { turn, asked } = open(kept({}), { toldChief })
+    await turn(1)
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toContain('- "The demo has moved to Friday."')
+    expect(had).toEqual([3])
+    await turn(2)
+    expect(asked).toHaveLength(1)
+  })
+  it('comes within a minute of the talk\'s end, with nothing else new', async () => {
+    vi.useFakeTimers({ now: START })
+    let said: Told | undefined
+    const toldChief: ToldChief = { since: () => said, part: () => 'WHAT THE PERSON TOLD CHIEF', had: () => { said = undefined }, due: () => said !== undefined }
+    const { go, asked } = open(kept({}), { ...live, toldChief })
+    await go(0)
+    await vi.advanceTimersByTimeAsync(5 * MINUTE)
+    expect(asked).toEqual([])
+    said = told('The demo has moved to Friday.')
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect(asked).toEqual(['WHAT THE PERSON TOLD CHIEF'].map((part) => expect.stringContaining(part)))
+  })
+  it('is told again where the round gave no answer', async () => {
+    const had: number[] = []
+    const toldChief: ToldChief = { since: () => told('The demo has moved to Friday.'), part: () => 'WHAT THE PERSON TOLD CHIEF', had: (one) => had.push(one.upTo), due: () => true }
+    const { turn } = open(kept({}), { toldChief, answer: () => { throw new SessionFailed('timeout') } })
+    await expect(turn(1)).rejects.toThrow()
+    expect(had).toEqual([])
   })
 })

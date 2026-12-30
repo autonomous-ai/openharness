@@ -37,6 +37,7 @@ import { leaveSaid } from './speech.js'
 import { LEAVE } from '../listen/computer.js'
 import { askedToo, isNoMore, sameOption, wasAnswered } from './too.js'
 import { areIts, firstSaid, mayBeSame, readUnlike, takenFor, unlikeText, type Taken, type Unlike } from './unlike.js'
+import type { ToldChief } from './toldChief.js'
 import { openWaits } from './waits.js'
 import { gist, listed, lookedTitle, lookRules, lookTitle, stopTitle, wrote } from './watched.js'
 
@@ -146,6 +147,8 @@ export interface ThinkOptions {
   from?: string
   /** Told as it goes on: everything until then was thought about, ISO. */
   reached?: (to: string) => void
+  /** What the person told Chief in talks that are over, for the page. */
+  toldChief?: ToldChief
 }
 
 interface News {
@@ -275,7 +278,7 @@ const rank = (a: ChiefAgent) => (a.state === 'asking' ? 0 : a.state === 'failed'
 /** At a start: those that ask, then those the person wrote to last, then what is newest. */
 const firstAtStart = (a: ChiefAgent, b: ChiefAgent) => Number(b.state === 'asking') - Number(a.state === 'asking') || (Date.parse(b.personAt) || 0) - (Date.parse(a.personAt) || 0) || Date.parse(b.at) - Date.parse(a.at)
 
-export function openThink({ folder, reader, decisions, notes, session, ask, recall, own, proposes, log, trace = () => '', now = Date.now, tongues, timed = true, checkWaitMs = CHECK_WAIT_MS, from: since, reached }: ThinkOptions): Think {
+export function openThink({ folder, reader, decisions, notes, session, ask, recall, own, proposes, log, trace = () => '', now = Date.now, tongues, timed = true, checkWaitMs = CHECK_WAIT_MS, from: since, reached, toldChief }: ThinkOptions): Think {
   const file = path(folder, READ_FILE)
   const news = new Map<string, News>()
   const looks = new Map<string, Looked>()
@@ -1043,10 +1046,11 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   const compose = async () => {
     const { agents, waiting: readyNow, quiet, nextGap } = ready()
     const names = handles(agents)
-    const waiting = readyNow.slice(0, BATCH_AGENTS), over = holds?.some() ?? []
-    if (!over.length && (!waiting.length || (quiet && now() < nextGap))) return undefined
+    const waiting = readyNow.slice(0, BATCH_AGENTS), over = holds?.some() ?? [], said = toldChief?.since()
+    if (!over.length && !said && (!waiting.length || (quiet && now() < nextGap))) return undefined
     const parts = [today(now()), ...(isCut ? ['The last message was cut off. This one takes its place.'] : []), ...standing(names, new Set(waiting.map((a) => a.id)))]
     if (over.length) parts.push(['OVER ON YOUR PAGE: a line there does not hold any more, as the message under it says. Write that project again: what holds now in its place, or nothing, and its other lines as they are.', ...ended(over)].join('\n\n'))
+    if (said) parts.push(toldChief!.part(said))
     if (waiting.length) parts.push('WHAT IS NEW, one part for each agent:')
     // What the model could not answer is told again smaller: one agent's words never hold up all the others.
     let room = Math.floor(BATCH_TOKENS / 2 ** Math.min(failures, 3)) - tokens(parts.join('\n\n'))
@@ -1077,7 +1081,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       taken.push({ agent, messages, before, until, priorGap: gap, gap: missing < 0 ? window[KEEP] : messages[missing], looks: taken_ })
     }
     parts.push(waiting.length ? 'Now one short line for each agent: what it did or needs. Then your tools.' : 'Now your tools.')
-    return { batch: parts.join('\n\n'), taken, names, over }
+    return { batch: parts.join('\n\n'), taken, names, over, said }
   }
 
   /** What its tools did in a turn, a step each: the page it wrote, and the decisions it opened, closed or saw the end of. */
@@ -1156,6 +1160,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       const took = Date.now() - began
       trace({ id: step, title: `Thought about ${names}`, ms: took, runs: [run ?? { out: text, ms: took, tokens: held }], code })
       holds?.told(made.over)
+      if (made.said) toldChief!.had(made.said)
       did(run, step, made.taken)
       const here = new Set(reader.agents().map((a) => a.id))
       for (const { agent, until, gap } of made.taken) {
@@ -1204,7 +1209,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   const schedule = () => {
     if (!timed || stop.signal.aborted || running) return
     const { waiting, quiet, nextGap } = ready()
-    const extra = holds?.some().length
+    const extra = holds?.some().length || toldChief?.due()
     if (!waiting.length && !extra) return
     const aloneWithGaps = quiet && !extra
     const wait = failures ? Math.min(NEWS_MS * 2 ** failures, LONGEST_WAIT_MS) : NEWS_MS
@@ -1224,6 +1229,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
 
   const unfollow = reader.follow(take)
   const filled = remember().catch((error: unknown) => log(`[chief] think: the last day could not be read (${errorKind(error)})`))
+  // A talk that ends is told within a minute: the next question may come soon.
+  const hearing = timed && toldChief ? setInterval(schedule, NEWS_MS) : undefined
   const again = timed ? setInterval(() => {
     void lookAgain().catch((error: unknown) => log(`[chief] think: a second look could not begin (${errorKind(error)})`))
     // The server may have been down, or they speak another language with Chief by now.
@@ -1270,6 +1277,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       book?.close()
       unfollow()
       clearInterval(again)
+      clearInterval(hearing)
       clearTimeout(timer)
       letGo()
       await Promise.all([running?.catch(() => {}), better.done(), passing?.done(), holds?.done(), waits.close(), ...[...looks.values()].map((l) => l.done)])

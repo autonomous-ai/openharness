@@ -506,6 +506,13 @@ Chief to devices:
   code does after the first, among other projects too. What a sentence hangs on ("if the test passes") is never cut off. One that names a
   day or a time that has passed is over, and lines that are written again on another day are asked for anew. And with more said than the
   page has room for, the projects that moved longest ago lose it first, so that Think can always write.
+- **What the person tells Chief** (`brain/toldChief.ts`). Once a talk is over (its end, two minutes with nothing new, or found as
+  Chief begins), Think reads what they said in it, from this computer's own lines of `talk.jsonl` by a mark: a restart loses nothing
+  and tells nothing twice, and two computers never tell one line. Only what Chief took as theirs: what was the room's, and words it
+  asked back about, are left out, and of a line that sent something only the rest is news. A round comes for it within a minute. It is
+  for the page, with when it was said; the newer word counts, and where an agent writes otherwise after it the page has both. It makes
+  no rule and goes to no agent. Where what they say goes against what an agent does now, Chief asks once whether to tell it; a sentence
+  of the model's that says it will tell an agent, with nothing sent, is that question by the agent's name (`talk/byModel.ts`).
 - **A line that is over** (`brain/holds.ts`). Think leaves a line on the page beside the very message that ended it, and Chief says it as
   how things stand: of an evening's 23 lines eight were over. So each line is held against what the agents of its project and the
   person said after it, every five minutes at most and each message once. Three quick answers name the message that ends it
@@ -766,6 +773,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `night.log`: how often recalling and the trained model had the person's call, and which is used | by `training/night.sh`, each night | 100 bytes a night | kept: it has none of their words |
 | `past.json`: from when to when Chief looks back, how many answers it looked at and of how many, and how far back each computer is done | as it goes, once ([Learning](#learning)) | 300 bytes | kept: it says that it is done |
 | `talk.jsonl`: what was said, both ways | each turn of talk | 1 KB a turn | 30 days |
+| `told-chief.json`: how far this computer's talk was told to Think, by its letters | after each round that took it | under 1 KB | replaced |
 | `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken | about 100 MB a busy day | 7 days, and the oldest first past 500 MB |
 | `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself | when they do | about 20 KB each | kept, with `decisions.jsonl` |
 | `watch.json`: the port and the secret of the page of `harness chief watch`, on the computer it is watched from | the first time it is watched | 60 bytes | when its port stays another program's |
