@@ -44,6 +44,10 @@ const TICK_MOST = 64
 const GATHER_MS = 2_000
 /** Its state may be told before its last line is on disk: what is read for it is looked at once more. */
 const AFTER_MS = 250
+/** A file that could not be read is looked at again so soon, and read by such looks so often as it is: a scanner on Windows
+ *  shuts one for a moment. One that stays shut was tried ten times a second without end (2026-12-30). */
+const AGAIN_MS = 500
+const TRIES_MOST = 3
 /** What a conversation's first reading goes back: a day, and so many bytes at most, as the follower replays at most. */
 const DAY_MS = 86_400_000
 export const BACK_MAX = HISTORY_MAX_BYTES
@@ -77,8 +81,9 @@ interface Followed extends FileConversation {
   last?: Buffer
   /** The file as it was last opened. */
   seen?: BigIntStats
-  /** The file as a look last had it read. */
+  /** The file as a look last had it read, and how often as it is. */
   tried?: BigIntStats
+  tries: number
   /** What the follower reads from now. Its place in the file is only set as it begins: moved under a read, the rest of a
    *  line would pass for a line. */
   reading?: FileHandle
@@ -210,7 +215,7 @@ export class Files {
     // The follower has one tail a file: the one that comes later takes it over.
     const before = this.byPath.get(conversation.path)
     if (before) this.leave(before.key)
-    const one: Followed = { ...conversation, id: String(++this.count), known: conversation.place, isOpen: false, isTailed: false, isLooked: false, stands: 'untold', due: Infinity, hotTo: 0, gathersTo: -Infinity, asked: 0, told: 0 }
+    const one: Followed = { ...conversation, id: String(++this.count), known: conversation.place, isOpen: false, isTailed: false, isLooked: false, stands: 'untold', due: Infinity, hotTo: 0, gathersTo: -Infinity, asked: 0, tries: 0, told: 0 }
     this.byKey.set(one.key, one)
     this.byId.set(one.id, one)
     this.byPath.set(one.path, one)
@@ -300,8 +305,16 @@ export class Files {
 
   /** Every open of the follower's comes through here. */
   private async openToRead(path: string): Promise<FileHandle> {
-    const handle = await openTranscript(path), one = this.byPath.get(path)
-    if (!one) return handle
+    const one = this.byPath.get(path)
+    if (!one) return openTranscript(path)
+    try { return await this.openOne(one) } catch (error) {
+      this.lookIn(one, AGAIN_MS)
+      throw error
+    }
+  }
+
+  private async openOne(one: Followed): Promise<FileHandle> {
+    const handle = await openTranscript(one.path)
     const close = handle.close.bind(handle)
     one.asked++
     handle.close = () => {
@@ -422,18 +435,19 @@ export class Files {
       if (!one.isTailed) { await this.tail(one); return }
       // Cursor may be writing it anew: `check` has it wait for the next look that is due.
       if (why === 'soon' && one.engine === 'cursor' && info.size < (seen?.size ?? 0n)) return
-      // One that cannot be opened was tried ten times a second (2026-12-30): once it was read, or was not to be, as it is now,
-      // it is again as it is written to, asked for or due.
-      if (why === 'soon' && isAsItWas(info, one.tried)) return
+      // Tried so often as it is, it is read again as it is written to, asked for or due.
+      if (!isAsItWas(info, one.tried)) one.tries = 0
+      else if (why === 'soon' && one.tries >= TRIES_MOST) return
+      one.tried = info
       if (why !== 'rewritten' && isAsItWas(info, seen)) {
         // Written between the follower's look at its size and its opening. With nothing more than was read, nothing is opened.
         if (one.engine !== 'cursor' && Number(info.size) > (one.known?.at ?? 0)) {
-          one.tried = info
+          one.tries++
           await this.read(one)
         }
         return
       }
-      one.tried = info
+      one.tries++
       // Where files are looked at by their size none is counted on to be heard, and what is gathered was not listened to.
       const isUnheard = why !== 'rewritten' && !this.followBySize && performance.now() - one.gathersTo > HEARD_MS && info.size > (seen?.size ?? 0n) && Date.now() - Number(info.mtimeMs) > HEARD_MS
       if (isUnheard) {
@@ -452,6 +466,7 @@ export class Files {
       this.lookSoon(one)
       await this.read(one)
     } catch (error) {
+      this.lookIn(one, AGAIN_MS)
       this.sayOnce(`[chief] listen: a conversation of ${one.engine} could not be read · ${errorKind(error)}`)
     } finally { one.isLooked = false }
   }
