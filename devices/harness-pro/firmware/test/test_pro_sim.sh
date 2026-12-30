@@ -132,9 +132,9 @@ check(sim.p.wait(timeout=5)==0,"the sim exits cleanly")
 READY = [dict(t="chief.ready"), dict(t="chief.light", waiting=0), dict(t="chief.list", total=0, at=0, items=[]), dict(t="chief.keys", ids=[])]
 
 
-def boot(name, *frames):   # a Pro on the cable of a computer that runs Chief
+def boot(name, *frames, args=()):   # a Pro on the cable of a computer that runs Chief
     global sim
-    sim = Sim(name)
+    sim = Sim(name, *args)
     sim.cmd({"at": 0, "host": True})
     sim.cmd({"at": 0})
     sim.rx(300, FIXTURE[:1])
@@ -2304,6 +2304,27 @@ check(light() == "speaks" and not mic() and talks_on("w1") and page() == "live" 
 sim.cmd({"at": 33000})
 check(played() == [(1, True)] and not mic() and on_line() == "" and overs() == ["tap", "end"] and len(begun()) == 1, f"and then it is over: the microphone does not open by itself: {told_him()}")
 ends("a line")
+
+# A Pro in its first seconds: its keys are still being worked out, between two pictures. Until the last of them is there all are flat, and from then on none is.
+boot("cold", dict(t="agents.begin"), *agents, dict(t="agents.end", total=len(ids), tab="desk-1"), dict(t="chief.keys", ids=ids), *LINES, args=["cold"])
+slide(900, True)
+check(page() == "live" and len(keys()) == 9 and not sim.screen()["keys"] and "migration 01" in texts(sim.screen()), f"Live is there at once, with flat keys: {texts(sim.screen())}")
+capture("19-cold")
+dial(1500, "w1")
+sim.cmd({"at": 1700})
+check(mic() and on_line() == "w1", "one of them is pressed as any other")
+sound(1700, 2600, 3000)
+sound(2600, 9000, 0, 50)
+check(mic() and not sim.screen()["keys"], "while they talk none is worked out")
+dial(9010, "w1")
+sim.cmd({"at": 9200})
+has_words(9300, "w1")
+seen = []
+for t in range(9400, 15400, 100):
+    sim.cmd({"at": t})
+    seen.append(len(sim.screen()["keys"]))
+check(set(seen) == {0, 9} and seen == sorted(seen) and seen.index(9) < 50, f"then all of them come at once, within five seconds: {seen}")
+ends("cold")
 
 lines_on("two lines")
 dial(1500, "w1")

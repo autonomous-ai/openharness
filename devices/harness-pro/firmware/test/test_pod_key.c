@@ -81,8 +81,13 @@ static void a_key_is_as_deep_and_as_bright_as_it_is_told(void)
             CHECK(k.lamp == (LOOKS[l] != POD_KEY_GREEN ? 0 : is ? POD_KEY_LAMPS - 1 : 4));   // one that is pressed lights up
         }
     }
-    int was = 0;
-    for (unsigned lamp = 0; lamp < POD_KEY_LAMPS; lamp++) {   // brighter with each step, and with its lamp down still no black one
+    board();
+    (void)pod_key(&S, X, Y, POD_KEY_BLACK, 15, 0);
+    see(glass);
+    const int black = mean(green);
+    CHECK(black < 8 * 60 && abs(black - mean(red)) < 8 * 8 && abs(black - mean(blue)) < 8 * 12);   // with no colour of its own
+    int was = 5 * black / 2;   // even with its lamp at its lowest a green one stands out
+    for (unsigned lamp = 0; lamp < POD_KEY_LAMPS; lamp++) {   // brighter with each step
         board();
         (void)pod_key(&S, X, Y, POD_KEY_GREEN, lamp, 0);
         see(glass);
@@ -90,10 +95,6 @@ static void a_key_is_as_deep_and_as_bright_as_it_is_told(void)
         CHECK(is > was && is > mean(red) + 8 * 24 && is > mean(blue) + 8 * 12);
         was = is;
     }
-    board();
-    (void)pod_key(&S, X, Y, POD_KEY_BLACK, 15, 0);
-    see(glass);
-    CHECK(mean(green) < 8 * 60 && abs(mean(green) - mean(red)) < 8 * 8 && abs(mean(green) - mean(blue)) < 8 * 12);   // black, with no colour of its own
     board();
     (void)pod_key(&S, X, Y, POD_KEY_GLASS, 0, 9);
     see(glass);

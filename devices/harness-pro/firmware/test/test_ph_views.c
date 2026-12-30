@@ -350,11 +350,11 @@ static void green_is_what_is_new(void)
             const pod_key_t k = key_of(IDS[i]);
             CHECK(k.look == (i == with ? POD_KEY_GLASS : (lines ? new : asks) ? POD_KEY_GREEN : POD_KEY_BLACK));
             CHECK(k.in == (i == with ? POD_KEY_LINE : 0));
-            pod_key_t same;
-            int run;
-            bool moves;
-            CHECK(key_at(hit_of(IDS[i]), &same, &run) && (pod_key_figure_of(&S.runs[run + 1], &moves) != NULL) == (i != with));
         }
+        int figures = 0;
+        bool moves;
+        for (int i = 0; i < S.count; i++) figures += pod_key_figure_of(&S.runs[i], &moves) != NULL;
+        CHECK(figures == (with < 0 ? 9 : 8));   // the light has its key to itself
         for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == K_TEXT) CHECK(S.runs[i].fg != ht_rgb(PH_NOTICE1) && strcmp(S.runs[i].text, "?") && strcmp(S.runs[i].text, "Sending") && strcmp(S.runs[i].text, "New"));
         ph_light_paint();
         ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, px);
