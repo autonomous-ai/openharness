@@ -5,7 +5,7 @@
  * Of each project the page has, by each computer that wrote it, when it did so last. So it is known which form was written with the other in
  * sight, and which two were written apart: those stand on the page together until Think has written the project anew.
  */
-import { bare, fitted, lineTime, OLD_MS, sectionsIn, type Section } from '../brain/page.js'
+import { bare, fitted, lineTime, sectionsIn, stillOnPage, type Section } from '../brain/page.js'
 import type { Page, PageMarks } from './book.js'
 
 /** When each computer last wrote a project, by its letters; '' is a computer that did not say so. */
@@ -29,7 +29,7 @@ const writtenOf = (page: Page, name: string, isThere: boolean): Written | undefi
 
 /** Whether [lines] have another point than [was], or miss one that was not over by its age. */
 function isOther(was: readonly string[], lines: readonly string[], now: number): boolean {
-  return lines.some((line) => !was.includes(line)) || was.some((line) => !lines.includes(line) && now - (lineTime(line, now) ?? 0) < OLD_MS)
+  return lines.some((line) => !was.includes(line)) || was.some((line) => !lines.includes(line) && stillOnPage(line, now))
 }
 const kept = (all: Array<[string, Written]>, now: number, page: Map<string, Section>): Record<string, Written> => {
   const old = new Date(now - OFF_MS).toISOString()

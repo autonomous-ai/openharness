@@ -71,6 +71,17 @@ describe('two pages', () => {
     const newer = { ...old, w: new Date(START + 2_000).toISOString() }
     expect(joinedPage(old, newer, START + 3_000)).toBe(newer)
   })
+  it('keeps an old waiting line on both computers until the project is written anew', () => {
+    const at = START - 96 * HOUR
+    const a = new One('aa').write({ Shop: ['The cart waits for your decision'] }, at)
+    const b = new One('bb').write({ Docs: ['The guide is ready'] }, START)
+    meet(a, b, START + 10_000)
+    for (const one of [a, b]) expect(lines(one)).toContain('The cart waits for your decision')
+    b.write({ Shop: ['The cart is fixed'], Docs: ['The guide is ready'] }, START + 20_000)
+    meet(a, b, START + 30_000)
+    for (const one of [a, b]) expect(lines(one)).toEqual(['The cart is fixed', 'The guide is ready'])
+  })
+
   it('take a line that is over by its age for no change of the project', () => {
     const long = START - 71 * HOUR, a = new One('aa').write({ Shop: [`Old (${stamp(long)})`, 'Cart'] }, START), b = new One('bb')
     b.take(a.page!, START)

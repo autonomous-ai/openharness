@@ -965,12 +965,14 @@ computer that does not answer in that time stops nothing.
 
 ## What left the page
 
-A line leaves the page as it is over three days old, for want of room, as Think writes its project anew, or as its project is taken
-off. Code keeps each in `journal.jsonl`, as it stood there, before the page is written (`brain/notes.ts`): no model writes it or shortens
+A line leaves the page after three days, for want of room, as Think writes its project anew, or as its project is taken off.
+What is broken or waits for the person stays until Think settles it. When the page fills up, completed work leaves first.
+Code keeps each line in `journal.jsonl`, as it stood there, before the page is written (`shared/book.ts`): no model writes it or shortens
 it. One that says the same with another time has not left. Where another computer's page takes the place of this one's, what stood
 here alone is kept too.
 
-It joins with the other computers' as decisions do, after all else, and no process holds it in memory.
+It joins with the other computers' as decisions do, after all else. During a talk Chief keeps the entries it looked up until
+the session starts anew, so the next answer still gives their dates.
 
 `look_back` finds it by its words and days, the newest first, and is the only way to it: nothing of it is ever given ahead. Two things about
 it are held by code (`brain/back.ts`), as a model forgets them:

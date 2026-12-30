@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { freshPage, leftBehind, lineTime, PAGE_BYTES, projects, stamp, writeSection } from './page.js'
+import { freshPage, leftBehind, lineTime, PAGE_BYTES, PAGE_MOST, projects, sectionsOf, stamp, writeSection } from './page.js'
 
 const now = new Date(2026, 11, 29, 14, 30).getTime()
 const HOUR = 60 * 60_000
@@ -54,6 +54,43 @@ describe('the page', () => {
     expect(projects(text)).not.toContain('Project 0')
   })
 
+  it('keeps the stalled and waiting work past three days, until Think replaces it', () => {
+    const then = now - 96 * HOUR
+    const old = written('', 'Payments', page(then, 'The cart is broken', 'The refund waits for your approval', 'The receipt is ready'), then)
+    const view = freshPage(old, now)
+    expect(view).toContain('The cart is broken (' + stamp(then) + ')')
+    expect(view).toContain('The refund waits for your approval (' + stamp(then) + ')')
+    expect(view).not.toContain('The receipt is ready')
+    const fixed = written(old, 'Payments', page(now, 'The cart works again', 'The refund is done'), now)
+    expect(freshPage(fixed, now + 73 * HOUR)).toBe('')
+    expect(leftBehind(old, fixed, now).map(one => one.text)).toEqual(['The cart is broken', 'The refund waits for your approval', 'The receipt is ready'])
+  })
+
+  it('drops done work first even where it is newer and in the same project as unfinished work', () => {
+    const old = now - 2 * HOUR, done = 'Done: the receipt is ready. ' + 'word '.repeat(35).trim()
+    const before = written('', 'Payments', [page(old, 'Stuck: the cart fails on phones'), page(now, done)], now)
+    let full = before
+    for (let i = 0; i < 30; i++) full = written(full, 'Project ' + i, page(old + i * 60_000, 'Next: ' + 'word '.repeat(38).trim()), now)
+    const more = written(full, 'New', page(now, ...Array.from({ length: 6 }, (_, n) => 'Next: ' + n + ' ' + 'word '.repeat(40).trim())), now)
+    expect(Buffer.byteLength(freshPage(more, now))).toBeLessThanOrEqual(PAGE_BYTES)
+    expect(Buffer.byteLength(more)).toBeLessThanOrEqual(PAGE_MOST)
+    expect(more).toContain('Stuck: the cart fails on phones')
+    expect(more).not.toContain(done)
+    expect(leftBehind(full, more, now).map(one => one.text)).toContain(done)
+  })
+
+  it('leaves all 30 project names when only broken or waiting work fills the page', () => {
+    let full = ''
+    for (let i = 0; i < 30; i++) {
+      const at = now - (30 - i) * 60_000
+      full = written(full, 'Project ' + i, page(at, 'Stuck: the login fails. ' + 'word '.repeat(29), 'The checkout waits for your decision. ' + 'word '.repeat(28)), now)
+    }
+    expect(projects(full)).toHaveLength(30)
+    expect(sectionsOf(full, now).every(s => s.lines.length > 0)).toBe(true)
+    expect(Buffer.byteLength(freshPage(full, now))).toBeLessThanOrEqual(PAGE_BYTES)
+    expect(Buffer.byteLength(full)).toBeLessThanOrEqual(PAGE_MOST)
+  })
+
   it('reads a time of last December in January', () => {
     const january = new Date(2027, 0, 1, 9, 0).getTime()
     expect(lineTime('Shipped (31 Dec 18:00)', january)).toBe(new Date(2026, 11, 31, 18, 0).getTime())
@@ -70,7 +107,8 @@ describe('what leaves the page', () => {
     expect(left(first, written(first, 'Shop', [page(now, 'The cart is fixed'), page(now, 'Billing waits')], now))).toEqual(['Shop: The cart is broken'])
     expect(left(first, written(first, 'Shop', '', now))).toEqual(['Shop: The cart is broken', 'Shop: Billing waits'])
     const later = at(1) + 73 * HOUR, old = written(first, 'Pumps', `Three run (${stamp(later)})`, later)
-    expect(leftBehind(first, old, later).map(({ text }) => text)).toEqual(['The cart is broken', 'Billing waits', 'The login works'])
+    expect(old).toContain('The cart is broken (' + stamp(at(1)) + ')')
+    expect(leftBehind(first, old, later).map(({ text }) => text)).toEqual(['Billing waits', 'The login works'])
     let full = ''
     for (let i = 0; i < 8; i++) full = written(full, `Project ${i}`, page(at(8 - i), ...Array.from({ length: 6 }, (_, n) => `${n} ${'long '.repeat(40)}`)), now)
     const more = written(full, 'Another', page(now, ...Array.from({ length: 6 }, (_, n) => `${n} ${'long '.repeat(40)}`)), now)

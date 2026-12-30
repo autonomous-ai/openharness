@@ -113,6 +113,12 @@ describe('"how is everything going"', () => {
     expect(vi(20)).toContain('Đây là tin từ tối qua.')
   })
 
+  it('dates an old fault even alongside newer work on the same project', () => {
+    const page = pageOf({ Shop: { points: [['The new menu is live', 1], ['The cart is broken', 4 * 24 * 60]] } })
+    expect(ask(page)?.text).toMatch(/the cart is broken/i)
+    expect(ask(page)?.text).toContain('since Friday')
+  })
+
   it('leaves it to the model where the page has nothing to say in their language', () => {
     expect(ask('')).toBeUndefined()
     expect(ask(pageOf({ Shop: { points: [['The menu page is live']] } }), { tongue: 'vi' })).toBeUndefined()
