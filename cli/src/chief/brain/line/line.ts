@@ -15,6 +15,7 @@ import { bareWords } from '../lead.js'
 import { isYesOrNo, offers, tongueOf, understood, type Tongue } from '../heard.js'
 import { handles } from '../names.js'
 import { holdLooks, type LookAccess } from '../reason.js'
+import { withoutMachines } from '../room.js'
 import { nearer, openRoom, type Overheard } from '../toWhom.js'
 import { openNews, type New } from './news.js'
 import { OWN, saysNothingYet, saysOf, screenSaid, wantsLeave, whyNot } from './says.js'
@@ -245,7 +246,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   /** What they said goes to that agent as it is. */
   const goes = async ({ id, text, loud }: { id: string; text: string; loud?: number }, to: string): Promise<void> => {
     // The line that these were said on: they may have left it by now, or pressed again while the model looks at them.
-    const words = text.trim(), its = on?.to === to ? on : left.get(to)
+    const words = withoutMachines(text.trim()), its = on?.to === to ? on : left.get(to)
     if (!words) return await devices.end(undefined, id)
     const mine = (turns.get(to) ?? Promise.resolve()).then(() => isTheirs(words, to, loud, its))
     turns.set(to, mine.catch(() => {}))

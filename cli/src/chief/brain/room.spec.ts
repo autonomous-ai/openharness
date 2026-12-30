@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent, Decision } from '../types.js'
-import { forWhom, type Stood } from './room.js'
+import { forWhom, type Stood, withoutMachines } from './room.js'
 
 const agents = ['Shelf', 'Porch', 'Kettle', 'Marble PM', 'Shop planner', 'Pumps'].map((name): ChiefAgent => ({ id: name, machine: 'm', machineName: 'Desk', name, engine: 'Claude Code', folder: `/work/${name}`, state: 'idle', last: 1, answered: 0, person: 0, personAt: '', at: '' }))
 const waits = ['Phone prices', 'Button size', 'Menu layout'].map((topic, i) => ({ id: `d${i}`, topic, agent: agents[i].name }))
@@ -96,4 +96,22 @@ describe('what it goes by', () => {
     expect(forWhom('tell Porch to stop', QUIET).why).toBe('it is an order for an agent of theirs')
     expect(forWhom('can you open it', QUIET).why).toBe('nothing in it tells')
   })
+})
+
+/** At the owner's desk a lamp that listens as well answered "Got a minute?" with these, and was taken for them (2026-12-30). */
+describe('what a lamp or a speaker says that cannot answer', () => {
+  it.each([
+    "Sorry. I couldn't answer that. Could you ask me again?", "Sorry, I couldn't answer that.", "I couldn't answer that. Could", "Sorry, I'm going to be slower just now.",
+    "Sorry, I can't reach the internet right now. I'll be back soon.", "Sorry, I'm having trouble thinking right now. Give me a moment.", 'Hello! How can I help you today?', "Here's what I found on the web.",
+    'Xin lỗi, giờ mình không kết nối được internet. Mình sẽ quay lại sớm thôi.', 'Xin lỗi, mình đang hơi chậm một chút. Đợi mình một chút nhé.', 'Xin lỗi, mình vừa gặp trục trặc khi trả lời. Bạn hỏi lại mình nhé.',
+  ])('is nobody\'s: "%s"', (words) => { expect(withoutMachines(words)).toBe('') })
+  it.each([
+    ["Open it tonight. Sorry, I couldn't answer that. Could you ask me again?", 'Open it tonight.'],
+    ["Sorry. I couldn't answer that. Could you ask me again? The green one, please.", 'The green one, please.'],
+    ['Use the short title. Xin lỗi, mình đang hơi chậm một chút.', 'Use the short title.'],
+  ])('and leaves what they said before it or after: "%s"', (words, theirs) => { expect(withoutMachines(words)).toBe(theirs) })
+  it.each([
+    'Sorry, say that again?', "Sorry, I didn't catch that. Which one passes?", "I can't answer that now, ask Kim.", 'Could you ask me again tomorrow?', 'Give me a moment.', "Sorry, I meant the blue one.", 'Try again.',
+    "I can't reach the internet on this laptop, look into it.", "It's slow right now. Find out why.", 'The page is having trouble loading.', 'How can I help you with the page?', 'Mình không kết nối được máy in, xem giúp nhé.', 'Đợi mình một chút.', 'Yes', '',
+  ])('and a person says: "%s"', (words) => { expect(withoutMachines(words)).toBe(words) })
 })
