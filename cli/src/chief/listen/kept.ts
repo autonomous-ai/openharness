@@ -164,12 +164,13 @@ export class Kept {
     return found.reverse()
   }
 
-  /** Its messages, oldest first: the newest [limit], those before a number, or the first ones after one. */
-  read(machine: string, agent: string, { before, after, limit = 50 }: { before?: number; after?: number; limit?: number } = {}): ChiefMessage[] {
+  /** Its messages, oldest first: the newest [limit], those before a number, or the first ones after one. [by]: only what that one wrote. */
+  read(machine: string, agent: string, { before, after, limit = 50, by }: { before?: number; after?: number; limit?: number; by?: ChiefMessage['from'] } = {}): ChiefMessage[] {
     const found: ChiefMessage[] = []
     for (const line of newestFirst(this.path(machine, agent))) {
+      if (by && !line.includes(`"from":"${by}"`)) continue
       const kept = parseLine(line)
-      if (!kept || (before !== undefined && kept.n >= before)) continue
+      if (!kept || (by && kept.from !== by) || (before !== undefined && kept.n >= before)) continue
       if (after !== undefined && kept.n <= after) break
       found.push(shared(kept))
       if (after === undefined && found.length >= limit) break

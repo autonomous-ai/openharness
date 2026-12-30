@@ -10,6 +10,7 @@ const LEAST_TOKENS = 20
 const LAST_CHARS = 12_000
 const TOLD_CHARS = 2_500
 const TEXT_CHARS = 1_200
+const ASKED_CHARS = 160
 const CALL_CHARS = 160
 const CALLS_SHOWN = 4
 
@@ -66,11 +67,11 @@ function heardFrom(all: ChiefMessage[], judge: number | undefined, personAt: str
 }
 
 /**
- * One agent. [told]: what it was asked before [news] began, oldest first. [circle]: the call it makes again and again.
+ * One agent. [told]: what it was asked before [news] began, oldest first. [asked]: what the person asked it for in the last day, before that. [circle]: the call it makes again and again.
  * [waits]: the decisions already open for it. [judge]: the number of the message a look is about.
  */
-export function describe(agent: ChiefAgent, name: string, { news, told, circle, waits = [], judge, now }: {
-  news: ChiefMessage[]; told: ChiefMessage[]; circle?: { times: number; call: string }; waits?: Decision[]; judge?: number; now: number
+export function describe(agent: ChiefAgent, name: string, { news, told, asked = [], circle, waits = [], judge, now }: {
+  news: ChiefMessage[]; told: ChiefMessage[]; asked?: ChiefMessage[]; circle?: { times: number; call: string }; waits?: Decision[]; judge?: number; now: number
 }): string {
   const folder = agent.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? 'none'
   const head = [`=== ${name} · ${agent.engine} on ${agent.machineName}, folder ${folder}`, `${STATE[agent.state]}, ${since(agent.at, now)}`]
@@ -80,6 +81,7 @@ export function describe(agent: ChiefAgent, name: string, { news, told, circle, 
   for (const d of waits) head.push(`The person was already brought ${d.id} for it: ${d.question} If what is new settles that, ${d.id} is over.`)
   if (circle) head.push(`It made the same call ${circle.times} times of late: ${flat(circle.call, CALL_CHARS)}`)
   if (judge !== undefined) head.push(`The message to judge is #${judge}.`)
+  if (asked.length) head.push('What the person asked it for in the last day:', ...asked.map((m) => `| ${stamp(m.at)}: ${flat(m.text, ASKED_CHARS)}`))
   if (told.length) head.push('What it was asked before:', ...told.map((m, i) => shown(m, i === told.length - 1 ? TOLD_CHARS : TEXT_CHARS)))
 
   // Its last words first, or those to judge, then what was said to it, then back from the end while there is room; of its

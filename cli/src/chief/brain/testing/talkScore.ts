@@ -60,8 +60,8 @@ function world(now: number): World {
       presence: () => ({ there: true, since: new Date(0).toISOString() }) as ReturnType<Reader['presence']>, followPresence: () => () => {}, line: () => {},
       agent: (id) => agents.get(id),
       runs: async () => 0,
-      read: async (id, { before = Infinity, after = 0, limit = 50 } = {}) => {
-        const found = (said.get(id) ?? []).filter((message) => message.n < before && message.n > after)
+      read: async (id, { before = Infinity, after = 0, limit = 50, by } = {}) => {
+        const found = (said.get(id) ?? []).filter((message) => message.n < before && message.n > after && (!by || message.from === by))
         return after ? found.slice(0, limit) : found.slice(-limit)
       },
       search: async (words, options) => searchIn([...agents.values()].flatMap((agent) => said.get(agent.id)!.map((message) => ({ agent, message }))), words, options),

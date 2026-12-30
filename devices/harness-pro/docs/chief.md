@@ -391,7 +391,9 @@ Chief to devices:
   what opened, and what one look of three would have brought. It keeps one page, closes what was settled, writes down what
   came of a decision, and opens one itself only for what lies between two agents that both write of it, neither having started
   the other: code refuses all else. An agent that nobody answered for half an hour is looked at once more: then all three must
-  agree.
+  agree. The page says first how that stands which the person asked for themselves: beside an agent's news is what they asked it
+  in the last day, twelve things at most. Without it the page told of test counts, and lost the one thing they had waited for
+  within the hour.
 - **Talk.** Code answers what needs no model, at once: an option, a yes or no, their own words for the open question ("only for
   the US"), a row or a topic, picking and putting off (`brain/picking.ts`, `brain/when.ts`), an order with an agent's name in
   it and whether it was done (`brain/plain.ts`), "why" and "what would you do" from what Think wrote down (a reason they have

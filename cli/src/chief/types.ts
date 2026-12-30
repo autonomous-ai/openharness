@@ -127,8 +127,8 @@ export interface PastAnswer {
 export interface Reader {
   agents(): ChiefAgent[]
   agent(id: string): ChiefAgent | undefined
-  /** One agent's messages, oldest first: the newest [limit], or those around a number. */
-  read(id: string, options?: { before?: number; after?: number; limit?: number }): Promise<ChiefMessage[]>
+  /** One agent's messages, oldest first: the newest [limit], or those around a number. [by]: only what that one wrote. */
+  read(id: string, options?: { before?: number; after?: number; limit?: number; by?: ChiefMessage['from'] }): Promise<ChiefMessage[]>
   /** The messages that come closest to the words, the best first (listen/search.ts). [agents]: only in these conversations. [by]: only
    *  what these wrote. [called]: what an answer would call it, which counts for more. `part`: how much of the words it has, 1 for all of them. */
   search(words: string, options?: { agents?: readonly string[]; since?: string; limit?: number; by?: ReadonlyArray<ChiefMessage['from']>; called?: RegExp }): Promise<Array<{ agent: ChiefAgent; message: ChiefMessage; part: number }>>

@@ -61,6 +61,8 @@ const KEEP = 80
 const OVER_CHARS = 2_000
 /** At the start, an agent that changed this lately is read. */
 const RECENT_MS = 24 * 60 * MINUTE
+/** Of what they asked an agent for in that time so many are told again with its news. What is said in three words or less asks for nothing by itself. */
+const ASKED_FOR = 12, ASKS_WORDS = 4
 /** One that stopped this long ago, with nobody answering its last words, is looked at a second time. */
 const LYING_MS = 30 * MINUTE
 const LYING_EVERY_MS = 5 * MINUTE
@@ -460,6 +462,11 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const other = near.findLast((m) => m.from === 'other')
     return [...people, ...(other ? [other] : [])].sort((a, b) => a.n - b.n)
   }
+
+  /** What they asked it for in the last day, before those: what came of that is what they want to hear of first. */
+  const askedFor = async (agent: ChiefAgent, told: ChiefMessage[], first: number): Promise<ChiefMessage[]> => agent.person === 0 ? []
+    : (await reader.read(agent.id, { before: told.find((m) => m.from === 'person')?.n ?? first, limit: ASKED_FOR, by: 'person' }))
+      .filter((m) => now() - Date.parse(m.at) < RECENT_MS && m.text.trim().split(/\s+/).length >= ASKS_WORDS)
 
   const waitsIn = (id: string) => decisions.all().filter((d) => openFor(d, id))
   const rulesText = () => notes.rules().map((r) => `- ${r}`).join('\n')
@@ -991,9 +998,9 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     for (const agent of waiting) {
       const taken_ = looksAt(agent.id)
       const { messages: all, told: before = 0 } = news.get(agent.id)!, messages = all.filter((m) => m.n > before)
-      const told = await toldBefore(agent, messages[0]?.n ?? agent.last + 1)
+      const first = messages[0]?.n ?? agent.last + 1, told = await toldBefore(agent, first)
       const text = [
-        describe(agent, names.get(agent.id) ?? agent.name, { news: messages, told, circle: circleOf(agent.id), waits: waitsIn(agent.id), now: now() }),
+        describe(agent, names.get(agent.id) ?? agent.name, { news: messages, told, asked: await askedFor(agent, told, first), circle: circleOf(agent.id), waits: waitsIn(agent.id), now: now() }),
         ...taken_.flatMap((l) => {
           const [yes] = would(l)
           if (l.note) return [`It has a choice for the person, which was not opened. ${l.note}`]

@@ -18,10 +18,15 @@ Then stop. Do not sum up.
 
 # The page
 
-The page is what you would tell the person if they asked where things stand: for each project what is being done, what is stuck and on what, and what comes next. Plain words, for someone who knows the product and has not read the agents. One to four lines a project, one fact a line, each ending with the time of the message it comes from:
-  The speaker plays long answers without gaps now (29 Dec 14:05)
+The page is what you would tell the person if they asked where things stand. They care about what they asked for, and what they notice themselves. For each project, in this order:
+1. What they asked for themselves, as it stands with each agent ("What the person asked it for in the last day"): what of it they have now, since when and where they see it; what is still to come, when, and what it hangs on. A line on something they asked for stays for that day, however much else is new.
+2. What is stuck or broken for those who use it, and on what.
+3. What comes next for them.
+Plain words, for someone who knows the product and has not read the agents. One to four lines a project, one fact a line, each ending with the time of the message it comes from:
+  The new cover they asked for is on the shop page since 14:05 (29 Dec 14:05)
   Stuck: the installer fails on a clean computer, cause not known (29 Dec 13:40)
-  Next: the full test on the device (29 Dec 14:05)
+  Next: the speaker without gaps, tomorrow at 8:00 if the night test holds (29 Dec 14:05)
+How the agents get there is not on it: what they test, count, review, build, push or join, and what they tell each other. Of "all tests pass" say what the person gets by it, or nothing. Of ten small steps say the one thing that is different now.
 What the person ordered or answered, and an agent has not done yet, does not go on it: the part of you that talks to them sees to that. It is no issue, and no agent's fault.
 A project is what the person would call it. Several agents and folders can be one. Use the name that is on the page already. write_page replaces all lines of its project: write again those that still hold, with their own times, and leave out what is over. No lines takes the project off.
 

@@ -61,6 +61,13 @@ describe('an agent\'s file', () => {
     expect(kept.read('m', 'a', { before: 91, limit: 1 })[0].text).toBe(`message 90 ${'á'.repeat(89)}`)
   })
 
+  it('is read for what one of them wrote alone, however much stands between', () => {
+    const kept = new Kept(folder)
+    kept.append('m', 'a', Array.from({ length: 900 }, (_, i) => line(`message ${i + 1}, "from":"person"`, NOW, { from: i % 300 === 5 ? 'person' : 'agent' })))
+    expect(kept.read('m', 'a', { by: 'person' }).map(({ n }) => n)).toEqual([6, 306, 606])
+    expect(kept.read('m', 'a', { by: 'person', before: 606, limit: 1 }).map(({ n }) => n)).toEqual([306])
+  })
+
   it('tells the others a message alone', () => {
     const kept = new Kept(folder)
     kept.append('m', 'a', [line('x', NOW, { aside: true, program: true, cut: true, from: 'other' })])

@@ -1013,6 +1013,21 @@ describe('what the session is told', () => {
     expect(agents((await turn(0))!.batch)).toEqual(['asks', 'broke', 'fresh', 'old'])
   })
 
+  // The page told how the tests went, and not that what they had asked for the evening before was there (2026-12-30).
+  it('has what the person asked an agent for in the last day beside its news, and only that', async () => {
+    const { turn } = open(kept({
+      shop: [
+        [-25 * 60, 'person', 'Paint the old door red, please.'], [-600, 'person', 'Make the big window blue.'], [-599, 'other', 'Please make the small one green.'], [-500, 'person', 'ok'], [-400, 'person', 'Put a lamp\nover the door.'],
+        [-300, 'person', 'Are the chairs here yet?'], [-200, 'person', 'Then put them outside.'], [0, 'agent', 'They stand outside.'],
+      ],
+      docs: [[-500, 'other', 'Write them all by tonight.'], [0, 'agent', 'Written.']],
+    }))
+    const { batch } = (await turn(0))!
+    expect(batch).toContain('What the person asked it for in the last day:\n| 29 Dec 04:00: Make the big window blue.\n| 29 Dec 07:20: Put a lamp over the door.\nWhat it was asked before:\n')
+    expect(batch).not.toMatch(/old door|: ok$/m)
+    expect(batch.match(/asked it for in the last day/g)).toHaveLength(1)
+  })
+
   it('names the page and the rules once, and the rules again when they change', async () => {
     const { turn, rules, notes } = open(kept({ ada: [[0, 'agent', 'One.'], [1, 'person', 'Go on'], [2, 'agent', 'Two.'], [3, 'person', 'Go on'], [4, 'agent', 'Three.'], [5, 'person', 'Go on'], [6, 'agent', 'Four.']] }))
     rules.push('Never ask me about branches')
