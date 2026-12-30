@@ -338,6 +338,56 @@ static void live_keeps_to_its_tiles(void)
     }
 }
 
+// The words of a tile and its ground, as a run of the tile's own size paints it last.
+static unsigned ground_of(const pod_hit_t *h)
+{
+    unsigned ground = 0;
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *r = &S.runs[i];
+        if (r->pro_kind != K_TEXT && r->x == h->x && r->y == h->y && r->w == h->w && r->pro_height == h->h) ground = r->fg;
+    }
+    return ground;
+}
+static bool says(const pod_hit_t *h, const char *t, unsigned ink)
+{
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *r = &S.runs[i];
+        if (r->pro_kind == K_TEXT && !strcmp(r->text, t) && r->x >= h->x && r->x < h->x + h->w && r->y >= h->y && r->y < h->y + h->h) return r->fg == ht_rgb(ink);
+    }
+    return false;
+}
+
+// One dark ground for all tiles, whatever engine: a colour is a state's, in words too. Who needs the person says so, and what
+// the minutes count stands before them.
+static void a_colour_is_a_state(void)
+{
+    for (int cols = 1; cols <= 3; cols++) {
+        for (int i = 0; i < 30; i++) {
+            fresh();
+            N.screen = POD_LIVE;
+            people(30);
+            for (int k = 0; k < 30; k++) M.agents[k].live_question = M.agents[k].state == POD_ASKING;
+            N.live_cols = (uint8_t)cols;
+            N.live_y = i * pod_live_step(cols);
+            if (N.live_y > pod_live_max(&N, 30)) break;
+            render(NOW);
+            for (int k = 0; k < F.hit_count; k++) {
+                const pod_hit_t *h = &F.hits[k];
+                if (h->action != POD_A_FOLLOW) continue;
+                const pod_agent_t *a = pod_model_find(&M, h->id);
+                const bool asks = a->state == POD_ASKING;
+                CHECK(ground_of(h) == ht_rgb(asks ? 0x2E2014 : 0x101926));
+                char t[32] = "Working ";
+                pod_fmt_elapsed(t + 8, sizeof t - 8, pod_agent_secs(a, NOW));
+                if (asks) CHECK(says(h, "Needs you", 0xFFBD7C) && k < 2 + 30 / 5);
+                else if (a->state == POD_WORKING) CHECK(says(h, t, 0x9DFFC0));
+                else CHECK(says(h, a->failed ? "Failed" : ph_has_recap(a) ? "Done" : "Ready", 0x9EADBD));
+            }
+            CHECK(!drawn("?"));
+        }
+    }
+}
+
 // An open note, its way out and its "Sent" are its own tile's, which stays under the finger.
 static void a_note_is_its_tiles(void)
 {
@@ -355,10 +405,11 @@ static void a_note_is_its_tiles(void)
             C->recording = step < 2; C->sending = step == 1; C->sent_until = step == 2 ? NOW + 900 : 0;
             F.mic_level = step ? 0 : 100;
             render(NOW);
-            CHECK(drawn("Sending") == (step == 1) && drawn("Sent") == (step == 2));
+            CHECK(drawn("Listening") == (step == 0) && drawn("Sending") == (step == 1) && drawn("Sent") == (step == 2));
             const pod_hit_t *h = NULL;
             for (int i = 0; i < F.hit_count; i++) if (!strcmp(F.hits[i].id, "a0")) h = &F.hits[i];
             CHECK(h && h->x == was.x && h->y == was.y && h->w == was.w && h->h == was.h && h->action == POD_A_FOLLOW);
+            CHECK(ground_of(h) == ht_rgb(step == 2 ? 0x12332A : 0x0D2C3A));
         }
     }
 }
@@ -440,6 +491,7 @@ int main(void)
     decisions_say_since_when();
     live_keeps_to_its_tiles();
     live_names_run_to_the_edge();
+    a_colour_is_a_state();
     a_note_is_its_tiles();
     a_closer_look_ends_before_its_edge();
     the_update_screen_fits();
