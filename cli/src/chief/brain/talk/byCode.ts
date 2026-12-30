@@ -615,7 +615,8 @@ export function openByCode(talk: Talking): ByCode {
         }
         // Of something of their own there is no clock. It put off the question that was before them, and sounded as if it were set.
         const of = remindsOf(words), waits = asked ? [asked] : talk.decisions.open()
-        if (of !== undefined && !(of ? waits.some((one) => namesThing(of, `${one.topic ?? ''} ${one.question} ${one.spoken} ${talk.nameOf(one.agent)}`)) : waits.length)) {
+        // With an agent in it there may be an order beside: that is the model's to read.
+        if (of !== undefined && !mentioned(talk.reader.agents(), words).length && !(of ? waits.some((one) => namesThing(of, `${one.topic ?? ''} ${one.question} ${one.spoken} ${talk.nameOf(one.agent)}`)) : waits.length)) {
           talk.log('talk: a reminder was asked for, and there is none')
           return did('they want to be reminded of something of their own: there is no clock for that, and nothing is promised', () => talk.finish(turn, SAID.noReminders[tongue]))
         }

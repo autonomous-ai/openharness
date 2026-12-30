@@ -119,12 +119,23 @@ describe.each([
     expect(decisions.open().map((one) => one.id)).toEqual([id])
     expect(devices.sends).toEqual([])
   })
-  it('and the question that is before them still comes again when they say so', async () => {
-    odds = 2; await waits()
-    expect(await say(tongue === 'en' ? 'Remind me in an hour.' : 'Nhắc anh lúc hai giờ.')).toMatch(tongue === 'en' ? /I will ask you/ : /sẽ hỏi lại/)
+  it.each(tongue === 'en' ? ['Remind me in an hour.', 'Remind me after lunch, around two.', 'In an hour, remind me.', 'At two ask me again.'] : ['Nhắc anh lúc hai giờ.', 'Một tiếng nữa nhắc anh.', 'Hai giờ chiều nhắc anh nha.', 'Một tiếng nữa hỏi lại nhé.'])('and the question that is before them comes again at "%s"', async (words) => {
+    odds = 2; const id = await waits()
+    expect(await say(words)).toMatch(tongue === 'en' ? /I will ask you/ : /sẽ hỏi lại/)
+    expect(decisions.get(id)).toMatchObject({ how: 'later' })
   })
   it('nor by the model, in words of theirs that code does not know', async () => {
     odds = 2; mind = () => `<say>${tongue === 'en' ? "Sure, I'll remind you at nine." : 'Dạ, chín giờ em sẽ nhắc anh.'}</say>`
+    expect(await say(tongue === 'en' ? 'My pills are at nine, do not let me forget them.' : 'Chín giờ anh phải uống thuốc, đừng để anh quên.')).toBe(cannot)
+  })
+  it('and an order beside it is not lost: the model reads both', async () => {
+    odds = 2; let asked = 0; mind = () => { asked++; return `<say>${tongue === 'en' ? "I'll remind you at nine." : 'Chín giờ em sẽ nhắc anh.'}</say>` }
+    const said = await say(tongue === 'en' ? 'Remind me at nine to take my pills, and tell Docs to stop.' : 'Chín giờ nhắc anh uống thuốc, và bảo Docs dừng lại.')
+    expect(asked).toBeGreaterThan(0)
+    expect(said).not.toMatch(/I'll remind|sẽ nhắc/)
+  })
+  it('nor that it will ask then', async () => {
+    odds = 2; mind = () => `<say>${tongue === 'en' ? "I can't set reminders yet, but at nine I'll ask you." : 'Hiện chưa đặt được lời nhắc, nhưng đến chín giờ tôi sẽ hỏi lại.'}</say>`
     expect(await say(tongue === 'en' ? 'My pills are at nine, do not let me forget them.' : 'Chín giờ anh phải uống thuốc, đừng để anh quên.')).toBe(cannot)
   })
   it('nor in a promise with nobody in it', async () => {
