@@ -115,8 +115,9 @@ export interface HostAdapter {
    *  `'waiting'`, or refuses in a fixed sentence of its own, which the dial shows as it is. Only `true` was sent.
    *  `atPrompt` is the source's check that the agent is still at its prompt in that very pane, for an adapter that waits
    *  before its words or between them and their Enter: false then, it sends nothing more. `session` is the one a card's
-   *  words are for, and none for plain words: an adapter that `pins` types them into that conversation or not at all. */
-  type?(pane: Pane, text: string, engine: string, atPrompt?: () => boolean, session?: string): Promise<TypeResult>
+   *  words are for, and none for plain words: an adapter that `pins` types them into that conversation or not at all.
+   *  `message` is the device's own id of the words (DeviceTell), for one that types a message once. */
+  type?(pane: Pane, text: string, engine: string, atPrompt?: () => boolean, session?: string, message?: string): Promise<TypeResult>
   /** Its `type` holds a card's words to their session, right up to what submits them, or whether it can in that pane. One
    *  without it, or that cannot, is given none. */
   pins?: true | ((pane: Pane) => boolean)

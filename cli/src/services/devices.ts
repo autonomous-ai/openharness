@@ -137,6 +137,9 @@ import { codexFound } from '../devices/codexPlugin.js'
 import { codexTurnAges } from '../devices/codexRunning.js'
 import { claudePluginState, installedSkills } from '../devices/dialSkill.js'
 import { DIAL_SETUP_COUNTS, readOrcaConnected, readRemoved, readSetup, SETUP_COUNTS } from '../devices/dialSkillFiles.js'
+import { createMuseConsoleAdapter, helperFeatures, runHelper } from '../cable/hosts/museConsole.js'
+import { museLog, museOver, museRecord, museStands, MuseTold, openMuse, watchMuse, watchMuseStarts } from '../cable/hosts/museOpen.js'
+import { createMuseHookSetup } from '../devices/museHooks.js'
 import { createOrcaHomesCache, orcaBinary, orcaHomesDeps, readOrcaHomes, type OrcaHomesCache } from '../devices/orcaHomes.js'
 import { orcaPluginRun, type OrcaPluginRun } from '../devices/orcaPlugin.js'
 import { createOrcaPluginSetup, orcaPluginParts } from '../cable/orcaPluginSetup.js'
@@ -156,6 +159,7 @@ import { trustedCodexHomes } from '../lib/codexProfiles.js'
 import type { NoticeAsk, NoticeCard, NoticeKind } from '../lib/dialNotice.js'
 import type { ReminderCard } from '../lib/dialReminder.js'
 import { ACCOUNT_USAGE_CHOICE_FILE, ACCOUNT_USAGE_FILE, DIAL_USAGE_FILE, type DialNoNudge, type DialRingFailedSource, type DialStoppedWhere } from '../lib/dialUsageContract.js'
+import { savedDaemonPort } from '../lib/daemonRecord.js'
 import { claudeProjectsRoots, codexHomeRoots, movedEngineHomes } from '../lib/engineHomes.js'
 import { harnessDevicesRequest } from '../lib/harnessDevices.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
@@ -459,6 +463,7 @@ interface OpenScan {
  *  so it runs no `ps` listing of its own (#5624). */
 function openScan(
   orcaHomes: Pick<OrcaHomesCache, 'get'>, log: (line: string) => void, listed: (list: Promise<readonly RunningProcess[]>) => void,
+  museTold: MuseTold,
 ): OpenScan {
   // Worked out at each read: a home the person moved is adopted while the daemon runs, and Orca's follow its last read.
   const places = observedPlaces({
@@ -466,7 +471,10 @@ function openScan(
     codexRoots: () => codexHomeRoots(env.CODEX_HOME),
     orca: () => orcaHomes.get(),
   })
-  const providers = externalProviders(undefined, places)
+  // Muse Code's by the records it keeps of its open sessions, one not typed into yet among them, and by its hooks
+  // (museOpen.ts).
+  const providers = externalProviders(undefined, places).map((provider) => provider.engine === 'muse'
+    ? openMuse({ home: () => env.MUSE_HOME, told: museTold }) : provider)
   const looks = scanViews({
     view: () => processView(undefined, processAlive, listProcesses), ttys: processTtys,
     ownership: engineFiles(process.platform), platform: process.platform,
@@ -482,13 +490,14 @@ function observedSource(
   { places, providers, open }: OpenScan,
   actions: ObservedActions, tty: ObservedDeps['tty'], scanned: ObservedDeps['scanned'], herdrTerminal: ObservedDeps['herdrTerminal'],
   outer: ObservedDeps['outer'], ptyOwnerOf: ObservedDeps['ptyOwner'], nesting: Pick<ObservedDeps, 'table' | 'madeBy' | 'nested'>,
-  stops: Pick<ObservedDeps, 'stopped' | 'stopClosed'>, keeping: Pick<ObservedDeps, 'kept' | 'starts'>,
+  stops: Pick<ObservedDeps, 'stopped' | 'stopClosed'>, keeping: Pick<ObservedDeps, 'kept' | 'starts' | 'museTold'>,
 ): ObservedSource {
   // Each engine's own folders, which its transcripts are read in.
   const answerRoots: Record<AnswerEngine, () => string[]> = {
     claude: () => places.claude.roots(),
     codex: () => places.codex.roots().map((home) => join(home, 'sessions')),
     cursor: () => [join(cursorDataDir(), 'projects')],
+    muse: () => [join(env.MUSE_HOME, 'sessions')],
   }
   return new ObservedSource({
     now: Date.now,
@@ -504,6 +513,8 @@ function observedSource(
     lastAnswer: (engine, path) => readLastAnswer(engine, path, {
       roots: answerRoots[engine](), maxBytes: LAST_ANSWER_MAX_BYTES, deadlineMs: LAST_ANSWER_DEADLINE_MS,
     }),
+    museLog: (sessionId) => museLog(env.MUSE_HOME, sessionId),
+    museOver: (sessionId) => museOver(env.MUSE_HOME, sessionId),
     // The last read of a transcript whose process died mid-turn (#5545), in the same folders alone: up to Codex's own
     // busy window, as a turn's start may lie that far back.
     turnOpen: (engine, path) => readTurnOpen(engine, path, {
@@ -1144,6 +1155,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const rex = createRexAdapter({ run: apps.run, rex: rexAt, platform: apps.platform, uid: process.getuid?.() ?? -1,
     front: () => cableHost.latestFront(), log, now: monotonic, fullscreen: claudeFullscreen })
   const rexReads = deps.rexReads ?? createRexReads({ run: apps.run, rex: rexAt })
+  const museTold = new MuseTold(() => env.MUSE_HOME)
   const adapters: readonly HostAdapter[] = [herdrNoted, noting(createZellijAdapter({ run: apps.run, zellij: zellijAt, platform: apps.platform })),
     // A rest's or a tap's move of tmux's pane is the dial's own: the poll's read that sees it, a moment after it ends, is
     // its echo.
@@ -1195,6 +1207,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       processes: () => readProcessNames((_ps, args, bounds) => runPs([...args], bounds)),
       after: timerIn('tabs'),
     }) },
+    createMuseConsoleAdapter({ platform: apps.platform, binary: ptyHostBinary, features: helperFeatures,
+      record: async (sessionId, rows) => await museRecord(env.MUSE_HOME, sessionId)
+        ?? (await museTold.open(rows)).find(({ id }) => id === sessionId) ?? null,
+      stands: (sessionId) => museStands(env.MUSE_HOME, sessionId), processes: listProcesses, run: runHelper, after: timerIn('muse'), log }),
   ].map(noting)]
   const opener = createOpenActions({ run: apps.run, platform: apps.platform, adapters, log, bin: openBin, raise, windows,
     windowOf: (agentId) => observed?.windowOf(agentId),
@@ -1345,7 +1361,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const scan = env.HARNESS_DEVICE_OBSERVED ? openScan(orcaHomes, log, (list) => {
     if (rowsDial) scanList = list
     scanStarts = list.then((rows) => new Map(rows.map(({ pid, generation }) => [pid, generation])), () => new Map())
-  }) : null
+  }, museTold) : null
   // Where each outside agent runs, by its last hook, so a tap and a rest show its tab after a restart (#6332).
   const keptPlaces = scan ? new KeptPlacesFile({ file: join(core.dataDir, KEPT_PLACES_FILE), after: timerIn('places'), log,
     boot: () => { try { return SYSTEM_BOOT_SOURCES.linuxBootId().trim() } catch { return null } } }) : undefined
@@ -1404,7 +1420,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // oldest past the stops kept (#5545).
     stopped: (agent) => stoppedMade(agent.id, agent.id, agent.engine as 'claude' | 'codex', 'outside', agentPlaceName(agent)),
     stopClosed: (agentId, why) => { stoppedGone(agentId, why) },
-  }, { kept: keptPlaces, starts: () => scanStarts }) : null
+  }, { kept: keptPlaces, starts: () => scanStarts,
+    museTold: (sessionId, pid, at) => { museTold.tell(sessionId, pid, at); return rowsDial } }) : null
   // Orca is asked only for the parts that use its homes, the first time as the devices start: the start pass waits for
   // that read (at most its 5 s), so an Orca home gets the skill with the default one.
   if (skill || observed) void orcaHomes.refresh().then(() => {
@@ -1415,12 +1432,35 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (cursorSetup && !stopped) part.call('cursorExtension', () => cursorSetup.pass())
     if (orcaSetup && !stopped) part.call('orcaPlugin', () => orcaSetup.pass())
   })
+  /** Muse Code's hooks, looked at with each open scan: only a dial's rows need them, so nobody without one is written any.
+   *  Set up where the dial setup is, with a listener of the devices' own. */
+  const museHooks = deps.listen ? createMuseHookSetup({ port: () => savedDaemonPort(core.dataDir, env.PORT), log }) : null
+  /** The watch for a Muse Code that opens: pushed, so one nobody has typed into yet is listed at once, not at the next scan.
+   *  Held only while a dial needs rows, from before Muse's folder is there: the first ever is told too. */
+  let museWatch: (() => void) | undefined
+  /** On Windows, where Muse keeps no record: the watch for the file each Muse writes as it starts, from before Muse's
+   *  folder is there. Each start is a scan of its own, after one under way, which may have read the processes before it. */
+  let museStarts: (() => void) | undefined
+  const watchMuses = (source: ObservedSource): void => {
+    if (apps.platform === 'win32') {
+      museStarts ??= watchMuseStarts(env.MUSE_HOME, () => { void partEnd('observed', () => source.scanAfter()) }, deps.watchStore ?? watchNearest)
+    }
+    museWatch ??= watchMuse(env.MUSE_HOME, (sessionId) => { void partEnd('observed', () => source.lookFor(sessionId)) }, deps.watchStore ?? watchNearest)
+  }
+  const dropMuseWatch = (): void => {
+    museWatch?.()
+    museWatch = undefined
+    museStarts?.()
+    museStarts = undefined
+  }
   /** An open scan, once Orca's homes are read again where the last read is old (at most its 5 s): a session in an account
    *  added since is found by this scan. */
   const scanOpen = async (source: ObservedSource): Promise<void> => {
     if (await orcaHomes.refresh()) skillPass()
     // The dial or its lane went, or the devices began to stop, while the homes were read (up to 5 s).
     if (stopped || !rowsDial) return
+    if (museHooks) part.call('museHooks', () => museHooks.pass())
+    part.call('muse', () => watchMuses(source))
     await source.scanOpen()
     // The dialog look reads the process list this scan read (#5624), for a dial still there. Not waited for: the dial's
     // greeting waits for the attach's scan, and a look's reads take up to LOOK_MS.
@@ -4960,6 +5000,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       scanList = null
       if (dialogs) part.call('dialogs', () => dialogs.clear())
       part.call('herdr', () => herdr.stop())
+      part.call('muse', dropMuseWatch)
       return
     }
     // Only with herdr installed, read at each start and each dial's attach, as a tap needs it (herdr.ts): with none, no
@@ -6130,6 +6171,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       for (const agentId of [...replies.keys()]) endReplies(agentId, false)   // no timer may fire into a stopped cable
       // A press still waiting on the core's delivery is told its agent did not answer, and no delivery is heard from here.
       paneDelivery.stop()
+      part.call('muse', dropMuseWatch)
       for (const timer of timers) clearInterval(timer)
       for (const timer of [...endings.values(), ...leavings.values()]) clearTimeout(timer)
       for (const timer of pending) clearTimeout(timer)

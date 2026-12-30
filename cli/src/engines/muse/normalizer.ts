@@ -5,7 +5,7 @@
  * project: `<MUSE_HOME>/sessions/YYYY/MM/DD/<session-uuid>/session.jsonl`, with sub-agents one level
  * deeper under `subagent/<child-uuid>/`. Nothing in the path names the project — the only link is
  * `workspace_root`, carried in the FIRST record. That is why this engine is discovered by scanning
- * rather than announced by a hook (measured: muse's hooks do not fire, in `exec` or in the TUI).
+ * rather than announced by a hook (muse 1.5.5 runs its hooks from the first prompt on, without `TMUX_PANE`).
  *
  * Every line shares one envelope:
  *

@@ -29,6 +29,7 @@ import { agentPlaceName, APP_BUNDLES, detectApp, detectHost, EXTENSION_TAB, inOr
 import type { Delivery } from './inbox.js'
 import type { KeptPlaces, Starts } from './keptPlaces.js'
 import { answerEngine, type AnswerEngine, type CodexFailure, type TurnUnread } from './lastAnswer.js'
+import { MUSE_CONSOLE } from './museConsole.js'
 import { MAX_TITLE } from './observedTitle.js'
 import { bundleOf, type OpenTarget } from './open.js'
 import { MAX_TEXT } from './orca.js'
@@ -43,6 +44,10 @@ export { detectHost, hostDisplayName } from './hostDetect.js'
 
 const NAMESPACE = '6f1d0c3e-5b7a-4c92-8e41-3a9d7b2f60c8'
 const MAX_SESSIONS = 50
+/** How often a Muse Code's log is asked whether the turn its Stop was heard of is over. */
+const MUSE_CHECK_MS = 1_000
+/** Muse Code conversations whose look is kept: the newest. */
+const MAX_MUSE_LOOKS = 200
 /** How long a look's process table stands for the next while every process judged runs: just under a minute, as looks come
  *  every 30 s and with each open scan, once a minute. */
 const TABLE_FRESH_MS = 59_000
@@ -184,10 +189,18 @@ export interface ObservedDeps {
   /** Whether a pid is running: for a session whose process has no generation to read (a start the table could not give), and
    *  for a session's process when a hook other than its session-start comes from another (ingest). */
   alive(pid: number): boolean
-  openSessions: Pick<OpenSessions, 'owners' | 'busy'>
+  openSessions: Pick<OpenSessions, 'owners' | 'ownersNow' | 'owner' | 'busy'>
   sessionRows: Pick<SessionRows, 'find'>
   /** The last answer in a transcript (lastAnswer.ts), asked only for the engines answerEngine names. */
   lastAnswer(engine: AnswerEngine, path: string): Promise<string | undefined>
+  /** A Muse Code session's log (museOpen.ts), which its hooks do not name and which is not there before its first prompt.
+   *  Absent, its answer is not read. */
+  museLog?(sessionId: string): Promise<string | null>
+  /** Whether a Muse Code session's last turn is over by its log (museOpen.ts museOver). */
+  museOver?(sessionId: string): Promise<boolean>
+  /** A hook of a Muse Code's came from process [pid] (museOpen.ts MuseTold): what the look finds it by where Muse keeps no
+   *  record of its open sessions. Whether a dial shows the list now, so one not on it is worth a look. */
+  museTold?(sessionId: string, pid: number, at: number): boolean
   /** A transcript's last change (externals/support.ts fileStamp): one that grew while its agent waited was answered. */
   fileStamp: typeof fileStamp
   /** When any of these subagents of a Claude Code session last wrote to its transcript (engines/kit/runningSubagents.ts
@@ -333,8 +346,8 @@ interface Located {
 
 // A held pane (Pane.held) shows the terminal, editor or multiplexer the agent was started from, and whatever is in front
 // there: words typed into it would run at another's prompt, and a rest would show something else.
-/** The dial's words go to the first pane whose app types now. */
-const words = (adapter: HostAdapter, pane: Pane): boolean => !pane.held && !!adapter.type && (adapter.canType?.(pane) ?? true)
+/** The dial's words go to the first pane whose app types now (typing). */
+const types = (adapter: HostAdapter, pane: Pane): boolean => !pane.held && !!adapter.type && (adapter.canType?.(pane) ?? true)
 /** A rest shows the first pane its app can show now, without coming forward. */
 const rest = (adapter: HostAdapter, pane: Pane): boolean => !pane.held && !!adapter.show && (adapter.canShow?.(pane) ?? true)
 /** A tap hands the opener the first pane its app brings forward here, before or instead of the app: one after it is
@@ -584,6 +597,9 @@ interface Stop {
 export class ObservedSource implements HostSource {
   readonly id = 'observed'
   private readonly entries = new Map<string, Entry>()
+  /** The rows of Muses never prompted that their first conversation joined (museOpen.ts unpromptedId): that conversation's
+   *  agent id, and the row's, kept for the row. At most one a row. */
+  private readonly joined = new Map<string, string>()
   /** When `tick` last read the machine's processes. */
   private tableAt = -Infinity
   /** The agents that died mid-turn, unlisted, by agent id, oldest first: kept until their place closes or a session
@@ -594,6 +610,11 @@ export class ObservedSource implements HostSource {
    *  with none of that adapter's at, by agent id. */
   private readonly paneNames = new Map<string, { names: ReadonlyMap<string, PaneName>; placed: ReadonlyMap<string, string> }>()
   private scanning: Promise<void> | null = null
+  /** The scan asked for by scanAfter that has not begun. */
+  private next: Promise<void> | null = null
+  /** The Muse Code conversations a hook told of that are not listed: the hooks that wait for the look, or the
+   *  process a look that found none was for. */
+  private readonly museLooks = new Map<string, ObservedHookEvent[] | number>()
   private checking: Promise<void> | null = null
   /** Each transcript's stamp read still out: one that hangs is waited on again, never started again, so reads of a
    *  stalled share do not pile up. */
@@ -863,7 +884,7 @@ export class ObservedSource implements HostSource {
 
   /** Whether a route takes the agent's words: a pane whose app types, its mod, or Codex's queue. */
   private routed(e: Entry, actions: ObservedActions): boolean {
-    return !!this.first(e, words) || this.modReady(e, actions) || this.queueHome(e, actions, 'plain') !== undefined
+    return !!this.typing(e) || this.modReady(e, actions) || this.queueHome(e, actions, 'plain') !== undefined
   }
 
   /** Only Claude Code runs the mod; another engine's session id is no poll. */
@@ -876,6 +897,12 @@ export class ObservedSource implements HostSource {
     return e.panes.find(({ adapter, pane }) => can(adapter, pane))
   }
 
+  /** The pane its words are typed into. Muse Code's go by its own way in alone, which looks that its box stands empty
+   *  (museConsole.ts): no terminal does, and its questions tell no hook. */
+  private typing(e: Entry): Located | undefined {
+    return this.first(e, e.agent.engine === 'muse' ? (adapter, pane) => adapter.id === MUSE_CONSOLE && types(adapter, pane) : types)
+  }
+
   /** The pane a card's words are typed into: where plain words go, if its adapter holds them to the session (`pins`) and a
    *  hook of that session named its caller, whatever its engine, Codex as Claude Code (Diego, 2026-12-08, #4829). No
    *  terminal says which conversation it holds: the hook's caller ties the pane to the one that rang, and for a session the
@@ -884,7 +911,7 @@ export class ObservedSource implements HostSource {
    *  another thread. Limit: Codex says no word of `/new` until the new thread's first turn (its SessionStart), so a pane
    *  where the person began one since the card rang takes the words as that thread's first. */
   private cardTyper(e: Entry): Located | undefined {
-    const typer = this.first(e, words)
+    const typer = this.typing(e)
     if (!typer || e.caller === undefined || this.servedBy(e)) return undefined
     const { pins } = typer.adapter
     return (typeof pins === 'function' ? pins(typer.pane) : pins) ? typer : undefined
@@ -937,7 +964,7 @@ export class ObservedSource implements HostSource {
 
   /** The pane [what] would be typed into: plain words the first whose app types, a card's where cardTyper holds them. */
   private typerFor(e: Entry, what: SendKind): Located | undefined {
-    return what === 'plain' ? this.first(e, words) : this.cardTyper(e)
+    return what === 'plain' ? this.typing(e) : this.cardTyper(e)
   }
 
   /**
@@ -949,14 +976,14 @@ export class ObservedSource implements HostSource {
   }
 
   /** The dial's words for the agent (deliver), on their way to it from here (wordsOut). */
-  async send(agent: HostAgent, text: string, what: SendKind = 'plain'): Promise<SendResult> {
+  async send(agent: HostAgent, text: string, what: SendKind = 'plain', message?: string): Promise<SendResult> {
     const answered = this.wordsOut(agent.id, what)
     // Only an answer that says so is a refusal: after a throw, as after a timeout, they may have reached it.
     let refused = false
     let recorded = false
     try {
       let lost = false
-      const result = await this.deliver(agent, text, what, () => { lost = true })
+      const result = await this.deliver(agent, text, what, () => { lost = true }, message)
       refused = !result.ok && !lost
       recorded = result.ok
       return result
@@ -1049,7 +1076,7 @@ export class ObservedSource implements HostSource {
    * Clarify's words go in any state, as a card's do (Diego, 2026-12-03), and take what tells their start from any other with
    * them (clarifySent): nothing rings in their turn where that start is surely their own, and every other turn rings.
    */
-  private async deliver(agent: HostAgent, text: string, what: SendKind, lost: () => void): Promise<SendResult> {
+  private async deliver(agent: HostAgent, text: string, what: SendKind, lost: () => void, message?: string): Promise<SendResult> {
     const e = this.entries.get(agent.id)
     const actions = this.deps.actions
     const refuse = (what: 'waiting' | 'busy' | 'pending' | 'too-long' | 'no-answer', reason: string): SendResult => {
@@ -1134,7 +1161,7 @@ export class ObservedSource implements HostSource {
     // another process on the same tty has the same id.
     if (!typer) return noAnswer()
     const there = (): boolean => {
-      const still = this.first(e, words)
+      const still = this.typing(e)
       return this.live(e) && still?.pane.adapter === typer.pane.adapter && still.pane.id === typer.pane.id
         && still.pane.proof?.pid === typer.pane.proof?.pid && still.pane.proof?.start === typer.pane.proof?.start
         // A card's words are for the session that rang: its entry is that one's for good, so only another that began there
@@ -1155,7 +1182,8 @@ export class ObservedSource implements HostSource {
     const record = this.dialPrompt(e, what, clarify)
     let typed: TypeResult
     try {
-      typed = await typer.adapter.type!(typer.pane, text, e.agent.engine, atPrompt, ...(what === 'plain' ? [] : [e.agent.sessionId]))
+      typed = await typer.adapter.type!(typer.pane, text, e.agent.engine, atPrompt,
+        ...(what !== 'plain' || message ? [what === 'plain' ? undefined : e.agent.sessionId] : []), ...(message ? [message] : []))
     } catch (error) {
       // Not known to be sent: the next start would be taken for it.
       if (clarify) this.forgetDialPrompt(e, record)
@@ -1265,7 +1293,7 @@ export class ObservedSource implements HostSource {
   }
 
   /**
-   * Claude Code's and Codex's idle is their turn state, as the scan and checkWorking read it. Nothing reads another
+   * Claude Code's, Codex's and Muse Code's idle is their turn state, as the scan and checkWorking read it. Nothing reads another
    * engine's turn for its state (the scan reads Cursor's for its answer alone): it reads idle only as it was listed,
    * before any hook told of a turn, so it is at its prompt only once a hook said its turn ended, done or errored.
    * cursor-agent is also at its prompt from a heard session-start until a turn starts
@@ -1275,7 +1303,7 @@ export class ObservedSource implements HostSource {
    * clears it.
    */
   private idleKnown(e: Entry): boolean {
-    return e.agent.engine === 'claude' || e.agent.engine === 'codex' || e.agent.state === 'done' || e.agent.state === 'error'
+    return e.agent.engine === 'claude' || e.agent.engine === 'codex' || e.agent.engine === 'muse' || e.agent.state === 'done' || e.agent.state === 'error'
       || (e.agent.engine === 'cursor' && e.startedAtPrompt === true)
   }
 
@@ -1827,6 +1855,26 @@ export class ObservedSource implements HostSource {
     entry.bundle = entry.outer ? APP_BUNDLES[entry.outer.app] : bundleOf(byApp ? entry.agent.app : entry.agent.host, hints)
   }
 
+  /** Places a session by its own hook. Whether where it is seen is still to be learnt, or is no terminal of its own: its
+   *  caller's tty is then not read. */
+  private placeByHook(entry: Entry, e: ObservedHookEvent): boolean {
+    const a = entry.agent
+    // Its own hook places it now, and with a caller it is never paired again. The pairing's Herdr is given back first:
+    // no hook said it, so until the caller's parents answer it keeps the app the scan gave it, and until its lookup
+    // answers the multiplexer (askOuter).
+    if (entry.paired) {
+      a.app = entry.paired.app
+      if (entry.paired.nest) a.nest = entry.paired.nest
+    }
+    entry.paired = undefined
+    entry.hostSession = undefined
+    // From its first hook, its panes are the hook's: the scan's pane goes, as the hook names the pane it runs in.
+    entry.placed = undefined
+    entry.kept = undefined
+    const served = this.askServed(entry, e)
+    return served || this.placeHooked(entry, e)
+  }
+
   /** Its place from a hook's hints and its caller, and that hook's hints, caller and pane maker kept. Whether it is
    *  nested. */
   private placeHooked(entry: Entry, e: ObservedHookEvent): boolean {
@@ -2155,8 +2203,52 @@ export class ObservedSource implements HostSource {
     return sessions
   }
 
-  /** Takes the event; for a turn's start of a session it lists, answers what started it. */
-  ingest(e: ObservedEvent): PromptSource | undefined {
+  /**
+   * Whether a Muse Code's hook ends here: one of a conversation not listed, or that waits for the look that lists it, which
+   * then takes them all in the order they came. Muse runs its hooks without its terminal's variables, a Harness pane's too,
+   * so one says nothing of which it is or where: only the scan lists and places a Muse, which tells Harness's own by their
+   * terminals, and its hooks move one listed. Looked for at its start, and at a turn's once: Harness's own stays unlisted.
+   */
+  private museHeard(e: ObservedHookEvent): boolean {
+    const id = observedAgentId('muse', e.sessionId)
+    // The end says nothing of the process: `/clear` ends one there and the next goes on in it.
+    const shown = e.event === 'session-end' || this.deps.museTold?.(e.sessionId, e.callerPid, this.deps.now()) !== false
+    const waiting = this.museLooks.get(id)
+    if (typeof waiting === 'object') {
+      waiting.push(e)
+      return true
+    }
+    const entry = this.bySession('muse', e.sessionId)
+    // Taken up again in another process (`muse resume`): where that one runs is the look's to say.
+    if (entry && e.callerPid !== entry.pid && (e.event === 'session-start' || !this.deps.alive(entry.pid))) this.remove(entry)
+    else if (entry) return false
+    if (!shown || (e.event !== 'session-start' && (e.event !== 'turn-start' || waiting === e.callerPid))) return true
+    const heard = [e]
+    this.museLooks.set(id, heard)
+    void this.lookFor(e.sessionId).then(() => {
+      const listed = this.bySession('muse', e.sessionId) !== undefined
+      this.museLooks.delete(id)
+      if (listed) for (const each of heard) this.ingest(each, true)
+      else {
+        this.museLooks.set(id, e.callerPid)
+        if (this.museLooks.size > MAX_MUSE_LOOKS) this.museLooks.delete(this.museLooks.keys().next().value!)
+        // Gone from where it was, and found nowhere.
+        if (entry) this.emit()
+        // Those that came meanwhile may say more than the one looked for.
+        for (const each of heard.slice(1)) this.ingest(each)
+      }
+    }, (error: unknown) => {
+      // Its next turn looks again.
+      this.museLooks.delete(id)
+      // Its kind only: an error can hold a path.
+      this.deps.log(`[observed] muse · not looked for · ${errorKind(error)}`)
+    })
+    return true
+  }
+
+  /** Takes the event; for a turn's start of a session it lists, answers what started it. A Muse Code's that waited for its
+   *  look is [looked] for. */
+  ingest(e: ObservedEvent, looked = false): PromptSource | undefined {
     if (e.event === 'asked') {
       this.asked(e)
       return
@@ -2165,7 +2257,10 @@ export class ObservedSource implements HostSource {
     // the extension's tab copies the editor's environment, which from another terminal carries that terminal's
     // TERM_PROGRAM and pane ids.
     e = { ...e, hostHints: ownHints(e.hostHints, this.deps.platform) }
-    const known = this.entries.get(observedAgentId(e.engine, e.sessionId))
+    if (e.engine === 'muse' && !looked && this.museHeard(e)) return
+    const known = this.bySession(e.engine, e.sessionId)
+    // The look alone says which process a Muse Code runs in: on Windows a hook can name one that ends with it.
+    if (e.engine === 'muse' && known) e = { ...e, callerPid: known.pid }
     // The end of a session never listed (one of the 50 dropped when full, or ended before the devices started) lists none.
     if (e.event === 'session-end' && !known) return
     // Each hook is a process of its own, and a subagent stopped as its lead exits still sends SubagentStop: one that comes
@@ -2179,20 +2274,9 @@ export class ObservedSource implements HostSource {
     const heard = entry.heard++
     const a = entry.agent
     a.lastActivityAt = now
-    // Its own hook places it now, and with a caller it is never paired again. The pairing's Herdr is given back first:
-    // no hook said it, so until the caller's parents answer it keeps the app the scan gave it, and until its lookup
-    // answers the multiplexer (askOuter).
-    if (entry.paired) {
-      a.app = entry.paired.app
-      if (entry.paired.nest) a.nest = entry.paired.nest
-    }
-    entry.paired = undefined
-    entry.hostSession = undefined
-    // From its first hook, its panes are the hook's: the scan's pane goes, as the hook names the pane it runs in.
-    entry.placed = undefined
-    entry.kept = undefined
-    const served = this.askServed(entry, e)
-    const nested = !served && this.placeHooked(entry, e)
+    // A Muse Code whose hook says nothing of where it runs, as Muse gives it none of its terminal's variables, stays where
+    // the look placed it; SSH's is for the counts alone. On Windows the hook reads the app from its parents.
+    const placed = (e.engine !== 'muse' || Object.keys(e.hostHints).some((hint) => hint !== 'SSH_CONNECTION')) && this.placeByHook(entry, e)
     // Before locate: learnTty returns early for a caller it already read, so nothing places the session again at this
     // hook, and a pane by folder must see the one this hook names.
     if (e.cwd) {
@@ -2240,7 +2324,8 @@ export class ObservedSource implements HostSource {
       entry.place = undefined
     }
     this.keepPlace(entry)
-    if (!served && !nested) this.learnTty(entry, e.callerPid)
+    // A Muse Code's hook without hints says nothing of a multiplexer either: one in a pane keeps the tab that shows it.
+    if (!placed && !(e.engine === 'muse' && (a.nest || entry.outer || entry.scanNested || entry.paired))) this.learnTty(entry, e.callerPid)
     let source: PromptSource | undefined
     switch (e.event) {
       case 'session-start':
@@ -2390,7 +2475,18 @@ export class ObservedSource implements HostSource {
     if (look.reported && (early === undefined || now - early >= REPORT_WAIT_MS)) {
       look.stopWait = { at: now }
       this.holdStop(entry, REPORT_WAIT_MS, () => { this.reportMissed(entry) })
-    } else this.holdStop(entry, ANSWER_GRACE_MS, () => { this.finish(entry) })
+    } else this.holdStop(entry, ANSWER_GRACE_MS, () => { if (entry.agent.engine === 'muse') void this.finishMuse(entry); else this.finish(entry) })
+  }
+
+  /** A Muse Code's held Stop: it came with the answer, and the turn goes on while Muse checks that its task is finished
+   *  ("Double checking"), with no hook at its end. Its log says that end, read each second of the check. */
+  private async finishMuse(entry: Entry): Promise<void> {
+    const held = entry.heldStop
+    const over = await this.deps.museOver?.(entry.agent.sessionId!).catch(() => true) ?? true
+    // A turn event or a removal ended the hold meanwhile.
+    if (entry.heldStop !== held) return
+    if (over) this.finish(entry)
+    else this.holdStop(entry, MUSE_CHECK_MS, () => { void this.finishMuse(entry) })
   }
 
   /** No report came: the plugin was turned off or its hook timed out, so the session's stops wait no longer. */
@@ -2492,7 +2588,14 @@ export class ObservedSource implements HostSource {
   }
 
   /** No longer listed: a Stop it held is told of nothing. */
+  /** The row of [engine]'s [sessionId]: its own, or the one of its process that it joined. */
+  private bySession(engine: string, sessionId: string): Entry | undefined {
+    const id = observedAgentId(engine, sessionId)
+    return this.entries.get(id) ?? this.entries.get(this.joined.get(id) ?? '')
+  }
+
   private remove(entry: Entry): void {
+    for (const [from, to] of this.joined) if (to === entry.agent.id) this.joined.delete(from)
     this.dropStop(entry)
     this.dropRested(entry.agent.id)
     this.clarifyTurns.over(entry.agent.id)
@@ -2521,7 +2624,7 @@ export class ObservedSource implements HostSource {
    * of where a session runs.
    */
   private asked(e: ObservedAsked): void {
-    const entry = this.entries.get(observedAgentId(e.engine, e.sessionId))
+    const entry = this.bySession(e.engine, e.sessionId)
     if (!entry || !this.live(entry)) return
     if (this.codexAskedBefore(entry, e)) return
     // The first question queued keeps its place, as in a pane (#5583): one queued after it in the turn changes nothing,
@@ -2609,7 +2712,7 @@ export class ObservedSource implements HostSource {
     const id = observedAgentId(engine, sessionId)
     // Harness's own session (the voice router's Claude Code runs in the data folder, outside a pane) is never an agent
     // outside it: one first heard of without its folder (a hook cut to its bound) goes once the folder is known.
-    const have = this.entries.get(id)
+    const have = this.bySession(engine, sessionId)
     if (init.cwd && this.deps.excluded.some((dir) => within(dir, init.cwd!))) {
       if (have) {
         this.remove(have)
@@ -2663,7 +2766,9 @@ export class ObservedSource implements HostSource {
 
   private async readAnswer(entry: Entry): Promise<void> {
     const { engine } = entry.agent
-    if (!answerEngine(engine) || !entry.transcriptPath) return
+    if (!answerEngine(engine)) return
+    if (engine === 'muse') entry.transcriptPath ??= await this.deps.museLog?.(entry.agent.sessionId!).catch(() => null) ?? undefined
+    if (!entry.transcriptPath) return
     let text: string | undefined
     try {
       text = await this.deps.lastAnswer(engine, entry.transcriptPath)
@@ -2679,29 +2784,54 @@ export class ObservedSource implements HostSource {
     this.emit()
   }
 
+  /** Lists [sessionId], which its engine just said is open: looked for now, never in a look's answer from before it. */
+  async lookFor(sessionId: string): Promise<void> {
+    const { openSessions } = this.deps
+    // The first may join a look that began before it opened.
+    const owner = await openSessions.owner(sessionId) ?? await openSessions.owner(sessionId)
+    if (!owner || owner.harness) return
+    await this.scanning
+    await this.scanOpen()
+  }
+
+  /** A scan of its own for a process that just started, which one under way, or its answer, may be from before. The starts
+   *  told until it begins share it. */
+  scanAfter(): Promise<void> {
+    this.next ??= (async () => {
+      do {
+        await this.scanning?.catch(() => {})
+      } while (this.scanning)
+      this.next = null
+      this.scanning = this.scanOnce(true).finally(() => { this.scanning = null })
+      await this.scanning
+    })()
+    return this.next
+  }
+
   /** Adds the sessions found open in a terminal or app, idle or in a turn, until their next hook event. One look at a time. */
   scanOpen(): Promise<void> {
     this.scanning ??= this.scanOnce().finally(() => { this.scanning = null })
     return this.scanning
   }
 
-  private async scanOnce(): Promise<void> {
+  private async scanOnce(anew = false): Promise<void> {
     // One fresh look at the machine's processes for every session, each of its reads under a timeout
     // (externals/support.ts): the cached answer is empty before the first look, so the scan a dial's attach runs would
     // find nothing until the next one, 60 s later. Then the rows of only the sessions it found, from their own stores.
-    const owners = await this.deps.openSessions.owners()
+    const { openSessions } = this.deps
+    const owners = await (anew ? openSessions.ownersNow() : openSessions.owners())
     // Before any filter: an owner with no row, or Harness's own, still holds its session.
     this.deps.scanned?.(owners)
     const open = new Map<string, ExternalEngine>()
     for (const [sessionId, owner] of owners) {
-      if (!owner.harness && !this.entries.has(observedAgentId(owner.engine, sessionId))) open.set(sessionId, owner.engine)
+      if (!owner.harness && !this.bySession(owner.engine, sessionId)) open.set(sessionId, owner.engine)
     }
     if (!open.size) return
     const rows = await this.deps.sessionRows.find(open)
     // The sessions this look lists, each read once as it is first listed: a listed session is never looked at again, and
     // its next hook is the next word on where it runs and what it is called. No row, no folder to tell Harness's own from a
     // person's (the voice router's transcript is a program's, in the data folder) or to name it by.
-    const listing = [...open].filter(([sessionId, engine]) => rows.has(sessionId) && !this.entries.has(observedAgentId(engine, sessionId)))
+    const listing = [...open].filter(([sessionId, engine]) => rows.has(sessionId) && !this.bySession(engine, sessionId))
       .slice(0, MAX_SESSIONS)
     // Every read of the look runs before any session of it is listed, and nothing is awaited from the first entry to the
     // emit: the dial reads list() every second and its restore marks an agent restored before reading its recap, so a
@@ -2729,12 +2859,28 @@ export class ObservedSource implements HostSource {
     const now = this.deps.now()
     for (const [sessionId, engine] of listing) {
       // A hook may have told of it while the reads ran: it said more.
-      if (this.entries.has(observedAgentId(engine, sessionId))) continue
+      if (this.bySession(engine, sessionId)) continue
       const row = rows.get(sessionId)!
       const owner = owners.get(sessionId)!
+      // The first conversation of a Muse listed by its process before any prompt: that row, under its id.
+      const unprompted = engine === 'muse'
+        ? [...this.entries.values()].find((old) => old.agent.engine === 'muse' && old.pid === owner.pid && old.agent.sessionId?.startsWith('process:'))
+        : undefined
+      if (unprompted) {
+        this.joined.set(observedAgentId(engine, sessionId), unprompted.agent.id)
+        unprompted.agent.sessionId = sessionId
+        unprompted.transcriptPath = row.transcriptPath ?? undefined
+        if (busy.has(sessionId)) this.setState(unprompted, 'working', now)
+        listed++
+        continue
+      }
       const entry = this.entry(engine, sessionId, now, { cwd: row.cwd, transcriptPath: row.transcriptPath, pid: owner.pid })
       if (!entry) continue
       listed++
+      // A Muse has one conversation at a time: this one replaced the one before in its process (`/clear`, `/resume`).
+      if (engine === 'muse') {
+        for (const old of this.entries.values()) if (old !== entry && old.agent.engine === 'muse' && old.pid === owner.pid) this.remove(old)
+      }
       const record = records.get(sessionId)
       if (record?.name) {
         entry.title = record.name
@@ -2918,20 +3064,20 @@ export class ObservedSource implements HostSource {
     if (paired) this.deps.log(`[observed] herdr · ${paired} paired`)
   }
 
-  /** The Claude Code and Codex sessions in a turn, by session id, read one at a time. One that cannot say counts as busy,
+  /** The Claude Code, Codex and Muse Code sessions in a turn, by session id, read one at a time. One that cannot say counts as busy,
    *  as OpenSessions.busy counts an engine whose store cannot say. */
   private async busyOf(
     listing: readonly [string, ExternalEngine][], owners: ReadonlyMap<string, SessionOwner>,
   ): Promise<ReadonlySet<string>> {
     const busy = new Set<string>()
     for (const [sessionId, engine] of listing) {
-      if (engine !== 'claude' && engine !== 'codex') continue
+      if (engine !== 'claude' && engine !== 'codex' && engine !== 'muse') continue
       if (await this.deps.openSessions.busy(owners.get(sessionId)!).catch(() => true)) busy.add(sessionId)
     }
     return busy
   }
 
-  /** The last answer of each idle Claude Code, Codex or Cursor session, by session id, with the Stop hook's reader, one at
+  /** The last answer of each idle Claude Code, Codex, Cursor or Muse Code session, by session id, with the Stop hook's reader, one at
    *  a time. Harness's own session is not read: it is never listed. A read that fails gives none and logs nothing: its
    *  error can hold a path. */
   private async answersOf(
@@ -3087,7 +3233,15 @@ export class ObservedSource implements HostSource {
       let gone: boolean
       // Its process's end seen in the table: only such an end may be a stop mid-turn.
       let dead = false
-      if (e.endAt !== undefined && now - e.endAt >= END_DELAY_MS) gone = true
+      let over = e.endAt !== undefined && now - e.endAt >= END_DELAY_MS
+      // A Muse goes on past the conversation `/clear` ended, and its next one takes this one's place (scanOnce): with its
+      // process alone it goes.
+      if (over && e.agent.engine === 'muse') {
+        over = false
+        e.endAt = undefined
+        changed = true
+      }
+      if (over) gone = true
       else if (table.size && !table.has(e.pid)) gone = dead = true
       else if (gen) gone = dead = gen !== e.generation
       // No generation to tell a reused pid by: running, and heard from in the last 12 h.
@@ -3218,7 +3372,7 @@ export class ObservedSource implements HostSource {
     const ownerEnds = (e: Entry): boolean => (e.agent.state === 'working' || e.askedTool === QUEUED_ASK)
       && e.heldStop === undefined && !e.subagents.size
     // Each with its latest start as the reads begin: a start heard while they run is the next turn's, left to it.
-    const turns = all.filter((e) => (e.agent.engine === 'codex' || e.agent.engine === 'claude')
+    const turns = all.filter((e) => (e.agent.engine === 'codex' || e.agent.engine === 'claude' || e.agent.engine === 'muse')
       && ownerEnds(e) && at - e.since >= TURN_SETTLE_MS).map((e) => ({ e, begun: e.begun }))
     if (!turns.length) return
     const owners = await this.deps.openSessions.owners()
@@ -3243,7 +3397,7 @@ export class ObservedSource implements HostSource {
       }
       // A failure told already is the last turn's: this one ends as one with none. Only an older Codex, which sends no
       // Stop, is told done here.
-      if (e.agent.engine === 'claude' || e.sentStop) {
+      if (e.agent.engine === 'claude' || e.agent.engine === 'muse' || e.sentStop) {
         // Stopped with Esc: no answer, nothing to tell as done.
         this.setState(e, 'idle', now)
         this.emit()

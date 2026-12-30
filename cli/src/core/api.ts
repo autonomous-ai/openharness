@@ -1720,8 +1720,6 @@ export interface UsageRequest {
   /** A message a person's composer sent (`usageIntent: 'interactive'`), and the agent it is for. */
   interactive?: true
   agentId?: string
-  /** What an `agent_close` asks for, as it said it: a close, a look that ends nothing, or a queued close called off. */
-  mode?: string
 }
 /** What an answer to it said: its error (`true` for one that is not a string), state and agent, as its reply had them. */
 export interface UsageAnswer {
