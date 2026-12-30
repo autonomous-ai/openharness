@@ -4,7 +4,7 @@ import { Book } from '../../shared/book.js'
 import type { ChiefAgent, ChiefClip, ChiefLine, Decision } from '../../types.js'
 import { FakeDevices, FakeReader, folder } from '../testing/fakes.js'
 import { openLine, type Line, type LineOptions } from './line.js'
-import { isPlain, saysNothingYet } from './says.js'
+import { byCode, isPlain, saysNothingYet } from './says.js'
 
 let reader: FakeReader, devices: FakeDevices, line: Line, site: ChiefAgent, docs: ChiefAgent, dir: string, notes: number, open: Decision[], talking: boolean, odds: number | undefined
 /** What the model was given, and what it makes of it. */
@@ -659,7 +659,12 @@ describe('what a message sounds like', () => {
   it.each(['Let me look at the tests first.', "I'll check the oven page.", 'Okay, let me read the plan.', "I'm looking into it.", 'Looking at the menu now…', 'On it.', 'Got it! Let me start by reading the recipe.', 'First, let me see what is there.', 'Để em xem.', 'Đang kiểm tra.', "I'll go through the list and then run it."])('nothing yet: %s', (text) => expect(saysNothingYet(text)).toBe(true))
   it.each(["I'll wait for your word.", "I'll leave it as it is, then.", 'I will print it tomorrow at nine.', 'Done.', 'It works.', 'Let me know which one you want.', 'The door is blue.', 'I checked it: all is well.', 'Looking good: all three are there.', 'Let me look first. The door is broken, by the way.', 'Xong rồi.', 'Which one?'])('something: %s', (text) => expect(saysNothingYet(text)).toBe(false))
   it.each(['It is done.', 'Two of three are there, and the last comes at nine.'])('as it stands: %s', (text) => expect(isPlain(text)).toBe(true))
-  it.each(['Fixed in `src/oven.ts`.', '- one\n- two', '# Done\nIt works.', 'See https://example.com/x', 'Pushed 81fe2c0a.', 'x'.repeat(201)])('for the model: %s', (text) => expect(isPlain(text)).toBe(false))
+  // Where the model gives nothing: whole sentences alone, and none with a hole in it.
+  it.each([
+    ['The head is named, `81fe2c0a`. How far did the run get?', 'How far did the run get?'], ['The oven is fixed in `src/oven.ts`. It heats again. Shall I ship it?', 'It heats again. Shall I ship it?'],
+    ['Only small mends from here on. My three days:', 'Only small mends from here on.'], ['Pushed `81fe2c0a`.', 'Pushed.'], ['It is done. All three are there.', 'It is done. All three are there.'],
+  ])('by code: %s', (text, said) => expect(byCode(text)).toBe(said))
+  it.each(['Fixed in `src/oven.ts`.', '- one\n- two', '# Done\nIt works.', 'See https://example.com/x', 'Pushed 81fe2c0a.', 'x'.repeat(201), 'Only small mends from here on. My three days:'])('for the model: %s', (text) => expect(isPlain(text)).toBe(false))
 })
 
 it('each agent has a voice of its own, the least used first, and keeps it', async () => {
