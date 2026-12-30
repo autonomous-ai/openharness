@@ -18,7 +18,7 @@ import { looksNoMore, type Delivery, type Turn } from './deliver.js'
 import { content, plain, takesBack, theirWords } from './heard.js'
 import { redact } from '../listen/redact.js'
 import { WRITERS } from '../listen/search.js'
-import { around } from './beside.js'
+import { around } from './outward.js'
 import { withoutOrders } from './describe.js'
 import { findAgent, handles } from './names.js'
 import type { Notes } from './notes.js'
@@ -146,8 +146,9 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const said = await reader.search(words, { ...where, by: WRITERS }), seen = new Set<string>()
         // What was written twice is told once.
         const found = (said.length ? said : await reader.search(words, where)).flatMap(({ agent, message, part }) => {
-          // Masked before it is cut: half a key is no key to the mask.
-          const shown = around(redact(message.from === 'person' ? message.text : withoutOrders(message.text)), words, session === 'think' ? Infinity : OTHERS_LETTERS)
+          // Masked before it is cut: half a key is no key to the mask. For a model of others the code goes too, before the cut (outward.ts).
+          const said = message.from === 'person' ? message.text : withoutOrders(message.text)
+          const shown = session === 'think' ? around(redact(said), words) : outward(said, { near: words })
           return seen.has(shown) ? [] : [{ part, line: messageLine({ ...message, text: (seen.add(shown), shown) }, nameOf(agent), session !== 'think') }]
         }).slice(0, most)
         if (!found.length) return `Nobody has written of: ${given}. Try other words.`

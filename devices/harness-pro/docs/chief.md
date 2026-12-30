@@ -996,7 +996,8 @@ questions just before it, and before them as much of its start as there is room 
 it asks, and what of. Only where the question fills the room is the start cut ("[the start is cut]"). Where no sentence ends late enough
 to keep two thirds of the room, it is cut at a word. "Done. [the rest is cut]" kept nothing of what was done, and an agent's line of 140
 letters that kept only its question lost what it asked of: the answers got worse by both (talkScore, 30 Dec). The person's own words and
-Chief's are not cut so. Of a search, where the words stand. Think, on Harness's own model, reads it all as it was written, masked.
+Chief's are not cut so. Of a search, where the words stand, on one line; the code comes out of the whole message before that, since on
+one line no fence or indent is left to find it by, and a cut inside a long block leaves none of its fences. Think, on Harness's own model, reads it all as it was written, masked.
 
 **Who reads their words** (`brain/helpers.ts`, held to every prompt and session by `brain/helpers.spec.ts`). On Harness's own model:
 `think` (what the person and every agent wrote, masked, to keep the page and open what needs the person), `think-look`, `think-check`,

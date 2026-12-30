@@ -65,15 +65,20 @@ it('gives a model of others no key, no code, the first words of a command and a 
   // Each key on a line of its own: a SendGrid key's id, which is no secret, stays, and shares letters with others.
   const written = KEYS.map(([name, key]) => ({ name, key, n: reader.write(site, 'agent', `The cart is set with ${key} now.`).n }))
   reader.write(site, 'other', `The cart needs this:\n\`\`\`sh\nexport CART_TOKEN=${KEYS[0]![1]}\n\`\`\``)
+  reader.write(site, 'agent', `The cart setup:\n\`\`\`sh\n${Array.from({ length: 80 }, (_, i) => `echo "setup step ${i}" && make cart-${i}`).join('\n')}\n\`\`\`\nDone.`)
   reader.write(site, 'tool', `Bash: CART_KEY=${KEYS[1]![1]} npm test -- cart ${'--seed 19 '.repeat(30)}`)
   reader.write(site, 'agent', `The cart total:\n    const total = items.reduce((a, b) => a + b, 0);\n    return total;\n${'The cart now keeps what was put in it. '.repeat(20)}Shall I ship the cart?`)
-  tools.looks(2)
+  tools.looks(4)
   for (const session of ['talk', 'ideas'] as const) {
     const read = (await use(session, 'read_agent', { agent: 'Site', limit: 60 })).text, found = (await use(session, 'search', { words: 'cart' })).text
-    for (const text of [read, found]) {
+    // Words that only the messages with code have, so that a search finds them each time: their code is not in what is found.
+    const needs = (await use(session, 'search', { words: 'needs' })).text, steps = (await use(session, 'search', { words: 'setup step' })).text
+    expect(needs).toContain(`The cart needs this: ${CODE_LEFT_OUT}`)
+    expect(steps).toContain('The cart setup')
+    for (const text of [read, found, needs, steps]) {
       expect(written.filter(({ key, n }) => text.split('\n').find((line) => line.startsWith(`#${n} `))?.includes(key.slice(-12))).map(({ name }) => name)).toEqual([])
       expect(text).not.toContain(KEYS[0]![1].slice(-12))
-      expect(text).not.toMatch(/reduce|CART_TOKEN/)
+      expect(text).not.toMatch(/reduce|CART_TOKEN|echo|make cart/)
       for (const one of text.split(/\n(?=#\d)/)) expect(one.length).toBeLessThan(OTHERS_LETTERS + 40)
     }
     expect(read).toContain('Shall I ship the cart?')

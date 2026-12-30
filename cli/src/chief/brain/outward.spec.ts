@@ -53,6 +53,15 @@ describe('what goes to a model of others', () => {
     expect(said.length).toBeLessThanOrEqual(100)
   })
 
+  // A search shows where the words stand, on one line: the code goes out of the whole message before that, or no fence is left to find (part 14, 9).
+  it('of where words stand in a message has no code, whether the words are beside a block or inside a long one', () => {
+    const beside = outward('The cart needs this:\n```sh\nexport CART_TOKEN=1\n```\nThen it runs.', { near: 'needs' })
+    expect(beside).toBe(`The cart needs this: ${CODE_LEFT_OUT} Then it runs.`)
+    const long = `Set up the cart:\n\`\`\`sh\n${Array.from({ length: 80 }, (_, i) => `echo "cart step ${i}" && make cart-${i}`).join('\n')}\n\`\`\`\nThe cart is set up.`
+    for (const near of ['cart', 'cart step 60', 'set up']) expect(outward(long, { near })).not.toMatch(/echo|make cart/)
+    expect(outward(long, { near: 'cart' }).length).toBeLessThanOrEqual(OTHERS_LETTERS)
+  })
+
   it('leaves a short one as it is, and cuts at a word where no sentence ends', () => {
     expect(outward('Done.')).toBe('Done.')
     const said = outward('word '.repeat(200).trim(), { most: 60 })

@@ -4,6 +4,7 @@
  * not know a key's form. What is cut is said to be cut, so that the model does not tell half a thing as the whole of it.
  */
 import { redact } from '../listen/redact.js'
+import { nearest } from '../listen/search.js'
 
 /** A message, as a model of others reads it: about five sentences. */
 export const OTHERS_LETTERS = 500
@@ -77,8 +78,24 @@ function cut(text: string, most: number, asks: boolean): string {
   return room >= START_LEAST ? `${head(text.slice(0, at).trim(), room)} ${CUT_MIDDLE} ${question}` : `${CUT_START} ${tail(text, most - CUT_START.length - 1)}`
 }
 
-/** [text] as a model of others may be given it. [asks]: an agent's words that ask something, whose newest part is never cut. */
-export function outward(text: string, { most = OTHERS_LETTERS, asks = false, flat = false }: { most?: number; asks?: boolean; /** On one line. */ flat?: boolean } = {}): string {
+/** What it came to stands at the top of an answer, and the words that they ask with may be a page below. */
+const BEGINS = 240
+/** How [text] begins, and where [words] stand nearest to one another in it, with what is around them. Not where one of them first comes
+ *  up: a long report names the project at its top and its numbers a page below. Past [most] letters, where they stand alone. */
+export function around(text: string, words: string, most = Infinity): string {
+  const flat = text.replace(/\s+/g, ' ').trim(), { from, to } = nearest(flat.toLowerCase(), words.toLowerCase().split(/\s+/).filter(Boolean))
+  const at = Math.max(0, from - 120), end = Math.min(flat.length, Math.max(at + 320, Math.min(to, at + 420) + 80))
+  const shown = `${at > BEGINS ? `${flat.slice(0, BEGINS)} … ${flat.slice(at, end)}` : flat.slice(0, end)}${flat.length > end ? '…' : ''}`
+  if (shown.length <= most) return shown
+  const part = flat.slice(at, Math.min(end, at + most - 4))
+  return `${at ? '… ' : ''}${part}${at + part.length < flat.length ? '…' : ''}`
+}
+
+/** [text] as a model of others may be given it. [asks]: an agent's words that ask something, whose newest part is never cut. [near]: the
+ *  words a search found it by, shown on one line where they stand (around). Masked, then the code out of the whole message, and only then
+ *  flattened and cut: on one line no fence or indent is left to find code by, and a cut inside a block leaves no fence of it. */
+export function outward(text: string, { most = OTHERS_LETTERS, asks = false, flat = false, near }: { most?: number; asks?: boolean; /** On one line. */ flat?: boolean; near?: string } = {}): string {
   const kept = withoutCode(redact(text)).trim()
+  if (near !== undefined) return around(kept, near, most)
   return cut(flat ? kept.replace(/\s+/g, ' ') : kept, most, asks)
 }
