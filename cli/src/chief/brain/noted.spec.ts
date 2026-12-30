@@ -6,9 +6,11 @@ import { asksForIt } from './heard.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, readsSent } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string
+/** What sounds as if something went: a yes before it is taken off first. */
+let claimed: string | undefined
 let voices: number, mind: () => string | Promise<string>, odds: number | undefined
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const say = async (text: string): Promise<string> => {
@@ -19,14 +21,14 @@ const say = async (text: string): Promise<string> => {
 }
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 30, 12, 0) })
-  dir = folder(); reader = new FakeReader(); devices = new FakeDevices(); voices = 0; odds = undefined
+  dir = folder(); reader = new FakeReader(); devices = new FakeDevices(); voices = 0; odds = undefined; claimed = undefined
   reader.add('Docs'); reader.add('Site')
   mind = () => '<say></say>'
   const book = new Book(dir), notes = await openNotes({ book, log: () => {} })
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   talk = openTalk({
     book, reader, decisions, notes, devices, log: () => {}, whom: async () => odds, delivery: openDelivery({ reader, decisions, devices }),
-    session: { ask: async () => { const text = await mind(); return { text, tokens: 1, run: { out: text, ms: 1 } } }, close: async () => {} },
+    session: { ask: async () => { const text = await mind(); return { text, tokens: 1, run: { out: text, ms: 1 } } }, close: async () => {} }, claims: readsSent((one) => claimed?.toLowerCase().endsWith(one.toLowerCase()) === true),
   })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
@@ -81,4 +83,17 @@ describe('what asks for something, and what only tells', () => {
     'Mở trang của Muối đi.', 'Làm cái đèn đi.', 'Xem giúp cái đèn với.', 'Gửi nó đi.', 'Đọc lại đi.', 'Cái đèn ok rồi.', 'Anh đồng ý cái đèn.', 'Ừ cái đèn đó làm đi.', 'Anh muốn nghe cái đó.', 'Để anh nghe cái đó.'])('"%s" asks', (words) => { expect(asksForIt(words)).toBe(true) })
   it.each(['Okay, that makes sense.', 'Okay, good.', 'Okay, I see.', 'Oh, okay.', "That's okay.", "It's okay.", 'That is fine.', 'Lunch was okay.', 'Everything is okay here.', 'Open plan offices are loud.', 'Set two was better.', 'She gave me the keys.', 'My sister called me this morning.', 'I will do it myself.', 'Good night.', 'Thanks, that helps.',
     'Ok em.', 'Ok rồi.', 'Ok ngon.', 'Dạ ok.', 'Vậy ok rồi.', 'Thời tiết hôm nay ok ghê.', 'Để anh tính.', 'Để anh tính nhé.', 'Mẹ cho anh xem hình rồi.', 'Làm xong hết rồi.', 'Chạy êm ghê.', 'Mở hàng đông lắm.', 'Coi phim hay lắm.', 'Nói chuyện với nó vui lắm.', 'Chốt được căn nhà rồi, mừng ghê.', 'Anh thấy ok.'])('"%s" tells', (words) => { expect(asksForIt(words)).toBe(false) })
+})
+
+// Nothing waits and nothing was asked: whatever the model says of it, nothing went, and they are asked who is to hear what.
+describe.each([
+  ['en', 'Yes, do that.', 'Who should I tell, and what should I say?', ["Done, I've passed that on.", "Done, I've told them to go ahead.", "Done \u2014 I've told Docs.", 'Yep, they know.', 'Got it, letting Docs know now.', "That is a good plan, and I've told Docs."]],
+  ['vi', 'Ừ, làm vậy đi.', 'Nhắn cho ai, và nhắn gì?', ['Xong, em đã báo bên đó.', 'Rồi, em chuyển lời rồi.', 'Chuyển lời rồi nhé.', 'Vậy để tôi nhắn cho họ làm.', 'Đã nhận, để tôi chuyển lời cho agent đó.', 'Dạ, bên đó biết rồi.', 'Kế hoạch hay đó, và em đã nhắn Docs.']],
+] as const)('a yes to nothing, and a model that says it passed something on (%s)', (_, yes, asks, claims) => {
+  it.each(claims)('"%s"', async (claim) => {
+    mind = () => `<say>${claim}</say>`; claimed = claim
+    expect(await say(yes)).toBe(asks)
+    await say(yes)
+    expect(devices.sends).toEqual([])
+  })
 })

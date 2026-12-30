@@ -945,7 +945,7 @@ describe('a decision', () => {
   })
 
   it('asks the model again when it did nothing with an answer or an order, and then says only a question', async () => {
-    sounds = () => true
+    sounds = (one) => !one.endsWith('?')
     const said = ["I'm sending PM the go-ahead.", 'Which one do you mean, Site or Docs?']
     mind = () => said.shift()!
     expect(await say('tell them to go')).toMatchObject({ text: 'Which one do you mean, Site or Docs?' })

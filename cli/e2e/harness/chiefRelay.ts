@@ -118,7 +118,7 @@ export class ChiefRelay {
   claims: (sentence: string, said: string) => boolean = (sentence) => /^(?:sent|done|on it|i(?:['’]ve| have)? (?:told|asked|sent|passed)|i['’]ll (?:tell|ask|let)|đã (?:gửi|nhắn|hỏi|báo))(?!\p{L})/iu.test(sentence)
   adds: (message: string, said: string) => boolean = () => false
   /** How likely it is that they were through with what they had said until a pause (brain/through.ts), and how long that takes to tell. Unset: they were. */
-  throughs: (said: string, /** Seconds. */ silent: number) => number | { status: number } = () => 1
+  throughs: (said: string, /** Seconds. */ silent: number) => number | { through: number; telling: number } | { status: number } = () => 1
   throughMs = 0
   /** The words it was asked that of. */
   readonly judged: string[] = []
@@ -253,7 +253,11 @@ export class ChiefRelay {
   private through(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, said = /The person, since they began: "([^]*)"\s*(?:They have been silent for [^"]*)?$/.exec(messages.at(-1)!.content)?.[1] ?? ''
     const silent = Number(/They have been silent for ([\d.]+) seconds/.exec(messages.at(-1)!.content)?.[1] ?? 0.5)
-    setTimeout(() => { this.word(['through', 'on'], this.throughs(said, silent), res) }, this.throughMs)
+    setTimeout(() => {
+      const is = this.throughs(said, silent)
+      if (typeof is === 'object' && 'telling' in is) this.words({ through: is.through, telling: is.telling, on: 1 - is.through - is.telling }, res)
+      else this.word(['through', 'on'], is, res)
+    }, this.throughMs)
   }
   private propose(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
@@ -280,7 +284,12 @@ export class ChiefRelay {
   /** One word of the model's, the first of [either] with the likelihood [is]. */
   private word(either: readonly [string, string], is: number | { status: number }, res: ServerResponse): void {
     if (typeof is === 'object') { res.writeHead(is.status, { 'content-type': 'application/json' }).end('{}'); return }
-    const top = ([[either[0], is], [either[1], 1 - is]] as const).map(([token, of]) => ({ token, logprob: Math.log(Math.max(Number(of), 1e-6)) })).sort((a, b) => b.logprob - a.logprob)
+    this.words({ [either[0]]: is, [either[1]]: 1 - is }, res)
+  }
+
+  /** One of these words, and how likely each was. */
+  private words(chances: Record<string, number>, res: ServerResponse): void {
+    const top = Object.entries(chances).map(([token, of]) => ({ token, logprob: Math.log(Math.max(of, 1e-6)) })).sort((a, b) => b.logprob - a.logprob)
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: top[0]!.token }, logprobs: { content: [{ ...top[0], top_logprobs: top }] } }] }))
   }
 

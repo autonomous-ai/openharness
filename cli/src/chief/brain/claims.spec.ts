@@ -134,6 +134,13 @@ describe('what it says went, and did not', () => {
     expect(devices.made.at(-1) ?? '').toBe('')
     expect(said).not.toMatch(/Đã hỏi|asked|flies/)
   })
+  it('nor in front of a question, and one that only asks is not read', async () => {
+    const read: string[] = [], { length } = devices.sends
+    reads = async (one) => { read.push(one); return !one.startsWith("I've told") }
+    mind = [says("I've told Kite, anything else?"), says('Who should hear it?')]
+    expect(await say('How is the gate?')).toBe('Who should hear it?')
+    expect([read, devices.sends.length - length]).toEqual([["I've told Kite, anything else?"], 0])
+  })
   it('nor where something went to somebody else before', async () => {
     mind = [tells('Site', 'Stop.')]
     await say('Tell Site to stop.')

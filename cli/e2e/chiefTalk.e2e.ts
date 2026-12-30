@@ -902,7 +902,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(it.pro.waiting).toBe(1)
   })
 
-  story('Chief asks something after a tap, and listens to what they say to that', async (it) => {
+  story('Chief asks something after a tap, and listens to what they say to that', async (it, mind) => {
+    mind.hears.push({ when: /^Tell it /, answer: ['Which one is that for?'] })
     const site = await it.agent('site')
     await it.plug()
     it.pro.touch()

@@ -12,8 +12,10 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk
 /** What was asked, and how each is answered: when the spec says so. */
-let asked: Array<Paused & { signal: AbortSignal; is: (chance: number | undefined) => void; fails: () => void }>
+let asked: Array<Paused & { signal: AbortSignal; is: (through: number | undefined, telling?: number) => void; fails: () => void }>
 let isOut: boolean, answers: number
+/** By so much the clock of the talk is ahead. */
+let later: number
 /** Who an aside is taken for, and what was asked of each. */
 let odds: number | undefined, asides: HeardThere[]
 /** What the model was given each time. */
@@ -29,14 +31,14 @@ beforeEach(async () => {
   asides = []
   odds = undefined
   isOut = false
-  answers = 0
+  answers = later = 0
   heard = []
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   talk = openTalk({
-    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, log: () => {}, isOut: () => isOut,
+    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, log: () => {}, isOut: () => isOut, now: () => Date.now() + later,
     session: { ask: async (text) => { answers++; heard.push(text); return { text: '<say>It is live.</say>', tokens: 1, run: { out: '<say>It is live.</say>', ms: 1 } } }, close: async () => {} },
     aside: async (one) => { asides.push(one); return odds },
-    through: ({ said, silentMs, talk: before }, signal) => new Promise((is, failed) => { asked.push({ said, silentMs, talk: before, signal, is, fails: () => failed(new Error('no answer')) }) }),
+    through: ({ said, silentMs, talk: before }, signal) => new Promise((is, failed) => { asked.push({ said, silentMs, talk: before, signal, is: (through, telling = 0) => is(through === undefined ? undefined : { through, telling }), fails: () => failed(new Error('no answer')) }) }),
   })
 })
 afterEach(async () => { vi.useRealTimers(); await talk.close(); decisions.stop() })
@@ -240,13 +242,63 @@ describe('it is read again as the silence grows', () => {
   })
 })
 
+// Whoever told a longer thing and thought for a second or two behind a whole sentence was spoken over (2026-12-31).
+describe('who only tells something', () => {
+  const at = async (ms: number): Promise<void> => { await vi.advanceTimersByTimeAsync(ms) }
+  const tells = async (text = 'The menu is too long.'): Promise<void> => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    talk.line({ perhaps: { id: 'v1', text, silentMs: 500 } })
+    asked.at(-1)!.is(0.03, 0.95)
+    await at(0)
+  }
+  it('is waited for as in the middle until five seconds, is through then, and is read no more', async () => {
+    await tells()
+    for (const ms of [1_000, 1_500, 2_000]) { await at(ms); asked.at(-1)!.is(0.03, 0.95); await at(0) }
+    await at(30_000)
+    expect(asked.map(({ silentMs }) => silentMs)).toEqual([500, 1_500, 3_000, 5_000])
+    expect(devices.read.map(([, chance]) => Math.round(chance * 100) / 100)).toEqual([0.03, 0.03, 0.03, 0.98])
+  })
+  it.each([[0.3, 0.6, false], [0.1, 0.1, true]])('through %s, telling %s: half is %s', async (through, telling, isHalf) => {
+    const pause = openPause(async () => ({ through, telling }), devices)
+    pause.at('v1', { said: 'The menu is too long', talk: { past: [] } })
+    await settle()
+    expect(pause.isHalf('The menu is too long.')).toBe(isHalf)
+    pause.over()
+  })
+  it('and taps two seconds later is answered, and not asked for the rest', async () => {
+    talk.line({ touch: 'talk' })
+    await tells()
+    await at(1_500)
+    // By the clock as well: who shuts it within a second of opening it wanted nothing.
+    vi.useRealTimers()
+    later = 2_000
+    talk.line({ touch: 'shut' })
+    talk.line({ heard: { id: 'v1', text: 'The menu is too long.' } })
+    expect(await devices.says()).toMatchObject({ text: 'It is live.' })
+  })
+  it('and says after three and a half seconds what they want is heard as one, with nothing said in between', async () => {
+    await tells()
+    await at(3_000)
+    talk.line({ speaking: true })
+    const both = 'The menu is too long. Tell the kitchen to cut it.'
+    talk.line({ perhaps: { id: 'v2', text: both, silentMs: 500 } })
+    asked.at(-1)!.is(0.95, 0.03)
+    await at(0)
+    vi.useRealTimers()
+    expect([devices.clips, devices.read.at(-1)]).toEqual([[], ['v2', 0.95]])
+    talk.line({ heard: { id: 'v2', text: both } })
+    await devices.says()
+    expect(heard.at(-1)).toContain(both)
+  })
+})
+
 // At half a second one whole sentence in ten reads as half, and "Did Site stop" was met with "Did Site stop… what?" (2026-12-31).
 describe('whether it was half goes by the longest silence of up to five seconds that was read', () => {
   const SAID = 'did Site stop', TALK = { past: [] }
   /** What it was read as, by the silence, in the order in which that came. */
   const read = async (...came: Array<[ms: number, chance: number]>) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
-    const is = new Map<number, (chance: number) => void>(), pause = openPause(({ silentMs }) => new Promise((done) => { is.set(silentMs, done) }), devices, async () => undefined)
+    const is = new Map<number, (chance: number) => void>(), pause = openPause(({ silentMs }) => new Promise((done) => { is.set(silentMs, (through) => done({ through, telling: 0 })) }), devices, async () => undefined)
     pause.at('v1', { said: SAID, talk: TALK }, 500)
     for (const [ms, chance] of came) {
       for (let i = 0; i < 24 && !is.has(ms); i++) await vi.advanceTimersByTimeAsync(500)
