@@ -32,6 +32,13 @@ export async function toWhom(asked: Overheard, access: LookAccess, signal: Abort
   return await oddsOf({ system: prompt('whom'), text, access, of: 'chief', against: 'room', timeoutMs: WHOM_MS, signal }).catch(() => undefined)
 }
 
+/** The same on a line of LIVE, between them and the agent they pressed: the log of the odds that it was for that one. Asked in words of its own, as what a person tells
+ *  an agent is mostly about something new: of 60 real follow-ups the talk's question lost 6 in a quiet room and 23 in a loud one, this one 2 and 3 (2026-12-30). */
+export async function onLine({ heard, before }: Overheard, access: LookAccess, signal: AbortSignal): Promise<number | undefined> {
+  const last = before ? `The agent said last, ${Math.round(before.ago / 1000)} seconds ago: "${before.text}"` : 'The agent has not answered yet.'
+  return await oddsOf({ system: prompt('line-whom'), text: `${last}\n\nHeard now: "${heard}"`, access, of: 'agent', against: 'room', timeoutMs: WHOM_MS, signal }).catch(() => undefined)
+}
+
 /** Where nobody else was heard, words are for Chief unless the model is this sure that they are not: at home none of theirs may get silence. */
 const QUIET = 2
 /** Less by this with each sentence of the room's, down to [LEAST]. Once three had been heard within five minutes, 40 of the next 41 were. */

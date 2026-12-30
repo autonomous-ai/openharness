@@ -63,7 +63,8 @@ export interface ChiefLineDeps {
 export interface ChiefLine {
   /** Words may follow in some seconds: the line to each computer is opened, and its agents are asked for. */
   warm(): void
-  say(machineId: string, agentId: string, words: string): Promise<Sent>
+  /** [rests]: only to one that rests with an empty box (chiefSend.ts). */
+  say(machineId: string, agentId: string, words: string, rests?: true): Promise<Sent>
   /** Undefined when that question is open no more: nothing was typed. */
   answer(machineId: string, agentId: string, answer: QuestionAnswer): Promise<Sent | undefined>
   /** What that agent does now, and what it was asked since then. Undefined while its computer cannot be asked. */
@@ -149,8 +150,8 @@ export function createChiefLine(deps: ChiefLineDeps): ChiefLine {
         one.line.then((line) => line.isOld ? line.list() : undefined).catch(() => drop(machineId, one))
       }
     },
-    say: (machineId, agentId, words) => on(machineId, (line, typing) => say(line, agentId, words, {
-      typing, waits: () => no(deps.permission(agentId) ? REASONS.permission : REASONS.question), log: deps.log,
+    say: (machineId, agentId, words, rests) => on(machineId, (line, typing) => say(line, agentId, words, {
+      typing, waits: () => no(deps.permission(agentId) ? REASONS.permission : REASONS.question), log: deps.log, ...(rests && { rests }),
     })),
     answer: (machineId, agentId, answer) => on(machineId, async (line, typing): Promise<Sent | undefined> => {
       typing()
@@ -248,10 +249,10 @@ async function opened(opening: Promise<Daemon>): Promise<Line> {
   } finally { clearTimeout(timer) }
 }
 
-interface Saying { typing(): void; waits(): Sent; log(line: string): void }
+interface Saying { typing(): void; waits(): Sent; log(line: string): void; rests?: true }
 
 /** Throws when the line does. */
-async function say(line: Line, agentId: string, words: string, { typing, waits, log }: Saying): Promise<Sent> {
+async function say(line: Line, agentId: string, words: string, { typing, waits, log, rests }: Saying): Promise<Sent> {
   const began = performance.now()
   const look = (row: Row) => row.location === 'cloud' ? undefined : Promise.all([screenOf(line, row), asksOf(line, agentId)])
 
@@ -265,12 +266,15 @@ async function say(line: Line, agentId: string, words: string, { typing, waits, 
     seen = await look(row)
   }
   if (!seen) {
+    // It has no screen that says so.
+    if (rests) return no(REASONS.busy)
     typing()
     const answer = await line.ask('cloud_send', { agentId, text: words }, 60_000)
     return typeof answer.error === 'string' ? no(text(answer.detail) || REASONS.refused) : { ok: true, held: false }
   }
   const known = row, [shows, before] = seen
   if (row.status === 'offline') return no(REASONS.stopped)
+  if (rests && shows !== 'idle') return no(REASONS.busy)
   if (shows === 'needs_input') return waits()
   if (shows === 'draft') return no(REASONS.draft)
 

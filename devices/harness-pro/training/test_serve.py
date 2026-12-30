@@ -184,7 +184,69 @@ class Serving(unittest.TestCase):
         with open(self.people / "kim" / "runs.jsonl", "a") as runs:
             for run in ({"at": "2026-12-28T03:00:00Z", "answered": 400, "newest": "n", "held": 160, "right": {"trained": 130, RECALLED: 120}, "used": "trained"}, {"at": "2026-12-29T03:00:00Z", "did": "nothing changed, out of time", "used": "trained"}):
                 runs.write(json.dumps(run) + "\n")
-        self.assertEqual(self.state(kim), {"ready": True, "learning": False, "at": "2026-12-29T03:00:00Z", "calls": 400, "newest": "n", "right": 130, "of": 160, "recalled": 120, "alone": None})
+        self.assertEqual(self.state(kim), {"ready": True, "learning": False, "at": "2026-12-29T03:00:00Z", "calls": 400, "newest": "n", "right": 130, "of": 160, "recalled": 120, "alone": None, "failed": True})
+
+    def test_a_night_that_leaves_no_line_says_when_too(self):
+        """Without one Chief sent all of it again as soon as it was over: nothing said that there had been a night."""
+        lee = secrets.token_urlsafe(32)
+        self.teach(lee, calls(3, question="break"))
+        state = self.learned(lee)
+        self.assertEqual((state["calls"], state["newest"], state["failed"], "at" in state), (0, None, True, True))
+
+    def test_one_error_does_not_end_the_learning_of_all(self):
+        lee, broken = secrets.token_urlsafe(32), self.person("broken")
+        folder = next(one for one in self.people.iterdir() if one.name == "broken")
+        # What is not to be moved: a folder stands where it goes.
+        (folder / "now.json").mkdir()
+        (folder / "now.json" / "in it").touch()
+        (folder / "sent.json").write_text("{}")
+        self.learner.due.set()
+        time.sleep(0.1)
+        self.teach(lee)
+        self.assertTrue(self.learned(lee)["ready"])
+
+    def test_an_adapter_that_could_not_be_read_in_is_read_in_later(self):
+        class Card:
+            """What peft does with names, and no more."""
+            def __init__(self):
+                self.peft_config, self.is_full = {}, False
+            @classmethod
+            def from_pretrained(cls, model, adapter, adapter_name):
+                card = cls()
+                card.peft_config[adapter_name] = adapter
+                return card
+            def eval(self):
+                return self
+            def delete_adapter(self, name):
+                if name not in self.peft_config:
+                    raise ValueError(f"Adapter {name} does not exist")
+                del self.peft_config[name]
+            def load_adapter(self, adapter, adapter_name):
+                if adapter_name in self.peft_config:
+                    raise ValueError("it is there already")
+                if self.is_full == "at once":
+                    raise MemoryError
+                self.peft_config[adapter_name] = adapter
+                if self.is_full:
+                    raise MemoryError
+            def set_adapter(self, name):
+                self.used = self.peft_config[name]
+
+        loaded = []
+        model = mock.Mock(BASE="b", load=lambda base: (None, None), as_text=lambda *_: "", chances=lambda card, *_: loaded.append(card) or card.used)
+        with mock.patch.dict("sys.modules", {"model": model, "peft": mock.Mock(PeftModel=Card)}):
+            read = serve.on_the_card()
+        adapters = [self.root / "lee" / f"adapter-{n}" for n in range(4)]
+        for adapter in adapters:
+            adapter.mkdir(parents=True)
+            (adapter / "trained.json").write_text('{"base": "b"}')
+        self.assertEqual(read(adapters[0], [ASKED]), adapters[0])
+        for new, how in ((adapters[1], "at once"), (adapters[2], "in the middle")):
+            loaded[0].is_full = how
+            with self.assertRaises(MemoryError):
+                read(new, [ASKED])
+            loaded[0].is_full = False
+            self.assertEqual(read(new, [ASKED]), new)
 
     def test_what_is_no_call_teaches_nothing(self):
         lee = secrets.token_urlsafe(32)

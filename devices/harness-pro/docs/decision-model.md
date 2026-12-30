@@ -45,6 +45,9 @@ All of these, else it is brought as in Advice. Code holds them, right before the
 Never while they talk with Chief, and only by the computer that thinks (`decide/auto.ts`). In the seconds that one is weighed it waits for nobody, so the
 light does not go on for what Chief takes. One whose agent does not take it is theirs, and is not sent again by itself.
 
+It goes to an agent in Harness that rests with an empty box, or not at all: held for later it came right behind what the person had typed there themselves.
+Where it does not go, the decision is brought to them.
+
 The agent gets the option in full, whose answer it is and who gave it: "Topics. My answer to "Topics, or dates?", given for me by Chief." So no reader of
 old sessions takes it for the person's own words (`listen/authors.ts`).
 
@@ -77,7 +80,8 @@ what they answer each day  --------------------------------------> guessed befor
 3. **When.** It begins with Chief, by itself, the newest first over all their computers (`decide/past.ts`), and stops at 1,000 decisions or 10,000
    answers. It begins where Chief's own record of them does, as it saw what they decided since. Claude Code deletes a session after 30 days, so of
    somebody new there is a month of it, and all of Codex. Four at once while nobody talks and the model is as quick as ever, none while it is slow. A restart goes on where it was, and so does another
-   computer that takes the thinking over. A computer that is off is waited for, a week at most.
+   computer that takes the thinking over. A computer that is off, or that has no page to give, is waited for, a week at most, and
+   holds up none of the others.
 4. **Train** (`decide/trainer.ts` says when, `training/` does it). First with 300 decisions, or with 100 where there are no more to be had; again with
    half as many more; then every night, at three, with 20 new ones or more. The newest two fifths judge it: used where it had more of them right than
    recalling, and than what needs no model. The one that is used is then trained on all of them, as what it knows goes stale: of one person's clearest
@@ -113,7 +117,7 @@ relay key as `xi-api-key`, or `own.url` in the key file.
 | | |
 |---|---|
 | `PUT /v1/calls` | `{"zone":"Europe/Paris","calls":[…]}`: every line of their decisions, whole each time, 10 MB at most, only the fields that `training/dataset.py` names, and `final` where something in it cannot be taken back. 202 with the state, and it learns; the same again changes nothing. 400 no calls or no such zone, 401 no such key, 507 no room for one more person. |
-| `GET /v1/state` | `{"ready":true,"learning":false,"at":"…","calls":1000,"newest":"…","right":331,"of":400,"recalled":318,"alone":{"sure":0.66,"share":0.44,"right":0.91}}`: `at` when it last learned, from how many `calls`, the `newest` of them made then; `alone` is the bar for Auto, null where there is none. |
+| `GET /v1/state` | `{"ready":true,"learning":false,"at":"…","calls":1000,"newest":"…","right":331,"of":400,"recalled":318,"alone":{"sure":0.66,"share":0.44,"right":0.91}}`, with `"failed":true` where the last night learned nothing: it is tried again the next night, not before. `at` when it last learned, from how many `calls`, the `newest` of them made then; `alone` is the bar for Auto, null where there is none. |
 | `POST /v1/chat/completions` | one letter with its chances, and `alone`: the bar's `sure`, or null. 404 where there is none in use. |
 
 One learns at a time, on the second card where there is one; the first one answers meanwhile. Their decisions are gone from there as the learning ends;

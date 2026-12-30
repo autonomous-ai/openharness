@@ -4,6 +4,7 @@ import { Book } from '../../shared/book.js'
 import type { ChiefAgent, ChiefClip, ChiefLine, Decision } from '../../types.js'
 import { FakeDevices, FakeReader, folder } from '../testing/fakes.js'
 import { openLine, type Line, type LineOptions } from './line.js'
+import { isPlain, saysNothingYet } from './says.js'
 
 let reader: FakeReader, devices: FakeDevices, line: Line, site: ChiefAgent, docs: ChiefAgent, dir: string, notes: number, open: Decision[], talking: boolean, odds: number | undefined
 /** What the model was given, and what it makes of it. */
@@ -58,6 +59,59 @@ describe('what they say', () => {
     odds = 3
     await says(site, 'And make the button larger.')
     expect(devices.sends).toHaveLength(2)
+  })
+  describe('are held against the room after the first', () => {
+    const loudly = async (agent: ChiefAgent, text: string, loud: number): Promise<void> => { await take({ heard: { id: `v${++notes}`, text, to: agent.id, loud } }) }
+    const sent = (): string[] => devices.sends.map((one) => one.text)
+    it('and a loud office never costs them more than a quiet room would', async () => {
+      await press(site)
+      await says(site, 'How is the door?')
+      odds = -5
+      for (const words of ['Lunch?', 'Did you see the match?', 'My train leaves at nine.', 'Close that door, please.']) await says(site, words)
+      expect(devices.missed).toBe(4)
+      // The model is hardly sure of this one, and with so much of the room before it it would have been lost in a talk with Chief.
+      odds = 0.3
+      await says(site, 'And what about the handle?')
+      expect(sent()).toEqual(['How is the door?', 'And what about the handle?'])
+    })
+    it('how loud they are is known by their first words after a press, on any line', async () => {
+      await press(docs); await loudly(docs, 'How is the page?', -20)
+      await press(site); await loudly(site, 'How is the door?', -21)
+      await press(docs); await loudly(docs, 'Go on.', -19)
+      odds = -1.5
+      // As near as they are it goes, and from the next desk it does not.
+      await loudly(docs, 'And the preface too.', -20)
+      await loudly(docs, 'And the preface too, please.', -45)
+      expect(sent().slice(3)).toEqual(['And the preface too.'])
+    })
+    it('the same words again are theirs', async () => {
+      await press(site)
+      await says(site, 'How is the door?')
+      odds = -5
+      await says(site, 'Paint it on Friday.')
+      expect(sent()).toHaveLength(1)
+      await pass(8_000)
+      await says(site, 'Paint it on Friday!')
+      expect(sent()).toEqual(['How is the door?', 'Paint it on Friday!'])
+      await says(site, 'Are you hungry?')
+      await pass(21_000)
+      await says(site, 'Are you hungry?')
+      expect(sent()).toHaveLength(2)
+    })
+    it.each([['Shall I print it?', 'Yes.'], ['Shall I print it?', 'No.'], ['Blue, or green?', 'Green.'], ['Blue, or green?', 'The blue one.'], ['Mở luôn không?', 'Ừ.']])('nor is an answer to what it has just asked doubted: "%s" "%s"', async (asks, words) => {
+      const first = words === 'Ừ.' ? 'Sao rồi em?' : 'How is it?'
+      await press(site)
+      await says(site, first)
+      has(site, first)
+      await writesTo(site, asks)
+      await heard()
+      odds = -6
+      await says(site, words)
+      expect(sent()).toEqual([first, words])
+      // What is no answer to that is judged all the same.
+      await says(site, 'Did the bank call back?')
+      expect(sent()).toHaveLength(2)
+    })
   })
   it('nothing heard sends nothing', async () => {
     await press(site)
@@ -135,6 +189,15 @@ describe('its answer', () => {
     has(site, 'How is the lamp?')
     await writesTo(site, 'The lamp hangs.')
     expect(last()).toMatchObject({ text: 'The lamp hangs.', to: site.id })
+  })
+  it('to what they had typed before is heard as well, where they are on its line as it comes', async () => {
+    reader.write(site, 'person', 'Paint the door.', { state: 'working' })
+    await press(site)
+    await take({ nothing: true, to: site.id })
+    await heard()
+    reader.write(site, 'agent', 'The door is painted.', { state: 'idle' })
+    await pass()
+    expect(devices.clips.map((clip) => clip.text)).toEqual(["I'm still at it.", 'The door is painted.'])
   })
   it.each<[string, () => Promise<void>]>([
     ['later than that', async () => { await take({ over: 'silence' }); await pass(61_000) }], ['from another line', async () => { await press(docs) }], ['on another screen', async () => { await take({ screen: 'light' }) }], ['while they talk with Chief', async () => { await take({ over: 'silence' }); talking = true }],
@@ -239,12 +302,39 @@ describe('what it needs of them', () => {
     await says(site, 'Whatever Tom likes.')
     expect(last()!.text).toBe('Which colour? Dark blue, or Light green?')
   })
+  it('its tile is green once the question is known, and not for what it wrote on the way there', async () => {
+    has(site, 'Paint the door.')
+    reader.write(site, 'agent', 'Considering the door.', { state: 'asking' })
+    await pass()
+    expect(devices.green.flat()).toEqual([])
+    await asks(site, 'Which colour?', ['Blue', 'Green'])
+    expect(devices.green.at(-1)).toEqual([site.id])
+    await take({ touch: 'next', to: site.id })
+    expect(last()!.text).toBe('Which colour? Blue, or Green?')
+  })
   it('leave to do something is given at the computer: nothing of it is read out', async () => {
     await press(site)
     await says(site, 'Go on.')
     has(site, 'Go on.')
     await asks(site, 'Do you want to proceed?', ['Yes', "Yes, and don't ask again", 'No'])
     expect(last()!.text).toBe('I need your permission first. That waits at the computer.')
+  })
+  it('and so it is where its screen says nothing that is read: on its line at once, else its tile turns green', async () => {
+    await press(site)
+    await says(site, 'Go on.')
+    has(site, 'Go on.')
+    reader.change(site, { state: 'asking' })
+    reader.write(docs, 'person', 'Go on.', { state: 'asking' })
+    await pass(1_000)
+    expect([devices.clips, devices.green.flat()]).toEqual([[], []])
+    await pass(4_000)
+    expect(devices.clips.map((clip) => [clip.to, clip.text])).toEqual([[site.id, 'I need your permission first. That waits at the computer.']])
+    expect(devices.green.at(-1)).toEqual([docs.id])
+    await heard()
+    await take({ over: 'silence' })
+    // Heard once, it is not told again as long as it is the same.
+    await pass(30_000)
+    expect([devices.clips.length, devices.green.at(-1)]).toEqual([1, [docs.id]])
   })
   it('one that failed says that it did, and on what', async () => {
     writes = () => 'I stopped: my limit is used up until five.'
@@ -365,6 +455,27 @@ describe('what is news', () => {
     while (done.length) { done.shift()!(); made++; await pass() }
     expect([most <= 2, made >= 12, made < 20]).toEqual([true, true, true])
   })
+  it('stays so while its agent works on something of another since', async () => {
+    has(docs, 'Paint it.')
+    await writesTo(docs, 'It is painted.')
+    reader.write(docs, 'other', 'Another agent asks this.', { state: 'working' })
+    reader.write(docs, 'agent', 'I look at what the other wants.', { state: 'working' })
+    await pass()
+    expect(devices.green.at(-1)).toEqual([docs.id])
+    await take({ touch: 'next', to: docs.id })
+    expect(last()!.text).toBe('It is painted.')
+  })
+  it('one at work is read anew for a few seconds, as they may have written to it since', async () => {
+    has(docs, 'Paint it.')
+    await writesTo(docs, 'It is painted.')
+    const read = vi.spyOn(reader, 'read')
+    reader.change(docs, { state: 'working' })
+    await pass(30_000)
+    const all = read.mock.calls.filter(([id]) => id === docs.id).length
+    expect(all).toBeGreaterThanOrEqual(3)
+    await pass(60_000)
+    expect(read.mock.calls.filter(([id]) => id === docs.id)).toHaveLength(all)
+  })
   it('what tells them nothing is none, by its words or by the model\'s', async () => {
     writes = () => '-'
     has(docs, 'Paint it.')
@@ -410,6 +521,13 @@ it('of a Pro that knows no lines: the answer to a note is told with its name, an
   expect(last()).toMatchObject({ text: 'Site: It is closed.' })
   await take({ over: 'silence' })
   expect(line.takes({ heard: { id: 'n3', text: 'what is new?' } })).toBe(false)
+})
+
+describe('what a message sounds like', () => {
+  it.each(['Let me look at the tests first.', "I'll check the oven page.", 'Okay, let me read the plan.', "I'm looking into it.", 'Looking at the menu now…', 'On it.', 'Got it! Let me start by reading the recipe.', 'First, let me see what is there.', 'Để em xem.', 'Đang kiểm tra.', "I'll go through the list and then run it."])('nothing yet: %s', (text) => expect(saysNothingYet(text)).toBe(true))
+  it.each(["I'll wait for your word.", "I'll leave it as it is, then.", 'I will print it tomorrow at nine.', 'Done.', 'It works.', 'Let me know which one you want.', 'The door is blue.', 'I checked it: all is well.', 'Looking good: all three are there.', 'Let me look first. The door is broken, by the way.', 'Xong rồi.', 'Which one?'])('something: %s', (text) => expect(saysNothingYet(text)).toBe(false))
+  it.each(['It is done.', 'Two of three are there, and the last comes at nine.'])('as it stands: %s', (text) => expect(isPlain(text)).toBe(true))
+  it.each(['Fixed in `src/oven.ts`.', '- one\n- two', '# Done\nIt works.', 'See https://example.com/x', 'Pushed 81fe2c0a.', 'x'.repeat(201)])('for the model: %s', (text) => expect(isPlain(text)).toBe(false))
 })
 
 it('each agent has a voice of its own, the least used first, and keeps it', async () => {

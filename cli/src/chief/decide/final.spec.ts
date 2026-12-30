@@ -12,6 +12,9 @@ describe('by its words', () => {
     expect(open.length, open.join(' | ')).toBeLessThanOrEqual(13)
     expect(FINAL_ONES.length).toBeGreaterThan(250)
   })
+  it.each(['Start deleting the old ones?', 'Is publishing it tonight fine?', 'Merging both, or one?', 'Deploying now, or at six?', 'Shall the old copy be overwritten?', 'Get it shipped?', 'Go on with the deployment?', 'Finish the payment?', 'Have it sent?', 'Đẩy lên luôn không?', 'Đẩy bản mới lên?'])('in every form of such a word: "%s"', (question) => {
+    expect(cannotBeUndone(of(question, { options: ['Yes', 'No'] }))).toBe(true)
+  })
   it('and hardly any small thing', () => {
     const shut = SMALL_ONES.filter((one) => cannotBeUndone(of(one)))
     expect(shut.length, shut.join(' | ')).toBeLessThanOrEqual(3)
