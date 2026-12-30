@@ -39,6 +39,8 @@ export interface Voice {
   under(): Clip | undefined
   /** Says a clip, or what comes next in [on]. `taken`: whether the Pro has it. */
   say(piece: Piece, on?: Clip): { clip: Clip; taken: Promise<boolean> }
+  /** [text] may be said next, in [on] or as a clip: its sound is made meanwhile. Nobody hears of it, and nothing is written. Without [text] that sound is thrown away. */
+  make(text?: string, on?: Clip): void
   /** Of a clip that did not come to its end: how many of its letters they may have heard, none where no sound of it was made. */
   line(line: Extract<ChiefLine, { said: unknown } | { speaks: unknown }>): { clip: Clip; heard: number } | undefined
 }
@@ -53,13 +55,24 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
   /** Those that are not over: what code did for each, and whether all of it so far is with the Pro. */
   const going = new Map<number, { clip: Clip; at: number; code: string[]; answers?: string; taken: Promise<boolean>; end: () => void; soundsSince?: number; feeling?: Feeling; /** [clip]'s text as the voice gets it. */ felt: string }>()
 
+  /** What its voice makes ahead, and when the devices know. */
+  let ahead: { text?: string; isAsked: Promise<void> } | undefined
+  const asSpoken = (text: string, on?: Clip): { words: string; felt: ReturnType<Feelings['aloud']> } => {
+    const words = feelings.words(withoutAnswer(text))
+    return { words, felt: feelings.aloud(words, on && going.get(on.id)?.feeling) }
+  }
+
   return {
+    make(text, on) {
+      const its = text && asSpoken(text, on).felt.text
+      ahead = { text: its, isAsked: devices.makes(its) }
+    },
     under: () => [...going.values()].findLast(({ clip }) => !clip.isOver)?.clip,
     say({ text, answers, from, decision, code = [], ends, more, quiet }, on) {
       const lines = [...code, ...(ends ? ['the talk is over with it'] : [])]
       let one = on && going.get(on.id)
       if (on && !one) return { clip: on, taken: Promise.resolve(false) }
-      const words = feelings.words(withoutAnswer(text)), felt = feelings.aloud(words, one?.feeling)
+      const { words, felt } = asSpoken(text, on)
       if (!one) {
         number = (number % 2_147_483_647) + 1
         const step = trace({ kind: 'said', title: `Said: ${felt.text}`, in: felt.text, from, ...(decision && { decision }), ...(lines.length && { code: lines }) })
@@ -77,6 +90,8 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
       one.clip.isWhole = !more
       const { clip } = one, its = one
       const give = async (): Promise<boolean> => {
+        // They are two requests: a clip that came first would have its voice made twice.
+        if (ahead?.text === felt.text) await ahead.isAsked
         if (clip.isOver) return false
         const took = await devices.say({ id: clip.id, text: felt.text, ...(its.answers !== undefined && { answers: its.answers }), ...(decision && { about: decision }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }) })
         if (took) return true

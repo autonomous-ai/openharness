@@ -1798,6 +1798,132 @@ describe('a clip that comes in pieces', () => {
   })
 })
 
+describe('what Chief may say in a moment', () => {
+  /** A voice whose texts are made, or fail, when the test says so; and those it was told to stop. */
+  const byHand = () => {
+    const asked: string[] = [], stopped: string[] = []
+    const make = new Map<string, (sound: Buffer | Error) => void>()
+    const voice: VoiceAccess = { async *speak(text, signal) {
+      asked.push(text)
+      signal.addEventListener('abort', () => stopped.push(text), { once: true })
+      const sound = await new Promise<Buffer | Error>((resolve) => make.set(text, resolve))
+      if (sound instanceof Error) throw sound
+      yield sound
+    } }
+    const all = deskOf({ voice: async () => voice }), pro = all.plug()
+    pro.note('Is the beta ready?')
+    const answers = all.noted()
+    return { ...all, asked, stopped, pro, says: (text: string) => all.desk.say(clip({ text, answers })), make: async (text: string, sound: Buffer | Error = soundOf(1)) => { make.get(text)!(sound); await settled() } }
+  }
+  const voiceMs = (lines: ChiefLine[]) => lines.flatMap((line) => ('speaks' in line ? [line.speaks.voice] : []))
+
+  it('is asked of the voice once, and said from what is there; the Pro hears of it only then', async () => {
+    const { asked, desk, lines, make, pro, says, stopped } = byHand()
+    desk.makes('Yes, it is.')
+    desk.makes('Yes, it is.')
+    await settled()
+    await make('Yes, it is.')
+    await pass(400)
+    expect([asked, pro.frames]).toEqual([['Yes, it is.'], []])
+    expect(says('Yes, it is.')).toBe(true)
+    await pass(3_000)
+    expect(pro.spoken!.equals(loud(soundOf(1)))).toBe(true)
+    expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
+    expect(voiceMs(lines)[0]).toBeLessThan(50)
+    expect([asked, stopped]).toEqual([['Yes, it is.'], []])
+  })
+
+  it('goes on as the rest of it comes, where it is said before it is made', async () => {
+    const { asked, desk, lines, make, pro, says } = byHand()
+    desk.makes('Yes, it is.')
+    await pass(200)
+    expect(says('Yes, it is.')).toBe(true)
+    await pass(300)
+    await make('Yes, it is.')
+    await pass(3_000)
+    expect([asked, pro.spoken!.equals(loud(soundOf(1)))]).toEqual([['Yes, it is.'], true])
+    // As they waited for it: from being said to its sound.
+    expect(voiceMs(lines)[0]).toBeGreaterThanOrEqual(300)
+    expect(voiceMs(lines)[0]).toBeLessThan(400)
+  })
+
+  it('is stopped for other words, to be made or said', async () => {
+    const { asked, desk, make, pro, says, stopped } = byHand()
+    desk.makes('Yes, it is.')
+    await settled()
+    desk.makes('Not yet.')
+    await settled()
+    expect(stopped).toEqual(['Yes, it is.'])
+    expect(says('I do not know.')).toBe(true)
+    await settled()
+    expect([asked, stopped]).toEqual([['Yes, it is.', 'Not yet.', 'I do not know.'], ['Yes, it is.', 'Not yet.']])
+    await make('I do not know.')
+    await pass(3_000)
+    expect(pro.spoken!.equals(loud(soundOf(1)))).toBe(true)
+  })
+
+  it('leaves alone what an agent says in its own voice, and is not said in that', async () => {
+    const { asked, desk, lines, pro, stopped } = byHand()
+    pro.control('talk', { to: 'site' })
+    desk.makes('Yes, it is.')
+    await settled()
+    desk.say(clip({ text: 'Yes, it is.', to: 'site', voice: 'v1' }))
+    await settled()
+    expect([lines.some((line) => 'said' in line), asked, stopped]).toEqual([false, ['Yes, it is.', 'Yes, it is.'], []])
+  })
+
+  it('that failed before it was heard is asked for anew, whether it was said by then or not', async () => {
+    for (const isSaid of [false, true]) {
+      const { asked, desk, lines, make, says } = byHand()
+      desk.makes('Yes, it is.')
+      await settled()
+      if (isSaid) says('Yes, it is.')
+      await settled()
+      await make('Yes, it is.', new Error('refused'))
+      if (!isSaid) says('Yes, it is.')
+      await settled()
+      expect(asked).toEqual(['Yes, it is.', 'Yes, it is.'])
+      await make('Yes, it is.')
+      await pass(3_000)
+      expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
+    }
+  })
+
+  it('is thrown away without words, after ten seconds, and as the talk is over', async () => {
+    for (const goes of [({ desk }: ReturnType<typeof byHand>) => desk.makes(), () => pass(10_000), ({ pro }: ReturnType<typeof byHand>) => pro.control('over')]) {
+      const made = byHand()
+      made.pro.control('talk')
+      made.desk.makes('Yes, it is.')
+      await settled()
+      expect(made.stopped).toEqual([])
+      await goes(made)
+      await settled()
+      expect(made.stopped).toEqual(['Yes, it is.'])
+    }
+  })
+
+  it('is stopped with the clip it is said in', async () => {
+    const { asked, desk, pro, says, stopped } = byHand()
+    desk.makes('Yes, it is.')
+    await settled()
+    says('Yes, it is.')
+    await settled()
+    pro.control('stop')
+    await settled()
+    expect([asked, stopped]).toEqual([['Yes, it is.'], ['Yes, it is.']])
+  })
+
+  it('asks nothing of a voice that is out', async () => {
+    const { asked, desk } = byHand()
+    desk.isOut('voice', true)
+    await pass(3_000)
+    const before = asked.length
+    desk.makes('Yes, it is.')
+    await settled()
+    expect(asked).toHaveLength(before)
+  })
+})
+
 // With the voice and the model refused for hours the Pro looked alive: it listened, it thought, and it said nothing (2026-12-29).
 describe('a voice or a model that is out', () => {
   const ISO = expect.stringMatching(/^\d{4}-.*Z$/)

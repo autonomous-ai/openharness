@@ -256,6 +256,12 @@ export function openByModel(talk: Talking): ByModel {
       reads.set(key, its)
       return its
     }
+    /** What the voice makes already, and nobody has heard. */
+    let made: string | undefined
+    const unmake = (): void => {
+      if (made !== undefined) talk.voice.make()
+      made = undefined
+    }
     /** The first sentence that may be said, as soon as it stands there whole and is known to be so: the rest can take seconds more. */
     const begins = (written: Written): void => {
       const { soFar, besideTool } = written
@@ -265,12 +271,22 @@ export function openByModel(talk: Talking): ByModel {
       const first = wholeSoFar(soFar).map((one) => withoutAnswer(talk.feelings.words(one))).find((one) => /\p{L}/u.test(one) && !isAnswerAlone(one) && !asksForHands(one) && readOf(one).isSo !== false)
       if (!first || !mayBegin(first)) return
       const its = readOf(first)
+      // Its voice takes about as long as the word on it: one after the other, an answer began half a second later (measured with the real model, 2026-12-31).
+      if (made !== first && !(its.isSo && isTheirs)) {
+        made = first
+        talk.voice.make(first, turn.clip)
+      }
       if (!its.isSo) {
-        // Where it is not, the next one gets its chance.
-        if (written.waitsFor !== its) void its.word.then(() => { if (!written.isOver) begins(written) })
+        // Where it is not, nobody ever hears it, and the next one gets its chance.
+        if (written.waitsFor !== its) void its.word.then((isSo) => {
+          if (!isSo && made === first) unmake()
+          if (!written.isOver) begins(written)
+        })
         written.waitsFor = its
         return
       }
+      if (!isTheirs) return
+      made = undefined
       turn.words = first
       talk.begin(turn, first, { put: itsView(first) })
     }
@@ -300,8 +316,8 @@ export function openByModel(talk: Talking): ByModel {
             if (early && wholeSoFar(soFar[0]).length) early.comes()
             ;[written.soFar, written.besideTool] = soFar
             for (const one of wholeSoFar(soFar[0])) readOf(withoutAnswer(talk.feelings.words(one)))
-            if (isTheirs) begins(written)
-            else written_ = written
+            if (!isTheirs) written_ = written
+            begins(written)
           },
         })
         const heardOf = reply.run ? hearRun(turn, reply.run).said : aloud(reply.text).said
@@ -349,6 +365,7 @@ export function openByModel(talk: Talking): ByModel {
       code.push('they ask who is stuck: those that wait for them are named first, by code')
       talk.begin(turn, stuckSaid(theirs.map(talk.nameOf), false, talk.tongue))
     })
+    for (const one of [signal, early?.signal]) one?.addEventListener('abort', unmake, { once: true })
     onceTheirs(() => {
       isTheirs = true
       if (written_) begins(written_)

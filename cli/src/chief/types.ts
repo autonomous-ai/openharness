@@ -281,6 +281,8 @@ export interface Devices {
   news(ids: readonly string[]): Promise<void>
   /** False: no Pro, asleep, quiet or already speaking; and of what adds to a clip, that the clip is over. */
   say(clip: ChiefClip): Promise<boolean>
+  /** [text] may be said in a moment: its voice is made meanwhile, and kept until `say` has these very words. The Pro is told nothing of it. Without words, what was made and not said is thrown away. */
+  makes(text?: string): Promise<void>
   /** How likely it is, from 0 to 1, that they were through with what `perhaps` [id] told, again as their silence grows: under 0.5 the microphone waits for the rest. */
   through(id: string, chance: number): Promise<void>
   /** On the light: Chief has what comes next to that, for which the microphone stays open. [isPlain]: it was a yes, a no or an option to a question of Chief's. */

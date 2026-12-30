@@ -130,6 +130,8 @@ describe('what it says went, and did not', () => {
     mind = [says(claim), tells(who, message)]
     const said = await say(heard)
     expect([said, went().map((one) => one.split(': ')[1]), asked.length]).toEqual([expect.stringContaining(who), [message], 2])
+    // What was made of it is thrown away.
+    expect(devices.made.at(-1) ?? '').toBe('')
     expect(said).not.toMatch(/Đã hỏi|asked|flies/)
   })
   it('nor where something went to somebody else before', async () => {
@@ -168,9 +170,40 @@ describe('what it says went, and did not', () => {
     while (!isWritten) await new Promise((done) => setImmediate(done))
     for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done))
     expect(devices.pieces).toEqual([])
+    // Its voice is made meanwhile, once.
+    expect(devices.made).toEqual(['Site wrote that the gate is dry.'])
     tell()
     expect(await heard).toBe('Site wrote that the gate is dry. It paints now.')
     expect(asked).toHaveLength(1)
+  })
+  it('it is said once the devices know that its voice is made already', async () => {
+    let know = (): void => {}
+    const known = new Promise<void>((done) => { know = done }), { makes } = devices
+    devices.makes = async (text) => { await makes.call(devices, text); await known }
+    mind = [async ({ onText }) => { onText('<say>Site wrote at ten that the gate is dry.</say>'); return '<say>Site wrote at ten that the gate is dry.</say>' }]
+    const heard = say('How is the gate?')
+    await devices.until(() => devices.made.length > 0)
+    for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done))
+    expect(devices.pieces).toEqual([])
+    know()
+    expect(await heard).toBe('Site wrote at ten that the gate is dry.')
+  })
+  it('the voice of what claims it is thrown away, and the next sentence begins the answer', async () => {
+    const all = "I've asked Kite. The gate is dry. "
+    mind = [async ({ onText }) => { onText(`<say>${all}</say>`); await devices.until(() => devices.pieces.length > 0); return `<say>${all}</say>` }, says('The gate is dry.')]
+    expect(await say('How is the gate?')).not.toMatch(/asked/)
+    expect(devices.made).toEqual(["I've asked Kite.", ''])
+    expect(devices.pieces[0]!.text).toBe('The gate is dry.')
+  })
+  it('as they pause it is made too, and nothing is heard of it; where they go on it is thrown away', async () => {
+    mind = [async ({ onText }) => { onText('<say>Site wrote that the gate is dry.</say>'); return '<say>Site wrote that the gate is dry.</say>' }]
+    asked = []
+    talk.line({ perhaps: { id: 'p', text: 'How is the gate?' } })
+    await devices.until(() => devices.readies.length > 0)
+    for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done))
+    expect([devices.made, devices.pieces]).toEqual([['Site wrote that the gate is dry.'], []])
+    expect(await say('How is the gate at the north end?')).toMatch(/gate is dry/)
+    expect(devices.made.slice(1, 2)).toEqual([''])
   })
   it('with no word at all they still get an answer', async () => {
     reads = async () => false

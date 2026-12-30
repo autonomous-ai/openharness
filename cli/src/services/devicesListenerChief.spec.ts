@@ -151,7 +151,7 @@ describe('Chief\'s stream', () => {
 
 function acts() {
   const did = {
-    list: vi.fn(), say: vi.fn(() => true), through: vi.fn(), end: vi.fn(), over: vi.fn(), keys: vi.fn(), news: vi.fn(),
+    list: vi.fn(), say: vi.fn(() => true), makes: vi.fn(), through: vi.fn(), end: vi.fn(), over: vi.fn(), keys: vi.fn(), news: vi.fn(),
     send: vi.fn<ChiefActs['send']>(async () => ({ ok: true, held: false })),
     volume: vi.fn<ChiefActs['volume']>((level) => level ?? 8),
     wrote: vi.fn(), model: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'), drop: vi.fn<ChiefActs['drop']>(async (id) => (id === 'w3' ? undefined : id === 'w1')),
@@ -223,6 +223,15 @@ describe('Chief\'s messages', () => {
     const { did, handlers } = acts()
     expect(handle(handlers.chiefSay, { ...CLIP, ...over })).toBe(REFUSED)
     expect(did.say).not.toHaveBeenCalled()
+  })
+
+  it('what may be said in a moment is words, or none', () => {
+    const { did, handlers } = acts()
+    expect(handle(handlers.chiefMakes, { type: 'chiefMakes', text: 'The beta is ready.', extra: 'x' })).toBeUndefined()
+    expect(handle(handlers.chiefMakes, { type: 'chiefMakes' })).toBeUndefined()
+    expect(did.makes.mock.calls).toEqual([['The beta is ready.'], [undefined]])
+    for (const text of ['', ' ', 7, null, 'x'.repeat(CHIEF_TEXT_MAX + 1)]) expect(handle(handlers.chiefMakes, { type: 'chiefMakes', text })).toBe(REFUSED)
+    expect(did.makes).toHaveBeenCalledTimes(2)
   })
 
   it('how likely it is that they were through is one of a recording, from 0 to 1', () => {
