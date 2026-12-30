@@ -118,6 +118,21 @@ describe('people beside the Pro', () => {
     expect(await say(words, -26)).not.toBe('')
     expect(devices.sends).toEqual([])
   })
+  it.each([['forget it', 'Yes.'], ["That's done already.", 'Yes.'], ['forget it', 'Right.'], ['xong rồi', 'Ừ.']])('"%s", and a "%s" to what is asked then closes it, and is no yes to the idea', async (words, yes) => {
+    await others(...CHAT); const row = await puts('poster'); Object.assign(row, { kind: 'idea', order: 'Print the poster.' })
+    await others('are you coming'); odds = undefined
+    expect(await say(words, -21)).toMatch(/don't need that one any more\?|không cần nữa, đúng không\?/)
+    odds = 4
+    expect(await say(yes)).not.toMatch(/tap|print the poster|chạm/i)
+    expect([devices.sends, decisions.open()]).toEqual([[], []])
+  })
+  it('and a no to that keeps it: it is put to them again', async () => {
+    await others(...CHAT); const row = await puts('poster'); Object.assign(row, { kind: 'idea', order: 'Print the poster.' })
+    await others('are you coming'); odds = undefined
+    await say('forget it', -21); odds = 4
+    expect(await say('No.')).toMatch(/Print it\?/)
+    expect([devices.sends, decisions.open().map(({ id }) => id)]).toEqual([[], [row.id]])
+  })
   it.each(['It is done.', 'never mind', 'forget it', 'xong rồi'])('"%s", and no verdict: it may be a colleague\'s, and closes no idea of Chief\'s', async (words) => {
     await others(...CHAT); const row = await puts('poster'); Object.assign(row, { kind: 'idea', order: 'Print the poster.' })
     await others('are you coming'); odds = undefined
