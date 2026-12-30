@@ -216,7 +216,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     if (!pro) return { why: 'no Pro is there' }
     if (quiet) return { why: 'the Pro is set quiet' }
     if (locked) return { why: 'the computer is locked' }
-    if ((!there && !ids.some(promised)) || (!isHere && ids.some(isWarning))) return { why: 'they are away' }
+    // A plan needs a chance to answer. A confirmed act is news and can reach an idle, unlocked desk.
+    if ((!there && !ids.some(promised)) || (!isHere && ids.some((id) => isWarning(id) && !isNews(id)))) return { why: 'they are away' }
     if (isTalking) return { why: 'they are talking' }
     if (onLive) return { why: 'they are at LIVE', until: at + BACK_MS }
     if (notYet !== undefined) return { why: 'they have never spoken with Chief: it says who it is first, and what it found once it has read their agents', until: notYet }

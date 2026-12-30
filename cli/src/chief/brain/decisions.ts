@@ -240,7 +240,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   }
   /** The Chief that thinks has read what it is about, and this one has not yet. */
   const isAhead = (d: Decision): boolean => isResting && (standing(d) === 'unseen' || !reader.agent(d.agent))
-  const waits = (d: Decision): boolean => d.how === undefined && !elsewhere.has(d.id) && !plainly.has(d.id) && (answering.has(d.id) || ['waits', 'said'].includes(standing(d)) || isAhead(d))
+  const waits = (d: Decision): boolean => isOpen(d) && d.how === undefined && !elsewhere.has(d.id) && !plainly.has(d.id) && (answering.has(d.id) || ['waits', 'said'].includes(standing(d)) || isAhead(d))
   /** Another that was opened before it on the same message, by a Chief that could not be reached then. */
   const sameBefore = (d: Decision, among: Iterable<Decision>): Decision | undefined => {
     if (d.message && !isIdea(d)) for (const one of among) if (one.id !== d.id && one.how === undefined && !isIdea(one) && one.agent === d.agent && one.message === d.message && (byAge(one, d) || (one.id < d.id ? -1 : 1)) < 0) return one
@@ -324,7 +324,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       ...(isIts && { screen: question.id, shows }), ...(decision.order !== undefined && { order: decision.order }),
       question: decision.question, options: decision.options, facts: decision.facts, spoken: decision.spoken,
       ...(decision.warning && { warning: decision.warning }),
-      ...(decision.warning?.did && { how: 'moved_on' as const, called: new Date(now()).toISOString() }),
+      // A report has no choice to settle. Its delivery is recorded by the talk, even after the agent moves on.
       ...(decision.tone && { tone: decision.tone }), ...(decision.topic && { topic: decision.topic }), ...(decision.due && { due: decision.due }), ...(decision.because && { because: decision.because }), ...(decision.about && { about: decision.about }), ...(decision.comes && { comes: decision.comes }),
       pick: decision.pick, ...(decision.isAtKeyboard && { isAtKeyboard: true as const }), ...(decision.yes !== undefined && { yes: decision.yes }), ...(decision.no !== undefined && { no: decision.no }), why: decision.why, by: model, ...(decision.brought && { brought: decision.brought }),
     }, why)
