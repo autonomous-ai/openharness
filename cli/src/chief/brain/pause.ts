@@ -16,8 +16,8 @@ export interface Paused { said: string; silentMs: number; talk: Pick<Overheard, 
 export interface Pause {
   /** They paused in what `perhaps` [id] told, [silentMs] ago. The same words at another pause are the same silence still. */
   at(id: string, asked: Omit<Paused, 'silentMs'>, silentMs?: number): void
-  /** In that pause [text] was heard, softer than they mostly are: whether it is theirs is told for [n]. */
-  aside(aside: { id: string; n: number; text: string }): void
+  /** In that pause [text] was heard, softer than they mostly are, or before they had begun ([isBefore]): whether it is theirs is told for [n]. */
+  aside(aside: { id: string; n: number; text: string; isBefore?: true }): void
   /** They said more, or that was it: what is read of it is of no use any more. */
   over(): void
   /** What they said last was more likely the half of something than all of it, as it read when they had just stopped. After twelve seconds the model lets go of
@@ -66,12 +66,13 @@ export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<
       now = { said: asked.said, before: asked.talk.before?.text, id, stop: new AbortController(), since: performance.now() - silentMs }
       reads(now, asked, 0)
     },
-    aside({ id, n, text }) {
+    aside({ id, n, text, isBefore }) {
       const its = now, words = withoutMachines(text.trim())
       if (!its) return
       // A lamp that answers, or a hum of somebody's.
+      if (words && isBefore && (isHum(words) || isNoise(words))) return
       if (!words || isHum(words) || isNoise(words)) return void devices.aside(id, n, false)
-      whose({ heard: words, behind: its.said, before: [], ...(its.before !== undefined && { last: its.before }) }, its.stop.signal).then((odds) => {
+      whose({ heard: words, [isBefore ? 'ahead' : 'behind']: its.said, before: [], ...(its.before !== undefined && { last: its.before }) }, its.stop.signal).then((odds) => {
         if (odds !== undefined && now === its) void devices.aside(id, n, isTheirAside(odds))
       }, () => { /* the devices know what to do where nobody tells */ })
     },
