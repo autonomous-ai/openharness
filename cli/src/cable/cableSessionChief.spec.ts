@@ -255,10 +255,10 @@ describe('what the person says to Chief', () => {
     await vi.waitFor(() => expect(notes()).toEqual([WORDS]))
     expect(port.of('voice.')).toEqual([{ t: 'voice.transcript', agentId: '', text: '', routeId: '', uploadId: 'u1' }])
     expect(logged).toContainEqual(expect.stringMatching(/Chief's recording .*no sound for 2 s/))
-    // Its voice.end, should it come after all, ends nothing more.
+    // Its voice.end, should it come after all, ends nothing more, and is no word that nobody caught.
     port.say({ t: 'voice.end', uploadId: 'u1' })
     await vi.advanceTimersByTimeAsync(3_000)
-    expect([transcribe.mock.calls.length, notes()]).toEqual([1, [WORDS]])
+    expect([transcribe.mock.calls.length, notes(), port.of('voice.error')]).toEqual([1, [WORDS], []])
   })
 
   it('is heard whatever they record after it: a note to an agent, or more to Chief, in the order it was said', async () => {

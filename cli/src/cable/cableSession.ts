@@ -1575,6 +1575,8 @@ export class CableSession {
    *  which `voice.end` clears at once, so an abort, a new recording or the port closing still stops what is in flight. */
   private voiceSegments?: VoiceRecording
   private voiceUploadId = ''
+  /** The last recording to Chief, or on a line of LIVE, that is over. */
+  private chiefEnded?: string
   /** The last frame a voice was answered with, and when, by performance.now(): a resync sends it once more (resync).
    *  Cleared by the next voice.begin, so it never answers a newer voice. */
   private voiceAnswer?: { frame: Message; at: number }
@@ -2872,6 +2874,7 @@ export class CableSession {
           this.voiceCarryId = str('carryId')
         }
         this.voiceUploadId = str('uploadId') ?? ''
+        this.chiefEnded = undefined
         // Presence, even malformed, selects this purpose. It can never fall back
         // to task routing or an agent's terminal.
         const formVoice = 'formId' in msg || 'formRevision' in msg
@@ -3027,7 +3030,8 @@ export class CableSession {
         this.abortRecording()
         return
       case 'voice.end':
-        if (str('uploadId') && str('uploadId') !== this.voiceUploadId) return
+        // One to Chief is over once: here already, where its sound had stopped and this came late.
+        if (str('uploadId') && (str('uploadId') !== this.voiceUploadId || str('uploadId') === this.chiefEnded)) return
         if (this.voice?.chief) this.chief!.recorded(typeof msg.heard === 'boolean' ? msg.heard : undefined)
         await this.finishVoice(msg.review === true)
         return
@@ -3854,6 +3858,7 @@ export class CableSession {
     if (turn?.chief) {
       // Its own from here on.
       this.voiceSegments = undefined
+      this.chiefEnded = this.voiceUploadId
       note = this.chiefNote = { uploadId: this.voiceUploadId, talk: turn.talk ?? null, ...(turn.line !== undefined && { to: turn.line }), over: new Promise((resolve) => { isOver = resolve }), before }
     }
     const isAgents = turn !== null && !note

@@ -580,6 +580,13 @@ describe('a line with an agent', () => {
     await settled()
     expect(third.sentOf('chief.over')).toHaveLength(1)
   })
+  // An open line takes each turn of theirs, and in a call those are for whoever they call.
+  it('ends where another app takes the computer\'s microphone, as a talk with him does', async () => {
+    const { desk, lines, pro } = opened()
+    desk.ends()
+    await settled()
+    expect([pro.pro.line, pro.sentOf('chief.over'), lines]).toEqual([undefined, [{ t: 'chief.over' }], [{ over: 'lost' }]])
+  })
   it('is told to a Pro that knows lines, with whose tiles are green, and to no other', async () => {
     const { desk, plug } = deskOf()
     const [old, pro] = [plug(), plug()]
@@ -2017,6 +2024,22 @@ describe('a Pro that comes back from a talk that its cable cut off', () => {
     expect(spoke).toHaveLength(1)
     // And Chief's own next clip goes on in it.
     expect(desk.say(clip({ id: 8 }))).toBe(true)
+  })
+
+  it('and nothing where it cut a line with an agent: that sentence is his, and the line is one press away', async () => {
+    const { deps, plug } = deskOf()
+    const spoke = texts(deps), pro = plug()
+    pro.port.lines = true
+    pro.control('screen', { screen: 'live' })
+    pro.control('talk', { to: 'site' })
+    pro.pro.begun('site')
+    pro.pro.close()
+    await pass(4_000)
+    const back = plug()
+    back.port.lines = true
+    await back.pro.ready()
+    await pass(10_000)
+    expect([spoke, back.sentOf('chief.say')]).toEqual([[], []])
   })
 
   // 2026-12-30, a port that gave too little: the voice took the Pro down, and each start brought the same words again, forty times over.

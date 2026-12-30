@@ -400,14 +400,13 @@ export class ChiefDesk {
   /** Whether Chief is to be quiet changed, here or at another computer. Quiet cuts what any Pro here says, in the middle of a word, and
    *  nothing is said of it. */
   quieted(): void {
-    if (this.deps.quiet.isQuiet()) this.ends()
+    if (this.deps.quiet.isQuiet()) for (const pro of this.pros) if (pro.line === undefined) pro.leaves('lost')
     this.changed()
   }
 
-  /** Another app took the computer's microphone, or it is to be quiet: the talk that is on is over, in the middle of a word. That is
-   *  Chief's: whoever is on a line of LIVE goes on with that agent. */
+  /** Another app took the computer's microphone: the talk that is on is over, in the middle of a word, and so is a line of LIVE. What they say now is for that app. */
   ends(): void {
-    for (const pro of this.pros) if (pro.line === undefined) pro.leaves('lost')
+    for (const pro of this.pros) pro.leaves('lost')
   }
 
   /** They asked for another loudness of [pro], here or at another computer, and it is kept. */
@@ -707,7 +706,8 @@ export class ChiefPro {
   /** Its port closed, or it is no Pro with Chief any more. */
   close(): void {
     // Not while it says that it is back: the talk was not taken up again yet, and where the voice itself takes the Pro down, each start would bring the next.
-    if (this.talk && this.clip?.own?.isAside !== false) this.desk.cutOff = { mac: this.port.mac, at: performance.now() }
+    // On LIVE an agent speaks: that sentence is Chief's own, and the line is one press away.
+    if (this.talk && this.talk.to === undefined && this.clip?.own?.isAside !== false) this.desk.cutOff = { mac: this.port.mac, at: performance.now() }
     this.speaks(false)
     this.over('lost')
     this.desk.left(this)
