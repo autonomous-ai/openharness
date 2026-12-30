@@ -924,7 +924,7 @@ export class ChiefPro {
     if (this.port.talking() !== 'chief' || !this.talk || this.saidTo !== this.line || !this.madeOut || this.isShut || this.isOverBy) return
     const { paused } = this, now = performance.now(), words = this.port.words()
     // In a room that is never quiet to its ear a pause is the others', and only their last word tells.
-    const byWords = (paused === undefined || this.desk.loud.has(this.port.mac)) && words !== undefined && this.isWordless(words, this.until(this.wordAt) - this.wordAt - PLAIN_MS)
+    const byWords = (paused === undefined || this.desk.loud.has(this.port.mac)) && words !== undefined && this.isWordless(words, isMiddle(this.perhaps?.known ?? {}) ? this.until(this.wordAt) - this.wordAt - PLAIN_MS : 0)
     const due = byWords ? this.until(this.wordAt) : paused === undefined ? Infinity : this.until(this.stopped)
     // What was asked before then may have been theirs.
     const asked = this.asides.find(({ askedAt, isTheirs }) => askedAt !== undefined && isTheirs === undefined && askedAt < due)
