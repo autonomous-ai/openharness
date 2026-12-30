@@ -216,8 +216,9 @@ terminal to see.
   ago it opened ("9m", "1h", "2d"), the most pressing first. Amber is urgent (an agent stands still on it, and its time is within
   the next 24 hours or was up to an hour ago), and says by when. A tap on a row: Chief says that one. Decided: it turns green and goes. Put off: it
   goes until its time. Its title is always at the top. When nothing waits it says so: "Well done", "No outstanding decisions".
-- LIVE is the agents. A tap on a tile records a note to that agent, amber or not; it never talks with Chief, nor leaves LIVE. The
-  names over them run on to the edge of the glass, and travel under a finger.
+- LIVE is the agents. A tap on a tile records a note to that agent, amber or not; it never talks with Chief, nor leaves LIVE. A hold of
+  half a second opens a closer look at it, under the finger; there a tap talks to it as on its tile, a swipe to the left is back at LIVE
+  and one to the right at the light. The names over them run on to the edge of the glass, and travel under a finger.
 - Nothing else changes the screen but a swipe, or the side button, to the light.
 
 ## On the cable
