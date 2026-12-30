@@ -19,6 +19,16 @@ const sentences = (text: string): string[] => text.trim().split(/(?<=[.!?…])\s
 /** The question it ends in, alone. */
 export const questionOf = (spoken: string): string => sentences(spoken).findLast((one) => one.endsWith('?')) ?? ''
 
+/** What a tap on a row says: they have just read its topic, and hear the question alone, with the topic before it where it names nothing ("The
+ *  new price page: Put it up tonight?"). Twenty words before they could answer was too many (chief-brain.md, open 2). Never `question` in its
+ *  place: a yes to that may mean the opposite of the spoken one. */
+export function tappedSaid(spoken: string, topic = ''): string {
+  const asks = questionOf(spoken)
+  if (!asks || asks === spoken.trim()) return spoken
+  if (!topic || saysWhat(asks, topic)) return asks
+  return `${topic.charAt(0).toUpperCase()}${topic.slice(1)}: ${asks}`
+}
+
 /** Whether the question at the end of [spoken] names two ways, "this, or that?", which no yes answers. "This, or not?" is one. */
 export function namesTwoWays(spoken: string): boolean {
   const asks = questionOf(spoken) || spoken

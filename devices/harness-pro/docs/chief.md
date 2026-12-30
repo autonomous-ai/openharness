@@ -214,7 +214,9 @@ terminal to see.
   speaks hears it to its end, and the talk is over with that, unless they are back on the light by then.
 - DECISIONS is a list to pick from: a row for each, its topic in two to four words, its agent under it, at the right how long
   ago it opened ("9m", "1h", "2d"), the most pressing first. Amber is urgent (an agent stands still on it, and its time is within
-  the next 24 hours or was up to an hour ago), and says by when. A tap on a row: Chief says that one. Decided: it turns green and goes. Put off: it
+  the next 24 hours or was up to an hour ago), and says by when. A tap on a row: Chief says that one's question, as
+  its row has just been read, with the topic before it where the question names nothing ("The new price page: Put it up tonight?");
+  the rest of it comes on "tell me more", and an idea is said whole. Decided: it turns green and goes. Put off: it
   goes until its time. Its title is always at the top. When nothing waits it says so: "Well done", "No outstanding decisions".
 - LIVE is the agents. A tap on a tile records a note to that agent, amber or not; it never talks with Chief, nor leaves LIVE. A hold of
   half a second opens a closer look at it, under the finger; there a tap talks to it as on its tile, a swipe to the left is back at LIVE
