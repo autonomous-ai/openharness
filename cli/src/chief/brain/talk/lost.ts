@@ -4,7 +4,7 @@ import type { Exchange, Stands } from '../brief.js'
 import { toldTo, type Again, type Turn } from '../deliver.js'
 import { plain } from '../heard.js'
 import type { Waits } from '../picking.js'
-import { arrivedSaid, lostSaid } from '../speech.js'
+import { arrivedSaid, lostSaid, stillSaid } from '../speech.js'
 import type { Talking } from './talking.js'
 
 export interface Lost {
@@ -20,7 +20,8 @@ export interface Lost {
   /** Its agent took these, of what they said at [at]: the same words that never got there before are settled. */
   took(sent: Turn['sent'], at: number): void
   /** Asks whether what never arrived goes again. Nothing is sent again by itself. */
-  askAgain(ids: string[]): Promise<{ text: string; stands: Stands }>
+  /** [ids]: those that it asks about. */
+  askAgain(all: string[]): Promise<{ text: string; stands: Stands; ids: string[] }>
 }
 
 /** "Don't tell Docs.", with nothing after it: they want it no more. */
@@ -65,10 +66,16 @@ export function openLost(talk: Talking): Lost {
     for (const row of [...talk.lost]) if (!row[1].decision && isSettled(row)) talk.lost.delete(row[0])
     return [...talk.lost].filter(([, one]) => !one.decision).map(([id, one]) => ({ id, topic: talk.nameOf(one.agent), agent: talk.nameOf(one.agent) }))
   }
+  /** That agent took something of theirs since, by any Chief or typed: they may have said this another way. */
+  const hasNewer = (id: string): boolean => {
+    const { agent } = talk.lost.get(id)!, at = since.get(id)?.at ?? Infinity
+    return Date.parse(talk.reader.agent(agent)?.personAt ?? '') > at || talk.past.some(({ t, sent }) => Date.parse(t) > at && sent?.some((one) => one.agent === agent && one.ok))
+  }
   /** Asks whether what never arrived goes again. Nothing is sent again by itself. */
-  const askAgain = async (ids: string[]): Promise<{ text: string; stands: Stands }> => {
-    const again = ids.map((id) => talk.lost.get(id)!)
-    return { text: lostSaid(again.map((one) => talk.nameOf(one.agent)), again.every((one) => one.decision), talk.tongue), stands: { again, ...(again.length === 1 && again[0].decision && { asks: again[0].decision }) } }
+  const askAgain = async (all: string[]): Promise<{ text: string; stands: Stands; ids: string[] }> => {
+    const bare = all.filter((id) => !hasNewer(id)), ids = bare.length ? bare : all.slice(0, 1), again = ids.map((id) => talk.lost.get(id)!)
+    const [{ agent, text }] = again as [Again]
+    return { ids, text: !bare.length ? stillSaid(talk.nameOf(agent), talk.mayBeHeard() ? undefined : text.split('\n')[0]!, talk.tongue) : lostSaid(again.map((one) => talk.nameOf(one.agent)), again.every((one) => one.decision), talk.tongue), stands: { again, ...(again.length === 1 && again[0].decision && { asks: again[0].decision }) } }
   }
   const write = (what: Pick<Exchange, 'landed' | 'unwanted'>): void => {
     const line: Exchange = { t: talk.iso(talk.now()), heard: '', said: '', ...what }

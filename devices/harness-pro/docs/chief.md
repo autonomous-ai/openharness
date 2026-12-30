@@ -312,7 +312,9 @@ terminal to see.
   ("Noted.", then quiet), and in any other words, or as they say that somebody is there with them, for their time, or an hour:
   "Quiet for an hour." An answer or an order in the same breath still goes, and they hear only what became of it, or "That isn't done
   yet." where Chief would have had to ask first, and that. An answer that its agent refuses after that is told as the quiet ends:
-  "Your answer to Site did not arrive. Send it again?" A warning held back comes before all else then. The quiet holds from their word on,
+  "Your answer to Site did not arrive. Send it again?" Where that agent took something else of theirs since, typed or by Chief at any
+  computer, it is not taken for granted: "'Use the short title' never reached Docs. Still send it?", one at a time, and where others may
+  hear without the words. A warning held back comes before all else then. The quiet holds from their word on,
   also where they speak on at once or the model fails. What
   code does not know for such a wish the model tells by its tool (`quiet`), and from then on nothing it writes is said. Quiet
   never shortens a quiet that stands: one held, or one said for longer. A computer that started or woke begins nothing until it
