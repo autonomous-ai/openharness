@@ -41,6 +41,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('The end of what they say 
     if (pro.screen.talk) pro.tap()
     await until('the talk to be over', () => (!pro.screen.talk && !pro.screen.mic) || null, 40_000, 20)
     await sleep(1_500)
+    // Where they had begun it at a row it goes back there.
+    if (pro.screen.page === 'decisions') { pro.swipe('left'); await sleep(800) }
   }
   beforeEach(async () => {
     world.relay.throughs = reads

@@ -115,6 +115,27 @@ function flow(name: string, run: (world: World) => Promise<void>, kind: Construc
   })
 }
 
+// In an open office each answer waited for a colleague at another desk, until the line was over: nobody heard one (2026-12-31).
+flow('a colleague far off talks on behind what they asked: its agent is heard all the same, and the line is over twenty seconds later', async (world) => {
+  await live(world)
+  await picksUp(world, 'a2')
+  await says(world, 'a2', 4); takes(world, 'a2')
+  world.level = 900
+  let until_ = 0
+  const colleague = async (ms: number): Promise<void> => { for (const end = world.t + ms; world.t < end; await world.run(50)) if (world.t >= until_) until_ = world.t + world.speak(4).ms + 200 }
+  await colleague(4_000)
+  say(world, 1, 'a2')
+  for (const from = world.t; shows(world) !== SPEAKS; await colleague(50)) if (world.t - from > 2_800) throw new Broken(`its answer is not heard: it ${shows(world)}`)
+  while (shows(world) === SPEAKS) await colleague(50)
+  const from = world.t
+  while (world.screen.talk && world.t - from < 40_000) {
+    await colleague(50)
+    for (const line of world.lines) if ('perhaps' in line && line.perhaps.late) world.desk.through(line.perhaps.id, { room: true })
+    for (const { id, text } of heard(world).slice(1)) if (text) world.desk.end(undefined, id)
+  }
+  if (world.t - from < 19_000 || world.t - from > 23_000) throw new Broken(`the line was over ${world.t - from} ms after its last word`)
+})
+
 flow('a green tile whose agent says nothing after all is at rest again after ten seconds', async (world) => {
   await live(world)
   world.desk.news(['a3']); await world.run(400)
