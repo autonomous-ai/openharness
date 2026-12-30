@@ -9,7 +9,7 @@ $utf8 = New-Object Text.UTF8Encoding $false
 $OutputEncoding = $utf8
 [Console]::OutputEncoding = $utf8
 $data = Join-Path $env:USERPROFILE '.local\share\muse'
-$script:noRecord = Join-Path $t 'none\session.jsonl'; New-Item -ItemType Directory -Force -Path (Split-Path $script:noRecord) | Out-Null; [IO.File]::WriteAllText($script:noRecord, '')
+$script:noRecord = Join-Path $t 'none\session.jsonl'; New-Item -ItemType Directory -Force -Path (Split-Path $script:noRecord) | Out-Null; [IO.File]::WriteAllText($script:noRecord, "{}`n")
 function Say($s) { Write-Output ((Get-Date).ToString('HH:mm:ss.fff') + " ---- $s") }
 function Dump($label, $target = $script:musePid) {
   $f = Join-Path $out "screen-$label.txt"
@@ -23,6 +23,17 @@ function Keys($label, $text, [switch]$Enter, $Form = 'auto', $Delay = 300) {
   Say "keys $label (enter=$Enter, delay $Delay ms)"
 }
 function Vk($do) { & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do $do -Out (Join-Path $out 'vk.result') | Out-Null }
+# Waits until the screen shows no turn: no Working, Thinking, Double checking or Queued row (at most 90 s).
+function Wait-Idle($label) {
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  while ($sw.Elapsed.TotalSeconds -lt 90) {
+    $f = Join-Path $out 'probe.txt'
+    & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do read -Out $f | Out-Null
+    if (-not (Select-String -LiteralPath $f -Pattern 'Working|Thinking|Double checking|Queued|Hooks running' -Quiet)) { break }
+    Start-Sleep -Milliseconds 500
+  }
+  Say "idle before $label after $([int]$sw.Elapsed.TotalSeconds) s"
+}
 function Record { Get-ChildItem -Path $data -Recurse -Filter 'session.jsonl' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 }
 function Row($target) {
   $j = (& $hp ps --json --ancestors $target) -join "`n"
@@ -48,7 +59,7 @@ function Type-Words($label, $words, $id, $target = $script:musePid, $lengthDelta
   $answer = $proc.StandardOutput.ReadToEnd().Trim(); $err = $proc.StandardError.ReadToEnd().Trim(); $proc.WaitForExit()
   $answer = $answer + $(if ($err) { " stderr: $err" } else { '' })
   $LASTEXITCODE = $proc.ExitCode
-  Say "helper $label (len $len, written $wr, $($words.Length) letters, id $id, exe $($row.executable)): $answer  [exit $LASTEXITCODE, $($sw.ElapsedMilliseconds) ms]"
+  Say "helper $label (len $len, $($words.Length) letters, id $id, exe $($row.executable)): $answer  [exit $LASTEXITCODE, $($sw.ElapsedMilliseconds) ms]"
 }
 function Start-Muse($label, $dir, $extra, $mode = '') {
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -91,13 +102,16 @@ Keys 'first' 'first words by keys' -Enter
 Start-Sleep 14
 Dump 'idle'
 
+Wait-Idle 'whole-line'
 Type-Words 'whole-line' 'a whole line from the helper' 'c1'
 Start-Sleep 2
 Dump 'whole-line-2s'
 Start-Sleep 12
 Dump 'whole-line-done'
+Wait-Idle 'same-id-again'
 Type-Words 'same-id-again' 'a whole line from the helper' 'c1'
 
+Wait-Idle 'draft'
 Keys 'draft' 'a draft standing'
 Start-Sleep 1
 Type-Words 'draft' 'words over a draft' 'c2'
@@ -106,6 +120,7 @@ Vk 'esc'; [IO.File]::WriteAllText((Join-Path $out 'b.in'), ('x' * 40), $utf8)
 & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do type -TextFile (Join-Path $out 'b.in') -Out (Join-Path $out 'b.result') -Form back | Out-Null
 Start-Sleep 1
 
+Wait-Idle 'slow'
 Keys 'slow' 'a turn that runs ten seconds' -Enter
 Start-Sleep 2
 Type-Words 'turn-running' 'words during a turn' 'c3'
@@ -113,6 +128,7 @@ Dump 'turn-running-after-helper'
 Start-Sleep 14
 
 Say 'the Double checking screen: a turn answered, Muse still checking'
+Wait-Idle 'dc'
 Keys 'dc' 'a turn to be double checked' -Enter
 Start-Sleep 12
 Dump 'double-checking-before'
@@ -121,22 +137,27 @@ Dump 'double-checking-after-helper'
 Start-Sleep 20
 Dump 'double-checking-later'
 
+Wait-Idle 'stale-length'
 Type-Words 'stale-length' 'words with an old record length' 'c4' -lengthDelta -1
 Start-Sleep 1
 Dump 'after-stale'
 
+Wait-Idle 'long-300'
 Type-Words 'long-300' ('b' * 300) 'c5'
 Start-Sleep 14
 Dump 'after-300'
 
+Wait-Idle 'vietnamese'
 Type-Words 'vietnamese' 'Xin chào, đây là một câu tiếng Việt có dấu.' 'c6'
 Start-Sleep 14
 Dump 'after-vietnamese'
 
+Wait-Idle 'emoji'
 Type-Words 'emoji' 'a smile 😀 here' 'c7'
 Start-Sleep 2
 Dump 'after-emoji'
 
+Wait-Idle 'slash'
 Type-Words 'slash' '/help' 'c8'
 Type-Words 'at-word' '@readme please' 'c9'
 Type-Words 'bang' '!dir' 'c10'
@@ -144,6 +165,7 @@ Start-Sleep 2
 Dump 'after-signs'
 
 Say 'a paste-like Vietnamese line: keys with Enter at once (0 ms), not by the helper'
+Wait-Idle 'paste-vi'
 Keys 'paste-vi' 'Một dòng dán vào, rồi Enter ngay.' -Enter -Delay 0
 Start-Sleep 3
 Dump 'after-paste-like'
