@@ -115,7 +115,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    to somebody else in the room: in doubt it is said back first (2). To a question with no time, "yes, in five minutes" goes.
    Half an option ("Put it", of "Put it up") is said back, however sure anybody is of it; a short whole one ("Blue", "Hold it") goes.
 16. An answer is to what stood before them when they stopped speaking, however late their words are made out, and to nothing once
-   something else came in between, unless they name a thing of it: then they are asked, by its name. Of two recordings in a row the
+   something else came in between, unless they name a thing of it: then they are asked, by its name. What they asked of something else, or what
+   Chief had no answer to, is such a thing in between, for a "forget it" as for a yes: "What time is it?" "I have no answer to that." "Forget it."
+   closes nothing. Of two recordings in a row the
    words of the second may be there first: both are answered, in the order they were said.
 17. An agent may be called as a word is that people say all day ("1", "fix", "Later"). It is meant only where somebody is spoken of
    ("tell Later to wait", "how is fix doing"), and Chief calls it "agent 1". Of several with one name Chief asks which.

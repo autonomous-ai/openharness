@@ -707,4 +707,5 @@ const HEADS = new Set(content('and but only except unless until if when yes và 
 export const asksHalf = (said: string): boolean => Object.values(SAID.notIn).some((one) => said.endsWith(one)) || /(?:^| )(?:(?:I only heard|Chỉ nghe được): |\p{Lu}\p{L}+ (?:what|sao|gì nữa)\? )/u.test(said) && asksWhole(said)
 /** Chief asked for the whole of what they said once more. */
 export const asksWhole = (said: string): boolean => [SAID.unsent, SAID.whole, SAID.notIn].flatMap((one) => Object.values(one)).some((one) => said.endsWith(sentences(one).at(-1)!))
-
+/** Chief could not answer what they asked. */
+export const hadNoAnswer = (said: string): boolean => Object.values(SAID.noAnswer).some((one) => said.endsWith(one.replace(/^\[\w+\] /, '')))
