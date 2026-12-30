@@ -72,7 +72,7 @@ const MAX_EMITTED = 100_000
 const HIDDEN = ['openclaw.system-prompt', 'openclaw.runtime-context', 'openclaw.cache-ttl', 'openclaw:bootstrap-context:full']
 const HIDDEN_SQL = `coalesce(t.navigation_custom_type, CASE WHEN json_valid(t.navigation_json) THEN json_extract(t.navigation_json, '$.navigation.customType') END) IN (${HIDDEN.map((type) => `'${type}'`).join(', ')})`
 /** A page of a window's rows; a hidden one comes back without its payload, so only the cursor moves past it. */
-const eventsPage = (where: string, params: SqliteParam[]): StorePage => ({
+export const eventsPage = (where: string, params: SqliteParam[]): StorePage => ({
   table: 'transcript_events', where, params, key: [{ as: 'seq', sql: 't.seq' }],
   columns: [{ as: 'hidden', sql: HIDDEN_SQL },
     { as: 'event_json', sql: `CASE WHEN ${HIDDEN_SQL} THEN NULL ELSE t.event_json END` },
@@ -86,9 +86,9 @@ const eventsPage = (where: string, params: SqliteParam[]): StorePage => ({
 })
 const LIVE = 't.session_id = ?'
 /** The window's header (seq 0) and its active branch, in order: an ancestor is always written before its child. */
-const ACTIVE = 't.session_id = ? AND (t.seq = 0 OR EXISTS (SELECT 1 FROM session_transcript_active_events a WHERE a.session_id = t.session_id AND a.event_seq = t.seq))'
+export const ACTIVE = 't.session_id = ? AND (t.seq = 0 OR EXISTS (SELECT 1 FROM session_transcript_active_events a WHERE a.session_id = t.session_id AND a.event_seq = t.seq))'
 /** Every event id of a window, for the windows before it to leave out. */
-const idsPage = (windowId: string): StorePage => ({
+export const idsPage = (windowId: string): StorePage => ({
   table: 'transcript_events', where: 't.session_id = ?', params: [windowId], key: [{ as: 'seq', sql: 't.seq' }],
   columns: [{ as: 'id', sql: "CASE WHEN json_valid(t.event_json) THEN json_extract(t.event_json, '$.id') WHEN json_valid(t.navigation_json) THEN json_extract(t.navigation_json, '$.navigation.id') END" }],
   // An id is part of one of these two texts: their length bounds it without parsing either twice.
@@ -213,28 +213,31 @@ function hiddenRecord(record: Record<string, unknown>): boolean {
   return HIDDEN.includes(String(record.customType)) || (record.type === 'custom_message' && record.display === false)
 }
 
-/** The row's event, or null when it is hidden or cannot be read (logged once, and the stream goes on). */
-function decode(key: string, windowId: string, row: SqliteRow): Record<string, unknown> | null {
-  const seq = Number(row.seq)
+/** A row's event as [eventsPage] returns it; null when it is hidden, and why when it cannot be read. */
+export function openclawRecord(row: SqliteRow): Record<string, unknown> | string | null {
   // Over the row cap, the page returned its seq alone.
-  if (row.page_big) { unreadable(key, windowId, seq, 'too big'); return null }
+  if (row.page_big) return 'too big'
   if (row.hidden) return null
   // Each step named in fixed words: zstd's own code is not a code-shaped token, so its kind alone says only Error.
   let text: string
   if (typeof row.event_json === 'string') text = row.event_json
   else {
     try { text = zstd.zstdDecompressSync!(row.event_zstd as Uint8Array, { maxOutputLength: MAX_EVENT_BYTES }).toString('utf8') } catch (error) {
-      unreadable(key, windowId, seq, `zstd · ${errorKind(error)}`)
-      return null
+      return `zstd · ${errorKind(error)}`
     }
   }
   let record: unknown
-  try { record = JSON.parse(text) } catch (error) {
-    unreadable(key, windowId, seq, `json · ${errorKind(error)}`)
-    return null
-  }
-  if (!isRecord(record)) { unreadable(key, windowId, seq, 'not an object'); return null }
+  try { record = JSON.parse(text) } catch (error) { return `json · ${errorKind(error)}` }
+  if (!isRecord(record)) return 'not an object'
   return hiddenRecord(record) ? null : record
+}
+
+/** The row's event, or null when it is hidden or cannot be read (logged once, and the stream goes on). */
+function decode(key: string, windowId: string, row: SqliteRow): Record<string, unknown> | null {
+  const record = openclawRecord(row)
+  if (typeof record !== 'string') return record
+  unreadable(key, windowId, Number(row.seq), record)
+  return null
 }
 
 async function readPage(db: string, key: string, windowId: string, afterSeq: number, where: string): Promise<Page> {
