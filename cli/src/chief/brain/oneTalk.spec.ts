@@ -25,7 +25,7 @@ import { warningSaid } from './talk/warning.js'
 const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)/
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk, dir: string
 let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string | Promise<string>
-let voices: number, whom: (() => Promise<number>) | undefined, still: ((id: string) => Promise<boolean>) | undefined
+let voices: number, thinksMs: number, whom: ((its?: { heard: string }) => Promise<number>) | undefined, still: ((id: string) => Promise<boolean>) | undefined
 /** Another app has the computer's microphone. */
 let isMicHeld: boolean
 /** What each watch of it that is on is told: one while a talk is on, none else. */
@@ -36,7 +36,10 @@ const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; ste
 const start = async (book = new Book(dir)): Promise<Talk> => {
   notes = await openNotes({ book, log: () => {} })
   delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })
-  const session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); const wrote = coded(out, text); return { text: wrote, tokens: 1, run: { out: wrote, ms: 1 } } }), close: async () => {} }
+  const answers = obeys(() => talk, delivery, () => reader.agents(), async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); const wrote = coded(out, text); return { text: wrote, tokens: 1, run: { out: wrote, ms: 1 } } })
+  /** It thinks so long before it calls a tool or says a word; who goes on meanwhile cuts that off. */
+  const thinks = (signal?: AbortSignal): Promise<void> => new Promise((done, failed) => { setTimeout(done, thinksMs); signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))) })
+  const session: Session = { ask: async (text, options) => { if (thinksMs) await thinks(options?.signal); return await answers(text, options) }, close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), ...(still && { still }), through: readsHalf(halves), isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
@@ -77,6 +80,7 @@ beforeEach(async () => {
   steps = new Map()
   asked = []
   voices = 0
+  thinksMs = 0
   whom = undefined
   isMicHeld = false
   mics = new Set()
@@ -4001,6 +4005,74 @@ describe('two things in a row, the second made out before the first', () => {
     expect(last()).toBe(FOUR)
     expect(devices.clips.at(-1)!.answers).toBe('second')
     expect(decisions.get(d!.id)!.how).toBe('later')
+  })
+})
+
+// "Yes.", and a second later "How many orders came in?": the yes was with nobody, and what it was to waited on (chiefTalk.e2e.ts on a busy Mac, 2026-12-31).
+describe('what they say while Chief still thinks about what they said a moment before', () => {
+  const FOUR = 'Four came in this morning.', ORDERS = 'How many orders came in?', YESES = ['Yeah, let us take them then.', 'Yes, I think that is right.', 'Sure, that sounds good to me.', 'Yes, please do that one.'], YES = YESES[0]!
+  /** They say all of [words], one a second, and each is still thought about as the next one comes. [odds]: how surely each is for Chief. */
+  const inARow = async (words: string[], odds?: Record<string, number>): Promise<{ d: Decision; said: string }> => {
+    if (odds) whom = async (its) => { await new Promise((done) => { setTimeout(done, 200) }); return odds[its!.heard] ?? 6 }
+    const [d] = await there('Beta')
+    talk.line({ touch: 'next', decision: d!.id }); await pass(2_000)
+    thinksMs = 2_000
+    mind = async (text) => {
+      const yes = YESES.find((one) => text.includes(one))
+      if (yes) await delivery.decide(talk.turn() as Parameters<Delivery['decide']>[0], { decision: d!.id, option: d!.options[0], words: yes, clear: true })
+      return `<say>[calm] ${FOUR}</say>`
+    }
+    const from = devices.clips.length
+    for (const [n, text] of words.entries()) { talk.line({ heard: { id: `row${n}`, text, ms: 100 } }); await pass(1_000) }
+    await pass(15_000)
+    return { d: d!, said: devices.clips.slice(from).map(({ text }) => text).join(' ') }
+  }
+  const sent = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]}`)
+
+  it('a yes, and a question behind it: the yes goes once, and the question is answered', async () => {
+    const { d, said } = await inARow([YES, ORDERS])
+    expect(sent()).toHaveLength(1)
+    expect(decisions.get(d.id)!.how).toBe('said')
+    expect(said).toContain(FOUR)
+  })
+  // As where it is all they say, and where both are in one breath.
+  it.each(YESES.slice(1))('"%s", and a question behind it: that yes is read back, and not lost', async (yes) => {
+    const { d, said } = await inARow([yes, ORDERS])
+    expect(said).toBe('Do it?')
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
+  it('an order, and a question behind it: the order goes once, and the model has both', async () => {
+    const { said } = await inARow(['Tell Docs to use euros.', ORDERS])
+    expect(sent()).toEqual([expect.stringMatching(/^Docs: Use euros/i)])
+    expect(said + asked.join()).toContain(ORDERS)
+  })
+  it('three in a row stay three', async () => {
+    await inARow(['What is Site doing?', 'What is Shop doing?', ORDERS])
+    expect(asked.at(-1)).toContain('They said: "What is Site doing? What is Shop doing? How many orders came in?"')
+  })
+  it.each(['No, leave it.', "No, don't.", 'Never mind.', 'Wait, stop.', 'Stop.', 'Hold on.', "Don't do that.", 'Khoan, dừng lại.', 'Thôi, khỏi.'])('an order, and "%s": it reaches nobody, and what Chief had asked before that is still open', async (words) => {
+    const { d } = await inARow(['Tell Docs to wait.', words])
+    expect(sent()).toEqual([])
+    expect(decisions.open().map(({ id }) => id)).toEqual([d.id])
+  })
+  it.each(['No, wait.', "No, don't."])('a yes, and "%s": nobody has a yes', async (words) => {
+    const { d } = await inARow([YES, words])
+    expect(sent().filter((one) => /yes|do it/i.test(one))).toEqual([])
+    expect(decisions.get(d.id)!.call).not.toBe(d.yes ?? 0)
+  })
+  it('what somebody else in the room says behind it takes nothing from it', async () => {
+    const { said } = await inARow(['What is Site doing?', 'she took the train to work'], { 'she took the train to work': -8 })
+    expect(said).toContain(FOUR)
+    expect(asked.at(-1)).toContain('They said: "What is Site doing?"')
+    expect(asked.at(-1)).not.toContain('train')
+  })
+  it('nor does somebody else say it for them: what was the room\'s is no part of theirs', async () => {
+    await inARow(['she took the train to work', ORDERS], { 'she took the train to work': -8 })
+    expect(asked.at(-1)).toContain(`They said: "${ORDERS}"`)
+  })
+  it.each(['Mhm.', 'uh', ''])('nor does a sound, or what is not made out: "%s"', async (words) => {
+    const { said } = await inARow(['What is Site doing?', words])
+    expect(said).toBe(FOUR)
   })
 })
 

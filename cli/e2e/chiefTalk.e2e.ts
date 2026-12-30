@@ -46,7 +46,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       const { pro } = world, from = pro.talks[0]?.at ?? Date.now(), at = (ms?: number) => ms === undefined ? '' : `${((ms - from) / 1_000).toFixed(1)} s`
       console.log(`---- talks ${pro.talks.map((talk) => `${talk.by} at ${at(talk.at)}, ${talk.over ?? 'on'} ${at(talk.overAt)}`).join(' · ')}\nheard ${pro.heard.map((one) => `${at(one.began)} ${one.text}`).join(' | ')}\nrefused ${JSON.stringify(pro.refused)}\nrows ${pro.rows.map(({ topic }) => topic).join(', ')}`)
       console.log(`---- frames\n${pro.dial.messages.filter(({ t }) => /^(?:chief|voice)\./.test(String(t)) && t !== 'chief.list').slice(-24).map((m) => JSON.stringify(m).slice(0, 140)).join('\n')}`)
-      console.log(`---- what Chief did, and why\n${world.why()}`)
+      console.log(`---- what Chief did, and why\n${world.why(40)}`)
       console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /\[chief\]|chief: |chief · |\[inject\]|cable: (?:open|closed|dial )/.test(line)).slice(-50).join('\n')}`)
     }
     const mind = new StoryMind([PHONE, BUTTON, MAC].map(({ words, open }) => ({ when: words, open })), [{ when: /^yes/i, answer: decides }])

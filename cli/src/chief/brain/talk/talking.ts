@@ -66,6 +66,8 @@ export const BACK_LETTERS = 60
 export const STILL_MS = 1_000
 /** What was just asked is what a "yes" is about, for this long. */
 export const TABLE_MS = 10 * 60_000
+/** Words of theirs that were cut off by their next ones before anything was said or sent for them. [verdict]: they were found to be theirs. */
+export interface Ahead { id: string; heard: string; whole?: string; unsure?: string[]; loud?: number; from: number; isWhose?: true; isFresh?: boolean; isAfterTouch?: boolean; verdict?: boolean }
 /** A turn of theirs, as it is answered. */
 export interface Answering extends Turn {
   id: string
@@ -157,6 +159,10 @@ export interface Answering extends Turn {
   isFresh?: boolean
   /** What they said after a yes that had a full stop behind it: that is heard after it. */
   rest?: string
+  /** What they had said right before this and got no answer to, as this came while it was thought about: the first of it first. */
+  ahead?: Ahead[]
+  /** Whose words these are is known already, and nobody is asked again. */
+  verdict?: boolean
   /** What came of the orders that they took back first, before [heard]. */
   unsent?: string
   /** All they said, where a part of it is done already and [heard] is the rest. */
