@@ -80,19 +80,30 @@ $forms = [ordered]@{
   i  = @('C:\Users\R&D (Tý)\.harness3', '%~dp0data', $false, $false)
   j  = @('C:\Users\R&D (Tý)\.harness4', '%~dp0data', $true, $false)
   k  = @('C:\Users\Jo Smith\.harness3', '%~dp0data', $false, $false)
+  m  = @('C:\Users\Hoàng Đức\.harness5', '%~dp0data', $false, $true)
+  p  = @('C:\Users\100% Jo!\.harness', '%~dp0data', $false, $false)
+  p2 = @('C:\Users\100% Jo!\.harness2', '%~dp0data', $false, $false)
+  q  = @('C:\Users\a%PATH%b\.harness', '%~dp0data', $false, $false)
 }
+# m: node itself copied beside the .cmd (a place with a space and accents), started as %~dp0node.exe.
+# p2 and q: '%' given a caret in the hook command; q's folder holds a real variable's name between two '%'.
 $formCmd = @{}
 foreach ($k in $forms.Keys) {
   $dir, $dataDir, $closeCaret, $chcp = $forms[$k]
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
   $mjs = if ($dataDir -like '%~dp0*') { Copy-Item -LiteralPath "$here\h.mjs" -Destination (Join-Path $dir 'h.mjs'); '%~dp0h.mjs' } else { Join-Path $ab 'h.mjs' }
   $line = '@"' + $node + '" "' + $mjs + '" --port 18473 --data-dir "' + $dataDir + '"'
-  if ($chcp) { $line = "@chcp 65001 >nul`r`n" + $line }
+  if ($chcp) { Copy-Item -LiteralPath $node -Destination (Join-Path $dir 'node.exe'); $line = $line.Replace('"' + $node + '"', '"%~dp0node.exe"') }
   [IO.File]::WriteAllText((Join-Path $dir 'h.cmd'), $line + "`r`n", (New-Object Text.UTF8Encoding $false))
   $c = (Join-Path $dir 'h.cmd').Replace(' ', '^ ').Replace('&', '^&').Replace('(', '^(')
   if ($closeCaret) { $c = $c.Replace(')', '^)') }
+  if ($k -in 'p2', 'q') { $c = $c.Replace('%', '^%') }
   $formCmd[$k] = $c
-  Say "form $k hook command: $c (chcp $chcp)"
+  Say "form $k hook command: $c"
+  Say "form $k .cmd text: $([IO.File]::ReadAllText((Join-Path $dir 'h.cmd')).Trim())"
+  Say "form $k rights (icacls) of the .cmd and its folder:"
+  & icacls (Join-Path $dir 'h.cmd') 2>&1 | Select-Object -First 8
+  & icacls $dir 2>&1 | Select-Object -First 8
 }
 foreach ($e in $events) {
   $list = @(@{ type = 'command'; command = "$hookCmd $e" })
