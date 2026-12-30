@@ -152,4 +152,31 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
     expect((await hears(mill, n)).text).toMatch(/wheel/)
     await rests()
   }, 180_000)
+
+  // As they did it at 15:31 on 30 December: all that they had cut off stayed green.
+  it('green ones pressed one after another, each while the one before still speaks: what they cut off is green no more, by a press on another tile or on its own', async () => {
+    failure()
+    const three = [harbor, docs, mill]
+    for (const [i, one] of three.entries()) await says(one, `Go through part ${i + 1} once more, from the first page to the last one, and tell me then what you would change in it.`)
+    pro.swipe('right')
+    await until('all three to be green', () => three.every((one) => pro.screen.news.includes(one)) || null, 45_000, 20)
+    await rests(1)
+    pro.swipe('left')
+    await until('LIVE', () => pro.screen.page === 'live' || null, 5_000, 20)
+    await sleep(800)
+    for (const [i, one] of three.entries()) {
+      press(one)
+      await until('it to speak, with its tile lit', () => (pro.screen.light === 'speaks' && pro.screen.line === one) || null, 15_000, 5)
+      await sleep(3_000)
+      expect(pro.screen.light, 'too short to be cut off').toBe('speaks')
+      if (i) expect(pro.screen.news, 'what they cut off is green still').not.toContain(three[i - 1])
+    }
+    // The last by its own tile: that is the microphone, and they say nothing.
+    press(mill)
+    await until('its microphone to be open', () => (pro.screen.mic && pro.screen.line === mill) || null, 5_000, 5)
+    await sleep(1_500)
+    press(mill)
+    await rests(4)
+    expect(pro.screen.news.filter((one) => three.includes(one))).toEqual([])
+  }, 240_000)
 })

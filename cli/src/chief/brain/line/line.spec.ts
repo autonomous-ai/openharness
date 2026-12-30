@@ -631,6 +631,27 @@ describe('what is news', () => {
     await writesTo(docs, 'The door as well.')
     expect(devices.green.at(-1)).toEqual([docs.id])
   })
+  it.each([
+    ['one after the other', ['Paint the door.', 'And the roof.']],
+    ['in one', ['Paint the door.\n\nAnd the roof.']],
+  ])('two things said in a row to one at work are no typing, where it has them %s once its turn is over: what comes of both rings', async (_, given) => {
+    reader.write(docs, 'person', 'Count the nails.', { state: 'working' })
+    await says(docs, 'Paint the door.')
+    await says(docs, 'And the roof.')
+    await press(site)
+    reader.write(docs, 'agent', 'Forty nails.', { state: 'idle' })
+    for (const [i, one] of given.entries()) { await pass(2_000); has(docs, one); await pass(2_000); await writesTo(docs, i === given.length - 1 ? 'The roof is on.' : 'The door is blue.') }
+    expect(devices.green.at(-1)).toEqual([docs.id])
+    await take({ touch: 'next', to: docs.id })
+    expect(last()).toMatchObject({ to: docs.id, text: 'The roof is on.' })
+    // Words that only begin like theirs are typed.
+    await heard()
+    await take({ screen: 'light' })
+    await pass(2_000)
+    has(docs, 'And the roof of the shed.')
+    await writesTo(docs, 'The shed too.')
+    expect(devices.green.at(-1)).toEqual([])
+  })
   it('what came of it while Chief was not there rings as he is back', async () => {
     calls(docs, 'Paint it.')
     await line.close()
