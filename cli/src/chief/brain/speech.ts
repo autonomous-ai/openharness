@@ -475,6 +475,8 @@ export function tellAsked(question: string, names: string[]): { name: string; wo
   if (name === undefined) return undefined
   // "I almost told Shop to rest: do you want Shop told to rest?" In two clauses of one agent only the last one asks.
   const last = /[,;:—–-]\s+(?!.*[,;:—–-]\s)(.+)$/u.exec(question)?.[1], asked = last === undefined ? undefined : tellAsked(last, names)
+  // "Shall I tell Shop to wait, or shall I tell Shop to go on with it?" A yes says neither.
+  if (asked && /^(?:or|hay|hoặc) /iu.test(last!)) return undefined
   if (asked?.name === name) return asked
   if (TO_THEM.test(rest)) return undefined
   const isVi = !/ (?:tell|ask) /iu.test(question), after = rest.slice(name.length)

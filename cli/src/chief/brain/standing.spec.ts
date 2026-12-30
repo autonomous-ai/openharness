@@ -337,7 +337,7 @@ describe('a yes that they take back in the same breath', () => {
 })
 
 describe('words that broke off', () => {
-  it.each([['So the one from last…', 'I only heard: the one from last. Say the whole thing again?'], ['The bit at the top where it says...', 'I only heard: the bit at the top where it says. Say the whole thing again?']])('to an offer ("%s"): it is asked for whole, and no yes behind that sends anything', async (words, back) => {
+  it.each([['So the one from last…', 'I only heard: the one from last. Could you say the whole message again?'], ['The bit at the top where it says...', 'I only heard: the bit at the top where it says. Could you say the whole message again?']])('to an offer ("%s"): it is asked for whole, and no yes behind that sends anything', async (words, back) => {
     await say('tell Docs to send the letter to all guests')
     // What the model would make of it, and had made of it.
     mind = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Send the letter to all guests.', words: talk.turn()!.heard }); return '<say>[curious] Sorry, I missed the rest. Shall I tell Docs to send the letter to all guests?</say>' }
@@ -355,7 +355,7 @@ describe('words that broke off', () => {
   })
   it('to a question of an agent: a yes puts that again, and does not answer it', async () => {
     await put({ question: 'Put the price page on the wall?', options: ['Yes, put it there', 'No, wait'] })
-    expect(await say('So the one from last…')).toContain('Say the whole thing again?')
+    expect(await say('So the one from last…')).toContain('Could you say the whole message again?')
     expect(await say('Yes.')).toBe('Put the price page on the wall?')
     expect(sent()).toEqual([])
   })
