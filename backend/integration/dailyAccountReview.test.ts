@@ -154,6 +154,13 @@ it('says how many disconnects have no cause known, an older CLI\'s among them', 
   expect(line(counts, 'disconnected_not_known')).toEqual({ name: 'disconnected_not_known', accounts: { day: 6, d7: 6, d28: 6 }, total: { day: 18, d7: 42, d28: 42 } })
 })
 
+it('never lets causes past an account\'s disconnects take from another\'s unknown ones', async () => {
+  const people = await many(6)
+  for (const who of people) { await dial(who, 9, 1); await row(who, 1, { disconnects: 2 }) }
+  for (const who of await many(5)) { await dial(who, 9, 1); await row(who, 1, { disconnects: 1, disconnected_link: 5 }) }
+  expect(line((await section()).outsideTeam.counts, 'disconnected_not_known')).toMatchObject({ accounts: { day: 6 }, total: { day: 12 } })
+})
+
 it('lets nobody take the causes from the disconnects to get at the few with none known', async () => {
   const people = await many(10)
   for (const who of people) { await dial(who, 9, 1); await row(who, 1, { disconnects: 11, disconnected_link: 9, disconnected_power: 2 }) }
