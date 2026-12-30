@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import type { ChiefAnswer, ChiefAsk, Models, Shown } from './api'
+import type { ChiefAnswer, ChiefAsk, Models, Shown, Tested } from './api'
 import { startChief } from './chief'
 
 // Made-up values only.
@@ -26,6 +26,13 @@ async function open(models: ChiefAnswer, ...rest: ChiefAnswer[]): Promise<void> 
 
 const text = () => root.textContent ?? ''
 const row = (mind: string) => root.querySelector<HTMLElement>(`[data-mind="${mind}"]`)!
+/** The text a person sees: none inside what is hidden. */
+const seen = (node: Node): string =>
+  node instanceof HTMLElement && node.hidden
+    ? ''
+    : node.nodeType === Node.TEXT_NODE
+      ? (node.textContent ?? '')
+      : [...node.childNodes].map(seen).join('')
 const input = (mind: string, name: string) => row(mind).querySelector<HTMLInputElement>(`input[name="${name}"]`)!
 const button = (mind: string, label: string) =>
   [...row(mind).querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === label && !b.hidden)
@@ -79,8 +86,8 @@ describe('chief models', () => {
       ['think', 'Think', 'Finds what needs your attention in agent conversations'],
     ]
     for (const [mind, name, line] of rows) {
-      expect(row(mind).textContent).toContain(name)
-      expect(row(mind).textContent).toContain(line)
+      expect(seen(row(mind))).toContain(name)
+      expect(seen(row(mind))).toContain(line)
       const harness = row(mind).querySelector<HTMLInputElement>('input[value="harness"]')!
       expect(harness.checked).toBe(true)
       expect(harness.closest('label')?.textContent).toBe('Harness')
@@ -106,9 +113,12 @@ describe('chief models', () => {
     choose('talk', 'own')
     expect(input('talk', 'url').closest('[hidden]')).toBeNull()
     expect(input('talk', 'url').placeholder).toBe('https://…')
-    expect(row('talk').textContent).toContain('Use an address that supports the Anthropic Messages API.')
+    expect(seen(row('talk'))).toContain('Use an address that supports the Anthropic Messages API.')
     expect(input('talk', 'model').placeholder).toBe('Enter the model ID')
     expect(input('talk', 'key').type).toBe('password')
+    // Nothing saved here yet: no key to say anything of.
+    expect(input('talk', 'key').placeholder).toBe('')
+    expect(seen(row('talk'))).not.toContain('Enter the API key for this address.')
     for (const [name, label] of [
       ['url', 'API address'],
       ['model', 'Model ID'],
@@ -142,7 +152,7 @@ describe('chief models', () => {
   })
 
   it('says what each test came to, and only a pass lets Save', async () => {
-    const words: [ChiefAnswer, string][] = [
+    const words: [{ test: Tested }, string][] = [
       [{ test: 'unreachable' }, "Can't reach this address."],
       [{ test: 'key' }, 'The provider rejected this API key.'],
       [{ test: 'model' }, 'Model not found. Check the model ID.'],
@@ -217,7 +227,7 @@ describe('chief models', () => {
     type('talk', 'url', 'https://other.example')
     expect(input('talk', 'key').value).toBe('')
     expect(input('talk', 'key').placeholder).toBe('')
-    expect(row('talk').textContent).toContain('Enter the API key for this address.')
+    expect(seen(row('talk'))).toContain('Enter the API key for this address.')
     type('talk', 'key', KEY)
     await click('talk', 'Test')
     expect(ask).toHaveBeenLastCalledWith({
@@ -227,7 +237,7 @@ describe('chief models', () => {
     })
     // Back at the saved address, its key is there again.
     type('talk', 'url', URL)
-    expect(row('talk').textContent).not.toContain('Enter the API key for this address.')
+    expect(seen(row('talk'))).not.toContain('Enter the API key for this address.')
     expect(input('talk', 'key').placeholder).toBe('Key saved')
   })
 
@@ -237,16 +247,16 @@ describe('chief models', () => {
       ideas: { ...SAVED, state: 'key' },
       think: { ...SAVED, key: false, state: 'waiting' },
     })
-    expect(row('talk').textContent).toContain('Model not responding')
-    expect(row('ideas').textContent).toContain('API key rejected')
-    expect(row('think').textContent).toContain('Waiting for the API key to sync to this computer')
+    expect(seen(row('talk'))).toContain('Model not responding')
+    expect(seen(row('ideas'))).toContain('API key rejected')
+    expect(seen(row('think'))).toContain('Waiting for the API key to sync to this computer')
     // No new key while one syncs: the field asks for nothing, and Test waits for it.
     expect(input('think', 'key').closest('[hidden]')).not.toBeNull()
     expect(button('think', 'Test')?.disabled).toBe(true)
     // A new address is a new key.
     type('think', 'url', 'https://other.example')
     expect(input('think', 'key').closest('[hidden]')).toBeNull()
-    expect(row('think').textContent).toContain('Enter the API key for this address.')
+    expect(seen(row('think'))).toContain('Enter the API key for this address.')
   })
 
   it('Use Harness clears the mind, the key with it, and reads again', async () => {

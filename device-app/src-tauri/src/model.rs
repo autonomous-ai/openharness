@@ -94,6 +94,10 @@ pub fn menu(state: &AppState) -> Vec<MenuItem> {
         // The desktop app's name is Tim (#5407); MenuAction keeps its old name, an internal one.
         items.push(MenuItem::Action(MenuAction::OpenHarness, "Open Tim".into()));
     }
+    // Chief's models are the account's, read and set through the CLI: offered once the app knows it is signed in.
+    if state.cli == CliState::Found && state.signed_in == Some(true) {
+        items.push(MenuItem::Action(MenuAction::ChiefModels, "Chief models".into()));
+    }
     // The export runs the CLI; its answer is heard, and kept, whatever became of the CLI since.
     if state.cli == CliState::Found {
         items.push(match state.logs {
@@ -109,6 +113,15 @@ pub fn menu(state: &AppState) -> Vec<MenuItem> {
     items.push(MenuItem::Action(MenuAction::About, "About".into()));
     items.push(MenuItem::Action(MenuAction::Quit, "Quit".into()));
     items
+}
+
+/// The window's size for a screen, in points: tauri.conf.json's 420 × 320, and for Chief models the height its three
+/// tasks and their fields need.
+pub fn window_size(screen: Screen) -> (f64, f64) {
+    match screen {
+        Screen::Install | Screen::SignIn => (420.0, 320.0),
+        Screen::ChiefModels => (420.0, 600.0),
+    }
 }
 
 /// The screen the window should show next, in the order they chain: install, then sign-in.

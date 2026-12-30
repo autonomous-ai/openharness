@@ -377,6 +377,8 @@ impl App {
                 }
                 MenuAction::Update => effects.push(Effect::OpenUrl(DEVICE_PAGE.into())),
                 MenuAction::OpenHarness => effects.push(Effect::OpenDesktop),
+                // Shown again when it shows already, so the window comes forward and reads afresh.
+                MenuAction::ChiefModels => self.show(Some(self.view_of(Screen::ChiefModels)), effects),
                 MenuAction::About => effects.push(Effect::ShowAbout(about_credits(&self.state))),
                 MenuAction::Quit => {
                     self.stop_watch(effects);
@@ -523,7 +525,7 @@ impl App {
             |saved| match screen {
                 Screen::SignIn if !signed_in => saved.asked_sign_in = false,
                 Screen::SignIn => {}
-                Screen::Install => {}
+                Screen::Install | Screen::ChiefModels => {}
             },
             effects,
         );
@@ -681,6 +683,7 @@ impl App {
         match screen {
             Screen::Install => screen_at(screen, Phase::Working, vec![self.step.to_string()]),
             Screen::SignIn => self.login.clone().unwrap_or_else(|| screen_at(screen, Phase::Offer, Vec::new())),
+            Screen::ChiefModels => screen_at(screen, Phase::Offer, Vec::new()),
         }
     }
 

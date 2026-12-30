@@ -1,6 +1,7 @@
 //! Runs the effects the reducer asks for, on threads.
 
 use crate::account::{self, Login, NO_RESULT};
+use crate::chief;
 use crate::cli::{self, Cli, HarnessCli, START_DEADLINE};
 use crate::front::{FrontFeed, FrontSource};
 use crate::install::{self, Shell};
@@ -338,6 +339,14 @@ impl Runner {
             Effect::Reveal(zip) => shared.open(|open| open.reveal(&zip), "logs"),
         }
         None
+    }
+
+    /// The Chief models window's ask, on the caller's thread: the CLI last found, or no answer without one.
+    pub fn chief_models(&self, ask: &chief::Ask) -> chief::Answer {
+        match self.0.cli() {
+            Some(cli) => chief::ask(&*cli, &*self.0.doors.log, ask),
+            None => chief::NO_ANSWER,
+        }
     }
 }
 

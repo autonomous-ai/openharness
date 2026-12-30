@@ -136,6 +136,9 @@ impl Default for Saved {
 pub enum Screen {
     Install,
     SignIn,
+    /// Opened from the menu. Its window asks the CLI through its own command (chief.rs), so its view is only that it
+    /// shows: its phase is always Offer, with no lines.
+    ChiefModels,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -182,6 +185,7 @@ pub enum MenuAction {
     About,
     Quit,
     ExportLogs,
+    ChiefModels,
 }
 
 /// Text is a disabled line. Check: the action a click does, the label, whether it is checked. Submenu: its label and

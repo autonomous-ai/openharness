@@ -2,6 +2,7 @@
 //! The binary: the tray, the window and the timer. Every rule they follow is in the library, under `cargo test`.
 
 use harness_device::app::App;
+use harness_device::chief::{Answer, Ask};
 use harness_device::cli::cli_override;
 use harness_device::desktop::{DesktopApp, SystemDesktopApp};
 use harness_device::front;
@@ -10,6 +11,7 @@ use harness_device::install::system_shell;
 use harness_device::instance::Instance;
 use harness_device::log::FileLog;
 use harness_device::loginitem::SystemLoginItem;
+use harness_device::model::window_size;
 use harness_device::open;
 use harness_device::runner::{Doors, Runner};
 use harness_device::state::{JsonStateFile, StateFile};
@@ -20,7 +22,7 @@ use harness_device::types::{
     APP_NAME, Action, Clock, Effect, Event, Log, MenuAction, MenuItem, SystemClock, View, VoiceLang,
 };
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 use tauri::image::Image;
@@ -28,7 +30,7 @@ use tauri::image::Image;
 use tauri::menu::AboutMetadata;
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem as NativeItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, WindowEvent};
 
 const TICK: Duration = Duration::from_secs(5);
 const TRAY: &str = "main";
@@ -44,6 +46,8 @@ struct Shared {
     instance: Mutex<Option<Instance>>,
     /// The menu last drawn, with the About credits it has: off macOS, new credits draw it again.
     menu: Mutex<Drawn>,
+    /// What runs the CLI for Chief models, once the app has started.
+    runner: OnceLock<Arc<Runner>>,
 }
 
 #[derive(Default)]
@@ -63,6 +67,14 @@ fn act(action: Action, shared: tauri::State<Shared>) {
     let _ = shared.events.send(Event::Act(action));
 }
 
+/// Chief models: an ask whose verb or mind is not one of chief.rs's never gets here, as its JSON does not parse. Off the
+/// main thread, as a run may take the CLI's whole deadline; an Err is no answer to the window.
+#[tauri::command]
+async fn chief_models(ask: Ask, shared: tauri::State<'_, Shared>) -> Result<Answer, ()> {
+    let runner = shared.runner.get().cloned().ok_or(())?;
+    tauri::async_runtime::spawn_blocking(move || runner.chief_models(&ask)).await.map_err(|_| ())
+}
+
 fn main() {
     let (events, queue) = mpsc::channel();
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
@@ -73,9 +85,10 @@ fn main() {
             events: events.clone(),
             instance: Mutex::default(),
             menu: Mutex::default(),
+            runner: OnceLock::new(),
         })
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![view, act])
+        .invoke_handler(tauri::generate_handler![view, act, chief_models])
         .setup(move |app| start(app.handle(), events, queue).map_err(Into::into))
         // Closing never quits: the window hides, and the app decides what closing answers.
         .on_window_event(|window, event| {
@@ -139,12 +152,13 @@ fn start(handle: &AppHandle, events: Sender<Event>, queue: Receiver<Event>) -> t
     // A watch or a sign-in hands its events over holding a lock that stopping or cancelling it takes: `send` only
     // queues, never runs anything.
     let answers = events.clone();
-    let runner = Runner::new(
+    let runner = Arc::new(Runner::new(
         doors,
         Arc::new(move |event| {
             let _ = answers.send(event);
         }),
-    );
+    ));
+    let _ = handle.state::<Shared>().runner.set(runner.clone());
 
     // Followed before it is read, so a change in between is told, not lost. Its first notice reaches the main thread
     // after this setup, once the tray is built. A taskbar that cannot be followed is taken as dark, as one with no
@@ -317,6 +331,14 @@ fn draw(handle: &AppHandle, effect: Effect, asked: bool) -> tauri::Result<()> {
             let last = std::mem::replace(&mut *handle.state::<Shared>().view.lock().unwrap(), view.clone());
             let Some(window) = handle.get_webview_window(WINDOW) else { return Ok(()) };
             window.emit("view", &view)?;
+            // Each screen at its size: Chief models is taller. Centred again, so a taller window stays on the screen.
+            if let Some(next) = &view
+                && last.as_ref().map(|view| view.screen) != Some(next.screen)
+            {
+                let (width, height) = window_size(next.screen);
+                window.set_size(LogicalSize::new(width, height))?;
+                window.center()?;
+            }
             match &view {
                 Some(next) if raises(last.as_ref(), next, asked) => {
                     window.show()?;
@@ -467,6 +489,7 @@ fn menu_id(action: MenuAction) -> &'static str {
         MenuAction::About => "about",
         MenuAction::Quit => "quit",
         MenuAction::ExportLogs => "export_logs",
+        MenuAction::ChiefModels => "chief_models",
     }
 }
 
@@ -486,6 +509,7 @@ fn menu_action(id: &str) -> Option<MenuAction> {
         About,
         Quit,
         ExportLogs,
+        ChiefModels,
     ];
     fixed.into_iter().chain(VoiceLang::ALL.map(Voice)).find(|action| menu_id(*action) == id)
 }

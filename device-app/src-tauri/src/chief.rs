@@ -1,3 +1,264 @@
+//! The Chief models window: `harness chief model` and its `test`, `set` and `clear`, each with its arguments fixed here.
+//! The webview names a verb and a mind, words this module matches to its own lists, and for `test` and `set` the
+//! fields, which reach the CLI as one JSON line on its stdin: never on a command line, in an environment variable or in
+//! the log. The CLI's answer comes back read to a fixed shape, and the log says only which action ran.
+
+use crate::cli::{Cli, LINE_MAX};
+use crate::types::{Log, Output};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::time::Duration;
+
+/// The test's call (15 s in the CLI), then the save through the devices process (15 s), and the CLI's own start.
+pub const DEADLINE: Duration = Duration::from_secs(45);
+
+/// The longest fields the webview may send, in bytes, and the longest address and model an answer may name: the
+/// window shows them, and the CLI reads at most 2 KiB of stdin.
+const URL_MAX: usize = 512;
+const MODEL_MAX: usize = 200;
+const KEY_MAX: usize = 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verb {
+    Read,
+    Test,
+    Set,
+    Clear,
+}
+
+impl Verb {
+    /// Fixed text: the CLI's argument, and the log's word.
+    fn word(self) -> &'static str {
+        match self {
+            Verb::Read => "read",
+            Verb::Test => "test",
+            Verb::Set => "set",
+            Verb::Clear => "clear",
+        }
+    }
+}
+
+/// One of Chief's three parts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mind {
+    Talk,
+    Ideas,
+    Think,
+}
+
+impl Mind {
+    fn word(self) -> &'static str {
+        match self {
+            Mind::Talk => "talk",
+            Mind::Ideas => "ideas",
+            Mind::Think => "think",
+        }
+    }
+}
+
+/// What the person typed. No Debug: the key is in it.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fields {
+    url: String,
+    model: String,
+    #[serde(default)]
+    key: Option<String>,
+}
+
+/// What the window asks: `{"verb":"read"}`, `{"verb":"clear","mind":"talk"}`, or test or set with a mind and the
+/// fields. Any other word, key or type does not parse, and Tauri refuses the call.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ask {
+    verb: Verb,
+    #[serde(default)]
+    mind: Option<Mind>,
+    #[serde(default)]
+    fields: Option<Fields>,
+}
+
+/// What the window gets back. `Done`: what a test, a save or a clear came to. `Failed`: signed out, or nothing to show.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum Answer {
+    Models {
+        talk: Shown,
+        ideas: Shown,
+        think: Shown,
+    },
+    Done {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        test: Option<Tested>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        saved: Option<bool>,
+    },
+    Failed {
+        error: Failure,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Failure {
+    #[serde(rename = "signed out")]
+    SignedOut,
+    #[serde(rename = "no answer")]
+    NoAnswer,
+    /// The ask's parts did not fit its verb, or a field was past its bound: nothing ran.
+    #[serde(rename = "refused")]
+    Refused,
+}
+
+/// A mind as the window shows it: Harness's model, or theirs with its address, its model, whether its key is on this
+/// computer (never the key), and how it does here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Shown {
+    own: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<RowState>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RowState {
+    Down,
+    Key,
+    Waiting,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tested {
+    Passed,
+    Https,
+    Unreachable,
+    Key,
+    Model,
+    Format,
+}
+
+/// Nothing to show: no CLI, no run, or no answer read.
+pub const NO_ANSWER: Answer = Answer::Failed { error: Failure::NoAnswer };
+
+/// Runs the ask on the CLI and reads its answer. One log line names the action, and how a run that gave no answer
+/// ended: never what was sent or what came back.
+pub fn ask(cli: &dyn Cli, log: &dyn Log, ask: &Ask) -> Answer {
+    ask_within(cli, log, ask, DEADLINE)
+}
+
+fn ask_within(cli: &dyn Cli, log: &dyn Log, ask: &Ask, deadline: Duration) -> Answer {
+    let Some((args, input)) = plan(ask) else {
+        log.line("chief models: refused");
+        return Answer::Failed { error: Failure::Refused };
+    };
+    let word = ask.verb.word();
+    let (answer, ended) = match cli.run_quiet(&args, input.as_deref(), deadline) {
+        Err(_) => (NO_ANSWER, Some("could not start")),
+        Ok(output) if output.timed_out => (NO_ANSWER, Some("timed out")),
+        Ok(output) => match parse(ask.verb, &output) {
+            answer if answer == NO_ANSWER => (answer, Some("no answer")),
+            answer => (answer, None),
+        },
+    };
+    log.line(&match ended {
+        Some(why) => format!("chief models: {word}: {why}"),
+        None => format!("chief models: {word}"),
+    });
+    answer
+}
+
+/// The CLI's arguments, each fixed text, and the line for its stdin; None for an ask whose parts do not fit its verb,
+/// or a field past its bound.
+fn plan(ask: &Ask) -> Option<(Vec<&'static str>, Option<String>)> {
+    match (ask.verb, ask.mind, &ask.fields) {
+        (Verb::Read, None, None) => Some((vec!["chief", "model"], None)),
+        (Verb::Clear, Some(mind), None) => Some((vec!["chief", "model", "clear", mind.word()], None)),
+        (Verb::Test | Verb::Set, Some(mind), Some(fields)) => {
+            let fits = fields.url.len() <= URL_MAX
+                && fields.model.len() <= MODEL_MAX
+                && fields.key.as_ref().is_none_or(|key| key.len() <= KEY_MAX);
+            if !fits {
+                return None;
+            }
+            let mut line = json!({ "url": fields.url, "model": fields.model });
+            if let Some(key) = &fields.key {
+                line["key"] = json!(key);
+            }
+            Some((vec!["chief", "model", ask.verb.word(), mind.word()], Some(line.to_string())))
+        }
+        _ => None,
+    }
+}
+
+/// The last line of a run that ended by itself, whatever its code (a failed test exits 1 with its answer), read for
+/// what this verb answers. Anything else, or a value past its bound, is no answer.
+fn parse(verb: Verb, output: &Output) -> Answer {
+    if output.timed_out || output.code.is_none() {
+        return NO_ANSWER;
+    }
+    let line = output.stdout.lines().last().filter(|line| line.len() <= LINE_MAX);
+    let Some(Ok(Value::Object(answer))) = line.map(serde_json::from_str::<Value>) else { return NO_ANSWER };
+    let tested = answer.get("test").and_then(Value::as_str).and_then(tested);
+    let saved = answer.get("saved").and_then(Value::as_bool);
+    let parsed = match verb {
+        Verb::Read if answer.get("error").and_then(Value::as_str) == Some("signed out") => {
+            Some(Answer::Failed { error: Failure::SignedOut })
+        }
+        Verb::Read => models(&answer),
+        Verb::Test => tested.map(|test| Answer::Done { test: Some(test), saved: None }),
+        Verb::Set => tested.map(|test| Answer::Done { test: Some(test), saved }),
+        Verb::Clear => saved.map(|saved| Answer::Done { test: None, saved: Some(saved) }),
+    };
+    parsed.unwrap_or(NO_ANSWER)
+}
+
+fn models(answer: &Map<String, Value>) -> Option<Answer> {
+    let each = |mind: Mind| shown(answer.get(mind.word())?);
+    Some(Answer::Models { talk: each(Mind::Talk)?, ideas: each(Mind::Ideas)?, think: each(Mind::Think)? })
+}
+
+fn shown(value: &Value) -> Option<Shown> {
+    let mind = value.as_object()?;
+    if !mind.get("own")?.as_bool()? {
+        return Some(Shown { own: false, url: None, model: None, key: None, state: None });
+    }
+    let text = |name: &str, max: usize| Some(mind.get(name)?.as_str().filter(|text| text.len() <= max)?.to_string());
+    // A state this app does not know, from a newer CLI, is none: the row says nothing of it.
+    let state = mind.get("state").and_then(Value::as_str).and_then(|state| match state {
+        "down" => Some(RowState::Down),
+        "key" => Some(RowState::Key),
+        "waiting" => Some(RowState::Waiting),
+        _ => None,
+    });
+    Some(Shown {
+        own: true,
+        url: Some(text("url", URL_MAX)?),
+        model: Some(text("model", MODEL_MAX)?),
+        key: Some(mind.get("key")?.as_bool()?),
+        state,
+    })
+}
+
+fn tested(word: &str) -> Option<Tested> {
+    Some(match word {
+        "passed" => Tested::Passed,
+        "https" => Tested::Https,
+        "unreachable" => Tested::Unreachable,
+        "key" => Tested::Key,
+        "model" => Tested::Model,
+        "format" => Tested::Format,
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
