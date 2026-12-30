@@ -196,6 +196,9 @@ describe('Chief\'s messages', () => {
     expect(handle(handlers.chiefSay, { ...CLIP, text: '' })).toEqual({ ok: true })
     expect(did.say.mock.calls).toEqual([[{ id: 7, text: 'Open it?' }], [{ id: CHIEF_CLIP_ID_MAX, text: 'Open it?', answers: 'v1', about: 'd1', ends: true }],
       [{ id: 7, text: 'Open it?', more: true }], [{ id: 7, text: '' }]])
+    // An agent on its own line, in the voice it has.
+    expect(handle(handlers.chiefSay, { ...CLIP, to: 'a1', voice: 'AEW6JTgnyoPaoB9zlK3S' })).toEqual({ ok: true })
+    expect(did.say).toHaveBeenLastCalledWith({ id: 7, text: 'Open it?', to: 'a1', voice: 'AEW6JTgnyoPaoB9zlK3S' })
     did.say.mockReturnValue(false)
     expect(handle(handlers.chiefSay, CLIP)).toBe(NOT_NOW)
   })
@@ -212,7 +215,8 @@ describe('Chief\'s messages', () => {
     ['no id', { id: undefined }], ['an id of 0', { id: 0 }], ['half an id', { id: 1.5 }], ['an id in words', { id: '7' }],
     ['an id past what a Pro reads', { id: CHIEF_CLIP_ID_MAX + 1 }], ['no text', { text: undefined }], ['an empty text', { text: ' \n' }],
     ['a text too long', { text: 'a'.repeat(CHIEF_TEXT_MAX + 1) }], ['an empty answer', { answers: '' }], ['an answer that is no id', { answers: 7 }],
-    ['what it is about no id', { about: 'd 1' }], ['a word on its end that is no yes', { ends: false }], ['a word on more that is no yes', { more: false }],
+    ['what it is about no id', { about: 'd 1' }], ['nobody whose line it is', { to: '' }], ['a line no Pro can name', { to: 'a'.repeat(48) }],
+    ['a voice that is none', { voice: 'Sophie?' }], ['a voice that is no word', { voice: 7 }], ['a word on its end that is no yes', { ends: false }], ['a word on more that is no yes', { more: false }],
   ])('a clip with %s is refused', (_name, over) => {
     const { did, handlers } = acts()
     expect(handle(handlers.chiefSay, { ...CLIP, ...over })).toBe(REFUSED)
@@ -229,18 +233,18 @@ describe('Chief\'s messages', () => {
     expect(Buffer.byteLength(JSON.stringify({ type: 'chiefEnd', renews: true, answers: 'v'.repeat(64) }))).toBeLessThanOrEqual(handlers.chiefEnd.maxBytes)
   })
 
-  it('Live\'s order is a Pro\'s worth of ids, each once', () => {
+  it.each([['Live\'s order', 'chiefKeys', 'keys'], ['whose tiles are green', 'chiefNews', 'news']] as const)('%s is a Pro\'s worth of ids, each once', (_name, type, act) => {
     const { did, handlers } = acts()
     const ids = Array.from({ length: CHIEF_KEYS_MAX }, (_, i) => `${i}`.padStart(47, 'a'))
-    expect(handle(handlers.chiefKeys, { type: 'chiefKeys', ids })).toBeUndefined()
-    expect(handle(handlers.chiefKeys, { type: 'chiefKeys', ids: ['b', 'a', 'b'] })).toBeUndefined()
-    expect(handle(handlers.chiefKeys, { type: 'chiefKeys', ids: [] })).toBeUndefined()
-    expect(did.keys.mock.calls).toEqual([[ids], [['b', 'a']], [[]]])
+    expect(handle(handlers[type], { type, ids })).toBeUndefined()
+    expect(handle(handlers[type], { type, ids: ['b', 'a', 'b'] })).toBeUndefined()
+    expect(handle(handlers[type], { type, ids: [] })).toBeUndefined()
+    expect(did[act].mock.calls).toEqual([[ids], [['b', 'a']], [[]]])
     for (const bad of [undefined, 'a', [...ids, 'x'], [''], [7], ['a'.repeat(48)], ['a\n'], ['ờ'.repeat(16)]]) {
-      expect(handle(handlers.chiefKeys, { type: 'chiefKeys', ids: bad })).toBe(REFUSED)
+      expect(handle(handlers[type], { type, ids: bad })).toBe(REFUSED)
     }
-    expect(did.keys).toHaveBeenCalledTimes(3)
-    expect(Buffer.byteLength(JSON.stringify({ type: 'chiefKeys', ids }))).toBeLessThanOrEqual(CHIEF_KEYS_MAX_BYTES)
+    expect(did[act]).toHaveBeenCalledTimes(3)
+    expect(Buffer.byteLength(JSON.stringify({ type, ids }))).toBeLessThanOrEqual(CHIEF_KEYS_MAX_BYTES)
   })
 
   it('how loud it speaks is told, and set within what there is', () => {
@@ -309,7 +313,7 @@ describe('Chief\'s messages', () => {
 
   it('the longest message fits, and the client waits past the devices\' own bound', () => {
     // A control letter is six bytes once escaped.
-    const longest = { type: 'chiefSay', id: CHIEF_CLIP_ID_MAX, text: `a${'\u0001'.repeat(CHIEF_TEXT_MAX - 1)}`, answers: 'v'.repeat(64), about: 'd'.repeat(24), ends: true }
+    const longest = { type: 'chiefSay', id: CHIEF_CLIP_ID_MAX, text: `a${'\u0001'.repeat(CHIEF_TEXT_MAX - 1)}`, answers: 'v'.repeat(64), about: 'd'.repeat(24), to: 'a'.repeat(47), voice: 'v'.repeat(64), ends: true }
     expect(Buffer.byteLength(JSON.stringify(longest))).toBeLessThanOrEqual(CHIEF_TEXT_MAX_BYTES)
     const furthest = { type: 'chiefSend', agentId: 'a'.repeat(128), text: longest.text, machine: 'm'.repeat(128) }
     expect(Buffer.byteLength(JSON.stringify(furthest))).toBeLessThanOrEqual(CHIEF_TEXT_MAX_BYTES)
