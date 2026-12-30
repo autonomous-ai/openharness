@@ -172,8 +172,10 @@ class Asked(Serving):
         """Nobody makes them an account here: who it is Harness's server knows by their sign-in."""
         self.assertEqual(self.state(LEE), {"ready": False, "learning": False})
         self.assertEqual(list(self.people.iterdir()), [])
+        self.may_end.clear()
         status, said = self.teach(LEE)
         self.assertEqual((status, said["ready"], said["learning"]), (202, False, True))
+        self.may_end.set()
         self.assertEqual(self.learned(LEE), {"ready": True, "learning": False, **LAST, "right": 66, "of": 80, "recalled": 60, "alone": {"sure": 0.66, "share": 0.44, "right": 0.91}})
         status, said = self.pick(LEE)
         self.assertEqual((status, said["alone"]), (200, 0.66))
@@ -858,12 +860,15 @@ class Lines(Serving):
         self.person(KIM)
         self.work = [{"id": "1", "person": KIM, "what": "pick", "body": packed({"asked": [ASKED]})}, {"id": "2", "person": LEE, "what": "state"}]
         line = self.line()
-        for _ in range(3):
-            line.turn()
+        # The disk here has more or less room each moment, by whatever else is at work.
+        with mock.patch.object(serve.shutil, "disk_usage", lambda _: mock.Mock(free=10**15)):
+            for _ in range(3):
+                line.turn()
         [(one, status, said), two] = self.said
         self.assertEqual((one, status, said["letters"][0][1]), ("1", 200, -0.1))
         self.assertEqual(two, ("2", 200, {"ready": False, "learning": False}))
-        self.assertEqual({*self.rooms}, {self.desk.people.room()})
+        # Kim's folder was put there by this test, and is not counted.
+        self.assertEqual(self.rooms, [40] * 3)
 
     def test_another_key_is_not_let_in(self):
         other = self.root / "other.key"

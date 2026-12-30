@@ -141,7 +141,7 @@ whose model it is comes from the sign-in alone.
 | `DELETE /api/chief/decide/forget` | nothing. 200 once every GPU server of the list has forgotten them or is owed it: one that is away, or does not say that it is done, is told as it next asks for work, for thirty days. 503 where that could not be kept either: Chief asks again until it is done. |
 
 Where their GPU server is away it is 503, and the pick by past calls stands. An account may ask 600, 12, 300 and 12 times an hour, and have 4, 1, 2 and 1 on
-their way at once. A pod passes two people's calls on at once: whoever comes then hears 429, and Chief sends them again after five to ten minutes, for as long as it takes. All of it is counted before a
+their way at once. Two people's calls are passed on at once, over all pods: whoever comes then hears 429, and Chief sends them again after five to ten minutes, for as long as it takes. All of it is counted before a
 body is read, and one that has not come whole within 30 seconds ends its connection.
 
 **How a GPU server gets its work** (`training/serve.py`, `backend/src/lib/decideServer.ts`). It has no address and no open port. It asks the Harness server,
