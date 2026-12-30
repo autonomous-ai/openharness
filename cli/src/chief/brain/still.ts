@@ -7,7 +7,7 @@ import { NONE_OF_THEM } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
 import { alike } from './check.js'
 import { quoted, shown } from './describe.js'
-import { content, plain } from './heard.js'
+import { content, meant, plain } from './heard.js'
 import { stamp } from './page.js'
 import { jsonIn } from './reason.js'
 import { asDigits, dueToday } from './sound.js'
@@ -80,19 +80,31 @@ export async function isAskedAnew(reader: Pick<Reader, 'read'>, agent: ChiefAgen
 
 /** What Chief gives an agent says which question it is to (answerText in deliver.ts), and what they said for it. */
 const TO = /^([^]*?)\n\nThat is my answer to "([^]*?)"(?: What I said aloud to Chief: "([^]*)")?\s*$/
-const FOR_MORE = /(?:^| )(?:both|all of (?:them|those|these)|the others?|everything|cả hai|cả mấy|tất cả|mấy cái kia)(?= |$)/u
+/** They say that it is for more than the question before them. "Both" and "everything" alone may be what that question asks of. */
+const FOR_MORE = /(?:^| )(?:(?:to|for) (?:both|all of them|all three)|both questions|same (?:for|to|goes for) (?:the|that) others?|cho cả hai|cả hai câu|cho cả mấy)(?= |$)/u
+const sidesOf = (d: Decision): Array<{ agent: string; message: number }> => [d, ...d.also ?? []]
+/** Of [words] each that is not "the", in order: "plan A" is not "plan B", nor "this before that" "that before this". */
+const inWords = (words: string): string => meant(words).filter((word) => !/^(?:the|an?)$/u.test(word)).join(' ')
+/** The question that Chief gave an answer to with this message, where that is another than [d]. [all]: the questions that Chief knows. Two that were
+ *  opened on one message are one question, whatever words each computer put it in. */
+export function namesAnother(d: Decision, text: string, all: readonly Decision[]): string | undefined {
+  const to = TO.exec(text)?.[2]
+  if (to === undefined || [d.spoken, d.alone, d.question].some((own) => own && (plain(own) === plain(to) || (inWords(own) !== '' && inWords(own) === inWords(to))))) return undefined
+  const mine = sidesOf(d)
+  return all.some((one) => (one.spoken === to || one.alone === to) && sidesOf(one).some((its) => its.message > 0 && mine.some((own) => own.agent === its.agent && own.message === its.message))) ? undefined : to
+}
 /**
- * The question that Chief gave an answer to with this message, where that is another than [d]: one yes was the end of both
- * that an agent had asked, and nobody heard of the second again (2026-12-30). Not where they said themselves that it is for
- * more, or speak of what only [d] asks: that is for the model, as what they type is. [all]: the questions that Chief knows.
+ * The same, where the answer is for that one alone: one yes was the end of both that an agent had asked, and nobody heard of the second again
+ * (2026-12-30). Not where they said themselves that it is for more, or speak of what only [d] asks: that is for the model, as what they type is.
  */
-export function givenToAnother(d: Pick<Decision, 'question' | 'spoken' | 'options' | 'alone'>, text: string, all: readonly Decision[]): string | undefined {
-  const [, given = '', to, aloud = given] = TO.exec(text) ?? []
+export function givenToAnother(d: Decision, text: string, all: readonly Decision[]): string | undefined {
+  const to = namesAnother(d, text, all)
   if (to === undefined) return undefined
-  const means = (words: string): string => [...new Set(content(words))].sort().join(' ')
-  if ([d.spoken, d.alone, d.question].some((own) => own && (plain(own) === plain(to) || (means(own) !== '' && means(own) === means(to))))) return undefined
-  const its = all.find((one) => one.spoken === to || one.alone === to), known = new Set(content([to, ...(its ? [its.question, ...its.options, ...its.facts] : [])].join(' ')))
-  const isForMore = FOR_MORE.test(plain(aloud)) || content(aloud).some((word) => !known.has(word) && content([d.question, ...d.options].join(' ')).includes(word))
+  const [, given = '', , aloud = given] = TO.exec(text)!
+  const its = all.find((one) => one.spoken === to || one.alone === to), asked = [to, ...(its ? [its.question, ...its.options, ...its.facts] : [])].join(' '), known = new Set(content(asked))
+  // Of two colours "for both" may be the colours.
+  const isForMore = (FOR_MORE.test(plain(aloud)) && (!its || its.options.some((one) => /^(?:yes|no|có|không)(?= |$)/u.test(plain(one)))) && !/(?:^| )(?:both|all|cả hai|tất cả)(?= |$)/u.test(plain(asked)))
+    || content(aloud).some((word) => !known.has(word) && content([d.question, ...d.options].join(' ')).includes(word))
   return isForMore ? undefined : to
 }
 

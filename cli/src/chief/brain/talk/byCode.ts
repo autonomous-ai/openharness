@@ -1391,12 +1391,15 @@ export function openByCode(talk: Talking): ByCode {
       if (!others.length) return asked ? did('they ask what else waits: only what is before them', () => talk.finish(turn, onlyThisSaid(questionsIn(asked.spoken) || asked.spoken, talk.tongue), { asks: asked.id })) : did('they ask what else waits: nothing', () => talk.finish(turn, nothingSaid(talk.behind(), talk.tongue)))
       const [{ id }] = others
       return did('they ask what else waits: that is one, and it is brought where it still waits', async () => {
-        if (await talk.still(id, STILL_MS)) { turn.spoken = true; return talk.bring(talk.openOf([id]), SAID.allForNow[talk.tongue], { answers: turn.id, from: turn.step }) }
-        // One may have come in the meantime: that is the next then.
-        const [next] = talk.waits().filter((one) => one.id !== asked?.id && one.id !== id)
-        if (next) { turn.spoken = true; return talk.bring(talk.openOf([next.id]), SAID.allForNow[talk.tongue], { answers: turn.id, from: turn.step }) }
+        // More may have come in the meantime: those are next then. Three of them gone in a row, and it is said that no more waits.
+        const seen = new Set<string>()
+        for (let one: string | undefined = id; one !== undefined && seen.size < 3; one = talk.waits().find((other) => other.id !== asked?.id && !seen.has(other.id))?.id) {
+          if (await talk.still(one, STILL_MS)) { turn.spoken = true; return talk.bring(talk.openOf([one]), SAID.allForNow[talk.tongue], { answers: turn.id, from: turn.step }) }
+          seen.add(one)
+        }
+        const before = asked && talk.openOf([asked.id])[0]
         const isKnown = talk.begun.raised.has(id) || [...talk.queue, ...turn.stands.queue ?? [], ...turn.stands.picks ?? [], ...turn.stands.opens ?? []].includes(id)
-        return talk.finish(turn, [isKnown && SAID.otherClosed[talk.tongue], asked ? onlyThisSaid(questionsIn(asked.spoken) || asked.spoken, talk.tongue) : SAID.allForNow[talk.tongue]].filter(Boolean).join(' '), { asks: asked?.id })
+        return talk.finish(turn, [isKnown && SAID.otherClosed[talk.tongue], before ? onlyThisSaid(questionsIn(before.spoken) || before.spoken, talk.tongue) : SAID.allForNow[talk.tongue]].filter(Boolean).join(' '), { asks: before?.id })
       })
     }
     const some = ordered ? undefined : orderForOne(heard, talk.reader.agents())

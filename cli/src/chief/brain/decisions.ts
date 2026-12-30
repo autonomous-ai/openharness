@@ -13,7 +13,7 @@ import { plain, understood } from './heard.js'
 import { inOrder } from './list.js'
 import { atItsComputer, handles } from './names.js'
 import { askedOfAll, askedToo, saysOf } from './too.js'
-import { asks, asksSame, givenToAnother, writtenSince } from './still.js'
+import { asks, asksSame, namesAnother, writtenSince } from './still.js'
 
 /** What opens one: the rest is the store's. */
 export type NewDecision = Omit<Decision, 'id' | 't' | 'by' | 'machine' | 'screen' | 'still' | 'until' | 'call' | 'afterView' | 'words' | 'reason' | 'how' | 'called' | 'sent' | 'outcome'> & {
@@ -340,7 +340,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
    */
   const answerIn = async (d: Decision, { agent, message }: Side, wasOnScreen: boolean): Promise<Pick<Decision, 'words' | 'call'> | undefined> => {
     const since = await writtenSince(reader, agent, message)
-    for (const words of since.filter((m) => m.from === 'person' && (!d.still || m.at > d.still) && givenToAnother(d, m.text, [...decisions.values()]) === undefined)) {
+    for (const words of since.filter((m) => m.from === 'person' && (!d.still || m.at > d.still) && namesAnother(d, m.text, [...decisions.values()]) === undefined)) {
       const last = since.findLast((m) => m.n < words.n && m.from === 'agent' && asks(m.text))
       if (!wasOnScreen && last && !asksSame(d.question, last.text)) continue
       if (sentByUs(agent, words.text)) return undefined

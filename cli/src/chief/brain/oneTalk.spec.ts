@@ -1504,10 +1504,12 @@ describe('what waits', () => {
 
   // "What else?", and the one that was left was answered in that moment: Chief had nothing to say, and said nothing (2026-12-30).
   describe('and what else waits is gone as it is to be brought', () => {
-    let gone: Set<string>
+    /** What happens in the moment that one is looked at. */
+    let gone: Set<string>, meanwhile: (id: string) => void
     const has = async (...topics: string[]): Promise<Decision[]> => {
       gone = new Set()
-      still = async (id) => { if (!gone.has(id)) return true; if (decisions.open().some((d) => d.id === id)) decisions.close(id, 'moved_on'); return false }
+      meanwhile = () => {}
+      still = async (id) => { meanwhile(id); if (!gone.has(id)) return true; if (decisions.open().some((d) => d.id === id)) decisions.close(id, 'moved_on'); return false }
       return there(...topics)
     }
     const puts = async (d: Decision): Promise<void> => { talk.line({ touch: 'next', decision: d.id }); await pass(50) }
@@ -1524,6 +1526,32 @@ describe('what waits', () => {
       await say('yes')
       gone.add(image!.id)
       expect(await say('What else?')).toBe("The other question is closed. That's all for now.")
+    })
+    it('and one that came in that moment is brought', async () => {
+      const [menu] = await has('Menu layout')
+      await puts(menu!)
+      const image = waits('Garden image')
+      gone.add(image.id)
+      let name: Decision | undefined
+      meanwhile = (id) => { if (id === image.id) name ??= waits('Shop name') }
+      expect(await say('What else?')).toBe(name!.spoken)
+    })
+    it('and of two that came, the first gone too, the second is', async () => {
+      const [menu] = await has('Menu layout')
+      await puts(menu!)
+      const image = waits('Garden image')
+      gone.add(image.id)
+      let came: Decision[] | undefined
+      meanwhile = (id) => { if (id === image.id && !came) { came = [waits('Shop name'), waits('Price list')]; gone.add(came[0]!.id) } }
+      expect(await say('What else?')).toBe(came![1]!.spoken)
+    })
+    it('and so is what was before them: it is not said to wait', async () => {
+      const [menu] = await has('Menu layout')
+      await puts(menu!)
+      const image = waits('Garden image')
+      gone.add(image.id)
+      meanwhile = (id) => { if (id === image.id) decisions.close(menu!.id, 'moved_on') }
+      expect(await say('What else?')).toBe("That's all for now.")
     })
     it('and what they were asked before stays before them', async () => {
       const [menu] = await has('Menu layout')

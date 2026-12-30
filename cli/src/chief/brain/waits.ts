@@ -136,7 +136,7 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
       const said = read?.still.is === 'answered' && read.still.by.from === 'person' ? read.still.by : undefined
       // The model took the answer to another question for this one's. What else they wrote is judged without it, as they may have answered in that.
       const isOthers = said !== undefined && isAnothers(d, said)
-      if (isOthers && part.some((m) => m.from === 'person' && !isAnothers(d, m))) {
+      if (isOthers && part.some((m) => !isAnothers(d, m))) {
         trace({ id: step, title: `Whether ${id} still waits: asked once more`, ms: Date.now() - began, runs: [{ ...ran, out }], code: [`"${flat(said.text, 100)}" in #${said.n} was given to another question of ${name}.`] })
         return await stillOpen(d, agent, message, near.filter((m) => !isAnothers(d, m)), part, left, isTheirs)
       }

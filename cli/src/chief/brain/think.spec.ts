@@ -983,12 +983,14 @@ describe('a question that nobody answered', () => {
       // What is written after it is theirs, or its agent's, as ever.
       ['Yes', [[8, 'person', 'fine by me, change the rule'], [9, 'tool', 'Bash: ls']], of(7), 'typed'],
       ['Yes', [[8, 'agent', 'The rule is in the plan already.'], [9, 'tool', 'Bash: ls']], '{"is": "moot", "message": 7, "why": "the plan has it"}', 'moved_on'],
+      // The model took the answer to the other one first: what is written after that is read once more.
+      ['Yes, please', [[8, 'agent', 'The rule is in the plan already.'], [9, 'tool', 'Bash: ls']], 'first the other', 'moved_on'],
       // They say themselves that it is for more than that one: the model tells for which.
       ['Yes to both', [], of(5), 'typed'],
       ['Yes, and change the rule too', [], of(5), 'typed'],
     ]
     for (const [aloud, then, model, how] of rows) {
-      const { turn, made, weighed } = open(gives(aloud, then), { looks: (text) => (at(text) === 2 ? [change, change] : [second, second]), still: (text) => (text.includes('That is my answer') && then[0]?.[1] === 'person' ? of(5) : model) })
+      const { turn, made, weighed } = open(gives(aloud, then), { looks: (text) => (at(text) === 2 ? [change, change] : [second, second]), still: (text) => (model === 'first the other' ? (text.includes('That is my answer') ? of(5) : '{"is": "moot", "message": 7, "why": "the plan has it"}') : text.includes('That is my answer') && then[0]?.[1] === 'person' ? of(5) : model) })
       for (const minute of [1, 4, 6, 7, 9, 10]) await turn(minute)
       // The model is told whose it is, and is not asked where there is nothing else.
       if (!how) expect(weighed.filter((text) => /still waits|Change the rule/.test(text) && text.includes('That is my answer'))).toEqual([])
