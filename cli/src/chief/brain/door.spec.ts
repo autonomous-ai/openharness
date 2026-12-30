@@ -128,6 +128,32 @@ describe('between Talk and the model', () => {
       expect(await say()).toBe('theirs')
     })
 
+    const event = (name: string, of: object = {}): string => `event: ${name}\ndata: ${JSON.stringify({ type: name, ...of })}\n\n`
+    const BEGINS = event('message_start'), WORD = event('content_block_delta', { delta: { text: 'theirs' } })
+    it.each<[string, (response: ServerResponse) => void]>([
+      ['is taken at once and held open, with a comment now and then', (response) => { response.write(': keep-alive\n\n') }],
+      ['has begun, and no word comes', (response) => { response.write(BEGINS) }],
+      ['fails before its first word', (response) => { response.write(BEGINS); response.end(event('error', { error: { type: 'overloaded_error' } })) }],
+      ['ends before its first word', (response) => { response.end(BEGINS) }],
+    ])('and where a request %s', async (_, says) => {
+      answers = (_request, response) => { response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' }); says(response) }
+      expect(await say()).toBe('ours')
+      expect(asks).toHaveLength(1)
+    })
+
+    it('gives on all of an answer that has begun, piece by piece, however long it takes from there', async () => {
+      let more = (): void => {}
+      answers = (_, response) => { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write(BEGINS); response.write(WORD); more = () => response.end(event('message_stop')) }
+      const response = await fetch(`${two.url}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) }), reader = response.body!.getReader(), decoder = new TextDecoder()
+      let text = ''
+      while (!text.includes(WORD)) text += decoder.decode((await reader.read()).value)
+      time += 60_000
+      more()
+      for (let part = await reader.read(); !part.done; part = await reader.read()) text += decoder.decode(part.value)
+      expect(text).toBe(BEGINS + WORD + event('message_stop'))
+      expect([asks, logged]).toEqual([[], []])
+    })
+
     it('asks nobody else where Claude Code itself stopped the turn', async () => {
       const over = new AbortController(), came = new Promise<void>((done) => { answers = () => done() })
       const stopped = fetch(`${two.url}/v1/messages`, { method: 'POST', body: JSON.stringify(asked), signal: over.signal }).catch(() => 'stopped')

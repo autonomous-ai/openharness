@@ -37,6 +37,25 @@ const LATE_MS = 5_000
 /** One that did not answer is asked again after this: until then no turn waits for it. */
 const REST_MS = 60_000
 
+/**
+ * An answer that has begun, whole. Their service takes a request at once and then holds it open, a comment now and then, until it has its turn: the
+ * status alone says nothing, and the person sat before a silence of 25 s. So it is read up to its first words, and thrown away without any.
+ */
+async function begun(answer: Response): Promise<Response> {
+  if (!answer.body || !answer.headers.get('content-type')?.startsWith('text/event-stream')) return answer
+  const reader = answer.body.getReader(), decoder = new TextDecoder(), parts: Uint8Array[] = []
+  for (let text = ''; !/^event: ?content_block_/m.test(text);) {
+    const { done, value } = await reader.read()
+    if (done || /^event: ?error/m.test(text += decoder.decode(value, { stream: true }))) { void reader.cancel(); throw new Error('it ended before a word') }
+    parts.push(value)
+  }
+  return new Response(new ReadableStream<Uint8Array>({
+    start: (all) => { for (const part of parts) all.enqueue(part) },
+    pull: async (all) => { const { done, value } = await reader.read(); if (done) all.close(); else all.enqueue(value) },
+    cancel: (why) => reader.cancel(why),
+  }), { status: answer.status, headers: answer.headers })
+}
+
 /** [isPlain]: whether what is asked now is to be answered with no tool. [instead]: who answers where the model at [baseUrl] does not. */
 export async function openDoor({ baseUrl, instead, isPlain, log, now = Date.now, lateMs = LATE_MS }: { baseUrl: string; instead?: { baseUrl: string; model: string }; isPlain: () => boolean; log: Log; now?: () => number; lateMs?: number }): Promise<Door> {
   /** Since when it does not answer. */
@@ -76,7 +95,8 @@ export async function openDoor({ baseUrl, instead, isPlain, log, now = Date.now,
       try {
         const its = await ask(baseUrl, body, AbortSignal.any([over.signal, late.signal]))
         // 400: the request itself is wrong, and as wrong for the other one.
-        if (its.ok || its.status === 400) return its
+        if (its.status === 400) return its
+        if (its.ok) return await begun(its)
         why = String(its.status)
         void its.body?.cancel()
       } catch (error) {
