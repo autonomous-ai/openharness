@@ -27,24 +27,27 @@ type Asked = 'state' | 'calls' | 'pick' | 'forget'
 const NOTHING: Answer = { status: 200, said: { ready: false, learning: false } }
 /**
  * How each is asked, how long it is waited for, how often one account may, how many of one account ([mine]) and of all on this pod ([all]) may be on their way
- * at once, and what it hears that no server knows: only its calls find it one. Chief gives up a pick after 5 s; one person's 2,439 calls are 0.9 MB packed,
- * and they are sent once a night. A question has all its options in a few thousand letters. What is on its way is held here, and goes over Redis, so four
- * people's calls at once are enough: whoever comes then tries again after ten minutes.
+ * at once, and what it hears that no server knows: only its calls find it one. Chief gives up a pick after 5 s and asks for one after the other, and one card
+ * answers everybody's; one person's 2,439 calls are 0.9 MB packed, and they are sent once a night. A question has all its options in a few thousand letters.
+ * What is on its way is held here, and goes over Redis, so four people's calls at once are enough: whoever comes then tries again after ten minutes.
  */
 const ASKS: Record<Asked, { method: 'GET' | 'PUT' | 'POST' | 'DELETE'; most: number; waitMs: number; perHour: number; mine: number; all: number; unknown?: Answer }> = {
   state: { method: 'GET', most: 0, waitMs: 10_000, perHour: 600, mine: 4, all: 1_000, unknown: NOTHING },
   calls: { method: 'PUT', most: 3 * 1024 * 1024, waitMs: 30_000, perHour: 12, mine: 1, all: 4 },
-  pick: { method: 'POST', most: 256 * 1024, waitMs: 8_000, perHour: 1_200, mine: 8, all: 100, unknown: { status: 409, said: { error: 'no model is used for them' } } },
+  pick: { method: 'POST', most: 256 * 1024, waitMs: 8_000, perHour: 300, mine: 2, all: 100, unknown: { status: 409, said: { error: 'no model is used for them' } } },
   forget: { method: 'DELETE', most: 0, waitMs: 10_000, perHour: 12, mine: 1, all: 100, unknown: NOTHING },
 }
+/** Whoever is slower with a body gives its place to the next: 3 MB in it are 0.8 Mbit/s. Chief waits a minute for the whole of it. */
+const BODY_MS = 30_000
 const ANSWER_MAX_BYTES = 64 * 1024
 const workBody = z.object({ room: z.number().int().min(0).max(1_000_000) })
 
-/** Aborted when the caller's connection is over. */
+/** Aborted when the caller's connection is over. An answer that stands behind another one on it is told of no end of its own, so the connection is asked too. */
 function whileThere(reply: FastifyReply): AbortSignal {
-  const left = new AbortController()
-  if (reply.raw.destroyed) left.abort()
-  else reply.raw.once('close', () => left.abort())
+  const left = new AbortController(), ends = [reply.raw, reply.request.raw.socket]
+  const over = (): void => { for (const one of ends) one.off('close', over); left.abort() }
+  if (ends.some(({ destroyed }) => destroyed)) left.abort()
+  else for (const one of ends) one.once('close', over)
   return left.signal
 }
 
@@ -61,7 +64,7 @@ const leaves = (key: string): void => {
   else onTheWay.delete(key)
 }
 
-export async function chiefDecideRoutes(app: FastifyInstance): Promise<void> {
+export async function chiefDecideRoutes(app: FastifyInstance, { bodyMs = BODY_MS }: { bodyMs?: number } = {}): Promise<void> {
   // As it came: this server passes it on and does not look into it.
   app.addContentTypeParser(GZIP_JSON_TYPE, { parseAs: 'buffer' }, (_req, body, done) => { done(null, body) })
 
@@ -80,6 +83,10 @@ export async function chiefDecideRoutes(app: FastifyInstance): Promise<void> {
           logger.error('chief decide: too many at once on this pod', undefined, { what })
           return sendError(reply, 'Too many people at once. Try again later.', 'DECIDE_UNAVAILABLE', 503)
         }
+        if (!most) return
+        const late = setTimeout(() => { req.raw.destroy() }, bodyMs), isHere = (): void => clearTimeout(late)
+        req.raw.once('end', isHere)
+        left.addEventListener('abort', isHere, { once: true })
       },
       async handler(req, reply) {
         const userId = req.user!.sub, began = performance.now(), body = req.body as unknown
@@ -92,7 +99,8 @@ export async function chiefDecideRoutes(app: FastifyInstance): Promise<void> {
         metrics.decide(what, outcome, ms)
         if (typeof answer === 'string') {
           if (answer === 'gone') return reply
-          logger.error(server ? 'chief decide: a server did not answer' : 'chief decide: no server is there that has room for one more person', undefined, { user: userId, server, what, outcome, ms })
+          // Which of them did not forget somebody is logged where they were asked.
+          if (what !== 'forget') logger.error(server ? 'chief decide: a server did not answer' : 'chief decide: no server is there that has room for one more person', undefined, { user: userId, server, what, outcome, ms })
           return sendError(reply, 'The model server did not answer', 'DECIDE_UNAVAILABLE', 503)
         }
         if (outcome === 'refused') logger.warn('chief decide: a server refused', { user: userId, server, what, status: answer.status, ms })

@@ -9,7 +9,7 @@ import { connect, type AddressInfo } from 'node:net'
 import { gunzipSync, gzipSync } from 'node:zlib'
 
 const fakes = vi.hoisted(() => {
-  const kept = new Map<string, string>(), listens = new Map<string, Set<(msg: unknown) => void>>(), told: string[] = [], homes = new Map<string, string>()
+  const kept = new Map<string, string>(), sets = new Map<string, Set<string>>(), listens = new Map<string, Set<(msg: unknown) => void>>(), told: string[] = [], homes = new Map<string, string>()
   const state = { down: false }
   const subscribe = async (channel: string, cb: (msg: unknown) => void) => {
     const all = listens.get(channel) ?? new Set()
@@ -25,7 +25,7 @@ const fakes = vi.hoisted(() => {
     return all.length
   }
   return {
-    kept, listens, told, homes, state,
+    kept, sets, listens, told, homes, state,
     pub: {
       set: vi.fn(async (key: string, value: string, ...how: unknown[]) => {
         if (state.down) throw new Error('redis down')
@@ -36,6 +36,13 @@ const fakes = vi.hoisted(() => {
       mget: vi.fn(async (keys: string[]) => {
         if (state.down) throw new Error('redis down')
         return keys.map((key) => kept.get(key) ?? null)
+      }),
+      sadd: vi.fn(async (key: string, member: string) => { sets.set(key, new Set([...sets.get(key) ?? [], member])) }),
+      pexpire: vi.fn(async () => 1),
+      spop: vi.fn(async (key: string, most: number) => {
+        const some = [...sets.get(key) ?? []].slice(0, most)
+        for (const one of some) sets.get(key)!.delete(one)
+        return some
       }),
     },
     subscribeDecideWork: (server: string, cb: (msg: unknown) => void) => subscribe(`work:${server}`, cb),
@@ -64,7 +71,7 @@ import { chiefDecideRoutes } from './chiefDecide.js'
 const WORDS = 'WORDSZQ7', SAID = 'SAIDZQ7'
 const real = env.CHIEF_DECIDE_SERVERS
 const pair = () => generateKeyPairSync('ec', { namedCurve: 'P-256' })
-const keys: Record<string, ReturnType<typeof pair>> = { 'gpu-1': pair(), 'gpu-2': pair() }
+const keys: Record<string, ReturnType<typeof pair>> = { 'gpu-1': pair(), 'gpu-2': pair(), 'gpu-3': pair() }
 const entry = (name: string, { publicKey }: { publicKey: KeyObject }): string => `${name}=${publicKey.export({ format: 'der', type: 'spki' }).toString('base64')}`
 const listed = (...names: string[]): ReadonlyMap<string, KeyObject> => decideServers(names.map((name) => entry(name, keys[name]!)).join(','))!
 const packed = (what: object): Buffer => gzipSync(JSON.stringify(what))
@@ -82,7 +89,7 @@ async function pod(): Promise<{ app: FastifyInstance; url: string }> {
     if (!/^(kim|noa|lee|max|ann)$/.test(token)) throw new SsoAuthError('no', 'INVALID_TOKEN')
     return { sub: `account-${token}`, email: `${token}@example.com`, role: 'user', autonomousEnv: 'prod' }
   })
-  await app.register(chiefDecideRoutes)
+  await app.register(chiefDecideRoutes, { bodyMs: 1_000 })
   await app.listen({ port: 0, host: '127.0.0.1' })
   return { app, url: `http://127.0.0.1:${(app.server.address() as AddressInfo).port}` }
 }
@@ -122,7 +129,7 @@ const waits = async (what: () => boolean): Promise<void> => { await vi.waitFor((
 beforeAll(async () => { pods = [await pod(), await pod()] })
 afterAll(async () => { useSharedRateCounter(null); env.CHIEF_DECIDE_SERVERS = real; for (const { app } of pods) await app.close() })
 beforeEach(() => {
-  fakes.kept.clear(); fakes.homes.clear(); fakes.told.length = 0; fakes.state.down = false
+  fakes.kept.clear(); fakes.sets.clear(); fakes.homes.clear(); fakes.told.length = 0; fakes.state.down = false
   env.CHIEF_DECIDE_SERVERS = listed('gpu-1', 'gpu-2')
   // Both were heard of an hour ago, and one of them has these two.
   for (const server of ['gpu-1', 'gpu-2']) fakes.kept.set(`chief-decide:heard:${server}`, `${Date.now() - 3_600_000} 9`)
@@ -282,6 +289,27 @@ describe('what a person\'s Chief asks', () => {
     expect((await asked).status).toBe(202)
   })
 
+  it('gives its place back however its connection ends: behind another on the same one, and where its body does not come', async () => {
+    // Nobody works, so the first stays open. The second stands behind it on the connection, and no close of its own is ever told of.
+    const both = connect(Number(new URL(pods[0]!.url).port), '127.0.0.1', () => {
+      const head = (what: string, method: string, more = ''): string => `${method} /api/chief/decide/${what} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer kim\r\n${more}\r\n`
+      both.write(head('state', 'GET') + head('calls', 'PUT', 'content-type: application/gzip\r\ncontent-length: 1000000\r\n'))
+    })
+    both.on('error', () => {})
+    await vi.waitFor(async () => { expect(await begins('calls', 'PUT', 1_000_000)).toBe(429) }, { timeout: 2_000, interval: 50 })
+    both.destroy()
+    const isFree = async (who: string): Promise<void> => { await vi.waitFor(async () => { expect(await begins('calls', 'PUT', 3 * 1024 * 1024 + 1, who)).toBe(413) }, { timeout: 2_000, interval: 50 }) }
+    await isFree('kim')
+    // A body that never ends: as long as it is waited for, and no longer.
+    const from = Date.now(), slow = connect(Number(new URL(pods[0]!.url).port), '127.0.0.1', () => {
+      slow.write('PUT /api/chief/decide/calls HTTP/1.1\r\nhost: x\r\nauthorization: Bearer noa\r\ncontent-type: application/gzip\r\ncontent-length: 1000000\r\n\r\nx')
+    })
+    slow.on('error', () => {})
+    await new Promise((done) => slow.once('close', done))
+    expect(Date.now() - from).toBeLessThan(4_000)
+    await isFree('noa')
+  }, 15_000)
+
   it('may be asked so often and no more, by each account', async () => {
     const answers = (async () => { for (let n = 0; n < 13; n++) for (const one of await takes()) await says(one.id, 202, { learning: true }) })()
     for (let n = 0; n < 12; n++) expect((await asks('calls', { method: 'PUT', body: packed({}) })).status).toBe(202)
@@ -292,6 +320,14 @@ describe('what a person\'s Chief asks', () => {
 })
 
 describe('a person\'s model', () => {
+  it('is asked two questions at once and no more, as one card answers everybody\'s', async () => {
+    const left = new AbortController(), two = [0, 1].map(() => asks('pick', { method: 'POST', body: packed({}), signal: left.signal }).catch(() => 'left'))
+    await waits(() => fakes.listens.size === 2)
+    expect((await asks('pick', { method: 'POST', body: packed({}) })).status).toBe(429)
+    left.abort()
+    await Promise.all(two)
+  })
+
   const learns = async (who: string): Promise<number> => (await asks('calls', { who, method: 'PUT', body: packed({ calls: WORDS }) })).status
 
   it('is on the server with the most room, and all of theirs goes there from then on', async () => {
@@ -351,7 +387,7 @@ describe('a person\'s model', () => {
     await expect(full.work).rejects.toThrow()
   })
 
-  it('is gone from every server once their Chief says so, or their account is deleted; and where one did not say that it is, that is known', async () => {
+  it('is gone from every server once their Chief says so, or their account is deleted, and from one that is away as soon as it is back', async () => {
     const both = async (): Promise<void> => {
       await Promise.all((['gpu-1', 'gpu-2'] as const).map(async (as) => {
         const { work } = await isThere(as), [one] = await work
@@ -367,11 +403,27 @@ describe('a person\'s model', () => {
     expect(await forgetDecide('account-kim')).toBe(true)
     await again
     expect(written).toEqual([])
-    // One is away: their Chief asks again.
+    // One is away, and one has not been heard of for a day: nobody has to ask again for these.
+    env.CHIEF_DECIDE_SERVERS = listed('gpu-1', 'gpu-2', 'gpu-3')
     const { work } = await isThere('gpu-1'), asked = asks('forget', { method: 'DELETE' }), [one] = await work
     await says(one!.id, 200, { ready: false, learning: false })
-    expect((await asked).status).toBe(503)
-    expect(written.join('\n')).toMatch(/did not forget somebody.*gpu-2/)
+    expect((await asked).status).toBe(200)
+    for (const as of ['gpu-2', 'gpu-3']) {
+      expect(await takes(0, { as })).toEqual([{ id: expect.any(String) as string, nth: 0, what: 'forget', person: personOf('account-kim') }])
+    }
+    // It is told that once.
+    const { work: next } = await isThere('gpu-2')
+    lives('noa', 'gpu-2')
+    const state = asks('state', { who: 'noa' }), [then] = await next
+    expect(then).toMatchObject({ what: 'state', person: personOf('account-noa') })
+    await says(then!.id, 200, { ready: false, learning: false }, 0, 'gpu-2')
+    expect((await state).status).toBe(200)
+  })
+
+  it('is asked for again by their Chief where nothing could be kept of it', async () => {
+    fakes.state.down = true
+    expect(await forgetDecide('account-kim')).toBe(false)
+    expect(written.join('\n')).toMatch(/could not be forgotten/)
   })
 })
 

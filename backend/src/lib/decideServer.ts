@@ -48,11 +48,15 @@ const THERE_MS = 2 * WORK_WAIT_MS
 /** Not heard of for so long, a server is gone. */
 const GONE_MS = 24 * 60 * 60_000
 const FORGET_MS = 10_000
+/** After so long it has forgotten by itself whom it did not hear of (training/serve.py `GONE_AFTER`). */
+const OWED_MS = 30 * 24 * 60 * 60_000, OWED_AT_ONCE = 100
 
 /** The account as the servers know it: always the same, and nobody can tell from it whose it is. */
 export const personOf = (userId: string): string => createHash('sha256').update(`chief-decide ${userId}`).digest('hex').slice(0, 32)
 
 const heardKey = (server: string): string => `chief-decide:heard:${server}`
+/** Whom it has still to forget. */
+const owedKey = (server: string): string => `chief-decide:owed:${server}`
 /** When each was last heard of, and for how many more people it has room: none of those that are gone. */
 async function heardOf(): Promise<Map<string, { at: number; room: number }>> {
   const names = [...env.CHIEF_DECIDE_SERVERS.keys()]
@@ -108,21 +112,31 @@ export async function askDecide(server: string, asked: Omit<Work, 'id' | 'nth'>,
   }
 }
 
-/** What was learned of them goes, from every server that was heard of within a day: they may have been on another one before. Whether it is gone: one that
- *  is away now is asked again by whoever asked, or forgets by itself whom it does not hear of for sixty days. */
+/** What was learned of them goes, from every server: they may have been on another one before. One that is away, or does not say that it is gone, is told as it
+ *  next asks for work. False where that could not be kept either: then whoever asked asks again. */
 export async function forgetDecide(userId: string): Promise<boolean> {
-  const servers = await heardOf().then((all) => [...all.keys()], () => undefined)
-  if (!servers) logger.error('chief decide: nobody was asked to forget somebody, as Redis did not say who is there')
-  const all = await Promise.all((servers ?? []).map(async (server) => {
-    const answer = await askDecide(server, { person: personOf(userId), what: 'forget' }, FORGET_MS).catch((): NoAnswer => 'none'), isGone = typeof answer !== 'string' && answer.status === 200
-    if (!isGone) logger.error('chief decide: a server did not forget somebody', undefined, { server })
-    return isGone
-  }))
-  return !!servers && all.every(Boolean)
+  const person = personOf(userId)
+  try {
+    const there = await heardOf()
+    await Promise.all([...env.CHIEF_DECIDE_SERVERS.keys()].map(async (server) => {
+      const answer = there.has(server) ? await askDecide(server, { person, what: 'forget' }, FORGET_MS) : 'none'
+      if (typeof answer !== 'string' && answer.status === 200) return
+      await pub.sadd(owedKey(server), person)
+      await pub.pexpire(owedKey(server), OWED_MS)
+    }))
+    return true
+  } catch (err) {
+    logger.error('chief decide: somebody could not be forgotten', undefined, { error: err instanceof Error ? err.name : 'unknown' })
+    return false
+  }
 }
 
 /** What is asked of [server] next, as soon as there is something, or nothing after [waitMs]. It has [room] for so many more people. */
 export async function nextWork(server: string, room: number, signal: AbortSignal, waitMs = WORK_WAIT_MS): Promise<Work[]> {
+  if (signal.aborted) return []
+  // Before it is there for anybody: who is to be forgotten may be new to it a moment later.
+  const owed = await pub.spop(owedKey(server), OWED_AT_ONCE)
+  if (owed.length) return owed.map((person) => ({ id: randomUUID(), nth: 0, person, what: 'forget' }))
   const some: Work[] = []
   let over!: () => void
   const came = new Promise<void>((resolve) => { over = resolve })
