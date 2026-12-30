@@ -216,17 +216,17 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
       expect(await delivery.decide(turn(words, { table: d.id }), { decision: d.id, words })).toMatchObject({ ok: false })
       expect(devices.sends).toEqual([])
     })
-    it.each(['Dollars for the first one.', 'Dollars for the second one.', 'Dollars for one of them.', 'Dollars for the other one.', 'Dollars for her.'])('"%s" names nobody, and goes to nobody', async (words) => {
+    it.each(['Dollars for the first one.', 'Dollars for the second one.', 'Dollars for one of them.', 'Dollars for the other one.', 'Dollars for her.', 'Only the first one, dollars.', 'Dollars in the second one.', 'Dollars for that one.'])('"%s" names nobody, and goes to nobody', async (words) => {
       const d = joint(); devices.sends.length = 0
       expect(await delivery.choose(turn(words, { table: d.id }), 0)).toMatchObject({ ok: false })
       expect(devices.sends).toEqual([])
     })
-    it.each(['Yes, only for Docs.', 'Only Docs, yes.', 'Yes, just the docs one.', 'Yes, for Docs.', 'Yes for Docs only.'])('where the question has that name in it, "%s" goes to nobody either', async (words) => {
+    it.each(['Yes, only for Docs.', 'Only Docs, yes.', 'Yes, just the docs one.', 'Yes, for Docs.', 'Yes for Docs only.', 'Yes, only on Docs.'])('where the question has that name in it, "%s" is still for that one', async (words) => {
       const d = joint(['Yes, shorten them', 'No, leave them'], 'Shorten the docs?'); devices.sends.length = 0
-      expect(await delivery.choose(turn(words, { table: d.id }), 0)).toMatchObject({ ok: false })
-      expect(devices.sends).toEqual([])
+      await delivery.choose(turn(words, { table: d.id }), 0)
+      expect(devices.sends.map((one) => one.agentId)).toEqual([docs.id])
     })
-    it.each(['Yes.', 'Yes, shorten them.', 'Yes, shorten the docs.', 'Yes, both.'])('and "%s" is for both', async (words) => {
+    it.each(['Yes.', 'Yes, shorten them.', 'Yes, shorten the docs.', 'Yes, both.', 'Yes, go for it.', 'Go for it.', 'Sure, go for it.', 'Yes, only the docs.'])('and "%s" is for both', async (words) => {
       const d = joint(['Yes, shorten them', 'No, leave them'], 'Shorten the docs?'); devices.sends.length = 0
       await delivery.choose(turn(words, { table: d.id }), 0)
       expect(devices.sends).toHaveLength(2)

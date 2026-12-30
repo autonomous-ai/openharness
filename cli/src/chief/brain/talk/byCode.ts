@@ -402,7 +402,7 @@ export function openByCode(talk: Talking): ByCode {
   /** Their orders that wait, and those of them that they spoke of just now: said in the last exchange, or asked about in it. None where something of another is before them. */
   const waitingNow = ({ asked, stands, before, unnamed }: Answering): { waiting: Array<[string, NonNullable<Exchange['sent']>[number]]>; now: string[]; isOther: boolean } => {
     const waiting = [...talk.underWay].filter(([, one]) => one.asks), isOther = Boolean(stands.offer || stands.crowd || stands.which || stands.whom || stands.again || unnamed)
-    const now = waiting.filter(([id, { agent }]) => talk.past.at(-1)?.sent?.some((one) => one.id === id) || saysWaits(before, talk.nameOf(agent)))
+    const now = waiting.filter(([id, { agent }]) => talk.past.at(-1)?.sent?.some((one) => one.id === id) || saysWaits(before, talk.nameOf(agent), talk.reader.agents().map(({ id }) => talk.nameOf(id))))
     return { waiting, now: !isOther && now.some(([, one]) => asked === undefined || asked.agent === one.agent) ? now.map(([id]) => id) : [], isOther }
   }
   /** Those that [heard] takes back. By the agent's name, or as their message, at any time; else only those of just now: "Don't send it." is of what is before
@@ -1076,7 +1076,7 @@ export function openByCode(talk: Talking): ByCode {
     // "Yes, I can hear you." went to the agent, which read a yes.
     if (asked && !turn.question && !turn.stands.offer && saysThere(heard)) return did('they hear Chief, and have not answered: it is put to them again', () => talk.askWhether(turn, asked, true))
     if (asked && isIdea(asked) && (asksWhose(heard) || asksWhichOne(heard))) return did("they ask whose that is: nobody's, as it is an idea of Chief's own", () => talk.finish(turn, `${IDEA_SAID.nobodys[talk.tongue]} ${asksWhichOne(heard) ? asked.spoken : questionsIn(asked.spoken)}`.trim(), { asks: asked.id }))
-    if (asked && asksWhichOne(heard)) return did('they ask which one that is: whose it is, and the question', () => talk.finish(turn, thatOneSaid(talk.nameOf(asked.agent), asked.spoken, talk.tongue), { asks: asked.id }))
+    if (asked && asksWhichOne(heard)) return did('they ask which one that is: whose it is, and the question', () => talk.finish(turn, thatOneSaid([asked, ...asked.also ?? []].map(({ agent }) => talk.nameOf(agent)), asked.spoken, talk.tongue), { asks: asked.id }))
     // A tap said the question alone (sound.ts, tappedSaid): asked for more, they hear the agent's words whole, before anything else of it.
     const unheard = asked && sentences(asked.spoken).filter((one) => one !== questionOf(asked.spoken))
     if (asked && unheard?.length && asksMore(heard) && !asksElse(heard) && !unheard.some((one) => talk.past.some(({ said }) => plain(said).includes(plain(one))))) {
@@ -1343,10 +1343,10 @@ export function openByCode(talk: Talking): ByCode {
     // choices for Shop?" had got those of the one before them, and "Here only, or wider?" for three.
     // "Tell Docs to read me both pages." is an order, whatever words it has.
     if ([heard, turn.whole ?? heard].some((one) => asksOptions(one) && !order(one, talk.reader.agents())?.agents)) {
-      const waits = talk.decisions.open().filter((d) => !isIdea(d)), topic = wantsTopic(talk.waits().filter(({ id }) => waits.some((d) => d.id === id)), heard) ?? nearTo(waits, heard, 2)[0]?.id, isOf = (d: Decision) => named.find(({ agent }) => agent.id === d.agent || d.also?.some((other) => other.agent === agent.id))?.agent.id, theirs = waits.filter(isOf)
+      const waits = talk.decisions.open().filter((d) => !isIdea(d)), topic = wantsTopic(talk.waits().filter(({ id }) => waits.some((d) => d.id === id)), heard) ?? nearTo(waits, heard, 2)[0]?.id, isOf = (d: Decision): boolean => named.some(({ agent }) => agent.id === d.agent || d.also?.some((other) => other.agent === agent.id)), theirs = waits.filter(isOf)
       const of = theirs.length ? (theirs.length === 1 ? theirs[0] : theirs.find((d) => d.id === asked?.id || d.id === topic)) : waits.find((d) => d.id === topic) ?? (named.some(({ score }) => score >= NAMED) ? undefined : asked)
       const all = of && of.options.length > 1 && !isUntold(of) && tongueOf(of.options.map(bareOption).join()) === talk.tongue ? optionsSaid(of.options, talk.tongue) : ''
-      const text = all && of && of.id !== asked?.id ? thatOneSaid(talk.nameOf(isOf(of) ?? of.agent), all, talk.tongue) : all
+      const text = all && of && of.id !== asked?.id ? thatOneSaid([of, ...of.also ?? []].map(({ agent }) => talk.nameOf(agent)), all, talk.tongue) : all
       if (of && text && text.length <= MOST_LETTERS) {
         // What they choose next is of those that they heard.
         talk.table = { id: of.id, at: talk.now() }

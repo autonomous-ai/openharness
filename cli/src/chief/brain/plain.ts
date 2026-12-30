@@ -374,6 +374,8 @@ const isName = (agents: ChiefAgent[], one: string): boolean => (!byPlace(one) &&
 export function saysWhom(agents: ChiefAgent[], heard: string, among: string[] = []): boolean {
   const said = plain(heard.replace(LET_ME, ' ')).replace(SAYS_IT, ' ').replace(/ +/g, ' ').trim()
   const each = said.split(/ (?:and|và|với) /u), isNone = (one: string): boolean => TURNS_DOWN.test(one) || isNo(one) || drops(one) || letsItBe(one)
+  // "For Archive." is that agent, whatever else the word may say.
+  if (agents.some(({ name }) => FOR_NAME.exec(plain(heard))?.[1] === plain(name))) return true
   // "It's for the docs" says what the order is for.
   if (said === '' || isNone(said) || each.some(isNone) || each.some((one) => beginsOne(agents, one, among)) || FOR_THING.test(plain(heard))) return false
   return (whichOf(agents, among, said) !== undefined && (byPlace(said) || onlyNames(agents, among, said))) || each.every((one) => isName(agents, one))
@@ -389,6 +391,7 @@ const beginsOne = (agents: ChiefAgent[], said: string, among: string[]): boolean
 export const leavesWhom = (agents: ChiefAgent[], among: string[], question: string, heard: string): boolean => (among.length === 0 && !WHO.test(plain(question))) || !saysWhom(agents, heard, among)
 /** They think aloud: "Let me see, Docs." "Let me see the docs" asks for something. */
 const LET_ME = /\blet me (?:see|think)\s*[,.;:…–-]/giu
+const FOR_NAME = /^(?:(?:yes|yeah|no|it s|that s|ok|okay|à|ừ) )*(?:for|cho) (.+?)(?: (?:please|thanks|nhé|đi|ạ))*$/u
 const FOR_THING = /(?:^| )for the (?!.*(?:^| )(?:one|agent)(?= |$))/u
 /** These by themselves are no name, though an agent is called "Cancel button", or "Skip": "the skip one" is. */
 const TURNS_DOWN = new RegExp(`^(?:${[

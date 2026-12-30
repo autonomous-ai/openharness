@@ -144,7 +144,7 @@ describe('a fact told to Chief alone', () => {
 
   it.each([
     ['Can you find out how the demo pages are?', 'Shall I ask Site how the demo pages are?'],
-    ['What about the demo?', 'Do you mean the demo that Site makes, or the one in Docs?'], ['Does Site know about Friday?', 'Not yet. Tell Site about Friday?'], ['Yes, do tell Site after all.', 'Tell Site the demo has moved to Friday?'],
+    ['What about the demo?', 'Do you mean the demo that Site makes, or the one in Docs?'], ['Does Site know about Friday?', 'Not yet. Tell Site about Friday?'], ['What about the demo?', 'Site wants to know which photo goes first in the demo. The blue one?'], ['Yes, do tell Site after all.', 'Tell Site the demo has moved to Friday?'],
   ])('but what is no offer to pass it on, or what they ask about themselves, is still asked: "%s"', async (words, asks) => {
     reader.write(site, 'agent', old)
     await ask()

@@ -30,7 +30,7 @@ const DELIVERY_MS = 130_000
 /** They speak themselves of who knows a thing. */
 const OF_TELLING = /\b(?:knows?|tell|told|hears?|heard|aware|informed|let|pass)\b|(?:^|[^\p{L}])(?:biết|báo|nói|nghe|nhắn|kể|dặn)(?=$|[^\p{L}])/iu
 /** A question of Chief's that would have something passed on: "Shall I let Docs know that the demo moved?" */
-const OFFERS = /\b(?:tell|let|pass|mention|inform|update|send|share|remind|warn)\b|(?:^|[^\p{L}])(?:nhắn|báo|nói|chuyển|kể|dặn)(?=$|[^\p{L}])/iu
+const OFFERS = /\b(?:tell|let|pass|mention|inform|update|send|share|remind|warn)\b|\b(?:should|shall)\b[^?]*\b(?:know|hear)\b|(?:^|[^\p{L}])(?:nhắn|báo|nói|chuyển|kể|dặn|cho [^?]* biết)(?=$|[^\p{L}])/iu
 /** A confirmation refers to the sentence immediately before it. Keep the two
  * together after claims about delivery have been taken out. */
 const CONFIRMS = /^(?:is (?:that|this) (?:right|correct|what you mean)|did i get that right|đúng không|phải không|đúng vậy không)$/u

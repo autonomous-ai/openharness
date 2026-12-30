@@ -240,7 +240,8 @@ const WAITS = /(?:[^\s.!?][^.!?]* (?:has a question open|each have a question op
 /** [who] is one of those that [said] tells of, and not a part of a longer name: "Site" is not "Site map". */
 const tellsOf = (said: string, who: string): boolean => new RegExp(`(?<=^|(?:to|and|cho|và|,) )${who.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=,| (?:and|và|has|each|đang|đều|when|once|as|khi) )`, 'u').test(said)
 /** [said] tells that an order for the agent [who] waits. */
-export const saysWaits = (said: string, who: string): boolean => tellsOf(WAITS.exec(said)?.[0] ?? '', who)
+export const saysWaits = (said: string, who: string, names: string[] = []): boolean =>
+  tellsOf(names.filter((name) => name !== who && name.includes(who)).reduce((text, name) => text.replaceAll(name, '…'), WAITS.exec(said)?.[0] ?? ''), who)
 /** What was [said], as it is by now: of these [waits] alone that they wait. [before]: what they hear ahead of it this time. */
 export function waitsYet(said: string, waits: string[], tongue: Tongue, before = ''): string {
   return said.replace(WAITS, (one: string, at: number) => {
@@ -608,7 +609,7 @@ export const needlessSaid = (topic: string | undefined, tongue: Tongue): string 
  *  once more?" "Okay." deleted a banner (2026-12-29). */
 export const asksThemAgain = (said: string): boolean => [SAID.sorry, SAID.unsent, SAID.whole, SAID.instead].some((one) => Object.values(one).some((way) => said.endsWith(questionsIn(way.replace(/^\[\w+\] /, '')))))
 /** Which one is before them, and whose it is. */
-export const thatOneSaid = (who: string, spoken: string, tongue: Tongue): string => (tongue === 'vi' ? `[calm] Của ${who}: ${spoken}` : `[calm] That's ${who}'s. ${spoken}`)
+export const thatOneSaid = (who: string[], spoken: string, tongue: Tongue): string => (tongue === 'vi' ? `[calm] Của ${list(who, 'và')}: ${spoken}` : who.length > 1 ? `[calm] That's for ${list(who, 'and')}. ${spoken}` : `[calm] That's ${who[0]}'s. ${spoken}`)
 /** Half of a limit: they hear which half. It ends as notIn does, so a yes to it sends nothing. */
 export const halfHeard = (half: string, tongue: Tongue): string => {
   const words = half.replace(/[\s.!…,;]+$/u, ''), one = words.charAt(0).toLowerCase() + words.slice(1)

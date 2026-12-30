@@ -1062,6 +1062,23 @@ describe('words that were all doubted go to nobody before they were said back', 
   })
 })
 
+describe('asked by two together, and their answer is for one', () => {
+  const two = (question: string, options: string[]): Decision => {
+    const agent = reader.agents().find((one) => one.name === 'Shop')!, docs = reader.add('Docs')
+    const d = decisions.add({ kind: 'design', agent: agent.id, message: reader.write(agent, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1 })
+    return decisions.join(d.id, { agent: docs.id, message: reader.write(docs, 'agent', question).n }, `Shop and Docs ask the same. ${question}`)!
+  }
+  const sent = (): string[] => devices.sends.map((one) => reader.agents().find(({ id }) => id === one.agentId)!.name)
+  // Where code is not sure of it, they are asked.
+  it.each([['Yes, only for Docs.', ['Docs']], ['Yes, go for it.', ['Shop', 'Docs']], ['Go for it.', ['Shop', 'Docs']], ['Yes, for Docs only.', []], ['Yes, for Docs.', []], ['Yes, only the first one.', []], ['Yes, for the second one.', []]])('"%s" goes to %j', async (words, whom) => {
+    two('Shorten the docs?', ['Yes, shorten them', 'No, leave them']); await tap(); claims = 'Which one?'
+    const said = await say(words)
+    expect([said, sent().sort()]).toEqual([said, [...whom].sort()])
+    // And a yes to whatever was asked back lets none of it go to the other.
+    if (!whom.length) { const next = await say('Yes.'); expect([said, next, sent()]).toEqual([said, next, []]) }
+  })
+})
+
 describe('all that there is to choose from is said when it is asked for', () => {
   const add = (name: string, question: string, options: string[], more: Partial<Decision> = {}): Decision => {
     const agent = reader.agents().find((one) => one.name === name)!
@@ -1110,6 +1127,10 @@ describe('all that there is to choose from is said when it is asked for', () => 
     await say('Tell Shop to wait, and what are the choices?')
     expect(devices.sends.map((one) => one.agentId)).toEqual([reader.agents().find((one) => one.name === 'Shop')!.id])
   })
+  it.each(['Mail should read both pages.', 'Get Mail to read out both pages.', 'Tell both to wait.', 'Tell it to read both pages.', 'Say both names on the page.', 'Read both pages and fix the typos.', 'Read both pages.', 'Đọc cả hai trang rồi sửa lỗi đi.'])('nor is this a question for them: "%s"', async (words) => {
+    subject(); await tap(); claims = 'Which one first?'
+    expect(await say(words)).not.toMatch(/Winter glaze is here",? or/)
+  })
   it.each(['Show both.', 'Give me both.'])('what may be the answer "both" gets no list: "%s"', async (words) => {
     subject(); await tap(); claims = 'Which one first?'
     expect(await say(words)).not.toMatch(/"Winter glaze is here",? or "A bowl/)
@@ -1117,7 +1138,8 @@ describe('all that there is to choose from is said when it is asked for', () => 
   it('of a question that two ask, it is known by either name, and what they choose then is that one\'s', async () => {
     const two = where(); decisions.join(two.id, { agent: reader.agents().find((one) => one.name === 'Site')!.id, message: 1 }, 'Shop and Site ask where gift cards may be sold.')
     const mail = subject(); talk.line({ touch: 'next', decision: mail.id }); await devices.says()
-    expect((await say('What are the choices for Site?')).toLowerCase()).toContain('everywhere')
+    const all = await say('What are the choices for Site?')
+    expect(all.toLowerCase()).toContain('everywhere'); expect(all).toContain("That's for Shop and Site.")
     await say('Everywhere.')
     expect(devices.sends.filter((one) => one.agentId === reader.agents().find((mail) => mail.name === 'Mail')!.id)).toEqual([])
     expect(devices.sends.length).toBeGreaterThan(0)
