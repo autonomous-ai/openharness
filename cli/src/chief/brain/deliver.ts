@@ -146,6 +146,8 @@ export interface Turn {
   isRefused?: boolean
   /** How often it tried that. */
   refusals?: number
+  /** The agents that they were asked about in this turn, where something would have gone: nothing more goes to those until they answer. */
+  putTo?: Set<string>
   /** What was looked up for the answer, and that it has taken long enough: nothing more is looked up then (looksNoMore). */
   looks?: string[]
   isLate?: boolean
@@ -266,6 +268,26 @@ export interface Again { agent: string; text: string; decision?: string }
 
 
 const no = (why: string): Delivered => ({ ok: false, why })
+/** What puts something to them where it would have gone. */
+const ASKS: ReadonlySet<string | symbol> = new Set<keyof Turn>(['onUnread', 'onEither', 'onUnclear', 'onUnnamed', 'onAsked', 'onSecond', 'onBroke', 'onUnheard', 'onOther', 'onShaky', 'onEnding', 'onCrowd'])
+/** Whom that is about, by what it was told: a decision, an order, or the agents. */
+const aboutWhom = (told: unknown[]): string[] => told.flatMap((one) => {
+  if (Array.isArray(one)) return one.filter((id) => typeof id === 'string')
+  const { agent, agents = [], also = [] } = (one && typeof one === 'object' ? one : {}) as { agent?: string; agents?: string[]; also?: Array<{ agent: string }> }
+  return [...(agent === undefined ? [] : [agent]), ...agents, ...also.map((other) => other.agent)]
+})
+/** [turn], that knows of whom they are asked in it: what was put to them waits for their answer, whichever tool is called after it. */
+const heeding = (turn: Turn): Turn => new Proxy(turn, { get: (of, key): unknown => {
+  const its: unknown = Reflect.get(of, key)
+  return typeof its !== 'function' || !ASKS.has(key) ? its : (...told: unknown[]): unknown => {
+    const became: unknown = its(...told)
+    // They were asked just that before, and are not asked again.
+    if (became !== false) of.putTo = new Set([...(of.putTo ?? []), ...aboutWhom(told)])
+    return became
+  }
+} })
+const isAskedOf = (turn: Turn, agents: string[]): boolean => agents.some((id) => turn.putTo?.has(id))
+const WAITS_FOR_THEM = 'They are being asked about that agent just now, and nothing more goes to it before they answer. Nothing was sent: call no tool for it again.'
 
 /** More than so many at once is said back first, with how many: "them" once reached eight agents (2026-12-29). */
 const A_FEW = 2
@@ -720,6 +742,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (!heard_) return no(`"${all_.turn.heard}" is an order for another agent, and no answer to ${d.id}. Its agent was sent nothing. Call tell with it.`)
       const said = heard_ === all_.turn.heard ? all_ : { ...all_, words: theirPart(all_.words, reader.agents(), d.agent) || heard_, turn: new Proxy(all_.turn, { get: (of, key): unknown => (key === 'heard' ? heard_ : Reflect.get(of, key)) }) }
       const { words } = said
+      if (isAskedOf(said.turn, [d.agent, ...(d.also ?? []).map(({ agent }) => agent)])) return no(WAITS_FOR_THEM)
       if (!isOpen(d)) return no(d.how === 'typed' ? `${d.id} is closed: they answered it at the keyboard.` : `${d.id} is closed: ${d.how === 'said' ? 'they have already decided it' : 'its agent moved on without it'}. Use tell to say something else to the agent.`)
       const name = reader.agent(d.agent)?.name ?? ''
       if (isUntold(d)) return no(`They have not heard what ${d.id} is about: they were only asked whether they want to hear it, so nothing they say is its answer yet. Nothing was sent. Ask them again whether they want to hear it.`)
@@ -913,6 +936,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // that nobody said in this talk ("...and delete the old releases"), nor one that turns theirs round. Then the model hears why, and may say it again.
       const message = input.message.trim(), lines = said.turn.talk ?? []
       const ids = to.map((agent) => agent.id), now = aloudOf(earlier, heard), saysWhom = mentioned(reader.agents(), heard).flatMap(({ agent, score }) => (score >= NAMED ? agent.id : []))
+      if (isAskedOf(said.turn, ids)) return no(WAITS_FOR_THEM)
       const isElse = (isQuestion(heard) && !isOrder(heard)) || isNo(heard) || holdsBack(plain(heard)) || (beginsNo(said.turn.whole ?? heard) && !saysWhom.length), isSaidNow = isElse ? !unsaidIn(message, heard).length : !unsaidIn(message, now).length || shares(message, now)
       // "Tell the site one to wait until Friday." "Planner or painter?" "Not the painter.": with none of its words in what they say now, the order is one they gave before. That has to be
       // open still, as Chief has only asked back since and it went to nobody; or they name another now, who has not had it ("the same for Docs"). A model that was wrong had sent it
@@ -1030,5 +1054,5 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     if (!given.ok && turn) { turn.isRefused = true; turn.refusals = (turn.refusals ?? 0) + 1 }
     return given
   }
-  return { again, whole: delivery.whole, choose: delivery.choose, handOver: delivery.handOver, entrust: delivery.entrust, letGo: delivery.letGo, change: delivery.change, decide: (turn, input) => marked(turn, () => delivery.decide(turn, input)), tell: (turn, input) => marked(turn, () => delivery.tell(turn, input)) }
+  return { again, whole: delivery.whole, choose: delivery.choose, handOver: delivery.handOver, entrust: delivery.entrust, letGo: delivery.letGo, change: delivery.change, decide: (turn, input) => marked(turn, () => delivery.decide(turn && heeding(turn), input)), tell: (turn, input) => marked(turn, () => delivery.tell(turn && heeding(turn), input)) }
 }

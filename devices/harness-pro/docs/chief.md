@@ -840,6 +840,9 @@ Chief to devices:
   `brain/speech.ts`) is asked with what the person had said last, at most two minutes before and not sent yet: "Should I tell Docs, ‘the back page looks too pale’?"
 - **What an agent asks is told with its name**, by code (`brain/ownOffer.ts`): "Docs asks, ‘shall I tell Shop to delete the old branch’?" A yes to it is the answer to
   that agent alone, read back first: "Tell Docs yes: tell Shop to delete the old branch?"
+- **One question at a time for an agent** (`heeding` in `brain/deliver.ts`). Once an answer or an order was put to them instead of sent, nothing more goes to that agent
+  in the same turn, by whichever tool and in whatever words, until they answer. Another agent gets its own order all the same, and what was refused without
+  asking them may be said right and goes.
 - **A limit of theirs is never lost on the way** (`forgets` in `brain/second.ts`). "Up with it, but hide the discount line." "So up it goes, with the
   discount line hidden?" "Yes.": the option says nothing of that line, so nothing goes yet, and what is read back holds their own words for it.
   The same for a number, a day, a shade, an order of theirs and an idea of Chief's, whoever worded the question.
