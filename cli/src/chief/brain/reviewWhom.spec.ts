@@ -40,6 +40,8 @@ describe('a judge that is wrong as it can be', () => {
     while (talk.turn()) await new Promise((done) => setImmediate(done))
     return devices.clips.slice(from).map((clip) => clip.text).join(' ')
   }
+  /** With the agent's name, a moment after Chief's last word is out (byName.ts). */
+  const named = async (text: string, loud?: number): Promise<string> => { talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } }); ahead += 1_000; return say(text, loud) }
   const puts = async (): Promise<void> => {
     beta = decisions.add({ isPrivate: false,
       kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Should I open it?').n, question: 'Open the beta to the testers?', options: ['Yes, open it', 'No, wait'],
@@ -182,6 +184,17 @@ describe('a judge that is wrong as it can be', () => {
   it.each(['yes', 'no', 'yes, open it'])('F2 "%s" beside the Pro goes at home however quiet', async (words) => {
     await known(false); await puts(); expect(await say(words, -23)).toMatch(/^Sent/)
   })
+  it.each(['yes', 'yeah', 'okay', 'no'])('F1 "%s" where others were heard sends nothing, from far away and from near, and goes with the name', async (words) => {
+    await known(true); await puts()
+    for (const loud of [-34, -23]) await say(words, loud)
+    expect(whose()).toEqual([])
+    expect(await named(words === 'no' ? 'no, Site' : 'yes, Site', -20)).toMatch(/Site/); expect(whose()).toHaveLength(1)
+  })
+  it('F5 and where nobody can say how loud it was, so it is', async () => {
+    odds = -6; await say('how is Site'); for (const words of ['they sat there for an hour', 'the soup was too hot', 'she took the train', 'he never called me back']) await say(words)
+    await puts(); odds = 6; await say('yes'); expect(whose()).toEqual([])
+    await named('yes, Site'); expect(whose()).toEqual(['Site: Yes, open it'])
+  })
   it('F3 at home a quiet yes is one', async () => { await known(false); await puts(); expect(await say('yes', -34)).toMatch(/^Sent/) })
 
   // Somebody new, in their first talk: the first yes there was sent whoever said it, as five sentences of theirs had to be known.
@@ -190,6 +203,13 @@ describe('a judge that is wrong as it can be', () => {
     odds = 6
   }
   // Three Pros in one office, and nobody else in it: a colleague's "Yes." to their own Chief, at the next desk but one.
+  it('N3 with nothing known of their voice the first yes in a full office goes with the name alone, and so does the next, when nobody else is heard any more', async () => {
+    await say('how is Site'); await others(); await puts()
+    await say('yes', -30); expect(whose()).toEqual([])
+    await named('yes, Site', -30); expect(whose()).toEqual(['Site: Yes, open it'])
+    ahead += 11 * 60_000
+    await puts(); await say('yes', -31); expect(whose()).toHaveLength(1)
+  })
   it('N5 one other voice is enough for a yes from much farther away to be said back', async () => {
     await known(false); odds = -6; expect(await say('they sat there for an hour', -33)).toBe(''); odds = 6
     await puts(); expect(await say('yes', -34)).toMatch(/\?$/); expect(whose()).toEqual([])
@@ -222,7 +242,7 @@ describe('a judge that is wrong as it can be', () => {
     expect(await say(words, loud)).toContain('Open it to the testers tonight?')
     expect(devices.clips.at(-1)).toMatchObject({ answers: `v${voices}`, about: beta.id })
     expect(await say('she took the train', -34)).toBe(''); odds = 6
-    await say('yes', -21)
+    await named('yes, Site', -21)
     expect(whose()).toHaveLength(1)
   })
   // "Lunch?" "Yes.", beside the Pro, in their own voice and as loud as ever: it had been the yes to what Chief had asked before that.
@@ -276,7 +296,7 @@ describe('a judge that is wrong as it can be', () => {
     for (const words of ['The poster is ready. Print it?', "I'm passing that on. Sent to Shop!", 'the soup was too hot']) expect(await say(words, -34)).toBe('')
     expect(devices.clips.slice(from).map(({ text }) => text)).toEqual([expect.stringContaining('Open it to the testers tonight?')])
     // Their own words are heard as ever.
-    odds = 1; expect(await say('what does it cost', -21)).toBe('I see.'); expect(await say('yes', -21)).toBe('Sent to Site!')
+    odds = 1; expect(await say('what does it cost', -21)).toBe('I see.'); expect(await named('yes, Site', -21)).toBe('Sent to Site!')
   })
   it('N11 said again it is heard, but not from much farther away', async () => {
     await known(false); odds = -4

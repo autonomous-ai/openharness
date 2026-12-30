@@ -145,12 +145,15 @@ describe('of two questions one is asked, and a yes is to that', () => {
 })
 
 describe('in a place with people', () => {
-  it.each([[EN[0]!, 'Yes.'], [EN[5]!, 'Do that.'], [EN[2]!, 'Go ahead.']])('no yes gives it to another: %s', async ([wrote, asks, told], yes) => {
+  it.each([[EN[0]!, 'Yes.'], [EN[5]!, 'Do that.'], [EN[2]!, 'Go ahead.']])('no yes gives it to another, with a name or without: %s', async ([wrote, asks, told], yes) => {
     reader.write(of('Docs'), 'agent', wrote); await people(); mind = [told, 'I see.']
     talk.line({ touch: 'talk' })
     await say(asks)
-    expect([await say(yes), sent()]).toEqual([expect.stringMatching(/^Tell Docs yes: .*\?$/), []])
-    await say('Yes.'); await say('Yes.')
+    for (const words of [yes, 'Yes, Shop.', 'Yes.', 'Yes, Mail.', 'Yes, Docs.', 'Yes, Docs.']) {
+      await say(words)
+      expect(others(), words).toEqual([])
+      talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } })
+    }
     expect(sent()).toEqual([expect.stringMatching(/^Docs: Yes: /)])
   })
 })

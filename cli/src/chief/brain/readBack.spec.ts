@@ -35,6 +35,8 @@ const say = async (text: string, loud = -20): Promise<string> => {
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   return devices.clips.slice(from).map((clip) => clip.text).join(' ')
 }
+/** With the agent's name, a moment after Chief's last word is out (byName.ts). */
+const named = async (text: string): Promise<string> => { talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } }); return say(text) }
 const others = async (...all: string[]): Promise<void> => { odds = -5; for (const one of all) expect(await say(one, -21)).toBe(''); odds = 4 }
 const CHAT = ['they moved the desk over there', 'she is back on Thursday']
 const over = (ms = 0, how: 'silence' | 'end' = 'end'): void => { talk.line({ over: how }); clock += ms }
@@ -171,12 +173,12 @@ describe('"Can you hear me?" while something waits for their yes', () => {
 describe('what is not for aloud, where it is quiet and others are about', () => {
   beforeEach(async () => { talk.line({ pro: true, quiet: true }); await people(); tap() })
   it.each([
-    ['The page still has the old price.', 'Should I tell Docs, ‘the page still has the old price’?', 'Yes.'], ['Trang sách còn giá cũ.', 'Bảo Docs trang sách còn giá cũ nhé?', 'Ừ.'],
+    ['The page still has the old price.', 'Should I tell Docs, ‘the page still has the old price’?', 'Yes, Docs.'], ['Trang sách còn giá cũ.', 'Bảo Docs trang sách còn giá cũ nhé?', 'Ừ, Docs.'],
   ])('is read back where they said it themselves a moment ago: "%s"', async (words, asks, yes) => {
     reply = `<say></say><offer to="Docs">${words}</offer>`
     expect(await say(words)).toBe(asks)
     expect(devices.sends).toEqual([])
-    await say(yes)
+    await named(yes)
     expect(sent()).toEqual([words])
   })
   it('and what they did not say is not: a yes to it sends nothing', async () => {
@@ -184,12 +186,12 @@ describe('what is not for aloud, where it is quiet and others are about', () => 
     await say('Yes.'); await say('she is back on Thursday')
     expect(devices.sends).toEqual([])
   })
-  it('and once they wanted it read out, it goes as anything does: read back, and then their yes', async () => {
+  it('and once they wanted it read out, it goes as anything does: read back, and then their yes with the name', async () => {
     await ask('Pay the 900 dollars to Anna?', { isPrivate: true })
-    expect(await say('Read it to me.')).toBe('Pay the 900 dollars to Anna?')
+    expect(await say('Read it to me, Docs.')).toBe('Docs asks: Pay the 900 dollars to Anna?')
     expect(await say('Yes.')).toMatch(/900 dollars to Anna/)
     expect(devices.sends).toEqual([])
-    await say('Yes.')
+    await named('Yes, Docs.')
     expect(devices.sends).toHaveLength(1)
   })
 })

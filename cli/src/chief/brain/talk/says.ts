@@ -19,6 +19,7 @@ import { leftSaid, thoseSaid } from '../picking.js'
 import { handles, mentioned, namedIn } from '../names.js'
 import { nextOf } from '../oneEach.js'
 import { asksToLeave, tappedSaid } from '../sound.js'
+import { hasAll } from '../second.js'
 import type { Marked } from '../offerMark.js'
 import { asksThemAgain, behindSaid, bothSaid, crowdSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, offersLater, once, optionsSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, tellSaid } from '../speech.js'
 import { GOT, MOMENTS } from '../../standby.js'
@@ -214,7 +215,14 @@ export function openSays(talk: Talking): Says {
   /** What of [turn] did not reach its agent, to be sent again as it is. */
   const missed = (turn: Answering): Again[] => turn.sent.flatMap((one) => (turn.currentFact || one.ok || one.unknown || one.resting || one.over || !one.text ? [] : [{ agent: one.agent, text: one.text, ...(one.decision && { decision: waitingOf(one) }) }]))
   /** A decision in its own words, for the voice with its feeling, and that its agent does not stand still where it does not. */
+  /** Where others are about it says whose it is: whoever knows that says "Yes, Shop." at once (byName.ts). */
   const words = (d: Decision, isTapped = false): string => {
+    const text = plainWords(d, isTapped), who = talk.nameOf(d.agent)
+    if (!talk.isAmong() || isIdea(d) || d.also?.length || hasAll(text, who)) return text
+    const [, feeling = '', its = text] = /^(\[\w+\] )?([^]*)$/u.exec(text) ?? []
+    return `${feeling}${tongueOf(d.spoken) === 'vi' ? `${who} hỏi:` : `${who} asks:`} ${its}`
+  }
+  const plainWords = (d: Decision, isTapped: boolean): string => {
     const late = talk.late.say(d)
     if (late) return late
     // A yes to one that two ask goes to both, so both are named, whatever they tapped.

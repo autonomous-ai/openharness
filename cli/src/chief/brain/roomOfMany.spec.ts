@@ -111,7 +111,7 @@ describe('people beside the Pro', () => {
     await others(...CHAT); odds = -5
     expect(await say(words, -26)).toBe('')
   })
-  it.each(['how was the soup', 'write it down', 'Yes, tomorrow at ten.'])('"%s", and no verdict in the middle of a talk while others are about: an answer, and nothing goes', async (words) => {
+  it.each(['how was the soup', 'write it down'])('"%s", and no verdict in the middle of a talk while others are about: an answer, and nothing goes', async (words) => {
     await others(...CHAT); odds = undefined
     expect(await say(words, -26)).not.toBe('')
     expect(devices.sends).toEqual([])
@@ -136,6 +136,33 @@ describe('people beside the Pro', () => {
     await others('are you coming'); odds = undefined
     expect(await say(words, -21)).not.toBe('')
     expect([devices.sends, decisions.open().map(({ id }) => id)]).toEqual([[], [row.id]])
+  })
+  // With the agent's name it goes (byName.ts).
+  it('nor does a yes with no name go without a verdict', async () => {
+    await others(...CHAT); await puts('poster'); await others('are you coming'); odds = undefined
+    for (const words of ['Yes.', 'Yes, tomorrow at ten.']) await say(words, -21)
+    expect(devices.sends).toEqual([])
+    await say('Yes, Site.', -21)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('no yes with no name sends anything there, however often it is said, nor an hour or a day later', async () => {
+    await others(...CHAT)
+    for (const after of [5 * MINUTE, HOUR, DAY]) {
+      later(after); await puts('poster')
+      expect(await say('Yes.')).toBe('To confirm, say “yes, Site.”')
+      await say('Yes.')
+      expect(devices.sends).toEqual([])
+    }
+  })
+  it.each(['Ask Lisa.', 'Do it before noon.', 'Then wait for the lift.'])('"%s", as the name was asked for, is no yes to the question', async (words) => {
+    await others(...CHAT); await puts('poster'); await say('Yes.')
+    odds = -5; await say(words, -21)
+    expect(devices.sends).toEqual([])
+  })
+  it('nor is a yes with no name that comes after somebody else has spoken in between', async () => {
+    await others(...CHAT); await puts('poster'); await say('Yes.'); await others('did you find it')
+    await say('Yes.')
+    expect(devices.sends).toEqual([])
   })
   it.each(['how was the soup', 'Can you hear me?', 'it is over there'])('"%s" between talks, and no verdict: silence', async (words) => {
     await others(...CHAT); later(10_000); odds = undefined
