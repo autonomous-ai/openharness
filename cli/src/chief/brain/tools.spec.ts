@@ -6,7 +6,7 @@ import type { ChiefAgent } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Turn } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
-import { CUT_END, CUT_START, OTHERS_LETTERS } from './outward.js'
+import { CODE_LEFT_OUT, CUT_END, CUT_MIDDLE, OTHERS_LETTERS } from './outward.js'
 import { openTools, type ToolServer } from './tools.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
@@ -77,7 +77,8 @@ it('gives a model of others no key, no code, the first words of a command and a 
       for (const one of text.split(/\n(?=#\d)/)) expect(one.length).toBeLessThan(OTHERS_LETTERS + 40)
     }
     expect(read).toContain('Shall I ship the cart?')
-    expect(read).toContain(CUT_START)
+    expect(read).toMatch(new RegExp(`The cart total:\\n {2}\\| \\${CODE_LEFT_OUT.slice(0, -1)}\\]\\n {2}\\| The cart now keeps`))
+    expect(read).toContain(CUT_MIDDLE)
     expect(read).toMatch(new RegExp(`Site ran: Bash: CART_KEY=\\[secret\\] npm test -- cart (?:--seed 19 )+${CUT_END.replace(/[[\]]/g, '\\$&')}`))
   }
   // Think, on Harness's own model, reads it whole.

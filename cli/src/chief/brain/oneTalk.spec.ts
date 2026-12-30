@@ -78,7 +78,7 @@ it('tells the model no key, no code and a few sentences of an agent\'s last word
   const told = asked.at(-1)!
   expect(told).not.toContain(KEYS[1]![1].slice(-12))
   expect(told).not.toMatch(/reduce|isEmpty/)
-  expect(told).toMatch(/said: "\[the start is cut\] [^"]*Shall I ship the cart\?"/)
+  expect(told).toMatch(/said: "The total: \[code left out\] The cart keeps [^"]*\[the middle is cut\] Shall I ship the cart\?"/)
   for (const [, words] of told.matchAll(/said: "([^"]*)"/g)) expect(words!.length).toBeLessThanOrEqual(OTHERS_LETTERS)
 })
 

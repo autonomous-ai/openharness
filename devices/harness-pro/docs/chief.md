@@ -982,8 +982,12 @@ server has it until a release.
 fenced block, and every indented one whose lines read as code (an indented list or quote stays), is "[code left out]"; of what an agent
 ran, its first words. Keys are masked before anything is cut, as half a key is no key to the mask, and once more as it leaves, through a
 door of their own each (`brain/door.ts`). Of a message they get a few sentences, 500 letters at most, cut where a sentence ends and said
-to be cut ("[the rest is cut]"), or they tell half a thing as the whole; of an agent that asks, the start is cut ("[the start is cut]")
-and never its question. Of a search, where the words stand. Think, on Harness's own model, reads it all as it was written, masked.
+to be cut ("[the rest is cut]"), or they tell half a thing as the whole. Of an agent that asks, its question is kept whole, with the
+questions just before it, and before them as much of its start as there is room for, the middle said cut ("[the middle is cut]"): what
+it asks, and what of. Only where the question fills the room is the start cut ("[the start is cut]"). Where no sentence ends late enough
+to keep two thirds of the room, it is cut at a word. "Done. [the rest is cut]" kept nothing of what was done, and an agent's line of 140
+letters that kept only its question lost what it asked of: the answers got worse by both (talkScore, 30 Dec). The person's own words and
+Chief's are not cut so. Of a search, where the words stand. Think, on Harness's own model, reads it all as it was written, masked.
 
 **Who reads their words** (`brain/helpers.ts`, held to every prompt and session by `brain/helpers.spec.ts`). On Harness's own model:
 `think` (what the person and every agent wrote, masked, to keep the page and open what needs the person), `think-look`, `think-check`,

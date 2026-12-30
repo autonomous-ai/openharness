@@ -175,8 +175,12 @@ function within(room: number, entries: Array<[string, string]>, more: (left: num
   return fits < 0 ? entries : [...entries.slice(0, fits), ['the rest', more(entries.length - fits)]]
 }
 
-/** [text] on one line, as Talk's model of others may be given it (outward.ts): [asks], an agent's that asks, keeps its newest words. */
-export const oneLine = (text: string, most: number, asks = false): string => outward(text, { most, asks, flat: true })
+export const oneLine = (text: string, most: number): string => {
+  const flat = text.replace(/```[^]*?(?:```|$)/g, ' ').replace(/\s+/g, ' ').trim()
+  return flat.length > most ? `${flat.slice(0, most).replace(/\s+\S*$/, '')}…` : flat
+}
+/** An agent's words on one line, as Talk's model of others may be given them (outward.ts). */
+const itsLine = (text: string, most: number): string => outward(text, { most, asks: asksIn(text), flat: true })
 
 export function openBrief({ reader, decisions, notes, log, now }: { reader: Reader; decisions: Decisions; notes: Notes; log: Log; now: () => number }): Brief {
   const told = new Told()
@@ -185,7 +189,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
   const keepWords = (agent: string, messages: Array<{ from: string; text: string; at: string }>): void => {
     const last = messages.findLast((message) => message.from === 'agent' && message.text.trim())
     // What was written before Chief ran comes in behind what is new.
-    if (last && last.at >= (lastWords.get(agent)?.at ?? '')) lastWords.set(agent, { text: oneLine(last.text, LAST_WORDS, asksIn(last.text)), at: last.at })
+    if (last && last.at >= (lastWords.get(agent)?.at ?? '')) lastWords.set(agent, { text: itsLine(last.text, LAST_WORDS), at: last.at })
   }
   const listed = (): ChiefAgent[] => reader.agents().filter((agent) => agent.state !== 'gone' && agent.state !== 'stopped').sort((a, b) => (a.at < b.at ? 1 : -1))
   const sides = (d: Decision): string[] => [d.agent, ...d.also?.map((side) => side.agent) ?? []]
@@ -214,7 +218,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
     return [
       `${say}${full.length > say.length ? ` (whole title: ${full})` : ''}`, `${agent.engine} on ${agent.machineName}`, `${agent.state} since ${stamp(agent.at)}`,
       ...(agent.startedBy ? [`works for ${agent.startedBy}`] : []),
-      ...(agent.state === 'asking' && agent.question ? [`asks: "${oneLine(agent.question.text, 200)}"`] : words && !isBare ? [`said: "${words.text}"`] : []),
+      ...(agent.state === 'asking' && agent.question ? [`asks: "${itsLine(agent.question.text, 200)}"`] : words && !isBare ? [`said: "${words.text}"`] : []),
     ].join(' · ')
   }
 
@@ -266,7 +270,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       const { theirs, asking, failed } = cannot()
       const stuck: Array<[string, string]> = [
         ...(needs.length ? [['those that wait for them', `Wait for the person: ${needs.slice(0, NEWS).map((d) => `${who(d)} (${d.id})`).join(', ')}.`] as [string, string]] : []),
-        ...asking.map((agent): [string, string] => [`${nameOf(agent.id)}'s question`, `${nameOf(agent.id)} waits with a question on its screen: "${oneLine(agent.question?.text ?? '', 160)}"`]),
+        ...asking.map((agent): [string, string] => [`${nameOf(agent.id)}'s question`, `${nameOf(agent.id)} waits with a question on its screen: "${itsLine(agent.question?.text ?? '', 160)}"`]),
         // Not read yet is not "it did not say why": the person heard that of one that had said it.
         ...failed.map((agent): [string, string] => { const words = lastWords.get(agent.id); return [`${nameOf(agent.id)}'s failure`, `${nameOf(agent.id)} stopped on a failure at ${stamp(agent.at)}${words ? `: "${words.text}"` : '.'}`] }),
       ]

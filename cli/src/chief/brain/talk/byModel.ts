@@ -1,5 +1,5 @@
 /** What only the model can answer, held to what was done: nothing of it is said that code did not see happen. */
-import { asksIn, OTHERS_LETTERS } from '../outward.js'
+import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Talked } from '../brief.js'
 import { alike } from '../check.js'
@@ -502,7 +502,7 @@ export function openByModel(talk: Talking): ByModel {
     const near = await talk.reader.read(d.agent, { before: d.message + 1, limit: 60 })
     const order = near.findLast((one) => one.from === 'person') ?? near.findLast((one) => one.from === 'other')
     const wrote = near.find((one) => one.n === d.message)
-    return { who: talk.nameOf(d.agent), ...(order && { order: oneLine(order.text, 400) }), ...(wrote && { wrote: oneLine(wrote.text, OTHERS_LETTERS, asksIn(wrote.text)) }) }
+    return { who: talk.nameOf(d.agent), ...(order && { order: oneLine(order.text, 400) }), ...(wrote && { wrote: outward(wrote.text, { most: OTHERS_LETTERS, asks: asksIn(wrote.text), flat: true }) }) }
   }
 
   /** The model had nothing for them, however often it was asked: what code knows of the one they ask about, that Chief has seen nothing of it, or

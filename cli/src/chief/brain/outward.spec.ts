@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { asksIn, CODE_LEFT_OUT, CUT_END, CUT_START, OTHERS_LETTERS, outward } from './outward.js'
+import { asksIn, CODE_LEFT_OUT, CUT_END, CUT_MIDDLE, CUT_START, OTHERS_LETTERS, outward } from './outward.js'
 
 // What goes to a model of others' (Talk, Ideas): no code, no key, and a message at most so long, cut where a sentence ends (part 14, 9).
 describe('what goes to a model of others', () => {
@@ -30,17 +30,27 @@ describe('what goes to a model of others', () => {
     expect(said.slice(0, -CUT_END.length - 1).endsWith('now.')).toBe(true)
   })
 
-  it('never cuts the question of an agent that asks: its start is cut, and said so', () => {
-    const long = `${'I moved the cart, the menus and the footer to the new layout. '.repeat(12)}Should I delete the old pages too?`
+  it('never cuts the question of an agent that asks, nor what it asks of: its middle is cut, and said so', () => {
+    const long = `The beta is ready. ${'I moved the cart, the menus and the footer to the new layout. '.repeat(12)}Should I open it tonight? Or wait?`
     const said = outward(long, { asks: true })
     expect(said.length).toBeLessThanOrEqual(OTHERS_LETTERS)
-    expect(said.startsWith(`${CUT_START} `)).toBe(true)
-    expect(said.endsWith('Should I delete the old pages too?')).toBe(true)
+    expect(said).toMatch(new RegExp(`^The beta is ready\\. I moved .+ ${CUT_MIDDLE.replace(/[[\]]/g, '\\$&')} Should I open it tonight\\? Or wait\\?$`))
+    // Only where its question fills the room is its start cut.
+    const asked = outward(`The beta is ready. ${'Should I open it to everyone tonight, with the cart, the menus and the footer, '.repeat(2)}or not?`, { most: 120, asks: true })
+    expect(asked.startsWith(`${CUT_START} `)).toBe(true)
+    expect(asked.endsWith('or not?')).toBe(true)
+    expect(asked.length).toBeLessThanOrEqual(120)
   })
 
   it('takes a question mark that ends a word for a question, and not one of a link', () => {
     expect(['Ship it?', 'Is it "ready?" or not', 'Ship it?\nThe rest.'].map(asksIn)).toEqual([true, true, true])
     expect(['See https://example.invalid/cart?id=4 for it.', 'Done.'].map(asksIn)).toEqual([false, false])
+  })
+
+  it('cuts at a word where the last sentence to end in its room ends early, and still says so', () => {
+    const said = outward('Done. The price page is live since this morning, with the three new plans and the old ones gone, and the shop links to it.', { most: 100 })
+    expect(said).toMatch(/^Done\. The price page is live since this morning, .+ \[the rest is cut\]$/)
+    expect(said.length).toBeLessThanOrEqual(100)
   })
 
   it('leaves a short one as it is, and cuts at a word where no sentence ends', () => {
