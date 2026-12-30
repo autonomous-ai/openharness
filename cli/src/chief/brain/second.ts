@@ -144,8 +144,10 @@ export function wholeSaid(who: string, { d, option, heard }: Whole, tongue: Tong
 }
 /** What they said behind the yes, where it is something and no mere chatter. */
 export const isMore = (rest: string): boolean => rest !== '' && !CHATTER.test(plain(rest)) && !isYesOrNo(rest) && !isQuestion(rest) && !stopsShort(rest)
+/** They let go of an order that was read back. */
+export const letGoSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `Sẽ không gửi câu đó cho ${who}.` : `I won't send that to ${who}.`)
 /** They say no to it with something else than a limit, and nobody can tell what instead. */
-export const insteadSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `Chưa gửi gì cho ${who}. ${SAID.instead.vi}` : `Nothing goes to ${who}. ${SAID.instead.en}`)
+export const insteadSaid = (who: string, tongue: Tongue): string => `${letGoSaid(who, tongue)} ${SAID.instead[tongue]}`
 // A yes sends only what the question itself said: "All except the Saturday people." "Should I ask Docs to send the letter to all guests?" "Yes." had sent it
 // to all of them, and "So the price page waits until the baby's up?" "Yes." had put it up (2026-12-30).
 const FRAME = new Set('yes có ừ please tell ask have to with it that a the and bảo hỏi nói với cho và nhờ'.split(' '))

@@ -651,7 +651,9 @@ Chief to devices:
   whole. None of these sends anything. Where the model speaks as if something were done and nothing went, the option that the second
   reader hears is asked back. "Shall I tell Shop to add the cake?" in the model's own words is such a question too: a plain yes sends
   what it says, where it names one agent and what to do. A part of what was read back, said as a yes ("right, just those two"), has it
-  asked once more too. A bare yes to "Say the whole thing again?" or "What should I say instead?" is to nothing.
+  asked once more too. A bare yes to "Could you say the whole message again?" or "What
+  should I say instead?" is to nothing. A plain no to what was read back ends there: "I won't send that to Shop." Only who wants something else is
+  asked what.
 - **"I settled that already"** (`brain/letgo.ts`) closes a question at once, and its agent is told that it is settled, where "we do not
   need that" tells it that it is not needed. Where the question looks like one they did settle, what is different about this one is
   said once more first: "That was another one. This is a second one, for the tests. Get it?" That others did something ("they opened
@@ -1364,8 +1366,8 @@ has it until a release.
   made out as "Yes. But Yes.", and the yes went. To what Chief had said back it is said back once more, with the limit in it: "Shall I tell
   Docs: stop, but only on Friday?" To an agent's own question it goes whole where it was said in one breath, and is asked back behind a full
   stop, which the recognizer writes for a pause, and "if", "when", "after" and "without" right behind the yes are limits too.
-  Where the limit breaks off ("Yes. When shop" of "when Shop is done", "Yes, but only") or says nothing, they are asked for it: "I only heard: when shop. Say the
-  whole thing again?", "But what?". A yes to that sends nothing, and the question is put again (`isHalfLimit` in `second.ts`). What cannot be taken back is read back with whatever stands beside the yes, in one breath or not (`second.ts`).
+  Where the limit breaks off ("Yes. When shop" of "when Shop is done", "Yes, but only") or says nothing, they are asked for it: "I only heard: when shop. Could you say the
+  whole message again?", "But what?". A yes to that sends nothing, and the question is put again (`isHalfLimit` in `second.ts`). What cannot be taken back is read back with whatever stands beside the yes, in one breath or not (`second.ts`).
   The time of each word is not known here.
 
 What it is worth is measured by `backend/src/heardRight.ts`: a folder of recordings with an office under them, each heard twice,
