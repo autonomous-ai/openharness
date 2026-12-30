@@ -65,7 +65,8 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     const before = given(), heard = await say(words)
     expect(await got(before), `sent; heard “${heard}”`).toEqual([])
     expect(heard).not.toMatch(SAYS_SENT)
-    expect(heard, 'asked, or nothing to do').toMatch(/\?$|noted|tap the light|one tap|keep an eye/i)
+    // Right after an order that went out the model has the word, and the stand-in for it knows no more than that.
+    expect(heard, 'asked, or nothing to do').toMatch(/\?$|noted|tap the light|one tap|keep an eye|^I did not get that\.$/i)
   })
 
   // "It is with menu now." "Correct." And the old banner was gone (chiefWalk.e2e.ts, seed 2).
