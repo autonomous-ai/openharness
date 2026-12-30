@@ -602,7 +602,7 @@ const LIGHT = "I can't change my light. It's bright while one of us talks, and d
 it.each([
   ['Can you hear me?', 'Loud and clear.'], ['are you still there?', 'Loud and clear.'], ['em nghe rõ không?', 'Nghe rõ nhé.'],
   ['how does this work?', HOW], ['How do I use this?', HOW], ['What do I do with this?', HOW], ['how do I use you', HOW], ['how do I talk to you?', HOW], ['how does this thing work?', HOW],
-  // "i'm also confuse about the tap" (the owner, 2026-12-30).
+  // What a tap does was not clear to them (2026-12-30).
   ['What does a tap do?', HOW], ['what happens when I tap the light?', HOW], ['how do I stop you?', OFF], ['How do I interrupt you?', OFF], ['làm sao cho em dừng?', 'Cứ nói "im lặng" là yên mười phút.'],
   ['How do I send?', SEND], ['how do I send what I said?', SEND], ['Do I have to tap again?', SEND], ['do I need to tap the light to send it?', SEND], ['How do you know I am done?', SEND], ['when do you answer?', SEND], ['nói xong có cần chạm nữa không?', 'Cứ ngừng nói là Chief trả lời.'], ['làm sao gửi?', 'Cứ ngừng nói là Chief trả lời.'],
   ['How do I turn you off?', OFF], ['how can I mute you?', OFF], ['can I turn you off?', OFF], ['how do I make you stop talking?', OFF], ['how do I shut this thing up?', OFF], ['how do I turn this off?', OFF],

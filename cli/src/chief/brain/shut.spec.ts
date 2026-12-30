@@ -1,4 +1,4 @@
-/** A tap while they talk sends what they have said, at once, and the talk goes on: "1 tap while it's listening to send it" (the owner, 2026-12-30). Until then it
+/** A tap while they talk sends what they have said, at once, and the talk goes on (2026-12-30). Until then it
  *  ended the talk behind the answer. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'

@@ -38,7 +38,7 @@ and they are one Chief to the person ([One Chief, every computer](#one-chief-eve
 
 ## Three minds, one set of notes
 
-Three minds that work on the same notes (anh Dee, 2026-12-30).
+The owner's design (2026-12-30): three minds that work on one shared set of notes.
 
 | Mind | What it does | What it is given | When | Model |
 |---|---|---|---|---|
@@ -157,7 +157,7 @@ sentence of its own is left out (`withoutClaims`). The table is `sending.spec.ts
 
 ## A talk, and three screens
 
-The owner's words, 2026-12-29.
+As the owner decided on 2026-12-29.
 
 **One talk**, begun by either side the same way:
 
@@ -204,7 +204,7 @@ said; one more puts it to rest.
   whichever computers they are on ([One Chief, every computer](#one-chief-every-computer)).
 
 **Chief begins**, on the Pro they touched or stood at last and on no other. That it comes to them, so that nobody goes from
-agent to agent to see what waits, is what it is there for (anh Dee, 2026-12-29). `brain/opening.ts`:
+agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `brain/opening.ts`:
 
 - To someone new, two seconds after the Pro is there, Chief says “Hi, I'm Chief. I read your conversations with agents in Harness.”
   Only when Listen reads conversations in other apps too (`Reader.readsOutside`) does it add “and in other apps.”

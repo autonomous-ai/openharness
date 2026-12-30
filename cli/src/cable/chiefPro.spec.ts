@@ -2299,7 +2299,7 @@ describe('a word made out while they speak', () => {
 
 // The Pro's own ear hears a voice all the time there, so a sentence never ended: they waited 12 s in silence (2026-12-29). The words
 // end it, as the recognizer says how far it has listened.
-// They were cut off again and again (2026-12-30): a second without a word ended whatever they were saying, and half a question was answered. No length of
+// They were cut off in the middle of what they said (2026-12-30): a second without a word ended whatever they were saying, and half a question was answered. No length of
 // silence tells whether somebody is through. Their words do, and Chief's model reads in them how likely it is.
 describe('how long they are waited for as they stop', () => {
   const HALF = 'Did the shop put the new photo on the page so'

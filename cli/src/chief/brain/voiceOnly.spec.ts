@@ -1,4 +1,4 @@
-/** Always voice, never UI (owner, 2026-12-30): talked to like a person, and not used like a device. Nothing that Chief says by code, or an agent on its line, asks
+/** Always voice, never UI: Chief is talked to like a person, and not used like a device (2026-12-30). Nothing that Chief says by code, or an agent on its line, asks
  *  them to tap, press or swipe, or to look at a screen. */
 import { expect, it } from 'vitest'
 import { STANDBY } from '../standby.js'
