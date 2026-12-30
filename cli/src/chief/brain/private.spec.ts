@@ -76,9 +76,8 @@ describe('what can be heard', () => {
     due: new Date(2026, 11, 29, 11, 45).toISOString(),
     warning: { plan: text, against: 'Wait until I sign off.' },
   })
-  const report = async (text: string, isPrivate: boolean, alone: boolean, ordinary?: TalkOptions['ordinary']) => {
+  const report = async (text: string, isPrivate: boolean, alone: boolean, ordinary?: TalkOptions['ordinary'], order = 'Check the latest changes.') => {
     const site = reader.agents()[0]!
-    const order = 'Check the latest changes.'
     reader.write(site, 'person', order, { state: 'working' })
     new Book(dir).write('talk', { t: new Date().toISOString(), heard: order, said: 'Sent to Shop!', sent: [{ agent: site.id, ok: true, text: order }] })
     await start({ text, isPrivate }, alone, { ordinary })
@@ -235,6 +234,12 @@ describe('what can be heard', () => {
     await report('The archive now has three thousand scans.', false, false, judge)
     expect(judge).toHaveBeenCalledTimes(2)
     expect(last()).toContain('three thousand scans')
+  })
+  it('gives the judge the agent and the whole announcement for a subjectless report', async () => {
+    const judge = vi.fn(async (text: string) => text.startsWith('Shop xong rồi: ') || text.startsWith('Đã ') ? 'no' : 'yes')
+    await report('Đã ghép đủ bốn trang.', false, false, judge, 'Ghép các trang lại nhé.')
+    expect(last()).toBe('Shop xong rồi: đã ghép đủ bốn trang.')
+    expect(judge.mock.calls.map(([text]) => text)).toContain(last())
   })
   it('speaks directly at home, without any extra check', async () => {
     const judge = vi.fn(async () => 'yes')
