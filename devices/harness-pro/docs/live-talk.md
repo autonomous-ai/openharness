@@ -73,7 +73,7 @@ under the glass. A key is a figure and a name, and nothing else (jony and steve 
 - **A green key that they pressed** blinks no more and stays lit until its voice begins. Then its green goes, and only then its ring comes: never is there both. With no voice within 10 s
   it is at rest, and green again where it still has something.
 - **Nothing on a key changes with the length of its name.** It has one row, or two, and ends without dots.
-- An agent whose computer is away has no key. While the Pro itself has no computer all of them are dim and still.
+- An agent whose computer is away has no key. While the Pro itself has no computer all of them are dim and still, and the line above them is as dim.
 - **At the top** stand All and then a word for each app they have agents in: Tim, and behind him the others in the order in which they got their first agent. A tap there shows the
   keys of that app alone, at once, and does nothing on the computer. All has every agent of Tim, on each of their computers, and those of other apps on the computer the Pro hangs on:
   what runs in other apps elsewhere this computer does not know. An app without an agent is not there, and with one app alone there is All and nothing else.

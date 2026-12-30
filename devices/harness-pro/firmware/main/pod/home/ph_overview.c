@@ -73,7 +73,7 @@ static pod_key_depth_t depth(pod_live_key_t *k, bool finger, uint32_t now)
 
 // ---- its name ------------------------------------------------------------------------------------------------
 
-enum { INK = 0xEFEFEF, OTHER_INK = 0xACACAC, CHOSEN_INK = 0xF6F6F6, GLASS = 0x151617 };   // GLASS: a black key under its name
+enum { INK = 0xEFEFEF, OTHER_INK = 0xACACAC, CHOSEN_INK = 0xF6F6F6, GLASS = 0x151617, PLATE = 0x242425 };   // GLASS: a black key under its name
 enum { ROW = 188 };   // what a row of a key takes: 186, and the empty point that the letters have on each side
 
 static bool breaks(const char *n, size_t i) { return n[i] && strchr(" -./_", n[i - 1]) && !strchr(" -./_", n[i]); }   // a row may begin at i
@@ -210,7 +210,8 @@ static void line(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m)
     for (int i = 0; i <= n; x += wide[i++] + APART) {
         const int left = x - ROOM, right = x + wide[i] + ROOM;
         if (right <= 0 || left >= POD_W) continue;
-        words(f->scene, x, 47, &ph_sb_25, 25, !strcmp(id[i], nav->app) ? CHOSEN_INK : OTHER_INK, name[i]);
+        const unsigned ink = !strcmp(id[i], nav->app) ? CHOSEN_INK : OTHER_INK;
+        words(f->scene, x, 47, &ph_sb_25, 25, m->linked ? ink : ph_mix(ink, PLATE, 45), name[i]);   // without a computer as dim as the names
         const int hidden = right > POD_W ? right - POD_W : left < 0 ? left : 0;   // a tap on it brings it into sight
         pod_hit_add_id(f, left < 0 ? 0 : left, 0, (right > POD_W ? POD_W : right) - (left < 0 ? 0 : left), POD_LIVE_TOP, POD_A_PICK_APP, hidden, id[i]);
     }
