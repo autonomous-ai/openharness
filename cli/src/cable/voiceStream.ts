@@ -282,7 +282,7 @@ export class VoiceStream implements VoiceRecording {
     return !this.confirmed || (this.batch ? !this.isRestWordless : this.tentative) ? 0 : this.spokenFrom(this.confirmedMs)
   }
 
-  spokenFrom(fromMs: number): number { return this.heardIn.spokenFrom(fromMs) }
+  spokenFrom(fromMs: number, wordMs?: number): number { return this.heardIn.spokenFrom(fromMs, wordMs) }
 
   private soundMs(): number { return this.bytes / 2 / this.rate * 1_000 }
 

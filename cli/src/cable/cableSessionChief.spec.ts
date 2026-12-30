@@ -625,6 +625,38 @@ describe('a note to Chief that the Pro ended while they still spoke', () => {
       expect(all.logged.find((line) => line.startsWith('cable: voice turn'))).toMatch(unsure ? / ended=over cut=1 / : / ended=over cut=0 /)
     })
 
+  // The Pro takes the first word it is told of for half a second old, and tells of a pause at once: the word may still sound.
+  it.each<[string, boolean]>([['ends there', false], ['goes on behind it', true]])('is told by what is behind the word, where the pause was told in the middle of it: it %s', async (_name, isMore) => {
+    const all = await streamed(), word = spoken('one syllable', { rms: 2_400, room: 270 }), half = 9_600
+    await all.sound(word.subarray(0, half))
+    all.say({ type: 'partial', text: 'Yes.', final: true, start: 0, end: half / 32_000 })
+    await vi.waitFor(() => expect(all.port.of('chief.heard')).toHaveLength(1))
+    all.port.say({ t: 'chief.control', op: 'pause' })
+    all.port.pcm(Buffer.concat([word.subarray(half), quiet(350), ...(isMore ? [more] : [])]))
+    all.over()
+    all.say({ type: 'done', text: 'Yes.' })
+    await vi.waitFor(() => expect(noted(all.lines)).toHaveLength(1))
+    expect(noted(all.lines)[0]!.unsure).toEqual(isMore ? ['Yes.'] : undefined)
+  })
+
+  // The Pro says that they go on only where its own ear hears them.
+  it('is not one where the words of it were all made out', async () => {
+    const all = await streamed(), first = Buffer.concat([yes, quiet(450)]), rest = Buffer.concat([quiet(100), more, quiet(400)])
+    await all.sound(first)
+    all.port.say({ t: 'chief.control', op: 'pause' })
+    all.say({ type: 'partial', text: 'Yes,', final: true, start: 0, end: first.length / 32_000 })
+    await vi.waitFor(() => expect(all.port.of('chief.heard')).toHaveLength(1))
+    all.port.pcm(rest)
+    await settle()
+    all.say({ type: 'partial', text: 'but not now.', final: true, start: first.length / 32_000, end: (first.length + rest.length) / 32_000 })
+    await vi.waitFor(() => expect(all.port.of('chief.heard')).toHaveLength(2))
+    all.over()
+    all.say({ type: 'done', text: 'Yes, but not now.' })
+    await vi.waitFor(() => expect(noted(all.lines)).toHaveLength(1))
+    expect(noted(all.lines)[0]).toMatchObject({ text: 'Yes, but not now.' })
+    expect(noted(all.lines)[0]!.unsure).toBeUndefined()
+  })
+
   it('is not one where the Pro heard them go on', async () => {
     const { heard } = await said(Buffer.concat([quiet(100), more, quiet(50)]), { resumes: true })
     expect(heard.unsure).toBeUndefined()

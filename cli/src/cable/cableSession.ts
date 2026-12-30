@@ -262,7 +262,9 @@ const VOICE_RETRY_BY_MS = VOICE_WAIT_MS - 10_000
 /** And a note to Chief, whose microphone is shut meanwhile: it takes 1.3 to 1.8 s. */
 const CHIEF_RETRY_MS = 2_500
 /** The Pro tells of a pause 0.45 s after the last voice that its ear knew of, and the end of that word may be in the first tenth; this
- *  computer 0.9 s after the last word. Where somebody speaks in the rest of it, they were missed and cut off: more than one short sound. In 189 plain answers
+ *  computer 0.9 s after the last word. Where somebody speaks in the rest of it, they were missed and cut off: more than one short sound.
+ *  But a Pro takes the first word it is told of for half a second old, and tells of a pause at once: the word itself, which may still
+ *  sound, is no speech in it. In 189 plain answers
  *  of seven made-up voices nobody did, in a quiet room or an office, and in 567 that were cut off somebody did each time (2026-12-30). */
 const HUSH_MS = 350, CUT_OFF_MS = 60
 /** Some of what they said to Chief is not in these [words]: there is far more speech than they can take, or more of it behind the last one. */
@@ -1026,8 +1028,9 @@ type VoiceTurn = { agentId?: string; cmd?: string; lang: string; /** The dial na
   form?: { command?: FormCommand; pin: Promise<FormResult> };
   /** To Chief: its words go to Chief's process alone, never to an agent, the router, a window or a count. */
   chief?: true; /** And the talk it was begun in. */ talk?: object | null;
-  /** The pause that they are in: who told of it, the Pro, or this computer as no word came for a while, and how much sound there was by then. */
-  pause?: { by: 'pause' | 'over'; atMs: number } }
+  /** The pause that they are in: who told of it, the Pro, or this computer as no word came for a while, and from where on nobody should speak in it. */
+  pause?: { by: 'pause' | 'over'; fromMs: number };
+  /** How far the transcriber had listened as it made out the last word of it so far. */ wordMs?: number }
 
 /** Words for a draft, a question, a field, a search or Chief: use of the dial, not voice to an agent's turn (its usage counts). */
 /** The rate at which a Pro records what is said to Chief. */
@@ -1410,13 +1413,12 @@ export class CableSession {
     return slot.promise
   }
 
-  /** In what they say to Chief under way they pause, or no more, as [by] has it. A pause that the Pro told of lasts until the Pro says that they
-   *  go on: a word that is made out only now was said before it. */
+  /** In what they say to Chief under way they pause, or no more, as [by] has it. What this computer said stands, as the Pro ends the recording on it. */
   private pauses(by: 'pause' | 'over', is: boolean): void {
     const turn = this.voice
     if (!turn?.chief) return
     if (!is) { if (turn.pause?.by === by) turn.pause = undefined }
-    else if (by === 'pause' || !turn.pause) turn.pause = { by, atMs: turn.bytes / 2 / turn.rate * 1_000 }
+    else if (by === 'pause' || !turn.pause) turn.pause = { by, fromMs: turn.bytes / 2 / turn.rate * 1_000 - HUSH_MS }
   }
 
   /** What is asked of a transcriber for a recording to [to]. */
@@ -3144,7 +3146,8 @@ export class CableSession {
     this.chief ??= desk.connect({
       mac: String(msg.mac ?? ''),
       send: (frame) => {
-        if (frame.t === 'chief.heard') this.pauses('over', frame.over === true)
+        if (frame.t === 'chief.heard' && frame.over) this.pauses('over', true)
+        else if (frame.t === 'chief.heard' && this.voice?.chief) this.voice.wordMs = this.voiceSegments?.soFar?.()?.listenedMs
         return this.send(frame)
       },
       sound: async (packet) => {
@@ -3892,7 +3895,7 @@ export class CableSession {
     /** [words] are not all of it, by how long they spoke. */
     const isShort = (words: string | undefined) => !!words && !!segments && isCutShort(words, segments)
     /** They spoke on in the pause for which it was ended. */
-    const isCutOff = () => turn?.pause !== undefined && (segments?.spokenFrom(turn.pause.atMs - HUSH_MS) ?? 0) > CUT_OFF_MS
+    const isCutOff = () => turn?.pause !== undefined && (segments?.spokenFrom(turn.pause.fromMs, turn.wordMs) ?? 0) > CUT_OFF_MS
     // Words that are known already are told now, but behind those of a note before it, and not where they are not all.
     if (note && !note.before && !isCutOff() && !isShort(segments?.soFar?.()?.text)) note.known = chief?.ended()
     const isVoice = note !== undefined && chief?.hasVoice === true

@@ -48,8 +48,9 @@ export interface VoiceRecording {
   level(): RecordingLevel
   /** [isTooFew]: it gave words, but far too few for what was said. */
   again(ms: number, isTooFew?: boolean): Promise<{ text: string; end: AgainEnd }> | undefined
-  /** For how many ms somebody spoke in it from [fromMs] on: where it goes up whole, only once it is over. */
-  spokenFrom(fromMs: number): number
+  /** For how many ms somebody spoke in it from [fromMs] on, and behind the word that was made out at [wordMs]: where it goes up whole,
+   *  only once it is over. */
+  spokenFrom(fromMs: number, wordMs?: number): number
   /** For how many ms somebody spoke behind the last word that was made out, where that is known. */
   spokenAfter?(): number
   counts(): SegmentCounts
@@ -213,7 +214,7 @@ export class VoiceSegments implements VoiceRecording {
     return { ...this.runningLevel.read(), ...voiceOf(this.frameLevels), gain: decibels(this.gain) }
   }
 
-  spokenFrom(fromMs: number): number { return this.runningLevel.spokenFrom(fromMs) }
+  spokenFrom(fromMs: number, wordMs?: number): number { return this.runningLevel.spokenFrom(fromMs, wordMs) }
 
   /**
    * Once, after finish() gave no words, when the recording went up raised (#5173) or its answer offered the backend's
