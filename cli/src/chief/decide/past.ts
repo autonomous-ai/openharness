@@ -93,6 +93,7 @@ export function openPast({ book, reader, decisions, access, checks = access, log
   const lookAt = async (answer: PastAnswer): Promise<void> => {
     try {
       const found = await read(answer, access, stop.signal, checks)
+      if (stop.signal.aborted) return
       if (typeof found === 'string') return void none.set(found, (none.get(found) ?? 0) + 1)
       decisions.bringIn(found)
       told?.()
@@ -117,8 +118,9 @@ export function openPast({ book, reader, decisions, access, checks = access, log
     const shelves: Shelf[] = ids.map((id) => ({ id, answers: [], before: is.machines[id] ?? own, more: true }))
     for (;;) {
       await Promise.all(shelves.map(async (shelf) => {
-        while (!shelf.answers.length && shelf.more) {
+        while (!stop.signal.aborted && !shelf.answers.length && shelf.more) {
           const page = await reader.past!(shelf.id, { before: shelf.before, limit: PAGE })
+          if (stop.signal.aborted) return
           if (!page) {
             // It still reads, most likely, and the newest of all of them go first: it is waited for once. One whose Harness is older has none to give
             // for as long as nobody updates it, and nobody else's wait for that.
@@ -149,11 +151,12 @@ export function openPast({ book, reader, decisions, access, checks = access, log
       if (!most) { await sleep(slowMs, undefined, { signal: stop.signal }).catch(() => {}); continue }
       if (under.size >= most || isEnough(under.size)) { await Promise.race(under); continue }
       const next = await answers.next().catch((error: unknown) => { cut = error; return undefined })
-      if (!next) break
+      if (!next || stop.signal.aborted) break
       if (next.done) { isAll = true; break }
       const { answer, isKnown } = next.value, one = { machine: answer.machine, at: answer.at, isDone: false }
       order.push(one)
       const done = (): void => {
+        if (stop.signal.aborted) return
         one.isDone = true
         const first = order.findIndex(({ isDone }) => !isDone)
         for (const { machine, at } of order.splice(0, first < 0 ? order.length : first)) is.machines[machine] = at

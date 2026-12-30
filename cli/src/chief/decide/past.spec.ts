@@ -59,6 +59,14 @@ const isDone = async (): Promise<void> => { await vi.waitFor(() => { expect(past
 const found = (): number[] => kept.map(numberOf).sort((a, b) => b - a)
 
 describe('Chief looks back', () => {
+  it('drops an answer already with the model when learning is stopped', async () => {
+    isHeld = true
+    open()
+    await vi.waitFor(() => expect(under.length).toBeGreaterThan(0))
+    await past!.close()
+    expect([kept, told, steps]).toEqual([[], 0, []])
+    expect(() => readFileSync(join(folder, 'past.json'))).toThrow()
+  })
   it('at all that they typed on every computer, the newest first, and says in numbers what came of it', async () => {
     reads = (answer) => (numberOf(answer) % 4 ? 'settles nothing' : decided(answer))
     open()

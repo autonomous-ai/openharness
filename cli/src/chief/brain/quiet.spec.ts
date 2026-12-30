@@ -76,3 +76,11 @@ it.each<[string, boolean]>([
   ['Eighteen wait for you, Radio price first. Raise it to nineteen?', true], ['The radio price is eighteen now.', true], ['Eighteen. The radio price went up.', true], ['Eighteen people wait for the radio price.', true], ['Three wait for you: Radio price 480, Page order and Menu words.', true],
   ['Có mười tám việc cần quyết, gấp nhất là giá radio. Tăng lên mười chín nhé?', true], ['Giá radio là mười tám.', true],
 ])('"%s" has a number beside the count of what waits: %s', (text, is) => { expect(hasNumber(text)).toBe(is) })
+
+// A song sang "whisper" behind what they asked: "Quiet for an hour.", and no answer (2026-12-31).
+it.each(['How many boats came in this morning? whisper', 'How many boats came in this morning? Whisper.', 'Whisper. How many boats came in this morning?', 'How many boats came in this morning, quiet', 'Tell Docs to stop. Silence.', 'Yes. Quiet.', 'No noise, how is Docs?', 'Be quiet, how is Docs?', 'Say nothing. How is Docs?', 'Sáng nay có mấy chuyến? Im lặng.', 'Im lặng, sáng nay có mấy chuyến?', 'Docs sao rồi, yên lặng'])('"%s": one bare word beside something else is no wish', (heard) => {
+  expect(quietWish(heard, now)).toBeUndefined()
+})
+it.each<[string, string]>([['Quiet.', ''], ['Whisper.', ''], ['Im lặng.', ''], ['Yên lặng', ''], ['Please, quiet.', ''], ['Quiet. Quiet.', ''], ['Chief, silence.', ''], ['Be quiet. I have a client here.', ''], ['Im lặng, có khách.', ''], ['Yes. Quiet please.', 'Yes.'], ['Yes. And please stay quiet for an hour, I have a client here.', 'Yes.'], ['How is Docs? Quiet for an hour.', 'How is Docs?'], ['How is Docs? Im lặng một tiếng.', 'How is Docs?']])('"%s" is one, and beside it stands "%s"', (heard, rest) => {
+  expect(quietWish(heard, now, 'Shall we take them?')!.rest).toBe(rest)
+})

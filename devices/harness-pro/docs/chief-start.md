@@ -66,14 +66,14 @@ and keys of anybody never go into the repository.
 
 Chief's own pick is made with what a person chose before: by their past calls beside the question, and by a model of their own that is trained on
 them. All of it is in two folders, `cli/src/chief/decide/` and `devices/harness-pro/training/`, with a page of its own, [decision-model.md](decision-model.md): the
-model and its server, how it builds itself from old sessions, and the three modes at the top of DECISIONS (Advice, Auto, Ask). They stay with those who
+model and its server, how to enable learning from old sessions, and the three modes at the top of DECISIONS (Advice, Auto, Ask). They stay with those who
 began it. The border is small. Please tell them before you change one of these:
 
 - `decide/own.ts` asks it as a decision opens, and `brain/better.ts` takes its pick. Nobody waits for it: with no answer within five seconds
   the pick by past calls (`decide/recall.ts`) stands. In Advice it only proposes. In Auto `decide/auto.ts` sends, by rules that code holds.
 - `decisions.jsonl` is what it learns from: the question, the options, the facts, what the agent proposed, what they chose and said, and what came
   of it (`Decision` in `cli/src/chief/types.ts`). A field that changes its meaning teaches it something wrong.
-- `decide/collect.ts`, `read.ts` and `past.ts` read what the person answered their agents before Chief was there.
+- `decide/collect.ts`, `read.ts` and `past.ts` read what the person answered their agents before Chief was there when learning is on.
 
 ## What is open
 

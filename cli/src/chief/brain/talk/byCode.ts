@@ -6,6 +6,7 @@ import type { Decision, Mode } from '../../types.js'
 import { asHeard, takes } from '../../decide/advice.js'
 import { isGrave } from '../../decide/final.js'
 import { yesTo } from '../../decide/yesTo.js'
+import { asksHistory, HISTORY_ASKED } from '../../decide/history.js'
 import { asksMode, MODE_ASKED, MODE_SAID } from '../../decide/mode.js'
 import { type Exchange, LATELY_MS, type Stands, took } from '../brief.js'
 import { asksApproval, asksChanged, callsSaid, changeOf, isChange, isForNext, lastOf, stopping, wantsNone } from '../change.js'
@@ -46,7 +47,7 @@ import { asksChief, quietWish, takesBack } from '../quiet.js'
 import { takenFor } from '../unlike.js'
 import { loudness, setLoudness, type Loudness } from '../volume.js'
 import { drops, hasTime, holdsBack, passedOn, proposes } from '../words.js'
-import { asksLater, beforeDeadline, laterAt, putsOff, reminderClock, thenSaid, timeIn } from '../when.js'
+import { asksLater, beforeDeadline, laterAt, putsOff, reminderClock, remindsOf, thenSaid, timeIn } from '../when.js'
 import { whoseWork } from '../whose.js'
 import { BACK_LETTERS, STILL_MS, TABLE_MS, type Talking, type Answering, putsOwn } from './talking.js'
 
@@ -509,17 +510,27 @@ export function openByCode(talk: Talking): ByCode {
       return did(`${turn.forRoom}: nothing is said, and they are not listened to for longer`, () => talk.listenOn())
     }
     // Before all else: somebody may be there who is not to hear what waits, or what the model would tell.
-    if (talk.hushed && !talk.hushed.isTold && talk.isQuiet()) {
+    if (talk.hushed && !talk.hushed.isTold && talk.isQuiet() && turn.quietAfter === undefined) {
       turn.hush ??= talk.hushed.until
       // "Send it.", once more of what is on its way, is none.
       turn.isOwed ??= whomTold(heard, talk.reader.agents()).length > 0
     }
-    const hush = turn.hush !== undefined || turn.isLast || (asked && optionOf(asked.options, heard) !== undefined) ? undefined : quietWish(turn.whole ?? heard, talk.now(), `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`)
+    const hush = turn.hush !== undefined || turn.quietAfter !== undefined || turn.isLast || (asked && optionOf(asked.options, heard) !== undefined) ? undefined : quietWish(turn.whole ?? heard, talk.now(), `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`)
     // A bare "be quiet" is for ten minutes, below; "Docs, be quiet" is to Docs.
     if (hush && !(!hush.rest && !hush.isThere && wantsQuiet(turn.whole ?? heard)) && !(!hush.isThere && /^\S+(?: \S+)?$/u.test(hush.rest) && talk.namesIn(hush.rest).length)) {
       const { rest, until } = hush, isAsked = asked !== undefined || questionsIn(turn.before) !== ''
       const isOrder_ = isOrder(rest) || whomTold(rest, talk.reader.agents()).length > 0 || takesBack(rest), goes = rest !== '' && (isOrder_ || (!isQuestion(rest) && (isAsked || (!asksChief(rest) && !isHum(rest)))))
       turn.isOwed = goes && !asksChief(rest) && (isOrder_ || (isAsked && !turn.stands.opens))
+      // What they asked is answered as while it is quiet, nothing private aloud, and the quiet comes behind it.
+      if (rest && !isOrder_ && (isQuestion(rest) || asksChief(rest))) {
+        turn.code.push('they asked something, and want quiet: that is answered, and then it is quiet')
+        turn.quietAfter = until
+        turn.isOnQuiet = true
+        talk.hushed = { until }
+        // The model hears nothing of the quiet: that is done.
+        Object.assign(turn, { whole: undefined, heard: rest }, talk.looksLike(rest, asked, undefined), { forRoom: undefined })
+        return await byCode(turn)
+      }
       // From here on finish and speak (says.ts) let nothing through but what became of their word, and the quiet.
       turn.hush = until
       talk.hushed = { until }
@@ -529,6 +540,36 @@ export function openByCode(talk: Talking): ByCode {
         return await byCode(turn)
       }
       return did(rest ? 'what else they said waits: it is no answer, and no order' : 'nothing else is said', () => talk.finish(turn, ''))
+    }
+    const history = talk.history, historyWish = turn.forRoom || turn.mayBeCall ? undefined : asksHistory(heard)
+    if (history && (historyWish !== undefined || turn.stands.history)) {
+      const set = (on: boolean): Promise<true> => {
+        history.set(on)
+        const enabled = history.get()
+        return did('learning from old sessions: ' + (enabled ? 'on' : 'off'), () => talk.finish(turn, enabled
+          ? (talk.tongue === 'vi' ? 'Chief sẽ học từ các phiên cũ.' : 'I’ll learn from your old sessions.')
+          : (talk.tongue === 'vi' ? 'Chief không học từ các phiên cũ.' : 'I won’t learn from your old sessions.'), { asks: asked?.id }))
+      }
+      if (historyWish !== undefined) {
+        const whose = await whoseWish(turn)
+        if (turn.signal.aborted) return true
+        if (whose === 'others') {
+          talk.passesOver(turn)
+          turn.spoken = true
+          return did('another voice: nothing changes', () => talk.listenOn())
+        }
+        if (whose === 'unknown') return did('no verdict: nothing changes', () => talk.finish(turn, talk.tongue === 'vi' ? 'Chief chưa nghe rõ. Nói lại nhé?' : 'I couldn’t tell who spoke. Please repeat that.'))
+        if (!historyWish || history.get()) return set(historyWish)
+        return did('ask before learning from old sessions', () => talk.finish(turn, HISTORY_ASKED[talk.tongue], { history: true }))
+      }
+      if (!turn.forRoom && (isYesOrNo(heard) || agrees_(heard))) {
+        if (isNo(heard) || turn.broke || isShaky(heard, turn.unsure) || takenBack(heard, asked, turn.before)) {
+          return did('no permission to learn', () => talk.finish(turn, SAID.okay[talk.tongue], { asks: asked?.id }))
+        }
+        if (turn.isAmong && !turn.isByName) return did('a yes with no name', () => talk.askName(turn, [], { isChiefs: true }))
+        if (isYes(heard) && isYesOrNo(heard)) return set(true)
+        return did('no clear permission to learn', () => talk.finish(turn, SAID.okay[talk.tongue], { asks: asked?.id }))
+      }
     }
     const newMode = turn.forRoom ? undefined : turn.stands.mode
     if (newMode && isNo(heard)) return did('no other mode, then', () => talk.finish(turn, SAID.okay[talk.tongue], { asks: asked?.id }))
@@ -645,6 +686,13 @@ export function openByCode(talk: Talking): ByCode {
             const clock = reminderClock(at)
             return did('they name how long before the deadline to ask again', () => talk.finish(turn, tongue === 'vi' ? `Sẽ nhắc lại lúc ${clock}.` : `I’ll remind you at ${clock}.`))
           }
+        }
+        // Of something of their own there is no clock. It put off the question that was before them, and sounded as if it were set.
+        const of = remindsOf(words), waits = asked ? [asked] : talk.decisions.open()
+        // With an agent in it there may be an order beside: that is the model's to read.
+        if (of !== undefined && !mentioned(talk.reader.agents(), words).length && !(of ? waits.some((one) => namesThing(of, `${one.topic ?? ''} ${one.question} ${one.spoken} ${talk.nameOf(one.agent)}`)) : waits.length)) {
+          talk.log('talk: a reminder was asked for, and there is none')
+          return did('they want to be reminded of something of their own: there is no clock for that, and nothing is promised', () => talk.finish(turn, SAID.noReminders[tongue]))
         }
       }
       if (previous && 'said' in previous && previous.said === turn.before && !isShaky(words, turn.unsure) &&
@@ -1508,7 +1556,7 @@ export function openByCode(talk: Talking): ByCode {
       })
     }
     if (asksDecided(heard) || asksChanged(heard) || asksApproval(heard)) {
-      const answer = callsSaid(heard, [...talk.decisions.all(), ...talk.decisions.past()], talk.tongue, talk.past, talk.now())
+      const answer = callsSaid(heard, [...talk.decisions.all(), ...(talk.history?.get() ? talk.decisions.past() : [])], talk.tongue, talk.past, talk.now())
       if (answer) return did('they ask what they decided on this subject', () => talk.finish(turn, answer, { asks: asked?.id }))
     }
     if (asksDecided(heard) && !content(heard.replace(/[\p{L}]*(?:decid|quyết|answer|order)\p{L}*/giu, '')).length) {
