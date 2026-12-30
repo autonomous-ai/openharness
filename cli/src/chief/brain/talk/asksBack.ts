@@ -149,6 +149,7 @@ const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIde
     if (whole) return whole
     if (text.length > MOST_WHOLE) return talk.finish(turn, SAID.look[talk.tongue], { ...(d && { asks: d.id }), heardBySession: true })
     const stands: Stands = d && option !== undefined ? { put: { option, how: 'back', ...(to !== undefined && { to }) } } : agents.length === 1 || d ? { offer: { agent: (d && !isIdea(d) ? d.agent : undefined) ?? agents[0]!, words, ...(d && { decision: d.id }) } } : { crowd: { agents, message: words, words } }
+    if (turn.currentFact && stands.offer) stands.offer.fact = turn.stands.offer?.fact
     return talk.finish(turn, text, { ...stands, second: { key, agents, at: (decision !== undefined && turn.second?.key.startsWith(`${decision}|`) ? turn.second.at : undefined) ?? (decision === undefined || turn.table === decision ? turn.tableAt : turn.putAt?.(decision)) ?? turn.from }, ...((d ?? turn.asked) && { asks: (d ?? turn.asked)!.id }), heardBySession: true })
   }
   /** An idea with a limit of theirs: the whole order, and the limit in it. */

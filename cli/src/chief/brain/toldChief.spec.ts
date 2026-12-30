@@ -52,6 +52,16 @@ describe('what they tell Chief', () => {
     expect(heard()).toEqual(['The demo has moved to Friday.', 'The printer on the second floor is fixed.'])
   })
 
+  it.each([true, false])('keeps an offered fact for the page only if it did not go to the agent: %s', sent => {
+    const words = 'The demo has moved to Friday.'
+    const offer = { agent: 'site', words, fact: 4 }
+    talk(words, { said: 'Site is planning the demo for Wednesday. Tell Site the demo has moved to Friday?', stands: { offer } })
+    if (sent) talk('yes', { sent: [{ agent: 'site', ok: true, text: words }] })
+    else talk('no')
+    over()
+    expect(heard()).toEqual(sent ? [] : [words])
+  })
+
   it('leaves out what was not taken as theirs, or was asked back', () => {
     talk('I will call you back, mum.', { said: '' })
     talk('Ship the beta tonight.', { said: 'Shall I tell Site: Ship the beta tonight?', stands: { offer: { agent: 'site', words: 'Ship the beta tonight.' } } })

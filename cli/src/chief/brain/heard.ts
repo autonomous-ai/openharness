@@ -549,6 +549,11 @@ const TELLS = /^(?:(?:can|could|would|will) you |go |let s |i want you to |i nee
 /** And one that is to be passed on, whoever it is for: "tell them to go". "Get the door" is said to whoever is near. */
 export const passesOn = (text: string): boolean => isOrder(text) && TELLS.test(meant(text).join(' '))
 const SHOULD = /(?:^| )(?:should|must|shall|(?:need|needs|has|have|had better) to|can (?:go|start|stop|continue|proceed)|(?:cần|phải|nên|cứ|hãy|được phép))(?= )/u
+/** A wish can be about the work without saying who should do it. It is reason to ask, not permission to send. */
+export function wishesForWork(words: string): boolean {
+  const said = plain(words)
+  return SHOULD.test(said) || /(?:^| )ought to /u.test(said)
+}
 const TO_CHIEF = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:(?:show|give|tell|read|get|let|send|bring|remind|play|find|explain|say|ask|keep|help|wake|call) (?:me|us)|(?:check|look|see|watch|find out|figure out|explain|describe|summari[sz]e|say|speak|repeat|read|talk|list|compare|think|remember|note|forget|kiểm tra|xem|coi|đọc|nói|kể|giải thích|tóm tắt|nhớ|ghi nhớ|cho (?:tôi|anh|em|chị|mình) (?:biết|xem|nghe)))(?= |$)`, 'u')
 /** Said to Chief itself, though it begins as an order does: "show me what Docs did". */
 export const isForChief = (words: string): boolean => TO_CHIEF.test(plain(words))

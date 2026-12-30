@@ -438,6 +438,39 @@ export function openByCode(talk: Talking): ByCode {
       await turn.asking
       return true
     }
+    // A fact offered in this talk is for one fresh yes. An ordinary offer can be
+    // revised or repeated, so never let a stale fact fall through to that path.
+    const fact = stands.offer
+    if (fact?.fact !== undefined) {
+      const before = talk.before, words = turn.whole ?? heard
+      const current = (): boolean => {
+        if (!before?.step || talk.before !== before || before.text !== turn.before || talk.pro?.quiet || turn.signal.aborted) return false
+        const plan = talk.brief.plan(fact.words, talk.tongue)
+        return plan?.offer.agent === fact.agent && plan.offer.fact === fact.fact && plan.offer.words === fact.words
+      }
+      if (!asked && !turn.isGuess && !turn.isWhose && !turn.forRoom && !turn.isAfterTouch && !isShaky(words, turn.unsure) &&
+          !words.includes('?') && PLAIN_YES.test(plain(words)) && current()) {
+        turn.early?.drop()
+        turn.earlier = fact.words
+        turn.isOffered = true
+        turn.currentFact = current
+        const given = await talk.delivery.tell(turn, { agents: [fact.agent], message: fact.words, words: heard })
+        if (turn.asking) return asks()
+        return did('their yes is for this offer alone', () => talk.finish(turn, given.ok ? '' : SAID.unsent[talk.tongue]))
+      }
+      stands.offer = turn.second = stands.second = undefined
+      if (isYesOrNo(words) || beginsNo(words) || doubts(words) || PLAIN_YES.test(plain(words))) {
+        return did('nothing goes to the agent', () => talk.finish(turn, beginsNo(words) ? SAID.okay[talk.tongue] : SAID.unsent[talk.tongue]))
+      }
+    }
+    if (!asked && !turn.isGuess && !turn.isWhose && !turn.forRoom && !turn.spoken && !turn.earlier && !talk.pro?.quiet &&
+        !isShaky(heard, turn.unsure) && !isOrder(heard) && !isQuestion(heard) && !isYesOrNo(heard) && !turn.acting && !turn.maybe) {
+      const plan = talk.brief.plan(turn.whole ?? heard, talk.tongue)
+      if (plan && !talk.past.some((one) => Date.parse(one.t) >= talk.endedAt && one.stands?.offer?.agent === plan.offer.agent &&
+        one.stands.offer.fact === plan.offer.fact && plain(one.stands.offer.words) === plain(plan.offer.words))) {
+        return did('one agent has a different plan: ask once about their words', () => talk.finish(turn, plan.text, { offer: plan.offer }))
+      }
+    }
     // They were asked about these very words, and say them again: that is what they mean, whoever else reads it. But somebody else says "No, wait." too.
     const before = talk.past.at(-1)
     if (before?.heard && questionsIn(turn.before) && plain(before.heard) === plain(heard) && !isYesOrNo(heard) && !turn.isWhose && !isGarbled && asksWhether(heard) === undefined) {
