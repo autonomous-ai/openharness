@@ -45,10 +45,12 @@ describe('the stream', () => {
     const good = [PRO, { speaking: true }, { speaking: false }, { perhaps: { id: 'v1', text: 'Yes' } }, { heard: { id: 'v1', text: 'Yes.' } }, { heard: { id: 'v2', text: '', ms: 640 } }, { perhaps: { id: 'v3', text: 'Keep the label', unsure: ['label'] } }, { heard: { id: 'v3', text: 'Keep the label', ms: 9, unsure: ['label'] } }, { speaks: { id: 7, voice: 700, began: 900 } }, { touch: 'talk' },
       { touch: 'next', decision: 'd1' }, { touch: 'stop' }, { touch: 'shut' }, { nothing: true }, { over: 'silence' }, { over: 'tap' }, { over: 'end' }, { over: 'lost' }, { over: 'elsewhere' }, { talks: true }, { talks: false }, { seen: true }, { locked: true }, { locked: false }, { said: { id: 7, ok: true } },
       { sent: { id: 'h1', agentId: 'a1', ok: true } }, { sent: { id: 'h2', agentId: 'a1', ok: false, reason: 'It was closed before it took them.' } },
-      { thinks: true, from: '2026-12-29T03:00:00.000Z' }, { thinks: false }, { shared: true }, { taken: 'd1-aaa' }, { out: '2026-12-29T08:11:26.000Z' }, { back: '2026-12-29T08:11:26.000Z' }, { mode: 'auto' }]
+      { thinks: true, from: '2026-12-29T03:00:00.000Z' }, { thinks: false }, { shared: true }, { taken: 'd1-aaa' }, { out: '2026-12-29T08:11:26.000Z' }, { back: '2026-12-29T08:11:26.000Z' }, { mode: 'auto' },
+      // Of a line on LIVE.
+      { touch: 'talk', to: 'a1' }, { touch: 'next', to: 'a1' }, { nothing: true, to: 'a1' }, { heard: { id: 'v7', text: 'Make it blue.', ms: 9, to: 'a1' } }, { screen: 'live' }, { screen: 'light' }, { screen: 'decisions' }, { note: { to: 'a1', text: 'Make it blue.' } }]
     opens[0]!.say(...good)
     opens[0]!.say({ pro: true }, { speaking: 1 }, { perhaps: { id: 1, text: 'no' } }, { perhaps: null }, { sent: { id: 'h1', ok: true } }, { heard: { id: 1, text: 'no' } }, { heard: null }, { speaks: { id: 7, voice: 700 } }, { touch: 'next' }, { touch: 'next', decision: 7 }, { touch: 'later' }, { nothing: false }, { over: 'dance' }, { over: true }, { talks: 1 }, { seen: false }, { locked: 'yes' },
-      { touch: 'jump' }, { mode: 'next' }, { mode: 1 }, { said: { id: '7', ok: true } }, { said: { id: 7 } }, { thinks: 1 }, { shared: false }, { taken: 7 }, [PRO], null, 7, {})
+      { touch: 'jump' }, { mode: 'next' }, { mode: 1 }, { said: { id: '7', ok: true } }, { said: { id: 7 } }, { thinks: 1 }, { shared: false }, { taken: 7 }, { screen: 'phone' }, { note: null }, { note: { to: 'a1' } }, { note: { text: 'Yes.' } }, { touch: 'next', to: 7 }, [PRO], null, 7, {})
     opens[0]!.raw('not json\n')
     expect(lines).toEqual(good)
     opens[0]!.say({ heard: { id: 'v4', text: 'Yes.', unsure: 'Yes' } }, { heard: { id: 'v5', text: 'Yes.', unsure: [7], loud: '-20' } })
@@ -211,6 +213,7 @@ describe('what Chief sends', () => {
     await client.list([ROW])
     await client.say({ id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true })
     await client.say({ id: 8, text: 'The beta is ready.' })
+    await client.say({ id: 9, text: 'It is blue now.', to: 'a1', voice: 'v1' })
     await client.end()
     await client.end(true, 'v1')
     await client.keys(Array.from({ length: KEYS_MAX + 5 }, (_, i) => `a${i}`))
@@ -219,6 +222,7 @@ describe('what Chief sends', () => {
       { type: 'chiefList', rows: [ROW] },
       { type: 'chiefSay', id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true },
       { type: 'chiefSay', id: 8, text: 'The beta is ready.' },
+      { type: 'chiefSay', id: 9, text: 'It is blue now.', to: 'a1', voice: 'v1' },
       { type: 'chiefEnd' },
       { type: 'chiefEnd', renews: true, answers: 'v1' },
     ])
@@ -249,7 +253,7 @@ describe('what Chief sends', () => {
     expect(landed.at(-1)).toEqual([])
   })
 
-  const sent = (answer: Awaited<ReturnType<typeof askDevices>>, why?: string, more: { machine?: string } = {}) => {
+  const sent = (answer: Awaited<ReturnType<typeof askDevices>>, why?: string, more: { machine?: string; rests?: true } = {}) => {
     const asked: unknown[] = []
     const ask: typeof askDevices = async (_dir, message, options) => {
       asked.push(message, options?.timeoutMs)
@@ -264,6 +268,7 @@ describe('what Chief sends', () => {
     expect(await result).toEqual({ ok: true, held: false })
     expect(asked).toEqual([{ type: 'chiefSend', agentId: 'a1', text: 'Ship it.' }, SEND_WAIT_MS])
     expect(sent({ ok: true }, undefined, { machine: 'm2' }).asked[0]).toEqual({ type: 'chiefSend', agentId: 'a1', text: 'Ship it.', machine: 'm2' })
+    expect(sent({ ok: true }, undefined, { rests: true }).asked[0]).toEqual({ type: 'chiefSend', agentId: 'a1', text: 'Ship it.', rests: true })
     expect(await sent({ ok: true, held: true }).result).toEqual({ ok: true, held: true })
     expect(await sent({ ok: false, reason: 'It has a question open.' }).result).toEqual({ ok: false, reason: 'It has a question open.' })
   })

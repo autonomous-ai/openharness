@@ -199,9 +199,9 @@ export function createChiefClient(dataDir: string, deps: {
       const answer = await ask(dataDir, { type: 'chiefVolume', ...(level !== undefined && { level }) })
       return object(answer) && typeof answer.level === 'number' ? answer.level : undefined
     },
-    async send({ agentId, text, machine, decision }) {
+    async send({ agentId, text, machine, decision, rests }) {
       let why: string | undefined
-      const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
+      const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(rests && { rests }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
       if (!object(answer)) return { ok: false, reason: unsent(answer, why), ...(why?.startsWith('timeout') && { unknown: true }) }
       const followed = typeof answer.id === 'string' && { id: answer.id }
       if (answer.ok === true) return { ok: true, held: answer.held === true, ...followed }

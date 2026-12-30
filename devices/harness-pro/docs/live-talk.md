@@ -12,8 +12,6 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
    microphone opens again, for 20 s: back and forth, with no press.
 3. **Press another tile** and they are with that one. The first goes on working. What they had said to it goes.
 4. **Green is news.** An agent that has something new for them turns its tile green, with one soft chime. They press it: it says what is new, then it listens.
-   As they come to LIVE the green tiles stand first, the newest news in front, then who asks, then the order as ever. While they are there nothing moves: what turns
-   green outside the glass shows a short green bar at the edge of the grid on its side.
 5. Every agent has a voice of its own, and keeps it.
 
 - A press on a tile with nothing new, and 2.5 s without a word: it says where it stands, in a sentence.
@@ -26,10 +24,15 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 
 ## What goes to an agent
 
-What they said, and nothing else: no model writes a word of it, and nobody asks "shall I send it". Words the recognizer was not sure of go as they are. The first
-words after a press are theirs. Later ones, in the 20 s, are held against the room as in a talk with Chief (`whom`), and what is nobody's goes nowhere. An agent with
-a question on its screen gets them as its answer. A permission prompt is never answered by voice: the agent says that it waits at the computer. An agent that does not
-get them says so: "That did not reach me. I'm offline."
+What they said, and nothing else: no model writes a word of it, and nobody asks "shall I send it". Words the recognizer was not sure of go as they are.
+
+The first words after a press are theirs. Later ones, in the 20 s, may be a colleague's: one word of the model (`prompts/line-whom.md`), and how loud their own first
+words were, say whose, and in doubt they are theirs. Never doubted are a yes, a no or one of the ways to what the agent has just asked, and the same words said again
+within 20 s. What is nobody's goes nowhere.
+
+An agent with a question on its screen gets them as its answer; where that takes one of its own answers alone, "the blue one" is that one, by code. A permission prompt
+is never answered by voice: the agent says that it waits at the computer. An agent that does not get them says so: "That did not reach me. I'm offline.", or its tile
+turns green for that, where they are with another by then.
 
 ## What is news, and what is spoken
 
@@ -39,7 +42,8 @@ get them says so: "That did not reach me. I'm offline."
   (`prompts/line-says.md`): in the first person, in the language they speak, what they asked first, then what it needs of them, as a question. Nothing that is not in the
   message. No path, no hash, no code; "eleven minutes". It is written as the message comes, so that a press is answered at once.
 - An agent that asks on its screen: the question, and the choices in few words. One that failed: that it did, and why, in one sentence.
-- What was heard here counts as told: Chief does not bring it again.
+- "Let me look first" is nothing yet: it is neither spoken nor green. What comes while an agent speaks on its line is next.
+- What was heard here counts as told: Chief does not bring it again. What Chief has put to them or told is no news here.
 
 ## On the cable
 
@@ -61,6 +65,9 @@ hold; only a pause is 2 s, not 1.05, and `pause` is not said.
 A press on another tile while a recording is under way ends that with `voice.end`; a talk with Chief is over (`over` by `tap`). The tile of the line is always on the glass: a grid that
 shows another page goes there. On LIVE green is news alone: "Sent" is in the light's blue, a working agent's clock is grey, and no other alert makes a sound there. Two quick
 taps on a tile are one.
+
+Tiles stand still while they are on LIVE. As they come to it the green ones stand first, the newest news in front, then who asks, then the agents they talked to last. One that turns green outside
+the glass shows as a short green bar at the edge on its side.
 
 ## Between the processes
 

@@ -25,6 +25,7 @@ import subprocess
 import sys
 import threading
 from concurrent.futures import Future
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from string import ascii_uppercase
@@ -70,11 +71,14 @@ def is_learning(folder):
 
 
 def state_of(folder):
-    """What it last learned from and when, by which Chief knows whether a night is due (cli/src/chief/decide/trainer.ts), and how often it had their call."""
+    """What it last learned from and when, by which Chief knows whether a night is due (cli/src/chief/decide/trainer.ts), and how often it had their call. `failed`: the last night
+    learned nothing, and is not to be begun again before the next one."""
+    # First: a night that ends while this is read is one that goes on, and not one that nobody heard of.
+    learning = is_learning(folder)
     runs, read, run = runs_of(folder), night_of(folder, "answered"), night_of(folder, "right")
-    last = {"at": runs[-1].get("at"), "calls": read.get("answered", 0), "newest": read.get("newest")} if runs else {}
+    last = {"at": runs[-1].get("at"), "calls": read.get("answered", 0), "newest": read.get("newest"), **({} if "answered" in runs[-1] else {"failed": True})} if runs else {}
     numbers = {"right": run["right"]["trained"], "of": run["held"], "recalled": run["right"][RECALLED], "alone": run.get("alone")} if run else {}
-    return {"ready": adapter_of(folder) is not None, "learning": is_learning(folder), **last, **numbers}
+    return {"ready": adapter_of(folder) is not None, "learning": learning, **last, **numbers}
 
 
 def told_in(sent):
@@ -175,15 +179,25 @@ class Learner(threading.Thread):
     def run(self):
         while self.due.wait():
             self.due.clear()
-            for folder in self.people.folders():
-                if is_learning(folder):
-                    self.learn(folder)
+            try:
+                folders = self.people.folders()
+            except OSError as error:
+                print(f"nobody learns now, {type(error).__name__}", flush=True)
+                continue
+            for folder in folders:
+                try:
+                    if is_learning(folder):
+                        self.learn(folder)
+                except Exception as error:
+                    # One whose folder cannot be written. All others learn on.
+                    print(f"{folder.name}: nothing learned, {type(error).__name__}", flush=True)
 
     def learn(self, folder):
         sent, now = folder / "sent.json", folder / "now.json"
         # What comes from here on is learned next.
         if sent.exists():
             sent.replace(now)
+        nights = len(runs_of(folder))
         try:
             told = json.loads(now.read_text())
             print(self.night(folder, told["zone"], "".join(json.dumps(call) + "\n" for call in told["calls"])), flush=True)
@@ -194,7 +208,13 @@ class Learner(threading.Thread):
             # Its name alone: its message may hold their words.
             print(f"{folder.name}: nothing learned, {type(error).__name__}", flush=True)
         finally:
-            now.unlink(missing_ok=True)
+            try:
+                if len(runs_of(folder)) == nights:
+                    # It was killed, or never began. Without a line nothing says that there was one, and Chief sends it all again at once.
+                    with open(folder / "runs.jsonl", "a") as runs:
+                        runs.write(json.dumps({"at": f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}", "did": "nothing changed, it left no word", "used": night_of(folder, "used").get("used", RECALLED)}) + "\n")
+            finally:
+                now.unlink(missing_ok=True)
 
 
 def handler(people, reader, learner):
@@ -288,7 +308,10 @@ def on_the_card(base=None):
             if not isinstance(held["model"], PeftModel):
                 held["model"] = PeftModel.from_pretrained(held["model"], adapter, adapter_name=name).eval()
             else:
-                if name in held["names"]:
+                # By what the card has, and not by what was read in: one that did not fit was gone here and stood there, or the other way about, and
+                # that person was refused until the next start.
+                held["names"].pop(name, None)
+                if name in held["model"].peft_config:
                     held["model"].delete_adapter(name)
                 held["model"].load_adapter(adapter, adapter_name=name)
             held["names"][name] = adapter

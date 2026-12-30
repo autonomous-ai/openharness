@@ -17,15 +17,16 @@ export type Sent = { ok: true; held: boolean; id?: string } | { ok: false; reaso
  *  (chiefPro.ts THINK_MS), and what they said is heard and Chief's answer spoken in that same minute. */
 export const SEND_MS = 40_000
 
-/** [machine]: the computer that agent is on, where Chief knows it. [decision]: the one the person answered. */
-export interface ChiefWords { agentId: string; text: string; machine?: string; decision?: string }
+/** [machine]: the computer that agent is on, where Chief knows it. [decision]: the one the person answered. [rests]: Chief's own, in Auto. They go only to
+ *  an agent that rests with an empty box: held for one at work, or behind what the person types there, they came right after the person's own answer. */
+export interface ChiefWords { agentId: string; text: string; machine?: string; decision?: string; rests?: true }
 
 export interface ChiefSendDeps {
   /** Reads this computer's agents again: the devices' copy is a moment old, and one made since is in no list of theirs. */
   refresh(): Promise<void>
   /** To another app's agent on this computer, by its source, which answers once they are typed, held or refused, and tells
-   *  what came of held ones by [ended]. Undefined for any other agent. */
-  outside(agentId: string, text: string, ended: (end: { ok: boolean; reason?: string }) => void): SendOutcome | Promise<SendOutcome> | undefined
+   *  what came of held ones by [ended]. Undefined for any other agent. [rests]: nobody can say here whether that one does, so it takes none. */
+  outside(agentId: string, text: string, ended: (end: { ok: boolean; reason?: string }) => void, rests?: true): SendOutcome | Promise<SendOutcome> | undefined
   /** Follows words sent [at] then to their end, and gives the id that is told by. [said]: what is told of them now.
    *  [isOutside]: their app tells what came of them, by [ended]. */
   follow(words: ChiefWords, how: { at: number; said: SaidOf; isOutside?: true }): string
@@ -38,7 +39,7 @@ export interface ChiefSendDeps {
   /** Answers it on the computer it is on. Undefined when it was open no more, and nothing was typed. */
   answer(agentId: string, answer: QuestionAnswer): Promise<Sent | undefined>
   /** To a Harness agent running in a pane here, by the core's delivery. Undefined for any other. */
-  pane(agentId: string, text: string): Promise<{ end: PaneEnd; reason?: string }> | undefined
+  pane(agentId: string, text: string, rests?: true): Promise<{ end: PaneEnd; reason?: string }> | undefined
   /** To any other: over a line to the computer it is on (chiefLine.ts), which answers for one that is nowhere too. */
   elsewhere(words: ChiefWords): Promise<Sent>
   /** An agent took them. */
@@ -47,9 +48,11 @@ export interface ChiefSendDeps {
 }
 
 const no = (reason: string): Sent => ({ ok: false, reason })
+const own = ({ rests }: ChiefWords): [] | [true] => rests ? [rests] : []
 export const REASONS = {
   gone: 'It is not there any more.',
   stopped: 'It is not running.',
+  busy: 'It is at work, or somebody types to it.',
   question: 'It waits for an answer on its screen.',
   permission: 'It is asking for permission on its screen. That is answered at the keyboard.',
   screen: 'Something is open on its screen. It takes no words until that is closed.',
@@ -63,6 +66,7 @@ export const REASONS = {
 function paneReason(reason = ''): string {
   if (reason === 'question_open' || reason === 'resume_open') return REASONS.question
   if (reason === 'permission_open') return REASONS.permission
+  if (reason === 'not_resting' || reason === 'cancelled') return REASONS.busy
   if (reason === 'draft_open' || reason === 'enter_withheld' || reason.startsWith('left_in_box')) return REASONS.draft
   // A screen that could not be read may be read a moment later.
   if (isMessageHold(reason) && reason !== 'screen_unreadable' && reason !== 'prompt_hidden') return REASONS.screen
@@ -85,7 +89,7 @@ export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords) => Pro
   }
   const say = async (words: ChiefWords, went: Went): Promise<Sent> => {
     went.asWords = true
-    const pane = deps.pane(words.agentId, words.text)
+    const pane = deps.pane(words.agentId, words.text, ...own(words))
     if (!pane) return deps.elsewhere(words)
     const { end, reason } = await pane
     // In its box, for when its turn lets it read them: an engine that ends before that never does.
@@ -97,7 +101,7 @@ export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords) => Pro
     const { agentId, text } = words
     await deps.refresh()
     let id: string | undefined
-    const outside = deps.outside(agentId, text, (end) => { if (id !== undefined) deps.ended(id, end) })
+    const outside = deps.outside(agentId, text, (end) => { if (id !== undefined) deps.ended(id, end) }, ...own(words))
     if (outside) {
       const sent = await outside
       if (!sent.ok) return no(sent.message ?? sent.reason ?? REASONS.refused)
@@ -105,6 +109,8 @@ export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords) => Pro
       return { ok: true, held: sent.queued === true, ...(id !== undefined && { id }) }
     }
     const open = deps.question(agentId)
+    // What asks on its screen is the person's to answer, whether it was known before the words went or only by them.
+    if (words.rests) return open ? no(open.permission ? REASONS.permission : REASONS.question) : say(words, went)
     const sent = await answer(words, open) ?? await say(words, went)
     if (open || sent.ok || sent.reason !== REASONS.question) return sent
     // Its screen asks something the devices were not told of yet. Nothing was typed.

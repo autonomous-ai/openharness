@@ -17,7 +17,7 @@ const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 interface Thing { of: string[]; is: string; asks: string; options: [string, string]; says: [RegExp, RegExp] }
 /** Its yes hangs it up, its no leaves it. */
 const HANG: Thing = {
-  of: ['lamp', 'mirror', 'clock', 'wreath', 'banner', 'lantern', 'quilt', 'poster', 'curtain', 'painting', 'necklace', 'flag', 'whistle', 'hammock', 'chandelier', 'tapestry', 'calendar', 'umbrella', 'violin', 'kettle'],
+  of: ['lamp', 'mirror', 'clock', 'wreath', 'banner', 'lantern', 'quilt', 'poster', 'curtain', 'painting', 'necklace', 'flag', 'whistle', 'hammock', 'chandelier', 'tapestry', 'calendar', 'umbrella', 'violin', 'kettle', 'saddle', 'basket', 'ribbon', 'compass', 'net', 'broom', 'coat', 'garland', 'mobile', 'cage'],
   is: 'is mended', asks: 'Hang it up today?', options: ['Yes, hang it up', 'No, leave it for now'], says: [/I'd hang it up\b/i, /I'd leave it for now\b/i],
 }
 /** Neither way is a yes. */

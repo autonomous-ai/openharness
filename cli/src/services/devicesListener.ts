@@ -1223,8 +1223,9 @@ export interface ChiefActs {
   news(ids: string[]): void
   /** How loud Chief speaks, after [level] when there is one. Undefined: no Pro. */
   volume(level?: number): number | undefined
-  /** [machine]: the computer that agent is on, where Chief knows it. [decision]: the one the person answered. */
-  send(words: { agentId: string; text: string; machine?: string; decision?: string }): Promise<{ ok: true; held: boolean; id?: string } | { ok: false; reason: string; unknown?: true; id?: string }>
+  /** [machine]: the computer that agent is on, where Chief knows it. [decision]: the one the person answered. [rests]: Chief's own, only while
+   *  that agent rests. */
+  send(words: { agentId: string; text: string; machine?: string; decision?: string; rests?: true }): Promise<{ ok: true; held: boolean; id?: string } | { ok: false; reason: string; unknown?: true; id?: string }>
   /** Chief wrote in its files. [to]: it has thought about everything until then. */
   wrote(to?: string): void
   /** Its model is refused, or answers again. */
@@ -1304,9 +1305,9 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews
       maxBytes: CHIEF_TEXT_MAX_BYTES,
       perSecond,
       answerMs: CHIEF_SEND_MS,
-      handle: ({ agentId, text, machine, decision }) => isAgentId(agentId, 128) && isChiefText(text) && (machine === undefined || isAgentId(machine, 128))
-        && (decision === undefined || isDecisionId(decision))
-        ? chief.send({ agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }) }) : REFUSED,
+      handle: ({ agentId, text, machine, decision, rests }) => isAgentId(agentId, 128) && isChiefText(text) && (machine === undefined || isAgentId(machine, 128))
+        && (decision === undefined || isDecisionId(decision)) && (rests === undefined || rests === true)
+        ? chief.send({ agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(rests && { rests }) }) : REFUSED,
     },
     chiefWrote: {
       maxBytes: 128,

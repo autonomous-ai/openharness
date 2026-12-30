@@ -39,7 +39,7 @@ export const SETTLE_WITHIN_MS = 1_100
 export const TYPED_MID_TURN = 'typed_mid_turn'
 
 export interface PaneDeliveryDeps {
-  turns: Pick<CoreApi['turns'], 'deliver' | 'onDelivery'>
+  turns: Pick<CoreApi['turns'], 'deliver' | 'cancelDelivery' | 'onDelivery'>
   uuid(): string
   /** A timer; its return cancels it (devices.ts `timerIn`). */
   after(ms: number, run: () => void): () => void
@@ -71,6 +71,8 @@ interface Press {
   /** Of a delivery reached only once its engine took it (deliver), where typed into the pane is enough for a dial's own
    *  press. Known to rest, it holds nothing. */
   state?: StateOf
+  /** It goes now or not at all: held, it is taken back, once. */
+  isNow?: 'now' | 'takenBack'
   /** Its wait's timer, then its grace's once it is heard queued: each one's cancel. */
   timers: Array<() => void>
 }
@@ -155,11 +157,14 @@ export class PaneDelivery {
 
   /** For Chief, which says "Sent" by it: reached once the engine took the words, never as they are typed, which an engine
    *  that hangs has too; and held unless by its [state] it rests, as Chief says "it gets them when it finishes" by it. With
-   *  the core's own reason: Chief's sentences are its own. */
-  deliver(agentId: string, text: string, state: StateOf): Promise<{ end: End; reason?: string }> {
+   *  the core's own reason: Chief's sentences are its own. [isNow]: Chief's own words, in Auto. They go only while it rests
+   *  with an empty box, and are taken back where the core holds them for a draft or a turn that began meanwhile: they came
+   *  right behind what the person had typed there themselves. */
+  async deliver(agentId: string, text: string, state: StateOf, isNow = false): Promise<{ end: End; reason?: string }> {
+    if (isNow && await state().catch(() => undefined) !== 'rests') return { end: 'refused', reason: 'not_resting' }
     return new Promise((resolve, reject) => {
       try {
-        this.press(agentId, text, { state }, (end, reason) => resolve({ end, reason }))
+        this.press(agentId, text, { state, ...(isNow && { isNow: 'now' as const }) }, (end, reason) => resolve({ end, reason }))
       } catch (error) {
         reject(error)
       }
@@ -181,10 +186,10 @@ export class PaneDelivery {
   }
 
   /** One delivery of [text] under a new id, [answer] told once what became of it. A deliver that throws is the caller's. */
-  private press(agentId: string, text: string, { told = false, state }: Partial<Pick<Press, 'told' | 'state'>>, answer: Press['answer'], fate?: (fate: WordsFate) => void): void {
+  private press(agentId: string, text: string, { told = false, state, isNow }: Partial<Pick<Press, 'told' | 'state' | 'isNow'>>, answer: Press['answer'], fate?: (fate: WordsFate) => void): void {
     // `dial:`, never `team:` or `program:`: the core treats those as Agent Messages' and acknowledged input's.
     const id = `dial:${this.deps.uuid()}`
-    const press: Press = { answer, told, state, timers: [] }
+    const press: Press = { answer, told, state, isNow, timers: [] }
     press.timers = [this.deps.after(told ? PANE_TOLD_MS : PANE_WAIT_MS, () => this.end(id, press, 'unknown'))]
     // Known before it is delivered: a core in this process may say what became of it before `deliver` returns.
     this.presses.set(id, press)
@@ -252,7 +257,10 @@ export class PaneDelivery {
     const press = this.presses.get(event.deliveryId)
     if (!press) return
     if (event.state === 'queued') {
-      if (!press.told && press.timers.length === 1) this.held(event.deliveryId, press)
+      if (!press.told && press.timers.length === 1) {
+        this.held(event.deliveryId, press)
+        if (press.isNow) this.takeBack(event.deliveryId, press)
+      }
     } else if (event.state === 'delivered' && press.state) {
       // Typed, so held no more: what is left is whether its engine takes it.
       for (const cancel of press.timers) cancel()
@@ -273,9 +281,25 @@ export class PaneDelivery {
         // Heard of meanwhile.
         if (this.presses.get(id) !== press || press.timers.length === 1) return
         if (state === 'rests' || (state === 'draft' && before !== 'draft')) this.held(id, press, state)
+        // The core says whether it could be taken back; until then nobody knows.
+        else if (press.isNow) { this.cancel(id, press); this.held(id, press, state) }
         else this.end(id, press, 'queued')
       })
     }))
+  }
+
+  /** Its agent rested as it went. Where it does no more, the core holds it for that. */
+  private takeBack(id: string, press: Press): void {
+    void press.state!().catch(() => undefined).then((state) => {
+      if (this.presses.get(id) === press && state !== 'rests') this.cancel(id, press)
+    })
+  }
+
+  /** One that is being typed is not taken back: the core says then that it was delivered. */
+  private cancel(id: string, press: Press): void {
+    if (press.isNow !== 'now') return
+    press.isNow = 'takenBack'
+    this.deps.turns.cancelDelivery(id)
   }
 
   /** Answers [press] once: its id is forgotten, so a late event for it changes nothing. Fixed words in the log alone. */

@@ -493,7 +493,7 @@ export class ChiefPro {
     await this.port.send({ t: 'chief.ready', ...(this.port.lines && { lines: true }) })
     await this.list()
     await this.keys()
-    if (this.desk.green.length) await this.news()
+    await this.news()
     const { cutOff } = this.desk
     if (cutOff?.mac !== this.port.mac) return
     this.desk.cutOff = undefined
@@ -892,7 +892,8 @@ export class ChiefPro {
         return
       case 'screen':
         if (screen !== 'light' && screen !== 'live' && screen !== 'decisions') return
-        this.here()
+        // It says so after each greeting too, and that is no touch of theirs.
+        if (this.screen !== undefined && this.screen !== screen) this.here()
         this.screen = screen
         this.desk.tell({ screen })
         return

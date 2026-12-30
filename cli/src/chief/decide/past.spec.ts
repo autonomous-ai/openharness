@@ -13,6 +13,8 @@ const typed = (n: number, more: Partial<PastAnswer> = {}): PastAnswer => ({ agen
 const numbers = (from: number, to: number): number[] => Array.from({ length: from - to + 1 }, (_, i) => from - i)
 
 let folder: string, shelf: PastAnswer[], isOff: Set<string>, asked: Array<{ machine: string; before?: string }>
+/** Reachable, and with no page to give: Harness is older there, or still reads. */
+let neverGives: Set<string>
 let kept: Decision[], own: Decision[], tookBack: string[], logs: string[], steps: Array<Partial<Step>>, told: number
 let pace: 'usual' | 'slow' | 'silent' | undefined, forgot: { w: string } | undefined
 /** What the reading gives for each, what is under way, and how many at once at most. */
@@ -23,7 +25,7 @@ const numberOf = ({ agent }: Pick<PastAnswer, 'agent'>): number => Number(agent.
 
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), 'chief-past-'))
-  shelf = numbers(40, 1).map((n) => typed(n)); isOff = new Set(); asked = []; kept = []; own = []; tookBack = []; logs = []; steps = []; told = 0; pace = 'usual'; forgot = undefined
+  shelf = numbers(40, 1).map((n) => typed(n)); isOff = new Set(); neverGives = new Set(); asked = []; kept = []; own = []; tookBack = []; logs = []; steps = []; told = 0; pace = 'usual'; forgot = undefined
   reads = decided; seen = []; under = []; most = 0; isHeld = false; past = undefined
 })
 afterEach(async () => { await past?.close(); rmSync(folder, { recursive: true, force: true }) })
@@ -36,7 +38,7 @@ function open(): void {
       machines: () => ['desk', 'laptop'].map((id) => ({ id, name: id, reachable: !isOff.has(id) })),
       past: async (machine, { before, limit }) => {
         asked.push({ machine, ...(before && { before }) })
-        if (isOff.has(machine)) return null
+        if (isOff.has(machine) || neverGives.has(machine)) return null
         const all = shelf.filter((one) => one.machine === machine && (!before || one.at < before)), last = all[limit - 1]?.at
         const answers = last === undefined ? all : all.filter((one) => one.at >= last)
         return { answers, more: answers.length < all.length }
@@ -144,6 +146,31 @@ describe('Chief looks back', () => {
     expect(seen.filter((n) => n === 7)).toHaveLength(3)
     expect(logs[0]).toBe('[chief] past: it goes on later, as the model or a computer is out of reach')
     expect(logs).toHaveLength(2)
+  })
+  it('a computer that is there and never has a page to give does not stop what the others have, and is not waited for longer than a week', async () => {
+    neverGives.add('laptop')
+    open()
+    await vi.waitFor(() => { expect(found()).toEqual(numbers(40, 1).filter((n) => n % 3)) }, { timeout: 1_500, interval: 5 })
+    // It may be one that is made new tomorrow.
+    expect(past!.isOver()).toBe(false)
+    neverGives.clear()
+    await isDone()
+    expect(found()).toEqual(numbers(40, 1))
+    await past!.close()
+    kept = []
+    neverGives.add('laptop')
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS, began: new Date(Date.now() - 8 * 86_400_000).toISOString(), looked: 0, machines: {} }))
+    open()
+    await isDone()
+    expect(found()).toEqual(numbers(40, 1).filter((n) => n % 3))
+  })
+  it('and one that only reads yet is waited for, so that the newest of all come first', async () => {
+    neverGives.add('laptop')
+    open()
+    await vi.waitFor(() => { expect(asked.some(({ machine }) => machine === 'laptop')).toBe(true) })
+    neverGives.clear()
+    await isDone()
+    expect(seen).toEqual(numbers(40, 1))
   })
   it('waits for a computer that is off, for a week', async () => {
     isOff.add('laptop')
