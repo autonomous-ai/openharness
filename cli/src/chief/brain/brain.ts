@@ -35,7 +35,7 @@ import { chained, decisionStep, untraced } from './steps.js'
 import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { readsAs } from './reads.js'
 import { bears } from './borne.js'
-import { onLine, toWhom } from './toWhom.js'
+import { toWhom } from './toWhom.js'
 import { openThink, THINKS, type Think } from './think.js'
 import { openTools } from './tools.js'
 import { openTalkDoor } from './door.js'
@@ -168,7 +168,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   lines.wrote = () => book.wrote?.()
   line = openLine({
     book: lines, reader, decisions, devices, access: door.model, voices: VOICES.map(({ id }) => id), log, trace,
-    tongue: () => talk!.tongues().at(-1) ?? 'en', isTalking: () => talk!.talking() !== undefined, whom: (asked, signal) => onLine(asked, model, signal), wrote: () => talk!.shared(),
+    tongue: () => talk!.tongues().at(-1) ?? 'en', isTalking: () => talk!.talking() !== undefined, wrote: () => talk!.shared(),
   })
   talk.meets()
   let shown: string | undefined, picking: NodeJS.Timeout | undefined
