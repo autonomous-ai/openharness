@@ -2,7 +2,7 @@
 import type { Book } from '../../shared/book.js'
 import type { Advised } from '../../decide/advice.js'
 import type { Modes } from '../../decide/mode.js'
-import type { Decision, Devices, Log, NewSince, Reader, Trace } from '../../types.js'
+import type { ChiefMessage, Decision, Devices, Log, NewSince, Reader, Trace } from '../../types.js'
 import type { Brief, Exchange, Stands } from '../brief.js'
 import type { Decisions } from '../decisions.js'
 import { LOOKS, looksNoMore, type Again, type Delivery, type Turn } from '../deliver.js'
@@ -213,8 +213,8 @@ export interface TalkOptions {
   ended?: () => void
   /** They are at LIVE, with their agents themselves (line/line.ts): Chief begins nothing. */
   onLive?: () => boolean
-  /** They heard there what that agent had written until then: it is told. */
-  heardThere?: (agent: string, at: string) => boolean
+  /** They heard there what that agent wrote: it is told. */
+  heardThere?: (agent: string, message: Pick<ChiefMessage, 'at' | 'text'>) => boolean
   /** Whether another app has the computer's microphone: Chief begins nothing by itself while it has (microphone.ts). */
   isMicHeld?: () => Promise<boolean>
   log: Log

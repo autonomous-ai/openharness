@@ -125,5 +125,6 @@ With a Pro that does not know lines, what they said in a note from LIVE is told 
 
 ## Design: what is stored
 
-What they say is in the agent's own session, as typed. What was spoken is a line of `talk.jsonl` with `to`. Which agent has which voice is a line of `settings.jsonl`, the same on all their
+What they say is in the agent's own session, as typed. What they heard is a line of `talk.jsonl` with `to`, written once they did, and with what they had heard by then: `upTo`, the time of that message, and `words`, a digest
+of it, as each computer has a time of its own for one message. Which agent has which voice is a line of `settings.jsonl`, the same on all their
 computers.
