@@ -18,6 +18,7 @@ const OTHER = '66666666-7777-4888-8999-000000000000'
 let base = '', data = '', work = ''
 let paths: ExternalPaths
 let logged: string[]
+let claudeRoots: string[]
 let ask: (agent: OutsideAgent) => Promise<Verdict>
 
 const codexHome = () => join(base, '.codex')
@@ -36,8 +37,9 @@ beforeEach(() => {
     agyHome: home('agy'), openclawStateDir: home('openclaw'),
   }
   logged = []
+  claudeRoots = [projects()]
   ask = conversations({
-    paths, places: { claude: { roots: () => [projects()] }, codex: { roots: () => [codexHome()] } }, dataDir: data, log: (line) => logged.push(line),
+    paths, places: { claude: { roots: () => claudeRoots }, codex: { roots: () => [codexHome()] } }, dataDir: data, log: (line) => logged.push(line),
   })
 })
 afterEach(() => {
@@ -62,6 +64,7 @@ const claude = (over: Partial<OutsideAgent> = {}) => agent('claude', { path: ove
 
 const OUT: Verdict = { told: null }
 const state = (): Verdict => ({ told: { folder: work } })
+const later = (): Verdict => ({ ...state(), again: true })
 const words = (path: string): Verdict => ({ told: { folder: work, path } })
 const inStore = (store: string): Verdict => ({ told: { folder: work, store } })
 
@@ -75,7 +78,17 @@ describe('a real path inside this engine\'s own homes', () => {
   it('outside them, in another engine\'s, or told by no whole path, its state alone', async () => {
     const outside = put(join(base, 'elsewhere', `${ID}.jsonl`), claudeRow())
     const codexs = put(join(codexHome(), 'sessions', `${ID}.jsonl`), claudeRow())
-    for (const path of [outside, codexs, join(projects(), '..', '..', 'elsewhere', `${ID}.jsonl`), `letters/${ID}.jsonl`]) expect(await ask(claude({ path }))).toEqual(state())
+    for (const path of [outside, codexs, join(projects(), '..', '..', 'elsewhere', `${ID}.jsonl`)]) expect(await ask(claude({ path }))).toEqual(later())
+    expect(await ask(claude({ path: `letters/${ID}.jsonl` }))).toEqual(state())
+  })
+
+  it('a home may be known only later: it is asked for again, and counted once', async () => {
+    const path = claudeFile()
+    claudeRoots = []
+    for (let i = 0; i < 3; i++) expect(await ask(claude({ path }))).toEqual(later())
+    expect(logged).toEqual(['[device] outside conversations not read: 1 outside its home'])
+    claudeRoots = [projects()]
+    expect(await ask(claude({ path }))).toEqual(words(path))
   })
 
   it.skipIf(!posix)('a link is judged by where it ends', async () => {
@@ -86,7 +99,7 @@ describe('a real path inside this engine\'s own homes', () => {
     const outside = put(join(base, 'elsewhere', `${ID}.jsonl`), claudeRow())
     const out = join(projects(), 'letters', 'out.jsonl')
     symlinkSync(outside, out)
-    expect(await ask(claude({ path: out }))).toEqual(state())
+    expect(await ask(claude({ path: out }))).toEqual(later())
     // The home itself may be one.
     const moved = join(base, 'moved')
     renameSync(projects(), moved)
@@ -146,7 +159,7 @@ describe('a regular file of this user\'s', () => {
   it.skipIf(!posix || process.getuid?.() === 0)('one that can\'t be opened now is asked again', async () => {
     const path = claudeFile()
     chmodSync(path, 0)
-    expect(await ask(claude({ path }))).toEqual({ ...state(), again: true })
+    expect(await ask(claude({ path }))).toEqual(later())
     expect(logged).toEqual(['[device] outside conversations not read: 1 not opened (EACCES)'])
   })
 })
@@ -193,12 +206,12 @@ describe('a head not written yet', () => {
   it('is asked for again as the file grows', async () => {
     const path = join(projects(), 'letters', `${ID}.jsonl`)
     mkdirSync(dirname(path))
-    expect(await ask(claude({ path }))).toEqual({ ...state(), again: true })
+    expect(await ask(claude({ path }))).toEqual(later())
     put(path)
-    expect(await ask(claude({ path }))).toEqual({ ...state(), again: true })
+    expect(await ask(claude({ path }))).toEqual(later())
     const line = `${JSON.stringify(claudeRow())}\n`
     writeFileSync(path, line.slice(0, 40))
-    expect(await ask(claude({ path }))).toEqual({ ...state(), again: true })
+    expect(await ask(claude({ path }))).toEqual(later())
     // With no folder told there is nothing to list yet.
     expect(await ask(claude({ path, folder: undefined }))).toEqual({ ...OUT, again: true })
     appendFileSync(path, line.slice(40))
@@ -207,11 +220,23 @@ describe('a head not written yet', () => {
     expect(logged).toEqual([])
   })
 
+  const long = { retained_frame: 'made-up', message: 'x'.repeat(1024 * 1024) }
+
   it('is looked for in the head alone, never through the file', async () => {
-    const long = { type: 'user', message: 'x'.repeat(1024 * 1024) }
-    const path = put(join(projects(), 'letters', `${ID}.jsonl`), long, claudeRow())
+    const path = join(paths.museHome, 'sessions', '2026', '12', '30', ID, 'session.jsonl')
+    const row = { stream: { id: ID }, payload: { kind: 'metadata', record: { workspace_root: work } } }
+    put(path, long, row)
+    expect(await ask(agent('muse', { path }))).toEqual(words(path))
+    put(path, long, long, long, long, row)
+    expect(await ask(agent('muse', { path }))).toEqual(state())
+  })
+
+  it('of Claude Code may come after a first prompt\'s pictures, or be in its line', async () => {
+    const path = put(join(projects(), 'letters', `${ID}.jsonl`), long, long, long, long, long, claudeRow())
     expect(await ask(claude({ path }))).toEqual(words(path))
-    put(path, long, long, long, long, claudeRow())
+    put(path, claudeRow({ message: 'x'.repeat(6 * 1024 * 1024) }))
+    expect(await ask(claude({ path }))).toEqual(words(path))
+    put(path, ...Array.from({ length: 32 }, () => long), claudeRow())
     expect(await ask(claude({ path }))).toEqual(state())
   })
 })
@@ -230,29 +255,37 @@ describe('nobody is at a run of a script\'s or another agent\'s', () => {
   })
 
   it.each([
-    ['cli', 'words'], ['vscode', 'words'], ['exec', 'out'], ['mcp', 'out'], [{ subagent: { thread_spawn: { parent_thread_id: OTHER } } }, 'out'],
+    ['cli', 'words'], ['exec', 'out'], ['mcp', 'out'], [{ subagent: { thread_spawn: { parent_thread_id: OTHER } } }, 'out'],
     ['unknown', 'state'], [undefined, 'state'],
   ])('Codex, by its source: %j: %s', async (source, is) => {
     const path = codexFile({ source })
     expect(await ask(agent('codex', { path }))).toEqual(is === 'words' ? words(path) : is === 'out' ? OUT : state())
   })
 
+  it.each([
+    ['Codex Desktop', 'words'], ['codex-tui', 'words'], ['codex_vscode', 'words'], ['made-up-bot', 'state'], ['Claude Code', 'state'], ['constructor', 'state'], [undefined, 'state'],
+  ])('Codex\'s own server, by the client that began it: %s: %s', async (originator, is) => {
+    const path = codexFile({ source: 'vscode', originator })
+    expect(await ask(agent('codex', { path, hasTerminal: false }))).toEqual(is === 'words' ? words(path) : state())
+  })
+
   it('Codex, whose file lies in its home, but where it keeps no conversations', async () => {
-    expect(await ask(agent('codex', { path: put(join(codexHome(), 'notes', `${ID}.jsonl`), codexRow()) }))).toEqual(state())
+    expect(await ask(agent('codex', { path: put(join(codexHome(), 'notes', `${ID}.jsonl`), codexRow()) }))).toEqual(later())
   })
 
   it('Command Code\'s, by the record beside its file', async () => {
     const path = put(join(paths.commandcodeHome, 'projects', 'letters', `${ID}.jsonl`), { type: 'session', version: 3, id: ID, cwd: work, timestamp: '2026-12-30T10:00:00.000Z' })
     const beside = path.replace('.jsonl', '.meta.json')
-    // With no such record it may be either.
-    expect(await ask(agent('commandcode', { path, hasTerminal: false }))).toEqual(state())
+    // Its words wait for that record, whoever is at it; its folder doesn't.
+    for (const hasTerminal of [true, false]) expect(await ask(agent('commandcode', { path, folder: undefined, hasTerminal }))).toEqual(later())
+    expect(logged).toEqual([])
     put(beside, { title: 'plants' })
     expect(await ask(agent('commandcode', { path, hasTerminal: false }))).toEqual(words(path))
     put(beside, { entrypoint: 'print' })
     expect(await ask(agent('commandcode', { path }))).toEqual(OUT)
     // A file of before that has no head: Command Code writes it anew as it is opened.
     put(path, { type: 'message' })
-    expect(await ask(agent('commandcode', { path }))).toEqual({ ...state(), again: true })
+    expect(await ask(agent('commandcode', { path }))).toEqual(later())
   })
 
   it('Copilot\'s, by the client and by whom it was started', async () => {
@@ -260,6 +293,7 @@ describe('nobody is at a run of a script\'s or another agent\'s', () => {
     const start = (over: object = {}) => put(path, { type: 'session.start', data: { sessionId: ID, context: { cwd: work }, ...over } })
     const yaml = (...lines: string[]) => put(join(dirname(path), 'workspace.yaml'), ...lines)
     start()
+    expect(await ask(agent('copilot', { path, folder: undefined }))).toEqual(later())
     yaml(`cwd: ${work}`, 'client_name: github/cli')
     expect(await ask(agent('copilot', { path, folder: undefined }))).toEqual(words(path))
     expect(await ask(agent('copilot', { path, hasTerminal: false }))).toEqual(state())
@@ -281,7 +315,7 @@ describe('nobody is at a run of a script\'s or another agent\'s', () => {
     const summary = (over: object = {}) => put(join(dirname(path), 'summary.json'), { info: { id: ID, cwd: work }, ...over })
     const context = (over: object = {}) => put(join(dirname(path), 'prompt_context.json'), { audience: 'primary', is_non_interactive: false, ...over })
     summary()
-    expect(await ask(agent('grok', { path }))).toEqual({ ...state(), again: true })
+    expect(await ask(agent('grok', { path }))).toEqual(later())
     context()
     expect(await ask(agent('grok', { path, folder: undefined, hasTerminal: false }))).toEqual(words(path))
     for (const over of [{ is_non_interactive: true }, { audience: 'subagent' }]) {
@@ -308,10 +342,11 @@ describe('nobody is at a run of a script\'s or another agent\'s', () => {
 
   it('Agy\'s sub-agent, which has no lock', async () => {
     const path = put(join(paths.agyHome, 'brain', ID, '.system_generated', 'logs', 'transcript_full.jsonl'), { step_index: 0, type: 'USER_INPUT' })
-    expect(await ask(agent('agy', { path }))).toEqual(OUT)
+    expect(await ask(agent('agy', { path }))).toEqual({ ...OUT, again: true })
     put(join(paths.agyHome, 'presence', `${ID}.lock`))
-    // One that no folder's record names may be a script's.
-    expect(await ask(agent('agy', { path, hasTerminal: false }))).toEqual(state())
+    // One that no folder's record names, or not yet, may be a script's.
+    expect(await ask(agent('agy', { path, hasTerminal: false }))).toEqual(later())
+    expect(await ask(agent('agy', { path, folder: undefined }))).toEqual({ ...OUT, again: true })
     expect(await ask(agent('agy', { path }))).toEqual(words(path))
     put(join(paths.agyHome, 'cache', 'last_conversations.json'), { [work]: ID })
     expect(await ask(agent('agy', { path, folder: undefined, hasTerminal: false }))).toEqual(words(path))
@@ -334,34 +369,50 @@ function kiloStore(...rows: Parameters<typeof sessionRow>[0][]): void {
 describe('a store, by the conversation\'s row in it', () => {
   it.each(['opencode', 'kilo'] as const)('%s: the person\'s, a script\'s, another agent\'s, and one not there yet', async (engine) => {
     const db = engine === 'kilo' ? paths.kiloDb : paths.opencodeDb
-    expect(await ask(agent(engine, { session: 'ses_a' }))).toEqual({ ...state(), again: true })
+    expect(await ask(agent(engine, { session: 'ses_a' }))).toEqual(later())
     fixtureStore(db, ...table('session', SESSION, sessionRow({}), sessionRow({ id: 'ses_run', permission: DENIES }), sessionRow({ id: 'ses_child', parent: 'ses_a' }))).close()
     expect(await ask(agent(engine, { session: 'ses_a', folder: undefined, hasTerminal: false }))).toEqual(inStore(db))
     expect(await ask(agent(engine, { session: 'ses_run' }))).toEqual(OUT)
     expect(await ask(agent(engine, { session: 'ses_child' }))).toEqual(OUT)
-    expect(await ask(agent(engine, { session: 'ses_none' }))).toEqual({ ...state(), again: true })
+    expect(await ask(agent(engine, { session: 'ses_none' }))).toEqual(later())
   })
 
   it('one that is no store of the engine\'s is not asked', async () => {
     const other = join(base, 'elsewhere.db')
     fixtureStore(other, ...table('session', SESSION, sessionRow({}))).close()
-    expect(await ask(agent('kilo', { session: 'ses_a', store: other }))).toEqual(state())
+    expect(await ask(agent('kilo', { session: 'ses_a', store: other }))).toEqual(later())
   })
 
+  const columns = 'id TEXT PRIMARY KEY, source TEXT, created_source TEXT, model_config TEXT, parent_session_id TEXT, started_at REAL, ended_at REAL, end_reason TEXT, cwd TEXT'
+  const row = (id: string, source: string, { by, config, parent, end }: { by?: string; config?: object; parent?: string; end?: string } = {}): string =>
+    `'${id}', '${source}', ${quoted(by)}, ${quoted(config && JSON.stringify(config))}, ${quoted(parent)}, 20, 10, ${quoted(end)}, '${work}'`
+
   it('Hermes\', in the profile that has it', async () => {
-    const columns = 'id TEXT PRIMARY KEY, source TEXT, created_source TEXT, model_config TEXT, parent_session_id TEXT, started_at REAL, ended_at REAL, end_reason TEXT, cwd TEXT'
-    const row = (id: string, source: string, { by, config, parent, end }: { by?: string; config?: object; parent?: string; end?: string } = {}): string =>
-      `'${id}', '${source}', ${quoted(by)}, ${quoted(config && JSON.stringify(config))}, ${quoted(parent)}, 20, 10, ${quoted(end)}, '${work}'`
     const profile = join(paths.hermesRoot, 'profiles', 'letters')
     mkdirSync(profile, { recursive: true, mode: 0o755 })
     fixtureStore(join(paths.hermesRoot, 'state.db'), ...table('sessions', columns, row('other', 'tui'))).close()
     const db = join(profile, 'state.db')
-    fixtureStore(db, ...table('sessions', columns, row('a', 'tui', { end: 'compression' }), row('local', 'local', { by: 'tui' }), row('new', 'local', { by: 'unknown' }),
+    fixtureStore(db, ...table('sessions', columns, row('a', 'tui', { end: 'compression' }), row('local', 'local', { by: 'tui' }), row('new', 'local', { by: 'unknown' }), row('newer', 'local', { by: 'local' }), row('newest', 'local'),
       row('cron', 'cron'), row('delegated', 'cli', { config: { _delegate_from: 'a' } }), row('child', 'cli', { parent: 'local' }), row('next', 'tui', { parent: 'a' }))).close()
     for (const session of ['a', 'local', 'next']) expect(await ask(agent('hermes', { session, folder: undefined, hasTerminal: false }))).toEqual(inStore(db))
     for (const session of ['cron', 'delegated', 'child']) expect(await ask(agent('hermes', { session }))).toEqual(OUT)
-    expect(await ask(agent('hermes', { session: 'new' }))).toEqual({ ...state(), again: true })
-    expect(await ask(agent('hermes', { session: 'other', store: db }))).toEqual({ ...state(), again: true })
+    for (const session of ['new', 'newer', 'newest']) expect(await ask(agent('hermes', { session }))).toEqual(later())
+    expect(await ask(agent('hermes', { session: 'other', store: db }))).toEqual(later())
+  })
+
+  it('Hermes\' that goes on under another id, by the first it had', async () => {
+    const db = join(paths.hermesRoot, 'state.db'), end = 'compression', config = { _delegate_from: 'root' }
+    const far = Array.from({ length: 100 }, (_, n) => row(`far-${n}`, 'tui', { end, ...(n > 0 && { parent: `far-${n - 1}` }) }))
+    fixtureStore(db, ...table('sessions', columns, ...far, row('root', 'tui'), row('once', 'tui', { parent: 'root', end }), row('twice', 'tui', { parent: 'once', end }), row('thrice', 'tui', { parent: 'twice' }),
+      row('delegated', 'tui', { config, end }), row('its-next', 'tui', { parent: 'delegated' }), row('left', 'tui', { config, end: 'branched' }), row('its-branch', 'tui', { parent: 'left' }),
+      row('shot', 'cli', { end }), row('shot-next', 'tui', { parent: 'shot' }), row('round', 'tui', { parent: 'round', end }))).close()
+    // A sub-agent's own, and what goes on from it.
+    for (const session of ['once', 'twice', 'thrice', 'its-next', 'its-branch']) expect(await ask(agent('hermes', { session })), session).toEqual(OUT)
+    expect(await ask(agent('hermes', { session: 'far-9', hasTerminal: false }))).toEqual(inStore(db))
+    expect(await ask(agent('hermes', { session: 'shot-next' }))).toEqual(inStore(db))
+    expect(await ask(agent('hermes', { session: 'shot-next', hasTerminal: false }))).toEqual(state())
+    // Further back than is looked, or round and round.
+    for (const session of ['far-99', 'round']) expect(await ask(agent('hermes', { session })), session).toEqual(state())
   })
 
   it('Devin\'s, but a helper\'s of its own', async () => {
@@ -380,13 +431,16 @@ describe('a store, by the conversation\'s row in it', () => {
       ...table('session_nodes', 'session_key TEXT PRIMARY KEY, current_session_id TEXT, created_via TEXT', ...made.map((via) => `'agent:main:${via}', 'w', '${via}'`), "'agent:main:tui', 'w', NULL"),
       ...table('transcript_events', 'session_id TEXT, seq INTEGER, event_json TEXT', `'w', 0, '${JSON.stringify({ type: 'session', cwd: work })}'`)).close()
     const is = async (via: string, hasTerminal = true) => ask(agent('openclaw', { session: `agent:main:${via}`, folder: undefined, hasTerminal }))
-    for (const via of ['operator', 'talk']) expect(await is(via, false)).toEqual(inStore(db))
+    expect(await is('talk', false)).toEqual(inStore(db))
     for (const via of ['spawn', 'cron', 'internal']) expect(await is(via)).toEqual(OUT)
     // Others may write in a channel.
     for (const via of ['channel', 'run', 'plugin']) expect(await is(via)).toEqual(state())
-    expect(await is('tui')).toEqual(inStore(db))
-    expect(await is('tui', false)).toEqual(state())
-    expect(await ask(agent('openclaw', { session: 'made-up' }))).toEqual({ ...state(), again: true })
+    // A script's `openclaw agent` may be its operator too.
+    for (const via of ['tui', 'operator']) {
+      expect(await is(via)).toEqual(inStore(db))
+      expect(await is(via, false)).toEqual(state())
+    }
+    expect(await ask(agent('openclaw', { session: 'made-up' }))).toEqual(later())
   })
 })
 
@@ -400,7 +454,7 @@ describe('where a script\'s run can\'t be told from a person\'s, a terminal does
   it('Cursor', async () => {
     const path = put(join(paths.cursorDataDir, 'projects', 'letters', 'agent-transcripts', ID, `${ID}.jsonl`), { role: 'user', message: {} })
     // Its app's own chat, or one whose record is not there yet.
-    expect(await ask(agent('cursor', { path }))).toEqual({ ...state(), again: true })
+    expect(await ask(agent('cursor', { path }))).toEqual(later())
     const meta = (over: object = {}) => put(join(paths.cursorConfigDir, 'chats', cursorBucket(work), ID, 'meta.json'), { createdAtMs: 1, hasConversation: true, cwd: work, ...over })
     meta()
     await both({ engine: 'cursor', path }, words(path))
@@ -411,15 +465,22 @@ describe('where a script\'s run can\'t be told from a person\'s, a terminal does
   })
 
   it('Pi', async () => {
-    const path = put(join(paths.piAgentDir, 'sessions', '--letters--', `1_${ID}.jsonl`), '', { type: 'session', id: ID, cwd: work })
+    const path = put(join(paths.piAgentDir, 'sessions', '--letters--', `1_${ID}.jsonl`), '', '{"type": "brok', { type: 'session', id: ID, cwd: work })
     await both({ engine: 'pi', path }, words(path))
   })
 
   it('Pi, in the folder its person moved its conversations to', async () => {
     const moved = join(base, 'pi-moved')
-    paths.piSessionDir = moved
     const path = put(join(moved, `1_${ID}.jsonl`), { type: 'session', id: ID, cwd: work })
-    await both({ engine: 'pi', path }, words(path))
+    put(join(paths.piAgentDir, 'settings.json'), { sessionDir: moved })
+    expect(await ask(agent('pi', { path }))).toEqual(words(path))
+    // Its variable outranks its settings; what was begun before either is still read.
+    paths.piSessionDir = join(base, 'pi-elsewhere')
+    expect(await ask(agent('pi', { path }))).toEqual(later())
+    paths.piSessionDir = moved
+    expect(await ask(agent('pi', { path }))).toEqual(words(path))
+    const before = put(join(paths.piAgentDir, 'sessions', '--letters--', `1_${ID}.jsonl`), { type: 'session', id: ID, cwd: work })
+    await expect(ask(agent('pi', { path: before }))).resolves.toEqual(words(before))
   })
 
   it('Muse', async () => {
