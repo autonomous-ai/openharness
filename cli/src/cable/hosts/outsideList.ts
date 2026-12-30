@@ -11,9 +11,11 @@ import { keepOutside, openOutsideFile, type OutsideRow, ROWS_MOST } from '../../
 import { PROCESS_ENGINES, type ProcessEngine } from '../../engines/types.js'
 import { errorKind } from '../../lib/log.js'
 import { processAlive, processTtys } from '../../lib/sessionSearch/externals/support.js'
+import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { conversations, type ConversationsDeps, type Verdict } from './conversation.js'
 import { agentPlaceName, hostDisplayName, UNKNOWN_APP } from './hostDetect.js'
 import { observedAgentId, type ObservedSource } from './observed.js'
+import { isPersonsRun } from './personsRun.js'
 import type { HostEntry } from './registry.js'
 import type { HostAgent } from './types.js'
 
@@ -40,6 +42,8 @@ export interface OutsideListDeps {
   /** The conversations of Harness's own agents, on the dial's list or not. */
   own(): Iterable<{ engine: string; sessionId?: string | null }>
   observed: Pick<ObservedSource, 'transcriptOf' | 'waitsFor'>
+  /** This computer's processes, as the last scan read them. */
+  processes(): Promise<readonly RunningProcess[]> | null
   conversations: ConversationsDeps
 }
 
@@ -49,7 +53,7 @@ export interface OutsideList {
   /** A scan of this computer is in. Before the first one nothing is told: agents that run would be missing. */
   scanned(): void
   /** The dial sent [agentId], by its id on the dial, a Clarify. */
-  clarified(agentId: string): void
+  clarified(agentId: string | undefined): void
   close(): Promise<void>
 }
 
@@ -59,6 +63,10 @@ interface Held {
   path?: string
   folder?: string
   pid?: number
+  /** Whether a terminal holds that process, and whether a person started it: once a process, as its command line and its parents
+   *  change. Undefined until a scan saw it. */
+  hasTty: boolean
+  isPersons?: boolean
   /** Whether the dial's list has it now, and how often it came on it: its prompts are counted anew each time. */
   isListed: boolean
   times: number
@@ -93,7 +101,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
   const keeper = keepOutside({ folder: deps.folder, log: deps.log })
   for (const { path, store, clarifiedAt, ...row } of before) {
     held.set(row.id, {
-      row, path, isListed: false, times: 0, isResting: false, seenAt: -Infinity, activeAt: Date.parse(row.since),
+      row, path, hasTty: false, isListed: false, times: 0, isResting: false, seenAt: -Infinity, activeAt: Date.parse(row.since),
       verdict: { told: { folder: row.folder, path, store } }, dueAt: Infinity, wait: AGAIN_MS, isAsked: false,
     })
     if (clarifiedAt) clarifies.set(row.id, clarifiedAt)
@@ -109,7 +117,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     if (!one && agent.ended) return
     one ??= {
       row: { id, engine, conversation, name: '', folder: '', app: '', state, since: iso(agent.lastActivityAt), hasTerminal: false },
-      isListed: false, times: 0, isResting: false, seenAt: now, activeAt: 0, dueAt: Infinity, wait: AGAIN_MS, isAsked: false,
+      hasTty: false, isListed: false, times: 0, isResting: false, seenAt: now, activeAt: 0, dueAt: Infinity, wait: AGAIN_MS, isAsked: false,
     }
     held.set(id, one)
     if (!one.isListed) one.times++
@@ -117,6 +125,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     if (!one.isListed || path !== one.path || folder !== one.folder || pid !== one.pid || (state === 'working' && one.row.state !== 'working')) due(one)
     const waits = state === 'asking' ? deps.observed.waitsFor(id) : undefined
     stands(one, state, now, waits && { id: `${run} ${one.times} ${id} ${waits.nth}`, kind: waits.kind }, one.isListed ? now : agent.lastActivityAt)
+    if (pid !== one.pid) Object.assign(one, { hasTty: false, isPersons: undefined })
     Object.assign(one, { path, folder, pid, isListed: true, isResting: agent.resting === true, activeAt: agent.lastActivityAt })
     Object.assign(one.row, { name: agent.name, app: agent.app === UNKNOWN_APP ? agentPlaceName(agent) : hostDisplayName(agent.app) })
   }
@@ -241,7 +250,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
   async function verdictOf(one: Held): Promise<Verdict> {
     const { row: { engine, conversation }, path, folder, pid } = one
     try {
-      if (pid !== undefined) terminalOf(one, await processTtys([pid]))
+      if (pid !== undefined) await lookAt([one])
       return await whose({ engine, session: conversation, path, folder, hasTerminal: one.row.hasTerminal })
     } catch (error) {
       deps.log(`[device] outside list · whose · ${errorKind(error)}`)
@@ -249,11 +258,18 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     }
   }
 
-  /** Whether it has another than before. A process that [ttys] doesn't have keeps what is known of it. */
-  function terminalOf({ row, pid }: Held, ttys: ReadonlyMap<number, string | null>): boolean {
-    const tty = ttys.get(pid!), had = row.hasTerminal
-    if (tty !== undefined) row.hasTerminal = tty !== null
-    return row.hasTerminal !== had
+  /** Whether a person is at each of [all], by its terminal, its command line and its parents. Returned are those where that changed. */
+  async function lookAt(all: readonly Held[]): Promise<Held[]> {
+    const rows = await deps.processes()?.catch(() => null), ttys = await processTtys(all.map(({ pid }) => pid!))
+    const table = new Map(rows?.map((row) => [row.pid, row]))
+    return all.filter((one) => {
+      const { row, pid } = one, had = row.hasTerminal, tty = ttys.get(pid!)
+      // One that `ps` didn't tell of keeps what is known of it.
+      if (tty !== undefined) one.hasTty = tty !== null
+      one.isPersons ??= isPersonsRun(row.engine, pid!, table)
+      row.hasTerminal = one.hasTty && one.isPersons === true
+      return row.hasTerminal !== had
+    })
   }
 
   /** A terminal closes without a hook. */
@@ -261,9 +277,8 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     const live = [...held.values()].filter(({ pid, row }) => pid !== undefined && row.state !== 'stopped')
     if (isReadingTtys || !live.length) return
     isReadingTtys = true
-    const ttys = await processTtys(live.map(({ pid }) => pid!)).catch(() => new Map<number, null>())
+    for (const one of await lookAt(live).catch(() => [])) due(one)
     isReadingTtys = false
-    for (const one of live) if (terminalOf(one, ttys)) due(one)
     askNext()
   }
 

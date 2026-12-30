@@ -49,7 +49,8 @@ export interface OutsideRow {
   since: string
   /** What it waits for. Never its words: for leave to run a command they are the command. */
   question?: { id: string; kind: (typeof KINDS)[number] }
-  /** A terminal holds its process: where nothing else tells a person's words from a script's, this does. */
+  /** A terminal holds its process, and nothing there shows a script or another agent that started it (cable/hosts/personsRun.ts):
+   *  where nothing else tells a person's words from a script's, this does. */
   hasTerminal: boolean
   /** When the dial last sent it a Clarify, ISO: the prompt at that time is not the person's. */
   clarifiedAt?: string
@@ -124,10 +125,15 @@ export function keepOutside({ folder, log }: { folder: string; log: Log }): Outs
   const placeNow = (): string => { try { const { ino, mtimeNs, size } = statSync(path, { bigint: true }); return `${ino} ${mtimeNs} ${size}` } catch { return '' } }
   let rows: readonly OutsideRow[] | undefined, written: string | undefined, place = '', writtenAt = -Infinity
   let stop: (() => void) | undefined, timer: NodeJS.Timeout | undefined, running: Promise<void> | undefined, isDue = false, isOver = false, hasFailed = false
+  /** How many rows it could not hold, each number told of once. */
+  const leftOut = new Set([0])
   /** False: it is to be tried again. */
   const write = async (): Promise<boolean> => {
     if (!rows) return true
-    const text = JSON.stringify({ rows: rowsIn(rows) })
+    const whole = rowsIn(rows), left = rows.length - whole.length
+    if (!leftOut.has(left)) log(`[chief] agents outside Harness that can't be written down: ${left}`)
+    leftOut.add(left)
+    const text = JSON.stringify({ rows: whole })
     if (text === written) return true
     writtenAt = performance.now()
     try {

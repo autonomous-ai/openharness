@@ -41,7 +41,7 @@ const NO_SCREEN = new Set(['exec', 'serve', 'acp'])
 /** Parents looked at for Harness's own terminal host. */
 const PARENTS_MAX = 32
 /** A process row carries no file identity (externals/muse.ts). */
-const NO_FILE_OWNERS: AgentCommandOwnershipSnapshot = {
+export const NO_FILE_OWNERS: AgentCommandOwnershipSnapshot = {
   cursorFileKeys: new Set(), grokFileKeys: new Set(), conflictingFileKeys: new Set(),
   agentCandidates: [], cursorAgentCandidates: [], grokCandidates: [],
 }

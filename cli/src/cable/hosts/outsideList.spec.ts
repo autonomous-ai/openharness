@@ -45,10 +45,12 @@ const agent = (n: number, over: Partial<HostAgent> = {}): HostAgent => ({
   id: `listed-${n}`, engine: 'claude', sessionId: `talk-${n}`, name: 'shed', host: 'herdr', app: 'iterm', cwd: '/work/garden', callerPid: n,
   state: 'idle', lastActivityAt: Date.now(), unseenDone: false, ...over,
 })
-const hook = (event: ObservedHookEvent['event'], n = 1, over: Partial<ObservedHookEvent> = {}): void => observed.ingest({
-  engine: 'claude', sessionId: `talk-${n}`, event, cwd: '/work/garden', callerPid: n, transcriptPath: `/homes/talk-${n}.jsonl`, hostHints: {}, ...over })
-const ask = (over: Partial<ObservedAsked> = {}): void => observed.ingest({
-  engine: 'claude', sessionId: 'talk-1', event: 'asked', tool: 'Bash', summary: COMMAND, cwd: '/work/garden', ...over })
+const hook = (event: ObservedHookEvent['event'], n = 1, over: Partial<ObservedHookEvent> = {}): void => {
+  observed.ingest({ engine: 'claude', sessionId: `talk-${n}`, event, cwd: '/work/garden', callerPid: n, transcriptPath: `/homes/talk-${n}.jsonl`, hostHints: {}, ...over })
+}
+const ask = (over: Partial<ObservedAsked> = {}): void => {
+  observed.ingest({ engine: 'claude', sessionId: 'talk-1', event: 'asked', tool: 'Bash', summary: COMMAND, cwd: '/work/garden', ...over })
+}
 const idOf = (n: number): string => observedAgentId('claude', `talk-${n}`)
 /** As conversation.ts says of a person's own whose words may be read. */
 const words = async (one: OutsideAgent): Promise<Verdict> => ({ told: { folder: one.folder ?? '', ...(one.path && { path: one.path }) } })

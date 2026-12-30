@@ -57,9 +57,9 @@ describe('its command line', () => {
   })
 
   it('one that can\'t be read: empty, another account\'s, the name a program gave itself, another program\'s', () => {
-    expect(run('copilot', '')).toBe(false)
-    const other: RunningProcess = { pid: 100, ppid: 1, executable: 'copilot', args: 'copilot', other: true }
-    expect(isPersonsRun('copilot', 100, new Map([[100, other]]))).toBe(false)
+    const row: RunningProcess = { pid: 100, ppid: 1, executable: 'copilot', args: 'copilot' }
+    const isPersons = (over: Partial<RunningProcess>): boolean | undefined => isPersonsRun('copilot', 100, new Map([[100, { ...row, ...over }]]))
+    expect([isPersons({}), isPersons({ args: ' ' }), isPersons({ other: true })]).toEqual([true, false, false])
     expect(run('pi', 'pi', SHELL)).toBe(false)
     expect(run('openclaw', 'openclaw', SHELL)).toBe(false)
     expect(run('muse', '-zsh', APP)).toBe(false)

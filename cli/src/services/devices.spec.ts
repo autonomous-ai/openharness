@@ -41,6 +41,7 @@ import { HerdrSource } from '../cable/hosts/herdrSource.js'
 import { UNKNOWN_APP } from '../cable/hosts/hostDetect.js'
 import type { LinuxRaise } from '../cable/hosts/linuxRaise.js'
 import type { WindowsRaise } from '../cable/hosts/windowsRaise.js'
+import type { OutsideList } from '../cable/hosts/outsideList.js'
 import { CLAUDE_PLUGIN_OFF, CLAUDE_RESTART, CONTINUE_MAX_MS, CONTINUE_QUIET_MS, observedAgentId, ObservedSource, WORDS_SETTLE_MS } from '../cable/hosts/observed.js'
 import { OPENCODE_MESSAGE, opencodeClientDeps, type OpencodeAnswer, type OpencodeClient, type OpencodeEvent, type OpencodeFault, type OpencodePrompt } from '../cable/hosts/opencodeClient.js'
 import { OpencodeSource } from '../cable/hosts/opencodeSource.js'
@@ -39249,6 +39250,19 @@ describe('the agents outside Harness, written down while Chief listens (cable/ho
     expect(logs.join('\n')).not.toMatch(/sess-1|npm test|\/work\/api/)
   })
 
+  it('who started an agent is told by the list of processes the scan read, and none is read for it', async () => {
+    vi.useFakeTimers()
+    const table = [{ pid: 4242, ppid: 1, executable: 'claude', args: 'claude' }]
+    readers.listProcesses.mockResolvedValue(table)
+    readers.lists = 1
+    const { turned } = begin()
+    await turned(true)
+    await eventually(() => expect(readers.scans).toBeGreaterThan(0))
+    const { length } = readers.listProcesses.mock.calls
+    expect(await outsideLists.open.mock.lastCall![0].processes()).toBe(table)
+    expect(readers.listProcesses).toHaveBeenCalledTimes(length)
+  })
+
   it('a stop writes what is so, before the lists it is made of are emptied', async () => {
     vi.useFakeTimers()
     const { port, turned } = begin()
@@ -39296,20 +39310,20 @@ describe('the agents outside Harness, written down while Chief listens (cable/ho
     expect(clarified.mock.calls).toEqual([[ID]])
   })
 
-  it.each([
+  it.each<[string, { faults?: string[] }, (() => OutsideList)?]>([
     ['its part fails at every call', { faults: ['fleet', 'outside'] }],
     ['it can\'t be opened', {}, () => { throw new TypeError('sess-1') }],
     ['it throws whatever it is told', {}, () => {
       const fail = (): never => { throw new TypeError('sess-1') }
       return { changed: fail, scanned: fail, clarified: fail, close: async () => fail() }
     }],
-  ] as const)('the dial hears what it hears without it: %s', async (_, over, opened?: () => never) => {
+  ])('the dial hears what it hears without it: %s', async (_, over, opened) => {
     vi.useFakeTimers()
     const heard = async (isOn: boolean) => {
       readers.scans = 0
-      const { port, turned } = begin(isOn && 'faults' in over ? { faults: [...over.faults] } : {})
+      const { port, turned } = begin(isOn ? over : {})
       await turned(isOn)
-      const lists = []
+      const lists: Array<Awaited<ReturnType<typeof dialList>>> = []
       const at = async (event: Parameters<DevicesPort['observed']>[0]) => { port.observed(event); await vi.advanceTimersByTimeAsync(100); lists.push(await dialList(port)) }
       await at(hook('turn-start'))
       await eventually(() => expect(readers.scans).toBeGreaterThan(0))
