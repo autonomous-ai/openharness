@@ -2883,7 +2883,33 @@ describe('where they were', () => {
     talk.line({ over: 'silence' })
     await pass(61 * 60_000)
     await breaksIn('Cover')
-    expect(await say('where was I?')).toBe(`When I broke in at 12:40, you hadn't written to an agent for 40 minutes. The last was to Shop: "${REFUNDS}" Shop has finished.`)
+    expect(await say('where was I?')).toBe(`When I broke in at 12:40, you hadn't written to an agent for 40 minutes. The last was to Shop: "${REFUNDS}" Shop has stopped for now.`)
+  })
+
+  // Nobody knows from its state that an agent at rest is done: a wrong "done" is what is never said.
+  it('of an agent at rest, says its own question that waits, its own word that it is done, or that it stopped for now', async () => {
+    const [, , shop] = agents
+    reader.write(shop!, 'person', REFUNDS)
+    await pass(60_000)
+    await breaksIn('Beta')
+    expect(await say('where was I?')).toBe(`Before I broke in at 12:01, you were on Shop: "${REFUNDS}" Shop has stopped for now.`)
+    reader.write(shop!, 'agent', 'The refund button is not done yet.')
+    expect(await say('where was I?')).toMatch(/ Shop has stopped for now\.$/)
+    reader.write(shop!, 'agent', 'The refund button works again: all done.')
+    expect(await say('where was I?')).toMatch(/ Shop last said: "The refund button works again: all done\."$/)
+    expect(await say('mình đang làm gì vậy')).toMatch(/ Shop nhắn lần cuối: "The refund button works again: all done\."$/)
+    decisions.add({ kind: 'design', agent: shop!.id, message: reader.write(shop!, 'agent', 'Refund to the card or as credit?').n, question: 'Refund to the card or as credit?', options: ['To the card', 'As credit'], facts: [], spoken: 'Refund to the card or as credit?', pick: 0, why: '' })
+    expect(await say('where was I?')).toMatch(/ Shop waits for your answer\.$/)
+  })
+
+  it('is not what turned out to be no words of theirs', async () => {
+    const [, , shop] = agents
+    const theirs = reader.write(shop!, 'person', REFUNDS)
+    await pass(60_000)
+    await breaksIn('Beta')
+    // Listen found it was a program's after all.
+    reader.said.get(shop!.id)!.find((one) => one.n === theirs.n)!.from = 'other'
+    expect(await say('where was I?')).toBe("I don't know: I only see what you write to your agents, and there's nothing from you before I broke in at 12:01.")
   })
 
   it('says what it does not know, and never guesses from what the agents did', async () => {

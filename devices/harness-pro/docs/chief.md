@@ -554,7 +554,9 @@ Chief to devices:
   words to agents were, never the words: the newest within 8 hours, and a second agent's written to within 10 minutes of it. What
   Chief sent for them is not theirs; where it broke in twice with nothing of theirs between, the first time counts. Code answers,
   with no model, in one breath: when it broke in, the agent and their words as all it says (masked, no code, 120 letters), how that
-  agent stands now, and that what it broke in with still waits. Past 30 minutes it says how long they had written nothing. What
+  agent stands now, and that what it broke in with still waits. Of an agent at rest nobody knows from its state that it is done: it
+  waits for their answer where a question of its own is open, else its own word where it said it is done, else it has stopped for
+  now. Their words are theirs only while Listen still has them as theirs. Past 30 minutes it says how long they had written nothing. What
   it doesn't know it says: nothing of theirs before it, words that are gone, a computer it does not hear from; "I haven't broken
   in" only of the computers it hears from. Only what they write is known, not what they type or have in front of them.
 - **What is said of a project aloud** (`brain/passing.ts`). The page's lines are in the agents' words, which the person has never

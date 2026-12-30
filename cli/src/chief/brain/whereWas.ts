@@ -81,18 +81,22 @@ const words = (message: ChiefMessage, tongue: Tongue): string => {
     .replace(` ${CUT_END}`, '…').replace(`${CUT_START} `, '…').replace(` ${CUT_MIDDLE} `, '… ')
 }
 
-/** How the agent stands now, of what they wrote to it. */
-function standsSaid(agent: ChiefAgent | undefined, name: string, tongue: Tongue): string {
-  const state = agent?.state ?? 'gone'
-  const said = {
+/** It says that it is done, and not that it is not. */
+const SAYS_DONE = /\b(?:done|finished|complete(?:d)?|all set)\b|\bxong\b|hoàn (?:thành|tất)/iu, NOT_DONE = /\b(?:not|n't|never|almost|nearly|once)\b[^.!?]{0,20}\b(?:done|finished|complete)|chưa (?:\p{L}+ )?xong/iu
+
+/** How the agent stands now, of what they wrote to it. At rest it may be done or not: that is its own word, never its state's. */
+function standsSaid(agent: ChiefAgent | undefined, name: string, { waits, said }: { waits: boolean; said: string | undefined }, tongue: Tongue): string {
+  const vi = tongue === 'vi', state = agent?.state ?? 'gone'
+  if (state === 'failed') return vi ? `${name} đã dừng vì lỗi.` : `${name} stopped on a failure.`
+  if (waits) return vi ? `${name} đang chờ câu trả lời.` : `${name} waits for your answer.`
+  if (state === 'idle') return said !== undefined && SAYS_DONE.test(said) && !NOT_DONE.test(said) ? vi ? `${name} nhắn lần cuối: "${said}"` : `${name} last said: "${said}"` : vi ? `${name} đang dừng.` : `${name} has stopped for now.`
+  const of = {
     working: { en: `${name} is still working on it.`, vi: `${name} vẫn đang làm việc đó.` },
     asking: { en: `${name} asks you something.`, vi: `${name} đang có câu hỏi.` },
-    failed: { en: `${name} stopped on a failure.`, vi: `${name} đã dừng vì lỗi.` },
     stopped: { en: `${name} was stopped.`, vi: `${name} đã bị dừng.` },
-    idle: { en: `${name} has finished.`, vi: `${name} đã xong.` },
     gone: { en: `${name} is closed now.`, vi: `${name} đã đóng.` },
   }[state]
-  return said[tongue === 'vi' ? 'vi' : 'en']
+  return of[vi ? 'vi' : 'en']
 }
 
 export interface WhereWasAround {
@@ -123,7 +127,8 @@ export async function whereWasSaid({ reader, past, open, now, tongue, nameOf }: 
   const at = Date.parse(line.was.at), when = clock(at, tongue)
   const found = (await Promise.all(line.was.of.map(async ({ agent, n }) => {
     const [message] = await reader.read(agent, { after: n - 1, limit: 1 })
-    return message?.n === n ? [{ agent: reader.agent(agent), id: agent, message }] : []
+    // Theirs only while it is theirs: Listen may find that a message was a program's after all.
+    return message?.n === n && message.from === 'person' ? [{ agent: reader.agent(agent), id: agent, message }] : []
   }))).flat()
   const [first, second] = found
   if (!first) {
@@ -136,5 +141,7 @@ export async function whereWasSaid({ reader, past, open, now, tongue, nameOf }: 
     : vi ? `Trước lúc xen vào (${when}), việc đang làm là ${name}: "${words(first.message, tongue)}"` : `Before I broke in at ${when}, you were on ${name}: "${words(first.message, tongue)}"`
   const also = second ? ` ${vi ? `Ngay trước đó là ${nameOf(second.id)}.` : `Just before, ${nameOf(second.id)}.`}` : ''
   const waits = (line.began ?? []).some((id) => open.some((d) => d.id === id)) ? ` ${vi ? 'Việc xen vào lúc đó vẫn còn chờ.' : 'And what I broke in with still waits.'}` : ''
-  return `${head} ${standsSaid(first.agent, name, tongue)}${also}${waits}${tail([first.agent, second?.agent])}`
+  const [itsLast] = first.agent?.state === 'idle' ? await reader.read(first.id, { by: 'agent', limit: 1 }) : []
+  const stands = standsSaid(first.agent, name, { waits: open.some((d) => d.agent === first.id), said: itsLast && words(itsLast, tongue) }, tongue)
+  return `${head} ${stands}${also}${waits}${tail([first.agent, second?.agent])}`
 }
