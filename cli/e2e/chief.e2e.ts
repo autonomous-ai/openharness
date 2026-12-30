@@ -227,7 +227,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
       await new Promise((done) => setTimeout(done, 6_000))
       expect(world.pro.heard).toHaveLength(since)
       world.pro.pick(world.pro.rows[0]!.id)
-      expect((await world.pro.says(since)).text).toBe('The rack is full. Order one more?')
+      expect((await world.pro.says(since)).text).toBe('Rack: Order one more?')
     } finally { world.pro.setQuiet(false) }
     world.tell('Not now')
     await world.given(site, 'Not now')

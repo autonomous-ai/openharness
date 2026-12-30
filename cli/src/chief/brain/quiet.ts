@@ -43,9 +43,11 @@ const ABOUT = /(?:^| )(?:clients?|customers?|visitors?|guests?|people|somebody|s
 const OF_THEMSELVES = new RegExp(`(?:^| )(?:me|us|i|we|please|chief|giúp|em|anh|chị|tôi|mình|suỵt)(?= |$)|(?:^| )${TIME}$|(?:^| )(?:trong )?(?:nửa|một|hai|ba|\\p{N}+) ?(?:tiếng|phút)`, 'u')
 /** These are answers to nearly anything they are asked: "What should play at the start?" "Silence." */
 const BARE = /^(?:(?:the )?(?:silence|quiet|whisper|mute)|no (?:noise|sounds?|talking|speaking)|say nothing|(?:be|keep|stay|remain) (?:quiet|silent)(?: (?:for now|then|about it))?|(?:i m|i am|we re|we are) with the .+|we (?:have|ve got|have got) (?:company|guests|visitors)|(?:đang )?có (?:khách|người)(?: rồi)?|không nói (?:gì )?nữa)$/u
-const isOfWork = (said: string, before: string): boolean => {
+/** What is no yes or no. To "Shall we take them?" "I'm with the boss." is no answer. */
+const OPEN = /(?:^| )(?:what|which|who|whom|whose|where|when|how|why|or|ai|gì|nào|đâu|hay|sao|mấy)(?= |$)/u
+const isOfWork = (said: string, before: string, isAlone: boolean): boolean => {
   const asked = plain(before)
-  if (asked !== '' && BARE.test(said)) return true
+  if (isAlone && OPEN.test(asked) && BARE.test(said)) return true
   return asked !== '' && !OF_THEMSELVES.test(said) && [...said.matchAll(ABOUT)].some(([one]) => ` ${asked} `.includes(one!.trim().replace(/(?:s|ing)$/u, '')))
 }
 
@@ -83,7 +85,7 @@ function untilWhen(words: string, now: number): number {
   return Math.max(now + HOUR, ends === undefined ? 0 : at_(now, ends))
 }
 
-const CALLS = /^(?:(?:hey|ok|okay|please|ơi|này|em) )*chief(?: (?:ơi|à|này))?$/u
+const CALLS = /^(?:(?:hey|ok|okay|please|now|thanks|thank you|sorry|ơi|này|em|nhé|nha|đi|chief(?: (?:ơi|à|này))?)(?: |$))+$/u
 export interface QuietWish { until: number; /** What else they said, before or after it, as they said it: an answer, or an order. */ rest: string; /** Somebody is said to be there. */ isThere?: true }
 /** Undefined where they want none. [before]: what they were asked, which their words may answer. */
 export function quietWish(heard: string, now: number, before = ''): QuietWish | undefined {
@@ -95,7 +97,7 @@ export function quietWish(heard: string, now: number, before = ''): QuietWish | 
     if (CALLS.test(said)) { calls.add(piece); continue }
     const isQuestion = piece.behind.includes('?'), is = !isQuestion && NOT_ALONE.test(said)
     if (!is && !WANTS.test(said)) continue
-    isOurs ||= !isOfWork(said, before)
+    isOurs ||= !isOfWork(said, before, all.length === 1)
     its.add(piece)
     isThere ||= is
   }
@@ -115,8 +117,14 @@ export function hushSaid(until: number, now: number, tongue: Tongue): string {
   return isVi ? `Im lặng tới ${whenSaid(until, now, tongue)}.` : `Quiet until ${whenSaid(until, now, tongue).replace(/^(?:at|on) /, '')}.`
 }
 
-/** What they said beside it was to go to an agent, and all of it, or what is left, did not. */
-export const unsentSaid = (isRest: boolean, tongue: Tongue): string => (tongue === 'vi' ? (isRest ? 'Phần còn lại chưa gửi.' : 'Chưa gửi gì.') : isRest ? 'The rest is not sent.' : 'Nothing is sent yet.')
+/** It may say that somebody is there, in words that nothing here knows: what the model writes is read to its end, as it may tell so by its tool. */
+export const mayNotBeAlone = (words: string): boolean => /(?:^| )(?:here|room|next to|beside|behind me|sits?|sitting|came|come|coming|walk\p{L}*|arriv\p{L}*|asleep|sleep\p{L}*|hears?|listen\p{L}*|over my shoulder|alone|ở đây|trong phòng|cạnh|ngồi|vừa|mới (?:tới|đến|vào)|đang (?:ngủ|nghe))(?= |$)/u.test(plain(words))
+/** They ask Chief to tell them something: no order for an agent. */
+const ASKS_CHIEF = /^(?:(?:and|so|now|please|chief) )*(?:(?:tell|show|give|read) me|let me (?:hear|know)|(?:nói|kể|đọc|cho) (?:anh|chị|tôi|mình))(?= |$)/u
+export const asksChief = (words: string): boolean => ASKS_CHIEF.test(plain(words))
+/** What they said beside it was an answer or an order, and none of it, or not all, is done: to send it, or to take one back, Chief would have had to
+ * ask first. */
+export const unsentSaid = (isRest: boolean, tongue: Tongue): string => (tongue === 'vi' ? (isRest ? 'Phần còn lại chưa làm.' : 'Việc đó chưa làm.') : isRest ? "The rest isn't done yet." : "That isn't done yet.")
 /** What nobody beside them is to hear: money above all, and pay, contracts, keys, health, the law, who comes and who goes. Too much counts for it
  * rather than too little: it stands on the screen all the same. */
 const PRIVATE = new RegExp([
@@ -124,10 +132,11 @@ const PRIVATE = new RegExp([
   '(?<!\\p{L})(?:dollars?|euros?|money|cash|pay(?:s|ing|ment|ments|roll|slip|check)?|paid|unpaid|repay\\p{L}*|charg(?:e|es|ed|ing)|bill(?:s|ed|ing)?|invoic\\p{L}*|refund\\p{L}*|receipts?|costs?|pric(?:e|es|ed|ing)|fees?|salar\\p{L}*|wages?|bonus\\p{L}*|budget\\p{L}*|revenue|profits?|loss(?:es)?|debts?|loans?|owe[sd]?|owing|tax(?:es)?|banks?|credit|account number|card number|spend\\p{L}*|spent|discount\\p{L}*|margins?|quote[sd]?|contracts?|lawyers?|legal|lawsuits?|sued?|suing|passwords?|passcodes?|(?:your|the|a) pin(?! on| in)|pin (?:code|number)|secrets?|confidential|private|(?:api|access|secret) (?:keys?|tokens?)|hundred|thousand|million|billion|visa|mastercard|paypal|hospital|surgery|health|doctors?|medical|diagnos\\p{L}*|sick|pregnan\\p{L}*|fir(?:e|ed|ing) (?:him|her|them|\\p{Lu})|laid off|layoffs?|resign\\p{L}*|divorc\\p{L}*|leav(?:es|ing) the (?:company|team|firm)|quits?|quitting|hir(?:e|ed|ing)|(?:buy|sell|bought|sold)(?:ing)? the (?:company|firm|business)|acquisition|merger|complain\\p{L}*)(?!\\p{L})',
   '(?<!\\p{L})(?:tiền|thanh toán|trả góp|trừ tiền|hoá đơn|hóa đơn|hoàn tiền|chi phí|giá|phí|lương|thưởng|ngân sách|doanh thu|lợi nhuận|lãi|lỗ|nợ|vay|thuế|ngân hàng|thẻ (?:tín dụng|ngân hàng|visa|ghi nợ)|trăm|nghìn|ngàn|triệu|tỷ|chuyển khoản|bệnh viện|hợp đồng|luật sư|kiện|mật khẩu|bí mật|riêng tư|sức khoẻ|sức khỏe|bác sĩ|bệnh|sa thải|đuổi việc|nghỉ việc|ly hôn|khiếu nại|phàn nàn)(?!\\p{L})',
 ].join('|'), 'giu')
-/** [names]: of agents and of what waits, which stand on the Pro. [theirs]: what they said aloud themselves a moment ago. */
+/** [names]: of agents and of what waits, which stand on the Pro. [theirs]: what they said aloud themselves a moment ago, where it is
+ * put back to them. */
 export function isPrivate(text: string, names: string[] = [], theirs = ''): boolean {
   let left = text
-  for (const name of names) if (name.trim()) left = left.replace(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu'), ' … ')
+  for (const name of names) if (name.trim() && !/\p{N}/u.test(name)) left = left.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'giu'), ' … ')
   const known = ` ${plain(theirs)} `
   return [...left.matchAll(PRIVATE)].some(([one]) => !plain(one) || !known.includes(` ${plain(one)} `))
 }

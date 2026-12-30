@@ -35,10 +35,12 @@ it.each<[string, string]>([
   ['The boss has.', 'Did the client approve it, or the boss?'], ['No sound.', 'Should the page play a sound?'], ['The customers are in the shop.', 'Where are the customers in the photo?'], ['The team is in the office.', 'Who opens the page first?'], ['Stop talking when it fails.', 'Should the bot keep talking when it fails?'],
   ["Don't say it until the price is final.", 'Should I announce the price now?'], ["No, don't say it until Friday.", 'Should I announce the price now?'], ['Không nói gì.', 'Khách trả lời gì?'], ['Silence.', 'Silence, or a short tune?'], ['The client is here.', 'Where does the arrow for the client go?'],
   ['The clients can see it.', 'Who can open it?'], ["I'm with the boss.", 'The client wants blue, the boss wants red. Which one?'], ['Silence.', 'What should play at the start?'], ['Whisper.', 'Which voice for the ad?'], ['No noise.', 'What do you want in the recording?'],
-  ['Say nothing.', 'What shall Mail write back to them?'], ['Keep quiet for now.', 'Shall I tell the press about the launch?'], ['We have visitors.', 'Is anybody on the new page yet?'], ['Có khách rồi.', 'Đơn đó có ai mua chưa?'], ['Two customers have arrived.', ''],
+  ['Say nothing.', 'What shall Mail write back to them?'], ['Có khách rồi.', 'Đơn đó có ai mua chưa?'], ['Two customers have arrived.', ''],
   ['There are customers in the shop.', ''], ['Never interrupt me while I type.', ''], ['Keep quiet when the test passes.', ''], ['The customer came in.', ''], ['Mẹ đây.', ''], ['Con đang nghe.', ''],
 ])('"%s" to "%s" is about their work', (heard, before) => { expect(quietWish(heard, now, before)).toBeUndefined() })
 
+// A yes or no was asked: this is neither.
+it.each(["I'm with the boss.", "I'm with the client.", 'We have visitors.', 'Có khách rồi.', "Yes. I'm with the boss.", 'Yes. We have visitors.', 'Có. Có khách rồi.'])('"%s" to a yes or no is one', (heard) => { expect(quietWish(heard, now, 'Beta: Shall we take them? Yes, take them. No, wait')).toBeDefined() })
 it.each<[string, string]>([
   ['Yes, but not on the first page. I have a client here.', 'Yes, but not on the first page.'], ['Tell Docs to add the logo, but not on the first page, and be quiet for an hour.', 'Tell Docs to add the logo, but not on the first page'], ['Three pixels, and be quiet for an hour.', 'Three pixels'],
   ['Yes, and tell Docs to stop, there is a client here.', 'Yes, and tell Docs to stop'], ['Be quiet for an hour, I have a client here.', ''],
@@ -47,5 +49,6 @@ it.each<[string, string]>([
 it.each(['They charged you 480 dollars.', 'They took four hundred and eighty from your Visa twice.', 'That comes to twelve thousand.', 'Mail nói bị trừ 480 đô.', 'Khách chuyển ba triệu rồi.', 'Anna is leaving the company.', 'Your mother is in hospital.', 'They want to buy the company.'])('"%s" is not for aloud', (text) => {
   expect(isPrivate(text)).toBe(true)
 })
+it.each<[string, string[]]>([['They charged you twice.', ['Ed']], ['The salary is due.', ['Al']], ['The doctor called.', ['Doc']], ['Two: refund of 480 dollars and menu words.', ['Refund of 480 dollars']]])('"%s" is private beside %j', (text, names) => { expect(isPrivate(text, names)).toBe(true) })
 it.each<[string, string[], string]>([['The pin on the map is done.', [], ''], ['The token colours are done.', [], ''], ['Cái thẻ ở trang đầu xong rồi.', [], ''], ['Sent to Billing!', ['Billing'], ''], ['Two: phone prices and menu words. Which one first?', ['Phone prices'], ''],
   ['Shall I tell Docs: delete the old receipts?', [], 'Tell Docs to delete the old receipts.']])('"%s" is, beside the names %j and their own words "%s"', (text, names, theirs) => { expect(isPrivate(text, names, theirs)).toBe(false) })

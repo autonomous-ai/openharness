@@ -80,6 +80,8 @@ export interface Turn {
   isFar?: true
   /** They want quiet until then, or somebody is there (quiet.ts): nothing of Chief's own is said any more. */
   hush?: number
+  /** And beside that they answered, or ordered something: that nothing of it went is told. */
+  isOwed?: boolean
   /** The line to them broke since what stands was said. */
   broke?: true
   table?: string

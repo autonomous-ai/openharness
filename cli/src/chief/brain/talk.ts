@@ -724,7 +724,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const cut = (): void => {
     clearTimeout(halfSaid)
     // They wanted quiet in what is cut off here: that holds, and the next that is said says so.
-    if (talk.current?.hush !== undefined) talk.hushed ??= { until: talk.current.hush }
+    if (talk.current?.hush !== undefined && !talk.current.spoken) talk.hushed = { until: talk.current.hush }
     talk.drop()
     talk.current?.early?.drop()
     talk.current?.abort.abort()

@@ -359,7 +359,7 @@ describe('with somebody there, nothing but what became of their word and the qui
     mind = () => (how === 'fails' ? Promise.reject(new SessionFailed('timeout', true)) : new Promise<string>(() => {}))
     void say('Three pixels, and be quiet for an hour.'); await pass(60_000)
     ends(last())
-    expect(last()).toContain('Nothing is sent yet.')
+    expect(last()).toContain("That isn't done yet.")
     expect(devices.sends).toEqual([])
   })
   it('while that is still being said, and before the Pro is set so, it holds already', async () => {
@@ -367,12 +367,35 @@ describe('with somebody there, nothing but what became of their word and the qui
     mind = () => PRIVATE
     expect(await say('What did Mail find in that letter?')).not.toContain('payment')
   })
+  describe.each(['Never mind. I have a client here.', 'Cancel that, and be quiet for an hour.'])('"%s", with an order of theirs still on its way', (words) => {
+    const held = async (more: object = {}): Promise<void> => {
+      devices.taking = async () => ({ ok: true, held: true, id: 'h1', ...more })
+      talk.line({ touch: 'talk' }); await say('Tell Docs to add the logo.')
+      expect(devices.sends).toHaveLength(1)
+    }
+    it('takes it back where a question of its agent holds it', async () => {
+      reader.write(agents[1]!, 'agent', 'May I read the folder?', { state: 'asking' }); await held({ asks: true })
+      ends(await say(words))
+      expect(devices.dropped).toEqual(['h1'])
+      expect(last()).toContain('canceled')
+    })
+    it('or says that it is not done, where Chief would ask first', async () => {
+      await held()
+      expect(await say(words)).toBe("That isn't done yet. Quiet for an hour.")
+      expect(devices.sends).toHaveLength(1)
+    })
+  })
+  it('one that they put off is not called unsent', async () => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    expect(await say('Remind me at two. I have a client here.')).toBe('Quiet for an hour.')
+    expect(decisions.get(d!.id)!.how).toBe('later')
+  })
   it('two orders go, or that one did not is said', async () => {
     talk.line({ touch: 'talk' })
     const said = await say('Tell Docs to add the logo, and tell Shop to paint the door, and be quiet for an hour.')
     ends(said)
-    if (devices.sends.length < 2) expect(said).toContain(devices.sends.length ? 'The rest is not sent.' : 'Nothing is sent yet.')
-    else expect(said).not.toContain('sent.')
+    if (devices.sends.length < 2) expect(said).toContain(devices.sends.length ? "The rest isn't done yet." : "That isn't done yet.")
+    else expect(said).not.toContain('done yet')
   })
   it('an answer the model reads goes, with none of its own words said', async () => {
     const d = waits('Rose page border', { question: 'How wide?', options: ['One pixel', 'Two pixels'], spoken: 'How wide shall the border be?' })
@@ -457,6 +480,11 @@ describe.each([['Please stay quiet for the next hour. I have a client here.', 'e
     expect(await say(tongue === 'vi' ? 'Cái menu của Site làm tới đâu rồi?' : 'How far is Site with the menu?')).toBe(tongue === 'vi' ? 'Menu xong rồi.' : 'The menu is done.')
     if (tongue === 'en') expect(await say('Tell me how far the menu is.')).toBe('The menu is done.')
     mind = () => (tongue === 'vi' ? '<say>[calm] Mail báo bên thanh toán trừ hai lần, 480 đô.</say>' : '<say>[calm] Mail says the payment firm charged you twice, 480 dollars.</say>')
+    if (tongue === 'en') {
+      mind = () => '<say>[calm] The salary of Anna is 4,500 a month.</say>'
+      expect(await say('What is the salary of Anna?')).toMatch(/^Not out loud now\./)
+      mind = () => '<say>[calm] Mail says the payment firm charged you twice, 480 dollars.</say>'
+    }
     const said = await say(tongue === 'vi' ? 'Mail tìm được gì trong thư đó?' : 'What did Mail find in that letter?')
     expect(said).toBe(tongue === 'vi' ? 'Lúc này không nói ra được. Mở Mail để xem.' : 'Not out loud now. Open Mail to read it.')
     expect(devices.felt.join(' ')).not.toMatch(/480|charged|trừ/)
