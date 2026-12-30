@@ -236,7 +236,7 @@ describe('a look', () => {
 
   // Leave to run a command is answered on its computer: Chief tells where, asks nothing, and never says the command (part 8).
   it('opens a request to run a command by itself, said by where to answer it, never looked at, and once', async () => {
-    const leave = { state: 'asking' as const, machineName: 'MacBook', question: { id: 'p1', text: LEAVE, options: [], isLeave: true as const } }
+    const leave = { state: 'asking' as const, machineName: 'MacBook.m2m', question: { id: 'p1', text: LEAVE, options: [], isLeave: true as const } }
     const { turn, looked, made } = open(kept({ shop: [[-9, 'person', 'publish it'], [0, 'agent', 'I need to run git push --force origin main to publish this.']] }, { shop: leave }))
     await turn(0)
     await turn(1)

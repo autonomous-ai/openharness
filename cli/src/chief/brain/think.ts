@@ -23,7 +23,7 @@ import { describe, flat, has, LEFT_OUT, shown, today, tokens } from './describe.
 import { openHolds, type Holds, type Over } from './holds.js'
 import { CHECK_PROMPT, LOOK_PROMPT, LOOKS, NUMBERS, UNLIKE_PROMPT, type Answer, type Asking, type Run } from './look.js'
 import { openLookBook, type KeptLook } from './lookBook.js'
-import { handles } from './names.js'
+import { handles, yourComputer } from './names.js'
 import type { Notes } from './notes.js'
 import { freshPage, projects, sectionsOf, sectionsOn, stamp } from './page.js'
 import { openPassing } from './passing.js'
@@ -412,7 +412,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     if (leaves.has(key) || decisions.all().some((d) => d.isAtKeyboard && d.agent === agent.id && d.screen === screen)) return
     leaves.add(key)
     const tongue = theirTongue(messages.filter((m) => m.from === 'person').map((m) => m.text))
-    decisions.add({ kind: 'access', agent: agent.id, message: agent.last, question: LEAVE, options: [], facts: [], spoken: leaveSaid([nameOf(agent)], agent.machineName, tongue ?? 'en'),
+    decisions.add({ kind: 'access', agent: agent.id, message: agent.last, question: LEAVE, options: [], facts: [], spoken: leaveSaid([nameOf(agent)], yourComputer(agent, reader.agents()), tongue ?? 'en'),
       pick: -1, why: '', isAtKeyboard: true, brought: 'think' })
   }
 

@@ -356,11 +356,11 @@ export function lostSaid(who: string[], isAnswer: boolean, tongue: Tongue): stri
   const names = list([...new Set(who)], tongue === 'vi' ? 'và' : 'and')
   return tongue === 'vi' ? `[sorry] ${isAnswer ? 'Câu trả lời' : 'Lời nhắn'} cho ${names} chưa tới nơi. Gửi lại nhé?` : `[sorry] Your ${isAnswer ? 'answer' : 'word'} to ${names} did not arrive. Send it again?`
 }
-/** Leave to run a command that [who] ask on the screen of [machine]: where to answer it, and nothing asked, nor the command (part 8). */
+/** Leave to run a command that [who] ask on the screen of [machine] (as said after "On your", names.ts `yourComputer`): where to answer it, and nothing asked, nor the command (part 8). */
 export function leaveSaid(who: string[], machine: string, tongue: Tongue): string {
   const names = [...new Set(who)]
-  if (tongue === 'vi') return `Trên ${machine}, hãy xem yêu cầu chạy lệnh của ${list(names, 'và')}.`
-  return names.length > 1 ? `On your ${machine}, review the requests of ${list(names, 'and')} to run a command.` : `On your ${machine}, review ${names[0]}'s request to run a command.`
+  if (tongue === 'vi') return `Trên ${machine}, hãy xem lệnh mà ${list(names, 'và')} muốn chạy.`
+  return names.length > 1 ? `On your ${machine}, review the commands ${list(names, 'and')} want to run.` : `On your ${machine}, review ${names[0]}'s request to run a command.`
 }
 /** What else waits, with the last one before them. [question]: that one's. */
 export const onlyThisSaid = (question: string, tongue: Tongue): string => tongue === 'vi' ? `[cheerful] Hết rồi, chỉ còn việc này: ${question.replace(INSIDE, (first) => first.toLowerCase())}` : `[cheerful] Nothing else. Only this one: ${question.replace(INSIDE, (first) => first.toLowerCase())}`

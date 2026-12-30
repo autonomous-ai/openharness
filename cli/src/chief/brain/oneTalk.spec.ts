@@ -329,14 +329,14 @@ describe('Chief begins', () => {
       return decisions.add({ kind: 'access', agent: agent.id, message: n, question: LEAVE, options: [], facts: [], spoken: 'Review it.', pick: -1, why: '', isAtKeyboard: true })
     }
     const [site, docs, shop] = agents
-    leave(shop!, 'MacBook', 'p1')
+    leave(shop!, 'MacBook.m2m', 'p1')
     await pass(5_000)
-    leave(docs!, 'MacBook', 'p2')
-    leave(site!, 'Mac Studio', 'p3')
+    leave(docs!, 'MacBook.m2m', 'p2')
+    leave(site!, 'MacStudio.m2u', 'p3')
     await pass(114_000)
     expect(devices.clips).toEqual([])
     await pass(2_000)
-    expect(last()).toBe("On your MacBook, review the requests of Shop and Docs to run a command. On your Mac Studio, review Site's request to run a command.")
+    expect(last()).toBe("On your MacBook, review the commands Shop and Docs want to run. On your MacStudio, review Site's request to run a command.")
     expect(devices.clips.at(-1)).not.toHaveProperty('answers')
     await pass(5 * 60 * 60_000)
     expect(devices.clips).toHaveLength(1)

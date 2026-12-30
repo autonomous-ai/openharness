@@ -393,8 +393,10 @@ Chief to devices:
 - **Leave to run a command** is answered on that computer and never through Chief: a yes misheard in a loud room would run what
   nobody read. Its command is neither kept nor said; Listen keeps "It waits for leave to run a command." (`listen/computer.ts`,
   also for one only its screen shows). Think opens its row by code, with no look and no model's words, and with nothing to choose
-  (`isAtKeyboard`): "On your MacBook, review Shop's request to run a command." It is told once, two minutes after it came, with
-  those of the same moment in one sentence for each computer, and never brought again by the hour; a yes to it goes nowhere
+  (`isAtKeyboard`): "On your MacBook, review Shop's request to run a command.", and for several of one computer "On your
+  MacBook, review the commands Shop and Docs want to run." The computer is said by the part of its name before a dot where no
+  other of theirs has it (`brain/names.ts` yourComputer). It is told once, two minutes after it came, with those of the same
+  moment in one sentence for each computer, and never brought again by the hour; a yes to it goes nowhere
   (`cable/chiefSend.ts`). Its row goes as that question leaves the screen, also where the next one stands there within the same
   second, and only a row of its own kind goes with it.
 - **How a decision sounds** (`brain/sound.ts`), in five seconds: at most 110 letters and 20 words, who or what, the one thing

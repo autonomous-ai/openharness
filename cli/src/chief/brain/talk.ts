@@ -25,7 +25,7 @@ import { handsTo } from './hands.js'
 import { asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, type Tongue, tongueOf, usualTongue, wantsMore, wantsQuiet } from './heard.js'
 import { bareWords, callsChief, callsEm } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
-import { EXACT, handles, mentioned, NAMED, named, namedIn } from './names.js'
+import { EXACT, handles, mentioned, NAMED, named, namedIn, yourComputer } from './names.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
 import { isBusy, isNear, newsAndSaid, openingSaid, openOpening, restMs, wantsIt } from './opening.js'
 import { wantsTopic } from './picking.js'
@@ -612,7 +612,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const leavesSaid = (ids: string[]): string => {
     const where = new Map<string, string[]>()
     for (const id of ids) {
-      const d = talk.decisions.get(id)!, machine = talk.reader.agent(d.agent)?.machineName ?? d.machine
+      const d = talk.decisions.get(id)!, agent = talk.reader.agent(d.agent), machine = agent ? yourComputer(agent, talk.reader.agents()) : 'another computer'
       where.set(machine, [...where.get(machine) ?? [], nameOf(d.agent)])
     }
     return [...where].map(([machine, who]) => leaveSaid(who, machine, talk.tongue)).join(' ')
