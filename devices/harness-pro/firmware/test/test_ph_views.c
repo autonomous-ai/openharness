@@ -248,6 +248,11 @@ static bool key_at(const pod_hit_t *h, pod_key_t *k, int *run)
     }
     return false;
 }
+static bool inside(const pod_hit_t *h, const ht_run_t *r)
+{
+    const int x = r->x + r->w / 2, y = r->y + r->pro_height / 2;
+    return x >= h->x && x < h->x + h->w && y >= h->y && y < h->y + h->h;
+}
 static const pod_hit_t *hit_of(const char *id)
 {
     for (int i = 0; i < F.hit_count; i++) if (F.hits[i].action == POD_A_FOLLOW && !strcmp(F.hits[i].id, id)) return &F.hits[i];
@@ -387,6 +392,65 @@ static void green_is_what_is_new(void)
             CHECK(r <= g + 30 || b > g);
         }
     }
+}
+
+// How far a point of a key's cap lies from the middle of its rounded corners, squared: 30 * 30 at the edge, all round.
+static int out_of(int x, int y, int cx, int cy)
+{
+    const int far_x = abs(2 * x + 1 - 2 * cx) / 2 - (POD_KEY_W / 2 - 30), far_y = abs(2 * y + 1 - 2 * cy) / 2 - ((POD_KEY_H - POD_KEY_DEEP) / 2 - 30);
+    const int dx = far_x > 0 ? far_x : 0, dy = far_y > 0 ? far_y : 0;
+    return dx * dx + dy * dy;
+}
+
+// The key they are on is the light's alone: no name on it and no figure. The ring stands in its middle, as large as the key is, is never cut however loud they are, and leaves the key's own
+// rim as it is. When it is over both are back.
+static void the_light_has_its_key_to_itself(void)
+{
+    static uint16_t px[POD_W * POD_W], bare[POD_W * POD_W];
+    fresh();
+    N.screen = POD_LIVE;
+    people(9);
+    C->ready = C->lines = true;
+    render(NOW);
+    const pod_hit_t at = *hit_of("a4");
+    int words = 0, most = 0;
+    for (int i = 0; i < S.count; i++) words += S.runs[i].pro_kind == K_TEXT && inside(&at, &S.runs[i]);
+    CHECK(words > 0);
+    C->talk = C->recording = true;
+    snprintf(C->line, sizeof C->line, "a4");
+    const int cap = at.y + 10 + POD_KEY_LINE, high = POD_KEY_H - POD_KEY_DEEP, cx = at.x + at.w / 2, cy = cap + high / 2;
+    for (int loud = 0; loud <= 100; loud += 50) {
+        F.mic_level = loud;
+        for (uint32_t t = 0; t < 3000; t += 100) {
+            render(NOW + t);
+            ph_light_paint();
+            for (int i = 0; i < S.count; i++) CHECK(S.runs[i].pro_kind != K_TEXT || !inside(&at, &S.runs[i]));
+            ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, px);
+            int left = POD_W, right = 0, top = POD_W, bottom = 0;
+            for (int y = cap; y < cap + high; y++) for (int x = cx - POD_KEY_W / 2; x < cx + POD_KEY_W / 2; x++) {
+                const int g = (px[y * POD_W + x] >> 5 & 63) * 255 / 63, b = (px[y * POD_W + x] & 31) * 255 / 31;
+                if (out_of(x, y, cx, cy) > 26 * 26 || g + b < 200) continue;
+                if (x < left) left = x;
+                if (x > right) right = x;
+                if (y < top) top = y;
+                if (y > bottom) bottom = y;
+            }
+            if (t < 600) continue;   // it swells
+            CHECK(right - left >= 120 && bottom - top >= 120 && abs(left + right - 2 * cx) <= 24 && abs(top + bottom - 2 * cy) <= 24);
+            CHECK(top > cap + 4 && bottom < cap + high - 6);   // a line of it in the first row of its picture, or in the last, would be one that is cut
+            if (bottom - top > most) most = bottom - top;
+        }
+    }
+    CHECK(most > 145);
+    // Its rim: what is drawn there without the light, and with it.
+    for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == POD_ROUND) S.runs[i].w = 0;
+    ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, bare);
+    for (int y = at.y; y < at.y + at.h; y++) for (int x = at.x; x < at.x + at.w; x++) if (out_of(x, y, cx, cy) > 27 * 27) CHECK(px[y * POD_W + x] == bare[y * POD_W + x]);
+    C->talk = C->recording = false;
+    render(NOW + 9000);
+    int back = 0;
+    for (int i = 0; i < S.count; i++) back += S.runs[i].pro_kind == K_TEXT && inside(&at, &S.runs[i]);
+    CHECK(back == words);
 }
 
 // All green keys blink together: twice in two seconds, never quite dark, and ph_blink_ms tells when the next picture of it is due.
@@ -636,6 +700,7 @@ int main(void)
     live_names_run_to_the_edge();
     a_long_name_has_two_rows();
     green_is_what_is_new();
+    the_light_has_its_key_to_itself();
     they_blink_together();
     a_key_goes_in_and_comes_up();
     what_changed_is_drawn_anew();

@@ -33,7 +33,8 @@ Nine keys on a dark board, three by three, as on a switchboard; more agents are 
 - **Black**: nothing for them. **Green**, lit from behind: it answers their call, or waits for their decision. Green keys blink twice every two seconds, all at once, and are never quite dark.
   Nothing else on LIVE has a colour, and nothing is amber.
 - **The figure** works or stands still, as its agent does. It sets to work as soon as the agent has their words. An engine without a figure has its mark, which nods as it works.
-- **The key they are on** stays in, and has the ring of light alone, as large as it takes, for as long as somebody talks there, they or the agent. Then the figure is back.
+- **The key they are on** stays in, and is the light's alone: the ring in its middle, as large as the key is, with no name and no figure, for as long as somebody talks there, they or the
+  agent. Then both are back (the owner, 2026-12-30: "Let's just remove the name and give the light the full cell.").
 - A key goes in under a finger at once, and comes up in a tenth of a second. A finger that goes on, to stroke or to swipe, lets it up and has pressed nothing.
 - A long name has two rows and ends with the key, without dots.
 - An agent whose computer is away has no key. While the Pro itself has no computer all of them are dim and still.

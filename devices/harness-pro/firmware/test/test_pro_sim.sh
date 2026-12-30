@@ -2199,7 +2199,7 @@ def tiles():
 
 def ring(size): return any(r["w"] == size and r["h"] == size for r in sim.screen()["runs"])   # the light in a closer look
 def talks_on(k):   # its key is in, and has the light alone, for as long as somebody talks there
-    return button(k)["look"] == "glass" and button(k)["in"] >= 9 and not button(k)["figure"] and any(r["w"] == 148 and r["h"] == 136 for r in sim.screen()["runs"])
+    return button(k)["look"] == "glass" and button(k)["in"] >= 9 and not button(k)["figure"] and any(r["w"] == 184 and r["h"] == 168 for r in sim.screen()["runs"])
 def greens(): return {k for k, b in sim.screen()["keys"].items() if b["look"] == "green"}
 
 
@@ -2234,7 +2234,8 @@ for i, key in enumerate(["w9", "w4"]):
     check(sent("voice.begin")[-1]["agentId"] == key and keys() == order and talks_on(key), "a tap opens the microphone for that agent, in place")
     before = crop(h)
     check(sum(b > r + 45 and b > 150 for r, g, b in before) > 3000, "the tile is the bright light")   # a blue pet alone has half of that
-    check("migration 03" in texts(sim.screen()) and not {"Cancel", "Listening", "×", "↑"} & set(texts(sim.screen())), "its name stays, with no button")
+    rows = [w for w in texts(sim.screen()) if w.startswith("migration")]   # the second row of each name
+    check(len(rows) == 8 and not {"Cancel", "Listening", "×", "↑"} & set(texts(sim.screen())), f"the light has the key to itself, with no name and no button: {texts(sim.screen())}")
     capture("21-note")
     sound(base + 210, base + 900, 2700)
     check(sum(a != b for a, b in zip(before, crop(h))) > 800, "the ring moves with the voice")

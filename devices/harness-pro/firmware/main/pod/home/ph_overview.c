@@ -179,9 +179,11 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
         const pod_key_look_t look = talks ? POD_KEY_GLASS : green ? POD_KEY_GREEN : POD_KEY_BLACK;
         const int x = LEFT + ACROSS * ((i - first) % POD_LIVE_COLS), y = POD_LIVE_TOP - partial + POD_LIVE_STEP * ((i - first) / POD_LIVE_COLS), cx = x + ACROSS / 2;
         const int cap = y + 10 + pod_key(s, cx - POD_KEY_W / 2, y + 10, look, lamp(now_ms), key_in(f, a->id, talks, now_ms));   // its top edge
-        if (talks) ph_agent_light(f, m, cx, cap + 71, true, now_ms);   // the ring alone, for as long as somebody talks there; then the figure is back
-        else pod_key_figure(s, cx, cap + 64, a->engine, works, look, m->linked ? 255 : 96, now_ms);
-        print(s, a->name, cx, cap + (talks ? 151 : 142), m->linked ? INK : GONE_INK, green);
+        if (talks) ph_agent_light(f, m, cx, cap + (POD_KEY_H - POD_KEY_DEEP) / 2, true, now_ms);   // the ring has the key to itself for as long as somebody talks there
+        else {
+            pod_key_figure(s, cx, cap + 64, a->engine, works, look, m->linked ? 255 : 96, now_ms);
+            print(s, a->name, cx, cap + 142, m->linked ? INK : GONE_INK, green);
+        }
         f->blinks |= green;
         f->works |= works && !talks;
         if (!partial) pod_hit_add_id(f, x, y, ACROSS, POD_LIVE_STEP, POD_A_FOLLOW, (int)(a - m->agents), a->id);

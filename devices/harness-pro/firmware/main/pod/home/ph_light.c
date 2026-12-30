@@ -4,10 +4,11 @@
 #include <math.h>
 #include <string.h>
 #include "pod/home/ph.h"
+#include "pod/pod_draw.h"
 #include "pod/pod_mem.h"
 #include "pro_canvas.h"
 
-enum { LARGE=400, TILE=148, CUT=6, NIGHT=0x03060B };   // CUT: dark rows above and below the ring on a key, which has no room for them
+enum { LARGE=400, TILE=184, CUT=8, NIGHT=0x03060B };   // CUT: rows above and below the ring on a key, which has no room for them
 enum { THEMES = PH_OFF + 1, STATES = PH_LIGHT_SPEAK + 1 };
 // A texture row runs from 0.5 to 1.5 radii. Each word of the polar map stores an angle in its high byte, of 256 in this half of
 // the picture, and the distance in its low byte. Outside its row's two spans, left and right of the hole, the picture is dark.
@@ -67,7 +68,8 @@ static void light(ht_scene_t *s, int x, int y, int side, int theme, uint32_t now
     ring->revision=revision;
     const int cut = side==TILE ? CUT : 0;
     const ht_pro_bitmap_t image = { frame+cut*side, NULL, side, side-2*cut, revision, NULL };
-    ht_pro_image(s,x-side/2,y-side/2+cut,&image);
+    if (side==TILE) pod_round(s,x-side/2,y-side/2+cut,&image,25);   // within the rim of the key, all round
+    else ht_pro_image(s,x-side/2,y-side/2,&image);
 }
 
 void ph_light(ht_scene_t *s, uint32_t now, ph_colour_t rest, ph_motion_t motion, int energy, int open)
