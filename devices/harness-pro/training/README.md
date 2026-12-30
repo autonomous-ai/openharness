@@ -30,17 +30,20 @@ One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asi
    untrained model with the same. Beside them stands what needs no model: what the agent proposes, always the first, the most
    common.
 4. Training is used where it had more of those calls right than recalling, and more than each of the others. What is used is
-   then trained the same way once more, on all their calls: the newest say most of what they are like now.
+   then trained the same way once more, on all their calls: the newest say most of what they are like now. The one that was judged stays
+   beside it, in its folder (`adapter/judged`), where there is a bar (5).
 5. It finds from how sure on Chief may decide alone, on those of the held-out calls that it could ever take: its answer is what
    the agent proposes, nothing in it is final, and the reading of it is sure (`read` 0.95 or more). From the surest down, as
    far as nine in ten holds: by the lower end of where the true share lies, nine times in ten it is no less. All of 15 right is the
-   least that says so; else there is no such bar. Where they went a way of their own its answer is a wrong one.
+   least that says so; else there is no such bar. Where they went a way of their own its answer is a wrong one. The bar holds for the
+   model that it was found with, so that one says how sure: on 507 calls that none had seen, 56 pairs of two models each, another model
+   took from 0 to 75 in 100 by it, 83 in 100 of them right, and its own 21 in 100, 88 right, 84 in the worst pair (2026-12-31).
 6. It prints one line, "recalled 20, trained 26 of the same 40 calls (6 to 0, p 0.03): trained is used", and writes its
    numbers to `runs.jsonl`, also how it did on the held-out calls that they made after they heard Chief's pick (`seen`),
    and on those where they went against what the agent proposed (`against`), all of calls with an option; and how many of those that
    judged the bar were in a way of their own (`own`). None of their words are in either. The same decisions again are "nothing new".
 
-One night at a time on a card, two hours and a minute more for every 40 calls, eight hours at most, one adapter a person. First comes who never
+One night at a time on a card, two hours and a minute more for every 40 calls, eight hours at most, one adapter a person, or two with a bar, 160 MB each. First comes who never
 had one, then whose last one is longest ago: nobody has more of the cards than others, however often they send. One that is cut off by a restart is begun again, once.
 
 ## When Chief asks
@@ -53,7 +56,9 @@ The calls are gone from there once it has learned. It listens to nobody: it asks
 own, and knows a person by an id alone ([how, and how there can be more of
 them](../docs/decision-model.md#where-it-learns-any-number-of-gpu-servers)). A question is asked once for each order of its
 options, all at once, and answered in 0.3 s (a 4090 at the other end of the tunnel). The first after a new adapter takes
-longer than the 5 s Chief gives it, and recalling's pick stands for that one. What waited 5 s for the card is read for nobody. Nothing asked is kept or logged. Asked so, by
+longer than the 5 s Chief gives it, and recalling's pick stands for that one. What waited 5 s for the card is read for nobody. Nothing asked is kept or logged. Where the night has a bar the same
+question goes to the one that was judged too, and the answer is `{"letters": …, "judged": …, "alone": 0.853}`: Chief may decide alone where both pick the same and the
+judged one is as sure as the bar. Without a bar, or without that model, it is `{"letters": …, "alone": null}`. Five orders took 140 ms, and twice that for both. Asked so, by
 Chief's own code (`cli/src/chief/decide/own.ts`), it chose as in the test before on 177 of 178 calls: all but that first one,
 which a start now asks itself. One question at a time for each person, 26 orders at most, 12,000 letters in one and 60,000 in all.
 
@@ -171,24 +176,23 @@ On the 507 two runs of the same training differ by up to 4. By that measure none
 ### What they answered in a way of their own
 
 Of the 6,493 answers of theirs that settle something 2,439 took an option. The others were left out of all that is above, and a model that never sees them believes
-that people always take one of the options. Learned from and asked with `OWN_WAY` behind the options (2026-12-31), on calls that neither had seen:
+that people always take one of the options. Learned from and asked with `OWN_WAY` behind the options (2026-12-31), two models, 1,607 calls that neither had seen:
 
-| | Learned from calls with an option | From those in a way of their own as well |
+| | 780 calls | 827 calls |
 |---|---|---|
-| Of the tenth of all calls it was surest of, their call | 62 in 100 | **90 in 100** |
-| Of the calls with an option, trained | 402 of 507 | 404 of 507 |
-| Of the calls with an option, with the 16 nearest | 385 of 503 | 391 of 503 |
+| Which option, where they took one | 397 of 507 | 403 of 500 |
+| What the agent had proposed, and they went along with in their own words | 88 of 93 | 108 of 115 |
+| Of the tenth of all calls it was surest of, right | **0.91** | **0.88** |
+| The same with a model that knows of options alone | 0.76 | 0.84 |
+| Of the surest fifth, right | 0.83 | 0.84 |
+| The tenth and the fifth, read again by hand | 0.92 and 0.84 | 0.89 and 0.86 |
 
-The bar for Auto, tried on random halves of 1,446 held calls, those in a way of their own among them (500 rounds): how many of the calls that Auto then takes
-from the other half are theirs. "Nine in ten right" was the rule until then, over 50 at least.
+Of all calls a way of their own counts as a miss. The bar, found on one half and counted on the other, 600 times: Auto takes 9 in 100 of all calls, 89 in 100 of
+those are right, and 94 of those that were read surely; there was no bar in 2 of 100. With fewer calls to judge it there is none more often: somebody new has Auto
+later.
 
-| Calls that judged it | 480 | 240 | 120 |
-|---|---|---|---|
-| As deep as nine in ten were right | 0.879 | 0.832 | 0.775 |
-| As deep as the lower end is nine in ten | **0.927** | 0.906 | 0.867 |
-| Rounds in which that finds no bar | 4 in 100 | 52 in 100 | 81 in 100 |
-
-With 480 it takes 11 in 100 of all calls. So somebody new has Auto later, and then it holds.
+What they want in place of the options is not guessed: their own words were right in 11 of 136, and options written by a model that knows their past calls held what
+they wanted in 39 of 168, those of one that knows nothing of them in 36.
 
 `made_up.py --elsewhere` writes the decisions of somebody who never takes an option with one kind of thing.
 

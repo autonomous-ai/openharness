@@ -37,9 +37,11 @@ WorkingDirectory=$PWD
 ExecStart=$PWD/home/venv/bin/python serve.py $name
 Restart=always
 RestartSec=10
-# A night that takes all the memory ends alone, and nothing here writes anywhere but in this folder.
+# A night that takes all the memory ends alone, and nothing here writes anywhere but in this folder:
+# strict leaves /root and /home open, which are ProtectHome's.
 OOMPolicy=continue
 ProtectSystem=strict
+ProtectHome=read-only
 ReadWritePaths=$PWD
 PrivateTmp=yes
 NoNewPrivileges=yes

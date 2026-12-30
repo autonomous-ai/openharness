@@ -5,7 +5,8 @@ surely, it had 90% in the first week and 83% after two (2026-12-30).
 
     nightly.py people/kim --zone Asia/Tokyo < decisions.jsonl      as serve.py does it, once they are sent
 
-The folder is that person's alone. It keeps `adapter`, the newest that is used, and `runs.jsonl`, a line for each run. The
+The folder is that person's alone. It keeps `adapter`, the newest that is used, in it `judged`, the one that was judged, where Chief
+may decide by it, and `runs.jsonl`, a line for each run. The
 decisions come in by standard input: the run works on its own copy, which is gone when it ends, however it ends. It prints
 one line, with none of their words.
 """
@@ -36,6 +37,8 @@ MINUTES, CALLS_A_MINUTE, MOST_MINUTES = 120, 40, 480
 # more of 400 right than recalling 19 times in 20, and of 200 nine times in ten. A thousand judge it well enough: the older ones teach it.
 HELD, MOST_HELD = 0.4, 1000
 FREE_GB = 5
+# What the one that was judged is called, in the folder of the one that is used.
+JUDGED = "judged"
 
 
 class Stopped(Exception):
@@ -169,9 +172,13 @@ def learn(folder, zone, base, run, knew, begins):
     if is_used:
         # The one that was judged has not seen the newest calls, which say most of what they are like now.
         run("train.py", decisions, "--zone", zone, *options, "--out", whole, "--all", work=work)
+        if told["alone"][str(new)]:
+            # The bar holds for the model that it was found with: how sure one is of the same question differs from one training to the next. On 507 calls of one
+            # person another model took from 0 to 75 in 100 by it, 83 in 100 of them right, and its own 21, 88 right (2026-12-31). So that one says whether Chief
+            # may decide alone, and lies in the other's folder: one step puts both in place.
+            new.rename(whole / JUDGED)
         use(whole, folder)
     compared = f"{RECALLED} {right[RECALLED]}, trained {right['trained']} of the same {len(judged)} calls ({beside(marks['trained'], marks[RECALLED])})"
-    # Where on Chief may decide alone was found with the one that was judged, and holds for the one that is used.
     return {**did, "did": compared, "right": right, "seen": {"of": len(saw), "right": saw.count("1")}, "against": {"of": len(against), "right": against.count("1")}, "own": own, "alone": told["alone"][str(new)] if is_used else None, "used": "trained" if is_used else RECALLED}
 
 

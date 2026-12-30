@@ -72,6 +72,8 @@ class Serving(unittest.TestCase):
         used = "recalled" if "worse" in lines else "trained"
         name = f"adapter-{len(self.nights)}"
         (folder / name).mkdir()
+        if used == "trained":
+            (folder / name / serve.JUDGED).mkdir()
         link = folder / "link"
         link.symlink_to(name)
         link.replace(folder / "adapter")
@@ -81,18 +83,23 @@ class Serving(unittest.TestCase):
         return f"{folder.name} is done"
 
     def read(self, adapter, asked):
-        self.reads.append((adapter.parent.name, len(asked)))
+        # Of the one that was judged the folder is one deeper.
+        person = next(name for name in map(lambda folder: folder.name, adapter.parents) if len(name) == 32 or name == "kim")
+        self.reads.append((person + ("-judged" if adapter.name == serve.JUDGED else ""), len(asked)))
         if "break" in asked[0][-1]["content"]:
             raise RuntimeError(asked[0][-1]["content"])
         # Kim's says B, everybody else's A.
-        first = 1 if adapter.parent.name == KIM else 0
+        first = 1 if person == KIM else 0
+        # The one that was judged is less sure, by which it is told from the other.
+        if adapter.name == serve.JUDGED:
+            return [[-0.5 if place == first else -2.0 - place for place in range(26)] for _ in asked]
         return [[-0.1 if place == first else -3.0 - place for place in range(26)] for _ in asked]
 
-    def person(self, person, used="trained"):
+    def person(self, person, used="trained", alone=None, judged=False):
         folder = self.people / person
-        (folder / "adapter-0").mkdir(parents=True)
+        (folder / "adapter-0" / (serve.JUDGED if judged else "")).mkdir(parents=True)
         (folder / "adapter").symlink_to("adapter-0")
-        (folder / "runs.jsonl").write_text(json.dumps({"used": used, **({"answered": 300} if used == "trained" else {})}) + "\n")
+        (folder / "runs.jsonl").write_text(json.dumps({"used": used, **({"answered": 300} if used == "trained" else {}), **({"held": 80, "right": {"trained": 66, RECALLED: 60}, "alone": {"sure": alone}} if alone else {})}) + "\n")
         return folder
 
     def ask(self, person, what, body=None, id=None):
@@ -523,14 +530,46 @@ class Asked(Serving):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.pick(KIM), (503, {"error": "not now"}))
 
+    def test_the_one_that_was_judged_says_how_sure_beside_the_one_in_use(self):
+        self.person(KIM, alone=0.7, judged=True), self.person(LEE, alone=0.6, judged=True)
+        for person, first in ((KIM, 1), (LEE, 0)):
+            self.reads.clear()
+            status, said = self.pick(person, ASKED, ASKED)
+            self.assertEqual((status, {*said}, said["alone"]), (200, {"letters", "judged", "alone"}, 0.7 if person == KIM else 0.6))
+            self.assertEqual(([one[first] for one in said["letters"]], [one[first] for one in said["judged"]]), ([-0.1] * 2, [-0.5] * 2))
+            self.assertEqual({len(one) for one in said["judged"]}, {26})
+            self.assertEqual(self.reads, [(person, 2), (f"{person}-judged", 2)])
+
+    def test_there_is_never_a_bar_without_the_model_it_was_found_with(self):
+        """Nor is the one that was judged asked where there is no bar."""
+        self.person(KIM, alone=0.7), self.person(LEE, judged=True)
+        for person in (KIM, LEE):
+            status, said = self.pick(person)
+            self.assertEqual((status, {*said}, said["alone"]), (200, {"letters", "alone"}, None))
+        self.assertEqual(self.reads, [(KIM, 1), (LEE, 1)])
+
+    def test_what_is_no_number_of_the_one_that_was_judged_is_no_answer(self):
+        self.person(KIM, alone=0.7, judged=True)
+        read = self.desk.reader.read
+        self.desk.reader.read = lambda adapter, asked: [[float("nan")] * 26 for _ in asked] if adapter.name == serve.JUDGED else read(adapter, asked)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.pick(KIM), (503, {"error": "not now"}))
+
+    def test_after_a_night_both_are_asked_once_before_chief_does(self):
+        self.teach(KIM)
+        self.learned(KIM)
+        self.until(lambda: len(self.reads) == 2)
+        self.assertEqual(self.reads, [(f"{KIM}-judged", 1), (KIM, 1)])
+
     def test_the_bar_is_of_the_night_that_made_the_model_that_answers(self):
-        folder = self.person(KIM)
+        folder = self.person(KIM, judged=True)
         (folder / "runs.jsonl").write_text(json.dumps({"used": "trained", "held": 80, "right": {"trained": 66, RECALLED: 60}, "alone": {"sure": 0.7}}) + "\n")
         read = self.desk.reader.read
 
         def slowly(adapter, asked):
-            with open(folder / "runs.jsonl", "a") as runs:
-                runs.write(json.dumps({"used": "trained", "held": 80, "right": {"trained": 66, RECALLED: 60}, "alone": {"sure": 0.5}}) + "\n")
+            if adapter.name != serve.JUDGED:
+                with open(folder / "runs.jsonl", "a") as runs:
+                    runs.write(json.dumps({"used": "trained", "held": 80, "right": {"trained": 66, RECALLED: 60}, "alone": {"sure": 0.5}}) + "\n")
             return read(adapter, asked)
 
         self.desk.reader.read = slowly
@@ -701,6 +740,8 @@ class Asked(Serving):
         self.person("kim")
         (self.people / "serve.log").touch()
         self.assertEqual([adapter.parent.name for adapter in serve.People(self.people).adapters()], [LEE, KIM])
+        (self.people / LEE / "adapter-0" / serve.JUDGED).mkdir()
+        self.assertEqual([serve.name_of(adapter) for adapter in serve.People(self.people).adapters()], [f"{LEE}-judged", LEE, KIM])
 
     def test_what_fails_is_said_without_what_was_asked(self):
         self.person(KIM)
@@ -774,8 +815,8 @@ class OnTheCard(unittest.TestCase):
             raise ValueError("header too large")
         yield
 
-    def adapter(self, person, n=0, weights="whole"):
-        adapter = self.root / person / f"adapter-{n}"
+    def adapter(self, person, n=0, weights="whole", judged=False):
+        adapter = self.root / person / f"adapter-{n}" / (serve.JUDGED if judged else "")
         adapter.mkdir(parents=True)
         (adapter / "trained.json").write_text('{"base": "b"}')
         (adapter / "adapter_model.safetensors").write_text(weights)
@@ -796,6 +837,14 @@ class OnTheCard(unittest.TestCase):
                 self.read(new, [ASKED])
             self.loaded[0].is_full = False
             self.assertEqual(self.read(new, [ASKED]), new)
+
+    def test_a_new_nights_two_take_the_place_of_the_old_two(self):
+        lee = self.adapter("lee")
+        self.read(lee, [ASKED])
+        for n in range(3):
+            for one in (self.adapter("kim", n), self.adapter("kim", n, judged=True)):
+                self.assertEqual(self.read(one, [ASKED]), one)
+            self.assertEqual(self.loaded[-1].peft_config, {"lee": lee, "kim": self.root / "kim" / f"adapter-{n}", "kim-judged": self.root / "kim" / f"adapter-{n}" / serve.JUDGED})
 
     def test_those_that_were_asked_for_last_stay_on_it(self):
         with mock.patch.object(serve, "ON_THE_CARD", 2):
