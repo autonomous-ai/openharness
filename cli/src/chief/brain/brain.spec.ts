@@ -170,7 +170,8 @@ describe('how Chief goes about them, and what it would choose', () => {
     brain.line({ mode: 'advice' })
     await there((book) => { book.write('decisions', { ...decision(reader.add('Docs')), id: 'd2-bbb', options: ['Close it', 'Leave it'] }) }, other)
     expect(devices.rows.at(-1)!.find((row) => row.id === 'd2-bbb')).not.toHaveProperty('pick')
-    await pass(60_000)
+    // At once, and not as the list is looked at again.
+    await pass(20_100)
     expect(devices.rows.at(-1)!.find((row) => row.id === 'd2-bbb')).toMatchObject({ pick: 'Close it' })
   })
 })

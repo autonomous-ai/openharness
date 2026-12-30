@@ -13,6 +13,7 @@ import { isUrgent, rowsOf } from './list.js'
 import { asking } from './look.js'
 import { handles } from './names.js'
 import { openNotes } from './notes.js'
+import { pickedIn } from '../decide/advice.js'
 import { openAuto, type Auto } from '../decide/auto.js'
 import { openMode } from '../decide/mode.js'
 import { openPast, type Past } from '../decide/past.js'
@@ -157,10 +158,14 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     ended: () => auto?.look(),
   })
   talk.meets()
-  let shown: string | undefined
+  let shown: string | undefined, picking: NodeJS.Timeout | undefined
   /** Sent again when a row came, went or moved, or Chief's choice for one or the mode is another; and with why each stands there, for whoever watches. */
   show = () => {
-    const mode = modes.get(), all = rowsOf(decisions.open(), reader, Date.now(), mode), rows = all.map(({ why: _, ...row }) => ({ ...row, options: decisions.get(row.id)?.options.map(bareOption) })), now = `${mode} ${JSON.stringify(rows)}`
+    const mode = modes.get(), open = decisions.open(), all = rowsOf(open, reader, Date.now(), mode), rows = all.map(({ why: _, ...row }) => ({ ...row, options: decisions.get(row.id)?.options.map(bareOption) })), now = `${mode} ${JSON.stringify(rows)}`
+    // The look's pick is Chief's after a while, with nobody writing anything.
+    const soon = Math.min(...open.map((d) => pickedIn(d, Date.now())).filter((ms) => ms > 0))
+    clearTimeout(picking)
+    if (Number.isFinite(soon) && !isOver) picking = setTimeout(show, soon)
     if (now === shown) return
     shown = now
     void devices.list(rows, mode)
@@ -202,6 +207,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       thinks(false)
       giveWay(false)
       clearInterval(looking)
+      clearTimeout(picking)
       untold()
       reach.close()
       await auto!.close()

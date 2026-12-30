@@ -260,8 +260,11 @@ const LEADS_IT = '(?:(?:um|oh|well|hmm?|yes|yeah|yep|ok|okay|right|sure|alright|
 const WITH_IT = whole(`${LEADS_IT}(?:me too|same(?: here)?|(?:i )?agree(?:d)? with (?:you|that|it)|good (?:call|thinking|point|one)|fair (?:enough|point)|so (?:would|do) i|(?:i m|i am) with you(?: (?:on|there)(?: that| this)?)?|my thoughts? exactly|exactly (?:my thoughts?|what i (?:think|thought|d do|would do|d say))|(?:that s |that is )?what i(?: d| would)? (?:think|thought|do|say|said)|i(?: d| would)? (?:think|say|do) (?:so|the same|that) too|(?:anh|em|chị|tôi|mình|tui) cũng (?:nghĩ|thấy|định|tính|muốn) (?:vậy|thế|như vậy|như thế)|(?:(?:cứ|vậy|thì) )*(?:nghe|theo|làm theo) (?:ý )?(?:em|chief)|cứ (?:vậy|thế|như vậy|như thế)(?: mà làm)?)(?: (?:then|there|totally|completely|đi|nhé|nha|luôn))*`)
 const AGAINST_IT = whole(`${LEADS_IT}(?:i (?:really )?(?:disagree|don t agree|do not agree|wouldn t|would not|see it differently)(?: with (?:you|that|it))?|i don t see it that way|you re wrong|that s wrong|(?:anh|em|chị|tôi|mình|tui) (?:không|chẳng) (?:đồng ý|nghĩ vậy|nghĩ thế|thấy vậy)|(?:anh|em|chị|tôi|mình|tui) (?:nghĩ|thấy) khác)(?: (?:there|really|at all|đâu))*`)
 const IF_YOU_SAY = whole(`${LEADS_IT}(?:if (?:you|that s what you) (?:say|think|insist)(?: so)?|if you(?: re| are) sure|em chắc thì (?:được|ok|làm đi)|nếu em (?:thấy vậy|nói vậy|chắc))(?: (?:then|đi))*`)
+/** A yes with any of these in it may be to the thing itself, whatever is said before it: "Good, do it.", "approved", "let's go" had sent the "leave it" that Chief
+ *  would have done (chief-check, 2026-12-30). */
+const DOING = has('do|does|done|go|goes|going|proceed|approve|approved|ship|run|start|move|make|get|take|let s|let us|now|làm|duyệt|triển|triển khai|tiến hành|chạy|luôn|liền|ngay|tiến')
 /** "Do that." is to what Chief would do, and "do it" to what the question is about. */
-const THAT_WAY = /(?:^| )(?:that|so|vậy|thế|như vậy|như thế|cái đó)(?= |$)/u
+const THAT_WAY = /(?:^| )(?:that|do so|(?:as|what|like) you|your|yours|theo (?:ý )?(?:em|chief)|(?:làm|cứ) (?:vậy|thế)|như (?:vậy|thế)|cái đó)(?= |$)|^(?:vậy|thế) (?:đi|nhé|nha)$/u
 /** Not to do it, said of the thing itself: a "no" by itself may be to Chief. */
 const NOT_IT = whole('(?:(?:um|oh|well|no|please|không|thôi) )*(?:(?:don t|do not|đừng)(?: (?:do it|open it|làm))?|(?:i d |i would |we d )?(?:rather|better) not|let s not|not yet|hold off|chưa(?: được)?)(?: (?:please|then|đi|nhé|nha))*')
 const JUST_WHEN = whole('(?:(?:yes|yeah|no|nope|right|do it|let s do it|ừ|không|thôi|làm) )*(now|today|tonight|bây giờ|hôm nay|tối nay)')
@@ -303,7 +306,7 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     const skips = no ?? (offered.orNot && offered.second !== undefined ? fitting(options, offered.second) : undefined)
     const doing = yes ?? other(skips) ?? fitting(options, offered.first, skips), isDoing = forms(words).some((form) => DOES.test(form))
     if (advice) {
-      if (isDoing && !says(THAT_WAY) && offered.orNot && doing !== undefined && doing !== advice.option) return { option: doing, sure: false }
+      if ((isDoing || DOING.test(plain(words))) && !says(THAT_WAY) && offered.orNot && doing !== undefined && doing !== advice.option) return { option: doing, sure: false }
       return { option: advice.option, sure: !advice.isCut || (offered.one && (d.yes ?? yes ?? other(no)) === advice.option) }
     }
     if (doing !== undefined && offered.orNot && !isBack && isDoing) return { option: doing, sure: true }

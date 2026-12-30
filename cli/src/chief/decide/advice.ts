@@ -24,8 +24,10 @@ type Asked = Pick<Decision, 'options' | 'spoken' | 'yes' | 'no' | 'pick' | 'why'
 /** Which option Chief would take of [d], once that is known. Undefined in `ask`, and for an idea of its own: that is what it would do. */
 export function pickOf(d: Decision, mode: Mode, now: number): number | undefined {
   if (mode === 'ask' || isIdea(d) || d.options.length < 2 || d.options[d.pick] === undefined) return undefined
-  return d.by === 'own' || d.beside !== undefined || now - Date.parse(d.t) >= PICKED_MS ? d.pick : undefined
+  return d.by === 'own' || d.beside !== undefined || pickedIn(d, now) <= 0 ? d.pick : undefined
 }
+/** So many ms until the look's pick is Chief's. */
+export const pickedIn = (d: Pick<Decision, 't'>, now: number): number => Date.parse(d.t) + PICKED_MS - now
 
 /** The option as a row shows it: its own words, cut at one. */
 export function rowPick(option: string): string {

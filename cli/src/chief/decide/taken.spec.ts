@@ -52,6 +52,16 @@ describe('what could be to the question, or to that', () => {
   it.each(['Do it.', 'Go ahead.', 'Go for it.', 'Làm đi.'])('%s is to do it, and said back where Chief would not', (words) => {
     expect([is(BETA, 0, words), is(BETA, 1, words), is(SITE, 1, words)]).toEqual(['Yes, open it', 'Yes, open it?', 'Open it on Monday'])
   })
+  // Each of these had sent the "leave it" that Chief would have done.
+  it.each(['Good, do it.', 'Nice, do it.', 'Perfect, do it.', 'So do it.', 'Lovely, go for it.', 'Awesome. Go ahead.', "Let's go.", 'Yeah, okay, go.', 'Go.', 'Okay, go.', 'Please do.', 'Tốt, làm đi.', 'Hay đó, làm đi.', 'Approve.', 'Approve it.', 'Approved.', 'Duyệt đi em.', 'Take it.', 'Yes, do it now.', 'Ok làm luôn đi.'])('%s is never what Chief would do instead', (words) => {
+    expect(is(BETA, 1, words)).not.toBe('No, keep it closed')
+    expect(is({ ...BETA, spoken: 'The lamp is mended. Hang it up today?', options: ['Hang it up today', 'Leave it for now'], yes: 0, no: 1 }, 1, words)).not.toBe('Leave it for now')
+  })
+  it('nor where neither option lets it rest', () => {
+    const lamp = { ...BETA, spoken: 'The lamp works. Use the new cable?', options: ['Use the new cable', 'Use the old one'], yes: 0, no: 1 }
+    for (const words of ['Good, do it.', 'So do it.', 'Vậy làm đi.', 'Thế thì làm đi.', "Let's go.", 'Approved.', 'Do it.']) expect([words, is(lamp, 1, words)]).toEqual([words, 'Use the new cable?'])
+    for (const words of ['Do that.', 'Do so.', 'Do as you say.', "Let's go with yours.", 'Làm vậy đi.', 'Vậy đi.', 'Cứ thế đi.']) expect([words, is(lamp, 1, words)]).toEqual([words, 'Use the old one'])
+  })
   it.each(['The other one.', 'No, the other one.', "I'd rather the other one.", 'Cái kia.'])('%s', (words) => expect([is(SITE, 1, words), is(SITE, undefined, words)]).toEqual(['Open it now?', 'undefined']))
 })
 
