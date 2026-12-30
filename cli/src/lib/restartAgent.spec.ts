@@ -323,6 +323,61 @@ describe('restartAgent', () => {
   it.each([['gone', true], ['unknown', false], [{ dead: true }, true], [{ dead: false }, false], [{ dead: false, engineExit: null }, false], [{ dead: false, engineExit: 0 }, true]] as const)(
     'a pane that says %j has an engine that ended: %s', (state, ended) => { expect(engineEnded(state)).toBe(ended) })
 
+  // tmux silent for some seconds just then: that is no word of the engine's on the conversation (#6449).
+  describe('a resume that the pane never got', () => {
+    const NOT_SENT = { ok: false, untouched: true, reason: 'tmux did not answer' }, UNSURE = { ok: false, reason: 'tmux did not say that it ran' }
+    const run = async (answers: Array<{ ok: boolean; untouched?: boolean }>, over: Overrides = {}, session: { resumeOnly?: true } = {}) => {
+      const launched: string[] = []
+      const d = deps({ buildArgv: (opts) => { launched.push(opts.resumeSessionId ?? 'fresh'); return ['claude'] }, respawn: async () => answers.shift() ?? { ok: true }, ...over })
+      return { outcome: await restartAgent({ engine: 'claude', sessionId: 's1', ...session }, false, d), launched, calls: d.calls }
+    }
+
+    it.each([['not sent', NOT_SENT], ['not known to have run, its pane still dead', UNSURE]])('is sent once more: %s', async (_name, first) => {
+      for (const session of [{}, { resumeOnly: true as const }]) {
+        const { outcome, launched, calls } = await run([first], {}, session)
+        expect(outcome).toEqual({ ok: true, processIdentity: IDENTITY, resumed: true })
+        expect(launched).toEqual(['s1', 's1'])
+        expect(calls).not.toContain('keepAbandoned')
+      }
+    })
+
+    it.each([['not sent', NOT_SENT, {}], ['not known to have run', UNSURE, { respawned: { resumed: true } }]])('fails after the second, the conversation its own: %s', async (_name, answer, told) => {
+      const { outcome, launched, calls } = await run([answer, answer])
+      expect(outcome).toEqual({ ok: false, detail: 'claude did not come back up after restart', ...told })
+      expect(launched).toEqual(['s1', 's1'])
+      expect(calls).not.toContain('keepAbandoned')
+    })
+
+    it('is not sent over an engine that may be coming up', async () => {
+      const { outcome, launched } = await run([UNSURE], { engineEnded: async () => false })
+      expect(outcome).toMatchObject({ ok: false, respawned: { resumed: true } })
+      expect(launched).toEqual(['s1'])
+    })
+
+    it('starts fresh once the second was sent and the engine refused it', async () => {
+      const seen = [null, IDENTITY]
+      const { outcome, launched, calls } = await run([NOT_SENT], { waitForProcess: async () => seen.shift()! })
+      expect(outcome).toEqual({ ok: true, processIdentity: IDENTITY, resumed: false })
+      expect(launched).toEqual(['s1', 's1', 'fresh'])
+      expect(calls.at(-1)).toBe('keepAbandoned')
+    })
+
+    it('keeps the conversation where it is the fresh start that was never sent, though the pane does not answer', async () => {
+      const ended = [true, false]
+      const { outcome, launched, calls } = await run([{ ok: true }, NOT_SENT], { waitForProcess: async () => null, engineEnded: async () => ended.shift()! })
+      expect(outcome).toEqual({ ok: false, detail: 'claude did not come back up after restart' })
+      expect(launched).toEqual(['s1', 'fresh'])
+      expect(calls).not.toContain('keepAbandoned')
+    })
+
+    it.each(['stale evidence', 'another owner'])('is not sent again on %s', async (lost) => {
+      let current = true
+      const d = deps({ respawn: async () => { current = false; return NOT_SENT } })
+      expect(await restartAgent({ engine: 'claude', sessionId: 's1' }, false, { ...d, isCurrent: () => current, ...(lost === 'stale evidence' ? { isOwned: () => true } : {}) })).toMatchObject({ ok: false })
+      expect(d.calls.filter((call) => call === 'respawn')).toHaveLength(1)
+    })
+  })
+
   it('fails outright when even the fresh fallback relaunch never comes up', async () => {
     const d = deps({ waitForProcess: async () => null })
     const outcome = await restartAgent({ engine: 'codex', sessionId: 'sess-1' }, false, d)

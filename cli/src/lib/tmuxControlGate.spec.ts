@@ -69,6 +69,14 @@ describe('the gate, by the tmux it runs on', () => {
     expect(needsControlGate(tmuxFeaturesOf(null))).toBe(false)
   })
 
+  it('keeps an attach and a pane\'s replace apart before tmux 3.8', () => {
+    for (const work of ['attach', 'replace'] as const) {
+      expect(needsControlGate(tmuxFeaturesOf({ major: 3, minor: 7 }), work)).toBe(true)
+      expect(needsControlGate(tmuxFeaturesOf({ major: 3, minor: 8 }), work)).toBe(false)
+      expect(needsControlGate(tmuxFeaturesOf(null), work)).toBe(false)
+    }
+  })
+
   it('holds nothing on a tmux that needs no gate', async () => {
     assumeTmuxVersion({ major: 3, minor: 7 })
     const held = await tmuxControlGate.enter('attach')

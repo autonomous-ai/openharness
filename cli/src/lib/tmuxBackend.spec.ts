@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFile, type ExecFileException } from 'node:child_process'
 import { HARNESSD_SET_VARIABLES, TmuxBackend, clearEnvArgs, serverVariablesToUnset, tmuxScript, tmuxWord, unsetServerEnvArgs } from './tmuxBackend.js'
+import { TmuxControlStream } from './tmuxStream.js'
 import { onPaneServer } from './paneServers.js'
 import { PANE_CHANGED } from './terminalTypes.js'
 import { forgetTmuxServer } from './tmux.js'
@@ -642,13 +643,68 @@ exit 1
   it('respawns a waiting pane with its variables on stdin too, and still hears a changed pane', async () => {
     const token = '0b4f6a8e-6d0c-4bd1-9a51-6c1a3b0f2e77'
     const tmux = scriptTmux(`printf 'refused 41:9\\n'`)
+    const drawnAgain = vi.spyOn(TmuxControlStream, 'respawned')
     const moved = await new TmuxBackend().respawn({ backend: 'tmux', paneId: '%42' }, {
       env: { ANTHROPIC_AUTH_TOKEN: 'gridkey-abc123' }, command: ['claude'], expects: { is: 'waiting', token: token },
     })
     expect(moved).toMatchObject({ state: 'failed', dispatch: 'not_started', reason: PANE_CHANGED })
+    // Its terminals draw it anew: the hold drops what was on its way to them.
+    expect(drawnAgain).toHaveBeenCalledExactlyOnceWith('%42')
+    drawnAgain.mockRestore()
     expect(tmux.calls()).toEqual(['source-file -'])
     // The if-shell's own command list is one word of the script, quoted twice over.
     expect(tmux.stdin()).toContain(tmuxWord(`'respawn-pane' '-k' '-e' 'ANTHROPIC_AUTH_TOKEN=gridkey-abc123' '-t' '%42' 'claude'`).slice(1, -1))
+  })
+
+  it('holds the pane\'s output on each control client, and lets go those that show it, on lines of their own around the respawn', async () => {
+    const tmux = scriptTmux(`printf "can't find client: client-7\\n" >&2; printf 'ran 41:9\\n'; exit 1`,
+      'tmux 3.4\\n%%42 $1\\n%%42 $2\\n%%5 $3\\n1 $1 client-7\\n0 $1 /dev/ttys004\\n1 $2 client-8\\n1 $3 client-9\\n')
+    const moved = await new TmuxBackend().respawn({ backend: 'tmux', paneId: '%42' }, { command: ['claude'], server: '41:9' })
+    // One went after the ask: its own lines fail, the respawn ran.
+    expect(moved).toEqual({ state: 'succeeded', dispatch: 'executed', server: '41:9' })
+    expect(tmux.stdin()).toBe("refresh-client -t 'client-7' -A '%42:pause'\nrefresh-client -t 'client-8' -A '%42:pause'\nrefresh-client -t 'client-9' -A '%42:pause'\n"
+      + tmuxScript(respawning('%42', '-p', '-t', '%42', 'claude'))
+      + "refresh-client -t 'client-7' -A '%42:continue'\nrefresh-client -t 'client-8' -A '%42:continue'\n")
+  })
+
+  it.each(['3.1c', '3.8', '3.8a', 'next-3.9', '4.0'])('holds nothing on tmux %s, which has no such fault', async (version) => {
+    const tmux = scriptTmux(`printf 'ran 41:9\\n'`, `tmux ${version}\\n%%42 $1\\n1 $1 client-7\\n`)
+    await new TmuxBackend().respawn({ backend: 'tmux', paneId: '%42' }, { command: ['claude'], server: '41:9' })
+    expect(tmux.stdin()).toBe(tmuxScript(respawning('%42', '-p', '-t', '%42', 'claude')))
+  })
+
+  it('says what tmux said of the respawn, not of a client that went', async () => {
+    scriptTmux(`printf "can't find client: client-7\\nrespawn pane failed: fork failed\\n" >&2; exit 1`, 'tmux 3.4\\n%%42 $1\\n1 $1 client-7\\n')
+    expect(await new TmuxBackend().respawn({ backend: 'tmux', paneId: '%42' }, { command: ['claude'], server: '41:9' }))
+      .toMatchObject({ state: 'unknown', reason: 'tmux could not respawn the pane: respawn pane failed: fork failed' })
+  })
+
+  it('replaces it all the same when tmux did not say who shows the pane', async () => {
+    const tmux = scriptTmux(`printf 'ran 41:9\\n'`, `'; echo 'lost server' >&2; exit 1; printf '`)
+    for (const version of [{ major: 3, minor: 4 }, null]) {
+      assumeTmuxVersion(version)
+      expect(await new TmuxBackend().respawn({ backend: 'tmux', paneId: '%42' }, { command: ['claude'], server: '41:9' }))
+        .toEqual({ state: 'succeeded', dispatch: 'executed', server: '41:9' })
+    }
+    expect(tmux.stdin().match(/respawn-pane/g)).toHaveLength(2)
+    expect(tmux.stdin()).not.toContain('refresh-client')
+  })
+
+  it('waits for a terminal attaching before it replaces a pane, before tmux 3.8', async () => {
+    const tmux = scriptTmux(`printf 'ran 41:9\\n'`)
+    for (const [version, waits] of [[{ major: 3, minor: 7 }, true], [{ major: 3, minor: 8 }, false]] as const) {
+      assumeTmuxVersion(version)
+      const attached = await tmuxControlGate.enter('attach')
+      const before = tmux.calls().length
+      const moved = new TmuxBackend().respawn({ backend: 'tmux', paneId: '%42' }, { command: ['claude'], server: '41:9' })
+      if (waits) {
+        await vi.waitFor(() => expect(tmuxControlGate.state.waiting).toBe(1))
+        expect(tmux.calls().length).toBe(before)
+        attached()
+      }
+      expect(await moved).toMatchObject({ state: 'succeeded' })
+      attached()
+    }
   })
 
   it('does not say that a respawn ran when tmux ended well and said nothing', async () => {
@@ -677,14 +733,15 @@ exit 1
 /**
  * A tmux that records each command line, and what it was given on stdin for `source-file -` (read only then:
  * nothing else writes to a call's stdin, so reading it would wait for ever); then runs [script], or answers
- * as `new-session -P` does.
+ * as `new-session -P` does. What a respawn asks first (`OUTPUT_HOLD_ASKS`) is not recorded: it answers [clients].
  */
-function scriptTmux(script = `printf '%%42\\n'`): { calls: () => string[]; stdin: () => string } {
+function scriptTmux(script = `printf '%%42\\n'`, clients = ''): { calls: () => string[]; stdin: () => string } {
   const dir = mkdtempSync(join(tmpdir(), 'tmux-backend-script-'))
   dirs.push(dir)
   const calls = join(dir, 'calls')
   const stdin = `${calls}.stdin`
   writeFileSync(join(dir, 'tmux'), `#!/bin/sh
+[ "$3" = 'tmux #{version}' ] && { printf '${clients}'; exit 0; }
 printf '%s\\n' "$*" >> "$TMUX_BACKEND_CALLS"
 case "$*" in *'source-file -') cat >> "$TMUX_BACKEND_CALLS.stdin" ;; esac
 ${script}
