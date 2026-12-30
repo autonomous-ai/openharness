@@ -423,6 +423,8 @@ export class Words {
         this.clear(store, { machine, agent: one, until: iso(this.now()) }, () => { store.kept.forget(machine, one) })
       }
       else if (agent !== undefined) {
+        // Listen's file tells of it at every start of this.
+        if (store.purged.some(({ id }) => id === agent)) return false
         const now = this.now()
         // By the clock, so that it rises also where the file was lost.
         store.purged = [...store.purged.filter(({ id }) => id !== agent), { r: Math.max((store.purged.at(-1)?.r ?? 0) + 1, now), id: agent, w: iso(now) }].slice(-PURGED_MOST)

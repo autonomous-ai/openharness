@@ -1,0 +1,89 @@
+/**
+ * How this computer's agents stand, from Listen to the devices' process, each in a process of its own: `states.json` in Chief's
+ * folder. Listen writes it whenever a row is another; the devices' process gives it to the person's other computers (words.ts).
+ */
+import { join } from 'node:path'
+import type { States } from '../listen/own/states.js'
+import { errorKind } from '../../lib/log.js'
+import { watchReplaced } from '../../lib/replacedFile.js'
+import { atomicWriteJson, jsonObject, probeState } from '../../lib/secureState.js'
+import type { Log } from '../types.js'
+import type { AgentRow } from './words.js'
+
+const FILE = 'states.json'
+/** After a row is another, so that a burst is one write; and after the file is, for the reader. */
+const SOON_MS = 50
+/** After a write that failed. */
+const AGAIN_MS = 5_000
+/** How long the rows of before serve while the file is broken or gone. */
+const GONE_MS = 60_000
+/** The agents deleted last that are still told of: far fewer than words.ts keeps, so that none is told of twice there. */
+const PURGED_MOST = 200
+
+/** [purged]: the agents that were deleted, the last one last. Their words are gone from this computer. */
+interface Saved { rows: AgentRow[]; purged: string[] }
+
+/** Null: there is none, or none that is whole. */
+function savedIn(folder: string): Saved | null {
+  const read = probeState(join(folder, FILE), jsonObject)
+  if (read.state !== 'ok') return null
+  const { rows, purged } = read.value
+  if (!Array.isArray(rows) || !Array.isArray(purged)) return null
+  return { rows: rows.filter((row) => typeof (row as Partial<AgentRow> | null)?.id === 'string') as AgentRow[], purged: purged.filter((id) => typeof id === 'string') }
+}
+
+/** Listen's half: keeps the file as [states] is. Until all there are have been looked at the file stays as it was. */
+export function keepStates(states: Pick<States, 'rows' | 'follow' | 'met'>, { folder, log }: { folder: string; log: Log }): { close(): void } {
+  const before = savedIn(folder)
+  let purged = before?.purged ?? [], written = before && JSON.stringify(before), timer: NodeJS.Timeout | undefined, isMet = false, isOver = false, hasFailed = false
+  const write = (): void => {
+    clearTimeout(timer)
+    timer = undefined
+    const now: Saved = { rows: states.rows(), purged }, text = JSON.stringify(now)
+    if (!isMet || text === written) return
+    try {
+      atomicWriteJson(join(folder, FILE), now, 'cache')
+      written = text
+      hasFailed = false
+    } catch (error) {
+      if (!hasFailed) log(`[chief] listen: how the agents stand was not written, and is tried again · ${errorKind(error)}`)
+      hasFailed = true
+      if (!isOver) timer = setTimeout(write, AGAIN_MS)
+    }
+  }
+  const stop = states.follow((news) => {
+    if ('row' in news) { timer ??= setTimeout(write, SOON_MS); return }
+    purged = [...purged.filter((id) => id !== news.purged), news.purged].slice(-PURGED_MOST)
+    // At once: were this to end before it is written, nobody else would hear of it.
+    write()
+  })
+  void states.met().then(() => { isMet = true; if (!isOver) write() })
+  return { close() { isOver = true; stop(); write(); clearTimeout(timer) } }
+}
+
+export interface StatesFile { rows(): AgentRow[]; close(): void }
+
+/** The devices' half. [changed]: the rows are others. [purged]: an agent was deleted, told once each and again until it is taken. */
+export function openStatesFile({ folder, changed, purged, gone = GONE_MS }: { folder: string; changed(): void; purged(agent: string): Promise<void>; gone?: number }): StatesFile {
+  let rows: AgentRow[] = [], missing: NodeJS.Timeout | undefined
+  const told = new Set<string>()
+  const set = (next: AgentRow[]): void => {
+    if (JSON.stringify(next) === JSON.stringify(rows)) return
+    rows = next
+    changed()
+  }
+  const look = (): void => {
+    const now = savedIn(folder)
+    if (!now) { missing ??= setTimeout(() => set([]), gone); return }
+    clearTimeout(missing)
+    missing = undefined
+    for (const id of now.purged) if (!told.has(id)) {
+      told.add(id)
+      purged(id).catch(() => { told.delete(id) })
+    }
+    set(now.rows)
+  }
+  const stop = watchReplaced(join(folder, FILE), SOON_MS, look)
+  look()
+  return { rows: () => rows, close() { stop(); clearTimeout(missing) } }
+}

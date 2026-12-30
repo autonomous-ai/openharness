@@ -58,6 +58,8 @@ export type StatesNews = { row: AgentRow } | { purged: string }
 
 export interface States {
   rows(): AgentRow[]
+  /** Resolves once all that the daemon's first list has stand there: before that some lack. */
+  met(): Promise<void>
   follow(told: (news: StatesNews) => void): () => void
   /** How many commands an agent still runs though its turn is over, as the daemon says now. Null: it does not say. */
   runs(agent: string): Promise<number | null>
@@ -155,6 +157,8 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
   let isPushed: boolean | null = null, isClosed = false, failures = 0, events = 0
   /** Which list is wanted, whether one is asked for now, and when the last was. */
   let wanted: 'live' | 'whole' | null = null, isLooking = false, listedAt = -Infinity
+  let isMet = false
+  const waiting: Array<() => void> = []
   const timers = new Map<'open' | 'list' | 'later' | 'gone', NodeJS.Timeout>()
   let isAsking = false, isAskedAgain = false, given: Promise<Given> = Promise.resolve({ from: Infinity, asked: -Infinity, rows: [] })
 
@@ -199,6 +203,10 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
     one.row = row
     tell({ row })
   }
+  const meet = (): void => {
+    if (!isMet || [...followed.values()].some(({ isSettling }) => isSettling)) return
+    for (const done of waiting.splice(0)) done()
+  }
   const howOf = ({ frame }: Followed): Stands => (!isPushed || isCloud(frame) ? 'untold' : stateIn(frame) === 'working' ? 'work' : 'rest')
   /** Something of it is another: told once the words before that are. */
   const due = (one: Followed): void => {
@@ -216,6 +224,7 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
     one.stopWaiting?.()
     one.isSettling = false
     if (!isClosed && followed.get(one.id) === one) show(one)
+    meet()
   }
   const unfollow = own.follow(({ agent, messages, hasCalled }) => {
     const one = followed.get(agent)
@@ -357,7 +366,7 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
     // Another may be open by now, and has its own.
     if (line !== its) return
     isLooking = false
-    if (isFirst) failures = 0
+    if (isFirst) { failures = 0; isMet = true; meet() }
     lookLater()
     if (wanted) ask(wanted)
   }
@@ -519,6 +528,7 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
 
   return {
     rows: () => [...followed.values()].flatMap(({ row }) => row ?? []),
+    met: () => new Promise((done) => { waiting.push(done); meet() }),
     follow(told) { followers.add(told); return () => { followers.delete(told) } },
     async runs(agent) {
       try {

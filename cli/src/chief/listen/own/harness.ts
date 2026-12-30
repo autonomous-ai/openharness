@@ -1,16 +1,15 @@
 /** Harness's own agents of this computer, and where each one's conversation is, by the registry's file alone: nothing is asked
  *  of the daemon. An agent that a guest of this computer started is another person's, and is left out. */
-import { readFileSync, statSync, watch, type FSWatcher } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { env } from '../../../config/env.js'
 import { hermesDbPath } from '../../../engines/hermes/contract.js'
 import { STORE_ENGINES } from '../../../engines/otherEngines.js'
+import { watchReplaced } from '../../../lib/replacedFile.js'
 import type { Conversation, Source } from './own.js'
 
 /** The registry is written at every hook of every agent: it is read again once so long at most (listen/roster.ts). */
 const AGAIN_MS = 1_000
-/** How soon it is tried again where it cannot be watched: no registry yet, or no watches left. */
-const UNWATCHED_MS = 10_000
 
 type Row = Record<string, unknown>
 const string = (value: unknown): string => (typeof value === 'string' ? value : '')
@@ -50,25 +49,8 @@ export function harnessAgents(dataDir: string): Source {
     list: async () => (await Promise.all(rows().map(conversationOf))).flat(),
     follow(changed) {
       const now = (): string => JSON.stringify(rows().map((row) => [row.agentId, row.engine, row.sessionId, row.transcriptPath, row.guest, row.hermesHome, row.openclawStateDir]))
-      let seen = now(), watcher: FSWatcher | null = null, timer: NodeJS.Timeout | null = null, isOver = false
-      const read = (): void => { const is = now(); if (is !== seen) { seen = is; changed() } }
-      const fileNow = (): bigint => { try { return statSync(path, { bigint: true }).ino } catch { return 0n } }
-      const lookIn = (ms: number): void => { if (!isOver) timer ??= setTimeout(() => { timer = null; arm(); read() }, ms) }
-      /** Every write puts another file in its place, which ends a watch: so each is followed by a new one. One takes hold at the
-       *  loop's next turn, and hears nothing ever again when its file was replaced before that: it is looked at then. */
-      const arm = (): void => {
-        watcher?.close()
-        watcher = null
-        const file = fileNow()
-        try {
-          const armed = watch(path, { persistent: false }, () => lookIn(AGAIN_MS))
-          armed.on('error', () => lookIn(UNWATCHED_MS))
-          watcher = armed
-        } catch { lookIn(UNWATCHED_MS); return }
-        setImmediate(() => { if (fileNow() !== file) lookIn(AGAIN_MS) })
-      }
-      arm()
-      return () => { isOver = true; watcher?.close(); if (timer) clearTimeout(timer) }
+      let seen = now()
+      return watchReplaced(path, AGAIN_MS, () => { const is = now(); if (is !== seen) { seen = is; changed() } })
     },
   }
 }
