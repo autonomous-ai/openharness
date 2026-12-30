@@ -25,7 +25,7 @@ const STILL: string[] = [
   // A yes by tap (chief.md, 20).
   'standby.ts: To send it, tap once.', 'standby.ts: Muốn gửi thì chạm một lần.', 'standby.ts: Tap me and say yes.', 'standby.ts: Chạm vào Chief rồi nói ừ nhé.', 'speech.ts: To send that to Shop, tap once.', 'speech.ts: Muốn gửi cho Shop thì chạm một lần.',
   // What is private, where others hear it.
-  'private.ts: Check the screen.', 'private.ts: Xem trên màn hình nhé.', 'private.ts: Đã hiện trên màn hình.', 'private.ts: Check the screen for details.', 'private.ts: Xem chi tiết trên màn hình nhé.',
+  'private.ts: Đã hiện trên màn hình.',
 ]
 
 describe('nothing that Chief says asks for a hand', () => {

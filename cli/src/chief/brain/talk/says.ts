@@ -333,6 +333,7 @@ export function openSays(talk: Talking): Says {
     if (turn.signal.aborted) return
     if (up && talk.covered(up)) {
       said_ = [said_, screenQuestion(talk.nameOf(up.agent), talk.tongue)].filter(Boolean).join(' ')
+      stands.reads = [up.id]
       up = undefined
     }
     if ((goesOn || isDecided) && !up && !ends && talk.some && !said_.includes('?') && !missed(turn).length) {
@@ -491,8 +492,8 @@ export function openSays(talk: Talking): Says {
     if (d && talk.covered(d) && !isRead && !talk.isQuiet()) {
       const text = screenQuestion(talk.nameOf(d.agent), talk.tongue)
       talk.table = undefined
-      talk.keep({ t: talk.iso(talk.now()), heard, said: text, stands: { tells: true } }, false)
-      await speak({ text, answers, from: [from], decision: d.id, tells: true })
+      talk.keep({ t: talk.iso(talk.now()), heard, said: text, stands: { tells: true, reads: [d.id] } }, false)
+      await speak({ text, answers, from: [from], decision: d.id, tells: true, reads: [d.id] })
       return
     }
     // They want to hear it.

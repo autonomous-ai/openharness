@@ -41,7 +41,7 @@ const row = (topic: string, more: Partial<Decision> = {}) => {
   })
 }
 const last = () => devices.clips.at(-1)?.text
-const question = 'Shop has a question for you. Check the screen.'
+const question = 'Shop has a question for you. Want to hear it?'
 const tapped = "It's on screen. To hear it out loud, say 'read it to me.'"
 const touch = async (d: Decision) => {
   talk.line({ touch: 'next', decision: d.id })
@@ -88,7 +88,7 @@ describe('where others may hear', () => {
     const d = row(topic, { isPrivate: undefined })
     expect(!!rowsOf([d], reader, Date.now(), talk.mayBeHeard())[0]?.cover).toBe(hidden)
     await pass(25_000)
-    expect(last()?.includes('màn hình') || last()?.includes('Check the screen')).toBe(hidden)
+    expect(/có câu hỏi\. |has a question for you\. /.test(last() ?? '')).toBe(hidden)
   })
   it.each([
     ['Refund $340 to Mary', 'Pay Mary $340?', true],
@@ -102,7 +102,7 @@ describe('where others may hear', () => {
     await start()
     row(topic, { spoken, isPrivate })
     await pass(25_000)
-    expect(last()).toBe(topic === 'Bản lương' || topic === 'Giá vé' ? 'Shop có câu hỏi. Xem trên màn hình nhé.' : question)
+    expect(last()).toBe(topic === 'Bản lương' || topic === 'Giá vé' ? 'Shop có câu hỏi. Nghe luôn nhé?' : question)
   })
   it('covers the topic of an idea too', async () => {
     await start()
@@ -126,8 +126,8 @@ describe('where others may hear', () => {
     expect(last()).toBe('Welcome back. ' + question)
   })
   it.each([
-    ['en', "Shop's plan for 11:45 goes against your instructions. Check the screen."],
-    ['vi', 'Việc Shop định làm lúc 11 giờ 45 trái với lời dặn trước đó. Xem trên màn hình nhé.'],
+    ['en', "Shop's plan for 11:45 goes against your instructions. Want to hear it?"],
+    ['vi', 'Việc Shop định làm lúc 11 giờ 45 trái với lời dặn trước đó. Nghe luôn nhé?'],
   ])('a warning names the agent and time in %s', async (language, expected) => {
     if (language === 'vi') new Book(dir).write('talk', { t: new Date().toISOString(), heard: 'Có gì mới không?', said: 'Dạ.' })
     await start()
@@ -136,8 +136,8 @@ describe('where others may hear', () => {
     expect(last()).toBe(expected)
   })
   it.each([
-    ['Paid Mina at 10:05.', 'At 10:05, Shop went against your instructions. Check the screen.'],
-    ['Paid Mina.', 'Shop went against your instructions. Check the screen.'],
+    ['Paid Mina at 10:05.', 'At 10:05, Shop went against your instructions. Want to hear it?'],
+    ['Paid Mina.', 'Shop went against your instructions. Want to hear it?'],
   ])('a breach uses only the time of the act in "%s"', async (did, expected) => {
     await start()
     row('Mina’s check', { due: new Date(2026, 11, 29, 11, 45).toISOString(), warning: { against: 'Wait until I check it.', did } })
@@ -145,7 +145,7 @@ describe('where others may hear', () => {
     expect(last()).toBe(expected)
   })
   describe('a private breach', () => {
-    const notice = 'At 11:45, Shop went against your instructions. Check the screen.'
+    const notice = 'At 11:45, Shop went against your instructions. Want to hear it?'
     const did = 'I refunded Mary $340 at 11:45.'
     const breach = () => row('Mary', {
       question: did, spoken: did, options: [], warning: { did, against: 'Wait for my approval.' },
@@ -209,7 +209,7 @@ describe('where others may hear', () => {
       const done = 'Đã trả cho Hà lúc 11:45.'
       const d = row('Tiền của Hà', { spoken: done, options: [], warning: { did: done, against: 'Chờ duyệt.' } })
       await pass(25_000)
-      expect(last()).toBe('Lúc 11 giờ 45, Shop đã làm trái lời dặn. Xem trên màn hình nhé.')
+      expect(last()).toBe('Lúc 11 giờ 45, Shop đã làm trái lời dặn. Nghe luôn nhé?')
       await touch(d)
       expect(last()).toBe('Giờ nhắn gì cho Shop?')
       expect(await ask('Đọc đi.')).toContain('Đã trả cho Hà lúc 11 giờ 45.')
@@ -239,13 +239,42 @@ describe('where others may hear', () => {
     expect(last()).toBe(question)
     expect(await ask('Next.')).not.toContain('Mary')
   })
-  it('a bare yes to a covered announcement never names the topic or sends an answer', async () => {
+  it.each(['Yes.', 'Sure.', 'Go ahead.', 'Read it to me.', "Let's hear it."])('"%s" to a covered announcement hears it whole, and sends nothing; the yes after it is to the question', async (words) => {
+    await start()
+    const d = row('Ari’s diagnosis', { spoken: 'Use the page with Ari’s diagnosis?' })
+    await pass(25_000)
+    expect(last()).toBe(question)
+    expect(await ask(words)).toBe(d.spoken)
+    expect(devices.sends).toEqual([])
+    await ask('Yes.')
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('a no to it reads nothing and sends nothing: it waits on', async () => {
+    await start()
+    const d = row('Refund $340 to Mary')
+    await pass(25_000)
+    expect(await ask('No.')).not.toContain('Mary')
+    expect([devices.sends, decisions.open().map(({ id }) => id)]).toEqual([[], [d.id]])
+  })
+  it('several are offered with one question, and come one after the other', async () => {
+    await start()
+    reader.add('Docs')
+    row('Ari’s diagnosis', { spoken: 'Use the page with Ari’s diagnosis?' })
+    row('Lab results', { agent: reader.agents()[1]!.id, spoken: 'Send the lab results?' })
+    talk.line({ touch: 'talk' })
+    expect(await ask('What needs me?')).toBe('Shop has a question for you. Docs has a question for you. Want to hear it?')
+    expect(await ask('Yes.')).toBe('Use the page with Ari’s diagnosis?')
+    expect(await ask('Yes.')).toMatch(/Docs has a question for you\. Want to hear it\?$/)
+    expect(devices.sends).toHaveLength(1)
+    expect(await ask('Yes.')).toBe('Send the lab results?')
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('nothing it says there asks for a look at the screen', async () => {
     await start()
     row('Refund $340 to Mary')
-    await pass(25_000)
-    await ask('Yes.')
-    expect(devices.clips.map(clip => clip.text).join(' ')).not.toContain('Mary')
-    expect(devices.sends).toEqual([])
+    talk.line({ touch: 'talk' })
+    await ask('What needs me?')
+    expect(devices.clips.map(({ text }) => text).join(' ')).not.toMatch(/screen|màn hình/i)
   })
   it('a private topic stays covered when the person asks what else is waiting', async () => {
     await start()
@@ -297,7 +326,9 @@ describe('where others may hear', () => {
     await start([pro], done)
     reader.write(site, 'agent', 'Finn’s salary rose by $400.', { state: 'idle' })
     await pass(30_000)
-    expect(last()).toBe(done === 'yes' ? 'Shop finished the task. Check the screen for details.' : 'Shop has news. Check the screen.')
+    expect(last()).toBe(done === 'yes' ? 'Shop finished. Want the details?' : 'Shop has news. Want to hear it?')
+    expect(await ask('Yes.')).toMatch(/finn/i)
+    expect(devices.sends).toEqual([])
   })
   it('quiet holds private notices too', async () => {
     await start()
