@@ -1034,7 +1034,7 @@ describe('Chief reports back', () => {
     ends(site, 'I did not touch the launch photo.')
     await pass(20 * 60_000)
     await back()
-    expect(last()).toBe('Welcome back. You have one answer. Want to hear?')
+    expect(last()).toBe('Welcome back. Site has answered. Want to hear?')
     expect(await say('yes')).toBe('Site says: I did not touch the launch photo.')
     talk.line({ over: 'silence' })
     // Nothing in it that can be said aloud: then what it is about.
@@ -1046,7 +1046,7 @@ describe('Chief reports back', () => {
     expect(await say('yes')).toMatch(/^Docs has answered this: Fix the title of the first page\./)
   })
 
-  it.each([['before', 'Welcome back. You have one answer. Want to hear?'], ['after', undefined]] as const)('and where they went %s it was done, with its question settled by its agent', async (when, said) => {
+  it.each([['before', 'Welcome back. Site has answered. Want to hear?'], ['after', undefined]] as const)('and where they went %s it was done, with its question settled by its agent', async (when, said) => {
     const [d] = await there('Phone prices'), site = reader.agent(d!.agent)!
     talk.line({ over: 'silence' })
     reader.write(site, 'person', 'Fix the prices.', { state: 'working' })
@@ -1061,6 +1061,26 @@ describe('Chief reports back', () => {
     reader.goes({ there: true, since: at, lastWord: at, wentAt })
     await pass(5_000)
     expect(devices.clips.slice(clips).map((clip) => clip.text)).toEqual(said ? [said] : [])
+  })
+
+  it('as they come back and talk with Chief at once, what was answered meanwhile comes after, by whose it is, with no welcome', async () => {
+    const [site, docs] = agents
+    reader.write(docs, 'person', 'Fix the title of the first page.', { state: 'working' })
+    reader.write(site, 'person', 'Use the photo from the launch.', { state: 'working' })
+    await pass(60_000)
+    ends(docs, 'The title reads Winter glaze now.')
+    await pass(1_000)
+    ends(site, 'I did not touch the launch photo.')
+    await pass(20 * 60_000)
+    const at = new Date().toISOString()
+    reader.goes({ there: true, since: at, lastWord: at, wentAt: new Date(Date.now() - 25 * 60_000).toISOString() })
+    mind = () => '<say>Nothing before lunch.</say>'
+    talk.line({ touch: 'talk' })
+    expect(await say('what do you still need from me before lunch?')).toBe('Nothing before lunch.')
+    talk.line({ over: 'silence' })
+    const heard = devices.clips.length
+    await pass(3 * 60_000)
+    expect(devices.clips.slice(heard).map((clip) => clip.text)).toEqual(['Site and Docs have answered. Want to hear?'])
   })
 
   it('and "tell it to publish it" is then for the agent it told of', async () => {

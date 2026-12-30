@@ -7,6 +7,7 @@ import type { ChiefState, Decision, Over } from '../types.js'
 import { FEELINGS } from './feeling.js'
 import { AWAY, SHORT } from '../standby.js'
 import { buildersWords, content, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { MASK } from '../listen/redact.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
 export interface Told { who: string; ok: boolean; held?: boolean; unknown?: true; reason?: string; resting?: true; over?: Over; /** They answered a question of its. */ decision?: string }
@@ -32,6 +33,11 @@ export const isAnswerAlone = (said: string): boolean => /\p{L}/u.test(said) && w
  *  long number, a hash. A model or a version (claude-opus-5-6, UTF-8) is not one. */
 const ID = /\b(?:(?:[\p{L}\p{N}]+[-_:])+(?:[\p{L}\p{N}]*\d[\p{L}\p{N}]*\p{L}[\p{L}\p{N}]*|\p{L}[\p{L}\p{N}]*\d[\p{L}\p{N}]{2,}|\d{3,})(?:[-_:][\p{L}\p{N}]+)*|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}|\d{7,})\b/giu
 const nameless = (id: string): string => { const kind = /^\p{L}{3,}(?=[-_:])/u.exec(id)?.[0]; return kind ? `one ${kind}` : '' }
+
+/** Without the sentences that would be heard with a hole: where a hidden value or an id with no kind to name it stood. */
+export function withoutHoles(text: string): string {
+  return sentences(text).filter((one) => !one.includes(MASK) && !(one.match(ID) ?? []).some((id) => !nameless(id))).join(' ')
+}
 
 /** [text] as it can be said: no marks, no links, no ids, whole sentences, no longer than a clip. */
 export function sayable(text: string, most = MOST_LETTERS): string {

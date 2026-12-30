@@ -816,7 +816,12 @@ describe('the words it begins with', () => {
     expect(openingSaid(one, { times: 0, tongue: 'en' })).toBe("Hey, got a minute? It's about phone prices.")
     expect(openingSaid(three, { times: 0, tongue: 'en' })).toBe('Got a minute? Three things, phone prices first.')
     expect(openingSaid(two, { times: 0, isBack: true, tongue: 'en' })).toBe('Welcome back. Two things came up. Got a minute?')
-    expect(openingSaid([], { times: 0, finished: 2, isBack: true, tongue: 'en' })).toBe('Welcome back. You have two answers. Want to hear?')
+    // Whose answers they are, never only how many.
+    expect(openingSaid([], { times: 0, answered: ['Docs', 'App'], isBack: true, tongue: 'en' })).toBe('Welcome back. Docs and App have answered. Want to hear?')
+    expect(openingSaid([], { times: 0, answered: ['Docs'], tongue: 'en' })).toBe('Docs has answered. Want to hear?')
+    expect(openingSaid([], { times: 0, answered: ['Docs', 'App', 'Mail', 'Shop'], tongue: 'en' })).toBe('Docs, App and two more have answered. Want to hear?')
+    expect(openingSaid([], { times: 0, answered: ['Docs', 'App'], isBack: true, tongue: 'vi' })).toBe('Về rồi à! Docs và App đã trả lời. Nghe không?')
+    expect(openingSaid([], { times: 0, answered: ['Docs', 'App', 'Mail', 'Shop'], tongue: 'vi' })).toBe('Docs, App và hai agent khác đã trả lời. Nghe không?')
     expect(openingSaid(one, { times: 0, tongue: 'vi' })).toBe('Rảnh một phút không? Về Phone prices.')
     for (const tongue of ['en', 'vi'] as const) for (const all of [one, three]) for (const isBack of [false, true]) for (let times = 0; times < 6; times++) {
       const said = openingSaid(all, { times, isBack, tongue })

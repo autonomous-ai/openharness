@@ -293,6 +293,8 @@ export interface State {
   short?: { text: string; said: string; at: number; unsure?: string[]; loud?: number }
   /** What was finished while they were away, until they were told. */
   finished: NewSince['finished']
+  /** When they last came back after being away. */
+  backAt: number
   late: Late
   byes: number
   /** How often in a row every word of theirs was doubted, and the turn that was counted last. */

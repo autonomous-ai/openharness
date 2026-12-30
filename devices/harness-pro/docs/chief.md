@@ -244,12 +244,15 @@ terminal to see.
   logo needs you. Got a minute?" It asks for nothing, so it is told once, and once more as they come back where nobody had
   said a word; after a day it is no news, and so is what they have just heard as they asked about that agent. Several are
   one: "Two are done. Shelf: … Porch: …". "Good" is met with silence.
-- As they come back, what they had typed themselves is an answer, in the agent's own words: "You have one answer. Want to
-  hear?" Whether it is done nobody has said.
+- As they come back, what they had typed themselves is an answer, in the agent's own words, by whose it is: "Site has
+  answered. Want to hear?", "Docs, App and two more have answered." Whether it is done nobody has said. Who talked with Chief
+  since they came back has been met: no "Welcome back" then.
 - The sentence is the model's, held to the agent's own words by code: its numbers and names stand there, it hides nothing
   that was left undone, and it holds no file, id or builders' word. Only the model says that something is done: code knows
   that a turn is over. With no sentence in 20 s it is the agent's own about the order, "Shelf says: The new photo is up.",
   and where none of those can be said either, nothing, and the model is asked again in a minute, three times at most.
+- A sentence that would be heard with a hole, where a hidden value or an id with no kind to name it stood ("currently at
+  reference if you need it later"), is left out, the model's or the agent's own (`withoutHoles`).
 - Nothing new is stored: it follows from the talk's lines and the agents, and that it was told is on the line that told it
   (`began`), as for a decision.
 
