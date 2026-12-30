@@ -85,9 +85,11 @@ export function privateRow(d: Decision, agents: ChiefAgent[]): boolean {
 }
 
 /** A row can arrive before the look. Keep the answer with the exact words that were judged. */
-export function openPrivacy(agents: () => ChiefAgent[], judge: ((text: string, signal: AbortSignal) => Promise<string>) | undefined) {
+export function openPrivacy(agents: () => ChiefAgent[], judge: ((text: string, signal: AbortSignal) => Promise<string>) | undefined, rows: () => Decision[]) {
   const stop = new AbortController()
-  const checks = new Map<string, { text: string; public: boolean }>()
+  const retryAfter = [10_000, 30_000]
+  const checks = new Map<string, { text: string; public: boolean; pending: boolean; tries: number; next: number }>()
+  let timer: NodeJS.Timeout | undefined
   const textOf = (d: Decision) => JSON.stringify([d.agent, ...wordsOf(d)])
   const needs = (d: Decision) => d.isPrivate === undefined || (d.isPrivate === false && privateRow(d, agents()))
   const covered = (d: Decision): boolean => {
@@ -96,24 +98,43 @@ export function openPrivacy(agents: () => ChiefAgent[], judge: ((text: string, s
     const check = checks.get(d.id)
     return !check?.public || check.text !== textOf(d)
   }
-  const refresh = (rows: Decision[]) => {
+  // A verdict lasts for these words. A failed check is retried only while its row still needs one.
+  const refresh = (asked = false) => {
     if (!judge || stop.signal.aborted) return
-    const ids = new Set(rows.map(d => d.id))
-    for (const id of checks.keys()) if (!ids.has(id)) checks.delete(id)
-    for (const d of rows) {
-      if (d.isPrivate === true || !needs(d)) continue
-      const text = textOf(d)
-      if (checks.get(d.id)?.text === text || wordsOf(d).some(s => hasMoney(s) || PERSONAL.test(plain(s)))) continue
-      const check = { text, public: false }
+    clearTimeout(timer)
+    const active = rows().filter(d => needs(d) && !wordsOf(d).some(s => hasMoney(s) || PERSONAL.test(plain(s))))
+    const ids = new Set(active.map(d => d.id))
+    for (const [id, check] of checks) if (!ids.has(id) && !check.pending) checks.delete(id)
+    let next = Infinity
+    for (const d of active) {
+      const text = textOf(d), previous = checks.get(d.id)
+      if (previous?.pending) continue
+      const check = previous?.text === text ? previous : { text, public: false, pending: false, tries: 0, next: 0 }
+      if (check.next === Infinity) continue
+      if (!asked && check.next > Date.now()) {
+        next = Math.min(next, check.next)
+        continue
+      }
       checks.set(d.id, check)
+      check.pending = true
       const until = Date.now() + 5_000
       const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(5_000)])
       void judge(wordsOf(d).join('\n'), signal).then(answer => {
-        if (!signal.aborted && Date.now() < until && answer.trim().toLowerCase() === 'no') check.public = true
-      }).catch(() => {})
+        if (signal.aborted || Date.now() >= until) return
+        const verdict = answer.trim().toLowerCase()
+        if (verdict === 'yes' || verdict === 'no') {
+          check.public = verdict === 'no'
+          check.next = Infinity
+        }
+      }).catch(() => {}).finally(() => {
+        check.pending = false
+        if (check.next !== Infinity) check.next = Date.now() + (retryAfter[check.tries++] ?? 120_000)
+        refresh()
+      })
     }
+    if (Number.isFinite(next)) timer = setTimeout(refresh, Math.max(0, next - Date.now()))
   }
-  return { covered, refresh, close: () => stop.abort() }
+  return { covered, refresh, close: () => { stop.abort(); clearTimeout(timer) } }
 }
 
 export async function checkNames(d: Matter, agents: ChiefAgent[], ask: ((question: string) => Promise<string>) | undefined, disagree: boolean): Promise<Pick<Matter, 'isPrivate' | 'checkedNames'>> {
