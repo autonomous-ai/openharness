@@ -539,9 +539,6 @@ DEPENDS = {
                "backend/src/types/productUsage.ts", "cli/src/", "daemons/banner.json", "daemons/frames.json",
                "daemons/plates.json", "daemons/roster.json", "desktop/", "docs/performance/"),
     # pty-checks also runs the CLI's ptyhost contract, which imports CLI code.
-    # os-checks reads the CLI's dial ids (cli/src/cable/serial.ts), its version and the TUI it packages;
-    # term/ by hand: the update fixture copies `git ls-files -- tui term`, which the scan cannot see.
-    "os": ("cli/", "devices/harness-device/firmware/README.md", "docs/naming-system.md", "docs/terminology.md", "term/", "tui/"),
     "pty": ("cli/", "desktop/windows/runner/resources/app_icon.ico"),
     # store-checks: the local AI packages' packaging test compares their toolchain/node.sh copies, port-holder.test.mjs
     # imports four agents' libs, and sync-runtimes.mjs --check compares every agent's and viewer's runtimes.sh copy
@@ -550,8 +547,7 @@ DEPENDS = {
     # job does not own is a shared input still (ALSO).
     "store": ("store/agents/", "store/tools/", "store/viewers/"),
     # THIRD_PARTY_NOTICES.md: tui/src/main.rs includes ../THIRD_PARTY_NOTICES.md, which names a root file too.
-    "tui": ("THIRD_PARTY_NOTICES.md", "cli/package.json", "os/network.py", "os/onboarding.py", "os/root/usr/bin/hn",
-            "tests/fixtures/shared-pane-layouts.json"),
+    "tui": ("THIRD_PARTY_NOTICES.md", "cli/package.json", "tests/fixtures/shared-pane-layouts.json"),
     # device-install.spec.ts holds the one-line installer's app-list entry to the vectors. LISTING_FILES: above.
     "website": ("backend/src/", "cli/packages/harness-mcp/", "cli/src/agentClient/accounts.ts", "cli/src/agentClient/commands.ts", "cli/src/agentClient/readUsage.ts", "cli/src/agentClient/switch.ts", "cli/src/lib/newCommand.ts",
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
@@ -792,15 +788,10 @@ PR_READS = {
                "desktop/lib/state/desk_sync.dart", "desktop/lib/widgets/engine_identity.dart",
                "docs/performance/"),
     # pty-checks also runs the CLI's ptyhost contract, which imports CLI code.
-    # os-checks reads the CLI's dial ids (cli/src/cable/serial.ts), its version and the TUI it packages;
-    # term/ by hand: the update fixture copies `git ls-files -- tui term`, which the scan cannot see.
-    "os": ("cli/package.json", "cli/src/cable/serial.ts", "devices/harness-device/firmware/README.md", "docs/naming-system.md",
-           "docs/terminology.md", "term/", "tui/"),
     "pty": ("cli/", "desktop/windows/runner/resources/app_icon.ico"),
     "store": DEPENDS["store"],
     # THIRD_PARTY_NOTICES.md: tui/src/main.rs includes ../THIRD_PARTY_NOTICES.md, which names a root file too.
-    "tui": ("THIRD_PARTY_NOTICES.md", "cli/package.json", "os/network.py", "os/onboarding.py", "os/root/usr/bin/hn",
-            "tests/fixtures/shared-pane-layouts.json"),
+    "tui": ("THIRD_PARTY_NOTICES.md", "cli/package.json", "tests/fixtures/shared-pane-layouts.json"),
     # device-install.spec.ts holds the one-line installer's app-list entry to the vectors.
     # backend/src/lib/: its Hub contract specs import the backend's contract modules, named without an extension.
     # LISTING_FILES: what listings.spec.ts and agents-site.spec.ts read or check from outside website/ (above).
@@ -884,7 +875,6 @@ NOT_READS = {
     "desktop/test/runtime_model_name_test.dart": ("test data: a model name", {"provider/"}),
     "mobile/lib/demo/sample_scripts.dart": ("demo transcript text", {"tests/"}),
     "mobile/test/runtime_model_name_test.dart": ("test data: a model name", {"provider/"}),
-    "os/tests/build-update-fixture.py": ("the CLI bundle a hand-run build copies from its work folder", {"cli/"}),
     "pty/src/desktop/shortcut.rs": ("test data: a shortcut in a temporary user's Desktop folder, "
                                     "\"desktop/My Harness.lnk\" (#5407's repointed shortcuts)", {"desktop/My"}),
     "tui/src/runtime_model.rs": ("test data: a model name", {"provider/"}),

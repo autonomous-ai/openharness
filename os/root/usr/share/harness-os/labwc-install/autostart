@@ -1,2 +1,0 @@
-#!/bin/sh
-exec /usr/share/harness-os/labwc/autostart
