@@ -77,7 +77,7 @@ describe.skipIf(!REAL_CLAUDE)('The third mind', () => {
     expect(d.question + d.spoken).toContain('their size on the page?')
     // It may look things up and nothing else, and not before it has thought.
     const tools = new Set(ideas.flatMap((look) => look.request.tools?.map(({ name }) => name.split('__').at(-1)!) ?? []))
-    expect([...tools].sort()).toEqual(['read_agent', 'search'])
+    expect([...tools].sort()).toEqual(['look_back', 'read_agent', 'search'])
     expect(ideas.flatMap((look) => look.results).find(Boolean), 'looked up in step one').toMatch(/^Not yet\./)
     expect(ideas.every((look) => look.isElsewhere), 'asked of its own model').toBe(true)
     // The one whose order has more in it is given back once, and says why.

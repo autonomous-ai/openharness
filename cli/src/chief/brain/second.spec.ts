@@ -74,6 +74,20 @@ describe('an answer', () => {
     await say(words)
     expect(sent().filter((one) => /^(?:Yes|Publish)/.test(one))).toEqual([])
   })
+  // "Yes, send it to them." was read back, and each yes to that got the very same question again (2026-12-30).
+  it.each([
+    ['Send the letter to the customers?', ['Yes, send it', 'No, hold it'], 'Yes, send it to them.'], ['Send the letter to the customers?', ['Yes, send it', 'No, hold it'], 'Send it now.'],
+    ['Publish the guide again, or stop?', ['Publish again', 'Stop'], 'Publish it again.'], ['Delete the old photos?', ['Yes, delete them', 'No, keep them'], 'Yes, delete them all.'],
+    ['Delete the old photos?', ['Yes, delete them', 'No, keep them'], 'Yes, delete the ones from May.'],
+  ])('to "%s", %s, given in words of their own is read back once, and goes at one yes as it was read back: "%s"', async (question, options, words) => {
+    const d = await ask(question, { options })
+    const whole = await say(words)
+    expect(whole).toMatch(/should I ask Docs to .+\?$/i)
+    expect(sent()).toEqual([])
+    expect(await say('Yes.')).toMatch(/Sent|on its way/)
+    expect(sent().map((one) => one.split('\n')[0])).toEqual([words])
+    expect(decisions.get(d.id)!.how).toBe('said')
+  })
   it('a change begins it again, whole', async () => {
     await ask('Publish the guide?'); await say('Yes.')
     expect(await say('Yes, but not all of it.')).toBe('Should I ask Docs to publish the guide, but not all of it?')
