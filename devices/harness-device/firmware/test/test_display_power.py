@@ -30,8 +30,10 @@ code = r'''
 static atomic_bool asleep, force_frame;
 static atomic_uint last_activity;
 static atomic_uint requested_brightness = 40;
+static atomic_bool dimmed;
+static unsigned level_set;
 #define ESP_LOGI(...) ((void)0)
-static int esp_lcd_panel_co5300_set_brightness(int p, unsigned level) { (void)p; assert(level <= 100); return 0; }
+static int esp_lcd_panel_co5300_set_brightness(int p, unsigned level) { (void)p; assert(level <= 100); level_set = level; return 0; }
 static ht_scene_t scenes[2];
 static bool painted;
 static void (*power_cb)(bool);
@@ -64,11 +66,7 @@ static void display_sleep(void);
 static void display_bump_activity(void);
 static bool display_is_asleep(void) { return atomic_load(&asleep); }
 static void power(bool on) { if(on) wakes++; else sleeps++; }
-static void display_lock(void) {
-    locks++;
-    // Touch wins the model lock while the renderer is waiting to auto-sleep.
-    if (mode==2 && locks==2) display_bump_activity();
-}
+static void display_lock(void) { locks++; }
 static void display_unlock(void) {}
 static void habitat_tick(void) { ticks++; }
 static bool habitat_scene_take(ht_scene_t *out) { (void)out; return mode==4 || mode==5; }
@@ -94,7 +92,8 @@ static unsigned ulTaskNotifyTake(int clear, uint32_t timeout) {
     return 0;
 }
 '''
-for name in ['elapsed_since', 'display_bump_activity', 'display_sleep', 'display_wake', 'render_task']:
+code += re.search(r'^#define DISPLAY_REST_PERCENT.*\n', (path.parent.parent / 'display.h').read_text(), re.M).group(0)
+for name in ['elapsed_since', 'display_bump_activity', 'display_idle_ms', 'display_dim', 'display_sleep', 'display_wake', 'render_task']:
     code += function(name)
 code += r'''
 static void run(int which, uint32_t now, uint32_t activity, bool sleep, unsigned loops) {
@@ -113,22 +112,24 @@ int main(void) {
     run(1,1000,1000,true,2);
     assert(!display_is_asleep() && panel_on && wakes==1);
     assert(frames==1 && full_frames==1);
-    // The idle decision must re-check activity once it owns the model lock.
-    run(2,300001,0,false,1);
-    assert(!display_is_asleep() && !sleeps);
     // Still/quiet screens repaint on wake even when the scene never changes.
     run(3,1000,1000,true,2);
     assert(frames==1 && full_frames==1 && panel_on);
-    // Normal idle expiry, the boundary, and the 32-bit uptime wrap.
-    run(0,300001,0,false,1); assert(display_is_asleep() && sleeps==1);
-    run(0,300000,0,false,1); assert(!display_is_asleep() && !sleeps);
-    run(0,100,UINT32_MAX-100,false,1); assert(!display_is_asleep() && !sleeps);
-    run(0,299900,UINT32_MAX-100,false,1); assert(display_is_asleep() && sleeps==1);
+    // The renderer never turns the glass off by itself (glass.c says when), however long nobody touched it.
+    run(0,UINT32_MAX/2,0,false,1); assert(!display_is_asleep() && !sleeps && locks==1);
+    atomic_store(&last_activity,UINT32_MAX-100); clock_ms=200; assert(display_idle_ms()==301);   // over the wrap
+    // The resting clock's light: the panel at 15 %, or where the person set it lower, and back.
+    run(0,1000,1000,false,1); assert(level_set==40);
+    display_dim(true); assert(notifications==1); display_dim(true); assert(notifications==1);
+    run(0,1000,1000,false,1); assert(level_set==15);
+    atomic_store(&requested_brightness,9); run(0,1000,1000,false,1); assert(level_set==9);
+    atomic_store(&requested_brightness,40); display_dim(false); run(0,1000,1000,false,1); assert(level_set==40);
+    display_sleep();
     // Repeated requests are idempotent; no extra callbacks/notifications.
     unsigned n=notifications, s=sleeps, w=wakes;
     display_sleep(); assert(notifications==n && sleeps==s);
     display_wake(); display_wake(); assert(notifications==n+1 && wakes==w+1);
-    puts("Display power: production render-loop wake/repaint and touch/idle races, quiet wake, boundaries and wrap PASS");
+    puts("Display power: production render-loop wake/repaint race, quiet wake, no sleep of its own, the resting light PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='harness-display-power-') as folder:

@@ -8,7 +8,8 @@ five faces: inter_20 (small labels, the PANES / TABS header, the daemon's line o
 (a Needs you page's agent name and its Reply and Clarify buttons, the "Choose a tab" pill), inter_med_26 (the curved name and the lower-arc status and Listening
 sweep), inter_28 / inter_44 (the tabs carousel's neighbours and chosen tab), inter_30 (the recap, pane and tab names,
 the working status) and inter_36 (the resting line), and the wordmark inter_bold_48: "Harness" while the dial connects,
-cut to its six letters (WORDMARK), and the Needs you pill's count inter_bold_30, cut to the digits (COUNT).
+cut to its six letters (WORDMARK), the Needs you pill's count inter_bold_30, cut to the digits (COUNT), and the
+resting clock inter_120, cut to the digits and the colon (CLOCK, #6433).
 Only the two FontAwesome symbols (bell, close cross) stay in lvgl_fonts.c's Montserrat, which
 gen_lvgl_assets.py cuts to them. Each face is converted as the LVGL faces were: lv_font_conv
 (pinned, run through npx) with --bpp 4 --no-compress --no-prefilter, kerning on, over gen_lvgl_assets.py's
@@ -101,6 +102,9 @@ WORDMARK = [('inter_bold_48', 'Inter-Bold48', 48, 'Harness')]   # while the dial
 COUNT_FONT = root.parent.parent / 'harness-pro/firmware/fonts/Inter-Bold.ttf'
 COUNT_SHA256 = '288316099b1e0a47a4716d159098005eef7c0066921f34e3200393dbdb01947f'
 COUNT = [('inter_bold_30', COUNT_FONT, 30, '0123456789')]
+# The resting clock's time (#6433), in the text weight: on an OLED lit for hours a thinner stroke is less light, and the
+# minute's shift (glass.c) carries it off its own place.
+CLOCK = [('inter_120', 'Inter-Regular36', 120, '0123456789:')]
 
 
 def cut_kerning(font, keep):
@@ -228,7 +232,7 @@ def main():
             total += size
             print(f'{name}: {len(codes)} glyphs, line {font["line"]}, ascent {font["line"] - font["base"]},'
                   f' {size} bytes')
-        for name, source, px, word in WORDMARK + COUNT:
+        for name, source, px, word in WORDMARK + COUNT + CLOCK:
             font = base.lv_font(convert(source, px, Path(t), name))
             keep = {ord(c) for c in word} | {0x20}   # the space sets the face's width, which a run needs
             font = cut_kerning(font, keep)

@@ -23,6 +23,7 @@ import { readCompanionIdentity, type CompanionIdentity } from './companionProtoc
 //      why rule 2 has to exist at all.
 
 import { CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
+import { dialHeard, type DialHeard } from './dialHeard.js'
 import { DialLog } from './dialLog.js'
 import { DialPlainText, HEAD_BYTES, headOnce, plainHead } from './dialPlainText.js'
 import { VoiceSegments, realTimer, type RecordingLevel, type SegmentTranscriber, type TranscribeOptions, type Transcription, type VoiceRecording } from './voiceSegments.js'
@@ -696,7 +697,7 @@ export interface CableHost {
    * is counted as no tap, and with no window starts no Desktop, and opens another app's not at all (the session rests
    * on it, as on the round dial's focus); never with a reason or a row.
    */
-  openAgent(agentId: string, reason?: OpenReason, rowId?: string, swipe?: boolean): void | Promise<void | 'superseded' | { ok: false; line: ToastLine }>
+  openAgent(agentId: string, reason?: OpenReason, rowId?: string, swipe?: boolean, clears?: boolean): void | Promise<void | 'superseded' | { ok: false; line: ToastLine }>
   readNotification?(agentId: string, readToken: string): void
   /** The dial asked for a fork of this agent — a second one with its history, opened in the window. */
   forkAgent(agentId: string): Promise<{ ok: true; agentId: string } | { ok: false; error: string; detail?: string }>
@@ -811,6 +812,10 @@ export interface CableHost {
    * nobody can afford. What is NOT here: anything a hand did (that is `focused`/`opened`/`scrolled`).
    */
   onDialStatus?(status: DialStatus): void
+  /** What a line of the dial's log says of its start, for the counts: never the line. */
+  onDialHeard?(heard: DialHeard): void
+  /** The computer slept between these two wall-clock times, or this process stood still as long. */
+  onSlept?(from: number, to: number): void
   log(line: string): void
 }
 
@@ -1126,12 +1131,12 @@ export class CableSession {
    *  the count is how it notices). Per session: each welcome restarts it at 0. A round dial's frames stay as they were. */
   private seqOn = false
   private seq = 0
-  /** `hello.clock` is `v1` (a Pro, a Max, or a round dial from before #6330): it is sent the computer's time at the greeting, every CLOCK_EVERY_MS, and when the
+  /** `hello.clock` is `v1` (every dial's; not a round dial's of #6330 up to #6433): it is sent the computer's time at the greeting, every CLOCK_EVERY_MS, and when the
    *  offset changes. When it was last sent, by Date.now(), and the offset it carried. */
   private clockOn = false
   private clockAt = -Infinity
   private clockOffset = 0
-  /** `hello.wake` is `v1` (a Pro, and the Max, which ignores it, since #5553): it is sent a bare `wake` when the computer
+  /** `hello.wake` is `v1` (a Pro and, since #6433, a round dial; the Max ignores it, #5553): it is sent a bare `wake` when the computer
    *  unlocks, and wakes if it sleeps. */
   private wakeOn = false
   /** `hello.glass` is `v1` with `hello.wake` `v1` (#5553): its glass turns off only when the computer locks, so it is sent a
@@ -1984,7 +1989,10 @@ export class CableSession {
       if (frame.type === CableType.Log) {
         // The dial's console. It shares its one USB port with this protocol, so these frames are the only
         // way its log survives at all while the daemon holds the port.
-        if (this.dialLog.device(Buffer.from(frame.payload).toString('utf8'))) this.logTxAtAlive()
+        const line = Buffer.from(frame.payload).toString('utf8')
+        if (this.dialLog.device(line)) this.logTxAtAlive()
+        const heard = dialHeard(line)
+        if (heard) this.host.onDialHeard?.(heard)
         return
       }
       if (frame.type === CableType.Pcm) {
@@ -2230,8 +2238,9 @@ export class CableSession {
         // back: the host gone 300 ms or more, as a Mac sleeping and waking while locked, or 15 s of silence), and a list
         // in flight stops. Not after a greeting anew, whose epoch moved at its welcome and whose own push must go on. Rows
         // written between that welcome and this ask land without a begin: the one torn list the Pro then resyncs.
-        if (this.seqOn && this.keptAlive) {
-          this.epoch++
+        if (this.keptAlive) {
+          // A round dial's list goes on: its frames carry no number, and it asks here at a new session too.
+          if (this.seqOn) this.epoch++
           // A reboot lit its glass; a link lost and back left it as it was, and may have missed a lock or an unlock. It
           // takes the last state again, harmless where the glass already holds it. One a person lit by a touch while
           // locked may be cut short when the link comes back, which is accepted: the unlock follows and lights it.
@@ -2444,7 +2453,10 @@ export class CableSession {
           // The dial is on its face now: one the dial cannot bring forward would only add a toast.
           if (this.lacks(agentId, 'f')) return
         }
-        const opening = swipe ? this.host.openAgent(agentId, undefined, undefined, true) : this.host.openAgent(agentId, reason, ...row)
+        const opening = swipe ? this.host.openAgent(agentId, undefined, undefined, true)
+          // Only the Pro and the Max have a ✕ on a row: a card their tap cannot open stays for it (#6459).
+          : row.length && !reason && this.swarmMembers ? this.host.openAgent(agentId, undefined, row[0], false, true)
+            : this.host.openAgent(agentId, reason, ...row)
         void Promise.resolve(opening).then((result) => {
           // A later tap or Pro swipe replaced this one before it acted: that one toasts or moves the face for itself.
           if (result === 'superseded') return

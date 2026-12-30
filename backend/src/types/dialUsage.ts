@@ -233,6 +233,8 @@ export const DIAL_DEVICE_METRICS = [
   ...DIAL_USAGE_HOSTS.flatMap(h => [`dial_voice_host_${h}_redirected_30s`,
     `dial_voice_host_${h}_interrupted_10s`] as const),
   'dial_open_installation_days', 'dial_open_ok', 'dial_open_failed',
+  // A tap on a card of an agent no list holds, which nothing opens and is no failed open (#6459).
+  'dial_open_unlisted',
   ...DIAL_OPEN_FAILURES.map(f => `dial_open_failed_${f}` as const),
   ...DIAL_USAGE_HOSTS.flatMap(h => [`dial_open_host_${h}_installation_days`, `dial_open_host_${h}_ok`,
     `dial_open_host_${h}_failed`] as const),

@@ -113,7 +113,7 @@ import { dialogRowId, Needs, questionRowId, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED
 import { NEEDS_FILE, NeedsFile } from '../cable/needsFile.js'
 import { DIAL_RANG_FILE, DialRangFile } from '../cable/dialRangFile.js'
 import { VOICE_OPEN_FILE, VoiceOpenFile } from '../lib/voiceOpen.js'
-import { paneAgent, PaneDelivery } from '../cable/paneDelivery.js'
+import { paneAgent, PaneDelivery, type WordsFate } from '../cable/paneDelivery.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
 import { NoticeReminder, type RemindNo } from '../cable/noticeReminder.js'
 import { clarifies, NOTICE_RULES } from '../cable/noticeRules.js'
@@ -775,18 +775,19 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   })
   /** Where the dial would place an agent with no window: its first page for one outside a pane (`pagesOf`: its terminal
    *  app's for one nested in tmux or herdr, the multiplexer's when it has no app), Harness for the rest. Read from the
-   *  registry itself, as the cable host answers none while a window holds the dial on its tab: [entries] when the
-   *  caller merged it already. */
-  const usageAgent = (agentId: string, entries: HostEntry[] = registry.entries()): DialAgent | undefined => {
+   *  registry itself, as the cable host answers none while a window holds the dial on its tab. */
+  const usageAgent = (agentId: string): DialAgent | undefined => {
     const who = cableHost.describe(agentId)
     if (!who) return undefined
-    const row = entries.find((e) => e.agent.id === agentId)?.agent
+    const row = registry.entries().find((e) => e.agent.id === agentId)?.agent
     return { engine: who.engine, host: row ? agentPlace(row) : 'harness', page: row ? pagesOf(row)[0] : 'harness', held: observed?.heldOnly(agentId) ?? false }
   }
-  /** Whether a voice's words wait for the agent's turn to end: its row at work or waiting on the person (a Harness agent's
-   *  from its cards), or another machine's turn running. Called only at a voice's end, which a dial's frame brings once
-   *  this start has returned: `remoteTurns`, `registry` and `busyState` are made below. */
+  /** Whether a voice's words wait for the agent's turn to end: its row at work or waiting on the person, a Harness agent's
+   *  by its cards, as a window open fills none of its rows (#6372), or another machine's turn running. Called only at a
+   *  voice's end, which a dial's frame brings once this start has returned: `remoteTurns`, `registry` and `busyState` are
+   *  made below. */
   const usageWorking = (agentId: string): boolean => remoteTurns.has(agentId)
+    || busyState(cableHost.harness.stateOf(agentId) ?? 'idle')
     || registry.entries().some(({ agent }) => agent.id === agentId && busyState(agent.state))
   /** Whether the agent's own app is known and another known app is in front: its row's app (Harness's agents' is
    *  `harness`, as the front is while Harness Desktop is), not the unknown app nor one the scan has still to tell. No row
@@ -823,12 +824,19 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** A count is the devices' own part: one that throws never reaches the dial. */
   const count = (run: (usage: DialUsage) => void): void => part.call('dialUsage', () => run(dialUsage))
   /** [run], a count of where an agent is, once the lookups of its place ended, or at PLACE_COUNT_MS: counted before, an
-   *  agent was on no known app a moment before its page (#6463). */
+   *  agent was on no known app a moment before its page (#6463). One that left the list meanwhile is not counted: nothing
+   *  says where it was, and one killed mid-turn is still described, for its Needs you row. */
   const whenPlaced = (agentId: string, run: () => void): void => {
     const placing = observed?.placing(agentId)
     if (!placing) return run()
+    const listed = () => registry.entries().some(({ agent }) => agent.id === agentId)
+    const came = listed()
     let ran = false
-    const once = () => { if (!ran) { ran = true; run() } }
+    const once = () => {
+      if (ran) return
+      ran = true
+      if (!came || listed()) run()
+    }
     const stop = timerIn('dialUsage')(PLACE_COUNT_MS, once)
     void placing.then(() => { stop(); count(once) })
   }
@@ -1906,8 +1914,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const own = paneAgent(core.agents, agentId)
       if (!own) return undefined
       rung((rings) => rings.acted(agentId))
-      if (what === 'plain' && notices.shown(agentId) === undefined) return paneDelivery.sendTold(agentId, text, paneName(own), tell)
-      const sent = paneDelivery.send(agentId, text, paneName(own))
+      // What the core says became of the words is what a voice's count ends by.
+      let heard: ((fate: WordsFate) => void) | undefined
+      count((usage) => { heard = usage.wordsGiven(agentId) })
+      const fate = (said: WordsFate): void => part.call('dialUsage', () => heard?.(said))
+      if (what === 'plain' && notices.shown(agentId) === undefined) return paneDelivery.sendTold(agentId, text, paneName(own), tell, fate)
+      const sent = paneDelivery.send(agentId, text, paneName(own), fate)
       return what === 'plain' ? sent.then((outcome) => {
         if (outcome.ok) part.call('notices', () => notices.prompted({ agentId, keys: noticeKeys(own) }, 'dial'))
         return outcome
@@ -1962,10 +1974,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     failedRows: (needs) => [...failedLast].reverse().filter(([agentId, { opened }]) => !opened && !(needs && quotaEnds.has(agentId)))
       .map(([agentId, { text }]) => ({ agentId, text })),
     // A caller no list holds has no face on the dial to ask on, and with no session its next turn is never heard: kept,
-    // its card would stay pinned until the devices restart. The tap is that card's end, as its leaving would be. Only a
-    // card its notice found no list for (`who`): a router that has read no list yet, as while the fleet is unavailable,
-    // finds no machine for a Harness agent either, whose card waits for its agent to close it.
-    tappedUnlisted: (agentId, rowId) => part.call('notices', () => notices.tapped(agentId, rowId)),
+    // its card would stay pinned until the devices restart. The tap is that card's end, as its leaving would be, but on a
+    // dial whose ✕ ends it (#6459). Only a card its notice found no list for (`who`): a router that has read no list yet,
+    // as while the fleet is unavailable, finds no machine for a Harness agent either, whose card waits for its agent to
+    // close it.
+    tappedUnlisted: (agentId, rowId, clears) => {
+      let own = false
+      part.call('notices', () => { own = notices.tapped(agentId, rowId, clears) })
+      if (own) count((usage) => usage.openUnlisted())
+      return own
+    },
     // The notices and the waits are questions only the devices ask: what is unread replaces the dial's whole drawer,
     // which holds them too.
     noticeRows: () => {
@@ -2031,6 +2049,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       sayStatus(status)
       core.clients.devicesChanged({ status, revision })
     },
+    dialHeard: (heard) => part.call('dialUsage', () => accountUsage.heard(cable.dialNow(), heard)),
+    slept: (from, to) => part.call('dialUsage', () => accountUsage.slept(from, to)),
     // Words spoken on the overview belong to whichever agent the window's palette picks.
     routeInWindow: (text, cmd) => windowRouter.ask(text, cmd),
     selectPassage: (command) => windowSelection.command(command),
@@ -2895,8 +2915,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // typed or any other words of the dial that reached it, or a Harness agent's next turn (`prompted`), and as its agent
   // leaves; a waiting or plain one leaves the dial then, kept for the same session to come back to (Ken, 2026-12-07;
   // docs/plans/2026-12-08-dial-needs-list-design.md; cable/notices.ts). A tap that opens it in its app keeps it, so the
-  // dial's face of that agent still asks; a tap on a caller no list holds opens nothing and ends it. It takes its own path
-  // to the dials, never `tell` or `showWaits`: it is the agent asking for the person, so it rings with a window open on its
+  // dial's face of that agent still asks; a tap on a caller no list holds opens nothing, and ends it but on a
+  // dial with a ✕. It takes its own path to the dials, never `tell` or `showWaits`: it is the agent asking for the person, so it rings with a window open on its
   // tab too, which holds an outside agent's turns (heldOnTab), and `showWaits` closes any question `shown` does not hold
   // (docs/plans/2026-11-16-dial-agent-notify-design.md, "Which agents it covers").
   /** Whose notice it is, read from what the devices hold, with no wait: the listener gives a connection 2 s. */
@@ -3581,10 +3601,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** The cards on the dials as drawer rows, newest first, as a card here is one. */
   const remoteDrawer = (): UnreadNotification[] => [...remoteFaces.values()].reverse()
     .map(({ agentId, machineId, line }) => ({ agentId, machineId, question: true, text: line }))
-  /** The computer a tapped card or row is on: its row's, or the one its agent's card shows on the dials. None for any other
-   *  tap, a pane agent of that computer with no card here among them, which opens as it did. */
+  /** The computer a tapped card or row is on: its row's, or with none named the one its agent's card shows on the dials, or
+   *  the row of an agent known here by an id of its own alone (RemoteNotices.agentOf, #6459). None for any other tap, a pane
+   *  agent of that computer with no card here among them, which opens as it did. */
   const remoteWhere = (agentId: string, rowId?: string): string | undefined => {
-    const held = rowId === undefined ? remoteFaces.get(agentId) : remoteHeld(rowId)
+    const held = rowId !== undefined ? remoteHeld(rowId) : remoteFaces.get(agentId)
+      ?? remote.remoteRows().find((row) => row.agentId === agentId && row.agent.id !== agentId)
     return held?.agentId === agentId ? machineName(held.machineId) : undefined
   }
   /** Who an agent outside a pane there is: no list here holds it. */
@@ -5974,19 +5996,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
             // Clarify's is no voice's, no draft's and no prompt of the person's.
             if (source !== 'clarify') usage.turnStarted(hooked, byPerson)
             if (!dialOn) return
+            // Running as its prompt came: a short run may have ended once its place is known.
+            const entries = registry.entries()
             // Its own row, or the row of the agent that holds its session: a Harness agent's, which the dial shows for it.
-            const rowsOf = (entries: HostEntry[]) => entries.filter(({ agent }) =>
-              agent.id === hooked || (agent.engine === event.engine && agent.sessionId === event.sessionId))
-            // Listed as its prompt came: a short run may be over once its place is known.
-            const came = rowsOf(registry.entries())
-            const listed = came.some(({ agent }) => running(agent))
+            const listed = entries.some(({ agent }) => running(agent)
+              && (agent.id === hooked || (agent.engine === event.engine && agent.sessionId === event.sessionId)))
             const unknown = { engine: event.engine, host: UNKNOWN_APP, page: UNKNOWN_APP, held: false }
-            whenPlaced(hooked, () => {
-              const entries = registry.entries()
-              // It left before its place was known: not counted, as nothing says where it was.
-              if (came.length && !rowsOf(entries).length) return
-              usage.hooked(hooked, { ...unknown, ...usageAgent(hooked, entries), listed, otherApp: observed.otherApp(hooked) })
-            })
+            whenPlaced(hooked, () =>
+              usage.hooked(hooked, { ...unknown, ...usageAgent(hooked), listed, otherApp: observed.otherApp(hooked) }))
           })
         }
         // A session started where an outside agent died mid-turn takes its place: its row goes at a look a second later,

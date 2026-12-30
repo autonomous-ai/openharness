@@ -44,6 +44,7 @@ typedef struct {
 } ht_needs_t;
 // All but `connected` is what the screen waits for.
 typedef struct {
+    bool rest;   // the clock is up, or the computer has just unlocked: a row that waits may come too
     bool connected, updating, booting, voice, question, form, draft, selecting, stopping, switching, told, finger;
     uint32_t last_touch;
 } ht_needs_guard_t;
@@ -66,7 +67,8 @@ bool ht_need_proceeds(const ht_need_t *);
 // it once the words have reached. With none no page is open: the caller closes the screen. A row that is given `take` again (the person left again, a quiet row's turn ended) is ahead again, but for one
 // whose page was on the glass. True: some row rings.
 bool ht_needs_replace(ht_needs_t *, const ht_need_t *rows, int count, int total, uint32_t now);
-// The row to open by itself now, or NULL.
+// The row to open by itself now, or NULL: the first ahead, or with g->rest the first that waits on the person, behind the
+// pill or set aside alike, as on the Pro (Diego, 2026-12-17). The one place that says which row may come by itself.
 const ht_need_t *ht_needs_due(const ht_needs_t *, const ht_needs_guard_t *, bool showing, uint32_t now);
 bool ht_needs_open(ht_needs_t *, const char *id, bool by_itself, uint32_t now);
 // The screen closed, in whatever way: without this the row a gone one hands its page to counts as seen.

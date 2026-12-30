@@ -19,14 +19,18 @@ void display_lock_at(const char *who);
 #define display_lock() display_lock_at(__func__)
 void display_unlock(void);
 
-// Idle battery-save: turn the AMOLED panel off / back on. `display_wake()` repaints the current
-// screen and re-arms the idle timer. Call sites run on the LVGL task (idle check + touch wake).
+// Turn the AMOLED panel off / back on. `display_wake()` repaints the current screen and counts as activity. When the
+// glass goes dark by itself is ui_habitat.c's to say (glass.h).
 void display_sleep(void);
 void display_wake(void);
 bool display_is_asleep(void);
 // Register a power hook: cb(false) fires on sleep, cb(true) on wake. Used by the UI screen-lock to arm
 // re-lock on sleep and show the unlock overlay on wake. Runs under display_lock (recursive).
 void display_set_power_cb(void (*cb)(bool on));
-// Reset the idle-off timer without a touch — ui_screens calls this while a voice turn is recording/
-// uploading/processing (voice uses the PWR key, not the touchscreen, so the screen must not auto-off).
+// Activity without a touch: a voice turn recording, uploading or processing, and an update.
 void display_bump_activity(void);
+// Milliseconds since the last activity: a touch, a wake or a bump.
+uint32_t display_idle_ms(void);
+// The resting clock's light (#6433): the panel at DISPLAY_REST_PERCENT, or lower where the person set it lower.
+#define DISPLAY_REST_PERCENT 15
+void display_dim(bool on);

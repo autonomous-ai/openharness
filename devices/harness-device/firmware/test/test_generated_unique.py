@@ -73,12 +73,14 @@ def pkern(face, a, b):   # terminal.c pkern for two glyph indices of one face
 
 
 new = faces((habitat / 'focus_faces.c').read_text())
-assert len(new) == 9, sorted(new)
+assert len(new) == 10, sorted(new)
+# The rest screen's clock (#6433) draws a time and nothing else: its digits and the colon, and the space every cut face keeps.
+assert new['ht_lv_inter_120']['codes'] == [ord(c) for c in ' 0123456789:']
 KEPT_EXT_A = {0x102, 0x103, 0x110, 0x111, 0x128, 0x129, 0x168, 0x169,             # Vietnamese
               0x132, 0x133, 0x138, 0x13F, 0x140, 0x14A, 0x14B, 0x152, 0x153}     # no one-letter base (Inter has no U+0149)
 for name, face in new.items():
     assert face['count'] == len(face['codes']), name
-    if name.startswith('ht_lv_inter') and name not in ('ht_lv_inter_bold_48', 'ht_lv_inter_bold_30'):
+    if name.startswith('ht_lv_inter') and name not in ('ht_lv_inter_bold_48', 'ht_lv_inter_bold_30', 'ht_lv_inter_120'):
         assert {c for c in face['codes'] if 0x100 <= c < 0x180} == KEPT_EXT_A, name
         assert set(range(0x20, 0x7F)) <= set(face['codes']), name                 # ASCII stays whole
         assert set(range(0x1EA0, 0x1EFA)) & set(face['codes']), name             # and Vietnamese's own block

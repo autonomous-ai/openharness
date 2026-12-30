@@ -152,12 +152,11 @@ static void states(void)
     frame("a", 14000);
     frame("A", 15000);
     assert(state("a") == HT_NEED_ASIDE && !ht_needs_due(&n, &quiet, false, 20000));
-    assert(!ht_needs_open(&n, "a", true, 20000) && state("a") == HT_NEED_ASIDE);
     assert(ht_needs_open(&n, "a", false, 20000) && state("a") == HT_NEED_OPENED);   // the bell brings it
 
-    // The bell opens any row, and then it has been seen. By itself only one that is ahead opens.
+    // The bell opens any row, and then it has been seen. Which one comes by itself is ht_needs_due's to say.
     start("aB");
-    assert(!ht_needs_open(&n, "a", true, 11000) && state("a") == HT_NEED_BEHIND);
+    assert(!strcmp(ht_needs_due(&n, &quiet, false, 11000)->id, "b") && state("a") == HT_NEED_BEHIND);
     assert(!ht_needs_open(&n, "c", false, 11000) && !ht_needs_open(&n, "", false, 11000) &&
            !ht_needs_open(&n, NULL, false, 11000));
     assert(ht_needs_open(&n, "a", false, 11000) && page_is("a") && state("b") == HT_NEED_AHEAD);
@@ -193,6 +192,24 @@ static void guards(void)
     }
     // The screen is up: what arrives raises the count, and pushes no page under the finger.
     assert(!ht_needs_due(&n, &quiet, true, 20000));
+}
+// The clock is up, or the computer has just unlocked (#6433): the first row that waits comes, behind the pill or set aside.
+static void resting(void)
+{
+    ht_needs_guard_t g = quiet;
+    g.rest = true;
+    start("pab");   // p goes ahead by itself: it waits on nobody
+    assert(!ht_needs_due(&n, &quiet, false, 20000));
+    assert(ht_needs_due(&n, &g, false, 20000) == &n.row[1]);
+    assert(ht_needs_open(&n, "a", true, 20000) && n.by_itself);
+    assert(!ht_needs_due(&n, &g, true, 20000));
+    ht_needs_aside(&n);
+    assert(state("a") == HT_NEED_ASIDE && ht_needs_due(&n, &g, false, 30000) == &n.row[1]);
+    g.voice = true;
+    assert(!ht_needs_due(&n, &g, false, 30000));   // all else it waits for stands
+    start("p");
+    g.voice = false;
+    assert(!ht_needs_due(&n, &g, false, 20000));
 }
 static void dead_time(void)
 {
@@ -1081,6 +1098,7 @@ int main(void)
     sizes();
     states();
     guards();
+    resting();
     dead_time();
     page_by_itself();
     order_and_pages();
