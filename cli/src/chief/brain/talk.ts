@@ -118,7 +118,7 @@ const ORDER_MS = 2 * 60_000
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, reads, bears, ideas, isElsewhere = false, tryNow = () => {} }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, reads, bears, ideas, isElsewhere = false, tryNow = () => {}, isMicHeld }: TalkOptions): Talk {
   const talk = {
     book, reader, decisions, notes, delivery, devices, session, report, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, whom, reads, bears, ideas, isElsewhere, tryNow,
     endedAt: 0,
@@ -656,6 +656,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       // "Give me a minute." was said: what comes after that is waited for.
       endedAt: talk.isFaded && talk.owesRest() ? 0 : talk.endedAt, notYet: talk.notYet() }),
     begun: () => talk.begun,
+    isMicHeld,
     async begin(every, back) {
       // An idea of Chief's own comes by itself, and after all else: what an agent waits for is not told of in one breath with it.
       const ideas = every.filter(isAnIdea), all = ideas.length < every.length ? every.filter((id) => !isAnIdea(id)) : ideas.slice(0, 1)

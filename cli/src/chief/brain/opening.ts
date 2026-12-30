@@ -38,6 +38,8 @@ const MOST_MS = 24 * 60 * 60_000
 const SOON_MS = 3_000, AGAIN_MS = 60_000
 /** One that works on is looked at again after this, where nothing tells that it stopped (something that ran beside it ended). */
 const LOOK_MS = 60_000
+/** Another app has the microphone: how long until Chief looks again, as it would begin. */
+const MIC_AGAIN_MS = 60_000
 /** The computer is unlocked, or the Pro awake, a moment before it is known that they came back, and from what. And who comes back with a touch
  *  has the finger still on the Pro, which takes nothing then. */
 export const BACK_MS = 2_000
@@ -94,6 +96,7 @@ export const restMs = (times: number): number => Math.min(MOST_MS, BUSY_MS * 2 *
 
 /** What a talk Chief begins comes after: they came back, and so many things they had asked for were finished meanwhile; or it was
  *  quiet. */
+/** [isQuiet]: what waited is said as quiet ends, or as another app frees the microphone. */
 export interface Back { finished: number; isQuiet?: true }
 
 export interface Opening {
@@ -106,7 +109,7 @@ export interface Opening {
   close(): void
 }
 
-export function openOpening({ waits, isUrgent, deadline = () => undefined, isNews = () => false, isLeave = () => false, isStill = () => true, isIdea = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isBack = () => false, around, begun, begin, held, now = Date.now }: {
+export function openOpening({ waits, isUrgent, deadline = () => undefined, isNews = () => false, isLeave = () => false, isStill = () => true, isIdea = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isBack = () => false, around, begun, begin, held, isMicHeld = async () => false, now = Date.now }: {
   /** What waits for them, the most pressing first. */
   waits: () => Waits[]
   isUrgent: (id: string) => boolean
@@ -133,6 +136,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   begin: (ids: string[], back?: Back) => Promise<string[] | undefined>
   /** A decision waits and no talk was begun with it, for this reason. */
   held: (id: string, why: string) => void
+  /** Whether another app has the computer's microphone: someone is in a call, or dictating. A look that fails is no. */
+  isMicHeld?: () => Promise<boolean>
   now?: () => number
 }): Opening {
   /** What waits, since when. One that was put off, or never reached its agent, and waits again came up anew. */
@@ -140,6 +145,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   let returned: Back | undefined
   /** It was to be quiet when last looked: once that ends, what still needs them is said in one sentence. */
   let wasQuiet = around().quiet
+  /** The last look found another app at the microphone: once it is free, what waited is said as after quiet. */
+  let wasMicHeld = false
   let timer: NodeJS.Timeout | undefined
   let isBeginning = false, isClosed = false, refused = 0
   /** Asked of an agent that works on: let be until something changes, or until this time, when it is looked at again. */
@@ -265,6 +272,17 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       return until === Infinity ? undefined : wait(until - at)
     }
     isBeginning = true
+    // Looked at once, as it would begin, and not while anything else holds it back.
+    if (await isMicHeld().catch(() => false)) {
+      isBeginning = false
+      for (const id of ids) held(id, "another app has the computer's microphone")
+      wasMicHeld = true
+      return wait(MIC_AGAIN_MS)
+    }
+    if (wasMicHeld) {
+      wasMicHeld = false
+      returned = { finished: returned?.finished ?? 0, isQuiet: true }
+    }
     const told = await begin(ids, returned).catch(() => undefined)
     isBeginning = false
     if (!told) {

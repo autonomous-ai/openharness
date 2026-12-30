@@ -240,6 +240,10 @@ terminal to see.
   itself (`quietOverSaid`). It is asked: their yes to it is sent, and the others come after it. One who never had Chief's hello
   hears the hello instead, never "still". A Pro shows only what was done at it, until a frame tells every Pro: whether Chief is
   quiet is the record's, never what a Pro shows.
+- While another app has the computer's microphone, a call or dictation, Chief begins nothing by itself. It looks once as it
+  would begin, and again a minute later, never more often; once the microphone is free, what waited comes as after quiet. An
+  answer to their own words is never held back. On a Mac CoreAudio tells it with no permission (`microphone.ts`, 0.11 s a look);
+  the Pro's own microphone never shows there. On Windows and Linux it is not known yet, and nothing changes.
 - All talk is on the light. A tap on a row of DECISIONS brings it, and so does Chief who begins; once the talk is over the
   glass goes back to the screen it came from, as that was.
 - Chief's microphone is open on the light and nowhere else, so the two screens beside it need no sign of it. Who swipes

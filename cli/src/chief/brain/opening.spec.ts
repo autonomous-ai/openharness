@@ -6,6 +6,8 @@ const topics: Record<string, string> = { a: 'Phone prices', b: 'Button edge', c:
 let open: string[], around: Around, begun: { raised: Map<string, Raised>; at: number; until: number; times: number; shutAt: number }
 let deadlines: Map<string, number>
 let urgent: Set<string>, news: Set<string>, leaves: Set<string>, moving: Set<string>, said: Array<{ ids: string[]; back?: Back }>, held: string[], isTaken: boolean, opening: Opening
+/** Whether another app has the computer's microphone, as each look finds it; how many looks there were. */
+let micHeld: () => Promise<boolean>, looks: number
 const waits = (): Waits[] => open.map((id) => ({ id, topic: topics[id] ?? id, agent: id }))
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 const start = (): Opening => opening = openOpening({
@@ -18,6 +20,7 @@ const start = (): Opening => opening = openOpening({
     return ids
   },
   held: (id, why) => { held.push(`${id}: ${why}`) },
+  isMicHeld: () => { looks++; return micHeld() },
 })
 const opens = (id: string): void => { open.push(id); opening.changed() }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
@@ -37,6 +40,8 @@ beforeEach(() => {
   said = []
   held = []
   isTaken = true
+  micHeld = async () => false
+  looks = 0
   start()
 })
 afterEach(() => { opening.close(); vi.useRealTimers() })
@@ -303,6 +308,30 @@ describe('Chief begins a talk', () => {
     opening.poke()
     await pass(HOUR)
     expect(said.filter(({ back }) => back?.isQuiet)).toHaveLength(1)
+  })
+
+  it('not while another app has the microphone: one look as it would begin, again a minute later, and once free all that waited as after quiet', async () => {
+    micHeld = async () => true
+    opens('a')
+    await pass(20_100)
+    expect([said, held.at(-1), looks]).toEqual([[], "a: another app has the computer's microphone", 1])
+    // Not polled: the next look is as it would begin again.
+    await pass(50_000)
+    opens('b')
+    await pass(5_000)
+    expect([said, looks]).toEqual([[], 2])
+    micHeld = async () => false
+    await pass(MINUTE)
+    expect(said).toEqual([{ ids: ['a', 'b'], back: { finished: 0, isQuiet: true } }])
+    await pass(HOUR)
+    expect(said.filter(({ back }) => back?.isQuiet)).toHaveLength(1)
+  })
+
+  it('as today where the look fails', async () => {
+    micHeld = async () => { throw new Error('no answer') }
+    opens('a')
+    await pass(20_100)
+    expect([said, looks]).toEqual([[{ ids: ['a'] }], 1])
   })
 
   it('with what came of an order of theirs, under the same rules: gathered with what else came up, and not twice in ten minutes', async () => {

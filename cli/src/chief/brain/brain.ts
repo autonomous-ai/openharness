@@ -33,6 +33,7 @@ import { openThink, THINKS, type Think } from './think.js'
 import { openToldChief } from './toldChief.js'
 import { openTools } from './tools.js'
 import { openIdeasDoor, openTalkDoor } from './door.js'
+import { isMicHeld } from './microphone.js'
 
 /** Lines that are written together are told of together. */
 const WROTE_MS = 100
@@ -160,6 +161,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     reads: (asked, signal) => readsAs(asked, model, signal),
     bears: (asked, signal) => bears(asked, model, signal),
     tryNow: () => { void reach.tryNow() },
+    isMicHeld: () => isMicHeld(),
   })
   talk.meets()
   let shown: string | undefined

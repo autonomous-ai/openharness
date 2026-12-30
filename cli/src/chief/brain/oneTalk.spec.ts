@@ -18,12 +18,14 @@ const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, talk: Talk, dir: string
 let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string | Promise<string>
 let voices: number, whom: (() => Promise<number>) | undefined
+/** Another app has the computer's microphone. */
+let isMicHeld: boolean
 
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const start = async (book = new Book(dir)): Promise<Talk> => {
   notes = await openNotes({ book, log: () => {} })
   const session: Session = { ask: async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery: openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }) })
+  talk = openTalk({ book, reader, decisions, notes, delivery: openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), isMicHeld: async () => isMicHeld })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -56,6 +58,7 @@ beforeEach(async () => {
   asked = []
   voices = 0
   whom = undefined
+  isMicHeld = false
   mind = () => '<say>[calm] It is fine.</say>'
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   await start()
@@ -521,6 +524,16 @@ describe('Chief begins', () => {
     expect(await say('yes')).toMatch(new RegExp(`${WENT.source} ${button.spoken.replace(/[.?]/g, '\\$&')}$`))
     expect(devices.sends.map(({ agentId }) => agentId)).toEqual([phone.agent])
     expect(asked).toEqual([])
+  })
+
+  it('not by itself while another app has the microphone, and what they say to it is answered all the same', async () => {
+    isMicHeld = true
+    const phone = waits('Phone prices')
+    await pass(30 * 60_000)
+    expect(devices.clips).toEqual([])
+    talk.line({ touch: 'next', decision: phone.id }); await pass(50)
+    expect(last()).toBe(phone.spoken)
+    expect(await say('yes')).toMatch(WENT)
   })
 
   it('as they come back to something new, once', async () => {

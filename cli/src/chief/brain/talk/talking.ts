@@ -194,6 +194,8 @@ export interface TalkOptions {
   isElsewhere?: boolean
   /** They touched: it is tried now. */
   tryNow?: () => void
+  /** Whether another app has the computer's microphone: Chief begins nothing by itself while it has (microphone.ts). */
+  isMicHeld?: () => Promise<boolean>
   log: Log
   now?: () => number
   limits?: Limits
