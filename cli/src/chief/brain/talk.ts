@@ -482,7 +482,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const ages = proAges(book.folder, now, log, book)
   let newUntil = Infinity
   talk.mayBeHeard = () => room.isOfMany() || (talk.pro?.pro === true && now() < newUntil)
-  talk.covered = d => talk.mayBeHeard() && privateRow(d, reader.agents())
+  talk.isPrivate = d => privateRow(d, reader.agents())
+  talk.covered = d => talk.mayBeHeard() && talk.isPrivate(d)
   /** Somebody else is here. What Chief has just said, heard back by its own microphone, is nobody. */
   const notesOther = (heard: string): void => {
     if (heard.trim().split(/\s+/).length < 3 || !isWordForWord(heard, (talk.before?.text ?? '').replace(/\[[^\]]*\]\s*/g, ''))) room.others(heard)
@@ -772,7 +773,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if ((!talk.mayBeHeard() && !isQuiet) || turn.forRoom || turn.signal.aborted) return false
     const words = plain(turn.whole ?? turn.heard)
     const read = /^(?:read it to me|read it aloud|đọc đi|đọc cho nghe)$/u.test(words)
-    const covered = talk.decisions.rows().filter(isQuiet ? privateRow : talk.covered)
+    const covered = talk.decisions.rows().filter(isQuiet ? talk.isPrivate : talk.covered)
     if (!covered.length) return false
     const named = !isQuiet && isQuestion(turn.heard) ? covered.filter(d => d.topic && (' ' + words + ' ').includes(' ' + plain(d.topic) + ' ')) : []
     const row_ = showing && showing.until > now() ? covered.find(d => d.id === showing?.id && d.w === showing?.w) : undefined, row = read && row_ ? row_
@@ -824,7 +825,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       } else if (showing === selected) showing = undefined
       return
     }
-    if (d && isOpen(d) && (talk.isQuiet() ? privateRow(d) : talk.covered(d))) {
+    if (d && isOpen(d) && (talk.isQuiet() ? talk.isPrivate(d) : talk.covered(d))) {
       talk.table = undefined
       showing = { id: d.id, until: now() + 60_000, w: d.w }
       await talk.speak({ text: tappedPrivate(tongueOf(d.spoken, talk.tongue)), from: [from], decision: d.id })

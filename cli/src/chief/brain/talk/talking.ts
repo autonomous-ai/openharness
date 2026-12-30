@@ -383,6 +383,8 @@ export interface Turns {
   isPlace(): boolean
   /** A new Pro or a place where others may hear. The tap rule itself is unchanged. */
   mayBeHeard(): boolean
+  /** Private by a look, by its words or by a name, whoever is about. */
+  isPrivate(d: Decision): boolean
   covered(d: Decision): boolean
   /** So a talk here had it that ended [at]: others work beside this desk. */
   wasOfMany(at: number): void

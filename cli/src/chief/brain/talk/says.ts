@@ -14,7 +14,7 @@ import type { Again, Sent } from '../deliver.js'
 import { isAllDoubted, isQuestion, isShaky, plain, saysNot, shares, tongueOf } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { asksChief, hasNumber, hushSaid, isPrivate, notAloud, unsentSaid } from '../quiet.js'
-import { privateRow, screenQuestion } from '../private.js'
+import { screenQuestion } from '../private.js'
 import { leftSaid, thoseSaid } from '../picking.js'
 import { handles, mentioned, namedIn } from '../names.js'
 import { nextOf } from '../oneEach.js'
@@ -358,7 +358,7 @@ export function openSays(talk: Talking): Says {
       // What is read back for their tap is kept beside it (asksBack.ts), and may be of what they said themselves too.
       const forTap = talk.tap?.before.step === turn.step ? talk.tap.before : undefined
       // Nor is what they picked themselves kept from them, where no look found it private.
-      const own = up && its_ && !privateRow(up) ? its_ : undefined, rest_ = [became, own].reduce<string>((all, one) => (one ? all.replace(talk.feelings.words(one).replace(/^\[\w+\] /, ''), '') : all), text)
+      const own = up && its_ && !talk.isPrivate(up) ? its_ : undefined, rest_ = [became, own].reduce<string>((all, one) => (one ? all.replace(talk.feelings.words(one).replace(/^\[\w+\] /, ''), '') : all), text)
       if (tellsPrivate(ofWhat(rest_, own ? undefined : up), turn, { ...forTap, ...stands, offer: stands.offer ?? kept.offer ?? forTap?.offer })) {
         turn.code.push(`it is quiet, and this is not for aloud: ${text}`)
         text = keepsPrivate(turn, forTap !== undefined)

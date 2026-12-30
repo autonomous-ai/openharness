@@ -346,6 +346,13 @@ describe('where it is quiet, what they pick themselves', () => {
     await ask('Yes')
     expect(devices.sends).toHaveLength(1)
   })
+  it('is read out as well where no look has marked it, unless it names somebody', async () => {
+    await quiet()
+    await touch(row('Shelf price', { spoken: 'Raise it by five?', isPrivate: undefined }))
+    expect(last()).toBe('Raise it by five?')
+    await touch(row('Raise for Omar', { spoken: 'Give Omar more?', isPrivate: undefined }))
+    expect(last()).toBe(tapped)
+  })
   it('is read out as they name it', async () => {
     await quiet()
     row('Shelf photo', { spoken: 'Shelf photo: use the blue one?', isPrivate: false }); price()
