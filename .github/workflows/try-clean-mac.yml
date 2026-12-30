@@ -10,14 +10,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15]
-        mark: [old-state]
-        copy: [1, 2, 3, 4, 5, 6]
+        os: [macos-15, macos-15-intel]
+        mark: [marked, unmarked, old-state]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
-      ADDRESS: https://cdn.autonomous.ai/harness/desktop/1.5.4
-      VERSION: 1.5.4
+      ADDRESS: https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop-candidates/52716690033-1-137fce82bc866ae5dd27fa23cc4a1c33
+      VERSION: 1.5.6
       MARK: ${{ matrix.mark }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -25,14 +24,14 @@ jobs:
           sparse-checkout: .github/try
           persist-credentials: false
       - if: matrix.mark == 'old-state'
-        run: bash .github/try/old-state.sh "$ADDRESS" "$VERSION" 1.5.3 "$RUNNER_TEMP/try/pictures"
+        run: bash .github/try/old-state.sh "$ADDRESS" "$VERSION" 1.5.5 "$RUNNER_TEMP/try/pictures"
       - if: matrix.mark != 'old-state'
         run: bash .github/try/clean-mac.sh "$ADDRESS" "$VERSION" "$MARK" "$RUNNER_TEMP/try/pictures"
       - if: ${{ !cancelled() && matrix.mark == 'marked' }}
-        run: bash .github/try/look-at-mac-files.sh "$ADDRESS" 1.5.4
+        run: bash .github/try/look-at-mac-files.sh "$ADDRESS" 1.5.5
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: pictures-${{ matrix.os }}-${{ matrix.mark }}-${{ matrix.copy }}
+          name: pictures-${{ matrix.os }}-${{ matrix.mark }}
           path: ${{ runner.temp }}/try/pictures/
           retention-days: 7
