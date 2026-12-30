@@ -22,6 +22,7 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 - A press on it while it speaks: it stops, and the microphone is open. One that comes within 0.7 s of its last word was on its way for that: it shuts nothing, unless they have
   said something since.
 - A stroke up throws away what they are saying. A swipe to another screen ends the line; what they had said goes.
+- A call on the computer, or a dictation, that begins while a line is open ends it: what they say then is for that app. A line that they open beside a call goes on.
 - What an agent writes while they are saying something waits until that has gone. What it writes after the line is over is green right then.
 - Whom the words are for is the tile they pressed, always. No name in them changes it, and no model decides it.
 - Chief begins nothing while they are on LIVE and touched it or spoke in the last ten minutes. What waits stays on DECISIONS.

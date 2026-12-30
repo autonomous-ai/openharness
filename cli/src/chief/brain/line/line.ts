@@ -17,6 +17,7 @@ import type { Decisions } from '../decisions.js'
 import { bareWords } from '../lead.js'
 import { isBareHum, tongueOf, understood, type Tongue } from '../heard.js'
 import { handles } from '../names.js'
+import { whenTaken } from '../microphone.js'
 import { openPause, type Pause, type Paused } from '../pause.js'
 import { holdLooks, type LookAccess } from '../reason.js'
 import { withoutMachines } from '../room.js'
@@ -57,7 +58,7 @@ export interface LineOptions {
   book: Book
   reader: Reader
   decisions: Pick<Decisions, 'all'>
-  devices: Pick<Devices, 'say' | 'send' | 'end' | 'news' | 'through'>
+  devices: Pick<Devices, 'say' | 'send' | 'end' | 'news' | 'through' | 'over'>
   /** The model of the talk. */
   access: LookAccess
   voices: readonly string[]
@@ -68,6 +69,8 @@ export interface LineOptions {
   whose?: (asked: HeardThere, signal: AbortSignal) => Promise<number | undefined>
   /** They talk with Chief. */
   isTalking?: () => boolean
+  /** Whether another app has the computer's microphone (microphone.ts). */
+  watchMic?: (told: (isHeld: boolean) => void) => () => void
   /** Something was written down that the talk with Chief has to know: what they heard here is told. */
   wrote?: () => void
   trace: Trace
@@ -101,7 +104,7 @@ interface Told { at: number; words: string; isNote?: true }
 /** It is to be answered. [n]: the agent's newest message then. [p]: theirs, once it stands there. [first]: the first of its that answers them. */
 interface Asked { n: number; p?: number; first?: number }
 
-export function openLine({ book, reader, decisions, devices, access, voices: all, tongue, through = async () => undefined, whose = async () => undefined, isTalking = () => false, wrote = () => {}, trace, log, now = Date.now }: LineOptions): Line {
+export function openLine({ book, reader, decisions, devices, access, voices: all, tongue, through = async () => undefined, whose = async () => undefined, isTalking = () => false, watchMic = () => () => {}, wrote = () => {}, trace, log, now = Date.now }: LineOptions): Line {
   const news = openNews({ reader, decisions: decisions.all, now }), voices = openVoices(book, all), stop = new AbortController()
   let screen: 'light' | 'live' | 'decisions' | undefined
   let on: Open | undefined
@@ -119,7 +122,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   let isLeft = false
   /** A Pro that knows no lines: that agent answered a note, and what they say next goes to it. */
   let noted: string | undefined
-  let hold: (() => void) | undefined
+  let hold: (() => void) | undefined, unwatchMic: (() => void) | undefined
   const iso = (at: number): string => new Date(at).toISOString(), nameOf = (id: string): string => handles(reader.agents()).get(id) ?? 'an agent outside Harness'
   const tongueWith = (to: string): Tongue => spoken.get(to) ?? tongue()
 
@@ -177,6 +180,8 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   /** [isPressed]: to speak to it. A green one speaks first. */
   const opens = (to: string, isPressed: boolean): void => {
     hold ??= holdLooks()
+    // A call that begins then ends the line: each sentence of it would go to that agent.
+    unwatchMic ??= whenTaken(watchMic, false, () => going(devices.over()))
     // They had heard enough of what they cut off with that.
     if (stopped && now() - stopped.at < CUT_MS) wasHeard(stopped)
     stopped = undefined
@@ -188,7 +193,8 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   const closes = (): void => {
     on = undefined
     hold?.()
-    hold = undefined
+    unwatchMic?.()
+    hold = unwatchMic = undefined
     look()
   }
 
@@ -502,7 +508,8 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       clearInterval(atWork)
       clearTimeout(looks)
       hold?.()
-      hold = undefined
+      unwatchMic?.()
+      hold = unwatchMic = undefined
     },
   }
 }

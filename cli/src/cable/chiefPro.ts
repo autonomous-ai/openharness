@@ -1064,8 +1064,8 @@ export class ChiefPro {
       case 'last':
         this.isShut = true
         this.isByItself = by !== 'tap'
-        // With that they have sent what they were saying.
-        if (by === 'tap') this.desk.tell({ touch: 'shut' })
+        // With that they have sent what they were saying to him. A line is over with it, and that is told.
+        if (by === 'tap' && this.line === undefined) this.desk.tell({ touch: 'shut' })
         return
       case 'pause':
         this.paused = performance.now()

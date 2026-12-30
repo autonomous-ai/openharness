@@ -262,6 +262,47 @@ describe('an open line', () => {
   })
 })
 
+describe('a call on the computer, or a dictation', () => {
+  let told: ((isHeld: boolean) => void) | undefined, watches: number
+  beforeEach(async () => {
+    await line.close()
+    told = undefined; watches = 0
+    start({ watchMic: (is) => { told = is; watches++; return () => { told = undefined } } })
+    await take({ screen: 'live' })
+  })
+  // Each sentence of the call would go to that agent, turn after turn.
+  it('that begins while a line is open ends it: what they say then is for that app', async () => {
+    expect(told).toBeUndefined()
+    await press(site)
+    told!(false)
+    await tells(site, 'Paint the door.')
+    expect(devices.overs).toBe(0)
+    told!(true)
+    expect(devices.overs).toBe(1)
+    await take({ over: 'lost' })
+    expect(told).toBeUndefined()
+    has(site, 'Paint the door.')
+    await writesTo(site, 'The door is blue.')
+    expect([devices.clips, green()]).toEqual([[], [site.id]])
+  })
+  it('that was on before they pressed ends nothing: they want both. Once it is over, the next one does', async () => {
+    await press(site)
+    told!(true)
+    expect(devices.overs).toBe(0)
+    told!(false); told!(true)
+    expect(devices.overs).toBe(1)
+  })
+  it('is watched for while a line is open, and no longer', async () => {
+    await press(site)
+    await press(docs)
+    expect([watches, told !== undefined]).toEqual([1, true])
+    await take({ over: 'silence' })
+    expect(told).toBeUndefined()
+    await press(site)
+    await line.close()
+    expect([watches, told]).toEqual([2, undefined])
+  })
+})
 describe('whose words they are, on an open line', () => {
   /** What the model was asked of whose words those were; and what it says of them, the log of the odds that they are theirs. */
   let read: HeardThere[], says_: (heard: string) => number | undefined | Promise<number | undefined>

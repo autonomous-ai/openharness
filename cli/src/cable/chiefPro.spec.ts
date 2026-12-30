@@ -722,7 +722,7 @@ describe('a line with an agent', () => {
       pro.pro.recorded(true)
       pro.control('over', { by: 'tap' })
       pro.pro.heard(text, 300, undefined, [], false, undefined, talk, 'site')
-      expect(lines.splice(0)).toEqual([{ touch: 'talk', to: 'site' }, { speaking: true }, { touch: 'shut' }, { over: 'tap' },
+      expect(lines.splice(0)).toEqual([{ touch: 'talk', to: 'site' }, { speaking: true }, { over: 'tap' },
         text ? { heard: { id: expect.any(String), text, ms: 300, to: 'site' } } : { speaking: false }])
     }
     pro.control('talk')

@@ -65,6 +65,15 @@ export async function isMicHeld({ platform = process.platform, run = osascript, 
   return running === 1
 }
 
+/** Until it is stopped: [taken] each time an app takes it, as a call or a dictation does. What they say then is for that app. Not where one had it already: whoever begins a talk beside
+ *  a call wants both. [isFree]: it was looked at just before. */
+export function whenTaken(watch: (told: (isHeld: boolean) => void) => () => void, isFree: boolean, taken: () => void): () => void {
+  return watch((isHeld) => {
+    if (isHeld && isFree) taken()
+    isFree = !isHeld
+  })
+}
+
 /** What this needs of a child process. */
 interface Child { stdout: { on(event: 'data', then: (bytes: Buffer) => void): unknown }; on(event: 'error' | 'exit', then: () => void): unknown; kill(): boolean }
 const stays = (file: string, args: readonly string[]): Child => spawn(file, args, { stdio: ['ignore', 'pipe', 'ignore'] })
