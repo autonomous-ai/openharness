@@ -43,7 +43,7 @@ describe('Chief is there at once', () => {
     await until('its sign-in to be there', () => backend.nodeUp(MACHINE.machineId) || null, 60_000)
     chief = createChiefClient(daemon.dataDir)
     line = chief.openChief((one) => lines.push(one))
-    pro = await ChiefPro.open()
+    pro = await ChiefPro.open({ backend })
   })
   afterAll(async () => {
     line?.close()

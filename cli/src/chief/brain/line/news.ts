@@ -27,6 +27,8 @@ export type Heard = Pick<Saw, 'at'> & Partial<Saw>
 export interface NewsOf {
   /** What is new of [agent] for them, or undefined. */
   of(agent: string): New | undefined
+  /** What it asks on its screen is new to them: no word of theirs is an answer to that yet. */
+  asks(agent: string): boolean
   /** Those that have something new: who asks them first, then the newest, and no more than fit on one screen. The next is among them once they have heard one. */
   green(): string[]
   /** They said [words] to [agent] here, at [at]: what comes of them rings. They see nothing here of what it wrote before, so nothing is known by that. */
@@ -88,18 +90,22 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
   const isTheirs = (agent: ChiefAgent): boolean => calls.has(agent.id) && agent.person > 0 && agent.answered === agent.person
   /** Which agents have a question before them that is open: the first of several. Leave to run a command is a row of Chief's, and no word here gives it. */
   const waiting = (): Map<string, Decision> => { const all = new Map<string, Decision>(); for (const d of decisions()) if (isOpen(d) && !isIdea(d) && !d.isAtKeyboard && d.how === undefined && d.message > 0 && d.message < (all.get(d.agent)?.message ?? Infinity)) all.set(d.agent, d); return all }
+  /** What stands on its screen is told here. One that they called says once that it waits for their leave. Of any other that is no news, as nothing they do here ends it: such a tile stayed
+   *  green under their finger. */
+  const isTold = (agent: ChiefAgent): boolean => agent.state === 'asking' && (isForVoice(agent) || (calls.has(agent.id) && !knowsLeave.has(agent.id)))
+  /** That, where they have not heard it. */
+  const onScreen = (agent: ChiefAgent): New | undefined => {
+    const { at } = see(agent)!, text = agent.question?.text ?? ''
+    // Its screen is read a moment after it stopped, and what it had written before that is not what it asks. Where nothing is read there it wants leave to do
+    // something: no other question of an engine's has no words.
+    if (!isFresh(agent.at) || (!agent.question && now() - Date.parse(at) < SCREEN_MS) || hasHeard(agent.id, { at, text })) return undefined
+    return { agent: agent.id, at, text, n: agent.last, of: 'screen', asks: true }
+  }
   const of = (id: string, waits = waiting()): New | undefined => {
     const own = undelivered.get(id), agent = reader.agent(id)
     if (own) return own
     if (!agent || agent.state === 'gone') return undefined
-    // One that they called says once that it waits for their leave. Of any other that is no news here, as nothing they do here ends it: such a tile stayed green under their finger.
-    if (agent.state === 'asking' && (isForVoice(agent) || (calls.has(id) && !knowsLeave.has(id)))) {
-      const { at } = see(agent)!, text = agent.question?.text ?? ''
-      // Its screen is read a moment after it stopped, and what it had written before that is not what it asks. Where nothing is read there it wants leave to do
-      // something: no other question of an engine's has no words.
-      if (!isFresh(agent.at) || (!agent.question && now() - Date.parse(at) < SCREEN_MS) || hasHeard(id, { at, text })) return undefined
-      return { agent: id, at, text, n: agent.last, of: 'screen', asks: true }
-    }
+    if (isTold(agent)) return onScreen(agent)
     const newest = latest.get(id), notice = notices.get(id)
     // It failed in what they had it do: that is news, whatever it wrote before.
     if (agent.state === 'failed' && isTheirs(agent)) {
@@ -121,6 +127,7 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
   }
   return {
     of: (id) => of(id),
+    asks: (id) => { const agent = reader.agent(id); return agent !== undefined && isTold(agent) && onScreen(agent) !== undefined },
     // One of another app is no agent that the reader knows, and has something for them where it has their words.
     green: () => { const waits = waiting(); return [...new Set([...undelivered.keys(), ...reader.agents().map(({ id }) => id)])].flatMap((id) => of(id, waits) ?? []).sort((a, b) => Number(b.asks ?? false) - Number(a.asks ?? false) || (a.at > b.at ? -1 : 1)).slice(0, MOST).map(({ agent }) => agent) },
     called(id, words, at) {

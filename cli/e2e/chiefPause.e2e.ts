@@ -123,7 +123,7 @@ describe.skipIf(!REAL_CLAUDE)('What the model is asked at their pause', () => {
   it('what code answers is code\'s, whatever the model wrote at the pause', async () => {
     failure()
     const { pro } = world
-    for (const [words, says] of [['Are you always listening?', /only after a tap/i], ['Can you hear me?', /loud and clear|hear you/i], ['How do I turn you off?', /hold the light/i], ['What waits?', /nothing|card/i]] as const) {
+    for (const [words, says] of [['Are you always listening?', /only after a tap/i], ['Can you hear me?', /loud and clear|hear you/i], ['How do I turn you off?', /hold it/i], ['What waits?', /nothing|card/i]] as const) {
       if (!pro.isListening) pro.touch()
       await until('it to listen', () => pro.isListening || null, 10_000, 20)
       const heard = await goesOn(words, '')

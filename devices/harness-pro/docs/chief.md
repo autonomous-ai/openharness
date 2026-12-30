@@ -1329,10 +1329,14 @@ has it until a release.
   voices none is asked again in a quiet room or with others 14 dB under the voice, and 4 with others 10 dB under it; of 50 such halves it
   finds 50, 50 and 45. Not found: a few words lost off the end of a long sentence with no pause before them, and those said far lower than the rest, or
   hardly over the room: under a third of the loudest, or three times the room, is no speech here.
-- **Too many letters for the loud speech count as silence.** Chief allows ten letters plus fifty per second of speech
-  (`isTooMany` in `cli/src/cable/voiceLevel.ts`). A short yes still counts even when no frame clears the bar. In one
+- **Too many letters for the sound count as silence.** Chief allows ten letters plus fifty per second of sound
+  (`isTooMany` in `cli/src/cable/voiceLevel.ts`). A short yes still counts even when nothing sounded. In one
   trial 32 letters in 320 ms exceeded the limit of 26, and 48 in 220 ms exceeded 21. Chief checks both the words
-  known at a pause and the final transcript, including a second recognizer's answer. A very quiet voice can be missed.
+  known at a pause and the final transcript, including a second recognizer's answer. Sound is whatever stands over
+  the room, be it ever so low (`soundedMs`): counted as loud speech is, a low voice had none, and nor had most of what
+  was said in a loud office. A room as loud as a voice drops nothing: they may have spoken from end to end. Of 420
+  made-up sentences in seven voices none is dropped, from a low voice in a quiet room to others at half their
+  loudness; a transcript of a room with nobody in it is, up to an office's noise.
 - **Nor do words that they were cut off in.** A recording ends for a pause, of which the Pro tells (`chief.control pause`) or
   this computer (`chief.heard over`). Where somebody speaks in that very pause, for more than 60 ms from 0.35 s before it was
   told, their next word was missed: every word is doubted and Chief asks back, and nothing is told at the pause. What is spoken

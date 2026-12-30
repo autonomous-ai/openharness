@@ -65,7 +65,10 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
       const heard = await says(words, isShut)
       if (!heard.includes(`tell ${to}`)) lost.push(`“${words}”: heard “${heard}”`)
       else {
-        const before = given(), sent = await says('Yes.')
+        const before = given()
+        let sent = await says('Yes.')
+        // In a room of many the code says back once more itself what would go.
+        if (/^Shall I tell /.test(sent)) sent = await says('Yes.')
         if (given() !== before + 1 || !SAYS_SENT.test(sent)) lost.push(`“${words}”, “Yes.”: ${given() - before} sent, heard “${sent}”`)
       }
       world.pro.hangUp()
