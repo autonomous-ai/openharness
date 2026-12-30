@@ -118,6 +118,25 @@ describe('an answer to a question that claims to have sent or done something', (
     expect(await say('and how is Site now')).toMatch(/I told Site a minute ago/)
   })
 })
+// "Is it really ready?" "I have no answer to that." "Yeah, go ahead.", and 40 dollars were gone (a walk of chief-check's, 2026-12-30).
+describe('a yes right behind an answer to what they asked about it', () => {
+  it.each(['Yeah, go ahead.', 'Yes.', 'Do it.', 'Sure, go ahead.', 'Okay, do it.'])('"%s": where that told them nothing they are asked first', async (yes) => {
+    await puts()
+    mind = async () => '<say></say>'
+    expect(await say('is it really ready')).toBe('I have no answer to that.')
+    expect(await say(yes)).toMatch(/\?$/)
+    expect(devices.sends).toEqual([])
+    await say('Yes.')
+    expect(devices.sends).toHaveLength(1)
+  })
+  it.each(['Yes, open it.', 'Yeah, go ahead.'])('"%s": where they name it, or were told something, it goes', async (yes) => {
+    await puts()
+    mind = async () => (yes === 'Yes, open it.' ? '<say></say>' : '<say>[calm] It is, since noon.</say>')
+    await say('is it really ready')
+    await say(yes)
+    expect(devices.sends).toHaveLength(1)
+  })
+})
 it.each(['No.', "Don't.", 'Never mind.'])('"%s" to "Once more?" is no answer to the question before that, and nor is the yes after it', async (no) => {
   mind = async () => '<say></say>'
   await puts()
