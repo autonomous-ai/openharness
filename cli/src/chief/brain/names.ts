@@ -202,7 +202,7 @@ const sound = kept((word) => letters(word).normalize('NFD').replace(/\p{M}/gu, '
   .replace(/(?!^)[wyh]/g, '').replace(/[aeiou]+/g, '').replace(/(.)\1+/g, '$1'))
 /** Two words a transcriber may take for each other. A short one has to sound the same from its first letter on. */
 function sameWord(a: string, b: string): boolean {
-  if (a === b || a === `${b}s` || b === `${a}s`) return true
+  if (a === b || a === `${b}s` || b === `${a}s` || a === b.replace(/y$/, 'ies') || b === a.replace(/y$/, 'ies')) return true
   if (Math.min(a.length, b.length) < 4) return false
   return (atMost(a, b) >= 0.8 && like(a, b) >= 0.8) || (sound(a) === sound(b) && sound(a).length >= 2 && Math.abs(a.length - b.length) <= 2)
 }
@@ -393,7 +393,7 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   const spelt = words.map((_, at) => { const end = words.findIndex((word, i) => i >= at && counted(word).length > 1); return (end < 0 ? words.length : end) - at })
   for (const agent of called) {
     const name = names.get(agent.id)!
-    // "The lampOS PM", of "lampOS First Builder PM", also as "lamp OSPM": nobody says the middle of it, and the three that are called "lamp"
+    // "The gateUS TV", of "gateUS Night Shift TV", also as "gate USTV": nobody says the middle of it, and the three that are called "gate"
     // were asked about (2026-12-30).
     const its = telling(name.full), ends = its.length > 2 ? `${its[0]}${its.at(-1)}` : ''
     if (ends) for (let from = 0; from < words.length; from++) for (let length = 2; length <= Math.min(4, words.length - from); length++) if (windowAt(from, length).said === ends && stands(from)) take(agent, windowAt(from, length).heard, 1)
@@ -425,6 +425,117 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   // A name inside another's ("Site" in "Site planner") is not said when the longer one is.
   return [...best.values()].sort((a, b) => b.score - a.score || b.heard.length - a.heard.length)
     .filter((one, index, all) => !all.slice(0, index).some((other) => other.heard !== one.heard && ` ${other.heard} `.includes(` ${one.heard} `)))
+}
+
+/** Where a sentence says whom something is for: right behind these. "Tell the desk one to stop", "ask Docs whether", "send that to the shop, please". */
+const SAID_TO = [
+  /(?<![\p{L}\p{M}])(?:(?:tell|ask|remind|message|notify|inform) )+/iu,
+  /(?<![\p{L}\p{M}])(?:send|pass|give|forward|hand|relay|bring) (?:it|this|that|these|those|them|(?:the|my|this|that) \p{L}+)(?: on| along| over)? to /iu,
+  /(?<![\p{L}\p{M}])(?:gửi|chuyển|đưa|nhắn|báo) (?:\S+ ){0,3}?(?:cho|tới|đến|sang) /iu,
+]
+/** Whom it is for ends before these: what comes then is what they are to hear. A name that has one of them is known by the word before it. */
+const ENDS_A_PLACE = new Set(('to that about whether if a an the my our your his her its their this these those we i you they he she it there are is was were am be been will would can could shall should may might must have has had do does did going need needs want wants '
+  + 'not never no nor don don’t cannot why how what when where which who whom whose again please now then too also just once later today tonight tomorrow instead anyway right as with from because so until till before after while unless and or plus '
+  + 'là rằng nhé nha đi giúp luôn ngay với đừng không chưa khỏi hãy cứ và hoặc').split(' '))
+const PLACE_WORDS = 8
+/** Somebody who is not said, and not the one that was just spoken of: "tell somebody to wait" and "tell the other to wait" went to that one. */
+const SOMEBODY = /^(?:(?:some|any|no)(?:body|one)|(?:the )?other(?: one)?|ai đó)$/iu
+/** "The first one", "the other": which of some, and nobody's name. */
+const WHICH = new Set('first second third fourth last next other new old same right left'.split(' '))
+/** The words at that place: a name as it is written, the longest there is, or as many as may be one that was heard otherwise. Undefined: it says so nowhere, says
+ *  "them", or nobody can tell where they end. Nor where an agent is named before that in the sentence: in "Docs, tell the sellers to wait" the sellers are a part of
+ *  what Docs is to do. [agents]: also those that do not run. */
+export function saidTo(agents: ChiefAgent[], text: string): string | undefined {
+  const at = SAID_TO.map((where) => where.exec(text)).find((one) => one !== null)
+  if (!at) return undefined
+  const from = at.index + at[0].length
+  // Up to a mark, as it is a name's end wherever it stands: "tell Docs: stop the lamp". A comma is one of a list, "Docs, Ponies".
+  const rest = /^[^:;.!?…–]*/u.exec(text.slice(from))![0]
+  const words = [...rest.matchAll(/[\p{L}\p{N}\p{M}’']+/gu)].map((one) => ({ word: one[0].toLowerCase(), from: one.index, to: one.index + one[0].length, isBehindAMark: one.index > 0 && rest[one.index - 1] === ' ' && rest[one.index - 2] === ',' }))
+  const names = [...namesOf(agents).values()].flatMap(({ say, full: whole }) => [tokens(say), tokens(whole)]), spoken = words.map(({ word }) => tokens(word).join(' '))
+  const first = DETERMINERS.has(spoken[0] ?? '') ? 1 : 0
+  const written = Math.max(0, ...names.filter((its) => its.length > 0 && its.every((word, i) => spoken[first + i] === word)).map((its) => its.length))
+  const inAName = new Set(names.flatMap((its) => its.slice(1).map((word, i) => `${its[i]} ${word}`)))
+  let end = first + Math.max(written, 1)
+  // "Tell the pony is to wait": nobody says an "is" there, so it is a part of the name.
+  const isHeardSo = (i: number): boolean => /^(?:is|are|was)$/.test(spoken[i]!) && spoken[i + 1] === 'to'
+  // "Everybody at the garden": the article is within it.
+  const isWithin = (i: number): boolean => DETERMINERS.has(spoken[i]!) && PLACES.has(spoken[i - 1]!)
+  // "Tell Docs nobody gets a letter": behind a name they are who it speaks of. "The kitchen people" are whom it is for.
+  const isOthers = (i: number): boolean => written > 0 && i >= first + written && isOfPeople(spoken[i]!)
+  const isEnd = (i: number): boolean => !isHeardSo(i) && !isWithin(i) && (isOthers(i) || (ENDS_A_PLACE.has(spoken[i]!.split(' ')[0]!) && !inAName.has(`${spoken[i - 1]} ${spoken[i]}`)))
+  while (end < words.length && !words[end]!.isBehindAMark && !isEnd(end)) end++
+  // Several are named in one breath: all of them, for whoever reads them one by one.
+  const isList = (words[end]?.isBehindAMark || /^(?:and|or|plus|và|với|hoặc)$/.test(spoken[end] ?? '')) && mentioned(agents, `tell ${rest.slice(words[end]!.from).replace(/^(?:and|or|plus|và|với|hoặc) /iu, '')}`).some(({ score, heard }) => score >= SURE && ` ${spoken.slice(end, end + 6).join(' ')} `.includes(` ${heard} `))
+  if (isList) { end++; while (end < words.length && !isEnd(end)) end++ }
+  if (!words.length || end > words.length || end > PLACE_WORDS) return undefined
+  const said = rest.slice(words[0]!.from, words[end - 1]!.to)
+  if ((!telling(said).length || isNobody(tokens(said))) && !SOMEBODY.test(said)) return undefined
+  const before = text.slice(0, at.index).split(/[.!?;:…]/).at(-1)!
+  return mentioned(agents, before).some(({ score }) => score >= NAMED) ? undefined : said
+}
+
+/** One of them and many are one word: "the pony" is Ponies. */
+const near = (a: string, b: string): number => (a !== b && (a === b.replace(/y$/, 'ies') || b === a.replace(/y$/, 'ies')) ? EXACT : alikeWhole(a, b))
+/** How much of [said] is this name, 0 to 1, and how many of the name's words it is: each once, and one may have been written as two or three, "pack ice" as packIce. */
+function covers(said: string[], its: string[]): { score: number; many: number } {
+  if (!said.length) return { score: 0, many: 0 }
+  const alikes = said.map((_, at) => [1, 2, 3].map((length) => at + length > said.length ? [] : its.map((word) => near(said.slice(at, at + length).join(''), word))))
+  const known = new Map<number, { score: number; many: number }>()
+  // By where it is and what is left, once each: a name of twelve words that are all alike had it try every order of them.
+  const from = (at: number, left: number): { score: number; many: number } => {
+    if (at >= said.length) return { score: 0, many: 0 }
+    const key = at * 4_096 + left, had = known.get(key)
+    if (had) return had
+    let best = from(at + 1, left)
+    for (const [i, all] of alikes[at]!.entries()) for (const [n, alike] of all.entries()) {
+      if (alike < LIKE_A_WORD || !(left & (1 << n))) continue
+      const rest = from(at + i + 1, left & ~(1 << n)), score = (i + 1) * alike + rest.score
+      if (score > best.score) best = { score, many: rest.many + 1 }
+    }
+    known.set(key, best)
+    return best
+  }
+  const { score, many } = from(0, (1 << its.length) - 1)
+  return { score: score / said.length, many }
+}
+const LIKE_A_WORD = 0.6, WHOLE_NEAR = 0.5, WHOLE_CLEAR = 0.15, ITS_OWN = 0.9, A_PART = 0.84, NAME_WORDS = 12
+/**
+ * The agent whose whole name the words at a name's place come nearest to, clear of any other. "The pan ice first opinion" is packIce First Painter Lead, though
+ * its first two words alone sound like Ponies: the order was refused four times for that (2026-12-30). One that does not run is the one where it comes
+ * clearly nearer than any that does: nobody else is to get what is for it.
+ */
+export function wholeOf(agents: ChiefAgent[], place: string): ChiefAgent | undefined {
+  const [best, next] = nearestWhole(agents.filter(runs), place), off = nearestWhole(agents.filter((one) => !runs(one)), place)[0]
+  if (off && off.score >= NAMED && off.score - (best?.score ?? 0) >= WHOLE_CLEAR) return off.agent
+  return best && best.score >= WHOLE_NEAR && best.score - (next?.score ?? 0) >= WHOLE_CLEAR ? best.agent : undefined
+}
+/** Whether those words come clearly nearer to the whole name of another than to [one]'s: to one, or to several that are called nearly the same. */
+export function isRatherAnother(agents: ChiefAgent[], place: string, one: ChiefAgent): boolean {
+  const all = nearestWhole(agents.filter(runs), place), its = all.find(({ agent }) => agent.id === one.id)
+  return all[0] !== undefined && all[0].score >= WHOLE_NEAR && all[0].score - (its?.score ?? 0) >= WHOLE_CLEAR
+}
+/** Some people are a part of it: whoever they are, no agent. "Everybody at the garden" was for one called Garden monitor. */
+export const isOfPeople = (place: string): boolean => /(?<!\p{L})(?:every(?:body|one)|any(?:body|one)|some(?:body|one)|no(?:body| one)|people|guys|folks|mọi người|ai đó)(?!\p{L})/iu.test(place)
+/** What people say around a name that they answer with, and commas beside it. */
+const AROUND = /^(?:(?:no|yes|yeah|oh|uh|um|well|sorry|i mean|i meant|i said|it s|it's|for|to|không|ừ|là)(?:[, ]+))+|[,.!? ]+(?:please|then|nhé|nha)?[.!? ]*$/giu
+export const bareName = (said: string): string => said.trim().replace(AROUND, '')
+/** Several in one breath: none of them is all of it. */
+const A_LIST = /,|(?<![\p{L}\p{M}])(?:and|or|plus|và|với|cùng|hoặc|hay)(?![\p{L}\p{M}])/iu
+/** How near those words come to each whole name, the nearest first. Nothing for a list, or "the first one". Two words of a name have to be there, or one
+ *  and nothing else, "the pack ice one", or all that was said is as near as a name has to be: "a friend" is half of "first", and no agent's name. */
+function nearestWhole(agents: ChiefAgent[], place: string): Array<{ agent: ChiefAgent; score: number }> {
+  const said = telling(place).slice(0, PLACE_WORDS), names = namesOf(agents)
+  if (A_LIST.test(place) || said.every((word) => WHICH.has(word))) return []
+  return agents.map((agent) => {
+    const { say, full: whole } = names.get(agent.id)!
+    return { agent, score: Math.max(...[say, whole].map((form) => {
+      const its = telling(form).slice(0, NAME_WORDS), { score, many } = covers(said, its), all = alikeWhole(joined(place), joined(form))
+      // "The site one" is Site before it is Site planner.
+      const part = many >= 2 ? score : score >= ITS_OWN ? score * (its.length > 1 ? A_PART : 1) : 0
+      return Math.max(part, all >= NAMED ? all : 0)
+    })) }
+  }).sort((a, b) => b.score - a.score)
 }
 
 /** Right before the name of one that something is done with: "stop Site". */

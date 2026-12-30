@@ -10,9 +10,11 @@ import { named } from '../names.js'
 import { inWords } from '../picking.js'
 import type { Way } from '../reads.js'
 import { SessionFailed } from '../session.js'
-import { askSaid, asksEither, backSaid, bareOption, bothSaid, heardSaid, needlessSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid } from '../speech.js'
+import { askSaid, asksEither, backSaid, bareOption, bothSaid, heardSaid, needlessSaid, offersToAsk, offersToSend, optionsSaid, questionsIn, SAID, sayable, tellSaid } from '../speech.js'
 import { BACK_LETTERS, heardFirst, inSay, type Talking, type Answering } from './talking.js'
 
+/** In a question whether something goes to somebody, all but whom and what. */
+const PASSES = /(?:^| )(?:shall|should|do|did|can|could|you|want|like|me|i|we|still|to|send|sent|pass|forward|give|hand|relay|tell|it|this|that|them|on|along|over|anyway|now|then|so|is|was|mean|meant|for|one|all|the|agent|order|message|instead|really|right|yes|ok|okay|gửi|chuyển|nhắn|báo|bảo|nói|cho|cái|đó|này|nhé|nha|không|chứ|hả|đúng|vẫn|là|có|phải)(?= |$)/gu
 /** A fact that is said by itself is no longer than this. */
 const FACT_LETTERS = 80
 
@@ -22,7 +24,7 @@ export interface AsksBack {
   /** [question] is the decision's own again, in a few words of it, and nothing more: "Open it for the US only?" is another. */
   isItsQuestion(d: Decision, question: string): boolean
   /** The agent that what Chief says ends in offering to ask. */
-  offerIn(text: string, words: string): Stands['offer']
+  offerIn(text: string, words: string, /** An order of theirs that has not gone: a question whether that goes to one is an offer too. */ unsent?: string): Stands['offer']
   /** That nobody has said it, and an offer to ask the agent that may know, when there is one. */
   unseen(heard: string, words?: string): { text: string; offer?: Stands['offer'] }
   /** Says one option back, short and in their language, as a question that their next yes answers. [isHeard]: as what they most
@@ -62,11 +64,15 @@ export function openAsksBack(talk: Talking): AsksBack {
   /** It asks for the contrary of what [d] asks. */
   const isTurned = (d: Decision, question: string): boolean => saysNot(question) && !saysNot(questionsIn(d.spoken) || d.question)
   /** The agent that what Chief says ends in offering to ask. */
-  const offerIn = (text: string, words: string): Stands['offer'] => {
-    const question = questionsIn(text)
-    if (!offersToAsk(question)) return undefined
+  const offerIn = (text: string, words: string, unsent?: string): Stands['offer'] => {
+    const question = questionsIn(text), asks = offersToAsk(question)
+    if (!asks && !(unsent !== undefined && offersToSend(question))) return undefined
     const { one, either } = named(talk.reader.agents(), question)
-    return one.length === 1 && !either.length ? { agent: one[0].agent.id, words } : undefined
+    if (one.length !== 1 || either.length) return undefined
+    // It says more than they had ordered: a yes to that is the model's to read.
+    const its = new Set(plain(`${one[0].heard} ${one[0].agent.name} ${talk.nameOf(one[0].agent.id)} s`).split(' '))
+    if (!asks && !within(plain(question).split(' ').filter((word) => !its.has(word)).join(' ').replace(PASSES, ' ').replace(PASSES, ' '), unsent!)) return undefined
+    return { agent: one[0].agent.id, words: asks ? words : unsent! }
   }
   /** That nobody has said it, and an offer to ask the agent that may know, when there is one. */
   const unseen = (heard: string, words: string = SAID.unseen[talk.tongue]): { text: string; offer?: Stands['offer'] } => {

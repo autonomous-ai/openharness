@@ -166,6 +166,12 @@ const DID = [
   /^\p{Lu}[\p{L}\p{N} '’-]{0,40}? (?:(?:now|already|just) )?(?:has|have|got|knows?)(?: (?:now|already|just))? (?:(?:been (?:told|notified|informed|given)|received (?:it|your|the))\b|(?:your|the) (?:message|answer|order|decision|word|call|go-ahead|request|instruction|reply)\b)/u,
   claim(`${ME}(?:đã|vừa|mới|vừa mới) ${GUI}`), claim(`${GUI} (?:rồi|xong|đi rồi)`), claim('(?:đã )?xong(?: rồi)?[.! ]*$'),
 ]
+/** "That message went already", where nothing had gone (2026-12-30). Said to an order or an answer alone: asked whether the photos went, "it has gone out" is the answer. */
+const WENT_ALREADY = [
+  claim(`(?:it|that(?: one)?|this(?: one)?|(?:your|the|my|that|this) ${WORD}) (?:(?:has |had |have )?(?:already |just )?(?:went|gone)|(?:already |just )?went)(?: (?:already|out|off|through|over|just now|a (?:moment|minute|while) ago|to (?:them|it|him|her)))*[.! ]*$`),
+  claim('(?:it|that|this)(?:[\'’]s| is) (?:already |now )*(?:with (?:them|him|her|it)|on (?:its|the) way)(?: (?:already|now))?[.! ]*$'), claim('(?:they|it|he|she) (?:already |now )*(?:has|have|got) (?:it|that)(?: (?:already|now))?[.! ]*$'),
+  claim('(?:lời nhắn|tin nhắn|cái|câu|nó)(?: (?:đó|này|kia))? (?:đã )?(?:gửi )?đi rồi[.! ]*$'), claim('(?:bên đó|nó|họ) (?:đã )?(?:có|nhận)(?: được)? rồi[.! ]*$'),
+]
 /** Said on its own after an order or an answer: that it is done, when an agent was only told. A bare "Okay." says so too. */
 const ACTED = [
   /^(?:ok(?:ay)?|oke|sure(?: thing)?|got it|al?l? ?right|great|perfect|understood|fine|of course|very well|vâng|dạ|rồi|được|được rồi|ừ|oke luôn)[.! ]*$/iu,
@@ -186,10 +192,11 @@ const PROMISED = [
  * sent of late, so "I told Site at ten" may be so.
  */
 export function withoutClaims(text: string, { acting = false, ordered = false, sentBefore = false }: { acting?: boolean; ordered?: boolean; sentBefore?: boolean } = {}): { text: string; claimed: boolean; /** One of them says that it is done already, and no more that it will be. */ isDone: boolean; out: string[] } {
-  const no = [...WILL, ...(sentBefore ? [] : DID), ...(acting ? ACTED : []), ...(ordered ? PROMISED : [])]
+  const did = sentBefore ? [] : [...DID, ...(acting || ordered ? WENT_ALREADY : [])]
+  const no = [...WILL, ...did, ...(acting ? ACTED : []), ...(ordered ? PROMISED : [])]
   const all = sentences(text)
   const out = all.filter((one) => !one.endsWith('?') && no.some((claimed) => claimed.test(one)))
-  const isDone = !sentBefore && out.some((one) => DID.some((claimed) => claimed.test(one)))
+  const isDone = out.some((one) => did.some((claimed) => claimed.test(one)))
   return { text: all.filter((one) => !out.includes(one)).join(' '), claimed: out.length > 0, isDone, out }
 }
 /** Only what [text] asks them. */
@@ -416,6 +423,12 @@ const LATER = /\b(?:later|(?:put|leave) (?:it|this|that) (?:off|for|until|till)|
 export const offersLater = (question: string): boolean => LATER.test(question) && takesYes(question)
 /** [question] offers to ask an agent. */
 export const offersToAsk = (question: string): boolean => OFFERS.test(question)
+/** "Send it to Docs anyway?", "Is that for Docs?", "Do you mean Docs?": whether words of theirs go to one. */
+const SENDS = /(?<!\p{L})(?:send|pass|forward|give|hand|relay|tell) (?:it|this|that|them|\p{Lu}|the )|(?<!\p{L})(?:is|was) (?:that|this|it) (?:one |all )?(?:for|to) |(?<!\p{L})(?:do|did) you mean |^(?:so )?(?:for|to) |(?:gửi|chuyển|nhắn|báo|bảo) .*(?:nhé|nha|không|chứ|hả|đúng không)\?$|(?:^|[^\p{L}])cho .*(?:nhé|không|hả|đúng không)\?$/iu
+export const offersToSend = (question: string): boolean => SENDS.test(question) && takesYes(question)
+/** It asks whom something is for. */
+const WHOM = /(?<!\p{L})(?:which (?:one|agent|of)|who (?:is|was|shall|should|gets?|do|did)|whom|to who)(?!\p{L})|(?:^|[^\p{L}])(?:cái nào|con nào|đứa nào|cho ai|ai vậy|bên nào)/iu
+export const asksWhom = (said: string): boolean => WHOM.test(questionsIn(said))
 const MEANING = /\b(?:which|(?:you|that) mean|did you say|what was that|catch (?:that|it)|(?:say|tell me) (?:it|that) (?:again|once more))\b|(?:^|[^\p{L}])(?:(?:cái|bên|con|người) nào|ý (?:là|bạn|anh|chị|em)|nói lại|(?:chưa|không) (?:nghe|rõ|hiểu)|nghe (?:chưa|không))(?=$|[^\p{L}])/iu
 const DOES = /\b(?:shall|should|can|could|may) (?:I|we)\b|\b(?:want|like) me to\b|(?:^|[^\p{L}])(?:nhé|nha)\?$/iu
 /** [question] asks only what they meant: "Which one, the door or the lamp?" What it offers to do for them is an answer to them. */

@@ -145,8 +145,8 @@ const forms = (words: string): string[] => { const said = plain(words).replace(/
 const CORRECT = whole('(?:(?:yes|yeah|yep|ok|okay|oh|ah|hmm?|well|sure|ừ|dạ|vâng) )*(?:correct|exactly(?: right)?|precisely|indeed|that s (?:right|correct|it|true)|that is (?:right|correct|true)|you(?: ve)? got it|you re right|quite right|đúng(?: (?:rồi|vậy|thế))?|chính xác(?: rồi)?|chuẩn(?: rồi)?)(?: (?:yes|yeah|chief|exactly|correct|đó|đấy|nha|nhé))*')
 export const isYes = (words: string): boolean => forms(words).some((form) => SAID_YES.test(form) || ASSENT.test(form) || CORRECT.test(form))
 export const isNo = (words: string): boolean => HUM_NO.test(words) || (forms(words).some((form) => SAID_NO.test(form)) && !(MARK.test(words) && asksByNo(words)))
-const ASK_IT = whole('(?:(?:yes|yeah|yep|ok|okay|sure|please|ừ|ờ|vâng|được|có) )*(?:go ahead (?:and )?)?(?:(?:do )?(?:ask|tell)(?: (?:it|them|him|her|that|away))?|(?:hỏi|nói|bảo)(?: (?:đi|nó|giúp|hộ|luôn|xem|thử))*)(?: (?:please|then|now|nhé|nha))*')
-/** Yes, ask it: to "Shall I ask Site?". */
+const ASK_IT = whole('(?:(?:yes|yeah|yep|ok|okay|sure|please|ừ|ờ|vâng|được|có) )*(?:go ahead (?:and )?)?(?:(?:do |just )?(?:ask|tell)(?: (?:it|them|him|her|that|away))?|(?:do |just )?(?:send|pass)(?: (?:it|that|this))(?: (?:on|over|along|off|out))?(?: to (?:it|them|him|her|that one))?|(?:cứ )?(?:hỏi|nói|bảo|gửi|chuyển)(?: (?:đi|nó|giúp|hộ|luôn|xem|thử|cho nó))*)(?: (?:please|then|now|anyway|nhé|nha))*')
+/** Yes, ask it: to "Shall I ask Site?". And "Yeah. Send it." to "Send it to Site?". */
 export const wantsAsked = (words: string): boolean => !isQuestion(words) && (isYes(words) || ASK_IT.test(plain(words)))
 /** "That one", "your idea": a yes only where Chief has just put something forward. */
 const TO_WHAT = whole('(?:(?:ok|okay|yes|yeah|alright|sure|right|good|let s|go with|take|go for) )*(?:that one|the same|yours|your (?:pick|idea|choice|suggestion|advice|way|plan|recommendation)|what you (?:said|say|suggest|suggested|think|would do|d do)|as you (?:say|said|suggest|think)|do as you (?:say|said|suggest)|theo (?:ý )?(?:đó|vậy|thế|em|chief)|cái đó)(?: (?:then|please|now|đi|nhé|luôn|nha))*')

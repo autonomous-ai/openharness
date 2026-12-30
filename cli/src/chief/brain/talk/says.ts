@@ -12,7 +12,7 @@ import { shorter } from '../bring.js'
 import { isIdea, isOpen, unsayable, unspeakable } from '../check.js'
 import { ideaBack, ideaLead } from '../initiative.js'
 import type { Again, Sent } from '../deliver.js'
-import { content, plain, saysNot, shares, tongueOf, type Advice } from '../heard.js'
+import { content, isOrder, plain, saysNot, shares, tongueOf, type Advice } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { leftSaid, thoseSaid } from '../picking.js'
 import { handles, mentioned, namedIn } from '../names.js'
@@ -164,6 +164,8 @@ export function openSays(talk: Talking): Says {
     const stood = asks(saidIn(turn)) ? undefined : turn.asked?.advice
     talk.before = { text: saidIn(turn), at: talk.now(), step: turn.clip.step, asks: turn.asked?.id, ...(stood && { advice: stood }), ...stands, was }
   }
+  /** An order of theirs that went to nobody: Chief may ask whether it is for this one. */
+  const unsentOf = (turn: Answering): string | undefined => (turn.sent.length || turn.did ? undefined : turn.earlier ?? (turn.isRefused || isOrder(turn.heard) ? turn.heard : undefined))
   /** What of its answer is in the clip. */
   const saidIn = (turn: Answering): string => (turn.clip?.text ?? '').slice(turn.held?.length ?? 0).trim()
   /** A bare yes took what Chief would do, and to the question alone it would have been another, or none: they hear which went. */
@@ -290,7 +292,7 @@ export function openSays(talk: Talking): Says {
     const put = stands.put ?? (turn.asked && !stands.isBack && !brought && text.endsWith('?') ? talk.putIn(turn.asked, text) : undefined)
     const asks = asksThemAgain(text) ? undefined : stands.asks ?? brought?.id ?? (turn.asked && (!text.endsWith('?') || put || stands.isBack || talk.isItsQuestion(turn.asked, questionsIn(text))) ? turn.asked.id : undefined)
     // "So I leave it off?" is the option that they were told, and no offer to wait: their yes to it had put it off.
-    const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && !put && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: withAdvice(turn, stands.offer) ?? talk.offerIn(text, turn.heard), ...(talk.queue.length && { queue: talk.queue }) }))
+    const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && !put && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: withAdvice(turn, stands.offer) ?? talk.offerIn(text, turn.heard, unsentOf(turn)), ...(talk.queue.length && { queue: talk.queue }) }))
     // It is put to them in its own words, and nothing else is asked: what Chief would do comes behind it. That stands as long as the question does: put
     // again without it, a yes is to the question alone.
     // What Chief took for them comes behind the first thing they asked or ordered in a talk, where nothing is asked back.

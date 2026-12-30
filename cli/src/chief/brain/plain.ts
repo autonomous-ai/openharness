@@ -7,7 +7,7 @@
  */
 import type { ChiefAgent, ChiefState } from '../types.js'
 import { content, plain, saysBye, saysThanks, tongueOf, type Tongue } from './heard.js'
-import { mentioned, NAMED, named, namesOf, SURE } from './names.js'
+import { mentioned, NAMED, named, namesOf, isRatherAnother, saidTo, SURE } from './names.js'
 import { arrivedSaid, sayable, sentences } from './speech.js'
 
 export type Order = {
@@ -95,6 +95,8 @@ function namesAt(text: string, agents: ChiefAgent[]): { ids: string[]; rest: str
     // By code alone an order goes to a name as it is written, or to two words that are its alone (the lead, 2026-12-29).
     const isWhole = found.score === 1, part = isWhole ? 0 : partOf(found.agent, words.slice(at).map(({ text }) => text), agents)
     if (part === undefined) return undefined
+    // Its first words sound like one, and all of them come nearer to another: "the pan ice first opinion" is no Ponies.
+    if (!isWhole && !part) { const place = saidTo(agents, `tell ${text.slice(words[at].from)}`); if (place !== undefined && isRatherAnother(agents, place, found.agent)) return undefined }
     const size = part || found.heard.split(' ').length
     at += size
     const isAgent = words[at] !== undefined && AFTER.has(words[at].text), isPerson = words[at] !== undefined && A_PERSON.has(words[at].text)
