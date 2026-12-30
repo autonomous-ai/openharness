@@ -115,7 +115,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    to somebody else in the room: in doubt it is said back first (2). To a question with no time, "yes, in five minutes" goes.
    Half an option ("Put it", of "Put it up") is said back, however sure anybody is of it; a short whole one ("Blue", "Hold it") goes.
 16. An answer is to what stood before them when they stopped speaking, however late their words are made out, and to nothing once
-   something else came in between, unless they name a thing of it: then they are asked, by its name. Of two recordings in a row the
+   something else came in between, unless they name a thing of it: then they are asked, by its name. What they asked of something else, or what
+   Chief had no answer to, is such a thing in between, for a "forget it" as for a yes: "What time is it?" "I have no answer to that." "Forget it."
+   closes nothing. Of two recordings in a row the
    words of the second may be there first: both are answered, in the order they were said.
 17. An agent may be called as a word is that people say all day ("1", "fix", "Later"). It is meant only where somebody is spoken of
    ("tell Later to wait", "how is fix doing"), and Chief calls it "agent 1". Of several with one name Chief asks which.
@@ -147,6 +149,14 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    - Chief's question has the name in it, "Shop asks: Print it?", so that who knows says "Yes, Shop." at once. Who says "Yes." hears one
      short line, once for each question: `To confirm, say “yes, Shop.”` Every bare yes after that hears nothing, however late, and the question
      waits on. Asked anew it has its line again.
+     So it does where they had asked something about it before their yes (`sinceAsked` in `brain/talk/byCode.ts`).
+   - The name may stand anywhere in it, "Yep, that one is for Shop.", "Đúng rồi, gửi cho Shop đi.", and what they repeat of the question changes
+     nothing, "Yes, Shop, print it." (`brain/wayOfYes.ts`). Beside the yes and the name it has only words that say nothing of their own: with a
+     day, another agent, a "but" or something else to do it is an order, or somebody else's talk. "Send it to Shop." is a yes by itself where
+     Chief offered to. It never goes to that agent as a message.
+   - A yes with a limit never loses it: "Yes, but not before Monday." without the name is said back whole, `Shall I tell Shop: yes, but not
+     before Monday? To confirm, say “yes, Shop.”`, and that goes.
+   - A private one is read to whoever asks to hear it by the name: "Let's hear Shop.", "What does Shop say?", "Shop nói gì đấy?".
    - What names its agent goes at once ("Tell Shop to print it"), and so does an answer in words of its own that only fits that
      question ("Yes, print it", "the short one").
    - The name is for that question alone, for 8 s after Chief's last word, and once that line was said for as long as the talk stands at it,
@@ -377,9 +387,12 @@ speaks as to one alone, from its first minute. The look that opens a question ma
 or when it is unsure. Chief also checks for sums. The mark alone never enters training. A question is announced by agent.
 The person's own words can still be read back for confirmation.
 
-For a covered row Chief sends the topic and a short cover to the devices process. Only the cover goes in the list on each Pro. A tap sends the true topic on
+For a covered row Chief sends the topic and a short cover to the devices process. Only the cover goes in the list on each Pro. It says
+“Private”, or “Private · before 11:45” where a plan can still be stopped, and asks for no tap. A tap sends the true topic on
 that Pro alone, under the usual 48-byte limit, for at most a minute or until the talk ends. The person can ask to hear the
-question by name or say “read it to me” after a tap; among other people it takes the agent's name (rule 20). The list is covered again even when another Pro takes over.
+question by name or say “read it to me” after a tap; among other people it takes the agent's name (rule 20),
+or its whole topic ("What about Mina's pay?"), as Chief has not said that: it only reads, and answers nothing. One word of the topic, or a topic that another
+waiting one shares, is not enough. The list is covered again even when another Pro takes over.
 
 ### Proposal for the Pro
 

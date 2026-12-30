@@ -53,10 +53,25 @@ describe('alone, a yes is a yes', () => {
   })
 })
 
+it.each([['Yes, tomorrow.', ['Print it now', 'Wait with it']], ['Ừ, mai nhé.', ['In luôn', 'Khoan đã']]])('nor does "%s" go as a bare yes at home', async (heard, options) => {
+  const isVi = options[0] === 'In luôn'
+  await ask(isVi ? 'Xong tấm áp phích rồi. In luôn nhé?' : 'The poster is ready. Print it?', { options }); await say(heard)
+  if (!sent().length) await say(isVi ? 'Ừ.' : 'Yes.')
+  expect(sent()).toEqual([expect.stringMatching(/tomorrow|mai/)])
+})
+
 describe('where others are about', () => {
   beforeEach(people)
   it.each([['Yes.', CUE, 'Yes, Shop.', 'Print it now'], ['No.', CUE_NO, 'No, Shop.', 'Wait with it'], ['Go ahead.', CUE, 'Tell Shop yes.', 'Print it now']])('"%s" sends nothing, and goes with the name', async (bare, cue, named, goes) => {
     await ask('The poster is ready. Print it?')
+    expect([await say(bare), sent()]).toEqual([cue, []])
+    await say(named)
+    expect(sent()).toEqual([goes])
+  })
+  it.each([['Yes.', CUE, 'Yes, Shop.', 'Print it now'], ['No.', CUE_NO, 'No, Shop.', 'Wait with it']])('"%s" after they had asked something about it, and heard that, needs the name once and no more', async (bare, cue, named, goes) => {
+    await ask('The poster is ready. Print it?')
+    reply = 'Forty a month.'; expect(await say('What does it cost?')).toBe(reply)
+    odds = -5; expect(await say('are we going for lunch now')).toBe(''); odds = 4
     expect([await say(bare), sent()]).toEqual([cue, []])
     await say(named)
     expect(sent()).toEqual([goes])
@@ -70,6 +85,53 @@ describe('where others are about', () => {
   it('with the name at once there is no second sentence', async () => {
     await ask('The poster is ready. Print it?'); await say('Yes, Shop.')
     expect(sent()).toEqual(['Print it now'])
+  })
+  it.each(['Yep, that one is for Shop.', 'Yes, tell Shop.', 'Sure, Shop can go.', 'Yes, Shop, print it.', 'Yes, Shop can print it.', 'Yeah, print it now, Shop.'])('"%s" is the yes, and no message', async (yes) => {
+    await ask('The poster is ready. Print it?'); await say(yes)
+    expect(sent()).toEqual(['Print it now'])
+  })
+  it.each(['Đúng rồi gửi cho shop đi', 'Ừ, để Shop làm đi em.', 'Ừ, Shop in đi.'])('"%s" is one too', async (yes) => {
+    await ask('Xong tấm áp phích rồi. In luôn nhé?', VI); await say(yes)
+    expect(sent()).toEqual(['In luôn'])
+  })
+  it.each([
+    ['Yes, but not before Monday.', 'Yes, Shop.'], ['Yes, Shop, but only the small one.', 'Yes, Shop.'], ['Yes, after lunch.', 'Tell Shop yes.'], ['Yes, tomorrow.', 'Yes, Shop.'], ['Yes, twice.', 'Yes, Shop.'], ['Yes, in green.', 'Yes, Shop.'], ['Yes, if the tests are green.', 'Yes, Shop.'],
+  ])('a yes with a limit, "%s", is read back with it, and the limit goes', async (heard, named) => {
+    await ask('The poster is ready. Print it?')
+    const limit = heard.replace(/^\w+, (?:Shop, )?|\.$/g, '')
+    expect([await say(heard), sent()]).toEqual([expect.stringMatching(new RegExp(`^Shall I tell Shop: .*${limit}\\?(?: To confirm, say “yes, Shop.”)?$`, 'i')), []])
+    await say(named)
+    expect(sent()).toEqual([expect.stringMatching(new RegExp(limit, 'i'))])
+  })
+  it.each(['Ừ, nhưng để thứ Hai.', 'Ừ, nhưng bảo Shop để đến thứ Hai.', 'Ừ Shop, mà chỉ in một tấm thôi.', 'Được, chiều mai nha.', 'Ừ, mai nha.'])('"%s" too', async (heard) => {
+    await ask('Xong tấm áp phích rồi. In luôn nhé?', VI)
+    const said = await say(heard), limit = heard.replace(/^\p{L}+(?: Shop)?, |(?: nha)?\.$/gu, '')
+    expect([said, sent()]).toEqual([expect.stringContaining(limit), []])
+    await say('Ừ, Shop.')
+    expect(sent()).toEqual([expect.stringContaining(limit)])
+  })
+  it('the limit counts also where the name was asked for just before', async () => {
+    await ask('The poster is ready. Print it?'); await say('Yes.')
+    expect(await say('Yes, but not before Monday.')).toContain('not before Monday')
+    await say('Yes, Shop.')
+    expect(sent()).toEqual([expect.stringContaining('not before Monday')])
+  })
+  it('and to an order of theirs that was read back', async () => {
+    await say('Tell Shop to delete the May photos.'); await say('Yes, but only the old ones.'); await say('Yes, Shop.')
+    for (const one of sent()) expect(one).toMatch(/only the old ones/)
+  })
+  it('"Yes, but Shop should wait until Monday." goes as they said it', async () => {
+    await ask('The poster is ready. Print it?'); await say('Yes, but Shop should wait until Monday.')
+    if (!sent().length) await say('Yes, Shop.')
+    expect(sent()).toEqual([expect.stringContaining('wait until Monday')])
+  })
+  it('it answers what was read back as well: their own words go', async () => {
+    await say('Tell Shop to delete the May photos.'); await say('Yep, that one is for Shop.')
+    expect(sent()).toEqual([expect.stringMatching(/delete the May photos/i)])
+  })
+  it('an order with a yes before it stays an order', async () => {
+    await ask('The poster is ready. Print it?'); await say('Yes, and tell Docs to wait for Mina.')
+    expect(sent().filter((one) => one !== 'Print it now')).toEqual([expect.stringMatching(/wait for Mina/i)])
   })
   it('the question says whose it is', async () => {
     await ask('The poster is ready. Print it?')
@@ -175,6 +237,10 @@ describe('a private one', () => {
   })
   describe('where others are about', () => {
     beforeEach(people)
+    it('the words Chief asked for read it with the name anywhere in them', async () => {
+      await ask(OUT, SECRET)
+      expect([await say('Ờ, Shop, đọc đi em.'), sent()]).toEqual([expect.stringContaining(OUT), []])
+    })
     it.each(['Yes, Shop.', 'Yes, Shop, read it.', 'Shop, read it to me.', 'Read it aloud, Shop.'])('"%s" reads it out at once, and answers nothing', async (yes) => {
       await ask(OUT, SECRET)
       expect([await say(yes), sent()]).toEqual([expect.stringContaining(OUT), []])
@@ -189,10 +255,21 @@ describe('a private one', () => {
       await ask(OUT, SECRET)
       expect([await say(said), sent()]).toEqual([expect.not.stringContaining('pay'), []])
     })
-    it('nor does a question with its topic in it, until it has the name', async () => {
-      await ask(OUT, SECRET)
-      expect(await say('What about the pay review for Omar?')).not.toContain(OUT)
-      expect(await say('Yes, Shop.')).toContain(OUT)
+    it.each(['What about Pay for Mina?', "What about Mina's pay?", 'Let me hear Pay for Mina.', 'Okay, read me the one about the pay for Mina.', 'Pay for Mina, đọc đi em.', 'Lương với Pay for Mina là sao?'])('its own topic is as good as the name for hearing it, and answers nothing: "%s"', async (words) => {
+      const d = await ask(OUT, { ...SECRET, topic: 'Pay for Mina', options: ['Raise it', 'Leave it'] }); talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
+      expect(await say('What is waiting?')).toBe('Shop has a question for you. Want to hear it?')
+      expect([await say(words), sent()]).toEqual([expect.stringContaining(OUT), []])
+      expect(await say('Yes.')).toBe(CUE)
+      expect([sent(), decisions.get(d.id)!.call]).toEqual([[], undefined])
+    })
+    it.each([['Pay for Mina', 'What about the pay?'], ['Pay for Mina', 'What about Mina?'], ['Price', 'What about the price?'], ['Pay for Mina', "Don't read Pay for Mina out, okay?"], ['Pay for Mina', 'He asked what the pay was for Mina.'], ['Pay for Mina', 'I read about the pay for Mina.']])('a word of the topic "%s" is not, nor what only tells of it: "%s" opens nothing', async (topic, words) => {
+      await ask(OUT, { ...SECRET, topic }); talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
+      await say('What is waiting?')
+      expect([await say(words), sent()]).toEqual([expect.not.stringContaining(OUT), []])
+    })
+    it('nor is the topic where another one that waits may be meant', async () => {
+      await ask(OUT, { ...SECRET, topic: 'Pay for Mina' }); await ask('Send the list?', { topic: 'Pay for Mina in May' }); talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
+      expect([await say('What about Pay for Mina?'), sent()]).toEqual([expect.not.stringContaining(OUT), []])
     })
     it.each(['Yes.', 'Sure.'])('a "%s" without the name in between changes nothing: the name still counts', async (bare) => {
       await ask(OUT, SECRET); await say('Read it to me.')
