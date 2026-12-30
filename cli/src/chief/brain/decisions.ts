@@ -16,7 +16,7 @@ import { askedToo } from './too.js'
 import { asks, asksSame, writtenSince } from './still.js'
 
 /** What opens one: the rest is the store's. */
-export type NewDecision = Omit<Decision, 'id' | 't' | 'by' | 'machine' | 'screen' | 'still' | 'until' | 'call' | 'words' | 'reason' | 'how' | 'called' | 'sent' | 'outcome'>
+export type NewDecision = Omit<Decision, 'id' | 't' | 'by' | 'machine' | 'screen' | 'still' | 'until' | 'call' | 'afterView' | 'words' | 'reason' | 'how' | 'called' | 'sent' | 'outcome'>
 
 export interface Decisions {
   /** Those that wait for the person, as Chief brings them: the first is the big light. */
@@ -41,6 +41,8 @@ export interface Decisions {
   isAnswering(id: string): boolean
   /** Words Chief is about to send [agent] for the person: when Listen reads them there, the person did not type them. */
   sending(agent: string, text: string): void
+  /** The person heard Chief's pick while this decision still waited for their call. */
+  heardView(id: string): void
   /** The person's call, `how` said once an agent took it. With none that did it still waits, with the call and what went wrong on
    *  it. Those of its agents that did not take it, or were not sent it, go on waiting as one of their own. */
   called(id: string, call: Pick<Decision, 'call' | 'words' | 'reason' | 'sent'>): Decision | undefined
@@ -132,6 +134,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   changed?: (now: Decision, before: Decision | undefined, why?: string) => void
 }): Promise<Decisions> {
   const decisions = new Map<string, Decision>()
+  const viewed = new Set<string>()
   /** Where the message each decision saw is in what this computer read, and which question on a screen here it is about. */
   const places = new Map<string, number>(), screens = new Map<string, string>()
   let last = 0
@@ -174,13 +177,18 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     plainly.delete(next.id)
     if (before && !outweighs(next, before)) return
     const kept = here(next)
+    if (!isOpen(kept) || kept.call !== undefined) viewed.delete(kept.id)
     decisions.set(kept.id, kept)
     if (isNews && !kept.imported) changed?.(kept, before, 'on another computer')
   }
 
   const save = (d: Decision, why?: string): Decision => {
     const before = decisions.get(d.id)
-    const kept = here(book.write('decisions', clean(d, reader.machines().length > 1 ? reader.agent(d.agent) : undefined), before?.w))
+    // A view alone writes no decision. Only their call carries it, whether spoken or typed.
+    const answered = d.call !== undefined || d.how === 'typed'
+    const line = answered && viewed.has(d.id) ? { ...d, afterView: true as const } : d
+    const kept = here(book.write('decisions', clean(line, reader.machines().length > 1 ? reader.agent(d.agent) : undefined), before?.w))
+    if (answered || !isOpen(kept)) viewed.delete(kept.id)
     decisions.set(kept.id, kept)
     changed?.(kept, before, why)
     return kept
@@ -463,6 +471,10 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       }
     },
     sending(agent, text) { ours.push({ agent, text, at: now() }) },
+    heardView(id) {
+      const d = decisions.get(id)
+      if (d && isOpen(d) && d.call === undefined) viewed.add(id)
+    },
     called(id, { call, words, reason, sent = [] }) {
       const d = decisions.get(id)
       if (!d || !isOpen(d)) return undefined

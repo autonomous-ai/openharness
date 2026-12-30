@@ -1,5 +1,6 @@
 import { appendFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, ChiefClip, Decision, Step, Trace } from '../types.js'
@@ -8,10 +9,11 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
 import { sectionsOf, stamp, withPassing, writeSection } from './page.js'
 import { untilFree } from './reason.js'
-import { SessionFailed, type AskOptions, type Session } from './session.js'
+import { prompt } from './prompts.js'
+import { openSession, SessionFailed, type AskOptions, type Session } from './session.js'
 import type { Behind } from './speech.js'
 import { MOMENTS } from '../standby.js'
-import { openTalk, type Talk } from './talk.js'
+import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk
@@ -50,8 +52,8 @@ const trace: Trace = (step) => {
   return id
 }
 const story = (): string[] => [...steps.values()].map((step) => `${step.id} ${step.kind}${step.from?.length ? ` from ${step.from.join(' ')}` : ''}: ${step.title.replace(/\[[a-z]+\] /g, '')}`)
-const start = (): Talk => talk = openTalk({
-  book: new Book(dir), reader, decisions, notes, delivery, devices, session, log: (line) => { if (process.env.LOUD) console.log(line) }, trace,
+const start = (model = session): Talk => talk = openTalk({
+  book: new Book(dir), reader, decisions, notes, delivery, devices, session: model, now: () => Date.now(), log: (line) => { if (process.env.LOUD) console.log(line) }, trace,
 })
 const hear = (text: string): string => {
   const id = `v${++voices}`
@@ -91,13 +93,213 @@ beforeEach(async () => {
   start()
 })
 afterEach(async () => {
+  vi.useRealTimers()
   await talk.close()
   decisions.stop()
 })
 
+describe('a rule of their own', () => {
+  it.each([
+    'Remember to send the report', 'Nhớ gửi báo cáo',
+    'Don’t send it today', 'Đừng mở nó tối nay',
+    'Don’t send this today', 'Don’t send that today', 'Don’t send them today', 'Đừng gửi cái đó hôm nay',
+    'Never send it', 'Always ask Docs before sending', 'Đừng mở Site hôm nay',
+  ])('leaves a single job or a named agent to ordinary Talk: %s', async heard => {
+    mind = () => 'Okay.'
+    hear(heard)
+    await answered()
+    expect(notes.rules()).toEqual([])
+    expect(asked.length).toBeGreaterThan(0)
+  })
+
+  it.each([
+    ['Never trust a Monday', 'No, I was joking'],
+    ['Đừng bao giờ tin thứ hai', 'Không, anh đùa thôi'],
+  ])('drops only the rule just said back in %s', async (heard, reply) => {
+    notes.addRule('Always ask before sending')
+    hear(heard)
+    await answered()
+    expect(notes.rules()).toEqual(['Always ask before sending', heard])
+    expect(devices.clips.at(-1)?.text).toContain(heard)
+    hear(reply)
+    await answered()
+    expect(notes.rules()).toEqual(['Always ask before sending'])
+  })
+
+  it('a later joke does not remove a standing rule', async () => {
+    hear('Never trust a Monday')
+    await answered()
+    mind = () => 'Okay.'
+    await say('What is Site doing?')
+    hear('No, I was joking')
+    await answered()
+    expect(notes.rules()).toEqual(['Never trust a Monday'])
+  })
+
+  it('does not drop a rule that was already there', async () => {
+    notes.addRule('Never trust a Monday')
+    hear('Never trust a Monday')
+    await answered()
+    hear('No, I was joking')
+    await answered()
+    expect(notes.rules()).toEqual(['Never trust a Monday'])
+  })
+
+  it('speaks Vietnamese for a question about a rule and the answer that settles it', async () => {
+    vi.setSystemTime(new Date(2026, 11, 30, 12))
+    hear('Đừng deploy đến thứ sáu')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('Đến đầu thứ sáu hay hết thứ sáu?')
+    hear('Hết thứ sáu')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('Đã rõ. Không deploy đến hết thứ sáu.')
+    expect(notes.rules()).toEqual(['Đừng deploy đến thứ sáu'])
+  })
+
+  it('says the end of a rule in Vietnamese only when asked', async () => {
+    vi.setSystemTime(new Date(2026, 11, 30, 12))
+    hear('Hôm nay đừng deploy')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('Đã rõ. Không deploy đến nửa đêm.')
+    vi.setSystemTime(new Date(2026, 11, 31))
+    hear('Quy tắc nào đã hết hạn?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toContain('31 tháng 12')
+    expect(devices.clips.at(-1)?.text).toContain('Hôm nay đừng deploy')
+  })
+  it.each([
+    ['From now on, check the build', 'check the build'],
+    ['Always ask before deploying', 'Always ask before deploying'],
+    ['Never deploy on a Friday', 'Never deploy on a Friday'],
+    ['Remember to check every build', 'check every build'],
+    ['Remember to always check the build', 'always check the build'],
+    ['Từ nay luôn kiểm tra bản build', 'luôn kiểm tra bản build'],
+    ['Đừng bao giờ deploy vào thứ sáu', 'Đừng bao giờ deploy vào thứ sáu'],
+    ['Nhớ kiểm tra bản build mỗi ngày', 'kiểm tra bản build mỗi ngày'],
+  ])('keeps and says back %s without asking a model', async (heard, rule) => {
+    hear(heard)
+    await answered()
+    expect(notes.rules()).toEqual([rule])
+    const prefix = /[ừớĐ]/u.test(heard) ? 'Đã rõ. Từ nay, ' : 'Got it. From now on, '
+    expect(devices.clips.at(-1)?.text).toBe(`${prefix}${rule}.`)
+    expect(asked).toEqual([])
+  })
+
+  it.each(['Don’t deploy today', 'Hôm nay đừng deploy'])('ends %s at local midnight in a talk already open', async heard => {
+    vi.setSystemTime(new Date(2026, 11, 30, 23, 59))
+    hear(heard)
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe(heard.startsWith('Hôm') ? 'Đã rõ. Không deploy đến nửa đêm.' : 'Got it. No deploys until midnight.')
+    expect(notes.rules()).toEqual([heard])
+    vi.setSystemTime(new Date(2026, 11, 31))
+    expect(notes.rules()).toEqual([])
+    hear('Which rules expired?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toContain(heard)
+    expect(devices.clips.at(-1)?.text).toContain('31 Dec')
+  })
+
+  it.each([
+    ['Don’t deploy until Friday', 'When Friday starts', 1],
+    ['Không deploy đến thứ sáu', 'Hết thứ sáu', 2],
+  ] as const)('asks which end of Friday once for %s', async (heard, answer, day) => {
+    vi.setSystemTime(new Date(2026, 11, 30, 12))
+    hear(heard)
+    await answered()
+    expect(notes.rules()).toEqual([])
+    expect(devices.clips.at(-1)?.text).toBe(day === 1 ? 'Until Friday starts or until Friday ends?' : 'Đến đầu thứ sáu hay hết thứ sáu?')
+    hear(answer)
+    await answered()
+    expect(notes.rules()).toEqual([heard])
+    expect(devices.clips.at(-1)?.text).toContain(day === 1 ? 'Friday' : 'thứ sáu')
+    vi.setSystemTime(new Date(2027, 0, day, 0, 0, 0, -1))
+    expect(notes.rules()).toEqual([heard])
+    vi.setSystemTime(new Date(2027, 0, day))
+    expect(notes.rules()).toEqual([])
+  })
+
+  it.each([
+    ['Don’t deploy until Friday starts', 1],
+    ['No deploys through Friday', 2],
+    ['Đừng deploy đến hết thứ sáu', 2],
+  ] as const)('uses the boundary they already gave in %s', async (heard, day) => {
+    vi.setSystemTime(new Date(2026, 11, 30, 12))
+    hear(heard)
+    await answered()
+    expect(notes.rules()).toEqual([heard])
+    expect(devices.clips.at(-1)?.text).toContain(heard.startsWith('Đừng') ? 'thứ sáu' : 'Friday')
+    vi.setSystemTime(new Date(2027, 0, day))
+    expect(notes.rules()).toEqual([])
+  })
+
+  it('tells an open session the rule is gone without volunteering its history', async () => {
+    const until = Date.now() + 60_000
+    notes.addRule('No deploys today', until)
+    mind = () => 'All clear.'
+    await say('what is Site doing')
+    expect(asked[0]).toContain('No deploys today')
+    vi.setSystemTime(until)
+    await say('how is Docs doing')
+    expect(asked[1]).toContain('<rules>\nNone yet.\n</rules>')
+    expect(asked[1]).not.toContain('No deploys today')
+    expect(devices.clips.at(-1)?.text).toBe('All clear.')
+  })
+
+  it.each([
+    ['Don’t deploy for now', 'Just today'],
+    ['Tạm thời đừng deploy', 'Chỉ hôm nay'],
+  ])('asks once how long to keep %s', async (heard, answer) => {
+    vi.setSystemTime(new Date(2026, 11, 30, 23, 59))
+    hear(heard)
+    await answered()
+    expect(notes.rules()).toEqual([])
+    expect(devices.clips.at(-1)?.text).toBe(heard.startsWith('Tạm') ? 'Giữ quy tắc này đến khi nào?' : 'How long should I keep that rule?')
+    hear(answer)
+    await answered()
+    expect(notes.rules()).toEqual([heard])
+    expect(devices.clips.at(-1)?.text).toBe(heard.startsWith('Tạm') ? 'Đã rõ. Không deploy đến nửa đêm.' : 'Got it. No deploys until midnight.')
+    vi.setSystemTime(new Date(2026, 11, 31))
+    expect(notes.rules()).toEqual([])
+  })
+
+  it.each(['When Monday starts', 'Friday ends?', 'Not when Friday starts', 'No', 'Yes'])('leaves a rule out on an unclear answer: %s', async answer => {
+    hear('Don’t deploy until Friday')
+    await answered()
+    hear(answer)
+    await answered()
+    expect(notes.rules()).toEqual([])
+    expect(devices.clips.filter(c => c.text.includes('Friday starts'))).toHaveLength(1)
+  })
+
+  it('says back the scope of a temporary exception', async () => {
+    hear('Don’t deploy to production today')
+    await answered()
+    expect(notes.rules()).toEqual(['Don’t deploy to production today'])
+    expect(devices.clips.at(-1)?.text).toBe('Got it. Don’t deploy to production until midnight.')
+  })
+
+  it('lets an unanswered clarification go, without asking again or taking a later yes', async () => {
+    hear('Don’t deploy until Friday')
+    await answered()
+    hear('I’m not sure')
+    await answered()
+    hear('Yes')
+    await answered()
+    expect(notes.rules()).toEqual([])
+    expect(devices.clips.filter(c => c.text.includes('Friday starts'))).toHaveLength(1)
+  })
+
+  it('leaves a joke alone', async () => {
+    mind = () => 'Okay.'
+    hear('Never deploy again, just kidding!')
+    await answered()
+    expect(notes.rules()).toEqual([])
+  })
+})
+
 describe('a decision', () => {
   it('is told at once in the words it has, and the microphone opens', async () => {
-    const beta = open(site, 'Open the beta to everyone tonight?')
+    const beta = open(site, 'Open the beta to the testers tonight?')
     open(docs, 'Drop the video?')
     // A tap says the question alone: its row has just been read (chief-brain.md, open 2).
     expect(await tap()).toMatchObject({ text: beta.question })
@@ -109,8 +311,8 @@ describe('a decision', () => {
 
   // Twenty words before they could answer were too many: on a tap its row has just been read (chief-brain.md, open 2).
   it('on a tap is the question alone, with what it is about where the question names nothing, and the rest when they ask for more', async () => {
-    const beta = open(site, 'Open the beta to everyone tonight?')
-    expect(await tap()).toMatchObject({ text: 'Open the beta to everyone tonight?' })
+    const beta = open(site, 'Open the beta to the testers tonight?')
+    expect(await tap()).toMatchObject({ text: 'Open the beta to the testers tonight?' })
     mind = () => '<say>Something of its own.</say>'
     expect((await say('tell me more')).text).toBe(beta.spoken)
     open(docs, 'Shall we take them?', { topic: 'the video edges', spoken: 'The video edges are cut. They look clean on both phones. Shall we take them?' })
@@ -170,7 +372,7 @@ describe('a decision', () => {
   })
 
   it.each([['Yes.', 0], ['yeah, go ahead', 0], ['Keep it closed', 1]])('answered "%s" is sent with no model, and "sent" is said once the agent has it', async (words, call) => {
-    const beta = open(site, 'Open the beta to everyone tonight?')
+    const beta = open(site, 'Open the beta to the testers tonight?')
     let took = (): void => {}
     devices.taking = () => new Promise((done) => { took = () => done({ ok: true }) })
     await tap()
@@ -184,7 +386,7 @@ describe('a decision', () => {
   })
 
   it('answered at another computer already is said to be, with no model, and goes nowhere', async () => {
-    const beta = open(site, 'Open the beta to everyone tonight?')
+    const beta = open(site, 'Open the beta to the testers tonight?')
     await tap()
     devices.elsewhere.add(beta.id)
     expect(await say('yes')).toMatchObject({ text: 'You have answered that at your other computer.' })
@@ -192,7 +394,7 @@ describe('a decision', () => {
   })
 
   it('answered in other words is the model\'s to read, and "sent" does not wait for what it writes', async () => {
-    const beta = open(site, 'Open the beta to everyone tonight?')
+    const beta = open(site, 'Open the beta to the testers tonight?')
     await tap()
     mind = async () => {
       await decide(beta.id, 'let us open it then', 'Yes')
@@ -205,7 +407,7 @@ describe('a decision', () => {
   })
 
   it('never says "sent" when it was not, whatever the model says', async () => {
-    const beta = open(site, 'Open the beta to everyone tonight?')
+    const beta = open(site, 'Open the beta to the testers tonight?')
     devices.taking = async () => ({ ok: false, reason: 'It has stopped.' })
     await tap()
     expect(await say('Yes')).toMatchObject({ text: 'That did not reach Site. It has stopped. Send it again?' })
@@ -226,7 +428,7 @@ describe('a decision', () => {
     expect(asked[1]).toContain('You sent nothing')
     mind = () => 'The cleaning is off until tomorrow.'
     expect(await say('tell them to go')).toMatchObject({ text: 'That is not sent yet. Say it once more?' })
-    open(site, 'Open the beta to everyone tonight?')
+    open(site, 'Open the beta to the testers tonight?')
     for (const claim of ['Okay, opening it now.', 'Your answer went to Site.', 'Approved.', 'All set.', 'It is live.', 'Đã duyệt.']) {
       await tap()
       mind = () => claim
@@ -241,8 +443,40 @@ describe('a decision', () => {
     expect(devices.sends).toEqual([])
   })
 
+  it.each(['A', 'okay'])('marks the answer %s after they hear the pick on this decision', async answer => {
+    const beta = open(site, 'A or B?', { options: ['A', 'B'], pick: 0, why: 'A passed all the checks.' })
+    await tap()
+    await say('Which would you take?')
+    await answered()
+    expect(decisions.get(beta.id)).not.toHaveProperty('afterView')
+    await say(answer)
+    await answered()
+    const lines = readFileSync(join(dir, 'decisions.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    expect(lines.at(-1)).toMatchObject({ id: beta.id, call: 0, afterView: true })
+  })
+
+  it('leaves a choice unmarked before a view and after a view on another decision', async () => {
+    const first = open(site, 'A or B?', { options: ['A', 'B'], pick: 0 })
+    await tap()
+    await say('A')
+    await answered()
+    expect(decisions.get(first.id)).toMatchObject({ call: 0 })
+    expect(decisions.get(first.id)).not.toHaveProperty('afterView')
+    const other = open(docs, 'Open the guide?')
+    await tap()
+    await say('Which would you take?')
+    await answered()
+    const next = open(site, 'A or B?', { options: ['A', 'B'], pick: 0 })
+    await tap(decisions.open().findIndex(d => d.id === next.id))
+    await say('A')
+    await answered()
+    expect(decisions.get(other.id)).not.toHaveProperty('call')
+    expect(decisions.get(next.id)).toMatchObject({ call: 0 })
+    expect(decisions.get(next.id)).not.toHaveProperty('afterView')
+  })
+
   it('keeps its own pick to itself until they ask for it', async () => {
-    const beta = open(site, 'Open the beta to everyone tonight?')
+    const beta = open(site, 'Open the beta to the testers tonight?')
     await tap()
     mind = () => 'All 31 checks pass. Open it tonight?'
     await say('how many checks did it pass')
@@ -298,7 +532,7 @@ describe('a decision', () => {
   it('says back what cannot be undone when it is more than they were told', async () => {
     open(docs, 'Publish?', { kind: 'ship', options: ['Yes, publish and drop the old tables', 'No'], spoken: 'The docs are ready. Publish them now?', pick: 0 })
     await tap()
-    expect(await say('yes')).toMatchObject({ text: 'Publish and drop the old tables, yes?' })
+    expect(await say('yes')).toMatchObject({ text: 'The docs are ready. Should I ask Docs to publish and drop the old tables?' })
     expect(devices.sends).toEqual([])
     expect((await say('yeah')).text).toMatch(WENT)
     expect(devices.sends[0].text).toMatch(/^Yes, publish and drop the old tables\n/)
@@ -332,7 +566,7 @@ describe('a decision', () => {
   })
 
   it('takes "okay do that" for its view, whatever other words that shares', async () => {
-    open(site, 'Who adds the key to the pump?', { kind: 'access', options: ['You add the key', 'Hardware team adds it', 'Skip it tonight'], spoken: "The pump needs its key before tonight's build. You, the hardware team, or not tonight?", pick: 1, why: 'They hold its password.' })
+    open(site, 'Who adds the key to the pump?', { kind: 'order', options: ['You add the key', 'Hardware team adds it', 'Skip it tonight'], spoken: "The pump needs its key before tonight's build. You, the hardware team, or not tonight?", pick: 1, why: 'They hold its password.' })
     await tap()
     mind = () => "I'd have the hardware team add it - they hold the pump's password, and there's still time before tonight's build."
     expect(await say('what do you think?')).toHaveProperty('text')
@@ -366,7 +600,7 @@ describe('a decision', () => {
   })
 
   it('is put off by a word, and nothing else happens', async () => {
-    const beta = open(site, 'Open the beta to everyone tonight?')
+    const beta = open(site, 'Open the beta to the testers tonight?')
     const video = open(docs, 'Drop the video?')
     await tap(1)
     await say('later')
@@ -379,15 +613,15 @@ describe('a decision', () => {
   })
 
   it('is followed by the next one when they say so', async () => {
-    open(site, 'Open the beta to everyone tonight?')
+    open(site, 'Open the beta to the testers tonight?')
     open(docs, 'Drop the video?')
-    expect((await say("what's next")).text).toBe('The work is ready. Open the beta to everyone tonight?')
+    expect((await say("what's next")).text).toBe('The work is ready. Open the beta to the testers tonight?')
     expect((await say('next')).text).toContain('Drop the video')
     expect((await say('next one please')).text).toBe('That was the last one.')
   })
 
   it('is what a yes is about only when they heard it', async () => {
-    open(site, 'Open the beta to everyone tonight?')
+    open(site, 'Open the beta to the testers tonight?')
     devices.say = async (clip) => { devices.clips.push(clip); return false }
     talk.line({ touch: 'next', decision: decisions.open()[0].id })
     await new Promise((done) => setImmediate(done))
@@ -413,13 +647,55 @@ describe('what the person says', () => {
     expect(asked[0]).toContain('Nothing waits for them.')
   })
 
+  it.skipIf(process.platform === 'win32')('keeps the exact prefix when the page and decisions change in one talk', async () => {
+    await talk.close()
+    const capture = join(dir, 'requests.json')
+    vi.stubEnv('HARNESSD_TEST_CHIEF_CLAUDE', fileURLToPath(new URL('./testing/fakeClaude.mjs', import.meta.url)))
+    vi.stubEnv('HARNESSD_TEST_CHIEF_CAPTURE', capture)
+    const model = openSession({
+      name: 'talk', system: prompt('talk'), holds: TALK_HOLDS, folder: dir, log: () => {},
+      tools: { url: 'http://127.0.0.1:1/', token: 'tools' },
+      model: { baseUrl: 'https://models.example', model: 'test', keyHelper: 'test', key: async () => 'k' },
+    })
+    try {
+      start(model)
+      const page = (text: string) => notes.writePage(`## Shop\n- ${text} (${stamp(Date.now())})\n`)
+      page('The shop opens Wednesday.')
+      const old = open(site, 'Open the beta?')
+      await say('What could hold up the shop opening?')
+      await answered()
+      const first = readFileSync(capture, 'utf8')
+      expect(first).toContain('The shop opens Wednesday.')
+      expect(first).toContain(old.question)
+
+      page('The shop opens Friday.')
+      decisions.close(old.id, 'moved_on')
+      const next = open(docs, 'Publish the guide?')
+      await say('What could hold up the guide?')
+      await answered()
+      const second = readFileSync(capture, 'utf8')
+      expect(second.startsWith(first.slice(0, -2))).toBe(true)
+      const { messages } = JSON.parse(second)
+      expect(messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user'])
+      expect(messages[1].content).toBe('<say>Fine.</say>')
+      expect(messages[2].content).toContain('The shop opens Friday.')
+      expect(messages[2].content).toContain(next.question)
+      expect(messages[2].content).not.toContain('The shop opens Wednesday.')
+      const turns = [...steps.values()].filter((step) => step.kind === 'talk').flatMap((step) => step.runs ?? [])
+      expect(turns.map((run) => run.usage)).toEqual([{ missed: 10, written: 5 }, { missed: 10, written: 5 }])
+    } finally {
+      await model.close()
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('goes to the model with only what has changed since the last time', async () => {
     mind = () => 'Fine.'
     await say('how is it going')
     await say('how is it going with the printer')
     expect(asked[1]).not.toContain('<agents>')
     reader.write(docs, 'agent', 'The page is up.')
-    const beta = open(site, 'Open the beta to everyone tonight?')
+    const beta = open(site, 'Open the beta to the testers tonight?')
     await say('and now')
     expect(asked[2]).toContain('said: "The page is up."')
     expect(asked[2]).toContain(`<waiting>\n${beta.id} · Site: Open the beta`)
@@ -444,7 +720,7 @@ describe('what the person says', () => {
   })
 
   it('cuts off the answer before it, and nothing is sent for that one any more', async () => {
-    const beta = open(site, 'Open the beta to everyone tonight?')
+    const beta = open(site, 'Open the beta to the testers tonight?')
     await tap()
     let late: unknown
     mind = (text, { signal }) => new Promise(() => {
@@ -462,7 +738,7 @@ describe('what the person says', () => {
   })
 
   it('knows in the next turn what became of words that were on their way when it was cut off', async () => {
-    const beta = open(site, 'Open the beta to everyone tonight?')
+    const beta = open(site, 'Open the beta to the testers tonight?')
     await tap()
     let took = (): void => {}
     devices.taking = () => new Promise((done) => { took = () => done({ ok: true }) })
@@ -480,7 +756,7 @@ describe('what the person says', () => {
   })
 
   it('is asked again of a new session when the first one dies, and nothing is sent twice', async () => {
-    const beta = open(site, 'Open the beta to everyone tonight?')
+    const beta = open(site, 'Open the beta to the testers tonight?')
     await tap()
     let first = true
     mind = async () => {
@@ -532,7 +808,7 @@ describe('what the person says', () => {
   })
 
   it('is said again when they ask', async () => {
-    open(site, 'Open the beta to everyone tonight?')
+    open(site, 'Open the beta to the testers tonight?')
     const first = await tap()
     expect(await say('say that again')).toMatchObject({ text: first.text })
   })
@@ -547,7 +823,7 @@ describe('the questions a chief of staff is asked', () => {
 
   it('"what needs me" is answered with the one there is, or how many and which', async () => {
     expect((await say('what needs me?')).text).toBe('Nothing needs you right now.')
-    const beta = open(site, 'Open the beta to everyone tonight?')
+    const beta = open(site, 'Open the beta to the testers tonight?')
     expect(await say('what needs me?')).toMatchObject({ text: beta.spoken })
     open(docs, 'Drop the video?', { topic: 'Old video' })
     expect((await say('what do you need from me')).text).toBe("Two: Site's question and the old video. Which one first?")
@@ -604,7 +880,7 @@ describe('the questions a chief of staff is asked', () => {
 
   it('"did you send it" is answered from what the delivery answered', async () => {
     for (const words of ['did you send it?', 'did it get it', 'đã gửi chưa']) expect((await say(words)).text, words).toBe(/đã/.test(words) ? 'Gần đây chưa gửi gì.' : 'Nothing was sent lately.')
-    open(site, 'Open the beta to everyone tonight?')
+    open(site, 'Open the beta to the testers tonight?')
     await tap()
     await say('yes')
     for (const words of ['did you send it?', 'did you send it yet', 'did it get it', 'has it been sent', 'did Site get it', 'was it delivered']) expect((await say(words)).text, words).toBe('Site has it.')
@@ -641,7 +917,7 @@ describe('the questions a chief of staff is asked', () => {
 
 it('gives its view when they leave it to Chief, and sends it only at their next yes', async () => {
   for (const [words, kind, view, yes, said] of [
-    ['you decide', 'access', "I'd have the hardware team add it: they hold the password.", 'okay', WENT], ['em quyết đi', 'order', 'Nên để nhóm phần cứng thêm, họ giữ mật khẩu.', 'ừ', WENT_VI],
+    ['you decide', 'design', "I'd have the hardware team add it: they hold the password.", 'okay', WENT], ['em quyết đi', 'order', 'Nên để nhóm phần cứng thêm, họ giữ mật khẩu.', 'ừ', WENT_VI],
   ] as const) {
     const key = open(site, 'Who adds the key?', { kind, options: ['You add the key', 'Hardware team adds it', 'Skip it tonight'], spoken: "The pump needs its key before tonight's build. You, the hardware team, or not tonight?", pick: 1, why: "They hold the pump's password." })
     await tap()
@@ -799,7 +1075,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
   it('says that their word is on its way when an agent is slow to take it, and what came of it (it was sent twice)', async () => {
     let landed = (_: { ok: boolean; reason?: string }): void => {}
     devices.taking = () => new Promise((done) => { landed = done })
-    const beta = open(site, 'Open the beta to everyone tonight?', { options: ['Yes', 'Keep it closed'] })
+    const beta = open(site, 'Open the beta to the testers tonight?', { options: ['Yes', 'Keep it closed'] })
     talk.line({ touch: 'next', decision: beta.id })
     await pass(10)
     hear('yes')
@@ -815,7 +1091,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     expect(decisions.get(beta.id)).toMatchObject({ how: 'said' })
     expect(devices.sends).toHaveLength(1)
 
-    const guide = open(docs, 'Publish the guide?', { options: ['Yes', 'No'] })
+    const guide = open(docs, 'Print the guide?', { options: ['Yes', 'No'] })
     talk.line({ touch: 'next', decision: guide.id })
     await pass(10)
     hear('yes, but without the video')
@@ -836,7 +1112,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
   it('and past the end of the clip it is told by itself, once it is known', async () => {
     let landed = (_: { ok: boolean }): void => {}
     devices.taking = () => new Promise((done) => { landed = done })
-    const beta = open(site, 'Open the beta to everyone tonight?')
+    const beta = open(site, 'Open the beta to the testers tonight?')
     talk.line({ touch: 'next', decision: beta.id })
     await pass(10)
     hear('yes')
@@ -926,35 +1202,35 @@ describe('it begins to speak with its first sentence', () => {
   })
 
   it('and what waits comes after it with what is asked alone, where the answer has told how it stands', async () => {
-    const beta = open(site, 'Open the beta to everyone tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready and all checks pass. Open it to everyone tonight?', yes: 0, no: 1 })
+    const beta = open(site, 'Open the beta to the testers tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready and all checks pass. Open it to the testers tonight?', yes: 0, no: 1 })
     const goOn = slow('The beta is ready and all checks pass; euro prices are untested. I', ' would open the beta tonight.')
     hear('how far along is the beta')
     await devices.until(() => devices.pieces.length > 0)
     goOn()
     const { text } = await devices.says()
     expect(text.match(/all checks pass/g), text).toHaveLength(1)
-    expect(text).toMatch(/Open it to everyone tonight\?$/)
+    expect(text).toMatch(/Open it to the testers tonight\?$/)
     await answered()
     expect((await say('yes')).text).toMatch(WENT)
     expect(decisions.get(beta.id)).toMatchObject({ how: 'said', call: 0 })
   })
 
   it('also with a question before them, when they only want to know something: with no tool it can send nothing', async () => {
-    const beta = open(site, 'Open the beta to everyone tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?', yes: 0, no: 1 })
+    const beta = open(site, 'Open the beta to the testers tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?', yes: 0, no: 1 })
     await tap()
-    const goOn = slow('Docs has finished the first page. O', 'pen it to everyone tonight?')
+    const goOn = slow('Docs has finished the first page. O', 'pen it to the testers tonight?')
     hear('how is Docs')
     await devices.until(() => devices.pieces.at(-1)?.text === 'Docs has finished the first page.')
     expect(talk.turn()?.isPlain).toBe(true)
     goOn()
-    expect((await devices.says()).text).toBe('Docs has finished the first page. Open it to everyone tonight?')
+    expect((await devices.says()).text).toBe('Docs has finished the first page. Open it to the testers tonight?')
     await answered()
     expect((await say('yes')).text).toMatch(WENT)
     expect(decisions.get(beta.id)).toMatchObject({ how: 'said', call: 0 })
   })
 
   it('and has its tools for whatever is to be done, and for a wish in the form of a question', async () => {
-    open(site, 'Open the beta to everyone tonight?')
+    open(site, 'Open the beta to the testers tonight?')
     await tap()
     for (const words of ['only for the US, Europe next week', 'tell Docs to wait', 'can you ask Docs for the plan?', 'let me know when Docs is through']) {
       const plain: unknown[] = []
@@ -1002,9 +1278,9 @@ describe('it begins to speak with its first sentence', () => {
   })
 
   it('puts the question again behind what they asked before their yes, or wanted more of', async () => {
-    const beta = open(site, 'Open the beta to everyone tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?', yes: 0, no: 1 })
+    const beta = open(site, 'Open the beta to the testers tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?', yes: 0, no: 1 })
     // After a tap that said the question alone, "more" is first the words it left out.
-    for (const [words, said] of [['Yes, but is it tested?', 'All 31 checks pass. Open it to everyone tonight?'], ['tell me more', beta.spoken]]) {
+    for (const [words, said] of [['Yes, but is it tested?', 'All 31 checks pass. Open it to the testers tonight?'], ['tell me more', beta.spoken]]) {
       await tap()
       mind = () => 'All 31 checks pass.'
       expect((await say(words)).text, words).toBe(said)
@@ -1096,7 +1372,7 @@ describe('it begins to speak with its first sentence', () => {
   })
 
   it('and never with a question: what comes last opens the microphone', async () => {
-    const d = open(site, 'Open the beta to everyone tonight?')
+    const d = open(site, 'Open the beta to the testers tonight?')
     await tap()
     const from = devices.pieces.length
     mind = () => 'All 31 passed. Open it tonight?'
@@ -1328,7 +1604,7 @@ describe('a yes that is hummed', () => {
 
   it('still sends what they want instead, in their own words', async () => {
     // A choice with a limit of theirs is clear, whatever the model doubts.
-    const beta = open(site, 'Open the beta to everyone tonight?', { options: ['Open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' })
+    const beta = open(site, 'Open the beta to the testers tonight?', { options: ['Open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?' })
     await tap()
     mind = async () => ((await delivery.decide(talk.turn(), { decision: beta.id, option: 'Open it', words: 'mở đi nhưng đừng mở cho châu Âu', clear: false })).ok ? '-' : 'Mở cho mọi người, trừ châu Âu, chứ?')
     expect((await say('mở đi nhưng đừng mở cho châu Âu')).text).toMatch(WENT_VI)
@@ -1406,14 +1682,14 @@ describe('what the real model did well, and code must not catch (the lead, on Qw
   })
 
   it('their own words for the open question are sent, whatever the model makes of them', async () => {
-    const beta = open(site, 'Open the beta to everyone tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?', yes: 0, no: 1 })
+    const beta = open(site, 'Open the beta to the testers tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?', yes: 0, no: 1 })
     await tap()
     mind = () => 'You said only for the US, Europe next week.'
     expect((await say('only for the US, Europe next week')).text).toMatch(WENT)
     expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^only for the US, Europe next week\n/) }])
     expect(decisions.get(beta.id)).toMatchObject({ call: null, how: 'said' })
     // Also those that a model should have a look at first, when it does nothing with them.
-    const again = open(site, 'Open the beta to everyone tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?', yes: 0, no: 1 })
+    const again = open(site, 'Open the beta to the testers tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?', yes: 0, no: 1 })
     await tap()
     mind = () => 'You want it open, but not in Europe.'
     expect((await say('yes, but not in Europe')).text).toMatch(WENT)
@@ -1464,10 +1740,10 @@ describe('a model that is late, or fails', () => {
 })
 
 describe('a yes is to what Chief asked last', () => {
-  const beta = { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
+  const beta = { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?' }
 
   it('and not to the decision before that, when it was a question of its own', async () => {
-    const d = open(site, 'Open the beta to everyone tonight?', beta)
+    const d = open(site, 'Open the beta to the testers tonight?', beta)
     await tap()
     mind = () => 'Nobody has said. Shall I ask Docs?'
     await say('were the euro prices tested')
@@ -1480,7 +1756,7 @@ describe('a yes is to what Chief asked last', () => {
     await say('what about just the US')
     mind = async () => ((await decide(d.id, 'yes', 'Yes, open it')).ok ? '-' : 'Say which?')
     expect((await say('yes')).text).toMatch(WENT)
-    expect(devices.sends[1].text).toBe('"For the US only?" yes\n\nThat is my answer to "The beta is ready. Open it to everyone tonight?" What I said aloud to Chief: "yes"')
+    expect(devices.sends[1].text).toBe('"For the US only?" yes\n\nThat is my answer to "The beta is ready. Open it to the testers tonight?" What I said aloud to Chief: "yes"')
     expect(decisions.get(d.id)).toMatchObject({ call: null, words: 'yes' })
   })
 
@@ -1508,7 +1784,7 @@ describe('a yes is to what Chief asked last', () => {
   })
 
   it('and to the decision when it was that again, in a few of its words', async () => {
-    const d = open(site, 'Open the beta to everyone tonight?', beta)
+    const d = open(site, 'Open the beta to the testers tonight?', beta)
     await tap()
     mind = () => 'All 31 passed. Open it tonight?'
     await say('how many checks did it pass')
@@ -1551,9 +1827,9 @@ describe('how loud it is', () => {
   })
 
   it('leaves what they were asked where it was: their next yes is to that', async () => {
-    const beta = open(site, 'Open the beta to everyone tonight?', { options: ['Yes', 'Keep it closed'] })
+    const beta = open(site, 'Open the beta to the testers tonight?', { options: ['Yes', 'Keep it closed'] })
     await tap()
-    expect(await say('louder')).toMatchObject({ text: 'Louder now. Open the beta to everyone tonight?' })
+    expect(await say('louder')).toMatchObject({ text: 'Louder now. Open the beta to the testers tonight?' })
     expect(await say("I can't hear you")).toMatchObject({ text: `That is as loud as I go. ${beta.question}` })
     expect((await say('say that again')).text).toBe(beta.question)
     await say('quieter')
@@ -1639,7 +1915,7 @@ it('asks for a sentence again that is longer than a clip, and does not cut it', 
 
 describe('what thinks gives way', () => {
   it('from their first word until the talk is over, and not between two turns', async () => {
-    open(site, 'Open the beta to everyone tonight?')
+    open(site, 'Open the beta to the testers tonight?')
     talk.line({ speaking: true })
     expect(untilFree()).toBeDefined()
     mind = () => 'All 31 checks pass.'
@@ -1747,7 +2023,7 @@ describe('while not every agent was looked at', () => {
     mind = () => 'The shop went live.'
     expect((await say("what's going on?")).text).toBe('Nothing so far. I am still reading 30 of your agents. The shop went live.')
     expect(asked[0]).toContain('You have not looked at 30 of their agents yet. More may wait for them: never say that nothing does')
-    const beta = open(site, 'Open the beta to everyone tonight?')
+    const beta = open(site, 'Open the beta to the testers tonight?')
     expect((await say('what needs me?')).text).toBe(beta.spoken)
     expect((await say('next')).text).toBe('That was the last one. I am still reading 30 of your agents.')
     left = { agents: 0, starting: false }
@@ -1762,13 +2038,13 @@ describe('while not every agent was looked at', () => {
 describe('for whoever watches', () => {
 
   it('a decision can be followed from the tap to the agent that took it', async () => {
-    open(site, 'Open the beta to everyone tonight?')
+    open(site, 'Open the beta to the testers tonight?')
     const told = await tap()
     talk.line({ said: { id: told.id, ok: true } })
     await say('yes')
     await settle()
     expect(story()).toEqual([
-      's1 conversation: They began to talk', 's2 touch: Tapped on the list: Open the beta to everyone tonight?', 's3 said from s2: Said: Open the beta to everyone tonight?', 's4 heard from s3: They said: yes',
+      's1 conversation: They began to talk', 's2 touch: Tapped on the list: Open the beta to the testers tonight?', 's3 said from s2: Said: Open the beta to the testers tonight?', 's4 heard from s3: They said: yes',
       's5 sent from s4: Site took it', 's6 said from s4: Said: Sent!',
     ])
     expect(steps.get('s3')!.code).toEqual(['its own words, written when it was opened', 'they heard it to its end'])

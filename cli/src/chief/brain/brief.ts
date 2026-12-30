@@ -78,6 +78,8 @@ export interface Stands {
   put?: Put
   /** The decision its question is about. */
   asks?: string
+  /** It read the whole of what cannot be taken back, and just that goes with their yes (second.ts). */
+  second?: { key: string; agents: string[] }
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
   offer?: { agent: string; words: string; decision?: string; /** What they had said beside it. */ besides?: string; /** What is before them comes once more after it. */ goesOn?: true;
     /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true }

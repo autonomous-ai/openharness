@@ -1,5 +1,5 @@
 import { request as httpRequest } from 'node:http'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KEYS } from '../listen/testing/keys.js'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent } from '../types.js'
@@ -32,7 +32,7 @@ const use = async (session: 'think' | 'talk' | 'ideas', name: string, args: unkn
 }
 const saying = (heard: string, more: Partial<Turn> = {}): Turn => turn = { heard, before: '', signal: new AbortController().signal, sent: [], done: new Map(), step: '', ...more }
 /** What Think's session gives when it opens one. */
-const one = { agent: 'Site', kind: 'ship', question: 'Open the beta to everyone tonight?', options: ['Yes', 'Keep it closed'], facts: ['All 31 checks pass'], spoken: 'The beta is ready. Open it to everyone tonight?', pick: 1, why: 'Euros are untested.' }
+const one = { agent: 'Site', kind: 'ship', question: 'Open the beta to the testers tonight?', options: ['Yes', 'Keep it closed'], facts: ['All 31 checks pass'], spoken: 'The beta is ready. Open it to the testers tonight?', pick: 1, why: 'Euros are untested.' }
 
 beforeEach(async () => {
   const dir = folder()
@@ -45,9 +45,10 @@ beforeEach(async () => {
   const log = (line: string): void => { logged.push(line) }
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log })
   notes = await openNotes({ book: new Book(dir), log })
-  tools = await openTools({ reader, decisions, notes, talk: { delivery: openDelivery({ reader, decisions, devices }), turn: () => turn }, log })
+  tools = await openTools({ reader, decisions, notes, talk: { delivery: openDelivery({ reader, decisions, devices }), turn: () => turn }, log, now: () => Date.now() })
 })
 afterEach(async () => {
+  vi.useRealTimers()
   decisions.stop()
   await tools.close()
 })
@@ -65,15 +66,20 @@ it('gives a model of others no key, no code, the first words of a command and a 
   // Each key on a line of its own: a SendGrid key's id, which is no secret, stays, and shares letters with others.
   const written = KEYS.map(([name, key]) => ({ name, key, n: reader.write(site, 'agent', `The cart is set with ${key} now.`).n }))
   reader.write(site, 'other', `The cart needs this:\n\`\`\`sh\nexport CART_TOKEN=${KEYS[0]![1]}\n\`\`\``)
+  reader.write(site, 'agent', `The cart setup:\n\`\`\`sh\n${Array.from({ length: 80 }, (_, i) => `echo "setup step ${i}" && make cart-${i}`).join('\n')}\n\`\`\`\nDone.`)
   reader.write(site, 'tool', `Bash: CART_KEY=${KEYS[1]![1]} npm test -- cart ${'--seed 19 '.repeat(30)}`)
   reader.write(site, 'agent', `The cart total:\n    const total = items.reduce((a, b) => a + b, 0);\n    return total;\n${'The cart now keeps what was put in it. '.repeat(20)}Shall I ship the cart?`)
-  tools.looks(2)
+  tools.looks(4)
   for (const session of ['talk', 'ideas'] as const) {
     const read = (await use(session, 'read_agent', { agent: 'Site', limit: 60 })).text, found = (await use(session, 'search', { words: 'cart' })).text
-    for (const text of [read, found]) {
+    // Words that only the messages with code have, so that a search finds them each time: their code is not in what is found.
+    const needs = (await use(session, 'search', { words: 'needs' })).text, steps = (await use(session, 'search', { words: 'setup step' })).text
+    expect(needs).toContain(`The cart needs this: ${CODE_LEFT_OUT}`)
+    expect(steps).toContain('The cart setup')
+    for (const text of [read, found, needs, steps]) {
       expect(written.filter(({ key, n }) => text.split('\n').find((line) => line.startsWith(`#${n} `))?.includes(key.slice(-12))).map(({ name }) => name)).toEqual([])
       expect(text).not.toContain(KEYS[0]![1].slice(-12))
-      expect(text).not.toMatch(/reduce|CART_TOKEN/)
+      expect(text).not.toMatch(/reduce|CART_TOKEN|echo|make cart/)
       for (const one of text.split(/\n(?=#\d)/)) expect(one.length).toBeLessThan(OTHERS_LETTERS + 40)
     }
     expect(read).toContain('Shall I ship the cart?')
@@ -235,12 +241,12 @@ describe('reading', () => {
 
 describe('Think', () => {
   /** The other side of it: what Docs wrote of the same beta. */
-  const also = () => [{ agent: 'Docs', message: reader.write(docs, 'agent', 'I closed the beta to everyone again: the checks for tonight do not pass on its page.').n }]
+  const also = () => [{ agent: 'Docs', message: reader.write(docs, 'agent', 'I closed the beta to the testers again: the checks for tonight do not pass on its page.').n }]
 
   it('opens a decision only on a message that is there and still waits', async () => {
     const beta = { ...one, also: also() }
     reader.write(site, 'person', 'Get the beta ready')
-    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to everyone tonight?')
+    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to the testers tonight?')
     expect(await use('think', 'open_decision', { ...beta, message: 99 })).toMatchObject({ refused: true })
     expect(await use('think', 'open_decision', { ...beta, message: 1 })).toMatchObject({ refused: true })
     // A small model writes lists and numbers as strings now and then.
@@ -266,7 +272,7 @@ describe('Think', () => {
 
   it('opens none that was answered while its messages were read', async () => {
     const beta = { ...one, also: also() }
-    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to everyone tonight?')
+    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to the testers tonight?')
     const read = reader.read.bind(reader)
     reader.read = async (...args) => {
       const found = await read(...args)
@@ -279,7 +285,7 @@ describe('Think', () => {
 
   it('does not take a decision from under the person as they answer it', async () => {
     const beta = { ...one, also: also() }
-    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to everyone tonight?')
+    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to the testers tonight?')
     await use('think', 'open_decision', { ...beta, message: n })
     const later = reader.write(site, 'agent', 'All 31 checks pass. Or open it to half of them tonight?')
     saying('hmm', { table: 'd1-aaa' })
@@ -301,7 +307,7 @@ describe('Think', () => {
 
   it('writes down what came of a decision, once it was made', async () => {
     const beta = { ...one, also: also() }
-    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to everyone tonight?')
+    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to the testers tonight?')
     await use('think', 'open_decision', { ...beta, message: n })
     expect(await use('think', 'set_outcome', { id: 'd1-aaa', outcome: 'It is live.' })).toMatchObject({ refused: true })
     decisions.called('d1-aaa', { call: 0, words: 'yes', sent: [{ agent: site.id, ok: true }] })
@@ -324,7 +330,7 @@ describe('Talk', () => {
   })
 
   it('decides, and is never told to say that it was sent', async () => {
-    const d = open()
+    const d = decisions.add({ kind: 'ship', agent: site.id, message: reader.write(site, 'agent', 'Open the beta?').n, question: 'Open the beta to the testers tonight?', options: one.options, facts: [], spoken: 'Open the beta to the testers tonight?', pick: 1, why: one.why })
     saying('yes', { table: d.id })
     const { text, refused } = await use('talk', 'decide', { decision: d.id, option: 'Yes', words: 'yes' })
     expect(refused).toBe(false)
@@ -355,6 +361,87 @@ describe('Talk', () => {
     expect([notes.rules(), devices.sends]).toEqual([[], []])
     plain.isPlain = false
     expect(await use('talk', 'search', { words: 'printer' })).toMatchObject({ refused: false })
+  })
+
+  it.each([
+    ['Deploy the site', 'Deploy the site'],
+    ['Remember to send the report', 'send the report'],
+    ['Nhớ gửi báo cáo', 'gửi báo cáo'],
+    ['Don’t send it today', 'Don’t send it'],
+    ['Đừng mở nó tối nay', 'Đừng mở nó'],
+    ['Never send this', 'Never send this'],
+    ['Always ask Docs before sending', 'always ask before sending'],
+    ['Hôm nay đừng mở Site', 'đừng mở'],
+    ['I never get any sleep, haha', 'never get any sleep'],
+    ['Never deploy again! Just kidding.', 'Never deploy again'],
+    ['Đừng bao giờ deploy, đùa thôi', 'Đừng bao giờ deploy'],
+    ['What if we always deploy?', 'always deploy'],
+    ['Remember to check the build until Friday', 'check the build'],
+    ['Never deploy until Friday', 'Never deploy'],
+    ['Từ nay đừng deploy, à không, chỉ hôm nay thôi', 'đừng deploy'],
+    ['Always deploy, except for now', 'Always deploy'],
+    ['Never deploy for a while', 'never deploy'],
+    ['Nhớ kiểm tra bản build lúc 5 giờ chiều', 'kiểm tra bản build'],
+    ['Never deploy until next week', 'Never deploy'],
+    ['Always deploy. Or maybe not.', 'Always deploy'],
+  ])('does not turn ambiguous words into a lasting rule: %s', async (heard, words) => {
+    saying(heard)
+    expect(await use('talk', 'remember', { words })).toMatchObject({ refused: true })
+    expect(notes.rules()).toEqual([])
+  })
+
+  it.each([
+    ['Don’t deploy today', 'Don’t deploy'],
+    ['Hôm nay đừng deploy', 'đừng deploy'],
+  ])('keeps the deadline even if the quoted words omit it: %s', async (heard, words) => {
+    vi.setSystemTime(new Date(2026, 11, 30, 23, 59))
+    saying(heard)
+    const saved = await use('talk', 'remember', { words })
+    expect(saved.refused).toBe(false)
+    expect(saved.text).toContain(heard.startsWith('Hôm') ? 'nửa đêm' : 'midnight')
+    expect(notes.rules()).toEqual([heard])
+    vi.setSystemTime(new Date(2026, 11, 31))
+    expect(notes.rules()).toEqual([])
+  })
+
+  it.each(['No deploys until 5 pm', 'Đừng deploy đến 17 giờ'])('ends a rule at the hour they gave: %s', async heard => {
+    vi.setSystemTime(new Date(2026, 11, 30, 12))
+    saying(heard)
+    expect(await use('talk', 'remember', { words: heard })).toMatchObject({ refused: false })
+    vi.setSystemTime(new Date(2026, 11, 30, 16, 59))
+    expect(notes.rules()).toEqual([heard])
+    vi.setSystemTime(new Date(2026, 11, 30, 17))
+    expect(notes.rules()).toEqual([])
+  })
+
+  it('checks the whole utterance, including what came after the quoted words', async () => {
+    saying('Never deploy', { whole: 'Never deploy. Just kidding.' })
+    expect(await use('talk', 'remember', { words: 'Never deploy' })).toMatchObject({ refused: true })
+    saying('Always ask before deploying', { unsure: ['Always'] })
+    expect(await use('talk', 'remember', { words: 'ask before deploying' })).toMatchObject({ refused: true })
+    expect(notes.rules()).toEqual([])
+  })
+
+  it('does not move midnight when the tool call crosses it', async () => {
+    const since = new Date(2026, 11, 30, 23, 59).getTime()
+    vi.setSystemTime(new Date(2026, 11, 31))
+    saying('Don’t deploy today', { since })
+    expect(await use('talk', 'remember', { words: 'Don’t deploy' })).toMatchObject({ refused: true })
+    expect(notes.rules()).toEqual([])
+  })
+
+  it('leaves an existing rule alone if they took the request to forget it back', async () => {
+    notes.addRule('Never deploy')
+    saying('Forget the rule', { whole: 'Forget the rule. Just kidding.' })
+    expect(await use('talk', 'remember', { drop: 1 })).toMatchObject({ refused: true })
+    expect(notes.rules()).toEqual(['Never deploy'])
+  })
+
+  it('checks a replacement before dropping the existing rule', async () => {
+    notes.addRule('Never deploy')
+    saying('Forget the rule. Deploy until Friday.')
+    expect(await use('talk', 'remember', { drop: 1, words: 'Deploy' })).toMatchObject({ refused: true })
+    expect(notes.rules()).toEqual(['Never deploy'])
   })
 
   it('remembers a rule in their words alone, and drops one they take back', async () => {

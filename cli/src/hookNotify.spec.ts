@@ -3705,7 +3705,7 @@ describe('hook notify: a session outside a pane', () => {
   const HINTS = ['TERM_PROGRAM', '__CFBundleIdentifier', 'HERDR_PANE_ID', 'REX_BLOCK', 'REX_SESSION', 'ZELLIJ',
     'ZELLIJ_PANE_ID', 'ZELLIJ_SESSION_NAME', 'TMUX_PANE', 'HC_TERMINAL_ID', 'CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID',
     'CTERM_SESSION', 'KITTY_WINDOW_ID', 'KITTY_LISTEN_ON', 'WEZTERM_PANE', 'ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_SESSION_ID',
-    'CLAUDE_CODE_HOST_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT']
+    'CLAUDE_CODE_HOST_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT', 'SSH_CONNECTION']
   /** The hints a cut would turn into another value: left out whole over 64 characters. The Claude app's session id
    *  may be longer (claudeApp.ts CLAUDE_SESSION), and cut, it would still pass as another session's. */
   const WHOLE = ['REX_SESSION', 'ZELLIJ_PANE_ID', 'ZELLIJ_SESSION_NAME', 'KITTY_LISTEN_ON', 'CLAUDE_CODE_HOST_SESSION_ID']
@@ -3858,6 +3858,16 @@ describe('hook notify: a session outside a pane', () => {
       input: { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', cwd: '/w', prompt: 'hi' } })
     await received(requests)
     expect(requests[0].body.hostHints).toEqual({ __CFBundleIdentifier: 'com.microsoft.VSCode', CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' })
+  })
+
+  // Its value is two addresses, the person's own among them (#6463).
+  it('says a session was started over SSH, never from where', async () => {
+    const { port, requests } = await collect()
+    await runHook({ port, env: { ...noHints, SSH_CONNECTION: '203.0.113.7 50022 192.0.2.9 22' },
+      input: { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', cwd: '/w', prompt: 'hi' } })
+    await received(requests)
+    expect(requests[0].body.hostHints).toEqual({ SSH_CONNECTION: '1' })
+    expect(JSON.stringify(requests)).not.toMatch(/203\.0\.113|192\.0\.2/)
   })
 
   it('paneless codex subagent posts nothing', async () => {

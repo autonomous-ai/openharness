@@ -121,7 +121,7 @@ const HAS_YES = has(YES)
 const HAS_NO = has(`${NO}|not|never`)
 const NOT_NO = /(?:^| )(?:no (?:problem|worries|doubt|issue|objection)|không (?:sao|vấn đề|có vấn đề))(?= |$)/u
 const YES_OPTION = /^(?:yes|có|đồng ý)(?= |$)/u
-const NO_OPTION = /^(?:no|not|don t|không|đừng|chưa|khoan)(?= |$)/u
+export const NO_OPTION = /^(?:no|not|don t|không|đừng|chưa|khoan)(?= |$)/u
 /** "Okay, do that": whatever was just put forward. */
 const ASSENT = whole(`(?:(?:ok|okay|yes|yeah|alright|all right|fine|great|sure|right|then|good|perfect) )*(?:(?:do|let s do|go with|let s go with|take|go for) (?:that|it|this|so|the same|yours|that one|your (?:pick|idea|choice|suggestion|advice|way|plan|recommendation)|what you (?:said|say|suggest|suggested|think|would do|d do))|as you (?:say|said|suggest|think)|i agree|agree|agreed|works for me|makes sense|you re right|that works|that one|exactly|do as you (?:say|said|suggest))(?: then| please| now)?`
   + '|(?:(?:ok|ừ|được|vâng|rồi|thì) )*(?:làm (?:vậy|thế|như vậy|như thế|theo vậy|theo ý đó|cái đó)|theo (?:ý )?(?:đó|vậy|thế|em|chief)|như (?:vậy|thế)|vậy đi|thế đi|chốt (?:vậy|thế|cái đó)|được đó|hợp lý|chuẩn|đúng rồi|cái đó)(?: đi| nhé| luôn| nha)*')
@@ -265,6 +265,8 @@ const NEITHER = whole('(?:(?:um|oh|well|hmm?|no|sorry|không|thôi) )*(?:neither
 const LIKES_IT = new RegExp(`^\\s*(?:(?:that(?:['’]s| is) |sounds )?(?:${GLAD_WORDS})\\s*[,.!…]+\\s+)+(?=\\S)`, 'iu')
 export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'>, words: string, put?: Put, before = '', isBack = false): Choice | 'neither' | 'either' | undefined {
   const { options } = d
+  // "Yes.", to "No, delete them, yes?", is to that, though an option is called "Yes".
+  if (put !== undefined && put.how !== 'view' && put.option !== undefined && isYes(words) && isYesOrNo(words)) return { option: put.option, sure: true }
   for (const form of forms(words)) {
     const exact = optionOf(options, form)
     if (exact !== undefined) return { option: exact, sure: true }
@@ -750,6 +752,28 @@ export function theirWords(heard: string, words: string): string | undefined {
   }
   const known = new Set(all)
   return want.filter((word) => known.has(word)).length / want.length >= 0.6 ? heard.trim() : undefined
+}
+
+/** A quote alone proves nothing about how long they meant it. Read the entire turn before cutting off a lead. */
+export function ruleWords(heard: string, unsure?: string[]): string | undefined {
+  const said = plain(heard)
+  if (isQuestion(heard) || takenBack(heard) || doubts(heard) || isShaky(heard, unsure)) return undefined
+  if (has('haha|lol|joking|kidding|a joke|just for fun|đùa|giỡn|nói chơi|à không|actually|i mean|maybe|perhaps|or|hoặc|có lẽ|hình như').test(said)) return undefined
+  const words = heard.normalize('NFC').trim().replace(/[.!…]+$/u, '')
+    .replace(/^(?:(?:chief|please|làm ơn)[,\s]+)+/iu, '')
+  if (/[!?;]|\.\s/u.test(words)) return undefined
+  const lead = /^(?:from now on|remember(?: to| that)?|từ (?:nay|giờ|bây giờ)(?: trở đi)?|(?:ghi )?nhớ(?: là| rằng)?)[,:\s]+/iu.exec(words)
+  const rule = words.slice(lead?.[0].length ?? 0).trim()
+  const body = plain(rule)
+  if (!body || /^(?:when|where|why|how|if|whether|lúc|khi|nếu|không biết|never mind|never heard|never seen|never on|always been|always a|always the|always wanted|always thought)(?: |$)/u.test(body)) return undefined
+  // A thing already in the conversation belongs to that turn. "Remember to" can be a single job.
+  if (has('it|that|this|them|nó|cái đó|cái này|cái đấy').test(body)) return undefined
+  if (lead && /^(?:remember to|(?:ghi )?nhớ)$/u.test(plain(lead[0])) &&
+      !has('always|never|every|each time|daily|weekly|monthly|on (?:mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays)|luôn|bao giờ|mỗi|hàng ngày|hằng ngày|hàng tuần|hằng tuần|ngày nào cũng|lần nào cũng').test(body)) return undefined
+  if (lead || /^(?:always|never|luôn(?: luôn)?|(?:đừng|không) bao giờ) \S/u.test(body)) return rule
+  // A timed instruction can stand on its own. A bare "not today" is also an answer to a question.
+  const directive = /^(?:(?:today|hôm nay|for now|tạm thời) )?(?:no|do not|don t|đừng|không|cấm|chớ) \S/u
+  return directive.test(body) && has('today|tomorrow|tonight|until|till|through|for now|temporarily|hôm nay|ngày mai|tối nay|đến|tới|tạm thời').test(body) ? rule : undefined
 }
 
 const VIEW = [

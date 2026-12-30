@@ -5,6 +5,7 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
+import { isUrgent } from './list.js'
 import { openNotes, type Notes } from './notes.js'
 import { OTHERS_LETTERS } from './outward.js'
 import { stamp } from './page.js'
@@ -17,12 +18,14 @@ const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, talk: Talk, dir: string
 let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string | Promise<string>
 let voices: number, whom: (() => Promise<number>) | undefined
+/** Another app has the computer's microphone. */
+let isMicHeld: boolean
 
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const start = async (book = new Book(dir)): Promise<Talk> => {
   notes = await openNotes({ book, log: () => {} })
   const session: Session = { ask: async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery: openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => d.due !== undefined, ...(whom && { whom }) })
+  talk = openTalk({ book, reader, decisions, notes, delivery: openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), isMicHeld: async () => isMicHeld })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -55,6 +58,7 @@ beforeEach(async () => {
   asked = []
   voices = 0
   whom = undefined
+  isMicHeld = false
   mind = () => '<say>[calm] It is fine.</say>'
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   await start()
@@ -176,7 +180,8 @@ describe('"I settled that hours ago"', () => {
     const d = waits('Second key', { ...SECOND, agent: agents[0]!.id })
     talk.line({ touch: 'next', decision: d.id }); await pass(50)
     await say('I did that already')
-    expect(await say('oh, okay, yes')).toMatch(WENT)
+    expect(await say('oh, okay, yes')).toMatch(/[Ss]hould I ask \w+ to give the shop a payment key/)
+    expect(await say('yes')).toMatch(WENT)
     expect(devices.sends).toEqual([expect.objectContaining({ text: expect.stringMatching(/^Yes, here it is/) })])
   })
   it('of one that is like no other it closes, and its agent hears that it is settled, never that it is not needed', async () => {
@@ -265,13 +270,15 @@ it.each([['ask me about the page order on Friday', 'later'], ['come back to me i
   expect(decisions.get(d!.id)!.how).toBe(how)
 })
 
-it.each(['Chief, stop.', 'Chief stop', 'Stop, Chief.', 'okay chief, stop', 'Be quiet.', 'Stop talking.', 'Shut up.', 'Chief, enough.', 'Chief, im đi.'])('"%s" is to Chief: "Noted.", the talk is over, nobody is sent anything, and what was asked waits', async (words) => {
+it.each(['Chief, stop.', 'Chief stop', 'Stop, Chief.', 'okay chief, stop', 'Be quiet.', 'Stop talking.', 'Shut up.', 'Chief, enough.', 'Chief, im đi.'])('"%s" is to Chief: "Noted.", the talk is over, it is quiet for ten minutes at every computer, nobody is sent anything, and what was asked waits', async (words) => {
   const [d] = await there('Beta')
   for (const isAsked of [false, true]) {
     talk.line({ touch: isAsked ? 'next' : 'talk', ...(isAsked && { decision: d!.id }) } as never); await pass(50)
     const from = asked.length
     expect(await say(words), `${isAsked}`).toMatch(/^(?:Noted|Ghi nhận rồi)/)
     expect(devices.clips.at(-1)).toHaveProperty('ends', true)
+    const until = Date.parse(devices.clips.at(-1)!.quiet!) - Date.now()
+    expect(until > 9 * 60_000 && until <= 10 * 60_000, `${until}`).toBe(true)
     expect([asked.length - from, devices.sends.length, decisions.get(d!.id)!.how]).toEqual([0, 0, undefined])
     talk.line({ over: 'end' })
   }
@@ -409,6 +416,62 @@ describe('Chief begins', () => {
     expect(await say('yes')).toBe(phone.spoken)
   })
 
+  // Part 13a: only an agent that stands still is spoken of by itself.
+  it('begins nothing of an agent that works on, or runs something beside, and begins as it stands still', async () => {
+    reader.change(agents[0]!, { state: 'working' })
+    waits('Phone prices')
+    await pass(5 * 60_000)
+    expect(devices.clips).toHaveLength(0)
+    expect([...steps.values()].filter((one) => one.kind === 'held').at(-1)).toMatchObject({ code: ['its agent works on: it waits on the list'] })
+    reader.still.set(agents[0]!.id, 2)
+    reader.change(agents[0]!, { state: 'idle' })
+    await pass(5 * 60_000)
+    expect(devices.clips).toHaveLength(0)
+    reader.still.set(agents[0]!.id, 0)
+    await pass(61_000)
+    expect(last()).toMatch(/phone prices/i)
+  })
+
+  it('names a working agent’s choice and its time once, before the deadline', async () => {
+    reader.change(agents[0]!, { state: 'working' })
+    const d = waits('Phone prices', { due: new Date(Date.now() + 10 * 60_000).toISOString() })
+    await pass(5 * 60_000 - 1)
+    expect(devices.clips).toHaveLength(0)
+    await pass(101)
+    expect(last()).toMatch(/phone prices/i)
+    expect(last()).toContain('12:10')
+    expect(devices.clips.at(-1)?.about).toBe(d.id)
+    talk.line({ over: 'silence' })
+    await pass(6 * 60_000)
+    const at = new Date().toISOString()
+    reader.goes({ there: true, since: at, lastWord: at, wentAt: new Date(Date.now() - 15 * 60_000).toISOString() })
+    await pass(2_100)
+    expect(devices.clips).toHaveLength(1)
+  })
+
+  it('gathers two deadlines in one sentence, naming the earlier one first', async () => {
+    for (const agent of agents.slice(0, 2)) reader.change(agent, { state: 'working' })
+    waits('Button edges', { due: new Date(Date.now() + 45 * 60_000).toISOString() })
+    waits('Phone prices', { due: new Date(Date.now() + 30 * 60_000).toISOString() })
+    await pass(15 * 60_000 + 100)
+    expect(devices.clips).toHaveLength(1)
+    expect(last()).toMatch(/two things.*phone prices.*12:30\.$/i)
+    expect(last().match(/[.!?]/g)).toHaveLength(1)
+  })
+
+  // Part 13a: not while they work, and at the next prompt they send.
+  it('waits while they work, and begins as they send a prompt to an agent', async () => {
+    reader.is = { there: true, since: new Date().toISOString(), lastWord: new Date().toISOString() }
+    waits('Phone prices')
+    await pass(40_000)
+    expect(devices.clips).toHaveLength(0)
+    expect([...steps.values()].filter((one) => one.kind === 'held').at(-1)).toMatchObject({ code: ['they are at work: it waits for a pause'] })
+    reader.is = { ...reader.is, lastWord: new Date().toISOString() }
+    reader.write(agents[1]!, 'person', 'Run the tests again.')
+    await pass(2_100)
+    expect(last()).toMatch(/phone prices/i)
+  })
+
   it('and when nobody answers it comes again: as they come back, else after an hour, and after two', async () => {
     const phone = waits('Phone prices')
     await pass(20_100)
@@ -422,9 +485,12 @@ describe('Chief begins', () => {
     talk.line({ over: 'silence' })
     // They work on something else at their desk.
     reader.goes({ there: false, since: at, lastWord: new Date(Date.now() + 90 * 60_000).toISOString() })
-    await pass(2 * 60 * 60_000 - 60_000)
+    await pass(2 * 60 * 60_000 + 60_000)
+    // With no sign of them for ten minutes a minute's quiet is no pause: it waits for the next thing they do (part 13a).
     expect(devices.clips).toHaveLength(2)
-    await pass(2 * 60_000)
+    const now = new Date().toISOString()
+    reader.goes({ there: true, since: now, lastWord: now })
+    await pass(2_100)
     expect(last()).toMatch(/^(?:Back to|About) (?:the )?phone prices/)
     expect([...steps.values()].filter((one) => one.kind === 'conversation').at(-1)).toMatchObject({ code: ['a decision still waited'] })
     expect(await say('yes')).toBe(phone.spoken)
@@ -445,6 +511,29 @@ describe('Chief begins', () => {
     expect(devices.clips).toHaveLength(1)
     await pass(11 * 60_000)
     expect(last()).toMatch(/phone prices/i)
+  })
+
+  it('as quiet ends: what still needs them in one sentence that asks the first, and a yes to it is sent there', async () => {
+    talk.line({ pro: true, quiet: true })
+    const phone = waits('Phone prices'), button = waits('Button edges')
+    await pass(20 * 60_000)
+    expect(devices.clips).toEqual([])
+    talk.line({ pro: true, quiet: false })
+    await pass(2_000)
+    expect(last()).toBe(`Two things still need your attention. ${phone.spoken}`)
+    expect(await say('yes')).toMatch(new RegExp(`${WENT.source} ${button.spoken.replace(/[.?]/g, '\\$&')}$`))
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual([phone.agent])
+    expect(asked).toEqual([])
+  })
+
+  it('not by itself while another app has the microphone, and what they say to it is answered all the same', async () => {
+    isMicHeld = true
+    const phone = waits('Phone prices')
+    await pass(30 * 60_000)
+    expect(devices.clips).toEqual([])
+    talk.line({ touch: 'next', decision: phone.id }); await pass(50)
+    expect(last()).toMatch(/shall we take them\?$/i)
+    expect(await say('yes')).toMatch(WENT)
   })
 
   it('as they come back to something new, once', async () => {
@@ -756,6 +845,7 @@ describe('what waits', () => {
     talk.line({ touch: 'talk' })
     expect(await say("what's waiting?")).toBe('Four. Phone prices, button edges and shop colours matter most. Which ones?')
     expect(await say('just the mails and the button')).toBe(all[3].spoken)
+    expect(await say('yes')).toMatch(/^(?:\[\w+\] )?Should I ask \S+ to launch mails\?$/)
     expect(await say('yes')).toContain(all[1].spoken)
     expect(await say('no')).toMatch(/^(?:Sent!|Done, your message is there\.|They have your message now\.)$/)
     expect(decisions.open().map((d) => d.topic)).toEqual(['Phone prices', 'Shop colours'])
@@ -1004,19 +1094,21 @@ describe('the model never puts a decision in its own words', () => {
 
   it('where the answer has told how it stands, only what is asked comes after it', async () => {
     const agent = agents[0]
-    decisions.add({ kind: 'ship', agent: agent.id, message: reader.write(agent, 'agent', 'The van page is ready.').n, question: 'Publish the van page tonight?', options: ['Yes, publish it', 'No, wait'], facts: [], spoken: 'The van page is ready and all checks pass. Publish it to everyone tonight?', pick: 0, why: 'x', yes: 0, no: 1, topic: 'Van page' })
+    decisions.add({ kind: 'ship', agent: agent.id, message: reader.write(agent, 'agent', 'The van page is ready.').n, question: 'Publish the van page tonight?', options: ['Yes, publish it', 'No, wait'], facts: [], spoken: 'The van page is ready and all checks pass. Publish it to the testers tonight?', pick: 0, why: 'x', yes: 0, no: 1, topic: 'Van page' })
     talk.line({ touch: 'talk' })
     mind = () => '<say>[cheerful] The van page is ready and all checks pass; the prices are untested.</say>'
     const text = await say('how is the van page coming along')
-    expect(text).toMatch(/Publish it to everyone tonight\?$/)
+    expect(text).toMatch(/Publish it to the testers tonight\?$/)
     expect(text.match(/all checks pass/g)).toHaveLength(1)
+    expect(await say('yes')).toMatch(/[Ss]hould I ask \w+ to publish/)
+    expect(devices.sends).toEqual([])
     await say('yes')
     expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^Yes, publish it/) }])
   })
 
   it('and none of it in another language than the talk is in', async () => {
     const agent = agents[0]
-    decisions.add({ kind: 'ship', agent: agent.id, message: reader.write(agent, 'agent', 'The van page is ready.').n, question: 'Publish the van page tonight?', options: ['Yes, publish it', 'No, wait'], facts: [], spoken: 'The van page is ready and all checks pass. Publish it to everyone tonight?', pick: 0, why: 'x', yes: 0, no: 1, topic: 'Van page' })
+    decisions.add({ kind: 'ship', agent: agent.id, message: reader.write(agent, 'agent', 'The van page is ready.').n, question: 'Publish the van page tonight?', options: ['Yes, publish it', 'No, wait'], facts: [], spoken: 'The van page is ready and all checks pass. Publish it to the testers tonight?', pick: 0, why: 'x', yes: 0, no: 1, topic: 'Van page' })
     talk.line({ touch: 'talk' })
     mind = () => '<say>[cheerful] Trang van page xong rồi, publish tonight được, checks đều pass.</say>'
     expect(await say('van page tới đâu rồi')).not.toMatch(/Publish it to everyone/)

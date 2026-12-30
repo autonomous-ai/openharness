@@ -48,9 +48,9 @@ class NothingLeaks(unittest.TestCase):
     def test_the_prompt_is_the_same_whatever_the_person_answered(self):
         """Every field but the asked ones is changed, the call too: not a letter of any prompt may move."""
         other = {
-            "call": 0, "words": "canary words", "reason": "canary reason", "how": "typed", "called": "2026-12-19T01:00:00Z",
+            "call": 0, "afterView": True, "words": "canary words", "reason": "canary reason", "how": "typed", "called": "2026-12-19T01:00:00Z",
             "sent": [{"agent": "canary", "ok": False, "reason": "canary"}], "outcome": "canary outcome", "pick": 1,
-            "why": "canary why", "by": "canary", "agent": "canary", "machine": "canary", "message": 7,
+            "why": "canary why", "by": "canary", "agent": "canary", "machine": "canary", "message": 7, "isAtKeyboard": True,
             "also": [{"agent": "canary", "message": 1}], "screen": "canary", "until": "2026-12-19T01:00:00Z", "imported": True, "order": "canary", "on": "canary", "n": 7,
             "w": "2026-12-19T01:00:00Z", "saw": {"at": "canary", "text": "canary"}, "still": "canary", "yes": 1, "no": 0, "beside": 16,
             "topic": "canary topic", "tone": "concerned", "because": "canary because", "about": "canary about", "brought": "canary", "sure": 0.9, "recalled": 1, "due": "2026-12-19T02:00:00Z", "a field of tomorrow": "canary",

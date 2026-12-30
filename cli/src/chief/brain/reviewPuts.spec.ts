@@ -142,6 +142,9 @@ it('P12 where two agents wait on the answer, both are named before it goes to bo
   await start(); talk.line({ touch: 'next', decision: d.id }); await pass(50); mind = () => 'Which one?'
   const text = await say('yes, Docs can do it'), first = reader.agent(d.agent)!.name
   expect(text).toMatch(new RegExp(`Shall I tell ${first} and Shelf: yes, Docs can do it\\?`))
+  // It goes to customers: read back whole, with both.
+  expect(await say('yes')).toMatch(new RegExp(`^(?:\\[\\w+\\] )?.*[Ss]hould I ask ${first} and Shelf to ship`))
+  expect(GOT()).toEqual([])
   await say('yes')
   expect(GOT().map((one) => one.split(':')[0]).sort()).toEqual([first, 'Shelf'].sort())
 })

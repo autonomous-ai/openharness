@@ -229,6 +229,8 @@ export interface ChiefClip {
   /** The clip goes on: the next one under the same [id] adds to it, and each is spoken as it comes. The last has none, and
    *  may have no text. One `said` tells the end of them all. */
   more?: true
+  /** They told Chief to be quiet, and so it is until then at every computer of theirs, once this is said. */
+  quiet?: string
 }
 
 /** A row of DECISIONS. [topic]: two to four words. It is cut to what a row holds. [since]: when it opened, in seconds since 1970:
@@ -340,6 +342,8 @@ export interface Decision {
   beside?: number
   /** The person's call: an index of [options], or null for an answer that is none of them. */
   call?: number | null
+  /** They heard Chief's pick on this decision before making their call. */
+  afterView?: true
   words?: string
   reason?: string
   /** `said` to Chief, `typed` to the agent, put off for `later`, or the agent `moved_on` without it. */
@@ -427,7 +431,7 @@ export interface Step {
   prompt?: string
   /** What the model made of it, whole, each time it was asked: three for a look. [waited]: before the model was given it,
    *  apart from [ms]; [first]: from then to its first word. */
-  runs?: Array<{ thought?: string; tools?: Array<{ name: string; in: string; out: string; ms: number }>; out: string; ms: number; waited?: number; first?: number; tokens?: number; failed?: string; strayed?: boolean }>
+  runs?: Array<{ thought?: string; tools?: Array<{ name: string; in: string; out: string; ms: number }>; out: string; ms: number; waited?: number; first?: number; tokens?: number; usage?: { hit?: number; missed?: number; written?: number }; failed?: string; strayed?: boolean }>
   /** What code did with that, a line each: the rule that held, what it changed, held back or refused. */
   code?: string[]
 }

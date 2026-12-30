@@ -298,6 +298,34 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect(await failure(session.ask('say hi'))).toMatchObject({ kind: 'closed' })
   })
 
+  it('keeps cache hits, misses and output separate on each turn without logging words', async () => {
+    open()
+    const first = await session.ask('cached A quiet plan')
+    expect(first.tokens).toBe(9126)
+    expect(first.run).toMatchObject({ usage: { hit: 9001, missed: 100, written: 25 } })
+    expect(logged[0]).toContain('hit=9001 missed=100 written=25')
+    const second = await session.ask('say A new plan')
+    expect(second.run).toMatchObject({ usage: { missed: 10, written: 5 } })
+    expect(second.run?.usage?.hit).toBeUndefined()
+    expect(logged[1]).toContain('missed=10 written=5')
+    expect(logged.join('\n')).not.toMatch(/quiet|plan|new plan/)
+  })
+
+  it('keeps a reported zero and takes counts that arrive only with the final result', async () => {
+    open()
+    const { run } = await session.ask('counts-at-end A quiet plan')
+    expect(run?.usage).toEqual({ hit: 0, missed: 20, written: 8 })
+    expect(logged[0]).toContain('hit=0 missed=20 written=8')
+    expect(logged[0]).not.toContain('quiet plan')
+  })
+
+  it('counts each model answer once when a tool takes a second request', async () => {
+    open()
+    const { run } = await session.ask('use Thursday')
+    // The tool request reports one output token, the answer five.
+    expect(run?.usage).toEqual({ missed: 20, written: 6 })
+  })
+
   it('logs how long it took and how much it holds, and nothing that was said', async () => {
     open()
     await session.ask('say my secret plan')

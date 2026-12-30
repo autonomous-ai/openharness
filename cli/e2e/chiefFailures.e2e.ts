@@ -12,7 +12,7 @@ import { ChiefWorld, isMine, ONE_BY_ONE, REAL_CLAUDE, type WorldOptions } from '
 import { until } from './harness/daemon.js'
 
 const WORDS = 'The beta is ready. Should I open it tonight?'
-const BETA = { question: 'Open the beta to everyone tonight?', options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
+const BETA = { question: 'Open the beta to the testers tonight?', options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?' }
 /** As the agent is given it: a last full stop is the transcriber's, and is left out. */
 const YES = 'Yes, but keep the old one too'
 
@@ -51,7 +51,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     const since = it.pro.heard.length
     it.pro.tap()
     // An agent that works on meanwhile is told of between its words.
-    expect((await it.pro.says(since)).text).toContain('Open it to everyone tonight?')
+    expect((await it.pro.says(since)).text).toContain('Open it to the testers tonight?')
   }
   const once = async (it: ChiefWorld, agent: string): Promise<void> => {
     await it.given(agent, YES)

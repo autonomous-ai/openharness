@@ -28,10 +28,12 @@ import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { readsAs } from './reads.js'
 import { bears } from './borne.js'
 import { toWhom } from './toWhom.js'
+import { lastsBy } from './effect.js'
 import { openThink, THINKS, type Think } from './think.js'
 import { openToldChief } from './toldChief.js'
 import { openTools } from './tools.js'
 import { openIdeasDoor, openTalkDoor } from './door.js'
+import { isMicHeld } from './microphone.js'
 
 /** Lines that are written together are told of together. */
 const WROTE_MS = 100
@@ -68,7 +70,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let talk: Talk | undefined
   /** What is sent and kept in a talk is part of it. */
   const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
-  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk })
+  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy(model) })
   let think: { think: Think; session: Session; past: Past; ideas: IdeaMind } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
   let wished: number | undefined
@@ -159,6 +161,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     reads: (asked, signal) => readsAs(asked, model, signal),
     bears: (asked, signal) => bears(asked, model, signal),
     tryNow: () => { void reach.tryNow() },
+    isMicHeld: () => isMicHeld(),
   })
   talk.meets()
   let shown: string | undefined

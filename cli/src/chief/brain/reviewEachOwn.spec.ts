@@ -67,7 +67,7 @@ const there = async (...topics: string[]): Promise<Decision[]> => {
 
 // Code never turns their meaning round (the lead, 2026-12-29, 15:51): they say four times that a thing is not needed, and it went as a yes.
 const WENT_ = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]}`)
-const open_beta = async (): Promise<Decision> => { await talk.close(); reader.add('Shelf'); const d = waits('Beta', { question: 'Open the beta to everyone tonight?', options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?', yes: 0, no: 1, pick: 0 } as Partial<Decision>); await start(); talk.line({ touch: 'next', decision: d.id }); await pass(50); return d }
+const open_beta = async (): Promise<Decision> => { await talk.close(); reader.add('Shelf'); const d = waits('Beta', { question: 'Open the beta to the testers tonight?', options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?', yes: 0, no: 1, pick: 0 } as Partial<Decision>); await start(); talk.line({ touch: 'next', decision: d.id }); await pass(50); return d }
 it.each(['okay, tell Shelf to wait', 'ok tell Shelf to wait', 'sure, tell Shelf to wait', 'right, tell Shelf to wait', 'okay then tell Shelf to wait', 'good, tell Shelf to wait', 'go ahead and tell Shelf to wait', 'tell Shelf to wait, okay.', 'tell Shelf to wait, ok', 'alright, tell Shelf to wait', 'okay so tell Shelf to wait', 'fine, tell Shelf to wait', 'exactly, tell Shelf to wait', 'được, bảo Shelf chờ', 'ừ bảo Shelf chờ', 'yeah so tell Shelf to wait'])('E1 "%s" is no yes to the question before them', async (words) => {
   const d = await open_beta(); mind = () => '<say>[calm] Okay.</say>'
   await say(words)
@@ -88,7 +88,7 @@ const asks = async (question: string, spoken: string, options: string[]): Promis
   await talk.close(); reader.add('Shelf'); const d = waits('It', { question, options, spoken, yes: 0, no: 1, pick: 0 } as Partial<Decision>); await start()
   talk.line({ touch: 'talk' }); await say('how is Docs'); talk.line({ touch: 'next', decision: d.id }); await pass(50); return d
 }
-const OPEN: [string, string, string[]] = ['Open the beta to everyone tonight?', 'The beta is ready. Open it to everyone tonight?', ['Yes, open it', 'No, leave it']]
+const OPEN: [string, string, string[]] = ['Open the beta to the testers tonight?', 'The beta is ready. Open it to the testers tonight?', ['Yes, open it', 'No, leave it']]
 const PRINT: [string, string, string[]] = ['Print the menu on thick paper, or keep the thin one?', 'The menu is ready. Print it on thick paper, or keep the thin one?', ['Print it on thick paper', 'Keep the thin one']]
 const SEND: [string, string, string[]] = ['Send the letter now, or hold it?', 'The welcome letter is ready. Send it now, or hold it?', ['Send it now', 'Hold it']]
 const TEXTS = (): string[] => devices.sends.map((one) => one.text.split('\n')[0]!)
@@ -103,13 +103,13 @@ it.each([...['open it, but not in Europe', 'only for the painters', 'wait until 
 
 // Whoever has just asked something: an order with another agent's name is for that one.
 it.each([['tell Docs to stop', 'Stop.'], ['ask Docs to stop it', 'Stop it.'], ['bảo Docs dừng lại', 'Dừng lại.'], ['tell Docs to wait', 'Wait.'], ['please tell Docs to stop', 'Stop.']])('N1 "%s", right after a question of Site\'s', async (words, message) => {
-  await talk.close(); const d = waits('Beta', { question: 'Open the beta to everyone?', options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?', yes: 0, no: 1, pick: 0 } as Partial<Decision>); await start()
+  await talk.close(); const d = waits('Beta', { question: 'Open the beta to the testers?', options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?', yes: 0, no: 1, pick: 0 } as Partial<Decision>); await start()
   talk.line({ touch: 'talk' }); await say('how is Docs'); talk.line({ touch: 'next', decision: d.id }); await pass(50)
   await say(words)
   expect(devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]}`)).toEqual([`Docs: ${message}`]); expect(decisions.get(d.id)!.how).toBeUndefined()
 })
 it.each(['stop it', 'stop the whole project', 'cancel the project'])('N2 and "%s" is said back, by the name of the one that asks', async (words) => {
-  await talk.close(); const d = waits('Beta', { question: 'Open the beta to everyone?', options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?', yes: 0, no: 1, pick: 0 } as Partial<Decision>); await start()
+  await talk.close(); const d = waits('Beta', { question: 'Open the beta to the testers?', options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?', yes: 0, no: 1, pick: 0 } as Partial<Decision>); await start()
   talk.line({ touch: 'talk' }); await say('how is Docs'); talk.line({ touch: 'next', decision: d.id }); await pass(50)
   expect(await say(words)).toMatch(/Site|Say it once more/); expect(devices.sends).toEqual([])
 })

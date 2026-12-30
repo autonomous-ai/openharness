@@ -56,6 +56,11 @@ const ROUNDS = 10_000
 const PAGE_MD_BYTES = 64 * 1024
 
 const pack = promisify(gzip), unpack = promisify(gunzip)
+/** One word on quiet: `q` counts them, each one more than the highest its computer held. */
+interface QuietLine { on: string; q: number; is: boolean; until?: string; by: 'hold' | 'said' }
+/** setTimeout waits 24.8 days at most. */
+const LONGEST_TIMER_MS = 2 ** 31 - 1
+
 const isTime = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)
 const isLetters = (value: unknown): value is string => typeof value === 'string' && /^[a-z0-9]{8}$/.test(value)
 const object = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {})
@@ -164,6 +169,8 @@ export interface ShareDeps {
   volume?(pro: string, level: number): void
   /** They took the talk that was on here over at another computer: here it is over. */
   over?(): void
+  /** Whether Chief is to be quiet changed, at this computer or another, or its time ran out. */
+  quiet?(): void
   log(line: string): void
   now?: () => number
 }
@@ -189,7 +196,7 @@ export class Share {
   /** A talk is on at another computer, or none is, as Chief was told since it is there. */
   private isElsewhere: boolean | undefined
   private readonly taken = new Map<string, { by: string; w: string; at: number; isSure: boolean }>()
-  private readonly timers = new Map<'soon' | 'here' | 'again' | 'prune' | 'first' | 'gone', NodeJS.Timeout>()
+  private readonly timers = new Map<'soon' | 'here' | 'again' | 'prune' | 'first' | 'gone' | 'quiet', NodeJS.Timeout>()
   /** When this computer was last seen awake, and when old talk was last taken out (ms). */
   private tickedAt = 0
   private prunedAt = 0
@@ -202,6 +209,8 @@ export class Share {
 
   /** A Pro with Chief said hello on this computer. Its Chief is the one that thinks, once it is there. */
   proCame(): void {
+    // Whether Chief is to be quiet outlives a restart of either process.
+    void this.alone(() => this.book()?.readOnSoon()).catch((error: unknown) => this.deps.log(`[chief] share: quiet was not read (${errorKind(error)})`))
     this.proAt = new Date(this.now()).toISOString()
     if (this.since) this.since = this.proAt
     this.isHere('pro', true)
@@ -351,9 +360,11 @@ export class Share {
     if (this.open?.folder !== folder) {
       this.volumes.clear()
       this.said.clear()
+      this.quietLine = undefined
       this.open = new Book(folder, this.now, (kind, line) => {
         if (kind === 'decisions') this.became(line)
         else if (kind === 'settings') this.setTo(line)
+        else if (kind === 'quiet') this.heardQuiet(line)
       })
       for (const peer of this.peers.values()) peer.said = undefined
       const kept = readState(join(folder, 'share.json'), 'cache', jsonObject), { to, n } = kept.state === 'ok' ? kept.value : {}
@@ -398,6 +409,49 @@ export class Share {
       book?.write('settings', { pro, volume: level }, this.volumes.get(pro)?.w)
     })
     this.wrote()
+  }
+
+  // ── Quiet ──────────────────────────────────────────────────────────────────────────────────────────
+
+  /** The newest word on quiet of any of the person's computers. Newest by its count, never by a clock: two computers' clocks differ
+   *  by minutes. A clock is only asked when it ends by itself. */
+  private quietLine: QuietLine | undefined
+  private heardQuiet(line: Line): void {
+    const { on, q, is, until, by } = line as Line & QuietLine, had = this.quietLine
+    if (had && (had.q > q || (had.q === q && had.on >= on))) return
+    this.quietLine = { on, q, is, ...(until !== undefined && { until }), by }
+    clearTimeout(this.timers.get('quiet'))
+    this.timers.delete('quiet')
+    const left = until === undefined ? 0 : Date.parse(until) - this.now()
+    // Past the longest a timer waits it is looked at again then.
+    if (is && left > 0 && !this.isStopped) this.timers.set('quiet', setTimeout(() => { this.timers.delete('quiet'); this.deps.quiet?.() }, Math.min(left, LONGEST_TIMER_MS)).unref())
+    this.deps.quiet?.()
+  }
+
+  /** Chief is to say nothing of its own: they asked so at one of their computers, for good or until a time that has not come. */
+  get isQuiet(): boolean {
+    const line = this.quietLine
+    return line?.is === true && (line.until === undefined || Date.parse(line.until) > this.now())
+  }
+
+  /** They held a Pro's light here: quiet, or no more. It wins over any quiet they said, whatever its time. */
+  held(is: boolean): Promise<void> { return this.setQuiet({ is, by: 'hold' }) }
+
+  /** They told Chief to be quiet until [until]. Never shortens a quiet that stands: one held, or one said for longer. */
+  told(until: string): Promise<void> { return this.setQuiet({ is: true, until, by: 'said' }) }
+
+  private async setQuiet(word: Omit<QuietLine, 'on' | 'q'>): Promise<void> {
+    await this.alone(() => {
+      const book = this.book()
+      // What another computer said of it before is read first.
+      book?.readOn()
+      const had = this.quietLine
+      if (word.by === 'said' && this.isQuiet && (had!.until === undefined || had!.until >= word.until!)) return
+      book?.write('quiet', { q: (had?.q ?? 0) + 1, ...word })
+    })
+    // The others are told at once: it cuts what they say.
+    this.begin()
+    this.exchangeAll()
   }
 
   // ── The exchange ──────────────────────────────────────────────────────────────────────────────────

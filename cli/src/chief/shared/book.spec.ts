@@ -115,7 +115,7 @@ describe('two copies', () => {
     give(a, b); give(b, a); give(a, b); give(b, a)
     for (const one of [a, b]) {
       expect(said(one).sort()).toEqual(['a1', 'b1'])
-      expect(one.have()).toEqual({ decisions: { [a.me]: 1 }, talk: { [a.me]: 1, [b.me]: 1 }, rules: { [b.me]: 1 }, settings: {} })
+      expect(one.have()).toEqual({ decisions: { [a.me]: 1 }, talk: { [a.me]: 1, [b.me]: 1 }, rules: { [b.me]: 1 }, settings: {}, quiet: {} })
     }
     const base = b.have()
     expect(b.take({ ...empty(), talk: file(a, 'talk').trim().split('\n') }, base)).toBe(0)
@@ -241,6 +241,21 @@ describe('forget', () => {
   /** All that is in the folder, but the marks and the locks. */
   const left = (at: string) => readdirSync(at, { recursive: true }).map(String).filter((name) => !/^book\.json$|\.lock$/.test(name)).sort()
   const put = (at: string, name: string) => { mkdirSync(dirname(join(at, name)), { recursive: true }); writeFileSync(join(at, name), 'SECRET') }
+
+  // Written before a kind was added: its `have` names none of that kind, which counts as none forgotten.
+  it('read by a version with a kind more than the one that wrote it, takes that kind as nothing forgotten', () => {
+    const [a, b] = [book(), book()]
+    expect(a.forget()).toBe(true)
+    const kept = JSON.parse(readFileSync(join(a.folder, 'book.json'), 'utf8')) as { forgot: { have: Record<string, unknown> } }
+    delete kept.forgot.have.quiet
+    writeFileSync(join(a.folder, 'book.json'), JSON.stringify(kept))
+    clock += 1_000
+    b.write('quiet', { q: 1, is: true, by: 'hold' })
+    const again = new Book(a.folder, now)
+    give(b, again)
+    again.write('quiet', { q: 2, is: false, by: 'hold' })
+    expect(file(again, 'quiet').trim().split('\n').map((line) => (JSON.parse(line) as { q: number }).q)).toEqual([1, 2])
+  })
 
   it('leaves nothing that was there, whoever wrote it, and takes none of it back', () => {
     const [a, b] = [book(), book()]

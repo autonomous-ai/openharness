@@ -35,6 +35,7 @@ export const HELPERS: readonly Helper[] = [
   { name: 'past-ask', given: 'the last day of messages, at the first read', where: 'ours' },
   { name: 'past-which', given: 'the last day of messages, which of them need the person', where: 'ours' },
   { name: 'whom', given: 'what was just said, whether it was to Chief (one word)', where: 'ours' },
+  { name: 'lasting', given: 'an answer or an order about to go to an agent, whether it can be taken back (one word)', where: 'ours' },
   { name: 'reads', given: 'what was just heard, how it reads', where: 'ours' },
   { name: 'talk', given: 'what the person says; the page, the decisions, a line for each agent and what it looks up: masked, with no code, a message cut to a few sentences', where: 'talk' },
   { name: 'ideas', given: 'the page, the decisions, each agent\'s last words and what the person wrote in two days: masked, with no code, cut', where: 'ideas' },

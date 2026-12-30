@@ -9,6 +9,7 @@ import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, readState } from '../../lib/secureState.js'
 import { redact } from '../listen/redact.js'
 import { PAGE_MOST } from './page.js'
+import { ruleEnd } from './when.js'
 import type { Book } from '../shared/book.js'
 import type { Log } from '../types.js'
 
@@ -22,7 +23,9 @@ export interface Notes {
   /** Oldest first. */
   rules(): string[]
   /** False when it is there already, or there is no room for it. */
-  addRule(words: string): boolean
+  addRule(words: string, until?: number): boolean
+  /** Asked for by name. These still have a line in the book. */
+  expired(): Array<{ rule: string; until: number }>
   /** By its number, from 1. The rule it was, if there was one. */
   dropRule(number: number): string | undefined
   /** Another computer's lines are in the file, or its page: what they say is so here too. */
@@ -30,16 +33,16 @@ export interface Notes {
 }
 
 /** A line of `rules.jsonl`. */
-interface Said { rule: string; kept?: boolean; w: string }
+interface Said { rule: string; kept?: boolean; w: string; until?: number }
 /** The newest word on a rule, and since when it holds. */
-interface Word { rule: string; kept: boolean; w: string; since: string }
+interface Word extends Said { kept: boolean; since: string }
 
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 const keyOf = (rule: string): string => rule.toLowerCase()
 const rulesIn = (text: string): Map<string, string> => new Map(text.split('\n').map((line) => oneLine(line.replace(/^\s*[-*]\s*/, ''))).filter((line) => line && !line.startsWith('#')).map((rule) => [keyOf(rule), rule]))
 const textOf = (rules: string[]): string => rules.map((rule) => `- ${rule}\n`).join('')
 
-export async function openNotes({ book, log }: { book: Book; log: Log }): Promise<Notes> {
+export async function openNotes({ book, log, now = () => Date.now() }: { book: Book; log: Log; now?: () => number }): Promise<Notes> {
   const words = new Map<string, Word>()
   const read = (file: string): string | undefined => {
     const found = readState(join(book.folder, file), 'cache', (text) => text)
@@ -49,27 +52,44 @@ export async function openNotes({ book, log }: { book: Book; log: Log }): Promis
   const readPage = (): string => book.page()?.text ?? ''
   let page = readPage()
 
-  const hear = ({ rule, kept = true, w }: Said): void => {
+  const holdsAt = (word: Word, time: number): boolean => word.kept && (word.until === undefined || time < word.until)
+  const hear = ({ rule, kept = true, w, until }: Said): void => {
     const key = keyOf(rule), had = words.get(key)
     if (had && had.w >= w) {
       // An older word that comes late: it held from then on.
       if (had.kept && kept && w < had.since) had.since = w
       return
     }
-    words.set(key, { rule, kept, w, since: had?.kept && kept ? had.since : w })
+    const since = had?.kept && kept && had.until === until ? had.since : w
+    words.set(key, { rule, kept, w, since, until })
   }
-  const holds = (rule: string): boolean => words.get(keyOf(rule))?.kept === true
-  const say = (rule: string, kept: boolean): void => { hear(book.write('rules', { t: new Date().toISOString(), rule, kept }, words.get(keyOf(rule))?.w)) }
-  const rules = (): string[] => [...words.values()].filter((word) => word.kept).sort((a, b) => (a.since < b.since ? -1 : 1)).map(({ rule }) => rule)
+  const holds = (rule: string): boolean => {
+    const word = words.get(keyOf(rule))
+    return word !== undefined && holdsAt(word, now())
+  }
+  const say = (rule: string, kept: boolean, until?: number): void => {
+    hear(book.write('rules', { t: new Date(now()).toISOString(), rule, kept, ...(until !== undefined && { until }) }, words.get(keyOf(rule))?.w))
+  }
+  // The clock is read on every use, including in a session that was open before the end.
+  const rules = (): string[] => {
+    const time = now()
+    return [...words.values()].filter((word) => holdsAt(word, time)).sort((a, b) => (a.since < b.since ? -1 : 1)).map(({ rule }) => rule)
+  }
 
   /** What the person changed in the file themselves. */
   const takeUp = (): void => {
     const file = read('rules.md')
     // One that cannot be read, or is gone while an editor saves it, says nothing: every rule was dropped by it, everywhere.
     if (file === undefined) return
-    const now = rulesIn(file), was = rulesIn(read('rules.was') ?? '')
-    for (const [key, rule] of now) if (!was.has(key) && !holds(rule)) say(redact(rule), true)
-    for (const [key, rule] of was) if (!now.has(key) && holds(rule)) say(rule, false)
+    const edited = rulesIn(file), was = rulesIn(read('rules.was') ?? '')
+    for (const [key, rule] of edited) {
+      // A saved copy of a line that has since ended cannot start it again.
+      if (was.has(key) || words.get(key)?.kept) continue
+      const end = ruleEnd(rule, now())
+      if (end === undefined) say(redact(rule), true)
+      else if (end !== 'unclear' && 'until' in end && end.until > now()) say(redact(rule), true, end.until)
+    }
+    for (const [key, rule] of was) if (!edited.has(key) && holds(rule)) say(rule, false)
   }
   const write = (): void => {
     const text = textOf(rules())
@@ -98,11 +118,16 @@ export async function openNotes({ book, log }: { book: Book; log: Log }): Promis
       page = kept
     },
     rules,
-    addRule(said) {
+    expired() {
+      const time = now()
+      return [...words.values()].flatMap(({ rule, until, kept }) => kept && until !== undefined && until <= time ? [{ rule, until }] : [])
+    },
+    addRule(said, until) {
       const rule = redact(oneLine(said))
       takeUp()
       if (!rule || holds(rule) || Buffer.byteLength(textOf([...rules(), rule])) > NOTE_BYTES) return false
-      say(rule, true)
+      if (until !== undefined && (!Number.isFinite(until) || until <= now())) return false
+      say(rule, true, until)
       write()
       return true
     },

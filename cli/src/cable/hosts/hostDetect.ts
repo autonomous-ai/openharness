@@ -220,9 +220,7 @@ const OTHER_BUNDLES: Readonly<Record<string, DialOtherApp>> = {
   'dev.commandline.waveterm': 'wave',
   'com.panic.Nova': 'nova',
   'com.exafunction.windsurf': 'windsurf',
-  // Before the hook named Windows Terminal, its agents came with no hint at all, and counted as unknown: they still do,
-  // so the counts mean what they meant.
-  [WINDOWS_TERMINAL_BUNDLE]: 'unknown',
+  [WINDOWS_TERMINAL_BUNDLE]: 'windows_terminal',
 }
 const OTHER_PROGRAMS: Readonly<Record<string, DialOtherApp>> = {
   zed: 'zed',
@@ -240,15 +238,20 @@ export function bundleProduct(bundle: string): DialOtherApp {
   return bundle.startsWith(JETBRAINS_BUNDLE) ? 'jetbrains' : 'unlisted'
 }
 
-/** The product behind the Other page, for the dial's counts: the raw bundle id or TERM_PROGRAM stops here, as either
- *  could name a person's own build, and only a name of the fixed list leaves (docs/plans/2026-11-23-dial-usage-counts-design.md).
- *  A hint is outside text: only a table's own key names a product, never one an object inherits (`constructor`). */
+/** The words Claude Code gives a session another program runs: `claude -p`, and the Agent SDK in its two languages. */
+const PROGRAM_ENTRYPOINTS = ['sdk-cli', 'sdk-ts', 'sdk-py']
+
+/** What is behind the Other page, for the dial's counts: a product, or how the agent was started where none is named. The
+ *  raw bundle id or TERM_PROGRAM stops here, as either could name a person's own build, and only a name of the fixed list
+ *  leaves (docs/plans/2026-11-23-dial-usage-counts-design.md). A hint is outside text: only a table's own key names a
+ *  product, never one an object inherits (`constructor`). */
 export function otherProduct(hints: Readonly<Record<string, string>>): DialOtherApp {
-  const bundle = Object.hasOwn(hints, '__CFBundleIdentifier') ? hints.__CFBundleIdentifier : ''
-  const program = Object.hasOwn(hints, 'TERM_PROGRAM') ? hints.TERM_PROGRAM : ''
-  if (bundle) return bundleProduct(bundle)
-  if (program) return Object.hasOwn(OTHER_PROGRAMS, program) ? OTHER_PROGRAMS[program] : 'unlisted'
-  return 'unknown'
+  const { __CFBundleIdentifier: bundle, TERM_PROGRAM: program, CLAUDE_CODE_ENTRYPOINT: entrypoint } = hints
+  if (PROGRAM_ENTRYPOINTS.includes(entrypoint)) return 'program'
+  const product = bundle ? bundleProduct(bundle)
+    : program ? (Object.hasOwn(OTHER_PROGRAMS, program) ? OTHER_PROGRAMS[program] : 'unlisted') : undefined
+  if (entrypoint === EXTENSION_TAB && (!product || product === 'unlisted')) return 'vscode_fork'
+  return product ?? (hints.SSH_CONNECTION ? 'ssh' : 'unknown')
 }
 
 export function detectHost(hints: Record<string, string>): string {

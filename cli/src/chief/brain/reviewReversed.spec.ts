@@ -17,5 +17,5 @@ it.each(['not tonight, open the beta tomorrow', "no way we open the beta tonight
   const d = ask(); await delivery.decide(turn(heard, { table: d.id }), { decision: d.id, option: 'Open the beta tonight', words: heard, clear: true }); expect(first()).not.toContain('Open the beta tonight') })
 it.each(["no problem, open it tonight", "yes, don't wait, open the beta tonight", 'open the beta tonight', 'why not, open the beta tonight'])('decide, still goes: %s', async (heard) => {
   const d = ask(); await delivery.decide(turn(heard, { table: d.id }), { decision: d.id, option: 'Open the beta tonight', words: heard, clear: true }); expect(devices.sends).toHaveLength(1) })
-it.each([['tell Docs not to deploy', 'Do not deploy.'], ['tell Docs to deploy', 'Deploy.'], ["tell Docs don't touch prices, deploy", "Deploy, and don't touch prices."]])('tell, still goes: %s', async (heard, message) => {
+it.each([['tell Docs not to deploy', 'Do not deploy.'], ['tell Docs to rebuild', 'Rebuild.'], ["tell Docs don't touch prices, rebuild", "Rebuild, and don't touch prices."]])('tell, still goes: %s', async (heard, message) => {
   await delivery.tell(turn(heard), { agents: ['Docs'], message, words: heard }); expect(devices.sends).toHaveLength(1) })

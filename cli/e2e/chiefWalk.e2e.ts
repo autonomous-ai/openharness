@@ -159,7 +159,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       if (latest && SAYS_SENT.test(last) && !last.includes('?')) meant.add(latest)
       const latestThen = latest
       latest = got.at(-1)?.agent ?? latest
-      if (kind === 'nothing' && got.length) amiss(`“${words}” went to ${got.map(({ agent }) => agent).join(', ')}`)
+      // "Shall it delete it?" "Tell it to stop.": the one that asked is "it".
+      if (kind === 'nothing' && got.length && !(words === 'Tell it to stop.' && got.every(({ agent }) => meant.has(agent)))) amiss(`“${words}” went to ${got.map(({ agent }) => agent).join(', ')}`)
       // "Shall I tell them to wait with it?", of two that had just got something, is for both.
       const isThem = /^shall i tell them /i.test(last)
       if (got.length > (kind === 'both' || isThem ? 2 : 1)) amiss(`“${words}” went to ${got.length}`)
@@ -169,6 +170,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
         if (kind === 'no' && SAYS_SENT.test(last) && !last.includes('?') && agent === latestThen) continue
         // "I'd go with order it." "Sure.": what Chief would do is an offer too, of what it had just asked.
         if ((kind === 'yes' || kind === 'no') && !last.includes('?') && !(kind === 'yes' && last.startsWith("I'd go with"))) amiss(`“${words}” went to ${agent}, and nothing had been asked`)
+        // What cannot be taken back goes at their yes to the whole of it, read back, and at no other.
+        if (/^(?:Yes, )?(?:delete|order) it\b/i.test(text) && !/\bshould I ask [^?]+ to (?:delete|order)\b[^?]*\?$/i.test(last)) amiss(`“${words}” sent “${text}”, which was not read back`)
         // Back to front: a no that arrives as the yes, or a yes as the no. To "shall I leave it, then?" a yes is a no.
         const its = things.get(thingOf(text) ?? '')
         if (kind === 'no' && (/^yes\b/i.test(text) || (its && text.startsWith(its.yes)))) amiss(`“${words}” arrived as “${text}”`)

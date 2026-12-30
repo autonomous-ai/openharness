@@ -474,6 +474,9 @@ export class IsolatedDaemon {
       ADAPTER_COMPUTER_ID: 'e2e-computer-0000-0000-000000000001',
       ADAPTER_COMPUTER_ID_FILE: join(root, 'computer-id'),
       HARNESS_AUTH_DIR: dirs.auth,
+      // The computer's microphone, as the story sets it (`microphone`): never the real one, whatever records beside the
+      // test. One for the computer, so a daemon beside another hears the same.
+      HARNESSD_TEST_MICROPHONE_FILE: join(root, 'microphone'),
       DSH_DIR: dirs.dsh,
       CLAUDE_PATH: join(dirs.bin, 'claude'),
       CODEX_PATH: join(dirs.bin, 'codex'),
@@ -548,6 +551,9 @@ export class IsolatedDaemon {
     try { return readFileSync(this.engineConfig.hookLog, 'utf8') } catch { return this.closedHookLog }
   }
   private closedHookLog = ''
+
+  /** Another app takes the computer's microphone, or frees it, as Chief's look will find it (chief/brain/microphone.ts). */
+  async microphone(isHeld: boolean): Promise<void> { await writeFile(join(this.root, 'microphone'), isHeld ? 'held' : '') }
 
   /** The arguments of every run of the fake open, in order: none while it has not run. */
   opens(): string[][] {
