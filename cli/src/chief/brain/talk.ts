@@ -633,7 +633,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       turn.asking = order ? talk.askHeld(turn, order, d) : talk.sayNotIn(turn, d)
       turn.asking.catch(() => { /* told where it is waited for */ })
     }
-    turn.onAgain = (d, why) => {
+    turn.onBroke = (d, why) => {
       if (turn.spoken || turn.asking) return
       turn.code.push(`${why}: nothing is sent, and they are asked it again`)
       turn.asking = talk.finish(turn, d.spoken, { asks: d.id, heardBySession: true })

@@ -167,7 +167,7 @@ export interface Turn {
   /** Told when what was to go cannot be taken back, and they have not said yes to the whole of it: they are asked. */
   onSecond?: (second: Second) => void
   /** Told when the line does not say which question it is, as one from before an update: they are asked it again. */
-  onAgain?: (decision: Decision, why: string) => void
+  onBroke?: (decision: Decision, why: string) => void
   /** Told when an idea's order holds more than they heard, with whom they gave it to. */
   onUnheard?: (decision: Decision, to?: string) => void
   /** Told when nobody can say whom they mean, with those it could be. */
@@ -476,7 +476,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     if (!same && !isOver && !isAsked(turn, { agents: [d.agent], words: turn.isOffered && turn.earlier ? turn.earlier : first, decision: d.id }, d, picked)) return no(NOT_ASKED)
     // They may have heard half of it, or none. What they choose by its own words is as clear as ever.
     if (turn.broke && turn.table === d.id && !same && !turn.isOffered && to === undefined && !shares(turn.heard, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`)) {
-      turn.onAgain?.(d, 'the line broke since they were asked, and their words do not say what they answer')
+      turn.onBroke?.(d, 'the line broke since they were asked, and their words do not say what they answer')
       return no(`The line to them broke since they were asked ${d.id}, and "${turn.heard}" may be to anything. Nothing was sent: they are asked it again.`)
     }
     // Its yes is to what they heard: one that joined since then waits on, and is asked for in one breath (decisions.ts).
@@ -484,7 +484,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     // Nothing goes on trust: from now on it is the question that they are asked again.
     if (!isIdea(d) && decisions.marked(d.id)) {
       if (isOver) return no(`${d.id} is from before, and does not say which question of its agent's it is. Nothing was sent.`)
-      turn.onAgain?.(d, 'its line is from before, and does not say which question of its agent\'s it is')
+      turn.onBroke?.(d, 'its line is from before, and does not say which question of its agent\'s it is')
       return no(`${d.id} is from before, and does not say which question of its agent's it is. Nothing was sent: they are asked it again.`)
     }
     // A plain yes to what was read back sends that, and nothing else, be it ever so harmless.
