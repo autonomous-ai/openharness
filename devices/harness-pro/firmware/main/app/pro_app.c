@@ -679,15 +679,17 @@ void pro_app_wall(uint32_t epoch_s)
     leave();
 }
 
-void pro_app_chief_heard(bool over)
+void pro_app_chief_heard(bool over, bool hold)
 {
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
-    if (over) {   // one that comes late finds the next recording, in which there was no word yet
-        if (to_chief() && c->word_at && !on_line()) pod_ui_said(&s_pod, ms());
+    if ((over || hold) && !(to_chief() && c->word_at && !on_line())) {
+        // One that comes late finds the next recording, in which there was no word yet. And on a line their press alone ends it.
+    } else if (over) {
+        pod_ui_said(&s_pod, ms());
         settle();
     } else if (to_chief() && !begin_pending()) {   // one of the recording before, on the line they have just left, is none of this one's
-        pro_rec_word();
+        if (!hold) pro_rec_word();   // in a pause the voice beside them is not theirs
         if (!c->heard_at) c->heard_at = stamp();
         // Each says that they still speak, for a voice too low for the Pro's own ear. The word is half a second old by now. The first
         // tells the ear whose voice it is: what it took for one before may have been the room.

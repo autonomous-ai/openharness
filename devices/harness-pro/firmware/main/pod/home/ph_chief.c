@@ -82,13 +82,12 @@ void ph_chief_sleep(ht_scene_t *s)
     centered(s,360,356,&ph_sb_26,STEEL,"Waiting for Mac");
 }
 
-// What Chief does, as the light shows it. A pause that may be the end of their words has him think already: they know that they
-// were heard. If they go on he listens on.
+// What Chief does, as the light shows it. While the microphone is open it listens, in a pause as well: they must see that they may go on.
 static ph_motion_t motion(const struct pod_chief *c)
 {
     // From his last sound to the open microphone he is still the one: then it is theirs, in one picture.
     const bool still = c->listen_at && !c->led && !c->thinking;
-    return c->recording && !c->direct[0] ? (c->hushed ? PH_LIGHT_THINK : PH_LIGHT_LISTEN) : (c->speaking && !c->gap) || still ? PH_LIGHT_SPEAK :
+    return c->recording && !c->direct[0] ? PH_LIGHT_LISTEN : (c->speaking && !c->gap) || still ? PH_LIGHT_SPEAK :
            c->speaking || c->thinking ? PH_LIGHT_THINK : PH_LIGHT_IDLE;
 }
 

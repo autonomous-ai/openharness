@@ -80,6 +80,30 @@ static void the_light_has_no_words(void)
     }
 }
 
+// The light says whether they are heard. As long as the microphone is open it listens, in a pause of theirs as well, whatever the computer begins on meanwhile; it thinks once that is shut.
+static void the_light_listens_as_long_as_it_hears(void)
+{
+    enum { SPEAK, PAUSE, SHUT, WAYS };
+    static uint16_t seen[WAYS][POD_W * POD_W];
+    for (int way = 0; way < WAYS; way++) {
+        fresh();
+        C->ready = C->talk = C->recording = true;
+        C->heard_at = C->turn_at = NOW;
+        F.mic_level = 0;
+        for (uint32_t t = 0; t < 1500; t += 33) {
+            if (t >= 450 && way == PAUSE) C->hushed = true;
+            if (t >= 450 && way == SHUT) { C->recording = false; C->thinking = true; }
+            render(NOW + t);
+            ph_light_paint();
+        }
+        ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, seen[way]);
+    }
+    CHECK(!memcmp(seen[SPEAK], seen[PAUSE], sizeof seen[0]));
+    int apart = 0;
+    for (int i = 0; i < POD_W * POD_W; i++) apart += seen[PAUSE][i] != seen[SHUT][i];
+    CHECK(apart > 20000);
+}
+
 // DECISIONS, wherever it is scrolled and whatever slides: a row's words stay inside it, a touch is on what is in sight, no
 // more of them than places, and how many are below is said.
 static void decisions_keep_to_their_rows(void)
@@ -604,6 +628,7 @@ int main(void)
 {
     while (pod_key_work()) {}
     the_light_has_no_words();
+    the_light_listens_as_long_as_it_hears();
     decisions_keep_to_their_rows();
     decisions_say_when_none_waits();
     decisions_say_since_when();
