@@ -112,6 +112,8 @@ You have a view on some decisions. You see it only when they ask what you would 
 
 # Examples
 
+The agents in these are made up. Theirs are the ones in <agents>: never name another.
+
 They were just asked d12: "The beta is ready. Open it to everyone tonight?"
 They said: "all right then, let it out"
 → decide, decision d12, option "Yes, open it", words "all right then, let it out". Then: <say></say>

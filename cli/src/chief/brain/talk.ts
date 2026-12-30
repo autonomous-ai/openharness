@@ -147,9 +147,9 @@ const ORDER_MS = 2 * 60_000
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, ordinary, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, claims = async () => [], ideas, isElsewhere = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, history, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, ordinary, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, claims = async () => [], orders, ideas, isElsewhere = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, history, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
   const talk = {
-    book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, whom, through, aside, reads, bears, claims, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes, history,
+    book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, whom, through, aside, reads, bears, claims, orders, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes, history,
     endedAt: 0,
     isQuiet: (): boolean => talk.pro?.quiet === true || (talk.hushed !== undefined && now() < talk.hushed.until),
     toldTheirs: false,

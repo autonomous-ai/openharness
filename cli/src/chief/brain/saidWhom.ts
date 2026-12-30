@@ -71,6 +71,6 @@ export function alsoCalled(agents: ChiefAgent[], heard: string, to: string[]): s
 /** What the model is told of names in their words that stand there as any other word may, in small letters or at the head of a sentence: "cau tìm lỗi đi" was asked back as an order for
  *  nobody it knew. Undefined: there is none. */
 export function mayName(agents: ChiefAgent[], heard: string): string | undefined {
-  const some = mentioned(agents, heard).filter(({ score }) => score >= NAMED && score < SURE), names = handles(agents)
+  const names = handles(agents), some = mentioned(agents, heard).filter(({ agent, heard: word, score }) => score >= NAMED && (score < SURE || (plain(word) === plain(agent.name) && !heard.includes(agent.name))))
   return some.length ? `One of your agents may be meant by a word here: ${some.map(({ agent, heard: word }) => `"${word}" is ${names.get(agent.id)!}`).join(', ')}.` : undefined
 }

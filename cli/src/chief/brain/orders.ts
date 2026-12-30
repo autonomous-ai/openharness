@@ -1,0 +1,30 @@
+/**
+ * Whether an order for an agent is in what they said. The model that holds the talk calls a tool for an order, or does not, and where it calls none nobody would know: "Got it, tests first
+ * for every agent." was heard of an order that went to nobody (2026-12-31). A list of the ways to give an order finds one in four: "Otter, no more emojis" and "everyone back to work"
+ * are on none.
+ *
+ * It is asked for one word, at the same time as the talk's own model. Of 120 made-up sentences that its question was not written on it knew 114, and took 3 of 60 that
+ * were none for an order, all three of people in the room. 0.3 s in the middle.
+ */
+import { redact } from '../listen/redact.js'
+import { prompt } from './prompts.js'
+import { oddsOf, type LookAccess } from './reason.js'
+
+/** The names of their agents, and what they said. */
+export interface MaybeOrder { agents: readonly string[]; heard: string }
+
+const ORDERS_MS = 2_500
+/** So many names are enough to tell an agent from a person: those they say first. */
+const NAMES = 40
+/** From here on it is one. It misses more than it takes wrongly, so a little under even. */
+const FROM = -1
+
+/** Undefined: nobody could say. */
+export async function isOrdered({ agents, heard }: MaybeOrder, access: LookAccess, signal: AbortSignal): Promise<boolean | undefined> {
+  const low = heard.toLowerCase(), isIn = (name: string): boolean => low.includes(name.toLowerCase())
+  const names = agents.length <= NAMES ? agents : [...agents.filter(isIn), ...agents.filter((name) => !isIn(name))].slice(0, NAMES)
+  const odds = await oddsOf({
+    system: prompt('orders'), text: redact(`The agents: ${names.join(', ')}\nHeard now: "${heard}"`), access, of: 'yes', against: 'no', timeoutMs: ORDERS_MS, signal,
+  }).catch(() => undefined)
+  return odds === undefined ? undefined : odds >= FROM
+}

@@ -200,7 +200,9 @@ export interface Turn {
   /** Told when an answer names something else as well: it is asked whether it is to this one. */
   onOther?: (decision: Decision) => boolean | void
   /** Told when an order rests on a word that may have been heard wrong: it goes once they said yes to it. */
-  onShaky?: (order: { agents: string[]; message: string; words: string; /** The words are plain: whom the model picked is not whom they named. */ isOfWhom?: true }) => boolean | void
+  onShaky?: (order: { agents: string[]; message: string; words: string; /** The words are plain: whom the model picked is not whom they named. */ isOfWhom?: true; /** The words are plain, and may be no order. */ isNoOrder?: true }) => boolean | void
+  /** Whether another reader finds an order in their words (orders.ts), where these alone do not show one. Undefined: nobody could say. Left out, they do. */
+  isOrdered?: () => Promise<boolean | undefined>
   /** Told when their words would end a whole project, and nobody had put that to them: they go once they said yes to it. */
   onEnding?: (order: { agent: string; words: string; decision?: string }) => boolean | void
   /** Told when an order is for many: it goes once they said yes to that. */
@@ -976,6 +978,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         }
         if (only === undefined) return no(`${whom}Nothing was sent. Tell whom they named, and no other.`)
         return no(`${whom}Nothing was sent: ${said.turn.onShaky?.({ agents: [only], message, words: aloud, isOfWhom: true }) === false ? AGAIN : 'they are asked first whether it is for that one.'}`)
+      }
+      // "Mực says the total is wrong" tells of Mực, and had gone to it as an order. It is asked first, however the model puts it.
+      if (!input.isById && !isOffered && !input.isSure && said.turn.isOrdered && await said.turn.isOrdered() !== true) {
+        return no(`They may only be telling you that. Nothing was sent: ${said.turn.onShaky?.({ agents: ids, message, words: aloud, isNoOrder: true }) === false ? AGAIN : 'they are asked first.'}`)
       }
       // Said to many, or to what Chief had offered: those are asked again by code before this (byCode.ts).
       if ((input.isSure || isOffered) && isAllDoubted(heard, said.turn.unsure)) return no(GARBLED(heard))

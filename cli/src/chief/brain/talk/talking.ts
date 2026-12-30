@@ -33,6 +33,7 @@ import type { Tooks } from './tooks.js'
 import type { Heard, Reading } from '../reads.js'
 import type { Stated } from '../borne.js'
 import type { Claimed } from '../claims.js'
+import type { MaybeOrder } from '../orders.js'
 import type { Ideas } from '../initiative.js'
 import type { HeardThere } from '../line/whose.js'
 import type { Paused, Chances } from '../pause.js'
@@ -242,6 +243,8 @@ export interface TalkOptions {
   bears?: (asked: Stated, signal: AbortSignal) => Promise<string[]>
   /** Those of its sentences to an order that nothing was sent of which do not sound as if it went (claims.ts). Left out, each may. */
   claims?: (asked: Claimed, signal: AbortSignal) => Promise<string[]>
+  /** Whether an order for an agent is in what they said, where nothing in the words shows it (orders.ts). Left out, nobody could say. */
+  orders?: (asked: MaybeOrder, signal: AbortSignal) => Promise<boolean | undefined>
   /** How Chief goes about what waits for them (decide/mode.ts). Left out, with the question alone. */
   modes?: Pick<Modes, 'get' | 'set'>
   history?: Pick<History, 'get' | 'set'>

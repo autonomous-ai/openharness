@@ -83,7 +83,7 @@ describe('everyone is for words that say all of them', () => {
 })
 
 describe('a name that stands there as any other word may', () => {
-  it.each([['ốc dò lại bản đồ đi', '"ốc" is Ốc'], ['Mây bắt đầu lúc tám giờ.', '"mây" is Mây'], ['lamp take the smaller size', '"lamp" is Lamp']])('of "%s" the model is told whom it may be', (heard, says) => { expect(mayName(reader.agents(), heard)).toContain(says) })
+  it.each([['ốc dò lại bản đồ đi', '"ốc" is Ốc'], ['Mây bắt đầu lúc tám giờ.', '"mây" is Mây'], ['lamp take the smaller size', '"lamp" is Lamp'], ['bảo ốc dò lại bản đồ đi', '"ốc" is Ốc']])('of "%s" the model is told whom it may be', (heard, says) => { expect(mayName(reader.agents(), heard)).toContain(says) })
   it.each(['Tell Ribbon to cut the intro.', 'Make the title shorter, please.', 'dò lại bản đồ đi'])('and of "%s" nothing', (heard) => { expect(mayName(reader.agents(), heard)).toBeUndefined() })
 })
 

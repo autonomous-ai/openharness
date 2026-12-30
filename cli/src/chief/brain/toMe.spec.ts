@@ -34,7 +34,7 @@ beforeEach(async () => {
   ;[van] = ['Van', 'Shelf'].map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {} })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, claims: async ({ sentences }) => [...sentences] })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 const ask = async (its: (typeof ASKS)[keyof typeof ASKS]): Promise<void> => {

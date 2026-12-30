@@ -385,7 +385,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         // A quote can miss a limit, or the words that take the whole thing back.
         const dropping = drop && words && /(?:^| )(?:forget|drop|remove|delete|cancel|stop|bỏ|xóa|xoá|quên|thôi)(?: |$)/u.test(plain(words))
         const rule = words && !dropping ? readRule(heard, turn.since ?? now(), reader.agents(), turn.unsure) : undefined
-        if (words && !dropping && (!rule || 'question' in rule)) throw new Refused('Nothing was kept. Only keep a rule with a clear duration in their own words.')
+        if (words && !dropping && (!rule || 'question' in rule)) throw new Refused('Nothing was kept. If it is what one of their agents or all of them are to do, it is an order and needs no duration: call tell now, with "everyone" for all. Only a rule for you is kept, with a clear duration in their own words.')
         const gone = drop ? notes.dropRule(drop) : undefined
         if (drop && gone === undefined) throw new Refused(`There is no rule ${drop}.`)
         const kept = rule && 'words' in rule && notes.addRule(rule.words, rule.until)
