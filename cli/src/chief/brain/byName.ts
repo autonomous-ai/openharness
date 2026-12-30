@@ -85,6 +85,12 @@ function yesAround(heard: string, { whom, text, does, isToRead }: Asked, agents:
   return ways.every((way): way is string => way !== undefined) && isWay(ways as string[])
 }
 
+/** "Yes, Chief.", "Chief, yes.": the yes or the no in it, where the name is all else that they say. */
+function answerToChief(heard: string): string | undefined {
+  const said = ` ${plain(heard)} `, rest = said.replace(' chief ', ' ').trim()
+  return rest !== said.trim() && !heard.includes('?') && isYesOrNo(rest) ? rest : undefined
+}
+
 /** Behind what is read back, or alone behind a question they have just heard. */
 export function nameCue(names: string[], tongue: Tongue, isNo_ = false): string {
   const isVi = tongue === 'vi', says = isNo_ ? (isVi ? 'không' : 'no') : isVi ? 'ừ' : 'yes', who = names.length > EACH ? (isVi ? 'tất cả' : 'all of them') : namesSaid(names, tongue)
@@ -103,6 +109,8 @@ export function namesTopic(words: string, d: Decision, open: Decision[]): boolea
 export interface Asked {
   /** Whom a yes would go to. */
   whom: string[]
+  /** To nobody: it is a question of Chief's own, and the name is Chief's. */
+  isChiefs?: boolean
   /** All that a yes would be to. */
   text: string
   /** What a yes does, in its own words: who repeats them says yes. */
@@ -119,7 +127,7 @@ export interface Asked {
 export interface Taken { heard?: string; needsName?: true; isEcho?: true; isLate?: true }
 /** [isAmong]: others are about. At home the name is only no more than a yes. */
 export function takeByName(heard: string, at: number, asked: Asked | undefined, agents: ChiefAgent[], isAmong = true): Taken | undefined {
-  const named = asked && (answerByName(heard, asked.whom, agents, asked.isToRead) ?? (yesAround(heard, asked, agents) ? 'yes' : undefined))
+  const named = asked?.isChiefs ? answerToChief(heard) : asked && (answerByName(heard, asked.whom, agents, asked.isToRead) ?? (yesAround(heard, asked, agents) ? 'yes' : undefined))
   // "No, Docs.", at home, is of another one.
   if (named === undefined || !asked || (!isAmong && isNo(named))) return isAmong && needsName(heard, asked?.text ?? '', agents) ? { needsName: true } : undefined
   if (asked.hasCue && (asked.over === undefined || at - asked.over < ECHO_MS)) return { isEcho: true }

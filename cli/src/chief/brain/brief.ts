@@ -12,7 +12,7 @@ import { asksIn, outward } from './outward.js'
 import { asksPast, followsPast } from './back.js'
 import { errorKind } from '../../lib/log.js'
 import type { Advised } from '../decide/advice.js'
-import type { ChiefAgent, ChiefMessage, Decision, Log, Reader } from '../types.js'
+import type { ChiefAgent, ChiefMessage, Decision, Log, Mode, Reader } from '../types.js'
 import { naming } from './beside.js'
 import { clash, type Plan } from './plans.js'
 import { isIdea } from './check.js'
@@ -146,6 +146,8 @@ export interface Stands {
   again?: Again[]
   /** It asked whether this decision is still needed: a yes lets go of it. */
   leaves?: string
+  /** It asked whether to go to this one from now on, as nobody could tell that they had said so (decide/mode.ts). */
+  mode?: Mode
   /** It asked for their words once more, and they would not: what they had been asked before that is not before them any more, and a yes has it put again. */
   left?: string
   /** It asked for a minute, for these. */
