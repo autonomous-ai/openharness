@@ -269,9 +269,9 @@ export function openByModel(talk: Talking): ByModel {
       && !(background && [asked!.spoken, turn.before].some((said) => said !== '' && saysAgain(one, said, alike, SAME_AGAIN)))
     /** The first sentence that may be said, as soon as it stands there whole: the rest can take seconds more. */
     const begins = (soFar: string, besideTool: boolean): void => {
-      // Beside a tool, or with a decision before them, it may say what its tool then refuses: those are heard whole first.
+      // Beside a tool, or with a decision before them, also one they have not heard yet, it may say what its tool then refuses: those are heard whole first.
       // While it is quiet it is read to its end first: a part of it may not be for aloud.
-      if (turn.hush !== undefined || talk.isQuiet() || (!turn.isPlain && !isQuestion(heard) && mayNotBeAlone(heard)) || pastQuestion || namesPast(heard) || talk.brief.journal().length || turn.spoken || turn.words || besideTool || (((asked && !turn.isPlain) || acting || maybe || turn.isRefused) && !did()) || (turn.sent.length > 0 && !turn.left)) return
+      if (turn.hush !== undefined || talk.isQuiet() || (!turn.isPlain && !isQuestion(heard) && mayNotBeAlone(heard)) || pastQuestion || namesPast(heard) || talk.brief.journal().length || turn.spoken || turn.words || besideTool || (((asked && !turn.isPlain) || turn.stands.reads?.length || acting || maybe || turn.isRefused) && !did()) || (turn.sent.length > 0 && !turn.left)) return
       // Who only asked something has no tool behind the answer: one that claims to have sent or done something is heard to its end first, and none of it is said.
       if (turn.isPlain && wholeSoFar(soFar).some((one) => withoutClaims(talk.feelings.words(one), { sentBefore, isWord }).isDone)) return
       const first = wholeSoFar(soFar).map((one) => withoutAnswer(withoutClaims(talk.feelings.words(one), { acting: strict || turn.sent.length > 0, ordered: isStated && !turn.sent.length, sentBefore, isWord }).text)).find((one) => /\p{L}/u.test(one) && !isAnswerAlone(one) && !asksForHands(one) && !isBareNoted(one) && !promisesReminder(one, ofReminding))
