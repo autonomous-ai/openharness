@@ -325,7 +325,8 @@ export function openByCode(talk: Talking): ByCode {
     }
     // To "Got a minute? I have an idea about the reminders." they want to hear it, in whatever words: "what idea?", "which reminders?", "really?".
     const [brought] = turn.stands.opens?.length === 1 ? talk.openOf(turn.stands.opens).filter(isIdea) : []
-    if (brought && (wantsIdea(heard, brought.topic) || asksForIdea(heard))) {
+    // "Give it to Docs" and "yes, do it tonight" are to what they have not heard yet: it is put, and nothing goes.
+    if (brought && (wantsIdea(heard, brought.topic) || asksForIdea(heard) || givesTo(heard, talk.reader.agents()) !== undefined || saysOfIdea(heard) === 'yes')) {
       return did('they want to hear the idea that Chief had come for', async () => { turn.spoken = true; await talk.bring([brought], SAID.settled[talk.tongue], { answers: turn.id, from: turn.step }) })
     }
     // "Any ideas?": the one that is open is put, or the next that was checked. With a question of an agent's before them it is what Chief thinks of that.
@@ -420,7 +421,9 @@ export function openByCode(talk: Talking): ByCode {
       return await byCode(turn)
     }
     // Of what it asked otherwise, as "Say that once more?", nothing is asked again: a yes has the question of before put to them.
-    if ((turn.question && asksThemAgain(turn.question) && isNo(heard)) || ((turn.question || (turn.put && turn.put.how !== 'view')) && !back && drops(plain(heard)) && !isExact)) {
+    // With nothing else before them it is no other question's either: "No." to "Say it once more?" had that very sentence again (chief-check, 2026-12-30).
+    const isAgain = asksThemAgain(turn.question ?? (asked ? '' : turn.before))
+    if ((isAgain && isNo(heard)) || ((turn.question || (turn.put && turn.put.how !== 'view')) && !back && drops(plain(heard)) && !isExact)) {
       return did('they turn down what Chief asked last: nothing is before them any more, and what stood before that waits on', () => aside(SAID.okay[talk.tongue]))
     }
     const stood = asked || !turn.stands.left ? undefined : talk.decisions.get(turn.stands.left)
@@ -524,7 +527,7 @@ export function openByCode(talk: Talking): ByCode {
     }
     // "Say that once more?" "Okay.": they are about to say it. It is to nothing that was asked before, also not once that came again: "Sure."
     // brought the question back, and the "Okay." to that was a release nobody wanted (reviewPuts.spec.ts, the walk).
-    if (turn.question && asksThemAgain(turn.question) && (isYesOrNo(heard) || agrees_(heard) || isNote)) {
+    if (isAgain && (isYesOrNo(heard) || agrees_(heard) || isNote)) {
       turn.spoken = true
       return did('they were asked to say something once more, and will: nothing is said, and they are listened to', () => talk.devices.end(true))
     }

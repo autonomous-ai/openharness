@@ -172,7 +172,7 @@ describe('Chief brings it itself', () => {
     expect([sent().length, decisions.get(d.id)!.call]).toEqual([1, 0])
   })
   it.each([
-    'What idea?', "What's the idea?", 'What about them?', 'What about the reminders?', 'Which reminders?', 'Out with it.', 'Just do it.', 'Really?', 'Oh nice.', 'You have ideas?', "What's wrong with them?", 'Is it important?',
+    'What idea?', "What's the idea?", 'What about them?', 'What about the reminders?', 'Which reminders?', 'Out with it.', 'Just do it.', 'Really?', 'Oh nice.', 'You have ideas?', 'Give it to Docs.', 'Yes, but only for the shop.', 'Do it tonight.', 'Let Docs do it.', 'Giao Docs đi.', "What's wrong with them?", 'Is it important?',
     'Ý gì?', 'Ý gì vậy em?', 'Lại ý gì nữa?', 'Quan trọng không?', 'Có gấp không?', 'Thật hả?', 'Nói đi em.',
   ])('"%s" to that has the idea put at once, and no model is asked', async (words) => {
     const d = idea(); await pass(2 * MINUTE)

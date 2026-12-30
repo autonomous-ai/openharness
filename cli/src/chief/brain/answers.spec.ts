@@ -126,6 +126,13 @@ it.each(['No.', "Don't.", 'Never mind.'])('"%s" to "Once more?" is no answer to 
   expect(await say('Yes.')).toMatch(/\?$/)
   expect([devices.sends.length, decisions.open().length]).toEqual([0, 1])
 })
+it.each(['No.', "Don't.", 'Never mind.', 'Yes.', 'Okay.'])('"%s" to "Say it once more?" ends that, also with nothing else before them', async (words) => {
+  mind = async () => '<say></say>'
+  expect(await say('tell the painter I am late')).toBe('That is not sent yet. Say it once more?')
+  const n = asked.length, said = await say(words)
+  expect(said).not.toMatch(/once more/)
+  expect([asked.length, devices.sends]).toEqual([n, []])
+})
 // The conversation had grown too long with that very answer, and was begun anew: "Write your answer again" came into one that had neither the
 // question nor their words (chiefOrders.e2e.ts, 2026-12-30).
 it('and a conversation that was begun anew meanwhile is told all of it with that', async () => {
