@@ -14,6 +14,8 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk
 /** What was asked, and how each is answered: when the spec says so. */
 let asked: Array<Paused & { signal: AbortSignal; is: (through: number | undefined, telling?: number) => void; fails: () => void }>
 let isOut: boolean, answers: number
+/** By so much the clock of the talk is ahead. */
+let later: number
 /** Who an aside is taken for, and what was asked of each. */
 let odds: number | undefined, asides: HeardThere[]
 /** What the model was given each time. */
@@ -29,11 +31,11 @@ beforeEach(async () => {
   asides = []
   odds = undefined
   isOut = false
-  answers = 0
+  answers = later = 0
   heard = []
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   talk = openTalk({
-    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, log: () => {}, isOut: () => isOut,
+    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, log: () => {}, isOut: () => isOut, now: () => Date.now() + later,
     session: { ask: async (text) => { answers++; heard.push(text); return { text: '<say>It is live.</say>', tokens: 1, run: { out: '<say>It is live.</say>', ms: 1 } } }, close: async () => {} },
     aside: async (one) => { asides.push(one); return odds },
     through: ({ said, silentMs, talk: before }, signal) => new Promise((is, failed) => { asked.push({ said, silentMs, talk: before, signal, is: (through, telling = 0) => is(through === undefined ? undefined : { through, telling }), fails: () => failed(new Error('no answer')) }) }),
@@ -267,7 +269,9 @@ describe('who only tells something', () => {
     talk.line({ touch: 'talk' })
     await tells()
     await at(1_500)
+    // By the clock as well: who shuts it within a second of opening it wanted nothing.
     vi.useRealTimers()
+    later = 2_000
     talk.line({ touch: 'shut' })
     talk.line({ heard: { id: 'v1', text: 'The menu is too long.' } })
     expect(await devices.says()).toMatchObject({ text: 'It is live.' })
