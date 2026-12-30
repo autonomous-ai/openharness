@@ -166,6 +166,15 @@ Normal merges directly squash the reviewed head after successful PR CI. If GitHu
 requires a merge queue, its runs rerun only the three always-on jobs (about 2 minutes):
 the PR run already tested the change. Queue setup is not required to merge or release.
 
+### Actions of others
+
+Every action that is not ours is named by its full commit, with its release beside it, and one commit has one release
+name everywhere (`scripts/tests/test_action_pins.py`; Harness OS's workflows stay as they are). To raise one: read the
+release's notes, take the commit its tag names (`gh api repos/<owner>/<name>/commits/<tag> --jq .sha`), and change it
+in every file at once. Read what the action itself uses too: the rule sees our files only. `dtolnay/rust-toolchain`
+takes a commit of its `master`, since those of its other branches are deleted in time, and each use names its
+toolchain. After a change to a release workflow, one candidate from `main`.
+
 ### Reuse after Update branch
 
 When main moves after a PR's `ci/required` passed, **Update branch** merges main into
@@ -436,9 +445,9 @@ PRs. Release calls (`release: true`) neither restore nor save this cache.
 
 Desktop SDK and pub caches are prepared on `main` when their inputs change by
 **Prepare desktop caches**. Run that workflow on `main` after cache eviction if
-needed; it does not publish anything. Release tags restore those caches without
-saving another tag-specific copy. Cache misses still install the pinned SDK and
-resolve dependencies normally. macOS enables Swift Package Manager before pub get.
+needed; it does not publish anything. Release, candidate and internal builds restore
+none of these caches; they download the pinned SDK and packages anew. Cache misses still
+install the pinned SDK and resolve dependencies normally. macOS enables Swift Package Manager before pub get.
 The shared keys include SDK version/commit, OS/architecture, and the dependency
 lockfiles for pub. Desktop SDK caches omit Android/iOS engine artifacts and use
 their own key, with the full SDK for the exact same version as a fallback. Cache
@@ -447,9 +456,9 @@ artifact checks remain required.
 
 Desktop build jobs check out the complete `desktop/` component, their local
 actions and shared packaging helpers. Keep these sparse checkout inputs current
-if a build starts using another component. The existing pub-cache key also reads
-`mobile/pubspec.lock`, which remains included so sparse and full checkouts restore
-the same dependency cache. The Ubuntu jobs that reach the bucket (`upload-linux`,
+if a build starts using another component. The pub-cache key also reads
+`mobile/pubspec.lock`: a job that uses that cache checks it out too, so sparse and
+full checkouts restore the same one. The Ubuntu jobs that reach the bucket (`upload-linux`,
 `publish` and the others; `build-linux` has no Google Cloud access) reuse a working
 Google Cloud CLI at or above the validated version, with the normal install path
 as a fallback.
@@ -490,7 +499,7 @@ Git objects for the whole `desktop/` and `scripts/` trees, the trees the Windows
 builds read, `.github/actions/`, the release workflow (including its SDK/runner
 pins), `device-app/scripts/release-setup.sh` (`sign-linux`'s pinned minisign),
 `device-app/src-tauri/tauri.conf.json` (the key its signatures are checked
-against), `mobile/pubspec.lock` when present, and root `.gitattributes`,
+against), and root `.gitattributes`,
 `.gitignore` and `.gitmodules` files. File contents, additions, removals and
 executable modes are covered. Extend this input contract before a build starts
 reading another component; the process suite checks that it covers every native
@@ -528,11 +537,12 @@ version published in the meantime also invalidates the planned version; prepare
 the newly selected version instead.
 
 Unused candidates expire after seven days; a daily job deletes only recognized
-old candidate objects at their listed generations. Failed candidates and consumed
-candidates are removed by their owning workflow. For process maintenance, dispatch
+old candidate objects at their listed generations. A failed candidate is removed by its
+own run, a consumed one by the release that published it. For process maintenance, dispatch
 `test_candidate_reuse=true` for the same branch/version after its candidate passes:
 it requires reuse, promotes to disposable paths, verifies all nine downloads, then
-removes those objects and the consumed candidate. It cannot publish a product.
+removes those objects. The candidate stays for the release, as it does after a dry run.
+It cannot publish a product.
 
 PR CI runs the TUI unit tests only. The native TUI fixtures run two at a time, with
 their own homes, socket names and mock ports. To run them locally after building:

@@ -92,7 +92,7 @@ const forget = (id: string, options?: ForgetOptions) => {
 
 /** A core's own discovery, its opening pass done: a hold another core placed is not known to it. */
 async function discovery(engine: 'codex' | 'claude', opened = true): Promise<TerminalAgentReconciler> {
-  const retain = createRetainExitedSession({ registry, stoppedAgents: store, send, publishStoppedAgent: async () => {}, turnOpen: () => false,
+  const retain = createRetainExitedSession({ registry, stopping: () => false, stoppedAgents: store, send, publishStoppedAgent: async () => {}, turnOpen: () => false,
     turnHeld: () => false, endTurn: () => {}, announceSession: vi.fn(), invalidateTerminalControl: vi.fn(), forgetInput: vi.fn(), ended: vi.fn(),
     syncRecapPool: vi.fn(), warn: vi.fn() })
   const reconciler = new TerminalAgentReconciler({
@@ -105,7 +105,7 @@ async function discovery(engine: 'codex' | 'claude', opened = true): Promise<Ter
       bindObservedAgent: async observed => { await binding(observed) }, bindDue: async () => false, syncRecapPool: vi.fn(), attachSession: async () => true,
       invalidateTerminalControl: vi.fn(), input: { forget: vi.fn() }, deviceInput: { forget: vi.fn() }, questionWatcher: { stop: vi.fn() },
       stopHeartbeat: vi.fn(), retainExitedSession: retain, stoppedAgents: store, send, sendCommander: vi.fn(), publishStoppedAgent: async () => {},
-      restoreDegraded: () => false, terminals: { backendFor: () => backend } }),
+      restoreDegraded: () => false, stopping: () => false, terminals: { backendFor: () => backend } }),
   })
   reconcilers.push(reconciler)
   if (opened) await reconciler.trigger()

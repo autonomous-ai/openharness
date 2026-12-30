@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { bundleRuntime } from '../../scripts/lib/bundleLoads.mjs'
 
-// The happy path needs a real bundle (the script runs upload-cli.sh's cli.js checks on it), so it is the staging
+// The happy path needs a real bundle (the script runs bundle-cli.sh's cli.js checks on it), so it is the staging
 // dry run's to show; these cover every refusal, and the inbox.mjs check with those cli.js checks passed by a stand-in.
 const script = join(process.cwd(), 'scripts', 'publish-cli-staging.sh')
 const dirs: string[] = []
@@ -83,8 +83,8 @@ describe.skipIf(process.platform === 'win32')('publish-cli-staging.sh', () => {
     expect(existsSync(join(root, 'out'))).toBe(false)
   })
 
-  // upload-cli.sh runs check-inbox-bundle.mjs on inbox.mjs before it uploads (Ken's review of #4681); staging repeats
-  // upload-cli.sh's bundle checks, so it runs that one too. The two cli.js checks need a real bundle: a node on PATH
+  // bundle-cli.sh runs check-inbox-bundle.mjs on inbox.mjs before a release is uploaded (Ken's review of #4681); staging repeats
+  // bundle-cli.sh's checks, so it runs that one too. The two cli.js checks need a real bundle: a node on PATH
   // passes them, and runs everything else, the inbox check among it, on this Node. Its inbox.mjs is [inbox] after
   // [require], which build-bundle.mjs puts first in every file it builds.
   function bundle(root: string, inbox: string, require = bundleRuntime.banner.js) {

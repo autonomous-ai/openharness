@@ -124,7 +124,7 @@ def archive_receipt(receipt):
 def make_jobs():
     return [dict(name=name, id=index, run_id=123, run_attempt=1, head_sha=SHA, status='completed', conclusion='success',
                  steps=[dict(conclusion='success')]) for index, name in enumerate(
-                     ['version', 'preflight', 'build-macos', 'build-linux (ubuntu-22.04, x64)',
+                     ['version', 'preflight', 'build-macos', 'sign-macos', 'upload-macos', 'build-linux (ubuntu-22.04, x64)',
                       'build-linux (ubuntu-22.04-arm, arm64)', 'sign-linux', 'upload-linux',
                       'build-windows (windows-latest, x64)',
                       'build-windows (windows-11-arm, arm64)', 'upload-windows', 'candidate', 'cleanup',
@@ -267,7 +267,7 @@ class CandidateIdentityTests(unittest.TestCase):
         candidate.find_candidate(client, VERSION, INPUTS, BUCKET, 456)
         paths = [path for path in client.calls if path.startswith('git/trees/')]
         # The root, then each folder on a build input's path once: cli/scripts/lib holds the macOS upload's gcs.sh.
-        self.assertEqual(len(paths), 11)
+        self.assertEqual(len(paths), 10)
         self.assertEqual(len(paths), len(set(paths)))
         self.assertTrue(all('?' not in path for path in paths))
 
@@ -314,11 +314,11 @@ class CandidateIdentityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             candidate.check_jobs(make_run(), jobs, windows_signing=True)
 
-    # sign-linux signs the AppImages and upload-linux publishes them: a candidate without either has no signed Linux build.
-    def test_unsigned_linux_candidate_cannot_reuse(self):
+    # A candidate without the job that signs or uploads a platform's files has no signed build of it.
+    def test_unsigned_macos_or_linux_candidate_cannot_reuse(self):
         jobs = make_jobs()
         candidate.check_jobs(make_run(), jobs)
-        for name in ['sign-linux', 'upload-linux']:
+        for name in ['sign-macos', 'upload-macos', 'sign-linux', 'upload-linux']:
             for change in ['missing', 'skipped']:
                 with self.subTest(job=name, change=change), self.assertRaises(ValueError):
                     if change == 'missing':
@@ -540,7 +540,7 @@ class BuildInputTests(unittest.TestCase):
             'scripts/validate-change.py': 'shared helper',
             '.github/actions/desktop-flutter/action.yml': 'setup',
             candidate.WORKFLOW: 'toolchain and build flags',
-            'mobile/pubspec.lock': 'shared cache identity', '.gitattributes': '*.png binary\n',
+            'mobile/pubspec.lock': 'phone app', '.gitattributes': '*.png binary\n',
             '.gitignore': 'build/\n', 'cli/main.ts': 'CLI', 'devices/firmware.c': 'firmware',
             'docs/guide.md': 'documentation',
             'installer/src/main.rs': 'Windows installer', 'pty/src/bin/desktop-launcher.rs': 'Windows launcher',
@@ -572,7 +572,7 @@ class BuildInputTests(unittest.TestCase):
                                       lambda sha: candidate.local_tree(sha, cwd=self.root))
 
     def test_unrelated_components_change_the_tree_without_invalidating_inputs(self):
-        for path in ['cli/main.ts', 'devices/firmware.c', 'docs/guide.md', 'tui/src/main.rs']:
+        for path in ['cli/main.ts', 'devices/firmware.c', 'docs/guide.md', 'mobile/pubspec.lock', 'tui/src/main.rs']:
             (self.root / path).write_text('unrelated new behavior')
         self.commit()
         self.assertNotEqual(self.git('rev-parse', 'HEAD^{tree}'), self.original_tree)
@@ -580,7 +580,7 @@ class BuildInputTests(unittest.TestCase):
 
     def test_every_source_dependency_toolchain_and_packaging_scope_invalidates(self):
         for path in self.files:
-            if path.startswith(('cli/main.ts', 'devices/', 'docs/', 'tui/src/')):
+            if path.startswith(('cli/main.ts', 'devices/', 'docs/', 'mobile/', 'tui/src/')):
                 continue
             with self.subTest(path=path):
                 before = self.inputs()
@@ -594,7 +594,6 @@ class BuildInputTests(unittest.TestCase):
             lambda: (self.root / 'desktop/assets/icon.png').unlink(),
             lambda: (self.root / 'scripts/validate-change.py').chmod(0o755),
             lambda: (self.root / '.gitmodules').write_text('new submodule settings'),
-            lambda: (self.root / 'mobile/pubspec.lock').unlink(),
             lambda: (self.root / '.gitattributes').unlink(),
         ]
         for index, edit in enumerate(edits):
@@ -614,8 +613,8 @@ class BuildInputTests(unittest.TestCase):
     # name that GitHub never gives makes check_jobs refuse every candidate, so this reads the names from the workflow.
     def test_required_matrix_jobs_are_named_as_github_names_them(self):
         workflow = (ROOT / '.github/workflows/release-desktop.yml').read_text()
-        names = ['version', 'preflight', 'build-macos', 'sign-linux', 'upload-linux', 'upload-windows', 'candidate', 'cleanup',
-                 'windows-installer']
+        names = ['version', 'preflight', 'build-macos', 'sign-macos', 'upload-macos', 'sign-linux', 'upload-linux',
+                 'upload-windows', 'candidate', 'cleanup', 'windows-installer']
         for job in ['build-linux', 'build-windows']:
             body = re.search(rf'^  {job}:\n(.*?)(?=^  [\w-]+:|\Z)', workflow, re.M | re.S)[1]
             template = re.search(r'^    name: (.+)$', body, re.M)
@@ -631,8 +630,9 @@ class BuildInputTests(unittest.TestCase):
         candidate.check_jobs(make_run(), jobs)
 
     def test_native_checkout_inputs_are_all_covered_by_the_reuse_contract(self):
-        for filename, jobs in [('release-desktop.yml', ['build-macos', 'build-linux', 'build-windows', 'sign-linux',
-                                                        'upload-linux', 'windows-installer']),
+        for filename, jobs in [('release-desktop.yml', ['build-macos', 'sign-macos', 'upload-macos', 'build-linux',
+                                                        'build-windows', 'sign-linux', 'upload-linux',
+                                                        'windows-installer']),
                                ('desktop-internal-build.yml', ['build-macos'])]:
             workflow = (ROOT / '.github/workflows' / filename).read_text()
             for job in jobs:
@@ -784,7 +784,7 @@ class CandidatePromotionTests(unittest.TestCase):
                         candidate.seal(VERSION, BUCKET, PREFIX, path, line, identity)
                 gcloud.assert_not_called()
                 (path / 'linux-arm64.json').unlink()
-                with self.assertRaisesRegex(ValueError, 'expected 6 platform manifests'):
+                with self.assertRaisesRegex(ValueError, 'expected 6 platform manifests.*start a new run'):
                     candidate.seal(VERSION, BUCKET, PREFIX, path, sums, identity)
 
     def test_the_seal_command_takes_the_recorded_sums_from_its_environment(self):

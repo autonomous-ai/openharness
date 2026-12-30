@@ -52,4 +52,16 @@ describe('the environment a start gives the daemon (cli.ts)', () => {
     // Its first statement, under no further condition: the dev run is narrowed too (decision 8).
     expect(text.slice(branch, second)).not.toMatch(/\bif \(/)
   })
+
+  it("each way to start leaves the folder of this pane's account out before the daemon gets the environment (#6416)", () => {
+    const background = body('spawnDaemon')
+    // Under no condition of a platform, and before the first of the two ways a daemon is started there.
+    const left = at(background, '\n  leaveOutThisPanes(')
+    expect(left).toBeLessThan(at(background, 'await launchMaster()'))
+    expect(left).toBeLessThan(at(background, 'daemonSpawnOptions('))
+    const text = body('launch'), first = at(text, 'leaveOutThisPanes('), narrowed = at(text, 'narrowOwnEnvironment(')
+    expect(first).toBeLessThan(narrowed)
+    const second = at(text, 'leaveOutThisPanes(', narrowed)
+    expect(second).toBeLessThan(at(text, 'narrowOwnEnvironment(', second))
+  })
 })

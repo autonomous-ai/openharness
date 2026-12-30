@@ -16,11 +16,14 @@
  *   conversation the hook named, with everything the daemon kept for it, and working.
  */
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
-import { fakeEngineShim, IsolatedDaemon, until } from './harness/daemon.js'
+import { fakeEngineShim, IsolatedDaemon, until, type DaemonOptions } from './harness/daemon.js'
 
 type Engine = 'claude' | 'codex'
 type Row = Record<string, any>
@@ -111,6 +114,102 @@ function slowPanes(d: IsolatedDaemon): () => void {
   return () => writeFileSync(release, '')
 }
 
+/**
+ * A process list as slow as a busy computer's: while `on`, each `ps` the daemon runs (its own bin folder is first on its
+ * PATH) takes 3.5 s, past the 3 s the core gives one (lib/processTable.ts), and its read fails. `calls` counts every
+ * `ps` run, whoever ran it; `tableReads` those of the whole table by one process (its pid). The real one is found on
+ * the test's own PATH, which has no daemon's bin folder.
+ */
+function slowPs(d: IsolatedDaemon): { on(): void; off(): void; calls(): number; tableReads(pid: number): number } {
+  const flag = join(d.root, 'ps.slow'), ledger = join(d.root, 'ps.calls')
+  const real = execFileSync('/bin/sh', ['-c', 'command -v ps'], { encoding: 'utf8', env: { PATH: process.env.PATH } }).trim()
+  writeFileSync(join(d.binDir, 'ps'), `#!/bin/sh
+echo "$PPID $*" >> '${ledger}'
+if [ -e '${flag}' ]; then sleep 3.5; fi
+exec '${real}' "$@"
+`, { mode: 0o755 })
+  const lines = () => existsSync(ledger) ? readFileSync(ledger, 'utf8').split('\n').filter(Boolean) : []
+  return {
+    on: () => writeFileSync(flag, ''),
+    off: () => rmSync(flag, { force: true }),
+    calls: () => lines().length,
+    tableReads: (pid) => lines().filter((line) => line.startsWith(`${pid} `) && line.includes('pid=,ppid=,comm=,lstart=,args=')).length,
+  }
+}
+
+/**
+ * A Cursor stand-in, set up before the daemon starts: its binary, which says it is ready and notes its pid, its home and
+ * a transcript of one conversation. `open` makes the agent, binds its conversation by a `sessionStart` and waits for its
+ * parser; `hook` posts as Cursor's client does, with a delivery id and the time it fired for a Stop.
+ */
+function cursorStandIn(d: IsolatedDaemon) {
+  const home = join(d.env.HOME!, 'cursor'), binary = join(d.root, 'bin', 'cursor-agent')
+  Object.assign(d.env, { CURSOR_HOME: home, CURSOR_CONFIG_DIR: home, CURSOR_DATA_DIR: home, CURSOR_PATH: binary })
+  mkdirSync(home, { recursive: true })
+  const pidFile = join(d.root, 'cursor.pid')
+  writeFileSync(binary, `#!${process.execPath}
+if (process.argv.includes('--version')) { console.log('2026.10.10'); process.exit(0) }
+if (process.argv.includes('--help')) { console.log('--force --resume'); process.exit(0) }
+process.title = 'cursor-agent'.padEnd(120)
+require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))
+process.on('SIGINT', () => {})
+console.log('fixture-cursor-ready')
+setInterval(() => {}, 1000)
+`, { mode: 0o755 })
+  const cwd = join(d.projectsDir, 'cursor'); mkdirSync(cwd)
+  const sessionId = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa'
+  const transcriptDir = join(home, 'projects', 'fixture', 'agent-transcripts', sessionId)
+  mkdirSync(transcriptDir, { recursive: true })
+  const transcriptPath = join(transcriptDir, sessionId + '.jsonl')
+  const prompt = (text: string) => JSON.stringify({ role: 'user', message: { content: [{ type: 'text', text }] } }) + '\n'
+  return {
+    transcriptPath, prompt,
+    async open(client: LocalClient) {
+      const created = await client.request('agent_create', { engine: 'cursor', cwd, bypassPermission: true }, 60_000)
+      expect(created.error, JSON.stringify(created)).toBeUndefined()
+      const agentId: string = created.agent.id, pane = created.agent.terminal?.runtimes?.[0]?.paneId ?? created.agent.tmuxPane
+      await until('the private Cursor process', async () => (await d.capture(pane)).includes('fixture-cursor-ready'), 20_000)
+      const callerPid = Number(readFileSync(pidFile, 'utf8'))
+      // `giveUpMs`: the client's bound on an answer (hook/notify.mjs), past which it leaves and sends what comes next.
+      const hook = async (event: string, delivery?: string, firedAt?: number, endpoint = 'session-start', giveUpMs?: number) => {
+        const response = await fetch(`http://127.0.0.1:${d.port}/api/hook/${endpoint}`, {
+          ...(giveUpMs ? { signal: AbortSignal.timeout(giveUpMs) } : {}),
+          method: 'POST', headers: { 'content-type': 'application/json', 'x-harness-hook-token': d.hookCredential(),
+            ...(delivery ? { 'x-harness-hook-delivery-id': delivery } : {}),
+            ...(firedAt ? { 'x-harness-hook-fired-at': String(firedAt) } : {}) },
+          body: JSON.stringify({ engine: 'cursor', sessionId, tmuxPane: pane, cwd, callerPid, transcriptPath, hookEvent: event }),
+        })
+        return { status: response.status, body: await response.json() as { ok?: boolean; duplicate?: boolean; ignored?: boolean; pending?: boolean; retry?: boolean } }
+      }
+      const initial = await hook('sessionStart')
+      expect(initial.status, JSON.stringify(initial)).toBeLessThan(300)
+      expect(initial.body.ignored, JSON.stringify(initial)).toBeUndefined()
+      await bound(client, agentId, sessionId)
+      await until('the existing Cursor parser', () => new RegExp(`\\[agent\\] ${agentId.slice(0, 8)} attached · engine=cursor`).test(d.log()), 20_000)
+      return { agentId, sessionId, hook }
+    },
+  }
+}
+
+/** The core's own process, measured from inside it by the test-only probe (harness/corePerf.cjs), as resumeRepair.e2e.ts does. */
+function coreProbe(): { options: DaemonOptions; folder: string; measure(command: 'start' | 'end'): Promise<Record<string, any>> } {
+  const folder = mkdtempSync(join(tmpdir(), 'hookclient-perf-'))
+  const token = randomBytes(24).toString('hex')
+  const preload = fileURLToPath(new URL('./harness/corePerf.cjs', import.meta.url))
+  return {
+    folder,
+    options: { env: { NODE_OPTIONS: `--require=${JSON.stringify(preload)}`, HARNESS_E2E_PERF_DIR: folder, HARNESS_E2E_PERF_TOKEN: token } },
+    async measure(command) {
+      const ready = await until('the core\'s probe', () => readdirSync(folder).find((name) => /^core-\d+\.json$/.test(name)), 30_000)
+      const { port } = JSON.parse(readFileSync(join(folder, ready), 'utf8')) as { port: number }
+      const response = await fetch(`http://127.0.0.1:${port}/${command}`, {
+        method: 'POST', headers: { 'x-harness-perf-token': token }, body: JSON.stringify({ label: 'slow-ps' }),
+      })
+      return response.json() as Promise<Record<string, any>>
+    },
+  }
+}
+
 const processState = (pid: number): string => {
   try { return execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim() } catch { return '' }
 }
@@ -118,12 +217,14 @@ const processState = (pid: number): string => {
 describe('the hook client', () => {
   let daemon: IsolatedDaemon | undefined
   const stopped: number[] = []
+  const probes: string[] = []
   afterEach(async () => {
     for (const pid of stopped.splice(0)) { try { process.kill(pid, 'SIGCONT') } catch { /* gone */ } }
     await daemon?.close(); daemon = undefined
+    for (const folder of probes.splice(0)) rmSync(folder, { recursive: true, force: true })
   })
-  const fresh = async (): Promise<IsolatedDaemon> => {
-    const d = await IsolatedDaemon.create()
+  const fresh = async (options?: DaemonOptions): Promise<IsolatedDaemon> => {
+    const d = await IsolatedDaemon.create(options)
     daemon = d
     onTestFailed(() => {
       console.log(`---- daemon log\n${d.log().split('\n').slice(-150).join('\n')}`)
@@ -165,60 +266,122 @@ describe('the hook client', () => {
   it('keeps a later Cursor turn open when Cancel superseded its linked Stop registration', async () => {
     const d = daemon = await IsolatedDaemon.create()
     onTestFailed(() => console.log(d.log()))
-    const home = join(d.env.HOME!, 'cursor'), binary = join(d.root, 'bin', 'cursor-agent')
-    Object.assign(d.env, { CURSOR_HOME: home, CURSOR_CONFIG_DIR: home, CURSOR_DATA_DIR: home, CURSOR_PATH: binary })
-    mkdirSync(home, { recursive: true })
-    const pidFile = join(d.root, 'cursor.pid')
-    writeFileSync(binary, `#!${process.execPath}
-if (process.argv.includes('--version')) { console.log('2026.10.10'); process.exit(0) }
-if (process.argv.includes('--help')) { console.log('--force --resume'); process.exit(0) }
-process.title = 'cursor-agent'.padEnd(120)
-require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))
-process.on('SIGINT', () => {})
-console.log('fixture-cursor-ready')
-setInterval(() => {}, 1000)
-`, { mode: 0o755 })
-    const cwd = join(d.projectsDir, 'cursor'); mkdirSync(cwd)
-    const sessionId = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa'
-    const transcriptDir = join(home, 'projects', 'fixture', 'agent-transcripts', sessionId)
-    mkdirSync(transcriptDir, { recursive: true })
-    const transcriptPath = join(transcriptDir, sessionId + '.jsonl')
-    const prompt = (text: string) => JSON.stringify({ role: 'user', message: { content: [{ type: 'text', text }] } }) + '\n'
-    writeFileSync(transcriptPath, prompt('first Cursor turn'))
+    const cursor = cursorStandIn(d)
+    writeFileSync(cursor.transcriptPath, cursor.prompt('first Cursor turn'))
     await d.start()
     const client = await LocalClient.connect(d)
     try {
-      const created = await client.request('agent_create', { engine: 'cursor', cwd, bypassPermission: true }, 60_000)
-      expect(created.error, JSON.stringify(created)).toBeUndefined()
-      const agentId = created.agent.id, pane = created.agent.terminal?.runtimes?.[0]?.paneId ?? created.agent.tmuxPane
-      await until('the private Cursor process', async () => (await d.capture(pane)).includes('fixture-cursor-ready'), 20_000)
-      const callerPid = Number(readFileSync(pidFile, 'utf8'))
-      const hook = async (event: string, delivery?: string, firedAt?: number, endpoint = 'session-start') => {
-        const response = await fetch(`http://127.0.0.1:${d.port}/api/hook/${endpoint}`, {
-          method: 'POST', headers: { 'content-type': 'application/json', 'x-harness-hook-token': d.hookCredential(),
-            ...(delivery ? { 'x-harness-hook-delivery-id': delivery } : {}),
-            ...(firedAt ? { 'x-harness-hook-fired-at': String(firedAt) } : {}) },
-          body: JSON.stringify({ engine: 'cursor', sessionId, tmuxPane: pane, cwd, callerPid, transcriptPath, hookEvent: event }),
-        })
-        return { status: response.status, body: await response.json() as { ok?: boolean; duplicate?: boolean; ignored?: boolean } }
-      }
-      const initial = await hook('sessionStart')
-      expect(initial.status, JSON.stringify(initial)).toBeLessThan(300)
-      expect(initial.body.ignored, JSON.stringify(initial)).toBeUndefined()
-      await bound(client, agentId, sessionId)
-      await until('the existing Cursor parser', () => new RegExp(`\\[agent\\] ${agentId.slice(0, 8)} attached · engine=cursor`).test(d.log()), 20_000)
+      const { agentId, hook } = await cursor.open(client)
       const delivery = 'fixture-cursor-stop-0001', firedAt = Date.now()
       expect(await hook('stop', delivery, firedAt)).toEqual({ status: 200, body: { ok: true } })
       const cancelled = client.next(frame => frame.agentId === agentId && frame.type === 'agent_activity'
         && frame.payload?.activity?.state === 'idle', 20_000)
       client.send('cancel', { agentId }); await cancelled
       const later = client.next(isTurn('turn_started', agentId), 20_000)
-      appendFileSync(transcriptPath, prompt('later Cursor turn'))
+      appendFileSync(cursor.transcriptPath, cursor.prompt('later Cursor turn'))
       expect((await later).payload?.userMessage).toBe('later Cursor turn')
       expect(await hook('stop', delivery, firedAt, 'turn-stop')).toEqual({ status: 200, body: { ok: true, duplicate: true } })
       expect((await row(client, agentId))?.identityHold).toBeFalsy()
       expect(d.coresStarted()).toBe(1)
     } finally { client.close() }
+  })
+
+  // A busy computer's `ps` took longer than the core waits for it, and the core took "could not read the table" for "not
+  // this agent": a finished Claude Code's Stop was refused as unbound and its turn stayed Working on every screen (#6395).
+  // Codex's turn ends by its transcript, so it guards that nothing else came to wait on the table.
+  describe.skipIf(process.platform === 'win32')('with a slow process list', () => {
+    it.each(engines)('%s: with a slow process list its Stop still ends the turn on every screen', async (engine) => {
+      const probe = coreProbe()
+      probes.push(probe.folder)
+      const d = await fresh(probe.options)
+      const slow = slowPs(d)
+      const screens = [await LocalClient.connect(d), await LocalClient.connect(d)]
+      const agent = await create(d, screens[0]!, engine, `slow-ps-${engine}`)
+      await turn(screens[0]!, agent.id, 'before the slow list')
+
+      await probe.measure('start')
+      const from = d.hookLog().length
+      const started = screens[0]!.next(isTurn('turn_started', agent.id), 45_000, 'turn_started')
+      // Its Stop held until the list is slow: the message itself goes in on a table read too (its engine's process).
+      const release = join(d.engineConfig.root, 'held-stop.release')
+      screens[0]!.send('message', { agentId: agent.id, content: '!heldstop' })
+      await started
+      await until('the Stop hook to start', () => existsSync(`${release}.started`) || null, 45_000, 20)
+      const ended = screens.map((screen, at) => screen.next(isTurn('turn_ended', agent.id), 30_000, `turn_ended on screen ${at + 1}`))
+      ended.forEach((one) => one.catch(() => {}))
+      const core = d.corePid()!
+      slow.on()
+      const before = slow.calls()
+      // The core shares a read under way with every hook that comes meanwhile: one begun before the list was slow
+      // would answer the Stop at once. So the Stop goes once a read of the core's has begun slow.
+      const onAt = slow.tableReads(core)
+      await until('a slow read of the core\'s', () => slow.tableReads(core) > onAt || null, 30_000, 20)
+      writeFileSync(release, 'go')
+      await until('the engine to run its Stop hook', () => ran(hooksSince(d, from), / Stop /) || null, 30_000, 20)
+      // Reads go one at a time: a read begun after the Stop came is past the one the Stop waited on, which failed.
+      const afterStop = slow.tableReads(core)
+      await until('the core to read again', () => slow.tableReads(core) > afterStop || null, 30_000, 20)
+      slow.off()
+      const settled = await Promise.allSettled(ended)
+      const idle = await Promise.all(screens.map((screen) => until('the agent to read idle', async () =>
+        (await row(screen, agent.id))?.activity?.state === 'idle' || null, 30_000, 250).then(() => true, () => false)))
+      const measured = await probe.measure('end')
+
+      // The core's `ps` runs; on macOS each read of the table runs a second one beside it for whole command names
+      // (lib/processTable.ts readCommandPaths), part of that read.
+      const coreReads = Object.entries(measured.spawns as Record<string, number>)
+        .filter(([key]) => /^(worker:)?ps /.test(key) && !key.endsWith(' pid=,lstart=,comm=')).reduce((sum, [, count]) => sum + count, 0)
+      const cpuMs = (measured.cpu.userUs + measured.cpu.systemUs) / 1000
+      const line = `[measure] slow ps · ${engine} · core cpu=${Math.round(cpuMs)} ms · ps reads=${coreReads} (all processes ${slow.calls() - before})`
+        + ` · loop p99=${Math.round(measured.eventLoop.p99Ms)} max=${Math.round(measured.eventLoop.maxMs)} · over ${measured.durationSeconds.toFixed(1)} s`
+      console.log(line)
+      // `E2E_MEASURE=<file>`: the core's load before and after, for the pull request, kept.
+      if (process.env.E2E_MEASURE) appendFileSync(process.env.E2E_MEASURE, line + '\n')
+      expect(settled.map((one) => one.status), 'turn_ended on both screens').toEqual(['fulfilled', 'fulfilled'])
+      expect(idle, 'the row idle on both screens').toEqual([true, true])
+      // However many hooks wait, one more read a pause of 250 ms at the most (core/engines/hooks.ts).
+      expect(coreReads, JSON.stringify(measured.spawns)).toBeLessThanOrEqual(2 + measured.durationSeconds * 1000 / 250)
+      screens.forEach((screen) => screen.close())
+    })
+
+    // Cursor's registration Stop that waited for the table was taken for a Stop of an earlier turn, and the linked
+    // turn-stop its client sends once, when it gives up on the registration at 500 ms, came before the failed read began
+    // the table wait, was answered retry and lost: the row was held and the turn stayed Working on every screen (#6395).
+    it('cursor: a Stop that waited for a slow process list ends its turn on every screen', async () => {
+      const d = daemon = await IsolatedDaemon.create()
+      onTestFailed(() => console.log(`---- daemon log\n${d.log().split('\n').slice(-150).join('\n')}`))
+      const cursor = cursorStandIn(d)
+      writeFileSync(cursor.transcriptPath, '')
+      await d.start()
+      const slow = slowPs(d)
+      const screens = [await LocalClient.connect(d), await LocalClient.connect(d)]
+      const { agentId, sessionId, hook } = await cursor.open(screens[0]!)
+      const started = screens[0]!.next(isTurn('turn_started', agentId), 20_000, 'turn_started')
+      appendFileSync(cursor.transcriptPath, cursor.prompt('a Cursor turn'))
+      expect((await started).payload?.userMessage).toBe('a Cursor turn')
+      const ended = screens.map((screen, at) => screen.next(isTurn('turn_ended', agentId), 30_000, `turn_ended on screen ${at + 1}`))
+      ended.forEach((one) => one.catch(() => {}))
+
+      const core = d.corePid()!
+      slow.on()
+      // A read begun before the list was slow would answer the Stop at once: it goes once a read of the core's has begun slow.
+      const onAt = slow.tableReads(core)
+      await until('a slow read of the core\'s', () => slow.tableReads(core) > onAt || null, 30_000, 20)
+      const delivery = 'fixture-cursor-stop-slow-ps', firedAt = Date.now()
+      // As its client does: it gives up on the registration at 500 ms, while the core's first read of the table still
+      // runs (3 s), and sends the linked turn-stop at once.
+      const registration = await hook('stop', delivery, firedAt, 'session-start', 500).catch((error: Error) => error.name)
+      const linked = await hook('stop', delivery, firedAt, 'turn-stop')
+      slow.off()
+      const settled = await Promise.allSettled(ended)
+
+      expect(settled.map((one) => one.status), 'turn_ended on both screens').toEqual(['fulfilled', 'fulfilled'])
+      for (const screen of screens) expect((await row(screen, agentId))?.interpretationHold).toBeFalsy()
+      expect(registration, 'the registration Stop, given up on before its first read failed').toBe('TimeoutError')
+      expect(linked, 'the linked turn-stop, kept').toEqual({ status: 200, body: { pending: true } })
+      expect(d.log()).toContain(`[turn] ${sessionId.slice(0, 8)} closed by its cursor Stop hook`)
+      screens.forEach((screen) => screen.close())
+    })
   })
 
   it.each(engines)('%s: an answer later than 500 ms is not an outage, and the hook leaves the registry to the daemon', async (engine) => {

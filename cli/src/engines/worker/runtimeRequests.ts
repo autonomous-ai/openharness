@@ -53,6 +53,7 @@ export function engineRuntimeRequests(engine: ReaderEngine, deps: RuntimeRequest
         const extra: Partial<RuntimeAnswer> = {}
         if (operation.kind === 'records') for (const evidence of operation.records) adapter.reduce(context, evidence)
         else if (operation.kind === 'pane') adapter.pane(context, operation.text)
+        else if (operation.kind === 'level') adapter.level?.(context, operation.effort, operation.at, operation.by)
         else if (operation.kind === 'config' && adapter.configuredEffort) fillConfiguredEffort(state, await adapter.configuredEffort(session))
         else if (operation.kind === 'models') extra.models = await adapter.models(session, state)
         else if (operation.kind === 'catalog') extra.catalog = await adapter.catalog?.(session) ?? []

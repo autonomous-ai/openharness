@@ -18,7 +18,7 @@
  */
 import type { ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { RfbShaper, type StreamProfile } from './rfbShaper.js'
+import { RfbShaper, type StreamProfile, type TextAt, type TextOutcome } from './rfbShaper.js'
 import { errorKind, sid } from '../../lib/log.js'
 import type { AGENT_BROWSER_CLOSE_REASONS, ProductUsageMetric } from '../../lib/productUsageContract.js'
 import { TERMINAL_BINARY_HEADER_BYTES, TerminalBinaryKind, type TerminalBinaryClear } from '../../lib/terminalBinary.js'
@@ -61,6 +61,9 @@ const STALL_MS = 10_000
  * its open never answers (review 2026-11-10).
  */
 const ANSWER_MS = STALL_MS
+/** What may wait for the exec's input, the viewer's bytes Xvnc has not read yet: past it the stream ends, as an ack
+ *  that never comes ends it. Several times the longest message (a 256 KiB clipboard). */
+const INPUT_BACKLOG_BYTES = 1024 * 1024
 const KILL_GRACE_MS = 1_000
 
 interface Stream {
@@ -93,6 +96,9 @@ export interface BrowserStreamDeps {
    *  viewer's transport refuses after it is told later (`refused`). */
   sendBinaryTarget: (connId: string, frame: TerminalBinaryClear) => boolean
   measure: (metric: ProductUsageMetric) => void
+  /** Inserts a viewer's committed text into the agent's browser (#6424), or refuses, and the shaper sends it as keys;
+   *  `given` aborts when the shaper gave it up. */
+  typeText: (agentId: string, text: string, at: TextAt, given: AbortSignal) => Promise<TextOutcome>
   pacing: { bytesPerSecond: number }
   window: { pauseBytes: number; resumeBytes: number }
   chunkBytes: number
@@ -133,11 +139,19 @@ export class BrowserStreamManager {
       seq: 0, unacked: 0, waiting: [], paused: false, stallTimer: null, answered: false, answerTimer: null, stderrBytes: 0,
     }
     this.streams.set(stream.id, stream)
-    stream.shaper.onOutput(bytes => { if (this.streams.get(stream.id) === stream) child.stdin?.write(bytes) })
+    stream.shaper.onOutput((bytes) => {
+      if (this.streams.get(stream.id) !== stream || !child.stdin) return
+      // The shaper hands on views of the viewer's frame: one left waiting in the pipe would keep the whole frame.
+      child.stdin.write(child.stdin.writableLength > 0 ? bytes.slice() : bytes)
+      if (child.stdin.writableLength <= INPUT_BACKLOG_BYTES) return
+      console.warn(`[agent-browser] stream ${sid(stream.id)} closed: Xvnc did not take the viewer's input`)
+      this.end(stream, 'backlog')
+    })
     stream.shaper.onClose((reason, violation) => {
       console.warn(`[agent-browser] stream ${sid(stream.id)} closed: ${violation}`)
       this.end(stream, reason)
     })
+    stream.shaper.onText((text, at, given) => this.deps.typeText(agentId, text, at, given))
     child.stdout?.on('data', (data: Buffer) => this.output(stream, data))
     child.stderr?.on('data', (data: Buffer) => { stream.stderrBytes += data.length })
     // A child that died closes its stdin under a write: the exit below is what ends the stream.
@@ -151,7 +165,8 @@ export class BrowserStreamManager {
       console.warn(`[agent-browser] stream ${sid(stream.id)} exec exited (${code ?? signal}): stderr ${stream.stderrBytes} B`)
       this.end(stream, 'agent')
     })
-    this.deps.sendTarget(connId, 'agent_browser_open_result', { requestId, streamId: stream.id })
+    // `text`: the viewer may send its committed text as the shaper's text message rather than as keys.
+    this.deps.sendTarget(connId, 'agent_browser_open_result', { requestId, streamId: stream.id, text: true })
     this.deps.measure('agent_browser_stream_opened')
   }
 
@@ -325,6 +340,7 @@ export class BrowserStreamManager {
     if (this.streams.get(stream.id) !== stream) return
     this.streams.delete(stream.id)
     this.turns.delete(stream)
+    stream.shaper.dispose()
     stream.waiting = []
     if (stream.stallTimer) clearTimeout(stream.stallTimer)
     if (stream.answerTimer) clearTimeout(stream.answerTimer)

@@ -18,7 +18,7 @@ function listOf(rows: Partial<Listed>[]): Listed[] {
   })) as Listed[]
 }
 
-function make(over: { rows?: Partial<Listed>[]; linked?: string[]; rpc?: (t: string, p: Record<string, unknown>) => Promise<Record<string, unknown>> } = {}) {
+function make(over: { rows?: Partial<Listed>[]; linked?: string[]; rpc?: (t: string, p: Record<string, unknown>, machineId?: string, options?: { timeoutMs?: number }) => Promise<Record<string, unknown>> } = {}) {
   const rows = listOf(over.rows ?? [{}])
   let frameCb: ((f: DeviceFrame) => void) | null = null
   let undeliveredCb: ((what: Undelivered) => void) | null = null
@@ -306,6 +306,21 @@ describe('DeviceFleet', () => {
     const { fleet, sent } = make()
     fleet.stopTurn('m1', 'a1')
     expect(sent[0]).toMatchObject({ type: 'cancel', payload: { agentId: 'a1', source: 'device' } })
+  })
+
+  // #6412: every change went as Claude Code's, which that computer refuses for a Codex, and the refusal ended in a log line.
+  it('asks an agent\'s computer for its model change as its own engine\'s, and passes on a refusal', async () => {
+    const asked: Array<[string, Record<string, unknown>]> = [], waits: unknown[] = []
+    const { fleet } = make({ rpc: async (type, payload, _machine, options) => { asked.push([type, payload]); waits.push(options?.timeoutMs); return {} } })
+    await fleet.updateAgent('m1', 'a1', 'codex', 'gpt-6-sol', 'high')
+    await fleet.updateAgent('m1', 'a2', 'claude', 'haiku')
+    // It can take 30 s there, twice the wait of any other question.
+    expect(waits).toEqual([45_000, 45_000])
+    expect(asked).toEqual([
+      ['agent_update', { agentId: 'a1', selectedModel: 'runtime-v1:a1:codex:gpt-6-sol@high' }],
+      ['agent_update', { agentId: 'a2', selectedModel: 'runtime-v1:a2:claude:haiku@auto' }],
+    ])
+    await expect(make({ rpc: async () => { throw new Error('BUSY') } }).fleet.updateAgent('m1', 'a1', 'codex', 'gpt-6-sol', 'high')).rejects.toThrow('BUSY')
   })
 
   it('forwards a question answer keyed by the question keys', async () => {

@@ -3,6 +3,7 @@ import { basename, isAbsolute } from 'node:path'
 import { storedLaunchModel } from '../../lib/launchModel.js'
 import { CLAUDE_EFFORTS } from '../claude/launch.js'
 import { CODEX_EFFORTS } from '../codex/launch.js'
+import { RUNTIME_EFFORTS } from '../kit/runtime.js'
 import { record } from './protocol.js'
 import { repairPath } from './resumeRepairProtocol.js'
 
@@ -20,13 +21,15 @@ export const RESTART_REPLY_BYTES = 1024
 /** The conversation's own file, the version of the engine that wrote it, and whether its launch names a model setting no
  *  reply records (launchMode). A reader is handed with it its deadline, a performance.now() time: the monotonic clock, which
  *  a change of the wall clock does not move. */
-export interface RestartAsk { sessionId: string; transcriptPath: string; cliVersion: string | null; launchMode: boolean }
+export interface RestartAsk { sessionId: string; transcriptPath: string; cliVersion: string | null; launchMode: boolean
+  /** A level chosen at [at] (ms) that no record says, kept on the agent's row: what the file says of later wins (#6412). */
+  kept?: { effort: string; at: number } }
 /** Finished launch words for the restart, and which rule found them, for its log line: never content. An answer wins
  *  whole: the restart drops the launch's own model and effort words, also when [args] holds no effort, as for a Claude
  *  Code `/effort auto` with no reply since (rule `auto`, which runs the model's default). But [keepModel]: the last reply
  *  ran a model of no Claude Code shape, a proxy's own id, which Claude Code would resume on, so the launch's own model
  *  stays unless [args] names one. Null is no answer: the launch stays as built. */
-export interface RestartAnswer { args: string[]; rule: 'command' | 'auto' | 'replies' | 'thread'; keepModel?: true }
+export interface RestartAnswer { args: string[]; rule: 'command' | 'auto' | 'replies' | 'thread' | 'kept'; keepModel?: true }
 /** How far back from the end a restart read walks the conversation's file, on both engines. A file over the bound is
  *  decided by its newest part rather than passing nothing (leader, #6038: 64 MiB). So a Claude Code `/effort` record, or
  *  an ultracode set, further back than 64 MiB is not seen, and the level comes from the replies rule. Claude Code's walk
@@ -36,7 +39,7 @@ export const READ_BYTES = 64 * 1024 * 1024
  *  tool result holds nothing a restart read needs. So a walk holds at most about 2 MiB. */
 export const RECORD_BYTES = 1024 * 1024
 
-const RULES: readonly unknown[] = ['command', 'auto', 'replies', 'thread'] satisfies Array<RestartAnswer['rule']>
+const RULES: readonly unknown[] = ['command', 'auto', 'replies', 'thread', 'kept'] satisfies Array<RestartAnswer['rule']>
 const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,6}$/
 /** An engine's version may carry a suffix (`0.181.0-alpha.2`, kit/runtime.ts parseVersion): the ask sends its leading
  *  x.y.z, which the worker's VERSION takes, or null. */
@@ -90,11 +93,12 @@ export const restartWait = (waitMs: unknown): number =>
 /** The worker's check of the core's ask, before it reads: the session's own file, by an absolute, bounded path. */
 export function restartAsk(engine: string, v: unknown): v is RestartAsk {
   const words = ENGINES.get(engine)
-  if (!words || !record(v) || Object.keys(v).length !== 4) return false
-  const { sessionId, transcriptPath, cliVersion, launchMode } = v
+  if (!words || !record(v) || Object.keys(v).length !== ('kept' in v ? 5 : 4)) return false
+  const { sessionId, transcriptPath, cliVersion, launchMode, kept } = v
   return typeof sessionId === 'string' && !!sessionId && sessionId.length <= 200 && !sessionId.includes('\0')
     && repairPath(transcriptPath) && isAbsolute(transcriptPath) && words.own(basename(transcriptPath), sessionId)
     && (cliVersion === null || (typeof cliVersion === 'string' && VERSION.test(cliVersion))) && typeof launchMode === 'boolean'
+    && (kept === undefined || (record(kept) && Object.keys(kept).length === 2 && RUNTIME_EFFORTS.has(kept.effort as string) && Number.isSafeInteger(kept.at)))
 }
 
 /** The core's check of a worker's answer, whose words become argv (cli/AGENTS.md, Protect the core, rule 5): only pairs of

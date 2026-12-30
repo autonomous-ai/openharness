@@ -3777,6 +3777,16 @@ describe('the agents\' frames and the grid commands\' handshake', () => {
     await socket.stop()
   })
 
+  // #6412: a stopped agent's row said the model its row was started with, or none.
+  it('says of a stopped agent the model it last ran, and its row\'s own when nothing was kept', async () => {
+    const socket = relaySocket('token')
+    const agent = { agentId: 'a-kept', sessionId: 's-kept', engine: 'claude', cwd: '/tmp', runtimes: [], registeredAt: 1, active: false, model: 'sonnet' } as unknown as RegisteredSession
+    expect(await socket.toStoppedProject(agent)).toMatchObject({ selectedModel: 'sonnet' })
+    const shownModel = { selectedModel: 'runtime-v1:a-kept:claude:opus@high', modelId: 'claude-opus-5-6', modelEffort: 'high' }
+    expect(await socket.toStoppedProject({ ...agent, shownModel })).toMatchObject(shownModel)
+    await socket.stop()
+  })
+
   // #6170: a row says its last turn failed from the frames this socket sent, until the next turn.
   it('says on an agent\'s row that its last turn failed, from the end it sent, until its next turn', async () => {
     const socket = relaySocket('token')

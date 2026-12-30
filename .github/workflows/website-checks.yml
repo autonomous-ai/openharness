@@ -31,7 +31,7 @@ jobs:
       # no more. An action of our own can't hold these steps, since it would need the checkout first.
       - name: Check out
         id: checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         continue-on-error: true
         with: &head
@@ -56,10 +56,10 @@ jobs:
           fi
       - name: Check out again
         if: steps.checkout.outcome == 'failure'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         with: *head
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           # The major Dockerfile.k8s runs on (node:22-bookworm-slim), at the repo's usual pin.
           node-version: '22.23.2'

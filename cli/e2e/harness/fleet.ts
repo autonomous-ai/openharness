@@ -105,9 +105,9 @@ export async function writeE2ee(daemon: IsolatedDaemon, files: Record<string, un
 
 /** A daemon for one machine of the account, signed in to the fake backend and nothing else. */
 export async function signedInDaemon(backend: FakeBackend, spec: FakeMachine, env: DaemonOptions['env'] = {}, scriptPath?: string, trustPrompt?: boolean,
-  claudeVersion?: string): Promise<IsolatedDaemon> {
+  claudeVersion?: string, dataDir?: string): Promise<IsolatedDaemon> {
   const daemon = await IsolatedDaemon.create({ ...(scriptPath ? { scriptPath } : {}), ...(trustPrompt ? { trustPrompt } : {}), ...(claudeVersion ? { claudeVersion } : {}),
-    env: { ...remoteSettings(backend), ADAPTER_COMPUTER_ID: spec.computerId, ...env } })
+    ...(dataDir ? { dataDir } : {}), env: { ...remoteSettings(backend), ADAPTER_COMPUTER_ID: spec.computerId, ...env } })
   assertLocalOnly(daemon.env, backend)
   await signIn(daemon, spec)
   return daemon
@@ -125,8 +125,12 @@ export interface PhoneMachine {
 }
 
 /** One signed-in machine and a phone paired with it, on the fake backend: what a phone reaches the
- *  machine through, end to end encrypted and relayed. */
-export async function startPhoneMachine(options: { env?: DaemonOptions['env']; wifiDevice?: boolean; scriptPath?: string } = {}): Promise<PhoneMachine> {
+ *  machine through, end to end encrypted and relayed. [phoneKind]: the kind the phone's key was paired under (none, as a
+ *  phone paired by code; `viewer`, as the phone app pairs, which may keep files, gateway.ts `mayKeep`). [paired]: more
+ *  keys trusted beside it (another computer's). [dataDir]: the daemon's data folder, where its place matters.
+ *  [beforeStart]: what a test puts in the daemon's home and settings before it starts (a real engine and its config). */
+export async function startPhoneMachine(options: { env?: DaemonOptions['env']; wifiDevice?: boolean; scriptPath?: string; phoneKind?: 'viewer';
+  paired?: Record<string, unknown>[]; dataDir?: string; beforeStart?: (daemon: IsolatedDaemon, backend: FakeBackend) => Promise<void> } = {}): Promise<PhoneMachine> {
   const backend = await FakeBackend.start()
   const spec = { machineId: 'a1'.repeat(16), computerId: 'e2e-computer-0000-0000-00000000000a', name: 'machine-a', token: 'e2e-token-machine-a', identity: newIdentity() }
   backend.addMachine(spec)
@@ -136,14 +140,16 @@ export async function startPhoneMachine(options: { env?: DaemonOptions['env']; w
   backend.addUser(wifi.token)
   let daemon: IsolatedDaemon | null = null
   try {
-    daemon = await signedInDaemon(backend, spec, options.env, options.scriptPath)
+    daemon = await signedInDaemon(backend, spec, options.env, options.scriptPath, undefined, undefined, options.dataDir)
     await writeE2ee(daemon, {
       'identity.json': { priv: b64e(spec.identity.priv), pub: b64e(spec.identity.pub) },
       'paired.json': [
-        { identityPub: b64e(phone.identity.pub), label: 'phone', pairedAt: Date.now(), role: 'web' },
+        { identityPub: b64e(phone.identity.pub), label: 'phone', pairedAt: Date.now(), role: 'web', ...(options.phoneKind ? { kind: options.phoneKind } : {}) },
         ...(options.wifiDevice ? [{ identityPub: b64e(wifi.identity.pub), label: 'Wi-Fi device', pairedAt: Date.now(), role: 'device' }] : []),
+        ...(options.paired ?? []),
       ],
     })
+    await options.beforeStart?.(daemon, backend)
     await daemon.start()
     const started = daemon
     return {

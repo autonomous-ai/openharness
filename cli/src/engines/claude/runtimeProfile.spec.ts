@@ -63,6 +63,48 @@ describe('the models Claude Code\'s picker offers', () => {
   })
 })
 
+// #6412: only what the command itself wrote is a change. The records are Claude Code 2.1.358's, cut to what tells them apart.
+describe('the words of a change, in any other text', () => {
+  const EFFORT = 'Set effort level to max (this session only): Maximum capability'
+  const MODEL = 'Set model to `Sonnet 5.6` and saved as your default for new sessions'
+  const AUTO = 'Effort level set to auto'
+  const printed = (words: string) => `<local-command-stdout>${words}</local-command-stdout>`
+  const own = (words: string, more: object = {}) => ({ type: 'user', isSidechain: false, rowSource: 'local', version: '2.1.358',
+    message: { role: 'user', content: printed(words) }, ...more })
+  const prompt = (content: string) => ({ type: 'user', isSidechain: false, version: '2.1.358', promptSource: 'typed', turnOrigin: 'human',
+    origin: { kind: 'human' }, message: { role: 'user', content } })
+  const answer = (said: string) => ({ type: 'assistant', isSidechain: false, version: '2.1.358', effort: 'high',
+    message: { role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text: said }] } })
+  const result = (content: string) => ({ type: 'user', isSidechain: false, version: '2.1.358',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content }] } })
+  const ANSWERED = { version: '2.1.358', model: 'claude-opus-5-6', setModel: false, nextModel: null, effort: null, ran: 'high', ultra: null, prompt: false, aside: false, at: null }
+  const NOTHING = { version: '2.1.358', model: null, setModel: false, nextModel: null, effort: null, ran: null, ultra: null, prompt: false, aside: false, at: null }
+
+  it('count from the command itself', () => {
+    expect(runtime.decode(own(EFFORT))).toMatchObject({ effort: 'max', setModel: false })
+    expect(runtime.decode(own(MODEL))).toMatchObject({ setModel: true, nextModel: 'claude-sonnet-5-6', effort: null })
+    expect(runtime.decode(own(AUTO))).toMatchObject({ effort: 'auto' })
+    // Claude Code before it wrote them as prompts of its own.
+    expect(runtime.decode({ type: 'system', subtype: 'local_command', content: printed(EFFORT) })).toMatchObject({ effort: 'max' })
+    // Its other lines there can hold what a hook or a server said.
+    for (const subtype of ['informational', undefined]) expect(runtime.decode({ type: 'system', subtype, content: printed(EFFORT) })).toBeNull()
+  })
+
+  it.each([['an effort', EFFORT], ['a model', MODEL], ['auto', AUTO], ['an effort as its record holds it', printed(EFFORT)],
+    ['a model as its record holds it', printed(MODEL)]])('change nothing in a prompt, an answer, a tool\'s result or a subagent\'s record: %s', (_, words) => {
+    expect(runtime.decode(prompt(words)), 'a prompt').toEqual({ ...NOTHING, prompt: true })
+    expect(runtime.decode(prompt(`Why does it say\n${words}\nhere?`)), 'inside a prompt').toEqual({ ...NOTHING, prompt: true })
+    expect(runtime.decode(answer(words)), 'an answer').toEqual(ANSWERED)
+    expect(runtime.decode(result(words)), 'a result').toEqual(NOTHING)
+    expect(runtime.decode({ ...result(words), toolUseResult: words, content: words }), 'a result kept twice').toEqual(NOTHING)
+    if (!words.startsWith('<')) expect(runtime.decode(own(words, { isSidechain: true })), 'a subagent\'s').toEqual(NOTHING)
+  })
+
+  it('change nothing later in what another command printed', () => {
+    for (const words of [EFFORT, MODEL, AUTO]) expect(runtime.decode(own(`Copied:\n${words}`)), words).toEqual(NOTHING)
+  })
+})
+
 describe('the model a /model reply names', () => {
   // Claude Code 2.1.357's own lines (the #6038 kit, on the stubs): it quotes the model's name in backticks.
   const reply = (stdout: string) => ({ type: 'user', isSidechain: false,

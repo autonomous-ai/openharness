@@ -107,7 +107,7 @@ jobs:
       # no more. An action of our own can't hold these steps, since it would need the checkout first.
       - name: Check out
         id: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         continue-on-error: true
         with: &plan-tree
@@ -144,7 +144,7 @@ jobs:
           fi
       - name: Check out again
         if: steps.checkout.outcome == 'failure'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         with: *plan-tree
       - name: Validate the integration workflows
@@ -181,7 +181,7 @@ jobs:
           CI_E2E_FILES: ${{ inputs.e2e_files }}
           GH_TOKEN: ${{ github.token }}
         run: python3 -I scripts/ci-plan.py --scope "$CI_SCOPE" --e2e-files="$CI_E2E_FILES" --output "$RUNNER_TEMP/ci-plan.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ci-plan
           path: ${{ runner.temp }}/ci-plan.json
@@ -211,7 +211,7 @@ jobs:
       # this workflow's own, never imported or run; only a bounded tuple of literal in-repo paths passes.
       - name: Check out
         id: declared-checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         continue-on-error: true
         with: &declared-tree
@@ -228,7 +228,7 @@ jobs:
         run: *end-cut
       - name: Check out again
         if: steps.declared-checkout.outcome == 'failure'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         with: *declared-tree
       - name: Read the head's declared process inputs
@@ -277,7 +277,7 @@ jobs:
           rm -rf .ci-declared
       - name: Check out
         id: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         continue-on-error: true
         with: &process-tree
@@ -287,13 +287,13 @@ jobs:
       - *checkout-cut
       - name: Check out again
         if: steps.checkout.outcome == 'failure'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         with: *process-tree
       - name: Verify declared source checkout
         run: python3 -I scripts/ci-source-inputs.py process
       # The plan job's record: its paths have no bound, and a step's env Linux limits to 128 KiB a string.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ci-plan
           path: ${{ runner.temp }}/ci-plan
@@ -316,7 +316,7 @@ jobs:
         run: python3 -I scripts/tests/run_tests.py discover -s scripts/tests -p 'test_*.py' -v
       - name: Record source inputs for CI evidence reuse
         run: python3 -I scripts/ci-source-inputs.py process --record "$RUNNER_TEMP/ci-source-inputs.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ci-source-inputs
           path: ${{ runner.temp }}/ci-source-inputs.json
@@ -344,7 +344,7 @@ jobs:
     steps:
       - name: Check out
         id: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         continue-on-error: true
         with: &desktop-tree
@@ -376,7 +376,7 @@ jobs:
       - *checkout-cut
       - name: Check out again
         if: steps.checkout.outcome == 'failure'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         with: *desktop-tree
       - name: Verify declared source checkout
@@ -405,7 +405,7 @@ jobs:
         run: python3 -I scripts/test-desktop.py --shard "$DESKTOP_SHARD/6" --workers 4 --timeout 600
       # After the tests, so a format failure hides no test result.
       # The plan job's record of the PR's changed paths: this checkout has no history to diff.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: matrix.shard == 1
         with:
           name: ci-plan
@@ -417,7 +417,7 @@ jobs:
         run: python3 -I scripts/check-dart-format.py desktop
       - name: Preserve complete test logs and receipts
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-shard-${{ matrix.os }}-${{ matrix.shard }}
           path: .harness/validation/
@@ -443,7 +443,7 @@ jobs:
       - &checkout
         name: Check out
         id: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         continue-on-error: true
         with: &checkout-of
@@ -452,10 +452,10 @@ jobs:
       - &checkout-again
         name: Check out again
         if: steps.checkout.outcome == 'failure'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         with: *checkout-of
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
           cache: npm
@@ -487,7 +487,7 @@ jobs:
       - *checkout
       - *checkout-cut
       - *checkout-again
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
           cache: npm
@@ -522,7 +522,7 @@ jobs:
       - &sdk
         name: Check out
         id: sdk
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         continue-on-error: true
         with: &sdk-of
@@ -542,7 +542,7 @@ jobs:
       - &sdk-again
         name: Check out again
         if: steps.sdk.outcome == 'failure'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         with: *sdk-of
       - name: Prepare the SDK's pinned cJSON source
@@ -554,7 +554,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/firmware-bin"
           ln -s "$(command -v clang-18)" "$RUNNER_TEMP/firmware-bin/cc"
           echo "$RUNNER_TEMP/firmware-bin" >> "$GITHUB_PATH"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
           cache: npm
@@ -569,7 +569,7 @@ jobs:
         run: npx vitest run --config vitest.ci.config.ts --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/result-${{ matrix.shard }}.json"
       - name: Preserve inventory and test results
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cli-shard-${{ matrix.shard }}
           path: |
@@ -596,7 +596,9 @@ jobs:
       - *checkout
       - *checkout-cut
       - *checkout-again
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: tui
@@ -634,7 +636,7 @@ jobs:
       - *checkout
       - *checkout-cut
       - *checkout-again
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.23.2
           cache: npm
@@ -671,7 +673,7 @@ jobs:
       - *checkout
       - *checkout-cut
       - *checkout-again
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.23.2
           cache: npm
@@ -679,7 +681,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       # The tests download mongod 7.0.24 into $TMPDIR/harness-super-tab-mongodb-binaries (integration/plans.test-support.ts).
       # Restore only: backend-cache.yml saves it from main, where every PR can read it; a PR's own save would be its alone.
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: /tmp/harness-super-tab-mongodb-binaries
           key: super-tab-mongod-7.0.24-${{ runner.os }}-${{ runner.arch }}
@@ -691,7 +693,7 @@ jobs:
           --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/integration-$SHARD.json"
       - name: Preserve per-file results (durations refresh integration/ci-durations.json)
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: backend-integration-${{ matrix.shard }}
           path: ${{ runner.temp }}/integration-${{ matrix.shard }}.json
@@ -741,7 +743,7 @@ jobs:
       - *checkout
       - *checkout-cut
       - *checkout-again
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
           cache: npm
@@ -766,7 +768,7 @@ jobs:
       - *checkout-again
       - name: Check out
         id: sdk
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         continue-on-error: true
         with: &firmware-sdk
@@ -779,7 +781,7 @@ jobs:
       - *sdk-cut
       - name: Check out again
         if: steps.sdk.outcome == 'failure'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         with: *firmware-sdk
       - name: Prepare the SDK's pinned cJSON source
@@ -1078,7 +1080,7 @@ jobs:
           version="$(sed -n "s/^  FLUTTER_VERSION: '\([^']*\)'.*/\1/p" .github/workflows/release-desktop.yml)"
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           flutter-version: ${{ steps.toolchain.outputs.version }}
           channel: stable
@@ -1105,7 +1107,7 @@ jobs:
         working-directory: mobile
       # After the tests, so a format failure hides no test result.
       # The plan job's record of the PR's changed paths: this checkout has no history to diff.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: matrix.shard == 1
         with:
           name: ci-plan
@@ -1128,7 +1130,7 @@ jobs:
       - *checkout
       - *checkout-cut
       - *checkout-again
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
           cache: npm
@@ -1156,7 +1158,7 @@ jobs:
       - *checkout
       - *checkout-cut
       - *checkout-again
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
       - run: python3 -m unittest store/tools/test_runtimes.py
@@ -1182,7 +1184,9 @@ jobs:
       - *checkout
       - *checkout-cut
       - *checkout-again
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: |
@@ -1197,7 +1201,7 @@ jobs:
           cargo build --locked --manifest-path pty/Cargo.toml
           cargo test --locked --manifest-path pty/Cargo.toml
           cargo test --locked --manifest-path installer/Cargo.toml
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
           cache: npm
@@ -1245,7 +1249,7 @@ jobs:
           sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh libwebkit2gtk-4.1-dev
           libayatana-appindicator3-dev librsvg2-dev libxdo-dev xvfb openbox xdotool xterm
       - if: runner.os == 'Linux'
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
           cache: npm
@@ -1260,7 +1264,9 @@ jobs:
           npx vitest run
           npm run build
       - if: runner.os == 'Linux'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
       - if: runner.os == 'Linux'
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
@@ -1294,7 +1300,9 @@ jobs:
       # Windows runs the lib's rules (the Windows children, front source, login item and paths). The release scripts,
       # the UI and the live X11 source are the same everywhere or Linux's, so they run on the Linux leg only.
       - if: runner.os == 'Windows'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
       - if: runner.os == 'Windows'
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
@@ -1393,7 +1401,7 @@ jobs:
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/result-$SHARD.json" "${files[@]}"
       - name: Preserve inventory and test results
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-e2e-shard-${{ matrix.shard }}
           path: |
@@ -1404,7 +1412,7 @@ jobs:
           retention-days: 7
       - name: Preserve the failing tests' daemon logs
         if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-e2e-daemon-logs-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-daemon-logs/
@@ -1423,7 +1431,7 @@ jobs:
     steps:
       - name: Check out
         id: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         continue-on-error: true
         with: &summary-tree
@@ -1433,10 +1441,10 @@ jobs:
       - *checkout-cut
       - name: Check out again
         if: steps.checkout.outcome == 'failure'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         with: *summary-tree
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: linux-e2e-shard-*
           path: ${{ runner.temp }}/linux-e2e-shards
@@ -1455,7 +1463,7 @@ jobs:
           if [[ "$E2E_FULL" != true ]]; then args+=(--selected "$E2E_FILES"); fi
           if [[ -n "$E2E_MUST_PASS" ]]; then args+=(--must-pass "$E2E_MUST_PASS"); fi
           python3 -I scripts/verify-cli-test-shards.py "$RUNNER_TEMP/linux-e2e-shards" "${args[@]}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-e2e-summary
           path: ${{ runner.temp }}/linux-e2e-summary.json
@@ -1505,7 +1513,7 @@ jobs:
         env:
           BUNDLE: ${{ matrix.bundle }}
         run: cargo tauri build --ci --debug --bundles "$BUNDLE" -- --locked
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: device-app-${{ matrix.bundle }}-${{ matrix.arch }}
           path: device-app/src-tauri/target/debug/bundle/${{ matrix.bundle }}/${{ matrix.bundle == 'nsis' && '*-setup.exe' || '*.AppImage' }}
@@ -1541,7 +1549,7 @@ jobs:
           sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh libwebkit2gtk-4.1-dev
           libayatana-appindicator3-dev librsvg2-dev libxdo-dev file xvfb openbox xdotool x11-utils xterm sway foot
           dbus-x11 python3-dbus python3-gi libfuse2
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: device-app-appimage-${{ matrix.arch }}
           path: ${{ runner.temp }}/device-app
@@ -1574,7 +1582,7 @@ jobs:
       - *checkout
       - *checkout-cut
       - *checkout-again
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: device-app-nsis-${{ matrix.arch }}
           path: ${{ runner.temp }}/device-app
@@ -1589,7 +1597,7 @@ jobs:
           pwsh -NoProfile -File device-app/scripts/e2e/windows.ps1 -Installer $setup[0].FullName -Out "$env:RUNNER_TEMP\device-app-e2e"
       # The app's log and the fake CLI's files of each part, for a failure.
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: device-app-windows-e2e-${{ matrix.arch }}
           path: ${{ runner.temp }}/device-app-e2e
@@ -1648,7 +1656,7 @@ jobs:
           -Out "$env:RUNNER_TEMP\device-app-update"
       # The app's log and the requests served, for a failure.
       - if: failure() && runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: device-app-update-${{ matrix.runner }}
           path: ${{ runner.temp }}/device-app-update
@@ -1689,7 +1697,7 @@ jobs:
           sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh clang cmake ninja-build
           pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev liblzma-dev libstdc++-12-dev libayatana-appindicator3-dev
           librsvg2-dev libxdo-dev file xvfb xauth dbus-x11 libfuse2
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: device-app-${{ matrix.bundle }}-${{ matrix.arch }}
           path: device-app-package
@@ -1786,7 +1794,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/device-app-log"
           if [[ -d "$logs" ]]; then cp -R "$logs/." "$RUNNER_TEMP/device-app-log/"; fi
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: device-app-desktop-${{ matrix.runner }}
           path: ${{ runner.temp }}/device-app-log
@@ -1823,7 +1831,7 @@ jobs:
       - run: >-
           sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh xvfb xauth dbus-x11 libegl1
           libgles2 libgbm1 libharfbuzz0b libfribidi0 libwayland-client0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: device-app-appimage-x64
           path: ${{ runner.temp }}/device-app
@@ -1878,7 +1886,7 @@ jobs:
     steps:
       - name: Check out
         id: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         continue-on-error: true
         with: &required-tree
@@ -1892,11 +1900,11 @@ jobs:
       - *checkout-cut
       - name: Check out again
         if: steps.checkout.outcome == 'failure'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         with: *required-tree
       # The plan job's record: its paths have no bound, and a step's env Linux limits to 128 KiB a string.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ci-plan
           path: ${{ runner.temp }}/ci-plan
@@ -1905,7 +1913,7 @@ jobs:
           CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json
           CI_NEEDS: ${{ toJSON(needs) }}
         run: python3 -I scripts/ci-plan.py --verify --output "$RUNNER_TEMP/ci-required.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ci-required
           path: ${{ runner.temp }}/ci-required.json

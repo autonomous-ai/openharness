@@ -41,6 +41,7 @@ const ULTRATHINK = EFFORT.find((r) => r.attachment?.type === 'ultrathink_effort'
 const SKILL = EFFORT.filter((r) => r.promptId && r.promptId === EFFORT.find((s) => textOf(s).startsWith('<command-message>lowskill'))?.promptId
   && r.type === 'user')
 const EXIT = EFFORT.find((r) => r.attachment?.type === 'ultra_effort_exit')!
+const ENTER = EFFORT.find((r) => r.attachment?.type === 'ultra_effort_enter')!
 const MAX_TRIPLE = (() => {
   const output = EFFORT.findIndex((r) => textOf(r).startsWith('<local-command-stdout>Set effort level to max'))
   return EFFORT.slice(output - 2, output + 1)
@@ -87,6 +88,7 @@ const askOf = (content: Rec[] | string, cliVersion: string | null = '2.1.357', l
   ({ sessionId: SID, transcriptPath: fileOf(content), cliVersion, launchMode })
 const read = (content: Rec[] | string, cliVersion: string | null = '2.1.357') =>
   claudeRestartArgs(askOf(content, cliVersion), performance.now() + 10_000)
+const readKept = (content: Rec[], kept: { effort: string; at: number }) => claudeRestartArgs({ ...askOf(content), kept }, performance.now() + 10_000)
 /** The read of a restart whose launch names a model setting no reply records (`opusplan`, worker/restartProtocol.ts). */
 const readOnMode = (content: Rec[] | string) => claudeRestartArgs(askOf(content, '2.1.357', true), performance.now() + 10_000)
 
@@ -121,23 +123,86 @@ const pickedAs = (name: string): Rec[] => edited(through(S1, 'Set model to `Sonn
 })
 
 describe('what a Claude Code conversation runs now, as its restart\'s launch words (#6038)', () => {
-  it('the newest /effort record wins over later replies', async () => {
+  it('the newest /effort record wins over the replies before it', async () => {
     // t0 ran at medium, then `/effort xhigh`.
     expect(await read(through(EFFORT, 'Set effort level to xhigh'))).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
   })
 
-  it('a record older than the replies still wins: replies at high after /effort xhigh pass xhigh', async () => {
-    const after = S1.findIndex((r) => textOf(r).includes('Set effort level to xhigh'))
-    const high = edited(S1, (r) => r.type === 'assistant' && S1.findIndex((s) => s.uuid === r.uuid) > after, (r) => { r.effort = 'high' })
-    expect(await read(high)).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
-    // Past 5 replies the walk reads only commands' lines: an older record still wins, and ultracode's end still counts.
+  // #6412: Claude Code 2.1.358 writes no record of an `/effort` made while it works; only the next turn's replies say it.
+  it('a turn begun after the record wins over it: a level changed in a turn is in no record', async () => {
+    const xhigh = through(EFFORT, 'Set effort level to xhigh')
+    expect(await read(linked(xhigh, turn('xhigh'), turn('low')))).toEqual({ args: ['--effort', 'low'], rule: 'replies' })
+    // The first turn at the new level is enough, however many ran at the old one, with a record or none.
     const six = (level: string) => Array.from({ length: 6 }, () => turn(level))
-    expect(await read(linked(through(EFFORT, 'Set effort level to xhigh'), ...six('high')))).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
-    expect(await read(linked(through(EFFORT, 'Ultracode on'), [{ ...EXIT, uuid: fresh() }], ...six('low'))))
-      .toEqual({ args: ['--effort', 'max'], rule: 'command' })
-    expect(await read(linked(through(AUTO, 'Effort level set to auto'), ...six('high'), turn('low')))).toEqual({ args: ['--effort', 'high'], rule: 'auto' })
-    // The kit's whole run: `/effort max`, then a restart with no flag, whose replies ran at the home's levels.
-    expect(await read(EFFORT)).toEqual({ args: ['--effort', 'max'], rule: 'command' })
+    expect(await read(linked(xhigh, ...six('xhigh'), turn('low')))).toEqual({ args: ['--effort', 'low'], rule: 'replies' })
+    expect(await read(linked(...six('high'), turn('low')))).toEqual({ args: ['--effort', 'low'], rule: 'replies' })
+    expect(await read(linked(through(PICKER, 'with `high` effort'), turn('low')))).toEqual({ args: ['--effort', 'low'], rule: 'replies' })
+    expect(await read(linked(through(AUTO, 'Effort level set to auto'), ...six('high'), turn('low')))).toEqual({ args: ['--effort', 'low'], rule: 'auto' })
+    expect(await read(linked(through(EFFORT, 'Ultracode on'), [{ ...EXIT, uuid: fresh() }], ...six('max'), turn('low'))))
+      .toEqual({ args: ['--effort', 'low'], rule: 'replies' })
+    // Past a turn the walk reads only commands' lines: a record newer than every turn still wins.
+    expect(await read(linked(...six('low'), xhigh))).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+  })
+
+  // #6412: the row alone knows a level chosen in a turn until the next one begins.
+  it('a level chosen in the newest turn wins over all before it, and gives way to a turn or a record of later', async () => {
+    const at = Date.parse('2026-12-29T04:00:00Z')
+    const dated = (records: Rec[], from: number): Rec[] => records.map((r, i) => ({ ...r, timestamp: new Date(from + i * 10).toISOString() }))
+    const before = dated(linked(through(EFFORT, 'Set effort level to xhigh'), turn('xhigh')), at - 60_000)
+    const kept = { effort: 'low', at }
+    const low = { args: ['--effort', 'low'], rule: 'kept' }
+    expect(await readKept(before, kept)).toEqual(low)
+    // Its turn went on answering at its own level; an ultrathink's or a skill's turn after says nothing.
+    const [prompt, answer] = turn('xhigh')
+    expect(await readKept([...before, ...dated([prompt!], at - 100), ...dated([answer!], at + 100)], kept)).toEqual(low)
+    expect(await readKept([...before, ...dated(turn('max', { ultrathink: true }), at + 100)], kept)).toEqual(low)
+    expect(await readKept([...before, ...dated(turn('medium'), at + 100)], kept)).toEqual({ args: ['--effort', 'medium'], rule: 'replies' })
+    expect(await readKept([...before, ...dated(linked(again(MAX_TRIPLE)), at + 100)], kept)).toEqual({ args: ['--effort', 'max'], rule: 'command' })
+    expect(await readKept(before, { effort: 'auto', at })).toEqual({ args: [], rule: 'auto' })
+    expect(await readKept(before, { effort: 'ultracode', at })).toEqual({ args: ['--effort', 'ultracode'], rule: 'kept' })
+    expect(await readKept(before, { effort: 'minimal', at })).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+  })
+
+  // A turn that compacts by itself writes its summary as a `user` record: nobody's prompt.
+  it('a compact in a turn begins none: neither the level chosen in it nor a record before it is lost', async () => {
+    const at = Date.parse('2026-12-29T04:00:00Z')
+    const summary = () => ({ ...PROMPT, uuid: fresh(), isCompactSummary: true, isVisibleInTranscriptOnly: true, message: { role: 'user', content: 'Made-up summary.' } })
+    const dated = (records: Rec[], from: number): Rec[] => records.map((r, i) => ({ ...r, timestamp: new Date(from + i * 10).toISOString() }))
+    const [prompt, answer] = turn('xhigh'), [, more] = turn('xhigh')
+    const compacted = [...dated([prompt!, answer!], at - 1_000), ...dated([summary(), more!], at + 100)]
+    expect(await readKept(compacted, { effort: 'low', at })).toEqual({ args: ['--effort', 'low'], rule: 'kept' })
+    const [asked, mark, thought] = turn('max', { ultrathink: true }), [, on] = turn('max')
+    expect(await read(linked(through(EFFORT, 'Set effort level to xhigh'), [asked!, mark!, thought!, summary(), on!])))
+      .toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+  })
+
+  it('a kept level stands past later turns at that level, over an older record', async () => {
+    const at = Date.parse('2026-12-29T04:00:00Z')
+    const dated = (records: Rec[], from: number): Rec[] => records.map((r, i) => ({ ...r, timestamp: new Date(from + i * 10).toISOString() }))
+    const before = dated(linked(through(EFFORT, 'Ultracode on'), turn('high')), at - 60_000)
+    expect(await readKept([...before, ...dated(turn('low'), at + 100)], { effort: 'low', at })).toEqual({ args: ['--effort', 'low'], rule: 'kept' })
+  })
+
+  it('on a mode\'s launch, a kept level leaves the model picked before it', async () => {
+    const at = Date.parse('2026-12-29T04:00:00Z')
+    const old = [...through(S1, 'Set model to `Sonnet 5.6`'), ...turn('high')].map(r => ({ ...r, timestamp: new Date(at - 60_000).toISOString() }))
+    const plain = (await readOnMode(old))!
+    expect(plain.args).toContain('--model')
+    const kept = await claudeRestartArgs({ ...askOf(old, '2.1.357', true), kept: { effort: 'low', at } }, performance.now() + 10_000)
+    expect(kept).toEqual({ args: ['--effort', 'low', ...plain.args.slice(plain.args.indexOf('--model'))], rule: 'kept' })
+  })
+
+  it('an ultracode begun in a turn is known by the next one\'s mark, until its end', async () => {
+    const enter = { ...ENTER, uuid: fresh() }, [prompt, answer] = turn('high')
+    expect(await read(linked(turn('high'), [prompt!, enter, answer!], turn('high')))).toEqual({ args: ['--effort', 'ultracode'], rule: 'command' })
+    expect(await read(linked([prompt!, enter, answer!], [{ ...EXIT, uuid: fresh() }], turn('high')))).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
+  })
+
+  it('an ultrathink\'s and a typed skill\'s turn after the record say nothing of the session\'s own level', async () => {
+    const xhigh = through(EFFORT, 'Set effort level to xhigh')
+    expect(await read(linked(xhigh, turn('max', { ultrathink: true }), turn('low', { skill: true })))).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+    // Ultracode's replies name the level it runs over, never ultracode.
+    expect(await read(linked(through(EFFORT, 'Ultracode on'), turn('max'), turn('max')))).toEqual({ args: ['--effort', 'ultracode'], rule: 'command' })
   })
 
   it('max and the picker\'s "with X effort" count as records', async () => {
@@ -174,10 +239,10 @@ describe('what a Claude Code conversation runs now, as its restart\'s launch wor
   it('an ultracode ended by ultra_effort_exit passes max', async () => {
     const ended = linked(through(EFFORT, 'Ultracode on'), [{ ...EXIT, uuid: fresh() }])
     expect(await read(ended)).toEqual({ args: ['--effort', 'max'], rule: 'command' })
-    expect(await read(linked(ended, turn('low')))).toEqual({ args: ['--effort', 'max'], rule: 'command' })
+    expect(await read(linked(ended, turn('low')))).toEqual({ args: ['--effort', 'low'], rule: 'replies' })
   })
 
-  it('auto with replies since: their most common level; with none: an answer with no --effort, not null', async () => {
+  it('auto with replies since: the newest turn\'s level; with none: an answer with no --effort, not null', async () => {
     expect(await read(AUTO)).toEqual({ args: ['--effort', 'medium'], rule: 'auto' })
     expect(await read(linked(AUTO, turn('high'), turn('low'), turn('high')))).toEqual({ args: ['--effort', 'high'], rule: 'auto' })
     // The xhigh reply before it is not looked for: auto removed that level. The file decided the model's default, so the
@@ -272,21 +337,17 @@ describe('what a Claude Code conversation runs now, as its restart\'s launch wor
     const late = linked(through(S1, 'Set model to `Sonnet 5.6`'), ...Array.from({ length: 6 }, () => turn('high')), MAX_TRIPLE)
     expect(await readOnMode(late)).toEqual({ args: ['--effort', 'max', '--model', 'sonnet'], rule: 'command' })
     expect(parse.mock.calls.filter(([text]) => String(text).includes('"type":"assistant"'))).toEqual([])
-    // Past 5 replies, with the pick and its /effort record before them.
+    // Past 6 turns at another level, with the pick and its /effort record before them.
     expect(await readOnMode(linked(through(S1, 'Set model to `Sonnet 5.6`'), ...Array.from({ length: 6 }, () => turn('low')))))
-      .toEqual({ args: ['--effort', 'xhigh', '--model', 'sonnet'], rule: 'command' })
+      .toEqual({ args: ['--effort', 'low', '--model', 'sonnet'], rule: 'replies' })
     // No pick at all: no --model, so the launch's own word stays.
     expect(await readOnMode(linked(turn('high'), turn('high')))).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
   })
 
-  it('with no effort record, most of the last 5 replies, leaving out an ultrathink and a skill turn, a tie to the newer', async () => {
+  it('with no effort record, the newest turn\'s level, leaving out an ultrathink and a skill turn', async () => {
     expect(await read(S2)).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
-    // The newest 5: high, medium, medium, low, low. Six would make it low.
-    expect(await read(linked(turn('low'), turn('low'), turn('low'), turn('medium'), turn('medium'), turn('high'))))
-      .toEqual({ args: ['--effort', 'medium'], rule: 'replies' })
     expect(await read(linked(turn('high'), turn('max'), turn('high'), turn('max')))).toEqual({ args: ['--effort', 'max'], rule: 'replies' })
-    expect(await read(linked(turn('medium'), turn('medium'), turn('xhigh', { ultrathink: true }), turn('xhigh', { ultrathink: true }),
-      turn('max', { skill: true }), turn('max', { skill: true }), turn('max', { skill: true }), turn('high'))))
+    expect(await read(linked(turn('high'), turn('medium'), turn('xhigh', { ultrathink: true }), turn('max', { skill: true }), turn('max', { skill: true }))))
       .toEqual({ args: ['--effort', 'medium'], rule: 'replies' })
   })
 
@@ -297,11 +358,12 @@ describe('what a Claude Code conversation runs now, as its restart\'s launch wor
       const meta = SKILL.find((r) => r.isMeta === true)!
       return [prompt, { ...structuredClone(meta), uuid: fresh(), promptId: prompt.promptId }, ...replies]
     }
-    expect(await read(linked(turn('high'), ...Array.from({ length: 5 }, () => midSkill('xhigh'))))).toEqual({ args: ['--effort', 'xhigh'], rule: 'replies' })
+    expect(await read(linked(turn('high'), midSkill('xhigh')))).toEqual({ args: ['--effort', 'xhigh'], rule: 'replies' })
   })
 
-  it('a reply\'s records count once', async () => {
-    expect(await read(linked(turn('high'), turn('high'), turn('max', { records: 3 })))).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
+  it('a turn runs at the level it began at: a skill of another level called in it changes only the replies after', async () => {
+    const [prompt, first] = turn('high'), later = turn('max', { records: 3 }).slice(1)
+    expect(await read(linked(turn('medium'), [prompt, first, ...later]))).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
   })
 
   it('no record and no reply: null', async () => {
@@ -380,16 +442,16 @@ describe('what a Claude Code conversation runs now, as its restart\'s launch wor
     const [caveat, command, output] = again(MAX_TRIPLE)
     output.parentUuid = command.uuid
     let walked: { end: number; max?: number } | undefined
-    /** The newest reply ran at low; the `/effort max` is [back] bytes from the end. */
+    /** The newest turn is an ultrathink's, which says no level; the `/effort max` is [back] bytes from the end. */
     const walkWith = (back: number): typeof scanRecordsBackward => async (_path, end, visit, max) => {
       walked = { end, max }
-      const records: Array<[Rec, number]> = [[REPLY, size - 100], [PROMPT, size - 200], [output, size - back],
+      const records: Array<[Rec, number]> = [[REPLY, size - 100], [ULTRATHINK, size - 150], [PROMPT, size - 200], [output, size - back],
         [command, size - back - 10], [caveat, size - back - 20]]
       for (const [r, offset] of records) if (visit(line({ ...r, effort: r === REPLY ? 'low' : r.effort }), offset)) return true
       return true
     }
     expect(await claudeRestartArgs(ask, performance.now() + 10_000, walkWith(64 * MiB - 100))).toEqual({ args: ['--effort', 'max'], rule: 'command' })
-    expect(await claudeRestartArgs(ask, performance.now() + 10_000, walkWith(64 * MiB + 10))).toEqual({ args: ['--effort', 'low'], rule: 'replies' })
+    expect(await claudeRestartArgs(ask, performance.now() + 10_000, walkWith(64 * MiB + 10))).toBeNull()
     expect(walked).toEqual({ end: size, max: RECORD_BYTES })
   })
 
@@ -436,7 +498,7 @@ describe('what a Claude Code conversation runs now, as its restart\'s launch wor
 
   it('never parses an api-request-blob line', async () => {
     const parse = vi.spyOn(JSON, 'parse')
-    expect(await read(EFFORT)).toEqual({ args: ['--effort', 'max'], rule: 'command' })
+    expect(await read(EFFORT)).toEqual({ args: ['--effort', 'medium'], rule: 'replies' })
     const parsed = parse.mock.calls.map(([text]) => String(text))
     expect(parsed.length).toBeGreaterThan(0)
     expect(parsed.filter((text) => text.startsWith('{"type":"api-request'))).toEqual([])

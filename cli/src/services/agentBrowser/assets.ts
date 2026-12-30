@@ -18,6 +18,7 @@ declare const __BROWSER_HUMAN_INPUT__: string
 declare const __BROWSER_CHALLENGE__: string
 declare const __BROWSER_PROXY_RELAY__: string
 declare const __BROWSER_DEVICE_INJECT__: string
+declare const __BROWSER_KEYMAP__: string
 
 /** The Containerfile installs exactly this version; the tool server uses only its public API. */
 export const PLAYWRIGHT_CORE_VERSION = '1.58.2'
@@ -41,6 +42,8 @@ export function browserContextFiles(): Record<string, string> {
     'challenge.mjs': asset(typeof __BROWSER_CHALLENGE__ === 'string' ? __BROWSER_CHALLENGE__ : undefined, 'challenge.mjs'),
     'proxy-relay.mjs': asset(typeof __BROWSER_PROXY_RELAY__ === 'string' ? __BROWSER_PROXY_RELAY__ : undefined, 'proxy-relay.mjs'),
     'device-inject.mjs': asset(typeof __BROWSER_DEVICE_INJECT__ === 'string' ? __BROWSER_DEVICE_INJECT__ : undefined, 'device-inject.mjs'),
+    // Its keymap.d.mts types it for the CLI's own import (rfbShaper.ts) and is not part of the image.
+    'keymap.mjs': asset(typeof __BROWSER_KEYMAP__ === 'string' ? __BROWSER_KEYMAP__ : undefined, 'keymap.mjs'),
   }
 }
 

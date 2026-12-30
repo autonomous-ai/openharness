@@ -134,6 +134,17 @@ it('offers as a next account no Codex account whose conversations are its own st
   expect((await labels.candidates('codex')).map(({ account }) => account.id)).toEqual(['id-codex', 'id-moved'])
 })
 
+it('an agent on a linked folder with its own history has no next account, and the engine is asked nothing (#6416)', async () => {
+  const mine = added('mine', { name: 'Mine', made: false })
+  const { its, labels, answer } = world({ accounts: [standard(), mine], rows: [agent('one', 'mine'), agent('two', null)] })
+  mkdirSync(join(home, 'mine', 'projects'), { recursive: true })
+  expect(await answer({ next: 'claude', agentId: 'one' })).toEqual({ labels: true, after: 'Mine', next: null, firstReset: null })
+  expect(its.asked).toEqual([])
+  // No switch goes there, and a new agent, with no conversation to take along, may start there.
+  const idsOf = async (forNew: boolean) => (await labels.candidates('claude', forNew)).map(({ account }) => account.id)
+  expect([await idsOf(false), await idsOf(true)]).toEqual([['id-default'], ['id-default', 'id-mine']])
+})
+
 describe('the list by label', () => {
   it('has each account with its state, both windows, and where new agents start, and asks nobody', async () => {
     const { its, answer } = world({

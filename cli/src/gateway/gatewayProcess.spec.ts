@@ -16,7 +16,7 @@ import { TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBin
 import type { CoreConnection, ServiceProcessOptions } from '../services/process.js'
 import { b64e, newIdentity } from '../lib/e2ee/core.js'
 import { runGatewayService } from './gatewayProcess.js'
-import { PasteDrops } from './pasteDropFiles.js'
+import { PasteDrops, type DropReservation } from './pasteDropFiles.js'
 import type { GatewayHost, StartedGateway } from './start.js'
 import { TabSessions } from './tabKey.js'
 
@@ -219,7 +219,7 @@ describe('the gateway\'s process, spoken to by the core', () => {
     const drops = first.port.keepFiles.mock.calls[0]?.[0]
     expect(drops).toBeInstanceOf(PasteDrops)
     expect(second.port.keepFiles).toHaveBeenCalledWith(drops)
-    const room = await drops!.reserve(1)
+    const room = await drops!.reserve(1) as DropReservation | null
     expect(room).not.toBeNull()
     room!.release()
     await w.service.stop()

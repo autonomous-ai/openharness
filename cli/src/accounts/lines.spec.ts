@@ -46,6 +46,11 @@ describe("a dial's words for an agent at its account's limit (#5661)", () => {
     expect(words({ show: 'refused', why: 'login_expired', to: undefined, computer: '' }).line).toBe('Sign in')
   })
 
+  it('refused as the conversation would not be there: that it keeps its own history, and no press to it (#6416)', () => {
+    expect(words({ show: 'refused', why: 'history_apart' })).toMatchObject({ line: 'Work keeps its own history · Still on Personal', opts: [{ key: 'wait', label: 'Not now' }] })
+    expect(words({ show: 'refused', why: 'history_apart', from: undefined, to: undefined }).line).toBe('The other account keeps its own history · Still on this account')
+  })
+
   it("says each time in the clock it is given, the dial's own computer's", () => {
     const east = { h24: true, offsetMin: () => 420 }
     expect(words({}, east, { resets: CHOICE.resetsAt })).toEqual({
@@ -82,7 +87,7 @@ describe('words too long for a dial', () => {
     ['the reset of the first', { show: 'none' }, / resets 3:45 pm$/],
     ['why it is still there', { show: 'refused', why: 'went_back' }, / did not start · Still on R.*$/],
     ['what the lab refused', { show: 'refused', why: 'lab_refused' }, /^Claude Code can't continue this conversation on Research/],
-    ['a history on another disk', { show: 'refused', why: 'history_apart' }, /^History on another disk · Still on R/],
+    ['a history of its own', { show: 'refused', why: 'history_apart' }, /^R.* keeps its own history · Still on R/],
   ])('cuts the names, never %s', (_, over, kept) => {
     const { line } = words({ from: LONG, to: LONG, ...over })
     expect(bytes(line)).toBeLessThanOrEqual(LINE_MAX)

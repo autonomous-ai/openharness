@@ -19,7 +19,7 @@ import { fingerprint as e2eeCoreFingerprint, b64d as e2eeCoreDecode } from './li
  * and the backend socket (events up / chat + RPCs down).
  */
 
-import { readFileSync, readdirSync, writeSync, mkdirSync, openSync, existsSync, statSync } from 'fs'
+import { appendFileSync, readFileSync, readdirSync, writeSync, mkdirSync, openSync, existsSync, statSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { spawn } from 'child_process'
@@ -1682,6 +1682,12 @@ async function repairManagedRuntimes(foreground: boolean): Promise<string | null
   return repaired
 }
 
+/** The daemon's environment is this start's, without the folder of the account this pane's agent runs on (#6416). */
+function leaveOutThisPanes(write: (line: string) => void): void {
+  const line = leaveOutPaneFolder(process.env, { pane: sendPane(process.env), owner: (pane) => paneOwner(pane), dataDir: env.ADAPTER_DATA_DIR })
+  if (line) write(`${ts()} ${line}`)
+}
+
 /** Daemonize (or run inline), with the saved SSO session when there is one — see startCommand. */
 async function launch(foreground: boolean, repair: boolean = false): Promise<void> {
   const session = readAuthSession()
@@ -1718,6 +1724,7 @@ async function launch(foreground: boolean, repair: boolean = false): Promise<voi
     // Beside a daemon that serves this data folder, leave at once and say so, as its core would have:
     // the master would start its services and a core only to see the core refused, and end with 0.
     await refuseServedDataFolder(localSocketPath(env.ADAPTER_DATA_DIR, env.PORT), 1_000, servedFolderDeps(env.ADAPTER_DATA_DIR, env.PORT))
+    leaveOutThisPanes(console.log)
     // This process becomes the daemon, so the shell's environment would be the daemon's and every child's: only the
     // allowlist stays, then HARNESS_ENV_FILE is read again, its variables having gone with the rest
     // (docs/plans/2026-11-17-daemon-minimal-env-design.md).
@@ -1729,6 +1736,7 @@ async function launch(foreground: boolean, repair: boolean = false): Promise<voi
   // itself (runForeground), so it has no update to hand over.
   if (foreground || SCRIPT_PATH.endsWith('.ts')) {
     // The same as the master's start above: the core runs in this process, a dev run's too (the design's decision 8).
+    leaveOutThisPanes(console.log)
     console.log(`${ts()} ${narrowOwnEnvironment()}`)
     if (!foreground) console.log('[cli] dev mode — running in the foreground (Ctrl-C to stop)')
     await runCoreInForeground(session, SCRIPT_PATH)
@@ -1780,6 +1788,8 @@ async function spawnDaemon(session: AuthSession | null, runtimeNode: string | nu
     }
     return reportStarted(session, started.pid, platform)
   }
+  // Into the log before the master opens it, on Windows too.
+  leaveOutThisPanes((line) => appendFileSync(LOG_FILE, `${line}\n`))
   // harnessd: a master that keeps the daemon's core running (harnessd/supervisor.ts). HARNESS_NO_MASTER=1
   // starts the core on its own, as before, for a machine where the master itself is in question.
   const entry = process.env.HARNESS_NO_MASTER === '1' ? '__run' : '__harnessd'
@@ -2642,7 +2652,7 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
     const { status, json: out } = await deviceCall('POST', '/api/devices/dismiss', target ? { pub: target.pub, confirm: true } : {})
     needsNewerDaemon(status)
     if (status !== 200) {
-      console.error(`\n  ✗ ${target?.machineId && out.error === 'WAITS_FOR_LINK' ? waitsForLink({ ...target, machineId: target.machineId }) : `Could not mark ${target ? 'it' : 'them'} as seen (is this machine signed in?).`}\n`)
+      console.error(`\n  ✗ ${target?.machineId && out.error === 'WAITS_FOR_LINK' ? waitsForLink({ ...target, machineId: target.machineId }) : target && out.error === 'NO_ROOM' ? `No room for “${target.label || '(no name)'}”. Remove a device you don't use, then try again.` : `Could not mark ${target ? 'it' : 'them'} as seen (is this machine signed in?).`}\n`)
       process.exit(1)
     }
     const name = target?.label || '(no name)'
@@ -2935,6 +2945,7 @@ async function status(): Promise<void> {
 
 import { orchestratorCommand } from './orchestrator/command.js'
 import { paneOwner, sendCommand, sendPane } from './messages/command.js'
+import { leaveOutPaneFolder } from './lib/startFolder.js'
 import { keysCommand } from './messages/keysCommand.js'
 import { ensureCommand } from './agentClient/ensure.js'
 import { ensureDaemonForProgram } from './lib/programDaemon.js'

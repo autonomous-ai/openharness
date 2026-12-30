@@ -33,8 +33,8 @@ device tauri-cli-windows, build-windows (x64, arm64) ──> sign-windows (x64 o
   does not depend on the CPU, so the x64 job signs the arm64 files too.
 - **`.github/actions/windows-signing`** does the work:
   1. List every `.exe` and `.dll` without a signature.
-  2. Sign in to Azure with the job's GitHub OIDC token (`azure/login@v3`). There is no client secret.
-  3. Sign with `azure/artifact-signing-action@v2`, using SHA-256 and an RFC 3161 timestamp from
+  2. Sign in to Azure with the job's GitHub OIDC token (`azure/login`). There is no client secret.
+  3. Sign with `azure/artifact-signing-action`, using SHA-256 and an RFC 3161 timestamp from
      `timestamp.acs.microsoft.com`. Artifact Signing certificates last about three days, so the timestamp is what
      keeps a signature valid after that.
   4. Verify every `.exe` and `.dll` with `Get-AuthenticodeSignature`. Each needs status Valid and a timestamp, and
@@ -165,8 +165,8 @@ The remaining steps wait for the organisation's permission grant:
    `make release-desktop ARGS="--prepare"` (or **Actions → Release desktop → Run workflow** with
    `prepare_only: true`). This builds, signs and verifies without publishing to users. Check that `sign-windows`
    lists each file, that its summary names AUTONOMOUS INC., and that `upload-windows` passes `check-windows-zip.py`.
-3. **CLI dry run.** Run **Actions → Release → Run workflow** with the `metadata-test.json` path. `pty-sign` signs, and
-   `windows-staging` publishes to `harness/staging-dry-run`.
+3. **CLI dry run.** Run **Actions → Release → Run workflow** with `metadata_path` set to
+   `harness/cli/metadata-test.json`. `pty-sign` signs, and `windows-staging` publishes to `harness/staging-dry-run`.
 4. **On a real PC** (Windows 11, Smart App Control on if possible), download the candidate's or staging installer in
    Edge:
    - File → Properties → Digital Signatures shows AUTONOMOUS INC. with a timestamp.

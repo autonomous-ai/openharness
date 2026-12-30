@@ -247,6 +247,11 @@ describe('what the devices ask of the core', () => {
     expect(core.questions.open).toHaveBeenLastCalledWith('a1')
     expect(await devices.answer('models', { agentId: 'a1' })).toEqual({ models: [{ id: 'opus' }] })
     expect(await devices.answer('fork', { agentId: 'a1' })).toEqual({ ok: true, agentId: 'a2' })
+    // A model change is asked, so a refusal reaches the dial (#6412).
+    vi.mocked(core.agents.setRuntime).mockResolvedValueOnce({ ok: false, error: 'BUSY' })
+    expect(await devices.answer('setRuntime', { agentId: 'a1', model: 'opus', effort: 'high' })).toEqual({ ok: false, error: 'BUSY' })
+    expect(await devices.answer('setRuntime', { agentId: 'a1' })).toEqual({ ok: true })
+    expect(vi.mocked(core.agents.setRuntime).mock.calls).toEqual([['a1', 'opus', 'high'], ['a1', undefined, undefined]])
     // The account, as every service in its own process asks it (core/accountQueries.ts).
     expect(await devices.answer('access_token', {})).toEqual({ token: 'token' })
     expect(await devices.answer('access_token', { force: true, failedToken: 'old' })).toEqual({ token: 'token' })
@@ -280,13 +285,11 @@ describe('what the devices ask of the core', () => {
 })
 
 describe('what the devices tell the core', () => {
-  it('is a turn, an answer, a model, the windows\' frames and the device status', () => {
+  it('is a turn, an answer, the windows\' frames and the device status', () => {
     const { core, devices } = link()
     devices.notice({ kind: 'turn', agentId: 'a1', text: 'hello' })
     devices.notice({ kind: 'answer', agentId: 'a1', requestId: 'r1', answers: { q: 'Coffee' } })
     devices.notice({ kind: 'answer', agentId: 'a1', requestId: 'r1', answers: 'nonsense' })
-    devices.notice({ kind: 'setRuntime', agentId: 'a1', model: 'opus', effort: 'high' })
-    devices.notice({ kind: 'setRuntime', agentId: 'a1' })
     devices.notice({ kind: 'sendLocal', frame: { type: 'dial_focus', payload: { agentId: 'a1' } } })
     devices.notice({ kind: 'sendLocal', frame: 'not a frame' })
     devices.notice({ kind: 'sendLocal', frame: { type: 'dial_focus' } })
@@ -295,7 +298,6 @@ describe('what the devices tell the core', () => {
     devices.notice({ kind: 'devicesChanged', status: { attached: true }, revision: 2 })
     expect(core.turns.send).toHaveBeenCalledWith('a1', 'hello')
     expect(vi.mocked(core.questions.answer).mock.calls).toEqual([['a1', 'r1', { q: 'Coffee' }], ['a1', 'r1', {}]])
-    expect(vi.mocked(core.agents.setRuntime).mock.calls).toEqual([['a1', 'opus', 'high'], ['a1', undefined, undefined]])
     expect(vi.mocked(core.clients.sendLocal).mock.calls).toEqual([[{ type: 'dial_focus', payload: { agentId: 'a1' } }]])
     expect(vi.mocked(core.clients.sendToWindow).mock.calls).toEqual([['w1', { type: 'dial_form', payload: {} }]])
     expect(core.clients.devicesChanged).toHaveBeenCalledWith({ status: { attached: true }, revision: 2 })

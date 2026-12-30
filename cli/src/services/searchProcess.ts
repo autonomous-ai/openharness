@@ -58,7 +58,7 @@ export function searchCoreApi(
       sync: () => {},
       runtimeModels: async () => [],
       runtimeProfile: () => null,
-      setRuntime: () => {},
+      setRuntime: async () => ({ ok: false, error: 'UNSUPPORTED' }),
       fork: async () => ({ ok: false, error: 'UNSUPPORTED' }),
       ...(follow ? { follow: follow.follow } : {}),
       ...AGENT_ACTIONS_OFF,

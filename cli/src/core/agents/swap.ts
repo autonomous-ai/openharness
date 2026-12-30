@@ -11,7 +11,7 @@ import { buildEngineCommandArgv, buildEngineLaunchArgv, engineLaunchEnv } from '
 import { engineBin } from '../../lib/engineBin.js'
 import type { ClearBackgroundJob } from '../../engines/facets/backgroundJob.js'
 import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
-import { isWindowsHeldPane, windowsPaneLaunch } from '../../lib/windows/engineStart.js'
+import { isWindowsHeldPane, paneVariables, windowsPaneLaunch } from '../../lib/windows/engineStart.js'
 import { mergedLaunchEnv } from './launchEnv.js'
 import type { ProcessIdentity, RegisteredSession } from '../../lib/registry.js'
 import { AgentRestartCoordinator, engineEnded, type RelaunchArgvOptions, type RestartAgentDeps } from '../../lib/restartAgent.js'
@@ -189,6 +189,7 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
       respawn: async (argv) => {
         // Windows: the variables the argv's `/usr/bin/env` prefix carries elsewhere, last (engineLaunchEnv).
         const env = mergedLaunchEnv(launch.env, engineLaunchEnv(session.engine, launch.native))
+        const pane = windowsPaneLaunch(session.engine, { ...relaunchOptions({ bypassPermission: false }), held: isWindowsHeldPane(argv) })
         const result = await backend.respawn(runtime, {
           command: argv,
           ...(current ? { current } : {}),
@@ -198,8 +199,8 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
           // `clearEnv`, a grid's keys: none for a swap that sets no grid), and the shell the pane becomes after the
           // engine (lib/windows/engineStart.ts). Never merged with `clearPaneEnv`, which only takes names out of
           // what the pane was created with, as tmux's `set-environment -u` does.
-          ...windowsPaneLaunch(session.engine, { ...relaunchOptions({ bypassPermission: false }), held: isWindowsHeldPane(argv) }),
-          ...(env ? { env } : {}),
+          ...pane,
+          ...paneVariables(pane, env),
           ...(launch.clearPaneEnv?.length ? { clearEnv: launch.clearPaneEnv } : {}),
         })
         return result.state === 'succeeded'

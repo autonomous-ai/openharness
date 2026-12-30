@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -86,6 +86,10 @@ async function signIn(name: string, key: string | null): Promise<void> {
   if (!name.endsWith('default') && !account(name)) {
     const path = join(home, name)
     mkdirSync(path, { recursive: true })
+    // Its conversations are System default's, as a switch needs them.
+    const [own, part] = engineOf(name) === 'codex' ? ['.codex', 'sessions'] : ['.claude', 'projects']
+    mkdirSync(join(home, own, part), { recursive: true })
+    symlinkSync(join(home, own, part), join(path, part), 'junction')
     if (engineOf(name) === 'codex') await linkCodexProfile(path); else await linkClaudeProfile(path)
     // Each later than the one before, so they are in the order they are added in.
     now++
@@ -138,10 +142,41 @@ it('chooses no Codex account whose conversations are its own still', async () =>
   const where = { engine: 'codex', codexHome: join(home, 'codex-a') } as const
   await stopped('cx', { engine: 'codex' }, where)
   expect(choices.at('cx')?.state).toMatchObject({ to: idOf('codex-b') })
+  unlinkSync(join(home, 'codex-b', 'sessions'))
   mkdirSync(join(home, 'codex-b', 'sessions'))
   await stopped('cx', { engine: 'codex', at: now + 1 }, where)
-  // None now, codex-b least of all: the one that resets first is named, and of two that reset together its own (#5904).
-  expect(choices.at('cx')?.state).toMatchObject({ show: 'none', to: idOf('codex-a') })
+  // None now, codex-b least of all, which has room: so not all are at their limit (#6416).
+  expect(choices.at('cx')?.state).toMatchObject({ show: 'choice' })
+  expect(choices.at('cx')?.state).not.toHaveProperty('to')
+})
+
+it.each(['claude', 'codex'] as const)("%s: a linked folder with its own history is offered to nobody, and an agent there is offered no other (#6416)", async (engine) => {
+  const [standard, a, b, part] = engine === 'codex' ? ['codex default', 'codex-a', 'codex-b', 'sessions'] : ['default', 'a', 'b', 'projects']
+  for (const [name, key] of [[standard, D], [a, A], [b, B]] as const) await signIn(name, key)
+  readings = { [D]: [five(100)], [B]: [five(20)] }
+  const where = engine === 'codex' ? { engine, codexHome: join(home, a) } : {}
+  unlinkSync(join(home, b, part)); mkdirSync(join(home, b, part))
+  await stopped('one', { engine }, where)
+  // It has room, so not every account is at its limit.
+  expect(choices.at('one')?.state).toMatchObject({ show: 'choice' })
+  expect(choices.at('one')?.state).not.toHaveProperty('to')
+  expect(allLimited).toEqual([])
+  // Its own, and there is room elsewhere: the stop alone, with nothing to go to.
+  rmSync(join(home, b, part), { recursive: true }); symlinkSync(join(home, engine === 'codex' ? '.codex' : '.claude', part), join(home, b, part), 'junction')
+  unlinkSync(join(home, a, part)); mkdirSync(join(home, a, part))
+  await stopped('two', { engine, at: now + 1 }, where)
+  expect(choices.at('two')?.state).toMatchObject({ show: 'choice' })
+  expect(choices.at('two')?.state).not.toHaveProperty('to')
+})
+
+it('a linked folder with its own history is signed in here all the same: nobody is asked to sign in to it as to one elsewhere (#6416)', async () => {
+  await signIn('default', D); await signIn('a', A); await signIn('b', B)
+  readings = { [D]: [five(100)], [B]: [five(20)] }
+  unlinkSync(join(home, 'b', 'projects')); mkdirSync(join(home, 'b', 'projects'))
+  await elsewhere(B, 100)
+  await stopped('one')
+  expect(choices.at('one')?.state).toMatchObject({ show: 'choice' })
+  expect([choices.at('one')?.state.why, choices.at('one')?.elsewhere]).toEqual([undefined, undefined])
 })
 
 describe('a stop that counts', () => {

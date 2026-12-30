@@ -25,6 +25,9 @@ export interface RetainExitedSessionDeps {
   /** The archive, announced to every client that lists saved harnesses (and removed from the dial). `stoppedIn` names
    *  the shell an engine left mid-turn, to the devices alone. */
   publishStoppedAgent(saved: RegisteredSession, stoppedIn?: string): Promise<void>
+  /** Whether the core is stopping. The computer may be going down, its engines with it: nobody is retained for that, and
+   *  the next core opens or retains the agent (#6415). */
+  stopping(): boolean
   /** The core's own turn record holds the session's turn open (core/main.ts `turnStartedAt`). */
   turnOpen(sessionId: string): boolean
   /** The turn's end is read and held for its Stop, and its lead has not worked on since (core/turns/turnHooks.ts `held`). */
@@ -49,10 +52,12 @@ export interface RetainExit {
 export function createRetainExitedSession(deps: RetainExitedSessionDeps) {
   /** Retain the conversation's identity; a surviving shell gets its own live identity. */
   return async (entry: RegisteredSession, paneAlive: boolean, authority: RegistryAuthority = {}, exit: RetainExit = {}): Promise<LaunchPublication> => {
+    if (deps.stopping()) return { state: 'not-published' }
     try {
       deps.stoppedAgents.save(entry)
       const saved = deps.stoppedAgents.get(entry.agentId)!
-      const publication = await deps.registry.confirmEngineExit(entry.agentId, paneAlive ? 'successor' : 'remove', authority)
+      const publication = await deps.registry.confirmEngineExit(entry.agentId, paneAlive ? 'successor' : 'remove',
+        { ...authority, current: () => !deps.stopping() && authority.current?.() !== false })
       if (publication.state !== 'confirmed' || (paneAlive && !publication.entry)) return publication
       // AN ENGINE THAT LEFT ITS PANE MID-TURN names the shell that keeps the pane, for the devices to tell a person
       // (#5545). The core states a fact it owns and decides nothing: its own turn record, not the devices' `began`,

@@ -16,7 +16,7 @@ import type { AgentView } from '../core/api.js'
 import { accountHome } from '../lib/accountHome.js'
 import { errorKind } from '../lib/log.js'
 import { blocked, cooldownOf, counts, fromReading, nextAccount, showsRoom, untilOf, type Candidate } from './rules.js'
-import { switchable } from './codexHistory.js'
+import { isHeldByHistory, startable, switchable } from './ownHistory.js'
 import { byPlace, nameOf } from './shared.js'
 import type { FoundStop } from './stops.js'
 import { defaultFolders, isOne, launchEnv, see, type AccountStore, type DefaultsDeps, type readAccountKeys } from './store.js'
@@ -146,6 +146,9 @@ export function createChoices(deps: ChoiceDeps): Choices {
     const alone: Choice = { ...chosen, state: { show: 'choice', ...base, ...resetsAt } }
     // Known once, it stays whose it was while nobody can tell.
     if (!its.of) return show(its, alone)
+    // Before the limit is told: the automatic switch then puts this account's agents in line, this one as if it had met no limit
+    // unless its own choice comes first, and the disks may take a while.
+    const [{ all, candidates }, stays] = await Promise.all([round.candidates(engine), round.of('history not told', () => isHeldByHistory(account, deps))])
     const { key } = its.of, limit = cooldownOf(stop, key)
     const cooled = await round.of('limit not kept', () => store.cool([limit], now()))
     if (cooled?.length) tell(() => deps.cooled(cooled))
@@ -153,7 +156,9 @@ export function createChoices(deps: ChoiceDeps): Choices {
     // A later reading showed room: it has reset early.
     if (store.held(now()).some((each) => each.ended !== undefined && each.ended >= stop.at && isSameLimit(each, limit))) return end(its)
 
-    const candidates = await round.candidates(engine), at = now()
+    // One that keeps its own history lets no conversation of its go on anywhere else either (#6416).
+    if (stays) return show(its, alone)
+    const kept = all.filter((each) => !candidates.includes(each)), at = now()
     const limits = [...store.cooldowns(at), limit], paused = store.paused(engine)
     const next = nextAccount({ key, model }, candidates, limits, at, paused)
     its.again = next.to === null ? next.firstReset?.until ?? Infinity : Infinity
@@ -164,7 +169,7 @@ export function createChoices(deps: ChoiceDeps): Choices {
       const commands = await round.of('commands not counted', () => deps.commands(row))
       return show(its, { ...chosen, state: { show: 'choice', ...base, to: next.to.id, ...resetsAt, ...(commands ? { commands } : {}) } })
     }
-    const signIn = toSignIn(engine, candidates, isOut)
+    const signIn = toSignIn(engine, candidates, all, isOut)
     if (signIn) {
       const { to, elsewhere } = signIn
       return show(its, {
@@ -179,14 +184,17 @@ export function createChoices(deps: ChoiceDeps): Choices {
       const offered = its.shown?.state.show === 'choice' && its.shown.state.to
       return unknown.some((each) => each.account.id === offered) ? undefined : show(its, alone)
     }
+    // One with its own history may have room too, though this agent can't go there.
+    if (kept.some(({ account: { id, key: known }, identity: read }) => id !== account.id
+      && (read.state === 'in' ? !isSpent(read.key) : read.state === 'unknown' && (known === null || !isSpent(known))))) return show(its, alone)
     // No other account anywhere. One that another computer is on and that was never added is none of the person's accounts.
     const others = store.elsewhere().flatMap(({ accounts }) => accounts)
       .some((each) => each.engine === engine && each.key !== key && store.known(engine, each.key))
     if (!others && store.list(engine).every((each) => each.key === null || each.key === key)) return show(its, alone)
-    const codex = engine === 'claude' && hasRoom(await round.candidates('codex'), store.cooldowns(at), at, store.paused('codex'))
+    const codex = engine === 'claude' && hasRoom((await round.candidates('codex')).all, store.cooldowns(at), at, store.paused('codex'))
     if (!isOpen(its)) return
     // Not every account is at its limit where a Pause is all that kept one from being offered or waited on.
-    const byPause = next.paused || toSignIn(engine, candidates, isSpent) !== null || unknownOf(isSpent).length > 0
+    const byPause = next.paused || toSignIn(engine, candidates, all, isSpent) !== null || unknownOf(isSpent).length > 0
     show(its, { ...chosen, codex, state: byPause
       // Its line names its own limit, so the reset is its own: one of another account would be said as its.
       ? { show: 'none', ...base, ...resetsAt, paused: true }
@@ -200,9 +208,9 @@ export function createChoices(deps: ChoiceDeps): Choices {
    *  computer is signed in to. One that was never added anywhere has no name to ask for it by, and a folder here that nobody
    *  ever signed in to, as a cancelled sign-in leaves, is no account yet. Nor is one elsewhere offered by a name that another
    *  account here shows: its person would read that they are to sign in to the one they have. */
-  function toSignIn(engine: AccountEngine, candidates: readonly Candidate[], isOut: (key: string) => boolean): { to?: string; elsewhere?: string } | null {
+  function toSignIn(engine: AccountEngine, candidates: readonly Candidate[], all: readonly Candidate[], isOut: (key: string) => boolean): { to?: string; elsewhere?: string } | null {
     // Where that can't be told, it may be.
-    const here = new Set(candidates.map(({ account, identity }) => identity.state === 'in' ? identity.key : identity.state === 'unknown' ? account.key : null))
+    const here = new Set(all.map(({ account, identity }) => identity.state === 'in' ? identity.key : identity.state === 'unknown' ? account.key : null))
     const may = (key: string): boolean => !here.has(key) && !isOut(key)
     const folder = candidates.find(({ account, identity }) =>
       account.home !== null && identity.state === 'out' && account.key !== null && may(account.key))
@@ -333,13 +341,14 @@ interface Round {
   /** [ask]'s answer, or undefined when it rejected. */
   of<T>(what: string, ask: () => Promise<T>): Promise<T | undefined>
   identity(account: Account): Promise<Identity>
-  candidates(engine: AccountEngine): Promise<Candidate[]>
+  /** The accounts an agent may run on, and of them those a switch may go to (ownHistory.ts). */
+  candidates(engine: AccountEngine): Promise<{ all: Candidate[]; candidates: Candidate[] }>
 }
 
-function createRound({ store, identity: read, reading }: ChoiceDeps): Round {
+function createRound({ store, identity: read, reading, home, env }: ChoiceDeps): Round {
   const said = new Set<string>()
   const identities = new Map<string, Promise<Identity>>()
-  const candidates = new Map<AccountEngine, Promise<Candidate[]>>()
+  const candidates = new Map<AccountEngine, ReturnType<Round['candidates']>>()
   const of: Round['of'] = async (what, ask) => {
     try { return await ask() } catch (error) {
       const line = `${what} · ${errorKind(error)}`
@@ -356,12 +365,17 @@ function createRound({ store, identity: read, reading }: ChoiceDeps): Round {
   return {
     of, identity,
     candidates(engine) {
-      // One the switch would not take is no next account either (codexHistory.ts `switchable`).
-      const asked = candidates.get(engine) ?? switchable(store.list(engine).map((account) => ({ account }))).then((ready) => Promise.all(ready.map(async ({ account }) => {
-        const its = await identity(account)
-        const windows = its.state === 'in' ? await of('usage not read', () => reading(engine, its.key)) : null
-        return { account, identity: its, windows: windows ?? null }
-      })))
+      const make = async () => {
+        const there = store.list(engine).map((account) => ({ account }))
+        const [any, ready] = await Promise.all([startable(there), switchable(there, { home, env })])
+        const all = await Promise.all(any.map(async ({ account }) => {
+          const its = await identity(account)
+          const windows = its.state === 'in' ? await of('usage not read', () => reading(engine, its.key)) : null
+          return { account, identity: its, windows: windows ?? null }
+        }))
+        return { all, candidates: all.filter(({ account }) => ready.some((each) => each.account === account)) }
+      }
+      const asked = candidates.get(engine) ?? make()
       candidates.set(engine, asked)
       return asked
     },

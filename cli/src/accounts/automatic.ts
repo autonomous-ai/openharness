@@ -270,7 +270,8 @@ export function createAutomatic(deps: AutomaticDeps): {
     // which waits out one of a moment, as just after a restart.
     const no = await switcher.check(found.row, run.to, look.commands, 'tap')
     if (!here()) return
-    if (no && TAKES_NONE.has(no.why)) return stays(run, agentId, no.why)
+    // One whose own account keeps its history apart stays alone (#6416).
+    if (no && (TAKES_NONE.has(no.why) || no.why === 'history_apart')) return stays(run, agentId, no.why)
     waiting.delete(agentId)
     follow()
     // The person was told its background commands stop: those read now end, and one started since keeps it where it is.

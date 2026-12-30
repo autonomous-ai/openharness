@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { isCodexShared, onAnotherComputer, shareCodexHistory, switchable } from './codexHistory.js'
+import { isCodexShared, onAnotherComputer, shareCodexHistory } from './codexHistory.js'
 import { KEPT } from './folderRemoval.js'
 import { holdWriterLocks, lockedFiles } from './writerLocks.js'
 
@@ -343,16 +343,6 @@ it('a System default on another computer, by its name or a drive mapped to it, i
     onAnotherComputer('C:\\Users\\a\\.codex', 'win32', real('C:\\Users\\a\\.codex')),
     onAnotherComputer('//server/share/.codex', 'darwin', real('/server/share/.codex')),
   ])).toEqual([true, false, false])
-})
-
-it('a switch is offered no Codex account whose conversations are its own still, nor one not there', async () => {
-  const account = (home: string | null, engine = 'codex') => ({ account: { engine, home } })
-  const [unmoved, fresh] = [join(root, 'accounts', '2'), join(root, 'accounts', '3')]
-  mkdirSync(join(unmoved, 'sessions'), { recursive: true })
-  mkdirSync(fresh)
-  await share({})
-  const all = [account(null), account(home), account(unmoved), account(unmoved, 'claude'), account(join(root, 'gone')), account(fresh)]
-  expect(await switchable(all)).toEqual([all[0], all[1], all[3], all[5]])
 })
 
 it('builds a lock\'s path only from a thread id in the shape Codex gives one', async () => {

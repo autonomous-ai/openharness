@@ -78,7 +78,10 @@ done
 
 FILES=("$DIR/Tim-windows-x64.zip" "$DIR/Tim-windows-arm64.zip" "$DIR/Tim-install.exe")
 for path in "${FILES[@]}"; do
-  [ -f "$path" ] || { echo "error: $path is missing; nothing was uploaded." >&2; exit 1; }
+  [ -f "$path" ] || {
+    echo "error: $path is missing; nothing was uploaded: start a new run; a release goes out as the next version." >&2
+    exit 1
+  }
 done
 # Before any file is opened: each is the one that was recorded, or nothing goes up.
 if [ -n "$FILES_SHA256" ]; then

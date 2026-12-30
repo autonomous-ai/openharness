@@ -113,7 +113,11 @@ export class KeptUploads {
     this.kept.set(key, upload)
     const reservation = await this.store.reserve(totalBytes)
     // Cancelled, closed or gone while the store made room: nobody waits for an answer.
-    if (this.kept.get(key) !== upload) { reservation?.release(); return true }
+    if (this.kept.get(key) !== upload) { if (reservation !== 'unusable') reservation?.release(); return true }
+    if (reservation === 'unusable') {
+      this.end(key, upload)
+      return refuse(`The computer couldn't keep this ${kind === TerminalBinaryKind.imagePaste ? 'picture' : 'file'}.`, 'PASTE_DROPS_UNUSABLE')
+    }
     if (!reservation) { this.end(key, upload); return full() }
     upload.reservation = reservation
     this.send(connId, BEGIN_RESULT, { streamId, accepted: true })

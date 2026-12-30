@@ -43,6 +43,9 @@ export const TMUX_FEATURE_MIN = {
   /** No notification written to a control client that has not finished attaching (3.7). Before it, one
    *  crashed the server (tmux issue 4980; tmuxControlGate.ts). */
   controlNotifyGuard: { major: 3, minor: 7 },
+  /** A pane replaced under a control client takes that client's place in its output with it (3.8). Before it, the server
+   *  could end there (nativePaneHold.ts `outputHold`). */
+  controlReplaceGuard: { major: 3, minor: 8 },
 } as const satisfies Record<string, TmuxVersion>
 
 export type TmuxFeature = keyof typeof TMUX_FEATURE_MIN

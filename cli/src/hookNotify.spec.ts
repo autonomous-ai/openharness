@@ -5577,6 +5577,20 @@ describe('hook notify: waits, turn ends and subagents from a pane', () => {
     expect(JSON.stringify([requests, headers])).not.toContain('secret')
   }, hookCase(2))
 
+  // #6412: no record of Claude Code says a level chosen in a turn; its Stop does. A word that is no level's shape stays here.
+  it('claude Stop says the level its session is at, a StopFailure and another engine none', async () => {
+    const { port, requests, headers } = await collect()
+    const stop = (more: object) => runHook({ port, tmuxPane: '%4', input: { hook_event_name: 'Stop', session_id: 'lead-1', cwd: '/w', ...more } })
+    await stop({ effort: { level: 'high' } })
+    await stop({ effort: { level: 'words secret' } })
+    await stop({ effort: 'high' })
+    await stop({ hook_event_name: 'StopFailure', effort: { level: 'high' } })
+    await received(requests, 4)
+    expect(urls(requests)).toEqual(Array(4).fill('/api/hook/turn-stop'))
+    expect(headers.map(sent => sent['x-harness-hook-effort'])).toEqual(['high', undefined, undefined, undefined])
+    expect(JSON.stringify([requests, headers])).not.toContain('secret')
+  }, hookCase(4))
+
   it('claude SubagentStart and SubagentStop name their subagent, from a pane and outside one; an id that is none is left out', async () => {
     const { port, requests, headers } = await collect()
     for (const [index, event] of (['SubagentStart', 'SubagentStop'] as const).entries()) {

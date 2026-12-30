@@ -90,7 +90,7 @@ install-cli:
 ## harness/cli/install.sh in the release bucket (-> https://cdn.autonomous.ai/harness/cli/install.sh).
 ## One static file, no version; MAINTAINER ONLY (an authenticated `gcloud storage` with write access
 ## on the bucket). The CLI bundle itself is never published from a laptop: `make release-cli` tags,
-## and CI runs cli/scripts/upload-cli.sh from the tag (.github/workflows/release.yml). Verify the CDN edge
+## and CI runs cli/scripts/bundle-cli.sh and upload-cli.sh from the tag (.github/workflows/release.yml). Verify the CDN edge
 ## serves the new bytes afterwards (the script prints the command).
 upload-cli-install-sh:
 	bash cli/scripts/upload-install-sh.sh

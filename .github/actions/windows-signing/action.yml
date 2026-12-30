@@ -63,7 +63,7 @@ runs:
     # A short-lived token from this job's OIDC identity: no client secret exists to leak or rotate. The Entra federated
     # credential trusts only the release environment of this repository.
     - name: Sign in to Azure (OIDC)
-      uses: azure/login@v3
+      uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
       with:
         client-id: ${{ inputs.azure-client-id }}
         tenant-id: ${{ inputs.azure-tenant-id }}
@@ -71,7 +71,7 @@ runs:
 
     # The certificate lives about three days, so the RFC 3161 timestamp is what keeps a release valid afterwards.
     - name: Sign
-      uses: azure/artifact-signing-action@v2
+      uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
       with:
         endpoint: ${{ inputs.endpoint }}
         signing-account-name: ${{ inputs.account }}
@@ -85,6 +85,8 @@ runs:
         exclude-workload-identity-credential: true
         exclude-managed-identity-credential: true
         exclude-azure-cli-credential: false
+        # What signs is downloaded anew each time, about a minute more.
+        cache-dependencies: false
 
     # The publisher, not the thumbprint: Artifact Signing issues a new certificate every few days.
     - name: Verify every signature

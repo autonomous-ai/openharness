@@ -1,6 +1,6 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -37,7 +37,7 @@ describe('browser assets', () => {
   })
 
   it('the bundle\'s copies win over the files', () => {
-    const names = ['CONTAINERFILE', 'ENTRYPOINT', 'POLICY', 'TOOLS_JSON', 'TOOLS', 'TOOLS_LIB', 'SOCKS5', 'HUMAN_INPUT', 'CHALLENGE', 'PROXY_RELAY', 'DEVICE_INJECT']
+    const names = ['CONTAINERFILE', 'ENTRYPOINT', 'POLICY', 'TOOLS_JSON', 'TOOLS', 'TOOLS_LIB', 'SOCKS5', 'HUMAN_INPUT', 'CHALLENGE', 'PROXY_RELAY', 'DEVICE_INJECT', 'KEYMAP']
     for (const name of names) vi.stubGlobal(`__BROWSER_${name}__`, `bundled ${name}`)
     expect(Object.values(browserContextFiles()).sort()).toEqual(names.map(name => `bundled ${name}`).sort())
   })
@@ -144,6 +144,19 @@ describe('browser assets', () => {
     expect(file).not.toContain('PROXY_FLAGS')
   })
 
+  // Xvnc reuses only the keycodes it added itself, so letters loaded before Chrome stay put (#6424). An X server may
+  // reset, keymap and all, once its last client goes, so openbox is up first; a loader that fails or hangs never stops
+  // Chrome.
+  it('entrypoint gives Xvnc the letters, bounded, once openbox runs and before the browser starts', () => {
+    const file = onDisk('entrypoint.sh')
+    const line = /^timeout 10 node --input-type=module -e "import \{ loadLetters \} from '\/opt\/harness-browser\/keymap\.mjs'; loadLetters\(\)" >> \/tmp\/keymap\.log 2>&1$/m
+    expect(file).toMatch(line)
+    const loaded = file.search(line)
+    expect(loaded).toBeGreaterThan(file.search(/\[ -e \/tmp\/openbox-ready \] && break/))
+    expect(file.indexOf('google-chrome-stable ')).toBeGreaterThan(loaded)
+    expect(file.split('keymap.mjs').length).toBe(2)
+  })
+
   it('entrypoint starts the device script, detached, only when DEVICE is set', () => {
     const file = onDisk('entrypoint.sh')
     expect(file).toMatch(/^if \[ -n "\$\{DEVICE:-\}" \]; then \( node \/opt\/harness-browser\/device-inject\.mjs [^\n]*& \); fi$/m)
@@ -242,6 +255,85 @@ describe('browser assets', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  // The image runs these files as they are, with no build step to catch a script that does not parse or link. Only
+  // playwright-core, which is in the image and not here, is stood in for.
+  it('the tool server loads with its real modules, and exits once its input closes', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-browser-tools-'))
+    try {
+      for (const name of assetNames().filter(name => name.endsWith('.mjs'))) writeFileSync(join(dir, name), onDisk(name))
+      const fake = join(dir, 'node_modules', 'playwright-core')
+      mkdirSync(fake, { recursive: true })
+      writeFileSync(join(fake, 'package.json'), JSON.stringify({ name: 'playwright-core', type: 'module', main: 'index.js' }))
+      writeFileSync(join(fake, 'index.js'), 'export const chromium = {}\n')
+      expect(() => execFileSync(process.execPath, [join(dir, 'browser-tools.mjs')], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000 })).not.toThrow()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  /**
+   * The tool server as the image runs it, over a stand-in for playwright-core whose one tab's CDP session opens after
+   * `openMs`; it is asked one `window` and answers it.
+   */
+  async function windowOf(openMs: number): Promise<unknown> {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-browser-tools-'))
+    try {
+      for (const name of assetNames().filter(name => name.endsWith('.mjs'))) writeFileSync(join(dir, name), onDisk(name))
+      const fake = join(dir, 'node_modules', 'playwright-core')
+      mkdirSync(fake, { recursive: true })
+      writeFileSync(join(fake, 'package.json'), JSON.stringify({ name: 'playwright-core', type: 'module', main: 'index.js' }))
+      writeFileSync(join(fake, 'index.js'), `import { EventEmitter } from 'node:events'
+const session = {
+  send: async (method, params) => {
+    if (method === 'Browser.getWindowForTarget') return { windowId: 1, bounds: { windowState: 'normal' } }
+    if (method === 'Browser.setWindowBounds') { session.size = params.bounds; return {} }
+    if (method === 'Browser.getWindowBounds') return { bounds: session.size }
+    return {}
+  },
+}
+const context = { pages: () => [page], newCDPSession: () => new Promise(done => setTimeout(() => done(session), ${openMs})) }
+const page = Object.assign(new EventEmitter(), { isClosed: () => false, context: () => context })
+const browser = Object.assign(new EventEmitter(), { contexts: () => [context] })
+export const chromium = { connectOverCDP: async () => browser }
+`)
+      const child = spawn(process.execPath, [join(dir, 'browser-tools.mjs')], { stdio: ['pipe', 'pipe', 'pipe'] })
+      // Made before anything can end it, so a tool server that dies before answering fails at once with its stderr.
+      const exited = new Promise(done => child.once('close', done))
+      let err = ''
+      child.stderr!.on('data', (chunk: Buffer) => { err += chunk.toString() })
+      const answered = new Promise<unknown>((done, fail) => {
+        let out = ''
+        const timer = setTimeout(() => fail(new Error(`no answer in 10 s: ${err}`)), 10_000)
+        void exited.then(() => { clearTimeout(timer); fail(new Error(`ended before answering: ${err}`)) })
+        child.stdout!.on('data', (chunk: Buffer) => {
+          out += chunk.toString()
+          if (!out.includes('\n')) return
+          clearTimeout(timer)
+          done(JSON.parse(out.split('\n')[0]!))
+        })
+      })
+      child.stdin!.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'window', params: { width: 900, height: 700 } })}\n`)
+      try {
+        return await answered
+      } finally {
+        child.stdin!.end()
+        await exited
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  // A fresh tool server's first line may be a window: the panel sizes Chrome before any command or text.
+  it('a window as the very first request sizes the window', async () => {
+    await expect(windowOf(0)).resolves.toEqual({ jsonrpc: '2.0', id: 1, result: { width: 900, height: 700 } })
+  })
+
+  // A window waited up to 20 s for a session of its own; the tab's kept one may take as long to open.
+  it('a window whose session takes 500 ms to open sizes the window', async () => {
+    await expect(windowOf(500)).resolves.toEqual({ jsonrpc: '2.0', id: 1, result: { width: 900, height: 700 } })
   })
 
   it('browser-tools.json names exactly the eleven tools', () => {

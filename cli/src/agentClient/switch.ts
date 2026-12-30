@@ -122,9 +122,9 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | keyof typeof LABEL_REFUSALS | 'TOO
   WAITED: ({ name }) => notSwitched(name, "its turn didn't end in 30 minutes. Try again."),
   DISK: ({ name }) => notSwitched(name, 'not enough disk space to switch.'),
   OTHER_COPY: ({ name, to }) => to && notSwitched(name, `${to} already has another copy of this conversation.`),
-  HISTORY_APART: ({ name, to }) => to && notSwitched(name, `${to} keeps its history on another disk.`),
+  HISTORY_APART: ({ to }) => to && `${to} keeps its own history.`,
   NOT_READY: ({ name }) => `${name} did not switch just now. Try again.`,
-  HOME_UNKNOWN: ({ name }) => notSwitched(name, "Harness can't tell which account it is on. Ask the person to restart it."),
+  HOME_UNKNOWN: ({ name }) => notSwitched(name, "Harness can't tell which account it is on."),
   // Its first turn there was refused as that login could not be renewed (#6030).
   LOGIN_EXPIRED: ({ to, machine }) => to && `${to} has to be signed in to again on ${machine}. Ask the person: ${people}.`,
   CANCELLED: ({ name }) => notSwitched(name, 'it was cancelled.'),

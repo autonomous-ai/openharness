@@ -146,7 +146,7 @@ describe('accountVault', () => {
 })
 
 describe('markDevicesSeen', () => {
-  const devlog = (waits: string[], shared = true) => ({ dismiss: vi.fn(async () => shared), waits: (pub: string) => waits.includes(pub) })
+  const devlog = (waits: string[], shared = true) => ({ dismiss: vi.fn(async () => shared), waits: (pub: string) => waits.includes(pub), stillOut: (_pub: string) => false })
 
   it('one whose suspension the word lifted, and that waits now: done, and said', async () => {
     const log = { ...devlog(['a'], false), waits: vi.fn(() => true).mockReturnValueOnce(false) }
@@ -157,6 +157,12 @@ describe('markDevicesSeen', () => {
     const log = devlog(['a'], false)
     expect(await markDevicesSeen(log, body)).toEqual({ status: 409, body: { error: 'WAITS_FOR_LINK' } })
     expect(log.dismiss).toHaveBeenCalledExactlyOnceWith(body)
+  })
+
+  it.each([[{ pub: 'b', confirm: true }], [{ pubs: ['b'], confirm: true }]])('“It’s mine” on one there is no room for is refused: %j', async (body) => {
+    const log = { ...devlog([], false), stillOut: (pub: string) => pub === 'b' }
+    expect(await markDevicesSeen(log, body)).toEqual({ status: 409, body: { error: 'NO_ROOM' } })
+    expect(await markDevicesSeen(log, { pubs: ['b'] })).toEqual({ status: 200, body: { ok: true } })
   })
 
   it.each([[{ pubs: ['a', 'b'] }, { ok: true }], [{}, { ok: true }], [{ baseline: true }, { ok: true }], [{ pub: 'b', confirm: true }, { ok: true, shared: true }]])('a list that was looked at, or another device, is not: %j', async (body, answer) => {
@@ -218,15 +224,40 @@ describe('the device key log\'s news', () => {
 })
 
 describe('a key the trust group dropped', () => {
-  it('is taken out of the log in the name of whoever told it, if the log holds it and it is not this computer', () => {
+  const group = (over: Partial<Parameters<typeof signDropped>[1]> = {}): Parameters<typeof signDropped>[1] =>
+    ({ syncAll: async () => {}, tombstoned: () => true, toldAgain: () => new Set<string>(), isBlocked: () => false, ...over })
+
+  it('is taken out of the log in the name of whoever told it, if the log holds it and it is not this computer', async () => {
     const remove = vi.fn(async () => ({ ok: true as const }))
     const members = [{ pub: 'held', self: false }, { pub: 'me', self: true }]
-    const drop = signDropped({ list: () => ({ members }), remove } as unknown as Parameters<typeof signDropped>[0])
-    drop('held', 'teller')
+    const drop = signDropped({ list: () => ({ members }), remove } as unknown as Parameters<typeof signDropped>[0], group())
+    drop('held')
     drop('me', 'teller')
     drop('gone', 'teller')
-    drop('held')
-    expect(remove.mock.calls).toEqual([['held', 'teller'], ['held', undefined]])
+    expect(remove.mock.calls).toEqual([['held']])
+    drop('held', 'teller')
+    await vi.waitFor(() => expect(remove.mock.calls).toEqual([['held'], ['held', 'teller']]))
+  })
+
+  it.each<[string, Partial<Parameters<typeof signDropped>[1]>, number]>([
+    ['is linked again, as another computer says', { tombstoned: () => false }, 0],
+    ['is told of again, as another computer says', { toldAgain: () => new Set(['held']) }, 0],
+    ['is still out', {}, 1],
+    ['is still out, by the block alone', { tombstoned: () => false, isBlocked: () => true }, 1],
+    ['is still out, and no other computer answers', { syncAll: async () => { throw new Error('offline') } }, 1],
+  ])('told by another device, waits for what the other computers know, and %s', async (_, over, signed) => {
+    const remove = vi.fn(async () => ({ ok: true as const }))
+    let answer = (): void => {}
+    const asked = new Promise<void>((resolve) => { answer = resolve })
+    const deps = group(over)
+    const syncAll = vi.fn(async (everyone?: boolean) => { await asked; await deps.syncAll(everyone) })
+    signDropped({ list: () => ({ members: [{ pub: 'held', self: false }] }), remove } as unknown as Parameters<typeof signDropped>[0], { ...deps, syncAll })('held', 'teller')
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(syncAll.mock.calls).toEqual([[true]])
+    expect(remove).not.toHaveBeenCalled()
+    answer()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(remove).toHaveBeenCalledTimes(signed)
   })
 })
 

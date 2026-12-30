@@ -1,6 +1,9 @@
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { build } from 'esbuild'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { heldPaneArgv } from '../core/agents/heldLaunches.js'
 import { isolatedTmux, type IsolatedTmux } from '../testing/isolatedTmux.js'
@@ -9,7 +12,7 @@ import { nativePaneHold, NATIVE_LAUNCH_MARKER } from './nativePaneHold.js'
 import { shellSingleQuote } from './shellQuote.js'
 import type { PaneStart } from './terminalTypes.js'
 import { TmuxBackend } from './tmuxBackend.js'
-import { resetTmuxVersionCache } from './tmuxVersion.js'
+import { resetTmuxVersionCache, tmuxFeatures } from './tmuxVersion.js'
 import { paneOwnerFormat, paneOwnerOf } from './harnessSessionLabel.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 
@@ -75,6 +78,43 @@ describe.skipIf(!binary)('native guard publication on private tmux servers', () 
     expect(await into({ is: 'waiting' })).toMatchObject({ dispatch: 'not_started' })
     expect(await before()).toBe(theirs)
   })
+
+  /** The guard as the release has it: `outputHold` goes into it as its own text, which the bundle makes smaller. */
+  async function shipped(): Promise<typeof nativePaneHold> {
+    const { outputFiles } = await build({ entryPoints: [fileURLToPath(new URL('./nativePaneHold.ts', import.meta.url))], bundle: true, write: false,
+      minify: true, keepNames: true, platform: 'node', format: 'esm', target: 'node20' })
+    const file = join(tmux.root, 'shipped.mjs')
+    writeFileSync(file, outputFiles[0]!.text)
+    return (await import(/* @vite-ignore */ pathToFileURL(file).href)).nativePaneHold
+  }
+
+  it.each(['as written', 'as shipped'])('keeps the server up when the guard, %s, replaces its pane under a terminal that is behind', async (form) => {
+    const guard = form === 'as shipped' ? await shipped() : nativePaneHold
+    const token = randomUUID(), release = join(tmux.root, 'release')
+    const pane = await start(token, `while [ ! -f ${shellSingleQuote(release)} ]; do sleep 0.01; done\nyes 0123456789012345678901234567890123456789 | head -c 400000\n` + guard(token, binary!, held(token), process.execPath, owner))
+    const session = await tmux.run('display-message', '-p', '-t', pane.paneId, '#{session_id}')
+    const server = await tmux.run('display-message', '-p', '#{pid}')
+    const terminal = async () => {
+      const child = spawn(binary!, ['-S', tmux.socket, '-C', 'attach-session', '-t', session], { stdio: ['pipe', 'pipe', 'ignore'] })
+      const seen = { child, said: '' }
+      child.stdout.on('data', (bytes: Buffer) => { seen.said += bytes })
+      await vi.waitFor(() => expect(seen.said).toContain('%session-changed'), { timeout: 5_000 })
+      return seen
+    }
+    // One keeps up: with none that does, tmux takes no more of what the pane prints, and the guard's turn never comes.
+    const terminals = [await terminal(), await terminal()]
+    try {
+      terminals[0]!.child.stdout.pause()
+      writeFileSync(release, '')
+      await vi.waitFor(async () => expect(await backend.isHeld(pane, token)).toBe(true), { timeout: 8_000 })
+      terminals[0]!.child.stdout.resume()
+      const { clientFlags, controlReplaceGuard } = await tmuxFeatures()
+      if (clientFlags && !controlReplaceGuard) for (const seen of terminals) {
+        await vi.waitFor(() => expect(seen.said).toMatch(/^%pause [^]*^%continue /m), { timeout: 5_000 })
+      }
+      expect(await tmux.run('display-message', '-p', '#{pid}')).toBe(server)
+    } finally { for (const { child } of terminals) child.kill('SIGKILL') }
+  }, 20_000)
 
   it.each(['pane', 'socket'] as const)('does not replace a foreign pane when rc changes the %s', async changed => {
     other = await isolatedTmux(tmux.env)

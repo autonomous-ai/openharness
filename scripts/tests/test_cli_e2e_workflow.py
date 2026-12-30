@@ -67,7 +67,7 @@ class CliE2eWorkflowTests(unittest.TestCase):
         version = "${{ steps.%s.outputs.%s }}" % (re.search(r"(?m)^ *id: ([\w-]+)$", found[0])[1], output[1])
 
         def cache(action):
-            step = next((step for step in backend if f"uses: actions/cache/{action}@v4" in step), "")
+            step = next((step for step in backend if f"uses: actions/cache/{action}@" in step), "")
             self.assertIn("path: ${{ runner.temp }}/mongodb-binaries\n", step)
             key = re.search(r"(?m)^ *key: (.*)$", step)
             self.assertTrue(key)
