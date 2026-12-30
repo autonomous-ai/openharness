@@ -196,6 +196,27 @@ The backend stores neither the audio nor the transcript. Only two short holds ex
 mid-upload is kept in Redis for up to 60 seconds so the device can resume it, and a transcript waiting for the device
 to confirm its agent is kept in memory for up to two minutes.
 
+### The decision model
+
+A person's Chief (the chief of staff on a Harness Pro) can have a model of its own that learns how that person decides. It learns
+and answers on GPU servers of ours, and `/api/chief/decide/*` is the one way there, with the person's sign-in.
+
+`CHIEF_DECIDE_SERVERS` lists the servers, `name=public key` each, parted by commas. Empty, nobody has a model. A server has no
+address and opens no port: it asks this backend for work, a request at a time, and signs each one with a key that never leaves it.
+A person's model is on one of them, the one with the most room as their first decisions came; its name is kept with their account
+(`User.decideServer`).
+
+- **One more server:** run `setup.sh` and then `service.sh <name>` on it (the Harness Pro's `training/`), put the line that prints
+  behind the others and release. New people go there.
+- **One fewer:** take it out of the list. Its people are asked for their decisions again within a day, and learned on another.
+- **No room, or none there:** `chief_decide_room` tells for how many more people each has room. With none left, somebody new is
+  answered with 503 and an error is logged; everybody else goes on.
+
+What goes through is somebody's own words, packed by their Chief. It is not unpacked, stored, logged or measured here: Redis passes
+it on and holds none of it. The GPU server keeps what it learned, under an id that says nothing of the person, and deletes the
+decisions once it has learned from them. Deleting an account deletes what was learned of it, and a server forgets by itself whom it
+has not heard of for sixty days.
+
 ### Product usage with an account-wide privacy control
 
 **Settings → Privacy → Share product usage data** on desktop and phone, or
