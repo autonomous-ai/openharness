@@ -126,7 +126,7 @@ interface RunHookOpts {
   /** Kernel birth evidence for the synthetic process; never read an unrelated host pid. */
   nativeProcess?: 'linux' | 'missing' | 'changed' | 'lock-replaced' | 'boot-replaced' | 'registry-replaced'
     | 'zombie' | 'registry-zombie' | 'registry-command' | 'registry-reparented' | 'short' | 'wrong-pid'
-  engine?: 'claude' | 'codex' | 'cursor' | 'hermes' | 'devin' | 'commandcode' | 'grok' | 'copilot' | 'agy'
+  engine?: 'claude' | 'codex' | 'cursor' | 'hermes' | 'devin' | 'commandcode' | 'grok' | 'copilot' | 'agy' | 'muse'
   /** More of the installed command line: Copilot's and agy's event flags, agy's home. */
   args?: string[]
   /** Run as on Windows: the process table comes from `harness-pty ps --json` (a fake), and `ps` fails. */
@@ -4572,6 +4572,17 @@ describe('hook notify: a session outside a pane', () => {
     expect(exited - (at ?? 0)).toBeLessThan(300)
   })
 
+  it('Muse Code tells of its turns outside a pane alone, and never of its own reminder', async () => {
+    const { port, requests } = await collect()
+    const say = (event: string, tmuxPane?: string) => runHook({ port, engine: 'muse', ...(tmuxPane ? { tmuxPane } : {}),
+      input: { hook_event_name: event, session_id: 'muse-1', cwd: '/tmp/demo', transcript_path: null } })
+    await Promise.all([say('Stop', '%7'), say('SessionStart', '%7'), say('SubagentStart'), say('SubagentStop'), say('PermissionRequest')])
+    for (const event of ['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'SessionEnd']) await say(event)
+    await received(requests, 5)
+    expect(requests.map(({ url, body }) => [url, body.event])).toEqual(
+      ['session-start', 'turn-start', 'turn-stop', 'turn-error', 'session-end'].map((event) => ['/api/hook/observed', event]))
+  }, hookCase(10))
+
   it('paneless never calls fallbackRegister or routeToPaneOwner', async () => {
     const dir = folder('adapter-hook-observed-')
     // The shared tmux leaves a mark when asked: the pane's routing and the offline fallback both ask it about the pane.
@@ -4759,6 +4770,20 @@ describe('hook notify: a session outside a pane', () => {
     const WINDOWS_TERMINAL = 'com.microsoft.WindowsTerminal'
     /** An Orca chat's ORCA_AGENT_SESSION_ID, a UUID (cable/hosts/orcaChat.ts). */
     const ORCA_CHAT = '3f2b8c1d-6e4a-4b7f-9c2d-1a5e8f0b7c64'
+
+    // Muse Code runs its hooks without its terminal's variables (1.5.5): only its parents say.
+    it.each<[string, Array<{ executable: string; argv: string[] }>, Record<string, string>]>([
+      ['Windows Terminal', [win('pwsh.exe'), win('WindowsTerminal.exe')], { __CFBundleIdentifier: WINDOWS_TERMINAL }],
+      ['VS Code\'s terminal', [win('powershell.exe'), win('Code.exe'), win('explorer.exe')], { __CFBundleIdentifier: VSCODE }],
+      ['Alacritty', [win('cmd.exe'), win('ALACRITTY.EXE')], { __CFBundleIdentifier: 'org.alacritty' }],
+      ['the old console window', [win('powershell.exe'), win('explorer.exe')], {}],
+    ])('a Muse Code in %s is told of by its parents, in one read of them', async (_case, parents, named) => {
+      const log = runLog()
+      const runner = { executable: 'cmd.exe', argv: ['cmd.exe', '/c', 'x'] }
+      const sent = await body({ engine: 'muse', windowsAncestors: [runner, win('muse-bin-1.5.5.exe'), ...parents], psRunLog: log })
+      expect(sent).toMatchObject({ engine: 'muse', event: 'turn-stop', hostHints: named, callerPid: 9001 })
+      expect(runs(log)).toBe(1)
+    })
 
     it('WT_SESSION names Windows Terminal, its value is never sent, and no table is read', async () => {
       const log = runLog()

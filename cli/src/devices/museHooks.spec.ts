@@ -1,0 +1,166 @@
+/** Muse's hooks in its own settings.json: what Harness adds and takes out, and that every other byte stays. */
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const EVENTS = ['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'SessionEnd']
+let root = '', file = ''
+const said: string[] = []
+
+/** The devices' setup and the uninstall's remover over this test's own folders. */
+async function load() {
+  vi.resetModules()
+  vi.stubEnv('XDG_CONFIG_HOME', join(root, 'config'))
+  vi.stubEnv('XDG_DATA_HOME', join(root, 'data'))
+  const { createMuseHookSetup, removeMuseHooks } = await import('./museHooks.js')
+  let port = 18473
+  const setup = createMuseHookSetup({ port: () => port, log: (line) => { said.push(line) } })
+  return {
+    install: async (at = 18473) => { port = at; await setup.pass() },
+    remove: () => removeMuseHooks(),
+  }
+}
+const text = () => readFileSync(file, 'utf8')
+const write = (value: string | Buffer) => { mkdirSync(join(root, 'config', 'muse'), { recursive: true }); writeFileSync(file, value) }
+const hooksOf = (value: string) => JSON.parse(value).hooks as Record<string, { hooks: { command: string }[] }[]>
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'muse-hooks-'))
+  file = join(root, 'config', 'muse', 'settings.json')
+  mkdirSync(join(root, 'data', 'muse'), { recursive: true })
+  said.length = 0
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+  rmSync(root, { recursive: true, force: true })
+})
+
+/** The person's files, each as they may stand: Muse's own layout, one line, tabs, Windows line ends, hooks of theirs. */
+const THEIRS: Record<string, string> = {
+  'as Muse writes it': '{\n  "schema_version": 1,\n  "tui": {\n    "theme": "dynamic"\n  }\n}',
+  'one line': '{"schema_version":1,"model":"a, \\"b\\" }]"}',
+  'tabs and blanks': '\n{\t"schema_version" : 1 ,\n\n\t"x": [ 1,2 , {"a":[]} ]\t}\n\n',
+  'Windows line ends': '{\r\n  "schema_version": 1,\r\n  "tui": {}\r\n}\r\n',
+  'only the version': '{ "schema_version": 1 }',
+  'hooks of the person\'s': '{\n  "schema_version": 1,\n  "hooks": {\n    "Stop": [\n      {\n        "hooks": [ {"type":"command", "command":"say done"} ]\n      }\n    ],\n    "PreToolUse": [{"matcher":"bash","hooks":[{"type":"command","command":"/x/y"}]}]\n  },\n  "after": 1e2\n}\n',
+}
+
+describe("Muse's hooks, from the devices", () => {
+  it.each(Object.entries(THEIRS))('adds one command an event and gives the file back byte for byte: %s', async (_name, theirs) => {
+    write(theirs)
+    const muse = await load()
+    await muse.install()
+    const hooks = hooksOf(text())
+    for (const event of EVENTS) {
+      expect(hooks[event].at(-1)!.hooks).toEqual([{ type: 'command', command: expect.stringContaining('--engine muse'), timeout: 5, async: true }])
+    }
+    const once = text()
+    await muse.install()
+    expect(text()).toBe(once)
+    await muse.install(19999)
+    expect(text()).toContain('19999')
+    expect(text()).not.toContain('18473')
+    expect(text().length).toBe(once.length)
+    expect(await muse.remove()).toMatchObject({ removed: EVENTS.length })
+    expect(text()).toBe(theirs)
+  })
+
+  it('makes the file where there is none, with the version Muse asks for, and takes it away again', async () => {
+    const muse = await load()
+    await muse.install()
+    expect(JSON.parse(text()).schema_version).toBe(1)
+    expect(Object.keys(hooksOf(text()))).toEqual(EVENTS)
+    await muse.remove()
+    expect(existsSync(file)).toBe(false)
+  })
+
+  it('takes its hook alone out of a block it shares, and out of a file Muse wrote anew', async () => {
+    const muse = await load()
+    await muse.install()
+    const ours = hooksOf(text()).Stop[0].hooks[0]
+    write(JSON.stringify({ schema_version: 1, hooks: { Stop: [{ matcher: 'x', hooks: [{ type: 'command', command: '/a' }, ours, { type: 'command', command: '/b' }] }] } }, null, 2))
+    await muse.remove()
+    expect(text()).toBe(JSON.stringify({ schema_version: 1, hooks: { Stop: [{ matcher: 'x', hooks: [{ type: 'command', command: '/a' }, { type: 'command', command: '/b' }] }] } }, null, 2))
+  })
+
+  it('makes one of several of its own, whatever port they name', async () => {
+    const muse = await load()
+    await muse.install(19918)
+    const old = hooksOf(text()).Stop[0]
+    write(JSON.stringify({ schema_version: 1, hooks: { Stop: [old, { hooks: [{ type: 'command', command: '/mine' }] }, old] } }))
+    await muse.install()
+    expect(hooksOf(text()).Stop.map((block) => block.hooks[0].command)).toEqual(['/mine', expect.stringContaining('18473')])
+  })
+
+  const HELD: Record<string, string | Buffer> = {
+    'not JSON': '{ not json',
+    'with a comment': '{\n  // mine\n  "schema_version": 1\n}',
+    'a byte order mark, which Muse does not read': Buffer.from('\ufeff{"schema_version":1}'),
+    'no version, which Muse does not read': '{"tui":{}}',
+    'another version': '{"schema_version":2}',
+    'hooks that are no object': '{"schema_version":1,"hooks":[]}',
+    'an event that is no list': '{"schema_version":1,"hooks":{"Stop":{}}}',
+    'hooks named twice': '{"schema_version":1,"hooks":{},"hooks":{}}',
+    'not UTF-8': Buffer.from([0x7b, 0xff, 0x7d]),
+  }
+  it.each(Object.entries(HELD))('leaves a file it does not know alone, with one line: %s', async (_name, held) => {
+    write(held)
+    const muse = await load()
+    await muse.install()
+    expect(readFileSync(file)).toEqual(Buffer.from(held))
+    expect(said).toHaveLength(1)
+    expect(said[0]).not.toContain(root)
+    // Said once, not at each scan.
+    await muse.install()
+    expect(said).toHaveLength(1)
+    expect((await muse.remove()).removed).toBe(0)
+    expect(readFileSync(file)).toEqual(Buffer.from(held))
+  })
+
+  it('takes its hooks out of a file of a later version', async () => {
+    write(THEIRS['one line'])
+    const muse = await load()
+    await muse.install()
+    write(text().replace('"schema_version":1', '"schema_version":2'))
+    expect(await muse.remove()).toEqual({ file, removed: EVENTS.length })
+    expect(text()).toBe(THEIRS['one line'].replace('"schema_version":1', '"schema_version":2'))
+  })
+
+  it('leaves a hooks member that is no object as it is, and ends', async () => {
+    const held = '{"schema_version":1,"hooks":"[notify.mjs"}'
+    write(held)
+    expect((await (await load()).remove()).removed).toBe(0)
+    expect(text()).toBe(held)
+  })
+
+  it('writes nothing on a computer without Muse', async () => {
+    rmSync(join(root, 'data', 'muse'), { recursive: true })
+    const muse = await load()
+    await muse.install()
+    expect(existsSync(join(root, 'config'))).toBe(false)
+  })
+
+  it('writes through a link, which stays a link', async () => {
+    const real = join(root, 'dotfiles.json')
+    writeFileSync(real, THEIRS['one line'])
+    mkdirSync(join(root, 'config', 'muse'), { recursive: true })
+    symlinkSync(real, file)
+    const muse = await load()
+    await muse.install()
+    expect(lstatSync(file).isSymbolicLink()).toBe(true)
+    expect(readFileSync(real, 'utf8')).toContain('--engine muse')
+    await muse.remove()
+    expect(lstatSync(file).isSymbolicLink()).toBe(true)
+    expect(readFileSync(real, 'utf8')).toBe(THEIRS['one line'])
+  })
+
+  it('leaves a read-only file alone', async () => {
+    write(THEIRS['one line'])
+    chmodSync(file, 0o444)
+    const muse = await load()
+    await muse.install()
+    expect(text()).toBe(THEIRS['one line'])
+    expect(said).toHaveLength(1)
+  })
+})
