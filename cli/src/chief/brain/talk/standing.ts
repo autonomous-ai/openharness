@@ -5,9 +5,9 @@
  */
 import type { Stands } from '../brief.js'
 import { isIdea } from '../check.js'
-import { afterYes, isNo, isOrder, isYes } from '../heard.js'
+import { afterYes, isNo, isOrder, isYes, leavesAsIs, optionOf } from '../heard.js'
 import { isSame, mostly, type Way } from '../reads.js'
-import { isMore } from '../second.js'
+import { hasAll, isMore } from '../second.js'
 import { asksHalf, crowdSaid, halfHeard, questionsIn, SAID, tellSaid } from '../speech.js'
 import type { Answering, Talking } from './talking.js'
 
@@ -54,6 +54,21 @@ export function openStanding(talk: Talking): Standing {
   const toStanding = async (turn: Answering): Promise<boolean> => {
     const { stands, heard, before } = turn, asked = askedOf(stands), question = questionsIn(before)
     const d = turn.asked
+    // "Yes, ask Numbers.", to "Shall I ask Numbers?": a yes that says it over is a yes.
+    const rest = afterYes(heard).replace(/[\s,]*(?:please|đi|nha|nhé)?[.!…\s]*$/iu, '')
+    if ((stands.offer || stands.crowd) && rest !== '' && rest !== heard && afterYes(heard) !== heard && isYes(heard.slice(0, heard.length - afterYes(heard).length)) && hasAll(question, rest)) {
+      const yes = talk.tongue === 'vi' ? 'ừ' : 'yes'
+      turn.whole ??= heard
+      turn.code.push('their yes says over what Chief had asked, and nothing more')
+      Object.assign(turn, { heard: yes }, talk.looksLike(yes, d, undefined))
+      return await talk.byCode(turn)
+    }
+    // To an agent's own question "wait for the euros" is what it is told.
+    if (leavesAsIs(turn.whole ?? heard, !question || (d !== undefined && !stands.offer && !stands.crowd)) && !turn.forRoom && !turn.isWhose && !(d && optionOf(d.options, heard) !== undefined)) {
+      turn.code.push('they want all left as it is: nothing goes, and it is not asked again')
+      await talk.finish(turn, SAID.okay[talk.tongue], { ...(d && { left: d.id }) })
+      return true
+    }
     // Nobody can tell what they were about to say, and what stood before it is no longer what their next yes is to.
     if (breaksOff(heard) && (asked || stands.second || d || asksHalf(before)) && !turn.forRoom && !turn.isWhose) {
       const isAsked = asksHalf(before)

@@ -440,8 +440,8 @@ const TELLS_WHOM = /(?:\b(?:(?:shall|should|can|could|may) I|(?:do you )?want me
 /** [question] has an agent do something. Where it does not say what ("shall I ask Docs to send it?"), no words of theirs from before stand for that. */
 export const hasThemDo = (question: string): boolean => /\bask (?:\S+ ){1,4}to \S/iu.test(question)
 /** What Chief asks to tell, and whom ([names]), of "Shall I tell Shop to add the cake?": the model's own question, which says all that would go.
- *  Undefined where it does not say what ("add it now"), or names more than one, or nobody. */
-export function tellAsked(question: string, names: string[]): { name: string; words: string } | undefined {
+ *  [isPointing]: it says so only by what was spoken of ("add it now"). Undefined where it names more than one, or nobody. */
+export function tellAsked(question: string, names: string[]): { name: string; words: string; isPointing?: true } | undefined {
   const rest = TELLS_WHOM.exec(question.trim())?.[1]
   if (rest === undefined) return undefined
   const name = names.filter((one) => rest.toLowerCase().startsWith(`${one.toLowerCase()} `) || rest.toLowerCase().startsWith(`${one.toLowerCase()}:`)).sort((a, b) => b.length - a.length)[0]
@@ -450,8 +450,8 @@ export function tellAsked(question: string, names: string[]): { name: string; wo
   // "Shall I ask Mail about the demo?" asks something of it, in their words (offersToAsk).
   if (!isVi && !/^(?: to |: ?)/u.test(after)) return undefined
   const words = after.replace(/^(?: to |: ?| )/u, '').replace(/,? (?:(?:được|đúng|phải) không|luôn nhé|nhé|nha|không|chứ|hả)$/iu, '').trim()
-  if (words.split(' ').length < 2 || /^(?:and|or|và|hay|hoặc|với) /iu.test(words) || /(?:^| )(?:it|that|this|them|those|these|nó|đó|này|kia|ấy)(?= |$)/iu.test(words)) return undefined
-  return { name, words: words.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) }
+  if (words.split(' ').length < 2 || /^(?:and|or|và|hay|hoặc|với) /iu.test(words)) return undefined
+  return { name, words: words.replace(/^\p{Ll}/u, (first) => first.toUpperCase()), ...(/(?:^| )(?:it|that|this|them|those|these|nó|đó|này|kia|ấy)(?= |$)/iu.test(words) && { isPointing: true as const }) }
 }
 export const offersToAsk = (question: string): boolean => OFFERS.test(question)
 const MEANING = /\b(?:which|(?:you|that) mean|did you say|what was that|catch (?:that|it)|(?:say|tell me) (?:it|that) (?:again|once more))\b|(?:^|[^\p{L}])(?:(?:cái|bên|con|người) nào|ý (?:là|bạn|anh|chị|em)|nói lại|(?:chưa|không) (?:nghe|rõ|hiểu)|nghe (?:chưa|không))(?=$|[^\p{L}])/iu

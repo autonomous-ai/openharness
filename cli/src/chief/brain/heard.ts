@@ -1124,3 +1124,26 @@ export function shortOf(text: string): Short | undefined {
   const bare = said.replace(/^(?:(?:chief|hey|hi|ok|okay|oke|um|uh|so|well|yeah)\s+)+/, '').replace(/(?:\s+(?:chief|please|thanks|thank you|then|now|nhé|nha|ạ|vậy))+$/, '')
   return (Object.keys(SHORT) as Short[]).find((kind) => SHORT[kind].test(said) || SHORT[kind].test(bare))
 }
+
+/** Nobody but they themselves can be meant with these: "nothing", "let's leave it there", "I'll read it first". */
+const OF_US = [
+  /^(?:no thanks|no thank you|nothing(?: (?:thanks|for now|else|more))*|that s (?:all|it)|(?:không|chưa) (?:cần|có gì)(?: (?:gì|đâu|nữa|hết))*|thôi(?: (?:khỏi|được rồi|nhé|nha))*)$/u,
+  /^(?:let s|let us) (?:(?:leave|keep) (?:it|that|this|them|those|things|everything)(?: \S+){1,3}|(?:wait|hold off)(?: \S+)*)$/u,
+  /^(?:thôi )?cứ để (?:vậy|thế|đó|yên|nguyên)(?: (?:vậy|thế|đi|đã|nha|nhé|nữa))*$/u,
+  /^(?:i ll|i will|i m going to|i want to|we ll|let me) (?!(?:have|get|need|like|want|tell|ask)(?= ))\S+(?: \S+)*$/u,
+  /^để (?:anh|em|chị|tôi|mình|tui) (?!bảo |nhờ |nhắn )\S+(?: \S+)*$/u,
+  /^(?:chờ|đợi) .+ (?:rồi|mới) (?:hẵng |mới )?(?:quyết|tính|hay)(?: \S+)?$/u,
+]
+/** And these an agent may be told as well: "leave it off for now", "wait for the number". */
+const AS_IT_IS = [...OF_US,
+  /^(?:please |just )*(?:leave|keep) (?:it|that|this|them|those|things|everything)(?: (?:there|off|on|alone|here|at that|like that|as (?:it|they) (?:is|are)|for now|for today|then))+$/u,
+  /^(?:thôi )?để (?:vậy|thế|đó|yên|nguyên)(?: (?:vậy|thế|đi|đã|nha|nhé|nữa))*$/u,
+  /^(?:wait|hold off|chờ|đợi)(?: (?:for|until|till|with|on|có|đến|tới|cho) .+)?$/u,
+]
+const OF_THEIRS = /^(?:i|we|anh|em|chị|tôi|mình|tụi mình) (?:haven t|have not|don t|do not|didn t|m not|am not|chưa|không|đang)(?= )/u
+/** They want all left as it is, and nothing sent: "Nothing. Let's leave it there.", "No thanks. I'll read the draft before I decide." It was told to them as
+ *  an order that did not go (2026-12-30). [isSure]: no agent can be meant with it. */
+export function leavesAsIs(words: string, isSure = false): boolean {
+  const all = words.split(/[.;!…]+\s*/u).map((one) => plain(one).replace(/^chief(?: ơi| à)? ?| chief(?: ơi| à)?$/gu, '')).filter(Boolean)
+  return !isQuestion(words) && !words.includes('?') && all.some((one) => (isSure ? OF_US : AS_IT_IS).some((way) => way.test(one))) && all.every((one) => isNo(one) || OF_THEIRS.test(one) || AS_IT_IS.some((way) => way.test(one)))
+}
