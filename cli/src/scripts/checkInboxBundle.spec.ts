@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { bundleRuntime } from '../../scripts/lib/bundleLoads.mjs'
 
-// check-inbox-bundle.mjs runs before a release is uploaded (upload-cli.sh): inbox.mjs, which harness.exe runs on its
+// check-inbox-bundle.mjs runs before a release is uploaded (bundle-cli.sh): inbox.mjs, which harness.exe runs on its
 // own, must answer a refused id {"off":true} and exit 0. The shebang and lean-bundle checks cover cli.js only (Ken's
 // review of #4681). These run it on a fake inbox.mjs, which starts as build-bundle.mjs writes it.
 const script = join(process.cwd(), 'scripts', 'check-inbox-bundle.mjs')
@@ -77,10 +77,9 @@ describe('check-inbox-bundle.mjs', () => {
     expect(existsSync(record)).toBe(false)
   })
 
-  it('is run by upload-cli.sh on dist/inbox.mjs after the bundle and before anything is uploaded', () => {
-    const upload = readFileSync(join(process.cwd(), 'scripts', 'upload-cli.sh'), 'utf8')
-    const at = upload.indexOf('node "$ADAPTER_DIR/scripts/check-inbox-bundle.mjs" "$INBOX"')
-    expect(at).toBeGreaterThan(upload.indexOf('[ -f "$INBOX" ]'))
-    expect(at).toBeLessThan(upload.indexOf('python3 -I "$PUT_ONCE"'))
+  it('is run by bundle-cli.sh on dist/inbox.mjs after the bundle', () => {
+    const bundle = readFileSync(join(process.cwd(), 'scripts', 'bundle-cli.sh'), 'utf8')
+    const at = bundle.indexOf('node scripts/check-inbox-bundle.mjs dist/inbox.mjs')
+    expect(at).toBeGreaterThan(bundle.indexOf('npm run bundle'))
   })
 })

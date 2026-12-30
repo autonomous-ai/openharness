@@ -1,5 +1,5 @@
 /**
- * Before a release is uploaded (scripts/upload-cli.sh, and staging's scripts/publish-cli-staging.sh): inbox.mjs, the
+ * Before a release is uploaded (scripts/bundle-cli.sh, and staging's scripts/publish-cli-staging.sh): inbox.mjs, the
  * dial's inbox follower that harness.exe runs on its own on Windows, must load and refuse an id that is not a
  * session's with `{"off":true}` and exit 0, the answer harness.exe, the updaters' canary and install.ps1 rely on
  * (src/inboxEntry.ts). The shebang and lean-bundle checks cover cli.js only (Ken's review of #4681).

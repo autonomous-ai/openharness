@@ -1,5 +1,5 @@
 /**
- * Before a release is uploaded (scripts/upload-cli.sh, and staging's scripts/publish-cli-staging.sh): the lean bundle
+ * Before a release is uploaded (scripts/bundle-cli.sh, and staging's scripts/publish-cli-staging.sh): the lean bundle
  * cli.js carries for harnessd's master, its services and its core (src/harnessd/leanBundle.ts) must start a master and
  * load every service's module and the core's, and cli.js and every lean file must start with this checkout's guarded
  * require.

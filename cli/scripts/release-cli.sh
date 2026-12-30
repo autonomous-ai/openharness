@@ -14,10 +14,8 @@
 #   bash cli/scripts/release-cli.sh --allow-older      # a rollback: older code under a higher version
 #
 # THE NEXT VERSION COMES FROM TWO SOURCES, AND BOTH MATTER — same reasoning as
-# autonomous-harness-desktop/scripts/release-desktop.sh. Git tags alone are not enough:
-# `cli/scripts/upload-cli.sh` bumps from the live metadata.json and tags nothing, so a maintainer who
-# publishes by hand (or a scratch/dry-run publish that slipped) can leave the manifest ahead of the
-# last tag. Bumping from tags alone there would produce a version LOWER than what's already served,
+# autonomous-harness-desktop/scripts/release-desktop.sh. Git tags alone are not enough: a manifest edited by
+# hand (or a scratch/dry-run publish that slipped) can be ahead of the last tag. Bumping from tags alone there would produce a version LOWER than what's already served,
 # which every daemon refuses (`semverGt` in cli/src/lib/selfUpdate.ts) while the release still looks
 # successful. So the current version is max(highest git tag, the manifest's `cli` key version).
 #
@@ -26,7 +24,7 @@
 # invent semantics this CLI doesn't have. Every release just needs to be strictly newer.
 #
 # Requires: git, curl, python3, and push access to origin. No GCS credentials — the manifest is read
-# over public HTTPS, exactly as cli/scripts/upload-cli.sh reads it.
+# over public HTTPS, as every daemon reads it.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -62,8 +60,7 @@ for arg in "$@"; do
 done
 [ "$want_notes_file" -eq 0 ] || { echo "ERROR --notes-file needs a path" >&2; exit 1; }
 
-# Same rule as next_adapter_version() in cli/scripts/upload-cli.sh:28-42, which is where this
-# convention is defined. Note the rollover: .99 goes to the next MINOR at .1, not .0.
+# Note the rollover: .99 goes to the next MINOR at .1, not .0.
 next_patch_version() {
   local current="$1" major minor patch
   if [[ ! "$current" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
