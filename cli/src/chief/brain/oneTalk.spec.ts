@@ -1775,6 +1775,52 @@ describe('the talk', () => {
     }
   })
 
+  describe('a reminder promised aloud', () => {
+    const at = (hour: number, minute: number, second = 0) => new Date(2026, 11, 29, hour, minute, second).getTime()
+    const until = (time: number) => pass(time - Date.now())
+    const askMail = async (time: number, due?: number) => {
+      vi.setSystemTime(time)
+      const d = waits('Newsletter subject', {
+        agent: agents[3]!.id, message: reader.write(agents[3]!, 'agent', 'Which subject line should I use?').n,
+        question: 'Which subject line?', spoken: 'Subject line: go with "Winter glaze is here"?',
+        ...(due && { due: new Date(due).toISOString() }),
+      })
+      talk.line({ touch: 'next', decision: d.id })
+      await pass(50)
+      return d
+    }
+
+    it('asks at two and knows what it promised ten minutes later', async () => {
+      const d = await askMail(at(10, 34, 22))
+      await until(at(10, 34, 26))
+      expect(await say('Remind me after lunch, around two.')).toBe('I will ask you today at 2.')
+      talk.line({ over: 'silence' })
+      reader.is = { ...reader.is, there: false, lastWord: new Date(Date.now()).toISOString() }
+      await until(at(14, 0) - 1)
+      expect(decisions.open()).toEqual([])
+      const before = devices.clips.length
+      await pass(100)
+      expect(decisions.open().map((one) => one.id)).toEqual([d.id])
+      expect(devices.clips.slice(before).map((clip) => clip.text)).toContainEqual(expect.stringMatching(/newsletter subject|subject line/i))
+      talk.line({ over: 'silence' })
+      await until(at(14, 10, 19))
+      const reply = await say('Weren’t you going to ask me something at two?')
+      expect(reply).toMatch(/subject|newsletter/i)
+      expect(reply).toMatch(/two|2|14:00/i)
+      expect(devices.sends).toEqual([])
+    })
+
+    it('confirms ten minutes before the deadline and knows the time on a question back', async () => {
+      const d = await askMail(at(16, 27, 42), at(17, 0))
+      await until(at(16, 27, 49))
+      expect(await say("Don't send anything. Just remind me ten minutes before the deadline.")).toMatch(/4:50|16:50|ten to five/)
+      expect(decisions.get(d.id)?.until).toBe(new Date(at(16, 50)).toISOString())
+      await until(at(16, 27, 56))
+      expect(await say('What time will you remind me?')).toMatch(/4:50|16:50|ten to five/)
+      expect(devices.sends).toEqual([])
+    })
+  })
+
   it('tapped shut, is begun anew at the time they had said in it, and not again for ten minutes where they tap that one shut', async () => {
     const [phone] = await there('Phone prices')
     talk.line({ touch: 'next', decision: phone!.id }); await pass(50)
