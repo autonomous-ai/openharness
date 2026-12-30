@@ -748,6 +748,18 @@ describe('7. an answer another agent pressed', () => {
     following.mockRestore()
   })
 
+  it('is waited for by whoever is told how its agent stands', async () => {
+    const { path, own } = await asked()
+    appendFileSync(path, answers(NOW - 500))
+    let isRead = false
+    const read = own.stands('agent-a', 'work').then(() => { isRead = true })
+    await until(() => expect(waitingFor(1_000)).toBe(1))
+    expect(isRead).toBe(false)
+    come(1_000)
+    await read
+    expect(whose()).toEqual(['agent', 'person'])
+  })
+
   it('is looked at once, whatever its agent does meanwhile, and told of by one line', async () => {
     const { path, source } = await asked(), next = file('next', says('one', NOW - 300))
     appendFileSync(path, answers(NOW - 500))

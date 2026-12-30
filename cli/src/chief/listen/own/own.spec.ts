@@ -37,10 +37,10 @@ function agents(first: Conversation[]): Source & { set(all: Conversation[]): voi
   return { list: async () => all, follow(changed) { tell = changed; return () => { tell = () => {} } }, set(next) { all = next; tell() } }
 }
 /** Stores that are told by hand. */
-function stores(): { open: OpenStores; followed: StoreConversation[]; left: string[]; tell(news: Omit<StoreNews, 'key'>): void } {
-  const followed: StoreConversation[] = [], left: string[] = []
+function stores(): { open: OpenStores; followed: StoreConversation[]; read: string[]; left: string[]; tell(news: Omit<StoreNews, 'key'>): void } {
+  const followed: StoreConversation[] = [], read: string[] = [], left: string[] = []
   let told: (news: StoreNews) => void = () => {}
-  return { followed, left, open: (deps) => { told = deps.told; return { follow: (one) => { followed.push(one) }, leave: (key) => { left.push(key) }, close: async () => {} } }, tell: (news) => told({ key: followed.at(-1)!.key, ...news }) }
+  return { followed, read, left, open: (deps) => { told = deps.told; return { follow: (one) => { followed.push(one) }, caughtUp: async (key) => { read.push(key) }, leave: (key) => { left.push(key) }, close: async () => {} } }, tell: (news) => told({ key: followed.at(-1)!.key, ...news }) }
 }
 function start(source: Source, { into = folder, parts, by = stores().open }: { into?: string; parts?: OwnParts; by?: OpenStores } = {}): { own: Own; news: OwnNews[] } {
   mkdirSync(into, { recursive: true })
@@ -97,9 +97,21 @@ describe('what an agent says', () => {
     appendFileSync(path, answers('q1', 'Red'))
     await until(() => expect(own.standing('agent-a')).toBeUndefined())
     appendFileSync(path, calls('b1'))
-    await until(() => expect(news.at(-1)).toMatchObject({ messages: [], hasCalled: true, standing: { call: 'Bash ls' } }))
+    await until(() => expect(news.at(-1)).toEqual({ agent: 'agent-a', messages: [], hasCalled: true, standing: { id: 'b1' } }))
     expect(news.filter(({ hasCalled }) => hasCalled)).toHaveLength(1)
     expect(words(keptIn(folder))).toEqual(['Paint the shed', 'Which colour, q1?\n- Red\n- Blue', 'Red'])
+  })
+
+  it('is read at once for whoever is told how the agent stands, also as its conversation is only begun', async () => {
+    const path = file('shed', typed('Paint the shed')), { own, news } = start(agents([talk(path)]))
+    const said = (): string[] => words(news.flatMap(({ messages }) => messages))
+    await own.stands('agent-a', 'work')
+    expect(said()).toEqual(['Paint the shed'])
+    appendFileSync(path, says('Looking.') + says('Done.'))
+    await own.stands('agent-a', 'rest')
+    expect(said()).toEqual(['Paint the shed', 'Looking.', 'Done.'])
+    // Nobody's conversation is nothing to wait for.
+    await own.stands('agent-b', 'untold')
   })
 
   it('has a line search finds an update by: that it is one stands at its end', async () => {
@@ -613,7 +625,10 @@ describe('a store', () => {
     const rows = [{ said: [say('one')], at, place: { c: 'r1' } }, { said: [], at, place: { c: 'r2' } }, { said: [say('two'), say('three')], at, place: { c: 'r3' } }]
     by.tell({ rows, standing: { id: 'q', call: 'x' } })
     await until(() => expect(words(keptIn(folder))).toEqual(['one', 'two', 'three']))
-    expect(first.own.standing('agent-a')).toEqual({ id: 'q', call: 'x' })
+    // What it calls is told to nobody.
+    expect(first.own.standing('agent-a')).toEqual({ id: 'q' })
+    await first.own.stands('agent-a', 'rest')
+    expect(by.read).toEqual([by.followed[0]!.key])
     await first.own.close()
     expect(by.left).toHaveLength(1)
 

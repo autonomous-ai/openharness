@@ -86,6 +86,19 @@ describe.each(APPS)('%s', (_name, make) => {
     expect(logs).toEqual([])
   })
 
+  it('is read at once for whoever asks, with no watch to tell of it', { timeout: WAITS }, async () => {
+    const app = made(make), [one] = app.sessions
+    app.person(one, 'Paint the shed')
+    const stores = start(true)
+    stores.follow(talk(app))
+    await stores.caughtUp('one')
+    expect(told()).toEqual(['person: Paint the shed'])
+    app.says(one, 'The shed is painted.')
+    await stores.caughtUp('one')
+    expect(told()).toEqual(['person: Paint the shed', 'agent: The shed is painted.'])
+    await stores.caughtUp('nobody')
+  })
+
   it('tells a question as it opens, and its answer once', { timeout: WAITS }, async () => {
     const app = made(make), [one] = app.sessions, QUESTION = 'Which colour?\n- Red\n- Blue'
     app.person(one, 'Paint the shed')

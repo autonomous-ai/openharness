@@ -762,6 +762,13 @@ describe('how the agents stand', () => {
     expect(desk.words.states('laptop')).toEqual([row('agent-b', { state: 'working' })])
   })
 
+  it('says that leave is asked for, and which conversation the agent is in, where that is an id', async () => {
+    const [desk, laptop] = await pair(), question = { id: 'p1', text: 'It waits for leave to run a command.', options: [], isLeave: true as const }
+    laptop.stand(row('agent-a', { state: 'asking', question, conversation: '0f3c-11' }), row('agent-b', { conversation: '/SECRET/talk' }), row('agent-c', { question: { ...question, isLeave: 'yes' } } as object))
+    await quiet()
+    expect(desk.words.states('laptop')).toEqual([row('agent-a', { state: 'asking', question, conversation: '0f3c-11' }), row('agent-b'), row('agent-c', { question: { id: 'p1', text: question.text, options: [] } })])
+  })
+
   it('leaves its computer with no path, and with nothing the others do not know', async () => {
     const [desk, laptop] = await pair()
     laptop.stand(row('agent-a', { folder: '/Users/SECRET/garden', path: '/SECRET' } as object), row('agent-w', { folder: 'C:\\SECRET\\garden\\' }))
