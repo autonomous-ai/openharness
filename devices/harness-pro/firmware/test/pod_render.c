@@ -158,10 +158,10 @@ static void decisions(const char *screen)
         {"Old backups", "infra"}, {"Answer a review", "support"}, {"Free plan limits", "shop"}, {"Who gets access", "backend"},
         {"French or Spanish", "docs"}, {"Longer trial", "billing"}, {"New icon", "brand"}, {"Test on tablets", "mobile"},
         {"Terms of the raffle", "legal"}, {"Two or three columns", "site"}, {"Old servers off", "infra"}, {"Weekly report", "support"}},
-      LONG[] = {{"Office printer contract for two more years", "contracts-and-office-supplies-2026"},
+      LONG[] = {{"Office printer contract for two more years", "by 9:00 tomorrow \u00b7 contracts-and-office-supp"},
         {"Send the new price list before Friday", "prices-and-offers-for-shops-in-europe"}, {"Internationalisation", "a"},
         {"Move the whole site to the new plan", "accounts-and-billing"}, {"OK?", "site"}},
-      VIET[] = {{"M\u1edf b\u1ea3n th\u1eed", "trang web"}, {"Gi\u00e1 b\u00e1n \u1edf ch\u00e2u \u00c2u", "c\u1eeda h\u00e0ng"},
+      VIET[] = {{"M\u1edf b\u1ea3n th\u1eed", "by 18:00 \u00b7 trang web"}, {"Gi\u00e1 b\u00e1n \u1edf ch\u00e2u \u00c2u", "c\u1eeda h\u00e0ng"},
         {"H\u1ee3p \u0111\u1ed3ng m\u00e1y in", "ph\u00e1p l\u00fd"}, {"T\u00ean c\u1ee7a \u1ee9ng d\u1ee5ng", "th\u01b0\u01a1ng hi\u1ec7u"},
         {"Tr\u1ea3 l\u1ea1i ti\u1ec1n th\u00e1ng Ba", "k\u1ebf to\u00e1n"}};
     static const uint32_t AGES[] = {9 * 60 + 20, 25 * 60, 3700, 3 * 3600 + 900, 26 * 3600, 3 * 86400 + 900};   // the older under the newer, as it may be
