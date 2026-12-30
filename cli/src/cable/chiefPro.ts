@@ -406,7 +406,8 @@ export class ChiefPro {
   /** They shut the microphone for good, by a tap or their silence (`last`): told that nothing was said to it, the Pro ends the talk. So
    *  that waits until it is known. */
   private isShut = false
-  /** The note whose words came once the microphone was open again. */
+  /** The note that is answered though the light does not think about it: its words came once the microphone was open again, or its answer comes after
+   *  that to what was said before it. */
   private late: string | undefined
   /** Since when they pause in a note to Chief, and what it was told they had said by then. */
   private paused: number | undefined
@@ -918,6 +919,8 @@ export class ChiefPro {
   /** Takes a clip the Pro would take now, or its first piece. What came of it all is told on Chief's line, once. */
   say(clip: ChiefClip, own?: Clip['own']): boolean {
     if (!clip.text || !this.takes(clip, own)) return false
+    // It answers what was said before the words that the light thinks about: once it sounds the light thinks no more, and those are answered after it.
+    if (clip.answers !== undefined && this.thinking?.note !== undefined && this.thinking.note !== clip.answers) this.late = this.thinking.note
     const pieces: Array<[text: string, isLast: boolean]> = []
     let begins = (_is: boolean): void => {}
     const begun = new Promise<boolean>((resolve) => { begins = resolve })

@@ -694,6 +694,26 @@ describe('which clips are taken', () => {
     expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 7, answer: false, ends: false }])
   })
 
+  // "Later.", and at once a question, whose words were there first. As "I'll remind you." began to sound the light thought no more, and the answer to the
+  // question, ready 8 ms after that, was refused twice (chiefTalk.e2e.ts, "made out before the first", 2026-12-30).
+  it.each([['is answered as well', false], ['but not once they have gone on to speak', true]])('the second of two things in a row, made out before the first, %s', async (_what, goOn) => {
+    const { desk, lines, noted, plug } = deskOf(), pro = plug()
+    pro.control('talk')
+    pro.pro.begun(); pro.pro.recorded(true); pro.pro.listensOn()
+    pro.pro.begun(); pro.pro.recorded(true)
+    pro.pro.heard('How many orders came in?', 20)
+    const second = noted()
+    pro.pro.heard('Later.', 700, undefined, [], true)
+    pro.thinking = true
+    expect(desk.say(clip({ id: 7, text: "I'll remind you.", answers: noted() }))).toBe(true)
+    await pass(3_000)
+    pro.thinking = false
+    expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
+    pro.pro.begun()
+    if (goOn) { pro.words = { text: 'And', isFinal: false } as never; pro.pro.listened() }
+    expect(desk.say(clip({ id: 8, text: 'Four came in this morning.', answers: second }))).toBe(!goOn)
+  })
+
   it('goes on in a talk while the open microphone has heard nothing, and never speaks over the person', async () => {
     const { desk, lines, plug } = deskOf()
     const pro = plug()
