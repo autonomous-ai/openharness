@@ -1,7 +1,7 @@
 // How the person wants things done: their words, whichever computer they said them at, and whatever they wrote in the file.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import { NOTE_BYTES, openNotes, type Notes } from './notes.js'
 import { PAGE_MOST } from './page.js'
@@ -52,6 +52,25 @@ describe('the rules', () => {
     clock = until
     expect(notes.rules()).toEqual([])
     expect((await open()).expired()).toEqual([{ rule: 'Hôm nay đừng deploy', until }])
+  })
+
+  it('a copy in another time zone reads the original midnight even on a short day', async () => {
+    const there = folder('bbbbbbbb')
+    try {
+      vi.stubEnv('TZ', 'America/New_York')
+      clock = new Date(2026, 2, 8, 0, 30).getTime()
+      hand('- No deploys today\n')
+      notes.shared()
+      const until = Date.parse('2026-03-09T04:00:00Z')
+      give(at, there)
+      vi.stubEnv('TZ', 'Asia/Ho_Chi_Minh')
+      const other = await open(there)
+      clock = until - 1
+      expect(other.rules()).toEqual(['No deploys today'])
+      clock = until
+      expect(other.rules()).toEqual([])
+      expect(other.expired()).toEqual([{ rule: 'No deploys today', until }])
+    } finally { vi.unstubAllEnvs() }
   })
 
   it('a stale copy of the editable file cannot renew an expired line', async () => {

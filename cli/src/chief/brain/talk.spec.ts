@@ -192,6 +192,22 @@ describe('a rule of their own', () => {
     expect(notes.rules()).toEqual([])
   })
 
+  it.each(['When Monday starts', 'Friday ends?', 'Not when Friday starts', 'No', 'Yes'])('leaves a rule out on an unclear answer: %s', async answer => {
+    hear('Don’t deploy until Friday')
+    await answered()
+    hear(answer)
+    await answered()
+    expect(notes.rules()).toEqual([])
+    expect(devices.clips.filter(c => c.text.includes('Friday starts'))).toHaveLength(1)
+  })
+
+  it('says back the scope of a temporary exception', async () => {
+    hear('Don’t deploy to production today')
+    await answered()
+    expect(notes.rules()).toEqual(['Don’t deploy to production today'])
+    expect(devices.clips.at(-1)?.text).toBe('Got it. Don’t deploy to production until midnight.')
+  })
+
   it('lets an unanswered clarification go, without asking again or taking a later yes', async () => {
     hear('Don’t deploy until Friday')
     await answered()

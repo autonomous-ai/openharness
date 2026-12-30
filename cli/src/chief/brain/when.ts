@@ -130,6 +130,40 @@ export function timeIn(text: string, now: number): number | undefined {
 }
 
 const ASKED_LATER = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes', 'no', 'stops', 'thinks', 'doubts'], 'not now')}(?:ask (?:me |us )?(?:again|about (?:it|this|that)|later|this|that)|ask me(?= )|remind me|bring (?:it|this|that) (?:back|up)|come back (?:to|with) (?:it|this|that|me)|get back to me|(?:let s )?(?:talk about|discuss|decide|look at) (?:it|this|that)|(?:put|push) (?:it|this|that) off|(?:i ll )?(?:decide|think about it|answer|tell you)(?= (?:later|tomorrow|tonight|in |after |at |on |next ))|later|not now|another time|hỏi lại|hỏi (?:anh|em|chị|tôi|mình|lại)|nhắc(?: lại)?(?: (?:anh|em|chị|tôi|mình))?|để sau|lát nữa|chút nữa|khi khác|hoãn)(?= |$)`, 'u')
+type End = { until: number; said: string }
+type Day = { day: string; vi: string; start: End; end: End }
+
+/** A rule has no default hour. Keep the two instants as they stood when the person spoke. */
+export function ruleEnd(text: string, now: number): End | Day | 'unclear' | undefined {
+  const said = plain(text)
+  const limited = says(said, 'until|till|through|đến|tới|cho đến|cho tới')
+  const today = says(said, 'today|tonight|hôm nay|tối nay|đêm nay|midnight|nửa đêm')
+  const tomorrow = says(said, 'tomorrow|ngày mai|mai')
+  const weekday = DAYS.findIndex((day, i) => says(said, `${day}|${DAYS_VI[i]}`))
+  const clock = says(said, '\\d{1,2} ?(?:am|pm|giờ|h)|noon|midday|\\d{1,2} giờ \\d{2}') || /\d{1,2}[:h]\d{2}\b/.test(text)
+  if (clock && (limited || today || tomorrow)) {
+    const until = timeIn(text, now)
+    if (until === undefined || until <= now) return 'unclear'
+    return { until, said: new Date(until).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) }
+  }
+  if (today && !tomorrow && weekday < 0) return { until: at(plus(now, 1), 0), said: 'midnight' }
+  if (tomorrow && !today && weekday < 0) {
+    const through = !limited || says(said, 'through|end of|ends|hết')
+    return { until: at(plus(now, through ? 2 : 1), 0), said: through ? 'tomorrow ends' : 'tomorrow starts' }
+  }
+  if (weekday >= 0 && limited && !today && !tomorrow) {
+    const day = DAYS[weekday][0].toUpperCase() + DAYS[weekday].slice(1)
+    const days = (weekday - new Date(now).getDay() + 7) % 7
+    const start = { until: at(plus(now, days), 0), said: `${day} starts` }
+    const end = { until: at(plus(now, days + 1), 0), said: `${day} ends` }
+    if (says(said, 'through|end of|ends|hết|cuối')) return end
+    if (says(said, 'start of|begins|starts|đầu|bắt đầu')) return start
+    return { day, vi: DAYS_VI[weekday], start, end }
+  }
+  if (clock || today || tomorrow || limited || says(said, 'for now|for a while|for (?:the next )?\\S+ (?:hours?|minutes?|days?|weeks?)|temporarily|this week|this month|tạm thời|tạm|tuần này|tháng này|trong \\S+ (?:giờ|tiếng|phút|ngày|tuần)')) return 'unclear'
+  return undefined
+}
+
 /** They ask for it again some time, or say later. */
 export const asksLater = (text: string): boolean => ASKED_LATER.test(plain(text))
 /** They want it brought to them again, at a time of theirs or in a while; undefined: they do not. [isOffered]: Chief had just

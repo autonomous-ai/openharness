@@ -747,6 +747,24 @@ export function theirWords(heard: string, words: string): string | undefined {
   return want.filter((word) => known.has(word)).length / want.length >= 0.6 ? heard.trim() : undefined
 }
 
+/** A quote alone proves nothing about how long they meant it. Read the entire turn before cutting off a lead. */
+export function ruleWords(heard: string, unsure?: string[]): string | undefined {
+  const said = plain(heard)
+  if (isQuestion(heard) || takenBack(heard) || doubts(heard) || isShaky(heard, unsure)) return undefined
+  if (has('haha|lol|joking|kidding|a joke|just for fun|đùa|giỡn|nói chơi|à không|actually|i mean|maybe|perhaps|or|hoặc|có lẽ|hình như').test(said)) return undefined
+  const words = heard.normalize('NFC').trim().replace(/[.!…]+$/u, '')
+    .replace(/^(?:(?:chief|please|làm ơn)[,\s]+)+/iu, '')
+  if (/[!?;]|\.\s/u.test(words)) return undefined
+  const lead = /^(?:from now on|remember(?: to| that)?|từ (?:nay|giờ|bây giờ)(?: trở đi)?|(?:ghi )?nhớ(?: là| rằng)?)[,:\s]+/iu.exec(words)
+  const rule = words.slice(lead?.[0].length ?? 0).trim()
+  const body = plain(rule)
+  if (!body || /^(?:when|where|why|how|if|whether|lúc|khi|nếu|không biết|never mind|never heard|never seen|never on|always been|always a|always the|always wanted|always thought)(?: |$)/u.test(body)) return undefined
+  if (lead || /^(?:always|never|luôn(?: luôn)?|(?:đừng|không) bao giờ) \S/u.test(body)) return rule
+  // A timed instruction can stand on its own. A bare "not today" is also an answer to a question.
+  const directive = /^(?:(?:today|hôm nay|for now|tạm thời) )?(?:no|do not|don t|đừng|không|cấm|chớ) \S/u
+  return directive.test(body) && has('today|tomorrow|tonight|until|till|through|for now|temporarily|hôm nay|ngày mai|tối nay|đến|tới|tạm thời').test(body) ? rule : undefined
+}
+
 const VIEW = [
   /\bwhat (?:would you|should (?:i|we)|do you say|(?:do|did) you (?:think|recommend|suggest|prefer|advise|reckon|make of))\b/i, /\b(?:which|how) (?:one |option )?(?:would|do|should) (?:you|i|we)\b/i,
   /\byour (?:own )?(?:pick|choice|call|view|opinion|advice|take|recommendation|suggestion|thoughts?|gut|preference)\b/i,

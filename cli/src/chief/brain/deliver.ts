@@ -43,6 +43,8 @@ export interface Sent {
 
 /** What the person said, while Chief answers it. */
 export interface Turn {
+  /** When their words reached Talk, before a tool could be called. */
+  since?: number
   /** Their words, whole. */
   heard: string
   /** What Chief said last before that. */

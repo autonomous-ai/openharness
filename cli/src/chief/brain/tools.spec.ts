@@ -372,6 +372,11 @@ describe('Talk', () => {
     ['Remember to check the build until Friday', 'check the build'],
     ['Never deploy until Friday', 'Never deploy'],
     ['Từ nay đừng deploy, à không, chỉ hôm nay thôi', 'đừng deploy'],
+    ['Always deploy, except for now', 'Always deploy'],
+    ['Never deploy for a while', 'never deploy'],
+    ['Nhớ kiểm tra bản build lúc 5 giờ chiều', 'kiểm tra bản build'],
+    ['Never deploy until next week', 'Never deploy'],
+    ['Always deploy. Or maybe not.', 'Always deploy'],
   ])('does not turn ambiguous words into a lasting rule: %s', async (heard, words) => {
     saying(heard)
     expect(await use('talk', 'remember', { words })).toMatchObject({ refused: true })
@@ -408,6 +413,21 @@ describe('Talk', () => {
     saying('Always ask before deploying', { unsure: ['Always'] })
     expect(await use('talk', 'remember', { words: 'ask before deploying' })).toMatchObject({ refused: true })
     expect(notes.rules()).toEqual([])
+  })
+
+  it('does not move midnight when the tool call crosses it', async () => {
+    const since = new Date(2026, 11, 30, 23, 59).getTime()
+    vi.setSystemTime(new Date(2026, 11, 31))
+    saying('Don’t deploy today', { since })
+    expect(await use('talk', 'remember', { words: 'Don’t deploy' })).toMatchObject({ refused: true })
+    expect(notes.rules()).toEqual([])
+  })
+
+  it('leaves an existing rule alone if they took the request to forget it back', async () => {
+    notes.addRule('Never deploy')
+    saying('Forget the rule', { whole: 'Forget the rule. Just kidding.' })
+    expect(await use('talk', 'remember', { drop: 1 })).toMatchObject({ refused: true })
+    expect(notes.rules()).toEqual(['Never deploy'])
   })
 
   it('checks a replacement before dropping the existing rule', async () => {

@@ -15,7 +15,7 @@ import { oneByOne } from './bring.js'
 import { checkClose, checkOpen, isOpen, type CloseInput, type OpenInput } from './check.js'
 import { LATER_MS, type Decisions } from './decisions.js'
 import { looksNoMore, type Delivery, type Turn } from './deliver.js'
-import { content, plain, takesBack, theirWords } from './heard.js'
+import { content, isShaky, plain, takenBack, takesBack, theirWords } from './heard.js'
 import { redact } from '../listen/redact.js'
 import { WRITERS } from '../listen/search.js'
 import { around } from './outward.js'
@@ -23,6 +23,7 @@ import { withoutOrders } from './describe.js'
 import { findAgent, handles } from './names.js'
 import type { Notes } from './notes.js'
 import { stamp, writeSection } from './page.js'
+import { readRule } from './rules.js'
 import { untraced } from './steps.js'
 import type { Mind } from './session.js'
 import { putsOff, timeIn } from './when.js'
@@ -305,7 +306,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     },
     {
       name: 'remember',
-      description: 'Keep how they want things done from now on, when they say so ("from now on", "always", "never", "remember"). Or drop a rule they take back.',
+      description: 'Keep a lasting or timed rule only when they say so. Say back what was kept, including its end. Or drop a rule they take back.',
       properties: {
         words: { type: 'string', description: 'The rule in their own words, copied from what they just said.' },
         drop: { type: 'integer', description: 'The number of the rule this takes back or replaces.' },
@@ -314,20 +315,27 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       async run(input) {
         const turn = spokenTurn()
         const drop = count(input.drop, 1, 1_000, 0)
-        const words = text(input.words) ? theirWords(turn.heard, text(input.words)) : undefined
+        const heard = turn.whole ?? turn.heard
+        const words = text(input.words) ? theirWords(heard, text(input.words)) : undefined
         if (text(input.words) && words === undefined) throw new Refused(`They did not say that. words is a part of what they just said: "${turn.heard}"`)
         if (!drop && words === undefined) throw new Refused('Give the rule in words, or the number of one to drop.')
         const old = drop ? notes.rules()[drop - 1] : undefined
-        if (old !== undefined && !takesBack(turn.heard, old, notes.rules().length)) throw new Refused(`They did not take that rule back: "${turn.heard}". Nothing was changed.`)
+        if (old !== undefined && (takenBack(heard) || isShaky(heard, turn.unsure) || !takesBack(heard, old, notes.rules().length))) throw new Refused('They did not clearly take that rule back. Nothing was changed.')
+        // A quote can miss a limit, or the words that take the whole thing back.
+        const dropping = drop && words && /(?:^| )(?:forget|drop|remove|delete|cancel|stop|bỏ|xóa|xoá|quên|thôi)(?: |$)/u.test(plain(words))
+        const rule = words && !dropping ? readRule(heard, turn.since ?? now(), turn.unsure) : undefined
+        if (words && !dropping && (!rule || 'question' in rule)) throw new Refused('Nothing was kept. Only keep a rule with a clear duration in their own words.')
         const gone = drop ? notes.dropRule(drop) : undefined
         if (drop && gone === undefined) throw new Refused(`There is no rule ${drop}.`)
-        // Taking a rule back is not a rule.
-        const kept = words !== undefined && !(drop && /\b(?:forget|drop|remove|delete|cancel|stop|bỏ|xóa|xoá|quên|thôi)\b/iu.test(words)) ? notes.addRule(words) : false
+        const kept = rule && 'words' in rule && notes.addRule(rule.words, rule.until)
         if (!drop && !kept) throw new Refused('That rule is there already, or the rules are full: then one has to be dropped first.')
         turn.did = true
         if (gone !== undefined) trace({ kind: 'rule', title: `Dropped the rule "${gone}"`, from: [turn.step], code: [kept ? 'their new words take its place' : 'they took it back'] })
-        if (kept) trace({ kind: 'rule', title: `Keeps the rule "${notes.rules().at(-1)}"`, from: [turn.step], code: ['in their own words, for every turn of Think and Talk from now on'] })
-        return kept ? 'Kept. Say so in a few words.' : 'Dropped. Say so in a few words.'
+        if (kept && rule && 'words' in rule) {
+          trace({ kind: 'rule', title: `Keeps the rule "${rule.words}"`, from: [turn.step], code: [rule.said] })
+          return rule.said
+        }
+        return 'Dropped. Say so in a few words.'
       },
     },
   ]
