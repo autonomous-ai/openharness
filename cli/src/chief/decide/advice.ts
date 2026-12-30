@@ -30,11 +30,18 @@ export function pickOf(d: Decision, mode: Mode, now: number): number | undefined
 /** So many ms until the look's pick is Chief's. */
 export const pickedIn = (d: Pick<Decision, 't'>, now: number): number => Date.parse(d.t) + PICKED_MS - now
 
-/** The option as a row shows it: its own words, cut at one. */
+/** The option as a row shows it: its own words, cut where it is whole. */
 export function rowPick(option: string): string {
   const said = bareOption(option)
-  return said.length <= ROW_LETTERS ? said : said.slice(0, ROW_LETTERS + 1).replace(/\s+\S*$/u, '').replace(/[\s,;:–—-]+$/u, '').slice(0, ROW_LETTERS)
+  if (said.length <= ROW_LETTERS) return said
+  const some = said.slice(0, ROW_LETTERS + 1).replace(/\s+\S*$/u, '').split(/\s+/)
+  // Its last part may not be whole: "One shared shelf | on the external".
+  let end = some.findLastIndex((word, i) => i > 2 && HANGS_ON.test(word))
+  while (end > 3 && HANGS_ON.test(some[end - 1]!)) end--
+  return some.slice(0, end < 0 ? undefined : end).join(' ').replace(/[\s,;:–—-]+$/u, '').slice(0, ROW_LETTERS)
 }
+/** Something more has to follow it. */
+const HANGS_ON = /^(?:on|in|at|to|for|of|with|by|from|into|onto|over|under|beside|until|so|that|and|or|but|as|if|when|while|because|than|via|ở|trên|dưới|trong|vào|để|cho|và|với|của|từ|khi|nếu|vì|rồi|hay|hoặc)$/iu
 
 export const count = (text: string): number => text.split(/\s+/).filter(Boolean).length
 /** "I'll add the key" is an option in their own voice. */

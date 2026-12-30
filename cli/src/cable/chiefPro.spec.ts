@@ -521,6 +521,27 @@ describe('a line with an agent', () => {
     expect(lines.filter((line) => 'perhaps' in line)).toEqual([])
   })
 
+  it('nor where the line is over on this side alone, and its recording still runs', async () => {
+    const { desk, lines, pro } = lineOf()
+    pro.control('talk', { to: 'site' })
+    pro.pro.begun('site')
+    pro.talks = 'chief'
+    desk.isOut('voice', true)
+    await settled()
+    expect(pro.pro.line).toBeUndefined()
+    pro.words = { text: 'Make it blue', behindMs: 0, listenedMs: 1_000, isFinal: true, unsure: [] }
+    pro.pro.listened()
+    pro.control('pause')
+    expect(lines.filter((line) => 'perhaps' in line)).toEqual([])
+    // The next one is to Chief again.
+    desk.isOut('voice', false)
+    pro.control('talk')
+    pro.pro.begun()
+    pro.pro.listened()
+    pro.control('pause')
+    expect(lines.filter((line) => 'perhaps' in line)).toHaveLength(1)
+  })
+
   it('a green tile thinks until its agent has said what is new, in its own voice, and then listens for it', async () => {
     const { deps, desk, lines, pro } = lineOf(), as: Array<string | undefined> = []
     vi.mocked(deps.voice).mockImplementation(async () => ({ speak: (text, signal, voice) => { as.push(voice); return voiceOf().speak(text, signal) } }))
@@ -564,6 +585,24 @@ describe('a line with an agent', () => {
     pro.pro.heard('And bigger.', 900, undefined, [], false, undefined, first, 'site')
     expect(lines.at(-1)).toEqual({ heard: { id: expect.any(String), text: 'And bigger.', ms: 900, to: 'site' } })
     expect(pro.pro.talks).toBe(false)
+  })
+
+  it('its answer is heard too where the recognizer was slow, and the microphone is open again by the time their words are there', async () => {
+    const { desk, lines, pro } = lineOf()
+    pro.control('talk', { to: 'site' })
+    pro.pro.begun('site')
+    const talk = pro.pro.current
+    pro.pro.recorded(true)
+    pro.pro.listensOn()
+    pro.pro.begun('site')
+    pro.talks = 'chief'
+    pro.unheard = true
+    pro.pro.heard('Make it blue.', 2_400, undefined, [], true, undefined, talk, 'site')
+    desk.end(true, (lines.at(-1) as { heard: { id: string } }).heard.id)
+    await pass(6_000)
+    expect(desk.say(its({ id: 41 }))).toBe(true)
+    await settled()
+    expect(lines.at(-1)).toEqual({ said: { id: 41, ok: true } })
   })
 
   it('that they pressed and said nothing on is told so with whose it is', async () => {

@@ -98,6 +98,46 @@ describe('what they say', () => {
       await says(site, 'Are you hungry?')
       expect(sent()).toHaveLength(2)
     })
+    it('also as people say it again, in a few other words, and with somebody else in between', async () => {
+      await press(site)
+      await says(site, 'How is the door?')
+      odds = -5
+      await says(site, 'Paint the handle on Friday.')
+      await says(site, 'Shall we get some lunch?')
+      await says(site, 'I said paint the handle on Friday, please.')
+      expect(sent()).toEqual(['How is the door?', 'I said paint the handle on Friday, please.'])
+      // Something else is held against the room as ever.
+      await says(site, 'The bank called about your letter.')
+      expect(sent()).toHaveLength(2)
+    })
+    it.each<[string, ChiefLine]>([['the tile that speaks', { touch: 'stop' }], ['its tile anew', { touch: 'talk', to: 'site' }]])('and are the first again once they pressed %s, though the ones before are still with the model', async (_, touch) => {
+      let tells: (is: number) => void = () => {}
+      start({ whom: ({ heard }) => (heard === 'And the handle?' ? new Promise((done) => { tells = done }) : Promise.resolve(-5)) })
+      await take({ screen: 'live' })
+      await press(site)
+      await says(site, 'How is the door?')
+      await says(site, 'And the handle?')
+      await take('to' in touch ? { touch: 'talk', to: site.id } : touch)
+      tells(3)
+      await pass()
+      await says(site, 'Leave the door for now.')
+      expect(sent()).toEqual(['How is the door?', 'And the handle?', 'Leave the door for now.'])
+    })
+    it('and go in the order they were said in, however long the model takes with the first', async () => {
+      const waits: Array<(is: number) => void> = []
+      await line.close()
+      start({ whom: () => new Promise((done) => waits.push(done)) })
+      await take({ screen: 'live' })
+      await press(site)
+      await says(site, 'How is the door?')
+      await says(site, 'Paint it blue.')
+      await says(site, 'No, green.')
+      for (const done of waits.splice(0).reverse()) done(3)
+      await pass()
+      for (const done of waits.splice(0)) done(3)
+      await pass()
+      expect(sent()).toEqual(['How is the door?', 'Paint it blue.', 'No, green.'])
+    })
     it.each([['Shall I print it?', 'Yes.'], ['Shall I print it?', 'No.'], ['Blue, or green?', 'Green.'], ['Blue, or green?', 'The blue one.'], ['Mở luôn không?', 'Ừ.']])('nor is an answer to what it has just asked doubted: "%s" "%s"', async (asks, words) => {
       const first = words === 'Ừ.' ? 'Sao rồi em?' : 'How is it?'
       await press(site)
@@ -318,6 +358,16 @@ describe('what it needs of them', () => {
     has(site, 'Go on.')
     await asks(site, 'Do you want to proceed?', ['Yes', "Yes, and don't ask again", 'No'])
     expect(last()!.text).toBe('I need your permission first. That waits at the computer.')
+  })
+  it.each([
+    ['marked as one, whatever its words are', { text: 'Bash command: touch opened', options: ['Yes', 'No'], isPermission: true as const }],
+    ['from a computer that does not mark it', { text: 'Approve Bash command: touch opened', options: ['Yes', 'No'] }],
+  ])('and is known for that where it is %s', async (_, question) => {
+    has(site, 'Open the box.')
+    reader.change(site, { state: 'asking', question: { id: 'p1', ...question } })
+    await pass()
+    await take({ touch: 'next', to: site.id })
+    expect(devices.clips.map((clip) => clip.text)).toEqual(['I need your permission first. That waits at the computer.'])
   })
   it('and so it is where its screen says nothing that is read: on its line at once, else its tile turns green', async () => {
     await press(site)

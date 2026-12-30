@@ -444,6 +444,8 @@ export class ChiefPro {
   private perhaps: { id: string; text: string; isFinal: boolean; unsure: string[]; loud?: number } | undefined
   /** Chief was told that the person speaks to it. */
   private speaking = false
+  /** The agent on whose line the recording under way is, though that may be over by now. None: it is to Chief. */
+  private saidTo: string | undefined
   /** So many letters of the recording under way the Pro was told were made out. */
   private madeOut = 0
   /** How far the recognizer had listened as the last new word of it came, and that none came for a second after that was told. */
@@ -657,6 +659,7 @@ export class ChiefPro {
     // With its word before it, but for one that was lost.
     if (!this.talk || this.talk.to !== to) this.touched({ t: 'chief.control', op: 'talk', ...(to !== undefined && { to }) })
     this.goes('they', to).hasRecorded = true
+    this.saidTo = to
     this.paused = undefined
     this.drops()
     this.isShut = false
@@ -724,13 +727,13 @@ export class ChiefPro {
 
   /** No word came for [ms]. A breath can take most of a second, and then their voice is there before its first word is. */
   private isDone(ms: number): boolean {
-    const least = this.line === undefined ? WORDLESS_MS : LINE_WORDLESS_MS
+    const least = this.saidTo === undefined ? WORDLESS_MS : LINE_WORDLESS_MS
     return ms >= least + 1_000 || (ms >= least && !this.port.speaks(this.wordAtMs))
   }
 
   /** Chief thinks about it as it stands. What is said to an agent goes to it once it is over, whole. */
   private guess({ text, unsure }: { text: string; unsure: string[] }): void {
-    if (this.line !== undefined) return
+    if (this.saidTo !== undefined) return
     if (this.perhaps) {
       this.perhaps.unsure = unsure
       return
@@ -827,17 +830,23 @@ export class ChiefPro {
     if (isBeside || (!text && this.thinking) || (!text && this.leads())) return
     // Its microphone is open again already: these are answered as long as nobody says more.
     if (!isLate && this.port.talking() === 'chief') {
-      if (text) this.late = note
+      if (text) this.waits(note)
       return this.speaks(true)
     }
     // The light listens and does not think: its microphone opened early, or Chief has spoken since. As long as nobody says more, this
     // is answered.
     if (isLate || !this.lightThinks) {
-      if (text) this.late = note
+      if (text) this.waits(note)
       return
     }
     this.think(note)
     if (!text || !told || this.desk.outSince !== undefined) this.end()
+  }
+
+  /** [note] is answered into the open microphone. An agent does not say which words of theirs it answers, so on its line it has its time. */
+  private waits(note: string): void {
+    this.late = note
+    if (this.line !== undefined) this.listens = performance.now() + LISTEN_MS
   }
 
   /** A `chief.*` frame of the Pro's. Anything not as chief.md has it does nothing. */
