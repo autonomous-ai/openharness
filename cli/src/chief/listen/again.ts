@@ -33,17 +33,21 @@ export function beginningOf(text: string): string {
 }
 
 /** Whether prompts that begin like [text], and came to one agent at [times], are a program's. */
-export function comesByItself(text: string, times: readonly number[]): boolean {
-  const all = [...times].sort((a, b) => a - b)
-  return (oneLine(text).length >= LONG && all.some((time, i) => time - all[i - TIMES + 1] <= DAY_MS)) || isRegular(all)
+export const comesByItself = (text: string, times: readonly number[]): boolean => timesByItself(text, times).length > 0
+
+/** Those of [times] that tell so, the first first: any three in a day, and the last ones where they are even. None: it is no program's. */
+export function timesByItself(text: string, times: readonly number[]): number[] {
+  const all = [...times].sort((a, b) => a - b), isLong = oneLine(text).length >= LONG, even = lastEven(all)
+  const isThird = (i: number): boolean => all[i] - all[i - TIMES + 1] <= DAY_MS
+  return all.filter((time, i) => (isLong && (isThird(i) || isThird(i + 1) || isThird(i + 2))) || even.some((one) => time >= one && time - one <= MOMENT_MS))
 }
 
-/** Whether the last of [times], the first first, are even. */
-function isRegular(times: readonly number[]): boolean {
+/** The last of [times], the first first, where they are even. */
+function lastEven(times: readonly number[]): number[] {
   const last = times.filter((time, i) => !i || time - times[i - 1] > MOMENT_MS).slice(-(TIMES + 1)), gaps = last.slice(1).map((time, i) => time - last[i])
-  if (gaps.length < TIMES - 1) return false
+  if (gaps.length < TIMES - 1) return []
   const middle = [...gaps].sort((a, b) => a - b)[gaps.length >> 1]
-  return gaps.every((gap) => Math.abs(gap - middle) <= middle * APART)
+  return gaps.every((gap) => Math.abs(gap - middle) <= middle * APART) ? last : []
 }
 
 /** The longest word of [beginning] that is in each text that begins so, to find their lines by. */
