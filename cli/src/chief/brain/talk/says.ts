@@ -115,7 +115,7 @@ export function openSays(talk: Talking): Says {
       if (!untagged(`${on?.text ?? ''} ${words.text}`).includes(untagged(canceled))) words = { ...words, text: `${canceled} ${words.text}` }
       delete talk.talking!.canceled
     }
-    const under = on || words.answers === undefined ? undefined : talk.voice.under(), turn = talk.current
+    const under = on || words.answers === undefined ? undefined : talk.voice.under(), turn = talk.current, { newest } = talk
     // The one door of all that is said in a turn. Quiet was asked for in it: whatever this is, they hear that alone. Nor is a question that is before
     // them for aloud while it is quiet, where it is of money.
     const hush = turn?.hush
@@ -142,9 +142,10 @@ export function openSays(talk: Talking): Says {
     if (talk.before?.step === clip.step) {
       talk.before = was
       if (laid) talk.table = undefined
-      const isStill = (): boolean => talk.before === was && talk.current === turn && talk.talking !== undefined && talk.speaking === undefined && !talk.closed
+      const isStill = (): boolean => talk.before === was && talk.current === turn && talk.newest === newest && talk.talking !== undefined && !talk.closed
       // Two things in a row, and the words of the second were there first: with the answer to the one the Pro waited for none any more, and nobody said the
-      // other again. By itself it takes it, as long as they have not gone on.
+      // other again. By itself it takes it, as long as they have said no more. `speaking` tells no more than that the
+      // microphone is open, as it is right behind the first (2026-12-31).
       if (words.answers !== undefined && !on) {
         await under?.ended
         // That they speak on is told on another way than this no: said into that, the light would think about their next words no more.

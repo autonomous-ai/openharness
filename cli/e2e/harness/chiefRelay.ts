@@ -113,7 +113,7 @@ export class ChiefRelay {
    *  order whose words do not say it, and one that gets no answer is read back first: so every story has one, and undefined is that the server has none. */
   lasts: (told: string) => boolean | undefined = (told) => /(?<!\p{L})(?:delet|xoá|xóa)/iu.test(told)
   /** How likely it is that they were through with what they had said until a pause (brain/through.ts), and how long that takes to tell. Unset: they were. */
-  throughs: (said: string) => number | { status: number } = () => 1
+  throughs: (said: string, /** Seconds. */ silent: number) => number | { status: number } = () => 1
   throughMs = 0
   /** The words it was asked that of. */
   readonly judged: string[] = []
@@ -246,7 +246,8 @@ export class ChiefRelay {
   /** Whether they are through with what they said until a pause (brain/through.ts). */
   private through(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, said = /The person, since they began: "([^]*)"\s*(?:They have been silent for [^"]*)?$/.exec(messages.at(-1)!.content)?.[1] ?? ''
-    setTimeout(() => { this.word(['through', 'on'], this.throughs(said), res) }, this.throughMs)
+    const silent = Number(/They have been silent for ([\d.]+) seconds/.exec(messages.at(-1)!.content)?.[1] ?? 0.5)
+    setTimeout(() => { this.word(['through', 'on'], this.throughs(said, silent), res) }, this.throughMs)
   }
   private propose(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
