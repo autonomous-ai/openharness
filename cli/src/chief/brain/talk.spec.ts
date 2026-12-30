@@ -119,6 +119,16 @@ describe('a decision', () => {
     expect(devices.sends.at(-1)).toMatchObject({ agentId: docs.id })
   })
 
+  // A yes without it would be one to something they were not told.
+  it.each([
+    ['This deletes the old orders for good. Delete them?', 'This deletes the old orders for good. Delete them?'],
+    ['The sheet is cleaned up. It cannot be undone. Wipe the old rows?', 'It cannot be undone. Wipe the old rows?'],
+    ['Đã dọn xong bảng. Xoá rồi là mất vĩnh viễn. Xoá hàng cũ nhé?', 'Xoá rồi là mất vĩnh viễn. Xoá hàng cũ nhé?'],
+  ])('on a tap keeps what says it cannot be taken back: "%s"', async (spoken, said) => {
+    open(site, 'Delete them?', { spoken })
+    expect(await tap()).toMatchObject({ text: said })
+  })
+
   it('is said in a clip that no Chief just before this one has numbered', async () => {
     const ids = new Set<number>()
     for (let i = 0; i < 20; i++) {

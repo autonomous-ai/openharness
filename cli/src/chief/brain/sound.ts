@@ -19,12 +19,18 @@ const sentences = (text: string): string[] => text.trim().split(/(?<=[.!?…])\s
 /** The question it ends in, alone. */
 export const questionOf = (spoken: string): string => sentences(spoken).findLast((one) => one.endsWith('?')) ?? ''
 
+/** A sentence that says what is asked cannot be taken back: "This deletes the old orders for good." */
+const NO_WAY_BACK = /\b(?:for good|forever|permanent(?:ly)?|irreversibl[ey]|(?:can ?not|can['’]t|won['’]t|will not|is not|isn['’]t) be (?:undone|reversed|restored|recovered|taken back|brought back)|no (?:way back|undo|going back)|gone for good)\b|vĩnh viễn|mất hẳn|không (?:hoàn tác|khôi phục|lấy lại|phục hồi)(?: lại)? được/iu
+
 /** What a tap on a row says: they have just read its topic, and hear the question alone, with the topic before it where it names nothing ("The
  *  new price page: Put it up tonight?"). Twenty words before they could answer was too many (chief-brain.md, open 2). Never `question` in its
  *  place: a yes to that may mean the opposite of the spoken one. */
 export function tappedSaid(spoken: string, topic = ''): string {
   const asks = questionOf(spoken)
   if (!asks || asks === spoken.trim()) return spoken
+  // A yes without it would be one to something they were not told.
+  const final = sentences(spoken).filter((one) => one !== asks && NO_WAY_BACK.test(one))
+  if (final.length) return [...final, asks].join(' ')
   if (!topic || saysWhat(asks, topic)) return asks
   return `${topic.charAt(0).toUpperCase()}${topic.slice(1)}: ${asks}`
 }
