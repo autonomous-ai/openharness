@@ -576,6 +576,11 @@ Chief to devices:
   sentences, in the language they just spoke, and only what it marks to be heard is spoken. With an answer or an order that no
   tool was called for, only a question of its is said; and what an agent "will do" is never said unless something was sent to
   it in that turn. How work stands is told as to its owner: what they can use or see now, what comes next, what is stuck.
+- **A conversation begun anew** keeps what they told Chief (`brain/toldChief.ts`, `theirWords`). It is given the last six
+  exchanges, and once, before them, what they told Chief earlier today in their own words, the oldest first: a limit, a name, a
+  choice, a yes or a no with the question it was to, "I'll check it myself". Not what they asked, took back ("Scratch that.",
+  "Thôi bỏ đi.") or may not have said, nor an agent's words. Code picks them, from the talk held here at once and from the whole
+  day's talk file once that is read, so no turn waits for it; 24 at most, 200 letters each, and the newer word counts.
 - **"How is everything going?"** (`brain/going.ts`) is what they ask first, and code answers it from the page and the
   decisions that are open: how many wait, then up to three projects, one sentence each, then what the others are at: "Two more
   are stuck, the rest is quiet." The one with most at stake first: something due today or in two days, something stuck,

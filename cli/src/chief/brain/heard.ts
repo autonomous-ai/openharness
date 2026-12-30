@@ -495,6 +495,11 @@ export function takenBack(words: string, asked?: Pick<Decision, 'options' | 'spo
   const isAnswer = asked !== undefined && shares(last, `${asked.spoken} ${asked.options.join(' ')}`)
   return (parts.length > 1 && NOT_THAT.test(last) && !isAnswer) || (NOT_MEANT.test(last) && !(parts.length === 1 && NOT_MEANT.exec(last)!.index === 0)) || NOT_MEANT.exec(two)?.index === 0 || turnsRound(parts)
 }
+/** It is only a taking back, of what they said before it: "Scratch that.", "Thôi bỏ đi." */
+export function takesBackBefore(words: string): boolean {
+  const parts = piecesOf(words)
+  return parts.length === 1 && (NOT_MEANT.exec(parts[0]!)?.index === 0 || NOT_THAT.test(parts[0]!))
+}
 /** What they say piece by piece, without the words that only join them. */
 export const piecesOf = (words: string): string[] => words.split(/[,.;!?…]+|\s[–-]\s|\s(?=(?:but|and|though|nhưng|mà|và)\s)/iu).map((one) => plain(one).replace(/^(?:(?:but|and|or|though|nhưng|mà|và)(?: |$))+/u, '')).filter(Boolean)
 /** What they want, where they end in doubt of it, or want time for it: "open it" of "open it, but I'm not sure" and of "open it and let me think

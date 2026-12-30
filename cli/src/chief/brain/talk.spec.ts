@@ -1217,6 +1217,30 @@ describe('what the person says', () => {
     expect(asked[4]).toMatch(/<page>[^]*<rules>[^]*<waiting>[^]*<agents>[^]*<before>[^]*They: "how is it going" You: "Nothing needs you\. Fine\."/)
   })
 
+  // Begun anew, it had only the last six exchanges: what they had told it earlier was gone, 0 to 5 of 20 such facts (2026-12-30).
+  it('begun anew, is handed what they told it today in their own words, without what they took back or asked', async () => {
+    mind = () => 'Noted.'
+    await say('Chief, the bank comes on Wednesday at four.')
+    await say('My limit for the ads is two hundred euros.')
+    await say('Scratch that.')
+    await say('I will check the invoices myself, and send nothing to the printer.')
+    await say('Nhớ giúp mình là chìa khoá văn phòng gửi ở tiệm bánh nhé.')
+    for (let i = 0; i < 7; i++) await say(`how far is Mail with part ${i}?`)
+    talk.fresh()
+    const from = asked.length
+    await say('what is new?')
+    const first = asked.slice(from).join('\n'), theirs = /<theirs>\n[^]*?<\/theirs>/.exec(first)?.[0] ?? ''
+    expect(theirs).toContain('"Chief, the bank comes on Wednesday at four."')
+    expect(theirs).toContain('"I will check the invoices myself, and send nothing to the printer."')
+    expect(theirs).toContain('"Nhớ giúp mình là chìa khoá văn phòng gửi ở tiệm bánh nhé."')
+    expect(theirs.indexOf('bank')).toBeLessThan(theirs.indexOf('tiệm bánh'))
+    for (const gone of ['two hundred', 'Scratch', 'part 0', 'Noted']) expect(theirs).not.toContain(gone)
+    // Once: the conversation has it from then on.
+    const again = asked.length
+    await say('and now?')
+    expect(asked.slice(again).join('\n')).not.toContain('<theirs>')
+  })
+
   it('has a bounded length, whatever there is to tell', async () => {
     for (let i = 0; i < 300; i++) reader.write(reader.add(`Agent ${i}`), 'agent', `Busy with ${'work '.repeat(60)}`)
     for (let i = 0; i < 40; i++) open(reader.add(`Asker ${i}`), `Shall we do number ${i}, ${'really '.repeat(20)}?`)
