@@ -496,6 +496,9 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     }
     // What it writes while it works on for long is news for the page too, with no look: at its end it is looked at with all of it.
     if (had.gap && messages.length) had.due = true
+    // Their words in the middle of a round belong to the next one. The agent may
+    // already be working again, but the answer must not wait for its next stop.
+    if (running && messages.some((m) => m.from === 'person')) had.due = true
     const untold = had.messages.filter((m) => m.n > (had.told ?? 0)), wroteAt = untold.find((m) => m.from === 'agent')?.at
     if (!isOver && !had.due && wroteAt && now() - Date.parse(wroteAt) >= WORKS_ON_MS) {
       had.due = true

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefAgent, ChiefChange, ChiefMessage, Decision, Step, Trace } from '../types.js'
-import type { Decisions, NewDecision } from './decisions.js'
+import { openDecisions, type Decisions, type NewDecision } from './decisions.js'
 import { tokens } from './describe.js'
 import { LEAVE } from '../listen/computer.js'
 import { clock, type Kept } from './testing/kept.js'
@@ -1027,6 +1027,43 @@ describe('a question that nobody answered', () => {
 })
 
 describe('what the session is told', () => {
+  it('keeps a keyboard answer made during a round for the next one, even while the agent works', async () => {
+    const of = kept({ shop: [[0, 'agent', 'Live tonight?'], [4 / 60, 'person', 'After the sale']] })
+    const clocked = clock(of, START - MINUTE)
+    const book = new Book(folder)
+    const decisions = await openDecisions({ book, reader: clocked.reader, model: 'test', now: clocked.now, log: () => {} })
+    let begin!: () => void, finish!: (reply: string) => void
+    const began = new Promise<void>(resolve => { begin = resolve })
+    const reply = new Promise<string>(resolve => { finish = resolve })
+    const { asked, notes } = open(of, { reader: clocked.reader, now: clocked.now, decisions, answer: () => {
+      begin()
+      return reply
+    } })
+    try {
+      clocked.go(START)
+      const d = decisions.add({ kind: 'ship', agent: 'shop', message: 1, question: 'Live tonight?', options: ['Yes', 'After the sale'], facts: [], spoken: 'Live tonight?', pick: 0, why: 'Ready.', brought: 'the prompt' })
+      const round = think!.turn()
+      await began
+      expect(asked[0]).toContain('Open now')
+      expect(asked[0]).not.toContain('They said: "After the sale"')
+      clocked.go(START + 4_000)
+      await vi.waitFor(() => expect(decisions.get(d.id)).toMatchObject({ how: 'typed', call: 1, words: 'After the sale' }))
+      expect(notes.marks().read?.shop).toBeUndefined()
+      clocked.go(START + 10_000)
+      finish('ok')
+      await round
+      expect(asked).toHaveLength(2)
+      expect(asked[1]).toContain('They said: "After the sale"')
+      expect(asked[1]).toContain('THE PERSON:\n| After the sale')
+      expect(decisions.get(d.id)).toMatchObject({ how: 'typed', call: 1 })
+      expect(notes.marks().read?.shop).toBe(2)
+      expect(await think!.turn()).toBeUndefined()
+    } finally {
+      finish('ok')
+      decisions.stop()
+    }
+  })
+
   it('keeps an omitted correction unread until Think sees it, even after thanks', async () => {
     const of = kept({ film: [
       [0, 'agent', `Friday, not Wednesday. ${'x'.repeat(1200)}`],
