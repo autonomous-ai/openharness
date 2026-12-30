@@ -1,0 +1,89 @@
+/** Where the words say nothing of it, the model is asked once whether what would be sent can be taken back. It only ever stops it: "I don't know" is a second question. */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent, Decision } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery } from './deliver.js'
+import type { Going } from './effect.js'
+import { openNotes } from './notes.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, docs: ChiefAgent
+/** What the model was asked, and what it says: undefined is no answer in time. */
+let asked: Going[], lasts: (going: Going) => Promise<boolean | undefined>
+beforeEach(async () => {
+  const book = new Book(folder())
+  reader = new FakeReader(); devices = new FakeDevices(); asked = []; lasts = async () => false
+  ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+  const delivery = openDelivery({ reader, decisions, devices, lasts: (going) => { asked.push(going); return lasts(going) } })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => ({ text: '<say>Tell me more.</say>', tokens: 1 }), close: async () => {} }, log: () => {} })
+  talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
+})
+afterEach(async () => { await talk.close(); decisions.stop() })
+
+let voices = 0
+const say = async (text: string): Promise<string> => {
+  const from = devices.clips.length, ends = devices.ends
+  talk.line({ heard: { id: `s${++voices}`, text } })
+  await devices.until(() => devices.clips.length > from || devices.ends > ends)
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  return devices.clips.length > from ? devices.clips.at(-1)!.text.replace(/^\[\w+\] /, '') : ''
+}
+const ask = async (question: string, more: Partial<Decision> = {}): Promise<Decision> => {
+  const d = decisions.add({ kind: 'other', agent: docs.id, message: reader.write(docs, 'agent', question).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1, ...more })
+  const from = devices.clips.length
+  talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
+  return d
+}
+const sent = (): string[] => devices.sends.map((one) => one.text.split('\n')[0]!)
+
+describe('what the words do not show', () => {
+  it.each([['is said to last', true], ['has no answer in time', undefined]])('an answer that %s is read back, and goes at the second yes, asked once', async (_, says) => {
+    lasts = async () => says
+    await ask('The attic list is full of old names. Let them go?')
+    expect(await say('Yes.')).toMatch(/should I ask Docs/i)
+    expect(sent()).toEqual([])
+    expect(await say('Yes.')).toMatch(/^Sent/)
+    expect([sent(), asked.length]).toEqual([['Yes'], 1])
+  })
+  it('one that can be taken back goes at once', async () => {
+    await ask('Use the blue one?'); expect(await say('Yes.')).toMatch(/^Sent/)
+    expect([sent(), asked.map((one) => [one.d?.question, one.chosen])]).toEqual([['Yes'], [['Use the blue one?', 'Yes']]])
+  })
+  it('an order too', async () => {
+    lasts = async () => true
+    expect(await say('Tell Docs to go ahead with the forty letters.')).toBe('Should I ask Docs to go ahead with the forty letters?')
+    expect(sent()).toEqual([]); expect(await say('Yes.')).toMatch(/Docs|Sent|Done/)
+    expect([sent(), asked.length]).toEqual([['Go ahead with the forty letters.'], 1])
+  })
+  it("and an idea of Chief's own", async () => {
+    lasts = async () => true
+    await ask('Shall I have Docs let the attic list go?', { kind: 'idea', order: 'Let the names on the attic list go.' } as Partial<Decision>)
+    await say('Yes.'); expect(sent()).toEqual([])
+    await say('Yes.'); expect(sent()).toHaveLength(1)
+  })
+  it('a change is judged anew', async () => {
+    lasts = async () => true
+    await ask('Let the old names go?'); await say('Yes.')
+    expect(await say('Yes, but not the ones from May.')).toMatch(/May/)
+    expect(sent()).toEqual([]); await say('Yes.'); expect(sent()).toHaveLength(1)
+  })
+})
+
+describe('it is not asked', () => {
+  it('where the words show it', async () => { await ask('Publish the guide?'); await say('Yes.'); expect([sent(), asked]).toEqual([[], []]) })
+  it.each(['No.', 'Later.', 'What is on it?'])('and "%s" waits for no model', async (words) => { lasts = async () => true; await ask('Let the old names go?'); await say(words); expect(asked).toEqual([]) })
+  it('nor for the option that leaves it as it is', async () => { await ask('Let the old names go, or keep them?', { options: ['Let them go', 'Keep them'], yes: undefined, no: undefined }); await say('Keep them.'); expect([sent(), asked]).toEqual([['Keep them'], []]) })
+})
+
+it('what they say while it is asked calls it off', async () => {
+  let tell = (_: boolean): void => {}
+  lasts = () => new Promise((done) => { tell = done })
+  await ask('Use the blue one?')
+  talk.line({ heard: { id: 'x1', text: 'Yes.' } }); await devices.until(() => asked.length > 0)
+  talk.line({ heard: { id: 'x2', text: 'No, wait.' } }); tell(false)
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  expect(sent()).toEqual([])
+})

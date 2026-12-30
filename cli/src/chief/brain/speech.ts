@@ -391,7 +391,7 @@ function goesOut(words: string, tongue: Tongue): string {
 }
 /** Whether they want that told to [who], in their own words. */
 export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = goesOut(words, tongue); return tongue === 'vi' ? `[curious] Nói ${who}: ${what} nhé?` : `[curious] Shall I tell ${who}: ${what}?` }
-const VERB = /^(?:add|allow|ask|begin|bring|build|buy|change|check|clean|close|continue|copy|cut|delay|delete|deploy|do|double|drop|finish|fix|give|go|hold|keep|leave|let|make|merge|move|open|pause|pay|pick|play|post|publish|put|raise|remove|rename|replace|restart|run|save|send|set|share|ship|show|skip|start|stay|stop|swap|switch|take|test|try|turn|use|wait|write)(?= |$)/i
+export const ORDERS = /^(?:add|allow|ask|begin|book|bring|build|buy|change|check|clean|clear|close|continue|copy|cut|delay|delete|deploy|do|double|drop|empty|finish|fix|get|give|go|hold|keep|leave|let|make|merge|move|open|order|pause|pay|pick|play|post|publish|pull|push|put|raise|release|remove|rename|replace|restart|run|save|send|set|share|ship|show|sign|skip|start|stay|stop|swap|switch|take|tell|test|throw|try|turn|use|wipe|wait|write)(?= |$)/i
 /** Chief's own view, by code: what it would pick, and why. Both were written as the decision was opened. Undefined when they are in
  *  another language than theirs. */
 export function viewSaid(d: { options: string[]; pick: number; why: string }, tongue: Tongue): string | undefined {
@@ -399,7 +399,7 @@ export function viewSaid(d: { options: string[]; pick: number; why: string }, to
   const option = bareOption(d.options[d.pick]!).replace(/^(?:(?:I|we)(?:['’]ll| will|['’]d| would| can)|let me|let['’]s|(?:tôi|anh|em|chị|mình) sẽ|để (?:tôi|anh|em|chị|mình))\s+(?=\S)/iu, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase()), why = d.why.trim().replace(/([^.!?…])$/, '$1.')
   if (!option || option.length > 80 || why.length > 120 || tongueOf(option) !== tongue || (why && tongueOf(why) !== tongue)) return undefined
   const said = option.replace(INSIDE, (first) => first.toLowerCase())
-  return `[calm] ${tongue === 'vi' ? 'Nên ' : `I'd ${VERB.test(option) ? '' : 'go with '}`}${said}.${why && ` ${why}`}`
+  return `[calm] ${tongue === 'vi' ? 'Nên ' : `I'd ${ORDERS.test(option) ? '' : 'go with '}`}${said}.${why && ` ${why}`}`
 }
 /** Why Chief would do it, where only the model of their own picked that (own.ts): it gives no reason, and none is made up. */
 export const BY_THEIRS: Record<Tongue, string> = { en: '[calm] It goes by what you chose before, with ones like it.', vi: '[calm] Dựa theo những lần trước, với việc giống vậy.' }

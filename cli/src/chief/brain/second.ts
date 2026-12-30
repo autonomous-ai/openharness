@@ -4,7 +4,7 @@
 import type { Decision } from '../types.js'
 import { afterYes, isNo, isYes, isYesOrNo, plain, saysWhen, stopsShort, type Tongue } from './heard.js'
 import { lastingOf } from './lasting.js'
-import { bareOption, INSIDE, sentences } from './speech.js'
+import { bareOption, INSIDE, ORDERS, sentences } from './speech.js'
 
 /** What waits for that yes. [key]: just this, to just these. */
 export interface Second { key: string; agents: string[]; /** In their words, or Chief's own order. */ words: string; decision?: string; option?: number; /** Whom they gave an idea to. */ to?: string; }
@@ -18,8 +18,9 @@ const inside = (text: string): string => text.trim().replace(/[.!?…]+$/, '').r
 const NO_ORDER = /^(?:the|a|an|my|our|your|all|some|is|are|was|were|which|what|who|whom|whose|when|where|how|why|it|this|that|these|those|there|he|she|they|we|you|i|ok|okay|if|does|do|did|would|has|have|had|mind)(?= |$)/u
 /** What the question asks for, as an order: "publish the guide" of "Shall I publish the guide, or wait?" */
 function actOf(d: Pick<Decision, 'question' | 'spoken'>): string | undefined {
-  for (const one of [...sentences(d.question), ...sentences(d.spoken)]) {
-    if (!lastingOf(one)) continue
+  const all = [...sentences(d.question), ...sentences(d.spoken)], byWords = all.filter((one) => lastingOf(one))
+  // Where no word tells it (effect.ts), the question itself: "Shall I let them go?", "Clear the attic list?"
+  for (const one of byWords.length ? byWords : all.filter((each) => each.trim().endsWith('?') && (LEADS.test(each.trim()) || ORDERS.test(each.trim()))).slice(-1)) {
     const asks = one.trim().replace(/[.!?…]+$/, '').replace(/, (?:or|hay|hoặc) .*$| (?:or|hay|hoặc) (?:not|wait|leave|keep|hold|skip|later|no|không|thôi|để|chờ|đợi)(?: .*)?$/iu, ''), turned = TURNED.exec(asks), lets = LETS.exec(asks)
     if (turned) return `have ${turned[1]} ${turned[2]}${turned[3]}`
     const act = asks.replace(LEADS, '').replace(ENDS_VI, '')

@@ -120,7 +120,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    "Should I ask Docs to publish the guide, but without the video?", and just that goes at a plain yes (`brain/second.ts`). A limit of
    theirs ("only in Europe") is part of it from then on, and it is read back again; what is no limit ("yes, mum") has it asked as it was. A no
    with something else ("no, the ones from May") sends nothing, and they are asked what instead. What came in between begins it anew. It is one rule for answers, orders and ideas, held where all of them are sent
-   (`brain/deliver.ts`). What is too long to follow by ear does not go: it is looked at on the computer.
+   (`brain/deliver.ts`). Where the words say nothing of it ("Let them go?" "Yes.") Harness's own model is asked for one word, only of what would
+   be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. What is too long to follow by ear does not go: it is looked at on the computer.
 
 ## A talk, and three screens
 
@@ -1024,7 +1025,7 @@ one line no fence or indent is left to find it by, and a cut inside a long block
 
 **Who reads their words** (`brain/helpers.ts`, held to every prompt and session by `brain/helpers.spec.ts`). On Harness's own model:
 `think` (what the person and every agent wrote, masked, to keep the page and open what needs the person), `think-look`, `think-check`,
-`think-still`, `think-say`, `think-about`, `think-unlike`, `think-passing`, `think-borne` and `whom` (one word each), `think-nears`,
+`think-still`, `think-say`, `think-about`, `think-unlike`, `think-passing`, `think-borne`, `whom` and `lasting` (one word each), `think-nears`,
 `think-ends`, `think-pick`, `think-why`, `think-proposes`, `ideas-check`, `report`, `past-ask`, `past-which`, `reads`. On a model of others
 where Harness chose it: `talk` and `ideas`, as above. `own`: the model of their own calls, at its address. `hearing` and `speaking`: the
 transcriber and the voice, through the Harness server.
