@@ -29,7 +29,7 @@ it('hands on no key that was said or shown there', async () => {
   expect(JSON.stringify(sent)).not.toContain('a1b2c3d4a1b2c3d4')
 })
 describe('they go', () => {
-  it.each([['Paint the gate.', 4, 1.2, true], ['Paint the gate.', undefined, 0, true], ['The small one.', -1.5, 0, true], ['Coming for lunch?', -4, 1.2, false], ['The small one.', -1.5, -3, false], ['Yes.', 4, 1.2, true], ['Yes.', undefined, 0, true], ['Yes.', 6, -0.5, false], ['Không.', 6, -2, false]])('"%s" at %s and a voice of %s: %s', (words, odds, near, is) => {
+  it.each([['Paint the gate.', 4, 1.2, true], ['Paint the gate.', undefined, 0, true], ['The small one.', -1.5, 0, true], ['Coming for lunch?', -4, 1.2, false], ['The small one.', -1.5, -3, false], ['Yes.', 4, 1.2, true], ['Yes.', undefined, 0, true], ['Yes.', 6, -0.5, true], ['Yes.', 6, -1.5, false], ['Không.', 6, -2, false]])('"%s" at %s and a voice of %s: %s', (words, odds, near, is) => {
     expect(isForAgent(words, odds, near)).toBe(is)
   })
 })
