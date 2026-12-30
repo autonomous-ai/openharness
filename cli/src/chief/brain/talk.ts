@@ -649,6 +649,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const end = Date.parse(d.due)
     return Number.isFinite(end) ? end : undefined
   }
+  /** Part 13a: whether they are here, and when they last did something Chief sees, for a pause in what they do. */
+  const hereNow = (): { isHere: boolean; didAt: number } => {
+    const { there, lastWord } = talk.reader.presence()
+    return { isHere: there && !talk.isLocked, didAt: Date.parse(lastWord) || 0 }
+  }
   talk.opening = openOpening({
     deadline,
     waits: () => [...talk.lostRows(), ...[talk.own()].flatMap((one) => one ? [{ id: one.id, topic: '', agent: '' }] : []), ...news().map(({ id, agent }) => ({ id, topic: nameOf(agent), agent: nameOf(agent) })), ...talk.waits(), ...(talk.waits().length ? [] : talk.ideaRows())], now: talk.now, isIdea: isAnIdea, isStill, toldOf: talk.toldOf, isNews: (id) => isAnIdea(id) || isLeave(id) || id === talk.own()?.id || talk.reports.rows().some((one) => one.id === id), isLeave, isFirst: (id) => [FIRST, HELLO, REST].includes(id), isBack: (id) => talk.decisions.get(id)?.brought === 'them', isUrgent: (id) => { if (id === talk.own()?.id) return true; const d = talk.decisions.get(id); return talk.lost.has(id) || (d !== undefined && talk.isUrgent(d)) },
@@ -717,11 +722,6 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       talk.heldSteps.set(id, talk.write({ ...(step && { id: step }), kind: 'held', title: d ? `Chief began no talk with this yet: ${d.topic ?? d.question}` : `Chief has not told this yet: ${reportSaid([one!], handles(talk.reader.agents()), talk.tongue)}`, agent, ...(d && { decision: id }), code: [why] }))
     },
   })
-  /** Part 13a: whether they are here, and when they last did something Chief sees, for a pause in what they do. */
-  const hereNow = (): { isHere: boolean; didAt: number } => {
-    const { there, lastWord } = talk.reader.presence()
-    return { isHere: there && !talk.isLocked, didAt: Date.parse(lastWord) || 0 }
-  }
   // A prompt they send to an agent is a pause in what they do: what waits for one is looked at again.
   // An agent whose turn is over may stand still now on what it asked.
   const unfollowPrompts = talk.reader.follow(({ agent, messages, ended, older }) => {
