@@ -181,7 +181,8 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await other.light(0, 60_000)
     await world.plug()
     await pro.light(0, 60_000)
-    other.swipe('live')
+    // They sit there. On LIVE they would lead, and Chief begin nothing.
+    other.swipe('decisions')
     // Held in the middle of what Chief says there: that Pro's speaker keeps the clip on until it is cut.
     other.hold = true
     await world.goesOn(site, BETA, desk)

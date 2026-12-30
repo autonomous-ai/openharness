@@ -41,6 +41,10 @@ it.skipIf(!REAL_CLAUDE)(`the first hour of somebody new, whose ${AGENTS} agents 
     const asked = all.filter((one) => one.asks), old = asked.filter((one) => one.hours > 24)
     note(`${asked.length} of them asked something and were never answered, ${old.length} of those three days ago`)
 
+    // They are there: a moment ago they typed to one that asks nothing.
+    const theirs = all.find((one) => !one.asks)!
+    theirs.desk.window.send('message', { agentId: theirs.id, content: 'Good morning.' })
+    await sleep(2_000)
     const plugged = Date.now(), since = (at: number) => `${((at - plugged) / 1_000).toFixed(1)} s`
     await world.plug()
     note(`the light is Chief's ${since(Date.now())} after the first plug`)
