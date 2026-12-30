@@ -243,7 +243,9 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
   const over = async (): Promise<void> => {
     const names = handles(reader.agents()), all = await told(names), began = now()
     kept.at = new Date(began).toISOString()
-    if (tokens(all) < LEAST_TOKENS) return save()
+    // Before the round, not after it: one that a restart cuts off was paid for, and is not begun again.
+    save()
+    if (tokens(all) < LEAST_TOKENS) return
     const agents = new Map(reader.agents().filter(runs).map((agent) => [plain(names.get(agent.id) ?? agent.name), agent])), runsOf: Run[] = []
     const step = trace({ kind: 'think', title: 'Ideas: thinking for itself', in: all, prompt: 'ideas', code: ['Nobody asked: it looks for what has slipped through, and for what is new.'] }), mind = openMind()
     let read: ReturnType<typeof readIdeas>
@@ -277,6 +279,10 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
     })
     // With no answer it is asked again before the two hours are over.
     if (!read) kept.at = new Date(began - EVERY_MS + AGAIN_MS).toISOString()
+    if (ideas.length) {
+      kept.ready = [...ideas.map((idea) => ({ ...idea, at: kept.at, step })), ...before]
+      save()
+    }
     await sift([...ideas, ...before], step)
     if (!signal.aborted) log(`[chief] ideas: ${ideas.length} thought of in ${Math.round((now() - began) / 1000)} s, ${kept.ready.filter(({ is }) => is !== undefined).length} worth bringing`)
   }

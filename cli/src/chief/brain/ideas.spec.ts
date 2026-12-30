@@ -212,6 +212,34 @@ describe('what Chief thinks up by itself', () => {
     expect(asked).toHaveLength(2)
   })
 
+  it('is not thought of anew after a restart that cut the round off: it was paid for, and the next comes when it would have come', async () => {
+    let ideas = await open(), closed: Promise<void> | undefined
+    thinks = () => { closed = ideas.close(); return new SessionFailed('cancelled') }
+    expect(await look(ideas)).toBeUndefined()
+    await closed
+    thinks = () => [slow]
+    for (const later of [5 * MINUTE, HOUR]) {
+      decisions.stop()
+      ideas = await open()
+      expect(await look(ideas, later)).toBeUndefined()
+      expect(asked).toHaveLength(1)
+    }
+    expect((await look(ideas, HOUR))?.topic).toBe('Lost orders')
+    expect(asked).toHaveLength(2)
+  })
+
+  it('is still held against what was written where a restart came in between: what the round thought of is not lost', async () => {
+    let ideas = await open(), closed: Promise<void> | undefined
+    says = () => { closed = ideas.close(); return new LookFailed('cancelled') }
+    expect(await look(ideas)).toBeUndefined()
+    await closed
+    says = () => good
+    decisions.stop()
+    ideas = await open()
+    expect((await look(ideas, 30 * MINUTE))?.topic).toBe('Lost orders')
+    expect(asked).toHaveLength(1)
+  })
+
   it('holds one that nobody could judge for neither good nor bad, and asks again after half an hour', async () => {
     says = (_, nth) => (nth === 1 ? new LookFailed('timeout') : good)
     const ideas = await open()

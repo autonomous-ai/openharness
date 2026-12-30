@@ -1,8 +1,8 @@
 /**
  * The third mind, one whole round of it (brain/ideas.ts): they ask for an idea, it thinks over Chief's notes in a session of its own, and what it brings is
  * the one that is true, in nobody's hands, and the very job that they hear. What it may do is look things up, and that not before it has thought. When its
- * model fails nothing else is slower for it, and it is not asked over and over; and when Harness starts again in the middle, nothing is left behind and
- * nothing comes twice. The world of chief.e2e.ts, with a clock that is moved on.
+ * model fails nothing else is slower for it, and it is not asked over and over; and when Harness starts again in the middle, nothing is left behind,
+ * nothing comes twice, and the round is not paid for twice. The world of chief.e2e.ts, with a clock that is moved on.
  */
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
@@ -144,6 +144,15 @@ describe.skipIf(!REAL_CLAUDE)('The third mind', () => {
     await world.reconnect()
     await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 60_000, 50)
     await sleep(2_000)
+    // That round was paid for: asked at once again, nothing thinks anew.
+    const from = ideas.length
+    await asks()
+    world.pro.hangUp()
+    await sleep(5_000)
+    expect(ideas.length).toBe(from)
+    world.later(16 * 60_000)
+    await sleep(4_000)
+    await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 60_000, 50)
     await asks()
     world.pro.hangUp()
     await until('one to be there', () => world.decisions().find((d) => d.kind === 'idea') ?? null, 90_000, 100)

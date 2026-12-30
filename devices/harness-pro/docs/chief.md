@@ -449,6 +449,8 @@ Chief to devices:
   agent waits for, and never urgent. The next comes two hours later at the earliest, after each no in a row after twice as long, up to
   a day; "any ideas?" brings the next one at once where one is ready, and has it think where none is. While it waits, or is ready, it is
   held against what was written since each half hour, and closed once somebody took it up. After a day it is over.
+  A round is paid for: its time is kept before it begins, and what it wrote down before any of that is held. So one that a restart cuts
+  off is not begun again before the next is due, and what it had written down is held half an hour after it began.
 - **Talk.** Code answers what needs no model, at once: an option, a yes or no, their own words for the open question ("only for
   the US"), a row or a topic, picking and putting off (`brain/picking.ts`, `brain/when.ts`), an order with an agent's name in
   it and whether it was done (`brain/plain.ts`), "why" and "what would you do" from what Think wrote down (a reason they have
@@ -716,7 +718,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `page.md`: what matters now, a time on every line; of each project what is said aloud | by Think | 8 KB of lines, 16 KB with what is said aloud | replaced; a line after three days |
 | `read.json`: the last message of each agent that Think was told, and the agents of each project on the page | after each time | under 100 KB | replaced |
 | `looks.json`: what the three looks made of each agent's last messages | as they land, every two seconds at most | about 3 KB an agent | after a day, or as the agent is purged |
-| `ideas.json`: when Chief last thought for itself, three ideas that are ready at most, and forty it dropped, each with why | with each round, every two hours at most | under 40 KB | replaced; a dropped one after seven days |
+| `ideas.json`: when Chief last thought for itself, three ideas that are ready at most, and forty it dropped, each with why | before each round, every two hours at most, and with what comes of it | under 40 KB | replaced; a dropped one after seven days |
 | `rules.jsonl`: how the person wants things done, in their words, a line each time one is kept or dropped | when they say so | 200 bytes each | kept: the newest word on a rule stands |
 | `rules.md`: the rules that hold, for the person to read and change; `rules.was`: how Chief wrote it last | with each | 8 KB | replaced |
 | `settings.jsonl`: each Pro's loudness, by a digest of its mac | as they ask for another | 120 bytes each | kept |
