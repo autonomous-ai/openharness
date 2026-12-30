@@ -166,12 +166,23 @@ describe('what others say there is not read back all day', () => {
 })
 
 describe('what cannot be taken back needs the tap and a yes there', () => {
-  it.each(['Be quiet for an hour.', 'I have a client here.'])('"%s" cancels a pending tap before any Pro says it is quiet', async (words) => {
+  it.each(['Be quiet for an hour.', 'I have a client here.', 'Be quiet.'])('"%s" cancels a pending tap before any Pro says it is quiet', async (words) => {
     await people(); const d = await ask('Use the short title?')
     expect(await say('Yes.')).toBe(PLAIN)
     await say(words)
     ends(1_500); tap()
     while (talk.turn()) await new Promise((done) => setImmediate(done))
+    expect([sent(), open_()]).toEqual([[], [d.id]])
+  })
+  it('what was not read back aloud, as it is quiet, takes no tap', async () => {
+    await people(); const d = await ask('Publish the offer?', { options: ['Yes, publish it and pay the 4,500 dollars', 'No'], yes: 0, no: 1 })
+    talk.line({ pro: true, quiet: true })
+    talk.line({ touch: 'next', decision: d.id }); await new Promise((done) => setTimeout(done, 20)); while (talk.turn()) await new Promise((done) => setImmediate(done))
+    expect(await say('Yes.')).toContain('Not out loud now.')
+    ends(1_500); tap()
+    while (talk.turn()) await new Promise((done) => setImmediate(done))
+    // Their yes is to nothing they heard: the question comes again.
+    expect(await say('Yes.')).toBe('Publish the offer?')
     expect([sent(), open_()]).toEqual([[], [d.id]])
   })
   it('quiet between the tap and the yes cancels the read-back', async () => {

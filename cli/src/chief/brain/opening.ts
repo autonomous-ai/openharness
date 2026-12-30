@@ -626,7 +626,7 @@ export const enoughUntil = (words: string, at: number): number => (/(?:^| )(?:to
 /** The time they name, "five minutes" as well as "in five minutes": undefined where they name none. "A minute", of somebody who has none
  *  to spare, is a few. */
 export function whenIn(words: string, at: number): number | undefined {
-  const said = plain(words), some = new RegExp(`(?:${N_OF} (?:minutes?|mins?|hours?)|half an hour)(?= |$)`, 'u').exec(said.replace(/ (?:more|other)(?= )/gu, ''))?.[0], vài = new RegExp(`(?:${N_OF} (?:phút|tiếng|giờ)|nửa tiếng)(?= |$)`, 'u').exec(said)?.[0]
+  const said = plain(words), some = new RegExp(`(?:${N_OF} (?:minutes?|mins?|hours?)|half an hour)(?! (?:to|past) ${N_OF}(?= |$))(?= |$)`, 'u').exec(said.replace(/ (?:more|other)(?= )/gu, ''))?.[0], vài = new RegExp(`(?:${N_OF} (?:phút|tiếng|giờ)|nửa tiếng)(?= |$)`, 'u').exec(said)?.[0]
   const time = (some === undefined ? undefined : timeIn(`in ${some}`, at)) ?? (vài === undefined ? undefined : timeIn(`${vài} nữa`, at)) ?? timeIn(words, at)
   if (time === undefined || time <= at) return undefined
   return time - at <= MINUTE_MS ? at + (isWait(words) ? MOMENT_MS : FEW_MS) : time

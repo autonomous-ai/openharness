@@ -114,6 +114,8 @@ export function openSays(talk: Talking): Says {
       // It is before them, and they did not hear it: as after a line that broke.
       if (laid) talk.table = laid = { ...laid, broke: true }
     }
+    // Nor is a tap a yes any more to what was read back before.
+    if (words.quiet !== undefined) talk.tap = talk.tapped = undefined
     if (words.quiet !== undefined) talk.hushed = { until: Date.parse(words.quiet), isTold: true }
     if (laid && hush !== undefined) laid = talk.table = undefined
     const { clip, taken } = talk.voice.say(words, on), was = heardBefore(clip.step)
@@ -236,8 +238,6 @@ export function openSays(talk: Talking): Says {
     turn.spoken = true
     talk.queue = []
     talk.some = undefined
-    // Nor is a tap a yes any more to what was read back before.
-    talk.tap = talk.tapped = undefined
     // Words that were to go, and did not: they would take them for sent.
     const d = turn.asked && talk.decisions.get(turn.asked.id)
     const isLeft = (turn.isOwed || wouldAsk) && !turn.did && !turn.declined && d?.how === undefined && (turn.besides !== undefined || !turn.sent.length)
@@ -337,6 +337,8 @@ export function openSays(talk: Talking): Says {
       if (tellsPrivate(ofWhat(became ? text.replace(became, '') : text, up), turn, { ...stands, offer: stands.offer ?? (heardBySession && stands.second === undefined ? talk.offerIn(text, turn.heard) : undefined) })) {
         turn.code.push(`it is quiet, and this is not for aloud: ${text}`)
         text = notAloud(whereItIs(turn, text), talk.tongue)
+        // They never heard what a tap would send.
+        talk.tap = talk.tapped = undefined
         stands = {}
         talk.keep({ ...exchange(turn, text), ms: talk.now() - turn.since, stands: {} }, heardBySession)
         return void await speak({ text, answers: turn.id, from: [turn.step] }, on)
