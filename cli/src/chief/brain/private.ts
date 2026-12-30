@@ -107,11 +107,11 @@ export function openPrivacy(agents: () => ChiefAgent[], judge: ((text: string, s
   }
   // News is offered at its usual time. Both readings must clear the same report before then.
   const publicNews = new WeakSet<News>()
-  const reviewNews = (news: News, source: string, signal: AbortSignal) => {
+  const reviewNews = (news: News, said: string, source: string, signal: AbortSignal) => {
     if (!judge || news.isPrivate !== false || hasMoney(news.what, true) || PERSONAL.test(plain(news.what))) return
     const until = Date.now() + 5_000
     const bounded = AbortSignal.any([signal, stop.signal, AbortSignal.timeout(5_000)])
-    void Promise.all([judge(news.what, bounded), judge(source, bounded)]).then(answers => {
+    void Promise.all([judge(said, bounded), judge(source, bounded)]).then(answers => {
       if (!bounded.aborted && Date.now() < until && answers.every(answer => verdictOf(answer) === 'no')) publicNews.add(news)
     }).catch(() => {})
   }

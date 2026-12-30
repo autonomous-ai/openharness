@@ -4,15 +4,15 @@
  */
 import { sawOf } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
-import { alike, checkOpen, isIdea, isOpen, SPOKEN_CHARS, terms, unspeakable, words, type OpenInput, yesAndNo } from './check.js'
+import { alike, checkOpen, invented, isIdea, isOpen, SPOKEN_CHARS, terms, unspeakable, words, type OpenInput, yesAndNo } from './check.js'
 import type { Decisions } from './decisions.js'
 import { flat } from './describe.js'
 import type { Answer } from './look.js'
-import { tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { content, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import { lastingIn, lastingOf } from './lasting.js'
-import { namesTwoWays, needsWays, questionOf, reasonOf, stiff, toneOf } from './sound.js'
+import { namesTwoWays, needsWays, NO_WAY_BACK, questionOf, reasonOf, stiff, toneOf, WEIGHS } from './sound.js'
 import { findAgent, handles } from './names.js'
-import { isUntold, waitsOnlySaid } from './speech.js'
+import { bothSaid, isUntold, optionsSaid, waitsOnlySaid } from './speech.js'
 import { onItsScreen, shownIn } from './still.js'
 import { askedOfAll, isOne } from './too.js'
 import { areIts, topicAgain, type Words } from './unlike.js'
@@ -99,6 +99,26 @@ export function onScreen(screen: string[], looked: string[]): { options: string[
   return { options, at: (index) => options.indexOf(found[index] ?? '') }
 }
 
+const YES_OR_NO = /^(?:yes|no|có|không)(?=[\s,.:;–-]|$)/iu
+/**
+ * [spoken] with all the ways in it, where it names one of those its look says the agent asks about: "Should it be round, or square?" had come as
+ * "Make it round?" beside "Round" and "Square". Its yes answered what nobody had asked, and a no said nothing. Undefined where it stays: beside
+ * options that begin with yes and no, or where the "or" in the question is not between the options.
+ */
+function allWays({ question, topic, need, options }: Answer, spoken: string, { theirs, tongue }: Pick<Seen, 'theirs' | 'tongue'>): string | undefined {
+  const put = questionOf(spoken), asks = questionOf(question), its = tongueOf(spoken)
+  if (need === 'forbidden' || !put || namesTwoWays(spoken) || !namesTwoWays(asks) || tongueOf(asks) !== its || options.length < 2 || options.some((option) => YES_OR_NO.test(option))) return undefined
+  // What sets each apart from the others is what the question must have, and what [spoken] has of one alone.
+  const each = options.map(content), own = each.map((all, n) => all.filter((word) => !each.some((other, at) => at !== n && other.includes(word)))), names = (text: string): number => { const known = new Set(content(text)); return own.filter((all) => all.some((word) => known.has(word))).length }
+  // "Archive the old or broken orders, and keep the rest?" has its "or" elsewhere: right behind it one of them has to begin.
+  const next = content(asks.split(/[\s,](?:or|hay|hoặc)\s/iu).at(-1)!)[0]
+  if (names(asks) !== options.length || names(spoken) !== 1 || next === undefined || !own.flat().includes(next)) return undefined
+  // "Pay the plumber 400 euros now?" is not answered by "now" where only "now, or on Friday?" was heard.
+  const keeps = (said: string): boolean => invented(spoken, [said]) === undefined && [NO_WAY_BACK, WEIGHS].every((one) => { const has = one.exec(spoken)?.[0]; return has === undefined || said.toLowerCase().includes(has.trim().toLowerCase()) })
+  const both = (options.length === 2 ? bothSaid(options, its) : undefined) ?? optionsSaid(options, its), before = spoken.slice(0, spoken.lastIndexOf(put)), about = topic ? `${topic}: ` : ''
+  return [asks, `${about}${asks}`, `${about}${both}`].map((said) => `${before}${said}`).find((said) => keeps(said) && !unspeakable(said) && !stiff(said, { options, theirs, tongue, topic }))
+}
+
 /** The looks' words for it, the best first: what a person would say so, then what a yes answers, then what the others would
  *  say too. With none a person would say, the shortest, until it is said better. */
 export function wordings({ name, answers: looks, numbers, theirs, tongue, screen = [] }: Pick<Seen, 'name' | 'answers' | 'numbers' | 'theirs' | 'tongue'> & { screen?: string[] }): Array<Omit<OpenInput, 'agent' | 'message'> & { by: string }> {
@@ -118,7 +138,13 @@ export function wordings({ name, answers: looks, numbers, theirs, tongue, screen
     // A decision is never lost for want of words.
     ...best.slice(0, 1).map((a) => [a, unspeakable(waits) ? waitsOnlySaid('One of your agents') : waits, 'No look had words that can be said aloud, so it is only said that it waits.'] as const),
   ]
-  return say.filter(([, spoken]) => !unspeakable(spoken)).map(([a, spoken, by]) => {
+  // On its screen only what stands there can be chosen: beside a yes and a no it has to be a question that these answer.
+  const hasWays = (a: Answer): boolean => { if (screen.length < 2) return true; const { at } = onScreen(screen, a.options); return !screen.some((option) => YES_OR_NO.test(option)) && a.options.every((_, n) => at(n) >= 0) }
+  const whole = say.flatMap((one) => {
+    const [a, spoken, by] = one, all = hasWays(a) ? allWays(a, spoken, { theirs, tongue }) : undefined
+    return all === undefined ? [one] : [[a, all, `${by} It named one of the ways its agent asks about, so all of them are said.`] as const, one]
+  })
+  return whole.filter(([, spoken]) => !unspeakable(spoken)).map(([a, spoken, by]) => {
     const said = answers(a.options, spoken)
     // One that was dropped as the same as another, or as one too many, moves those after it: then none is known by its place.
     const { options, at } = screen.length > 1 ? onScreen(screen, a.options) : { options: said, at: (index: number) => (said.length === a.options.length && index < said.length ? index : -1) }

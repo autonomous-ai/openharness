@@ -429,3 +429,64 @@ describe('a question that comes again', () => {
     ['The build is ready: 212 tests pass. Should I start it?', 'The build is ready. Should I start it?', true],
   ])('%s / %s: %s', (before, later, same) => expect(repeats(before, later)).toBe(same))
 })
+
+describe('a choice between two things that is put as one of them', () => {
+  const asks = (spoken: string, question: string, options: string[], more: Partial<Answer> = {}): Answer => ({ asks: question, if_silent: '', need: 'choice', forbidden_by: '', bring: true, why: '', question, options, pick: 0, pick_why: '', kind: 'other', spoken, facts: [], topic: '', tone: 'curious', due: '', isPrivate: false, ...more } as Answer)
+  const put = (a: Answer, screen?: string[]) => wordings({ name: 'Page', answers: [a], screen })[0]!
+  it.each([
+    ['Ô mật khẩu bo góc nhé?', 'Ô mật khẩu nên bo góc hay để vuông?', ['Bo góc', 'Vuông'], 'Ô mật khẩu nên bo góc hay để vuông?'],
+    ['Đang làm các trang. Bo góc cho ô mật khẩu nhé?', 'Bo góc hay để vuông cho ô mật khẩu?', ['Bo góc', 'Vuông'], 'Đang làm các trang. Bo góc hay để vuông cho ô mật khẩu?'],
+    ['The arrows are next. Draw them straight?', 'Straight or curved arrows?', ['Straight arrows', 'Curved arrows'], 'The arrows are next. Straight or curved arrows?'],
+    ['Use blue for the sign?', 'Blue, white or green for the sign?', ['Blue', 'White', 'Green'], 'Blue, white or green for the sign?'],
+  ])('"%s", of "%s": all of them are said, and no yes stands for one', (spoken, question, options, all) => {
+    const its = put(asks(spoken, question, options, { yes: 0, no: 1 }))
+    expect([its.spoken, its.options, its.yes, its.no]).toEqual([all, options, undefined, undefined])
+  })
+  it('where its question cannot be said aloud, the ways are said by themselves', () => {
+    expect(put(asks('Round the corners?', 'Round or square corners in src/field.ts?', ['Round', 'Square'], { topic: 'Password field' })).spoken).toBe('Password field: Round, or square?')
+  })
+  it.each([
+    ['Ô mật khẩu bo góc nhé?', 'Ô mật khẩu nên bo góc hay để vuông?', ['Có, bo góc', 'Không, để vuông']],
+    ['Delete them all?', 'Delete all the old photos?', ['Delete them all', 'Keep them']],
+    ['Chạy kiểm thử tối nay nhé?', 'Chạy kiểm thử tối nay nhé?', ['Chạy kiểm thử tối nay', 'Để mai']],
+    ['Publish the page?', 'Publish the page, or not?', ['Publish the page', 'Leave it']],
+    ['Chart arrows: straight or curved?', 'Straight or curved?', ['Straight', 'Curved']],
+    ['Tuesday and Thursday are free. Which day?', 'Tuesday or Thursday?', ['Tuesday', 'Thursday']],
+    ['Rename the list?', 'Rename the file or folder list?', ['Rename the list', 'Keep the list']],
+    ['Dời nút lên nhé?', 'Có nên dời nút hay bị che lên không?', ['Dời nút lên', 'Giữ nút lại']],
+    ['Giữ câu đầu nhé?', 'Câu đầu rất hay, giữ nó nhé?', ['Giữ câu đầu', 'Bỏ câu đầu']],
+    ['Send the letter today?', 'Send the letter today, before Mia or Omar leaves?', ['Send the letter today', 'Send the letter tomorrow']],
+    ['Make the corners round?', 'Round or square corners?', ['Round corners', 'Square corners', 'Cut corners']],
+    ['Archive the old orders?', 'Archive the old or broken orders, and keep the rest?', ['Archive them', 'Keep them']],
+    ['Keep the header?', 'Keep the header while I move the menu or the footer?', ['Keep the header', 'Move the header']],
+    ['Tắt thông báo nhé?', 'Có nên tắt thông báo hay bị bật lại không?', ['Tắt thông báo', 'Bật thông báo']],
+    ['Pay the plumber 400 euros now?', 'Pay now or wait until Friday?', ['Pay now', 'Wait until Friday']],
+    ['Put up the photos with the children in them?', 'Put up or drop the photos?', ['Put them up', 'Drop them']],
+    ['Trang chủ tải chậm. Dùng Redis nhé?', 'Should we use Redis or Postgres for the cache?', ['Redis', 'Postgres']],
+    ['The old photos fill the disk. Delete them for good?', 'Delete or archive the old photos?', ['Delete them', 'Archive them']],
+  ])('"%s", of "%s", %j: stays word for word', (spoken, question, options) => { expect(put(asks(spoken, question, options))).toMatchObject({ spoken, options }) })
+  it('keeps what it is about, and says nothing twice', () => {
+    const field = { topic: 'Password field' }
+    expect(put(asks('Password field: make it round?', 'Round or square?', ['Round', 'Square'], field)).spoken).toBe('Password field: Round or square?')
+    expect(put(asks('The password field is next. Make it round?', 'The password field is next. Round or square?', ['Round', 'Square'], field)).spoken).toBe('The password field is next. Round or square?')
+  })
+  it('its own words stay behind the new ones, for where those say what nobody wrote', () => {
+    const all = wordings({ name: 'Page', answers: [asks('The field is next. Make it round?', 'Round, 12 pixels, or square?', ['Round', 'Square'])] }).map((one) => one.spoken)
+    expect(all.slice(0, 2)).toEqual(['The field is next. Round, 12 pixels, or square?', 'The field is next. Make it round?'])
+  })
+  it('two ways that its screen does not have are not said', () => {
+    expect(put(asks('Make it round?', 'Round or square?', ['Round', 'Square']), ['Accept', 'Reject']).spoken).toBe('Make it round?')
+  })
+  it('buttons in other words on its screen change nothing in that', () => {
+    expect(put(asks('The password field is next. Make it round?', 'Round or square?', ['Round', 'Square']), ['Square it', 'Round it', 'Type something']).spoken).toBe('The password field is next. Round or square?')
+  })
+  it('where it asks nothing aloud its question is said, once', () => {
+    expect(put(asks('I am making the corners round.', 'Round or square corners?', ['Round', 'Square'])).spoken).toBe('Round or square corners?')
+  })
+  it('beside a yes and a no on its screen it stays a question of yes and no', () => {
+    expect(put(asks('Ô mật khẩu bo góc nhé?', 'Bo góc hay để vuông?', ['Bo góc', 'Vuông']), ['Có', 'Không']).spoken).toBe('Ô mật khẩu bo góc nhé?')
+  })
+  it('a warning stays as it is', () => {
+    expect(put(asks('Shop is about to go live at noon. Stop it?', 'Stop it or let it go live?', ['Stop it', 'Let it go live'], { need: 'forbidden' })).spoken).toBe('Shop is about to go live at noon. Stop it?')
+  })
+})
