@@ -113,7 +113,7 @@ import { dialogRowId, Needs, questionRowId, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED
 import { NEEDS_FILE, NeedsFile } from '../cable/needsFile.js'
 import { DIAL_RANG_FILE, DialRangFile } from '../cable/dialRangFile.js'
 import { VOICE_OPEN_FILE, VoiceOpenFile } from '../lib/voiceOpen.js'
-import { paneAgent, PaneDelivery } from '../cable/paneDelivery.js'
+import { paneAgent, PaneDelivery, type WordsFate } from '../cable/paneDelivery.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
 import { NoticeReminder, type RemindNo } from '../cable/noticeReminder.js'
 import { clarifies, NOTICE_RULES } from '../cable/noticeRules.js'
@@ -780,10 +780,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const row = entries.find((e) => e.agent.id === agentId)?.agent
     return { engine: who.engine, host: row?.host ?? 'harness', page: row ? pagesOf(row)[0] : 'harness', held: observed?.heldOnly(agentId) ?? false }
   }
-  /** Whether a voice's words wait for the agent's turn to end: its row at work or waiting on the person (a Harness agent's
-   *  from its cards), or another machine's turn running. Called only at a voice's end, which a dial's frame brings once
-   *  this start has returned: `remoteTurns`, `registry` and `busyState` are made below. */
+  /** Whether a voice's words wait for the agent's turn to end: its row at work or waiting on the person, a Harness agent's
+   *  by its cards, as a window open fills none of its rows (#6372), or another machine's turn running. Called only at a
+   *  voice's end, which a dial's frame brings once this start has returned: `remoteTurns`, `registry` and `busyState` are
+   *  made below. */
   const usageWorking = (agentId: string): boolean => remoteTurns.has(agentId)
+    || busyState(cableHost.harness.stateOf(agentId) ?? 'idle')
     || registry.entries().some(({ agent }) => agent.id === agentId && busyState(agent.state))
   /** Whether the agent's own app is known and another known app is in front: its row's app (Harness's agents' is
    *  `harness`, as the front is while Harness Desktop is), not the unknown app nor one the scan has still to tell. No row
@@ -1892,8 +1894,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const own = paneAgent(core.agents, agentId)
       if (!own) return undefined
       rung((rings) => rings.acted(agentId))
-      if (what === 'plain' && notices.shown(agentId) === undefined) return paneDelivery.sendTold(agentId, text, paneName(own), tell)
-      const sent = paneDelivery.send(agentId, text, paneName(own))
+      // What the core says became of the words is what a voice's count ends by.
+      let heard: ((fate: WordsFate) => void) | undefined
+      count((usage) => { heard = usage.wordsGiven(agentId) })
+      const fate = (said: WordsFate): void => part.call('dialUsage', () => heard?.(said))
+      if (what === 'plain' && notices.shown(agentId) === undefined) return paneDelivery.sendTold(agentId, text, paneName(own), tell, fate)
+      const sent = paneDelivery.send(agentId, text, paneName(own), fate)
       return what === 'plain' ? sent.then((outcome) => {
         if (outcome.ok) part.call('notices', () => notices.prompted({ agentId, keys: noticeKeys(own) }, 'dial'))
         return outcome

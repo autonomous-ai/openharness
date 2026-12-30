@@ -27561,6 +27561,53 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     expect(counts.dial_voice_failed_no_turn).toBeUndefined()
   })
 
+  // A window's list fills no row of the machine list, so the state comes from the agent's cards (#6372).
+  it('with a Harness window open since the devices started, a voice to an agent whose turn runs is queued too', async () => {
+    vi.useFakeTimers()
+    const { port } = start({ core: harnessAgent(), faults: ['fleet'] })
+    port.swarms({ active: 't1', swarms: [{ id: 't1', name: 'Tab', agentIds: ['h1'], panes: 1 }], tiles: [] })
+    await host().listAgentSnapshot()
+    seen.host.watching!(true)
+    port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'processing', text: 'Working' } })
+    seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since: Date.now(), spoken: Date.now() })
+    await vi.advanceTimersByTimeAsync(10_000)
+    const counts = await counted(port)
+    expect(counts).toMatchObject({ dial_voice_queued: 1 })
+    expect(counts.dial_voice_failed_no_turn).toBeUndefined()
+  })
+
+  /** What the core says of the words, and when its turn's card comes, each in ms after the send (#6372). */
+  type Told = Array<[at: number, state: TurnDelivery['state'] | 'card', reason?: string]>
+  it.each<[string, Told, Record<string, number>]>([
+    ['refused before a byte is typed', [[200, 'rejected', 'question_open']], { dial_voice_failed: 1, dial_voice_failed_refused: 1 }],
+    ['typed, their Enter withheld', [[300, 'rejected', 'enter_withheld']], { dial_voice_failed: 1, dial_voice_failed_refused: 1 }],
+    ['held 12 s, then typed, their turn started', [[0, 'queued'], [12_000, 'delivered'], [12_500, 'started'], [12_510, 'card']], { dial_voice_delivered: 1 }],
+    ['typed at once, their turn seen after 11 s', [[300, 'delivered'], [11_000, 'started'], [11_010, 'card']], { dial_voice_delivered: 1 }],
+    ['typed into a running turn', [[300, 'delivered'], [301, 'unknown', 'typed_mid_turn'], [5_000, 'card']], { dial_voice_queued: 1 }],
+    ['typed, no turn seen by the core or the devices', [[300, 'delivered'], [7_800, 'unknown', 'not_submitted']], { dial_voice_failed: 1, dial_voice_failed_no_turn: 1 }],
+  ])('plain words to a Harness agent are counted as the core says: %s', async (_what, told, expected) => {
+    vi.useFakeTimers()
+    let hear: (event: TurnDelivery) => void = () => {}
+    let id = ''
+    const agent = { agentId: 'h1', registeredAt: 1, engine: 'claude', active: true, runtimes: [{ backend: 'tmux', paneId: '%1' }] }
+    const { port } = start({ faults: ['fleet'], core: fakeCore({ dataDir,
+      agents: { advertised: vi.fn(() => [agent] as unknown as RegisteredSession[]), byAgent: vi.fn(() => agent as unknown as AgentView) },
+      turns: { onDelivery: vi.fn((listener: typeof hear) => { hear = listener; return () => {} }),
+        deliver: vi.fn((_agentId: string, _text: string, deliveryId: string) => { id = deliveryId }) } }) })
+    await attach(port)
+    const since = Date.now()
+    expect(host().sendTurn('h1', 'go on')).toEqual({ ok: true })
+    seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since, spoken: since })
+    for (const [at, state, reason] of told) {
+      await vi.advanceTimersByTimeAsync(since + at - Date.now())
+      if (state === 'card') port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+      else hear({ deliveryId: id, sessionId: 's', state, ...(reason && { reason }) })
+    }
+    await vi.advanceTimersByTimeAsync(20_000)
+    const ends = Object.entries(await counted(port)).filter(([name]) => /^dial_voice_(delivered|queued|failed|held)/.test(name))
+    expect(Object.fromEntries(ends)).toEqual(expected)
+  })
+
   it('a voice to an outside agent is delivered by its turn-start hook', async () => {
     const { port } = start({ faults: ['fleet'] })
     port.observed(hook('session-start'))
