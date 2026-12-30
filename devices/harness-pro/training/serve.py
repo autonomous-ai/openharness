@@ -1,51 +1,66 @@
-"""A person's own model, taught and asked over HTTP.
+"""Each person's own model, taught and asked over a line that this server opens.
 
-    serve.py [--port 51840] [--address 127.0.0.1] [--people people]
+    serve.py --name gpu-1 --key decide.key [--backend https://harness-api.autonomous.ai] [--people people]
 
-    PUT  /v1/calls              {"zone": "Asia/Tokyo", "calls": [all they decided]}: a night of theirs begins (nightly.py)
-    GET  /v1/state              whether it learns, whether a model of theirs is in use, and how often that had their call
-    POST /v1/chat/completions   a question with its options, and how likely each letter is to be their answer
+There can be any number of these servers: each has a name and a key of its own in the backend's CHIEF_DECIDE_SERVERS, and each person is on one of them.
+Nothing listens here, so nobody can come in. It asks Harness's server for what people's Chiefs want, in requests that wait there until there is something
+(backend/src/lib/decideServer.ts), and signs each with its key, which is on this machine alone. What comes names a person by an id made of the account that
+signed in there, and no other person's model is opened by it:
 
-A key opens one person's model and nothing else. Nobody hands them out: Chief makes theirs of a key they have
-(cli/src/chief/decide/trainer.ts), and who comes with a new one and their calls is somebody new. One base stays on the card,
-and on it each person's adapter answers, where their last night says that trained is used. Another card learns, one person
-after the other. What they sent is gone once that is over, and what is asked is neither kept nor logged.
+    state    whether it learns, whether a model of theirs is in use, and how often that had their call
+    calls    {"zone": "Asia/Tokyo", "calls": [all they decided]}: a night of theirs begins (nightly.py)
+    pick     {"asked": [[{"role": "user", "content": "..."}], ...]}: a question, once for each order of its options, and how likely each letter is
+    forget   their account is gone, and so is all that is here of them
+
+One base stays on the card, and on it each person's adapter answers, where their last night says that trained is used. Another card learns, one person
+after the other. What they sent is gone once that is over, and what is asked is neither kept nor logged. Who is not heard of for sixty days is forgotten.
 """
 
 import argparse
+import base64
 import contextlib
-import hashlib
-import hmac
+import http.client
 import json
 import os
-import queue
 import re
+import secrets
 import shutil
 import subprocess
 import sys
 import threading
-from concurrent.futures import Future
+import time
+import zlib
+from collections import OrderedDict
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from string import ascii_uppercase
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from dataset import understood
 from score import RECALLED
 
 HERE = Path(__file__).parent
-PORT = 51840
-KEY = re.compile(r"[A-Za-z0-9_-]{43}")
-# Chief asks a question once for each order of its options: what comes within this many seconds is read together.
-TOGETHER = 0.01
+BACKEND = "https://harness-api.autonomous.ai"
+WORK = "/api/chief/decide/work"
+PERSON = re.compile(r"[0-9a-f]{32}")
+# So many requests wait for work: what comes while one of them is at it finds another.
+LINES = 4
+# Harness's server lets one wait for 25 seconds.
+PATIENCE = 40
+# Where there is no line it is tried again after a second, then after twice as long each time.
+LATEST = 60
+# So many orders of one question are read at once.
 AT_ONCE = 12
-MOST_BYTES = 200_000
-# Some 6,000 calls.
-MOST_SENT = 10_000_000
-# An adapter is 160 MB on the disk, and one that is asked for as much on the card.
+# Some 6,000 calls, or a question with 26 options, as text.
+MOST = 10_000_000
+# One card has time for so many people's nights.
 MOST_PEOPLE = 100
-PATIENCE = 30
+# An adapter is 160 MB on the disk, and while its next one is made it is there twice. So much of the disk stays free.
+EACH, FREE = 500_000_000, 5_000_000_000
+# As much of the card: those asked for last stay on it.
+ON_THE_CARD = 12
+GONE_AFTER = 60 * 24 * 3600
 # The first question to an adapter takes longer than Chief waits for an answer: it is asked before Chief does.
 FIRST = [{"role": "user", "content": "A or B?"}]
 
@@ -84,74 +99,86 @@ def state_of(folder):
 def told_in(sent):
     """What they sent, or None where there is no call in it to learn from, or no day and hour of theirs."""
     with contextlib.suppress(ValueError, KeyError, TypeError, OSError):
-        told = json.loads(sent)
-        ZoneInfo(told["zone"])
-        if isinstance(told["calls"], list) and understood("\n".join(map(json.dumps, told["calls"])))[0]:
-            return {"zone": told["zone"], "calls": told["calls"]}
+        ZoneInfo(sent["zone"])
+        if isinstance(sent["calls"], list) and understood("\n".join(map(json.dumps, sent["calls"])))[0]:
+            return {"zone": sent["zone"], "calls": sent["calls"]}
+    return None
+
+
+def asked_in(sent):
+    """The question in each order of its options, or None where that is no question."""
+    with contextlib.suppress(ValueError, KeyError, TypeError):
+        asked = [[{"role": str(one["role"]), "content": str(one["content"])} for one in messages] for messages in sent["asked"]]
+        if 0 < len(asked) <= len(ascii_uppercase) and all(asked):
+            return asked
+    return None
+
+
+def unpacked(body):
+    """The JSON that their Chief packed, or None where there is none, or too much of it."""
+    with contextlib.suppress(ValueError, TypeError, zlib.error):
+        packed = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        text = packed.decompress(base64.b64decode(body), MOST)
+        if packed.eof:
+            return json.loads(text)
     return None
 
 
 class People:
-    """Who may ask: by their key, and nothing else tells whose model answers."""
+    """Each in a folder that is called by their id."""
 
     def __init__(self, folder):
         self.folder = folder
 
     def folders(self):
-        return [folder for folder in sorted(self.folder.iterdir()) if folder.is_dir()] if self.folder.exists() else []
+        return [folder for folder in sorted(self.folder.iterdir()) if folder.is_dir() and PERSON.fullmatch(folder.name)] if self.folder.exists() else []
 
-    def whose(self, key):
-        found = None
-        for folder in self.folders() if KEY.fullmatch(key) else []:
-            # All are looked at, so that the time it takes says nothing.
-            if (folder / "key").exists() and hmac.compare_digest((folder / "key").read_bytes().strip(), key.encode()):
-                found = folder
-        return found
-
-    def welcome(self, key):
-        """Somebody new, in a folder whose name says nothing of them or of their key. None where there is no room."""
-        if len(self.folders()) >= MOST_PEOPLE:
+    def of(self, person):
+        """Theirs, or None where nothing of them is here."""
+        folder = self.folder / person
+        if not folder.is_dir():
             return None
-        folder = self.folder / hashlib.sha256(key.encode()).hexdigest()[:16]
-        folder.mkdir(mode=0o700, exist_ok=True)
-        (folder / "key").touch(mode=0o600)
-        (folder / "key").write_text(key + "\n")
+        (folder / "seen").touch()
         return folder
 
+    def room(self):
+        """For how many more: Harness's server sends new people to whichever has the most."""
+        return max(0, min(MOST_PEOPLE - len(self.folders()), (shutil.disk_usage(self.folder).free - FREE) // EACH))
+
+    def welcome(self, person):
+        """Theirs, made where there is none. None where there is no room."""
+        if not (folder := self.of(person)) and self.room():
+            (self.folder / person).mkdir(mode=0o700)
+            folder = self.of(person)
+        return folder
+
+    def forget(self, person):
+        folder = self.folder / person
+        if folder.is_dir():
+            # A night that is on finds nothing to write to from here on.
+            gone = folder.replace(self.folder / f"gone-{secrets.token_hex(8)}")
+            shutil.rmtree(gone)
+
+    def sweep(self, now):
+        for folder in self.folders():
+            if now - (folder / "seen" if (folder / "seen").exists() else folder).stat().st_mtime > GONE_AFTER:
+                self.forget(folder.name)
+
     def adapters(self):
-        """All that are used now."""
-        return [adapter for adapter in map(adapter_of, self.folders()) if adapter]
+        """Those in use, the one that was asked for last at the end."""
+        folders = sorted(self.folders(), key=lambda folder: (folder / "seen").stat().st_mtime if (folder / "seen").exists() else 0)
+        return [adapter for adapter in map(adapter_of, folders) if adapter]
 
 
-class Reader(threading.Thread):
-    """Reads one after the other what all ask, those of one person together. `read(adapter, asked)` gives the log chance of each letter for each."""
+class Reader:
+    """The card that answers, one question at a time. `read(adapter, asked)` gives the log chance of each letter for each order of it."""
 
     def __init__(self, read):
-        super().__init__(daemon=True)
-        self.read, self.asked = read, queue.Queue(maxsize=200)
+        self.read, self.card = read, threading.Lock()
 
-    def ask(self, adapter, messages):
-        answer = Future()
-        self.asked.put_nowait((adapter, messages, answer))
-        return answer.result(timeout=PATIENCE)
-
-    def run(self):
-        later = []
-        while True:
-            some = [later.pop(0) if later else self.asked.get()]
-            try:
-                while len(some) + len(later) < AT_ONCE:
-                    one = self.asked.get(timeout=TOGETHER)
-                    (some if one[0] == some[0][0] else later).append(one)
-            except queue.Empty:
-                pass
-            try:
-                for (_, _, answer), letters in zip(some, self.read(some[0][0], [messages for _, messages, _ in some])):
-                    answer.set_result(letters)
-            except Exception as error:
-                for _, _, answer in some:
-                    if not answer.done():
-                        answer.set_exception(error)
+    def ask(self, adapter, asked):
+        with self.card:
+            return [letters for at in range(0, len(asked), AT_ONCE) for letters in self.read(adapter, asked[at : at + AT_ONCE])]
 
 
 def night(folder, zone, lines):
@@ -180,6 +207,7 @@ class Learner(threading.Thread):
         while self.due.wait():
             self.due.clear()
             try:
+                self.people.sweep(time.time())
                 folders = self.people.folders()
             except OSError as error:
                 print(f"nobody learns now, {type(error).__name__}", flush=True)
@@ -203,7 +231,7 @@ class Learner(threading.Thread):
             print(self.night(folder, told["zone"], "".join(json.dumps(call) + "\n" for call in told["calls"])), flush=True)
             if adapter := adapter_of(folder):
                 with contextlib.suppress(Exception):
-                    self.reader.ask(adapter, FIRST)
+                    self.reader.ask(adapter, [FIRST])
         except Exception as error:
             # Its name alone: its message may hold their words.
             print(f"{folder.name}: nothing learned, {type(error).__name__}", flush=True)
@@ -217,77 +245,130 @@ class Learner(threading.Thread):
                 now.unlink(missing_ok=True)
 
 
-def handler(people, reader, learner):
-    class Handler(BaseHTTPRequestHandler):
-        timeout = PATIENCE
+class Desk:
+    """Does what is asked, each thing once: it is told again until its answer is there."""
 
-        def key(self):
-            return (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+    KEPT = 200
 
-        def body(self, most):
-            """What came with it, or None where that is nothing or too much."""
-            size = self.headers.get("Content-Length") or "0"
-            return self.rfile.read(int(size)) if size.isdecimal() and 0 < int(size) <= most else None
+    def __init__(self, people, reader, learner):
+        self.people, self.reader, self.learner = people, reader, learner
+        self.known, self.lock = OrderedDict(), threading.Lock()
 
-        def say(self, status, said):
-            body = json.dumps(said).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+    def take(self, one):
+        """The status and what is said, or None while another line is at it."""
+        with self.lock:
+            if one["id"] in self.known:
+                return self.known[one["id"]]
+            self.known[one["id"]] = None
+            if len(self.known) > self.KEPT:
+                self.known.popitem(last=False)
+        answer = self.do(one)
+        with self.lock:
+            self.known[one["id"]] = answer
+        return answer
 
-        def do_GET(self):
-            if self.path != "/v1/state":
-                return self.say(404, {"error": "not here"})
-            person = people.whose(self.key())
-            self.say(200, state_of(person) if person else {"ready": False, "learning": False})
+    def do(self, one):
+        person, what = one["person"], one["what"]
+        try:
+            return getattr(self, what)(person, unpacked(one["body"]) if "body" in one else None) if PERSON.fullmatch(person) and what in ("state", "calls", "pick", "forget") else (404, {"error": "not here"})
+        except Exception as error:
+            # Its name alone: its message may hold what was asked.
+            print(f"{what}: not answered, {type(error).__name__}", flush=True)
+            return 503, {"error": "not now"}
 
-        def do_PUT(self):
-            sent = self.body(MOST_SENT) if self.path == "/v1/calls" else None
-            if not sent:
-                return self.say(404, {"error": "not here"})
-            if not KEY.fullmatch(self.key()):
-                return self.say(401, {"error": "no such key"})
-            told = told_in(sent)
-            if not told:
-                return self.say(400, {"error": "no calls"})
-            person = people.whose(self.key()) or people.welcome(self.key())
-            if not person:
-                return self.say(507, {"error": "no room"})
-            learner.teach(person, told)
-            self.say(202, {**state_of(person), "learning": True})
+    def state(self, person, _):
+        folder = self.people.of(person)
+        return 200, state_of(folder) if folder else {"ready": False, "learning": False}
 
-        def do_POST(self):
-            asked = self.body(MOST_BYTES) if self.path == "/v1/chat/completions" else None
-            if not asked:
-                return self.say(404, {"error": "not here"})
-            person = people.whose(self.key())
-            if not person:
-                return self.say(401, {"error": "no such key"})
-            adapter = adapter_of(person)
-            if not adapter:
-                return self.say(409, {"error": "no model is used for them"})
+    def calls(self, person, sent):
+        told = told_in(sent)
+        if not told:
+            return 400, {"error": "no calls"}
+        folder = self.people.welcome(person)
+        if not folder:
+            return 507, {"error": "no room"}
+        self.learner.teach(folder, told)
+        return 202, {**state_of(folder), "learning": True}
+
+    def pick(self, person, sent):
+        folder = self.people.of(person)
+        adapter = folder and adapter_of(folder)
+        if not adapter:
+            return 409, {"error": "no model is used for them"}
+        asked = asked_in(sent)
+        if not asked:
+            return 400, {"error": "no question"}
+        letters = [[round(chance, 4) for chance in one] for one in self.reader.ask(adapter, asked)]
+        # From how sure on Chief may decide one like it alone, by the night that made this model.
+        return 200, {"letters": letters, "alone": (night_of(folder, "right").get("alone") or {}).get("sure")}
+
+    def forget(self, person, _):
+        self.people.forget(person)
+        return 200, {}
+
+
+class Refused(Exception):
+    """Harness's server does not let this one in: it knows no such name with this key, or the clock of one of the two is wrong."""
+
+
+class Line(threading.Thread):
+    """Waits at Harness's server for something to do, does it, and says what came of it."""
+
+    def __init__(self, desk, backend, name, sign):
+        super().__init__(daemon=True)
+        self.desk, self.name, self.sign, self.server, self.open = desk, name, sign, urlsplit(backend), None
+
+    def send(self, path, body):
+        """One request, on the connection that is there where one is. The other side may have closed that, and then it goes on a new one."""
+        was_open = self.open is not None
+        if not was_open:
+            kind = http.client.HTTPConnection if self.server.scheme == "http" else http.client.HTTPSConnection
+            self.open = kind(self.server.hostname, self.server.port, timeout=PATIENCE)
+        at, once = int(time.time() * 1000), secrets.token_urlsafe(16)
+        signed = base64.b64encode(self.sign(f"chief-decide {self.name} {at} {once} {path}".encode())).decode()
+        try:
+            self.open.request("POST", path, json.dumps(body), {"content-type": "application/json", "user-agent": "harness-decide", "x-harness-signed": f"{self.name}.{at}.{once}.{signed}"})
+            answer = self.open.getresponse()
+            said = answer.read()
+        except Exception as error:
+            self.close()
+            if was_open and isinstance(error, ConnectionError):
+                return self.send(path, body)
+            raise
+        if answer.status != 200:
+            raise Refused if answer.status == 401 else http.client.HTTPException
+        return json.loads(said)["data"]
+
+    def close(self):
+        if self.open:
+            self.open.close()
+        self.open = None
+
+    def turn(self):
+        for one in self.send(WORK, {"room": self.desk.people.room()})["work"]:
+            if answer := self.desk.take(one):
+                status, said = answer
+                self.send(f"{WORK}/{one['id']}", {"status": status, "said": said})
+
+    def run(self):
+        wait, said = 1, None
+        while True:
             try:
-                messages = [{"role": str(one["role"]), "content": str(one["content"])} for one in json.loads(asked)["messages"]]
-            except (ValueError, KeyError, TypeError):
-                return self.say(400, {"error": "no messages"})
-            try:
-                letters = reader.ask(adapter, messages)
+                self.turn()
+                if said:
+                    print("the line is there again", flush=True)
+                wait, said = 1, None
             except Exception as error:
-                # Its name alone: its message may hold what was asked.
-                print(f"not answered: {type(error).__name__}", flush=True)
-                return self.say(503, {"error": "not now"})
-            likely = sorted(({"token": letter, "logprob": round(chance, 4)} for letter, chance in zip(ascii_uppercase, letters)), key=lambda one: -one["logprob"])
-            # From how sure on Chief may decide one like it alone, by the night that made this model.
-            alone = (night_of(person, "right").get("alone") or {}).get("sure")
-            self.say(200, {"object": "chat.completion", "model": "own", "alone": alone, "choices": [{"index": 0, "finish_reason": "length",
-                "message": {"role": "assistant", "content": likely[0]["token"]}, "logprobs": {"content": [{**likely[0], "top_logprobs": likely}]}}]})
+                if (kind := type(error).__name__) != said:
+                    print(f"no line to Harness's server: {kind}", flush=True)
+                said = kind
+                time.sleep(wait)
+                wait = min(2 * wait, LATEST)
 
-        def log_message(self, *_):
-            pass
 
-    return Handler
+def signer(key):
+    """Signs with the private key in that file. `openssl` does it, which is on every server: nothing that Python has here can."""
+    return lambda text: subprocess.run(["openssl", "dgst", "-sha256", "-sign", key], input=text, capture_output=True, check=True).stdout
 
 
 def on_the_card(base=None):
@@ -297,6 +378,7 @@ def on_the_card(base=None):
 
     base = base or BASE
     model, tokenizer = load(base)
+    # The one that was asked for last is the last.
     held = {"model": model, "names": {}}
 
     def read(adapter, asked):
@@ -314,8 +396,13 @@ def on_the_card(base=None):
                 if name in held["model"].peft_config:
                     held["model"].delete_adapter(name)
                 held["model"].load_adapter(adapter, adapter_name=name)
-            held["names"][name] = adapter
+        held["names"].pop(name, None)
+        held["names"][name] = adapter
         held["model"].set_adapter(name)
+        while len(held["names"]) > ON_THE_CARD:
+            oldest = next(iter(held["names"]))
+            held["names"].pop(oldest)
+            held["model"].delete_adapter(oldest)
         return chances(held["model"], tokenizer, [as_text(tokenizer, messages) for messages in asked])
 
     return read
@@ -323,22 +410,25 @@ def on_the_card(base=None):
 
 def main():
     parser = argparse.ArgumentParser(description="Learn from each person's calls, and answer for each with their own model.")
-    parser.add_argument("--port", type=int, default=PORT)
-    parser.add_argument("--address", default="127.0.0.1", help="where it listens: another only behind a server that lets nobody in but Chief")
+    parser.add_argument("--name", required=True, help="what this server is called in the backend's CHIEF_DECIDE_SERVERS")
+    parser.add_argument("--key", type=Path, required=True, help="the private half of the key that stands there")
+    parser.add_argument("--backend", default=BACKEND)
     parser.add_argument("--people", type=Path, default=HERE / "people")
     given = parser.parse_args()
     os.umask(0o077)
     given.people.mkdir(exist_ok=True)
     people, read = People(given.people.resolve()), on_the_card()
-    for adapter in people.adapters():
+    for adapter in people.adapters()[-ON_THE_CARD:]:
         read(adapter, [FIRST])
     reader = Reader(read)
     learner = Learner(people, reader)
-    server = ThreadingHTTPServer((given.address, given.port), handler(people, reader, learner))
-    reader.start()
     learner.start()
-    print(f"ready on {given.address}:{given.port}", flush=True)
-    server.serve_forever()
+    desk, sign = Desk(people, reader, learner), signer(given.key)
+    lines = [Line(desk, given.backend, given.name, sign) for _ in range(LINES)]
+    for line in lines:
+        line.start()
+    print("ready", flush=True)
+    learner.join()
 
 
 if __name__ == "__main__":

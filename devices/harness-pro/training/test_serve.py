@@ -1,17 +1,21 @@
-"""Who has a person's key is answered by that person's model, and by nobody else's, and what they send teaches that one alone."""
+"""Whose account asks is answered by that person's model, and by nobody else's, and what they send teaches that one alone. Nothing listens here: the server
+asks Harness's for its work."""
 
+import base64
 import contextlib
+import gzip
 import io
 import json
+import os
+import re
 import secrets
+import subprocess
 import tempfile
 import threading
 import time
 import unittest
-import urllib.error
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -24,6 +28,11 @@ def calls(count, **other):
     return [{**record, **other} for record in made_up.decisions(count) if "call" in record]
 
 
+def packed(body):
+    return base64.b64encode(gzip.compress(json.dumps(body).encode())).decode()
+
+
+KIM, LEE, MAX = "a" * 32, "b" * 32, "c" * 32
 LAST = {"at": "2026-12-30T03:20:00Z", "calls": 3, "newest": "2026-12-29T21:00:00+00:00"}
 ASKED = [{"role": "system", "content": "One letter."}, {"role": "user", "content": "Ship the violet kettle tonight?"}]
 
@@ -38,14 +47,9 @@ class Serving(unittest.TestCase):
         self.reads, self.nights, self.may_end = [], [], threading.Event()
         self.may_end.set()
         reader, people = serve.Reader(self.read), serve.People(self.people)
-        reader.start()
         self.learner = serve.Learner(people, reader, self.night)
         self.learner.start()
-        server = ThreadingHTTPServer(("127.0.0.1", 0), serve.handler(people, reader, self.learner))
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        self.url = f"http://127.0.0.1:{server.server_port}"
+        self.desk = serve.Desk(people, reader, self.learner)
 
     def night(self, folder, zone, lines):
         """What nightly.py leaves behind, without the card."""
@@ -69,228 +73,413 @@ class Serving(unittest.TestCase):
         if "break" in asked[0][-1]["content"]:
             raise RuntimeError(asked[0][-1]["content"])
         # Kim's says B, everybody else's A.
-        first = 1 if adapter.parent.name == "kim" else 0
+        first = 1 if adapter.parent.name == KIM else 0
         return [[-0.1 if place == first else -3.0 - place for place in range(26)] for _ in asked]
 
-    def person(self, name, used="trained"):
-        folder, key = self.people / name, secrets.token_urlsafe(32)
+    def person(self, person, used="trained"):
+        folder = self.people / person
         (folder / "adapter-0").mkdir(parents=True)
         (folder / "adapter").symlink_to("adapter-0")
         (folder / "runs.jsonl").write_text(json.dumps({"used": used}) + "\n")
-        (folder / "key").write_text(key + "\n")
-        return key
+        return folder
 
-    def ask(self, key, messages=ASKED, path="/v1/chat/completions"):
-        return self.send("POST", path, key, {"model": "own", "messages": messages, "max_tokens": 1, "logprobs": True})
+    def ask(self, person, what, body=None, id=None):
+        return self.desk.take({"id": id or secrets.token_hex(8), "person": person, "what": what, **({} if body is None else {"body": packed(body)})})
 
-    def teach(self, key, sent=None, zone="Asia/Tokyo"):
-        return self.send("PUT", "/v1/calls", key, {"zone": zone, "calls": calls(3) if sent is None else sent})
+    def pick(self, person, *asked):
+        return self.ask(person, "pick", {"asked": list(asked) or [ASKED]})
 
-    def state(self, key):
-        return self.send("GET", "/v1/state", key)[1]
+    def teach(self, person, sent=None, zone="Asia/Tokyo"):
+        return self.ask(person, "calls", {"zone": zone, "calls": calls(3) if sent is None else sent})
 
-    def learned(self, key):
+    def state(self, person):
+        return self.ask(person, "state")[1]
+
+    def learned(self, person):
         for _ in range(1000):
-            if not (state := self.state(key))["learning"]:
+            if not (state := self.state(person))["learning"]:
                 return state
             time.sleep(0.005)
         self.fail("it never ended")
 
-    def send(self, method, path, key, body=None):
-        request = urllib.request.Request(self.url + path, None if body is None else json.dumps(body).encode(), {"Authorization": f"Bearer {key}"}, method=method)
-        try:
-            with urllib.request.urlopen(request, timeout=10) as answer:
-                return answer.status, json.load(answer)
-        except urllib.error.HTTPError as refused:
-            with refused:
-                return refused.code, json.load(refused)
 
-    def test_each_key_opens_one_model(self):
-        kim, lee = self.person("kim"), self.person("lee")
-        status, said = self.ask(kim)
-        self.assertEqual((status, said["choices"][0]["message"]["content"]), (200, "B"))
-        self.assertEqual(self.ask(lee)[1]["choices"][0]["message"]["content"], "A")
-        self.assertEqual([name for name, _ in self.reads], ["kim", "lee"])
-        top = said["choices"][0]["logprobs"]["content"][0]["top_logprobs"]
-        self.assertEqual((top[0], len(top)), ({"token": "B", "logprob": -0.1}, 26))
+class Asked(Serving):
+    def test_each_person_is_answered_by_their_own_model(self):
+        self.person(KIM), self.person(LEE)
+        for person, letter in ((KIM, 1), (LEE, 0)):
+            status, said = self.pick(person, ASKED, ASKED)
+            self.assertEqual((status, len(said["letters"]), len(said["letters"][0])), (200, 2, 26))
+            self.assertEqual([max(range(26), key=one.__getitem__) for one in said["letters"]], [letter, letter])
+        self.assertEqual(self.reads, [(KIM, 2), (LEE, 2)])
 
-    def test_no_key_and_a_wrong_one_open_none(self):
-        kim = self.person("kim")
-        for key in ("", "x", kim[:-1], kim + "x"):
-            self.assertEqual(self.ask(key)[0], 401)
-        self.assertEqual(self.reads, [])
+    def test_nobody_is_who_has_none_and_what_is_no_person_or_no_request_is_nothing(self):
+        self.person(KIM)
+        self.assertEqual(self.pick(LEE)[0], 409)
+        for person in ("", "..", f"../people/{KIM}", KIM[:-1], KIM.upper(), KIM + "\n"):
+            self.assertEqual(self.pick(person)[0], 404)
+            self.assertEqual(self.teach(person)[0], 404)
+        for what in ("do", "people", "__class__", "take"):
+            self.assertEqual(self.ask(KIM, what)[0], 404)
+        self.assertEqual((self.reads, [folder.name for folder in self.people.iterdir()]), ([], [KIM]))
 
     def test_who_is_better_off_with_recalling_has_no_model(self):
-        self.assertEqual(self.ask(self.person("kim", used="recalled"))[0], 409)
-        lee = secrets.token_urlsafe(32)
-        self.teach(lee, calls(3, words="worse"))
-        self.assertEqual(self.learned(lee), {"ready": False, "learning": False, **LAST, "right": 66, "of": 80, "recalled": 60, "alone": None})
-        self.assertEqual(self.ask(lee)[0], 409)
+        self.person(KIM, used="recalled")
+        self.assertEqual(self.pick(KIM)[0], 409)
+        self.teach(LEE, calls(3, words="worse"))
+        self.assertEqual(self.learned(LEE), {"ready": False, "learning": False, **LAST, "right": 66, "of": 80, "recalled": 60, "alone": None})
+        self.assertEqual(self.pick(LEE)[0], 409)
 
-    def test_who_sends_their_calls_for_the_first_time_is_known_from_then_on(self):
-        """Nobody makes them a key or an account: the key is made of one they have (cli/src/chief/decide/trainer.ts)."""
-        lee = secrets.token_urlsafe(32)
-        self.assertEqual(self.state(lee), {"ready": False, "learning": False})
-        self.assertEqual(self.ask(lee)[0], 401)
-        self.assertEqual(self.teach(lee), (202, {"ready": False, "learning": True}))
-        self.assertEqual(self.learned(lee), {"ready": True, "learning": False, **LAST, "right": 66, "of": 80, "recalled": 60, "alone": {"sure": 0.66, "share": 0.44, "right": 0.91}})
-        status, said = self.ask(lee)
+    def test_who_sends_their_calls_for_the_first_time_has_a_place_from_then_on(self):
+        """Nobody makes them an account here: who it is Harness's server knows by their sign-in."""
+        self.assertEqual(self.state(LEE), {"ready": False, "learning": False})
+        self.assertEqual(list(self.people.iterdir()), [])
+        self.assertEqual(self.teach(LEE), (202, {"ready": False, "learning": True}))
+        self.assertEqual(self.learned(LEE), {"ready": True, "learning": False, **LAST, "right": 66, "of": 80, "recalled": 60, "alone": {"sure": 0.66, "share": 0.44, "right": 0.91}})
+        status, said = self.pick(LEE)
         self.assertEqual((status, said["alone"]), (200, 0.66))
-        [folder] = self.people.iterdir()
-        self.assertEqual(self.nights, [(folder.name, "Asia/Tokyo", 3)])
-        self.assertNotIn(lee[:8], folder.name)
-        for path in [folder, folder / "key"]:
-            self.assertEqual(path.stat().st_mode & 0o077, 0)
+        self.assertEqual(self.nights, [(LEE, "Asia/Tokyo", 3)])
+        self.assertEqual((self.people / LEE).stat().st_mode & 0o077, 0)
 
     def test_nothing_they_sent_is_left_once_it_has_learned_or_failed(self):
-        lee = secrets.token_urlsafe(32)
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             for words in ("the violet kettle", "break the violet kettle"):
-                self.assertEqual(self.teach(lee, calls(3, words=words))[0], 202)
-                self.learned(lee)
+                self.assertEqual(self.teach(LEE, calls(3, words=words))[0], 202)
+                self.learned(LEE)
                 for path in self.root.rglob("*"):
                     if path.is_file():
                         self.assertNotIn("kettle", path.read_text())
         self.assertNotIn("kettle", printed.getvalue())
         self.assertIn("OSError", printed.getvalue())
-        self.assertEqual(self.ask(lee)[0], 200)
+        self.assertEqual(self.pick(LEE)[0], 200)
 
     def test_what_comes_while_it_learns_is_learned_next_and_the_model_in_use_answers_meanwhile(self):
-        kim = self.person("kim")
+        self.person(KIM)
         self.may_end.clear()
-        self.teach(kim)
-        self.assertEqual((self.state(kim)["learning"], self.ask(kim)[0]), (True, 200))
-        self.teach(kim, calls(5))
-        self.assertTrue(self.state(kim)["learning"])
+        self.teach(KIM)
+        self.assertEqual((self.state(KIM)["learning"], self.pick(KIM)[0]), (True, 200))
+        self.teach(KIM, calls(5))
+        self.assertTrue(self.state(KIM)["learning"])
         self.may_end.set()
-        self.assertEqual(self.learned(kim)["calls"], 5)
+        self.assertEqual(self.learned(KIM)["calls"], 5)
         self.assertEqual([count for *_, count in self.nights], [3, 5])
 
     def test_after_a_restart_it_learns_what_it_had_not(self):
-        folder = self.people / "kim"
-        self.person("kim")
+        folder = self.person(KIM)
         (folder / "sent.json").write_text(json.dumps({"zone": "Asia/Tokyo", "calls": calls(4)}))
-        again = serve.Learner(serve.People(self.people), serve.Reader(self.read), self.night)
-        again.reader.start()
-        again.start()
+        serve.Learner(serve.People(self.people), serve.Reader(self.read), self.night).start()
         for _ in range(1000):
             if not (folder / "sent.json").exists():
                 break
             time.sleep(0.005)
-        self.assertEqual(self.nights, [("kim", "Asia/Tokyo", 4)])
+        self.assertEqual(self.nights, [(KIM, "Asia/Tokyo", 4)])
 
     def test_a_night_that_failed_says_when_and_leaves_what_it_had_learned_from(self):
-        kim = self.person("kim")
-        with open(self.people / "kim" / "runs.jsonl", "a") as runs:
-            for run in ({"at": "2026-12-28T03:00:00Z", "answered": 400, "newest": "n", "held": 160, "right": {"trained": 130, RECALLED: 120}, "used": "trained"}, {"at": "2026-12-29T03:00:00Z", "did": "nothing changed, out of time", "used": "trained"}):
+        folder = self.person(KIM)
+        with open(folder / "runs.jsonl", "a") as runs:
+            for run in ({"at": "2026-12-28T03:00:00Z", "answered": 400, "newest": "n", "held": 160, "right": {"trained": 130, RECALLED: 120}, "used": "trained"}, {"at": "2026-12-29T03:00:00Z", "did": "nothing changed, no room", "used": "trained"}):
                 runs.write(json.dumps(run) + "\n")
-        self.assertEqual(self.state(kim), {"ready": True, "learning": False, "at": "2026-12-29T03:00:00Z", "calls": 400, "newest": "n", "right": 130, "of": 160, "recalled": 120, "alone": None, "failed": True})
+        self.assertEqual(self.state(KIM), {"ready": True, "learning": False, "at": "2026-12-29T03:00:00Z", "calls": 400, "newest": "n", "right": 130, "of": 160, "recalled": 120, "alone": None, "failed": True})
 
     def test_a_night_that_leaves_no_line_says_when_too(self):
         """Without one Chief sent all of it again as soon as it was over: nothing said that there had been a night."""
-        lee = secrets.token_urlsafe(32)
-        self.teach(lee, calls(3, question="break"))
-        state = self.learned(lee)
+        self.teach(LEE, calls(3, question="break"))
+        state = self.learned(LEE)
         self.assertEqual((state["calls"], state["newest"], state["failed"], "at" in state), (0, None, True, True))
 
     def test_one_error_does_not_end_the_learning_of_all(self):
-        lee, broken = secrets.token_urlsafe(32), self.person("broken")
-        folder = next(one for one in self.people.iterdir() if one.name == "broken")
+        folder = self.person(KIM)
         # What is not to be moved: a folder stands where it goes.
         (folder / "now.json").mkdir()
         (folder / "now.json" / "in it").touch()
         (folder / "sent.json").write_text("{}")
         self.learner.due.set()
         time.sleep(0.1)
-        self.teach(lee)
-        self.assertTrue(self.learned(lee)["ready"])
-
-    def test_an_adapter_that_could_not_be_read_in_is_read_in_later(self):
-        class Card:
-            """What peft does with names, and no more."""
-            def __init__(self):
-                self.peft_config, self.is_full = {}, False
-            @classmethod
-            def from_pretrained(cls, model, adapter, adapter_name):
-                card = cls()
-                card.peft_config[adapter_name] = adapter
-                return card
-            def eval(self):
-                return self
-            def delete_adapter(self, name):
-                if name not in self.peft_config:
-                    raise ValueError(f"Adapter {name} does not exist")
-                del self.peft_config[name]
-            def load_adapter(self, adapter, adapter_name):
-                if adapter_name in self.peft_config:
-                    raise ValueError("it is there already")
-                if self.is_full == "at once":
-                    raise MemoryError
-                self.peft_config[adapter_name] = adapter
-                if self.is_full:
-                    raise MemoryError
-            def set_adapter(self, name):
-                self.used = self.peft_config[name]
-
-        loaded = []
-        model = mock.Mock(BASE="b", load=lambda base: (None, None), as_text=lambda *_: "", chances=lambda card, *_: loaded.append(card) or card.used)
-        with mock.patch.dict("sys.modules", {"model": model, "peft": mock.Mock(PeftModel=Card)}):
-            read = serve.on_the_card()
-        adapters = [self.root / "lee" / f"adapter-{n}" for n in range(4)]
-        for adapter in adapters:
-            adapter.mkdir(parents=True)
-            (adapter / "trained.json").write_text('{"base": "b"}')
-        self.assertEqual(read(adapters[0], [ASKED]), adapters[0])
-        for new, how in ((adapters[1], "at once"), (adapters[2], "in the middle")):
-            loaded[0].is_full = how
-            with self.assertRaises(MemoryError):
-                read(new, [ASKED])
-            loaded[0].is_full = False
-            self.assertEqual(read(new, [ASKED]), new)
+        self.teach(LEE)
+        self.assertTrue(self.learned(LEE)["ready"])
 
     def test_what_is_no_call_teaches_nothing(self):
-        lee = secrets.token_urlsafe(32)
         for sent, zone in (([], "Asia/Tokyo"), (["a"], "Asia/Tokyo"), ("abc", "Asia/Tokyo"), (calls(3), "../../etc/passwd"), (calls(3), None)):
-            self.assertEqual(self.teach(lee, sent, zone)[0], 400)
-        self.assertEqual(self.teach("short")[0], 401)
+            self.assertEqual(self.teach(LEE, sent, zone)[0], 400)
+        for body in (None, "", "not packed", base64.b64encode(b"[]").decode(), packed([]), packed({"zone": "Asia/Tokyo", "calls": calls(3)})[:-40]):
+            self.assertEqual(self.desk.take({"id": secrets.token_hex(8), "person": LEE, "what": "calls", **({} if body is None else {"body": body})})[0], 400)
+        with mock.patch.object(serve, "MOST", 500):
+            self.assertEqual(self.teach(LEE)[0], 400)
         self.assertEqual((self.nights, list(self.people.iterdir())), ([], []))
 
-    def test_there_is_room_for_so_many_people(self):
-        with mock.patch.object(serve, "MOST_PEOPLE", 1):
-            first = secrets.token_urlsafe(32)
-            self.assertEqual(self.teach(first)[0], 202)
-            self.assertEqual(self.teach(secrets.token_urlsafe(32))[0], 507)
-            self.assertEqual(self.teach(first)[0], 202)
-            self.learned(first)
+    def test_what_is_no_question_is_refused(self):
+        self.person(KIM)
+        for asked in ([], [[]], [[{"role": "user"}]], "abc", None, [ASKED] * 27):
+            self.assertEqual(self.ask(KIM, "pick", {"asked": asked})[0], 400)
+        self.assertEqual(self.reads, [])
+
+    def test_many_orders_are_read_a_few_at_a_time(self):
+        self.person(KIM)
+        self.assertEqual(len(self.pick(KIM, *[ASKED] * 26)[1]["letters"]), 26)
+        self.assertEqual([count for _, count in self.reads], [12, 12, 2])
+
+    def test_the_card_reads_for_one_person_at_a_time(self):
+        self.person(KIM), self.person(LEE)
+        at_it, most = [], []
+        read = self.desk.reader.read
+
+        def slowly(adapter, asked):
+            at_it.append(adapter)
+            most.append(len(at_it))
+            time.sleep(0.005)
+            at_it.pop()
+            return read(adapter, asked)
+
+        self.desk.reader.read = slowly
+        with ThreadPoolExecutor(8) as pool:
+            said = list(pool.map(lambda place: self.pick((KIM, LEE)[place % 2])[1]["letters"][0], range(16)))
+        self.assertEqual([one.index(max(one)) for one in said], [1, 0] * 8)
+        self.assertEqual(max(most), 1)
+
+    def test_there_is_room_for_so_many_people_and_as_the_disk_has_it(self):
+        people, disk = self.desk.people, mock.Mock(free=serve.FREE + 3 * serve.EACH)
+        with mock.patch.object(serve, "MOST_PEOPLE", 2), mock.patch.object(serve.shutil, "disk_usage", lambda _: disk):
+            self.assertEqual(people.room(), 2)
+            self.assertEqual(self.teach(KIM)[0], 202)
+            self.assertEqual(people.room(), 1)
+            disk.free = serve.FREE + serve.EACH - 1
+            self.assertEqual((people.room(), self.teach(LEE)[0], self.teach(KIM)[0]), (0, 507, 202))
+            disk.free = 0
+            self.assertEqual(people.room(), 0)
+            self.learned(KIM)
+
+    def test_who_is_gone_is_forgotten_with_all_that_was_here(self):
+        self.person(KIM), self.person(LEE)
+        self.assertEqual(self.ask(KIM, "forget"), (200, {}))
+        self.assertEqual([path.name for path in self.people.iterdir()], [LEE])
+        self.assertEqual(self.state(KIM), {"ready": False, "learning": False})
+        self.assertEqual(self.ask(MAX, "forget"), (200, {}))
+
+    def test_a_night_that_was_on_leaves_nothing_of_who_was_forgotten(self):
+        self.may_end.clear()
+        self.teach(LEE)
+        for _ in range(1000):
+            if self.nights:
+                break
+            time.sleep(0.005)
+        self.ask(LEE, "forget")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.may_end.set()
+            self.teach(KIM)
+            self.assertTrue(self.learned(KIM)["ready"])
+        self.assertEqual([path.name for path in self.people.iterdir()], [KIM])
+
+    def test_who_was_not_heard_of_for_sixty_days_is_forgotten(self):
+        for person, days in ((KIM, 59), (LEE, 61)):
+            seen = self.person(person) / "seen"
+            seen.touch()
+            os.utime(seen, (time.time() - days * 24 * 3600,) * 2)
+        os.utime(self.person(MAX), (time.time() - 61 * 24 * 3600,) * 2)
+        serve.People(self.people).sweep(time.time())
+        self.assertEqual([path.name for path in self.people.iterdir()], [KIM])
+        self.state(KIM)
+        serve.People(self.people).sweep(time.time() + 59 * 24 * 3600)
+        self.assertEqual([path.name for path in self.people.iterdir()], [KIM])
 
     def test_at_a_start_those_in_use_are_read_in_and_no_others(self):
+        now = time.time()
+        for person, ago in ((KIM, 9), (LEE, 30)):
+            seen = self.person(person) / "seen"
+            seen.touch()
+            os.utime(seen, (now - ago,) * 2)
+        self.person(MAX, used="recalled")
         self.person("kim")
-        self.person("lee", used="recalled")
-        (self.people / "max").mkdir()
         (self.people / "serve.log").touch()
-        self.assertEqual([adapter.parent.name for adapter in serve.People(self.people).adapters()], ["kim"])
-
-    def test_what_is_asked_together_is_read_together_and_never_for_two_people(self):
-        keys = [self.person("kim"), self.person("lee")]
-        with ThreadPoolExecutor(24) as pool:
-            said = list(pool.map(lambda place: self.ask(keys[place % 2])[1]["choices"][0]["message"]["content"], range(24)))
-        self.assertEqual(said, ["B", "A"] * 12)
-        self.assertEqual({name: sum(count for one, count in self.reads if one == name) for name in ("kim", "lee")}, {"kim": 12, "lee": 12})
-        self.assertLess(len(self.reads), 24)
+        self.assertEqual([adapter.parent.name for adapter in serve.People(self.people).adapters()], [LEE, KIM])
 
     def test_what_fails_is_said_without_what_was_asked(self):
-        kim, printed = self.person("kim"), io.StringIO()
-        with contextlib.redirect_stdout(printed):
-            status, said = self.ask(kim, [{"role": "user", "content": "break the violet kettle"}])
-        self.assertEqual((status, said), (503, {"error": "not now"}))
-        self.assertEqual(printed.getvalue(), "not answered: RuntimeError\n")
-        self.assertEqual(self.ask(kim)[0], 200)
+        self.person(KIM)
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            answer = self.pick(KIM, [{"role": "user", "content": "break the violet kettle"}])
+        self.assertEqual(answer, (503, {"error": "not now"}))
+        self.assertEqual(printed.getvalue(), "pick: not answered, RuntimeError\n")
+        self.assertEqual(self.pick(KIM)[0], 200)
 
-    def test_what_is_no_question_is_refused(self):
-        kim = self.person("kim")
-        self.assertEqual(self.ask(kim, path="/v1/more")[0], 404)
-        self.assertEqual(self.ask(kim, messages=[{"role": "user"}])[0], 400)
-        self.assertEqual(self.ask(kim, messages=[{"role": "user", "content": "x" * serve.MOST_BYTES}])[0], 404)
+    def test_what_is_told_again_is_done_once(self):
+        self.person(KIM)
+        first = self.ask(KIM, "pick", {"asked": [ASKED]}, id="1")
+        self.assertEqual(self.ask(KIM, "pick", {"asked": [ASKED]}, id="1"), first)
+        self.assertEqual(len(self.reads), 1)
+        self.may_end.clear()
+        in_it, read = threading.Event(), self.desk.reader.read
+        self.desk.reader.read = lambda *asked: (in_it.set(), self.may_end.wait(10), read(*asked))[2]
+        with ThreadPoolExecutor(1) as pool:
+            one = pool.submit(self.ask, KIM, "pick", {"asked": [ASKED]}, "2")
+            in_it.wait(10)
+            self.assertIsNone(self.ask(KIM, "pick", {"asked": [ASKED]}, id="2"))
+            self.may_end.set()
+            self.assertEqual(one.result()[0], 200)
+
+
+class Card:
+    """What peft does with names, and no more."""
+
+    def __init__(self):
+        self.peft_config, self.is_full = {}, False
+
+    @classmethod
+    def from_pretrained(cls, model, adapter, adapter_name):
+        card = cls()
+        card.peft_config[adapter_name] = adapter
+        return card
+
+    def eval(self):
+        return self
+
+    def delete_adapter(self, name):
+        if name not in self.peft_config:
+            raise ValueError(f"Adapter {name} does not exist")
+        del self.peft_config[name]
+
+    def load_adapter(self, adapter, adapter_name):
+        if adapter_name in self.peft_config:
+            raise ValueError("it is there already")
+        if self.is_full == "at once":
+            raise MemoryError
+        self.peft_config[adapter_name] = adapter
+        if self.is_full:
+            raise MemoryError
+
+    def set_adapter(self, name):
+        self.used = self.peft_config[name]
+
+
+class OnTheCard(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root, self.loaded = Path(folder.name), []
+        model = mock.Mock(BASE="b", load=lambda base: (None, None), as_text=lambda *_: "", chances=lambda card, *_: self.loaded.append(card) or card.used)
+        with mock.patch.dict("sys.modules", {"model": model, "peft": mock.Mock(PeftModel=Card)}):
+            self.read = serve.on_the_card()
+
+    def adapter(self, person, n=0):
+        adapter = self.root / person / f"adapter-{n}"
+        adapter.mkdir(parents=True)
+        (adapter / "trained.json").write_text('{"base": "b"}')
+        return adapter
+
+    def test_an_adapter_that_could_not_be_read_in_is_read_in_later(self):
+        adapters = [self.adapter("lee", n) for n in range(4)]
+        self.assertEqual(self.read(adapters[0], [ASKED]), adapters[0])
+        for new, how in ((adapters[1], "at once"), (adapters[2], "in the middle")):
+            self.loaded[0].is_full = how
+            with self.assertRaises(MemoryError):
+                self.read(new, [ASKED])
+            self.loaded[0].is_full = False
+            self.assertEqual(self.read(new, [ASKED]), new)
+
+    def test_those_that_were_asked_for_last_stay_on_it(self):
+        with mock.patch.object(serve, "ON_THE_CARD", 2):
+            kim, lee, max_ = (self.adapter(person) for person in ("kim", "lee", "max"))
+            for one in (kim, lee, kim, max_):
+                self.assertEqual(self.read(one, [ASKED]), one)
+            self.assertEqual({*self.loaded[0].peft_config}, {"kim", "max"})
+            self.assertEqual(self.read(lee, [ASKED]), lee)
+
+
+class Lines(Serving):
+    """Against a server that has the two routes, and takes no request that is not signed with the key."""
+
+    def setUp(self):
+        super().setUp()
+        self.key, self.known = self.root / "decide.key", self.root / "decide.pub"
+        subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", self.key], check=True, capture_output=True)
+        subprocess.run(["openssl", "ec", "-in", self.key, "-pubout", "-out", self.known], check=True, capture_output=True)
+        self.work, self.said, self.rooms, self.once, self.answer = [], [], [], set(), 200
+        test, lock = self, threading.Lock()
+
+        class Backend(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                with lock:
+                    status = test.answer if test.signed(self.headers["x-harness-signed"], self.path) else 401
+                    here = [test.work.pop(0)] if status == 200 and self.path == serve.WORK and test.work else []
+                    if self.path == serve.WORK:
+                        test.rooms.append(body["room"])
+                    elif status == 200:
+                        test.said.append((self.path.rsplit("/", 1)[1], body["status"], body["said"]))
+                said = json.dumps({"success": True, "data": {"work": here}}).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(said)))
+                self.end_headers()
+                self.wfile.write(said)
+                # As a proxy does with a connection that was still for a while.
+                self.close_connection = status == 200 and self.path != serve.WORK
+
+            def log_message(self, *_):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Backend)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def signed(self, signed, path):
+        name, at, once, signature = re.fullmatch(r"([a-z0-9-]{1,32})\.(\d{13})\.([\w-]{16,64})\.([A-Za-z0-9+/]{64,128}={0,2})", signed).groups()
+        self.assertNotIn(once, self.once)
+        self.once.add(once)
+        self.assertLess(abs(time.time() * 1000 - int(at)), 60_000)
+        with tempfile.NamedTemporaryFile() as file:
+            file.write(base64.b64decode(signature))
+            file.flush()
+            return b"OK" in subprocess.run(["openssl", "dgst", "-sha256", "-verify", self.known, "-signature", file.name], input=f"chief-decide {name} {at} {once} {path}".encode(), capture_output=True).stdout
+
+    def line(self, key=None):
+        return serve.Line(self.desk, f"http://127.0.0.1:{self.server.server_port}", "gpu-9", serve.signer(key or self.key))
+
+    def test_it_asks_for_its_work_and_says_what_came_of_it(self):
+        self.person(KIM)
+        self.work = [{"id": "1", "person": KIM, "what": "pick", "body": packed({"asked": [ASKED]})}, {"id": "2", "person": LEE, "what": "state"}]
+        line = self.line()
+        for _ in range(3):
+            line.turn()
+        [(one, status, said), two] = self.said
+        self.assertEqual((one, status, said["letters"][0][1]), ("1", 200, -0.1))
+        self.assertEqual(two, ("2", 200, {"ready": False, "learning": False}))
+        self.assertEqual({*self.rooms}, {self.desk.people.room()})
+
+    def test_another_key_is_not_let_in(self):
+        other = self.root / "other.key"
+        subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", other], check=True, capture_output=True)
+        with self.assertRaises(serve.Refused):
+            self.line(other).turn()
+
+    def test_it_comes_back_by_itself_and_says_so_once(self):
+        """Down for eight tries, there for two requests, down again, and there once more."""
+        class Over(BaseException):
+            pass
+
+        line, slept, printed = self.line(), [], io.StringIO()
+        self.answer = 503
+        turn, turns = line.turn, []
+
+        def one_turn():
+            turns.append(len(slept))
+            if turns.count(8) == 3:
+                self.answer = 503
+            turn()
+
+        def sleep(seconds):
+            slept.append(seconds)
+            if len(slept) == 8:
+                self.answer = 200
+                self.work = [{"id": "1", "person": LEE, "what": "state"}]
+            if len(slept) == 9:
+                raise Over
+
+        line.turn = one_turn
+        with mock.patch.object(serve.time, "sleep", sleep), contextlib.redirect_stdout(printed), self.assertRaises(Over):
+            line.run()
+        self.assertEqual(slept, [1, 2, 4, 8, 16, 32, 60, 60, 1])
+        self.assertEqual(self.said, [("1", 200, {"ready": False, "learning": False})])
+        self.assertEqual(printed.getvalue().splitlines(), ["no line to Harness's server: HTTPException", "the line is there again", "no line to Harness's server: HTTPException"])
 
 
 if __name__ == "__main__":
