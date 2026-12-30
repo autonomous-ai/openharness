@@ -63,6 +63,7 @@ class Day:
         self.loud, self.heard_at = 0, 0                # how loud they speak now, and when they last did
         self.noise = 0                                 # how loud the desk is without them
         self.going = False   # Chief is about to go
+        self.places, self.changed_places = [], 0       # the keys on the glass, and since when
         self.finger, self.touched = False, 0           # a finger is on the glass, and when it last came or went
         self.wants = {}           # what each key of Live should be, and since when
         self.owed = []            # their turns on lines of which the Pro is not told yet whose words they were
@@ -135,6 +136,9 @@ class Day:
     # ---- what a person sees must always be so ----
     def look(self, s):
         self.looks += 1
+        places = [h["id"] for h in s["hits"] if h["action"] == "follow"]
+        if places != self.places:   # a finger that comes down so soon after means the key that stood there before
+            self.places, self.changed_places = places, self.t
         if s["dark"]:   # it keeps its last picture, and shows none
             self.rule(not s["mic"] and s["light"] == "rests", f"in the dark the microphone is {'open' if s['mic'] else 'shut'} and Chief {s['light']}")
             self.thinks_since = None
@@ -668,7 +672,7 @@ class Day:
 
     def press_again(self, u):
         tile = self.sim.hit("follow", u["line"])
-        if tile and self.screen()["page"] in ("live", "agent") and self.screen()["line"] == u["line"] and self.upload is u and self.t - u["since"] > 750:   # they may be on another key, and this is still being sent
+        if tile and self.screen()["page"] in ("live", "agent") and self.screen()["line"] == u["line"] and self.upload is u and self.t - self.changed_places > 450 and self.t - u["since"] > 750:   # they may be on another key, and this is still being sent
             self.tap(tile)
             self.run(self.t + 250)
             self.rule(self.upload is not u and (not self.talk or self.line != u["line"]), "a press on the tile of the open line does not end it")   # by now they may be on another
