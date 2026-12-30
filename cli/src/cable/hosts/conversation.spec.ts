@@ -431,12 +431,11 @@ describe('a store, by the conversation\'s row in it', () => {
       ...table('session_nodes', 'session_key TEXT PRIMARY KEY, current_session_id TEXT, created_via TEXT', ...made.map((via) => `'agent:main:${via}', 'w', '${via}'`), "'agent:main:tui', 'w', NULL"),
       ...table('transcript_events', 'session_id TEXT, seq INTEGER, event_json TEXT', `'w', 0, '${JSON.stringify({ type: 'session', cwd: work })}'`)).close()
     const is = async (via: string, hasTerminal = true) => ask(agent('openclaw', { session: `agent:main:${via}`, folder: undefined, hasTerminal }))
-    expect(await is('talk', false)).toEqual(inStore(db))
     for (const via of ['spawn', 'cron', 'internal']) expect(await is(via)).toEqual(OUT)
     // Others may write in a channel.
     for (const via of ['channel', 'run', 'plugin']) expect(await is(via)).toEqual(state())
-    // A script's `openclaw agent` may be its operator too.
-    for (const via of ['tui', 'operator']) {
+    // A script's `openclaw agent` may be its operator too, and nothing here shows who talks.
+    for (const via of ['tui', 'operator', 'talk']) {
       expect(await is(via)).toEqual(inStore(db))
       expect(await is(via, false)).toEqual(state())
     }
