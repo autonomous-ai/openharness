@@ -2,7 +2,7 @@
  * What cannot be taken back (lasting.ts) goes at a second, fresh yes: to the whole of it, read back with whom it goes to. A change begins that again.
  */
 import type { Decision } from '../types.js'
-import { afterYes, isNo, isYes, isYesOrNo, plain, saysWhen, stopsShort, type Tongue } from './heard.js'
+import { afterYes, isNo, isQuestion, isYes, isYesOrNo, plain, saysWhen, stopsShort, type Tongue } from './heard.js'
 import { lastingOf } from './lasting.js'
 import { bareOption, INSIDE, ORDERS, sentences } from './speech.js'
 
@@ -36,14 +36,22 @@ const CHATTER = /^(?:(?:mum|mom|mama|dad|papa|honey|darling|dear|love|chief|than
 const LIMITS = /^(?:but |nhưng |mà )?(?:only|except|without|minus|with|not|if|once|when|after|before|until|from|in|on|at|for|by|just (?:the|in|on|for|to|those|this)|chỉ|trừ|đừng|không|nếu|khi|sau|trước|với|vào)(?= )/u
 /** With no yes before it only these are one: "not now" is none. */
 const ALONE = /^(?:(?:but|nhưng|mà) \S+|only|except|without|minus|chỉ|trừ)(?= )/u
+/** Words of a limit that limit nothing, where nothing follows them: the yes beside them is a plain one. */
+export const NO_LIMIT = /(?<!\p{L})(?:not (?:a |any )?(?:problem|issue|trouble)|(?:that['’]?s|that is|it['’]?s|it is|this is) the only (?:way|thing|choice|option)|but of course|without (?:a |any )?(?:doubt|question|hesitation)|after all(?:,? why not)?|once and for all|if you (?:don['’]?t|do not) mind|if (?:it|that) helps|before it['’]?s too late)(?=\s*(?:[,.!;…]|$))/giu
 /** The limit in what they say to a question: "without the video" of "yes, but without the video", "No, on Monday". Undefined: "yes, mum" has none. */
 export function limitOf(heard: string): string | undefined {
-  const all = heard.trim().replace(/[.!?…]+$/, ''), then = afterYes(all).replace(/^[\s,.;–-]+/u, ''), said = plain(then)
+  const all = heard.replace(NO_LIMIT, ' ').trim().replace(/[\s,]*[.!?…]*$/, ''), then = afterYes(all).replace(/^[\s,.;–-]+/u, ''), said = plain(then)
   if (then === all) return ALONE.test(said) ? inside(all) : undefined
   const head = all.slice(0, all.length - then.length)
   // Behind a yes, whatever is no mere chatter is part of it: what was not understood is read back to them, and never left out.
-  if (isYes(head)) return CHATTER.test(said) || stopsShort(all) ? undefined : inside(then)
+  if (isYes(head)) return said === '' || CHATTER.test(said) || stopsShort(all) ? undefined : inside(then)
   return isNo(head) && (LIMITS.test(said) || saysWhen(then)) && !/^(?:but |nhưng )?(?:not|đừng|không)(?= )/u.test(said) ? inside(then) : undefined
+}
+/** Nothing stands beside the yes in all they said ([heard]) but talk, a question, an order for another, or what they were just asked ([before]). Whoever takes
+ *  a part of their words for the yes answers for the rest of them here: "Yes. The ones from Shop." was a yes and something else, and all was deleted (2026-12-30). */
+export function isYesAlone(heard: string, before: string, isForAnother: (rest: string) => boolean): boolean {
+  const limit = limitOf(heard)
+  return limit === undefined || hasAll(before, limit) || isQuestion(limit) || /\?\s*$/u.test(heard) || isForAnother(limit.replace(/^(?:(?:and|but|then|và|nhưng|rồi)[ ,]+)+/iu, ''))
 }
 /** "No, never", "no, leave them", "no, thank you": nothing but a no. */
 const ONLY_NO = /^(?:(?:no|stop|never|nothing|please|leave|keep|it|them|that|this|as|is|are|they|don t|do not|do|bother|thanks|thank you|very much|forget|never mind|not at all|absolutely not|i will|i ll|myself|đừng|thôi|để đó|giữ lại|cảm ơn)(?: |$))+$/u

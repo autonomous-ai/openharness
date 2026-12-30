@@ -788,7 +788,9 @@ describe('a yes with a limit behind it', () => {
   })
   it.each(['Yes. But Yes.', 'Yes. But.', 'Yes, but okay.'])('and the same garble again is no yes to it: "%s"', async (words) => {
     await offers()
-    for (let i = 0; i < 3; i++) expect([await say(words), devices.sends]).toEqual([expect.stringMatching(/\?$/), []])
+    for (let i = 0; i < 2; i++) expect([await say(words), devices.sends]).toEqual([expect.stringMatching(/\?$/), []])
+    // A third time what waits stays on the screen, as with words that are doubted.
+    expect([await say(words), devices.sends]).toEqual(["It's loud here. Tap me when you want to talk.", []])
   })
   it('is one too where its words are part of the order: "not" may be what is missing', async () => {
     const from = devices.clips.length, words = 'tell Docs to print the menu and the map'
@@ -807,6 +809,39 @@ describe('a yes with a limit behind it', () => {
     await offers()
     expect(await say(words)).not.toMatch(/^Shall I tell Docs: stop,/)
   })
+  it.each(['Yes. Tomorrow.', 'Yes. The front.', 'Yes. Provided Mia agrees.', 'Yes. As soon as Shop is done.', 'Yes. Though not today.'])('is one in whatever words, where they stand behind a full stop: "%s"', async (words) => {
+    await offers()
+    expect([await say(words), devices.sends]).toEqual([expect.stringMatching(/^Shall I tell Docs: stop, .+\?$/), []])
+  })
+  it.each(["Yes. I'm off for lunch.", 'Yes. Thanks.', 'Yes. Great.', 'Yes, without a doubt.', 'Yes, not a problem.', "Yes, if you don't mind.", 'Yes. What else is there?'])('and is none in "%s": it goes', async (words) => {
+    await offers(); await say(words)
+    expect(firsts()).toEqual(['Stop.'])
+  })
+  it('goes to all of several, and "but not Shop" leaves that one out', async () => {
+    await say('tell Site, Docs and Shop to stop')
+    expect(await say('Yes, but not today.')).toBe('All three, stop, but not today?')
+    await say('Yes.')
+    expect(firsts()).toEqual(['Stop, but not today', 'Stop, but not today', 'Stop, but not today'])
+    await say('tell Site, Docs and Shop to wait')
+    expect(await say('Yes, but not Shop.')).toBe('Both, wait?')
+    await say('Yes.')
+    expect(devices.sends.slice(3).map(({ agentId }) => agentId)).toEqual([site.id, docs.id])
+  })
+  it('stays with the order until they said which one', async () => {
+    for (const one of ['harbor', 'bakery']) reader.add('web', { id: `web-${one}`, folder: `/w/${one}` })
+    await say('tell web to stop'); expect(await say('Yes, but not today.')).toMatch(/^Which one/)
+    await say('the bakery one')
+    expect(firsts()).toEqual(['Stop, but not today'])
+  })
+  it.each([['Pictures only.', 'Use pictures only'], ['Yes, pictures only.', 'pictures only']])('an option\'s own words are none: "%s"', async (words, goes) => {
+    decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Which one?').n, question: 'Keep the old video, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], facts: [], spoken: 'Keep the old video, or use pictures only?', pick: 1, why: 'The old one shows a menu that is gone.' })
+    await tap(); await say(words)
+    expect(firsts()).toEqual([expect.stringContaining(goes)])
+  })
+  it('behind the option itself is one as behind a yes', async () => {
+    beta(); await tap()
+    expect([await say('Open it. But Yes.'), devices.sends]).toEqual(['Open it, yes?', []])
+  })
   describe('to what cannot be taken back', () => {
     const photos = async (): Promise<void> => {
       decisions.add({
@@ -821,10 +856,10 @@ describe('a yes with a limit behind it', () => {
       await say('Yes.')
       expect(firsts().join()).toMatch(/May|today|hôm nay/)
     })
-    it('and a garbled yes to what was read back sends nothing, however often', async () => {
+    it('and a garbled yes to what was read back sends nothing, said twice', async () => {
       await photos()
       expect(await say('Yes.')).toBe('Should I ask Site to delete the old photos?')
-      for (let i = 0; i < 3; i++) expect([await say('Yes. But Yes.'), devices.sends]).toEqual(['Should I ask Site to delete the old photos?', []])
+      for (let i = 0; i < 2; i++) expect([await say('Yes. But Yes.'), devices.sends]).toEqual(['Should I ask Site to delete the old photos?', []])
     })
   })
   it('to "Which one?" is said back with the name', async () => {
