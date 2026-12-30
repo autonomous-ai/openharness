@@ -970,6 +970,23 @@ describe('a question that nobody answered', () => {
     expect(live_.made[0]).toMatchObject({ how: 'typed', call: 0 })
   })
 
+  // They answered it at the keyboard while they talked with Chief about another. The look at that waits for the end of the talk, and the one right before
+  // it was said waited for that look: it was asked all the same (chiefReaches.e2e.ts, 2026-12-30).
+  it('is asked about right before it is said also where a look of its own waits for the end of their talk', async () => {
+    const answered = '{"is": "answered", "message": 3, "option": 0}', ends: Array<() => void> = []
+    const it_: ReturnType<typeof open> = open(kept({ lead: [[-9, 'person', 'Go'], [0, 'agent', ask], [3, 'person', 'fine by me'], [4, 'tool', 'Bash: ls']] }), {
+      looks, still: () => it_.beside.at(-1) ? answered : new Promise((done) => { ends.push(() => done(answered)) }),
+    })
+    await it_.turn(1)
+    const own = it_.turn(4)
+    await vi.waitFor(() => expect(ends).toHaveLength(1))
+    expect(await think!.stillWaits('d1', 1_000)).toBe(false)
+    expect(it_.made[0]).toMatchObject({ how: 'typed', call: 0 })
+    ends[0]!()
+    await own
+    expect(it_.beside).toEqual([false, true])
+  })
+
   it('counts what is known already when the check is late', async () => {
     const late = open(kept({ lead: [[-9, 'person', 'Go'], [0, 'agent', ask], [3, 'person', 'fine by me'], [4, 'tool', 'Bash: ls']] }), { looks, still: () => new Promise((done) => setTimeout(() => done('{"is": "answered", "message": 3}'), 60)) })
     await late.turn(1)
