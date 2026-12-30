@@ -221,6 +221,8 @@ A person's model is on one of them, the one with the most room as their first de
 - **One more server:** run `setup.sh` and then `service.sh <name>` on it (the Harness Pro's `training/`), put the line that prints
   behind the others and release. New people go there. A list with an entry that cannot be read keeps the new pods from starting.
 - **One fewer:** take it out of the list. Its people are asked for their decisions again within a day, and learned on another.
+- **A release that changes what goes through:** this backend first, then the GPU servers, then the computers: each may then send what
+  the next one takes.
 - **No room, or none there:** `chief_decide_room` tells for how many more people each has room. With none left, somebody new is
   answered with 503 and an error is logged; everybody else goes on.
 
