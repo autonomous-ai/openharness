@@ -12,10 +12,10 @@ import type { ChiefChange, ChiefLine, Devices, Log, Reader, Trace } from '../../
 import { isOpen } from '../check.js'
 import type { Decisions } from '../decisions.js'
 import { bareWords } from '../lead.js'
-import { tongueOf, understood, type Tongue } from '../heard.js'
+import { isYesOrNo, offers, plain, tongueOf, understood, type Tongue } from '../heard.js'
 import { handles } from '../names.js'
 import { holdLooks, type LookAccess } from '../reason.js'
-import { openRoom, type Overheard } from '../toWhom.js'
+import { nearer, openRoom, type Overheard } from '../toWhom.js'
 import { openNews, type New } from './news.js'
 import { OWN, saysNothingYet, saysOf, screenSaid, wantsLeave, whyNot } from './says.js'
 import { openVoices } from './voices.js'
@@ -31,6 +31,8 @@ const LOOK_MS = 60_000
 /** An agent at work is read anew so often, while they wait on its line for its answer, and where its tile is green: they may have written to it since, which
  *  stands in its conversation before its turn is over. So many times, for each thing that is new of it. */
 const AT_WORK_MS = 1_500, READS = 5
+/** So many of their first words tell how loud they are, and so long a second time tells whose words were held back. */
+const LOUDS = 8, HELD_MS = 20_000
 /** What agents write together is looked at together. */
 const SOON_MS = 5
 /** A line that nobody closed, as its Pro is gone without a word. */
@@ -203,17 +205,36 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     else await stands(to, mine)
   }
 
+  /** A yes, a no or one of its ways, to what [to] has just asked them: nobody else in the room says that. */
+  const answersIt = (to: string, words: string): boolean => {
+    const last = on?.to === to ? on.last?.text : undefined, asks = last?.split(/(?<=[.!?…])\s+/).at(-1)
+    if (!last || !asks?.endsWith('?')) return false
+    const { first, second } = offers(last), options = reader.agent(to)?.question?.options ?? (second === undefined ? [] : [first, second]), one = options.length > 1 ? understood({ options, spoken: last }, bareWords(words)) : undefined
+    return isYesOrNo(words) || (typeof one === 'object' && one.sure)
+  }
+  /** How loud their first words after a press were, on any line: these are surely theirs. */
+  let louds: number[] = []
+  /** What was taken for the room's a moment ago: said again, it is theirs. */
+  let held: { to: string; words: string; at: number } | undefined
   /** What they said goes to that agent as it is. */
-  const goes = async ({ id, text }: { id: string; text: string }, to: string): Promise<void> => {
+  const goes = async ({ id, text, loud }: { id: string; text: string; loud?: number }, to: string): Promise<void> => {
     const words = text.trim(), its = on?.to === to ? on : undefined, isFirst = !its?.hasSpoken
     if (!words) return await devices.end(undefined, id)
-    // The first words after a press are theirs. Later ones may be for a colleague.
-    if (!isFirst && whom) {
+    // The first words after a press are theirs, and tell how loud they are from there. Later ones may be for a colleague.
+    if (its && isFirst && loud !== undefined) louds = [...louds, loud].slice(-LOUDS)
+    const isAgain = held !== undefined && held.to === to && now() - held.at < HELD_MS && plain(held.words) === plain(words)
+    held = undefined
+    if (!isFirst && !isAgain && whom && !answersIt(to, words)) {
       const odds = await whom({ heard: words, past: [], ...(its?.last && { before: { text: its.last.text, ago: now() - its.last.at } }) }, stop.signal)
       if (odds !== undefined) {
-        const sure = odds + room.lean()
+        const near = nearer(loud, louds), sure = odds + near + Math.max(0, room.lean())
         room.heard(odds)
-        if (sure < 0) { trace({ kind: 'heard', title: `For somebody else in the room: ${words}`, in: words, code: ['it goes to nobody'] }); return await devices.end(undefined, id) }
+        if (sure < 0) {
+          held = { to, words, at: now() }
+          const signed = (is: number): string => `${is < 0 ? '' : '+'}${is.toFixed(1)}`
+          trace({ kind: 'heard', title: `For somebody else in the room: ${words}`, in: words, code: [`it goes to nobody: its words ${signed(odds)}, the voice ${signed(near)}, what else was heard here ${signed(Math.max(0, room.lean()))}`, 'said once more, it goes'] })
+          return await devices.end(undefined, id)
+        }
       }
     }
     if (its) its.hasSpoken = true
