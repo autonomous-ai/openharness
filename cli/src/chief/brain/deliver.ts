@@ -224,11 +224,11 @@ const MOST_OF_ALL = 100
 /**
  * What an agent reads as the answer to its question. It heard nothing of the talk, so it gets the choice in full, the question
  * as the person heard it, and all they said, whatever part of that the model took ("only for the US" had lost its "not Europe
- * yet"; "okay do that" told it nothing). [first] is the option, or their own words when those say it. One of two that they chose by what it says
- * goes without the "No," that Chief's question gave it: "the second one" had reached an agent as 'No, "A bowl for the cold days"' (2026-12-30).
+ * yet"; "okay do that" told it nothing). [first] is the option, or their own words when those say it. One of two titles that they
+ * chose goes without the "No," that Chief's question gave it: "the second one" had reached an agent as 'No, "A bowl for the cold days"' (2026-12-30).
  */
 export function answerText(d: Pick<Decision, 'spoken'> & { options?: string[] }, first: string, heard: string): string {
-  if (d.options?.includes(first) && /^(?:no|không)\s*[,:–-]/iu.test(first) && !saysNot(heard) && !isYesOrNo(heard)) first = bareOption(first)
+  if (d.options?.includes(first) && /^(?:no|không)\s*[,:–-]\s*["“«]/iu.test(first) && !saysNot(heard) && !isYesOrNo(heard)) first = bareOption(first)
   const isAll = plain(first) === plain(heard), all = heard.trim()
   // In their own words it is all they said, to its last full stop.
   return `${isAll && all.startsWith(first) && !d.options?.includes(first) ? all : first}\n\nThat is my answer to "${d.spoken}"${isAll ? '' : ` What I said aloud to Chief: "${heard}"`}`

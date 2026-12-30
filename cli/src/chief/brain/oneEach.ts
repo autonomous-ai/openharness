@@ -41,7 +41,10 @@ export function orderAndNext(text: string, agents: ChiefAgent[]): Apart | undefi
     if (!other?.rest || other.isMaybe || !isBesideOf(other.rest) && (STANDS.test(plain(other.rest)) || !/\p{L}/u.test(other.rest))) continue
     const isNamed = mentioned(agents, done).some(({ heard, score }) => score >= NAMED && done.endsWith(heard))
     if (!isBesideOf(other.rest) && head.isEnglish) continue
-    if (PARTS.test(groups.joint.trim()) || (!isNamed && (/^[,;]/u.test(groups.joint) || !WITH.test(done)))) return { first, besides: next }
+    if (PARTS.test(groups.joint.trim()) || (!isNamed && (/^[,;]/u.test(groups.joint) || !WITH.test(done)))) {
+      // "And Docs to stamp it": what passed the first on does so for this one.
+      return { first, besides: isBesideOf(other.rest) ? `${head.head}${next.slice(0, next.length - other.rest.length)}${other.rest.replace(/^(?:thì |cứ |hãy )+/iu, '')}` : next }
+    }
     return whom.ids.length === 1 && !whom.isMaybe ? { either: whom.ids[0]!, message: whom.rest.replace(/^(?:please )?to /iu, '').replace(/[.!…\s]+$/u, '') } : undefined
   }
   return undefined
@@ -59,6 +62,6 @@ function nextByName(text: string, from: number, agents: ChiefAgent[]): number | 
 /** The order in [besides], which waited, and what comes after it. */
 export function nextOf(besides: string, agents: ChiefAgent[]): { agents: string[]; message: string; besides?: string } | undefined {
   const two = orderAndNext(besides, agents), first = two && 'first' in two ? two : { first: besides, besides: '' }, its = order(first.first, agents, true)
-  const rest = [its?.besides, first.besides].filter(Boolean).join('. '), asked = its ? { agents: its.agents ?? [its.asks], message: its.message } : saidFor(first.first, agents, true)
+  const rest = [its?.besides, first.besides].filter(Boolean).join('. '), asked = its ? { agents: its.agents ?? [its.asks], message: its.message } : saidFor(first.first, agents)
   return asked && { ...asked, ...(rest && { besides: rest }) }
 }

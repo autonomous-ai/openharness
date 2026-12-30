@@ -28,7 +28,7 @@ import { couldDo } from '../could.js'
 import { answeredLately, CHANGE_MS, namesOther, othersNamed, yesOrNoIn } from '../other.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stuckSaid, wantsTopic } from '../picking.js'
 import { asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
-import { orderAndNext } from '../oneEach.js'
+import { nextOf, orderAndNext } from '../oneEach.js'
 import { asksOwn, asksReady, order, orderForOne, sinceSaid, whetherDone } from '../plain.js'
 import { MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whichSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
@@ -71,9 +71,9 @@ const limitOnYes = (words: string, isIts: (before: string) => boolean = () => fa
 /** Who or what begins a sentence of its own: "I'm off for lunch" is no part of the order before it. */
 const OWN_SENTENCE = /^(?:coming|next|right now|right away|now|at once|for sure|ngay|i|we|you|he|she|it|they|that|this|there|here|let|tôi|mình|anh|chị|em|nó|họ|đó|đây|để)(?= |$)/u
 /** Six words at most, and none that gives an order: "make it five minutes" is about when. */
-const ONLY_WHEN = /^(?!(?:please )?(?:tell|ask|have|send|remind|message|order|let|bảo|nhắn|nhờ|gửi|báo) )(?:\S+ ?){1,6}$/u
+const ONLY_WHEN = /^(?!(?:please )?(?:tell|ask|have|send|remind|message|order|let|bảo|nhắn|nhắc|nhờ|gửi|báo) )(?:\S+ ?){1,6}$/u
 /** Where an order begins after an answer, and an answer after an order: with a word that joins the two, or after a full stop. */
-const ORDER_NEXT = /(?:[,;]?\s+(?:and|then|also|but|và|rồi|còn|nhưng)\s+|[.!]+\s+)(?:(?:and|then|also|but|please|và|rồi|còn|nhưng)\s+)*(?=(?:tell|ask|have|bảo|nhắn|nói với|kêu|dặn)\s)/iu
+const ORDER_NEXT = /(?:[,;]?\s+(?:and|then|also|but|và|rồi|còn|nhưng)\s+|[.!]+\s+)(?:(?:and|then|also|but|please|và|rồi|còn|nhưng)\s+)*(?=(?:tell|ask|have|bảo|nhắn|nhắc|nói với|kêu|dặn)\s)/iu
 const ANSWER_LAST = /[,;]?\s+(?:and|but|và|nhưng)\s+(yes|yeah|yep|no|nope|có|không)\s*[.!]*\s*$/iu
 /** A yes or a no that is one. "Okay, tell Shelf to wait" begins as any sentence does, and had sent the yes to what was asked before it. */
 /** What comes right behind an answer, and holds it back. */
@@ -194,7 +194,7 @@ export function openByCode(talk: Talking): ByCode {
   const joined = (one: string | undefined, other: string | undefined): string | undefined => [one?.replace(/(?<=[\p{L}\p{N}])$/u, other ? '.' : ''), other].filter(Boolean).join(' ') || undefined
   /** It went. [beside], what they said beside it, is answered by itself, and the order is no part of that any more. */
   const sentThen = async (turn: Answering, line: string, beside: string | undefined, did: (line: string, doing: () => Promise<unknown>) => Promise<true>, isDoubted = false): Promise<boolean> => {
-    const besides = joined(beside, turn.besides), isNext = beside === undefined
+    const besides = joined(beside, turn.besides), isNext = beside === undefined && besides !== undefined && nextOf(besides, talk.reader.agents()) !== undefined
     turn.besides = undefined
     if (!besides) return did(line, () => talk.finish(turn, ''))
     turn.code.push(`${line}, and what they said beside it comes next`)
@@ -338,7 +338,7 @@ export function openByCode(talk: Talking): ByCode {
     return !asksStuck(heard) || asking.length || failed.length ? undefined : stuckSaid(theirs.map(talk.nameOf), true, talk.tongue)
   }
   /** "Yes, tell Docs as well", said to what is for others. */
-  const tellsAnother = (heard: string, agents: string[]): boolean => /^(?:(?:and|but|và|nhưng) )?(?:tell|ask|have|let|bảo|nhắn|kêu|dặn) /u.test(plain(afterYes(heard))) && mentioned(talk.reader.agents(), heard).some(({ agent, score }) => score >= NAMED && !agents.includes(agent.id))
+  const tellsAnother = (heard: string, agents: string[]): boolean => /^(?:(?:and|but|và|nhưng) )?(?:tell|ask|have|let|bảo|nhắn|nhắc|kêu|dặn) /u.test(plain(afterYes(heard))) && mentioned(talk.reader.agents(), heard).some(({ agent, score }) => score >= NAMED && !agents.includes(agent.id))
   /** "But not Shop", "except Docs and Shop", "but only Docs", of an order for [agents]: who has it then, and what else limits it. Undefined where it names none. */
   const whomIn = (held: string, before: string, agents: string[]): { agents: string[]; rest: string } | undefined => {
     const all = talk.reader.agents(), same = (words: string, name: string): boolean => plain(words) === plain(name) || (content(words).length > 0 && content(words).join(' ') === content(name).join(' '))

@@ -56,9 +56,9 @@ describe('two orders in one breath', () => {
     ['Site get the boxes Docs find the string', ['Site: Get the boxes.', 'Docs: Find the string.']], ['tell Site to get the boxes Docs find the string', ['Site: Get the boxes.', 'Docs: Find the string.']],
     ['nhờ Site lau bàn nhờ Docs quét nhà', ['Site: Lau bàn.', 'Docs: Quét nhà.']],
     ['nhắn Site lau bàn rồi nhắc Docs quét nhà', ['Site: Lau bàn.', 'Docs: Quét nhà.']],
-    ['bảo Site dừng đi nhờ Docs quét nhà', ['Site: Dừng.', 'Docs: Quét nhà.']],
+    ['bảo Site dừng đi nhờ Docs quét nhà', ['Site: Dừng đi.', 'Docs: Quét nhà.']],
     ['bảo Site lau bàn còn Docs thì quét nhà', ['Site: Lau bàn.', 'Docs: Quét nhà.']],
-    ['bảo Site chờ đi còn Docs cứ làm tiếp', ['Site: Chờ.', 'Docs: Làm tiếp.']],
+    ['bảo Site chờ đi còn Docs cứ làm tiếp', ['Site: Chờ đi.', 'Docs: Làm tiếp.']],
     ['bảo Site lau bàn, Docs quét nhà', ['Site: Lau bàn.', 'Docs: Quét nhà.']],
   ])('"%s": each has its own alone', async (words, sent) => { expect(await all(words)).toEqual(sent) })
 
@@ -75,7 +75,7 @@ describe('two orders in one breath', () => {
   it('where nobody can tell whether it is two, all of it is said back, and goes nowhere before that', async () => {
     const first = await say('tell Site to wait for Shop and Docs to finish')
     expect(first).toEqual({ said: 'Shall I tell Site: wait for Shop and Docs to finish?', sent: [] })
-    expect((await say('Yes.')).sent).toEqual(['Site: Wait for Shop and Docs to finish.'])
+    expect((await say('Yes.')).sent).toEqual(['Site: wait for Shop and Docs to finish'])
   })
 
   it('the second waits while the first is asked back, and is said or sent after a yes', async () => {
@@ -96,7 +96,7 @@ describe('two orders in one breath', () => {
     isLasting = true
     await say('tell Site to wrap the cards and tell Docs to wrap the cups')
     expect((await say('Yes, but only the red ones.')).said).toBe('Should I ask Site to wrap the cards, but only the red ones?')
-    expect(await say('Yes.')).toEqual({ said: expect.stringMatching(/Docs.*wrap the cups\?$/), sent: ['Site: Wrap the cards, but only the red ones.'] })
+    expect(await say('Yes.')).toEqual({ said: expect.stringMatching(/Docs.*wrap the cups\?$/), sent: ['Site: Wrap the cards, but only the red ones'] })
   })
 
   it('the model has the first alone, and the second comes after it where nothing was made of the first', async () => {
@@ -125,10 +125,10 @@ describe('a clear order never ends in nothing', () => {
   })
 
   it.each([
-    ["Tell Site to keep those twelve private. No sharing or deleting. I'll check the lists myself.", "Site: keep those twelve private. No sharing or deleting. I'll check the lists myself"],
-    ["Tell Docs to stop. I'll decide on the rest later.", "Docs: stop. I'll decide on the rest later"], ['Nhắn Docs dừng lại. Anh tự xem phần còn lại.', 'Docs: dừng lại. Anh tự xem phần còn lại'], ['Nhắn Site giữ riêng tư. Để anh xem đã.', 'Site: giữ riêng tư. Để anh xem đã'],
+    ["Tell Site to keep those twelve private. No sharing or deleting. I'll check the lists myself.", "Site: Keep those twelve private. No sharing or deleting. I'll check the lists myself."],
+    ["Tell Docs to stop. I'll decide on the rest later.", "Docs: Stop. I'll decide on the rest later."], ['Nhắn Docs dừng lại. Anh tự xem phần còn lại.', 'Docs: Dừng lại. Anh tự xem phần còn lại.'], ['Nhắn Site giữ riêng tư. Để anh xem đã.', 'Site: Giữ riêng tư. Để anh xem đã.'],
   ])('with a question before them, what they do themselves is no wish for time: "%s" reaches the agent whole, and the question stays', async (words, sent) => {
-    const { id } = decisions.add({ kind: 'ship', agent: reader.agents()[0]!.id, message: reader.write(reader.agents()[0]!, 'agent', 'Twelve lists have no date. Move them aside?').n, question: 'Move them aside?', options: ['Yes, move them aside', 'No, leave them'], detail: '', facts: [], spoken: 'Twelve lists have no date. Move them aside?', pick: 0, why: '', yes: 0, no: 1 })
+    const { id } = decisions.add({ kind: 'ship', agent: reader.agents()[0]!.id, message: reader.write(reader.agents()[0]!, 'agent', 'Twelve lists have no date. Move them aside?').n, question: 'Move them aside?', options: ['Yes, move them aside', 'No, leave them'], facts: [], spoken: 'Twelve lists have no date. Move them aside?', pick: 0, why: '', yes: 0, no: 1 })
     talk.line({ touch: 'next', decision: id })
     await devices.until(() => devices.clips.length > 0)
     talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } })

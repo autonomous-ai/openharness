@@ -236,7 +236,7 @@ const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIde
 
   /** An order for an agent that nothing was done with is said back in their own words, and goes with their yes. False: there is none, or that was just asked. */
   const askOwed = async (turn: Answering): Promise<boolean> => {
-    const { heard } = turn, its = saidFor(heard, talk.reader.agents(), turn.isNext), [only] = its?.agents ?? []
+    const { heard } = turn, its = saidFor(heard, talk.reader.agents()), [only] = its?.agents ?? []
     if (!its || turn.mayBeCall || forbidden(heard) || stopsShort(heard) || breaksOff(heard) !== undefined || doubts(heard) || (its.agents.length === 1 && isTwice(turn, only!, its.message))) return false
     turn.code.push('nothing was done with an order of theirs: it is said back in their own words, and nothing is sent')
     const { agents, message } = its

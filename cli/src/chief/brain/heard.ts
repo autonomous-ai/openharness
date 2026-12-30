@@ -510,7 +510,7 @@ export function clauses(words: string): string[] {
 /** What comes after a yes or a no: "tell Porch to wait" of "yes, tell Porch to wait". */
 export const afterYes = (words: string): string => words.replace(/^\s*(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|no|nope|nah|có|không|ừ|vâng|dạ|được|rồi)(?:\s*[,.!…–-]+\s*|\s+))+(?=\S)/iu, '')
 /** Somebody is to be told something, and not the one that asks ("it", "them"): that is no answer to it. */
-const TELLS_ONE = /^(?:(?:can|could|would|will) you |go |let s |i want you to |i need you to |please |just )*(?:tell|ask|remind|message|notify|bảo|nhắn|nói với|nói cho|kêu|nhờ|báo|yêu cầu|dặn) (?!(?:it|him|her|them|this|that|these|those|me|us|you|nó|họ|tụi nó|bọn nó|tôi|anh|em|chị|mình)(?= |$))(?<who>\S+(?: \S+)?)/u
+const TELLS_ONE = /^(?:(?:can|could|would|will) you |go |let s |i want you to |i need you to |please |just )*(?:tell|ask|remind|message|notify|bảo|nhắn|nói với|nói cho|kêu|nhờ|nhắc|báo|yêu cầu|dặn) (?!(?:it|him|her|them|this|that|these|those|me|us|you|nó|họ|tụi nó|bọn nó|tôi|anh|em|chị|mình)(?= |$))(?<who>\S+(?: \S+)?)/u
 /** Behind a yes or a no comes something that is no answer to who asks: an order for another than [who], or that they do not know. "Yes, tell
  *  everyone to stop" and "yes, the beta, I am not sure yet" had gone to it as they were. */
 export function turnsAway(words: string, who: string): boolean {
@@ -529,7 +529,7 @@ export function saysAll(text: string, words: string, asked: string, names: strin
   const known = new Set([...its, ...content(asked).filter((word) => !other.has(word)), ...names.flatMap((name) => content(name))])
   return content(words).every((word) => known.has(word) || PASSING.has(word))
 }
-const NOT_TOLD = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes', 'no', 'stops'])}(?:don t|do not|never|no need to|(?:you )?(?:don t|do not) (?:need|have) to|đừng|khỏi|không cần|chưa cần|khoan(?: hãy)?) (?:tell|ask|message|notify|remind|warn|inform|bảo|nhắn|báo|nhờ|dặn|hỏi|nói (?:với|cho|gì))(?! (?:me|us|tôi|anh|em|chị|mình)(?= |$))(?= |$)`, 'u')
+const NOT_TOLD = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes', 'no', 'stops'])}(?:don t|do not|never|no need to|(?:you )?(?:don t|do not) (?:need|have) to|đừng|khỏi|không cần|chưa cần|khoan(?: hãy)?) (?:tell|ask|message|notify|remind|warn|inform|bảo|nhắn|nhắc|báo|nhờ|dặn|hỏi|nói (?:với|cho|gì))(?! (?:me|us|tôi|anh|em|chị|mình)(?= |$))(?= |$)`, 'u')
 /** What in [words] says not to tell somebody something, and the rest of them. Undefined when nothing does. */
 export function forbidden(words: string): { not: string; rest: string } | undefined {
   const parts = words.split(/[,.;!?…]+\s*|\s(?:but|instead|and then|nhưng|thay vào đó)\s|(?<!(?:^|\s)(?:don['’]?t|not|never|to|you|and|or|đừng|khỏi|không|chưa|cần|khoan|hãy))\s(?=(?:tell|ask|bảo|nhắn|nhờ|nhắc|dặn)\s)/iu).filter(Boolean), not = parts.filter((part) => NOT_TOLD.test(plain(part)))
@@ -560,7 +560,7 @@ const TO_CHIEF = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'
 /** Said to Chief itself, though it begins as an order does: "show me what Docs did". */
 export const isForChief = (words: string): boolean => TO_CHIEF.test(plain(words))
 /** Verbs that only say to pass something on, and words that only say to whom. */
-const PASSING = new Set(['everyone', 'everybody', 'both', 'others', 'rest', 'tất', 'cả', 'mọi', 'người', 'tell', 'ask', 'have', 'let', 'get', 'make', 'remind', 'order', 'message', 'send', 'notify', 'say', 'agent', 'agents', 'one', 'bảo', 'nhắn', 'nói', 'kêu', 'nhờ', 'gửi', 'báo', 'yêu', 'cầu', 'dặn', 'con', 'thằng', 'đứa'].flatMap((word) => [word, stem(word)]))
+const PASSING = new Set(['everyone', 'everybody', 'both', 'others', 'rest', 'tất', 'cả', 'mọi', 'người', 'tell', 'ask', 'have', 'let', 'get', 'make', 'remind', 'order', 'message', 'send', 'notify', 'say', 'agent', 'agents', 'one', 'bảo', 'nhắn', 'nói', 'kêu', 'nhờ', 'nhắc', 'gửi', 'báo', 'yêu', 'cầu', 'dặn', 'con', 'thằng', 'đứa'].flatMap((word) => [word, stem(word)]))
 /**
  * There is something to do in [words] for an agent that heard nothing of the talk: said to it ("tell Docs to wait"), or begun as
  * an order is ("stop Pumps until tomorrow", "Site should wait"). [names]: the words that only name whom. A question to Chief,

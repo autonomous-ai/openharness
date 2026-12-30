@@ -114,9 +114,9 @@ export function namesAt(text: string, agents: ChiefAgent[]): { ids: string[]; re
 }
 
 /** An order as it begins, [rest] with the name. */
-export function headOf(text: string): { rest: string; isEnglish: boolean } | undefined {
+export function headOf(text: string): { head: string; rest: string; isEnglish: boolean } | undefined {
   const asked = text.replace(LEAD, '').replace(ASKED_KINDLY, ''), found = HEADS.find(([one, way]) => way !== 'not' && way !== 'không' && one.test(asked))
-  return found && { rest: asked.replace(found[0], ''), isEnglish: !['bảo', 'cho'].includes(found[1]) }
+  return found && { head: found[0].exec(asked)![0], rest: asked.replace(found[0], ''), isEnglish: !['bảo', 'cho'].includes(found[1]) }
 }
 /** "Docs to stamp it", "Docs thì quét nhà", behind an order for another. */
 const BESIDE_OF = /^(?:(?:not )?to|thì|cứ|hãy|đừng|khỏi) (?=\p{L})/iu
@@ -235,18 +235,17 @@ const NOTS = /(?<![\p{L}\p{M}])(?:not|no|never|nobody|nothing|none|without|nor|n
 /** Each "not" of [heard], and "don't" for any with an n't in it. */
 const nots = (text: string): string[] => (text.match(NOTS) ?? []).map((word) => word.toLowerCase().replace(/^\p{L}+n't$/u, 'not').replace('cannot', 'not')).sort()
 const LONGEST = 60
-const whomAsks = (its: { agents: string[]; message: string } | undefined): Order | undefined => (its?.agents.length === 1 ? { asks: its.agents[0]!, message: ended(its.message) } : undefined)
 /** As a sentence. */
 const ended = (text: string): string => `${text.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase())}.`
 
 /** They take it back, or put another thing or number in its place, where they are to say it whole. */
 const UNSAID = has('no wait|wait no|scratch that|strike that|never ?mind|forget (?:it|that)|kidding|joking|on second thought|no (?:\\d+|two|three|four|five|six|seven|eight|nine|ten)|à không|thôi khỏi|thôi không|quên đi|nhầm|đùa|giỡn|(?<=\\s)à (?:\\d+|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)')
 /** An order for somebody that code cannot carry out as it is, in their own words: what they are asked about. Not where they take it back, or broke off. */
-export function saidFor(heard: string, agents: ChiefAgent[], isNext = false): { agents: string[]; message: string } | undefined {
-  const text = heard.trim().replace(LEAD, '').replace(ASKED_KINDLY, ''), head = headOf(text), whom = head || (isNext && isBesideOf(namesAt(text, agents)?.rest ?? '')) ? namesAt(head ? head.rest : text, agents) : undefined
+export function saidFor(heard: string, agents: ChiefAgent[]): { agents: string[]; message: string } | undefined {
+  const text = heard.trim().replace(LEAD, '').replace(ASKED_KINDLY, ''), head = headOf(text), whom = head && namesAt(head.rest, agents)
   const message = whom?.rest.replace(/^(?:(?:please )?to|thì|là|rằng) /iu, '').replace(/[.!…\s]+$/u, '') ?? ''
   if (!whom || !message || /\?$/u.test(message) || UNSAID.test(message) || CUT_OFF.test(message) || wordsOf(message).length > LONGEST) return undefined
-  return { agents: whom.ids, message }
+  return { agents: whom.ids, message: ended(message) }
 }
 
 /** The order in [heard] that code can carry out as it is, or nothing. [agents]: all there are. */
@@ -254,9 +253,8 @@ export function order(heard: string, agents: ChiefAgent[], isNext = false): Orde
   const all = clean(heard), led = all.replace(LEAD, ''), asked = led.replace(ASKED_KINDLY, ''), isAsked = asked !== led
   const [head, begun] = HEADS.find(([one]) => one.test(asked)) ?? []
   if (!head || !begun) {
-    // Behind an order for another it needs no word that passes it on: "and Docs to stamp it".
+    // Behind an order for another it needs no word that passes it on: "bảo Site lau bàn, Docs quét nhà".
     const next = isNext ? namesAt(asked, agents) : undefined
-    if (next && isBesideOf(next.rest)) return order(`${/^(?:not )?to /iu.test(next.rest) ? 'ask' : 'bảo'} ${asked.replace(/(?<=\p{L}) (?:thì|cứ|hãy) (?:(?:cứ|hãy) )?/iu, ' ')}`, agents) ?? (whomAsks(saidFor(asked, agents, true)))
     const its = unled(asked, agents) ?? (isNext && next && next.ids.length === 1 && !next.isMaybe && next.rest ? { agent: next.ids[0]!, message: ended(next.rest.replace(/[.!…\s]+$/u, '')) } : undefined)
     return its && { asks: its.agent, message: its.message }
   }
