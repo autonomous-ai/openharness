@@ -5,6 +5,8 @@
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Collect, PastPage } from '../chief/decide/collect.js'
+import type { Pages } from '../chief/decide/pages.js'
 import { chiefFolder } from '../chief/folder.js'
 import type { Share, ShareDeps } from '../chief/shared/share.js'
 import type { WatchDesk } from '../chief/watch/remote.js'
@@ -23,6 +25,8 @@ export interface ChiefSharingDeps extends Required<Pick<ShareDeps, 'ask' | 'tell
   self(): string
   machines: Pick<MachineListCache, 'list' | 'find' | 'refresh'>
   linked(machineId: string): boolean
+  /** Where sessions of Claude Code and Codex lie here, in every account's folder. */
+  places(): { claude: readonly string[]; codex: readonly string[] }
 }
 
 /** `later`: the names of those that could not be told yet, and are as soon as they are back. */
@@ -34,6 +38,8 @@ export interface ChiefSharing extends Pick<Share, 'resume' | 'proCame' | 'proWen
   volumeOf(pro: string): number | undefined
   mayBegin(): boolean
   forget(): Promise<Forgotten>
+  /** What the person answered in old sessions on that computer (chief/decide/collect.ts). Null: it does not answer now, or still reads. */
+  past(machine: string, ask: Parameters<Collect['page']>[0]): Promise<PastPage | null>
   /** It answers on the lane. */
   alive(machineId: string): void
   /** Whether the lane is to be held for this, with no dial here or elsewhere. */
@@ -54,6 +60,11 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
   /** For the person who watches this computer's Chief from another (chief/watch/remote.ts): read at the first question. */
   let desk: Promise<WatchDesk> | undefined
   const loadDesk = (): Promise<WatchDesk> => desk ??= import('../chief/watch/remote.js').then(({ createWatchDesk }) => createWatchDesk(folder, (line) => deps.log(`[chief] watch: ${line}`)))
+  /** What they answered in old sessions: read at the first question. */
+  let pages: Promise<Pages> | undefined, isTalking = false
+  const loadPages = (): Promise<Pages> => pages ??= Promise.all([import('../chief/decide/pages.js'), import('../chief/decide/collect.js')]).then(([{ openPages }, { openCollect }]) => openPages({
+    self: deps.self, ask: deps.ask, collect: openCollect({ machine: deps.self, places: deps.places, dataDir: deps.dataDir, isTalking: () => isTalking, log: (line) => deps.log(`[chief] ${line}`) }),
+  }))
   const failed = (error: unknown): void => deps.log(`[chief] share: ${errorKind(error)}`)
   /** In the order they came, also those that came while the code was read. */
   const run = (what: (share: Share) => void): void => { load().then(what).catch(failed) }
@@ -72,7 +83,10 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
     volumeOf: (pro) => share?.volumeOf(pro),
     setVolume: (pro, level) => run((share) => { share.setVolume(pro, level).catch(failed) }),
     acted: () => there((share) => share.acted()),
-    talks: (on) => there((share) => share.talks(on)),
+    talks: (on) => {
+      isTalking = on
+      there((share) => share.talks(on))
+    },
     // With no sharing it is one computer.
     mayBegin: () => share?.mayBegin ?? true,
     // A fault of the sharing stops no answer of the person's.
@@ -80,6 +94,12 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
       try { return await (await load()).take(id) } catch (error) {
         failed(error)
         return true
+      }
+    },
+    async past(machine, ask) {
+      try { return await (await loadPages()).page(machine, ask) } catch (error) {
+        deps.log(`[chief] past: not read · ${errorKind(error)}`)
+        return null
       }
     },
     async forget() {
@@ -93,7 +113,10 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
       }
     },
     heard: async (from, payload) => {
-      if (typeof payload === 'object' && payload !== null && 'watch' in payload) return (await loadDesk()).heard(payload.watch)
+      if (typeof payload === 'object' && payload !== null) {
+        if ('watch' in payload) return (await loadDesk()).heard(payload.watch)
+        if ('past' in payload) return (await loadPages()).heard(payload.past)
+      }
       return (await load()).heard(from, payload)
     },
     listed: () => there((share) => share.listed()),
@@ -110,6 +133,7 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
     stop() {
       there((share) => share.stop())
       void desk?.then((one) => one.close()).catch(() => {})
+      void pages?.then((one) => one.close()).catch(() => {})
     },
   }
 }

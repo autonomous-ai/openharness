@@ -165,6 +165,7 @@ import { SYSTEM_BOOT_SOURCES } from '../lib/bootId.js'
 import { accountDialHosts, linkedIn, linkedMachines, type AccountMachine } from '../lib/accountDial.js'
 import { writtenLately } from '../lib/writtenLately.js'
 import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
+import { readLinkedPaths } from '../lib/claudeHomes.js'
 import { readLinkedCodexHomes } from '../lib/codexHomes.js'
 import { trustedCodexHomes } from '../lib/codexProfiles.js'
 import type { NoticeAsk, NoticeCard, NoticeKind } from '../lib/dialNotice.js'
@@ -1898,6 +1899,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     changed: () => part.call('dial', () => holdLane()),
     volume: (pro) => part.call('chief', () => chief.volumeHeard(pro)),
     over: () => part.call('chief', () => chief.over()),
+    // As the open scan and Codex's queue know them, and the accounts the person linked.
+    places: () => ({
+      claude: [...claudeProjectsRoots(env.CLAUDE_PROJECTS_DIR), ...[...readLinkedPaths(), ...orcaHomes.get().claude].map((home) => join(home, 'projects'))],
+      codex: [...codexHomeRoots(env.CODEX_HOME), ...readLinkedCodexHomes(), ...readFormerCodexHomes(core.dataDir), ...orcaHomes.get().codex],
+    }),
   })
   const chiefLine = createChiefLine({
     open: deps.chief?.line ?? ((machineId) => openDaemon({ ...whereFor(undefined), dataDir: core.dataDir }, machineId)),
@@ -5491,6 +5497,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       wrote: (to) => chiefSharing.wrote(to),
       model: (out) => chief.isOut('model', out),
       take: (id) => chiefSharing.take(id),
+      past: (machine, ask) => chiefSharing.past(machine, ask),
       forget: () => {
         part.call('chief', () => chiefHeld.forget())
         return chiefSharing.forget()

@@ -114,8 +114,12 @@ what stays is the adapter and numbers. Chief keeps nothing of its own about it: 
   once, and the picks go with a tap to Ask. What the next `chief.list` says stands, but for 3 s after a tap only the mode they tapped is taken from one: a
   list that was on its way still has the old one. Two taps within 0.35 s are one, so that nobody who taps twice by habit comes past a mode unseen.
 - `chiefList` to the devices process has `mode` too, and the tap comes to Chief as every touch does.
-- `reader.past(machine, {before, limit})` gives a page of `PastAnswer`, the newest session first, `{answers, more}`, null while that computer is out of
-  reach: `{agent, machine, project, at, said, began, words, form?: {question, options: [{label, description}]}}`, `said` the last 2,500 letters.
+- `reader.past(machine, {before, limit})` gives a page of `PastAnswer`, the newest first over all of that computer's sessions and strictly older than
+  `before`, `{answers, more}`: what came at one moment stays together, and a page is shorter than `limit` where they are long. Null while that computer
+  is out of reach, or still reads: at the first page it goes through all that was written since. It reads a sixth of a core and not while they talk.
+- Chief asks the devices of its computer for it (`chiefPast`), and these ask the other computer's, in the request their notices take, `notice_post` with
+  `{"chief":{"past":{"before":"<ISO>","limit":200}}}`, sealed (`decide/pages.ts`). Nothing of it is stored on the way: that computer's devices keep in
+  memory, for an hour after the last page, their words of each answer and where in its file the agent's stand.
 
 ## Design: what is stored
 

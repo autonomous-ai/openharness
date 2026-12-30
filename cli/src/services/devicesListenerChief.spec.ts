@@ -154,6 +154,7 @@ function acts() {
     send: vi.fn<ChiefActs['send']>(async () => ({ ok: true, held: false })),
     volume: vi.fn<ChiefActs['volume']>((level) => level ?? 8),
     wrote: vi.fn(), model: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'),
+    past: vi.fn<ChiefActs['past']>(async (machine) => (machine === 'm1' ? { answers: [], more: true } : null)),
     forget: vi.fn<ChiefActs['forget']>(async () => ({ ok: true, later: ['Laptop'] })),
   }
   return { did, handlers: chiefHandlers(did) }
@@ -273,6 +274,17 @@ describe('Chief\'s messages', () => {
     for (const out of [true, false]) expect(handle(handlers.chiefModel, { type: 'chiefModel', out })).toBeUndefined()
     expect(did.model.mock.calls).toEqual([[true], [false]])
     for (const out of [undefined, 1, 'yes']) expect(handle(handlers.chiefModel, { type: 'chiefModel', out })).toBe(REFUSED)
+  })
+
+  it('a page of what they answered before is that computer\'s, and none while it has none to give', async () => {
+    const { did, handlers } = acts()
+    expect(await handle(handlers.chiefPast, { type: 'chiefPast', machine: 'm1', limit: 200 })).toEqual({ answers: [], more: true })
+    expect(await handle(handlers.chiefPast, { type: 'chiefPast', machine: 'm2', limit: 1, before: '2026-12-29T03:00:00.000Z' })).toBe(NOT_NOW)
+    expect(did.past.mock.calls).toEqual([['m1', { limit: 200 }], ['m2', { limit: 1, before: '2026-12-29T03:00:00.000Z' }]])
+    for (const bad of [{ limit: 5 }, { machine: '', limit: 5 }, { machine: 'm1' }, { machine: 'm1', limit: 0 }, { machine: 'm1', limit: 501 }, { machine: 'm1', limit: 1.5 }, { machine: 'm1', limit: 5, before: 'now' }, { machine: 'm1', limit: 5, before: 7 }]) {
+      expect(handle(handlers.chiefPast, { type: 'chiefPast', ...bad })).toBe(REFUSED)
+    }
+    expect(did.past).toHaveBeenCalledTimes(2)
   })
 
   it('an answer about to go is told whether it may', async () => {

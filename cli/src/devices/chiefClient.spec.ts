@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import type { ServerResponse } from 'node:http'
 import type { ChiefLine } from '../chief/types.js'
 import { listenLocalSocket, type LocalSocketServer } from '../lib/localSocket.js'
-import { createChiefClient, KEYS_MAX, OPTION_MAX, OPTIONS_MAX, SAY_WAIT_MS, SEND_WAIT_MS, TAKE_WAIT_MS } from './chiefClient.js'
+import { createChiefClient, KEYS_MAX, OPTION_MAX, OPTIONS_MAX, SAY_WAIT_MS, SEND_WAIT_MS, TAKE_WAIT_MS, PAST_BYTES, PAST_WAIT_MS } from './chiefClient.js'
 import type { askDevices, streamDevices, tellDevices } from './listenerClient.js'
 import { devicesListenerPath } from './listenerPath.js'
 
@@ -285,6 +285,15 @@ describe('what Chief sends', () => {
     expect(await take({ ok: false })).toBe(false)
     expect(asked).toEqual([{ type: 'chiefTake', id: 'd1-aaa' }, TAKE_WAIT_MS])
     for (const answer of [{ ok: true }, {}, null, 404, 429]) expect(await take(answer)).toBe(true)
+  })
+
+  it('a page of what they answered before is what the devices give, and none is none', async () => {
+    const asked: unknown[] = [], page = { answers: [{ agent: 's1', machine: 'm2', project: 'garden', at: '2026-11-20T09:01:00.000Z', said: 'Paint it red?', began: '', words: 'yes, red' }], more: true }
+    const past = (answer: Awaited<ReturnType<typeof askDevices>>) =>
+      createChiefClient('/none', { ask: async (_dir, message, options) => { asked.push(message, options?.timeoutMs, options?.maxBytes); return answer } }).past('m2', { limit: 200, before: '2026-12-29T03:00:00.000Z' })
+    expect(await past(page)).toEqual(page)
+    expect(asked).toEqual([{ type: 'chiefPast', machine: 'm2', limit: 200, before: '2026-12-29T03:00:00.000Z' }, PAST_WAIT_MS, PAST_BYTES])
+    for (const answer of [{}, { answers: 7 }, null, 404, 409]) expect(await past(answer)).toBeNull()
   })
 
   it('never says sent without their word, and says why in plain words', async () => {

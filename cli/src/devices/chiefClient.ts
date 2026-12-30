@@ -4,7 +4,7 @@
  * decisions, a clip, nothing to say, Live's order, and words for an agent. Chief's process alone uses it, and nothing here
  * throws: with no devices there is no Pro, a clip is not taken, and words are not sent.
  */
-import { MODES, type ChiefClip, type ChiefLine, type ChiefRow, type Devices, type Mode } from '../chief/types.js'
+import { MODES, type ChiefClip, type ChiefLine, type ChiefRow, type Devices, type Mode, type PastAnswer, type Reader } from '../chief/types.js'
 import { askDevices, streamDevices, tellDevices } from './listenerClient.js'
 
 /** A stream that ends or does not open is opened again 1 s later, the wait doubling to 30 s while it does not open, as the
@@ -20,6 +20,9 @@ export const SAY_WAIT_MS = 15_000
 /** The person is waiting for their words to go: past what the devices give the other computers (chief/shared/share.ts
  *  TAKE_MS), and no more. */
 export const TAKE_WAIT_MS = 1_000
+/** Past the devices' own bound on a page of old answers (services/devicesListener.ts CHIEF_PAST_MS), and what one may come to. */
+export const PAST_WAIT_MS = 25_000
+export const PAST_BYTES = 8 * 1024 * 1024
 /** The agents a Pro holds (services/devicesListener.ts CHIEF_KEYS_MAX): the devices refuse a longer list. */
 export const KEYS_MAX = 100
 /** The decisions a Pro holds (services/devicesListener.ts CHIEF_ROWS_MAX): the same. */
@@ -37,6 +40,7 @@ export interface ChiefClient extends Devices {
   openChief(onLine: (line: ChiefLine) => void): { close(): void }
   /** Live's order: the agents the person wrote to, the last first, KEYS_MAX at most. */
   keys(ids: readonly string[]): Promise<void>
+  past: NonNullable<Reader['past']>
 }
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -166,6 +170,10 @@ export function createChiefClient(dataDir: string, deps: {
     async take(id) {
       const answer = await ask(dataDir, { type: 'chiefTake', id }, { timeoutMs: TAKE_WAIT_MS })
       return !(object(answer) && answer.ok === false)
+    },
+    async past(machine, { before, limit }) {
+      const answer = await ask(dataDir, { type: 'chiefPast', machine, limit, ...(before !== undefined && { before }) }, { timeoutMs: PAST_WAIT_MS, maxBytes: PAST_BYTES })
+      return object(answer) && Array.isArray(answer.answers) ? { answers: answer.answers as PastAnswer[], more: answer.more === true } : null
     },
     async say({ id, text, answers, about, ends, more }) {
       const adds = saying.has(id)

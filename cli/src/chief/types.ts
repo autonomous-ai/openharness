@@ -158,8 +158,9 @@ export interface Reader {
 
 export type Log = (line: string) => void
 
-/** listen/reader.ts: `openReader`. [folder] is Chief's own for this account. Resolves once this computer's agents are read. */
-export type OpenReader = (options: { folder: string; log: Log }) => Promise<Reader>
+/** listen/reader.ts: `openReader`. [folder] is Chief's own for this account, and [past] the devices', which read it on each computer. Resolves once this
+ *  computer's agents are read. */
+export type OpenReader = (options: { folder: string; log: Log; past?: Reader['past'] }) => Promise<Reader>
 
 /** A line of the devices' stream `chief`. */
 export type ChiefLine =

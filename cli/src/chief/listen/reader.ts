@@ -85,7 +85,7 @@ function realDeps(): ReaderDeps {
 interface Saved { machines?: unknown; agents?: unknown; marks?: unknown; person?: Seen }
 type Marks = Record<string, Omit<Resumed, 'agent'>>
 
-export async function createReader({ folder, log }: { folder: string; log: Log }, deps: ReaderDeps): Promise<Reader> {
+export async function createReader({ folder, log, past }: Parameters<OpenReader>[0], deps: ReaderDeps): Promise<Reader> {
   const kept = new Kept(folder), reads = new Slots(READS_AT_ONCE), stateFile = join(folder, 'state.json')
   const before = readState(stateFile, 'cache', jsonObject), saved: Saved = before.state === 'ok' ? before.value : {}
   const computers = new Map<string, Computer>(), followers = new Set<(change: ChiefChange) => void>(), watchers = new Set<(presence: Presence) => void>()
@@ -190,7 +190,7 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
     follow(changed) { followers.add(changed); return () => { followers.delete(changed) } },
     machines,
     accounts: () => accountsOf([here, ...[...computers.values()].filter((computer) => computer !== here)].map(({ name, accounts }) => ({ machine: name, accounts })), deps.now()),
-    past: async (machine, time, isWanted) => (await computers.get(machine)?.answered(time, isWanted)) ?? null,
+    past,
     presence: person.now,
     followPresence(changed) { watchers.add(changed); return () => { watchers.delete(changed) } },
     line(line) {

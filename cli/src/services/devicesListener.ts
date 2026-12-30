@@ -14,7 +14,8 @@
  * Eye's module (cable/eye/eye.ts); the Desktop, as the watch does, that the computer unlocked (`unlock`), which wakes a
  * Pro's glass, or locked (`lock`), which turns it off; Chief's process what it wrote for the person's other computers (`chiefWrote`), that
  * an answer is about to go (`chiefTake`), what a Harness Pro shows, says and sends for it (`chiefList`,
- * `chiefSay`, `chiefEnd`, `chiefKeys`, `chiefVolume`, `chiefSend`), and holds the stream it hears the person on (`chief`); and `harness
+ * `chiefSay`, `chiefEnd`, `chiefKeys`, `chiefVolume`, `chiefSend`), what the person answered in old sessions (`chiefPast`), and
+ * holds the stream it hears the person on (`chief`); and `harness
  * chief forget` that all Chief keeps is to be deleted (`chiefForget`), answered once it is;
  * later device routes register a handler of their own beside these, each with its own body and rate limit.
  *
@@ -64,6 +65,7 @@ import type { ReminderCard } from '../lib/dialReminder.js'
 import { isQuotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { NOTICE_TAKE_MS } from '../cable/noticePosts.js'
 import { isLevel } from '../cable/chiefVolume.js'
+import type { PastPage } from '../chief/decide/collect.js'
 import { MODES, type ChiefClip, type ChiefLine, type ChiefRow, type Mode } from '../chief/types.js'
 
 /** Connections at once for messages, beside every stream the handlers may hold open (`streamsAtMost`). Each type's rate
@@ -1195,6 +1197,9 @@ export const CHIEF_SAY_MS = 12_000
 export const CHIEF_SEND_MS = 45_000
 /** Forgetting: Chief's process ends (5 s at most), a gigabyte is deleted, and each other computer does the same (15 s). */
 export const CHIEF_FORGET_MS = 60_000
+/** A page of what they answered before: past what another computer has for it (chief/decide/pages.ts). */
+export const CHIEF_PAST_MS = 20_000
+export const CHIEF_PAST_LIMIT = 500
 /** The decisions a Pro holds, and the longest a topic or a name may come. */
 export const CHIEF_ROWS_MAX = 49
 export const CHIEF_ROW_TEXT_MAX = 200
@@ -1224,6 +1229,8 @@ export interface ChiefActs {
   model(out: boolean): void
   /** Whether the person's words for a decision may go from here, or they answered it at another computer. */
   take(id: string): Promise<boolean>
+  /** What they answered in old sessions on that computer, before a time or up to now. Null: it does not answer now, or still reads. */
+  past(machine: string, ask: { before?: string; limit: number }): Promise<PastPage | null>
   forget(): Promise<{ ok: true; later: string[] } | { ok: false }>
 }
 
@@ -1246,7 +1253,7 @@ const isChiefText = (text: unknown): text is string => typeof text === 'string' 
 
 /** Chief's messages, each checked and handed on as its fields alone. They keep nothing and log nothing: a clip and what is
  *  sent are words between the person and their agents. */
-export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefWrote' | 'chiefModel' | 'chiefTake' | 'chiefForget', ListenerHandler> {
+export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefWrote' | 'chiefModel' | 'chiefTake' | 'chiefPast' | 'chiefForget', ListenerHandler> {
   const perSecond = CHIEF_MESSAGES_PER_SECOND
   return {
     chiefList: {
@@ -1306,6 +1313,16 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay'
     },
     chiefModel: { maxBytes: 64, perSecond, handle: ({ out }) => typeof out === 'boolean' ? chief.model(out) : REFUSED },
     chiefTake: { maxBytes: 128, perSecond, handle: ({ id }) => isDecisionId(id) ? chief.take(id).then((ok) => ({ ok })) : REFUSED },
+    chiefPast: {
+      maxBytes: 512,
+      perSecond,
+      answerMs: CHIEF_PAST_MS,
+      handle: ({ machine, before, limit }) => {
+        if (!isAgentId(machine, 128) || (before !== undefined && !(typeof before === 'string' && CHIEF_TIME.test(before)))
+          || typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > CHIEF_PAST_LIMIT) return REFUSED
+        return chief.past(machine, { limit, ...(before !== undefined && { before }) }).then((page) => page ? { ...page } : NOT_NOW)
+      },
+    },
     chiefForget: { maxBytes: 64, perSecond: 1, answerMs: CHIEF_FORGET_MS, handle: () => chief.forget() },
   }
 }

@@ -22,6 +22,7 @@ export interface ChiefParts {
   openReader: OpenReader
   openBrain: OpenBrain
   devices: Devices
+  past: Reader['past']
   openChief: (line: (line: ChiefLine) => void) => { close(): void }
   /** Live's order on the Pro. */
   keys: (ids: string[]) => Promise<void>
@@ -81,7 +82,7 @@ async function runIn(book: Book, since: string, parts: ChiefParts, signal: Abort
   if (!model || signal.aborted) return
   tellRunning(folder, { since, doing: 'starting' })
 
-  const reader = await parts.openReader({ folder, log })
+  const reader = await parts.openReader({ folder, log, past: parts.past })
   const trace = openTrace(folder, log)
   try {
     const brain = await parts.openBrain({ book, reader, devices: parts.devices, model, log, trace })
@@ -115,7 +116,7 @@ export async function startChief(): Promise<void> {
     import('./listen/reader.js'), import('./brain/brain.js'), import('./model.js'), import('../devices/chiefClient.js'),
   ])
   const devices = createChiefClient(env.ADAPTER_DATA_DIR)
-  await runChief({ folder: () => chiefFolder(), modelAccess, openReader, openBrain, openChief: devices.openChief, keys: devices.keys, devices }, over.signal, (line) => console.log(line.startsWith('[chief]') ? line : `[chief] ${line}`))
+  await runChief({ folder: () => chiefFolder(), modelAccess, openReader, openBrain, openChief: devices.openChief, keys: devices.keys, past: devices.past, devices }, over.signal, (line) => console.log(line.startsWith('[chief]') ? line : `[chief] ${line}`))
   // All is closed: the devices process's pipe is the last thing that holds this one open.
   process.stdin.destroy()
 }

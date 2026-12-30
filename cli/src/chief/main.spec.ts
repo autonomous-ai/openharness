@@ -29,6 +29,7 @@ describe('Chief, joined', () => {
     openChief: (line) => { happened.push('stream'); hear = line; return { close: () => { happened.push('stream closed') } } },
     devices: { list: async () => {}, say: async () => true, end: async () => {}, volume: async () => 10, send: async () => ({ ok: true }), take: async () => true, wrote: () => {}, model: () => {} },
     keys: async () => {},
+    past: async () => null,
     ...given,
   })
   const settle = () => vi.advanceTimersByTimeAsync(0)
