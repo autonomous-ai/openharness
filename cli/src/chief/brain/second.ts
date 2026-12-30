@@ -19,6 +19,7 @@ const ENDS_VI = /(?:,? (?:luôn|được))?(?: (?:không|nhé|nha|chứ|đúng k
 const inside = (text: string): string => text.trim().replace(/[.!?…]+$/, '').replace(INSIDE, (first) => first.toLowerCase())
 /** "The guide is ready to publish, okay?", "which photos should I delete?": no order stands in it. */
 const NO_ORDER = /^(?:the|a|an|my|our|your|all|some|is|are|was|were|which|what|who|whom|whose|when|where|how|why|it|this|that|these|those|there|he|she|they|we|you|i|ok|okay|if|does|do|did|would|has|have|had|mind)(?= |$)/u
+const AFTER_IT = /,? (?:before|until|when|once|while|so|trước khi|để|khi) (?:i|we|em|mình|tôi) .+$/iu, NOT_ITS = /^(?:don t|don['’]?t|not|never|already) | (?:yourself|on your own)$/u
 /** What the question asks for, as an order: "publish the guide" of "Shall I publish the guide, or wait?" */
 function actOf(d: Pick<Decision, 'question' | 'spoken'>): string | undefined {
   const short = sentences(d.question), heard = sentences(d.spoken), asked = heard.filter((one) => one.trim().endsWith('?'))
@@ -29,7 +30,9 @@ function actOf(d: Pick<Decision, 'question' | 'spoken'>): string | undefined {
   for (const one of byWords.length ? byWords : all.filter((each) => each.trim().endsWith('?') && (LEADS.test(each.trim()) || ORDERS.test(each.trim()))).slice(-1)) {
     const asks = one.trim().replace(/[.!?…]+$/, '').replace(/, (?:or|hay|hoặc) .*$| (?:or|hay|hoặc) (?:not|wait|leave|keep|hold|skip|later|no|không|thôi|để|chờ|đợi)(?: .*)?$/iu, ''), turned = TURNED.exec(asks), lets = LETS.exec(asks)
     if (turned) return `have ${turned[1]} ${turned[2]}${turned[3]}`
-    const act = asks.replace(LEADS, '').replace(ENDS_VI, '')
+    const act = asks.replace(LEADS, '').replace(ENDS_VI, ''), first = act.replace(AFTER_IT, '')
+    // "Do you want to see the photos before I delete them?", "do you want to pay it yourself?": the order is no more than what comes later, or not the agent's.
+    if ((first !== act && !lastingOf(first)) || NOT_ITS.test(plain(act))) return undefined
     if (!lets && (NO_ORDER.test(plain(act)) || / (?:or|hay|hoặc) /iu.test(act))) return undefined
     return lets ? `let ${lets[1]} ${lets[2]}` : inside(act.replace(/^\p{Ll}/u, (first) => first.toUpperCase()))
   }
