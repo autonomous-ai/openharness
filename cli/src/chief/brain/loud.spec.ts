@@ -13,7 +13,7 @@ import { SAID } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
 import { coded, FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
-let devices: FakeDevices, decisions: Decisions, talk: Talk, mind: string, odds: number, voices: number
+let devices: FakeDevices, decisions: Decisions, talk: Talk, mind: string, odds: number, voices: number, ahead: number
 
 beforeEach(async () => {
   const book = new Book(folder()), reader = new FakeReader()
@@ -23,8 +23,9 @@ beforeEach(async () => {
   mind = '<say>[calm] I see.</say>'
   odds = 5
   voices = 0
+  ahead = 0
   const session: Session = { ask: async (text) => ({ text: coded(mind, text), tokens: 1 }), close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds, now: () => Date.now() + ahead })
   talk.line({ touch: 'talk' })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
@@ -72,6 +73,7 @@ describe('what makes no sense to Chief', () => {
   it('is no reason to speak once they have shut the microphone', async () => {
     await isFull()
     mind = WHICH
+    ahead += 3_000
     talk.line({ touch: 'shut' })
     expect((await heard('okay, I mean, something green')).said).toBe('')
   })
@@ -96,6 +98,7 @@ describe('what makes no sense to Chief', () => {
   ])('and what it offers to do, or which agent they mean, is no such question: "%s"', async (words, back, wrote) => {
     await isFull()
     mind = wrote
+    ahead += 3_000
     talk.line({ touch: 'shut' })
     expect(await heard(words)).toEqual({ said: expect.stringContaining(back), ends: false })
     mind = WHICH
@@ -106,6 +109,7 @@ describe('what makes no sense to Chief', () => {
   it('but an order that names nobody is, as it would be lost', async () => {
     await isFull()
     mind = '<say>[curious] Which one, Site or Shelf?</say>'
+    ahead += 3_000
     talk.line({ touch: 'shut' })
     expect((await heard('tell them to stop the paint')).said).toContain('?')
   })

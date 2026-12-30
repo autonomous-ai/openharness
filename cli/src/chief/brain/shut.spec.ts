@@ -1,5 +1,5 @@
 /** A tap that shuts the microphone: it is a full office, and they want it to stop listening. What they said is answered, and that is all. */
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
@@ -10,7 +10,7 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent
-let mind: () => Promise<string>, odds: number, voices: number
+let mind: () => Promise<string>, odds: number, voices: number, clock: number
 beforeEach(async () => {
   const book = new Book(folder())
   reader = new FakeReader()
@@ -18,16 +18,19 @@ beforeEach(async () => {
   site = reader.add('Site')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   voices = 0
+  clock = Date.now()
   odds = 6
   mind = async () => '<say>[calm] I see.</say>'
   const session: Session = { ask: async () => ({ text: await mind(), tokens: 1 }), close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds, now: () => clock })
   talk.line({ touch: 'talk' })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 
 const settled = async (): Promise<void> => { do await new Promise((done) => setImmediate(done)); while (talk.turn()) }
 const hears = (text: string): void => talk.line({ heard: { id: `v${++voices}`, text } })
+/** They tap it shut, [after] so long. */
+const shuts = (after = 3_000): void => { clock += after; talk.line({ touch: 'shut' }) }
 const last = (): { text: string; ends?: true } => { const { text, ends } = devices.clips.at(-1)!; return { text, ...(ends && { ends }) } }
 const answered = async (clips = devices.clips.length): Promise<void> => { await devices.until(() => devices.clips.length > clips); await settled() }
 const puts = async (): Promise<string> => {
@@ -42,7 +45,7 @@ const puts = async (): Promise<string> => {
 }
 
 it('answers what they had said, and listens no more', async () => {
-  talk.line({ touch: 'shut' })
+  shuts()
   const clips = devices.clips.length
   hears('we sat there for an hour')
   await answered(clips)
@@ -54,14 +57,14 @@ it('leaves the answer that is being thought alone', async () => {
   hears('we sat there for an hour')
   while (!think) await new Promise((done) => setImmediate(done))
   const clips = devices.clips.length
-  talk.line({ touch: 'shut' })
+  shuts()
   think('<say>[calm] I see.</say>')
   await answered(clips)
   expect(last()).toEqual({ text: 'I see.', ends: true })
 })
 it('listens again where Chief asks something, and from then on as ever', async () => {
   mind = async () => '<say>[curious] All of them?</say>'
-  talk.line({ touch: 'shut' })
+  shuts()
   hears('we sat there for an hour')
   await answered(0)
   expect(last()).toEqual({ text: 'All of them?' })
@@ -73,7 +76,7 @@ it('listens again where Chief asks something, and from then on as ever', async (
 })
 it('sends their answer, and asks the next that waits', async () => {
   await puts()
-  talk.line({ touch: 'shut' })
+  shuts()
   const clips = devices.clips.length
   hears('yes, open it')
   await answered(clips)
@@ -85,19 +88,19 @@ it('says nothing where the room had been heard', async () => {
   await answered(0)
   odds = -6
   const clips = devices.clips.length
-  talk.line({ touch: 'shut' })
+  shuts()
   hears('they left it by the door')
   await devices.until(() => devices.missed === 1)
   expect(devices.clips).toHaveLength(clips)
 })
 it('takes half a sentence for all they say', async () => {
-  talk.line({ touch: 'shut' })
+  shuts()
   hears('tell me about the')
   await answered(0)
   expect(last().ends).toBe(true)
 })
 it('is over with the next tap that begins a talk', async () => {
-  talk.line({ touch: 'shut' })
+  shuts()
   hears('we sat there for an hour')
   await answered(0)
   talk.line({ touch: 'talk' })
@@ -120,4 +123,69 @@ it('sounds that get no answer keep it listening once, and not for as long as a r
   hears('yeah')
   await devices.until(() => devices.ends === 5)
   expect(devices.missed).toBe(3)
+})
+
+describe('shut within a second of their opening it, they wanted nothing', () => {
+  const dropped = async (line: { text: string; tooMany?: true; ms?: number }): Promise<string[]> => {
+    const clips = devices.clips.length, { missed } = devices
+    talk.line({ heard: { id: `v${++voices}`, ...line } })
+    await devices.until(() => devices.missed > missed || devices.clips.length > clips)
+    await settled()
+    return devices.clips.slice(clips).map(({ text }) => text)
+  }
+  it.each([
+    ['the room talked too fast to be made out', { text: '', tooMany: true as const }], ['words of the room', { text: 'did you see the match last night' }], ['an order', { text: 'tell Site to stop the test' }],
+  ])('whatever is made of it: %s', async (_, line) => {
+    shuts(600)
+    expect(await dropped({ ...line, ms: 0 })).toEqual([])
+    expect(devices.sends).toEqual([])
+  })
+  it('also a yes, to what was put to them before', async () => {
+    await puts()
+    clock += 5_000
+    talk.line({ touch: 'talk' })
+    shuts(900)
+    expect(await dropped({ text: 'yes, open it', ms: 0 })).toEqual([])
+    expect([devices.sends, decisions.open().length]).toEqual([[], 1])
+  })
+  it('and where a pause had ended it a moment before the tap', async () => {
+    let think: ((_: string) => void) | undefined
+    mind = () => new Promise((done) => { think = done })
+    clock += 300
+    hears('we sat there for an hour')
+    while (!think) await new Promise((done) => setImmediate(done))
+    shuts(300)
+    think('<say>[calm] I see.</say>')
+    await settled()
+    expect(devices.clips).toEqual([])
+  })
+  it('later than that it is answered, and asked for again where nothing could be made out', async () => {
+    shuts(1_100)
+    expect(await dropped({ text: '', tooMany: true, ms: 0 })).toEqual(['Could you say the whole message again?'])
+  })
+  it('what they had said before they opened it is answered', async () => {
+    clock += 5_000
+    talk.line({ touch: 'talk' })
+    shuts(600)
+    clock += 200
+    expect(await dropped({ text: 'we sat there for an hour', ms: 4_000 })).toEqual(['I see.'])
+  })
+  it('and so is all they say once they have opened it again', async () => {
+    shuts(600)
+    talk.line({ over: 'tap' })
+    clock += 3_000
+    talk.line({ touch: 'talk' })
+    clock += 2_000
+    expect(await dropped({ text: 'we sat there for an hour', ms: 0 })).toEqual(['I see.'])
+  })
+  it('opened by what Chief had said, their words are answered, and only what cannot be made out is let be', async () => {
+    clock += 2_000
+    hears('we sat there for an hour')
+    await answered(0)
+    clock += 9_000
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } })
+    shuts(600)
+    expect(await dropped({ text: '', tooMany: true, ms: 0 })).toEqual([])
+    expect(await dropped({ text: 'how is Site', ms: 0 })).toEqual(['I see.'])
+  })
 })

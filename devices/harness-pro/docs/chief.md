@@ -190,7 +190,8 @@ The owner's words, 2026-12-29.
 - A tap while Chief speaks: it stops and listens. A tap while it listens shuts the microphone for good, in a loud office too:
   what they said until then is sent and answered, so that no word is lost, and it listens again only where that answer asks
   them something. Asked nothing, or with no answer, the talk is over. So it is within a second after a pause had shut it: they
-  meant the same. Later, while it thinks, a tap ends the talk. A finger that comes down within 0.7 s after Chief's last word was on its way to stop it or to speak,
+  meant the same. Who opens the light and shuts it within a second wanted nothing: nothing is said and nothing is sent, whatever was made out of it. Where Chief had
+  opened it, a short answer still counts, and only what cannot be made out is let be. Later, while it thinks, a tap ends the talk. A finger that comes down within 0.7 s after Chief's last word was on its way to stop it or to speak,
   and one within 0.4 s after a talk ended meant that: neither does anything. None is ever needed. Nor is a tap within 0.7 s of the one
   before it a tap of its own, on the light or on a row (from firmware 0.1.6426): many tap twice by habit, and the second ended what the
   first had begun. A hold counts at any time.

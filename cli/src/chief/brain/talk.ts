@@ -93,6 +93,10 @@ export interface Talk {
 export const TALK_HOLDS = 30_000
 /** A talk in which nothing is heard or said for so long holds the looks no longer. */
 const TALK_IDLE_MS = 60_000
+/** Who shuts the light so soon after it opened had not meant to open it. */
+const UNMEANT_MS = 1_000
+/** So long after that tap the end of its recording may still come. */
+const UNMEANT_TOLD_MS = 2_000
 /** A call beside the Pro goes on for so long after what was last heard of it. */
 const CALL_MS = 60_000
 /** What is said within this of a question of Chief's may be to that, its clip and their words in it. */
@@ -460,6 +464,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   let wasFar = false
   /** They have touched the Pro, and said nothing since. */
   let isTouched = false, touchedAt = 0
+  /** As Chief's last clip was heard to its end: the microphone opened then, and not by their finger. */
+  let endedAt = 0
+  /** They opened the light and shut it at once, as one who had not meant to: what was recorded between the two is for nobody. [isWord]: words count too, as it
+   *  was they who had opened it. Where Chief had, a short yes and a tap are an answer, and only what cannot be made out is let be. */
+  let unmeant: { from: number; to: number; isWord: boolean } | undefined
   /** The same thing said again, in the same words or nearly. */
   const isSame = (a: string, b: string): boolean => { const [few, many] = [content(a), content(b)].sort((x, y) => x.length - y.length) as [string[], string[]]; return few.length > 0 && few.length * 2 >= many.length && few.every((word) => many.includes(word)) }
   /** What they said in this talk. */
@@ -1155,6 +1164,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           if (!line.said.ok) talk.tap = undefined
           talk.heardIt()
           if (line.said.ok && newest) newest.isHeard = true
+          if (line.said.ok) endedAt = talk.now()
         }
         const cut = talk.voice.line(line)
         if (cut) talk.cutOff(cut.clip, cut.heard)
@@ -1209,6 +1219,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         // What another Chief said in the same breath is none of theirs, and whose the rest of it is nobody can be sure of.
         const text = redact(line.heard.text.trim()), left = withoutChiefs(text, room.hasChief()), isAnother = left === '', said = left || text, heard = bareWords(said, afterWhat())
         const unsure = left ? heard.split(/\s+/) : line.heard.unsure
+        const recorded = talk.now() - (line.heard.ms ?? 0)
+        if (unmeant && recorded >= unmeant.from && recorded <= unmeant.to + UNMEANT_TOLD_MS && (unmeant.isWord || !heard)) {
+          talk.drop()
+          heardNothing()
+          spoke()?.()
+          return go(talk.listenOn(undefined, line.heard.id))
+        }
         const waits = talk.tap
         // Whatever is said behind a read-back drops it, but a yes, and what is clearly said to somebody else ([run]): a tap too few costs a
         // second one, and one too many sends.
@@ -1300,11 +1317,19 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       } else if ('touch' in line && line.touch === 'shut') {
         // What they had said is being thought about, or comes in a moment: it is answered.
         if (talk.talking) talk.talking.isShut = true
-        talk.trace({ kind: 'touch', title: 'Shut the microphone', code: ['what they said until then is answered, and it opens again only for what Chief asks'] })
+        const from = Math.max(touchedAt, endedAt), to = talk.now(), { current } = talk
+        unmeant = to - from <= UNMEANT_MS ? { from, to, isWord: from === touchedAt } : undefined
+        talk.trace({ kind: 'touch', title: 'Shut the microphone', code: [unmeant?.isWord ? 'they had only just opened it: nothing is said to what it heard, and nothing goes' : 'what they said until then is answered, and it opens again only for what Chief asks'] })
+        // A pause had ended their words a moment before. Their tap itself may be a yes, and what is on its way to an agent is told.
+        if (unmeant?.isWord && current && current.since >= from && !current.isTap && !current.underway && !current.sent.length) {
+          cut()
+          go(talk.listenOn(undefined, current.id))
+        }
       } else if ('touch' in line) {
         showing = undefined
         isTouched = true
         touchedAt = talk.now()
+        unmeant = undefined
         cut()
         if (talk.talking) talk.talking.isShut = undefined
         const waited = talk.tap, tap = line.touch === 'talk' && !talk.tap?.isDropped && !talk.tap?.isSpokenOver ? talk.tap : undefined, since = talk.now() - (tap?.from ?? Infinity), row = [talk.decisions.get(tap?.table ?? '')].find((d) => d && isOpen(d))
