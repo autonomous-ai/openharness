@@ -130,8 +130,8 @@ export interface Reader {
   /** One agent's messages, oldest first: the newest [limit], or those around a number. */
   read(id: string, options?: { before?: number; after?: number; limit?: number }): Promise<ChiefMessage[]>
   /** The messages that come closest to the words, the best first (listen/search.ts). [agents]: only in these conversations. [by]: only
-   *  what these wrote. `part`: how much of the words it has, 1 for all of them. */
-  search(words: string, options?: { agents?: readonly string[]; since?: string; limit?: number; by?: ReadonlyArray<ChiefMessage['from']> }): Promise<Array<{ agent: ChiefAgent; message: ChiefMessage; part: number }>>
+   *  what these wrote. [called]: what an answer would call it, which counts for more. `part`: how much of the words it has, 1 for all of them. */
+  search(words: string, options?: { agents?: readonly string[]; since?: string; limit?: number; by?: ReadonlyArray<ChiefMessage['from']>; called?: RegExp }): Promise<Array<{ agent: ChiefAgent; message: ChiefMessage; part: number }>>
   /** How many commands the agent still runs though its turn is over, asked of its computer now. Null: nobody can tell. */
   runs(id: string): Promise<number | null>
   /** Told of a change once what it holds is on disk. */

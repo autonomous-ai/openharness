@@ -53,6 +53,16 @@ it('finds an answer behind any number of words told in passing since', async () 
   expect((await find('export ready', { limit: 6 }))[0]).toBe('a: The export is ready.')
 })
 
+it('finds what calls it as an answer would, however many have its word alone', async () => {
+  write('a', [[1, 'Your own printer does 80 pages a minute.'], ...Array.from({ length: 150 }, (_, i): [number, string] => [2 + i / 100, `The printer was asked again, for the ${i}th time.`])])
+  expect(await find('printer', { limit: 6 })).not.toContain('a: Your own printer does 80 pages a minute.')
+  expect((await find('printer', { limit: 6, called: /your (?:\w+ )?printer/i }))[0]).toBe('a: Your own printer does 80 pages a minute.')
+  // Three of these at most come before what is newer.
+  write('b', Array.from({ length: 9 }, (_, i): [number, string] => [i / 100, `Your printer is on its way, day ${i}.`]))
+  const found = await find('printer', { limit: 6, called: /your (?:\w+ )?printer/i })
+  expect(found.map((one) => /your/i.test(one))).toEqual([true, true, true, false, false, false])
+})
+
 it('finds what has the words near to one another behind newer ones that have them a page apart', async () => {
   write('a', [[1, 'The price of the kitchen is 40'], ...Array.from({ length: 20 }, (_, i): [number, string] => [2 + i / 100, `Price list ${i} came. ${'More on that below. '.repeat(120)}Somebody cleaned the kitchen.`])])
   expect((await find('kitchen price', { limit: 6 }))[0]).toBe('a: The price of the kitchen is 40')

@@ -35,22 +35,21 @@ const timesIn = (heard: string): string[] => [...plain(heard).matchAll(TIME)].fl
   const at = HOURS.indexOf(hour!) + 1, minutes = String((tens ? MINUTES[tens]! : 0) + (oh || five ? 5 : 0)).padStart(2, '0')
   return [`${at}:${minutes}`, `${(at + 12) % 24}:${minutes}`]
 })
-/** What they call theirs an agent calls "your": of "is my cover ready?" it is the one that writes "your cover". So many of these at most, as
- *  what was written since may say it in other words: "your Pro" stood in six lines of the day before, and hid what was new (2026-12-30). */
-const YOURS = 3
+/** What they call theirs an agent calls "your": of "is my cover ready?" it is the one that writes "your cover". */
 const THEIRS = /(?:^| )(?:my|our) ((?:[\p{L}\p{N}]+ )?[\p{L}\p{N}]+)/gu
-function isTheirs(heard: string): (text: string) => boolean {
+function yoursOf(heard: string): RegExp | undefined {
   const what = [...plain(heard).matchAll(THEIRS)].flatMap(([, thing]) => content(thing!)).map((word) => word.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean)
-  const said = what.length ? new RegExp(`(?<![\\p{L}])your\\s+(?:[\\p{L}\\p{N}]+\\s+)?(?:${what.join('|')})`, 'iu') : undefined
-  return (text) => said?.test(text) ?? false
+  return what.length ? new RegExp(`(?<![\\p{L}])your\\s+(?:[\\p{L}\\p{N}]+\\s+)?(?:${what.join('|')})`, 'iu') : undefined
 }
 
-/** Where [words] stand nearest to one another in [text], with what is around them. Not where one of them first comes up: a long report
- *  names the project at its top and its numbers a page below. */
+/** What it came to stands at the top of an answer, and the words that they ask with may be a page below. */
+const BEGINS = 240
+/** How [text] begins, and where [words] stand nearest to one another in it, with what is around them. Not where one of them first comes
+ *  up: a long report names the project at its top and its numbers a page below. */
 export function around(text: string, words: string): string {
   const flat = text.replace(/\s+/g, ' ').trim(), { from, to } = nearest(flat.toLowerCase(), words.toLowerCase().split(/\s+/).filter(Boolean))
   const at = Math.max(0, from - 120), end = Math.min(flat.length, Math.max(at + 320, Math.min(to, at + 420) + 80))
-  return `${at > 0 ? '…' : ''}${flat.slice(at, end)}${flat.length > end ? '…' : ''}`
+  return `${at > BEGINS ? `${flat.slice(0, BEGINS)} … ${flat.slice(at, end)}` : flat.slice(0, end)}${flat.length > end ? '…' : ''}`
 }
 
 /** The lines of it, the oldest first: between the person and the agents they write to themselves. None where they name nothing. */
@@ -59,9 +58,9 @@ export async function beside(reader: Reader, heard: string, { nameOf, now }: { n
   const times = timesIn(heard), its = times.length ? plain(heard).replace(TIME, '') : heard
   const words = [...new Set([...content(isOwn ? decidedOf(its) : its), ...times])].filter((word) => !SAYING.has(word) || called.has(word)), agents = reader.agents().filter((agent) => agent.person && agent.state !== 'gone').map(({ id }) => id)
   if (!agents.length || naming(words.join(' ')).length + times.length < (OF_IT.test(plain(heard)) ? 2 : 1)) return []
-  const found = await reader.search(words.join(' '), { agents, by: isOwn ? ['person'] : ['person', 'agent'], limit: SHOWN * 4, since: new Date(now - BACK_MS).toISOString() }), seen = new Set<string>()
-  const near = found.filter(({ part }) => part >= LEAST), isIt = isTheirs(heard), first = near.filter(({ message }) => message.from === 'agent' && isIt(message.text)).slice(0, YOURS)
-  return [...first, ...near.filter((one) => !first.includes(one))].flatMap(({ agent, message }) => {
+  const yours = isOwn ? undefined : yoursOf(heard)
+  const found = await reader.search(words.join(' '), { agents, by: isOwn ? ['person'] : ['person', 'agent'], limit: SHOWN * 4, since: new Date(now - BACK_MS).toISOString(), ...(yours && { called: yours }) }), seen = new Set<string>()
+  return found.filter(({ part }) => part >= LEAST).flatMap(({ agent, message }) => {
     const text = around(message.from === 'person' ? message.text : withoutOrders(message.text), words.join(' '))
     if (seen.has(text)) return []
     seen.add(text)

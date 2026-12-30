@@ -165,7 +165,7 @@ describe('reading', () => {
   it('finds words in every agent the person has, and says when there are none', async () => {
     reader.write(site, 'agent', `${'x '.repeat(400)} the euro prices are untested ${'y '.repeat(400)}`)
     const { text } = await use('talk', 'search', { words: 'euro untested' })
-    expect(text).toMatch(/^#1 .* Site: ….*euro prices are untested.*…$/)
+    expect(text).toMatch(/^#1 .* Site: x x .* … .*euro prices are untested.*…$/)
     expect((await use('talk', 'search', { words: 'yen' })).text).toContain('Nobody has written of: yen')
     expect(await use('talk', 'read_agent', { agent: 'Someone else' })).toMatchObject({ refused: true })
   })

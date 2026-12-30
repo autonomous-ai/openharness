@@ -99,10 +99,15 @@ describe('beside a question', () => {
     expect(await lines('was there something to restart?')).toHaveLength(1)
   })
 
-  it('shows of a long report where the words stand, not where one of them first comes up', () => {
+  it('shows of a long report how it begins and where the words stand, not where one of them first comes up', () => {
     const report = `The kitchen is done. ${'More on that below. '.repeat(60)}| Room | Score | | Garden | 51 | | Kitchen | 74 | ${'And more. '.repeat(60)}`
-    expect(around(report, 'score kitchen')).toMatch(/^….*\| Room \| Score \| \| Garden \| 51 \| \| Kitchen \| 74 \|.*…$/)
-    expect(around(report, 'score kitchen').length).toBeLessThan(560)
+    expect(around(report, 'score kitchen')).toMatch(/^The kitchen is done\. .* … .*\| Room \| Score \| \| Garden \| 51 \| \| Kitchen \| 74 \|.*…$/)
+    expect(around(report, 'score kitchen').length).toBeLessThan(800)
+  })
+
+  it('shows what an answer came to, though the words they ask with stand below it', async () => {
+    ago(2, site, 'agent', `Your new oven is in use since this morning. It bakes 80 of 100 cakes right, and the old one 77. ${'The rest is as it was. '.repeat(20)}One small trial still runs, for questions like "is my oven ready?".`)
+    expect((await lines('how did my oven do in the trial?'))[0]).toContain('80 of 100')
   })
 })
 

@@ -28,6 +28,9 @@ const HALF_APART = 800
 const NOWHERE = 30
 /** What an agent tells in passing says less than its answer: "the export is ready, but one file is odd, so I read that one again". */
 const IN_PASSING = 0.5
+/** Of what calls it as an answer would so many come first: of "my printer" forty agents write "printer" in an hour, and one "your printer".
+ *  No more, as what was written since may say it in other words: "your printer" stood in six lines of the day before, and hid what was new. */
+const CALLED_FIRST = 3
 /** Of so many times as many as were asked for it is looked how near the words stand. */
 const WEIGHED = 4
 
@@ -38,14 +41,16 @@ export interface SearchOptions {
   limit?: number
   /** Only what these wrote. */
   by?: ReadonlyArray<ChiefMessage['from']>
+  /** What an agent would call it: "your printer", where they ask about "my printer". */
+  called?: RegExp
 }
 /** Whoever writes in words. The names of files and commands hold any word: 29 of the 32 messages with the two words the person asked
  *  about were commands, and hid the two that told it (2026-12-29). */
 export const WRITERS = ['person', 'agent', 'other'] as const
 /** [part]: how much of what was asked for it has, 1 for all: a rare word is more of it than a common one. */
 export interface Found { agent: ChiefAgent; message: ChiefMessage; part: number }
-/** [has]: which of the words, a bit for each. */
-interface Held extends Omit<Found, 'part'> { has: number }
+/** [has]: which of the words, a bit for each. [isCalled]: it has what an answer would call it, too. */
+interface Held extends Omit<Found, 'part'> { has: number; isCalled: boolean }
 
 /** A word as a file's bytes hold it, read as latin-1, one character each: that lower-cases its English at once. Of one with other
  *  letters each way it may be written is looked for, as only the whole text tells that "Đ" is "đ". */
@@ -83,7 +88,7 @@ export function nearest(text: string, words: readonly string[]): { from: number;
 const wantedOf = (words: string): string[] => [...new Set(words.normalize('NFC').toLowerCase().split(/\s+/).filter(Boolean))].slice(0, WORDS)
 
 /** The newest of what has the same of the words. What was told in passing is kept by itself: an agent tells sixty things an hour so, and its
- *  answer of an hour ago was behind all of them. */
+ *  answer of an hour ago was behind all of them. And so is what calls it as an answer would. */
 class Newest {
   private readonly groups = new Map<number, Held[]>()
   /** How many messages have each word: the fewer, the more it tells. */
@@ -94,45 +99,47 @@ class Newest {
     this.pool = most * WEIGHED
   }
 
-  private group(has: number, inPassing: boolean | undefined): number { return inPassing ? has | (1 << this.words.length) : has }
+  private group(has: number, isCalled: boolean, inPassing: boolean | undefined): number { return has | (isCalled ? 1 << this.words.length : 0) | (inPassing ? 2 << this.words.length : 0) }
   count(has: number): void { for (let i = 0; i < this.counts.length; i++) if (has & (1 << i)) this.counts[i]!++ }
   /** Whether one from [at] would come before one that is kept. */
-  wants(has: number, at: string, inPassing?: boolean): boolean { const kept = this.groups.get(this.group(has, inPassing)); return !kept || kept.length < this.pool || kept.at(-1)!.message.at < at }
+  wants(has: number, at: string, isCalled = false, inPassing = false): boolean { const kept = this.groups.get(this.group(has, isCalled, inPassing)); return !kept || kept.length < this.pool || kept.at(-1)!.message.at < at }
   add(one: Held): void {
-    const key = this.group(one.has, one.message.update), kept = this.groups.get(key) ?? [], place = kept.findIndex((other) => other.message.at < one.message.at)
+    const key = this.group(one.has, one.isCalled, one.message.update), kept = this.groups.get(key) ?? [], place = kept.findIndex((other) => other.message.at < one.message.at)
     this.groups.set(key, kept)
     kept.splice(place < 0 ? kept.length : place, 0, one)
     if (kept.length > this.pool) kept.length = this.pool
   }
 
-  /** The best first. Its age is counted from the newest there is. */
+  /** The best first, after what calls it so. Its age is counted from the newest there is. */
   best(): Found[] {
     const all = [...this.groups.values()].flat(), now = all.reduce((newest, { message }) => Math.max(newest, Date.parse(message.at) || 0), 0)
     const tells = this.counts.map((n) => 1 / Math.log2(2 + (n || NOWHERE))), whole = tells.reduce((sum, one) => sum + one, 0)
-    return all.map(({ agent, message, has }) => {
-      const part = tells.reduce((sum, one, i) => (has & (1 << i) ? sum + one : sum), 0) / whole
-      return { agent, message, part, worth: part * part * (message.update ? IN_PASSING : 1) / (1 + (now - Date.parse(message.at)) / HALF_MS) }
-    }).sort((a, b) => b.worth - a.worth).slice(0, this.pool).map((one) => {
-      const { from, to } = nearest(one.message.text.toLowerCase(), this.words)
-      return { ...one, worth: one.worth / (1 + (to - from) / HALF_APART) }
-    }).sort((a, b) => b.worth - a.worth).slice(0, this.most).map(({ agent, message, part }) => ({ agent, message, part }))
+    const closest = (some: Held[], most: number): Array<Found & { one: Held }> => some.map((one) => {
+      const { agent, message, has } = one, part = tells.reduce((sum, tell, i) => (has & (1 << i) ? sum + tell : sum), 0) / whole
+      return { agent, message, part, one, worth: part * part * (message.update ? IN_PASSING : 1) / (1 + (now - Date.parse(message.at)) / HALF_MS) }
+    }).sort((a, b) => b.worth - a.worth).slice(0, this.pool).map((held) => {
+      const { from, to } = nearest(held.message.text.toLowerCase(), this.words)
+      return { ...held, worth: held.worth / (1 + (to - from) / HALF_APART) }
+    }).sort((a, b) => b.worth - a.worth).slice(0, most)
+    const called = closest(all.filter(({ isCalled }) => isCalled), Math.min(CALLED_FIRST, this.most)), first = new Set(called.map(({ one }) => one))
+    return [...called, ...closest(all.filter((one) => !first.has(one)), this.most - called.length)].map(({ agent, message, part }) => ({ agent, message, part }))
   }
 }
 
 /** The same over messages that are at hand: for what stands in for Listen in a rehearsal or a spec. */
-export function searchIn(all: Iterable<Omit<Found, 'part'>>, words: string, { agents, since = '', limit = LIMIT, by }: SearchOptions = {}): Found[] {
+export function searchIn(all: Iterable<Omit<Found, 'part'>>, words: string, { agents, since = '', limit = LIMIT, by, called }: SearchOptions = {}): Found[] {
   const wanted = wantedOf(words), newest = new Newest(wanted, Math.min(LIMIT_MAX, Math.max(1, limit)))
   for (const { agent, message } of all) {
     if ((agents && !agents.includes(agent.id)) || message.at < since || (by && !by.includes(message.from))) continue
     const has = hasOf(wanted, `${agent.name}\n${message.text}`.toLowerCase())
     if (!has) continue
     newest.count(has)
-    newest.add({ agent, message, has })
+    newest.add({ agent, message, has, isCalled: message.from === 'agent' && (called?.test(message.text) ?? false) })
   }
   return newest.best()
 }
 
-export async function search(kept: Kept, words: string, { agents, since = '', limit = LIMIT, by, agentOf }: SearchOptions & {
+export async function search(kept: Kept, words: string, { agents, since = '', limit = LIMIT, by, called, agentOf }: SearchOptions & {
   /** None for one that is no longer known: its words are not shown. */
   agentOf(machine: string, agent: string): ChiefAgent | undefined
 }): Promise<Found[]> {
@@ -141,7 +148,7 @@ export async function search(kept: Kept, words: string, { agents, since = '', li
   const newest = new Newest(wanted, Math.min(LIMIT_MAX, Math.max(1, limit))), needles = wanted.map(needlesOf), all = (1 << wanted.length) - 1
   // The newest files first: once enough is found that has every word, what is older than all of it is not looked at.
   const files = kept.files().filter((file) => !agents || agents.includes(file.agent)).sort((a, b) => b.changedAt - a.changedAt)
-  const isPast = (at: string): boolean => at < since || !newest.wants(all, at)
+  const isPast = (at: string): boolean => at < since || (!newest.wants(all, at) && (!called || !newest.wants(all, at, true)))
   const one = async (): Promise<void> => {
     for (let file = files.shift(); file; file = files.shift()) {
       const whose = agentOf(file.machine, file.agent)
@@ -161,15 +168,15 @@ export async function search(kept: Kept, words: string, { agents, since = '', li
           rest = bytes.subarray(0, start)
           end = from
           const whole = bytes.subarray(start)
-          for (const { at, author, has, inPassing, line } of linesWith(whole, needles, named)) {
+          for (const { at, author, has, isCalled, inPassing, line } of linesWith(whole, needles, named, called)) {
             if (at < since || (by && !by.includes(author as ChiefMessage['from']))) continue
             newest.count(has)
-            if (!newest.wants(has, at, inPassing)) continue
+            if (!newest.wants(has, at, isCalled, inPassing)) continue
             const message = parseLine(line())
             // Its author, its time and its number are in the line as well, and are none of its words.
             const its = message && (named | hasOf(wanted, message.text.toLowerCase()))
             if (!message || !its || (by && !by.includes(message.from))) continue
-            newest.add({ agent: whose, message: shared(message), has: its })
+            newest.add({ agent: whose, message: shared(message), has: its, isCalled })
           }
           const first = firstTime(whole)
           if (first && isPast(first)) break
@@ -189,7 +196,7 @@ const firstTime = (bytes: Buffer): string => HEAD.exec(bytes.toString('latin1', 
 const isInside = (text: string, at: number, needle: string): boolean => /[a-z\d]/.test(text[at - 1] ?? '') && /[a-z\d\x80-\xff]/.test(needle[0]!) && !(/[nrt]/.test(text[at - 1]!) && text[at - 2] === '\\')
 
 /** The lines of [bytes] that hold one of [words] at least, or all of them where the agent's name holds one already, newest first. */
-function* linesWith(bytes: Buffer, words: ReadonlyArray<readonly string[]>, named: number): Generator<{ at: string; author: string; has: number; inPassing: boolean; line(): string }> {
+function* linesWith(bytes: Buffer, words: ReadonlyArray<readonly string[]>, named: number, called: RegExp | undefined): Generator<{ at: string; author: string; has: number; isCalled: boolean; inPassing: boolean; line(): string }> {
   const text = bytes.toString('latin1').toLowerCase(), found = new Map<number, number>()
   const mark = (needle: string, bit: number): void => {
     for (let at = text.indexOf(needle); at >= 0;) {
@@ -204,6 +211,6 @@ function* linesWith(bytes: Buffer, words: ReadonlyArray<readonly string[]>, name
   if (named) mark('{"n":', 0)
   for (const start of [...found.keys()].sort((a, b) => b - a)) {
     const [, at = '', author = ''] = HEAD.exec(text.slice(start, start + 90)) ?? [], next = text.indexOf('\n', start), end = next < 0 ? bytes.length : next
-    yield { at: at.toUpperCase(), author, has: found.get(start)!, inPassing: text.endsWith(IS_PASSING, end), line: () => bytes.toString('utf8', start, end) }
+    yield { at: at.toUpperCase(), author, has: found.get(start)!, isCalled: author === 'agent' && (called?.test(text.slice(start, end)) ?? false), inPassing: text.endsWith(IS_PASSING, end), line: () => bytes.toString('utf8', start, end) }
   }
 }
