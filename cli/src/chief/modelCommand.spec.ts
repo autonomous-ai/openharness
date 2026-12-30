@@ -39,7 +39,7 @@ describe('harness chief model', () => {
     expect(lines.join()).not.toContain(KEY)
   })
 
-  // The row says "Model not responding", "API key rejected", or "Waiting for the API key to sync to this computer", and asks for no key then.
+  // The row says "Model not responding", "API key rejected", or "Waiting for your API key on this computer.", and asks for no key then.
   it('shows how each own model does on this computer, and one whose key has not come yet', async () => {
     setOwn(folder, 'mac', 'talk', { url: 'https://models.example', model: 'their-talk', key: KEY })
     setOwn(folder, 'mac', 'think', { url: 'https://models.example', model: 'their-think', key: KEY })

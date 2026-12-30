@@ -96,7 +96,7 @@ export const atItsComputer = (text: string, agent: ChiefAgent): string => text.r
   const name = computer(agent)
   return /^\p{Lu}/u.test(said) ? name.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) : name
 })
-const project = (agent: ChiefAgent): string => tidy(lastFolder(agent.folder))
+export const project = (agent: ChiefAgent): string => tidy(lastFolder(agent.folder))
 const runs = (agent: ChiefAgent): boolean => agent.state !== 'stopped' && agent.state !== 'gone'
 const ORDER = ['', 'the other ', 'the third ', 'the fourth ', 'the fifth ']
 /** "The other Claude Code one", and not "the other the Claude Code one". */
@@ -445,6 +445,13 @@ export function named(agents: ChiefAgent[], text: string): { one: Mention[]; eit
 
 const EACH = /^(?:all|both|every one|each|all (?:of (?:them|those)|two|three|four)|both of them|cả (?:hai|ba|bốn|đám)|tất cả|hết)$/u
 const NTH: Array<[RegExp, (n: number) => number]> = [[/^(?:first|number 1|1|đầu|đầu tiên|thứ nhất)$/u, () => 0], [/^(?:second|number 2|2|thứ hai|thứ 2)$/u, () => 1], [/^(?:third|number 3|3|thứ ba|thứ 3)$/u, () => 2], [/^(?:last|cuối|cuối cùng)$/u, (n) => n - 1]]
+/** They say it by its place, or say all of them: that is of those they were told, and of no others. */
+export const byPlace = (heard: string): boolean => { const said = tokens(heard).join(' '); return EACH.test(said) || NTH.some(([way]) => way.test(said.replace(/^the | one$/gu, ''))) }
+/** Nothing is in [heard] but words of the names of [some]. "What is the bakery one" has more, though it is all little words. */
+export function onlyNames(agents: ChiefAgent[], some: string[], heard: string): boolean {
+  const names = namesOf(agents), own = new Set(some.flatMap((id) => tokens(names.get(id)?.say ?? '')).map(counted))
+  return tokens(heard).filter((word) => !/^(?:the|one|agent|con|cái)$/.test(word)).every((word) => own.has(counted(word)))
+}
 /** Which of [some] they say: by its place, by what only its name has, or by where it stood as Chief named them. 'each': all. Undefined: they do not say. */
 export function whichOf(agents: ChiefAgent[], some: string[], heard: string): string | 'each' | undefined {
   const names = namesOf(agents), of = some.flatMap((id) => { const name = names.get(id); return name ? [{ id, words: tokens(name.say).filter((word) => !FUNCTION.has(word)) }] : [] })

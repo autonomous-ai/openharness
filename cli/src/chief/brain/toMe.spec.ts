@@ -114,7 +114,7 @@ it('names both ways where its agent puts it the other way round: a yes to that i
 it('says that it cannot be said aloud where that is so, and takes no answer to it', async () => {
   await waitsOnly('Which one goes in src/hinge_v2/index.ts: https://example.com/a or /tmp/b?')
   await say('yes')
-  expect(last()).toBe('That one is hard to say aloud. Have a look at Van.')
+  expect(last()).toBe('That one is hard to say aloud. Van has all of it.')
   await say('no')
   await say('yes')
   expect(devices.sends).toEqual([])
@@ -395,6 +395,22 @@ describe('an order for another is no part of an answer', () => {
     devices.sends.length = 0
     await say(words)
     expect(goes()).toEqual([its])
+  })
+  // "Shall I tell Van: tell Shelf to bring two, no three?": a "Yes." to that would have sent it to the wrong one.
+  describe('an order for another is not offered to the one that asked, whatever the model makes of it', () => {
+    beforeEach(async () => { await asks(); isClumsy = true })
+    it.each(["don't tell Van, tell Shelf to bring the lamp", 'tell Shelf to bring two lamps, no three', 'Tell the one with the lamps to stop it.', 'đừng nhắn Van nhắn Shelf lau bàn', 'không phải Van mà Shelf mới là người lau bàn'])('"%s"', async (words) => {
+      const tried: string[] = []
+      for (const does of ['nothing', 'refused'] as const) {
+        // One that is refused: what it would send turns round what they said.
+        mind = async () => { tried.push(does); if (does === 'refused') await delivery.tell(talk.turn()!, { agents: ['Shelf'], message: 'Lau bàn.', words: talk.turn()!.heard }); return '<say></say>' }
+        await say(words)
+        // Their own words, as what did not go, are no offer.
+        expect(last().replace(`"${words}"`, ''), does).not.toMatch(/Van/)
+        expect(devices.sends).toEqual([])
+      }
+      expect(new Set(tried).size, 'the model was asked').toBe(2)
+    })
   })
   // The one word of the model's own question stood in the agent's, and so it was taken for that one: "Price page." opened it (2026-12-30).
   describe('a question of the model\'s own is not the agent\'s because its few words stand in that one', () => {

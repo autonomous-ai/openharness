@@ -12,7 +12,7 @@ import { gunzip, gzip } from 'node:zlib'
 import { errorKind } from '../../lib/log.js'
 import type { Log } from '../types.js'
 import { askIn, type Answer, type LiveWords, type News, type Now, type Watched } from './protocol.js'
-import { dropSteps, keepSteps, readRunning, stepsFiles, stepsFolder } from './store.js'
+import { readRunning, stepsFiles, stepsFolder } from './store.js'
 import { openWatcher, type Watcher } from './watcher.js'
 
 const pack = promisify(gzip), unpack = promisify(gunzip)
@@ -83,19 +83,9 @@ export function createWatchDesk(folderNow: () => string | null, log: Log): Watch
   return {
     close,
     async heard(watch) {
-      const { ask, find, off, since, desk: known } = (typeof watch === 'object' && watch !== null ? watch : {}) as Payload
+      const { ask, find, since, desk: known } = (typeof watch === 'object' && watch !== null ? watch : {}) as Payload
       const folder = folderNow()
-      if (off === true) {
-        close()
-        if (folder) dropSteps(folder)
-        return { ok: true }
-      }
-      if (find === true) {
-        const where = await whereOf(folder)
-        // Whoever looks for the Chief that thinks watches it from now on, and another computer of theirs may be the next that thinks.
-        if (folder) keepSteps(folder)
-        return { ok: true, ...where }
-      }
+      if (find === true) return { ok: true, ...await whereOf(folder) }
       if (!folder) return { ok: false, error: 'NO_CHIEF' }
       if (ask !== undefined) {
         const asked = askIn(ask)
@@ -188,15 +178,6 @@ export function watchElsewhere(there: Elsewhere, log: Log = () => {}): Watched {
 
 /** The person's other computers that are on and linked with this one, and a line to one. */
 export interface Found { computers(): Promise<Array<{ id: string; name: string }>>; open(id: string): Promise<Omit<Elsewhere, 'name'>> }
-
-/** No computer of theirs keeps Chief's steps any more. The names of those that did not say so. */
-export async function dropElsewhere(found: Found): Promise<string[]> {
-  const missed = await Promise.all((await found.computers()).map(async ({ id, name }) => {
-    const line = await found.open(id).catch(() => null)
-    try { return (await line?.ask(watching({ off: true }), FIND_MS))?.ok === true ? [] : [name] } catch { return [name] } finally { line?.close() }
-  }))
-  return missed.flat()
-}
 
 /** The computer whose Chief wrote last, among [found] and the one here; null for this one. */
 export async function findChief(here: Where, found: Found, log: Log = () => {}): Promise<Elsewhere | null> {

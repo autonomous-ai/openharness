@@ -42,7 +42,7 @@ Red, and why:
    Why: until 2026-12-30 a recording's loudness had the silence before the words in it. That is mended (`voiceLevel.ts`); `PER_DB`, `FURTHER`, `MOSTLY`, `KNOWN` in `toWhom.ts` and `FAR` in `talk.ts` are still from before.
    See and do: one day of `loud=` in the log line `voice turn agent=@chief`, theirs and the room's apart, and fit them again.
 3. **For one Pro: what people beside it say to each other.** In a room of many the judge is asked of nearly everything and told what others just
-   said, and what would be sent is said back first ([chief.md](chief.md), "A room of many"). `brain/testing/roomDay.ts` plays the day, on
+   said ([chief.md](chief.md), "A room of many"). `brain/testing/roomDay.ts` plays the day, on
    made-up words. Alone in the room none is lost.
 4. **Mended: a `voice.end` lost on the wire left the recording open at the computer.** Now two seconds with no sound in a recording to Chief end it
    there as its `voice.end` would, and what they said is heard (`watchChiefSound` in `cableSession.ts`; "a recording whose voice.end never comes" in

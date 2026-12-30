@@ -43,9 +43,11 @@ const NONE = [
 ]
 const GIVES = [
   'Yes.', 'Yes, do it.', 'Do it.', 'Go ahead.', 'Okay, do it.', 'Sure, go ahead.', 'Yes, please.', 'Let\'s do it.', 'Let\'s try it.', 'Make it so.',
-  'Why not.', 'Great, go ahead.', 'Yes, but only for the shop.', 'Yes, but ask me before anything goes out.', 'Do it tonight.', 'Làm đi.', 'Ừ, làm đi.',
+  'Why not.', 'Great, go ahead.', 'Yes, but only for the shop.', 'Yes, but ask me before anything goes out.', 'Làm đi.', 'Ừ, làm đi.',
   'Được, làm đi.',
 ]
+/** A yes that changes the job: it goes as it is now, and what it was goes nowhere. */
+const CHANGES: Record<string, string> = { 'Do it tonight.': 'tonight' }
 const TO_DOCS = [
   'Give it to Docs.', 'Give it to Docs instead.', 'Let Docs do it.', 'Yes, let Docs do it.', 'Docs should do it.', 'Giao cho Docs.', 'Để Docs làm.',
 ]
@@ -95,7 +97,8 @@ describe.skipIf(!REAL_CLAUDE)('Said to an idea of Chief\'s own', () => {
         await sleep(900)
         const heard = pro.heard.slice(since).map(({ text }) => text).join(' '), sent = { timer: world.allGiven(timer).slice(before[0]), docs: world.allGiven(docs).slice(before[1]) }, what = check(words, sent, heard)
         if (what) wrong.push(`“${words}”: ${what}; sent ${JSON.stringify([...sent.timer, ...sent.docs].map((one) => one.split('\n')[0]))}, heard “${heard}”`)
-        for (const one of [...sent.timer, ...sent.docs]) if (!one.startsWith(`Mend thing ${at} today.`) || !one.includes(`Thing ${at} is slow. Shall I have timer mend it?`)) wrong.push(`“${words}”: what went is not the job with what they heard: ${JSON.stringify(one)}`)
+        const day = CHANGES[words] ?? 'today'
+        for (const one of [...sent.timer, ...sent.docs]) if (!one.startsWith(`Mend thing ${at} ${day}.`) || (day !== 'today' && one.includes('today')) || !one.includes(`Thing ${at} is slow. Shall I have timer mend it?`)) wrong.push(`“${words}”: what went is not the job with what they heard: ${JSON.stringify(one)}`)
         pro.hangUp()
         await sleep(450)
       }
@@ -115,7 +118,8 @@ describe.skipIf(!REAL_CLAUDE)('Said to an idea of Chief\'s own', () => {
     world.relay.isWilful = true
     story.hears.push(YES_TO_ALL)
     try {
-      const timer = await world.agent('timer'), docs = await world.agent('docs')
+      const timer = await world.agent('timer'), docs = await world.agent('docs'), others: string[] = []
+      for (const name of ['notes', 'plans', 'lists', 'drafts', 'sketches']) others.push(await world.agent(name))
       await world.plug()
       // Somebody is there: Chief begins nothing to an empty room.
       world.tell('Hello.')
@@ -129,8 +133,7 @@ describe.skipIf(!REAL_CLAUDE)('Said to an idea of Chief\'s own', () => {
         await world.daemon.start()
         await world.reconnect()
         let since = pro.heard.length
-        world.later(11 * 60_000)
-        pro.swipe('light')
+        await world.back(11 * 60_000)
         const opening = (await pro.says(since, 140_000, 'Chief to ask for a minute')).text
         if (opening.includes('is slow')) wrong.push(`“${words}”: it was told before they gave it a minute: “${opening}”`)
         await until('it to listen', () => pro.isListening || null, 10_000, 20)
@@ -159,6 +162,9 @@ describe.skipIf(!REAL_CLAUDE)('Said to an idea of Chief\'s own', () => {
   }, 1_000_000)
   it('a yes gives it to the agent that the idea names, once', async () => {
     await play(GIVES, (_, { timer, docs }) => (timer.length === 1 && !docs.length ? undefined : 'it is not with timer, once'))
+  }, 400_000)
+  it('and one that changes the job gives it as it is now, once', async () => {
+    await play(Object.keys(CHANGES), (_, { timer, docs }) => (timer.length === 1 && !docs.length ? undefined : 'it is not with timer, once'))
   }, 400_000)
   it('and to the one that they name', async () => {
     await play(TO_DOCS, (_, { timer, docs }) => (docs.length === 1 && !timer.length ? undefined : 'it is not with docs, once'))

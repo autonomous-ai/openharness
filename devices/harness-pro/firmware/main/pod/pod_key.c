@@ -21,12 +21,12 @@ static atomic_bool s_ready;
 // The panel has 32 or 64 steps of a colour, on which a soft gradient would lie in bands: each point rounds in its own way, in a pattern of 4 x 4 (gen_live_art.py knows it too).
 static unsigned place(int x, int y) { return (unsigned)(y & 3) << 2 | (unsigned)(x & 3); }
 
+static const uint8_t GRAIN[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
 typedef struct { uint32_t r, g, b; } light_t;   // 0 .. 65535 each
 static inline light_t light_of(uint16_t px, unsigned at) { return (light_t){live_light5[at][px >> 11], live_light6[at][px >> 5 & 63], live_light5[at][px & 31]}; }
 static inline uint32_t seen(uint32_t v) { return live_seen[v > 65535 ? 4095 : v >> 4]; }
 static inline uint16_t point_of(light_t v, unsigned at)
 {
-    static const uint8_t GRAIN[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
     const uint32_t more = GRAIN[at] * 4096u + 2048;
     return (uint16_t)((seen(v.r) * 31 + more) >> 16 << 11 | (seen(v.g) * 63 + more) >> 16 << 5 | (seen(v.b) * 31 + more) >> 16);
 }
@@ -73,11 +73,68 @@ int pod_key(ht_scene_t *s, int x, int y, pod_key_depth_t depth, unsigned green, 
     return DOWN[depth];
 }
 
+// ---- the plate's edge ---------------------------------------------------------------------------------------
+
+enum { SHADE = 14, GLOW = 16 };   // how far they reach
+static int from_edge(const ht_run_t *r, int y) { return r->fg ? y - r->y : r->y + r->pro_height - 1 - y; }
+
+static void shade_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
+{
+    enum { DARK = 170 };   // of 255, at the very edge
+    const int x0 = clip.x > r->x ? clip.x : r->x, x1 = clip.x + clip.w < r->x + r->w ? clip.x + clip.w : r->x + r->w;
+    for (int y = clip.y > r->y ? clip.y : r->y; y < clip.y + clip.h && y < r->y + r->pro_height; y++) {
+        const unsigned in = (unsigned)(SHADE - from_edge(r, y)), light = 256 - in * in * DARK * r->radius / (SHADE * SHADE * 255);
+        uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
+        for (int x = x0; x < x1; x++) {
+            const unsigned p = d[x], more = GRAIN[place(x, y)] * 16u + 8;
+            d[x] = (uint16_t)(((p >> 11) * light + more) >> 8 << 11 | ((p >> 5 & 63) * light + more) >> 8 << 5 | ((p & 31) * light + more) >> 8);
+        }
+    }
+}
+
+static void glow_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
+{
+    enum { SIDE = 48 };                                        // it is soft at both ends
+    static const light_t GREEN = {2012, 50345, 9634};          // of a lit key's rim
+    const int x0 = clip.x > r->x ? clip.x : r->x, x1 = clip.x + clip.w < r->x + r->w ? clip.x + clip.w : r->x + r->w;
+    for (int y = clip.y > r->y ? clip.y : r->y; y < clip.y + clip.h && y < r->y + r->pro_height; y++) {
+        const unsigned in = (unsigned)(GLOW - from_edge(r, y)), row = in * in * r->radius / (GLOW * GLOW);
+        uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
+        for (int x = x0; x < x1; x++) {
+            const int side = x - r->x < r->x + r->w - 1 - x ? x - r->x : r->x + r->w - 1 - x;
+            const unsigned much = side >= SIDE ? row : row * (unsigned)(side * side * (3 * SIDE - 2 * side)) / (SIDE * SIDE * SIDE), at = place(x, y);
+            if (!much) continue;
+            const light_t under = light_of(d[x], at);
+            d[x] = point_of((light_t){under.r + part(GREEN.r, much), under.g + part(GREEN.g, much), under.b + part(GREEN.b, much)}, at);
+        }
+    }
+}
+static const pod_own_t SHADES = {shade_raster}, GLOWS = {glow_raster};
+
+static void edge(ht_scene_t *s, int x, int y, int w, int h, bool below, unsigned much, const pod_own_t *of)
+{
+    ht_run_t *r = much ? pod_own(s, x, below ? y : y - h, w, h, of) : NULL;
+    if (!much) pod_key_nothing(s);
+    if (!r) return;
+    r->fg = below;
+    r->radius = (uint8_t)much;
+}
+void pod_key_shade(ht_scene_t *s, int y, bool below, unsigned much) { edge(s, 0, y, HT_WIDTH, SHADE, below, much, &SHADES); }
+void pod_key_glow(ht_scene_t *s, int x, int y, bool below, unsigned much) { edge(s, x, y, POD_KEY_W, GLOW, below, much, &GLOWS); }
+
+static unsigned read_edge(const ht_scene_t *s, int x, int y, bool below, const pod_own_t *of)
+{
+    for (int i = 0; i < s->count; i++) {
+        const ht_run_t *r = &s->runs[i];
+        if (r->bitmap.asset == of && r->x == x && r->fg == below && y == (below ? r->y : r->y + r->pro_height)) return r->radius;
+    }
+    return 0;
+}
+unsigned pod_key_read_shade(const ht_scene_t *s, int y, bool below) { return read_edge(s, 0, y, below, &SHADES); }
+unsigned pod_key_read_glow(const ht_scene_t *s, int x, int y, bool below) { return read_edge(s, x, y, below, &GLOWS); }
+
 // ---- the figures --------------------------------------------------------------------------------------------
 
-// Engines whose agents have a figure, and the mark of all others.
-enum { MARK = 72, MARK_UP = 62 };   // it stands where a figure does
-static const char MARKS[2];         // what a mark's run is known by: at rest, and at work
 static const int8_t NOD[8] = {-4, -3, 0, 2, 3, 2, 0, -3};
 
 // The glass lies over it and keeps its gloss: a figure adds its light. Under green glass it stands before the lamp, and hides that. `face`: where the tile of its key is.
@@ -99,7 +156,7 @@ static void figure_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
             light_t v = light_of(d[x], at);
             if (unlit) {
                 const light_t glass = light_of(unlit[x], at);
-                const unsigned hides = part(p >> 24 & 1 ? p >> 25 : p >> 24, much);   // a dark edge holds the figure there, and does not cut it out
+                const unsigned hides = part(part(p >> 24 & 1 ? p >> 25 : p >> 24, much), r->fg);   // no more of the lamp than there is. A dark edge holds the figure there, and does not cut it out
                 v.r -= v.r > glass.r ? part(v.r - glass.r, hides) : 0;
                 v.g -= v.g > glass.g ? part(v.g - glass.g, hides) : 0;
                 v.b -= v.b > glass.b ? part(v.b - glass.b, hides) : 0;
@@ -108,27 +165,21 @@ static void figure_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
         }
     }
 }
-static const pod_own_t FIGURE = {figure_raster};
+static const pod_own_t FIGURE[2] = {{figure_raster}, {figure_raster}};   // at rest, and at work
 
-void pod_key_figure(ht_scene_t *s, int cx, int cy, const char *engine, bool works, bool on_green, unsigned much, uint32_t now)
+void pod_key_figure(ht_scene_t *s, int cx, int cy, const char *engine, bool works, unsigned green, unsigned much, uint32_t now)
 {
     if (!much) { pod_key_nothing(s); return; }
-    const live_figure_t *f = NULL;
+    const live_figure_t *f = &live_figure[LIVE_FIGURES - 1];
     for (int i = 0; i < LIVE_FIGURES; i++) if (engine && !strcmp(engine, live_figure[i].engine)) f = &live_figure[i];
     const corner_t face = {(int16_t)(cx - LIVE_TILE_W / 2), (int16_t)(cy - POD_KEY_FACE + (POD_KEY_H - LIVE_TILE_H) / 2)};
-    if (works && (!f || f->nods)) cy += NOD[now / POD_PH_ANIM_MS % 8];
-    if (!f) {
-        const int at = s->count;
-        if (!pod_logo_draw_faded(s, cx - MARK / 2, cy - MARK_UP, MARK, engine, much)) pod_mark_default_big(s, cx - MARK / 2, cy - MARK_UP, MARK, ht_rgb(on_green ? 0x178D43 : 0x1E1F20));
-        if (s->count > at) s->runs[at].bitmap.asset = &MARKS[works];
-        return;
-    }
+    if (works && f->nods) cy += NOD[now / POD_PH_ANIM_MS % 8];
     const live_picture_t *p = &live_picture[works ? f->works + live_loop[f->loop + now / f->step_ms % f->steps] : f->rests];
-    ht_run_t *r = pod_own(s, cx + p->x, cy + p->y, p->w, p->h, &FIGURE);
+    ht_run_t *r = pod_own(s, cx + p->x, cy + p->y, p->w, p->h, &FIGURE[works]);
     if (!r) return;
     r->bitmap.pixels = (const uint16_t *)(const void *)(s_art.points + p->at);
     memcpy(r->text, &face, sizeof face);
-    r->fg = on_green;
+    r->fg = (uint16_t)green;
     r->radius = (uint8_t)(much < 255 ? much : 0);
 }
 
@@ -173,13 +224,11 @@ void pod_key_light(ht_scene_t *s, int cx, int cy, const ht_pro_bitmap_t *picture
 
 static const char *figure_of(const ht_run_t *r, bool *works)
 {
-    const char *mark = r->bitmap.asset;
-    if (mark == &MARKS[0] || mark == &MARKS[1]) { *works = mark == &MARKS[1]; return ""; }
-    if (r->bitmap.asset != &FIGURE) return NULL;
+    if (r->bitmap.asset != &FIGURE[0] && r->bitmap.asset != &FIGURE[1]) return NULL;
     const uint32_t *at = (const uint32_t *)(const void *)r->bitmap.pixels;
     int i = LIVE_FIGURES - 1;   // they lie one after the other
     while (i && at < s_art.points + live_picture[live_figure[i].rests].at) i--;
-    *works = at >= s_art.points + live_picture[live_figure[i].works].at;
+    *works = r->bitmap.asset == &FIGURE[1];
     return live_figure[i].engine;
 }
 
@@ -204,7 +253,7 @@ pod_key_t pod_key_read(const ht_scene_t *s, int x, int y)
         if ((figure = figure_of(r, &works))) {
             k.figure = figure;
             k.works = works;
-            k.much = px ? much : 255;   // the mark of an engine that nobody knows is a box, whose radius is one
+            k.much = much;
         }
         if (r->bitmap.asset == &LIGHT) k.light = much;
     }

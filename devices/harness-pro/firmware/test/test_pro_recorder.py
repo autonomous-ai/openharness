@@ -118,7 +118,8 @@ static void heap_caps_free(void *p) { free(p); }
 // The microphone: HEALTHY stops by itself after stop_at reads (65: 20 whole frames and 320 B); HELD records until the
 // test stops or discards it. DESK: a talk on a real desk (2026-12-29), all of it in one recording: the codec's bang at the start,
 // twenty seconds of knocks, keys and far voices, 0.8 s of a loud roar in them, then a low "Hi." and a second of the room.
-enum { HEALTHY, HELD, DESK };
+// COUNTS: each sample is one more than the last, so that one that is lost or sent twice is seen, from whichever utterance; it records until the test ends it.
+enum { HEALTHY, HELD, DESK, COUNTS };
 enum { BANG_AT = 240, BANG = 1232, ROAR_AT = 1000, HI_AT = 2050, HI = 25, DESK_READS = HI_AT + HI + 110 };
 static unsigned last_heard_speaking;   // the last block of the desk with somebody speaking
 static unsigned mode, reads, begins, ends, aborts, stop_at = 65;
@@ -134,7 +135,15 @@ static int audio_capture_read(uint8_t *out, int capacity);
 static void audio_capture_stop(void) {}
 static unsigned audio_capture_overruns(void) { return 0; }
 // The cable: what the daemon hears about each clip.
+static struct { char id[24]; unsigned begun, ended, aborted, bytes; bool heard; int first; } turn[64];   // COUNTS: the utterances of one recording, in order
+static unsigned turns, count;
+static bool count_begin(const char *upload, const char *to) {
+    assert(!strcmp(to, expected_to) && turns < 64 && (!turns || (turn[turns - 1].ended && !turn[turns - 1].aborted)));   // one after the other
+    turn[turns].begun = 1; turn[turns].first = -1; snprintf(turn[turns++].id, 24, "%s", upload);
+    return true;
+}
 static bool pro_cable_voice_begin(const char *agent, const char *lang, int rate, const char *upload, const char *reply, const char *to) {
+    if (mode == COUNTS) return count_begin(upload, to);
     assert(!strcmp(to, expected_to));
     assert(!strcmp(agent, "agent") && !strcmp(lang, "en") && rate == AUDIO_SAMPLE_RATE && !strcmp(upload, expected));
     assert(expected_reply ? reply && !strcmp(reply, expected_reply) : !reply);
@@ -149,11 +158,13 @@ static size_t pcm_bytes;
 // How many of the next voice.end / voice.abort "discarded" sends the cable cannot take (#5475): each try is counted.
 static unsigned end_fails, cancel_fails;
 static bool pro_cable_voice_end(const char *upload, bool heard) {
+    if (mode == COUNTS) { assert(turns && !strcmp(upload, turn[turns - 1].id) && !turn[turns - 1].ended); turn[turns - 1].ended = 1; turn[turns - 1].heard = heard; return true; }
     assert(!strcmp(upload, expected) && heard == pro_rec_voice()); ends++;
     if (end_fails) { end_fails--; return false; }
     return true;
 }
 static bool pro_cable_voice_abort(const char *upload, const char *why) {
+    if (mode == COUNTS) { assert(why && turns && !strcmp(upload, turn[turns - 1].id) && !turn[turns - 1].ended); turn[turns - 1].aborted = 1; return true; }
     assert(!strcmp(upload, expected) && why && strcmp(why, "discarded")); aborts++; return true;
 }
 static bool pro_cable_voice_cancel(const char *upload) {
@@ -166,6 +177,18 @@ code += source
 code += r'''
 // #5475: whole VOICE_CHUNK frames while the clip runs, ~31 a second instead of 100; only its last may be shorter.
 static bool pro_cable_voice_pcm(const uint8_t *pcm, size_t n) {
+    if (mode == COUNTS) {
+        assert(turns && !turn[turns - 1].ended && !(n & 1));
+        for (size_t i = 0; i < n; i += 2) {
+            int16_t v; memcpy(&v, pcm + i, sizeof v);
+            if (turn[turns - 1].first < 0) turn[turns - 1].first = (int)count;
+            assert(v == (int16_t)(count % 20000));
+            count++;
+        }
+        turn[turns - 1].bytes += (unsigned)n;
+        sched_yield();
+        return true;
+    }
     assert(begins == 1 && n && n <= VOICE_CHUNK);
     for (size_t i = 0; mode == DESK && i < n; i += 2) {
         int16_t v; memcpy(&v, pcm + i, sizeof v);
@@ -204,6 +227,15 @@ static int audio_capture_read(uint8_t *out, int capacity) {
         sched_yield();
         return capacity;
     }
+    if (mode == COUNTS) {
+        for (int i = 0; i + 1 < capacity; i += 2) {
+            const int16_t v = (int16_t)((reads * CAPTURE_SAMPLES + (unsigned)i / 2) % 20000);
+            memcpy(out + i, &v, sizeof v);
+        }
+        reads++; atomic_store(&reads_seen, reads); atomic_store(&first_read, true);
+        sched_yield();
+        return capacity;
+    }
     // A steady tone, 2,000 peak to peak: the meter's envelope (pro_rec_envelope) reads it while the mic is open.
     for (int i = 0; i + 1 < capacity; i += 2) {
         const int16_t v = (i / 2) % 2 ? 1000 : -1000;
@@ -235,6 +267,42 @@ static void start(unsigned m, char id[24]) {
     expected_reply = clip % 2 ? "0a1b2c3d" : NULL;
     expected_to = clip % 3 ? "" : "5f1c0de0-0000-4000-8000-000000000001";
     assert(pro_rec_start("agent", "en", id, expected_reply, clip % 3 ? NULL : expected_to) && pro_rec_active());
+}
+// They talk on while what they have said is sent: each turn is an utterance of its own, one right behind the other, and every sample is in one of them. The last one is
+// ended or thrown away, also before its voice.begin has gone out: what was said before it goes all the same.
+static void turns_without_a_gap(void) {
+    enum { STOPPED, DROPPED, DROPPED_AT_ONCE, STOPPED_AT_ONCE, LOST, WAYS };
+    for (unsigned round = 0; round < 60 * WAYS; round++) {
+        const unsigned way = round % WAYS, want = 1 + round / WAYS % 12;
+        char id[24], next[24];
+        turns = count = 0; memset(turn, 0, sizeof turn);
+        start(COUNTS, id); atomic_store(&start_gate, true);
+        assert(!pro_rec_next("too soon"));   // the microphone's own start is not over
+        while (!atomic_load(&s_settled)) sched_yield();
+        for (unsigned k = 1; k < want; k++) {
+            const unsigned until = atomic_load(&reads_seen) + 1 + (round * 7 + k * 13) % 23;
+            while (atomic_load(&reads_seen) < until) sched_yield();
+            snprintf(next, sizeof next, "turn-%u-%u", round, k);
+            while (!pro_rec_next(next)) sched_yield();   // the one before may not have gone over yet
+            if (k + 1 < want || way == STOPPED || way == DROPPED) while (pro_rec_turns()) sched_yield();
+        }
+        const bool quick = way == DROPPED_AT_ONCE || way == STOPPED_AT_ONCE;
+        if (!quick) { const unsigned until = atomic_load(&reads_seen) + 9; while (atomic_load(&reads_seen) < until) sched_yield(); }
+        if (way == STOPPED || way == STOPPED_AT_ONCE) pro_rec_stop();
+        else if (way == LOST) pro_rec_abort(true);
+        else pro_rec_cancel(want > 1 ? next : id);
+        wait_idle();
+        if (way == LOST) { assert(turns <= want && !turn[turns - 1].ended && !turn[turns - 1].aborted); continue; }   // the cable is gone: nothing more is said
+        const bool sent = way == STOPPED || way == STOPPED_AT_ONCE;
+        assert(turns == want || (!sent && turns == want - 1 && want > 1));   // one that was dropped before it began was never told of
+        for (unsigned k = 0; k < turns; k++) {
+            const bool last = k + 1 == turns && turns == want;
+            assert(turn[k].begun && turn[k].ended == (!last || sent) && turn[k].aborted == (last && !sent));
+            assert(!strcmp(turn[k].id, k ? (snprintf(next, sizeof next, "turn-%u-%u", round, k), next) : id));
+            if (k + 1 < turns) assert(turn[k].bytes % VOICE_CHUNK == 0);
+        }
+        if (sent) assert(count == reads * CAPTURE_SAMPLES);   // all of it, once
+    }
 }
 int main(void) {
     assert(pro_rec_init() && s_storage && s_capture_task && s_sender_task);
@@ -318,6 +386,7 @@ int main(void) {
         start(HEALTHY, recorded); atomic_store(&start_gate, true); wait_idle();
         assert(ends == 2 && aborts == 1 && !end_fails);
     }
+    turns_without_a_gap();
     for (int again = 0; again < 3; again++) {
         char desk[24];
         start(DESK, desk); atomic_store(&start_gate, true); wait_idle();

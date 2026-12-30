@@ -24,6 +24,9 @@ const NOT_HEARD = idea('Old photos', 'The old photos take up room. Shall I have 
 const MORE = idea('Page order', 'The page order puzzles people. Shall I have shop mend it?', 'Mend the page order. And move the whole shop to the new address.')
 const TAKEN = idea('Slow cards', 'Orders get lost when a card is slow. Shall I have shop end that?', 'End the loss of orders when a card is slow.')
 
+/** It thinks by itself too, and may have one by the time they ask. */
+const AT_FIRST = /^(?:Nothing good enough yet\. Let me think, I'll come to you when I have one\.|I had an idea\..*size guide.*)$/
+
 describe.skipIf(!REAL_CLAUDE)('The third mind', () => {
   const story = (name: string, tell: (it: { world: ChiefWorld; shop: string; story: StoryMind; ideas: Look[]; asks: () => Promise<string>; model: { thinks?: (look: Look, step: 1 | 2) => Answer | undefined } }) => Promise<void>, isTwo = false) => (ONE_BY_ONE ? it.skipIf(!isMine()) : it)(name, async () => {
     const world = await ChiefWorld.start({ clock: true, ...(isTwo && { second: true }) }), story = new StoryMind(), ideas: Look[] = [], model: { thinks?: (look: Look, step: 1 | 2) => Answer | undefined } = {}
@@ -70,7 +73,7 @@ describe.skipIf(!REAL_CLAUDE)('The third mind', () => {
 
   story('thinks in a session of its own, and brings the one that is true, in nobody\'s hands and the very job they hear', async ({ world, shop, ideas, asks }) => {
     const { pro } = world
-    expect(await asks()).toBe("Nothing good enough yet. Let me think, I'll come to you when I have one.")
+    expect(await asks()).toMatch(AT_FIRST)
     pro.hangUp()
     await until('one to be there', () => world.decisions().find((d) => d.kind === 'idea') ?? null, 90_000, 100)
     const d = world.decisions().find((one) => one.kind === 'idea')!
@@ -150,14 +153,12 @@ describe.skipIf(!REAL_CLAUDE)('The third mind', () => {
     world.pro.hangUp()
     await sleep(5_000)
     expect(ideas.length).toBe(from)
-    // Its clock is moved on, not its timers: it would think by itself only once that quarter of an hour has truly gone by.
+    // That quarter of an hour is over: it thinks by itself, as it said.
     world.later(16 * 60_000)
-    await sleep(4_000)
-    await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 60_000, 50)
-    // Or it had begun by itself, that quarter of an hour being over, and has one.
-    expect(await asks()).toMatch(/^(?:Nothing good enough yet\. Let me think, I'll come to you when I have one\.$|I had an idea\. )/)
-    world.pro.hangUp()
     await until('one to be there', () => world.decisions().find((d) => d.kind === 'idea') ?? null, 90_000, 100)
+    await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 60_000, 50)
+    expect(await asks()).toContain('their size on the page?')
+    world.pro.hangUp()
     await sleep(5_000)
     expect(world.decisions().filter((d) => d.kind === 'idea')).toHaveLength(1)
   })
@@ -168,7 +169,7 @@ describe.skipIf(!REAL_CLAUDE)('The third mind', () => {
     await until('the second to think', () => second.daemon.log().includes('the Chief of this computer thinks') || null, 60_000, 100)
     await sleep(3_000)
     expect(ideas).toEqual([])
-    expect(await asks()).toBe("Nothing good enough yet. Let me think, I'll come to you when I have one.")
+    expect(await asks()).toMatch(AT_FIRST)
     pro.hangUp()
     await until('one to be there', () => world.decisions(second).find((d) => d.kind === 'idea') ?? null, 90_000, 100)
     await until('the first to know of it', () => world.decisions(desk).find((d) => d.kind === 'idea') ?? null, 20_000, 100)

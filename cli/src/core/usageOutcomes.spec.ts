@@ -37,6 +37,17 @@ describe('what the usage report counts of a request, told raw', () => {
     expect(JSON.stringify(sent)).not.toContain('PRIVATE')
   })
 
+  it('tells the mode of an `agent_close`, bounded, and of no other request', () => {
+    const { usage, sent } = outcomes()
+    const close = { type: 'agent_close', local: true, tool: false, role: null }
+    usage.request('agent_close', { mode: 'inspect', onlyIfHidden: true }, LOCAL)
+    usage.request('agent_close', { mode: 'm'.repeat(17) }, LOCAL)
+    usage.request('agent_close', { mode: { PRIVATE: true } }, LOCAL)
+    usage.request('session_search', { mode: 'PRIVATE' }, LOCAL)
+    expect(sent.map((event) => 'request' in event && event.request)).toEqual([
+      { ...close, mode: 'inspect' }, close, close, { ...close, type: 'session_search' }])
+  })
+
   it('tells each answer with what its reply said, bounded, and which was the first; a later one only for its launch', () => {
     const { usage, sent, advance } = outcomes()
     const measured = usage.request('agent_create', { creationId: 'c'.repeat(20) }, LOCAL)!

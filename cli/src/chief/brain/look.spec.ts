@@ -9,6 +9,15 @@ const yes = {
 }
 
 let server: Server | undefined
+it.each([true, false])('keeps the look’s privacy mark %s', (isPrivate) => {
+  expect(readAnswer(JSON.stringify({ ...yes, isPrivate, publicWhy: 'Only the release date of the checkout is at issue.' }))).toMatchObject({ isPrivate })
+})
+it.each([undefined, null, 42, '', '  ', 'Safe.', 'I am not sure.', 'Chưa chắc.', 'Maybe only the layout.'])('keeps a public mark without a reason off the air: %j', (publicWhy) => {
+  expect(readAnswer(JSON.stringify({ ...yes, isPrivate: false, publicWhy }))).toMatchObject({ isPrivate: true })
+})
+it('accepts a reason in Vietnamese for ordinary work', () => {
+  expect(readAnswer(JSON.stringify({ ...yes, isPrivate: false, publicWhy: 'Chỉ chọn màu cho nút tìm kiếm.' }))).toMatchObject({ isPrivate: false })
+})
 afterEach(async () => { server?.closeAllConnections(); await new Promise((done) => (server ? server.close(done) : done(undefined))); server = undefined })
 
 type Asked = { headers: Record<string, unknown>; body: { system: string; messages: Array<{ content: string }>; [key: string]: unknown } }

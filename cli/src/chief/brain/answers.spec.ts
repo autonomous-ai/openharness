@@ -72,7 +72,7 @@ it('says what it knows of the agent they ask about, that it has seen nothing of 
   expect(await say('why is Site so slow today')).toMatch(/Site/)
   expect(await say('where do swallows go in winter')).toMatch(/have not seen anything about that/)
   // It had heard them well: "I couldn't make that out. Once more?" was no answer to a question.
-  expect(await say('tell me a joke')).toBe('I have no answer to that.')
+  expect(await say('tell me a joke')).toBe("That didn't work. Could you say it another way?")
   expect(await say('I had such a long day')).toBe('Noted.')
   await puts()
   // With a question before them an "Okay." could be taken for its answer.
@@ -147,9 +147,9 @@ it.each(['No.', "Don't.", 'Never mind.'])('"%s" to "Once more?" is no answer to 
 })
 it.each(['No.', "Don't.", 'Never mind.', 'Yes.', 'Okay.'])('"%s" to "Say it once more?" ends that, also with nothing else before them', async (words) => {
   mind = async () => '<say></say>'
-  expect(await say('tell the painter I am late')).toBe('That is not sent yet. Say it once more?')
+  expect(await say('tell the painter I am late')).toBe(`I didn't send "tell the painter I am late". Could you say the whole message again?`)
   const n = asked.length, said = await say(words)
-  expect(said).not.toMatch(/once more/)
+  expect(said).not.toMatch(/say the whole message again/)
   expect([asked.length, devices.sends]).toEqual([n, []])
 })
 // The conversation had grown too long with that very answer, and was begun anew: "Write your answer again" came into one that had neither the

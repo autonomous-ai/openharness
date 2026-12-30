@@ -5,7 +5,7 @@
 import { doneBehind } from './behind.js'
 import { soundsLike } from './names.js'
 import type { Decision } from '../types.js'
-import { GLAD_WORDS, holdsBack, led, MAYBE_NO, MAYBE_YES, MERE_OKAYS, NO_WORDS, OF_AN_END, proposes, saysEnough, YES_WORDS } from './words.js'
+import { DOES_EN, DOES_VI, GLAD_WORDS, holdsBack, led, MAYBE_NO, MAYBE_YES, MERE_OKAYS, NO_WORDS, OF_AN_END, proposes, saysEnough, YES_WORDS } from './words.js'
 
 export type Tongue = 'en' | 'vi'
 
@@ -212,12 +212,36 @@ export interface Choice {
   not?: true
 }
 
-/** The question [spoken] ends in: what it offers first, and second. "Do this, or not?" offers one thing. [one]: it has no "or". */
+/** "What should happen to them?", "Giao tới đâu?": no yes or no answers it, whatever its options are called. "When it is ready, put it up?" has a word of those and
+ *  is a question of yes and no. */
+const AUX = "(?:['’]s\\b| (?:else|is|are|was|were|do|does|did|should|shall|can|could|may|might|must|will|would|to|has|have|exactly)\\b|\\?)"
+const OPEN = new RegExp([
+  `(?:^|[:;–-] ?|^(?:(?:so|and|but|well|then|now|okay|ok|for|in|on|at|with|if|when|once|after|before)\\b[^,]*, ?)|^(?:so|and|but|well|then|now|okay|ok) )(?:(?:for|to|in|on|at|by|with|from|of|until|under|into|onto|around|between) )?(?:(?:which|who|whom|whose)\\b|what(?:${AUX}|(?! (?:about|if|we|it|you|they)\\b) [^,]*$)|how (?!about\\b)|(?:when|where|why)${AUX})`,
+  '^(?:what|where) (?!about\\b|if\\b)[^,]*$',
+  // "Of these, which one goes first?" "Drop the label, which nobody reads?" is of yes and no.
+  `, ?(?:which (?:ones?|of)\\b|what(?:['’]s\\b| (?!about\\b|if\\b))|how (?:much|many|long|often|should|do|does|can)\\b|(?:when|where|why)${AUX}|who (?:should|shall|gets)\\b)`,
+  '^(?:of|for|the|these|those|on|with) [^,]*, (?:which|who|whom|whose|what|where|when|how)\\b[^,]*$',
+  // Asked round a corner: "Could you say which one?", "Site asks where they should go?" An order to ask or say something is of yes and no.
+  '^(?:(?:(?:can|could|will|would) you|please) (?:please )?(?:say|tell (?:me|us)|pick|choose|decide|let me know)|tell me|let me know|do you know|any (?:ideas?|thoughts?|wish(?:es)?|preference)|(?!(?:should|shall|have|let|make|do|ask|tell)\\b)\\p{L}+ (?:asks|wonders|wants to know))(?: (?:on|about|of|as to))? (?:which|what|where|when|who|whom|why|how)\\b',
+  // "They should go where?"
+  '^(?!.*\\bno matter\\b)(?:they|it|he|she|that|those|these|this|you want (?:it|them)) [^,]* (?:where|when|who|whom|what|which(?: one)?|how (?:much|many|long))\\?+$',
+].join('|'), 'iu')
+const OPEN_VI = /(?:^|[^\p{L}])(?:gì|nào|đâu|(?<!(?:bản|không|ngôi|vì) )sao(?! (?:lưu|chép|kê))|ai|bao nhiêu|bao giờ|bao lâu|mấy (?:giờ|ngày|tuần|tháng|lần|người)(?! (?:này|đó|kia)))(?=$|[^\p{L}])|(?:^| )mấy(?! (?:anh|chị|em|bạn|cô|chú)(?= |\?))(?: \p{L}+)?(?: (?:ạ|hả|vậy|thế|anh|chị|em))*\?$/iu, STILL_OPEN = /^(?!(?:báo|ghi|nói|hỏi|nhắn|cho) )(?:.*[^\p{L}])?(?:thế nào|làm gì|tới đâu|ở đâu|đi đâu|ra sao|(?:cho|với|của|nhờ|giao) ai|bao nhiêu)(?=$|[^\p{L}])[^,]*(?:nhé|nha|chứ)\s*\?+$|^(?:mấy giờ|ai|cái nào)(?! cũng) [^,]*(?:nhé|nha|chứ)\s*\?+$/iu
+/** "Whichever is broken goes", "nobody uses it": nothing is asked with those words. */
+const NONE_ASKED_VI = /(?:^|[^\p{L}])(?:không sao(?: đâu)?|(?:không|chẳng|chưa|đừng)(?: [\p{L}]+){0,3}? (?:ai|gì|nào|đâu|sao)(?: đâu)?|những (?:\p{L}+ )?(?:gì|ai|nào)|hết (?:\p{L}+ )?(?:gì|ai|nào)|bất (?:kỳ|kì|cứ) (?:\p{L}+ )?(?:ai|gì|nào|đâu)|(?:ai|gì|nào|đâu) (?:đó|đấy)|(?:ai|nào|gì|đâu) cũng|(?:nào|ai|đâu|gì|bao nhiêu|bao giờ)(?= [^,?]*,? thì ))(?=$|[^\p{L}])/giu
+/** "Có gì cần đổi không anh?", "Khi nào xong thì đăng luôn?": a yes answers it. "Giao tới đâu ạ?" is only polite. */
+const ENDS_VI = /(?:^|[^\p{L}])(?:nhé|nha|chứ|không|chưa|chăng|hông|luôn)(?: (?:anh|chị|em|bạn|ạ|nhỉ|vậy|hả|à))*\s*\?+$/iu
+export const asksOpenly = (spoken: string): boolean => {
+  const asks = spoken.normalize('NFC').split(/(?<=[.!?…])\s+/).findLast((sentence) => sentence.endsWith('?')) ?? '', own = asks.replace(/\bAI\b/g, 'it').replace(NONE_ASKED_VI, ' ')
+  return OPEN.test(asks) || (OPEN_VI.test(own) && (!ENDS_VI.test(own) || STILL_OPEN.test(own)))
+}
+/** The question [spoken] ends in: what it offers first, and second. "Do this, or not?" offers one thing. [one]: it has no "or", and does not ask openly. */
 export function offers(spoken: string): { first: string; second?: string; orNot: boolean; one: boolean } {
   const asks = spoken.split(/(?<=[.!?…])\s+/).findLast((sentence) => sentence.endsWith('?')) ?? spoken
   const [first, ...more] = asks.replace(/\?+$/, '').split(/,?\s+(?:or|hay(?: là)?|hoặc)\s+/iu)
   const second = more.length === 1 ? more[0] : undefined
-  return { first, one: more.length === 0, ...(second !== undefined && { second }), orNot: more.length === 0 || (second !== undefined && OR_NOT.test(plain(second))) }
+  const one = more.length === 0 && !asksOpenly(spoken)
+  return { first, one, ...(second !== undefined && { second }), orNot: one || (second !== undefined && OR_NOT.test(plain(second))) }
 }
 const OR_NOT = /^(?:not|no|skip|leave|wait|hold|keep|drop|stop|don t|later|never|cancel|không|chưa|thôi|bỏ|để|khoan|đợi|chờ|giữ)(?= |$)/u
 /** The one option that says most of what [clause] says, [but] one that is something else. */
@@ -507,17 +531,17 @@ const NOT_THAT = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', 'no', 
 const STOPS_SELF = 'no|nope|nah|wait|hang on|hold on|hold it|on second thoughts?|actually no|không|khoan|khoan đã|thôi|à thôi|à mà thôi|à không|ấy|ấy ấy|chết|nhầm', OPENS = 'actually|oh|uh|um|hm+|sorry|well|then|just|please|à|ơ|ờ|ừm|mà'
 const HALT = new RegExp(`^(?:${STOPS_SELF})(?= |$)`, 'u'), LEAD = new RegExp(`^(?:${STOPS_SELF}|${OPENS})(?: |$)`, 'u')
 const THAT = '(?:it|that|this|them|those|these|one|ones|any|all|of|everything|anything|nó|cái đó|cái này|gì|hết|nữa|đi|nha|nhé|đã|vậy)'
-const LEAVES_IT = new RegExp(`^(?:(?:leave|keep|let) ${THAT}(?: (?:alone|be|there|for now|as (?:it|they) (?:is|are)|how (?:it|they) (?:is|are)))*|(?:cứ )?(?:để (?:đó|yên|im|nguyên)|giữ (?:lại|nguyên))(?: ${THAT})*)$`, 'u')
+const LEAVES_IT = new RegExp(`^(?:(?:leave|keep|let) ${THAT}(?: (?:alone|be|there|for now|private|secret|hidden|as (?:it|they) (?:is|are)|how (?:it|they) (?:is|are)|(?:until|till) .+))*|(?:cứ )?(?:để (?:đó|yên|im|nguyên)|giữ (?:lại|nguyên|kín))(?: ${THAT})*)$`, 'u')
 const FORGETS = new RegExp(`^(?:forget|ignore|disregard|scratch|scrap|skip) (?:${THAT}|what i said|(?:that )?i (?:just )?said(?: (?:that|it|so|anything|yes))?)$`, 'u')
-const DO_NOT = /^(?:don t|do not|never|đừng|khỏi|không|chớ)(?: (.+))?$/u
+const DO_NOT = /^(?:don t|do not|let s not|never|đừng|khỏi|không|chớ)(?: (.+))?$/u
 /** What comes behind a yes or an order turns it round, and puts nothing else in its place: "Wait, no, don't pay that." "Keep the ones from May" is less of
- *  it, and "open the other one" something else. */
-function turnsRound(parts: string[]): boolean {
+ *  it, and "open the other one" something else. [question]: what it is said to, with the act in it that a bare "yes" does not name. */
+function turnsRound(parts: string[], question: string): boolean {
   // "No, no, leave them be." and "Wait, don't." are a no from the first word.
   const first = parts.findIndex((one) => !LEAD.test(one) && !isNo(one) && !saysNot(one))
   if (first < 0) return false
   let isStopped = false, isOpened = false
-  const before = new Set(parts.slice(0, first + 1).flatMap((one) => content(one)))
+  const before = new Set(parts.slice(0, first + 1).flatMap((one) => content(one))), asks = new Set(content(question)), isAct = (its: string): boolean => question !== '' && !` ${plain(question)} `.includes(` ${its.split(' ')[0]} `)
   for (let at = first + 1; at < parts.length; at++) {
     let its = parts[at]!
     for (let lead = LEAD.exec(its); lead && its !== ''; lead = LEAD.exec(its)) {
@@ -526,21 +550,31 @@ function turnsRound(parts: string[]): boolean {
       if (HALT.test(its)) isStopped = true; else isOpened = true
       its = its.slice(lead[0].length)
     }
-    const not = DO_NOT.exec(its), isLeft = LEAVES_IT.test(its), isSaidBefore = not?.[1] === undefined || content(not[1]).every((word) => before.has(word))
-    const turns = (not && isSaidBefore && (isStopped || isOpened || (not[1] !== undefined && content(not[1]).length > 0))) || (FORGETS.test(its) && (isStopped || isOpened)) || (isLeft && (isStopped || (isOpened && parts.slice(first, at).some((one) => !isYes(one) && !LEAD.test(one)))))
+    // "Tháng hai, không phải tháng một" says which one, and calls nothing off.
+    const not = !isStopped && /^không phải \S/u.test(its) ? null : DO_NOT.exec(its), isLeft = LEAVES_IT.test(its), isSaidBefore = not?.[1] === undefined || content(not[1]).every((word) => before.has(word)), isAsked = !isSaidBefore && content(not![1]!).every((word) => before.has(word) || asks.has(word))
+    const turns = (isAsked && (isStopped || isOpened)) || (isLeft && isOpened && isAct(its)) || (not && isSaidBefore && (isStopped || isOpened || (not[1] !== undefined && content(not[1]).length > 0))) || (FORGETS.test(its) && (isStopped || isOpened)) || (isLeft && (isStopped || (isOpened && parts.slice(first, at).some((one) => !isYes(one) && !LEAD.test(one)))))
     // Why, may stand behind it: "don't, it is not ready". What is an order of its own is the last word then.
     if (turns) return parts.slice(at + 1).every((one) => !isYes(one) && (STATES.test(one) || LEAD.test(one) || LEAVES_IT.test(one) || DO_NOT.test(one)))
     for (const word of content(its)) before.add(word)
   }
   return false
 }
+/** One of the ways they were asked about, in its own words: "wait with it", of "Order it, or wait with it?". That is the answer, whatever else it sounds like. */
+export function isOneAsked(words: string, options: string[], question: string): boolean {
+  const said = plain(words).replace(/(?: (?:please|then|nhé|nha|đi|ạ))+$/u, ''), behind = plain(afterYes(words)).replace(/(?: (?:please|then|nhé|nha|đi|ạ))+$/u, '').replace(new RegExp(`^(?:(?:${OPENS}) )+`, 'u'), '')
+  const named = question.split(/[?.!:;]/u).filter((one) => /(?:^|[\s,])(?:or|hay|hoặc)\s/iu.test(one)).flatMap((one) => one.split(/,\s*(?:(?:or|hay|hoặc)\s+)?|\s(?:or|hay|hoặc)\s/iu)).map(plain)
+  const own = options.map((one) => ({ way: plain(afterYes(one)), isNo: /^(?:no|không)(?!\p{L})/iu.test(one.trim()) }))
+  // Behind a yes the option that says no is not what they want.
+  return [...named.map((way) => ({ way, isNo: false })), ...own].some(({ way, isNo }) => way !== '' && !isYesOrNo(way) && (way === said || (way === behind && !(isNo && afterYes(words) !== words))))
+}
 /** They take back in the same breath what they said: nothing of it goes to anyone. "Yes, cancel it" is the answer where [asked] is
  *  whether to cancel it. */
-export function takenBack(words: string, asked?: Pick<Decision, 'options' | 'spoken'>): boolean {
+export function takenBack(words: string, asked?: Pick<Decision, 'options' | 'spoken'>, question = ''): boolean {
+  if (question && isOneAsked(words, asked?.options ?? [], question)) return false
   // Piece by piece: "open it, wait, no" says it in two, and "open it but never mind" has no comma.
   const parts = piecesOf(words), last = parts.at(-1) ?? '', two = parts.length > 2 ? `${parts.at(-2)} ${last}` : ''
   const isAnswer = asked !== undefined && shares(last, `${asked.spoken} ${asked.options.join(' ')}`)
-  return (parts.length > 1 && NOT_THAT.test(last) && !isAnswer) || (NOT_MEANT.test(last) && !(parts.length === 1 && NOT_MEANT.exec(last)!.index === 0)) || NOT_MEANT.exec(two)?.index === 0 || turnsRound(parts)
+  return (parts.length > 1 && NOT_THAT.test(last) && !isAnswer) || (NOT_MEANT.test(last) && !(parts.length === 1 && NOT_MEANT.exec(last)!.index === 0)) || NOT_MEANT.exec(two)?.index === 0 || turnsRound(parts, question)
 }
 /** It is only a taking back, of what they said before it: "Scratch that.", "Thôi bỏ đi." */
 export function takesBackBefore(words: string): boolean {
@@ -590,6 +624,8 @@ export function clauses(words: string): string[] {
   const all = parted(words), own = all.filter((one) => !isAsked(one))
   return own.length ? own : all
 }
+/** A yes or a no stands before what they say, and so it is an answer first: "yes, Docs can do it". "Không phải Docs" has none. */
+export const isLedByAnswer = (words: string): boolean => afterYes(words) !== words && !/^\s*(?:no|không) (?=\S)/iu.test(words)
 /** What comes after a yes or a no: "tell Porch to wait" of "yes, tell Porch to wait". */
 export const afterYes = (words: string): string => words.replace(/^\s*(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|no|nope|nah|có|không|ừ|vâng|dạ|được|rồi)(?:\s*[,.!…–-]+\s*|\s+))+(?=\S)/iu, '')
 /** Somebody is to be told something, and not the one that asks ("it", "them"): that is no answer to it. */
@@ -641,7 +677,35 @@ export function wishesForWork(words: string): boolean {
 }
 const TO_CHIEF = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:(?:show|give|tell|read|get|let|send|bring|remind|play|find|explain|say|ask|keep|help|wake|call) (?:me|us)|(?:check|look|see|watch|find out|figure out|explain|describe|summari[sz]e|say|speak|repeat|read|talk|list|compare|think|remember|note|forget|kiểm tra|xem|coi|đọc|nói|kể|giải thích|tóm tắt|nhớ|ghi nhớ|cho (?:tôi|anh|em|chị|mình) (?:biết|xem|nghe)))(?= |$)`, 'u')
 /** Said to Chief itself, though it begins as an order does: "show me what Docs did". */
-export const isForChief = (words: string): boolean => TO_CHIEF.test(plain(words))
+export const isForChief = (words: string): boolean => TO_CHIEF.test(plain(words)) || isNote(words)
+const NOTES = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:(?:keep|bear|have) in mind|(?:please )?note that|(?:just )?so you know|for the record|for your information|fyi|(?:don t|do not|never) forget that|remember that|(?:xin )?lưu ý(?: là| rằng)?|(?:ghi )?nhớ (?:(?:giúp|giùm|hộ|cho) )?(?:(?:tôi|anh|em|chị|mình) )?(?:là|rằng))(?= )`, 'u')
+/** They tell Chief something to know: "keep in mind that Ben is away". It is no order, whatever verb it begins with, and nothing that Chief cannot do. */
+export function isNote(words: string): boolean { return NOTES.test(plain(words)) }
+/** A yes to something, by whatever they call it: "the lamp one is okay", "đèn thì ok rồi đó". "Okay, good" and "that's okay" are none, nor is how a day was. */
+const APPROVES = new RegExp([
+  '^(?:chief )?(?:the|this|that) (?!(?:is|s|was) )(?:.+ )?(?:is|s|looks) (?:ok|okay|fine (?:by|with) (?:me|us)|good to go)$', '(?:^| )(?:approved?|go ahead)(?= |$)', '^(?:i|we) (?:m|am|are|re) (?:ok|okay|fine|good) with (?!you|that$|it$)',
+  '^(?:yes|yeah|ừ|có) (?:to|for|với|cho) ', '^(?!(?:ừ|dạ|vậy|à|thế|vâng|anh|em|chị|tôi|mình|thôi) (?:thì |là )?ok)(?:.+ )(?:ok|okay|oke|okie|được) rồi(?: (?:đó|nhé|nha|đấy|em|chief))*$',
+  '(?:^| )(?:duyệt|đồng ý|chốt|cho phép) (?!được)',
+].join('|'), 'u')
+/** They want to hear or to have something, whoever is to do it: "đọc cho anh nghe với", "xem giúp", "I want to hear it". */
+const FOR_THEM = /^(?:i|we) (?:want|d like|would like) to (?:hear|see|know|listen)(?= |$)|(?:^| )(?:anh|em|chị|tôi|mình) muốn (?:nghe|xem|biết)(?= |$)|(?:^| )(?:cho|để) (?:tôi|anh|em|chị|mình) (?:nghe|xem|biết)(?= |$)|(?:^| )(?:giúp|giùm|dùm|hộ)(?= |$)|(?:^| )(?:nghe|xem|làm) (?:với|đi|cái)$/u
+/** "Book me a table", "send it over, please". */
+const ASKS_FOR = /^(?:(?:chief|please|just|and|so|then) )*(?!(?:they|he|she|it|that|this|you|gave|cost|made|told|sent|got|took|saved) )\p{L}+ (?:me|us) (?:an?|the|some|that|this|one|it|my|our)(?= |$)|(?:^| )please$|^(?:chief )?please(?= )/u
+const RULES = /^(?:always|never|only|just|keep in mind)(?= )/u
+/** What was, or how it is, and what they do themselves: "làm xong hết rồi", "chạy êm ghê", "để anh tính nhé". */
+const ONLY_TELLS = /(?:^| )(?:ghê|lắm|quá|rồi)$|^để (?:tôi|anh|em|chị|mình) (?!nghe|xem|biết)|^(?:i|we) (?:ll|will) /u
+/** A Vietnamese verb alone orders nothing: "mở hàng đông", and "mở nó đi". */
+const URGES = /(?:^| )(?:đi|nhé|nha|với|luôn|lên|lại)(?: (?:em|nhé|nha|đi|chief))*$/u
+/** They want something of this: to hear it, to have it done, or a yes of theirs to count. "Noted." to it is taken for done. What they only tell, what is
+ *  to be kept in mind and a no ask for nothing. */
+export function asksForIt(words: string): boolean {
+  const said = plain(words), first = meant(words)[0]
+  if (!said || isNote(words) || beginsNo(words) || saysNot(words) || RULES.test(said)) return false
+  if (APPROVES.test(said)) return true
+  if (ONLY_TELLS.test(said)) return false
+  if (isForChief(words) || isOrder(words) || parted(words).some(isOrder) || FOR_THEM.test(said) || ASKS_FOR.test(said)) return true
+  return BEGINS.has(first) && !JOINS.has(first) && said.split(' ').length > 1 && (tongueOf(words) === 'vi' ? URGES.test(said) : !TELLS_HOW.test(said))
+}
 /** Verbs that only say to pass something on, and words that only say to whom. */
 const PASSING = new Set(['everyone', 'everybody', 'both', 'others', 'rest', 'tất', 'cả', 'mọi', 'người', 'tell', 'ask', 'have', 'let', 'get', 'make', 'remind', 'order', 'message', 'send', 'notify', 'say', 'agent', 'agents', 'one', 'bảo', 'nhắn', 'nói', 'kêu', 'nhờ', 'nhắc', 'gửi', 'báo', 'yêu', 'cầu', 'dặn', 'con', 'thằng', 'đứa'].flatMap((word) => [word, stem(word)]))
 /**
@@ -730,6 +794,16 @@ export function onlyAnswers(words: string, asks: string): boolean {
 const WITH_LIMIT = has('only|but|except|without|unless|until|first|instead|after|before|once|if|when|chỉ|trừ|nhưng|ngoại trừ|cho đến khi|đến khi|sau khi|trước khi|thay vì|nếu|khi')
 /** What is done with a thing. */
 const DOES_WITH = new Set([...BEGINS].filter((word) => !/^(?:but|if|when|once|until|unless|after|with|without|for|instead|rather|either|neither|both|all|none|half|except|yes|no|never|not|only|just|always|nhưng|nếu|khi|sau|trước|cho|cả|ừ|vâng|dạ|được|không|chỉ|đừng|cứ|thôi)$/u.test(word)))
+/** At a clause boundary these words take a capital even when nobody is named. */
+const OPENERS = set('shall whose where otherwise everyone everybody nobody somebody anybody each every other another '
+  + 'ready done mind accept decline reject agree book invite archive remind notify confirm message '
+  + 'afternoon midnight day yesterday later earlier soon next '
+  + 'ai bao lúc tại vì thế hay hoặc chưa mọi mỗi tất mấy vài '
+  + 'bây hôm ngày tuần tháng mai chiều sáng trưa tối đêm giờ phút qua nay lát chút sớm muộn '
+  + 'từ trong ngoài trên dưới giữa bằng riêng vẫn luôn giá xong theo '
+  + 'bảo nhắn nhờ gọi báo đưa thay ghép tiếp xem kiểm hỏi nói trả dặn hẹn chốt xác nhận')
+export const isClauseOpener = (word: string): boolean =>
+  BEGINS.has(word) || BARE.has(word) || DOES_EN.has(word) || DOES_VI.has(word) || TIME.test(word) || OPENERS.has(word)
 export function answersIt(words: string, d: Pick<Decision, 'question' | 'spoken' | 'options' | 'topic' | 'facts' | 'yes' | 'no'>): boolean | undefined {
   if (isAbout(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`)) return true
   if (tongueOf(words) !== tongueOf(d.spoken)) return undefined
@@ -754,6 +828,18 @@ export function isOwnAnswer(words: string, about: string): boolean {
   if (yesAndWhen(words)) return true
   if (readsAsAnswer(words, '') !== 'plain') return false
   return LIMITS.test(`${said.join(' ')} `) || (BEGINS.has(said[0]) && !isForChief(words) && !isOrder(words) && !/^(?:skip|play|send|give|say)$/.test(said[0]) && (LIMITED.test(said.join(' ')) || (saysNot(words) && shares(words, about))))
+}
+const ALONE = /^(?:(?:well|so|and|but|then|nhưng|mà|thì) )*(?:(?:until|till|unless|except|without|by|before|after|once|if|when|not(?= (?:in|on|for|at|before|until|till|after|to|with|by) )|as long as|đến|tới|cho đến|trừ|ngoại trừ|miễn(?: là)?|sau|trước|nếu|khi|không(?= (?:ở|cho|trong|trước|sau|vào) )|chỉ(?= (?:cho|ở|trong|từ|đến|tới|với|vào|trước|sau|mấy|một|hai|ba|những|các|cái|phần|bên|buổi|\d)))|(only|just)) (.+)$/u
+/** "By the way", "after all", "if you like", "once more": none is a limit. */
+const NONE_ALONE = /^(?:(?:well|so|and|but|then) )*(?:by (?:the way|all means|any chance)|after (?:all|you)|once (?:more|again)|without (?:a |any )?(?:doubt|question|problem)|(?:if|when|as long as) you(?= |$)|not (?:at all|to worry|for me)|(?:only|just) (?:a (?:moment|second|minute|sec)|now|yes|no)|khi nào|trước (?:mắt|hết)|nếu (?:được|cần))/u
+/** "Draft the letter", "archive them": what is to be done, in a verb that no list has. "For the kitchen" is none. */
+const DOES_IT = /^(?!(?:for|on|in|at|with|to|from|by|of|during|between|until|till|after|before|if|when|the|all|both|half) )\p{L}+ (?:the|a|an|my|our|your|it|them|this|that|these|those)(?= |$)/u
+/** Only a limit, with no yes to what it limits and nothing to do: "until six", "only for the shop", "not in Europe". "Only open it for the shop" and
+ *  "if it rains, close it" say what is to be done. */
+export function isLimitAlone(words: string): boolean {
+  const [, ...its] = ALONE.exec(plain(words)) ?? [], [only, rest] = its
+  if (rest === undefined || isQuestion(words) || isForChief(words) || words.split(/[,;.!]+\s*/u).some((one) => isYesOrNo(one)) || NONE_ALONE.test(plain(words)) || (only !== undefined && (DOES_WITH.has(rest.split(' ')[0]!) || DOES_IT.test(rest)))) return false
+  return !words.split(/[,;.!]+\s|(?<= )(?:then|thì) /u).slice(1).some((one) => DOES_WITH.has(plain(one).replace(/^(?:then|and|please|thì|và) /u, '').split(' ')[0]!))
 }
 /** "That one still waits": the verb of an option, of the thing itself. It tells how it stands, and chooses nothing. */
 export const saysHowItStands = (words: string, options: string[]): boolean => {
@@ -961,6 +1047,22 @@ export function asksSent(text: string, names: string[]): { of?: string } | undef
   }
   return undefined
 }
+const WHAT_TOLD = new RegExp(`^(?:so |and |ok |okay )*(?:${[
+  'what (?:exactly )?(?:(?:did|have) (?:you|i|we)|you) (?:just )?(?:tell|told|say|said|send|sent|ask|asked|pass|passed|write|written|wrote)(?: on)?(?: to)? (?:it|them|him|her)(?: (?:to do|just now|exactly|earlier|then|before))*',
+  '(?:(?:em|chief|mình) )?(?:(?:đã|vừa|mới) )*(?:gửi|báo|nhắn|chuyển|nói|bảo|dặn)(?: (?:là|những))? gì (?:với|cho|tới|đến) nó(?: (?:rồi|vậy|thế|đấy|đó|nhỉ|hả))*',
+  '(?:(?:em|chief|mình) )?(?:(?:đã|vừa|mới) )*(?:gửi|báo|nhắn|nói với|bảo|dặn)(?: cho)? nó (?:(?:làm|những|là) )?gì (?:rồi|vậy|thế|đấy|đó|nhỉ|hả)(?: (?:rồi|vậy|thế|đấy|đó|nhỉ|hả))*',
+].join('|')})$`, 'u')
+/** They ask what an agent was told, or was asked by them. [names] as for `asksSent`. */
+export function asksTold(text: string, names: string[]): { of?: string } | undefined {
+  const said = plain(text)
+  if (WHAT_TOLD.test(said)) return {}
+  for (const name of names) {
+    const its = ` ${plain(name)} `
+    if (its.trim() && WHAT_TOLD.test(` ${said} `.replace(its, ' it ').trim())) return { of: name }
+    if (its.trim() && WHAT_TOLD.test(` ${said} `.replace(its, ' nó ').trim())) return { of: name }
+  }
+  return undefined
+}
 const STATUS = [
   /(?:^| )(?:update|status|progress|news|latest|report|summary|overview|rundown) (?:on|of|about|for|with|from) \p{L}/u, /^(?:so |and )?how(?: s| is| are) (?!you)\p{L}.*$/u, /^(?:so |and )?where (?:are|do) we (?:at |stand |be )?(?:with|on) /u,
   /(?:^| )what(?: s| is) (?:new|the latest|happening|going on|the status|the state) (?:with|on|in|of) \p{L}/u, /^how far (?:is|are|along|did) /u, /\p{L} (?:tới|đến) đâu(?: rồi)?$/u, /\p{L} (?:sao|thế nào|ra sao) rồi$/u, /(?:^| )(?:tình hình|tiến độ|cập nhật)(?: về)? \p{L}/u, /\p{L} có gì mới(?: không)?$/u,
@@ -1094,8 +1196,15 @@ export const asksWhatFor = (text: string): boolean => {
   return is(text) || (all.some(is) && all.every((one) => is(one) || ONLY_LEADS.test(`${plain(one)} `)))
 }
 const OPTIONS = /\bwhat (?:are|were) (?:my|the|our) (?:options|choices)\b|\bwhat can i (?:choose|pick|say|answer)\b|\b(?:which|what) (?:options|choices)\b|\b(?:read|list|give|tell) (?:me )?(?:the|my) (?:options|choices)\b|(?:lựa chọn|phương án) (?:nào|gì)|(?:những|các) (?:lựa chọn|phương án)/iu
+/** "Read me both subject lines again.", "What does Shop let me pick from?", "Đọc cả ba đi.": all of them, by how many there are. "Use both", "Show both" and "Tell me all about it" are not that. */
+const ALL_OF_THEM = new RegExp(`^(?:(?:please|can you|could you|would you|will you|chief|ok|okay|and|so|now|then|yes|sorry|just|let me|i want to|em|vậy|thế) )*(?:${[
+  // "Read both pages." may be for an agent, "Read me both pages." is not.
+  '(?:read|list|tell|say|repeat|hear)(?: (?:me|us|out|again|back|to me))* (?:both|(?:all )?(?:the )?(?:two|three|four))(?: (?:again|please|now|to me|for me|out loud))*', '(?:read|list|tell|repeat)(?: (?:out|again|back))* (?:me|us)(?: (?:out|again|back))* (?:both|(?:all )?(?:the )?(?:two|three|four))(?: (?!(?:to|and|of|then|that|who|agents?) )\\p{L}+){0,3}',
+  '(?:read|list|give|tell|say|repeat|show|hear)(?: (?:me|us|out|again|back))* (?:both|(?:all )?(?:the )?(?:two|three|four)|all|each|every)(?: of)?(?: (?:the|my))? (?:options?|choices?|ways?)(?: \\p{L}+){0,3}', '(?:what are|what were) (?:both|(?:all )?the (?:two|three|four))(?: (?!and )\\p{L}+){0,3}', 'both (?:\\p{L}+ ){1,4}(?:please|again)',
+  '(?:đọc|nói|kể|nhắc)(?: lại| cho (?:tôi|anh|chị|em|mình)(?: nghe)?| tôi| hết)* cả (?:hai|ba|bốn)(?: (?:đi|nhé|nha|nào|xem|lại|em|ạ|cho (?:tôi|anh|chị|em|mình)(?: nghe)?|cái|câu|cách|lựa chọn|phương án))*',
+].join('|')})$|\\bwhat (?:does|do|can) .{1,40}\\b(?:let|allow|give) (?:me|us)(?: to)? (?:pick|choose)\\b|(?:^| )cho (?:\\p{L}+ )?chọn (?:(?:những|các) )?(?:gì|cái nào)(?= |$)`, 'u')
 /** They ask what they can choose from: only then are the options read to them. */
-export const asksOptions = (text: string): boolean => OPTIONS.test(text.normalize('NFC'))
+export const asksOptions = (text: string): boolean => OPTIONS.test(text.normalize('NFC')) || ALL_OF_THEM.test(plain(text))
 const DECIDED = /\bwhat (?:did|have) (?:i|we) (?:decide|decided|say|said|choose|chosen|chose|pick|picked|order|ordered|answer|answered|tell|told)\b|\bmy (?:last|latest) (?:decision|answer|order)s?\b|(?:tôi|mình|anh|em|chị)?\s*(?:đã )?(?:quyết|chọn|trả lời|dặn|bảo)(?: định)? (?:gì|cái gì|sao|thế nào)/iu
 /** They ask what they decided or ordered themselves. */
 export const asksDecided = (text: string): boolean => DECIDED.test(text.normalize('NFC'))
@@ -1184,8 +1293,8 @@ const OF_US = [
   /^(?:no thanks|no thank you|nothing(?: (?:thanks|for now|else|more))*|that s (?:all|it)|(?:không|chưa) (?:cần|có gì)(?: (?:gì|đâu|nữa|hết))*|thôi(?: (?:khỏi|được rồi|nhé|nha))*)$/u,
   /^(?:let s|let us) (?:(?:leave|keep) (?:it|that|this|them|those|things|everything)(?: \S+){1,3}|(?:wait|hold off)(?: \S+)*)$/u,
   /^(?:thôi )?cứ để (?:vậy|thế|đó|yên|nguyên)(?: (?:vậy|thế|đi|đã|nha|nhé|nữa))*$/u,
-  /^(?:i ll|i will|i m going to|i want to|we ll|let me) (?!(?:have|get|need|like|want|tell|ask)(?= ))\S+(?: \S+)*$/u,
-  /^để (?:anh|em|chị|tôi|mình|tui) (?!bảo |nhờ |nhắn )\S+(?: \S+)*$/u,
+  /^(?:i ll|i will|i m going to|i want to|we ll|let me) (?!(?:have|get|need|like|want|tell|ask|hear|know)(?= ))\S+(?: \S+)*$/u,
+  /^để (?:anh|em|chị|tôi|mình|tui) (?!bảo |nhờ |nhắn |nghe )\S+(?: \S+)*$/u,
   /^(?:chờ|đợi) .+ (?:rồi|mới) (?:hẵng |mới )?(?:quyết|tính|hay)(?: \S+)?$/u,
 ]
 /** And these an agent may be told as well: "leave it off for now", "wait for the number". */

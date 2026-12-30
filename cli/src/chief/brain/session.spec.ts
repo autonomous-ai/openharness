@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -139,14 +139,14 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
   })
 
   it('has nothing of the person\'s own Claude Code', async () => {
-    for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CONFIG_DIR', 'NODE_OPTIONS']) vi.stubEnv(name, name === 'NODE_OPTIONS' ? '--no-warnings' : 'theirs')
+    for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_CUSTOM_HEADERS', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CONFIG_DIR', 'NODE_OPTIONS']) vi.stubEnv(name, name === 'NODE_OPTIONS' ? '--no-warnings' : 'theirs')
     // Windows reads a name in any case, and Claude Code there this one as its own.
     vi.stubEnv('Anthropic_Api_Key', 'theirs')
     vi.stubEnv('HARNESS_SOMETHING', 'ours')
     vi.stubEnv('NO_PROXY', 'example.com')
     open()
     const env = async (name: string): Promise<string> => (await session.ask(`env ${name}`)).text
-    for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'NODE_OPTIONS', 'Anthropic_Api_Key']) expect(await env(name), name).toBe('(none)')
+    for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_CUSTOM_HEADERS', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'NODE_OPTIONS', 'Anthropic_Api_Key']) expect(await env(name), name).toBe('(none)')
     expect(await env('CLAUDE_CONFIG_DIR')).toBe(join(dir, 'claude', 'talk'))
     expect(await env('ANTHROPIC_BASE_URL')).toBe(model.baseUrl)
     expect(await env('NO_PROXY')).toBe('example.com,127.0.0.1,localhost')
@@ -170,6 +170,15 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect(logged[0]).toBe('talk: Claude Code could not be started: TypeError ERR_INVALID_ARG_VALUE')
   })
 
+  it('has the key of its way to the model in its environment alone', async () => {
+    open({ model: { ...model, pass: 'of-this-way' } })
+    expect((await session.ask('env ANTHROPIC_CUSTOM_HEADERS')).text).toBe('x-chief-way: of-this-way')
+    expect((await session.ask('args')).text).not.toContain('of-this-way')
+    const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((one) => one.isFile()).map((one) => readFileSync(join(one.parentPath, one.name), 'utf8'))
+    expect(files.length).toBeGreaterThan(0)
+    expect(files.filter((text) => text.includes('of-this-way'))).toEqual([])
+  })
+
   it('keeps the tools\' token out of its arguments, which every account of the computer can list', async () => {
     open()
     expect((await session.ask('args')).text).not.toContain('tools-token')
@@ -180,7 +189,7 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
   // The first runs while the next is still written: of an order for two agents they heard "Sent to Site!" (2026-12-30).
   it('tells of all that it calls in one message, as that grows and once it is whole', async () => {
     open()
-    const messages: Calls[] = [], reply = session.ask('calls Site Docs', { onCalls: (calls) => { messages.push(calls) } })
+    const messages: Calls[] = [], reply = session.ask('calls Site Docs', { onCalls: (calls) => { if (!messages.includes(calls)) messages.push(calls) } })
     await vi.waitFor(() => { expect(messages[0]?.all).toEqual([{ name: 'tell', input: { agents: ['Site'] } }]) })
     await messages[0]!.whole
     expect(messages[0]!.all.map(({ input }) => input)).toEqual([{ agents: ['Site'] }, { agents: ['Docs'] }])

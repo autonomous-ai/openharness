@@ -134,7 +134,8 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
 // ---- Chief (chief.md, "On the cable") ----
 // chief.ready: Chief is there, and the light is lit. True when the Pro was set quiet, which the computer is told again. lines: a tile of Live is
 // a line to its agent (live-talk.md), else it takes a note.
-bool pro_app_chief_ready(bool lines);
+// overs: the computer says of each recording to Chief when it is over, and the Pro waits longer before it does so itself.
+bool pro_app_chief_ready(bool lines, bool overs);
 // chief.gone: Chief ended while the session goes on. The light is dim and still until the next chief.ready.
 void pro_app_chief_gone(void);
 // chief.keys: Live's order, at most POD_FAMILIAR_MAX ids.
@@ -150,10 +151,11 @@ void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends, c
 // next ones start; -1: not taken, or over.
 int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint8_t *pcm, unsigned bytes);
 // At every tick of the cable's reader: starts a clip that has enough in hand, and gives the id of one that ended, once (0 none). *ok:
-// it reached its end.
+// it reached its end. *over: the talk is over by this, which goes behind that, or behind the end of the last recording on a line; else NULL.
 uint32_t pro_app_chief_played(bool *ok, const char **over);
-// chief.end: nothing is said to what he heard. renews: it was for him, and the 20 s begin anew.
-void pro_app_chief_end(bool renews);
+// chief.end: nothing is said to what he heard. renews: it was for him, and the 20 s begin anew. to: of their first turn on this agent's line that nothing was told of
+// yet, or where they pressed its green key that it has nothing new; "" the light's.
+void pro_app_chief_end(const char *to, bool renews);
 // The computer's clock, in seconds since 1970.
 void pro_app_wall(uint32_t epoch_s);
 // chief.heard: the computer made out a word, or one more, in the recording that is open. over: it listened on and there was no

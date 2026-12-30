@@ -1,0 +1,30 @@
+
+♦ The notes are tidy.
+
+
+> question please
+
+
+  Questions 0/1 answered (interrupted)
+  Which colour for the button? (unanswered)
+  interrupted with 1 unanswered
+
+♦ Interrupted
+
+
+> list please
+
+
+♦ Here is the plan:
+
+  1. Open the file
+  2. Fix the test
+  3. Run it again
+
+
+
+
+── Voice input (Alt+V to start) · ctrl+o to expand ───────────────────────────────────────────────────────────
+>
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  stand-in · high · D:\a\_temp\way\work · Launch overrides

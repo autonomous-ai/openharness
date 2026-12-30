@@ -19,7 +19,7 @@ import { Book } from '../../src/chief/shared/book.js'
 import { stepsFolder } from '../../src/chief/watch/store.js'
 import type { Decision, Mode } from '../../src/chief/types.js'
 import { tellDevices } from '../../src/devices/listenerClient.js'
-import { ChiefPro } from './chiefPro.js'
+import { ChiefPro, MACS } from './chiefPro.js'
 import { ChiefRelay } from './chiefRelay.js'
 import { ChiefTrainer } from './chiefTrainer.js'
 import { LocalClient, type Frame } from './client.js'
@@ -66,6 +66,8 @@ export interface WorldOptions {
   /** How Chief goes about what waits (chief/decide/mode.ts). Left out, with the question alone, as most stories are about something else; `null`: as it is
    *  where nobody ever chose. */
   mode?: Mode | null
+  /** Others were heard here this week: what is private is only offered (brain/private.ts). */
+  isOfMany?: true
 }
 
 /** What is there of Chief already: they spoke with it two days ago, and said how it goes about what waits. */
@@ -76,6 +78,13 @@ function knowsChief({ daemon, machineId }: { daemon: IsolatedDaemon; machineId: 
   const book = new Book(folder)
   if (mode !== null) book.write('settings', { mode })
   if (!isNew) book.write('talk', { t: new Date(Date.now() - 48 * 60 * 60_000).toISOString(), heard: 'bye', said: 'Bye.' })
+}
+
+/** Somebody else was heard beside this Pro two days ago. */
+function heardOthers({ daemon, machineId }: { daemon: IsolatedDaemon; machineId: string }): void {
+  const folder = chiefFolder(machineId, daemon.dataDir)!
+  mkdirSync(folder, { recursive: true, mode: 0o700 })
+  new Book(folder).write('talk', { t: new Date(Date.now() - 48 * 60 * 60_000).toISOString(), heard: '', said: '', over: true, many: true })
 }
 
 /** Claude Code as Chief starts it is the real one; as an agent, in a pane, the suite's fake, as everywhere. One program by
@@ -158,6 +167,7 @@ export class ChiefWorld {
       }
       // Chief starts once a Pro is there.
       for (const desk of desks) knowsChief(desk, options)
+      if (options.isOfMany) desks.forEach(heardOthers)
       // Its steps are kept, as for one who has watched it: what a story prints as it fails is read from them.
       for (const { daemon, machineId } of desks) mkdirSync(stepsFolder(chiefFolder(machineId, daemon.dataDir)!), { recursive: true, mode: 0o700 })
       const [desk, second] = await Promise.all(desks.map(async ({ daemon, machineId }, i) => ({ daemon, machineId, dials: dials[i], window: await LocalClient.connect(daemon, { machineId }) })))
@@ -199,7 +209,7 @@ export class ChiefWorld {
   }
   /** The person has another Pro. */
   async anotherPro(): Promise<ChiefPro> {
-    const pro = await ChiefPro.open({ mac: 'e2:e0:00:00:00:0d', backend: this.backend })
+    const pro = await ChiefPro.open({ mac: MACS.another, backend: this.backend })
     this.more.push(pro)
     return pro
   }
@@ -271,6 +281,11 @@ export class ChiefWorld {
     if (!notes) this.aside.set(desk, notes = await this.agent('notes', desk))
     await this.says(notes, 'Noted.', desk)
   }
+  /** The same once Chief has opened a decision on each of [topics]: only what they do after that is a pause it may begin at. */
+  async leaves(...topics: string[]): Promise<void> {
+    await until(`${topics.join(', ')} to be open`, () => topics.every((topic) => this.decisions().some((d) => d.topic === topic && !d.how)) || null, 30_000, 50)
+    await this.elsewhere()
+  }
   /** In the middle of a turn that `works` began, the agent says what it is at and runs its next command, as Claude Code writes that down. */
   async writes(agentId: string, text: string): Promise<void> {
     const { agents } = await this.desk.window.request<{ agents: Array<Record<string, any>> }>('agents_list', {}, 30_000), { sessionId } = agents.find(({ id }) => id === agentId)!
@@ -319,6 +334,14 @@ export class ChiefWorld {
     this.said = { at: Date.now(), heard: pro.heard.length }
     return pro.speak(gain)
   }
+  /** The light is held, and Chief says nothing of its own from here. It reaches Chief a moment later and ends the talk that is on: what is begun
+   *  before that would be cut by it. */
+  async quiets(pro = this.pro): Promise<void> {
+    const words = (): number => { try { return readFileSync(join(this.folderOn(this.desk), 'quiet.jsonl'), 'utf8').split('\n').length } catch { return 0 } }, before = words()
+    pro.setQuiet(true)
+    await until('quiet to reach Chief', () => words() > before || null, 10_000, 20)
+    await new Promise((done) => setTimeout(done, 200))
+  }
   /** They say it, and it goes: what cannot be taken back Chief reads back whole first, and it goes at their yes to that. What was read back, or ''. */
   async decides(words: string, pro = this.pro): Promise<string> {
     const since = pro.heard.length
@@ -350,15 +373,17 @@ export class ChiefWorld {
     await this.lock(false)
   }
   /** They are back after [ms], and touch the Pro now and then: a computer whose clock moved on so far takes itself for one that
-   *  slept, and opens its cables anew, and what is touched meanwhile it never hears of. */
+   *  slept, and opens its cables anew, and what is touched meanwhile it never hears of. Once Chief begins they listen: a touch would end
+   *  its talk. */
   async back(ms: number): Promise<void> {
     const readies = (): number => this.pro.dial.messages.filter(({ t }) => t === 'chief.ready').length, before = readies()
     this.later(ms)
     await until('its cable to be open again', () => readies() > before || null, 16_000, 100).catch(() => {})
     for (const screen of ['live', 'light', 'decisions', 'light'] as const) {
+      if (this.pro.talk) return
       this.pro.passes(60_000)
       this.pro.swipe(screen)
-      await new Promise((done) => setTimeout(done, 3_000))
+      await until('Chief to begin', () => this.pro.talk, 3_000, 20).catch(() => {})
     }
   }
   /** The computer is locked, or unlocked, as Harness Desktop tells the devices. */
@@ -406,7 +431,7 @@ export class ChiefWorld {
     try {
       const steps = new Map<string, { title?: string; code?: string[]; t?: string; at?: string }>()
       for (const { path, text } of this.files(desk)) if (/\/steps\/[^/]*\.jsonl$/.test(path)) for (const line of text.split('\n')) if (line) { const step = JSON.parse(line); steps.set(step.id, { ...steps.get(step.id), ...step }) }
-      return [...steps.values()].filter(({ code }) => code?.length).slice(-last).map(({ title, code, t, at }) => `${(t ?? at ?? '').slice(14, 23)} ${title}\n${code!.map((line) => `    ${line}`).join('\n')}`).join('\n')
+      return [...steps.values()].filter(({ title, code }) => code?.length || /^(?:They said|Heard)/.test(title ?? '')).slice(-last).map(({ title, code = [], t, at }) => [`${(t ?? at ?? '').slice(14, 23)} ${title}`, ...code.map((line) => `    ${line}`)].join('\n')).join('\n')
     } catch (error) { return `not known: ${(error as Error).message}` }
   }
 

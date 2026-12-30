@@ -24,8 +24,8 @@ ANSWERED = ("call", "words", "reason", "how", "until", "called", "sent", "outcom
 # Names and numbers of the record, which say nothing of the decision, how Chief says it, and Chief's own pick: a model shown
 # the pick can copy it, and once this model makes the pick it would be reading its own answers. That they had heard it is kept
 # beside the question (`seen`), for nightly.py to tell.
-LEFT_OUT = ("id", "on", "n", "w", "agent", "machine", "message", "saw", "also", "screen", "shows", "isAtKeyboard", "still", "yes", "no",
-            "topic", "tone", "because", "about", "due", "warning", "pick", "why", "by", "brought", "beside", "recalled", "sure", "enough", "final", "tried",
+LEFT_OUT = ("id", "on", "n", "w", "agent", "machine", "message", "saw", "also", "alone", "screen", "shows", "isAtKeyboard", "still", "yes", "no",
+            "topic", "tone", "because", "about", "due", "isPlan", "isPrivate", "checkedNames", "warning", "pick", "why", "by", "brought", "beside", "recalled", "sure", "enough", "final", "tried",
             "imported", "read", "order", "afterView", "comes")
 
 SYSTEM = (

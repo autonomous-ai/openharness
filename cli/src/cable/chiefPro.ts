@@ -8,7 +8,7 @@
  */
 import { randomInt, randomUUID } from 'node:crypto'
 import { DEVICES } from '../chief/standby.js'
-import { MODES, type ChiefClip, type ChiefLine, type ChiefRow, type Mode, type VoiceAccess } from '../chief/types.js'
+import { MODES, type ChiefClip, type ChiefLine, type ChiefRead, type ChiefRow, type Mode, type VoiceAccess } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
 import { Speech } from './chiefSpeech.js'
 import { digestOf, percentOf } from './chiefVolume.js'
@@ -49,24 +49,32 @@ const PAUSE_MS = 450
 const WORDLESS_MS = 900
 /** A word was said so long before the Pro was told that it was made out, as the Pro counts too (`CHIEF_WORD_MS`). */
 const WORD_MS = 500
-/** What they say is over after this long without a sound of theirs where they are surely through, as the Pro ends it by itself (`CHIEF_PAUSE_MS`), and
- *  after so much longer where they surely are not. Between the two by how likely it is, and by half while nobody knows. No one length of silence
- *  does for both: a second cut them off in the middle of a sentence, and as long as that sentence needs would be waited after each "Yes." */
-const THROUGH_MS = 1_050
-const GOES_ON_MS = 3_000
-const NO_IDEA = 0.5
+/** What they say is over so long after their last sound, once it reads as all of it: no length of silence tells that, their words do (chief/brain/through.ts). On the light a
+ *  second after a plain yes or no to a question. After anything else not before Chief has what comes next, as nothing is won by shutting the microphone sooner: never within
+ *  [least], as a voice that begins 1.8 s after the last is heard a moment later, and no later than [most]. */
+const PLAIN_MS = 1_050
+const LIGHT = { least: 1_950, most: 3_000, unread: 2_550 }
+/** An agent needs five seconds and more for its first word, so nobody waits for the end of a sentence there. */
+const LINE = { least: 2_500, unread: 3_500 }
+/** Who has said much has more to say, and takes longer to find it: so much longer for each word beyond the first six. */
+const BREATH = { from: 6, ms: 35, most: 1_450 }
+/** As likely as not. Under it they are in the middle, and no clock cuts them off: it is read again as their silence grows (chief/brain/pause.ts), after so long each time. */
+const EVEN = 0.5
+const READ_AT_MS = [500, 1_500, 3_000, 5_000, 8_000, 12_000]
+/** Where the next reading is so late the model went away, and after this silence it is over whatever was read. */
+const READ_LATE_MS = 5_000
+const MOST_MS = 14_000
 /** And so long that is waited for, where it was asked for only when they had been silent for as long: in a room in which the Pro hears no pause. */
 const READ_MS = 700
+/** Whether a farther voice's words were theirs is waited for so long, and a word was begun so long before the look that shows it. */
+const ASIDE_MS = 700
+const BEGUN_MS = 300
+/** Half as loud, in dB: whoever is that much softer than they were in their last turn is somebody farther off, or they themselves in a low voice, which Chief tells. */
+const FARTHER_DB = 6
 /** So often a Pro that hears nobody is told to go on listening: it shuts its microphone about half a second after the last time. One that hears somebody does so after
  *  four seconds. */
 const HOLD_MS = 250
 const HEARS_HOLD_MS = 1_500
-/** A microphone that they opened on LIVE and forgot, with no word in it. */
-const FORGOT_MS = 60_000
-/** So long without a word on LIVE, and what comes after that may be the room's. */
-const GAP_MS = 20_000
-/** The Pro ends a recording by itself at ten minutes, less what its cable lost, and says no word of why. */
-const CAP_MS = 599_000
 /** A green tile thinks so long at most, and is at rest again. */
 const NEWS_MS = 10_000
 /** On LIVE they lead: Chief begins nothing at a Pro that shows it and was touched, or spoken to, so lately. */
@@ -114,6 +122,8 @@ export interface ChiefPort {
   words(): { text: string; behindMs: number; listenedMs: number; isFinal: boolean; unsure: string[] } | undefined
   /** The end of that sound is as loud as up to [wordMs] in it, where their last word was. */
   speaks(wordMs: number): boolean
+  /** Somebody about as near as they are was heard in it from [fromMs] to [toMs], or to its end, and not others in the room alone. */
+  isNear(fromMs: number, toMs?: number): boolean
   /** How loud the voice in that sound is so far, in dB of full scale. */
   loud(): number | undefined
   /** Its firmware knows lines: each tile of LIVE is a talk with that agent (docs/live-talk.md). */
@@ -289,7 +299,7 @@ export class ChiefDesk {
     // Into a line nobody speaks but its agent, and that one into no other talk.
     if (talking) return talking.line === clip.to && talking.say(clip)
     const at = this.deps.mayBegin() ? pros.findLast((pro) => pro.isAwake) : undefined
-    return at !== undefined && (clip.to === undefined ? !at.isTheirs : at.takesLines) && at.say(clip)
+    return at !== undefined && clip.to === undefined && !at.isTheirs && at.say(clip)
   }
   private newest: number | undefined
 
@@ -312,9 +322,9 @@ export class ChiefDesk {
     return to[0] && (level ?? to[0].volume)
   }
 
-  /** How likely it is, from 0 to 1, that they were through with what `perhaps` [id] told: so long they are waited for. */
-  through(id: string, chance: number): void {
-    for (const pro of this.pros) pro.through(id, chance)
+  /** What Chief knows of what `perhaps` [id] told. */
+  through(id: string, read: ChiefRead): void {
+    for (const pro of this.pros) pro.through(id, read)
   }
 
   /** Nothing is said to what was just said or touched. [renews]: it was for Chief. [answers]: the note it ends. */
@@ -397,21 +407,21 @@ export class ChiefDesk {
 
   changed(): void {
     const awake = this.outSince === undefined ? [...this.pros].filter((pro) => pro.isAwake) : []
-    // The record, never what a Pro shows: one held quiet when it was ended at another shows quiet still.
-    this.deps.lines.pro({ pro: awake.length > 0, quiet: awake.length > 0 && this.deps.quiet.isQuiet() })
+    // The record, never what a Pro shows: one held quiet when it was ended at another shows quiet still. It is the person's, so Chief
+    // hears it with no Pro awake here too: asked or ended at another computer meanwhile, it holds here, and its end lifts it here.
+    this.deps.lines.pro({ pro: awake.length > 0, quiet: this.deps.quiet.isQuiet() })
   }
 
   /** Whether Chief is to be quiet changed, here or at another computer. Quiet cuts what any Pro here says, in the middle of a word, and
    *  nothing is said of it. */
   quieted(): void {
-    if (this.deps.quiet.isQuiet()) this.ends()
+    if (this.deps.quiet.isQuiet()) for (const pro of this.pros) if (pro.line === undefined) pro.leaves('lost')
     this.changed()
   }
 
-  /** Another app took the computer's microphone, or it is to be quiet: the talk that is on is over, in the middle of a word. That is
-   *  Chief's: whoever is on a line of LIVE goes on with that agent. */
+  /** Another app took the computer's microphone: the talk that is on is over, in the middle of a word, and so is a line of LIVE. What they say now is for that app. */
   ends(): void {
-    for (const pro of this.pros) if (pro.line === undefined) pro.leaves('lost')
+    for (const pro of this.pros) pro.leaves('lost')
   }
 
   /** They asked for another loudness of [pro], here or at another computer, and it is kept. */
@@ -463,7 +473,11 @@ interface Clip {
 
 /** One talk of the two, from its start until Chief is told that it is over. `about`: the decision it came to last. `isLed`: Chief was
  *  told that they began it and said nothing. */
-interface Talk { began: 'they' | 'Chief'; /** An agent it is with, and not with Chief. */ to?: string; at: number; turns: number; still?: NodeJS.Timeout; about?: string; isLed?: true; /** Its microphone was open. */ hasRecorded?: true }
+/** Words [from] to [to] of a recording. [isTheirs]: once that is known. [timer]: Chief was asked. */
+interface Aside { n: number; from: number; to: number; at: number; listenedMs: number; askedAt?: number; timer?: NodeJS.Timeout; isTheirs?: boolean; /** It came before they had begun, and is theirs where nobody tells. */ isBefore?: true }
+
+interface Talk { /** Their twenty seconds run from here: the touch it began with, their last word that was for it, the end of the last clip. */ freshAt: number; began: 'they' | 'Chief'; /** An agent it is with, and not with Chief. */ to?: string; at: number; turns: number;
+  /** On a line: the turns of theirs that the Pro is not told of yet, and whether the words were for that agent, once that is known. */ /** How loud they were in their last turn that was for it. */ loud?: number; owed: Array<{ id?: string; saidAt?: number; loud?: number; renews?: boolean }>; still?: NodeJS.Timeout; about?: string; isLed?: true; /** Its microphone was open. */ hasRecorded?: true }
 
 export class ChiefPro {
   asleep: boolean
@@ -497,26 +511,40 @@ export class ChiefPro {
   private late: string | undefined
   /** Since when they pause in a note to Chief, and what it was told they had said by then. */
   private paused: number | undefined
-  private perhaps: { id: string; text: string; isFinal: boolean; unsure: string[]; loud?: number; /** When they had stopped, and when Chief was told; how likely it is that it was all, and
-   *  how long it took to know that. */ since: number; at: number; chance?: number; readMs?: number } | undefined
+  private perhaps: { id: string; text: string; isFinal: boolean; unsure: string[]; loud?: number; /** When they had stopped, and when Chief was told; what it knows of it, how
+   *  often it was read and at which silence last. */ since: number; at: number; known: ChiefRead; reads: number; silentMs?: number } | undefined
   /** Chief was told that the person speaks to it. */
   private speaking = false
   /** The agent on whose line the recording under way is, though that may be over by now. None: it is to Chief. */
   private saidTo: string | undefined
-  private forgotten: NodeJS.Timeout | undefined
-  /** What is made out of it so far, and what that was before the first GAP_MS without a word in it. */
-  private soFar = ''
-  private untilGap: string | undefined
+  /** What Chief was told of the last one there, whose words may be made out once the next is under way. */
+  private asked: ChiefPro['perhaps']
+  /** The number of the recording under way. */
+  private recording = 0
   /** The Pro shut it by itself. */
   private isByItself = false
   /** So many letters of the recording under way the Pro was told were made out. */
   private madeOut = 0
+  /** Words that were made out while nobody as near as they are was heard, by where they stand: others in the room, or they themselves, more softly. Chief is asked, one at a time;
+   *  until it is known they are not in what they said. */
+  private asides: Aside[] = []
+  /** So many of the words are known by the last look, and so far it had listened. */
+  private counted = 0
+  private lookedMs = 0
+  /** The looks at it until their voice was in it for sure: how many words there were, and how far into the sound. */
+  private looks: Array<{ to: number; listenedMs: number }> = []
   /** How far the recognizer had listened as the last new word of it came, when that was recorded, and when the Pro was told of the word. */
   private wordAtMs = 0
   private wordAt = 0
   private heardAt = 0
   /** When the Pro was last told to go on listening, since that word or their last pause. */
   private heldAt: number | undefined
+  /** When they had stopped in the recording before. */
+  private saidAt = 0
+  private saidLoud: number | undefined
+  /** A recording in which nobody came near: they said it themselves all the same, more softly, as far as Chief can tell. */
+  private isSoft = false
+  private softly: NodeJS.Timeout | undefined
   /** When its ear heard a voice again after a pause, and where in the sound that is. */
   private back: { at: number; ms: number } | undefined
   private waiting: NodeJS.Timeout | undefined
@@ -538,7 +566,7 @@ export class ChiefPro {
   get talks(): boolean { return this.talk !== undefined }
   /** The agent that is with. */
   get line(): string | undefined { return this.talk?.to }
-  /** An agent may speak up at it by itself: they are on LIVE. */
+  /** Its tiles are lines, and they are on LIVE. */
   get takesLines(): boolean { return this.port.lines === true && this.screen === 'live' }
   /** They run their agents themselves there, and Chief begins nothing. */
   get isTheirs(): boolean { return this.screen === 'live' && Date.now() - this.touchedAt < LEAD_THEMSELVES_MS }
@@ -562,7 +590,7 @@ export class ChiefPro {
     this.isGone = false
     // First, so that nothing is said before it.
     await this.tellVolume()
-    await this.port.send({ t: 'chief.ready', ...(this.port.lines && { lines: true }) })
+    await this.port.send({ t: 'chief.ready', overs: true, ...(this.port.lines && { lines: true }) })
     await this.list()
     await this.keys()
     await this.news()
@@ -631,13 +659,24 @@ export class ChiefPro {
     return this.port.send({ t: 'chief.control', op: 'volume', volume: percentOf(this.volume) })
   }
 
+  /** Only this Pro shows the topic, until the talk ends or a minute has passed. */
+  private reveal?: { id: string; timer: NodeJS.Timeout }
+  /** Others may see it, and it was not tapped: neither the topic of it is shown nor what Chief would take, which says as much. */
+  private hides(id: string, cover: string | undefined): boolean { return cover !== undefined && id !== this.reveal?.id }
+  private cover(): void {
+    if (!this.reveal) return
+    clearTimeout(this.reveal.timer)
+    this.reveal = undefined
+    void this.list()
+  }
+
   async list(): Promise<void> {
     const { rows, mode } = this.desk
     for (let at = 0; at === 0 || at < rows.length; at += ROWS_A_FRAME) {
       // Newer rows are on their way: half of these would be drawn for nothing.
       if (this.desk.rows !== rows) return
       // What it shows of each, and no more: the options are for hearing alone.
-      const items = rows.slice(at, at + ROWS_A_FRAME).map(({ id, topic, agent, since, urgent, pick }) => ({ id, topic, ...(since && { since }), ...(pick && { pick }), ...(urgent ? { agent: `${urgent} · ${cutToRow(agent, ROW_BYTES - Buffer.byteLength(`${urgent} · `))}`, urgent: true } : { agent }) }))
+      const items = rows.slice(at, at + ROWS_A_FRAME).map(({ id, topic, agent, since, urgent, pick, cover }) => ({ id, topic: this.hides(id, cover) ? cover! : topic, ...(since && { since }), ...(pick && !this.hides(id, cover) && { pick }), ...(urgent ? { agent: `${urgent} · ${cutToRow(agent, ROW_BYTES - Buffer.byteLength(`${urgent} · `))}`, urgent: true } : { agent }) }))
       await this.port.send({ t: 'chief.list', total: rows.length, at, items, ...(mode && { mode }) })
     }
   }
@@ -659,7 +698,7 @@ export class ChiefPro {
 
   /** One of the two began it, or it goes on. [to]: with that agent. */
   private goes(began: Talk['began'], to?: string): Talk {
-    const isNew = !this.talk, talk = this.talk ??= { began, ...(to !== undefined && { to }), at: performance.now(), turns: 0 }
+    const isNew = !this.talk, talk = this.talk ??= { began, ...(to !== undefined && { to }), at: performance.now(), freshAt: performance.now(), turns: 0, owed: [] }
     clearTimeout(talk.still)
     talk.still = setTimeout(() => {
       if (this.clip || this.thinking || this.port.talking()) this.goes(began)
@@ -672,34 +711,34 @@ export class ChiefPro {
     return talk
   }
 
-  /** On LIVE they opened the microphone and forgot it. The Pro shuts it a minute after the last word, or after the last voice where it was told of none, and in
-   *  a loud room there is one all the time. Whoever makes out the words knows that there was none, and what was recorded is nothing. */
-  private forgets(): void {
-    if (this.port.talking() !== 'chief' || this.port.words()?.text !== '') return
-    void this.port.send({ t: 'chief.over' })
-    this.over('silence')
+  /** Nobody as near as they were has said a word in this recording: the Pro is told of none, as an agent's answer would wait for them until its line is over. */
+  private get isFarther(): boolean {
+    const theirs = this.talk?.loud, loud = this.port.loud()
+    return !this.isSoft && theirs !== undefined && loud !== undefined && loud < theirs - FARTHER_DB
   }
 
+  /** Their twenty seconds are over: the voice in this recording alone holds the talk. */
+  private get isLate(): boolean { return this.talk !== undefined && !this.clip && performance.now() >= this.talk.freshAt + LISTEN_MS }
+
   /** It goes on at another Pro. */
-  leaves(by: 'elsewhere' | 'lost' = 'elsewhere'): void {
+  leaves(by: 'elsewhere' | 'lost' | 'silence' = 'elsewhere'): void {
     if (!this.talk) return
     void this.port.send({ t: 'chief.over' })
     this.over(by)
   }
 
-  /** Nobody says or thinks anything more, but for a clip that [isNextOnItsWay]. Of a talk Chief is told once. */
-  private over(by: 'silence' | 'tap' | 'end' | 'lost' | 'elsewhere', isNextOnItsWay = false): void {
+  /** Nobody says or thinks anything more. Of a talk Chief is told once. */
+  private over(by: 'silence' | 'tap' | 'end' | 'lost' | 'elsewhere'): void {
     clearTimeout(this.waiting)
-    if (!isNextOnItsWay) {
-      this.cut()
-      this.ending?.stop.abort()
-    }
+    this.cut()
+    this.ending?.stop.abort()
     this.settle()
     this.isUnknown = false
     this.listens = 0
     const { talk } = this
     if (!talk) return
     this.talk = undefined
+    this.cover()
     clearTimeout(talk.still)
     this.port.log(`chief: talk over · ${talk.began} began · ${talk.turns} turns · ${by} · ${Math.round((performance.now() - talk.at) / 1_000)}s`)
     this.desk.tell({ over: by })
@@ -720,14 +759,16 @@ export class ChiefPro {
   /** Its port closed, or it is no Pro with Chief any more. */
   close(): void {
     // Not while it says that it is back: the talk was not taken up again yet, and where the voice itself takes the Pro down, each start would bring the next.
-    if (this.talk && this.clip?.own?.isAside !== false) this.desk.cutOff = { mac: this.port.mac, at: performance.now() }
+    // On LIVE an agent speaks: that sentence is Chief's own, and the line is one press away.
+    if (this.talk && this.talk.to === undefined && this.clip?.own?.isAside !== false) this.desk.cutOff = { mac: this.port.mac, at: performance.now() }
     this.speaks(false)
     this.over('lost')
     this.desk.left(this)
   }
 
-  /** The microphone opened, for Chief or for an agent. */
-  here(): void {
+  /** The microphone opened, for Chief or for an agent. On the line of [to] it does so by itself behind each turn, which is no touch of theirs. */
+  here(to?: string): void {
+    if (to !== undefined && this.line === to && this.talk!.hasRecorded) return
     // By the clock on the wall: the other stands still while the computer sleeps.
     this.touchedAt = Date.now()
     this.desk.here(this)
@@ -745,26 +786,35 @@ export class ChiefPro {
     if (!this.talk || this.talk.to !== to) this.touched({ t: 'chief.control', op: 'talk', ...(to !== undefined && { to }) })
     this.goes('they', to).hasRecorded = true
     this.saidTo = to
-    this.soFar = ''
-    this.untilGap = undefined
+    this.recording++
     this.isByItself = false
     this.wordAtMs = 0
-    clearTimeout(this.forgotten)
-    if (to !== undefined) this.forgotten = setTimeout(() => this.forgets(), FORGOT_MS).unref()
     this.paused = this.back = this.heldAt = this.isOverBy = undefined
     this.drops()
     this.isShut = false
     this.hasVoice = false
-    this.madeOut = 0
+    this.madeOut = this.counted = this.lookedMs = 0
+    for (const { timer } of this.asides) clearTimeout(timer)
+    this.asides = []
+    this.looks = []
+    clearTimeout(this.softly)
+    this.isSoft = false
     this.lightThinks = false
     this.isUnknown = false
     this.speaks(true)
+    // What the agent wrote into their words is said behind them.
+    if (to !== undefined && this.clip?.waits) this.clip.go()
   }
 
   /** The recording is over. [hasVoice]: whether the Pro's own ear heard a voice in it, where it says so. */
   recorded(hasVoice?: boolean): void {
+    this.saidAt = this.stopped
+    this.saidLoud = this.port.loud()
+    clearTimeout(this.softly)
     if (hasVoice !== undefined) this.hasVoice = hasVoice
-    this.lightThinks = this.isUnknown = true
+    // On a line nothing thinks: the next recording begins as this one ends.
+    if (this.saidTo === undefined) this.lightThinks = this.isUnknown = true
+    else this.asked = this.perhaps
     this.waited(this.isShut && !this.isByItself ? 'they tapped' : 'over')
     // The Pro heard for itself that they were done.
     if (this.madeOut && this.isOverBy !== 'words' && !this.isShut) this.desk.loud.delete(this.port.mac)
@@ -775,12 +825,6 @@ export class ChiefPro {
   unheard(): void {
     this.isUnknown = false
     if (this.clip?.waits) this.clip.go()
-  }
-
-  /** Of a microphone on LIVE that shut by itself, for that they forgot it: what they said before the first long time without a word. What comes after may be the
-   *  room's, and nobody has said that it is theirs. Undefined: all of it goes. [soundMs]: how long it is. */
-  upTo(soundMs: number): string | undefined {
-    return this.saidTo !== undefined && (this.isByItself || soundMs >= CAP_MS) ? this.untilGap : undefined
   }
 
   /** What it recorded was taken back, or lost. */
@@ -795,30 +839,95 @@ export class ChiefPro {
    *  ends the recording a pause after the last it knows of. In a pause Chief is told of them once they are all there, and what it began on them stands
    *  until there is another; so it is once there was none for a second, as in a loud room that ear hears a voice all the time. */
   listened(): void {
-    const words = this.port.words()
-    if (!words?.text) return
+    const all = this.port.words()
+    if (!all?.text) return
     // Letters, as not every script has words apart; a mark or a capital that comes later is no more of them.
-    const letters = words.text.replace(/[^\p{L}\p{N}]+/gu, '').length
-    if (letters > this.madeOut) {
-      if (words.listenedMs - this.wordAtMs >= GAP_MS) this.untilGap ??= this.soFar
-      this.madeOut = letters
-      this.wordAtMs = words.listenedMs
+    const letters = all.text.replace(/[^\p{L}\p{N}]+/gu, '').length, count = wordsOf(all.text).length, isNew = letters > this.madeOut
+    const isFar = isNew && this.madeOut > 0 && !this.port.isNear(this.lookedMs - BEGUN_MS)
+    if (isNew) this.madeOut = letters
+    if (isFar && count > this.counted) this.farther(count, all.listenedMs)
+    else if (isNew) this.begins(count, all.listenedMs)
+    this.counted = Math.max(this.counted, count)
+    this.lookedMs = all.listenedMs
+    const words = { ...all, text: this.theirs()(all.text) }
+    if (isNew && !isFar) {
       this.heardAt = performance.now()
       this.wordAt = this.heardAt - words.behindMs
-      void this.port.send({ t: 'chief.heard' })
-      this.waited('went on')
-      if (this.drops()) this.desk.tell({ speaking: true })
-      this.back = this.heldAt = this.isOverBy = undefined
+      this.wentOn(words.listenedMs)
     } else if (this.isWordless(words)) this.guess(words)
-    // Where no pause tells when they may be done, a whole sentence does, and that the recognizer has closed it.
-    if (this.desk.loud.has(this.port.mac) && (words.isFinal || WHOLE.test(words.text))) this.guess(words)
-    this.soFar = words.text
+    // Where no pause tells when they may be done, or a voice without one holds a talk whose time is over, a whole sentence does, and that the recognizer has closed it.
+    if ((this.desk.loud.has(this.port.mac) || this.isLate || this.isFarther) && (words.isFinal || WHOLE.test(words.text))) this.guess(words)
     // The pause itself has none: the last word is before it. What the recognizer has closed is told too, though there may be a word on its way:
     // whether it reads as all of it is asked, and none is sure. "Yes" may go on "but not Europe".
     const isAllThere = this.paused !== undefined && words.behindMs <= PAUSE_MS + performance.now() - this.paused
     if (isAllThere || (this.paused !== undefined && words.isFinal)) this.guess(words)
     if (this.perhaps) this.perhaps.isFinal = isAllThere && words.isFinal && isSame(words.text, this.perhaps.text)
+    // The near voice has stopped, whatever else is heard: what they had said by then is told first.
+    if (this.asides.some(({ isTheirs, isBefore }) => isTheirs === undefined && !isBefore)) this.guess(words)
     this.waits()
+    this.asks()
+  }
+
+  /** A word of theirs. [isAside]: it was too soft for the Pro's own ear, which such a frame alone tells of it. */
+  private wentOn(listenedMs: number, isAside = false): void {
+    this.wordAtMs = listenedMs
+    if (!this.isFarther) void this.port.send({ t: 'chief.heard', ...(isAside && { hold: true }) })
+    this.waited('went on')
+    if (this.drops()) this.desk.tell({ speaking: true })
+    this.back = this.heldAt = this.isOverBy = undefined
+  }
+
+  /** The words up to [to] have a near voice in them. How near theirs is shows only once they speak: what was made out before that was a colleague's, or they began softly. */
+  private begins(to: number, listenedMs: number): void {
+    if (this.asides.some(({ isBefore }) => isBefore)) return
+    const before = this.looks[0] && !this.port.isNear(0, this.looks[0].listenedMs) ? this.looks.findLast((look) => !this.port.isNear(0, look.listenedMs)) : undefined
+    if (before) this.asides.unshift({ n: ownId(), from: 0, to: before.to, at: performance.now(), listenedMs: before.listenedMs, isBefore: true })
+    else this.looks.push({ to, listenedMs })
+  }
+
+  /** The words up to [to] came while only farther voices were heard. */
+  private farther(to: number, listenedMs: number): void {
+    const last = this.asides.at(-1), at = performance.now()
+    if (last && last.askedAt === undefined && last.to === this.counted) Object.assign(last, { to, at, listenedMs })
+    else this.asides.push({ n: ownId(), from: this.counted, to, at, listenedMs })
+  }
+
+  /** Chief is asked of the first that it does not know, behind words that it was told of. */
+  private asks(): void {
+    const aside = this.asides.find(({ isTheirs }) => isTheirs === undefined), text = this.port.words()?.text
+    if (!aside || aside.askedAt !== undefined || !this.perhaps || !text || this.isOverBy || this.isShut) return
+    aside.askedAt = performance.now()
+    const { id, known } = this.perhaps, to = this.saidTo
+    aside.timer = setTimeout(() => this.settles(aside, aside.isBefore === true || isMiddle(known)), ASIDE_MS).unref()
+    this.desk.tell({ aside: { id, n: aside.n, text: wordsOf(text).slice(aside.from, aside.to).join(' '), ...(aside.isBefore && { isBefore: true as const }), ...(to !== undefined && { to }) } })
+  }
+
+  private settles(aside: Aside, isTheirs: boolean): void {
+    if (aside.isTheirs !== undefined || !this.asides.includes(aside)) return
+    clearTimeout(aside.timer)
+    aside.isTheirs = isTheirs
+    if (this.port.talking() !== 'chief' || this.isOverBy) return
+    if (isTheirs && aside.isBefore) {
+      // It is in front of what Chief was told, and they are waited for no longer by that.
+      if (this.drops()) this.desk.tell({ speaking: true })
+    } else if (isTheirs) {
+      this.heardAt = aside.at
+      this.wordAt = aside.at
+      this.wentOn(aside.listenedMs, true)
+    }
+    // Over by now, or the next of them is asked for.
+    this.waits()
+    this.listened()
+  }
+
+  /** What of [text], all the words of this recording, is theirs: without what others in the room said. What is not known by its end ([isOver]) goes where they were in the middle of something. */
+  theirs(isOver = false): (text: string) => string {
+    const others = this.asides.filter(({ isTheirs }) => !isTheirs), { counted } = this
+    if (!others.length) return (text) => text
+    const isOut = isOver && this.perhaps && isMiddle(this.perhaps.known) ? others.filter(({ isTheirs }) => isTheirs === false) : others.filter(({ isTheirs, isBefore }) => !(isOver && isBefore && isTheirs === undefined))
+    // What came with the last of them, too late for a look.
+    const isRest = isOver && others.at(-1)!.to === counted && !others.at(-1)!.isBefore && isOut.length > 0
+    return (text) => wordsOf(text).filter((_, at) => !(isRest && at >= counted) && !isOut.some(({ from, to }) => at >= from && at < to)).join(' ')
   }
 
   /** No word came for a second, as far as the recognizer has listened. A breath can take most of a second, and then their voice is there before its first word
@@ -829,57 +938,96 @@ export class ChiefPro {
     return ms >= WORDLESS_MS + 1_000 + more || (!back && ms >= WORDLESS_MS && !this.port.speaks(this.wordAtMs))
   }
 
-  /** They have stopped, or no word of theirs comes any more. It is over once that has lasted for as long as they are given, by how likely it is that they were through;
-   *  until then the Pro, which would end it by itself, is told to go on listening. Asked again at all that changes it. */
+  /** When they had stopped, as far as that is known. */
+  private get stopped(): number { return this.paused === undefined ? this.wordAt : Math.max(this.heardAt - WORD_MS, this.paused - PAUSE_MS) }
+
+  /** Until when they are waited for whose last sound was at [since]. */
+  private until(since: number): number {
+    const { perhaps } = this, { chance, ready, plain } = perhaps?.known ?? {}, isOnLight = this.saidTo === undefined
+    if (chance === undefined) return Math.max(since + (isOnLight ? LIGHT : LINE).unread, perhaps ? perhaps.at + READ_MS : 0)
+    if (chance >= EVEN) {
+      const breath = Math.min(BREATH.most, BREATH.ms * Math.max(0, wordsOf(perhaps!.text).length - BREATH.from))
+      return since + (!isOnLight ? LINE.least + breath : plain ? PLAIN_MS : ready ? LIGHT.least + breath : Math.max(LIGHT.most, LIGHT.least + breath))
+    }
+    const next = READ_AT_MS.find((ms) => ms > perhaps!.silentMs!)
+    return Math.min(since + MOST_MS, next === undefined ? Infinity : perhaps!.since + next + READ_LATE_MS)
+  }
+
+  /** They have stopped, or no word of theirs comes any more, and it is over once they were waited for. Until then the Pro, which would end it by itself, is told to go on
+   *  listening. Asked again at all that changes it. */
   private waits(): void {
     clearTimeout(this.waiting)
-    if (this.port.talking() !== 'chief' || !this.talk || this.saidTo !== undefined || !this.madeOut || this.isShut || this.isOverBy) return
-    const { paused, perhaps } = this, now = performance.now(), more = (1 - (perhaps?.chance ?? NO_IDEA)) * GOES_ON_MS, words = this.port.words()
+    if (this.port.talking() !== 'chief' || !this.talk || this.saidTo !== this.line || !this.madeOut || this.isShut || this.isOverBy) return
+    const { paused } = this, now = performance.now(), words = this.port.words()
     // In a room that is never quiet to its ear a pause is the others', and only their last word tells.
-    const byWords = (paused === undefined || this.desk.loud.has(this.port.mac)) && words !== undefined && this.isWordless(words, more)
-    const since = byWords ? this.wordAt : paused === undefined ? Infinity : Math.max(this.heardAt - WORD_MS, paused - PAUSE_MS)
-    const over = Math.max(since + THROUGH_MS + more, perhaps && perhaps.chance === undefined ? perhaps.at + READ_MS : 0)
-    // It ends by itself where they are given no more than the least, and nothing has held it.
-    const isTold = byWords || more > 0 || this.heldAt !== undefined
+    const byWords = (paused === undefined || this.desk.loud.has(this.port.mac)) && words !== undefined && this.isWordless(words, isMiddle(this.perhaps?.known ?? {}) ? this.until(this.wordAt) - this.wordAt - PLAIN_MS : 0)
+    const due = byWords ? this.until(this.wordAt) : paused === undefined ? Infinity : this.until(this.stopped)
+    // What was asked before then may have been theirs.
+    const asked = this.asides.find(({ askedAt, isTheirs }) => askedAt !== undefined && isTheirs === undefined && askedAt < due)
+    const over = asked ? Math.max(due, asked.askedAt! + ASIDE_MS) : due
     if (now >= over) {
-      this.isOverBy = byWords ? 'words' : 'ear'
       if (byWords && paused === undefined) this.desk.loud.add(this.port.mac)
-      if (isTold) void this.port.send({ t: 'chief.heard', over: true })
-      return
+      return this.ends(byWords ? 'words' : 'ear')
     }
     const every = paused === undefined ? HEARS_HOLD_MS : HOLD_MS
     let last = this.heldAt ?? Math.max(this.heardAt, paused ?? 0)
-    if (isTold && now >= last + every) {
+    if (now >= last + every && !this.isFarther) {
       this.heldAt = last = now
       void this.port.send({ t: 'chief.heard', hold: true })
     }
-    const next = isTold ? Math.min(over, last + every) : over
-    if (next < Infinity) this.waiting = setTimeout(() => this.waits(), next - now).unref()
+    this.waiting = setTimeout(() => this.waits(), Math.min(over, last + every) - now).unref()
   }
 
-  /** How likely it is that they were through with what `perhaps` [id] told. */
-  through(id: string, chance: number): void {
-    if (this.perhaps?.id !== id) return
-    Object.assign(this.perhaps, { chance, readMs: performance.now() - this.perhaps.at })
+  private ends(by: 'ear' | 'words'): void {
+    clearTimeout(this.waiting)
+    this.isOverBy = by
+    void this.port.send({ t: 'chief.heard', over: true })
+  }
+
+  /** What Chief knows of what `perhaps` [id] told. */
+  through(id: string, { room, aside, ...read }: ChiefRead): void {
+    const { perhaps } = this, asked = aside && this.asides.find(({ n }) => n === aside.n)
+    if (asked) this.settles(asked, aside.isTheirs)
+    if (perhaps?.id !== id) return
+    Object.assign(perhaps.known, read)
+    if (read.chance !== undefined) {
+      const silentMs = performance.now() - perhaps.since
+      perhaps.reads++
+      perhaps.silentMs = READ_AT_MS.findLast((ms) => ms <= silentMs) ?? READ_AT_MS[0]!
+    }
+    // Their time is over, and it was not they who spoke.
+    if (room && this.port.talking() === 'chief' && !this.isShut && !this.isOverBy) return this.ends('words')
     this.waits()
   }
 
   /** What came of a pause, and how long it was since their last word, for whoever sets those times. */
   private waited(how: 'went on' | 'over' | 'they tapped'): void {
     if (!this.perhaps) return
-    const { since, chance, readMs } = this.perhaps
-    this.port.log(`chief: paused · through=${chance?.toFixed(2) ?? '-'} read=${readMs === undefined ? '-' : `${Math.round(readMs)}ms`} · ${how} after ${Math.round((this.back?.at ?? performance.now()) - since)}ms`)
+    const { since, known: { chance, ready }, reads, silentMs } = this.perhaps
+    this.port.log(`chief: paused · through=${chance?.toFixed(2) ?? '-'} read=${reads} silent=${silentMs === undefined ? '-' : `${silentMs / 1_000}s`} ready=${ready ? 'yes' : '-'} · ${how} after ${Math.round((this.back?.at ?? performance.now()) - since)}ms`)
   }
 
-  /** Chief thinks about it as it stands. What is said to an agent goes to it once it is over, whole. */
+  /** Chief thinks about it as it stands. What is said to an agent goes to it once it is over, whole: whether it is, and whose words those are, is read now. */
   private guess({ text, unsure }: { text: string; unsure: string[] }): void {
-    if (this.saidTo !== undefined) return
+    // Of a line that is over on this side alone the recording may still run.
+    if (this.saidTo !== this.line) return
     if (this.perhaps) {
       this.perhaps.unsure = unsure
       return
     }
-    const id = randomUUID(), loud = this.port.loud(), since = this.paused === undefined ? this.wordAt : Math.max(this.heardAt - WORD_MS, this.paused - PAUSE_MS)
-    if (this.desk.tell({ perhaps: { id, text, ...doubts(unsure), ...loudness(loud) } })) this.perhaps = { id, text, isFinal: false, unsure, loud, since, at: performance.now() }
+    const id = randomUUID(), loud = this.port.loud(), since = this.stopped, at = performance.now()
+    if (this.desk.tell({ perhaps: { id, text, silentMs: Math.round(at - since), ...((this.isLate || this.isFarther) && { late: true as const }), ...doubts(unsure), ...loudness(loud), ...(this.saidTo !== undefined && { to: this.saidTo }) } })) {
+      this.perhaps = { id, text, isFinal: false, unsure, loud, since, at, known: {}, reads: 0 }
+      // Their own low voice is not somebody else's: where Chief does not say that it was (`room`), it is theirs, and the Pro hears of it.
+      clearTimeout(this.softly)
+      if (this.isFarther) this.softly = setTimeout(() => {
+        if (this.perhaps?.id !== id || this.isOverBy || !this.isFarther || this.port.talking() !== 'chief') return
+        this.isSoft = true
+        // A word, and no hold: behind one alone the Pro takes a hold, and the end of it.
+        void this.port.send({ t: 'chief.heard' })
+        this.waits()
+      }, ASIDE_MS).unref()
+    }
   }
 
   /** It was not all. */
@@ -895,7 +1043,7 @@ export class ChiefPro {
     this.paused = undefined
     if (!this.perhaps?.isFinal) return undefined
     const { text, unsure, loud } = this.perhaps
-    this.heard(text, 0, undefined, unsure, false, loud)
+    this.heard(text, 0, undefined, unsure, false, loud, this.current, this.saidTo)
     return text
   }
 
@@ -939,15 +1087,13 @@ export class ChiefPro {
    *  [tooMany]: the recording was rejected by the speech rate check, so Chief may ask again without seeing the words. */
   heard(text: string, ms?: number, known?: string, unsure: string[] = [], isLate = false, loud?: number, of: object | null = this.current, to?: string, tooMany = false): void {
     if (!tooMany && known !== undefined && isSame(text, known)) return
-    // They are on another line by now, or on none: these go where they were said to, and change nothing here.
-    if (to !== undefined && (this.talk ?? null) !== of) {
-      if (text) this.desk.tell({ heard: { id: randomUUID(), text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...loudness(loud), to } })
-      if (this.port.talking() === 'chief') return
-      // Words end it by themselves.
-      if (text) this.speaking = false
-      else this.speaks(false)
-      return
+    // The agent has what was told as it ended, and nothing takes that back: only what was made out behind it goes there too.
+    const isTail = to !== undefined && known !== undefined && !tooMany
+    if (isTail) {
+      text = behind(text, known)
+      if (!text) return
     }
+    if (to !== undefined) return this.heardOn(to, text, of, isTail, { ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...loudness(loud) })
     // That nothing was made out in the talk before says nothing to this one: it had brought what waits over their first words.
     if (!text && this.isPast(of)) {
       if (!this.talk!.hasRecorded) this.speaks(false)
@@ -967,10 +1113,10 @@ export class ChiefPro {
     else this.speaks(false)
     if (!isBeside) this.listens = 0
     const note = isAll ? perhaps.id : randomUUID()
-    const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...(text && loudness(loud)), ...(to !== undefined && { to }), ...(tooMany && { tooMany: true as const }) } })
+    const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...(text && loudness(loud)), ...(tooMany && { tooMany: true as const }) } })
     // Made out after their talk was over: Chief has them, and no talk begins with them that the Pro knows nothing of.
     if (text && !this.talk && of) return
-    if (text) this.goes('they', to).turns++
+    if (text) this.goes('they').turns++
     // What the light thinks about already goes on: what waits, or words before this.
     if (isBeside || (!text && this.thinking) || (!text && !tooMany && this.leads())) return
     // Its microphone is open again already: these are answered as long as nobody says more.
@@ -986,6 +1132,35 @@ export class ChiefPro {
     }
     this.think(note)
     if ((!text && !tooMany) || !told || this.desk.outSince !== undefined) this.end()
+  }
+
+  /** What they said on the line of [to], in the talk [of]: it goes there whatever they are on by now, and changes nothing of that. [isTail]: words behind those that it
+   *  has of the same recording. */
+  private heardOn(to: string, text: string, of: object | null, isTail: boolean, how: { ms?: number; unsure?: string[]; loud?: number }): void {
+    const { asked, talk } = this, isOn = talk !== undefined && talk === of
+    if (text) {
+      const id = asked && isSame(text, asked.text) ? asked.id : randomUUID()
+      // Words end it by themselves.
+      this.speaking = false
+      this.desk.tell({ heard: { id, text, ...how, to } })
+      if (isOn) {
+        // The Pro counts one end for each recording, and this one has its own: a second would be taken for that of the next.
+        if (!isTail) talk.owed.push({ id, saidAt: this.saidAt, loud: this.saidLoud })
+        talk.turns++
+      }
+    } else if (isOn) {
+      talk.owed.push({ renews: false })
+      this.pays()
+    }
+    // The next recording is under way.
+    this.speaks(this.port.talking() === 'chief')
+  }
+
+  /** Each turn of a line is told to the Pro as Chief knows whose it was, in the order they were said: theirs begins the twenty seconds anew, and
+   *  the room's took its share of them as silence does. */
+  private pays(): void {
+    const { talk } = this
+    while (talk?.owed[0]?.renews !== undefined) void this.port.send({ t: 'chief.end', to: talk.to, ...(talk.owed.shift()!.renews && { renews: true }) })
   }
 
   /** A `chief.*` frame of the Pro's. Anything not as chief.md has it does nothing. */
@@ -1028,6 +1203,11 @@ export class ChiefPro {
         }
         if (!isDecision(decision)) return
         this.goes('they').about = decision
+        this.cover()
+        if (this.desk.rows.some(row => row.id === decision && row.cover)) {
+          this.reveal = { id: decision, timer: setTimeout(() => this.cover(), 60_000) }
+          void this.list()
+        }
         this.desk.deps.soon()
         this.cut()
         this.think()
@@ -1054,8 +1234,7 @@ export class ChiefPro {
       case 'over':
         // That of the clip before it, which the Pro may tell a moment after the hold: once a word on a touch was heard, it is no clip any more.
         if (by === 'end' && this.clip?.own?.isAside) return
-        // On LIVE it follows each turn, and the agent's next clip may be on its way by then: the Pro has nothing of that one yet, and takes it.
-        this.over(by === 'tap' || by === 'end' ? by : 'silence', this.clip?.to !== undefined && !this.clip.sounds)
+        this.over(by === 'tap' || by === 'end' ? by : 'silence')
         return
       case 'seen':
         this.desk.tell({ seen: true })
@@ -1063,8 +1242,8 @@ export class ChiefPro {
       case 'last':
         this.isShut = true
         this.isByItself = by !== 'tap'
-        // With that they have sent what they were saying.
-        if (by === 'tap') this.desk.tell({ touch: 'shut' })
+        // With that they have sent what they were saying to him. A line is over with it, and that is told.
+        if (by === 'tap' && this.line === undefined) this.desk.tell({ touch: 'shut' })
         return
       case 'pause':
         this.paused = performance.now()
@@ -1119,7 +1298,9 @@ export class ChiefPro {
     this.lightThinks = true
     this.thinking = { note, timer: setTimeout(() => {
       this.port.log(`chief: no answer in ${ms / 1_000}s`)
-      if (ms < THINK_MS) this.end()
+      // The key of an agent that says nothing is at rest again.
+      if (this.line !== undefined) this.leaves('silence')
+      else if (ms < THINK_MS) this.end()
       else this.settle()
     }, ms).unref() }
   }
@@ -1134,11 +1315,25 @@ export class ChiefPro {
   /** Nothing is said to it, and the microphone opens again. [renews]: it was for Chief, and their time begins anew. [answers]: what is ended;
    *  a word that was made out late is answered with nothing while the light thinks about what they said after it. */
   end(renews = false, answers?: string): void {
+    const turn = this.talk?.owed.find(({ id }) => id !== undefined && id === answers)
+    if (turn && turn.renews === undefined) {
+      turn.renews = renews
+      if (renews) {
+        this.here()
+        this.talk!.freshAt = Math.max(this.talk!.freshAt, turn.saidAt ?? 0)
+        this.talk!.loud = turn.loud ?? this.talk!.loud
+      }
+      return this.pays()
+    }
     if (!this.thinking || (answers !== undefined && answers !== this.thinking.note)) return
     this.settle()
     this.listens = performance.now() + LISTEN_MS
-    // On an agent's line no microphone opens with it: only a press does that.
-    void this.port.send({ t: 'chief.end', ...(renews && this.line === undefined && { renews }) })
+    const { line: to } = this
+    if (renews && this.talk) {
+      this.talk.freshAt = Math.max(this.talk.freshAt, this.saidAt)
+      this.talk.loud = this.saidLoud ?? this.talk.loud
+    }
+    void this.port.send({ t: 'chief.end', ...(to !== undefined && { to }), ...(renews && { renews }) })
   }
 
   // ── the clip ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1182,8 +1377,7 @@ export class ChiefPro {
   add({ text, ends, more }: ChiefClip): boolean {
     const { clip } = this
     if (!clip || clip.isWhole) return false
-    // An agent's is one turn of its line.
-    clip.ends = ends === true || clip.to !== undefined
+    clip.ends = ends === true
     clip.isWhole = !more
     clip.add(text, !more)
     return true
@@ -1193,12 +1387,12 @@ export class ChiefPro {
     if (this.asleep || this.clip || (this.isUpdating && !this.talk)) return false
     // What its agent says is for its line, and what Chief says for none.
     if (this.talk && !own && this.talk.to !== to) return false
+    // Its agent speaks whenever they say nothing. Into their words the Pro takes none, and then it is said right behind those.
+    if (to !== undefined) return this.talk !== undefined
     if (answers !== undefined) return answers === this.thinking?.note || (answers === this.late && this.talks && !this.madeOut)
     // Words of its own while the person waits for an answer to theirs would come out of nowhere: only a touch asks for any.
     if (this.thinking) return this.thinking.note === undefined
     const talking = this.port.talking()
-    // On LIVE the microphone is theirs from a press to the next, and what they said is made out behind that. They lead there: that Chief is quiet is nothing to an agent.
-    if (to !== undefined) return !talking && !this.lightThinks
     // In a talk it goes on before the person has begun: the Pro knows whether they have, and refuses it then. While they record
     // a note to an agent it takes it, for after the note. It begins none while quiet.
     return this.talk ? talking !== 'chief' || performance.now() < this.listens : (!this.desk.deps.quiet.isQuiet() || own?.isAside === true) && !talking
@@ -1295,8 +1489,16 @@ export class ChiefPro {
       over ??= what
       wake()
     }
+    /** The recording in which it was offered. */
+    let within = 0
     clip.acked = (at) => {
       if (at === -1) {
+        // They are saying something on that line. The next recording, where it has begun meanwhile, has nothing in it yet.
+        if (clip.to !== undefined && !held) {
+          clip.waits = this.recording === within || undefined
+          ends = undefined
+          return wake()
+        }
         // A voice is in the microphone, and it may be the room's: this is said once it is known to be. Or that recording is just over, and
         // the light thinks by now: to say it then as an answer would be one to words that nobody has read yet.
         const isRecording = this.port.talking() === 'chief'
@@ -1325,6 +1527,7 @@ export class ChiefPro {
     }
     clip.played = (ok) => {
       end(ok ? 'played' : 'not played')
+      if (this.talk) this.talk.freshAt = performance.now()
       if (ok) this.listens = clip.ends ? 0 : performance.now() + LISTEN_MS
       clip.told(ok && speech.isWhole)
     }
@@ -1354,6 +1557,7 @@ export class ChiefPro {
           answer = this.lightThinks
         }
         ends = clip.ends
+        within = this.recording
         if (!await this.port.send({ t: 'chief.say', id, answer, ...(about !== undefined && { about }), ...(clip.to !== undefined && { to: clip.to }), ends })) return 'not sent'
       }
       // Listening before it is written: the word on it can come before the write's own end.
@@ -1401,10 +1605,20 @@ function cutToRow(text: string, most = ROW_BYTES): string {
   return `${cut.replace(/\s+\S*$/, '')}…`
 }
 
+const wordsOf = (text: string): string[] => text.split(/\s+/).filter(Boolean)
+const isMiddle = ({ chance }: ChiefRead): boolean => chance === undefined || chance < EVEN
+
 /** The same words: how a transcriber writes them may change as it hears the rest. */
 function isSame(a: string, b: string): boolean {
   const plain = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()
   return plain(a) === plain(b)
+}
+
+/** The words of [text] behind [known], '' where it does not begin with those. */
+function behind(text: string, known: string): string {
+  const words = text.trim().split(/\s+/)
+  for (let n = 1; n < words.length; n++) if (isSame(words.slice(0, n).join(' '), known)) return words.slice(n).join(' ')
+  return ''
 }
 
 /** `u32 id, u32 offset, u32 total`, 0 while that is not known, then the sound from [offset]. */

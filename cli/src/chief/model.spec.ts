@@ -175,6 +175,17 @@ describe('a mind of the person\'s own', () => {
     expect(await ((await modelAccess(log, moving))!.minds!.talk as { key(): Promise<string> }).key()).toBe('New_2')
   })
 
+  // Hearing and speaking go through our server on the sign-in whatever they chose; only a tester's key file goes straight to the relay.
+  it('with no key file leaves the voice on our server on the sign-in, and nothing of the model asks the relay', async () => {
+    const access = (await modelAccess(log, theirs()))!
+    expect([access.baseUrl, access.minds?.talk?.baseUrl, access.minds?.think?.baseUrl, access.minds?.ideas]).toEqual([`${backend.url}/api/chief`, THEIRS, THEIRS, undefined])
+    backend.reply = (res, asked) => { if (asked.path === '/api/chief/speech') res.writeHead(200, { 'content-type': 'audio/pcm' }).end(Buffer.alloc(320)); else withChief(res, asked) }
+    const voice = (await voiceAccess(log, async () => 'access-1'))!
+    for await (const _ of voice.speak('Hello.', AbortSignal.timeout(5_000))) { /* each piece */ }
+    expect(backend.asked.at(-1)).toMatchObject({ path: '/api/chief/speech', headers: { authorization: 'Bearer access-1' } })
+    expect(relay.asked).toEqual([])
+  })
+
   // Hearing and the voice go through our server on their sign-in, or a tester's relay, whatever model they chose.
   it('leaves the voice as it was: their address and key are never asked for it', async () => {
     keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))

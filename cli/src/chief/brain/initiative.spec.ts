@@ -34,11 +34,11 @@ const say = async (text: string): Promise<string> => {
   return devices.clips.length > from ? last() : ''
 }
 const of = (name: string): ChiefAgent => agents.find((one) => one.name === name)!
-const idea = (more: Partial<Decision> = {}): Decision => decisions.add({
+const idea = (more: Partial<Decision> = {}): Decision => decisions.add({ isPrivate: false,
   kind: 'idea', order: ORDER, agent: of('Timer').id, message: 0, question: 'Shall Timer make the reminders faster?', options: ['Yes, do it', 'No, leave it'], facts: ['Up to twenty seconds'], spoken: SPOKEN, pick: 0, yes: 0, no: 1,
   why: 'Nobody waits that long for a reminder.', because: 'It is your lamp, and your time.', about: 'The lamp says a reminder once the kettle is done. It comes late.', topic: 'Reminders', brought: 'idea', ...more,
 })
-const asks = (name: string, topic: string, question: string): Decision => decisions.add({
+const asks = (name: string, topic: string, question: string): Decision => decisions.add({ isPrivate: false,
   kind: 'design', agent: of(name).id, message: reader.write(of(name), 'agent', question).n, question, options: ['Yes, do it', 'No, leave it'], facts: [], spoken: question, pick: 0, yes: 0, no: 1, why: 'x', topic,
 })
 /** What went out, to whom. */

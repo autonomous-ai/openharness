@@ -3,9 +3,10 @@
 
     python3 scripts/gen_live_art.py [--check]
 
-The keys and their plate are assets/live/*.png, path-traced by jony on 2026-12-30: 5, 6 and 5 bits a colour with the
+The keys and their plate are assets/live/*.png, path-traced on 2026-12-30: 5, 6 and 5 bits a colour with the
 grain that pod_key.c puts on what it mixes, so they must stay as they are. The figures are cut from the firmware's own
-pets by scripts/live_figures.c: a change of a pet changes them too. All of it is one DEFLATE stream (pod_inflate).
+pets by scripts/live_figures.c: a change of a pet changes them too. An engine without a pet has its logo
+(.github/assets/engines), all of them on one and the same rounded square. All of it is one DEFLATE stream (pod_inflate).
 --check writes nothing and fails where the committed files are stale. The figures are cut with this computer's own
 rounding, so a colour of theirs may be off by one of 255 there, and what they hide by one of 127.
 """
@@ -17,7 +18,7 @@ import tempfile
 import zlib
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 root = Path(__file__).resolve().parents[1]
 OUT = root / 'main/pod/live_art'
@@ -69,6 +70,76 @@ def figures():
     return [(*key, *value) for key, value in sets.items()]
 
 
+SIDE, ROUND, FEET = 72, 18, 10    # of a mark's square, its corners, and how far under the middle of the face it stands
+GROUND = (42, 44, 50)             # of that square. What is black in a logo is this: on black glass it would not be seen
+# Engines without a pet, and how much of the square their logo takes. No square is a bright one: that would call as a green key does.
+MARKS = {'agy': .66, 'amp': 1, 'commandcode': 1, 'copilot': 1, 'cursor': .64, 'devin': 1, 'grok': 1, 'hermes': 1, 'kilo': .84, 'opencode': .62, 'pi': 1, '': 1}
+INVERTED = {'devin': (245, 245, 245), 'kilo': (248, 246, 118)}   # black on a bright square: the black of it is the mark, in this colour
+
+
+def logo(engine):
+    """(side, rows of (r, g, b, a)): the engine's logo without the ground it brings along, cut square around what is on it."""
+    im = Image.open(root.parents[2] / f'.github/assets/engines/{engine}.png').convert('RGBA')
+    box = im.getchannel('A').getbbox()
+    if engine == 'kilo':          # nor its black frame
+        bright = [x for x in range(im.width) if im.getpixel((x, im.height // 2))[0] > 200]
+        box = (bright[0], bright[0], bright[-1] + 1, bright[-1] + 1)
+    if engine in INVERTED:
+        black = im.convert('L').point(lambda v: max(225 - v, 0) * 255 // 225)
+        im = Image.merge('RGBA', [Image.new('L', im.size, c) for c in INVERTED[engine]] + [black])
+    if engine == 'hermes':        # the white around her, and its edge
+        box = (box[0] + 8, box[1] + 8, box[2] - 8, box[3] - 8)
+        im.paste(im.crop(box), box)
+        for x, y in ((x, y) for x in range(box[0], box[2], 4) for y in (box[1], box[3] - 1)):
+            if min(im.getpixel((x, y))) > 200:
+                ImageDraw.floodfill(im, (x, y), (0, 0, 0, 0), thresh=300)
+    side = max(box[2] - box[0], box[3] - box[1])
+    out = Image.new('RGBA', (side, side), (0, 0, 0, 0))
+    out.paste(im.crop(box), ((side - box[2] + box[0]) // 2, (side - box[3] + box[1]) // 2))
+    px = out.tobytes()
+    return side, [tuple(px[i:i + 4]) for i in range(0, len(px), 4)]
+
+
+def prompt(u, v):
+    """Whether (u, v) of a square of 1 is on the mark of an engine that nobody knows, >_."""
+    for x0, y0, x1, y1 in ((.27, .33, .45, .5), (.45, .5, .27, .67), (.52, .68, .73, .68)):
+        t = min(max(((u - x0) * (x1 - x0) + (v - y0) * (y1 - y0)) / ((x1 - x0) ** 2 + (y1 - y0) ** 2), 0), 1)
+        if (u - x0 - t * (x1 - x0)) ** 2 + (v - y0 - t * (y1 - y0)) ** 2 < .035 ** 2:
+            return True
+    return False
+
+
+def marks():
+    """As figures() says them: one picture each, the mean of what each of its points covers, as light. It nods as its agent works."""
+    steps, out = 6, []
+    places = [(i + .5) / (SIDE * steps) for i in range(SIDE * steps)]
+    corner = [max(abs(u - .5) * SIDE - SIDE / 2 + ROUND, 0) for u in places]
+    light = [lin(i / 255) for i in range(256)]
+    for engine, much in MARKS.items():
+        side, art = logo(engine) if engine else (0, None)
+        at = [int(((u - .5) / much + .5) * side) if abs(u - .5) < much / 2 else -1 for u in places]
+        sums = [[0, 0, 0, 0] for _ in range(SIDE * SIDE)]
+        for j, v in enumerate(places):
+            for i, u in enumerate(places):
+                if corner[i] ** 2 + corner[j] ** 2 >= ROUND ** 2:
+                    continue
+                c = GROUND
+                if not engine:
+                    c = (170, 176, 186) if .2 < u < .8 and .25 < v < .75 and prompt(u, v) else c
+                elif at[i] >= 0 and at[j] >= 0:
+                    r, g, b, k = art[at[j] * side + at[i]]
+                    c = tuple((max(p, q) * k + q * (255 - k)) // 255 for p, q in zip((r, g, b), GROUND))
+                into = sums[j // steps * SIDE + i // steps]
+                for n in range(3):
+                    into[n] += light[c[n]]
+                into[3] += 1
+        n = steps * steps
+        points = b''.join(bytes((*(round(255 * srgb(.9 * c / n)) for c in s[:3]), round(127 * s[3] / n) * 2)) for s in sums)
+        picture = (-SIDE // 2, FEET - SIDE, SIDE, SIDE, points)
+        out += [(engine, 0, 0, True, [0], [picture]), (engine, 1, 1000, True, [0], [picture])]
+    return out
+
+
 def table(kind, name, values, wide=16):
     rows = [','.join(map(str, values[i:i + wide])) for i in range(0, len(values), wide)]
     return f'const {kind} {name} = {{\n' + ',\n'.join(rows) + '};\n'
@@ -82,8 +153,12 @@ def generate():
         assert tile == (222, 200)
         art += px
     pictures, rows, loops, words = [], [], [], bytearray()
-    for engine, works, step_ms, nods, steps, kept in figures():
+    for engine, works, step_ms, nods, steps, kept in figures() + marks():
         first = len(pictures)
+        if works and engine in MARKS:     # at rest and at work it is one
+            rows.append(f'    {{"{engine}",{rests},{rests},{len(steps)},{step_ms},true,{len(loops)}}},\n')
+            loops += steps
+            continue
         for x, y, fw, fh, points in kept:
             pictures.append(f'{{{x},{y},{fw},{fh},{len(words) // 4}}}')
             words += points

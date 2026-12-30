@@ -1,16 +1,26 @@
 /** Chief's neighbours for the specs: agents in memory, and a Pro that keeps what it was given. */
+import type { Chances } from '../pause.js'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { searchIn, type Found, type SearchOptions } from '../../listen/search.js'
 import type { PageMarks } from '../../shared/book.js'
 import type { About, ChiefAccount, ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, ChiefRow, Devices, Mode, Reader } from '../../types.js'
+import { openDecisions, type Decisions } from '../decisions.js'
 import type { Delivery } from '../deliver.js'
 import { plain } from '../heard.js'
 import { sectionsOf } from '../page.js'
 import type { Session } from '../session.js'
 import type { Talk } from '../talk.js'
 import type { Answering } from '../talk/talking.js'
+
+/** Ordinary work: nothing of it private, unless a test marks it so. */
+export async function ordinaryDesk(options: Parameters<typeof openDecisions>[0]): Promise<Decisions> {
+  const decisions = await openDecisions(options)
+  const { add } = decisions
+  decisions.add = decision => add({ isPrivate: false, ...decision })
+  return decisions
+}
 
 /** Chief's folder on one computer: what is opened there is `d1-aaa`, `d2-aaa` and on. */
 export const folder = (letters = 'aaaaaaaa'): string => {
@@ -26,7 +36,7 @@ export function told(heard: string, agents: ReadonlyArray<Pick<ChiefAgent, 'name
   const first = /^(?:ok|okay|sure|go ahead|al(?:l )?right|fine|exactly|so|well|and|please|hey|chief|được|rồi)$/iu.test(before) ? '' : before || (/,? and (yes|no)[.!]?$/iu.exec(all)?.[1] ?? '')
   const words = all.split(/(?<=[.!?]) |,? and (?=(?:tell|ask|is|are|did|what|how|yes|no)(?: |[.!]?$))/u)[0]!, rest = words.replace(/^\S+ (?:the )?/iu, '')
   const called = agents.flatMap(({ name }) => name.split(' ').map((_, i, parts) => ({ name, who: parts.slice(i).join(' ') })).filter(({ who }) => who === name || who.includes(' ')))
-  const at = (text: string): (typeof called)[number] | undefined => called.filter(({ who }) => new RegExp(`^${who}[ ,]`, 'iu').test(text)).sort((a, b) => b.who.length - a.who.length)[0]
+  const at = (text: string): (typeof called)[number] | undefined => called.filter(({ who }) => new RegExp(`^${who}[ ,:]`, 'iu').test(text)).sort((a, b) => b.who.length - a.who.length)[0]
   const whom: typeof called = []
   let left = rest
   // "Site, Docs and Shop".
@@ -35,7 +45,7 @@ export function told(heard: string, agents: ReadonlyArray<Pick<ChiefAgent, 'name
     left = left.replace(next, '').slice(one.who.length).trim()
     whom.push(one)
   }
-  const own = whom.length && !/^(?:as well|too)[.!]?$/iu.test(left) && left.replace(/^(?:(?:one|agent) )?(?:(?:to|that|là) )?/iu, '')
+  const own = whom.length && !/^(?:as well|too)[.!]?$/iu.test(left) && left.replace(/^(?:: |(?:one|agent) )?(?:(?:to|that|là) )?/iu, '')
   return own ? { first, agents: whom.map(({ name }) => name), who: whom.map(({ who }) => who).join(' and '), message: `${own[0]!.toUpperCase()}${own.slice(1).replace(/[.!?…]*$/u, '')}${/^(?:how|what|when|who|where)(?= )/iu.test(own) ? '?' : '.'}`, words } : undefined
 }
 /** Talk's model does what it is there for with such an order, and with an answer before it, and [ask] all else. For specs in which an order is only how they got where they
@@ -48,6 +58,9 @@ export const obeys = (talk: () => Pick<Talk, 'turn'>, delivery: Pick<Delivery, '
   if (its?.first && asked) await delivery.decide(turn, { decision: asked.id, option, words: its.first, clear: true })
   return its && (await delivery.tell(turn, its)).ok && !turn.left ? { text: '<say></say>', tokens: 1, run: { out: '<say></say>', ms: 1 } } : await ask(text, options)
 }
+
+/** Talk's model, asked at a pause whether they are through (through.ts): [halves] are half sentences, and all else is whole. */
+export const readsHalf = (halves: ReadonlySet<string>) => async ({ said }: { said: string }): Promise<Chances> => ({ through: halves.has(said) ? 0.04 : 0.96, telling: 0 })
 
 export class FakeReader implements Reader {
   readonly list = new Map<string, ChiefAgent>()
@@ -173,6 +186,14 @@ export class FakeDevices implements Devices {
   /** How likely it was that they were through, by the pause it was read of. */
   readonly read: Array<[id: string, chance: number]> = []
   async through(id: string, chance: number): Promise<void> { this.read.push([id, chance]); this.wake() }
+  /** The pauses it had an answer to, and whether that was a plain one; and those whose words were the room's. */
+  readonly readies: Array<[id: string, isPlain: boolean]> = []
+  async ready(id: string, isPlain?: true): Promise<void> { this.readies.push([id, isPlain === true]); this.wake() }
+  readonly rooms: string[] = []
+  /** Whether what was softer in a pause was theirs, by its number. */
+  readonly asides: Array<[id: string, n: number, isTheirs: boolean]> = []
+  async aside(id: string, n: number, isTheirs: boolean): Promise<void> { this.asides.push([id, n, isTheirs]); this.wake() }
+  async room(id: string): Promise<void> { this.rooms.push(id); this.wake() }
   /** The note that each silence ended. */
   ended: Array<string | undefined> = []
   async end(renews?: true, answers?: string): Promise<void> { this.ends++; this.ended.push(answers); if (!renews) this.missed++; this.wake() }
@@ -212,6 +233,11 @@ export class FakeDevices implements Devices {
   }
   private wake(): void { for (const done of this.waiting.splice(0)) done() }
 }
+
+/** What the model wrote, an offer in it (`<offer to="Shop">…</offer>`) with the code that this talk gave it at the end of [asked]. */
+export const coded = (wrote: string, asked: string): string => wrote.replace('<offer to=', `<offer code="${/its code is (\w+)/.exec(asked)?.[1] ?? ''}" to=`)
+/** [text] as it is to be heard, and what it offers behind it. */
+export const written = (text: string, asked: string): string => { const at = text.indexOf('<offer '), end = at < 0 ? text.length : at; return coded(`<say>${text.slice(0, end)}</say>${text.slice(end)}`, asked) }
 
 /** Marks of a page that took in all [reader] has, each project on it of no agent: where nothing is newer than the page (fresh.ts). */
 export const takenIn = (reader: Reader, page: string): PageMarks =>

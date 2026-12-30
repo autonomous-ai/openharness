@@ -19,6 +19,11 @@ bool pro_rec_init(void);
 // the recorder is unavailable, a previous utterance is still being finalised or `reply_id` is past 15 B. `reply_id`: the
 // card a Reply answers, sent in this utterance's voice.begin alone; NULL or "" for a plain message. `to`: whose line it is on, likewise.
 bool pro_rec_start(const char *agent_id, const char *lang, const char *upload_id, const char *reply_id, const char *to);
+// On a line of Live they talk on while what they have said is sent: from now on it is another utterance, `upload_id`, for the same agent. The
+// microphone stays open, and no sample is lost between the two or in both of them: this one's voice.end goes after its last sample, and the
+// next one's voice.begin right behind. False: nothing is recorded just now, or the one before has not gone over yet.
+bool pro_rec_next(const char *upload_id);
+bool pro_rec_turns(void);       // ... and the capture task has not come to it: what is heard is still the last one's
 // Finish normally: stop capturing, drain the ring, send voice.end.
 void pro_rec_stop(void);
 // Discard it. quiet=true: the cable is dead, send nothing (otherwise voice.abort goes out).
@@ -36,6 +41,9 @@ bool pro_rec_voice(void);       // a voice was in it, by its hum: what a talk wi
 bool pro_rec_speaking(void);  // sustained mic activity, independent of the meter's decay
 void pro_rec_word(void);      // the computer made out a word in it: from here on `speaking` is that voice, in a loud room too
 unsigned pro_rec_since(void);     // were a word made out now, how many ms ago its voice was heard last; 500 at the most
+unsigned pro_rec_level(void);     // how loud the voice is whose words were made out in it, 0 none
+void pro_rec_person(unsigned level);   // how loud they are by all that is known, 0 not known
+unsigned pro_rec_near(void);      // how many ms ago a voice as near as theirs was heard last; 500 at the most
 unsigned pro_rec_loudness(void);   // 0..100, how far it is over the room: there at once, and gone within a fifth of a second
 uint32_t pro_rec_envelope(void);   // the microphone's envelope, peak to peak of 16-bit PCM: the Max's wave (#5448)
                                    // and its Talk's speech count for the silence rule (#5912)

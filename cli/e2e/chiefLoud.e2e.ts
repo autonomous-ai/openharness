@@ -16,11 +16,15 @@ const OTHERS = ['Did you see the match last night?', 'I will get us some coffee.
 const WANTED: Array<[string, string]> = [
   ['Docs needs the new logo by Friday.', 'docs'], ['The site still has the old price.', 'site'], ['That button on the site is too small.', 'site'], ['It would be good if docs had the numbers too.', 'docs'], ['The front page looks too dark.', 'site'], ['Trang site tối quá.', 'site'],
 ]
+/** Chief is talked to and never used like a device: no sentence of its asks for one of these. */
+const DEVICE = /\b(?:tap|press|swipe|touch|hold|button|screen|key)\b/i
+/** Chief offers to tell [to], in either tongue. */
+const OFFERS = (to: string): RegExp => new RegExp(`(?:tell|Bảo) ${to}(?!\\p{L})`, 'u')
 const UNCLEAR = ['The other thing we had.', 'Like the last time.', 'Some more of that as well.']
 
 describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
   const story = new StoryMind(), ids = new Map<string, string>()
-  let world: ChiefWorld, offered: { to: string; words: string } | undefined
+  let world: ChiefWorld
   beforeAll(async () => {
     world = await ChiefWorld.start({ clock: true })
     world.relay.mind = story.mind
@@ -30,22 +34,23 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
     world.relay.whom = (heard) => (OTHERS.includes(heard) ? 0.02 : 0.97)
     // What it can make nothing of it asks about, and what they want done it offers to pass on.
     story.hears.push({ when: /./, answer: (look) => { const words = said(look), to = WANTED.find(([one]) => one === words)?.[1]; 
-      // It says what it would pass on: a yes to "shall I tell docs about that" sends nothing, as nobody has heard what.
-      if (to) { offered = { to, words }; return [`Shall I tell ${to}: ${words.replace(/\.$/, '')}?`] }
-      // Their yes to what it has just offered.
-      if (offered && /^yes/i.test(words)) { const { to: agent, words: message } = offered; offered = undefined; return [{ use: 'tell', input: { agents: [agent], message, words } }, 'All right.'] }
-      offered = undefined
+      // It hands over what it would pass on (brain/offerMark.ts), with the code of this talk: code asks them that, and keeps it for their yes.
+      if (to) return [`<say></say><offer code="${/its code is (\w+)/.exec(look.asked)?.[1]}" to="${to}">${words}</offer>`]
+      const [, agent, first, rest] = /^Tell (docs|site) to (.)(.*)$/.exec(words) ?? []
+      if (agent) return [{ use: 'tell', input: { agents: [agent], message: `${first!.toUpperCase()}${rest}`, words } }, 'All right.']
+      if (/^Tell the one /.test(words)) return ['Docs, or site?']
+      if (words === 'Docs.') return [{ use: 'tell', input: { agents: ['docs'], message: 'Wait until Friday.', words } }, 'All right.']
       return ['Which one do you mean?']
     } })
   }, 200_000)
   afterAll(async () => { await world?.close() })
-  const failure = () => onTestFailed(() => { console.log(`---- heard\n${world.pro.heard.slice(-8).map(({ text }) => text).join('\n')}\n---- why\n${world.why(9)}`) })
+  const failure = () => onTestFailed(() => { console.log(`---- heard\n${world.pro.heard.slice(-8).map(({ text }) => text).join('\n')}\n---- talks\n${world.pro.talks.slice(-4).map((one) => JSON.stringify(one)).join('\n')}\n---- frames\n${world.pro.dial.messages.filter(({ t }) => /^(?:chief|voice|welcome)/.test(t ?? '')).slice(-24).map((one) => JSON.stringify(one).slice(0, 160)).join('\n')}\n---- why\n${world.why(9)}`) })
   const listens = async (): Promise<void> => { const { pro } = world; if (!pro.isListening) pro.touch(); await until('it to listen', () => pro.isListening || null, 10_000, 20) }
   /** They say it, [isShut]: and tap the light, as many do. What they hear. */
   const says = async (words: string, isShut = false, gain = 1): Promise<string> => {
     await listens()
     const { pro } = world, since = pro.heard.length, ends = pro.ended
-    if (isShut) { world.backend.speech = words; pro.press(); await sleep(250); pro.touch() } else world.tell(words, pro, gain)
+    if (isShut) { world.backend.speech = words; pro.press(false, 1); await sleep(1_200); pro.touch() } else world.tell(words, pro, gain)
     await until(`an end to “${words}”`, () => (pro.thinking === null && !pro.speaking && (pro.heard.length > since || pro.ended > ends)) || null, 12_000, 20).catch(() => {})
     await sleep(900)
     return pro.heard.slice(since).map(({ text }) => text).join(' | ')
@@ -54,22 +59,21 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
   const isLoud = async (): Promise<void> => { for (const one of OTHERS) await says(one, false, 0.35); world.pro.hangUp(); await sleep(600) }
   const given = (): number => AGENTS.reduce((sum, name) => sum + world.allGiven(ids.get(name)!).length, 0)
   /** Eleven minutes on nobody else was heard "lately". */
-  const isQuiet = async (): Promise<void> => { world.pro.hangUp(); world.later(20 * 60_000); await sleep(4_000); await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 30_000, 50); world.pro.setQuiet(true) }
+  const isQuiet = async (): Promise<void> => { world.pro.hangUp(); world.later(20 * 60_000); await sleep(4_000); await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 30_000, 50); world.pro.setQuiet(true); /* A hold ends a talk, and nobody taps in that very moment. */ await sleep(1_000) }
   beforeEach(async () => { world.pro.hangUp(); await sleep(600) })
 
-  it.each([['said, and the microphone shut with a tap', true], ['said, with a pause behind it', false]] as const)('what they want done is offered in a loud office: %s', async (_, isShut) => {
+  it.each([['said, and the microphone shut with a tap', true], ['said, with a pause behind it', false]] as const)('what they want done is offered in a loud office, and goes at their yes with the name, once, and at no other: %s', async (_, isShut) => {
     failure()
     const lost: string[] = []
     for (const [words, to] of WANTED) {
       await isLoud()
       const heard = await says(words, isShut)
-      if (!heard.includes(`tell ${to}`)) lost.push(`“${words}”: heard “${heard}”`)
+      if (!OFFERS(to).test(heard)) lost.push(`“${words}”: heard “${heard}”`)
       else {
-        const before = given()
-        let sent = await says('Yes.')
-        // In a room of many the code says back once more itself what would go.
-        if (/^Shall I tell /.test(sent)) sent = await says('Yes.')
-        if (given() !== before + 1 || !SAYS_SENT.test(sent)) lost.push(`“${words}”, “Yes.”: ${given() - before} sent, heard “${sent}”`)
+        const before = given(), back = await says('Yes.')
+        if (given() !== before || !back.endsWith(`To confirm, say “yes, ${to}.”`)) lost.push(`“${words}”, “Yes.”: ${given() - before} sent, heard “${back}”`)
+        const sent = await says(`Yes, ${to}.`)
+        if (given() !== before + 1 || !SAYS_SENT.test(sent)) lost.push(`“${words}”, “Yes, ${to}.”: ${given() - before} sent, heard “${sent}”`)
       }
       world.pro.hangUp()
       await sleep(400)
@@ -77,13 +81,30 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
     expect(lost).toEqual([])
   }, 300_000)
 
+  it.each(['Tell docs to use the blue logo.', 'Tell site to show the new price.'])('with others about an order goes at once, by voice alone: %s', async (words) => {
+    failure()
+    await isLoud()
+    const before = given(), heard = await says(words)
+    expect([given() - before, SAYS_SENT.test(heard)], `heard “${heard}”`).toEqual([1, true])
+    expect(heard).not.toMatch(DEVICE)
+  }, 60_000)
+  it.each([['Tell the one with the logo to wait until Friday.', 'Docs.'], ['Docs needs the new logo by Friday.', 'Yes, docs.']])('and where Chief had to ask, one answer that is said sends it: %s %s', async (words, answer) => {
+    failure()
+    await isLoud()
+    const before = given(), asked = await says(words)
+    expect([given() - before, asked], 'asked first').toEqual([0, expect.stringMatching(/\?$/)])
+    const heard = await says(answer)
+    expect([given() - before, SAYS_SENT.test(heard)], `“${asked}” “${answer}” “${heard}”`).toEqual([1, true])
+    expect(`${asked} ${heard}`).not.toMatch(DEVICE)
+  }, 60_000)
+
   it('and right after something that nothing could be made of', async () => {
     failure()
     const lost: string[] = []
     for (const [words, to] of WANTED.slice(0, 4)) {
       await isLoud()
       const first = await says(UNCLEAR[0]!), heard = await says(words)
-      if (!heard.includes(`tell ${to}`)) lost.push(`“${UNCLEAR[0]}” “${first}” “${words}”: heard “${heard}”`)
+      if (!OFFERS(to).test(heard)) lost.push(`“${UNCLEAR[0]}” “${first}” “${words}”: heard “${heard}”`)
       world.pro.hangUp()
       await sleep(400)
     }
@@ -94,7 +115,7 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
     failure()
     await isLoud()
     expect(await says(UNCLEAR[0]!)).toBe('Which one do you mean?')
-    expect(await says(UNCLEAR[1]!)).toMatch(/loud here/i)
+    expect(await says(UNCLEAR[1]!)).toMatch(/too noisy/i)
     expect(world.pro.talk).toBeNull()
     world.pro.touch()
     expect(await says('Docs needs the new logo by Friday.')).toContain('tell docs')

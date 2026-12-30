@@ -17,7 +17,7 @@ import { sawOf } from '../shared/saw.js'
 import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Decision, Log, Reader, Trace } from '../types.js'
 import { bring, join, openFor, settles, type Seen } from './bring.js'
 import { openBetter, type OwnAsk, type Proposes, type Recall } from './better.js'
-import { alike, isOpen } from './check.js'
+import { alike, isBreach, isOpen } from './check.js'
 import type { Decisions, NewDecision } from './decisions.js'
 import { describe, flat, LEFT_OUT, shown, today, tokens } from './describe.js'
 import { openHolds, type Holds, type Over } from './holds.js'
@@ -34,6 +34,7 @@ import { tongueOf, type Tongue } from './heard.js'
 import { theirTongue } from './sound.js'
 import { asks, deadline, namedTime, plan, writtenSince } from './still.js'
 import { leaveSaid } from './speech.js'
+import { restriction } from './talk/warning.js'
 import { LEAVE } from '../listen/computer.js'
 import { askedToo, isNoMore, sameOption, wasAnswered } from './too.js'
 import { areIts, firstSaid, mayBeSame, readUnlike, takenFor, unlikeText, type Taken, type Unlike } from './unlike.js'
@@ -315,14 +316,14 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       const message = look?.about
       const hold = look && would(look).find((a) => a.need === 'forbidden')
       const warning = hold && {
-        against: hold.forbidden_by, plan: message && (plan(message.text) ?? message.text),
+        against: restriction(hold.forbidden_by), plan: message && (plan(message.text) ?? message.text),
         action: hold.action, instruction: hold.instruction,
       }
       const at = message && (deadline(message) ?? (hold ? namedTime(message, plan(message.text)) : undefined))
       return decisions.add({ ...d, ...(warning && { warning }), ...(at !== undefined && at > now() && { due: new Date(at).toISOString() }) })
     },
   }
-  const desk = { reader, now, decisions: opening }
+  const desk = { reader, now, decisions: opening, ordinary: ask.ordinary && ((question: string) => ask.ordinary!(question, stop.signal)) }
   /** What is said of each project aloud. The replay has no use for it. */
   const passing = timed ? openPassing({ notes, ask, tongues, trace, log, signal: stop.signal, now }) : undefined
   /** For `turn`: the looks taken since it was last called. */
@@ -440,13 +441,13 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
 
   /** The screens whose leave to run a command has its row: one each, however often Listen tells it. */
   const leaves = new Set<string>()
-  /** Opens the row of leave to run a command that [agent]'s screen [screen] asks: said by where it is answered, with nothing to choose. */
+  /** Opens the row of leave to run a command that [agent]'s screen [screen] asks: said by who needs it and where, with nothing to choose. */
   const openLeave = (agent: ChiefAgent, screen: string, messages: ChiefMessage[]) => {
     const key = `${agent.id} ${screen}`
     if (leaves.has(key) || decisions.all().some((d) => d.isAtKeyboard && d.agent === agent.id && d.screen === screen)) return
     leaves.add(key)
     const tongue = theirTongue(messages.filter((m) => m.from === 'person').map((m) => m.text))
-    decisions.add({ kind: 'access', agent: agent.id, message: agent.last, question: LEAVE, options: [], facts: [], spoken: leaveSaid([nameOf(agent)], yourComputer(agent, reader.agents()), tongue ?? 'en'),
+    decisions.add({ kind: 'access', agent: agent.id, message: agent.last, question: LEAVE, options: [], facts: [], spoken: leaveSaid([{ who: [nameOf(agent)], machine: yourComputer(agent, reader.agents()) }], tongue ?? 'en'),
       pick: -1, why: '', isAtKeyboard: true, brought: 'think' })
   }
 
@@ -822,13 +823,14 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const done = would(l).filter((a) => a.need === 'forbidden' && a.did)
     if (done.length >= AGREE) {
       const a = done[0]!
-      const warning = { against: a.forbidden_by, did: a.did!, action: a.action, instruction: a.instruction }
+      const warning = { against: restriction(a.forbidden_by), did: a.did!, action: a.action, instruction: a.instruction }
       const old = decisions.all().find((d) => d.agent === agent.id && d.message === l.message && d.warning?.did)
       if (old) return
       // A report of something already done cannot be approved. Keep it with the other outcomes.
       const d = decisions.add({
         agent: agent.id, message: l.message, kind: a.kind, question: a.did!, options: [], pick: 0, why: a.why, facts: [],
-        topic: a.topic, spoken: a.did!, warning, brought: ask.by,
+        topic: a.topic, spoken: a.did!, warning, brought: ask.by, isPrivate: a.isPrivate !== false,
+        ...(l.about && { saw: sawOf(l.about, agent.conversation) }),
       })
       trace({ kind: 'decision', title: `${it.name} did what they asked it not to do`, agent: agent.id, decision: d.id, ...from(l.step) })
       return
@@ -1081,6 +1083,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const name = (d: Decision) => [d.agent, ...(d.also ?? []).map((a) => a.agent)].map((id) => names.get(id) ?? 'an agent that is gone').join(' and ')
     const all = decisions.all()
     parts.push(`Open now, already brought to the person:\n${all.filter(isOpen).map((d) => `- ${d.id}, ${name(d)}: ${d.question}`).join('\n') || 'none'}`)
+    const reports = all.filter((d) => isBreach(d) && reading.has(d.agent))
+    if (reports.length) parts.push(`Reported acts awaiting a response. Use close_decision only if the same agent explicitly reports undoing that act in a later message. A new task or a promise is no reversal.\n${reports.map((d) => `- ${d.id}, ${name(d)}: ${flat(d.warning!.did!, 200)}`).join('\n')}`)
     const decided = all.filter((d) => (d.how === 'said' || d.how === 'typed' || d.how === 'auto') && reading.has(d.agent) && d.outcome === undefined).slice(-12)
     if (decided.length) {
       parts.push(`Decided by the person, for the agents below; what came of it is not written down yet:\n${decided.map((d) => {

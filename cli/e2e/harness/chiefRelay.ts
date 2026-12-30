@@ -110,7 +110,7 @@ export class ChiefRelay {
    *  order whose words do not say it, and one that gets no answer is read back first: so every story has one, and undefined is that the server has none. */
   lasts: (told: string) => boolean | undefined = (told) => /(?<!\p{L})(?:delet|xoá|xóa)/iu.test(told)
   /** How likely it is that they were through with what they had said until a pause (brain/through.ts), and how long that takes to tell. Unset: they were. */
-  throughs: (said: string) => number | { status: number } = () => 1
+  throughs: (said: string, /** Seconds. */ silent: number) => number | { through: number; telling: number } | { status: number } = () => 1
   throughMs = 0
   /** The words it was asked that of. */
   readonly judged: string[] = []
@@ -218,7 +218,7 @@ export class ChiefRelay {
   private read(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, heard = /They said: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? '', token = this.reads!(heard)
     if (token === undefined) { res.writeHead(404).end('{}'); return }
-    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ logprobs: { content: [{ token, top_logprobs: [{ token, logprob: -0.02 }] }] } }] }))
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: token }, logprobs: { content: [{ token, logprob: -0.02, top_logprobs: [{ token, logprob: -0.02 }] }] } }] }))
   }
   private judge(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, heard = /Heard now: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? ''
@@ -240,8 +240,13 @@ export class ChiefRelay {
   }
   /** Whether they are through with what they said until a pause (brain/through.ts). */
   private through(body: string, res: ServerResponse): void {
-    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, said = /The person, since they began: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? ''
-    setTimeout(() => { this.word(['through', 'on'], this.throughs(said), res) }, this.throughMs)
+    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, said = /The person, since they began: "([^]*)"\s*(?:They have been silent for [^"]*)?$/.exec(messages.at(-1)!.content)?.[1] ?? ''
+    const silent = Number(/They have been silent for ([\d.]+) seconds/.exec(messages.at(-1)!.content)?.[1] ?? 0.5)
+    setTimeout(() => {
+      const is = this.throughs(said, silent)
+      if (typeof is === 'object' && 'telling' in is) this.words({ through: is.through, telling: is.telling, on: 1 - is.through - is.telling }, res)
+      else this.word(['through', 'on'], is, res)
+    }, this.throughMs)
   }
   private propose(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
@@ -256,12 +261,17 @@ export class ChiefRelay {
   private recall(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, laid = [...messages.at(-1)!.content.matchAll(/^([A-Z])\. (.*)$/gm)], likes = this.recalls!(laid.map(([, , option]) => option!))
     const top = laid.map(([, token, option]) => ({ token: token!, logprob: option === likes ? -0.05 : -3.5 })).sort((a, b) => b.logprob - a.logprob)
-    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ logprobs: { content: [{ ...top[0], top_logprobs: top }] } }] }))
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: top[0]!.token }, logprobs: { content: [{ ...top[0], top_logprobs: top }] } }] }))
   }
   /** One word of the model's, the first of [either] with the likelihood [is]. */
   private word(either: readonly [string, string], is: number | { status: number }, res: ServerResponse): void {
     if (typeof is === 'object') { res.writeHead(is.status, { 'content-type': 'application/json' }).end('{}'); return }
-    const top = ([[either[0], is], [either[1], 1 - is]] as const).map(([token, of]) => ({ token, logprob: Math.log(Math.max(Number(of), 1e-6)) })).sort((a, b) => b.logprob - a.logprob)
+    this.words({ [either[0]]: is, [either[1]]: 1 - is }, res)
+  }
+
+  /** One of these words, and how likely each was. */
+  private words(chances: Record<string, number>, res: ServerResponse): void {
+    const top = Object.entries(chances).map(([token, of]) => ({ token, logprob: Math.log(Math.max(of, 1e-6)) })).sort((a, b) => b.logprob - a.logprob)
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: top[0]!.token }, logprobs: { content: [{ ...top[0], top_logprobs: top }] } }] }))
   }
 

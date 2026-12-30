@@ -25,6 +25,8 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
     } finally { await world.close() }
     expect(world.pro.broken, 'the contract on the cable').toEqual([])
   }, 420_000)
+  /** They say no more, and the talk ends by itself: after one they tap shut Chief begins none for ten minutes. */
+  const goesQuiet = ({ pro }: ChiefWorld): Promise<unknown> => until('the talk to end by itself', () => pro.talk === null || null, 45_000, 50)
   /** They tell [name] to do it, through Chief, and the talk is over. */
   const orders = async ({ pro, tell }: ChiefWorld, world: ChiefWorld, ...names: string[]): Promise<void> => {
     for (const name of names) {
@@ -32,7 +34,7 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
       world.tell(`Tell ${name} to ${PHOTO.order}.`)
       expect((await pro.says(since)).text).toMatch(SAYS_SENT)
     }
-    pro.hangUp()
+    await goesQuiet(world)
   }
   /** What Chief began to say by itself, in order. That an order went may come late, after its "I'm passing that on.": it is no news. */
   const byItself = ({ pro }: ChiefWorld): string[] => pro.heard.filter(({ answer, text }) => !answer && !SAYS_SENT.test(text)).map(({ text }) => text)
@@ -52,7 +54,7 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
     it.tell('Oh, nice.')
     await until('the light to stop thinking', () => it.isOver || null, 20_000, 50)
     expect(it.pro.heard.slice(since).map(({ text }) => text)).toEqual([])
-    it.pro.hangUp()
+    await goesQuiet(it)
     await it.daemon.stop()
     await it.daemon.start()
     await it.reconnect()
@@ -80,7 +82,7 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
     expect(byItself(it), 'told in one').toHaveLength(1)
   })
 
-  story('waits for the end of a talk, however long that is, and for a restart too', async (it, mind) => {
+  story('waits for the end of a talk, however long that is, and for ten minutes after one they tapped shut, over a restart too', async (it, mind) => {
     await it.agent('shop')
     await it.plug()
     mind.hears.push({ when: /orders/i, answer: ['Four came in this morning.'] })
@@ -95,13 +97,22 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
       expect((await it.pro.says(before)).text).toContain('Four came in this morning.')
     }
     expect(byItself(it), 'said into the talk').toEqual([])
-    it.pro.hangUp()
+    it.pro.tapsShut()
     await it.daemon.stop()
     await it.daemon.start()
     await it.reconnect()
+    // Longer than after a talk that ended by itself. They are at their desk all the while, so that it is no coming back.
+    await it.elsewhere()
+    await sleep(90_000)
+    it.later(4 * MINUTE)
+    await it.elsewhere()
+    await sleep(5_000)
+    expect(byItself(it), 'said within the ten minutes').toEqual([])
+    it.later(5 * MINUTE)
+    await it.elsewhere()
     await until('the news', () => byItself(it).length || null, TOLD_MS, 100)
     expect(byItself(it)[0]).toContain(PHOTO.said)
-  })
+  }, { clock: true })
 
   story('is told of nothing that the agent did not write, whatever the model says came of it', async (it, mind) => {
     await it.agent('shop')
@@ -142,7 +153,7 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
     const since = it.pro.heard.length
     it.tell('What did Shop do?')
     expect((await it.pro.says(since)).text).toContain(PHOTO.said)
-    it.pro.hangUp()
+    await goesQuiet(it)
     // They look at Docs, and go on with it there.
     await it.desk.window.turn(docs, 'and make it wider')
     await sleep(115_000)

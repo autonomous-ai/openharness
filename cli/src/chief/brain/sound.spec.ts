@@ -60,6 +60,22 @@ describe('how a decision sounds', () => {
     expect(amounts('two samples, both of them, one more')).toEqual([])
   })
 
+  // "Here only, or wider?" stood for the country, its neighbours and everywhere.
+  it.each([
+    ['The tents are priced. Here only, or further?', ['Inside the city', 'The whole province', 'The whole country'], 2], ['Giá lều xong rồi. Trong tỉnh, hay xa hơn?', ['Trong thành phố', 'Cả tỉnh', 'Cả nước'], 2],
+    ['The trial is built. One week, two weeks, or longer?', ['One week', 'Two weeks', 'A month', 'No end'], 3],
+    ['The tents are priced. For the fair, here or further?', ['City', 'Province', 'Anywhere'], 2], ['The tents are priced. So, here, or further?', ['City', 'Province', 'Anywhere'], 2],
+    ['The tents are priced. For Anna, here or further?', ['Here only', 'The whole country', 'Everywhere'], 2], ['Giá lều xong rồi. Cho hội chợ, ở đây hay xa hơn?', ['Chỉ ở đây', 'Cả nước', 'Mọi nơi'], 2],
+  ])('hides no way: "%s"', (spoken, options, ways) => { expect(stiff(spoken, { options })).toBe(`it names ${ways} of ${options.length} ways: name all of them, or ask which and name none`) })
+  it.each([
+    ['The tents are priced. City, province, or anywhere?', ['City', 'Province', 'Anywhere']], ['The tents are priced. Where may they go?', ['City', 'Province', 'Anywhere']], ['The label is drawn. Blue or white?', ['Blue', 'White']],
+    ['The tents are priced. Deliver to city, province, or anywhere?', ['City', 'Province', 'Anywhere']], ['Giá lều xong rồi. Giao tới đâu: thành phố, tỉnh hay cả nước?', ['Thành phố', 'Tỉnh', 'Cả nước']], ['The page is ready. Put it up tonight?', ['Yes', 'No, on Monday', 'No, never']],
+    ['The hall is booked. For staff, guests, or press?', ['Staff', 'Guests', 'Press']], ['The hall is free. On Monday, Tuesday, or Friday?', ['Monday', 'Tuesday', 'Friday']], ['It is ready. Now, tonight, or on Monday?', ['Now', 'Tonight', 'Monday']], ['The hall is booked. For staff, guests or press?', ['Staff', 'Guests', 'Press']], ['The label is drawn. In red, blue or white?', ['Red', 'Blue', 'White']], ['Trang xong rồi. Cho khách, nhân viên hay báo chí?', ['Khách', 'Nhân viên', 'Báo chí']], ['The app is built. Free, 5, or 10 dollars?', ['Free', '5 dollars', '10 dollars']], ['The tents are priced. City, province and country, or none?', ['City', 'Province', 'Country', 'None']],
+    ['The sign is made. On the door, the wall or the gate?', ['The door', 'The wall', 'The gate']], ['The tents are priced. To the city, the province or everywhere?', ['City only', 'The province', 'Everywhere']],
+    ['The page is ready. On paper, on screen or both?', ['Print it', 'Show it there', 'Do the two']], ['Trang xong rồi. Cho người nhà, bạn bè hay tất cả?', ['Gia đình', 'Bạn', 'Mọi người']],
+    ['A part is missing. Order it for Monday or sooner?', ['Yes, for Monday', 'No, sooner', 'No, not at all']], ['Bài hát xong rồi. Bài này hay, dùng luôn nhé?', ['Có, dùng luôn', 'Không, để sau', 'Đổi bài khác']],
+  ])('and says so of none that names all, or none: "%s"', (spoken, options) => { expect(stiff(spoken, { options })).toBeUndefined() })
+
   it('has a feeling that fits: a loss is never cheerful', () => {
     expect(toneOf({ need: 'choice', kind: 'design', tone: 'curious' })).toBe('curious')
     expect(toneOf({ need: 'choice', kind: 'ship', tone: '' })).toBe('cheerful')

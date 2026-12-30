@@ -28,7 +28,7 @@ const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 /** A decision that waits, called [topic]. */
 const waits = (topic: string, more: Partial<Decision> = {}): Decision => {
   const agent = agents[decisions.all().length % agents.length]
-  return decisions.add({
+  return decisions.add({ isPrivate: false,
     kind: 'design', agent: agent.id, message: reader.write(agent, 'agent', `${topic}?`).n, question: `${topic}?`, options: ['Yes, do it', 'No, leave it'], facts: [], spoken: `The ${topic.toLowerCase()} are ready. Shall we take them?`, pick: 0, why: 'x', yes: 0, no: 1, topic, ...more,
   })
 }
@@ -72,7 +72,7 @@ const before_ = async (one: Partial<Decision> = BETA, topic = 'Beta'): Promise<D
 it.each(["it can't wait until Monday", "don't wait until Monday", 'not tomorrow, now', "don't put it off", 'not later, tonight', 'why wait until Monday', 'no need to wait until Monday', 'before Monday', 'no later than Monday', 'đừng đợi tới thứ hai', 'không để tới mai được', 'mai thì trễ quá'])('T1 "%s" puts nothing off', async (words) => {
   const d = await before_(); mind = () => 'Open it tonight, yes?'
   const text = await say(words)
-  expect(`${decisions.get(d.id)!.how} ${text}`).not.toMatch(/^later|Later, then|Để sau|until/)
+  expect(`${decisions.get(d.id)!.how} ${text.replace(/"[^"]*"/gu, '')}`).not.toMatch(/^later|Later, then|Để sau|until/)
 })
 it.each([["don't make it louder", 'up'], ['not louder', 'up'], ["don't turn it up", 'up'], ['not quieter', 'down'], ["don't turn it down", 'down'], ['đừng to lên', 'up'], ['đừng nhỏ lại', 'down']])('T2 "%s" does not turn it %s', async (words, way) => {
   await talk.close(); await start(); talk.line({ touch: 'talk' }); mind = () => 'Okay.'

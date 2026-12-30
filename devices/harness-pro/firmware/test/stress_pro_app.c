@@ -158,6 +158,16 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     atomic_store(&g_rec_active, true);
     return true;
 }
+bool pro_rec_next(const char *upload)
+{
+    CHECK(t_depth == 0);
+    if (!atomic_load(&g_recording) || atomic_load(&g_rec_stop)) return false;
+    pthread_mutex_lock(&g_rec_lock);
+    snprintf(g_upload, sizeof g_upload, "%s", upload);
+    pthread_mutex_unlock(&g_rec_lock);
+    return true;
+}
+bool pro_rec_turns(void) { return false; }
 void pro_rec_stop(void) { atomic_fetch_add(&g_replies, 1); atomic_store(&g_rec_stop, true); }
 void pro_rec_abort(bool quiet) { (void)quiet; atomic_store(&g_rec_stop, true); }
 void pro_rec_cancel(const char *upload) { (void)upload; CHECK(t_depth == 0); atomic_store(&g_rec_stop, true); }
@@ -167,6 +177,9 @@ bool pro_rec_mic_tried(void) { return atomic_load(&g_mic_tried); }
 bool pro_rec_speaking(void) { return atomic_load(&g_speaking_now); }
 bool pro_rec_voice(void) { return atomic_load(&g_speaking_now); }
 void pro_rec_word(void) {}
+unsigned pro_rec_level(void) { return atomic_load(&g_speaking_now) ? 900 : 0; }
+void pro_rec_person(unsigned level) { (void)level; }
+unsigned pro_rec_near(void) { return atomic_load(&g_speaking_now) ? 0 : 500; }
 unsigned pro_rec_since(void) { return 500; }
 unsigned pro_rec_loudness(void) { return 60; }
 bool audio_capture_init(void) { return true; }
@@ -347,6 +360,14 @@ static void somebody_says(bool answer)   // Chief, mostly the agent whose line t
     }
     say(answer, to);
 }
+static void turn_was(void)   // for the agent whose line it was on, or of the light
+{
+    char to[ID_MAX];
+    pthread_mutex_lock(&g_line_lock);
+    snprintf(to, sizeof to, "%s", rnd() % 3 ? g_line : "");
+    pthread_mutex_unlock(&g_line_lock);
+    pro_app_chief_end(to, rnd() % 2);
+}
 static void roster(void)
 {
     static pro_agent_row_t rows[40];
@@ -404,7 +425,7 @@ static void questions(void)
 static void welcome(void)
 {
     pro_app_needs_on(true, false);
-    if (rnd() % 4) (void)pro_app_chief_ready(rnd() % 4);
+    if (rnd() % 4) (void)pro_app_chief_ready(rnd() % 4, rnd() % 2);
     roster();
 }
 static void *computer(void *seed)
@@ -419,7 +440,7 @@ static void *computer(void *seed)
         case 0: decide(); break;
         case 1: case 2: somebody_says(false); break;
         case 3: case 4: case 5: somebody_says(true); break;
-        case 6: if (rnd() % 2) pro_app_chief_heard(rnd() % 4 == 0, rnd() % 3 == 0); else pro_app_chief_end(rnd() % 2); break;
+        case 6: if (rnd() % 2) pro_app_chief_heard(rnd() % 4 == 0, rnd() % 3 == 0); else turn_was(); break;
         case 7: {
             char took[8];
             snprintf(took, sizeof took, "d%u", (unsigned)(rnd() % 60));
@@ -430,7 +451,7 @@ static void *computer(void *seed)
         }
         case 8: { const char *order[] = {id, g_ids[3], g_ids[9]}; pro_app_chief_keys(order, 3); break; }
         case 24: case 25: { const char *green[] = {id, g_ids[5], g_ids[rnd() % 120]}; pro_app_chief_news(green, (int)(rnd() % 4)); break; }
-        case 9: if (rnd() % 6 == 0) pro_app_chief_gone(); else (void)pro_app_chief_ready(rnd() % 4); break;
+        case 9: if (rnd() % 6 == 0) pro_app_chief_gone(); else (void)pro_app_chief_ready(rnd() % 4, rnd() % 2); break;
         case 10: case 11: case 12:
             if (atomic_exchange(&g_replies, 0)) pro_app_voice_result(rnd() % 6 ? PRO_VOICE_OK : PRO_VOICE_ERROR, rnd() % 2 ? "" : id, NULL);
             break;
@@ -515,7 +536,7 @@ int main(int argc, char **argv)
     pro_app_link(false, NULL);
     pro_app_link(true, "Mac");
     if (pro_app_asleep()) pro_app_wake(PRO_WAKE_TOUCH);
-    (void)pro_app_chief_ready(true);
+    (void)pro_app_chief_ready(true, true);
     if (C.quiet) contact(360, 350, 360, 350, 1400);
     // From wherever they are to the light; a talk is over by it, and then the glass goes back to where that began.
     for (int i = 0; i < 6 && !rests(); i++) {

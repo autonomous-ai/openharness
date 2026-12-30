@@ -41,6 +41,19 @@ describe('VoiceLevel', () => {
 
 // They thought for some seconds before a short "Yes.". By the whole of the recording it was as loud as the room had been until then, and Chief took it for
 // somebody across the office (2026-12-30).
+describe('VoiceLevel near', () => {
+  const tone = (rms: number, ms: number): Buffer => { const pcm = Buffer.alloc(32 * ms); for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(i % 2 ? rms : -rms, i * 2); return pcm }
+  it('a colleague is near until they speak themselves, and far from then on, in the part that was the colleague\'s', () => {
+    const level = new VoiceLevel(16_000)
+    level.add(tone(900, 1_000))
+    expect(level.isNear(0, 1_000)).toBe(true)
+    level.add(tone(4_000, 1_000))
+    expect([level.isNear(0, 1_000), level.isNear(0, 1_200), level.isNear(0)]).toEqual([false, true, true])
+    level.add(tone(900, 1_000))
+    expect([level.isNear(2_000), level.isNear(1_700)]).toEqual([false, true])
+  })
+})
+
 describe('VoiceLevel loud', () => {
   /** What is heard for [ms] as loud as [rms], one after the other. */
   const loud = (...parts: Array<[ms: number, rms: number]>): number => {

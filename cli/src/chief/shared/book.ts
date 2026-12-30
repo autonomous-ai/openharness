@@ -1,7 +1,7 @@
 /**
  * What Chief remembers, in files that every computer of the person's has a copy of (devices/harness-pro/docs/chief.md,
  * "One Chief, every computer"): `decisions.jsonl`, `talk.jsonl`, `rules.jsonl`, `settings.jsonl` (how loud each Pro
- * speaks, and the mode), `quiet.jsonl` (whether Chief is to be quiet) and `journal.jsonl` (what left the page), a record a line, and `page.md`.
+ * speaks, the mode, and whether the log of its steps is kept), `quiet.jsonl` (whether Chief is to be quiet) and `journal.jsonl` (what left the page), a record a line, and `page.md`.
  *
  * A line is known by where and when it was written, which is how it begins: `on`, letters made with the folder; `n`, its
  * number there; `w`. So two copies join by adding what is missing, and a line that comes twice is one.
@@ -210,7 +210,8 @@ function isOne(kind: Kind, line: string, record: Line): boolean {
     && (record.until === undefined || (typeof record.until === 'string' && ISO.test(record.until)))
   if (kind === 'journal') return isDate(record.at) && typeof record.project === 'string' && typeof record.text === 'string'
   if (typeof record.agent === 'string' && typeof record.voice === 'string') return /^[\w-]{1,80}$/.test(record.voice)
-  return (MODES as readonly unknown[]).includes(record.mode) || (typeof record.pro === 'string' && /^[0-9a-f]{16}$/.test(record.pro) && isLevel(record.volume))
+  // Else a line of the settings says whether the log of Chief's steps is kept (watch/store.ts), the mode, or how loud a Pro speaks.
+  return typeof record.steps === 'boolean' || (MODES as readonly unknown[]).includes(record.mode) || (typeof record.pro === 'string' && /^[0-9a-f]{16}$/.test(record.pro) && isLevel(record.volume))
 }
 
 /** What goes with the page's words, always in the same write. */
@@ -372,7 +373,7 @@ export class Book {
 
   // ── Writing ───────────────────────────────────────────────────────────────────────────────────────
 
-  /** Writes a line of this computer's own: Chief's process all but the settings, which are the devices', and the journal, which is of both (`leave`). [after]: when the
+  /** Writes a line of this computer's own: Chief's process all but the settings, which are the devices' and `harness chief watch`'s, and the journal, which is of both (`leave`). [after]: when the
    *  line it changes was written. Never before what was forgotten either, or no other computer takes it. */
   write<T extends object>(kind: Kind, record: T, after?: string): T & Stamp {
     const log = this.logs[kind]

@@ -146,6 +146,9 @@ const json = (value: unknown): string => JSON.stringify(value)
 const CHIEF_TOKEN = `hnc_${'c'.repeat(43)}`
 const bytes = (raw: RawData): Uint8Array => new Uint8Array(Array.isArray(raw) ? Buffer.concat(raw) : raw instanceof ArrayBuffer ? raw : Buffer.from(raw))
 
+/** From here on a number in a sound is that of a text, and not of a word. */
+const TEXT = 0x4000
+
 export class FakeBackend {
   /** `POST /api/auth/refresh`: each refresh token the backend takes, and what it renews to. Each is taken once, as the
    *  real one rotates them; one it does not know is a 401 `REFRESH_TOKEN_INVALID`. */
@@ -167,6 +170,10 @@ export class FakeBackend {
    *  sound [wordMs] after it, sure once it was still for a third of a second, and all of them [finalMs] after the end. It hears
    *  `speech`, a part of it in each stretch where that has ` … ` between them. Null, a 404: the upload hears all of it. */
   speechStream: { wordMs: number; finalMs: number } | null = null
+  /** One word more than was made out until then, in the last text of the next recording with words in it. */
+  lastWord: string | null = null
+  /** The words of somebody whose sound carries the number of each (harness/realPro.ts), from 1 on: a recording that has most of one hears it, whatever `speech` says. */
+  readonly numbered: string[] = ['']
   /** How many of those were opened. */
   speechOpened = 0
   /** The size of each upload `speech` answered, with its WAV header and the form around it. */
@@ -281,11 +288,14 @@ export class FakeBackend {
         return
       }
       if (backend.speech !== null && req.method === 'POST' && req.url?.split('?')[0] === '/api/voice/stt') {
-        const transcript = backend.speech.replaceAll(' … ', ' ')
-        let bytes = 0
-        req.on('data', (chunk: Buffer) => { bytes += chunk.length })
+        const all: Buffer[] = []
+        let transcript = backend.speech.replaceAll(' … ', ' '), bytes = 0
+        req.on('data', (chunk: Buffer) => { bytes += chunk.length; all.push(chunk) })
         req.on('end', () => {
           backend.spokenBytes.push(bytes)
+          const whole = Buffer.concat(all)
+          if (backend.numbered.length > 1) transcript = backend.numbersIn(whole)
+          else transcript = (backend.textIn(whole.subarray(whole.subarray(0, 4).toString('latin1') === 'RIFF' ? 44 : 0)) ?? transcript).replaceAll(' … ', ' ')
           const lang = new URL(req.url!, backend.httpUrl).searchParams.get('lang')
           setTimeout(() => res.end(json({ success: true, data: { transcript, lang } })), backend.speechMs)
         })
@@ -797,6 +807,32 @@ export class FakeBackend {
     refuse(404, 'Not Found')
   }
 
+  /** The numbered words that a whole recording holds, wherever its sound begins in [body] (a header may stand before it). */
+  /** Which of the texts said so far a voice says, for the lowest bits of its sound: a recording that is read late has its own words, and not what was said since. */
+  textNumber(): number {
+    if (this.speech === null) return 0
+    const at = this.texts.lastIndexOf(this.speech)
+    return TEXT + (at >= 0 ? at : this.texts.push(this.speech) - 1)
+  }
+  private readonly texts: string[] = []
+  private textIn(pcm: Buffer): string | undefined {
+    for (let at = 0; at + 320 <= pcm.length; at += 320) {
+      let number = 0
+      for (let i = 0; i < 16; i++) number |= (pcm.readInt16LE(at + i * 2) & 1) << i
+      if (number >= TEXT && this.texts[number - TEXT] !== undefined) return this.texts[number - TEXT]
+    }
+    return undefined
+  }
+  private numbersIn(body: Buffer): string {
+    const pcm = body.subarray(body.subarray(0, 4).toString('latin1') === 'RIFF' ? 44 : 0), blocks = new Map<number, number>()
+    for (let at = 0; at + 320 <= pcm.length; at += 320) {
+      let word = 0
+      for (let i = 0; i < 16; i++) word |= (pcm.readInt16LE(at + i * 2) & 1) << i
+      if (word && this.numbered[word]) blocks.set(word, (blocks.get(word) ?? 0) + 1)
+    }
+    return [...blocks].filter(([, n]) => n > 12).map(([word]) => this.numbered[word]).join(' ')
+  }
+
   // ── speech ───────────────────────────────────────────────────────────────────────────────────
 
   private attachSpeech(ws: WebSocket, { wordMs, finalMs }: NonNullable<FakeBackend['speechStream']>): void {
@@ -810,30 +846,61 @@ export class FakeBackend {
     /** In ms of what came: all of it, the stretch of sound that is on, and how long it has been still since. */
     let at = 0, part = -1, from = 0, until = 0, still = 0
     let isSounding = false
-    const words = (final: boolean) => later(wordMs, { type: 'partial', text: said[part] ?? '', final, start: from / 1_000, end: until / 1_000 })
+    /** In how many blocks of 10 ms each numbered word is, and in which stretch. */
+    const heard: Array<{ word: number; blocks: number; part: number }> = []
+    let rest = Buffer.alloc(0)
+    /** A block of [pcm] has the number of a word, where blocks begin as they do in `reads`. */
+    const hasWord = (pcm: Buffer): boolean => {
+      const all = Buffer.concat([rest, pcm])
+      for (let at = 0; at + 320 <= all.length; at += 320) for (let i = 0; i < 16; i++) if (all.readInt16LE(at + i * 2) & 1) return true
+      return false
+    }
+    const reads = (pcm: Buffer): void => {
+      if (this.numbered.length === 1) return
+      rest = Buffer.concat([rest, pcm])
+      for (; rest.length >= 320; rest = rest.subarray(320)) {
+        let word = 0
+        for (let i = 0; i < 16; i++) word |= (rest.readInt16LE(i * 2) & 1) << i
+        if (!word || !this.numbered[word]) continue
+        const same = heard.find((one) => one.word === word)
+        if (same) same.blocks++
+        else heard.push({ word, blocks: 1, part: Math.max(0, part) })
+      }
+    }
+    const wordsOf = (stretch: number): string => this.numbered.length > 1 ? heard.filter((one) => one.part === stretch && one.blocks > 12).map(({ word }) => this.numbered[word]).join(' ') : said[stretch] ?? ''
+    const words = (final: boolean) => later(wordMs, { type: 'partial', text: wordsOf(part), final, start: from / 1_000, end: until / 1_000 })
     later(0, { type: 'ready', model: 'e2e' }, () => { this.speechOpened++ })
     ws.on('error', () => { /* its close says so */ })
     ws.on('message', (raw, binary) => {
       if (binary) {
         const pcm = raw as Buffer, ms = pcm.length / 32
-        let isLoud = false
-        for (let i = 0; i + 1 < pcm.length && !isLoud; i += 32) isLoud = Math.abs(pcm.readInt16LE(i)) > 600
+        // Of somebody whose words are numbered it is their words that it hears, and no hum: how loud that is says nothing.
+        let isLoud = this.numbered.length > 1 && hasWord(pcm)
+        for (let i = 0; this.numbered.length === 1 && i + 1 < pcm.length && !isLoud; i += 32) isLoud = Math.abs(pcm.readInt16LE(i)) > 600
         if (isLoud) {
-          if (!isSounding) { said[++part] = (this.speech ?? '').split(' … ')[part] ?? ''; from = at }
+          if (!isSounding) { said[++part] = (this.textIn(pcm) ?? this.speech ?? '').split(' … ')[part] ?? ''; from = at }
           isSounding = true
           still = 0
           until = at + ms
+          reads(pcm)
           words(false)
-        } else if (isSounding && (still += ms) >= 300) {
-          isSounding = false
-          words(true)
+        } else {
+          reads(pcm)
+          if (isSounding && (still += ms) >= 300) {
+            isSounding = false
+            words(true)
+          }
         }
         at += ms
         return
       }
       const { type } = JSON.parse(String(raw)) as { type?: string }
       if (type === 'close') ws.close(1_000)
-      else if (type === 'finalize') later(finalMs, { type: 'done', text: said.join(' ').trim(), ms: at }, () => ws.close(1_000))
+      else if (type === 'finalize') {
+        let text = said.map((_, stretch) => wordsOf(stretch)).filter(Boolean).join(' ').trim()
+        if (text && this.lastWord) [text, this.lastWord] = [`${text} ${this.lastWord}`, null]
+        later(finalMs, { type: 'done', text, ms: at }, () => ws.close(1_000))
+      }
     })
   }
 

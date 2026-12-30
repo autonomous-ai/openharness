@@ -281,7 +281,7 @@ describe('they cut in', () => {
     try { Date.now = () => at + seconds * 1_000; talk.line({ said: { id: clip.id, ok: false } }) } finally { Date.now = now }
   }
   it('before it was said: a yes is to the question alone', async () => {
-    await cutsIn(open(site, { ...BETA, spoken: 'The beta is ready, with all the pages you asked for. Do you want to open it in the big shop window tonight?' }, 1), 2)
+    await cutsIn(open(site, { ...BETA, spoken: 'The beta is ready, with every new page in it. Do you want to open it in the big shop window tonight?' }, 1), 2)
     await say('Yes.')
     expect(got()).toMatch(/^Yes, open it\n/)
   })

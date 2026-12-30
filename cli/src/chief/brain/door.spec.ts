@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { accessOf, openDoor, openMindDoor, openTalkDoor, type Door } from './door.js'
+import { accessOf, openDoor, openMindDoor, openTalkDoor, PASS, type Door } from './door.js'
 
 let model: Server, door: Door, isPlain: boolean, answers: (request: IncomingMessage, response: ServerResponse) => void
 let got: Array<{ url: string; headers: IncomingMessage['headers']; body: string }>, logged: string[]
@@ -21,12 +21,32 @@ beforeEach(async () => {
 afterEach(async () => { await door.close(); model.closeAllConnections(); await new Promise((done) => model.close(done)) })
 
 const asked = { model: 'm', stream: true, tools: [{ name: 'tell' }], messages: [{ role: 'user', content: 'ngày mai thì sao?' }] }
-const ask = (path = '/v1/messages?beta=true', more: RequestInit = {}) => fetch(`${door.url}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'a made-up key', 'anthropic-version': '1' }, body: JSON.stringify(asked), ...more })
+const ask = (path = '/v1/messages?beta=true', more: RequestInit = {}) => fetch(`${door.url}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'a made-up key', 'anthropic-version': '1', [PASS]: door.pass }, body: JSON.stringify(asked), ...more })
 
 describe('between Talk and the model', () => {
   it('passes a request on as it came', async () => {
     expect(await (await ask()).json()).toEqual({ ok: true })
     expect(got[0]).toMatchObject({ url: '/way/v1/messages?beta=true', body: JSON.stringify(asked), headers: { 'x-api-key': 'a made-up key', 'anthropic-version': '1', host: `127.0.0.1:${(model.address() as AddressInfo).port}` } })
+  })
+
+  it('takes its own key alone, and gives it on to nobody', async () => {
+    await (await ask()).text()
+    expect(got[0].headers).not.toHaveProperty(PASS)
+    got = []
+    const heard: string[] = [], at = `http://127.0.0.1:${(model.address() as AddressInfo).port}`, asks: string[] = []
+    const ours = createServer((request, response) => { asks.push(request.url!); response.writeHead(200).end('ours') })
+    await new Promise<void>((done) => ours.listen(0, '127.0.0.1', done))
+    const one = await openDoor({ baseUrl: at, instead: { baseUrl: `http://127.0.0.1:${(ours.address() as AddressInfo).port}`, model: 'our own' }, isPlain: () => false, heard: (how) => heard.push(how), log: (line) => logged.push(line) })
+    answers = (_, response) => { response.writeHead(401).end('no') }
+    for (const headers of [{}, { [PASS]: '' }, { [PASS]: 'another' }, { [PASS]: door.pass }, { 'x-api-key': one.pass }, { authorization: `Bearer ${one.pass}` }] as Array<Record<string, string>>) {
+      for (const path of ['/v1/messages', '/v1/models']) expect((await fetch(`${one.url}${path}`, { method: 'POST', headers, body: JSON.stringify(asked) })).status, JSON.stringify(Object.keys(headers))).toBe(401)
+    }
+    expect([got, asks, heard, logged]).toEqual([[], [], [], []])
+    // And its own is taken as before, after all of those.
+    answers = (_, response) => { response.writeHead(200).end('theirs') }
+    expect(await (await fetch(`${one.url}/v1/messages`, { method: 'POST', headers: { [PASS]: one.pass }, body: JSON.stringify(asked) })).text()).toBe('theirs')
+    expect([asks, heard]).toEqual([[], ['took']])
+    await one.close(); ours.closeAllConnections(); await new Promise((done) => ours.close(done))
   })
 
   // fetch takes x-api-key along a redirect to another host (it drops only authorization): the key would be that host's.
@@ -85,7 +105,7 @@ describe('between Talk and the model', () => {
 
   it('says so where nobody is there, and answers nobody else', async () => {
     const elsewhere = await openDoor({ baseUrl: 'http://127.0.0.1:1', isPlain: () => false, log: (line) => logged.push(line) })
-    expect((await fetch(`${elsewhere.url}/v1/messages`, { method: 'POST', body: '{}' })).status).toBe(502)
+    expect((await fetch(`${elsewhere.url}/v1/messages`, { method: 'POST', headers: { [PASS]: elsewhere.pass }, body: '{}' })).status).toBe(502)
     expect(logged).toHaveLength(1)
     await elsewhere.close()
     const { request } = await import('node:http')
@@ -95,7 +115,7 @@ describe('between Talk and the model', () => {
 
   describe('with ours to answer where that one does not', () => {
     let ours: Server, asks: string[], time: number, two: Door, writes: number
-    const say = async (): Promise<unknown> => (await fetch(`${two.url}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) })).text()
+    const say = async (): Promise<unknown> => (await fetch(`${two.url}/v1/messages`, { method: 'POST', headers: { [PASS]: two.pass }, body: JSON.stringify(asked) })).text()
     beforeEach(async () => {
       asks = []; time = writes = 0
       ours = createServer(async (request, response) => {
@@ -168,7 +188,7 @@ describe('between Talk and the model', () => {
     ])('gives on what there is with %s, and what breaks off after that is no more asked of ours', async (_, some) => {
       let breaks = (): void => {}
       answers = (_request, response) => { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write(BEGINS + some); breaks = () => response.destroy() }
-      const response = await fetch(`${two.url}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) }), reader = response.body!.getReader()
+      const response = await fetch(`${two.url}/v1/messages`, { method: 'POST', headers: { [PASS]: two.pass }, body: JSON.stringify(asked) }), reader = response.body!.getReader()
       expect(new TextDecoder().decode((await reader.read()).value)).toBe(BEGINS + some)
       breaks()
       await expect(reader.read()).rejects.toThrow()
@@ -213,7 +233,7 @@ describe('between Talk and the model', () => {
       let more = (): void => {}
       const WORD = TEXT + says('<say>One. Two')
       answers = (_, response) => { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write(BEGINS); response.write(WORD); more = () => response.end(event('message_stop')) }
-      const response = await fetch(`${two.url}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) }), reader = response.body!.getReader(), decoder = new TextDecoder()
+      const response = await fetch(`${two.url}/v1/messages`, { method: 'POST', headers: { [PASS]: two.pass }, body: JSON.stringify(asked) }), reader = response.body!.getReader(), decoder = new TextDecoder()
       let text = ''
       while (!text.includes(WORD)) text += decoder.decode((await reader.read()).value)
       time += 60_000
@@ -225,7 +245,7 @@ describe('between Talk and the model', () => {
 
     it('asks nobody else where Claude Code itself stopped the turn', async () => {
       const over = new AbortController(), came = new Promise<void>((done) => { answers = () => done() })
-      const stopped = fetch(`${two.url}/v1/messages`, { method: 'POST', body: JSON.stringify(asked), signal: over.signal }).catch(() => 'stopped')
+      const stopped = fetch(`${two.url}/v1/messages`, { method: 'POST', headers: { [PASS]: two.pass }, body: JSON.stringify(asked), signal: over.signal }).catch(() => 'stopped')
       await came
       over.abort()
       expect(await stopped).toBe('stopped')
@@ -243,7 +263,7 @@ describe('between Talk and the model', () => {
       await openTalkDoor({ ...ours, minds: { talk: { baseUrl: at('/theirs'), model: 'their own' } } }, { isPlain: () => false, log: () => {} })]
     expect(doors.map((one) => one.model.model)).toEqual(['our own', 'our other', 'their own'])
     const statuses: number[] = []
-    for (const { model: { baseUrl, model: name } } of doors) statuses.push((await fetch(`${baseUrl}/v1/messages`, { method: 'POST', body: JSON.stringify({ ...asked, model: name }) })).status)
+    for (const { model: { baseUrl, pass, model: name } } of doors) statuses.push((await fetch(`${baseUrl}/v1/messages`, { method: 'POST', headers: { [PASS]: pass }, body: JSON.stringify({ ...asked, model: name }) })).status)
     expect(statuses).toEqual([200, 200, 503])
     expect(got.map(({ url, body }) => [url, JSON.parse(body).model])).toEqual([['/ours/v1/messages', 'our own'], ['/relay/v1/messages', 'our other'], ['/ours/v1/messages', 'our own'], ['/theirs/v1/messages', 'their own']])
     await Promise.all(doors.map((one) => one.close()))
@@ -266,14 +286,14 @@ describe('between Talk and the model', () => {
     const heard: string[] = [], heardOf = (how: string): void => { heard.push(how) }
     const theirs = (way: string) => ({ ...ours, minds: { think: { baseUrl: at(way), model: 'their think', keyHelper: 'y', key: async () => 'theirs', isTheirs: true as const } } })
     const think = await openMindDoor(theirs('/theirs'), 'think', () => {}, heardOf)
-    for (status of [200, 401, 403, 500, 429, 404, 200]) await (await fetch(`${think.model.baseUrl}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) })).text()
+    for (status of [200, 401, 403, 500, 429, 404, 200]) await (await fetch(`${think.model.baseUrl}/v1/messages`, { method: 'POST', headers: { [PASS]: think.model.pass }, body: JSON.stringify(asked) })).text()
     expect(heard).toEqual(['took', 'key', 'key', 'down', 'down', 'down', 'took'])
     const gone = await openMindDoor(theirs('/gone'), 'think', () => {}, heardOf)
-    expect((await fetch(`${gone.model.baseUrl}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) })).status).toBe(502)
+    expect((await fetch(`${gone.model.baseUrl}/v1/messages`, { method: 'POST', headers: { [PASS]: gone.model.pass }, body: JSON.stringify(asked) })).status).toBe(502)
     expect(heard.at(-1)).toBe('down')
     heard.length = 0
     const ourThink = await openMindDoor({ ...ours, minds: { think: { baseUrl: at('/relay'), model: 'our other', isOurs: true } } }, 'think', () => {}, heardOf)
-    await (await fetch(`${ourThink.model.baseUrl}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) })).text()
+    await (await fetch(`${ourThink.model.baseUrl}/v1/messages`, { method: 'POST', headers: { [PASS]: ourThink.model.pass }, body: JSON.stringify(asked) })).text()
     expect(heard).toEqual([])
     await Promise.all([think.close(), gone.close(), ourThink.close()])
   })
@@ -285,7 +305,7 @@ describe('between Talk and the model', () => {
     const ideas = await openMindDoor({ ...ours, minds: { ideas: { baseUrl: at('/relay'), model: 'our other', isOurs: true } } }, 'ideas', () => {})
     expect(ideas.model.model).toBe('our other')
     const key = `shop_${'a1b2c3d4'.repeat(4)}`
-    expect((await fetch(`${ideas.model.baseUrl}/v1/messages`, { method: 'POST', body: JSON.stringify({ ...asked, model: 'our other', messages: [{ role: 'user', content: `the key is ${key}` }] }) })).status).toBe(503)
+    expect((await fetch(`${ideas.model.baseUrl}/v1/messages`, { method: 'POST', headers: { [PASS]: ideas.model.pass }, body: JSON.stringify({ ...asked, model: 'our other', messages: [{ role: 'user', content: `the key is ${key}` }] }) })).status).toBe(503)
     expect(got.map(({ url, body }) => [url, JSON.parse(body).messages[0].content])).toEqual([['/relay/v1/messages', 'the key is [secret]']])
     await ideas.close()
   })

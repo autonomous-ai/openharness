@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { aloud, type Behind, behindSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, tellPromised, viewSaid, whySaid, withoutAnswer, withoutClaims, waitsSaid, waitsYet } from './speech.js'
+import { BLOCKED } from '../blocked.js'
+import { aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, withoutClaims, saysWaits, waitsSaid, waitsYet, passesOn } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -34,6 +35,14 @@ describe('what an agent took is said by code alone', () => {
     expect(withoutClaims(fact)).toMatchObject({ text: fact, claimed: false })
   })
 
+  // "Never mind." after an order for "Site map" took the one for Site back as well.
+  it.each(['en', 'vi'] as const)('a name in a longer name is not that one (%s)', (tongue) => {
+    for (const [who, other] of [['Site map', 'Site'], ['Website', 'site'], ['My Docs', 'Docs'], ['Docs 2', 'Docs']] as const) {
+      for (const said of [waitsSaid([who], tongue), waitsSaid([who, 'Mail'], tongue), waitsSaid(['Mail', who], tongue), waitsSaid([who], tongue, true), waitsSaid([who], tongue, false, 'Sent to Mail!')]) {
+        expect([said, saysWaits(said, who), saysWaits(said, other), waitsYet(said, [other], tongue)]).toEqual([said, true, false, ''])
+      }
+    }
+  })
   it('says sent of what an agent took, and of nothing else', () => {
     const site = { who: 'Site', ok: true }, docs = { who: 'Docs', ok: true }
     expect(outcomeSaid([site], 'en')).toBe('Sent to Site!')
@@ -47,9 +56,21 @@ describe('what an agent took is said by code alone', () => {
     }
     expect(outcomeSaid([{ ...site, held: true }], 'en')).toBe('[reassuring] Site is busy, and gets it when it finishes.')
     const waits = [{ ...site, held: true, asks: true as const }], both = [...waits, { ...waits[0]!, who: 'Docs' }]
-    expect([outcomeSaid(waits, 'en', 0, true), outcomeSaid(waits, 'en'), outcomeSaid(both, 'en', 0, true)]).toEqual(["I'll pass your message to Site once this question closes.", "I'll pass your message to Site once the question on its screen closes.", "I'll pass your message to Site and Docs as each one's question closes."])
-    expect([outcomeSaid(waits, 'vi', 0, true), outcomeSaid(waits, 'vi'), outcomeSaid(both, 'vi')]).toEqual(['Sẽ chuyển lời cho Site khi câu hỏi này được trả lời hoặc đóng lại.', 'Sẽ chuyển lời cho Site khi câu hỏi trên màn hình được trả lời hoặc đóng lại.', 'Sẽ chuyển lời cho Site và Docs ngay khi câu hỏi của từng bên được trả lời hoặc đóng lại.'])
+    expect([outcomeSaid(waits, 'en', 0, true), outcomeSaid(waits, 'en'), outcomeSaid(both, 'en', 0, true)]).toEqual(["I'll pass your message to Site once this question closes.", "Site has a question open. I'll pass your message along when it closes.", "Site and Docs each have a question open. I'll pass your message along as each closes."])
+    expect([outcomeSaid(waits, 'vi', 0, true), outcomeSaid(waits, 'vi'), outcomeSaid(both, 'vi')]).toEqual(['Sẽ chuyển lời cho Site khi câu hỏi này đóng lại.', 'Site đang có câu hỏi mở. Khi câu hỏi đóng lại sẽ chuyển lời.', 'Site và Docs đều đang có câu hỏi mở. Câu nào đóng lại thì chuyển lời cho bên đó.'])
+    // What is said ahead of it says that there is a message, and maybe that one's.
+    const lost = { who: 'Docs', ok: false, unknown: true as const }, off = (tongue: 'en' | 'vi'): string => canceledSaid(['Docs'], [], tongue)
+    expect([outcomeSaid(waits, 'en', 0, false, off('en')), outcomeSaid([lost, ...waits], 'en')]).toEqual(["I'll pass your message to Site when its question closes.", "[concerned] I can't tell whether Docs got your message. I'll pass it to Site when its question closes."])
+    expect([outcomeSaid(waits, 'vi', 0, false, off('vi')), outcomeSaid([lost, ...waits], 'vi')]).toEqual(['Sẽ chuyển lời cho Site khi câu hỏi bên đó đóng lại.', '[concerned] Không rõ Docs đã nhận lời nhắn chưa. Sẽ chuyển cho Site khi câu hỏi bên đó đóng lại.'])
+    for (const tongue of ['en', 'vi'] as const) for (const [all, before] of [[waits, ''], [waits, off(tongue)], [both, ''], [[lost, ...waits], '']] as const) {
+      const said = `${before} ${outcomeSaid([...all], tongue, 0, false, before)} What else?`.trim()
+      expect([said, saysWaits(said, 'Site'), waitsYet(said, ['Site', 'Docs'], tongue), /open|mở|closes|đóng/.test(waitsYet(said, [], tongue))]).toEqual([said, true, said, false])
+    }
     expect(outcomeSaid([{ who: 'Site', ok: false, reason: 'It has stopped' }], 'en')).toBe('[sorry] That did not reach Site. It has stopped.')
+    // What stands in the way is said, and nothing to do at its screen.
+    const held = (reason: keyof typeof BLOCKED, tongue: 'en' | 'vi'): string => outcomeSaid([{ who: 'Site', ok: false, reason: BLOCKED[reason].reason }], tongue).replace('[sorry] ', '')
+    expect((['permission', 'screen', 'question', 'draft'] as const).map((why) => held(why, 'en'))).toEqual(["Site needs permission to run a command. I can't approve it by voice.", "Site can't take a message right now. Nothing sent.", "Site can't take a message right now. Nothing sent.", 'Site already has an unsent draft. I left it alone.'])
+    expect((['permission', 'screen', 'question', 'draft'] as const).map((why) => held(why, 'vi'))).toEqual(['Site cần quyền chạy một lệnh. Không thể duyệt bằng giọng nói.', 'Lúc này Site chưa nhận được tin nhắn. Chưa gửi gì cả.', 'Lúc này Site chưa nhận được tin nhắn. Chưa gửi gì cả.', 'Site đang có lời nhắn viết dở. Chief vẫn để nguyên.'])
     expect(outcomeSaid([site, { who: 'Docs', ok: false }], 'en')).toBe('Sent to Site! [sorry] That did not reach Docs.')
     expect(outcomeSaid([site, { who: 'Docs', ok: false }], 'vi')).toBe('Gửi cho Site rồi nhé! [sorry] Chưa gửi được cho Docs.')
     expect(outcomeSaid([{ who: 'Site', ok: false, resting: true }], 'en')).toBe('[sorry] Site is not running, so nothing reached it.')
@@ -153,24 +174,51 @@ it('a reason of its own is said once, with nothing beside it, and never a second
 
 // A promise after a clause is one too: no model sends (design part 5, rule 3).
 describe('a promise to tell an agent', () => {
+  it.each(["Cleaner is deleting them, so I'll tell it to leave the 2022 ones alone.", "I'll tell Docs to keep the old video.", 'The demo moved, and we will let Shop know that it is Friday now.'])('"%s" is never so', (text) => expect(withoutClaims(text).claimed).toBe(true))
+  it('nor in Vietnamese', () => expect(withoutClaims('Cleaner đang xoá ảnh, nên em sẽ báo nó giữ lại.').claimed).toBe(true))
+})
+
+// "Done, I've passed that on." was heard where nothing had gone: a claim was known only where a sentence begins with it.
+describe('a sending that did not happen is not said, wherever in the sentence it stands', () => {
+  const NEVER = [
+    "Done, I've passed that on.", "Done, I've told them to go ahead.", "Done \u2014 I've told Shop.", 'Xong, em đã báo bên đó.', 'Rồi, em chuyển lời rồi.',
+    "Done and I've let them know.", "Okay so I've passed it along.", "Yes, done: I've told Shop.", "Great, that's settled, and I've told Docs.", 'The blue one it is, so I told Shop.', "Sure thing, I've gone ahead and told them.", "All set \u2013 I just sent that to Shop.", "Absolutely, I've given them the go-ahead.",
+    "No problem, that's been passed on.", 'Done, they know now.', "Done, Shop's got it.", 'Done, Shop has it.', "Perfect, your message is on its way.", 'That is a good plan, and your answer went to Shop.', "Of course, I've taken care of it.", "All good, I've let the team know.", 'Good, I have quietly told both of them.', "You got it, I'm passing that on now.", "The lamp is blue, and I'm telling Shop now.", 'Right, let me pass that on.', 'Good call - told them.', "I went ahead and told Shop.", "Alright then, they've been told.", 'Done, message sent.', "That works, I've pinged Shop.",
+    'Xong rồi, em nhắn Shop rồi nhé.', 'Dạ, em đã chuyển lời cho bên đó.', 'Ok, em vừa báo Shop xong.', 'Đèn màu xanh, và em đã nhắn Shop.', 'Xong \u2014 đã báo bên đó.', 'Vâng, chuyển lời rồi nhé.', 'Rồi nhé, bên đó biết rồi.', 'Tốt quá, em cho Shop biết rồi.', 'Được, mình báo bên đó rồi.', 'Dạ xong, lời nhắn đã được chuyển.', 'Ừ, em có nói với Shop rồi.', 'Yên tâm, em gửi cho Docs rồi.',
+    "Yes \u2014 done. I've passed it on.", 'Okay! Told them.', "Perfect. I've told them to go ahead then.", "I've made sure they know.", 'Okay, consider them told.', 'Yes, I did tell them.', "Done, they've been given the go-ahead.", 'Vâng, bên đó đã nhận được lời.', 'Xong, em đã duyệt và báo bên đó.', 'Got it, letting Docs know now.', 'Telling Shop to start.', 'Sure, asking Docs to go ahead.', 'No worries, Docs knows.', 'You bet, they know.', 'Leave it with me, they know now.', 'All right then, Docs has it.', 'Good, that has gone out to them.', 'It went over to Shop.', "This has gone through to Docs.", 'Không có gì, Docs biết rồi.', 'Để em lo, bên đó biết rồi.',
+'Chuyển lời rồi nhé.', 'Chuyển lời rồi.', 'Vậy để tôi nhắn cho họ làm.', 'Vậy để tôi nhắn cho họ làm ngay.', 'Ừ thì để em nhắn Docs.', 'Thế thì em sẽ báo bên đó.', 'Rồi, để mình chuyển lời.', 'Đã nhận, để tôi chuyển lời cho agent đó.', "Sounds good, I'll get Docs going on it.", 'Dạ, em kêu Docs làm liền nha.', "They've got the green light, all of them.", "That's gone over to Docs, so forget about it for a while.", "Shop's been told, and they'll start with the big one.", 'Your yes is with Docs now.', "No problem, I'm getting that to Shop now.", "Just told Shop, and I mentioned you'd like it today.", "Docs heard it from me just now, so they're good to start.", "Everybody's in the loop now, so it's moving.", 'Going to Docs now, exactly the way you said it.', "Sent. Docs should be picking it up any minute.", "Consider it passed on. I'll tell you if Docs has questions.",
+    'Xong rồi chị, bên Docs nhận được lời nhắn rồi ạ.', 'Vâng, Docs có thông tin rồi.', 'Dạ vâng, lời anh đã tới Shop rồi ạ.', 'Các bạn ấy được báo hết rồi chị ơi.', 'Dạ, Docs nắm được ý chị rồi ạ.', 'Ok anh, Docs đã được bật đèn xanh.',
+        'Done, passed it on.', "Done. They've got it.", "All done, they've got the go-ahead.", "Done, that's with Shop now.", "Word's been passed on.", 'Done, go-ahead given.', "Done, they're going ahead.", 'Dạ em báo rồi.', 'Được rồi, em chuyển ngay.', 'Rồi, bên đó đã được báo.',
+  ]
+  it.each(NEVER)('"%s"', (claim) => {
+    expect(withoutClaims(`${claim} The page is ready.`)).toMatchObject({ text: 'The page is ready.', claimed: true })
+  })
+  it.each([["I've told Shop, should Docs hear it too?", 'Should Docs hear it too?'], ['Em báo Shop rồi, báo cả Docs nhé?', 'Báo cả Docs nhé?'], ["I've told Shop, anything else?", ''], ["Done, I've passed that on \u2014 what is next?", ''], ['Em báo Shop rồi, cần gì nữa không?', '']])('nor in front of a question: "%s"', (said, left) => {
+    expect(withoutClaims(said)).toMatchObject({ text: left, claimed: true })
+  })
+  // What an agent did, what Chief asks or offers, and what it told them themselves.
   it.each([
-    ["Cleaner is deleting them, so I'll tell it to leave the 2022 ones alone.", 'it', 'Leave the 2022 ones alone', 'Cleaner is deleting them.'],
-    ["I'll tell Docs to keep the old video.", 'Docs', 'Keep the old video', ''],
-    ['The demo moved, and we will let Shop know that it is Friday now.', 'Shop', 'It is Friday now', 'The demo moved.'],
-  ])('"%s" is to %s', (text, who, words, before) => {
-    expect(tellPromised(text)).toMatchObject({ who, words, before })
-    expect(withoutClaims(text).claimed).toBe(true)
+    'Done, Shop has told them.', 'Shop is done, and it has told the client.', 'Done: Shop sent the invoice.', "They've sent the invoice to the client.", 'Shop finished the letters and sent them out.', 'Shop says: I have sent the invoice.', 'Shop wrote, "I\'ve told the client."', 'Shop says that I sent the old file.', 'Should I pass that on?', 'Okay, should I tell Shop?', 'Okay, shall I pass that on to Docs?',
+    'It is Friday, as I told you.', "Yes, I've told you all of it.", 'When you talk, I answer.', 'So the page is ready.', 'Done with the lamp, Shop is on the door.', 'Well, sending it is a risk.', 'The invite was sent by Mail.', 'The file I sent is the old one.', 'Shop has it.', 'Shop is on it.', "Mail sent the letter this morning, and it's all gone out.", 'It went out to the guests.', 'The letters have gone out, all twelve of them.', 'You already gave Docs the green light on Monday.', 'Docs is still waiting for your okay on the last page.', 'Mail got a reply from the supplier, and it is a yes.', 'Shop knows the guest already, they talked last week.', 'Docs handed the pictures over to Site, so the page is moving again.', 'Khách nhận được hàng rồi, chị ấy khen đẹp lắm ạ.', 'Docs chuyển bản nháp sang cho Mail rồi chị ạ.', 'Shop với Site tự nói chuyện với nhau rồi.', 'Hoá đơn gửi đi hết rồi ạ, không sót cái nào.', 'Mail vừa nhận được trả lời của bên giao, họ đồng ý rồi chị.', 'Letting guests know early is a good idea.', 'Asking Docs to wait would cost a day.', 'The price went over to forty.', 'It went over well with the guests.', 'The letter has gone out to the guests.', 'No problem, the page is live.', 'No worries, Shop closed the list.', 'Well done.', 'The order is with the courier.', 'Shop is open, and the order was delivered.', 'The message is with the printer, so it waits.', 'Good news: Shop finished the door.', 'Done, the page is live.', 'All done, Shop closed the list.', 'Xong rồi, trang đó mở rồi.', 'Rồi, Shop báo là mai xong.', 'Docs is done, and Shop told the client.', 'Shop asked whether I sent it.', 'Yes, Shop has it.', 'Yes, I know.', 'Yes, we have that already.', 'Sure, who knows.', 'Ừ, Shop có rồi.', 'And I answer about twice as fast.', 'It is with the printer now.', 'They know the price.', 'Shop has the lamp, and it is done.',
+    'Xong rồi, Shop đã báo khách.', 'Shop làm xong rồi, đã gửi khách.', 'Shop nói em đã gửi hoá đơn.', 'Báo cáo xong rồi.', 'Dạ, báo cáo xong rồi.', 'Bảo trì xong rồi.', 'Em đã nói với anh sáng nay, bản beta xong rồi.', 'Nhắn Shop nhé?', 'Dạ, chuyển lời cho Shop nhé?',
+  ])('"%s" stays', (told) => {
+    expect(withoutClaims(told)).toMatchObject({ text: told, claimed: false })
   })
-  it.each(["Shall I tell Docs to keep it?", "I'll tell you when it is done.", 'Docs told me it is done.', 'Cleaner is deleting them, nên em sẽ báo nó.'])('"%s" is no promise to read', (text) => {
-    expect(tellPromised(text)).toBeUndefined()
+  it.each(['Mail knows.', 'Yep, they know.', 'Yes, Shop has it.', 'Docs biết rồi chị nhé, có gì mới em nói ngay.'])('"%s" may answer a question, and is none to a yes', (said) => {
+    expect(withoutClaims(said)).toMatchObject({ text: said, claimed: false })
+    expect(withoutClaims(said, { isWord: true })).toMatchObject({ text: '', claimed: true })
   })
-  it('nor said, in Vietnamese', () => expect(withoutClaims('Cleaner đang xoá ảnh, nên em sẽ báo nó giữ lại.').claimed).toBe(true))
+  it('and what went before stays, where they ask about it', () => {
+    for (const told of ["Yes, I've told Shop.", 'Dạ, em báo Shop rồi.', 'It is Friday, and I told Docs so.']) expect(withoutClaims(told, { sentBefore: true })).toMatchObject({ text: told, claimed: false })
+  })
 })
 
 // An agent whose computer is no longer known is no reason to say "your another computer".
 it('says leave to run a command on a computer it no longer knows as on another one', () => {
-  expect(leaveSaid(['Shop'], undefined, 'en')).toBe("On another computer, review Shop's request to run a command.")
-  expect(leaveSaid(['Shop', 'Docs'], undefined, 'en')).toBe('On another computer, review the commands Shop and Docs want to run.')
+  expect(leaveSaid([{ who: ['Shop'], machine: 'MacBook' }], 'vi')).toBe('Shop cần quyền chạy một lệnh trên MacBook. Không thể duyệt bằng giọng nói.')
+  expect(leaveSaid([{ who: ['Shop', 'Docs'], machine: 'MacBook' }], 'vi')).toBe('Shop và Docs đều cần quyền chạy lệnh trên MacBook. Không thể duyệt bằng giọng nói.')
+  expect(leaveSaid([{ who: ['Shop'] }], 'en')).toBe("Shop needs permission to run a command. I can't approve it by voice.")
+  expect(leaveSaid([{ who: ['Shop', 'Docs'] }], 'en')).toBe("Shop and Docs each need permission to run a command. I can't approve those by voice.")
 })
 
 it('says of those alone that they wait which do by now', () => {
@@ -179,4 +227,14 @@ it('says of those alone that they wait which do by now', () => {
   expect(waitsYet(said, ['Shelf', 'Shelf'], 'en')).toBe(`Hi. ${waitsSaid(['Shelf'], 'en')} Fine.`)
   expect(waitsYet(said, [], 'en')).toBe('Hi. Fine.')
   expect(waitsYet(waitsSaid(['Docs', 'Site'], 'vi'), ['Site'], 'vi')).toBe(waitsSaid(['Site'], 'vi'))
+})
+describe('whether a question offers to pass on what they had said', () => {
+  it.each(['Shall I pass that on to Shop?', 'Want me to send this over to Shop?', 'Do you want me to tell Shop about that?', 'Shall I tell Shop that?', 'Should I let Shop know?', 'Would you like me to mention it to Shop?', 'So, shall I pass it along to Shop then?', 'Is that something for Shop?', 'Is this for Shop to know?', 'Shall I hand on that to Shop?',
+    'Em chuyển chuyện đó cho Shop nhé?', 'Em báo Shop nhé?', 'Có cần em nhắn lại cho Shop không?', 'Em nói chuyện này với Shop nhé?', 'Chuyện đó dành cho Shop hả?', 'Có muốn em báo cho Shop biết chuyện đó không?'])('"%s" does', (question) => expect(passesOn(question, 'Shop')).toBe(true))
+  it.each(['Shall I tell Shop to pass that on?', 'Shall I pass that on to Shop and Docs?', 'Shall I tell Shop: the page is dark?', 'Shall I ask Shop about that?', 'Did you tell Shop that?', 'Shall I send the menu to Shop?', 'Is that what Shop said?', 'Shall I pass that on to Docs?', 'Should I delete that for Shop?', 'Is Shop done with that?', 'Shall I tell Shop that you are away?',
+    'Shop báo chuyện đó rồi hả?', 'Em bảo Shop xoá chuyện đó nhé?', 'Em gửi thực đơn cho Shop nhé?', 'Shop biết chuyện đó chưa?'])('"%s" does not', (question) => expect(passesOn(question, 'Shop')).toBe(false))
+})
+describe('a question that has its question word behind a small one is as open', () => {
+  it.each(['Until when shall it stay open?', 'For how long do we keep them?', 'At what time do we open?', 'By when do you need it?', 'To whom does it go?'])('"%s" takes no yes', (question) => expect(takesYes(question)).toBe(false))
+  it.each(['Shall I wait until they know when?', 'For now, shall we keep them?', 'In the menu too?', 'At noon?'])('"%s" takes one', (question) => expect(takesYes(question)).toBe(true))
 })

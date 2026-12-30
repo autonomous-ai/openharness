@@ -5,9 +5,9 @@
  * To be passed over is worse for the person than an answer to words that were not for Chief. So words are the room's only where
  * something in them says so and nothing speaks for Chief; what may be either is unsure, and the model has it.
  */
-import { ANYBODYS, STANDBY } from '../standby.js'
+import { ANYBODYS, GOT, STANDBY } from '../standby.js'
 import type { ChiefAgent, Decision } from '../types.js'
-import { afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isOrder, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
+import { saysThere, afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isOrder, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
 import { EXACT, mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
 import { OF_ITSELF_SAID } from './opening.js'
@@ -159,17 +159,19 @@ export function forWhom(heard: string, { agents, waits, asked, before = '', isNe
  *  of one: always, or beside one that was heard before, as a person may say the same ("Loud and clear."). A word or two never does. */
 const CHIEFS = new Map([...[...STANDBY.en, ...STANDBY.vi].map((one) => one.replace(/\[\w+\] ?/g, '')), ...OF_ITSELF_SAID.flatMap(sentences)].map((one) => {
   const words = plain(one).split(' ').length
-  return [plain(one), words < 3 ? 'never' : words < 4 || ANYBODYS.includes(one) ? 'beside one' : 'always'] as const
+  return [plain(one), words < 3 ? 'never' : words < 4 || ANYBODYS.includes(one) || saysThere(one) ? 'beside one' : 'always'] as const
 }))
 const MOST_WORDS = Math.max(24, ...[...CHIEFS.keys()].map((one) => one.split(' ').length))
-/** What it says of whoever took their word (speech.ts WENT_TO), to its full stop: with none to be heard, what follows may be theirs. */
+/** What it says as their word goes, which nobody else says: what came of it follows in the same breath. */
+const GOES = new Set([...GOT.en, ...GOT.vi].map((one) => plain(one.replace(/\[\w+\] ?/g, ''))))
+/** What it says of whoever took their word, or would (speech.ts WENT_TO), to its full stop: with none to be heard, what follows may be theirs. */
 const TOOK = [/^(?:Sent to|Done, it is with) (.+)[.!]$/iu, /^Gửi cho (.+) rồi nhé[.!]$/iu, /^It is with (.+) now[.!]$/iu, /^(.+) (?:nhận được rồi|có rồi nhé)[.!]$/iu]
 /** "Sent to me", "sent to the printer": with nothing of Chief's before it, that is a person's. */
 const NO_NAME = /^(?:the|a|an|my|your|our|his|their|me|you|us|him|her|them|it|this|that|these|those|everyone|cái|con|anh|em|chị|tôi|mình|nó|họ|mọi người)(?: |$)/iu
 /** [alone]: with nothing of Chief's before it a person may say most of them. */
 function saysTook(text: string, alone: boolean): boolean {
   const names = (alone ? TOOK.slice(0, 2) : TOOK).map((form) => form.exec(text)?.[1]).find(Boolean)?.split(/, | and | và /iu)
-  return names?.every((name) => /^\S+(?: \S+){0,4}$/u.test(name) && !/[,!?]|\.\s/u.test(name) && !(alone && NO_NAME.test(name)) && !isYesOrNo(name) && afterYes(name) === name) === true
+  return names?.every((name) => /^\S+(?: \S+){0,7}$/u.test(name) && !/[,!?]|\.\s/u.test(name) && !(alone && NO_NAME.test(name)) && !isYesOrNo(name) && afterYes(name) === name) === true
 }
 /** It says who it is. "I'm chief of staff here" and "Chief đây à?" are a person's. */
 const I_AM = /(?:^|[\s,.!])(?:I(?:['’]| a)m Chief|Chief đây)(?=[.,!]|$)/iu
@@ -182,7 +184,7 @@ export function withoutChiefs(heard: string, hasOne = false): string | undefined
   const isOne = (from: number, to: number): boolean => {
     const text = words.slice(from, to).join(' '), [, first, rest] = /^(.+?[.!]) (.+)$/u.exec(text) ?? []
     // "I'm passing that on. Sent to Shop!" is one clip of its.
-    const tells = CHIEFS.get(said.slice(from, to).filter(Boolean).join(' ')) ?? (first && CHIEFS.has(plain(first)) && saysTook(rest!, false) ? 'always' : hasOne && saysTook(text, true) ? 'beside one' : undefined)
+    const tells = CHIEFS.get(said.slice(from, to).filter(Boolean).join(' ')) ?? (first && GOES.has(plain(first)) && saysTook(rest!, false) ? 'always' : hasOne && saysTook(text, true) ? 'beside one' : undefined)
     if (tells) found.push(tells)
     return tells !== undefined
   }

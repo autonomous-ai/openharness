@@ -13,13 +13,15 @@ import type { Session } from './session.js'
 import { tellSaid } from './speech.js'
 import { tellsUndone, undoneIn } from './undone.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, readsHalf } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, bakery: ChiefAgent, menu: Decision, voices: number
 /** What the model does with their words, and says; and what it was asked. */
 let mind: (heard: string) => string | Promise<string>
 let asked: string[]
 
+/** At a pause these read as the beginning of something. */
+const HEADS = ['But.', 'But', 'and', 'So.', 'Um, but', 'because', 'Nhưng mà', 'vì']
 beforeEach(async () => {
   const book = new Book(folder())
   ;[reader, devices, voices, asked] = [new FakeReader(), new FakeDevices(), 0, []]
@@ -28,7 +30,7 @@ beforeEach(async () => {
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
   const session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { const heard = /They said: "([^]*?)"\s*$/m.exec(text)?.[1] ?? text; asked.push(heard); return { text: await mind(heard), tokens: 1 } }), close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {} })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, through: readsHalf(new Set(HEADS)) })
   menu = decisions.add({
     kind: 'ship', agent: bakery.id, message: reader.write(bakery, 'agent', 'The new menu has four small fixes. Should I print it for the guests tomorrow at eight?').n, question: 'Print the new menu for the guests tomorrow at eight?',
     options: ['Yes, print it tomorrow at eight', 'No, wait with it'], facts: ['Both proofs were read.'], spoken: 'The new menu has four small fixes. Print it for the guests tomorrow at eight?', pick: 0, why: 'The old one has two wrong prices.', topic: 'New menu', yes: 0, no: 1,
@@ -103,8 +105,10 @@ it.each(['leave it to Bakery', 'Bakery decides that', 'let Bakery decide', "it's
   await say(words)
   expect(sends()).toEqual([`Bakery: ${words}`])
 })
-it.each(['But.', 'But', 'and', 'So.', 'Um, but', 'because', 'Nhưng mà', 'vì'])('and the head of a sentence gets nothing, and the microphone stays open: "%s"', async (words) => {
+it.each(HEADS)('and the head of a sentence gets nothing, and the microphone stays open: "%s"', async (words) => {
   const ends = devices.ends
+  talk.line({ perhaps: { id: `v${voices + 1}`, text: words } })
+  await new Promise((done) => setImmediate(done))
   expect(await say(words)).toBe('')
   expect([sends(), asked, devices.ends - ends]).toEqual([[], [], 1])
   // What comes next is theirs.
@@ -140,7 +144,7 @@ describe('a question back', () => {
 /** "Tomorrow at nine." to "tomorrow at eight?" is as clear as an answer can be. The model passed it on, code read "nine" as something
  *  else, and they heard nothing at all. */
 describe('a time, to a question that asks for one', () => {
-  it.each(['Tomorrow at nine.', 'On Friday, after lunch.', 'At ten.', 'Monday morning', 'next week, early in the morning', 'around noon', 'tomorrow at half past seven', 'by the end of the week', 'first thing on Monday', 'at 7:30 tomorrow', 'at nine pm', 'mai lúc chín giờ', 'thứ sáu, sau giờ ăn trưa', '8 giờ sáng mai'])('goes as it is where the model passes it on, and is asked back where it does nothing: "%s"', async (words) => {
+  it.each(['Tomorrow at nine.', 'On Friday, after lunch.', 'At ten.', 'Monday morning', 'next week, early in the morning', 'around noon', 'tomorrow at half past seven', 'first thing on Monday', 'at 7:30 tomorrow', 'at nine pm', 'mai lúc chín giờ', 'thứ sáu, sau giờ ăn trưa', '8 giờ sáng mai'])('goes as it is where the model passes it on, and is asked back where it does nothing: "%s"', async (words) => {
     const first = await say(words)
     // By code at once, or asked back: never left without a word.
     if (sends().length) return expect(sends()).toEqual([`Bakery: ${words}`])
@@ -150,6 +154,12 @@ describe('a time, to a question that asks for one', () => {
     await devices.until(() => devices.clips.at(-1)!.text.includes('Print it'))
     expect(await say(words)).toMatch(/Sent|Done|have it|Gửi|Xong|Bên đó|asks|Bakery/i)
     expect(sends()).toEqual([`Bakery: ${words}`])
+  })
+  it('is a limit alone where it says by when: read back first', async () => {
+    expect(await say('by the end of the week')).toMatch(/by the end of the week\?$/)
+    expect(sends()).toEqual([])
+    await say('Yes.')
+    expect(sends()).toEqual(['Bakery: by the end of the week'])
   })
   it('and is that option where it is the very time that was asked about', async () => {
     await say('At eight.')

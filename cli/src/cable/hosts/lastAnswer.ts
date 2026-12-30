@@ -1,18 +1,25 @@
 import { realpath } from 'node:fs/promises'
-import { isAbsolute, relative } from 'node:path'
+import { basename, dirname, isAbsolute, relative } from 'node:path'
 import { claudeTurnMark, lastTurnTextFromRawLines } from '../../engines/claude/normalize.js'
 import { codexTaskBoundary, codexTaskError, codexTurnMark, lastCodexTurnText } from '../../engines/codex/normalizer.js'
 import { lastCursorTurnText } from '../../engines/cursor/normalizer.js'
 import { transcriptRealpath, transcriptStat } from '../../engines/kit/transcriptOpen.js'
 import { scanRecordsBackward, tailFileCapped } from '../../lib/transcriptTail.js'
+import { lastMuseAnswer } from './museOpen.js'
 
 export const LAST_ANSWER_MAX_BYTES = 262_144
 export const LAST_ANSWER_DEADLINE_MS = 1000
 /** A busy Codex task writes megabytes between its start and its end; the turn's marks are read within that window. */
 export const TURN_OPEN_MAX_BYTES = 4 * 1024 * 1024
 
-/** The engines whose last answer the dial shows: each one's reader of its own transcript's last turn. */
-const TURN_TEXT = { claude: lastTurnTextFromRawLines, codex: lastCodexTurnText, cursor: lastCursorTurnText }
+/** The engines whose last answer the dial shows: each one's reader of its own transcript's last turn, at its path. */
+const TURN_TEXT = {
+  claude: (lines: string[]) => lastTurnTextFromRawLines(lines)?.assistantText,
+  codex: (lines: string[]) => lastCodexTurnText(lines)?.assistantText,
+  cursor: (lines: string[]) => lastCursorTurnText(lines)?.assistantText,
+  // Its folder is its session.
+  muse: (lines: string[], path: string) => lastMuseAnswer(lines, basename(dirname(path))),
+}
 export type AnswerEngine = keyof typeof TURN_TEXT
 
 /** The engines whose stop mid-turn the devices tell: each one's word on a record of its transcript, a turn's start
@@ -87,7 +94,7 @@ async function judged<T>(
 /** The agent's last message of the last turn. */
 export function readLastAnswer(engine: AnswerEngine, path: string, opts: LastAnswerOptions): Promise<string | undefined> {
   return judged(path, opts, () => undefined,
-    async (real) => TURN_TEXT[engine]((await (opts.tail ?? tailFileCapped)(real, opts.maxBytes)).lines)?.assistantText || undefined)
+    async (real) => TURN_TEXT[engine]((await (opts.tail ?? tailFileCapped)(real, opts.maxBytes)).lines, real) || undefined)
 }
 
 /**

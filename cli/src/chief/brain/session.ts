@@ -20,6 +20,7 @@ import { spawnTied } from '../../lib/tied.js'
 import { windowsProgram, type Program } from '../../lib/windows/program.js'
 import { KEY_HELPER_TTL_MS } from '../model.js'
 import type { Log, ModelAccess, Step, Trace } from '../types.js'
+import { PASS } from './door.js'
 import type { ToolAccess } from './tools.js'
 
 /** Think reads all that the agents write and keeps the notes, Talk speaks with the person, and Ideas thinks up what nobody asked for. */
@@ -32,7 +33,8 @@ export interface SessionOptions {
   system: string
   /** From `ToolServer.access(name)`: the only tools it has. */
   tools: ToolAccess
-  model: ModelAccess
+  /** [pass]: the key of its way there, where that is one of Chief's own (door.ts). */
+  model: ModelAccess & { pass?: string }
   /** Chief's own for this account; its files go in `claude/`. */
   folder: string
   log: Log
@@ -74,7 +76,7 @@ export interface AskOptions {
   onText?: (soFar: string, besideTool: boolean) => void
   /** All it has thought and written so far in this answer, for someone who watches. */
   onWords?: (soFar: string) => void
-  /** It begins a message: what it calls in that, which grows. */
+  /** It begins a message, and again at each call in it: what it calls in that, which grows. */
   onCalls?: (calls: Calls) => void
 }
 
@@ -154,6 +156,7 @@ function environment({ model, tools, thinks = 0 }: SessionOptions, home: string)
     NO_PROXY: direct, no_proxy: direct,
     CLAUDE_CONFIG_DIR: home,
     ANTHROPIC_BASE_URL: model.baseUrl,
+    ...(model.pass && { ANTHROPIC_CUSTOM_HEADERS: `${PASS}: ${model.pass}` }),
     ANTHROPIC_MODEL: model.model,
     ANTHROPIC_DEFAULT_HAIKU_MODEL: model.model,
     ANTHROPIC_DEFAULT_SONNET_MODEL: model.model,
@@ -187,7 +190,8 @@ function launch(options: SessionOptions, home: string): Program | null {
   secureStateDirectory(home)
   atomicWriteFile(prompt, options.system, 'cache')
   const args = [
-    '--bare', '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+    // Nothing of a talk is kept on the disk by Claude Code: no session is ever taken up again.
+    '--bare', '-p', '--no-session-persistence', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
     '--setting-sources', '', '--settings', JSON.stringify({ apiKeyHelper: options.model.keyHelper }),
     '--tools', '', '--disable-slash-commands', '--no-chrome', '--permission-mode', 'dontAsk',
     '--strict-mcp-config', '--allowedTools', 'mcp__chief',
@@ -444,7 +448,10 @@ export function openSession(options: SessionOptions): Session {
     else if (block?.type === 'text' && block.text) of.wrote.push(block.text)
     else if (block?.type === 'tool_use') {
       of.calls.set(block.id, { name: toolName(block.name), in: JSON.stringify(block.input ?? {}), at: Date.now() })
-      of.message?.calls.all.push({ name: toolName(block.name), input: block.input ?? {} })
+      if (of.message) {
+        of.message.calls.all.push({ name: toolName(block.name), input: block.input ?? {} })
+        of.onCalls?.(of.message.calls)
+      }
     }
     else if (block?.type === 'tool_result') {
       const call = of.calls.get(block.tool_use_id)

@@ -157,4 +157,37 @@ describe('the usage counters, named in the gateway', () => {
     expect(was).toMatchObject({ launch_started: 6, launch_created: 3, launch_refused: 1 })
     expect(now).toEqual(was)
   })
+
+  /** The counters of these `agent_close` requests, each answered [reply] after 400 ms. */
+  function closes(...asked: Array<{ from: From; mode?: unknown; reply: Record<string, unknown> }>): string[] {
+    const counters: string[] = []
+    let at = 0
+    const usage = createUsageOutcomes({ send: (event) => countUsage(JSON.parse(JSON.stringify(event)), (metric) => { counters.push(metric) }, () => {}), now: () => at })
+    for (const { from, mode, reply } of asked) {
+      const measured = usage.request('agent_close', { agentId: 'a1', sessionId: 's1', mode }, from)
+      at += 400
+      measured?.answered(reply)
+    }
+    return counters
+  }
+  const ONE_CLOSE = ['close_requests', 'request_app_close_started', 'close_ok', 'request_app_close_ok', 'close_under_1s']
+
+  it('count a look at what an agent runs as no close, whoever asks it and from wherever, answered or not (#6480)', () => {
+    expect(closes(
+      // Background's, each minute; a window's before its close; `harness wait`'s from another computer, and one that failed.
+      { from: TOOL, mode: 'inspect', reply: { activity: 'idle', background: { count: 1 } } },
+      { from: APP, mode: 'inspect', reply: { activity: 'idle' } },
+      { from: WEB, mode: 'inspect', reply: { activity: 'working' } },
+      { from: WEB, mode: 'inspect', reply: { error: 'CLOSE_FAILED' } },
+      { from: APP, mode: 'now', reply: { closed: true } },
+    )).toEqual(ONE_CLOSE)
+  })
+
+  it('count a queued Stop called off as no close (#6480)', () => {
+    expect(closes({ from: WEB, mode: 'cancel', reply: { cancelled: true } }, { from: WEB, mode: 'cancel', reply: { error: 'AGENT_CHANGED' } })).toEqual([])
+  })
+
+  it.each(['now', 'idle', 'after_task', undefined, 'PRIVATE', 'inspect'.padEnd(17), 5])('count a close with mode %j', (mode) => {
+    expect(closes({ from: APP, mode, reply: { closed: true } })).toEqual(ONE_CLOSE)
+  })
 })

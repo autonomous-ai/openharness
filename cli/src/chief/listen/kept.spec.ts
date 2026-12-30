@@ -1,13 +1,27 @@
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isFileName, Kept, KEPT_BYTES, KEPT_DAYS, shared, type KeptLine } from './kept.js'
+
+/** Every look at the disk and every change of it, by its name; and the files that another program holds, as a scanner on
+ *  Windows does. */
+const looks = vi.hoisted((): string[] => [])
+const held = vi.hoisted(() => new Set<string>())
+vi.mock('node:fs', async (original) => {
+  const real = await original<typeof import('node:fs')>(), names = ['openSync', 'mkdirSync', 'appendFileSync'] as const
+  const counted = Object.fromEntries(names.map((name) => [name, (...args: unknown[]) => {
+    looks.push(`${name} ${String(args[0])}`)
+    if (held.has(String(args[0]))) throw Object.assign(new Error('held'), { code: 'EBUSY' })
+    return (real[name] as (...args: unknown[]) => unknown)(...args)
+  }]))
+  return { ...real, ...counted, default: { ...real, ...counted } }
+})
 
 const DAY = 86_400_000
 const NOW = Date.parse('2026-12-29T09:00:00.000Z')
 let folder: string
-beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'chief-kept-')) })
+beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'chief-kept-')); held.clear() })
 afterEach(() => { rmSync(folder, { recursive: true, force: true }) })
 
 const line = (text: string, at = NOW, more: Partial<KeptLine> = {}): Omit<KeptLine, 'n'> => ({ at: new Date(at).toISOString(), from: 'agent', text, ...more })
@@ -209,6 +223,25 @@ describe('what is taken out', () => {
   })
 })
 
+it('looks after a computer\'s folder once, and makes it again where it is gone', () => {
+  const kept = new Kept(folder), its = join(kept.folder, 'm')
+  looks.length = 0
+  for (const text of ['one', 'two', 'three']) { kept.append('m', 'a', [line(text)]); kept.append('m', 'b', [line(text)]) }
+  expect(looks.filter((look) => look === `mkdirSync ${its}`)).toHaveLength(1)
+  expect(looks.filter((look) => look === `openSync ${its}`).length).toBeLessThanOrEqual(1)
+  rmSync(its, { recursive: true })
+  expect(kept.append('m', 'a', [line('four')])).toMatchObject([{ n: 4 }])
+  expect(texts(kept)).toEqual(['4 four'])
+})
+
+it.skipIf(process.platform === 'win32')('writes nothing into a computer\'s folder that others can write to', () => {
+  const kept = new Kept(folder), its = join(kept.folder, 'm')
+  mkdirSync(its)
+  chmodSync(its, 0o777)
+  expect(() => kept.append('m', 'a', [line('one')])).toThrow('writable')
+  expect(existsSync(kept.path('m', 'a'))).toBe(false)
+})
+
 it('makes nothing again of a folder the person had forgotten', () => {
   const kept = new Kept(folder)
   kept.append('m', 'a', [line('one')])
@@ -227,12 +260,12 @@ describe('for another computer', () => {
   it('writes what came with the numbers it came with, and nothing twice', () => {
     const kept = new Kept(folder)
     const came = [9_000, 9_004, 9_010].map((n) => ({ n, ...line(`m${n}`) }))
-    expect(kept.take('m', 'a', came.slice(0, 2))).toBe(2)
-    expect(kept.take('m', 'a', came)).toBe(1)
-    expect(kept.take('m', 'a', came)).toBe(0)
+    expect(kept.take('m', 'a', came.slice(0, 2))).toMatchObject({ fresh: 2 })
+    expect(kept.take('m', 'a', came)).toMatchObject({ fresh: 1 })
+    expect(kept.take('m', 'a', came)).toMatchObject({ fresh: 0 })
     // Nor by the next process, which finds a line that a crash cut.
     appendFileSync(kept.path('m', 'a'), '{"n":9011,"at"')
-    expect(new Kept(folder).take('m', 'a', [...came, { n: 9_011, ...line('m9011') }])).toBe(1)
+    expect(new Kept(folder).take('m', 'a', [...came, { n: 9_011, ...line('m9011') }])).toMatchObject({ fresh: 1 })
     expect(texts(kept)).toEqual(['9000 m9000', '9004 m9004', '9010 m9010', '9011 m9011'])
   })
 
@@ -300,10 +333,11 @@ describe('for another computer', () => {
   it('goes on where one file cannot be read, and tells whose', () => {
     const kept = new Kept(folder), failed: string[] = []
     kept.append('m', 'a', [line('one')])
-    mkdirSync(kept.path('m', 'bad'))
+    kept.append('m', 'bad', [line('two')])
+    held.add(kept.path('m', 'bad'))
     expect([...kept.newest('m', (agent, error) => { failed.push(`${agent} ${(error as NodeJS.ErrnoException).code}`) }).keys()]).toEqual(['a'])
-    expect(failed).toEqual(['bad EISDIR'])
-    expect(() => kept.newest('m')).toThrow('EISDIR')
+    expect(failed).toEqual(['bad EBUSY'])
+    expect(() => kept.newest('m')).toThrow('held')
   })
 
   it('takes out what was said until a time, and the file with its last line', () => {
@@ -317,5 +351,62 @@ describe('for another computer', () => {
     expect(texts(kept)).toEqual(['3 three', '4 four'])
     kept.dropUntil('m', 'a', new Date(NOW + 3).toISOString())
     expect(kept.files()).toEqual([])
+  })
+})
+
+describe('lines that were not the person\'s', () => {
+  const person = (text: string, more: Partial<KeptLine> = {}): Omit<KeptLine, 'n'> => line(text, NOW, { from: 'person', ...more })
+  const theirs = (kept: Kept): string[] => kept.read('m', 'a').map(({ n, from, program }) => `${n} ${from}${program ? ', a program' : ''}`)
+
+  it('are put right with the one that tells of them, whole, and nothing is written anew where they are', () => {
+    const kept = new Kept(folder), long = 'Look at the shed and its doors. '.repeat(20)
+    kept.append('m', 'a', [person(long, { p: { s: 'x', w: { f: 'y', at: 7 }, i: 1 } }), person('two'), line('three'), person('four')])
+    expect(kept.add('m', 'a', [line('five', NOW, { b: [1, 3] }), line('six', NOW, { b: [4, 99] })])).toMatchObject({ lines: [{ n: 5 }, { n: 6 }], tookBack: [1, 4] })
+    expect(theirs(kept)).toEqual(['1 other, a program', '2 person', '3 agent', '4 other, a program', '5 agent', '6 agent'])
+    expect(kept.read('m', 'a')[0]).toMatchObject({ text: long })
+    expect(readFileSync(kept.path('m', 'a'), 'utf8')).toMatch(/^\{"n":1,"at":"[^"]+","from":"other",.*"p":\{"s":"x"/)
+    const { ino } = statSync(kept.path('m', 'a'))
+    expect(kept.add('m', 'a', [line('seven', NOW, { b: [1, 3, 4, 99] })])).toMatchObject({ lines: [{ n: 7 }], tookBack: [] })
+    expect(kept.add('m', 'new', [line('one', NOW, { b: [1] })])).toMatchObject({ tookBack: [] })
+    expect(statSync(kept.path('m', 'a')).ino).toBe(ino)
+  })
+
+  it('are put right all or none: a write that fails leaves the file as it was, and its numbers go to the next', () => {
+    const kept = new Kept(folder), write = vi.spyOn(kept as unknown as { write(): void }, 'write').mockImplementationOnce(() => { throw Object.assign(new Error('held'), { code: 'EBUSY' }) })
+    kept.append('m', 'a', [person('one'), person('two')])
+    expect(() => kept.add('m', 'a', [line('three', NOW, { b: [1, 2] })])).toThrow('held')
+    expect(theirs(kept)).toEqual(['1 person', '2 person'])
+    expect(kept.add('m', 'a', [line('three', NOW, { b: [1, 2] })])).toMatchObject({ lines: [{ n: 3 }], tookBack: [1, 2] })
+    expect(write).toHaveBeenCalledTimes(2)
+  })
+
+  it('are read nowhere by where they stood before: each is found again', () => {
+    const kept = new Kept(folder)
+    kept.append('m', 'a', [person('one'), person('two'), line('three')])
+    const marks = [...kept.marks('m', 'a')]
+    kept.add('m', 'a', [line('four', NOW, { b: [2] })])
+    // The first stands where it stood; the second begins there, and has another length.
+    expect(kept.lines('m', 'a', [marks[2]!]).map(({ text }) => text)).toEqual(['one'])
+    expect(() => kept.lines('m', 'a', [marks[1]!])).toThrow('MOVED')
+    expect(kept.lines('m', 'a', [...kept.marks('m', 'a')]).map(({ n }) => n)).toEqual([4, 3, 2, 1])
+  })
+
+  it('are looked for once for all that another computer gives, and its file is written anew once at most', () => {
+    const kept = new Kept(folder), count = 1_800
+    kept.take('m', 'a', Array.from({ length: count }, (_, i) => ({ n: i + 1, ...person(`${i}`) })))
+    const given = Array.from({ length: count }, (_, i): KeptLine => ({ n: count + i + 1, ...line('x', NOW, { from: 'other', program: true, b: [i + 1] }) }))
+    looks.length = 0
+    expect(kept.take('m', 'a', given)).toEqual({ fresh: count, tookBack: Array.from({ length: count }, (_, i) => i + 1) })
+    expect(looks.length).toBeLessThan(10)
+    looks.length = 0
+    expect(kept.take('m', 'a', given)).toEqual({ fresh: 0, tookBack: [] })
+    expect(looks).toEqual([])
+    expect(new Set(theirs(kept).map((one) => one.replace(/^\d+ /, '')))).toEqual(new Set(['other, a program']))
+  })
+
+  it('are right from the first where they came with the line that tells of them', () => {
+    const kept = new Kept(folder)
+    expect(kept.take('m', 'a', [{ n: 7, ...person('one') }, { n: 9, ...line('two', NOW, { from: 'other', program: true, b: [7] }) }])).toEqual({ fresh: 2, tookBack: [] })
+    expect(theirs(kept)).toEqual(['7 other, a program', '9 other, a program'])
   })
 })

@@ -1,7 +1,7 @@
 /** OpenClaw's store: rows written whole, in windows that a rewind copies and a rewrite takes back (storeRead.ts). */
 import { openclawMessagesToEvents } from '../../../engines/openclaw/normalizer.js'
 import { ACTIVE, eventsPage, idsPage, openclawRecord, type OpenclawEvent } from '../../../engines/openclaw/reader.js'
-import { str } from '../../../engines/opencode/normalizer.js'
+import { object, str } from '../../../engines/opencode/normalizer.js'
 import { builtinSqlite } from '../../../lib/sqliteBuiltin.js'
 import type { SqliteRow } from '../../../lib/sqliteRead.js'
 import { ask, FIRST_MS, leftOut, notOf, pages, StoreUnanswered, textOf, type Changed, type LeftOut, type StoreReader } from './storeAsk.js'
@@ -118,6 +118,12 @@ export function openclawChanged(db: string): Changed {
     marks = new WeakMap(followed.map((one, n) => [one, found.get(n)]))
     return followed.filter((one, n) => !was.has(one) || was.get(one) !== found.get(n))
   }
+}
+
+/** Whether OpenClaw's own row says that no person wrote it. It names the person's too (`external_user`). */
+export function isSystems({ record }: OpenclawEvent): boolean {
+  const kind = object(object(record.message)?.provenance)?.kind
+  return kind !== undefined && kind !== 'external_user'
 }
 
 const RESULT: OpenclawEvent = { windowId: '', seq: 0, record: { type: 'message', message: { role: 'toolResult', toolCallId: '-' } } }

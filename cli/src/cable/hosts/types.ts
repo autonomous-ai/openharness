@@ -111,7 +111,11 @@ export function isTabsReason(word: unknown): word is TabsReason {
 
 /** The fixed sentences an adapter may refuse with (TypeResult's `refused`): the device shows them as they are, so the list
  *  is the only way an adapter's words reach it, and an app's or a hook's never do (#5352's typed lines, #5364). */
-export const ADAPTER_REFUSALS = ['Turn on Automation mode in cmux.', 'Bring it to the front of its terminal.'] as const
+export const ADAPTER_REFUSALS = ['Turn on Automation mode in cmux.', 'Bring it to the front of its terminal.',
+  'Muse has a draft open. Send or clear it.', "It's in Muse's box, with more. Check it there.", 'It may be in already. Check it in Muse.',
+  'Muse takes that as a command. Type it there.', "Muse's screen can't be read. Type it there.", 'Type the next prompt in Muse.',
+  "It's in Muse's box. Press Enter there.", "Part of it is in Muse's box. Clear it there.", 'Muse has ended. Check its terminal.', 'Too long. Say it shorter.',
+  'Muse is not ready. Type it there.', "Muse can't take an emoji here. Say it without.", 'Update Harness to talk to Muse.'] as const
 export type AdapterRefusal = typeof ADAPTER_REFUSALS[number]
 
 export function isAdapterRefusal(words: unknown): words is AdapterRefusal {
@@ -148,8 +152,9 @@ export interface HostSource {
   /** The dial turned to the agent: its finished answer has been seen. A source that keeps no unseen answers has none. */
   markSeen?(agentId: string): void
   /** The dial's words for one of its agents, answered once they are delivered or refused. A source without it takes
-   *  none. [what] they are, plain when not said: the observed source keeps it (ObservedSource.wordsOut). */
-  send?(agent: HostAgent, text: string, what?: SendKind): Promise<SendResult>
+   *  none. [what] they are, plain when not said: the observed source keeps it (ObservedSource.wordsOut). [message] is the
+   *  device's own id of them (DeviceTell). */
+  send?(agent: HostAgent, text: string, what?: SendKind, message?: string): Promise<SendResult>
   /** Whether a route takes a card's words for that agent: asked each second for each card that stands, so no file is read
    *  and no sentence chosen. A source without it takes none. */
   takesCard?(agent: HostAgent): boolean

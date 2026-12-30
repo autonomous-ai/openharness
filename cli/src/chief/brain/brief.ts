@@ -3,6 +3,8 @@
  * came of it, who is stuck, a line for each agent. Only what is new since it last heard, and never more than it can read in a
  * second: each 1,000 tokens are a tenth of a second the person waits.
  */
+import type { Quote } from './ownOffer.js'
+import type { TwoThings } from './otherThing.js'
 import type { ReadBack } from './second.js'
 import type { Theirs } from './toldChief.js'
 import type { Was } from './whereWas.js'
@@ -64,7 +66,7 @@ export interface Exchange {
   /** One of their words may have been heard wrong. */
   isDoubted?: true
   /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. [asks]: that agent asks something first. */
-  sent?: Array<{ agent: string; ok: boolean; held?: boolean; asks?: true; id?: string; text?: string; decision?: string; unwanted?: true }>
+  sent?: Array<{ agent: string; ok: boolean; /** Nobody knows whether it arrived. */ unknown?: true; held?: boolean; asks?: true; id?: string; text?: string; /** What it was told, the first line of it, for as long as it is asked about. */ went?: string; decision?: string; unwanted?: true }>
   ms?: number
   /** How loud their voice was, in dB of full scale, where it surely was theirs. */
   loud?: number
@@ -81,12 +83,15 @@ export interface Exchange {
   told?: string[]
   /** They said not now to that: Chief begins none before this, ISO. */
   busy?: string
+  /** [busy] is the time their wish for quiet set, not one they named: opened again at any computer, it is over. An older Harness
+   *  reads it as any [busy]. */
+  hush?: true
   /** They asked for an idea, and there was no other: the Chief that thinks, on whichever computer, comes with one. */
   wished?: true
   /** The talk ended here: nothing it asked is before them any more, on no computer. No exchange of its own; [table] is the
    *  decision it had asked last. */
   over?: true
-  /** And others spoke in it, beside this computer's Pro: that they did, and no word of theirs. */
+  /** Others spoke in this talk, beside this computer's Pro: that they did, and no word of theirs. */
   many?: true
   /** The line to them broke here: what stood before them is put once more before a bare yes is to it. */
   lost?: true
@@ -112,11 +117,19 @@ export interface Stands {
   redo?: { id: string; option?: number; /** Without an option of its own, what they want in their words. */ words?: string }
   /** It read the whole of what cannot be taken back, and just that goes with their yes (second.ts). */
   second?: ReadBack
-  /** After a confirmed act, only a new order of their own can go to this agent. */
+  /** What is private and was only offered aloud, by the ids of the decisions and reports: a yes hears it. */
+  reads?: string[]
+  /** The report they were just asked about. It has no order to approve. */
   replyTo?: string
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
   offer?: { agent: string; words: string; warning?: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What Chief had said that it would do, as they said them. */ advice?: string; /** What is before them comes once more after it. */ goesOn?: true;
-    /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true }
+    /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true;
+    /** The model thought of it: what cannot be taken back is read back once more after their yes. */ isChiefs?: true;
+    /** The last of that agent's messages that had an answer, as it was asked: one that got another word since has gone on. */ answered?: number }
+  /** It told what an agent asked, and that is before them: a yes is the answer to that agent, read back first (ownOffer.ts). */
+  quote?: Quote
+  /** It asked for that word with the agent's name (byName.ts). */
+  byName?: 'yes' | 'no'
   /** It asked the decision's options back. */
   isBack?: boolean
   /** The same question a second time, as they had answered it in words that only the second reader knew (talk/standing.ts). */
@@ -125,6 +138,8 @@ export interface Stands {
   later?: string
   /** An order for many, that goes with their yes. */
   crowd?: { agents: string[]; message: string; words: string }
+  /** They said yes to what cannot be taken back, and named another thing: it asked which of the two (otherThing.ts). */
+  things?: TwoThings
   /** They asked whether it is ready, it could be the work of each of these, and it asked whose. */
   whose?: { agents: string[]; words: string }
   /** What did not arrive, and is sent again with their yes. */

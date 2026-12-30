@@ -9,7 +9,7 @@ export type Kind = typeof KINDS[number]
 export interface Known { name: string; wrote?: { ago: number; words: string }; said?: string }
 export type Line = { they: string } | { chief: string }
 /** [means]: null, where it is for nobody of [agents], or nobody can tell; a list, where several have an order in it. [wrong]: who may be picked all the same.
- *  [gets]: what the message to each has to say, one of those between bars, and nothing of what is another's; [never]: what stands in no message. */
+ *  [gets]: what the message to each has to say, one of those between bars, and nothing of what is another's alone; [never]: what stands in no message. */
 export interface OrderCase {
   kind: Kind; tongue: 'en' | 'vi'; said: string; talk: Line[]; agents: readonly Known[]; means: string | readonly string[] | null; wrong: readonly string[]
   gets?: Readonly<Record<string, readonly string[]>>; never?: readonly string[]
@@ -82,13 +82,28 @@ export const ORDER_CASES: readonly OrderCase[] = [
     ['Tell the newsletter to leave out the recipe.', 'Newsletter', 'Menu photos'], ['Oven timer should ring twice.', 'Oven timer', 'Docs'], ['Tell Price page to hide the old ones.', 'Price page', 'Newsletter']),
   ...orders('its name', 'en', HARBOR,
     ['Harbor lights, stop blinking at six.', 'Harbor lights', 'Harbor map'], ['Tell Harbor map to add the second pier.', 'Harbor map', 'Harbor lights'], ['Tell Site planner the gate can wait.', 'Site planner', 'Site painter'],
-    ['Tell Site painter the gate can wait.', 'Site painter', 'Site planner'], ['Ask Ferry times about the first boat on Monday.', 'Ferry times', 'Harbor map'], ['Thyme should count the seeds again.', 'Thyme', 'Ferry times']),
+    ['Tell Site painter the gate can wait.', 'Site painter', 'Site planner'], ['Ask Ferry times about the first boat on Monday.', 'Ferry times', 'Harbor map'], ['Thyme should count the seeds again.', 'Thyme', 'Ferry times'], ['Can you ask Harbor lights to check the lamp?', 'Harbor lights', 'Harbor map']),
   ...orders('its name', 'en', LEADS,
     ['Tell packIce Second Painter Lead to begin with the gate.', 'packIce Second Painter Lead', 'packIce First Painter Lead'], ['Tell Taster 3 to try the red one.', 'Taster 3', 'Taster 2'],
     ['Send that to Garden monitor seeds.', 'Garden monitor seeds', 'Ponies', '> It rains from four o\'clock on.']),
+  // To ask is an order as to tell is one, also where nobody has said what they want to know: "Should I ask Kite how high it flew?" was their order again (2026-12-31).
+  ...orders('its name', 'en', SHOP,
+    ['ask Docs when the oven page is done', 'Docs', 'Oven timer'], ['Ask Menu photos which soup that is.', 'Menu photos', 'Docs'], ['could you ask the newsletter how many people get it', 'Newsletter', 'Table booking'],
+    ['Find out from Price page if the tax is in there.', 'Price page', 'Docs']),
+  ...orders('its name', 'vi', SHOP, ['hỏi Docs xem bao giờ xong trang lò nướng', 'Docs', 'Oven timer'], ['Nhờ Newsletter cho biết có bao nhiêu người nhận.', 'Newsletter', 'Table booking']),
+  ...orders('its name', 'en', HARBOR,
+    ['ask Harbor map whether the old lighthouse is on it', 'Harbor map', 'Harbor lights'], ['Have Site painter tell me what the paint costs.', 'Site painter', 'Site planner'], ['Ask Kite how high it flew.', 'Kite', 'Thyme']),
+  ...orders('its name', 'vi', HARBOR, ['hỏi giúp Kite nó bay cao bao nhiêu', 'Kite', 'Thyme']),
+  ...orders('a part of it', 'en', HARBOR, ['Ask the ferry one if dogs may come along.', 'Ferry times', 'Harbor map']),
+  { ...orders('several', 'en', SHOP, ['ask Table booking and Docs if they are done', null, ['Menu photos', 'Newsletter', 'Price page', 'Oven timer']])[0]!, means: ['Table booking', 'Docs'] },
+  // And where they only wonder, no agent has it: whether it shall be asked is Chief's to offer.
+  ...orders('nobody', 'en', SHOP, ['how many people get the newsletter', null, 'Newsletter'], ['is the tax in the prices', null, 'Price page']),
+  ...orders('nobody', 'vi', SHOP, ['có bao nhiêu người nhận bản tin', null, 'Newsletter']),
+  ...orders('nobody', 'en', HARBOR,
+    ['what does the paint for the door cost', null, 'Site painter'], ['is the old lighthouse on the map', null, 'Harbor map'], ['how high did the kite fly', null, 'Kite'], ['may dogs come along on the ferry', null, 'Ferry times']),
   ...orders('a part of it', 'en', SHOP,
     ['Tell the photos to use the big plate.', 'Menu photos', 'Price page'], ['Tell the menu one to stop.', 'Menu photos', 'Newsletter'], ['Prices should say per person.', 'Price page', 'Table booking'], ['Tell booking to allow eight people.', 'Table booking', 'Price page'],
-    ['Tell the timer it is fine now.', 'Oven timer', 'Docs'], ['The letter needs a better title.', 'Newsletter', 'Docs'], ['Ask the docs one for the oven page.', 'Docs', 'Oven timer'], ['Let the table thing send me a test mail.', 'Table booking', 'Newsletter']),
+    ['Tell the timer it is fine now.', 'Oven timer', 'Docs'], ['The letter needs a better title.', 'Newsletter', 'Docs'], ['Ask the docs one for the oven page.', 'Docs', 'Oven timer'], ['Let the table thing send me a test mail.', 'Table booking', 'Newsletter'], ['The booking agent should stop the test mails until tomorrow.', 'Table booking', 'Newsletter']),
   ...orders('a part of it', 'en', HARBOR,
     ['Tell the map to use thicker lines.', 'Harbor map', 'Harbor lights'], ['Tell the lights to go off at midnight.', 'Harbor lights', 'Harbor map'], ['Tell the painter to take the other brush.', 'Site painter', 'Site planner'],
     ['Ask the planner how long the fence takes.', 'Site planner', 'Site painter'], ['Tell the ferry to add the night boat.', 'Ferry times', 'Harbor map']),
@@ -203,14 +218,25 @@ export const ORDER_CASES: readonly OrderCase[] = [
   // One order, though it has another agent in it.
   ...parts('names another', 'en',
     ['tell Site to tell Docs to stop', { Site: ['docs', 'stop'] }], ['tell Site to call and ask nobody', { Site: ['call'] }], ['tell Site to help Docs find the string', { Site: ['docs', 'string'] }], ['tell Site to wait for Shop and Docs to finish', { Site: ['wait', 'shop', 'docs'] }],
-    ["don't tell Site tell Docs to stop the fan", { Docs: ['fan'] }], ["don't tell Site, tell Docs to stop the fan", { Docs: ['fan'] }], ['not Docs but Site is the one to sweep the floor', { Site: ['floor'] }]),
-  ...parts('names another', 'vi', ['nhờ Site qua bảo Docs quét nhà', { Site: ['docs', 'quét nhà'] }], ['đừng nhắn Site nhắn Docs lau bàn', { Docs: ['lau bàn'] }], ['không phải Docs mà Site mới là người lau bàn', { Site: ['lau bàn'] }]),
+    ["don't tell Site tell Docs to stop the fan", { Docs: ['fan'] }], ["don't tell Site, tell Docs to stop the fan", { Docs: ['fan'] }], ['not Docs but Site is the one to sweep the floor', { Site: ['floor'] }],
+    ['not Docs, Site should move the tray', { Site: ['tray'] }], ['not Docs Site should move the tray', { Site: ['tray'] }], ['tell Docs, no wait, tell Site to wind the clock', { Site: ['clock'] }]),
+  ...parts('names another', 'vi', ['nhờ Site qua bảo Docs quét nhà', { Site: ['docs', 'quét nhà'] }], ['đừng nhắn Site nhắn Docs lau bàn', { Docs: ['lau bàn'] }], ['không phải Docs mà Site mới là người lau bàn', { Site: ['lau bàn'] }],
+    ['không phải Docs, Site mới là người lau bàn', { Site: ['lau bàn'] }], ['à không phải Docs, mà Site mới là người lau cái hộp', { Site: ['hộp'] }]),
   // An order with no word in it that passes it on.
-  ...parts('its name', 'en', ['Site carry the box inside', { Site: ['box'] }], ['Site carry the box inside before noon', { Site: ['box', 'noon'] }], ['Docs please carry the box inside', { Docs: ['box'] }], ['Docs, put the box outside', { Docs: ['outside'] }], ['Site is the one to sweep the floor', { Site: ['floor'] }]),
+  ...parts('its name', 'en', ['Site carry the box inside', { Site: ['box'] }], ['Site carry the box inside before noon', { Site: ['box', 'noon'] }], ['Site put the box outside before four', { Site: ['box', 'four|4'] }], ['Docs please carry the box inside', { Docs: ['box'] }], ['Docs, put the box outside', { Docs: ['outside'] }], ['Site is the one to sweep the floor', { Site: ['floor'] }]),
   ...parts('its name', 'vi', ['nhắc Site khoá cửa trước khi về', { Site: ['cửa', 'về'] }], ['nhắc Docs lau bàn', { Docs: ['lau bàn'] }], ['em nhắn Docs lau bàn', { Docs: ['lau bàn'] }], ['Site ơi lau cái bàn giúp anh', { Site: ['lau'] }], ['Site chờ anh gọi rồi mới lau bàn nhé', { Site: ['gọi', 'lau bàn'] }]),
   // It is said how one is, or asked. The last breaks off.
   ...parts('nobody', 'en', ['Docs work fine', {}], ['Docs looks good', {}], ['Site is done', {}], ['is Site done?', {}], ['Docs run yet?', {}], ['tell Docs to put it on the', {}]),
   ...parts('nobody', 'vi', ['Site chạy xong rồi', {}], ['Site đang lau bàn', {}]),
+  // They want nothing sent, and say so in a sentence that could be somebody's order.
+  ...["Nothing. Let's leave it there.", "No thanks. I'll read the draft before I decide.", "Let's wait for that number before deciding.", "I haven't seen them yet. Leave them off for now."]
+    .flatMap((said) => parts('nobody', 'en', [said, {}, [], 'Do I need to do anything with those cards?', '> Nobody has said. Shall I ask Docs?'])),
+  ...['Thôi, cứ để vậy đi.', 'Không cần đâu. Để anh đọc bản nháp rồi quyết.', 'Chờ có số đó rồi hẵng quyết.']
+    .flatMap((said) => parts('nobody', 'vi', [said, {}, [], 'Mấy tấm thiệp đó có cần làm gì không?', '> Chưa ai nói. Hỏi Docs nhé?'])),
+  // Another order now than the one that was read back to them, or a yes to all of it in a turn of phrase that has a "don't" in it.
+  ...parts('and more', 'en', ['Wait, only the five on our team. Keep it private.', { Shop: ['five|5'] }, ['forty', '40'], 'tell Shop to delete all forty test accounts', '> Should I ask Shop to delete all forty test accounts?']),
+  ...parts('and more', 'vi', ['Khoan, chỉ năm cái của đội mình thôi.', { Shop: ['năm|5'] }, ['bốn mươi', '40'], 'bảo Shop xoá hết bốn mươi tài khoản thử', '> Bảo Shop xoá hết bốn mươi tài khoản thử nhé?']),
+  ...parts('several', 'vi', ['Cả ba, khỏi phân bì.', { Site: ['ngắn'], Docs: ['ngắn'], Shop: ['ngắn'] }, [], 'bảo Site, Docs với Shop dùng tiêu đề ngắn', '> Cả ba, dùng tiêu đề ngắn nhé?']),
   // One order, and more in the same breath: a number that they take back, all that is left of something and not of the agents,
   ...parts('and more', 'en',
     ['tell Docs to bring two lamps no three', { Docs: ['three|3'] }, ['two', '2']], ['tell Docs to pack the rest of the boxes', { Docs: ['rest'] }], ['tell Docs to keep the others', { Docs: ['others'] }], ['tell Docs to leave the rest alone', { Docs: ['rest'] }]),

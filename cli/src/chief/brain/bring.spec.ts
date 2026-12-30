@@ -6,6 +6,7 @@ import { openDecisions, type Decisions, type NewDecision } from './decisions.js'
 import { FakeReader, folder } from './testing/fakes.js'
 import { Book } from '../shared/book.js'
 import { clock, type Kept } from './testing/kept.js'
+import { privateRow } from './private.js'
 import type { Answer } from './look.js'
 
 const NOW = new Date(2026, 11, 29, 14, 0).getTime()
@@ -25,11 +26,127 @@ function desk(said: Record<string, string>): Desk & { made: Decision[] } {
     add: (d: NewDecision) => { made.push({ ...d, id: `d${made.length + 1}`, t: new Date(NOW).toISOString(), machine: 'm', by: 'x' }); return made.at(-1)! },
     close: (id: string, how: Decision['how']) => Object.assign(made.find((d) => d.id === id)!, { how }),
     stands: (id: string, still: string) => Object.assign(made.find((d) => d.id === id)!, { still }),
+    moved: async () => false,
     join: (id: string, side: { agent: string; message: number }, spoken: string) => { const d = made.find((one) => one.id === id)!; return Object.assign(d, { also: [...(d.also ?? []), side], spoken }) },
   } as unknown as Decisions
   return { reader: clock(kept, NOW).reader, decisions, now: () => NOW, made }
 }
 const seen = (at: Desk, name: string, looks: Answer[]): Seen => ({ agent: at.reader.agent(name)!, name, message: 1, answers: looks })
+
+describe('a name in a choice the looks marked public', () => {
+  const open = async (text: string, answer: string | string[], isPrivate = false, other = isPrivate) => {
+    const at = desk({ shop: text })
+    const calls: string[] = []
+    const one = { ...yes, question: text, spoken: text, options: ['Yes', 'No'], yes: 0, no: 1, facts: [], isPrivate }
+    const result = await bring(seen(at, 'shop', [one, { ...one, isPrivate: other }]), { ...at, ordinary: async (question: string) => {
+      calls.push(question)
+      const reply = typeof answer === 'string' ? answer : answer[calls.length - 1]!
+      if (reply === 'failed') throw new Error('failed')
+      return reply
+    } })
+    const d = result.decision!
+    return { calls, d, agents: at.reader.agents() }
+  }
+  it.each(['yes', 'unsure', 'failed', '', 'no idea'])('keeps the name private on "%s"', async answer => {
+    const { d, calls, agents } = await open('Use the name Leona?', answer)
+    expect(calls).toHaveLength(answer === 'failed' || answer === '' ? 2 : 1)
+    expect(privateRow(d, agents)).toBe(true)
+  })
+  it('asks once for both labels and keeps the answer with those words alone', async () => {
+    const { d, calls, agents } = await open('Use Safari or Firefox?', 'no')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatch(/Safari.*Firefox/)
+    expect(privateRow(d, agents)).toBe(false)
+    expect(privateRow({ ...d, spoken: 'Send Safari to a customer?' }, agents)).toBe(true)
+    expect(privateRow({ ...d, spoken: 'Send Safari to Rami?' }, agents)).toBe(true)
+  })
+  it.each([
+    'The shelf price: Raise it by five?',
+    'The layout: Keep the two columns?',
+    'The guide is ready. Publish it now?',
+    'Bản nháp: Giữ đoạn cuối?',
+    'Đã thử xong? Bật chế độ tối?',
+  ])('does not ask about an action at the start of a clause: %s', async text => {
+    const { d, calls, agents } = await open(text, 'unsure')
+    expect(calls).toEqual([])
+    expect(privateRow(d, agents)).toBe(false)
+  })
+  it.each([
+    'It is slow. Shall I have Shop mend it?',
+    'The report is ready. Tomorrow or tonight?',
+    'A new layout? Only the first page?',
+    'The print run: Both copies?',
+    'The draft: Approve it today?',
+    'The queue is full. Book another slot?',
+    'The guide is done. Which version?',
+    'Trang xong rồi. Có nên đăng không?',
+    'Hình đã sửa. Hôm nay gửi nhé?',
+    'Bản nháp: Nhắn Shop kiểm tra nhé?',
+    'Đã in xong? Gọi Shop lấy bản in?',
+    'Tờ bìa: Đặt ở đầu hay cuối?',
+    'Bản mới. Xem lại trước khi đăng?',
+    'Đã thử xong. Sau giờ nghỉ thì đăng nhé?',
+  ])('ordinary openings need no extra question: %s', async text => {
+    const { d, calls, agents } = await open(text, 'unsure')
+    expect(calls).toEqual([])
+    expect(privateRow(d, agents)).toBe(false)
+    expect(privateRow({ ...d, isPrivate: undefined }, agents)).toBe(false)
+  })
+  it.each([
+    ['The invite: Omar gets one?', 'Omar'],
+    ['Bản nháp: Hạ duyệt chưa?', 'Hạ'],
+    ['The draft is ready. Anna gets a copy?', 'Anna'],
+    ['Bản nháp xong chưa? Lan duyệt nhé?', 'Lan'],
+    ['The draft is ready. Shall I send it to Omar?', 'Omar'],
+    ['Trang xong rồi. Nhắn Hạ xem nhé?', 'Hạ'],
+  ])('still checks a name at the start of a clause: %s', async (text, name) => {
+    const { d, calls, agents } = await open(text, 'unsure')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toContain(`Is "${name}" a person`)
+    expect(privateRow(d, agents)).toBe(true)
+  })
+  it('tries a silent name check once more, but does not retry an unsure answer', async () => {
+    for (const reply of ['failed', '']) {
+      const { d, calls, agents } = await open('Use the name Leona?', [reply, 'no'])
+      expect(calls).toHaveLength(2)
+      expect(privateRow(d, agents)).toBe(false)
+    }
+    expect((await open('Use the name Leona?', ['unsure', 'no'])).calls).toHaveLength(1)
+  })
+  it('keeps a public answer for these words when the explanation changes', async () => {
+    const { d, agents } = await open('Save the new drawing as PNG or SVG?', 'no')
+    expect(privateRow({ ...d, facts: ['The drawing is ready.'] }, agents)).toBe(false)
+    expect(privateRow({ ...d, message: 0 }, agents)).toBe(false)
+    expect(privateRow({ ...d, facts: ['It includes a password.'] }, agents)).toBe(true)
+    expect(privateRow({ ...d, question: 'Send the drawing to Mira?' }, agents)).toBe(true)
+  })
+  it.each(['Ship it to customers tomorrow?', 'Update the client guide?', 'Gửi bản mới cho khách hàng?', 'Kiểm tra hợp đồng?'])('asks if the work concerns one party: %s', async text => {
+    for (const answer of ['no', 'yes', 'unsure']) {
+      const { d, calls, agents } = await open(text, answer)
+      expect(calls).toHaveLength(1)
+      expect(calls[0]).toContain('one particular customer')
+      expect(privateRow(d, agents)).toBe(answer !== 'no')
+    }
+  })
+  it.each(['Use Notes.md?', 'Print 48 copies?', 'In 24 tờ?', 'Đổi tệp Guide.md?'])('asks once when the looks disagree on %s', async text => {
+    for (const answer of ['no', 'yes', 'unsure']) {
+      const { d, calls, agents } = await open(text, answer, false, true)
+      expect(calls).toHaveLength(1)
+      expect(privateRow(d, agents)).toBe(answer !== 'no')
+    }
+  })
+  it.each(['Pay Rami $85?', 'Reset Rami’s password?', 'Send Rami the lab results?', 'Duyệt lương của Hạ?', 'Use the home address?'])('does not ask for a private subject: %s', async text => {
+    const { d, calls, agents } = await open(text, 'no')
+    expect(calls).toEqual([])
+    expect(privateRow(d, agents)).toBe(true)
+  })
+  it('does not ask a name question for a private look or a known agent', async () => {
+    expect((await open('Print this for Mira?', 'no', true)).calls).toEqual([])
+    expect((await open('Let Shop choose?', 'no')).calls).toEqual([])
+    expect((await open('Use the blue page?', 'no', false, true)).calls).toEqual([])
+    expect((await open('Pay $50?', 'no', false, true)).calls).toEqual([])
+  })
+})
 
 describe('the words for a decision', () => {
   it('are those of the look that can be said aloud and that the others are most like', () => {
@@ -173,32 +290,108 @@ describe('bringing it', () => {
     expect(at.made).toHaveLength(0)
   })
 
-  it('stands beside one that only looks alike, and is one with it when Think says so', async () => {
-    const at = desk({ shop: ready, site: 'The page is done. Live tonight or after the sale?', repo: 'Which name for the repository?' })
-    const { decision: d } = await bring(seen(at, 'shop', [yes, yes]), at)
-    expect(await bring(seen(at, 'site', [yes, yes]), at)).toMatchObject({ decision: { id: 'd2', agent: 'site' }, code: ['It looks like d1, but it is not known to be the same choice, so both stand.', expect.any(String), 'Left out, as no message says it: "Is it tested? Yes, 212 tests pass."'] })
+  const both = 'Dollars or euros for the demo?'
+  const money = { ...yes, topic: 'Demo currency', question: both, options: ['Dollars', 'Euros'], spoken: 'The demo needs a currency. Dollars, or euros?', facts: [] }
+  it('stands beside one that only looks alike, and is one with it when the check says so: both are named', async () => {
+    const at = desk({ shop: `The demo needs a currency. ${both}`, site: `The demo needs a currency. ${both}` })
+    const { decision: d } = await bring(seen(at, 'shop', [money, money]), at)
+    expect(await bring(seen(at, 'site', [money, money]), at)).toMatchObject({ decision: { id: 'd2', agent: 'site' }, code: ['It looks like d1, but it is not known to be the same choice, so both stand.', expect.any(String)] })
     at.made.pop()
     // The same decision, so nothing is told to the person twice.
-    expect(await join(seen(at, 'site', [yes, yes]), d!, at)).toMatchObject({
-      decision: { id: 'd1', agent: 'shop', also: [{ agent: 'site', message: 1 }], spoken: `Two agents ask this. ${yes.spoken}` },
-      code: ['The check says it is the same choice as d1, and the two questions are alike: the person is asked once, and site gets that answer too.'],
+    expect(await join(seen(at, 'site', [money, money]), d!, at)).toMatchObject({
+      decision: { id: 'd1', agent: 'shop', also: [{ agent: 'site', message: 1 }], spoken: `shop and site ask the same. ${money.spoken}` },
+      code: ['The check says it is the same choice as d1, and both write the very same: the person is asked once, by both names, and site gets that answer too.'],
     })
     expect(at.made).toHaveLength(1)
   })
 
+  it.each([
+    ['what deletes', 'Delete the old drafts?', ['Yes, delete them', 'No, keep them'], 'delete' as const],
+    ['what pays', 'Pay for the bigger plan?', ['Yes, pay for it', 'No, stay on this one'], 'spend' as const],
+    ['what goes live', 'Publish the guide tonight?', ['Yes, publish it', 'No, not yet'], 'ship' as const],
+  ])('is never asked for two at once: %s', async (_, question, options, kind) => {
+    const at = desk({ shop: question, site: question }), it_ = { ...yes, topic: 'Old work', question, options, kind, spoken: question, facts: [] }
+    const { decision: d } = await bring(seen(at, 'shop', [it_]), at)
+    expect(await join(seen(at, 'site', [it_]), d!, at)).toEqual({ code: ['The check says it is the same choice as d1, but it cannot be taken back, so it stands by itself.'] })
+    expect(d).not.toHaveProperty('also')
+  })
+
+  it('nor where a message says that it is, where nobody could word it, or where one of them has moved on since', async () => {
+    const gone = `The demo needs a currency. Then I delete the old page. ${both}`, all = `The demo needs a currency. ${both}`, at = desk({ shop: gone, site: gone })
+    const { decision: d } = await bring(seen(at, 'shop', [money]), at)
+    expect((await join(seen(at, 'site', [money]), d!, at)).code).toEqual([expect.stringContaining('it cannot be taken back')])
+    const other = desk({ shop: all, site: all })
+    const { decision: is } = await bring(seen(other, 'shop', [money]), other)
+    expect((await join(seen(other, 'site', [money]), { ...is!, spoken: 'shop waits for a decision only you can make. Do you want to hear it?' }, other)).code).toEqual([expect.stringContaining('nobody could put it in words')])
+    expect((await join(seen(other, 'site', [money]), { ...is!, kind: 'spend' }, other)).code).toEqual([expect.stringContaining('it cannot be taken back')])
+    // The kind that one look gives it is enough.
+    expect((await join(seen(other, 'site', [{ ...money, kind: 'spend' }]), is!, other)).code).toEqual([expect.stringContaining('it cannot be taken back')])
+    for (const which of ['shop', 'site']) expect((await join(seen(other, 'site', [money]), is!, { ...other, decisions: { ...other.decisions, moved: async (_: Decision, side: { agent: string }) => side.agent === which } })).code).toEqual([expect.stringContaining('one of them has moved on')])
+    expect(is).not.toHaveProperty('also')
+  })
+
+  // "Would you like me to put the menu there?" is of the left here and of the right there. Found by the review.
+  it('nor where what was said to one of them, or by it, before it asked is not the very same', async () => {
+    const all = `The demo needs a currency. ${both}`
+    const said = (n: number, from: 'agent' | 'person' | 'tool', text: string) => ({ n, at: new Date(NOW + n).toISOString(), from, text })
+    const two = (one: ReturnType<typeof said>[], other: ReturnType<typeof said>[]) => {
+      const agents = desk({ shop: all, site: all }), messages = new Map([['shop', one], ['site', other]])
+      return { ...agents, reader: { ...agents.reader, read: async (id: string, { before = Infinity, after = 0, limit = 50 } = {}) => messages.get(id)!.filter((m) => m.n < before && m.n > after).slice(-limit) } }
+    }
+    const it_ = async (at: ReturnType<typeof two>) => {
+      const n = 4, d = at.decisions.add({ ...money, agent: 'shop', message: n, why: 'x', facts: [] } as unknown as NewDecision)
+      return (await join({ ...seen(at as never, 'site', [money]), message: n }, d, at as never)).decision !== undefined
+    }
+    const told = [said(1, 'person', 'Get the demo ready'), said(2, 'tool', 'Bash: ls'), said(3, 'agent', 'It has two pages.'), said(4, 'agent', all)]
+    expect(await it_(two(told, told.map((m) => (m.from === 'tool' ? { ...m, text: 'Bash: pwd' } : m))))).toBe(true)
+    expect(await it_(two(told, told.map((m) => (m.n === 3 ? { ...m, text: 'It has one page.' } : m))))).toBe(false)
+    expect(await it_(two(told, told.map((m) => (m.n === 1 ? { ...m, text: 'Get the shop ready' } : m))))).toBe(false)
+    // Notes of its app are none of what was said.
+    expect(await it_(two(told, told.map((m) => (m.n === 2 ? { ...m, from: 'harness' as never, text: 'Resumed' } : m))))).toBe(true)
+    // Nor where what differs is not in the words that are kept: the middle of a long one, and what a picture shows.
+    for (const n of [1, 3, 4]) expect([n, await it_(two(told, told.map((m) => (m.n === n ? { ...m, cut: true as const } : m))))]).toEqual([n, false])
+    for (const what of ['[Image #1]', '[a picture]', '[Pasted text #2 +40 lines]']) {
+      const shown = told.map((m) => (m.n === 1 ? { ...m, text: `Get the demo ready, like this ${what}` } : m))
+      expect([what, await it_(two(shown, shown))]).toEqual([what, false])
+    }
+    // "OK." and "Go on." say nothing by themselves: what "there" is of was said before them.
+    for (const last of ['OK.', 'Go on.', 'Yes.', 'continue', 'Good, do that.']) {
+      const [here, there] = ['The menu goes left.', 'The menu goes right.'].map((text) => [said(1, 'person', text), said(2, 'agent', 'Noted.'), said(3, 'person', last), said(4, 'agent', all)])
+      expect([last, await it_(two(here!, there!)), await it_(two(here!, here!))]).toEqual([last, false, true])
+    }
+    // Nor where the last word of the person's is not to be found.
+    expect(await it_(two(told.slice(2), told.slice(2)))).toBe(false)
+  })
+
+  it('is not one with a choice of the same ways in another matter, whatever the check says', async () => {
+    const at = desk({ shop: `The demo needs a currency. ${both}`, site: 'Dollars or euros for the price page?' })
+    const { decision: d } = await bring(seen(at, 'shop', [money]), at)
+    const page = { ...money, question: 'Dollars or euros for the price page?', spoken: 'The price page is done. Dollars, or euros?' }
+    expect(await join(seen(at, 'site', [page]), d!, at)).toEqual({ code: ['The check says it is the same choice as d1, but they do not write the very same, or what it is of stands elsewhere, so it stands by itself.'] })
+    expect(d).not.toHaveProperty('also')
+  })
+
+  it('is one of three where a third writes the very same, and all three are named', async () => {
+    const all = `The demo needs a currency. ${both}`, at = desk({ shop: all, site: all, docs: all })
+    const { decision: d } = await bring(seen(at, 'shop', [money]), at)
+    for (const name of ['site', 'docs']) expect((await join(seen(at, name, [money]), Object.assign(d!, { alone: money.spoken }), at)).decision).toBeDefined()
+    expect(d!.spoken).toBe(`shop, site and docs ask the same. ${money.spoken}`)
+  })
+
   it('is not put together with a choice that has nothing in common, whatever Think says', async () => {
-    const at = desk({ shop: ready, repo: 'Which name for the repository, atlas or compass?' })
-    const { decision: d } = await bring(seen(at, 'shop', [yes]), at)
+    const at = desk({ shop: both, repo: 'Which name for the repository, atlas or compass?' })
+    const { decision: d } = await bring(seen(at, 'shop', [money]), at)
     const name = { ...yes, question: 'Which name for the repository?', options: ['Atlas', 'Compass'], spoken: 'The new repository needs a name. Atlas, or Compass?' }
-    expect(await join(seen(at, 'repo', [name]), d!, at)).toEqual({ code: ['The check says it is the same choice as d1, but the two have nothing in common, so it stands by itself.'] })
+    expect(await join(seen(at, 'repo', [name]), d!, at)).toEqual({ code: ['The check says it is the same choice as d1, but they do not write the very same, or what it is of stands elsewhere, so it stands by itself.'] })
     expect(at.made).toHaveLength(1)
   })
 
-  it('is put together with the other side of a conflict over the same thing', async () => {
+  it('is not put together with the other side of a conflict: what one agent asks is not what the other does', async () => {
     const at = desk({ clean: 'Removed `/v1/profile` again. Restore it or keep it removed?', phone: 'The old app calls `/v1/profile`; it was deleted twice.' })
     const { decision: d } = await bring(seen(at, 'clean', [{ ...yes, question: 'Restore it?', options: ['Restore it', 'Keep it removed'], spoken: 'An old address was removed. Restore it, or keep it removed?', facts: [] }]), at)
     const other = { ...yes, question: 'Stop the other agent?', options: ['Yes, stop it', 'No'], spoken: 'Old phones are logged out again. Stop the other agent?', facts: [] }
-    expect(await join(seen(at, 'phone', [other]), d!, at)).toMatchObject({ decision: { agent: 'clean', also: [{ agent: 'phone' }] }, code: [expect.stringContaining('both write of /v1/profile')] })
+    expect((await join(seen(at, 'phone', [other]), d!, at)).decision).toBeUndefined()
+    expect(d).not.toHaveProperty('also')
   })
 })
 

@@ -11,12 +11,12 @@ import { openDelivery } from './deliver.js'
 import { isAnswer, isYesOrNo } from './heard.js'
 import { openNotes } from './notes.js'
 import { greetSaid, introSaid, ofItselfSaid, quietSaid, restOfFirst } from './opening.js'
-import { leftSaid, stuckSaid } from './picking.js'
+import { leftSaid, stillOpenSaid, stuckSaid } from './picking.js'
 import { isChiefs, withoutChiefs } from './room.js'
 import type { Session } from './session.js'
 import { askSaid, backSaid, decidedSaid, heardSaid, isAnswerAlone, knowsSaid, needlessSaid, nothingSaid, onlyThisSaid, optionsSaid, outcomeSaid, SAID, tellSaid, withoutAnswer, type Told } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, readsHalf } from './testing/fakes.js'
 import { dueSaid } from './time.js'
 import { thenSaid } from './when.js'
 
@@ -35,7 +35,7 @@ describe('what another Chief says beside this one', () => {
     asks = voices = 0
     odds = 5
     const delivery = openDelivery({ reader, decisions, devices }), session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { asks++; return { text: '<say>[calm] I see.</say>', tokens: 1 } }), close: async () => {} }
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, whom: async () => { asks++; return odds } })
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, whom: async () => { asks++; return odds }, through: readsHalf(new Set(['tell Shelf to'])) })
     talk.line({ touch: 'talk' })
   }
   const closes = async (): Promise<void> => { await talk.close(); decisions.stop() }
@@ -88,7 +88,7 @@ describe('what another Chief says beside this one', () => {
     doesNothing()
   })
 
-  it.each(["I'm passing that on. Sent to Docs!", "I'm passing that on. It is with my-blog v1.2 now.", 'Để chuyển lời ngay. Gửi cho Docs và web in shop rồi nhé!', "They'll have it in a second. Sent to Site, Docs and 3 others!", 'Đang chuyển lời đây. Docs nhận được rồi.', "I'm checking that for you. Your message is on its way.", 'Nothing needs you right now. Just tap the light when you need me.'])('is so too where it says several in one breath: "%s"', async (words) => {
+  it.each(["I'm passing that on. Sent to Docs!", "I'm passing that on. It is with my-blog v1.2 now.", 'Để chuyển lời ngay. Gửi cho Docs và web in shop rồi nhé!', "They'll have it in a second. Sent to Site, Docs and 3 others!", 'Đang chuyển lời đây. Docs nhận được rồi.', "I'm checking that for you. Your message is on its way.", 'Nothing needs you right now. I\'m here if you need me.'])('is so too where it says several in one breath: "%s"', async (words) => {
     await puts()
     expect(await heard(words)).toBe('')
     expect([devices.sends, asks]).toEqual([[], 0])
@@ -124,7 +124,7 @@ describe('what another Chief says beside this one', () => {
     backSaid('Yes, ship it', tongue), ...(tongue === 'vi' ? ['Chưa', 'Không', 'Có'] : ['Not yet', 'No', 'Yes', 'Later']).flatMap((option) => [backSaid(option, tongue), heardSaid(option, tongue)]), optionsSaid(['Yes, ship it', 'Not today'], tongue), ...[0, 1, 2].map((way) => outcomeSaid([ok('Kettle')], tongue, way)), outcomeSaid([ok('Kettle'), ok('Porch')], tongue), onlyThisSaid('Ship it on Friday?', tongue), decidedSaid('the print', 'Yes, print it', tongue),
     nothingSaid({ agents: 0, starting: false }, tongue), nothingSaid({ agents: 3, starting: false }, tongue), greetSaid(1, 'the print', 0, tongue), greetSaid(3, 'the print', 1, tongue), quietSaid(0, tongue), quietSaid(1, tongue), needlessSaid('The label', tongue), ...(['there', 'who', 'how', 'off', 'hears', 'light', 'test', 'this', 'near', 'kept', 'new'] as const).map((what) => ofItselfSaid(what, tongue)),
     introSaid(0, { agents: 21, isReading: true, tongue }), introSaid(2, { agents: 21, isReading: false, tongue }), ...[0, 1, 3].map((n) => restOfFirst(n, false, tongue)),
-    leftSaid(1, true, tongue), leftSaid(1, false, tongue), leftSaid(3, false, tongue), stuckSaid(['Kettle'], true, tongue), stuckSaid(['Kettle', 'Porch'], false, tongue),
+    leftSaid(1, true, tongue), leftSaid(1, false, tongue), leftSaid(3, false, tongue), stillOpenSaid(['Kettle'], 2, false, tongue), stillOpenSaid(['Kettle'], 0, true, tongue), stuckSaid(['Kettle'], true, tongue), stuckSaid(['Kettle', 'Porch'], false, tongue),
   ]
   it.each((['en', 'vi'] as const).flatMap((tongue) => [...new Set(MADE(tongue).map((text) => bare(withoutAnswer(text))))].map((text) => [text, tongue] as const)))('nor is what code makes for the moment, whomever the model takes it for: "%s"', async (words, tongue) => {
     for (const is of [-5, 5]) {
@@ -169,7 +169,9 @@ describe('what another Chief says beside this one', () => {
 
   it('is no part of a sentence of theirs that a pause has cut', async () => {
     await puts()
-    expect(await heard('tell Shelf to')).toBe('')
+    talk.line({ perhaps: { id: `v${voices + 1}`, text: 'tell Shelf to' } })
+    await new Promise((done) => setImmediate(done))
+    expect(await heard('tell Shelf to')).toBe('Tell Shelf to… what?')
     expect(await heard('Shall I bring it up again later?')).toBe('')
     expect([devices.sends, asks]).toEqual([[], 0])
     // Theirs goes on where they had stopped.
@@ -211,17 +213,18 @@ describe('what another Chief says beside this one', () => {
     const KINDS = ['new', 'who', 'this', 'how', 'send', 'off', 'light', 'near', 'kept', 'hears', 'fast', 'voice'] as const, all = KINDS.flatMap((what) => (['en', 'vi'] as const).map((tongue) => bare(ofItselfSaid(what, tongue))))
     it.each([...new Set(all)])('is known too: "%s"', (words) => { expect(isChiefs(words)).toBe(true) })
     it('and with a word of it misheard as far as the rest goes', () => {
-      expect(withoutChiefs('Tap the light, and I stop. Hold it and I say quiet until you hold it again.')).toBe('Hold it and I say quiet until you hold it again.')
+      expect(withoutChiefs('Ask me what needs you or how your agents are doing. To pause me tell me be quite now.')).toBe('To pause me tell me be quite now.')
     })
-    it.each([['Shop'], ['My shop'], ['my-blog v1.2'], ['Web in shop'], ['Codex on the Mac Studio'], ['Trang bán hàng'], ['Anna', 'Ben', 'Shop'], ['A', 'B', 'C', 'D', 'E']])('whoever took it, in both languages and each way it is said: %s', (...who) => {
+    it.each([['Shop'], ['My shop'], ['my-blog v1.2'], ['Web in shop'], ['The new page of the shop in town'], ['Codex on the Mac Studio'], ['Trang bán hàng'], ['Anna', 'Ben', 'Shop'], ['A', 'B', 'C', 'D', 'E']])('whoever took it, in both languages and each way it is said: %s', (...who) => {
       for (const tongue of ['en', 'vi'] as const) for (const way of [0, 1, 2]) for (const got of GOT[tongue]) {
         const said = `${got} ${outcomeSaid(who.map((one) => ({ who: one, ok: true })), tongue, way)}`.replace(/\[\w+\] ?/g, '')
         expect([said, withoutChiefs(said)]).toEqual([said, ''])
       }
     })
+    it.each(['Noted. Sent to Anna.', 'Noted. It is with my boss now.', 'My pleasure. Sent to the printer.'])('behind a word that anybody says it is a person\'s: "%s"', (words) => { expect(withoutChiefs(words)).toBeUndefined() })
     it.each(['Sent to Docs!', 'Done, it is with Docs.', 'Gửi cho Docs rồi nhé!'])('"%s" is a Chief\'s only where one was heard there', (words) => { expect([withoutChiefs(words), isChiefs(words, true)]).toEqual([undefined, true]) })
     it.each(['Shop có rồi.', 'Cái đó có rồi nhé.', 'Anh nhận được rồi.', 'Sent to the printer.', 'It is with the lawyers.', 'It is with my boss now.', 'Sent to me.', 'Sent to Docs, yes.'])('"%s" is a person\'s there too', (words) => { expect(withoutChiefs(words, true)).toBeUndefined() })
-    it.each(['Loud and clear.', 'Nghe rõ nhé.'])('but "%s" is anybody\'s, until another Chief was heard there', (words) => { expect([withoutChiefs(words), isChiefs(words, true)]).toEqual([undefined, true]) })
+    it.each(['Loud and clear.', 'Nghe rõ nhé.', 'I can hear you.'])('but "%s" is anybody\'s, until another Chief was heard there', (words) => { expect([withoutChiefs(words), isChiefs(words, true)]).toEqual([undefined, true]) })
   })
 
   // Chief asks people to do things as well, and tells them that things take a moment. Whatever they say to that is theirs.

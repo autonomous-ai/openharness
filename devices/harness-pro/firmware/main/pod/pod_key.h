@@ -18,19 +18,25 @@ bool pod_key_ready(void);
 
 // The plate that the keys stand in, with nine black ones at rest: its rows from .. from + h, at y. One run.
 void pod_key_plate(ht_scene_t *s, int y, int h, int from);
+// The plate's edge at y, under which keys go: its shadow on what lies below it, or above where it is the lower edge. much: 0 .. 255 of it. One run.
+void pod_key_shade(ht_scene_t *s, int y, bool below, unsigned much);
+// The light of a green key that is out of sight under that edge. x: the left of its place. One run.
+void pod_key_glow(ht_scene_t *s, int x, int y, bool below, unsigned much);
 // What the place at (x, y) shows that the plate does not: a key that is pressed, or `green`, 0 .. 255 of it. Two runs. Returns how many px its face is down.
 int pod_key(ht_scene_t *s, int x, int y, pod_key_depth_t depth, unsigned green, unsigned lamp);
 // The figure of an engine around the middle of a face. It moves while its agent works, and stands still else: that is all a key says of it. An engine without one has its mark, which nods
-// as it works. much: 0 .. 255 of it. One run, but three for the mark of an engine that nobody knows.
-void pod_key_figure(ht_scene_t *s, int cx, int cy, const char *engine, bool works, bool on_green, unsigned much, uint32_t now_ms);
+// as it works; the last of them is for engines that nobody knows. green: how much of that, 0 .. 255, its key shows. much: 0 .. 255 of the figure. One run.
+void pod_key_figure(ht_scene_t *s, int cx, int cy, const char *engine, bool works, unsigned green, unsigned much, uint32_t now_ms);
 // A picture of light, added to what is there at half its size: `much` of it, 0 .. 255. One run.
 void pod_key_light(ht_scene_t *s, int cx, int cy, const ht_pro_bitmap_t *picture, unsigned much);
 void pod_key_nothing(ht_scene_t *s);   // one empty run
 
-// What the key shows whose place has its corner at (x, y), read from the runs of a scene, for the tests. figure: its engine, "" for a mark, NULL for none. green, much, light: how
+// What the key shows whose place has its corner at (x, y), read from the runs of a scene, for the tests. figure: its engine, "" for one that nobody knows, NULL for none. green, much, light: how
 // much there is of the green, of the figure and of the ring, of 255.
 typedef struct { pod_key_depth_t depth; bool works; uint8_t green, lamp, much, light; const char *figure; } pod_key_t;
 pod_key_t pod_key_read(const ht_scene_t *, int x, int y);
+unsigned pod_key_read_glow(const ht_scene_t *, int x, int y, bool below);   // how much light comes out there
+unsigned pod_key_read_shade(const ht_scene_t *, int y, bool below);
 #ifndef ESP_PLATFORM
 void pod_key_forget(void);   // as before it is unpacked
 #endif

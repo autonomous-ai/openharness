@@ -56,6 +56,7 @@ class LoopbackPort implements CablePort {
 }
 
 const PRO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.40', proto: 3, board: 'pro', hw: 'harness-pro', swarms: 'members-v1', wake: 'v1', glass: 'v1', chief: 'v5' }
+const awake = { pro: true, quiet: false }
 const without = ({ chief: _chief, ...hello }: typeof PRO) => hello
 const says = (transcript: string, fallback = false): Transcription => ({ transcript, fallback })
 const WORDS = 'open it to everyone but not europe yet'
@@ -118,10 +119,10 @@ describe('which boards are told of Chief', () => {
     await greet()
     const kinds = port.sent.map(({ t }) => t)
     expect(kinds.indexOf('chief.ready')).toBeGreaterThan(kinds.indexOf('welcome'))
-    expect(port.of('chief.')).toEqual([{ t: 'chief.over' }, { t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready' }, { t: 'chief.list', total: 0, at: 0, items: [] }, { t: 'chief.keys', ids: [] }])
+    expect(port.of('chief.')).toEqual([{ t: 'chief.over' }, { t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready', overs: true }, { t: 'chief.list', total: 0, at: 0, items: [] }, { t: 'chief.keys', ids: [] }])
     expect(volumes.of).toHaveBeenCalledWith(digestOf(PRO.mac))
     expect(start).toHaveBeenCalledOnce()
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual(awake)
     expect(logged).toContainEqual(expect.stringMatching(/ caps .*\bchief$/))
   })
 
@@ -161,12 +162,12 @@ describe('which boards are told of Chief', () => {
     const { port, greet, states } = await plugged()
     await greet()
     port.say({ t: 'chief.control', op: 'quiet', id: 0 })
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual(awake)
     await greet()
     expect(port.of('chief.ready')).toHaveLength(2)
     await greet({ ...PRO, fw: '0.1.41' })
     expect(port.of('chief.ready')).toHaveLength(3)
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual(awake)
   })
 
   it('a Pro that greets without it, or goes, has no Chief', async () => {
@@ -175,7 +176,7 @@ describe('which boards are told of Chief', () => {
     await greet(without({ ...PRO, fw: '0.1.30' }))
     expect(states.at(-1)).toEqual({ pro: false, quiet: false })
     await greet()
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual(awake)
     await port.close('unplugged')
     expect(states.at(-1)).toEqual({ pro: false, quiet: false })
     await session.stop()
@@ -188,7 +189,7 @@ describe('which boards are told of Chief', () => {
     await session.sleep()
     expect(states.at(-1)).toEqual({ pro: false, quiet: false })
     await session.wake()
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual(awake)
     const locked = await plugged({ glassState: () => 'sleep' })
     await locked.greet()
     expect(locked.states.at(-1)).toEqual({ pro: false, quiet: false })
@@ -237,6 +238,26 @@ describe('what the person says to Chief', () => {
     expect(logged.join('\n')).not.toContain('europe')
   })
 
+  // An agent got "How" for "How far are you with the map?" (2026-12-30): its sound lay in the port, and the look ran first.
+  it('a computer that stood still for as long ends nothing: what lies in the port is heard first', async () => {
+    const { port, greet, logged } = await plugged()
+    await greet()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u1' })
+    await vi.advanceTimersByTimeAsync(1_500)
+    port.pcm(sentence())
+    const real = performance.now.bind(performance), stood = vi.spyOn(performance, 'now').mockImplementation(() => real() + 2_500)
+    await vi.advanceTimersByTimeAsync(600)
+    expect(logged.filter((line) => line.includes('no sound'))).toEqual([])
+    port.pcm(sentence())
+    await vi.advanceTimersByTimeAsync(1_900)
+    expect(logged.filter((line) => line.includes('no sound'))).toEqual([])
+    await vi.advanceTimersByTimeAsync(300)
+    expect(logged.filter((line) => line.includes('no sound'))).toHaveLength(1)
+    stood.mockRestore()
+  })
+
   // Its voice.end lost on the cable: frames of the Pro's are not acknowledged, and the light thought for a minute with nothing to come
   // (chief-computer.md point 4, chief-firmware.md point 3). The Pro sends its sound the whole time it records, a second of it held at
   // most: two seconds of none, and it is over there. Neither `last` nor `over` tells it: both may come before that recording's voice.end
@@ -255,10 +276,10 @@ describe('what the person says to Chief', () => {
     await vi.waitFor(() => expect(notes()).toEqual([WORDS]))
     expect(port.of('voice.')).toEqual([{ t: 'voice.transcript', agentId: '', text: '', routeId: '', uploadId: 'u1' }])
     expect(logged).toContainEqual(expect.stringMatching(/Chief's recording .*no sound for 2 s/))
-    // Its voice.end, should it come after all, ends nothing more.
+    // Its voice.end, should it come after all, ends nothing more, and is no word that nobody caught.
     port.say({ t: 'voice.end', uploadId: 'u1' })
     await vi.advanceTimersByTimeAsync(3_000)
-    expect([transcribe.mock.calls.length, notes()]).toEqual([1, [WORDS]])
+    expect([transcribe.mock.calls.length, notes(), port.of('voice.error')]).toEqual([1, [WORDS], []])
   })
 
   it('is heard whatever they record after it: a note to an agent, or more to Chief, in the order it was said', async () => {
@@ -406,19 +427,19 @@ describe('what the person says to Chief', () => {
 
 // LIVE is a desk phone for agents (devices/harness-pro/docs/live-talk.md).
 describe('a recording on an agent\'s line', () => {
-  const LINES = { ...PRO, lines: 'v2' }
+  const LINES = { ...PRO, lines: 'v3' }
 
   it('a Pro that knows lines is told that this computer does too, and any other is told of none', async () => {
     const [old, before, pro] = [await plugged(), await plugged(), await plugged()]
     await old.greet()
-    // Its microphone opened by itself after each answer, for whoever spoke in the room.
-    await before.greet({ ...PRO, lines: 'v1' })
+    // Its line was over with each turn: it takes notes until it has the new image.
+    await before.greet({ ...PRO, lines: 'v2' })
     await pro.greet(LINES)
     for (const one of [old, before]) {
-      expect(one.port.of('chief.ready')).toEqual([{ t: 'chief.ready' }])
+      expect(one.port.of('chief.ready')).toEqual([{ t: 'chief.ready', overs: true }])
       expect(one.port.of('chief.news')).toEqual([])
     }
-    expect(pro.port.of('chief.ready')).toEqual([{ t: 'chief.ready', lines: true }])
+    expect(pro.port.of('chief.ready')).toEqual([{ t: 'chief.ready', overs: true, lines: true }])
     expect(pro.port.of('chief.news')).toEqual([{ t: 'chief.news', ids: [] }])
   })
 
@@ -438,6 +459,26 @@ describe('a recording on an agent\'s line', () => {
     for (const never of ['sendTurn', 'route', 'routeInWindow', 'spoke', 'voiceRefusal'] as const) expect(host[never], never).not.toHaveBeenCalled()
   })
 
+  it('is followed at once by the next: what was said in each goes, in order, also where the end of one was lost on the wire', async () => {
+    const answers: Array<(said: Transcription) => void> = []
+    const { port, greet, lines } = await plugged({ transcribe: () => new Promise((resolve) => { answers.push(resolve) }) })
+    await greet(LINES)
+    const begins = (uploadId: string): void => {
+      port.say({ t: 'voice.begin', agentId: '@chief', to: 'a1', lang: 'en', sr: 16_000, uploadId })
+      port.pcm(spoken('one syllable', { rms: 2_400, room: 270 }))
+    }
+    begins('u1')
+    port.say({ t: 'voice.end', uploadId: 'u1', heard: true })
+    begins('u2')
+    // Its end does not come.
+    begins('u3')
+    port.say({ t: 'voice.end', uploadId: 'u3', heard: true })
+    await vi.waitFor(() => expect(answers).toHaveLength(3))
+    for (const [i, text] of [[2, 'And tall.'], [1, 'And wide.'], [0, 'Make it blue.']] as const) answers[i]!(says(text))
+    await vi.waitFor(() => expect(lines.flatMap((line) => 'heard' in line ? [[line.heard.to, line.heard.text]] : [])).toEqual([['a1', 'Make it blue.'], ['a1', 'And wide.'], ['a1', 'And tall.']]))
+    expect(lines.filter((line) => 'touch' in line || 'over' in line)).toEqual([{ touch: 'talk', to: 'a1' }])
+  })
+
   it('is that agent\'s though they are with another by the time its words are made out', async () => {
     const answers: Array<(said: Transcription) => void> = []
     const { port, greet, note, lines } = await plugged({ transcribe: () => new Promise((resolve) => { answers.push(resolve) }) })
@@ -450,6 +491,21 @@ describe('a recording on an agent\'s line', () => {
     answers[0]!(says('Make it blue.'))
     answers[1]!(says('Print it.'))
     await vi.waitFor(() => expect(lines.flatMap((line) => 'heard' in line ? [[line.heard.to, line.heard.text]] : [])).toEqual([['a1', 'Make it blue.'], ['b2', 'Print it.']]))
+  })
+
+  // On the board the last sound of a recording leaves after the press that ended it is told.
+  it.each(['talk', 'next'] as const)('is that agent\'s also where the press on another tile (%s) is told before its end, and that one\'s line goes on', async (op) => {
+    const { port, desk, greet, lines } = await plugged()
+    await greet(LINES)
+    const sound = spoken('one syllable', { rms: 2_400, room: 270 })
+    port.say({ t: 'voice.begin', agentId: '@chief', to: 'a1', lang: 'en', sr: 16_000, uploadId: 'u1' })
+    port.pcm(sound)
+    port.say({ t: 'chief.control', op, to: 'b2' })
+    port.pcm(sound)
+    port.say({ t: 'voice.end', uploadId: 'u1', heard: true })
+    await vi.waitFor(() => expect(lines.flatMap((line) => 'heard' in line ? [[line.heard.to, line.heard.text]] : [])).toEqual([['a1', WORDS]]))
+    expect(lines.filter((line) => 'touch' in line || 'over' in line)).toEqual([{ touch: 'talk', to: 'a1' }, { over: 'tap' }, { touch: op, to: 'b2' }])
+    expect(desk.say({ id: 7, text: 'The page is there.', to: 'b2' })).toBe(true)
   })
 
   it('a note to an agent is told to Chief too where the Pro knows no lines, once that agent has it', async () => {
@@ -738,7 +794,7 @@ describe('a note to Chief that the Pro ended while they still spoke', () => {
       all.say({ type: 'partial', text: '', final: true, start: 0.4, end: before.length / 32_000 })
       // Their model is sure that they were through.
       const told = await vi.waitFor(() => all.lines.flatMap((line) => 'perhaps' in line ? [line.perhaps.id] : []).at(-1) ?? Promise.reject(new Error('nothing told')))
-      all.desk.through(told, 1)
+      all.desk.through(told, { chance: 1, ready: true, plain: true })
       await vi.waitFor(() => expect(all.port.of('chief.heard').at(-1)).toEqual({ t: 'chief.heard', over: true }))
       all.port.say({ t: 'chief.control', op: 'resume' })
       all.port.pcm(then)
@@ -1050,21 +1106,19 @@ describe('a note to Chief whose words are still looked for', () => {
     expect([port.of('voice.transcript'), port.of('chief.end')].map((frames) => frames.length)).toEqual([1, 1])
   })
 
-  it.each([['their press', 'tap', 'Make it blue. Did you see the game?'], ['itself, as they forgot it', 'time', 'Make it blue.']])('has all that was said on an agent\'s line where it is shut by %s', async (_by, by, goes) => {
+  it('goes whole on an agent\'s line, however long they were silent in it', async () => {
     const line = await streamed({}, 'a1')
     await line.sound(Buffer.concat(heardClip()))
     line.say({ type: 'partial', text: 'Make it blue.', final: true, start: 0, end: 2 })
-    line.say({ type: 'partial', text: 'Did you see the game?', final: true, start: 27, end: 28 })
-    await vi.waitFor(() => expect(line.port.of('chief.heard')).toHaveLength(2))
-    line.port.say({ t: 'chief.control', op: 'last', by })
+    line.say({ type: 'partial', text: 'And the door too.', final: true, start: 27, end: 28 })
+    await vi.waitFor(() => expect(line.port.of('chief.heard').length).toBeGreaterThanOrEqual(2))
+    line.port.say({ t: 'chief.control', op: 'last', by: 'tap' })
     line.over()
-    line.say({ type: 'done', text: 'Make it blue. Did you see the game?' })
-    await vi.waitFor(() => expect(line.lines.flatMap((one) => 'heard' in one ? [[one.heard.to, one.heard.text]] : [])).toEqual([['a1', goes]]))
-    // How much of it went is in the log, and no word.
-    expect(line.logged.filter((one) => one.includes('shut by itself'))).toEqual(by === 'time' ? ['cable: voice shut by itself · 13 of 35 letters go'] : [])
+    line.say({ type: 'done', text: 'Make it blue. And the door too.' })
+    await vi.waitFor(() => expect(line.lines.flatMap((one) => 'heard' in one ? [[one.heard.to, one.heard.text]] : [])).toEqual([['a1', 'Make it blue. And the door too.']]))
   })
 
-  it('stays shut on an agent\'s line, however long they are looked for: only a press opens it there', async () => {
+  it('and nothing of a line waits for them, however long they are looked for: its next recording is under way', async () => {
     const pending = { transcribe: () => new Promise<Transcription>(() => {}) }, [line, light] = [await streamed(pending, 'a1'), await streamed(pending)]
     for (const one of [line, light]) {
       await one.sound(Buffer.concat(heardClip()))

@@ -284,6 +284,7 @@ const VOICE_LOST_SAY_MS = 1_000
 /** A Pro sends its sound the whole time it records Chief's words, and holds a second of it at most before it gives the recording up: this
  *  long with none, and the recording is over there. Its voice.end was lost on the cable, where the Pro's frames are not acknowledged. */
 const CHIEF_SILENT_MS = 2_000
+const LOOK_LATE_MS = 200
 /** How long an update waits for a draft to be sent or discarded, from its last recording: time to read it. */
 const DRAFT_WAIT_MS = 10 * 60_000
 /** The longest a recording's answer takes: its transcript (VOICE_RETRY_BY_MS), the window's choice of an agent
@@ -1042,7 +1043,7 @@ const CHIEF_RATE = 16_000
 
 /** A note to Chief from its end until Chief has its words. [before]: the one said before it, whose words go first. [known]: what
  *  Chief has of it already (chiefPro.ts `ended`). [isLate]: the microphone opened before its words were known. */
-interface ChiefNote { uploadId: string; /** The talk it was recorded in. */ talk: object | null; /** The agent on whose line it was. */ to?: string; /** All that goes of it, where it shut by itself. */ upTo?: string; over: Promise<void>; before?: ChiefNote; known?: string; isDropped?: true; isLate?: true }
+interface ChiefNote { uploadId: string; /** The talk it was recorded in. */ talk: object | null; /** The agent on whose line it was. */ to?: string; over: Promise<void>; before?: ChiefNote; known?: string; isDropped?: true; isLate?: true }
 
 const otherVoice = (turn: VoiceTurn) => !!(turn.draft || turn.question || turn.form || turn.search || turn.chief)
 
@@ -1575,6 +1576,8 @@ export class CableSession {
    *  which `voice.end` clears at once, so an abort, a new recording or the port closing still stops what is in flight. */
   private voiceSegments?: VoiceRecording
   private voiceUploadId = ''
+  /** The last recording to Chief, or on a line of LIVE, that is over. */
+  private chiefEnded?: string
   /** The last frame a voice was answered with, and when, by performance.now(): a resync sends it once more (resync).
    *  Cleared by the next voice.begin, so it never answers a newer voice. */
   private voiceAnswer?: { frame: Message; at: number }
@@ -2849,10 +2852,15 @@ export class CableSession {
         await this.ask(msg)
         return
       case 'voice.begin': {
-        this.chief?.here()
         const toChief = this.chief !== undefined && str('agentId') === CHIEF
         // On LIVE it is for the agent whose tile they pressed, whatever they press meanwhile (devices/harness-pro/docs/live-talk.md).
         const line = toChief ? str('to') : undefined
+        this.chief?.here(line)
+        // There the next recording begins as the last one ends: where that end was lost on the wire, this tells it. What they had said was gone else.
+        if (line !== undefined && this.voice?.line === line && str('uploadId') !== this.voiceUploadId) {
+          this.chief!.recorded(undefined)
+          this.finishVoice().catch((error: unknown) => this.fault(error))
+        }
         // In a talk Chief listens on by itself, right behind a note to an agent whose words are still being made out: each such
         // note was lost. One that is over goes on; one that is not is ended by it, as by any press.
         if (toChief && !this.voice && this.voiceRefusal?.generation !== this.voiceGeneration) this.voiceSegments = undefined
@@ -2867,6 +2875,7 @@ export class CableSession {
           this.voiceCarryId = str('carryId')
         }
         this.voiceUploadId = str('uploadId') ?? ''
+        this.chiefEnded = undefined
         // Presence, even malformed, selects this purpose. It can never fall back
         // to task routing or an agent's terminal.
         const formVoice = 'formId' in msg || 'formRevision' in msg
@@ -3022,7 +3031,8 @@ export class CableSession {
         this.abortRecording()
         return
       case 'voice.end':
-        if (str('uploadId') && str('uploadId') !== this.voiceUploadId) return
+        // One to Chief is over once: here already, where its sound had stopped and this came late.
+        if (str('uploadId') && (str('uploadId') !== this.voiceUploadId || str('uploadId') === this.chiefEnded)) return
         if (this.voice?.chief) this.chief!.recorded(typeof msg.heard === 'boolean' ? msg.heard : undefined)
         await this.finishVoice(msg.review === true)
         return
@@ -3179,8 +3189,9 @@ export class CableSession {
         return words.isFinal && isCutShort(words.text, this.voiceSegments!) ? { ...words, isFinal: false } : words
       },
       speaks: (wordMs) => this.voiceSegments?.speaks?.(wordMs) ?? false,
+      isNear: (fromMs, toMs) => this.voiceSegments?.isNear?.(fromMs, toMs) ?? true,
       loud: () => this.voiceSegments && loudnessOf(this.voiceSegments.level().loud),
-      lines: msg.lines === 'v2',
+      lines: msg.lines === 'v3',
       focus: (agentId) => {
         this.desiredFocus = agentId
         this.appFocusUnsent = false
@@ -3813,16 +3824,20 @@ export class CableSession {
   /** Chief's recording [turn] ends here as its voice.end would, once no sound came for CHIEF_SILENT_MS: one timer a recording, not one a
    *  frame of sound. */
   private watchChiefSound(turn: VoiceTurn): void {
+    // A computer that stood still for as long has their sound in the port, unread: only time in which it ran counts, so a look that comes late looks once more (2026-12-30: "How").
+    let due = 0, since = 0
+    const look = (ms: number): void => { due = performance.now() + ms; setTimeout(check, ms).unref() }
     const check = (): void => {
       if (this.voice !== turn) return
-      const quiet = performance.now() - Math.max(this.voiceOpenedAt, this.voiceHeardAt)
-      if (quiet < CHIEF_SILENT_MS) return void setTimeout(check, CHIEF_SILENT_MS - quiet).unref()
+      if (performance.now() - due > LOOK_LATE_MS) since = performance.now()
+      const quiet = performance.now() - Math.max(this.voiceOpenedAt, this.voiceHeardAt, since)
+      if (quiet < CHIEF_SILENT_MS) return look(CHIEF_SILENT_MS - quiet)
       this.log('cable: Chief\'s recording ended here · no sound for 2 s, its voice.end lost')
       this.chief?.recorded(undefined)
       // A throw out of a timer would end the whole devices process.
       this.finishVoice().catch((error: unknown) => this.fault(error))
     }
-    setTimeout(check, CHIEF_SILENT_MS).unref()
+    look(CHIEF_SILENT_MS)
   }
 
   /** A recording whose voice.end never came ends here, its one end said: a newer recording, an abort, a cancelled
@@ -3849,8 +3864,8 @@ export class CableSession {
     if (turn?.chief) {
       // Its own from here on.
       this.voiceSegments = undefined
-      const upTo = this.chief?.upTo(turn.bytes / turn.rate / 2 * 1_000)
-      note = this.chiefNote = { uploadId: this.voiceUploadId, talk: turn.talk ?? null, ...(turn.line !== undefined && { to: turn.line }), ...(upTo !== undefined && { upTo }), over: new Promise((resolve) => { isOver = resolve }), before }
+      this.chiefEnded = this.voiceUploadId
+      note = this.chiefNote = { uploadId: this.voiceUploadId, talk: turn.talk ?? null, ...(turn.line !== undefined && { to: turn.line }), over: new Promise((resolve) => { isOver = resolve }), before }
     }
     const isAgents = turn !== null && !note
     if (isAgents) this.agentNotes++
@@ -3889,6 +3904,7 @@ export class CableSession {
     const turn = this.voice
     const generation = this.voiceGeneration
     const uploadId = this.voiceUploadId
+    const tell: DeviceTell = uploadId ? { ...this.tell, message: uploadId } : this.tell
     const chief = this.chief
     const isNewest = () => generation === this.voiceGeneration
     const current = () => note ? !note.isDropped && this.chief === chief : isNewest()
@@ -3907,6 +3923,7 @@ export class CableSession {
       if (isNewest()) this.voiceAnswer = { frame, at: performance.now() }
       return this.send(frame)
     }
+    const theirs = note && chief?.theirs(true)
     /** A note to Chief is over on the Pro with no word of it on the glass, and what it says goes to Chief, in the order it was
      *  said: '' when nothing was made out of it, whatever the reason. [unsure]: the words of it that are doubted. */
     const toChief = async (words: string, unsure?: string[], tooMany = false): Promise<boolean> => {
@@ -3914,9 +3931,7 @@ export class CableSession {
       clearTimeout(opens)
       await note?.before?.over
       const sent = note?.isLate || await isOver()
-      const upTo = note?.upTo
-      if (upTo !== undefined) this.log(`cable: voice shut by itself · ${upTo.length} of ${Math.max(words.length, upTo.length)} letters go`)
-      if (current()) chief?.heard(upTo ?? words, ms, note?.known, upTo === undefined ? unsure : undefined, note?.isLate, segments && loudnessOf(segments.level().loud), note?.talk, note?.to, tooMany)
+      if (current()) chief?.heard(theirs?.(words) ?? words, ms, note?.known, unsure, note?.isLate, segments && loudnessOf(segments.level().loud), note?.talk, note?.to, tooMany)
       return sent
     }
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
@@ -4229,8 +4244,8 @@ export class CableSession {
             : selection?.ok && selection.text ? withSelectedPassage(edited, selection.text) : edited
           // Taken before, as a voice's is below.
           const since = Date.now()
-          const result = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text, this.tell)
-            : this.host.sendTurn(recipient, text, undefined, this.tell))
+          const result = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text, tell)
+            : this.host.sendTurn(recipient, text, undefined, tell))
           if (result && !result.ok) return { ok: false, error: result.message ?? 'Could not reach that harness. Check its connection.' }
           this.voiceEnded({ outcome: 'draft_sent', agentId: recipient, since, ...(turn.reply && { card: true }) })
           if (!turn.reply) this.spoke(recipient)
@@ -4253,8 +4268,8 @@ export class CableSession {
     // Taken before: a send can return after its words started the turn (`codex queue` exits after an idle Codex began it).
     const since = Date.now()
     try {
-      const submitted = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text, this.tell)
-        : this.host.sendTurn(agentId, text, undefined, this.tell))
+      const submitted = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text, tell)
+        : this.host.sendTurn(agentId, text, undefined, tell))
       if (submitted && !submitted.ok) {
         decide({ outcome: 'failed', code: 'refused', agentId })
         await reply({ t: 'voice.error', message: submitted.message ?? (carried

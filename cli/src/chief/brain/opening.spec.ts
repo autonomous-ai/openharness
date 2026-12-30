@@ -3,7 +3,7 @@ import { type Around, type Back, BACK_MS, busyUntil, hasNoTime, isBusy, isNear, 
 import type { Waits } from './picking.js'
 
 const topics: Record<string, string> = { a: 'Phone prices', b: 'Button edge', c: 'Mac 5' }
-let open: string[], around: Around, begun: { raised: Map<string, Raised>; at: number; until: number; times: number; shutAt: number }
+let open: string[], around: Around, begun: { raised: Map<string, Raised>; at: number; until: number; hush: number; times: number; shutAt: number }
 let deadlines: Map<string, number>
 /** The agent they are talking with now (part 5). */
 let talkingWith: string | undefined
@@ -33,7 +33,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
   open = []
   around = { pro: true, quiet: false, locked: false, there: true, isHere: true, didAt: 0, isTalking: false, endedAt: 0 }
-  begun = { raised: new Map(), at: 0, until: 0, times: 0, shutAt: 0 }
+  begun = { raised: new Map(), at: 0, until: 0, hush: 0, times: 0, shutAt: 0 }
   deadlines = new Map()
   talkingWith = undefined
   urgent = new Set()
@@ -339,6 +339,30 @@ describe('Chief begins a talk', () => {
     expect(said).toEqual([{ ids: ['a', 'b'], back: { finished: 0, isQuiet: true } }])
     await pass(HOUR)
     expect(said.filter(({ back }) => back?.isQuiet)).toHaveLength(1)
+  })
+
+  it('not where they set it quiet, begin to talk or answer it while the look is taken, which can be over a second', async () => {
+    micHeld = () => new Promise((done) => setTimeout(() => done(false), 1_600))
+    opens('a')
+    await pass(20_500)
+    expect(looks).toBe(1)
+    around.quiet = true
+    opening.poke()
+    await pass(HOUR)
+    expect([said, looks]).toEqual([[], 1])
+    around.quiet = false
+    opening.poke()
+    while (looks < 2) await pass(100)
+    around.isTalking = true
+    await pass(2_000)
+    expect(said).toEqual([])
+    around = { ...around, isTalking: false, endedAt: Date.now() }
+    opens('b')
+    opening.poke()
+    while (looks < 3) await pass(100)
+    open = ['b']
+    await pass(5_000)
+    expect(said.map(({ ids }) => ids)).toEqual([['b']])
   })
 
   it('as today where the look fails', async () => {
@@ -843,7 +867,7 @@ describe('the words it begins with', () => {
   })
 
   it('as quiet ends, are how many still need them, leave to run a command by its own sentence, and the first question itself', () => {
-    const LEAVE = 'On your MacBook, review the command Docs wants to run.', ASK = 'Should Shop delay the release?'
+    const LEAVE = "Docs needs permission to run a command on your MacBook. I can't approve it by voice.", ASK = 'Should Shop delay the release?'
     expect(quietOverSaid({ asks: 2, first: ASK, leave: '', leaves: 0, tongue: 'en' })).toBe(`Two things still need your attention. ${ASK}`)
     expect(quietOverSaid({ asks: 1, first: ASK, leave: '', leaves: 0, tongue: 'en' })).toBe(`One thing still needs your attention. ${ASK}`)
     expect(quietOverSaid({ asks: 1, first: ASK, leave: LEAVE, leaves: 1, tongue: 'en' })).toBe(`Two things still need your attention. ${LEAVE} ${ASK}`)

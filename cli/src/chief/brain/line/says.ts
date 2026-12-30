@@ -7,6 +7,7 @@ import { unsayable } from '../check.js'
 import { tongueOf, type Tongue } from '../heard.js'
 import { CODE_LEFT_OUT, outward } from '../outward.js'
 import { prompt } from '../prompts.js'
+import { BLOCKED } from '../../blocked.js'
 import { reason, type LookAccess } from '../reason.js'
 import { bareOption, sayable, sentences } from '../speech.js'
 
@@ -70,7 +71,7 @@ export const OWN: Record<'working' | 'waits' | 'offline' | 'resting' | 'outside'
   screen: { en: 'That did not reach me. Something is open on my screen.', vi: 'Lời đó chưa tới. Trên màn hình đang mở gì đó.' },
   prompt: { en: 'That did not reach me. Words already wait in my prompt.', vi: 'Lời đó chưa tới. Ô nhập đang có chữ sẵn.' },
   full: { en: 'That did not reach me. Say it once more?', vi: 'Lời đó chưa tới. Nói lại giúp nhé?' },
-  unknown: { en: 'I cannot tell whether that reached me. Look before you say it again.', vi: 'Không rõ lời đó tới chưa. Xem lại trước khi nói nữa nhé.' },
+  unknown: { en: 'I cannot tell whether that reached me. Ask me in a moment.', vi: 'Không rõ lời đó tới chưa. Lát nữa hỏi lại giúp nhé.' },
   nothing: { en: "I'm here. Nothing new.", vi: 'Vẫn ở đây. Chưa có gì mới.' },
   changed: { en: 'That did not reach me. I ask something else now.', vi: 'Lời đó chưa tới. Đang hỏi chuyện khác rồi.' },
   closed: { en: 'That did not reach me. I wait for that answer no more.', vi: 'Lời đó chưa tới. Câu đó không còn chờ trả lời nữa.' },
@@ -81,6 +82,10 @@ export function whyNot({ reason = '', unknown, over }: { reason?: string; unknow
   if (over) return OWN[over][tongue]
   if (unknown || /may have arrived/i.test(reason)) return OWN.unknown[tongue]
   if (/permission/i.test(reason)) return OWN.permission[tongue]
+  // As the devices word it now; what stands below is of a computer with an older Harness.
+  if (reason === BLOCKED.question.reason) return OWN.keyboard[tongue]
+  if (reason === BLOCKED.screen.reason) return OWN.screen[tongue]
+  if (reason === BLOCKED.draft.reason) return OWN.prompt[tongue]
   if (/at the keyboard/i.test(reason)) return OWN.keyboard[tongue]
   if (/on its screen/i.test(reason)) return OWN.screen[tongue]
   if (/in its prompt/i.test(reason)) return OWN.prompt[tongue]

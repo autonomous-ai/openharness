@@ -272,18 +272,27 @@ static struct {
     // judged the start pending (pro_voice_start_pending). It stays tried until the next start.
     bool mic_tried;
     enum { UPLOAD_SENDING, UPLOAD_ENDED, UPLOAD_CLOSED } phase;
-    char upload[24];
+    char upload[24], agent[ID_MAX], to[ID_MAX];
 } g_rec;
 
-// The sender's end of an utterance: voice.end, or voice.abort unless the cable is dead.
+// The sender's end of an utterance: voice.end, or voice.abort unless the cable is dead. On the board it is a task of its own, which still sends the last of the sound:
+// that takes it g_send_ms, 0 none. What is told meanwhile goes before it.
+static int g_send_ms;
+static int64_t g_send_at = INT64_MAX;
 bool pro_rec_voice(void) { return g_rec.activity.heard; }
-static void rec_finish(void)
+static void rec_sent(void)
 {
-    g_rec.recording = false;
+    g_send_at = INT64_MAX;
     g_rec.phase = g_rec.aborted ? UPLOAD_CLOSED : UPLOAD_ENDED;
     if (!g_rec.aborted) pro_cable_voice_end(g_rec.upload, pro_rec_voice());
     else if (!g_rec.quiet) pro_cable_voice_abort(g_rec.upload, "capture or cable interrupted");
     g_rec.active = false;
+}
+static void rec_finish(void)
+{
+    if (g_rec.recording && g_send_ms) g_send_at = g_now_ms + g_send_ms;
+    g_rec.recording = false;
+    if (g_send_at == INT64_MAX) rec_sent();
 }
 
 bool pro_rec_init(void) { return true; }
@@ -295,12 +304,26 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     voice_activity_start(&g_rec.activity, room);
     g_rec.active = g_rec.recording = true;
     snprintf(g_rec.upload, sizeof g_rec.upload, "%s", upload ? upload : "");
+    snprintf(g_rec.agent, sizeof g_rec.agent, "%s", agent);
+    snprintf(g_rec.to, sizeof g_rec.to, "%s", to ? to : "");
     if (!pro_cable_voice_begin(agent, lang, AUDIO_SAMPLE_RATE, upload, reply && reply[0] ? reply : NULL, to)) {
         g_rec.aborted = true;
         rec_finish();
     }
     return true;
 }
+// The next one begins with the next sample. That none is lost between the two is the real recorder's to test.
+bool pro_rec_next(const char *upload)
+{
+    if (!g_rec.recording || g_rec.aborted) return false;
+    pro_cable_voice_end(g_rec.upload, pro_rec_voice());
+    snprintf(g_rec.upload, sizeof g_rec.upload, "%s", upload);
+    voice_activity_start(&g_rec.activity, g_rec.activity.room);
+    g_rec.speaking = false;
+    pro_cable_voice_begin(g_rec.agent, "", AUDIO_SAMPLE_RATE, upload, NULL, g_rec.to);
+    return true;
+}
+bool pro_rec_turns(void) { return false; }
 void pro_rec_stop(void)
 {
     if (g_rec.active) rec_finish();
@@ -328,6 +351,10 @@ bool pro_rec_recording(void) { return g_rec.recording; }
 bool pro_rec_mic_tried(void) { return g_rec.mic_tried; }
 bool pro_rec_speaking(void) { return g_rec.speaking; }
 void pro_rec_word(void) { voice_activity_word(&g_rec.activity); }
+unsigned pro_rec_level(void) { return g_rec.activity.theirs; }
+static unsigned g_person;
+void pro_rec_person(unsigned level) { g_person = level; }
+unsigned pro_rec_near(void) { return voice_activity_near(&g_rec.activity, g_person); }
 unsigned pro_rec_since(void) { return voice_activity_since(&g_rec.activity); }
 unsigned pro_rec_loudness(void) { return g_rec.activity.loudness; }
 bool audio_capture_init(void) { return true; }
@@ -557,9 +584,11 @@ static void run_due(int64_t t, bool inclusive)
         int64_t due = g_hello_at < g_tick_at ? g_hello_at : g_tick_at;
         if (g_render_at < due) due = g_render_at;
         if (g_greet_at < due) due = g_greet_at;
+        if (g_send_at < due) due = g_send_at;
         if (inclusive ? due > t : due >= t) return;
         if (due > g_now_ms) g_now_ms = due;
-        if (due == g_greet_at) greet();
+        if (due == g_send_at) rec_sent();
+        else if (due == g_greet_at) greet();
         else if (due == g_hello_at) run_hello();
         else if (due == g_tick_at) link_read(NULL, 0);
         else render();
@@ -745,6 +774,14 @@ static void put_keys(const pod_ui_t *u)
         fprintf(g_out, ":{\"green\":%u,\"lamp\":%u,\"is\":\"%s\",\"seen\":%u,\"works\":%s,\"light\":%u}", k.green, k.lamp, DEPTH[k.depth], k.much, k.works ? "true" : "false", k.light);
     }
     fputc('}', g_out);
+    // The light that comes out under the plate's edge, in each column, above and below; and the shadow of that edge.
+    enum { FIRST = 12, LOW = POD_LIVE_TOP + POD_LIVE_COLS * POD_LIVE_STEP };
+    for (int top = 1; top >= 0; top--) {
+        fprintf(g_out, ",\"%s\":[", top ? "above" : "below");
+        for (int c = 0; c < POD_LIVE_COLS; c++) fprintf(g_out, "%s%u", c ? "," : "", pod_key_read_glow(&g_scene, FIRST + c * POD_KEY_W, top ? POD_LIVE_TOP : LOW, top));
+        fputc(']', g_out);
+    }
+    fprintf(g_out, ",\"shade\":%u", pod_key_read_shade(&g_scene, POD_LIVE_TOP, true));
 }
 
 static void put_screen(void)
@@ -1023,7 +1060,7 @@ static void command(const cJSON *c)
 
 void app_main(void);
 
-// pro_sim [dark] [greet=<base64>] [random=<n>] [version=<x.y.z> [updated]]: dark: the side button is held from the start. greet: a computer is on the cable and
+// pro_sim [dark] [greet=<base64>] [random=<n>] [sends=<ms>] [version=<x.y.z> [updated]]: sends: what the last of a recording takes. dark: the side button is held from the start. greet: a computer is on the cable and
 // answers the Pro's first hello with these bytes. random: where esp_random counts from, for a Pro that has started again: its
 // recordings are numbered by it, and a real one never gives a number twice. version: what it runs, and so it takes images; updated: for the
 // first time. An answer with `restart` asks for the start of the image that it took.
@@ -1036,7 +1073,8 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "random=", 7)) g_random = (uint32_t)strtoul(argv[i] + 7, NULL, 0);
         else if (!strncmp(argv[i], "version=", 8)) g_version = argv[i] + 8;
         else if (!strcmp(argv[i], "updated")) g_updated = true;
-        else fail("pro_sim [dark] [greet=<base64>] [random=<n>] [version=<x.y.z> [updated]]");
+        else if (!strncmp(argv[i], "sends=", 6)) g_send_ms = atoi(argv[i] + 6);
+        else fail("pro_sim [dark] [greet=<base64>] [random=<n>] [sends=<ms>] [version=<x.y.z> [updated]]");
     }
     g_host = g_greeting != NULL;
     g_booting = true;

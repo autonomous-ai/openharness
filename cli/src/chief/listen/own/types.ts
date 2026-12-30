@@ -5,8 +5,9 @@ export type Place = { f: string; at: number } | { c: string }
 
 export interface StoreConversation { key: string; engine: string; store: string; session: string; place?: Place }
 
-/** What came in, oldest first, each with the place it ends at. */
-export interface StoreNews { key: string; rows: Array<{ said: Said[]; at: string; place: Place; hasCalled?: true }>; standing?: import('../history.js').Standing }
+/** What came in, oldest first, each with the place it ends at. [scheduled]: what a call in it has a schedule ask later.
+ *  [isMarked]: its engine marks its prompt as no person's. */
+export interface StoreNews { key: string; rows: Array<{ said: Said[]; at: string; place: Place; hasCalled?: true; scheduled?: string[]; isMarked?: true }>; standing?: import('../history.js').Standing }
 
 export interface Stores { follow(one: StoreConversation): void; leave(key: string): void; close(): Promise<void> }
 

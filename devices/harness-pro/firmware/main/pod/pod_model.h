@@ -146,6 +146,7 @@ typedef struct {
         bool ready;                      // Chief is there: the light is lit, else grey and still (Live needs none of it)
         bool quiet;                      // held: Chief never speaks first
         bool talk;                       // a talk is on, from its first tap or clip until it is over
+        bool overs;                      // the computer says of each recording to Chief when it is over
         bool lines;                      // the computer knows lines (docs/live-talk.md): a tile of Live is pressed to talk with its agent, else for a note
         char line[ID_MAX];               // whom the talk is with, an agent on Live or "" for Chief; once it is over, whom the last one was with
         bool thinking;                   // the light waits for Chief's words
@@ -159,14 +160,25 @@ typedef struct {
         uint32_t first_sound, last_sound;   // of the sound there is; 0 again once it was noise and is over
         uint32_t heard_at;               // since when a voice is in this recording, 0 none: its pause ends it, as no noise does
         uint32_t word_at;                // when the computer last made out a word in it, 0 never
+        unsigned level;                  // how loud those words were
+        uint32_t held_at;                // when the computer last held it open, as their sentence is not finished, 0 never
+        uint32_t near_at, near_from;     // when a voice as near as theirs was last heard in it, 0 never; and since when
         bool noise;                      // there was a sound in it at least: as the 20 s end the computer looks for a word in it
         bool hushed;                     // the computer was told of a pause in what they say
         uint32_t said_at;                // when what they said ended, by a pause or a tap
         uint32_t ended_at, late_ms;      // Chief's words or a talk ended, or one began by itself: a finger that comes down so soon after was meant for what was before
         const char *shut_by;             // the microphone is shut for good, by a tap or the silence: without an answer the talk is over by that
         bool led;                        // they began the talk and nothing is heard yet
+        bool pressed;                    // this recording began at a touch of theirs: whoever speaks in it is surely them
         bool fresh;                      // they pressed a green tile: it says what is new
         uint32_t turn_at;                // when the last turn was: the 20 s run from here, over all recordings
+        // On a line of Live a turn begins them anew from its last word on, if it was theirs, which the computer tells later. Those that it has not told of: when their last word was,
+        // and whether that voice was as near as theirs, which holds the line until it is told. sure_at: the last thing that counts for sure.
+        uint32_t turns[4], sure_at;
+        bool nears[4];
+        unsigned levels[4], theirs;      // and how loud each was. theirs: how loud they are, by words that were surely theirs, 0 not known
+        uint8_t turned;
+        bool room;                       // a voice went on there and no word came of it: it was the room's
         uint32_t listen_at;              // when the microphone opens for Chief, 0 never
         uint32_t over_at;                // when a talk ended at the open microphone: the light fades from here
         uint32_t sent_until;             // Live: a note has gone, and its tile stays where it is until then
