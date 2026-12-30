@@ -738,6 +738,10 @@ function editorBundle(path) {
   return WINDOWS_EDITORS.get(win32.basename(path).toLowerCase())
 }
 
+/** Each app the devices know by its Windows program alone, as WINDOWS_EDITORS names one. */
+const WINDOWS_APPS = new Map([...WINDOWS_EDITORS, ['windowsterminal.exe', 'com.microsoft.WindowsTerminal'], ['alacritty.exe', 'org.alacritty'],
+  ['wezterm-gui.exe', 'com.github.wez.wezterm'], ['warp.exe', 'dev.warp.Warp-Stable']])
+
 /** The ChatGPT app's program, `<WindowsApps>\OpenAI.Codex_<version>_<arch>__<publisher>\app\ChatGPT.exe`, in its Store
  *  package's folder (docs/plans/2026-11-19-dial-windows-vm-notes.md, Task 37 §2). Its beta is another package
  *  (`OpenAI.CodexBeta_`). */
@@ -747,6 +751,8 @@ const CHATGPT_APP = /\\WindowsApps\\OpenAI\.Codex_[^\\]+\\(?:[^\\]+\\)*ChatGPT\.
  *  undefined. Only the id leaves this process: never a path, a pid or a pipe's name. Each id is the devices' for that
  *  app (cable/hosts/hostDetect.ts APP_BUNDLES). */
 async function lookUpWindowsApp(engine) {
+  // Muse Code runs its hooks without its terminal's variables: only its parents tell the app.
+  if (engine === 'muse') return (await windowsHookChain())?.map((row) => WINDOWS_APPS.get(win32.basename(row.executable).toLowerCase())).find(Boolean)
   if (process.env.CLAUDE_CODE_ENTRYPOINT === 'claude-desktop') return 'com.anthropic.claudefordesktop'
   const askpass = process.env.VSCODE_GIT_ASKPASS_NODE
   if (askpass !== undefined) return editorBundle(askpass)
@@ -981,8 +987,8 @@ function runsCommandString(cmdline) {
 }
 
 /** The engines that run their hook through a shell on Windows: Codex and Copilot through PowerShell, Command Code
- *  through cmd. Claude Code and the others run it as argv, so its parent is the engine already. */
-const WINDOWS_SHELL_ENGINES = new Set(['codex', 'copilot', 'commandcode'])
+ *  and Muse Code through cmd. Claude Code and the others run it as argv, so its parent is the engine already. */
+const WINDOWS_SHELL_ENGINES = new Set(['codex', 'copilot', 'commandcode', 'muse'])
 
 /** PowerShell's options that take the next word as their value (Windows PowerShell's and pwsh's), each as its name and
  *  the shortest prefix PowerShell takes for it; `ep`, `if`, `of` and `wd` are short names of their own. */
@@ -2970,6 +2976,8 @@ async function main() {
   // once the person has not typed for 6 s, and never for a dialog answered sooner (facts-claude §1). Whose pane it is is
   // tmux's to say, so even that asks tmux first.
   if (!paneless && event === 'Notification') return
+  // Harness's own Muse is followed by its log: its hooks are for one outside a pane.
+  if (!paneless && engine === 'muse') return
   // Before anything reads the data folder or posts: which daemon this pane is (routeToPaneOwner).
   if (!paneless && await routeToPaneOwner(tmuxPane)) port = argPort()
   if (engine === 'cursor' && input.is_background_agent === true) return
