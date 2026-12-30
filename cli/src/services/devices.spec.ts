@@ -27341,6 +27341,16 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       } }])
     })
 
+    it('says what is behind an agent on the Other page, beside its engine and app', async () => {
+      choose()
+      const { port, plug } = desk()
+      port.observed(hook('session-start', { hostHints: { SSH_CONNECTION: '1' } }))
+      plug()
+      turnTo(ID)
+      await settle()
+      expect(await day(port)).toMatchObject({ agents: { claude: { other: 1 } }, others: { ssh: 1 } })
+    })
+
     it('a dial plugged in before the counting began is connected that day, with nobody touching it', async () => {
       const { port } = start({ core: fakeCore({ dataDir, machine: { id: () => 'rec-1' } }), refresh: async () => {} })
       seen.dial.onDialStatus({ ...PRO, devices: [PRO] }); seen.host.watching!(true)
@@ -27856,6 +27866,22 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     port.observed(hook('turn-start', { hostHints: {} }))
     await eventually(() => expect(added()).toContain('dial_other_app_windsurf_agents'))
     expect(added()).not.toContain('dial_other_app_unknown_agents')
+    await port.stop()
+  })
+
+  // Windows names no terminal: nothing is read there, and it stays unknown.
+  it('a hooked agent nothing names counts by whether it has a terminal', async () => {
+    const own = readers.tty.getMockImplementation()!
+    readers.tty.mockImplementation(async (pid) => (pid === 4242 ? 'ttys004' : undefined))
+    onTestFinished(() => { readers.tty.mockImplementation(own) })
+    const added = adds()
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    port.observed(hook('turn-start', { hostHints: {} }))
+    port.observed(hook('turn-start', { sessionId: 'sess-2', callerPid: 4343, hostHints: {} }))
+    const others = () => added().filter((name) => /^dial_other_app_.*_agents$/.test(name)).sort()
+    await eventually(() => expect(others()).toEqual(process.platform === 'win32' ? Array(2).fill('dial_other_app_unknown_agents')
+      : ['dial_other_app_background_agents', 'dial_other_app_terminal_unnamed_agents']))
     await port.stop()
   })
 
