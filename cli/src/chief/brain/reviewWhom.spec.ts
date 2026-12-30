@@ -41,7 +41,7 @@ describe('a judge that is wrong as it can be', () => {
     return devices.clips.slice(from).map((clip) => clip.text).join(' ')
   }
   const puts = async (): Promise<void> => {
-    beta = decisions.add({
+    beta = decisions.add({ isPrivate: false,
       kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Should I open it?').n, question: 'Open the beta to the testers?', options: ['Yes, open it', 'No, wait'],
       facts: [], spoken: 'The beta is ready. Open it to the testers tonight?', pick: 0, why: 'It is green.', topic: 'Open the beta', yes: 0, no: 1,
     })
@@ -195,7 +195,7 @@ describe('a judge that is wrong as it can be', () => {
   })
   it('F7 and each question of its own: what is said back is one yes, the next that is asked another', async () => {
     await known(true); await puts(); expect(await say('yeah', -34)).toMatch(/\?$/); await say('yes', -21); expect(whose()).toEqual(['Site: Yes, open it'])
-    const next = decisions.add({ kind: 'other', agent: reader.agents()[1]!.id, message: reader.write(reader.agents()[1]!, 'agent', 'Print it?').n, question: 'Print the menu?', options: ['Yes, print it', 'No, wait'], facts: [], spoken: 'The menu is ready. Print it tonight?', pick: 0, why: 'It is done.', topic: 'Print the menu', yes: 0, no: 1 })
+    const next = decisions.add({ isPrivate: false, kind: 'other', agent: reader.agents()[1]!.id, message: reader.write(reader.agents()[1]!, 'agent', 'Print it?').n, question: 'Print the menu?', options: ['Yes, print it', 'No, wait'], facts: [], spoken: 'The menu is ready. Print it tonight?', pick: 0, why: 'It is done.', topic: 'Print the menu', yes: 0, no: 1 })
     talk.line({ touch: 'next', decision: next.id }); await devices.until(() => devices.clips.some((clip) => clip.text.includes('Print it tonight')))
     expect(await say('yeah', -34)).toMatch(/\?$/); expect(whose()).toEqual(['Site: Yes, open it'])
   })

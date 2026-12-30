@@ -4,13 +4,14 @@
 import type { Decision } from '../types.js'
 import { afterYes, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue } from './heard.js'
 import { lastingOf } from './lasting.js'
+import { otherThing } from './otherThing.js'
 import { bareOption, INSIDE, ORDERS, sentences, SAID, partOf } from './speech.js'
 
 /** What waits for that yes. [key]: just this, to just these. */
 export interface Second { key: string; agents: string[]; /** In their words, or Chief's own order. */ words: string; decision?: string; option?: number; /** Whom they gave an idea to. */ to?: string; }
 /** What was read back to them, with whom it goes to. [at]: when they had heard the question it answers. */
 export interface ReadBack { key: string; agents: string[]; at?: number; /** What comes of it, said behind the question (comes.ts): what they answer is the question. */ comes?: string }
-export interface Whole { d?: Pick<Decision, 'question' | 'spoken' | 'options'>; option?: number; heard: string }
+export interface Whole { d?: Pick<Decision, 'question' | 'spoken' | 'options' | 'yes'>; option?: number; heard: string }
 
 const LEADS = /^(?:(?:so|and|then|now|please|vậy|thế),? )*(?:(?:shall|should|may|can|do|must) (?:i|we)|(?:do you )?want me to|(?:em|mình) (?:có )?(?:nên )?)(?= )\s*/iu
 const TURNED = /^(?:should|shall|does|will|can|may) (.+?) (?:be |get )(\p{L}+(?:ed|en|id|t|wn))(?= |$)(.*)$/iu, LETS = /^(?:should|shall|does|will|can|may) (.+?) (go (?:live|public|online).*)$/iu
@@ -140,6 +141,10 @@ export function repeatsLimit(heard: string, words: string): boolean {
   return action !== rest && action !== '' && !isLess && (original === action || original.startsWith(action + ' '))
 }
 
+/** "The front page looks too dark.", "Trang đầu tối quá.": a thing that is so. Nobody can be asked "to" that: it is told. An order that is taken for one is
+ *  told too, which says the same. */
+const IS_SO = /^(?:the|an?|it|he|she|we|they|there|that|this|those|these|my|our|your|his|her|their|its|some|every|all) |^(?!(?:see|check|find|ask|tell|show|say|know) )(?:(?!(?:what|which|who|whether|if|that|where|how|when) )\p{L}+ ){1,3}(?:is|are|was|were|isn['’]t|aren['’]t|has|have|had|needs?|looks?|seems?|feels?|should|would|could|will|must) |^(?:\p{L}+ )+(?:quá|lắm)$|^(?:\p{L}+ ){1,5}(?:bị|vẫn|đang|cần|nên|hơi|chưa) /iu
+const isSo = (words: string, who: string): boolean => IS_SO.test(words.replace(/[.!?…]+$/u, '')) || words.toLowerCase().startsWith(`${who.toLowerCase()} `)
 /** All that would be done, and by whom, as one question. */
 export function wholeSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue): string {
   const heard = partOf(all, who)
@@ -147,18 +152,25 @@ export function wholeSaid(who: string, { d, option, heard: all }: Whole, tongue:
     const order = inside(heard)
     return tongue === 'vi' ? `Bảo ${who} ${order}, đúng không?` : `Should I ask ${who} to ${order}?`
   }
+  // What they want to know is asked, and nobody is asked "to" it: "When is the soup page ready?"
+  if (!d && /\?\s*$/u.test(heard)) return tongue === 'vi' ? `Hỏi ${who}: ${inside(heard)}, đúng không?` : `Should I ask ${who}: ${inside(heard)}?`
+  if (!d && isSo(heard, who)) {
+    // Its name keeps its capital at the beginning.
+    const so = heard.startsWith(`${who} `) ? `${who}${inside(heard).slice(who.length)}` : inside(heard)
+    return tongue === 'vi' ? `Nói ${who}: ${so}, đúng không?` : `Should I tell ${who}: ${so}?`
+  }
   const said = option === undefined || !d ? '' : inside(bareOption(d.options[option]!)), act = d && actOf(d)
   // What cannot be put as one order stands behind the question it answers: "Ask Mia", "Mia" of "who should get access?", "yes, but delete the old one first".
   const answers = (words: string): string => (tongue === 'vi' ? `Với câu "${d!.question}", nói ${who}: ${words}, đúng không?` : `To "${d!.question}" should I tell ${who}: ${words}?`)
   if (d && option === undefined && !lastingOf(heard) && limitOf(heard) === undefined && afterYes(heard) === heard) return answers(inside(heard))
-  // "No, not today.": what goes with a no never stands behind the order.
-  if (d && option === undefined && /^(?:no|nope|nah|không|thôi)(?!\p{L})/iu.test(heard.trim()) && NOT_IT.test(plain(afterYes(heard)))) return answers(inside(heard))
+  // "No, not today.", "No, wait with it.": what goes with a no never stands behind the order.
+  if (d && option === undefined && /^(?:no|nope|nah|không|thôi)(?!\p{L})/iu.test(heard.trim())) return answers(inside(heard))
   // An option of its own words is what is done; one that says no more than the question is that.
   const isIt = act !== undefined && (hasAll(act, said) || (/^\S+ (?:it|them|this|that|these|nó)$/iu.test(said) && plain(said).split(' ')[0] === plain(act).split(' ')[0]))
   const own = lastingOf(said) && !isIt ? said : undefined, more = d ? beside(heard, `${act ?? ''} ${said}`) : '', isMoreIt = more !== '' && lastingOf(more) !== undefined && !JOINS.test(more)
   if (d && !act && !own && !isMoreIt) return answers(option === undefined || (more && isYesOrNo(said)) ? inside(heard) : [said, more].filter(Boolean).join(', '))
-  // The other way of two: "on Monday", of "publish it tonight, or on Monday?".
-  if (d && act && said && !own && !isYesOrNo(said) && !hasAll(act, said) && hasAll(d.question, said)) return answers([said, more].filter(Boolean).join(', '))
+  // The other way of two: "on Monday", of "publish it tonight, or on Monday?", and "the long title" to "Use the short title?".
+  if (d && act && said && !own && !isYesOrNo(said) && !hasAll(act, said) && (hasAll(d.question, said) || (d.yes !== undefined && option !== d.yes))) return answers([said, more].filter(Boolean).join(', '))
   // "Keep the old photos?" "No."
   if (d && act && !own && isNo(said) && isYesOrNo(said)) return answers([said, more].filter(Boolean).join(', '))
   const base = own ?? (isMoreIt ? more : act ?? (said || inside(heard)))
@@ -214,6 +226,14 @@ export function forgets(last: string, question: string, goes: string, known: str
   if (limitOf(last) === undefined && !holdsLimit(last) && !last.split(/[,.;!?…]+/).some((one) => HOLDS_BACK.test(plain(one)) && !IS_FINE.test(plain(one)))) return false
   const asked = new Set(content(question)), has = new Set(content(`${goes} ${known}`))
   return content(last).some((word) => asked.has(word) && !has.has(word) && !MARKS.has(word))
+}
+const AGREES = /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|ừ|ừa|dạ|vâng|được|có)[\s,.!–-]+)*(?:(?:(?:(?:that['’]?s|that is) )?(?:right|correct|exactly|perfect|good|great|fine)|đúng(?: rồi| vậy)?|phải rồi|chuẩn(?: rồi)?|chính xác)\s*[,.!;–-]+\s*)+(?=\S)/iu
+/** "Right, send it to thirteen.", "Đúng rồi, gửi cho mười ba khách", to what was read back: the yes said as a yes, for it stood in the order (2026-12-30).
+ *  Undefined where nothing of an order comes behind it: "Right, thanks.", or it only points there: "right, just those two". */
+export function yesFirst(heard: string, was: string, tongue: Tongue): string | undefined {
+  const rest = heard.replace(AGREES, ''), words = `${tongue === 'vi' ? 'Ừ' : 'Yes'}, ${rest}`, said = plain(rest).replace(/^(?:(?:and|but|please|just|only|và|nhưng|chỉ) )+/u, ''), first = said.split(' ')[0]!
+  const isOfIt = first === plain(was).split(' ')[0] || ORDERS.test(said) || ACTS_VI.test(said) || saysWhen(rest) || otherThing(was, rest, tongue) !== undefined || /^(?:\d+|to|for|at|on|by|in|before|after|until|except|without|not|cho|lúc|vào|trừ|đừng|để|đổi)(?= )/u.test(said)
+  return rest === heard || isQuestion(heard) || !isOfIt || isNo(rest) || /^let s /u.test(said) || limitOf(words) === undefined ? undefined : words
 }
 /** Another act in place of the one that was read back: "Yes, actually only archive them." to "delete the old drafts". The two together would be done one after
  *  the other, and which of them they want is theirs to say (2026-12-30). */

@@ -87,8 +87,10 @@ export class StoryMind {
     if (prompt.includes('\\"taken\\"')) return [JSON.stringify({ is: 'It is so.', true: true, taken: false, by: '', same: true, more: '' })]
     if (prompt.includes('{\\"about\\":')) return [JSON.stringify({ about: this.brings.find(({ open }) => look.asked.includes(open.question))?.about ?? '' })]
     if (prompt.includes('{\\"en\\":')) return [JSON.stringify({ en: this.writes.find(({ text }) => look.asked.includes(text))?.en ?? 'It goes on as planned.' })]
-    const onScreen = /^The question open on its screen[^\n]*:\n((?:\|.*(?:\n|$))+)/m.exec(look.asked)?.[1]
-    const last = onScreen ?? quoted(look.asked).findLast(({ who }) => who === 'the agent')?.text ?? ''
+    // Of the message it is to judge, as a model reads it: a newer one beside it is not this one's, however soon it came.
+    const judge = /^The message to judge is #(\d+)\./m.exec(look.asked)?.[1], screen = /^The question open on its screen(?: \(its message is #(\d+)\))?:\n((?:\|.*(?:\n|$))+)/m.exec(look.asked)
+    const onScreen = screen && (judge === undefined || screen[1] === judge) ? screen[2] : undefined, all = quoted(look.asked)
+    const last = onScreen ?? (judge === undefined ? all.findLast(({ who }) => who === 'the agent') : all.find(({ n }) => n === Number(judge)))?.text ?? ''
     const it = isEcho(last) ? undefined : this.brings.find(({ when }) => holds(last, when))
     if (!it) return [JSON.stringify({ asks: '', if_silent: 'Nothing.', bring: false, why: 'A report.' })]
     const { question, options, spoken, topic, facts = [], pick = 0, why = 'It is ready.', kind = 'other', isPrivate = false } = it.open as typeof it.open & { isPrivate?: boolean }

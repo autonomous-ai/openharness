@@ -177,7 +177,7 @@ export type OpenReader = (options: { folder: string; log: Log; past?: Reader['pa
 
 /** A line of the devices' stream `chief`. */
 export type ChiefLine =
-  | { pro: boolean; quiet: boolean }
+  | { pro: boolean; quiet: boolean; pros?: string[] }
   /** They touched a Pro, in any way, or were at another of their computers: once in 30 s at most. */
   | { seen: true }
   /** They went to that agent in a window of this computer's. For the count alone (opened.ts): the brain is told nothing of it. */
@@ -263,8 +263,9 @@ export interface ChiefClip {
 /** A row of DECISIONS. [topic]: two to four words. It is cut to what a row holds. [since]: when it opened, in seconds since 1970:
  *  the row says how long ago that is. [urgent]: the time that makes it so, as the row says it: "by 18:00". [options]: their own words, without a yes or
  *  no before them, so that the person is heard right when they say one: no Pro shows them. [pick]: the one that Chief would take, in the option's own words, 40
- *  letters at most: the very one that it says in `advice` (decide/advice.ts). Left out in `ask`, and while there is none yet. */
-export interface ChiefRow { id: string; topic: string; agent: string; since?: number; urgent?: string; options?: string[]; pick?: string }
+ *  letters at most: the very one that it says in `advice` (decide/advice.ts). Left out in `ask`, and while there is none yet.
+ *  [cover]: what stands there in place of the topic while others may see it, until they tap it. */
+export interface ChiefRow { id: string; topic: string; agent: string; since?: number; urgent?: string; options?: string[]; pick?: string; cover?: string }
 
 /** The devices process, as the brain uses it. */
 export interface Devices {
@@ -357,6 +358,8 @@ export interface Decision {
   saw?: Saw
   /** Other agents that wait on the same answer: the person is asked once, and it goes to each. */
   also?: Array<{ agent: string; message: number; saw?: Saw; /** When it joined one that was open, ISO: they may have heard it before. */ since?: string }>
+  /** How it is said for one of them, where [spoken] names them all. */
+  alone?: string
   /** Nothing that was said to its agent, or by it, until then answers it, ISO: they wrote about something else. */
   still?: string
   /** The question on the agent's screen it is about (`ChiefAgent.question.id`): once that is gone, so is this. */
@@ -372,6 +375,8 @@ export interface Decision {
   question: string
   options: string[]
   facts: string[]
+  /** Whether the look found private details. An older or uncertain look may have no answer. */
+  isPrivate?: boolean
   /** What Chief says to bring it: who or what, the one thing that matters, the question, in five seconds (brain/sound.ts).
    *  Ready before it is asked, and never its own pick. */
   spoken: string
@@ -385,6 +390,8 @@ export interface Decision {
   about?: string
   /** What comes of it once they choose [option], which cannot be taken back, as its agent told it (brain/comes.ts). */
   comes?: { option: number; said: string }
+  /** The agent said what it plans to do. The time passing alone does not prove it happened. */
+  isPlan?: true
   /** An instruction this plan would break. Only an agent's own report of the act makes it news instead of a choice. */
   warning?: { against: string; did?: string; plan?: string; action?: string; instruction?: string }
   /** When the agent says it will act, ISO. A warning can come even while the agent works on. */

@@ -17,6 +17,7 @@ export type Need = (typeof NEEDS)[number]
 
 /** What one look makes of an agent. All after `why` is there only when it would bring it. */
 export interface Answer {
+  isPrivate?: boolean
   /** What the agent's last message leaves for the person to settle; empty for nothing. */
   asks: string
   if_silent: string
@@ -93,6 +94,7 @@ export function readAnswer(text: string): Answer | undefined {
     options: list(said.options), pick: Number.isInteger(said.pick) ? said.pick as number : 0, pick_why: words(said.pick_why),
     ...(Number.isInteger(said.yes) && { yes: said.yes as number }), ...(Number.isInteger(said.no) && { no: said.no as number }),
     kind: DECISION_KINDS.find((k) => k === said.kind) ?? 'other', spoken: asSaid(words(said.spoken).replace(/^\[\w+\]\s*/, '')), facts: list(said.facts).slice(0, FACTS),
+    ...(typeof said.isPrivate === 'boolean' && { isPrivate: said.isPrivate }),
     ...(words(said.topic) && { topic: words(said.topic) }), ...(words(said.tone) && { tone: words(said.tone).toLowerCase() }), ...(words(said.due) && { due: words(said.due) }),
   }
 }

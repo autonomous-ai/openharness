@@ -8,6 +8,7 @@ import type { SqliteRow } from '../../../lib/sqliteRead.js'
 import { saidIn, type Said } from '../history.js'
 import { ask, FIRST_MS, iso, isCount, leftOut, notOf, pages, parsed, textOf, type Changed, type LeftOut, type Rows, type StoreReader } from './storeAsk.js'
 import type { Place, StoreConversation } from './types.js'
+import { scheduledIn } from './whose.js'
 
 /** Open calls kept to be read again before each new row: in the recorded samples 3 at most. */
 const OPEN_MOST = 64
@@ -50,7 +51,7 @@ interface Kept<R> {
   hides: boolean
 }
 
-export function rowsReader<R>(now: () => number, since: Since<R>, eventsOf: (rows: R[]) => HistoryEvent[], isHiding: (rows: R[]) => boolean = () => false): StoreReader['read'] {
+export function rowsReader<R>(now: () => number, since: Since<R>, eventsOf: (rows: R[]) => HistoryEvent[], isHiding: (rows: R[]) => boolean = () => false, isMarked: (row: R) => boolean = () => false): StoreReader['read'] {
   let kept: Array<Kept<R>> = []
 
   /** What [row] says, after the rows whose calls are open: an answer is known as one only after its question. */
@@ -82,9 +83,9 @@ export function rowsReader<R>(now: () => number, since: Since<R>, eventsOf: (row
     for (const { row, place, time, isNew } of came) {
       const said = feed(row, place)
       if (!isNew || !said.length) continue
-      const words = said.filter(({ from }) => from !== 'tool'), oldest = kept.find((other) => other.place.w === place.w)
+      const words = said.filter(({ from }) => from !== 'tool'), scheduled = scheduledIn(said), oldest = kept.find((other) => other.place.w === place.w)
       rows.push({ said: words, at: iso(time, now()), place: { c: JSON.stringify({ ...place, ...(oldest ? { from: oldest.place.at - 1 } : {}) }) },
-        ...(words.length < said.length ? { hasCalled: true } : {}) })
+        ...(words.length < said.length ? { hasCalled: true } : {}), ...(scheduled.length ? { scheduled } : {}), ...(isMarked(row) ? { isMarked: true } : {}) })
     }
     const { standing } = saidIn(eventsOf(kept.map((other) => other.row)), now())
     return { rows, ...(standing ? { standing } : {}) }

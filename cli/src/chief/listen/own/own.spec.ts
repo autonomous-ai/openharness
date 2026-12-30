@@ -7,6 +7,7 @@ import { Watcher } from '../../../watcher/watcher.js'
 import type { Said } from '../history.js'
 import { Kept, parseLine, type KeptLine } from '../kept.js'
 import { openOwn, type Conversation, type Own, type OwnNews, type OwnParts, type Source } from './own.js'
+import { CUTS, cutsIn } from './testing/cuts.js'
 import type { OpenStores, StoreConversation, StoreNews } from './types.js'
 
 const NOW = Date.parse('2026-12-30T09:00:00.000Z'), SECONDS = NOW / 1000, HOUR = 3_600_000
@@ -43,7 +44,7 @@ function stores(): { open: OpenStores; followed: StoreConversation[]; left: stri
 }
 function start(source: Source, { into = folder, parts, by = stores().open }: { into?: string; parts?: OwnParts; by?: OpenStores } = {}): { own: Own; news: OwnNews[] } {
   mkdirSync(into, { recursive: true })
-  const own = openOwn({ folder: into, machine: 'computer-1', source, stores: by, log: (line) => logged.push(line), now: () => now, forgotten: () => forgotten }, parts), news: OwnNews[] = []
+  const own = openOwn({ folder: into, data: join(work, 'data'), machine: 'computer-1', source, stores: by, log: (line) => logged.push(line), now: () => now, forgotten: () => forgotten }, parts), news: OwnNews[] = []
   open.push(own)
   own.follow((one) => news.push(one))
   return { own, news }
@@ -390,11 +391,11 @@ describe('after a restart', () => {
     appendFileSync(path, answers('q1', 'Red') + says('Đỏ.', '😀 two', 'three') + answers('b1'))
     await until(() => expect(keptIn(folder)).toHaveLength(7))
     await first.own.close()
-    const whole = keptIn(folder), after = statSync(join(folder, 'events', 'computer-1', 'agent-a.jsonl')).size
+    const whole = keptIn(folder), cuts = cutsIn(join(folder, 'events', 'computer-1', 'agent-a.jsonl'), before)
     expect(words(whole)).toEqual(['Paint the shed', 'Which colour, q1?\n- Red\n- Blue', 'While you think.', 'Red', 'Đỏ.', '😀 two', 'three'])
     appendFileSync(path, says('and on'))
-    const told = new Map<string, number>()
-    const cutAt = async (size: number): Promise<void> => {
+    let tried = 0
+    for (const { size, kinds } of cuts) {
       const into = join(work, `cut-${size}`)
       cpSync(folder, into, { recursive: true })
       truncateSync(join(into, 'events', 'computer-1', 'agent-a.jsonl'), size)
@@ -402,16 +403,16 @@ describe('after a restart', () => {
       await own.settled()
       await own.close()
       const kept = keptIn(into)
-      expect(words(kept), `cut at ${size - before} of ${after - before}`).toEqual([...words(whole), 'and on'])
+      expect(words(kept), `cut at ${size - before}: ${kinds.join(', ')}`).toEqual([...words(whole), 'and on'])
       expect(isRising(kept)).toBe(true)
       // And told are those that were not there.
       expect(words(news.flatMap(({ messages }) => messages))).toEqual(words(kept).slice(kept.length - news.flatMap(({ messages }) => messages).length))
-      told.set(into, kept.length)
       rmSync(into, { recursive: true, force: true })
+      tried++
     }
-    for (let from = before; from <= after; from += 8) await Promise.all(Array.from({ length: Math.min(8, after - from + 1) }, (_, i) => cutAt(from + i)))
-    expect(told.size).toBe(after - before + 1)
-  }, 240_000)
+    expect(tried).toBe(cuts.length)
+    expect(new Set(cuts.flatMap(({ kinds }) => kinds))).toEqual(new Set(CUTS))
+  }, 60_000)
 
   it('the answer to a question of before it is still the person\'s', async () => {
     const path = file('shed', typed('Paint the shed'), asks('q1'), says('While you think.', 'I sand it.')), source = agents([talk(path)]), first = start(source)

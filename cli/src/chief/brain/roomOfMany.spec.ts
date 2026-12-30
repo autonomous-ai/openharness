@@ -50,7 +50,7 @@ describe('people beside the Pro', () => {
   const later = (ms: number): void => { talk.line({ over: 'silence' }); clock += ms }
   const puts = async (thing: string): Promise<Decision> => {
     const spoken = `The ${thing} is ready. Print it?`
-    const row = decisions.add({ kind: 'ship', agent: site.id, message: reader.write(site, 'agent', spoken).n, question: spoken, options: ['Print it now', 'Wait with it'], facts: [], spoken, pick: 0, why: 'It is ready.', topic: thing, yes: 0, no: 1 })
+    const row = decisions.add({ kind: 'ship', agent: site.id, message: reader.write(site, 'agent', spoken).n, question: spoken, options: ['Print it now', 'Wait with it'], facts: [], spoken, pick: 0, why: 'It is ready.', isPrivate: false, topic: thing, yes: 0, no: 1 })
     const from = devices.clips.length
     talk.line({ touch: 'next', decision: row.id })
     await devices.until(() => devices.clips.slice(from).some((clip) => clip.text.includes('Print it?')))

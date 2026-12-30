@@ -129,14 +129,22 @@ describe('opening a decision', () => {
     const same = input({ agent: 'site', message: 2, facts: [] })
     const both = world([shop(), site], [decision()])
     expect(await why(checkOpen(same, both))).toContain('also [{"agent":"shop","message":3}]')
-    const joined = await checkOpen({ ...same, also: [{ agent: 'shop', message: 3 }], despite: ['d1'] }, both)
+    const tints = ['Green', 'Blue'], put = { ...same, also: [{ agent: 'shop', message: 3 }], despite: ['d1'], question: 'Green or blue for the button?', options: tints }
+    expect(await why(checkOpen({ ...put, spoken: 'The button is ready. Green, or blue?' }, both))).toContain('spoken does not name site and shop')
+    const joined = await checkOpen({ ...put, spoken: 'Shop and Site need a color for the button. Green, or blue?' }, both)
     expect(joined).toMatchObject({ ok: true, replaces: ['d1'], decision: { agent: 'site-0000-id', also: [{ agent: 'shop-0000-id', message: 3 }] } })
+    // How it is said of one, once the other needs it no longer.
+    expect(joined.ok && joined.decision.alone).toBe('Green or blue for the button?')
+    const onScreen = shop(); onScreen.agent.state = 'asking'
+    expect(await why(checkOpen({ ...put, spoken: 'Shop and Site need a color for the button. Green, or blue?' }, world([onScreen, site], [decision()])))).toContain('on its screen')
+    // Going live is asked for one agent at a time, and what the other has open stays.
+    expect(await why(checkOpen({ ...same, spoken: 'Shop and Site are ready. Put the checkout live tonight, or after the sale?', also: [{ agent: 'shop', message: 3 }], despite: ['d1'] }, both))).toContain('cannot be taken back')
     expect(await checkOpen({ ...same, despite: ['d1'] }, both)).toMatchObject({ ok: true, replaces: [] })
   })
 
   it('takes facts of the other agent in a conflict, and refuses one that is not there', async () => {
     const site = agent('site', [['person', 'x'], ['agent', 'I froze the shop until Monday 9:00.']])
-    const done = await checkOpen(input({ also: [{ agent: 'site', message: 2 }], facts: ['The shop is frozen until Monday 9:00'] }), world([shop(), site]))
+    const done = await checkOpen(input({ kind: 'design', question: 'Keep the new menu?', options: ['Yes', 'No'], spoken: 'Shop and Site each drew a menu. Keep the new one?', also: [{ agent: 'site', message: 2 }], facts: ['The shop is frozen until Monday 9:00'] }), world([shop(), site]))
     expect(done.ok && done.decision.facts).toEqual(['The shop is frozen until Monday 9:00'])
     expect(await why(checkOpen(input({ also: [{ agent: 'site', message: 7 }] }), world([shop(), site])))).toContain('In also')
   })
@@ -184,6 +192,21 @@ describe('what is said aloud', () => {
 describe('closing a decision', () => {
   const site = () => agent('site', [['person', 'Tell the shop to wait until after the sale', 0], ['agent', 'Told it.', 0]])
   const moved = () => { const s = shop(); s.messages.push({ n: 4, at: ago(0), from: 'agent', text: 'I put it live behind a switch instead.' }); s.agent.last = 4; return s }
+
+  it.each([
+    ['I switched the gift cards off again.', true],
+    ['I will switch the gift cards off again.', false],
+    ['The payment page is ready.', false],
+    ['I switched the old menu off.', false],
+    ['I undid the gift card change.', true],
+  ] as const)('retires a breach only on its own reversal: %s', async (text, ok) => {
+    const did = 'I switched the gift cards on.'
+    const report = decision({ options: [], question: did, spoken: did, warning: { did, against: 'Keep the gift cards off.' } })
+    const shop = agent('shop', [['person', 'Keep the gift cards off.'], ['tool', 'Check'], ['agent', did], ['agent', text]])
+    const result = await checkClose({ id: report.id, agent: 'shop', message: 4 }, world([shop], [report]))
+    expect(result.ok).toBe(ok)
+    if (result.ok) expect(result.how).toBe('moved_on')
+  })
 
   it('closes on a later message of the agent itself', async () => {
     expect(await checkClose({ id: 'd1', agent: 'shop', message: 4 }, world([moved()], [decision()]))).toEqual({ ok: true, id: 'd1', how: 'moved_on', settled: {} })

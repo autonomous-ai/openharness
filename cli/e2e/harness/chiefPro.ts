@@ -398,6 +398,14 @@ export class ChiefPro {
   hangUp(): void { if (this.talk && !this.clip?.began) this.ends('silence') }
   /** They tap it shut. After that Chief begins nothing by himself for ten minutes. */
   tapsShut(): void { if (this.talk && !this.clip?.began) this.ends('tap') }
+  /** They tapped it and shut the microphone: for ten minutes Chief begins none by itself, and a tap is answered as ever. Quiet is another thing: then nothing is
+   *  said but what they ask. */
+  async wantsNone(): Promise<void> {
+    this.tap()
+    await until('it to listen', () => this.isListening || null, 20_000, 20)
+    this.tapsShut()
+    await sleep(300)
+  }
   /** They record a note to an agent, on its tile of Live, until the function ends it. A talk that is on waits for it, and goes on. */
   note(agentId: string): () => void {
     this.seen()

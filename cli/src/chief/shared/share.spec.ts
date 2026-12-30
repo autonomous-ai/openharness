@@ -385,6 +385,37 @@ describe('the page', () => {
 
 describe('how loud a Pro speaks', () => {
   const pro = 'ab'.repeat(8)
+  it('keeps the log of the steps at each of their computers or at none, by their newest word; one that was off deletes its own once it is back', async () => {
+    const desk = await new Computer('desk').plug(), laptop = await new Computer('laptop').plug(), away = await new Computer('away').plug()
+    const has = (): boolean[] => [desk, laptop, away].map(({ folder }) => existsSync(join(folder, 'steps')))
+    // As `harness chief watch` says it, from a process of its own.
+    const says = async (at: Computer, steps: boolean): Promise<void> => { new Book(at.folder, () => Date.now() + at.skew).write('settings', { steps }); at.share.wrote(); await pass(2 * SOON_MS) }
+    mkdirSync(join(away.folder, 'steps'))
+    await pass(60_000)
+    // One from before there was such a line goes on.
+    expect(has()).toEqual([false, false, true])
+    await says(laptop, true)
+    expect(has()).toEqual([true, true, true])
+    writeFileSync(join(away.folder, 'steps', '2026-12-29.jsonl'), 'their words')
+    away.isOn = false
+    await says(desk, false)
+    expect(has()).toEqual([false, false, true])
+    away.isOn = true
+    desk.share.back('away')
+    await pass(5_000)
+    expect(has()).toEqual([false, false, false])
+    // On again, the lines of before are read anew as Harness starts, and what is kept since stays.
+    await says(laptop, true)
+    writeFileSync(join(laptop.folder, 'steps', '2026-12-29.jsonl'), 'a step')
+    await laptop.restart()
+    expect([has(), readFileSync(join(laptop.folder, 'steps', '2026-12-29.jsonl'), 'utf8')]).toEqual([[true, true, true], 'a step'])
+    // A line that is neither is no setting.
+    new Book(desk.folder).write('settings', { steps: 'yes' })
+    desk.share.wrote()
+    await pass(2 * SOON_MS)
+    expect(laptop.file('settings')).not.toContain('yes')
+  })
+
   it('is what the person asked for last, at any computer, with Chief there or not, and after a restart', async () => {
     const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
     await desk.plug()
@@ -451,6 +482,17 @@ describe('quiet', () => {
     expect(lines(desk)).toBe(3)
     await pass(59 * MINUTE)
     expect(desk.share.isQuiet).toBe(true)
+  })
+
+  it('said at one holds at a computer that comes later too, before it begins anything', async () => {
+    const desk = await new Computer('desk').plug()
+    await desk.share.told(at(60 * MINUTE))
+    await quiet()
+    const laptop = await new Computer('laptop').plug()
+    await quiet()
+    expect(laptop.share.isQuiet).toBe(true)
+    await pass(59 * MINUTE)
+    expect([desk.share.isQuiet, laptop.share.isQuiet]).toEqual([true, true])
   })
 
   it('said for a time ends by itself then, at every computer, and each is told', async () => {
