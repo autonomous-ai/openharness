@@ -179,17 +179,18 @@ export function lettingGo(calls: Map<string, unknown>): (type: string | undefine
  * thought without its words, and with its words, as the same kind of block, what it tells the person between two calls: "The build is
  * green, now the docs." ("progress updates"). Chief knew nothing of a third of what agents told, the night's main news among it. A
  * thought that has its words all the same, of a model that is not Anthropic's, is cut for its length.
+ * [letsGo]: calls that get no result any more are let go (`lettingGo`), which Listen's own reading (own/) asks for.
  */
-export function saidIn(events: readonly HistoryEvent[], now: number, hasUpdates = false): { said: Said[]; standing?: Standing } {
+export function saidIn(events: readonly HistoryEvent[], now: number, hasUpdates = false, letsGo = false): { said: Said[]; standing?: Standing } {
   const said: Said[] = []
   const calls = new Map<string, { tool: string; input: unknown }>()
-  const letGo = lettingGo(calls)
+  const letGo = letsGo ? lettingGo(calls) : undefined
   const add = (from: Said['from'], text: string, more: Partial<Said> = {}): void => {
     const kept = keptText(text)
     if (kept) said.push({ from, ...kept, ...more })
   }
   for (const { type, payload = {} } of events) {
-    letGo(type)
+    letGo?.(type)
     if (type === 'user_message') {
       const prompt = string(payload.content), author = authorOf(prompt), hasPicture = Array.isArray(payload.images) && payload.images.length > 0
       if (author) add(author.from, `${author.text}${hasPicture && !author.text.includes('[Image') ? ' [a picture]' : ''}`, { prompt, ...(author.program ? { program: true } : {}) })

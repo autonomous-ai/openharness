@@ -74,7 +74,7 @@ export function rowsReader<R>(now: () => number, since: Since<R>, eventsOf: (row
     const isOpen = (other: Kept<R>): boolean => other.calls.size > 0 || (other.hides && hiding)
     kept = kept.filter((other) => isOpen(other) || other.of.some((call) => kept.includes(call) && isOpen(call)))
     while (kept.length > OPEN_MOST || (kept.length > 1 && kept.reduce((sum, other) => sum + other.bytes, 0) > OPEN_BYTES)) kept.shift()
-    return saidIn(is, now()).said.slice(saidIn(was, now()).said.length)
+    return saidIn(is, now(), false, true).said.slice(saidIn(was, now(), false, true).said.length)
   }
 
   return async () => {
@@ -87,7 +87,7 @@ export function rowsReader<R>(now: () => number, since: Since<R>, eventsOf: (row
       rows.push({ said: words, at: iso(time, now()), place: { c: JSON.stringify({ ...place, ...(oldest ? { from: oldest.place.at - 1 } : {}) }) },
         ...(words.length < said.length ? { hasCalled: true } : {}), ...(scheduled.length ? { scheduled } : {}), ...(isMarked(row) ? { isMarked: true } : {}) })
     }
-    const { standing } = saidIn(eventsOf(kept.map((other) => other.row)), now())
+    const { standing } = saidIn(eventsOf(kept.map((other) => other.row)), now(), false, true)
     return { rows, ...(standing ? { standing } : {}) }
   }
 }

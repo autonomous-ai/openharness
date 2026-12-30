@@ -125,7 +125,8 @@ describe('an agent\'s file', () => {
     expect(kept.findAll('m', 'a', () => true, '', 9, new Date(NOW - 2 * DAY).toISOString()).map(({ text }) => text)).toEqual(['new', 'late'])
     // What an agent was told long before that was written stands between the new ones.
     kept.append('m', 'a', [line('told', NOW - 3 * DAY, { aside: true }), line('newest', NOW)])
-    expect(kept.findAll('m', 'a', () => true, '', 9, new Date(NOW - 2 * DAY).toISOString()).map(({ text }) => text)).toEqual(['newest', 'new', 'late'])
+    expect(kept.findAll('m', 'a', () => true, '', 9, new Date(NOW - 2 * DAY).toISOString(), true).map(({ text }) => text)).toEqual(['newest', 'new', 'late'])
+    expect(kept.findAll('m', 'a', () => true, '', 9, new Date(NOW - 2 * DAY).toISOString()).map(({ text }) => text)).toEqual(['newest'])
   })
 
   it('takes no more in front than there are numbers for', () => {

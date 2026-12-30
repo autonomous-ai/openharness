@@ -299,15 +299,15 @@ export class Kept {
     return this.findAll(machine, agent, test, word, 1)[0] ?? null
   }
 
-  /** The newest [most] of those, newest first, as far back as [since]. */
-  findAll(machine: string, agent: string, test: (line: KeptLine) => boolean, word: string, most: number, since = ''): KeptLine[] {
+  /** The newest [most] of those, newest first, as far back as [since]. [passesAsides], for Listen's own reading (own/): one that is in no history was written when
+   *  it was heard of, which may be long after, and says nothing of those before it. */
+  findAll(machine: string, agent: string, test: (line: KeptLine) => boolean, word: string, most: number, since = '', passesAsides = false): KeptLine[] {
     const needle = JSON.stringify(word).slice(1, -1), found: KeptLine[] = []
     for (const line of newestFirst(this.path(machine, agent))) {
       if (!line.includes(needle)) continue
       const kept = parseLine(line)
       if (!kept) continue
-      // One that is in no history was written when it was heard of, which may be long after: it says nothing of those before it.
-      if (kept.at < since) { if (kept.aside) continue; break }
+      if (kept.at < since) { if (passesAsides && kept.aside) continue; break }
       if (test(kept) && found.push(kept) >= most) break
     }
     return found

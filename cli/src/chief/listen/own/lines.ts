@@ -129,7 +129,7 @@ export class Lines {
       if (type === 'tool_start') open.set(id, [this.engine === 'agy' ? '' : id, payload.tool, payload.input])
       else if (type === 'tool_end') open.delete(id)
     }
-    return { events: events.length, ...saidIn(events, this.now(), this.engine === 'claude'), open: JSON.stringify([...open].map(([id, call]) => (old.has(id) ? [call, 'old'] : call))) }
+    return { events: events.length, ...saidIn(events, this.now(), this.engine === 'claude', true), open: JSON.stringify([...open].map(([id, call]) => (old.has(id) ? [call, 'old'] : call))) }
   }
 
   /** Keeps [entry] if a later line needs it, and lets those go that none needs any more. */
@@ -170,7 +170,7 @@ export class Lines {
   }
 
   /** A prompt that Claude Code's reader hides (an auto-fix of its platform's), with all that follows until the person writes. */
-  private isHiding(lines: string[]): boolean { return !saidIn(this.history([...lines, WORD]) as HistoryEvent[], this.now()).said.some(({ text }) => text === '.') }
+  private isHiding(lines: string[]): boolean { return !saidIn(this.history([...lines, WORD]) as HistoryEvent[], this.now(), false, true).said.some(({ text }) => text === '.') }
 
   /** Whether what an earlier line set ends with [line], which [sets] something itself. */
   private isOver(set: Sets, line: string, sets: Sets | undefined, all: Read): boolean {

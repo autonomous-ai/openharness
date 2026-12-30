@@ -112,7 +112,7 @@ export function messagesReader(one: StoreConversation, now: () => number, left: 
   let after: MessagePlace = messagePlace(one.place) ?? { tc: now() - FIRST_MS, id: '0' }
   /** By message, what was told of the ones after the place. */
   const told = new Map(Object.entries(after.d ?? {}).map(([id, marks]) => [id, new Set(marks)]))
-  const saidOf = (messages: OcMessage[]): Said[] => saidIn(eventsOf(messages), now()).said
+  const saidOf = (messages: OcMessage[]): Said[] => saidIn(eventsOf(messages), now(), false, true).said
 
   /** What the last read found after the place it ends at. */
   let marks = ''
@@ -179,7 +179,7 @@ export function messagesReader(one: StoreConversation, now: () => number, left: 
       }
       passes()
     }
-    const { standing } = saidIn(eventsOf(open.filter(({ role }) => role === 'assistant').map((message) => ({ ...message, parts: message.parts.filter((part) => !isPending(part)) }))), now())
+    const { standing } = saidIn(eventsOf(open.filter(({ role }) => role === 'assistant').map((message) => ({ ...message, parts: message.parts.filter((part) => !isPending(part)) }))), now(), false, true)
     const isAfter = ({ tc, id, seq }: SqliteRow): boolean => Number(tc) > after.tc || (Number(tc) === after.tc && (after.seq === undefined ? String(id) > after.id : Number(seq) > after.seq))
     marks = marksOf(found.filter(isAfter))
     return { rows, ...(standing ? { standing } : {}), ...(again ? { again } : {}) }

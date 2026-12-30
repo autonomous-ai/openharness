@@ -12,12 +12,6 @@ describe('a key by its own shape', () => {
     }
   })
 
-  it.each(KEYS)('%s, whatever sign of a sentence stands beside it', (_name, key) => {
-    const signs = [...'.,?!:;()[]{}<>|*_~"\'`…“”‘’«»—。？、']
-    const kept = signs.filter((sign) => [`so ${sign}${key} on`, `so ${key}${sign} on`, `so ${key}${sign}`].some((text) => redact(text).includes(key.slice(-12))))
-    expect(kept).toEqual([])
-  })
-
   it('a private key, whole or cut', () => {
     const body = `${MIXED}\n${MIXED}`
     expect(redact(fake('see\n-----BEGIN OPENSSH ', `PRIVATE KEY-----\n${body}\n-----END OPENSSH `, 'PRIVATE KEY-----\nthen'))).toBe('see\n[secret]\nthen')

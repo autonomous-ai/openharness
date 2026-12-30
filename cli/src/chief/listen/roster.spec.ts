@@ -62,12 +62,16 @@ it('knows the cloud agents that go on, by their service\'s own file, and says wh
   const file = join(dataDir, 'cloud', 'harnesses.json'), changed = vi.fn()
   const put = (...all: Array<[string, string]>): boolean => atomicWriteFile(file, JSON.stringify({ harnesses: [...all.map(([agentId, state]) => ({ harness: { agentId, state } })), null] }), 'cache')
   mkdirSync(join(dataDir, 'cloud'))
-  roster = watchRoster(dataDir, changed)
+  // Who does not ask for them hears nothing of them.
+  const without = vi.fn(), other = watchRoster(dataDir, without)
+  roster = watchRoster(dataDir, changed, true)
   expect(roster.clouds()).toEqual(new Set())
   put(['cloud_1', 'working'], ['cloud_2', 'stopped'])
   await vi.waitFor(() => expect([changed.mock.calls.length, roster!.clouds()]).toEqual([1, new Set(['cloud_1'])]), { timeout: 5_000 })
   put(['cloud_1', 'needs_input'], ['cloud_2', 'stopped'])
   await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2), { timeout: 5_000 })
+  expect([without.mock.calls.length, other.clouds()]).toEqual([0, new Set()])
+  other.close()
   // One that can't be read says nothing new.
   writeFileSync(file, '{')
   await new Promise((done) => { setTimeout(done, 1_300) })
