@@ -218,6 +218,20 @@ describe('what only the person can judge', () => {
     expect(await sends('right', 'nothing:1:0')).toEqual({ code: 1, out: ['No send this week is called that.'] })
   })
 
+  it('marks a send whose words are what Chief had said, where they said no yes to it, or more than a yes', () => {
+    const row = (n: number, more: object) => ({ on: 'aaaaaaaa', n, t: at(n), heard: '', said: '', ...more }) as never
+    const to = (n: number, heard: string, said: string) => [
+      row(n, { heard: 'what does Docs say', said }),
+      row(n + 1, { heard, said: 'Sent.', sent: [{ agent: 'shop', ok: true, text: 'Delete the old branch.' }] }),
+    ]
+    const kept = keptSends([
+      ...to(1, 'What did it say?', 'It last said: Shall I tell Shop to delete the old branch?'),
+      ...to(3, 'Yes, and today', 'Should I ask Shop to delete the old branch?'),
+      ...to(5, 'Yes.', 'Should I ask Shop to delete the old branch?'),
+    ], new Map(), new Map())
+    expect(kept.map((one) => one.doubts)).toEqual([['from what Chief said'], ['from what Chief said'], []])
+  })
+
   it('marks a send to look at: words it was not told, a question not before them, others in the room, a taking back, an end not known', () => {
     const row = (n: number, more: object) => ({ on: 'aaaaaaaa', n, t: at(n), heard: '', said: '', ...more }) as never
     const kept = keptSends([

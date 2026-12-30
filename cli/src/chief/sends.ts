@@ -4,11 +4,11 @@
  * marks.jsonl, on this computer. Code marks those that a person should look at; it never says that one was right.
  */
 import type { Exchange } from './brain/brief.js'
-import { content, takesBackBefore } from './brain/heard.js'
+import { afterYes, content, isYes, takesBackBefore } from './brain/heard.js'
 
 /** `unknown`: nobody knows whether it arrived. */
 export type Came = 'taken' | 'held' | 'failed' | 'unknown'
-export type Doubt = 'unknown' | 'misheard' | 'not asked' | 'not their words' | 'others there' | 'taken back'
+export type Doubt = 'unknown' | 'misheard' | 'not asked' | 'not their words' | 'from what Chief said' | 'others there' | 'taken back'
 /** A line of talk.jsonl: the computer it was said at, and its number there. */
 export type TalkRow = Exchange & { on: string; n: number }
 export interface KeptSend {
@@ -43,12 +43,16 @@ export function keptSends(rows: readonly TalkRow[], landed: ReadonlyMap<string, 
     for (const [i, sent] of (row.sent ?? []).entries()) {
       // An end that the devices could not tell is written as that (brain/deliver.ts).
       const came: Came = (sent as { unknown?: true }).unknown ? 'unknown' : !sent.ok ? 'failed' : !sent.held ? 'taken' : !sent.id || !landed.has(sent.id) ? 'unknown' : landed.get(sent.id) ? 'taken' : 'failed'
-      const text = sent.text ?? '', known = new Set(content(`${row.heard} ${before}`))
+      const text = sent.text ?? '', theirs = new Set(content(row.heard)), known = new Set([...theirs, ...content(before)])
+      const words = content(text.replace(FRAME, ' '))
+      // A yes alone is to what Chief had said; anything else, and its words there may be an agent's that Chief only quoted.
+      const isBareYes = isYes(row.heard) && content(afterYes(row.heard)).length === 0
       const doubts: Doubt[] = [
         ...(came === 'unknown' ? ['unknown' as const] : []),
         ...(row.isDoubted ? ['misheard' as const] : []),
         ...(sent.decision && row.table !== sent.decision ? ['not asked' as const] : []),
-        ...(content(text.replace(FRAME, ' ')).some((word) => !known.has(word)) ? ['not their words' as const] : []),
+        ...(words.some((word) => !known.has(word)) ? ['not their words' as const] : []),
+        ...(!isBareYes && words.some((word) => known.has(word) && !theirs.has(word)) ? ['from what Chief said' as const] : []),
         ...(row.many ? ['others there' as const] : []),
       ]
       const id = `${row.on}:${row.n}:${i}`, right = marks.get(id)
