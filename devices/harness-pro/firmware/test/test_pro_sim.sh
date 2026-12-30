@@ -2463,6 +2463,17 @@ for at in range(1700, 181700, 1000):   # they dictate for three minutes; for eig
 check(mic() and not count("voice.end") and not count("voice.abort") and on_line() == "w1" and len(begun()) == 1, "one recording, however long")
 sound(181700, 183900, 0, 20)
 check(count("voice.end") == 1 and light() == "thinks", "and two seconds end it")
+dial(185000, "w2")   # the recognizer is down: no word is told on the way, and the Pro hears them itself
+for at in range(185200, 230200, 1000):
+    sound(at, at + 700, 3000, 100)
+    sound(at + 700, at + 1000, 0, 100)
+    sim.rx(at + 1000, [dict(t="ping")])
+check(mic() and count("voice.end") == 1 and len(begun()) == 2 and not lasts(), f"it goes on, though nobody makes out a word: {told_him()[-3:]}")
+sound(230200, 232400, 0, 20)
+check(count("voice.end") == 2 and light() == "thinks", "and two seconds end that as well")
+has_words(233000, "w2")
+wait(233100, 248000)
+check(mic() and on_line() == "w2" and not overs(), f"their agent has it, and they have twenty seconds more: {told_him()[-3:]}")
 ends("three minutes")
 
 lines_on("what may go wrong")

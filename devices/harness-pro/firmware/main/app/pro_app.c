@@ -65,6 +65,7 @@ static const char *TAG = "pro";
 #define CHIEF_WORDS_MS 4000u        // a word was made out, and for this long none, though a voice as near as theirs goes on: they are done
 #define LINE_PAUSE_MS 2000u         // the same two on a line of Live: they dictate there, for minutes, and stop to think
 #define LINE_WORDS_MS 10000u
+#define LINE_WORDLESS_MS 60000u
 #define LINE_SETTLES_MS 3000u
 #define LINE_TOLD_MS 1500u          // from a chief.ready to the green tiles, where there are any
 #define LINE_SENT_MS 1500u          // its tile says Sent
@@ -657,8 +658,9 @@ void pro_app_chief_end(bool renews)
     pro_app_lock();
     if (s_pod.model.chief.thinking) {
         clip_drop();
-        // Only words that were made out begin the twenty seconds anew: in a full office every recording has a voice in it.
-        pod_ui_turn_over(&s_pod, renews && s_pod.model.chief.word_at, ms());
+        // Only words that were made out begin the twenty seconds anew: in a full office every recording has a voice in it. On a line it is said once their
+        // agent has them.
+        pod_ui_turn_over(&s_pod, renews && (s_pod.model.chief.word_at || on_line()), ms());
         settle();
         change();
     }
@@ -1706,10 +1708,12 @@ void pro_app_tick(void)
     // worse to cut them off than to wait.
     if (open && to_chief() && chief->word_at && now - chief->word_at >= (on_line() ? LINE_WORDS_MS : CHIEF_WORDS_MS)) pod_ui_said(&s_pod, now);
     // Twenty seconds without a word made out end the talk, whatever hums meanwhile: somebody further away, music, a full office.
-    // A voice that began in the last of them has CHIEF_FIRST_WORD_MS for its first.
+    // A voice that began in the last of them has CHIEF_FIRST_WORD_MS for its first. On a line a voice alone goes on for longer: they may dictate while the
+    // recognizer is down.
     if (to_chief() && !chief->word_at && !doubt(now)) {
+        const uint32_t most = on_line() && chief->heard_at ? LINE_WORDLESS_MS : POD_LISTEN_MS;
         // One 100 ms detector attack and a tick more, for a word that began just before the end.
-        if (now - chief->turn_at >= POD_LISTEN_MS + 150 && (!chief->heard_at || now - chief->heard_at >= CHIEF_FIRST_WORD_MS)) {
+        if (now - chief->turn_at >= most + 150 && (!chief->heard_at || now - chief->heard_at >= CHIEF_FIRST_WORD_MS)) {
             // There may have been a word all the same: the computer looks before the talk is over.
             if (open && (chief->noise || chief->heard_at)) pod_ui_shut_for_good(&s_pod, "silence", now);
             else pod_ui_talk_over(&s_pod, "silence");
