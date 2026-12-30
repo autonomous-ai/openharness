@@ -369,8 +369,10 @@ export class ChiefPro {
     if (!this.shutBy) this.paused = Date.now()
     this.shutBy = by
   }
-  /** They end the talk that is on, by a touch: until it is over, what comes from the agents waits. */
-  hangUp(): void { if (this.talk && !this.clip?.began) this.ends('tap') }
+  /** The talk that is on ends, as nobody says a word any more, which is at once here: until it is over, what comes from the agents waits. */
+  hangUp(): void { if (this.talk && !this.clip?.began) this.ends('silence') }
+  /** They tap it shut. After that Chief begins nothing by himself for ten minutes. */
+  tapsShut(): void { if (this.talk && !this.clip?.began) this.ends('tap') }
   /** They record a note to an agent, on its tile of Live, until the function ends it. A talk that is on waits for it, and goes on. */
   note(agentId: string): () => void {
     this.seen()
@@ -526,6 +528,7 @@ export class ChiefPro {
 
   /** They hold its light: quiet, or no more, on every Pro of theirs. A talk is over with it, and nothing is said (firmware 0.1.6424). */
   holdLight(): void {
+    this.seen()
     this.quiet = !this.quiet
     this.ends('lost')
     this.heldUntil = Date.now() + WISH_MS
@@ -533,6 +536,7 @@ export class ChiefPro {
   }
   /** They make Chief quiet, or end that: a hold, for as many as it takes. It is the person's, on every Pro of theirs. */
   setQuiet(quiet: boolean): void {
+    this.seen()
     this.quiet = quiet
     if (quiet) this.ends('lost')
     this.dial.send({ t: 'chief.control', op: quiet ? 'quiet' : 'voice', id: 0, by: 'hold' })

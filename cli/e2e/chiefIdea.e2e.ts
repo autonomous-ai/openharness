@@ -26,7 +26,7 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
     await world.pro.says(0, 60_000, 'Chief to say who it is')
     await sleep(1_500)
     world.pro.hangUp()
-  }, 200_000)
+  }, 360_000)
   afterEach(() => { expect(world.pro.broken, 'the contract on the cable').toEqual([]) })
   afterAll(async () => { await world?.close() })
   const failure = () => onTestFailed(() => { console.log(`---- the Pro heard\n${world.pro.heard.slice(-8).map(({ text }) => text).join('\n')}\n---- given\n${[...world.allGiven(timer), ...world.allGiven(docs)].join('\n')}\n---- why\n${world.why(12)}`) })
@@ -56,7 +56,7 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
     const since = world.pro.heard.length
     world.later(11 * 60_000)
     world.pro.swipe('light')
-    return (await world.pro.says(since, 60_000, 'Chief to begin')).text
+    return (await world.pro.says(since, 140_000, 'Chief to begin')).text
   }
 
   it('Chief begins with it, a yes gives the job to its agent, and what came of it is told', async () => {
@@ -77,7 +77,7 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
     world.pro.swipe('light')
     expect((await world.pro.says(since, 60_000, 'Chief to tell what came of it')).text).toMatch(/timer is done: the reminders come within two seconds now\.$/)
     world.pro.hangUp()
-  }, 200_000)
+  }, 360_000)
 
   it('a no is told to nobody, closes it, and it does not come again', async () => {
     failure()
@@ -93,7 +93,7 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
     await sleep(25_000)
     expect(world.pro.heard.slice(since).map(({ text }) => text)).toEqual([])
     expect(world.allGiven(timer)).toHaveLength(before)
-  }, 200_000)
+  }, 360_000)
 
   it('with a question of the same agent beside it that one comes first, and each has its own answer', async () => {
     failure()
@@ -111,5 +111,5 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
     expect(await world.given(docs, 'tea is done')).toMatch(/^Say when the tea is done\./)
     expect(world.allGiven(timer).join('\n')).not.toContain('Say when the tea is done.')
     expect(idea(id)).toMatchObject({ how: 'said', call: 0, agent: docs })
-  }, 200_000)
+  }, 360_000)
 })

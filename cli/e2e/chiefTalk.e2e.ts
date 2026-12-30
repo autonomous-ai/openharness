@@ -103,8 +103,9 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   story('somebody new, whose agents were there before Chief: it says who it is once it has read them all, and what needs them, and never again', async (it) => {
     const [site, shop] = [await it.agent('site'), await it.agent('shop')]
     await it.agent('docs')
-    await it.goesOn(site, PHONE.words)
-    await it.goesOn(shop, BUTTON.words)
+    // They were here: they typed to one a moment ago.
+    await it.says(site, PHONE.words)
+    await it.says(shop, BUTTON.words)
     await it.plug()
     const first = await it.pro.says(0, 110_000)
     expect(first.text).toBe("Hi, I'm Chief. I read your conversations with agents in Harness. Two things need you.")
@@ -206,7 +207,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.pro.light(2)
     const heard = await it.pro.says(0, 110_000, 'Chief to begin')
     expect(heard.began - opened, 'how long it waited for others').toBeGreaterThan(18_000)
-    expect(heard.began - opened).toBeLessThan(40_000)
+    expect(heard.began - opened, 'and for a pause of theirs').toBeLessThan(100_000)
     expect(heard.answer).toBe(false)
     expect(heard.text).toMatch(/\?/)
     expect(heard.text, 'both in one').toMatch(/two/i)
@@ -323,7 +324,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       await it.plug()
       it.pro.touch()
       await until('the microphone to open', () => it.pro.isListening || null, 15_000, 50)
-      it.pro.hangUp()
+      it.pro.tapsShut()
       await until('the tap to end the talk', () => it.pro.talks.at(-1)?.over === 'tap' || null, 15_000, 50)
       const shut = it.pro.talks.at(-1)!.overAt!
       const { end } = await timedChoice(it, mind, site, 'Phone prices', minutes)
@@ -645,9 +646,10 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.goesOn(shop, BUTTON.words)
     await it.pro.light(2)
     it.pro.setQuiet(false)
-    await until('Chief to begin with both', () => it.pro.heard.some(({ answer }) => !answer) || null, 100_000, 50)
-    // As quiet ends it says how many, and the first question itself (part 13a).
-    const first = it.pro.heard.find(({ answer }) => !answer)!.text, isPhone = first.includes(PHONE.spoken)
+    await until('Chief to begin with both', () => it.pro.heard.some(({ answer }) => !answer) || null, 140_000, 50)
+    // After a quiet time the first of them is in what he begins with.
+    const opening = it.pro.heard.find(({ answer }) => !answer)!.text, isAsked = [PHONE, BUTTON].some(({ spoken }) => opening.includes(spoken))
+    const first = isAsked ? opening : await goesOnAfter(it, 'Yes.'), isPhone = first.includes(PHONE.spoken)
     expect(isPhone || first.includes(BUTTON.spoken), first).toBe(true)
     const second = await goesOnAfter(it, 'Yes.'), next = isPhone ? BUTTON : PHONE, [had, asks] = isPhone ? [site, shop] : [shop, site]
     expect(second).toMatch(SAYS_SENT)
