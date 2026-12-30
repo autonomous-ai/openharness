@@ -45,7 +45,7 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
   const says = async (words: string, isShut = false, gain = 1): Promise<string> => {
     await listens()
     const { pro } = world, since = pro.heard.length, ends = pro.ended
-    if (isShut) { world.backend.speech = words; pro.press(); await sleep(250); pro.touch() } else world.tell(words, pro, gain)
+    if (isShut) { world.backend.speech = words; pro.press(false, 1, words.length); await sleep(250); pro.touch() } else world.tell(words, pro, gain)
     await until(`an end to “${words}”`, () => (pro.thinking === null && !pro.speaking && (pro.heard.length > since || pro.ended > ends)) || null, 12_000, 20).catch(() => {})
     await sleep(900)
     return pro.heard.slice(since).map(({ text }) => text).join(' | ')
@@ -54,7 +54,7 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
   const isLoud = async (): Promise<void> => { for (const one of OTHERS) await says(one, false, 0.35); world.pro.hangUp(); await sleep(600) }
   const given = (): number => AGENTS.reduce((sum, name) => sum + world.allGiven(ids.get(name)!).length, 0)
   /** Eleven minutes on nobody else was heard "lately". */
-  const isQuiet = async (): Promise<void> => { world.pro.hangUp(); world.later(20 * 60_000); await sleep(4_000); await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 30_000, 50); world.pro.setQuiet(true) }
+  const isQuiet = async (): Promise<void> => { world.pro.hangUp(); world.later(20 * 60_000); await sleep(4_000); await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 30_000, 50); await world.quiets() }
   beforeEach(async () => { world.pro.hangUp(); await sleep(600) })
 
   it.each([['said, and the microphone shut with a tap', true], ['said, with a pause behind it', false]] as const)('what they want done is offered in a loud office: %s', async (_, isShut) => {

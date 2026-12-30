@@ -594,7 +594,10 @@ export function wishesForWork(words: string): boolean {
 }
 const TO_CHIEF = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:(?:show|give|tell|read|get|let|send|bring|remind|play|find|explain|say|ask|keep|help|wake|call) (?:me|us)|(?:check|look|see|watch|find out|figure out|explain|describe|summari[sz]e|say|speak|repeat|read|talk|list|compare|think|remember|note|forget|kiểm tra|xem|coi|đọc|nói|kể|giải thích|tóm tắt|nhớ|ghi nhớ|cho (?:tôi|anh|em|chị|mình) (?:biết|xem|nghe)))(?= |$)`, 'u')
 /** Said to Chief itself, though it begins as an order does: "show me what Docs did". */
-export const isForChief = (words: string): boolean => TO_CHIEF.test(plain(words))
+export const isForChief = (words: string): boolean => TO_CHIEF.test(plain(words)) || isNote(words)
+const NOTES = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:(?:keep|bear|have) in mind|(?:please )?note that|(?:just )?so you know|for the record|for your information|fyi|(?:don t|do not|never) forget that|remember that|(?:xin )?lưu ý(?: là| rằng)?|(?:ghi )?nhớ (?:(?:giúp|giùm|hộ|cho) )?(?:(?:tôi|anh|em|chị|mình) )?(?:là|rằng))(?= )`, 'u')
+/** They tell Chief something to know: "keep in mind that Ben is away". It is no order, whatever verb it begins with, and nothing that Chief cannot do. */
+export function isNote(words: string): boolean { return NOTES.test(plain(words)) }
 /** Verbs that only say to pass something on, and words that only say to whom. */
 const PASSING = new Set(['everyone', 'everybody', 'both', 'others', 'rest', 'tất', 'cả', 'mọi', 'người', 'tell', 'ask', 'have', 'let', 'get', 'make', 'remind', 'order', 'message', 'send', 'notify', 'say', 'agent', 'agents', 'one', 'bảo', 'nhắn', 'nói', 'kêu', 'nhờ', 'nhắc', 'gửi', 'báo', 'yêu', 'cầu', 'dặn', 'con', 'thằng', 'đứa'].flatMap((word) => [word, stem(word)]))
 /**
