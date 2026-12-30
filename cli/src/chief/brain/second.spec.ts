@@ -362,6 +362,27 @@ describe('there is one door, and every sender goes through it', () => {
     await say('Tell Docs to delete the old photos.')
     expect([await say(words), sent()]).toEqual([expect.stringMatching(/^Should I ask Docs to delete the old photos, .+\?$/), []])
   })
+  it.each(['Delete just the doubles.', 'Xoá mấy người trùng tên thôi.'])('a narrower order is the order now, read back as they said it: "%s"', async (words) => {
+    await ask('Delete the old list?', { kind: 'delete' }); await say('Yes.')
+    const bare = words.slice(1, -1)
+    expect([await say(words), sent()]).toEqual([expect.stringContaining(bare), []])
+    await say('Yes.')
+    expect(sent()).toEqual([expect.stringContaining(bare)])
+  })
+  it('what cannot be put into it is said not to be in it, and a yes to that sends nothing', async () => {
+    const d = await ask('Delete the old list?', { kind: 'delete' }); await say('Yes.')
+    eager = async () => { const turn = talk.turn(); if (turn) await delivery.decide(turn, { decision: d.id, option: 'Yes', words: turn.heard, clear: true }) }
+    expect(await say('The doubles are enough.')).toBe("That isn't in it yet. Say the whole thing again?")
+    await say('Yes.')
+    expect(sent()).toEqual([])
+  })
+  it('"but not Shop" leaves Shop out of it', async () => {
+    await say('Tell Site, Docs and Shop to delete the old photos.')
+    expect(await say('Yes, but not Shop.')).toBe('Should I ask Site and Docs to delete the old photos?')
+    expect(sent()).toEqual([])
+    await say('Yes.')
+    expect(devices.sends.map(({ agentId }) => agentId).sort()).toEqual([site.id, docs.id].sort())
+  })
   it('the same limit again is the yes to it, and does not pile up', async () => {
     await say('Tell Docs to delete the old photos.')
     expect(await say('Yes, but not the ones from May.')).toBe('Should I ask Docs to delete the old photos, but not the ones from May?')
