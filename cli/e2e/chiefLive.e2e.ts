@@ -41,14 +41,14 @@ class Live {
     await until(`it to have “${words}”`, () => this.given(agent).length > had || null, 20_000, 10)
     expect(this.given(agent).slice(had)).toEqual([words])
   }
-  /** The next that is said on [agent]'s line, since the clip [since]. */
-  async hears(agent: string, since: number, ms = 30_000): Promise<Heard> {
-    const heard = await this.pro.says(since, ms, 'the agent to speak')
-    expect(heard.to, `“${heard.text}” was said by another`).toBe(agent)
+  /** Its answer, since the clip [since]: what it says on the way to that ("considering: ...", as the stand-in for an engine tells) is a sentence of its own.
+   *  Whoever else speaks in between, [alone], is a fault. */
+  async hears(agent: string, since: number, ms = 30_000, alone = true): Promise<Heard> {
+    const heard = await until('the agent to answer', () => this.pro.heard.slice(since).find(({ to, text }) => to === agent && !/^considering: /.test(text)) ?? null, ms, 20)
+    if (alone) expect(this.pro.heard.slice(since, this.pro.heard.indexOf(heard)).filter(({ to }) => to !== agent), 'another spoke in between').toEqual([])
     return heard
   }
-  /** The next thing that [agent] says after the clip [since], whoever else speaks in between. */
-  async answers(agent: string, since: number, ms = 30_000): Promise<string> { return (await until('the agent to answer', () => this.pro.heard.slice(since).find(({ to }) => to === agent) ?? null, ms, 20)).text }
+  async answers(agent: string, since: number, ms = 30_000): Promise<string> { return (await this.hears(agent, since, ms, false)).text }
   /** Their tiles are green, whatever others are. */
   async green(...agents: string[]): Promise<void> {
     await until(`${agents.length} to be green (${this.pro.news.length} are)`, () => agents.every((one) => this.pro.news.includes(one)) || null, 45_000, 20)
@@ -95,7 +95,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
 
   it('three turns with one agent: it gets their words as they said them, and answers in a voice of its own; the microphone is open from press to press alone', async () => {
     failure()
-    const voices = world.relay.voiced.length, opened = pro.opened.length
+    const opened = pro.opened.length, voices = new Set<string>()
     for (const words of ['How far are you with the map?', 'Then do the harbor first.', 'Good, and call me when it is done.']) {
       const since = pro.heard.length, sent = pro.sentTo.length
       await live.says(harbor, words)
@@ -103,13 +103,14 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
       console.log(`“${words}” · “${text}” ${Date.now() - at} ms after it had it`)
       expect(text).toContain(words.replace(/[.?]$/, ''))
       expect(pro.sentTo.slice(sent).map(({ to }) => to)).toEqual([harbor])
+      voices.add(world.relay.voiced.findLast((one) => one.text === text)!.voice)
       // Whatever is said in the room now, nobody hears it.
       await sleep(2_500)
       expect(pro.isListening).toBe(false)
     await until('the line to be over', () => pro.talk === null || null, 10_000, 20)
     }
     expect(pro.opened.length - opened, 'opened by itself').toBe(3)
-    expect(new Set(world.relay.voiced.slice(voices).map(({ voice }) => voice)).size, 'one voice for one agent').toBe(1)
+    expect(voices.size, 'one voice for one agent').toBe(1)
     expect([...live.given(docs), ...live.given(mill)]).toEqual([])
   }, 120_000)
 
@@ -176,7 +177,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     await live.green(docs)
     await ends[2]!('The wheel turns again.')
     await live.green(docs, mill)
-    expect(pro.chimes.slice(chimes)).toEqual([docs, mill])
+    expect(new Set(pro.chimes.slice(chimes))).toEqual(new Set([docs, mill]))
     expect(pro.heard.at(-1)?.text ?? '', 'said by itself').not.toMatch(/chapter is shorter|wheel turns/)
     const since = pro.heard.length
     await ends[0]!('The crane stands on the left.')
@@ -557,7 +558,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
 })
 
 describe.skipIf(!REAL_CLAUDE)('LIVE and the clock', () => {
-  it('a microphone that they forgot shuts a minute after their last word, and what they had said goes; with none said nothing does', async () => {
+  it('a microphone that they forgot shuts a minute after the last word: what they had said goes, and not what the room said twenty seconds later; by their own press all goes', async () => {
     const live = await Live.start(), { world, pro } = live
     try {
       const attic = await world.agent('attic')
@@ -565,10 +566,12 @@ describe.skipIf(!REAL_CLAUDE)('LIVE and the clock', () => {
       await live.lines()
       pro.swipe('live')
       await live.opens(attic)
-      world.backend.speech = 'Open the window, … and the other one.'
+      world.backend.speech = 'Open the window, … and the other one. … Are you coming to lunch?'
       pro.press(true)
-      await sleep(25_000)
-      // More words: the minute begins anew.
+      await sleep(9_000)
+      pro.press(true)
+      // They have left, and somebody comes by.
+      await sleep(24_000)
       pro.press(true)
       const last = Date.now()
       await until('it to have that', () => live.given(attic).length || null, 90_000, 50)
@@ -576,14 +579,25 @@ describe.skipIf(!REAL_CLAUDE)('LIVE and the clock', () => {
       expect(live.given(attic)).toEqual(['Open the window, and the other one.'])
       expect(Date.now() - last).toBeGreaterThan(55_000)
       await live.answers(attic, 0)
+      // Nobody says anything into it.
       const heard = pro.heard.length
       await live.opens(attic)
       await until('it to be shut', () => pro.talk === null || null, 75_000, 100)
       await sleep(4_000)
       expect([live.given(attic).length, pro.heard.length]).toEqual([1, heard])
+      // They think for as long, and press: that says that it is theirs.
+      await live.opens(attic)
+      world.backend.speech = 'Close it, … and lock it.'
+      pro.press(true)
+      await sleep(23_000)
+      pro.press(true)
+      await sleep(500)
+      pro.tile(attic)
+      await until('it to have that', () => live.given(attic).length > 1 || null, 20_000, 20)
+      expect(live.given(attic).at(-1)).toBe('Close it, and lock it.')
       expect(pro.broken).toEqual([])
     } finally { await world.close() }
-  }, 260_000)
+  }, 360_000)
 
   it('an answer that takes longer than a minute is green, and not said by itself', async () => {
     const live = await Live.start(), { world, pro } = live

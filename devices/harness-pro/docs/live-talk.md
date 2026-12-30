@@ -12,14 +12,16 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 2. **It answers, in its own voice.** While they are still with that one its answer is spoken as soon as it is there, in one to three short sentences. To say something
    back they press.
 3. **Press another tile** and they are with that one. What they had said to the first goes, and it goes on working.
-4. **Green is news.** An agent that has something new for them turns its tile green, with one soft chime. They press it: it says what is new. A press more, also while it still
+4. **Green is for them.** An agent that they called has something for them, or one waits for their decision: its tile is green, with one soft chime. That an agent is done with work that they
+   did not give it here never is: with a hundred at work every tile would be green. On LIVE they drive; the rest Chief follows for them. They press it: it says what is new. A press more, also while it still
    speaks, and they talk.
 5. Every agent has a voice of its own, and keeps it.
 
 - A press on the tile that speaks: it stops, and the microphone is open.
 - Two presses with nothing said between them: nothing goes to anybody, and nobody says a word.
 - A stroke up throws away what they are saying. A swipe to another screen shuts the microphone; what they had said goes.
-- A microphone they forgot shuts by itself a minute after the last word, and what they had said goes.
+- A microphone they forgot shuts by itself a minute after the last word, and what they had said goes: all that stands before the first 20 seconds without a word, as what comes
+  after may be the room's. By their own press all of it goes, whatever they thought about in between.
 - They are with an agent for a minute after their last word to it, on LIVE, while they press no other tile. Later, or from any other, its answer is green.
 - Whom the words are for is the tile they pressed, always. No name in them changes it, and no model decides it.
 - Chief begins nothing while they are on LIVE and touched it or spoke in the last ten minutes. What waits stays on DECISIONS.
@@ -28,7 +30,7 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 
 Nine keys on a dark board, three by three, as on a switchboard; more agents are a stroke further. A key is a figure and a name, and nothing else.
 
-- **Black**: nothing new. **Green**, lit from behind: it has something for them, an answer or a question. Green keys blink twice every two seconds, all at once, and are never quite dark.
+- **Black**: nothing for them. **Green**, lit from behind: it answers their call, or waits for their decision. Green keys blink twice every two seconds, all at once, and are never quite dark.
   Nothing else on LIVE has a colour, and nothing is amber.
 - **The figure** works or stands still, as its agent does. It sets to work as soon as the agent has their words. An engine without a figure has its mark, which nods as it works.
 - **The key they are on** stays in, and has the ring of light alone, as large as it takes, for as long as somebody talks there, they or the agent. Then the figure is back.
@@ -55,9 +57,9 @@ another app, and I answer there.", and its tile is never green.
 
 ## What is news, and what is spoken
 
-- News: a message of the agent's that they have not heard, and that is for them. Its turn is over and they had begun it, or it was the first thing it wrote after
-  their words of LIVE, or it has a question for them. Of the last four hours. No longer: once they heard it, here or from Chief, or wrote to that agent since. An agent
-  that went on working after its question says the question, and not what it wrote of its work.
+- News: what comes of their words of LIVE, the first thing the agent writes after them and what its turn ends with; and what waits for them, a question on its screen or an open decision, whoever
+  began that work. Not what comes of words that they typed: they are at the computer with that agent then, also where they had called it before. Of the last four hours, and
+  until they heard it, here or from Chief. An agent that went on working after its question says the question, and not what it wrote of its work.
 - Of a message that is short and plain (up to 200 letters, no code, no list) its own words are spoken. Of any other a short version by the model of the talk
   (`prompts/line-says.md`): in the first person, in the language they speak, what they asked first, then what it needs of them, as a question. Nothing that is not in the
   message. No path, no hash, no code; "eleven minutes". It is written as the message comes, so that a press is answered at once.
@@ -79,7 +81,7 @@ the microphone does not open by itself. `played`, a cut and `last` hold as there
 | `chief.heard` | There are more words: the minute after which a forgotten microphone shuts begins anew. |
 | `chief.control {op:"screen", screen:"live"\|"light"\|"decisions"}` | They went there. Also after each `chief.ready`. |
 | `chief.say {…, to}` | That agent speaks, and its tile is lit. Taken on LIVE alone and of an agent that has a tile, else refused (-1). |
-| `chief.news {ids}` | The green tiles, whole each time, 100 at most. One that was not in the last list chimes, where they are on LIVE and no talk is on. With none told 1.5 s after a `chief.ready` none is green. |
+| `chief.news {ids}` | The green tiles, whole each time, nine at most, as many as one screen has: who asks them first, then the newest. The next one is among them once they have heard one. One that was not in the last list chimes, where they are on LIVE and no talk is on. With none told 1.5 s after a `chief.ready` none is green. |
 | `chief.sent {id, to}` | `to` has their words: its figure works, for 1.5 s if its turn does not begin by then. |
 
 A press on another tile while a recording is under way ends that with `voice.end`; a talk with Chief is over (`over` by `tap`). The tile of the line is always on the glass: a grid that

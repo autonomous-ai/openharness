@@ -38,8 +38,8 @@ const SOON_MS = 5
 const BEHIND_MS = 50
 /** A line that nobody closed, as its Pro is gone without a word. */
 const LEFT_MS = 5 * 60_000
-/** So many green tiles have their words ready before a press, the newest, and so many are made at once. */
-const READY = 12, LANES = 2
+/** The words of so many green tiles are made at once: they are ready before a press. */
+const LANES = 2
 
 export interface LineOptions {
   /** On Chief's folder, and nobody else's: what is read of it here is read by no other. */
@@ -105,7 +105,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
 
   const read = (): void => {
     book.news('talk', (line: Written) => {
-      if (typeof line.to === 'string') { if (typeof line.upTo === 'string') news.heard(line.to, line.upTo); return }
+      if (typeof line.to === 'string') { if (typeof line.upTo === 'string') news.heard(line.to, line.upTo); if (typeof line.heard === 'string' && line.heard && typeof line.t === 'string') news.called(line.to, line.heard, line.t); return }
       // Chief has put a question of an agent's to them, or told of it: that agent's tile has no news of it.
       for (const id of [line.table, ...(Array.isArray(line.told) ? line.told : [])]) { const d = decisions.all().find((one) => one.id === id); if (d) news.heard(d.agent, d.saw?.at ?? d.t) }
     })
@@ -128,7 +128,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   /** What the green ones would say, a few at a time. */
   let making = 0
   const make = (): void => {
-    const next = isOver || making >= LANES ? undefined : news.green().slice(0, READY).map((id) => news.of(id)).find((item) => item !== undefined && versions.get(item.agent)?.key !== keyOf(item))
+    const next = isOver || making >= LANES ? undefined : news.green().map((id) => news.of(id)).find((item) => item !== undefined && versions.get(item.agent)?.key !== keyOf(item))
     if (!next) return
     making++
     const item = next
@@ -259,12 +259,13 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     sending.add(to)
     news.lost(to)
     asked.set(to, { n: agent?.last ?? 0 })
+    news.called(to, words, iso(from))
     keep({ heard: words, said: '', to })
     let answer = await send(words)
     // It takes one of its own answers alone: "the blue one" is "Blue", where code is sure of it.
     if (!answer.ok && !answer.unknown && agent?.question && !wantsLeave(agent)) {
       const { text: spoken, options } = agent.question, one = understood({ options, spoken }, bareWords(words))
-      if (typeof one === 'object' && one.sure) answer = await send(options[one.option]!)
+      if (typeof one === 'object' && one.sure) { news.called(to, options[one.option]!, iso(now())); answer = await send(options[one.option]!) }
     }
     sending.delete(to)
     if (answer.id) underway.set(answer.id, to)
@@ -308,8 +309,10 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       const from = was.p ?? (ended ? was.n : Infinity), its = messages.filter((one) => one.from === 'agent' && one.n > from && one.text.trim() !== '')
       const first = was.first === undefined ? its.find((one) => !saysNothingYet(one.text)) : undefined
       const item = (one: { n: number; at: string; text: string }): New => ({ agent: agent.id, at: one.at, text: one.text, n: one.n, of: 'message' })
-      if (first) { was.first = first.n; news.answers(agent.id, first) }
+      if (first) was.first = first.n
       const newest = ended ? news.last(agent.id) : undefined, end = newest && newest.n > from && newest.n !== was.first && !saysNothingYet(newest.text) ? newest : undefined
+      // One that they are not with is read as its turn is over, with all of it at once: what it ended with is its answer, and not how it began.
+      if (first) news.answers(agent.id, end ?? first)
       // What it needs of them comes first, and what it stopped on. Else what it ends with is its answer: a word in passing that came with it is not said as well.
       const needs = agent.state === 'asking' || agent.state === 'failed' ? news.of(agent.id) : undefined, one = needs ?? (end ?? first)
       if (one) going(offer(agent.id, 'agent' in one ? one : item(one)))

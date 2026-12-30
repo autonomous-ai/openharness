@@ -168,7 +168,7 @@ function distance(a: string, b: string): number {
 }
 const like = (a: string, b: string): number => (a && b ? 1 - distance(a, b) / Math.max(a.length, b.length) : 0)
 /** What is worked out for a text, kept: the same few words and names meet some ten thousand times in one turn. */
-function kept<T>(of: (text: string) => T): (text: string) => T {
+export function kept<T>(of: (text: string) => T): (text: string) => T {
   const known = new Map<string, T>()
   return (text) => {
     let one = known.get(text)
