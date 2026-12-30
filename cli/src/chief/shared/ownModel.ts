@@ -97,3 +97,33 @@ export function chosenOf(models: OwnModels, mind: Mind): Chosen | undefined {
   const one = models[mind]
   return one && !('gone' in one) ? { url: one.url, model: one.model, ...(one.key !== undefined && { key: one.key }) } : undefined
 }
+
+/** How a mind's own model did at its last call on this computer, for Harness Device: "Model not responding", "API key rejected". None
+ *  where it answered, or nothing was asked yet. */
+export type OwnState = 'down' | 'key'
+export type Heard = OwnState | 'took'
+export const STATE_FILE = 'own-model-state.json'
+const STATES: readonly string[] = ['down', 'key'] satisfies OwnState[]
+
+export function readOwnState(folder: string): Partial<Record<Mind, OwnState>> {
+  const read = readState(join(folder, STATE_FILE), 'cache', jsonObject)
+  if (read.state !== 'ok') return {}
+  const value = read.value as Record<string, unknown>
+  return Object.fromEntries(MINDS.flatMap((mind) => (STATES.includes(value[mind] as string) ? [[mind, value[mind] as OwnState]] : [])))
+}
+
+/** Kept as Chief hears it: nothing as it starts, and the file written only where a mind's state changes, not at each call. */
+export function openOwnState(folder: string, log: (line: string) => void = () => {}): { heard(mind: Mind, how: Heard): void } {
+  const states: Partial<Record<Mind, OwnState>> = {}
+  // Not kept is only not shown: the call it came of goes on.
+  const write = (): void => { try { atomicWriteFile(join(folder, STATE_FILE), JSON.stringify(states), 'cache') } catch (error) { log(`own model: its state was not kept (${error instanceof Error ? error.name : 'unknown'})`) } }
+  write()
+  return {
+    heard(mind, how) {
+      if ((how === 'took' ? undefined : how) === states[mind]) return
+      if (how === 'took') delete states[mind]
+      else states[mind] = how
+      write()
+    },
+  }
+}

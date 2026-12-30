@@ -96,31 +96,53 @@ function priority(line: string): number {
   return MENDED.test(line) || (DONE.test(line) && !/\b(?:not|yet|still|next|will|when|if)\b|chưa|sẽ|còn/iu.test(line)) ? 0 : 1
 }
 
-/** The page's points keep their own order. Only the choice of which ones leave is by priority. */
-function makeRoom(sections: Section[], now: number): void {
-  let bytes = Buffer.byteLength(joined(sections, false))
-  if (bytes <= PAGE_BYTES) return
+/** A short point must keep the original time and the trouble, even when it was in the second sentence. */
+function shorter(line: string, at: number, most: number): string {
+  const sentences = bare(line).split(/(?<=[.!?])\s+/u)
+  const first = sentences.find((one) => isBroken(one) === isBroken(line) && waitsForThem(one) === waitsForThem(line) && priority(one) === priority(line)) ?? bare(line)
+  const words = Array.from(first)
+  let plain = words.length <= most ? first : words.slice(0, most).join('').replace(/\s+\S*$/u, '') + '…'
+  // The reason it still matters can be at the end. Keep its actual words, not a guess.
+  if (waitsOrBroken(line) && !waitsOrBroken(plain)) {
+    const warning = first.match(isBroken(line) ? BROKEN : WAITS)
+    if (!warning) return line
+    const start = Array.from(first.slice(0, warning.index)).length, end = start + Array.from(warning[0]).length
+    const from = Math.max(0, end - most)
+    plain = (from ? '…' : '') + words.slice(from, Math.max(end, from + most)).join('').trim() + (end < words.length ? '…' : '')
+  }
+  if (isBroken(plain) !== isBroken(line) || waitsForThem(plain) !== waitsForThem(line)) return line
+  return '- ' + plain + ' (' + stamp(at) + ')'
+}
+
+/** Keep one dated point per project. The page counts bytes, Talk counts letters. */
+export function makeRoom(sections: Section[], now: number, limit: number, size: (s: Section) => number): void {
+  let used = sections.reduce((sum, s) => sum + size(s) + 1, -1)
+  if (used <= limit) return
   const points = sections.flatMap(section => section.lines.map(line => ({
     section, line, rank: priority(line), at: lineTime(line, now) ?? 0,
   }))).sort((a, b) => a.rank - b.rank || a.at - b.at)
-  for (const { section, line, rank } of points) {
-    if (bytes <= PAGE_BYTES) break
-    if (rank === 2 && section.lines.length === 1) continue
-    section.lines.splice(section.lines.indexOf(line), 1)
+  for (const point of points) {
+    if (used <= limit) break
+    const { section, line, at } = point, before = size(section)
+    if (section.lines.length > 1) section.lines.splice(section.lines.indexOf(line), 1)
+    else {
+      const short = shorter(line, at, 72)
+      if (short === line) continue
+      section.lines[0] = point.line = short
+    }
     section.passing = {}
-    bytes -= Buffer.byteLength(line) + 1
-    if (!section.lines.length) bytes -= Buffer.byteLength(section.project) + 5
+    used += size(section) - before
   }
-  // Keep a sentence for each project while there is room for the names and their dates.
-  for (const { section, line, at } of points) {
-    if (bytes <= PAGE_BYTES) break
+  // Where even a sentence each is too much, keep a shorter extract, with its day.
+  for (const most of [32, 16]) for (const point of points) {
+    if (used <= limit) break
+    const { section, line, at } = point
     if (section.lines[0] !== line) continue
-    const first = bare(line).split(/(?<=[.!?])\s/u, 1)[0]
-    const shorter = '- ' + first + ' (' + stamp(at) + ')'
-    if (Buffer.byteLength(shorter) >= Buffer.byteLength(line)) continue
-    section.lines[0] = shorter
+    const before = size(section), short = shorter(line, at, most)
+    if (short === line) continue
+    section.lines[0] = point.line = short
     section.passing = {}
-    bytes -= Buffer.byteLength(line) - Buffer.byteLength(shorter)
+    used += size(section) - before
   }
 }
 
@@ -130,10 +152,8 @@ export function sectionsOf(page: string, now: number): Section[] {
     .map((s) => { const lines = s.lines.filter((l) => stillOnPage(l, now)); return lines.length === s.lines.length ? s : { ...s, lines, passing: {} } })
     .filter((s) => s.lines.length)
     .sort((a, b) => movedAt(b, now) - movedAt(a, now))
-  makeRoom(kept, now)
-  const active = kept.filter(s => s.lines.length)
-  while (Buffer.byteLength(joined(active, false)) > PAGE_BYTES) active.pop()
-  return active
+  makeRoom(kept, now, PAGE_BYTES, (s) => Buffer.byteLength(textOf(s, false)) + 1)
+  return kept
 }
 const joined = (sections: Section[], isWhole: boolean): string => sections.map((s) => `${textOf(s, isWhole)}\n`).join('\n')
 /** The page as it is kept. With more said of its projects than there is room for, those that moved longest ago lose it: first what comes

@@ -1,10 +1,10 @@
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Book } from './book.js'
-import { addressOf, chosenOf, isKey, OWN_FILE, ownIn, readOwn, setOwn, takeOwn } from './ownModel.js'
+import { addressOf, chosenOf, isKey, openOwnState, OWN_FILE, ownIn, readOwn, readOwnState, setOwn, STATE_FILE, takeOwn } from './ownModel.js'
 
 /** Made up, of the forms keys have. */
 const KEY = 'sk-made-up-0123456789abcdef', OTHER_KEY = 'sk-made-up-fedcba9876543210'
@@ -72,6 +72,33 @@ describe('the own model of a mind', () => {
   it('is none where the file cannot be read', () => {
     writeFileSync(join(folder, OWN_FILE), 'not json', { mode: 0o600 })
     expect(readOwn(folder)).toEqual({})
+  })
+})
+
+// What Harness Device shows beside each mind: "Model not responding", "API key rejected". Of this computer alone, as its Chief found it.
+describe('how a mind\'s own model does here', () => {
+  it('is nothing as Chief starts, as nothing was asked yet, and then as its last call went, mind by mind', () => {
+    writeFileSync(join(folder, STATE_FILE), JSON.stringify({ talk: 'key' }))
+    const state = openOwnState(folder)
+    expect(readOwnState(folder)).toEqual({})
+    state.heard('talk', 'down')
+    state.heard('think', 'key')
+    expect(readOwnState(folder)).toEqual({ talk: 'down', think: 'key' })
+    state.heard('talk', 'took')
+    expect(readOwnState(folder)).toEqual({ think: 'key' })
+  })
+  it('is written only where it changed: one a call would be a write a call', () => {
+    const state = openOwnState(folder)
+    state.heard('ideas', 'down')
+    rmSync(join(folder, STATE_FILE))
+    state.heard('ideas', 'down')
+    expect(readOwnState(folder)).toEqual({})
+  })
+  it('is none of what cannot be read', () => {
+    writeFileSync(join(folder, STATE_FILE), JSON.stringify({ talk: 'gone', think: 'down', other: 'key' }))
+    expect(readOwnState(folder)).toEqual({ think: 'down' })
+    writeFileSync(join(folder, STATE_FILE), '{')
+    expect(readOwnState(folder)).toEqual({})
   })
 })
 

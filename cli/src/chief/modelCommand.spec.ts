@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { runModelCommand, tested, type ModelCommandDeps } from './modelCommand.js'
-import { setOwn } from './shared/ownModel.js'
+import { openOwnState, setOwn } from './shared/ownModel.js'
 
 const KEY = 'sk-made-up-0123456789abcdef'
 let server: Server, url: string, answer: (request: IncomingMessage, response: ServerResponse) => void, heard: Array<{ path: string; key: unknown; body: string }>
@@ -37,6 +37,22 @@ describe('harness chief model', () => {
     expect(await run([])).toBe(0)
     expect(said()).toEqual({ talk: { own: true, url: 'https://models.example', model: 'their-talk', key: true }, ideas: { own: false }, think: { own: false } })
     expect(lines.join()).not.toContain(KEY)
+  })
+
+  // The row says "Model not responding", "API key rejected", or "Waiting for the API key to sync to this computer", and asks for no key then.
+  it('shows how each own model does on this computer, and one whose key has not come yet', async () => {
+    setOwn(folder, 'mac', 'talk', { url: 'https://models.example', model: 'their-talk', key: KEY })
+    setOwn(folder, 'mac', 'think', { url: 'https://models.example', model: 'their-think', key: KEY })
+    setOwn(folder, 'mac', 'ideas', { url: 'https://other.example', model: 'their-ideas' })
+    const state = openOwnState(folder)
+    state.heard('talk', 'down')
+    state.heard('think', 'key')
+    expect(await run([])).toBe(0)
+    expect(said()).toEqual({
+      talk: { own: true, url: 'https://models.example', model: 'their-talk', key: true, state: 'down' },
+      ideas: { own: true, url: 'https://other.example', model: 'their-ideas', key: false, state: 'waiting' },
+      think: { own: true, url: 'https://models.example', model: 'their-think', key: true, state: 'key' },
+    })
   })
 
   it('tests with the key from stdin, and saves only what passed, on every computer through the devices', async () => {

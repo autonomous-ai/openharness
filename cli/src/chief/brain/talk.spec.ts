@@ -515,6 +515,42 @@ describe('what they decided and whether they changed their mind', () => {
     decisions.called(d.id, { call: option, words: 'yes', ...(reason && { reason }), sent: [{ agent: site.id, ok: true }] })
   }
 
+  it.each(['Did I change my mind about the checkout price?', 'Have I changed my mind on checkout price?'])('answers a question about change alone: "%s"', async (words) => {
+    choice(0)
+    choice(1)
+    const other = open(docs, 'Which title?', { topic: 'Guide title', options: ['Blue', 'Green'] })
+    decisions.close(other.id, 'typed', { call: 0, words: 'Blue' })
+    hear(words)
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('You switched from Ten dollars to Twelve dollars.')
+    expect(asked).toEqual([])
+    expect(devices.sends).toEqual([])
+  })
+
+  it('answers a change alone in Vietnamese, with only the reason they gave', async () => {
+    for (const call of [0, 1]) {
+      const d = open(site, 'Mở cửa hàng không?', { topic: 'Cửa hàng', options: ['Mở', 'Để sau'] })
+      decisions.close(d.id, 'typed', { words: d.options[call]!, call })
+    }
+    hear('Mình có đổi ý về cửa hàng không?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('Đã đổi từ Mở sang Để sau.')
+    expect(asked).toEqual([])
+    expect(devices.sends).toEqual([])
+  })
+
+  it('does not invent a prior call, an answer or a reason for a question about changing their mind', async () => {
+    choice(0)
+    hear('Did I change my mind about checkout price?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe("You chose Ten dollars. That's the only decision I found.")
+    hear('Did I change my mind about taxes?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe("I couldn't find a decision on that.")
+    expect(asked).toEqual([])
+    expect(devices.sends).toEqual([])
+  })
+
   it('uses the recorded calls and their own reason, even after a restart and a later unrelated choice', async () => {
     choice(0)
     choice(1, 'The shipping cost went up')
@@ -909,6 +945,31 @@ describe('a decision', () => {
 
 
 describe('what the person says', () => {
+  it('keeps a sentence about every project in the brief, and gives Talk the whole part by name', async () => {
+    const at = Date.now()
+    let page = ''
+    for (let i = 0; i < 30; i++) {
+      const name = i ? 'Project ' + i : 'Orchard'
+      const lines = ['The trees are ready. ' + 'word '.repeat(16).trim(), 'The gate opens Friday. ' + 'word '.repeat(16).trim()]
+      const next = writeSection(page, name, lines.map((line) => line + ' (' + stamp(at - (30 - i) * 60_000) + ')'), at)
+      if (!next.ok) throw new Error(next.why)
+      page = next.page
+    }
+    for (let i = 0; i < 58; i++) reader.add('Office ' + i)
+    notes.writePage(page)
+    mind = () => 'I see.'
+    await say('What could hold up the shipment?')
+    const first = asked.find((one) => one.includes('<page>'))!
+    const part = first.split('<page>')[1]!.split('</page>')[0]!.trim()
+    expect(part.length).toBeLessThanOrEqual(6_000)
+    expect(part).not.toContain('projects that moved longer ago')
+    for (const { project } of sectionsOf(page, at)) expect(part).toContain('## ' + project + '\n- ')
+    expect(part.split('## Orchard\n')[1]).toContain('The gate opens Friday.')
+    expect(part.split('## Orchard\n')[1]).not.toContain('The trees are ready.')
+    await say('What could hold up Orchard?')
+    expect(asked.at(-1)).toContain(sectionsOf(page, at).at(-1)!.lines.join('\n'))
+  })
+
   it('is answered from what Chief knows, aloud and short', async () => {
     reader.write(site, 'agent', 'The sign-in page is done.')
     notes.addRule('nothing goes out on a Friday')
