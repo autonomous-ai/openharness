@@ -210,10 +210,11 @@ export class ChiefRelay {
   private judge(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, heard = /Heard now: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? ''
     this.judged.push(heard)
-    const is = this.whom!(heard)
+    // On a line of LIVE it is that agent, or the room.
+    const is = this.whom!(heard), either = [body.includes('Write one word: agent or room.') ? 'agent' : 'chief', 'room'] as const
     if (typeof is === 'object' && 'hang' in is) return
-    if (this.whomMs) return void setTimeout(() => this.word(['chief', 'room'], is, res), this.whomMs)
-    this.word(['chief', 'room'], is, res)
+    if (this.whomMs) return void setTimeout(() => this.word(either, is, res), this.whomMs)
+    this.word(either, is, res)
   }
   private bear(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
