@@ -1,14 +1,18 @@
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { z } from 'zod'
 import { errorKind } from '../lib/log.js'
-import { atomicWriteJson, readState } from '../lib/secureState.js'
+import { atomicWriteJson, probeState, readState } from '../lib/secureState.js'
 
 const END = ['taken', 'released', 'disconnected', 'removed', 'expired', 'owner offline'] as const
 export type ControlEnd = typeof END[number]
 /** One stretch a write guest held control of the owner's pane: no input, no byte counts. `by` names who took it. */
 export interface ControlSpan { at: number; until: number | null; end: ControlEnd | null; by?: string }
 export const HISTORY_SPANS = 100, HISTORY_KEEP_MS = 30 * 86_400_000
+/** Since when a guest can be given control (#5035). */
+const SINCE = Date.UTC(2026, 11, 10)
+/** Its file, in the data folder. */
+export const CONTROL_HISTORY_FILE = 'harness-share-control.json'
 
 const spanSchema = z.object({
   at: z.number(), until: z.number().nullable(),
@@ -19,12 +23,25 @@ const fileSchema = z.object({
   version: z.literal(1),
   invitations: z.record(z.string(), z.object({ spans: z.array(spanSchema), endedAt: z.number().nullable() })),
 })
+const parsed = (text: string) => fileSchema.parse(JSON.parse(text))
 /** Spans newest first; `endedAt`: when its invitation was removed or expired, null while it lives. */
 interface Invitation { spans: ControlSpan[]; endedAt: number | null }
 
 /** A span left open was cut off: by Share stopping, or by the same guest taking control again. */
 const closed = (span: ControlSpan, at: number): ControlSpan =>
   span.until === null ? { ...span, until: at, end: 'disconnected' } : span
+
+/**
+ * Every hold in the history, for a process that only reads it (chief/decide/collect.ts). As the file stands, an open one too: nothing is written or
+ * moved, as Share may be at it. A full list has dropped its oldest, so all the time before it is told as one. Null: it cannot be read, or could not in the
+ * time that it keeps a history for, when Share put it aside and began anew.
+ */
+export function controlHolds(path: string, now = Date.now()): ControlSpan[] | null {
+  const read = probeState(path, parsed), aside = statSync(`${path}.unreadable`, { throwIfNoEntry: false })
+  if (read.state === 'unreadable' || (aside && now - aside.mtimeMs < HISTORY_KEEP_MS)) return null
+  return read.state === 'missing' ? [] : Object.values(read.value.invitations).flatMap(({ spans }): ControlSpan[] =>
+    spans.length < HISTORY_SPANS ? spans : [...spans, { at: SINCE, until: spans.at(-1)!.at, end: null }])
+}
 
 /**
  * Who held control of a shared harness and how each hold ended, per invitation, for its owner alone. A record, not an
@@ -38,7 +55,7 @@ export class ControlHistoryStore {
   private readonly unread: boolean
 
   constructor(private readonly path: string, private readonly now = () => Date.now()) {
-    const read = readState(path, 'cache', text => fileSchema.parse(JSON.parse(text)))
+    const read = readState(path, 'cache', parsed)
     this.unread = read.state === 'unreadable'
     if (read.state !== 'ok') return
     const at = now()

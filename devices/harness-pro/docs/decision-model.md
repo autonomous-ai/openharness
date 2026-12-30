@@ -74,7 +74,9 @@ what they answer each day  --------------------------------------> guessed befor
 
 1. **Collect** (`decide/collect.ts`, on each computer of theirs). Every session of Claude Code and Codex that lies on it, in Harness or from before,
    in every account's folder: what an agent ended with, what the person then wrote themselves, and what they chose on an agent's own form. Whatever a
-   program, a schedule or another agent wrote is left out. Keys and logins go at reading, before anything is kept or sent (`listen/redact.ts`).
+   program, a schedule or another agent wrote is left out, and all that was typed on that computer while a guest held control of any agent there, by
+   Share's own history (where that cannot be read, all of the last 30 days, which is as long as it keeps one). Keys and logins go at reading, before
+   anything is kept or sent (`listen/redact.ts`).
 2. **Read** (`decide/read.ts`). One word of the model for each of: did the person write that, does it settle something. Where it does: the question and
    its options, written from what stood there before they answered; then which option that was, and whether their words really say so, left out where
    it is not sure; then which one the agent itself proposed. On 16,125 answers of one person that made 2,439 decisions.

@@ -1,7 +1,8 @@
 /**
  * What the person answered in every session of Claude Code and Codex that lies on this computer, in Harness or from long before it
  * (devices/harness-pro/docs/decision-model.md, "How it builds itself"): what the agent had said last, what they then wrote themselves, and what they chose on an
- * agent's own form. Whatever a program, a schedule or another agent wrote is left out, by rules that were found on 33,000 prompts of one person.
+ * agent's own form. Whatever a program, a schedule or another agent wrote is left out, by rules that were found on 33,000 prompts of one person. So is what was
+ * typed while a guest held control of an agent here: a session does not tell the two apart, and Share alone knows when that was (sharing/controlHistory.ts).
  *
  * The files themselves are read, as the search index has a third of them (2026-12-30), and the index for a Harness agent's sessions whose file is gone: Claude
  * Code deletes one after a month.
@@ -19,6 +20,7 @@ import { openTranscript } from '../../engines/kit/transcriptOpen.js'
 import { errorKind } from '../../lib/log.js'
 import { SESSION_SEARCH_FILE, SessionSearchStore } from '../../lib/sessionSearch/store.js'
 import { forEachLine, type LineSource } from '../../lib/transcriptLines.js'
+import { CONTROL_HISTORY_FILE, controlHolds, HISTORY_KEEP_MS } from '../../sharing/controlHistory.js'
 import { authorOf } from '../listen/authors.js'
 import { redact } from '../listen/redact.js'
 import type { Log, PastAnswer } from '../types.js'
@@ -35,6 +37,11 @@ const ROWS_MAX = 5_000
 /** The same words so often in one day are a timer's or a script's, or went to everybody, but for short ones, which people say often. */
 const OFTEN = 3
 const SHORT_LETTERS = 60
+/** So close to a guest's taking control or letting it go, words may be either's. */
+const HANDS_CHANGE_MS = 2_000
+/** Nobody reads what an agent ends with and answers it as soon: such words were typed while it still worked. The 22 that had waited in 218 sessions, up to 47 s,
+ *  all came within one second (2026-12-30). */
+const WAITED_MS = 5_000
 /** After each piece it rests so many times as long as that took. All of one Mac, 7 GB, took a sixth of a core for 46 s (2026-12-30). */
 const RESTS = 9
 const REST_MAX_MS = 1_000
@@ -182,10 +189,12 @@ const dayOf = (at: number): string => new Date(at).toISOString().slice(0, 10)
 /** What a timer's words have in common, though it counts. Undefined for short ones. */
 const alike = ({ at, words }: Pick<Row, 'at' | 'words'>): string | undefined => (words.length > SHORT_LETTERS ? `${dayOf(at)} ${words.replace(/\d+/g, '#').slice(0, 80)}` : undefined)
 
-/** Goes through what a session tells, from its beginning on, and has what they answered in it. */
-function answersOf(times: Times): { rows: Row[]; take(line: Line, said?: Place): void; asked: ReadonlySet<string> } {
+/** Goes through what a session tells, from its beginning on, and has what they answered in it. [mayBeGuest]: what was typed between two times. */
+function answersOf(times: Times, mayBeGuest: (from: number, to: number) => boolean): { rows: Row[]; take(line: Line, said?: Place): void; asked: ReadonlySet<string> } {
   const rows: Row[] = [], forms = new Map<string, Question & { said: Row['said'] }>(), asked = new Set<string>(), typed = new Set<string>()
   let said: Row['said'] = '', began = '', project = ''
+  /** When the agent spoke last, and the earliest that the last words to it may have been typed. */
+  let spoke = NaN, from = Infinity
   const add = (row: Pick<Row, 'at' | 'said' | 'words' | 'form'>): void => {
     if (!Number.isFinite(row.at)) return
     rows.push({ ...row, began, project })
@@ -198,18 +207,23 @@ function answersOf(times: Times): { rows: Row[]; take(line: Line, said?: Place):
     take(line, place) {
       const { at, cwd, agent, person, waited, asks = [], chosen } = line
       if (cwd) project = cwd.split(/[\\/]/).findLast(Boolean) ?? ''
-      if (agent?.trim()) said = place ?? clean(agent).slice(-SAID_LETTERS)
+      if (agent?.trim()) {
+        said = place ?? clean(agent).slice(-SAID_LETTERS)
+        spoke = at
+      }
       for (const ask of asks) {
         asked.add(ask.id)
         forms.set(`${ask.id} ${ask.key}`, { ...ask, said })
       }
       for (const [key, answer] of Object.entries(chosen?.answers ?? {})) {
         const form = forms.get(`${chosen!.id} ${key}`), words = clean(string(answer))
-        if (form && words) add({ at, said: form.said, words, form: { question: clean(form.question), options: form.options.map(({ label, description }) => ({ label: clean(label), description: clean(description) })) } })
+        if (form && words && !mayBeGuest(at, at)) add({ at, said: form.said, words, form: { question: clean(form.question), options: form.options.map(({ label, description }) => ({ label: clean(label), description: clean(description) })) } })
       }
       const start = person?.trim().slice(0, 200)
+      // Words that waited for the end of its turn were typed some time after those it worked on. What was given in the middle of a turn has the time it was typed.
+      if (start && Number.isFinite(at)) from = !waited && at - spoke < WAITED_MS ? Math.min(from, at) : at
       // One that waited may be there as they typed it as well.
-      const words = !start || (waited && typed.has(start)) ? '' : theirs(person!)
+      const words = !start || (waited && typed.has(start)) || mayBeGuest(from, at) ? '' : theirs(person!)
       if (start) typed.add(start)
       // Words that nothing of an agent's stands before answer nothing.
       if (words && said) add({ at, said, words })
@@ -246,9 +260,21 @@ export function openCollect({ machine, places, dataDir, isTalking, log, pause = 
   const kept = new Map<string, { before: number; rows: Row[] }>(), times: Times = new Map()
   const isOften = (row: Row): boolean => (times.get(alike(row) ?? '')?.size ?? 0) >= OFTEN
   let isClosed = false, working: Promise<unknown> = Promise.resolve(), idle: NodeJS.Timeout | undefined
+  let mayBeGuest: Parameters<typeof answersOf>[1] = () => false, isTold = false
   const letGo = (): void => { kept.clear(); times.clear(); began = 0 }
   /** Whoever begins from now is told so until they go on, however often they ask. */
   let began = 0
+
+  /** Of whichever agent a guest held control: which sessions are that one's, nobody has written down. */
+  const guests = (): typeof mayBeGuest => {
+    const now = Date.now(), holds = controlHolds(join(dataDir, CONTROL_HISTORY_FILE), now)
+    if (!holds && !isTold) {
+      isTold = true
+      log('past: who held control here cannot be read, so nothing of the last 30 days is given')
+    }
+    const all = holds ?? [{ at: now - HISTORY_KEEP_MS, until: null }]
+    return (from, to) => all.some(({ at, until }) => to >= at - HANDS_CHANGE_MS && from <= (until ?? Infinity) + HANDS_CHANGE_MS)
+  }
 
   /** [handle]'s bytes, unpacked where they are packed, with a rest after each piece. */
   const paced = (handle: FileHandle, isPacked: boolean): LineSource => {
@@ -275,7 +301,7 @@ export function openCollect({ machine, places, dataDir, isTalking, log, pause = 
   }
 
   const fromFile = async (path: string, engine: Engine): Promise<Row[]> => {
-    const its = answersOf(times), isPacked = path.endsWith('.zst'), handle = await openTranscript(path)
+    const its = answersOf(times, mayBeGuest), isPacked = path.endsWith('.zst'), handle = await openTranscript(path)
     let isOthers = false
     try {
       await forEachLine(path, 0, ({ text, offset }) => {
@@ -288,7 +314,7 @@ export function openCollect({ machine, places, dataDir, isTalking, log, pause = 
   }
 
   const fromIndex = (store: SessionSearchStore, id: string): Row[] => {
-    const its = answersOf(times), { cwd } = store.session(id)!, turns = []
+    const its = answersOf(times, mayBeGuest), { cwd } = store.session(id)!, turns = []
     for (let tail = store.tail(id, { maxChars: Infinity }); tail; tail = tail.hasMore ? store.tail(id, { maxChars: Infinity, beforeTurn: tail.rows[0]!.turn }) : null) turns.unshift(...tail.rows)
     for (const { at, ask, answer } of turns) its.take({ at: at ?? NaN, cwd, person: ask, agent: '' }), its.take({ at: at ?? NaN, agent: answer })
     return its.rows
@@ -366,6 +392,7 @@ export function openCollect({ machine, places, dataDir, isTalking, log, pause = 
   }
 
   const read = async (before: number, limit: number): Promise<PastPage> => {
+    mayBeGuest = guests()
     const opened = SessionSearchStore.openReader(join(dataDir, SESSION_SEARCH_FILE)), store = opened instanceof SessionSearchStore ? opened : null
     try {
       for (let to = before; ;) {
