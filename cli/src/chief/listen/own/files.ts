@@ -77,6 +77,8 @@ interface Followed extends FileConversation {
   last?: Buffer
   /** The file as it was last opened. */
   seen?: BigIntStats
+  /** The file as a look last had it read. */
+  tried?: BigIntStats
   /** What the follower reads from now. Its place in the file is only set as it begins: moved under a read, the rest of a
    *  line would pass for a line. */
   reading?: FileHandle
@@ -94,6 +96,8 @@ interface Followed extends FileConversation {
   /** Cursor's lines up to here are from before its reading: its file is read whole each time. */
   told: number
 }
+
+const isAsItWas = (now: BigIntStats, then: BigIntStats | undefined): boolean => now.size === then?.size && now.mtimeNs === then.mtimeNs && now.ino === then.ino
 
 const digest = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
 
@@ -234,6 +238,8 @@ export class Files {
 
   caughtUp(key: string): Promise<void> { return this.readNow(key) }
 
+  /** Tells nothing more of it, nor what is gathered: whoever leaves a conversation that goes on being kept reads it first
+   *  (`readNow`). */
   leave(key: string): void {
     const one = this.byKey.get(key)
     if (!one) return
@@ -416,11 +422,18 @@ export class Files {
       if (!one.isTailed) { await this.tail(one); return }
       // Cursor may be writing it anew: `check` has it wait for the next look that is due.
       if (why === 'soon' && one.engine === 'cursor' && info.size < (seen?.size ?? 0n)) return
-      if (why !== 'rewritten' && seen && info.size === seen.size && info.mtimeNs === seen.mtimeNs && info.ino === seen.ino) {
+      // One that cannot be opened was tried ten times a second (2026-12-30): once it was read, or was not to be, as it is now,
+      // it is again as it is written to, asked for or due.
+      if (why === 'soon' && isAsItWas(info, one.tried)) return
+      if (why !== 'rewritten' && isAsItWas(info, seen)) {
         // Written between the follower's look at its size and its opening. With nothing more than was read, nothing is opened.
-        if (one.engine !== 'cursor' && Number(info.size) > (one.known?.at ?? 0)) await this.read(one)
+        if (one.engine !== 'cursor' && Number(info.size) > (one.known?.at ?? 0)) {
+          one.tried = info
+          await this.read(one)
+        }
         return
       }
+      one.tried = info
       // Where files are looked at by their size none is counted on to be heard, and what is gathered was not listened to.
       const isUnheard = why !== 'rewritten' && !this.followBySize && performance.now() - one.gathersTo > HEARD_MS && info.size > (seen?.size ?? 0n) && Date.now() - Number(info.mtimeMs) > HEARD_MS
       if (isUnheard) {
