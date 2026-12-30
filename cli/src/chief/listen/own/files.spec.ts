@@ -1,9 +1,42 @@
-import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmdirSync, rmSync, truncateSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import type { FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Watcher } from '../../../watcher/watcher.js'
 import { Files, LOOK_MS, type FileNews, type FilesDeps } from './files.js'
+
+/** What is asked of a conversation's file from its opening to its closing, as it was done, with how much a read asked for. A
+ *  test that steps between two of them has [then] act once the one numbered [at] is done, 0 for the opening and -1 for
+ *  what comes before it. */
+interface Asked { calls: string[]; longest: number; at?: number; then?: () => void }
+const asked = vi.hoisted(() => new Map<string, Asked>())
+vi.mock('../../../engines/kit/transcriptOpen.js', async (original) => {
+  const own = await original<typeof import('../../../engines/kit/transcriptOpen.js')>()
+  return { ...own, openTranscript: async (path: string): Promise<FileHandle> => {
+    const one = asked.get(path)
+    if (!one) return own.openTranscript(path)
+    const isAt = (at: number): void => {
+      if (one.at !== at) return
+      one.at = undefined
+      one.then!()
+    }
+    const done = (call: string): void => isAt(one.calls.push(call) - 1)
+    isAt(-1)
+    const handle = await own.openTranscript(path)
+    for (const name of ['stat', 'read', 'close'] as const) {
+      const call = handle[name].bind(handle) as (...args: unknown[]) => Promise<unknown>
+      handle[name] = (async (...args: unknown[]) => {
+        const result = await call(...args)
+        if (name === 'read') one.longest = Math.max(one.longest, args[2] as number)
+        done(name)
+        return result
+      }) as never
+    }
+    done('open')
+    return handle
+  } }
+})
 
 const NOW = Date.parse('2026-12-29T09:00:00.000Z'), HOUR = 3_600_000
 let folder: string, path: string, files: Files, told: FileNews[], old: FileNews[], anew: string[], logged: string[], opened: number, look: () => void
@@ -16,6 +49,7 @@ let printed: ReturnType<typeof vi.spyOn>[]
 const open = ({ isDeaf = false, followBySize = false } = {}): Files => new Files({
   told: (news) => { if (news.isOld) old.push(news); else told.push(news) }, anew: (key) => anew.push(key), log: (line) => logged.push(line), now: () => NOW,
   every: (ms, act) => { expect(ms).toBe(LOOK_MS); look = act; return () => {} },
+  followBySize,
   watcher: (options) => {
     const watcher = new Watcher({ ...options, followBySize, openFile: (one) => { opened++; onOpen?.(); onOpen = undefined; return options.openFile(one) } })
     if (isDeaf) watcher.start = () => {}
@@ -32,6 +66,7 @@ beforeEach(() => {
   logged = []
   opened = 0
   onOpen = undefined
+  asked.clear()
   printed = (['log', 'warn', 'error'] as const).map((level) => vi.spyOn(console, level).mockImplementation((...args) => { logged.push(args.join(' ')) }))
 })
 afterEach(async () => {
@@ -178,6 +213,79 @@ describe.each([['heard of', false], ['looked at by its size', true]])('a file th
     await until(() => expect(words().at(-1)).toBe('other'))
     expect(opened - before).toBe(1)
   })
+
+  it('is asked for each thing once when it grew', async () => {
+    writeFileSync(path, lines('old', 20).join(''))
+    await follow()
+    const one: Asked = { calls: [], longest: 0 }, soon = vi.spyOn(Files.prototype as unknown as { lookSoon(): void }, 'lookSoon')
+    asked.set(path, one)
+    appendFileSync(path, line('new'))
+    await until(() => expect(one.calls.at(-1)).toBe('close'))
+    expect(words().at(-1)).toBe('new')
+    expect(one.calls).toEqual(['open', 'stat', 'read', 'read', 'close'])
+    // The follower that goes by the size looks at it again by itself.
+    expect(soon).toHaveBeenCalledTimes(followBySize ? 0 : 1)
+    soon.mockRestore()
+  })
+
+  it('is read a block at a time when it grew by more than one', async () => {
+    writeFileSync(path, lines('old', 20).join(''))
+    await follow()
+    const one: Asked = { calls: [], longest: 0 }, more = lines('new', 2_700, 900)
+    asked.set(path, one)
+    appendFileSync(path, more.join(''))
+    await untilTold(wordsOf([...lines('old', 20), ...more]))
+    await until(() => expect(one.calls.at(-1)).toBe('close'))
+    // The first block with what is before it, what the file begins with, and the two blocks after.
+    expect(one.calls).toEqual(['open', 'stat', 'read', 'read', 'read', 'read', 'close'])
+    expect(one.longest).toBeLessThanOrEqual(1024 * 1024 + 512)
+  })
+
+  // The first lines stay as they were in all but one: what a file begins with does not tell that the rest is another.
+  describe.each<[string, (old: string[]) => string[], 'write' | 'rename' | 'cut' | 'append']>([
+    ['a larger one takes its place', (old) => [...old.slice(0, old.length >> 1), ...lines('another', 60, 11)], 'rename'],
+    ['a smaller one takes its place', (old) => [...old.slice(0, old.length >> 1), line('short')], 'rename'],
+    ['another takes its place', () => lines('another', 60, 11), 'rename'],
+    ['it is written anew, larger', (old) => [...old.slice(0, old.length >> 1), ...lines('another', 60, 11)], 'write'],
+    ['it is written anew, smaller', (old) => [...old.slice(0, old.length >> 1), line('short')], 'write'],
+    ['it is cut short', (old) => old.slice(0, old.length >> 1), 'cut'],
+    ['it is added to', () => [line('added')], 'append'],
+  ])('when %s while it is read', (_, make, how) => {
+    // A file known by all that is before its place, and one longer than that. Windows refuses a rename over an open file.
+    it.skipIf(process.platform === 'win32' && how === 'rename').each([2, 20])('is told as it is then, each line once, from %i lines on', async (count) => {
+      const before = lines('old', count), then = make(before)
+      const all = Array.from({ length: 10 }, (_, n) => ({ key: `step ${n - 1}`, path: join(folder, `file${n}`), one: { calls: [], longest: 0, at: n - 1 } as Asked }))
+      const wordsOfOne = (key: string): string[] => wordsOf(told.filter((news) => news.key === key).map((news) => news.line))
+      for (const { key, path, one } of all) {
+        writeFileSync(path, before.join(''))
+        await files.follow({ key, engine: 'claude', path })
+        one.then = () => {
+          if (how === 'append') appendFileSync(path, then.join(''))
+          else if (how === 'cut') truncateSync(path, Buffer.byteLength(then.join('')))
+          else if (how === 'write') writeFileSync(path, then.join(''))
+          else { writeFileSync(`${path}.tmp`, then.join('')); renameSync(`${path}.tmp`, path) }
+        }
+        asked.set(path, one)
+      }
+      told.length = 0
+      for (const { path } of all) appendFileSync(path, line('new'))
+      // The line added first is told or not, as it was there when the file was read or was not.
+      const isTold = (key: string, more: string[]): void => {
+        const one = wordsOfOne(key)
+        expect([key, ...one[0] === 'new' && how !== 'append' ? one.slice(1) : one]).toEqual([key, ...how === 'append' ? ['new'] : [], ...wordsOf(then), ...more])
+      }
+      // One with a number past the last call is only read.
+      const isStepped = ({ one }: typeof all[number]): boolean => one.at === undefined
+      await until(() => { for (const each of all) if (isStepped(each)) isTold(each.key, []); else expect(each.one.calls.at(-1)).toBe('close') })
+      const stepped = all.filter(isStepped)
+      expect(stepped.length).toBeGreaterThan(4)
+      // Nothing of it comes again with what is written next.
+      asked.clear()
+      for (const { path } of stepped) appendFileSync(path, line('last'))
+      await until(() => { look(); for (const { key } of stepped) expect(wordsOfOne(key).at(-1)).toBe('last') })
+      for (const { key } of stepped) isTold(key, ['last'])
+    })
+  })
 })
 
 describe('where a conversation is read on from', () => {
@@ -278,6 +386,7 @@ it('is told whole, line by line, when it grows and is looked at in the middle of
   files = new Files({
     told: (news) => told.push(news), anew: (key) => anew.push(key), log: (text) => logged.push(text), now: () => NOW,
     every: (_, act) => { look = act; return () => {} },
+    followBySize: false,
     watcher: (options) => {
       const watcher = new Watcher({ ...options, followBySize: false, openFile: async (one) => {
         const handle = await options.openFile(one), read = handle.read.bind(handle) as (...args: unknown[]) => Promise<{ bytesRead: number }>
