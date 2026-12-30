@@ -125,7 +125,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   isLeave?: (id: string) => boolean
   /** The agent that asks it does nothing until it is answered: its turn is over and nothing of it runs on. Where it is not known,
    *  it does. Of one that works on Chief begins nothing by itself: it is a row on the list, said as they come back (part 13a). */
-  isStill?: (id: string) => boolean | Promise<boolean>
+  isStill?: (id: string) => boolean | number | Promise<boolean | number>
   /** It is an idea of Chief's own: told once as news are, but where they said when, then. */
   isIdea?: (id: string) => boolean
   /** It is of the agent they are talking with now: nothing of it is brought until they leave it, but a deadline it set at its last
@@ -265,12 +265,13 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     const ids = all.filter((id) => (isNews(id) ? dueAt(id) < (isLeave(id) ? at + GATHER_MS : Infinity) : !raised(id)) || dueAt(id) <= at || (again && isAgain(id) && dueAt(id) <= at + AGAIN_WITH_MS))
     // What its agent works on is let be: it is on the list.
     isBeginning = true
-    const still = await Promise.all(ids.map(async (id) => returned || isNews(id) || pressing(id) || together(id) || await Promise.resolve(isStill(id)).catch(() => true)))
+    const still = await Promise.all(ids.map(async (id) => returned || isNews(id) || pressing(id) || together(id) ? 1 : Number(await Promise.resolve(isStill(id)).catch(() => true))))
     isBeginning = false
     if (isClosed) return
     // An answer or the deadline itself may have come while the agent was being checked.
     at = now()
     const waiting = new Set(open())
+    const frees = new Map(ids.map((id, i) => [id, still[i]!]))
     const ready = ids.filter((id, i) => {
       if (!waiting.has(id) || dueAt(id) === Infinity) return false
       if (still[i] || pressing(id)) return true
@@ -281,8 +282,9 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     // Part 5: they see it there themselves. Leaving it is a prompt to another, or going: the next look is theirs.
     withIt = new Set(ready.filter((id) => isWith(id) && warning(id) > at && !raised(id)?.isTheirs && !isWarning(id)))
     for (const id of withIt) held(id, 'they are talking with its agent: it waits until they leave it')
-    const priority = (id: string) => isWarning(id) || warning(id) <= at
-    ready.sort((a, b) => Number(priority(b)) - Number(priority(a)))
+    const priority = (id: string) => isWarning(id) || (deadline(id) ?? Infinity) <= at + NOTICE_MS
+    // A warning goes first. Otherwise lead with the answer that frees the most agents, preserving list order on ties.
+    ready.sort((a, b) => Number(priority(b)) - Number(priority(a)) || frees.get(b)! - frees.get(a)!)
     ids.splice(0, ids.length, ...ready.filter((id) => !withIt.has(id)))
     if (!returned?.finished && !ids.some((id) => dueAt(id) <= at)) return rest()
     const no = hold(ids)
