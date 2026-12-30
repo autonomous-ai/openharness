@@ -523,10 +523,10 @@ function chance(world: World): void {
     })
   }
   world.hears = (line) => {
-    if ('heard' in line && line.heard.to) {   // the agent has it, and has something for them later. By itself it speaks by mistake, and is refused
+    if ('heard' in line && line.heard.to) {   // the agent has it, and answers on its line, or has something for them later. With the line over it is refused
       const { id: answered, text, to } = line.heard
       world.works(world.int(100, 1_500), () => { if (text) world.desk.sent(`s${++id}`, to); world.desk.end(text !== '', answered) })
-      if (world.is(0.7)) world.later(world.int(2_000, 30_000), () => { if (world.is(0.2)) says({ to }); green = [...green.filter((one) => one !== to), to]; world.desk.news(green) })
+      if (world.is(0.7)) world.later(world.int(2_000, 30_000), () => { if (world.is(0.6)) says({ to }); green = [...green.filter((one) => one !== to), to]; world.desk.news(green) })
     } else if ('heard' in line) answers({ answers: line.heard.id })
     else if ('perhaps' in line && world.is(0.6)) answers({ answers: line.perhaps.id })
     else if ('touch' in line && 'to' in line) { green = green.filter((one) => one !== line.to); if (line.touch === 'next') says({ to: line.to }); world.desk.news(green) }

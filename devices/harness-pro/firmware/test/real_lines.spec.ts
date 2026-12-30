@@ -46,19 +46,31 @@ async function picksUp(world: World, id: string): Promise<void> {
   same('the line', world.screen.line, id)
   await world.run(300)
 }
-/** They say it on the line of [id], which is open, and press once more. Just that is told as said to it. The note it is. */
-async function says(world: World, id: string, count = 3): Promise<string> {
-  const had = heard(world).length, { ms, text } = world.speak(count)
-  await world.run(ms + 100); press(world, id); await has(world, had + 1)
+/** They say it on the line of [id], which is open, and are through: it goes with no press, and the microphone never shuts. Just that is told as said to it. How long it took. */
+async function goes(world: World, id: string, { ms, text }: { ms: number; text: string }): Promise<number> {
+  const had = heard(world).length
+  await world.run(ms)
+  for (const from = world.t; heard(world).length === had; await world.run(10)) {
+    if (shows(world) !== LISTENS || world.screen.line !== id) throw new Broken(`they pause on the line of ${id}, and it ${shows(world)}`)
+    if (world.t - from > 9_000) throw new Broken('they are through, and nobody is told')
+  }
   same('what they said', went(world).slice(had), [[id, text]])
-  if (world.screen.mic) throw new Broken('the microphone is open behind the second press')
-  return heard(world).at(-1)!.id
+  return heard(world).at(-1)!.ms ?? 0
 }
-/** Its agent has their words. */
-async function takes(world: World, id: string, note: string): Promise<void> {
-  world.desk.sent(undefined, id); world.desk.end(undefined, note)
-  await until(world, RESTS, 700, 'its agent has them')
+const says = (world: World, id: string, count = 3): Promise<number> => goes(world, id, world.speak(count))
+/** Its agent has what they said last. [renews]: it was theirs, and not somebody else's beside the Pro. */
+function takes(world: World, id: string, renews = true): void {
+  world.desk.sent(undefined, id); world.desk.end(renews || undefined, heard(world).at(-1)!.id)
 }
+/** The agent on whose line they are says something by itself, and the microphone is open again after it. */
+async function answers(world: World, clip: number, id: string): Promise<void> {
+  say(world, clip, id)
+  await until(world, SPEAKS, 2_800, `${id} answers`)
+  await until(world, LISTENS, 6_000, `${id} has spoken`)
+  same('the line', world.screen.line, id)
+}
+/** They press the tile whose line is open, and not in the moment after its agent's last word: it is over. */
+async function hangsUp(world: World, id: string): Promise<void> { await world.run(900); press(world, id); await until(world, RESTS, 900, `a press on the open line of ${id}`) }
 /** Nothing opens the microphone, for so long. */
 async function staysShut(world: World, ms: number): Promise<void> {
   for (const end = world.t + ms; world.t < end; await world.run(50)) if (world.screen.mic || world.screen.talk) throw new Broken(`with no press it ${shows(world)}`)
@@ -66,7 +78,7 @@ async function staysShut(world: World, ms: number): Promise<void> {
 function say(world: World, clip: number, id: string, more: Parameters<World['say']>[2] = {}): void {
   if (!world.say(clip, 'It is done, and it is green now.', { to: id, ...more })) throw new Broken(`clip ${clip} is refused`)
 }
-/** Nothing speaks by itself: its key is green, they press it, and it says what is new. */
+/** With no line open nothing speaks by itself: its key is green, they press it, and it says what is new. */
 async function speaks(world: World, clip: number, id: string): Promise<void> {
   world.desk.news([id]); await world.run(300)
   same('green', world.screen.news, [id])
@@ -103,36 +115,63 @@ function flow(name: string, run: (world: World) => Promise<void>, kind: Construc
   })
 }
 
-flow('three turns with one agent, each from a press to the next: they go to it alone, it says what it has for a press on its green key, and nothing opens or speaks by itself', async (world) => {
+flow('a green tile whose agent says nothing after all is at rest again after ten seconds', async (world) => {
   await live(world)
+  world.desk.news(['a3']); await world.run(400)
+  press(world, 'a3'); await until(world, THINKS, 700, 'a press on a green tile')
+  const ms = await until(world, RESTS, 11_500, 'nothing comes')
+  if (ms < 9_000) throw new Broken(`it gave up after ${ms} ms`)
+  await staysShut(world, 2_000)
+})
+
+for (const isLoud of [false, true]) flow(`three turns with one agent, and no press but the first${isLoud ? ', in a loud office' : ''}: each goes to it as they pause, it answers by itself, and the microphone is open after it`, async (world) => {
+  await live(world)
+  await picksUp(world, 'a2')
   for (let turn = 1; turn <= 3; turn++) {
-    await picksUp(world, 'a2')
-    await takes(world, 'a2', await says(world, 'a2'))
-    await world.run(1_200)
-    await isMute(world, 100 + turn, 'a2')
-    await speaks(world, turn, 'a2')
-    await until(world, RESTS, 6_000, 'it has spoken')
-    await staysShut(world, 3_000)
+    const ms = await says(world, 'a2')
+    if (ms > 3_800) throw new Broken(`what was whole took ${ms} ms`)
+    takes(world, 'a2'); await world.run(1_500)
+    same('while it works', shows(world), LISTENS)
+    await answers(world, turn, 'a2')
   }
-  same('touches', touches(world), 'talk a2,next a2,talk a2,next a2,talk a2,next a2')
+  await hangsUp(world, 'a2'); await staysShut(world, 3_000)
+  same('touches, and the end', [touches(world), overs(world)], ['talk a2', 'tap'])
   same('the pane', new Set(world.focused).size, 1)
   same('what was heard of it', spoken(world), '1,2,3')
   same('whom else', world.atAgents, [])
-})
+}, { isLoud })
 
-for (const isLoud of [false, true]) flow(`they stop and think for twenty seconds in the middle${isLoud ? ', in a loud office' : ''}: nothing but their press ends it, and it goes whole`, async (world) => {
+for (const isLoud of [false, true]) flow(`they stop and think for five seconds in the middle, twice${isLoud ? ', in a loud office' : ''}: nothing of it goes before they are through, and then all of it at once`, async (world) => {
   await live(world)
   await picksUp(world, 'a2')
+  world.reads = (text) => text.split(' ').length < 12 ? 0 : 1
   const parts: string[] = []
-  for (const pause of [2_500, 20_000, 7_000]) {
+  for (const pause of [5_000, 5_000, 0]) {
     const { ms, text } = world.speak(4); parts.push(text)
     await world.run(ms)
-    for (const end = world.t + pause; world.t < end; await world.run(50)) if (shows(world) !== LISTENS) throw new Broken(`they think, and it ${shows(world)}`)
+    for (const end = world.t + pause; world.t < end; await world.run(50)) if (shows(world) !== LISTENS || heard(world).length) throw new Broken(`they think, and it ${shows(world)}: ${JSON.stringify(went(world))}`)
   }
-  same('told before their press', went(world), [])
-  press(world, 'a2'); await has(world, 1)
-  same('what they said', went(world), [['a2', parts.join(' ')]])
+  await goes(world, 'a2', { ms: 0, text: parts.join(' ') })
 }, { isLoud })
+
+flow('it goes too early, and they go on just then: what they add goes after it, and no word is missing between the two', async (world) => {
+  await live(world)
+  await picksUp(world, 'a2')
+  // From well before the moment that the recording changes until well after it.
+  for (let pause = 2_200; pause <= 3_400; pause += 100) {
+    const had = heard(world).length, one = world.speak(3)
+    await world.run(one.ms + pause)
+    const two = world.speak(3)
+    await goes(world, 'a2', { ms: 0, text: heard(world).length > had ? two.text : `${one.text} ${two.text}` }).catch(async (error: unknown) => {
+      // Cut between the two: the first went while they said the second.
+      if (!(error instanceof Broken) || went(world)[had]?.[1] !== one.text) throw error
+      await has(world, had + 2)
+    })
+    same(`with a pause of ${pause} ms`, went(world).slice(had).map(([, text]) => text).join(' '), `${one.text} ${two.text}`)
+    for (const { id } of heard(world).slice(had)) world.desk.end(true, id)
+    await world.run(300)
+  }
+})
 
 for (const slow of [undefined, 5_000]) flow(`the next tile while they still speak${slow ? ', and the recognizer takes 5 s' : ''}: each agent has its own words, and nobody the other's`, async (world) => {
   world.slowMs = slow
@@ -143,16 +182,30 @@ for (const slow of [undefined, 5_000]) flow(`the next tile while they still spea
   press(world, 'a3'); await until(world, LISTENS, 900, 'the next tile'); await world.run(400)
   same('the line', world.screen.line, 'a3')
   const second = world.speak(3)
-  await world.run(second.ms + 60); press(world, 'a3'); await has(world, 2, 14_000)
+  await world.run(second.ms); await has(world, 2, 14_000)
   same('what each has', went(world), [['a1', first.text], ['a3', second.text]])
-  same('touches', touches(world), 'talk a1,talk a3')
+  same('touches, and the end of the first', [touches(world), overs(world)], ['talk a1,talk a3', 'tap'])
+  // What becomes of the first is nothing to the line they are on.
   const [one, two] = heard(world)
-  world.desk.sent(undefined, 'a1'); world.desk.end(undefined, one!.id)
-  await takes(world, 'a3', two!.id); await world.run(600)
-  await speaks(world, 2, 'a3'); await until(world, RESTS, 6_000, 'it has spoken')
+  world.desk.sent(undefined, 'a1'); world.desk.end(undefined, one!.id); await world.run(300)
+  same('the line', [world.screen.line, shows(world)], ['a3', LISTENS])
+  world.desk.sent(undefined, 'a3'); world.desk.end(true, two!.id); await world.run(300)
+  await answers(world, 2, 'a3')
 })
 
-flow('a green tile waits as they press it, its agent says what is new, and that is all; a press more, and they talk', async (world) => {
+flow('the recognizer takes five seconds for each of three turns, said one behind the other: they arrive whole, in their order, and the line stays open', async (world) => {
+  world.slowMs = 5_000
+  await live(world)
+  await picksUp(world, 'a2')
+  const texts: string[] = []
+  world.hears = (line) => { if ('heard' in line && line.heard.text) { const { id } = line.heard; world.later(200, () => world.desk.end(true, id)) } }
+  for (let turn = 0; turn < 3; turn++) { const { ms, text } = world.speak(3); texts.push(text); await world.run(ms + 3_400); same('meanwhile', shows(world), LISTENS) }
+  await has(world, 3, 14_000)
+  same('what it has', went(world), texts.map((text) => ['a2', text]))
+  same('the line', [world.screen.line, shows(world)], ['a2', LISTENS])
+})
+
+flow('a green tile waits as they press it, its agent says what is new, and the microphone opens by itself: they answer, or it is over after twenty seconds', async (world) => {
   await live(world)
   world.desk.news(['a3']); await world.run(400)
   same('green', world.screen.news, ['a3'])
@@ -161,19 +214,20 @@ flow('a green tile waits as they press it, its agent says what is new, and that 
   same('touches', [touches(world), world.focused], ['next a3', ['a3']])
   say(world, 1, 'a3'); await until(world, SPEAKS, 2_800, 'it speaks')
   same('the line', world.screen.line, 'a3')
-  await until(world, RESTS, 6_000, 'it has said it'); await staysShut(world, 3_000)
-  same('green', world.screen.news, [])
-  await picksUp(world, 'a3'); await says(world, 'a3')
-  same('touches', touches(world), 'next a3,talk a3')
+  await until(world, LISTENS, 6_000, 'it has said it')
+  await says(world, 'a3'); takes(world, 'a3')
+  const ms = await until(world, RESTS, 23_000, 'nobody says a word')
+  if (ms < 16_500) throw new Broken(`it is over after ${ms} ms`)
+  await staysShut(world, 3_000)
+  same('touches, and the end', [touches(world), overs(world), world.screen.news], ['next a3', 'silence', []])
 })
 
-flow('a green tile whose agent says nothing after all is at rest again after ten seconds', async (world) => {
+flow('a green tile with nothing new after all: the microphone opens, and they talk', async (world) => {
   await live(world)
   world.desk.news(['a3']); await world.run(400)
   press(world, 'a3'); await until(world, THINKS, 700, 'a press on a green tile')
-  const ms = await until(world, RESTS, 11_500, 'nothing comes')
-  if (ms < 9_000) throw new Broken(`it gave up after ${ms} ms`)
-  await staysShut(world, 2_000)
+  world.desk.end(); await until(world, LISTENS, 700, 'there is nothing new')
+  await says(world, 'a3')
 })
 
 flow('a press on the one that speaks stops it, and the microphone is open; what they say then is for it', async (world) => {
@@ -185,10 +239,108 @@ flow('a press on the one that speaks stops it, and the microphone is open; what 
   same('touches', touches(world), 'next a2,talk a2')
 })
 
+flow('a press on the tile whose line is open sends what they have said, at once, and that was it', async (world) => {
+  await live(world)
+  await picksUp(world, 'a2')
+  const { ms, text } = world.speak(4)
+  await world.run(ms + 60)
+  press(world, 'a2'); await until(world, RESTS, 900, 'a press with words on their lips'); await has(world, 1); await staysShut(world, 4_000)
+  same('what they said, and the end', [went(world), overs(world)], [[['a2', text]], 'tap'])
+  // It has them, and what it says to them later waits for a press.
+  takes(world, 'a2'); await isMute(world, 1, 'a2')
+})
+
+for (const isLoud of [false, true]) flow(`with nobody saying a word the line is over after twenty seconds${isLoud ? ', in a loud office' : ''}, and nothing goes`, async (world) => {
+  await live(world)
+  press(world, 'a2'); await until(world, LISTENS, 700, 'a press')
+  const ms = await until(world, RESTS, 23_000, 'nobody says a word')
+  if (ms < 18_500) throw new Broken(`it is over after ${ms} ms`)
+  await staysShut(world, 5_000)
+  same('what was told, and the end', [went(world), all(world, (line) => 'nothing' in line ? line : undefined), overs(world)], [[], [], 'silence'])
+  await picksUp(world, 'a2'); await says(world, 'a2')
+}, { isLoud })
+
+flow('a colleague talks beside the open line: that is none of theirs, goes to nobody, and gives the line no more time', async (world) => {
+  await live(world)
+  await picksUp(world, 'a2')
+  await says(world, 'a2'); takes(world, 'a2')
+  const from = world.t
+  await world.run(7_000)
+  world.level = 900
+  await says(world, 'a2'); takes(world, 'a2', false)
+  same('it listens on', shows(world), LISTENS)
+  await until(world, RESTS, 23_000, 'nobody says a word to it')
+  if (world.t - from > 24_500) throw new Broken(`the line had ${world.t - from} ms, as if the colleague's words were theirs`)
+  same('the end', overs(world), 'silence')
+})
+
+for (const after of [0, 150, 300, 500, 800, 1_300]) flow(`its answer comes, and ${after} ms later they begin to speak: each of their words goes, and it is heard before them or right behind, once`, async (world) => {
+  await live(world)
+  await picksUp(world, 'a2')
+  await says(world, 'a2'); takes(world, 'a2'); await world.run(800)
+  say(world, 1, 'a2'); await world.run(after)
+  const had = heard(world).length
+  // With its voice in their ear they wait for its end, as with anybody.
+  if (!world.screen.mic) { await until(world, LISTENS, 6_000, 'it has spoken'); await world.run(200) }
+  const { text } = world.speak(5)
+  await has(world, had + 1, 9_000)
+  takes(world, 'a2')
+  for (const from = world.t; spoken(world) !== '1'; await world.run(20)) if (world.t - from > 9_000) throw new Broken(`what it answered is not heard: ${said(world)}`)
+  same('what they said', went(world).slice(had), [['a2', text]])
+  same('what was told of the clip', said(world), '1 heard')
+  await until(world, LISTENS, 3_000, 'after both')
+})
+
+flow('nobody speaks by itself on LIVE while no line is open, not Chief and no agent; and on a line only whose it is', async (world) => {
+  await live(world)
+  await isMute(world, 9); await isMute(world, 10, 'a2')
+  await picksUp(world, 'a2')
+  await isMute(world, 11, 'a1'); await isMute(world, 12)
+  await says(world, 'a2'); takes(world, 'a2')
+  await answers(world, 1, 'a2')
+  await hangsUp(world, 'a2'); await isMute(world, 13, 'a2')
+  same('what was heard', spoken(world), '1')
+})
+
+flow('what an agent writes once the line is over is green, and a press says it, four times over', async (world) => {
+  await live(world)
+  for (let clip = 1; clip <= 4; clip++) {
+    await speaks(world, clip, 'a2')
+    await until(world, LISTENS, 6_000, 'it has said it')
+    await hangsUp(world, 'a2'); await world.run(900)
+  }
+  same('what was heard of it', spoken(world), '1,2,3,4')
+  await staysShut(world, 2_000)
+})
+
+flow('three minutes with long breaths: every word goes, in its order, however often it goes, and the line is open to the end', async (world) => {
+  await live(world)
+  await picksUp(world, 'a2')
+  world.hears = (line) => { if ('heard' in line) { const { id, text } = line.heard; world.later(300, () => world.desk.end(text !== '' || undefined, id)) } }
+  world.reads = () => world.r()
+  const texts: string[] = []
+  for (let part = 0; part < 14; part++) {
+    const { ms, text } = world.speak(26); texts.push(text)
+    await world.run(ms + world.int(1_500, 5_500))
+    same('the line', [world.screen.line, world.screen.mic], ['a2', true])
+  }
+  await world.run(8_000)
+  same('what they said', went(world).map(([, text]) => text).join(' '), texts.join(' '))
+  same('to whom', new Set(went(world).map(([to]) => to)).size, 1)
+})
+
+flow('a call comes in the middle of a line: another app has the computer\'s microphone, and the line is over', async (world) => {
+  await live(world)
+  await picksUp(world, 'a2'); await world.run(500)
+  world.desk.ends()
+  await until(world, RESTS, 900, 'a call'); await staysShut(world, 4_000)
+  same('the end', overs(world), 'lost')
+})
+
 flow('two presses with nothing said between them: nothing goes to anybody, and nobody says a word', async (world) => {
   await live(world)
   await picksUp(world, 'a2'); await world.run(2_600)
-  press(world, 'a2'); await until(world, RESTS, 2_500, 'the second press'); await staysShut(world, 5_000)
+  await hangsUp(world, 'a2'); await staysShut(world, 5_000)
   same('what was told', [went(world), all(world, (line) => 'nothing' in line ? line : undefined)], [[], []])
 })
 
@@ -208,38 +360,6 @@ flow('a stroke up throws away what they are saying', async (world) => {
   same('what was told', [went(world), overs(world)], [[], 'tap'])
 })
 
-flow('a microphone that they forgot shuts a minute after their last word, and what they had said goes', async (world) => {
-  await live(world)
-  await picksUp(world, 'a2')
-  const { ms, text } = world.speak(4)
-  await world.run(ms)
-  const after = await until(world, THINKS, 66_000, 'nobody presses')
-  if (after < 57_000) throw new Broken(`it shut after ${after} ms`)
-  await has(world, 1)
-  same('what they said', went(world), [['a2', text]])
-  await takes(world, 'a2', heard(world)[0]!.id)
-}, { isLoud: true })
-
-for (const isPressed of [false, true]) flow(`they dictate, are silent for 25 s, and then colleagues talk beside the open microphone for three minutes: ${isPressed ? 'a press sends all of it' : 'with no press only what they dictated goes'}`, async (world) => {
-  await live(world)
-  await picksUp(world, 'a2')
-  const texts: string[] = [], speak = async (count: number, pause: number): Promise<void> => { const { ms, text } = world.speak(count); texts.push(text); await world.run(ms + pause) }
-  await speak(8, 25_000)
-  world.level = 900
-  for (let i = 0; i < 13; i++) await speak(5, 12_000)
-  if (isPressed) press(world, 'a2'); else await until(world, THINKS, 66_000, 'they have gone')
-  await has(world, 1, 9_000)
-  same('what goes', went(world), [['a2', isPressed ? texts.join(' ') : texts[0]]])
-})
-
-for (const isLoud of [false, true]) flow(`one that nobody ever spoke into shuts too${isLoud ? ', in a loud office' : ''}, and nothing goes`, async (world) => {
-  await live(world)
-  await picksUp(world, 'a2')
-  await until(world, RESTS, 66_000, 'nobody says a word'); await staysShut(world, 5_000)
-  same('what was told', went(world), [])
-  await picksUp(world, 'a2'); await says(world, 'a2')
-}, { isLoud })
-
 for (const screen of ['the light', 'the button']) flow(`they leave LIVE with words on their lips, by ${screen}: those go, and the microphone is shut`, async (world) => {
   await live(world)
   await picksUp(world, 'a1')
@@ -248,36 +368,13 @@ for (const screen of ['the light', 'the button']) flow(`they leave LIVE with wor
   if (screen === 'the light') world.swipe(false); else world.button = 'press'
   await has(world, 1)
   same('what they said', went(world), [['a1', text]])
-  await takes(world, 'a1', heard(world)[0]!.id); await world.run(1_500)
+  takes(world, 'a1'); await world.run(1_500)
   if (world.screen.talk || world.screen.mic || world.computer!.talks) throw new Broken(`they left, and it ${shows(world)}`)
   same('its answer on the light', world.say(1, 'It is done.', { to: 'a1' }), false)
   // The light is Chief's again.
   if (world.screen.page === 'live') throw new Broken('they are still on LIVE')
   world.tap(); await until(world, LISTENS, 700, 'a tap on the light')
   same('the line', world.screen.line, '')
-})
-
-flow('nobody speaks by itself on LIVE, not Chief and no agent, and never two; into their words nobody does', async (world) => {
-  await live(world)
-  await isMute(world, 9); await isMute(world, 10, 'a2')
-  await speaks(world, 1, 'a2')
-  await isMute(world, 11, 'a1')
-  await until(world, RESTS, 6_000, 'it has spoken')
-  await picksUp(world, 'a2'); await isMute(world, 12, 'a2')
-  await takes(world, 'a2', await says(world, 'a2')); await isMute(world, 13, 'a2')
-  await speaks(world, 2, 'a2'); await until(world, RESTS, 6_000, 'it has spoken'); await staysShut(world, 1_000)
-  same('what was heard', spoken(world), '1,2')
-})
-
-flow('what an agent writes while it speaks is green right after, and a press says it', async (world) => {
-  await live(world)
-  world.hears = (line) => { if ('said' in line) world.desk.news(['a2']) }
-  for (let clip = 1; clip <= 4; clip++) {
-    await speaks(world, clip, 'a2')
-    for (const from = world.t; world.screen.talk || !world.screen.news.length; await world.run(10)) if (world.t - from > 6_000) throw new Broken(`it ${shows(world)}, and green is ${world.screen.news.join()}`)
-  }
-  same('what was heard of it', spoken(world), '1,2,3,4')
-  await staysShut(world, 2_000)
 })
 
 flow('a talk with Chief is on, and they go to LIVE and press a tile: that one is over, and the line is that agent\'s', async (world) => {
@@ -288,24 +385,12 @@ flow('a talk with Chief is on, and they go to LIVE and press a tile: that one is
   same('touches', touches(world), 'talk a1')
 })
 
-flow('three minutes in one go, with long breaths: one recording, whole, and nothing is cut', async (world) => {
-  await live(world)
-  await picksUp(world, 'a2')
-  const texts: string[] = []
-  for (let part = 0; part < 12; part++) {
-    const { ms, text } = world.speak(30); texts.push(text)
-    await world.run(ms + 5_000)
-  }
-  press(world, 'a2'); await has(world, 1, 9_000)
-  same('what they said', went(world), [['a2', texts.join(' ')]])
-})
-
-for (const what of ['it listens', 'it thinks', 'it speaks']) flow(`Chief's process goes while ${what} on a line: a tile takes a note meanwhile, and is a line again after`, async (world) => {
+for (const what of ['it listens', 'their words are on the way', 'it speaks']) flow(`Chief's process goes while ${what} on a line: a tile takes a note meanwhile, and is a line again after`, async (world) => {
   await live(world)
   if (what === 'it speaks') await speaks(world, 1, 'a2')
   else {
     await picksUp(world, 'a2')
-    if (what === 'it thinks') { world.slowMs = 5_000; const { ms } = world.speak(3); await world.run(ms + 100); press(world, 'a2'); await world.run(700) }
+    if (what === 'their words are on the way') { world.slowMs = 5_000; const { ms } = world.speak(3); await world.run(ms + 3_300) }
   }
   world.loses(12_000); await world.run(1_500); world.slowMs = undefined
   if (world.screen.talk || world.screen.mic || world.computer!.talks) throw new Broken(`Chief is gone, and it ${shows(world)}`)
@@ -319,12 +404,12 @@ for (const what of ['it listens', 'it thinks', 'it speaks']) flow(`Chief's proce
   same('after it', went(world).slice(had).map(([to]) => to), ['a3'])
 })
 
-for (const what of ['it listens', 'it thinks', 'it speaks']) for (const gone of [600, 3_500]) flow(`the cable is out for ${gone / 1_000} s while ${what} on a line: no talk is left on one side alone, and the next press is a line`, async (world) => {
+for (const what of ['it listens', 'their words are on the way', 'it speaks']) for (const gone of [600, 3_500]) flow(`the cable is out for ${gone / 1_000} s while ${what} on a line: no talk is left on one side alone, and the next press is a line`, async (world) => {
   await live(world)
   if (what === 'it speaks') { await speaks(world, 1, 'a2'); await world.run(400) }
   else {
     await picksUp(world, 'a2')
-    if (what === 'it thinks') { world.slowMs = 5_000; const { ms } = world.speak(3); await world.run(ms + 100); press(world, 'a2'); await world.run(400) }
+    if (what === 'their words are on the way') { world.slowMs = 5_000; const { ms } = world.speak(3); await world.run(ms + 3_300) }
   }
   world.plug(false); await world.run(gone); world.plug(true); await world.run(7_000); world.slowMs = undefined
   same('both ends', world.screen.talk, world.computer!.talks)
@@ -350,7 +435,7 @@ flow('the apps over LIVE: a tap shows the agents of that app alone, at once, and
   same('what the computer heard of it', [world.lines.slice(told), world.focused.length], [[], brought])
   world.has(c1, c3, o1); await world.run(1_000)   // one goes as another comes
   same('after that', keys(), ['c1', 'c3'])
-  await picksUp(world, 'c3'); await takes(world, 'c3', await says(world, 'c3'))
+  await picksUp(world, 'c3'); await says(world, 'c3'); takes(world, 'c3'); await hangsUp(world, 'c3')
   world.has(o1); await world.run(1_000)
   same('with nobody left in it', [line(), keys()], [['', 'harness', 'orca'], ['a1', 'a2', 'a3', 'o1']])
 })
