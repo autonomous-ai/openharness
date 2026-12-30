@@ -1595,7 +1595,7 @@ describe('Chief at the devices', () => {
     asks('q2', { questions: [{ ...TEA, key: 'Coffee?', q: 'Coffee?' }] })
     expect(await tell('chiefSend', YES)).toEqual({ ok: false, over: 'changed', reason: 'It asks something else now.' })
     asks('q3', { permission: true })
-    expect(await tell('chiefSend', YES)).toEqual({ ok: false, reason: 'It is asking for permission on its screen. That is answered at the keyboard.' })
+    expect(await tell('chiefSend', YES)).toEqual({ ok: false, reason: "It needs permission to run a command. That can't be approved by voice." })
     asks('q1')
     expect(await tell('chiefSend', YES)).toEqual({ ok: true, held: false })
     expect(line).toHaveBeenCalledWith('machine-1')
