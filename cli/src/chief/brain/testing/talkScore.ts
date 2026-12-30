@@ -113,7 +113,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   const book = new Book(folder)
   const decisions = await openDecisions({ book, reader, model: model.model, log })
   const notes = await openNotes({ book, log })
-  for (const [project, lines] of PAGE) {
+  for (const [project, lines] of [...PAGE, ...one.page ?? []]) {
     const page = writeSection(notes.page(), project, lines.map(([text, ago]) => `${text} (${stamp(now - ago * MINUTE)})`).join('\n'), now)
     if (page.ok) notes.writePage(page.page)
   }

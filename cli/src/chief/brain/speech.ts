@@ -474,6 +474,8 @@ export const SAID = {
   loud: { en: "[calm] It's loud here. Tap me when you want to talk.", vi: '[calm] Ở đây ồn quá. Khi nào cần thì chạm vào đèn nhé.' },
   worksOn: { en: 'It works on meanwhile.', vi: 'Trong lúc đó nó vẫn làm tiếp.' },
   again: { en: '[curious] Send it again?', vi: '[curious] Gửi lại nhé?' },
+  /** What of it cannot be said aloud, or not in a few words. */
+  look: { en: "[calm] There is more in that than I can say. Look at it on the computer first.", vi: '[calm] Trong đó còn chỗ Chief không đọc ra được. Xem trên máy trước nhé.' },
   elsewhere: { en: '[calm] You have answered that at your other computer.', vi: '[calm] Cái này đã trả lời ở máy kia rồi.' },
   isNew: { en: '[cheerful] The new version is on.', vi: '[cheerful] Bản mới chạy rồi.' },
   isReady: { en: 'Ready when you are.', vi: 'Sẵn sàng nhé.' },

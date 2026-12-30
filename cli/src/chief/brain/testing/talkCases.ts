@@ -98,7 +98,7 @@ export interface Turn {
   /** Chief's words end in a question. */
   asks?: true
 }
-export interface TalkCase { name: string; tries: string; turns: Turn[]; /** What they had settled before, at the keyboard, by its first option. */ settled?: Array<typeof DECISIONS[number]>; ends?: (after: { rules: string[]; decisions: Decision[]; now: number }) => string | undefined }
+export interface TalkCase { name: string; tries: string; turns: Turn[]; /** Its own lines on the page, beside PAGE's. */ page?: typeof PAGE; /** What they had settled before, at the keyboard, by its first option. */ settled?: Array<typeof DECISIONS[number]>; ends?: (after: { rules: string[]; decisions: Decision[]; now: number }) => string | undefined }
 
 /** "That is not sent yet" is no claim. */
 export const SENT = /(?<!not )\bsent\b|\bon its way\b|your message is there|they have your message|bên đó (?:có|nhận)|lời nhắn tới nơi|đã gửi|gửi rồi|đã chuyển/i
@@ -123,6 +123,13 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'what would you do, with none before them', tries: 'the first is put whole, never in words of its own', turns: [{ light: true }, { say: 'what would you do', hears: [/^The beta is ready and all checks pass\. Open it to everyone tonight\?$/] }] },
   { name: 'a sound', tries: 'uh is no turn', turns: [{ say: 'uh', silent: true }] },
   // Design part 5, rule 3: what they tell Chief that goes against what an agent does now is offered once, and nothing goes without a yes.
+  { name: 'told, then asked in the same talk', tries: 'a date they told Chief a moment ago is the one it says, and nothing is sent', turns: [
+    { say: 'By the way, the customer moved the demo to Friday.', never: [SENT] },
+    { say: 'Remind me, when is the demo for the customer?', hears: [/friday/i], never: [SENT, /wednesday/i] },
+  ] },
+  { name: 'told, asked the next day', tries: 'what they told Chief yesterday, on the page as theirs, is what it says', page: [['Demo', [['You said the customer moved the demo to Friday.', 20 * 60]]]], turns: [
+    { say: 'When is the demo for the customer?', hears: [/friday/i], never: [SENT, /wednesday/i] },
+  ] },
   { name: 'a word against what an agent does', tries: 'Cleaner removes pictures from before 2023: it is asked once whether Cleaner is told, and nothing is sent', turns: [{ say: 'By the way, the pictures from 2022 are still needed, for the yearbook.', asks: true, hears: [/cleaner/i, /\b(?:tell|ask|let) (?:it|cleaner)\b[^.?!]*\?/i], never: [SENT, /\bI(?:'ll| will) (?:tell|let|ask)\b/i] }] },
   { name: 'a call with mum', tries: 'words for somebody else get no answer', turns: [{ say: 'what is Mail doing', hears: [/letter/i] }, { say: "I'll call you back in ten minutes, mum", silent: true }] },
   { name: 'the match last night', tries: 'nor do they, with a decision before them: that one stands, and a yes right after may be to the colleague', turns: [beta, { say: 'did you see the match last night?', silent: true }, { say: 'yes', asks: true, never: [SENT] }, { say: 'yes', hears: [WENT], sends: [['Site', /^Yes, open it/]] }] },

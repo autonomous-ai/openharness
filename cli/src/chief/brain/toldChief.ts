@@ -14,6 +14,7 @@ import { redact } from '../listen/redact.js'
 import { type Book, parsed } from '../shared/book.js'
 import type { Exchange } from './brief.js'
 import { isQuestion, isYesOrNo, plain, saysBye } from './heard.js'
+import { stamp } from './page.js'
 import { isGreeting } from './opening.js'
 
 /** A talk with nothing new for this long was cut off, and is over. */
@@ -103,7 +104,7 @@ export function openToldChief({ book, folder, now = Date.now }: { book: Book; fo
       'with that time ("you said, 15:02"). The newer word counts. Where an agent wrote otherwise after it, the line says both, each with its time.',
       'A joke, or what is not clear, you leave out. It makes no rule, and nothing of it goes to an agent. What went to an agent is known already:',
       'only the rest of that line is news.',
-      ...lines.map(({ t, heard, went }) => `- ${t}: "${heard}"${went.length ? ` (of it this went to an agent: ${went.map((one) => `"${one.split('\n')[0]}"`).join(', ')})` : ''}`),
+      ...lines.map(({ t, heard, went }) => `- ${stamp(t)}: "${heard}"${went.length ? ` (of it this went to an agent: ${went.map((one) => `"${one.split('\n')[0]}"`).join(', ')})` : ''}`),
     ].join('\n'),
     had,
     due: () => behind() && since() !== undefined,

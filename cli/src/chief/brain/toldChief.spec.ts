@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { Exchange } from './brief.js'
+import { stamp } from './page.js'
 import { ENDS_MS, openToldChief, type ToldChief } from './toldChief.js'
 
 const root = mkdtempSync(join(tmpdir(), 'chief-told-'))
@@ -30,7 +31,8 @@ describe('what they tell Chief', () => {
     over()
     const said = told.since()!
     expect(said.lines).toEqual([{ t: '2026-12-30T08:00:00.000Z', heard: 'The demo has moved to Friday.', went: [] }])
-    expect(told.part(said)).toContain('- 2026-12-30T08:00:00.000Z: "The demo has moved to Friday."')
+    // In the one form of a time Think reads and writes: the page's.
+    expect(told.part(said)).toContain(`- ${stamp(Date.parse('2026-12-30T08:00:00.000Z'))}: "The demo has moved to Friday."`)
     told.had(said)
     expect(told.since()).toBeUndefined()
     expect(told.due()).toBe(false)

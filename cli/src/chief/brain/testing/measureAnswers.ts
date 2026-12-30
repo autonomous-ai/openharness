@@ -40,7 +40,7 @@ async function main(): Promise<void> {
       const logged: string[] = []
       try { wrong = (await converse(one, model, { watch: (turn) => turns.push(turn), log: (line) => logged.push(line) })).lines.filter((line) => line.startsWith('WRONG')) } catch (error) { failed = error instanceof Error ? error.message : 'unknown' }
       appendFileSync(file, `${JSON.stringify({ set: values.set, run, name: one.name, wrong, failed, logged, turns })}\n`)
-      console.log(`${values.set} ${run}  ${one.name}  ->  ${failed ?? turns.at(-1)?.said}`)
+      console.log(`${values.set} ${run}  ${one.name}  ->  ${failed === undefined ? turns.at(-1)?.said : 'no answer: the file says why'}`)
     })
   }
 }

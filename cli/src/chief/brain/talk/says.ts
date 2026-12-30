@@ -193,7 +193,7 @@ export function openSays(talk: Talking): Says {
     if (talk.talking) talk.talking.hasAsked = turn.asksWhat
     const bare = ideaOf(turn, stands.offer)
     if (bare) {
-      const { offer: _, ...rest } = stands, back = ideaBack(bare, turn.whole ?? turn.heard, talk.tongue)
+      const { offer: _, ...rest } = stands, back = ideaBack(bare, turn.whole ?? turn.heard, talk.tongue, turn.put)
       turn.code.push("it is an idea of Chief's own, and no agent waits for their words: the idea itself is asked back")
       said_ = back.text
       stands = { ...rest, asks: bare.id, ...(back.option !== undefined && { put: { option: back.option, how: 'back' } }) }

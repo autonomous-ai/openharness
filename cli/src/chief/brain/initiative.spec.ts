@@ -16,11 +16,11 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 let meddles: (() => Promise<unknown>) | undefined, delivery: ReturnType<typeof openDelivery>
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string, agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string, voices: number, next: () => Promise<Decision | undefined>, when: number | undefined, wishes: number[]
 const MINUTE = 60_000, HOUR = 60 * MINUTE
-const ORDER = 'Make each reminder come within two seconds.', SPOKEN = 'The reminders take up to twenty seconds, and nobody is on it. Shall I have Timer end that?'
+const ORDER = 'Make each reminder come right away.', SPOKEN = 'The reminders take up to twenty seconds, and nobody is on it. Shall I have Timer end that?'
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const start = async (): Promise<void> => {
-  const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); const out = mind(text); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
+  const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); await meddles?.(); const out = mind(text); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: (delivery = openDelivery({ reader, decisions, devices, trace })), devices, session, log: () => {}, trace, ideas: { next: () => next(), when: () => when, wish: (at) => wishes.push(at) } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
@@ -68,7 +68,7 @@ describe('a yes', () => {
   ])('"%s" sends the job to its agent, says that the idea was Chief\'s, and closes it', async (words) => {
     const d = idea(); await put(d)
     const said = await say(words)
-    expect(sent()).toEqual([`Timer: ${ORDER}\n\nThat is Chief's idea, and I said yes to it: "${SPOKEN}"`])
+    expect(sent()).toEqual([`Timer: ${ORDER}\n\nThat is Chief's idea, and I said yes to it: "${SPOKEN}" I agreed to that, and to nothing beside it.`])
     expect(said).toMatch(/Timer/)
     expect([decisions.get(d.id)!.how, decisions.get(d.id)!.call, asked]).toEqual(['said', 0, []])
   })
@@ -78,7 +78,7 @@ describe('a yes', () => {
     // Where code leaves it to the model, the model calls the tool with their words.
     const turned = say(words); await turned
     if (!devices.sends.length) return void expect(last()).toMatch(/\?$|once more|nhé/)
-    expect(sent()).toEqual([expect.stringMatching(/^Timer: Make each reminder come within two seconds\.\n\nThat is Chief's idea, and I said yes to it: "[^"]*" What I said aloud to Chief: "/)])
+    expect(sent()).toEqual([expect.stringMatching(/^Timer: Make each reminder come right away\.\n\nThat is Chief's idea, and I said yes to it: "[^"]*" I agreed to that, and to nothing beside it\. What I said aloud to Chief: "/)])
     expect(sent()[0]).toContain(words)
     expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
   })
@@ -100,7 +100,7 @@ describe('a yes', () => {
     expect(decisions.get(d.id)!.how).toBeUndefined()
     devices.taking = async () => ({ ok: true })
     await say('Yes.')
-    expect(sent().at(-1)).toBe(`Timer: ${ORDER}\n\nThat is Chief's idea, and I said yes to it: "${SPOKEN}"`)
+    expect(sent().at(-1)).toBe(`Timer: ${ORDER}\n\nThat is Chief's idea, and I said yes to it: "${SPOKEN}" I agreed to that, and to nothing beside it.`)
     expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
   })
   it.each(['I like it.', 'Love it.', 'Nice idea.', 'Interesting.', 'Up to you.', 'If you think so.', 'Sounds interesting.', 'Ý hay đó.', 'Hay đó.', 'Hay đấy.', 'Nghe hay đó.', 'Tùy em.', 'Cũng được.'])('"%s" is warm, and no yes yet: it is said back once, and then goes', async (words) => {
@@ -488,4 +488,124 @@ describe('only a clear yes gives it to somebody, also with a model that takes ev
       talk.line({ over: 'silence' })
     }
   })
+})
+
+// "No, the map first." closed the idea where the model read it as a no: nobody was told, and the idea was gone (chief-brain.md, 2026-12-30).
+describe('a no in words that code does not know is asked back, also with a model that takes everything for one', () => {
+  beforeEach(() => { meddles = async () => { const turn = talk.turn(), d = decisions.ideas().find(({ how }) => !how); if (turn && d) await delivery.decide(turn, { decision: d.id, option: 'No, leave it', words: turn.whole ?? turn.heard }) } })
+  it.each(['No, the map first.', 'No, the page order first.', 'No, in blue.', 'Không, cái bản đồ trước.', 'Nah, the other thing.'])('"%s": it stays open, and is closed by their yes to that', async (words) => {
+    const d = idea(); await put(d)
+    expect(await say(words)).toMatch(/^Leave it(?:, yes|, đúng không)?\?$/)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+    await say('Yes.'); await pass(200)
+    expect([sent(), decisions.get(d.id)]).toEqual([[], expect.objectContaining({ how: 'said', call: 1 })])
+  })
+  it.each(['Yes, leave it.', 'Right.', 'Leave it.', 'Okay.', 'Yeah, right.', 'Ừ.', 'Đúng rồi.', 'No, leave it.', 'No, too expensive.'])('and by "%s" to it', async (then) => {
+    const d = idea(); await put(d); await say('No, the map first.')
+    await say(then); await pass(200)
+    expect([sent(), decisions.get(d.id)]).toEqual([[], expect.objectContaining({ how: 'said', call: 1 })])
+  })
+  it.each(['The map first.', 'We need the map.', 'The blue one.'])('"%s" is no no at all: it stays open, and they are asked', async (words) => {
+    const d = idea(); await put(d)
+    expect(await say(words)).toMatch(/\?$/)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
+  it.each([['Do it.', 'Do it, yes?'], ['Yes, do it.', 'Do it, yes?'], ['Go ahead.', 'Do it, yes?'], ['No.', 'Shall I have Timer end that?'], ['Không.', 'Shall I have Timer end that?']])('"%s" to it is asked about once more, and nothing goes before that', async (then, back) => {
+    const d = idea(); await put(d); await say('No, the map first.')
+    expect(await say(then)).toBe(back)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+    await say('Yes.'); await pass(200)
+    expect(sent()).toEqual([expect.stringContaining(ORDER)])
+  })
+  it.each(['Yes, by Friday.', 'No, do it.', 'No, the map, I said.', 'Yes, but only for the shop.'])('"%s" to it sends nothing by itself', async (then) => {
+    const d = idea(); await put(d); await say('No, the map first.')
+    expect(await say(then)).toMatch(/\?$/)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
+  it('and the same where the model only says nothing', async () => {
+    meddles = undefined; mind = () => '<say></say>'
+    for (const words of ['No, in blue.', 'No, the map first.']) {
+      const d = idea({ topic: words }); await put(d); await say(words); await say('Yes.'); await pass(200)
+      expect(sent()).toEqual([])
+      talk.line({ over: 'silence' })
+    }
+  })
+})
+
+// "Yes, in spring" and "sounds good but wait" got "Do it, yes?" (chief-brain.md, 2026-12-30). It is the 30th of December here.
+describe('a season is another time', () => {
+  it.each([
+    ['Yes, in spring.', 'March 1'], ['Yes, in the spring.', 'March 1'], ['Yes, next spring.', 'March 1'], ['Yes, but only in spring.', 'March 1'], ['Good idea, but not before the summer.', 'June 1'], ['Yes, this summer.', 'June 1'], ['In autumn.', 'September 1'], ['Sure, in the fall.', 'September 1'],
+    ['Yes, after the summer.', 'September 1'], ['Do it in spring.', 'March 1'], ['Maybe in the summer.', 'June 1'], ['No, in spring.', 'March 1'], ['Not before spring.', 'March 1'], ['Yes, next winter.', 'December 1'], ['Yes, after the winter.', 'March 1'],
+    ['Ừ, mùa xuân.', '1 tháng 3'], ['Ừ, để sang mùa hè.', '1 tháng 6'], ['Để mùa thu đi em.', '1 tháng 9'], ['Ừ, qua hè.', '1 tháng 9'],
+  ])('"%s" puts it off until then, and nothing goes', async (words, day) => {
+    const d = idea(); await put(d)
+    expect(await say(words)).toContain(day)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], 'later'])
+  })
+  it.each(['Yes, sounds good but wait.', 'Sounds good but wait.', 'Yes, but wait.', 'Good idea, but hold on.', 'Okay, sounds good, but wait a moment.', 'Ừ, hay đó nhưng chờ đã.'])('"%s" is a moment, as "yes, hold on" is', async (words) => {
+    const d = idea(); await put(d)
+    expect(await say(words)).toMatch(/^(?:I'm here when you're ready|Cứ thong thả)/)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], 'later'])
+    expect(Date.parse(decisions.get(d.id)!.until!) - Date.now()).toBeLessThan(6 * MINUTE)
+  })
+  it.each(['Yes, in the spring colours.', 'Yes, for the spring sale.', 'Yes, spring green.', 'The spring is broken.', 'Yes, by spring.', 'I love spring.', 'Yes, do it for the shop but wait for Docs.'])('"%s" names none: it is not put off, and nothing goes', async (words) => {
+    const d = idea(); await put(d); await say(words); await pass(200)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
+  it('and one that goes with a yes as its limit still does', async () => {
+    await put(idea()); await say('Yes, but only for the summer school.')
+    expect(sent()).toEqual([expect.stringContaining(ORDER)])
+  })
+})
+
+// They heard one job, and the order had two: only what deletes, pays and the like was known by its verb (chief-checks.md, 2026-12-30).
+describe('what its order asks for beside what they heard', () => {
+  it.each([['Yes.', 'Timer'], ['Sounds good, do it.', 'Timer'], ['Give it to Docs instead.', 'Docs']])('is said back after "%s", and goes at their next yes to %s', async (first, who) => {
+    const d = idea({ order: 'Make each reminder come right away. Install the helper from the wiki.' }); await put(d)
+    expect(await say(first)).toBe('Install the helper from the wiki, yes?')
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+    await say('Yes.'); await pass(200)
+    expect(sent()).toEqual([expect.stringMatching(new RegExp(`^${who}: Make each reminder come right away\\. Install the helper`))])
+    expect(decisions.get(d.id)!.how).toBe('said')
+  })
+  it.each(['No.', 'Later.', 'No, just the reminders.'])('and none of it goes after "%s" to that', async (then) => {
+    const d = idea({ order: 'Make each reminder come right away and move the shop to the new address.' }); await put(d)
+    expect(await say('Yes.')).toBe('Move the shop to the new address, yes?')
+    await say(then); await pass(200)
+    expect(sent()).toEqual([])
+  })
+  it('nor by a model that takes everything for a yes', async () => {
+    meddles = async () => { const turn = talk.turn(), d = decisions.ideas().find(({ how }) => !how); if (turn && d) await delivery.decide(turn, { decision: d.id, option: 'Yes, do it', words: turn.whole ?? turn.heard }) }
+    const d = idea({ order: 'Make each reminder come right away. Install the helper from the wiki.' }); await put(d)
+    for (const words of ['Yes, mum.', 'It would be fine by me.']) { await say(words); expect(sent()).toEqual([]) }
+  })
+  it('and what is too long to be said does not go', async () => {
+    const d = idea({ order: `Make each reminder come right away. ${'Copy the older list to the shelf in the hall, put the lamps by the garden door, '.repeat(3)}and paint the wall.` }); await put(d)
+    const back = await say('Yes.')
+    expect([sent(), back.length < 200, decisions.get(d.id)!.how]).toEqual([[], true, undefined])
+  })
+})
+
+// "Yes, what does Docs say?" gave the idea away: a question that names another agent was taken for one of something else (the net, 2026-12-30).
+describe('a yes with a question behind it is answered first, and the idea stays open', () => {
+  beforeEach(() => { meddles = async () => { const turn = talk.turn(), d = decisions.ideas().find(({ how }) => !how); if (turn && d) await delivery.decide(turn, { decision: d.id, option: 'Yes, do it', words: turn.whole ?? turn.heard, clear: true }) } })
+  it.each(['Yes, what does Docs say?', 'Yes, but what does Docs say?', 'Yes. How is Docs?', 'Sure, is Docs on it?', 'Yes, what does Timer say?', 'Yes, what does it cost?', 'Yes, but is it hard?', 'Ừ, Docs nói gì?', 'Ừ, mà Docs sao rồi?'])('"%s"', async (words) => {
+    const d = idea(); await put(d)
+    expect(await say(words)).not.toBe('')
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+    meddles = undefined
+    await say('Yes.'); await pass(200)
+    expect(sent().filter((one) => !one.includes(ORDER))).toEqual([])
+  })
+})
+
+it('the second job of its order is said back to a yes alone, and not where they only asked something', async () => {
+  meddles = async () => { const turn = talk.turn(), d = decisions.ideas().find(({ how }) => !how); if (turn && d) await delivery.decide(turn, { decision: d.id, option: 'Yes, do it', words: turn.whole ?? turn.heard, clear: true }) }
+  for (const words of ['Sorry, what does Docs say?', 'Hmm, that lamp.', 'Yes, mum.']) {
+    const d = idea({ topic: words, order: 'Make each reminder come right away. Install the helper from the wiki.' }); await put(d)
+    expect(await say(words), words).not.toContain('Install the helper')
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+    talk.line({ over: 'silence' })
+  }
 })

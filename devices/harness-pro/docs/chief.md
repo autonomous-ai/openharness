@@ -100,8 +100,10 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    each has its own. `brain/pairs.spec.ts` holds each meaning before each other. What has nothing to do with the answer before it is
    answered by itself: "Later. How many orders came in?" is put off, and has the number. A yes goes by code there only where what follows
    is surely for Chief and of another agent; one that asks something first ("yes, but is it tested?") is none yet: that is answered, and
-   the question put again. A yes and another time than the question's ("Yes, tomorrow at ten." to "open it tonight?") may be
+   the question put again. To an idea of Chief's own every question behind a yes is one of those, whomever it names ("yes, what does Docs
+   say?"). A yes and another time than the question's ("Yes, tomorrow at ten." to "open it tonight?") may be
    to somebody else in the room: in doubt it is said back first (2). To a question with no time, "yes, in five minutes" goes.
+   Half an option ("Put it", of "Put it up") is said back, however sure anybody is of it; a short whole one ("Blue", "Hold it") goes.
 16. An answer is to what stood before them when they stopped speaking, however late their words are made out, and to nothing once
    something else came in between, unless they name a thing of it: then they are asked, by its name. Of two recordings in a row the
    words of the second may be there first: both are answered, in the order they were said.
@@ -109,7 +111,10 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    ("tell Later to wait", "how is fix doing"), and Chief calls it "agent 1". Of several with one name Chief asks which.
 18. What Chief thinks up by itself goes to an agent only on their yes, as any order does. It is asked for nothing they did not
    hear: an order that has something deleted, paid for, published or sent to people is brought only where Chief's own sentence
-   says so (`brain/ideas.ts`). On a no nobody hears of it.
+   says so (`brain/ideas.ts`). Whatever else stands in the order alone, a second job, a command, an address, a name or a number, is
+   said back first in its own words, "Install the helper, yes?", and goes at their next yes (`brain/unsaid.ts`). What is too long to be said
+   does not go. How the job is done may stand there unheard: its agent reads what they heard, and that they agreed to nothing beside it. On
+   a no nobody hears of it.
 
 ## A talk, and three screens
 
@@ -553,8 +558,9 @@ Chief to devices:
   Such a turn can send nothing, so its first sentence is said at once also with a decision before them, and it is begun before all else is known (below). Where it says that nobody has told
   it that, they hear "Let me look that up." and it is asked again, with its tools. An answer, an order and a wish ("can you ask Docs for the
   plan?") have their tools from the start, and so has what may be their answer to the decision before them: "What if we wait until Monday?"
-  And so has whatever stands beside a question: "How many pages are there? Yes, print it." It is a question alone only where each part of it
-  asks, or wants nothing itself ("Hey Chief", "by the way"). A tool that the model calls all the same is refused. So is an answer
+  And so has whatever stands beside a question: "How many pages are there? Yes, print it.", also where no mark stands between the
+  two: "is it tested open it" (`brain/behind.ts`). It is a question alone only where each part of it asks, or wants nothing itself ("Hey Chief", "by the way"). "Why not tonight?" asks
+  what there is against it and is sent to nobody, while "why not" by itself is a yes. A tool that the model calls all the same is refused. So is an answer
   that says something was sent or done ("Sent. Site opens it now."): nothing of it is said, it is asked for once more, and after that they
   hear "I have no answer to that."
 - **What was written of what they ask** (`brain/beside.ts`, `listen/search.ts`) stands beside their question before the model begins, as
@@ -648,9 +654,11 @@ Chief to devices:
 - **An idea of Chief's own** (`brain/initiative.ts`; what thinks one up is `brain/ideas.ts`) is a decision with an `order`, of kind
   `idea`: nobody asked for it, and nobody waits.
   - Only a clear yes sends the `order` to its agent, and under it that the idea was Chief's and they said yes to it, with all they said where
-    that is more than a yes. What stands behind a yes counts more than the yes: another time ("yes, but not now") puts it off, a reason
+    that is more than a yes. What stands behind a yes counts more than the yes: another time ("yes, but not now", "sounds good but wait") puts it off, a season until it begins, a reason
     against it ("yes, but it is too expensive") closes it, and a limit that code knows ("but only for the shop", "but ask me before it goes
     live", "tonight") goes with it. All else is asked back, whatever the model makes of it: "Do it, yes?"
+    So is a no in words that code does not know ("No, the map first."): "Leave it, yes?" A bare yes to that closes it. "Do it" to that, or one more
+    no, is asked about again, and nothing goes before their yes to the idea itself.
   - "Give it to Docs instead" sends it to Docs, and "Docs could do it" is asked back: "Shall I give it to Docs?" What comes of it is told as
     with any order.
   - A no, a reason against it ("we have that already") and "never mind" close it as said, with nothing sent to anybody: "I won't bring that

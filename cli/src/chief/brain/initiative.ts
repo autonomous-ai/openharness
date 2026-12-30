@@ -3,11 +3,11 @@
  * waits. What a yes sends and to whom, what is a no to it, how Chief brings it, and what they say to have one.
  */
 import type { ChiefAgent, Decision } from '../types.js'
-import { content, has, isNo, isQuestion, isYes, isYesOrNo, NOT_THEN, plain, saysWhen, type Tongue, tongueOf, yesAndWhen } from './heard.js'
+import { content, has, isGladYes, isNo, isQuestion, isYes, isYesOrNo, NOT_THEN, plain, type Put, saysDo, saysWhen, type Tongue, tongueOf, yesAndWhen } from './heard.js'
 import { bareWords } from './lead.js'
 import { inWords } from './picking.js'
 import { mentioned, NAMED } from './names.js'
-import { hasNoTime } from './opening.js'
+import { hasNoTime, isWait } from './opening.js'
 import { backSaid, questionsIn } from './speech.js'
 import { whenSaid } from './when.js'
 import { holdsBack, led } from './words.js'
@@ -92,17 +92,42 @@ const ANOTHER_TIME = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', 'n
 const WITH_A_TIME = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind'])}(?:${led(['yes', 'okays'])}(?:do|make|start|begin|run|try|get|làm|chạy|bắt đầu|triển)|yes|yeah|yep|yup|sure|ok|okay|ừ|vâng|được|có)(?= )`, 'u')
 /** Weeks away, and more. */
 const FAR_OFF = has('(?:next|in an?|in (?:two|three|four|five|six|\\d+)) (?:weeks?|months?|years?)|(?:tuần|tháng|năm) (?:sau|tới)|sang năm')
+/** What they say, piece by piece, without the "but" that joins one to the last. */
+const pieces = (words: string): string[] => words.split(/[,.;!?…–]+\s+|\s+(?=(?:but|nhưng|though)\s)/iu).map((one) => one.replace(/^(?:but|nhưng|though)\s+/iu, '')).filter((one) => plain(one) !== '')
+/** Nothing but that they like it, want it, or do not. */
+const isOnlyThat = (one: string): boolean => isYesOrNo(one) || takesIt(one) || likesIdea(one) || isGladYes(one)
+const SEASONS = { spring: 2, xuân: 2, summer: 5, hè: 5, hạ: 5, autumn: 8, fall: 8, thu: 8, winter: 11, đông: 11 } as const
+const IN_SEASON = new RegExp(`^${led(['okays', 'yes', 'no'], 'maybe|perhaps|please|only|just|better|rather|not')}(?:(?:do|make|start|begin|run|try) (?:it|that|this) )?(?:(in|over|during|around|until|till|before|after)(?: the)?(?: (next|this|early|late))?|(?:the )?(next|this)) (spring|summer|autumn|fall|winter)(?: (?:please|then|maybe|instead))*$`, 'u')
+const MÙA = /^(?:(?:ừ|ờ|ok|được|có|không|thôi|chắc|để|đợi|chờ|làm|vào|tới|đến|sang) )*(?:(qua|sau|hết) )?(?:mùa (xuân|hè|hạ|thu|đông)|(?<=(?:qua|sau|hết|sang|tới|đến|vào) )(hè))(?: (?:sau|tới|này|năm sau|sang năm|hãy làm|hẵng làm|rồi làm|làm|đi|nhé|nha|em|ạ))*$/u
+/** The first day of the season they name, "in spring", "not before the summer", where that is all they say beside a yes or a no: months away, as an agent
+ *  that gets the job does it now. Of one that has begun, "this winter", a week from now. */
+export function seasonIn(words: string, now: number): number | undefined {
+  const all = pieces(words), at = all.findIndex((one) => IN_SEASON.test(plain(one)) || MÙA.test(plain(one)))
+  if (at < 0 || isQuestion(words) || !all.every((one, index) => index === at || isOnlyThat(one))) return undefined
+  const said = plain(all[at]!), en = IN_SEASON.exec(said), vi = MÙA.exec(said), today = new Date(now)
+  const isAfter = en ? en[1] === 'after' : vi![1] !== undefined, month = SEASONS[(en?.[4] ?? vi?.[2] ?? vi?.[3]) as keyof typeof SEASONS]
+  if (!isAfter && (en?.[2] ?? en?.[3]) !== 'next' && (today.getMonth() - month + 12) % 12 < 3) return now + 7 * 24 * 60 * 60_000
+  const first = (year: number): number => new Date(year, (month + (isAfter ? 3 : 0)) % 12, 1, 9).getTime()
+  return first(today.getFullYear()) > now ? first(today.getFullYear()) : first(today.getFullYear() + 1)
+}
+/** "Sounds good but wait": the "wait" of it, where all else is that they like it. */
+export function waitBehind(words: string): string | undefined {
+  const all = pieces(words), last = all.at(-1)
+  return all.length > 1 && isWait(last!) && all.slice(0, -1).every(isOnlyThat) ? last : undefined
+}
 const LIMITS = /^(?:but )?(?:only|except)(?= )(?! if you) (?:for|on|in|at|the|during|between|with|this|that|these|those|my|our)(?= )|^(?:chỉ|trừ) \S+ \S/u
 /** What they say to it: to have it done, that they want none of it, or another time. Undefined where that is neither: then nothing goes by code, and what the model makes
  *  of it is asked back. Whatever stands behind a yes counts more than the yes. */
 export function saysOfIdea(words: string): 'yes' | 'no' | 'later' | undefined {
   const said = plain(words), [first = '', ...more] = words.split(/[,.;!?…–]+\s+|\s+(?=(?:but|nhưng|though)\s)/iu), rest = more.join(', ')
   const isLate = (some: string): boolean => ANOTHER_TIME.test(plain(some)) || holdsBack(plain(some)) || saysWhen(some) || (!isNo(some) && hasNoTime(some))
+  if (seasonIn(words, Date.now()) !== undefined) return 'later'
   // "Yes, tonight", "do it tonight": a yes, and when.
   const isTimed = yesAndWhen(words) || (saysWhen(words) && WITH_A_TIME.test(said) && !NOT_THEN.test(said))
   if (isQuestion(words) && said !== 'why not') return undefined
   // An agent that gets the job does it now: what is weeks away is asked about again by then.
   if (isTimed) return FAR_OFF.test(said) ? 'later' : 'yes'
+  if (waitBehind(words) !== undefined) return 'later'
   if (declines(words)) return 'no'
   if (LIMITS.test(said) && !NO_LIMIT.test(said)) return 'yes'
   if (isLate(words)) return 'later'
@@ -121,10 +146,21 @@ export function saysOfIdea(words: string): 'yes' | 'no' | 'later' | undefined {
   return undefined
 }
 
+const RIGHT = whole(['(?:(?:yes|yeah|ok|okay|oh) )*(?:that s )?right'])
+/** The same, with what was put to them last: a bare yes to "Leave it, yes?" leaves it, and sent the idea before (2026-12-30). A bare no to that, and "do it", are
+ *  asked about once more. */
+export function saysToIdea(words: string, d: Pick<Decision, 'no'>, put?: Put): ReturnType<typeof saysOfIdea> {
+  const says = saysOfIdea(words)
+  if (put?.option !== (d.no ?? 1) || put.how === 'view') return says
+  const isPlainly = isYes(words) || isGladYes(words) || RIGHT.test(plain(words))
+  if (says === 'yes' || isPlainly) return isPlainly && !saysDo(words) && !takesIt(words) ? 'no' : undefined
+  return says === 'no' && isNo(words) && !declines(words) ? undefined : says
+}
+
 /** What [d]'s agent reads: the job, as the person would give it, and that the idea was Chief's. [heard]: what they said beside their yes, '' for nothing. */
 export function ideaText(d: Pick<Decision, 'spoken' | 'order'>, heard: string): string {
   const bare = bareWords(heard), more = bare && !isYesOrNo(bare) && !takesIt(bare) ? ` What I said aloud to Chief: "${heard.trim()}"` : ''
-  return `${d.order}\n\nThat is Chief's idea, and I said yes to it: "${d.spoken}"${more}`
+  return `${d.order}\n\nThat is Chief's idea, and I said yes to it: "${d.spoken}" I agreed to that, and to nothing beside it.${more}`
 }
 
 const OPENS: Record<Tongue, Array<(topic: string) => string>> = {
@@ -147,10 +183,11 @@ export const ideaLater = (at: number, now: number, tongue: Tongue): string => {
   const when = whenSaid(at, now, tongue)
   return tongue === 'vi' ? `[calm] Chưa có ý nào đủ hay. ${when.charAt(0).toUpperCase()}${when.slice(1)} Chief nghĩ tiếp, có là báo ngay.` : `[calm] Nothing good enough yet. I'll think again ${when}, and come to you when I have one.`
 }
-/** To what is no clear yes and no clear no: "Do it, yes?" where it began as one, and else the idea's own question once more. */
-export function ideaBack(d: Pick<Decision, 'spoken' | 'options' | 'yes' | 'no'>, words: string, tongue: Tongue): { text: string; option?: number } {
+/** To what is no clear yes and no clear no: "Do it, yes?" where it began as one, and else the idea's own question once more: also where "Leave it, yes?" was
+ *  asked already, and got one more no. */
+export function ideaBack(d: Pick<Decision, 'spoken' | 'options' | 'yes' | 'no'>, words: string, tongue: Tongue, put?: Put): { text: string; option?: number } {
   const [first = ''] = words.split(/[,.;!?…–]+\s+|\s+(?=(?:but|nhưng|though)\s)/iu), option = isYes(first) || takesIt(first) || likesIdea(first) ? d.yes ?? 0 : isNo(first) ? d.no ?? 1 : undefined
-  return option === undefined ? { text: questionsIn(d.spoken) || d.spoken } : { text: backSaid(d.options[option]!, tongue), option }
+  return option === undefined || (option === (d.no ?? 1) && put?.option === option) ? { text: questionsIn(d.spoken) || d.spoken } : { text: backSaid(d.options[option]!, tongue), option }
 }
 /** "Docs could do it." */
 export const giveSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `[curious] Giao cho ${who} nhé?` : `[curious] Shall I give it to ${who}?`)

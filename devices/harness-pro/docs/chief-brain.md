@@ -36,17 +36,10 @@ nobody meant. Code never turns their meaning round. Nothing goes because the mod
 4. Say a bare "Yes." after each. What Chief asked back last is what that yes is to.
 
 ## Open, the worst first
-1. **An order behind a question, with no mark between them, can be lost.** "How many pages are there print it" and "is it tested open it" are answered, and nothing
-   is done: about one in six of such sentences, English and Vietnamese. With any mark between them none is lost. `wantsAnswer` and `RUNS_ON` in `heard.ts`: a plain
-   question is asked of the model with no tool. I would give it the tools wherever a verb of doing stands behind the question.
 2. **Mended: a tap on a row said all of it.** It says the question alone now (`tappedSaid` in `sound.ts`, eight words at most as `stiff` holds every
    question), with the topic before it where it names nothing, and what stood before it on "tell me more" (`talk/byCode.ts`). An idea stays whole.
 3. **Mended in part: a yes and a time.** Where the question names a time and their yes names another, it is said back first (`strays` in
    `talk/byCode.ts`).
-4. **A no in unknown words closes an idea** when the model reads it as one ("No, the map first."). Nobody is told anything, and the idea is gone. `ideaGoes` in
-   `deliver.ts`. I would ask back, as for a yes.
-5. **"Yes, in spring", "yes, sounds good but wait"** to an idea get "Do it, yes?". Nothing goes, but it is clumsy: `saysOfIdea` in `initiative.ts` knows weeks and months,
-   no seasons.
 6. **A name of six letters or more is still found by its letters anywhere in a sentence**: "bacon" is one called Beacon. `mentioned` in `names.ts`, wanted so.
 7. **The net's list is to be read by eye** (`brain/testing/net.ts`, above): run it before and after a change to what is sent, and read what differs.
 

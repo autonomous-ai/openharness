@@ -2,6 +2,7 @@
  * What the person said, as far as a program can tell: the language, whether it chose, ordered, asked or was only a sound.
  * What is plain here needs no model, and what a model makes of the rest is held to it (deliver.ts, talk.ts).
  */
+import { doneBehind } from './behind.js'
 import { soundsLike } from './names.js'
 import type { Decision } from '../types.js'
 import { GLAD_WORDS, holdsBack, led, MAYBE_NO, MAYBE_YES, MERE_OKAYS, NO_WORDS, OF_AN_END, proposes, saysEnough, YES_WORDS } from './words.js'
@@ -55,7 +56,7 @@ export const isBareHum = (text: string): boolean => isHum(text) && !/^(?:ừ+|�
 /** A sound, not a turn: nobody expects an answer to it. */
 export const isNoise = (text: string): boolean => !isHum(text) && !ONE_SOUND.test(text) && plain(text).split(' ').every((word) => !word || SOUNDS.has(word))
 
-const COMMON = set('to of in on at for from by with and or but is are was were be been being am i me my we us our you your they them their he she his her it its what which who whom when '
+export const COMMON = set('to of in on at for from by with and or but is are was were be been being am i me my we us our you your they them their he she his her it its what which who whom when '
   + 'how why can could will would should may might must now then there here not all any some so if as about up out let get got have has had do does did want need think guess know '
   + 'see say said mean like really very also too more much many well just still even than that this these those the a an one ones thing things something anything nothing everything someone anyone please okay maybe kind sort lets s t re ve ll d m '
   + 'cho là và của với một các những thì mà ở để tôi em anh chị bạn mình nó họ gì sao nào khi nếu đã đang sẽ rồi còn cũng thôi nữa lại ra vào lên xuống cái con chiếc việc hãy xin cứ giúp '
@@ -225,8 +226,20 @@ function fitting(options: string[], clause: string, but?: number): number | unde
 
 /** What a no most likely means, of "this, or that?": the second. */
 const skips_ = (options: string[], offered: ReturnType<typeof offers>): number | undefined => (offered.second === undefined ? undefined : fitting(options, offered.second))
+/** What cannot end a choice: "put it", "keep the", "move it to". "Leave it" and "hold it" can. */
+const CUT = /(?:^| )(?:put|turn|switch|take|set|bring|pull|push|roll|make|give|move|change|đưa|đặt|treo|chuyển|đổi|dời|cho)(?: (?:it|that|this|them|these|those|nó|cái này|cái đó|sang))?$|(?:^| )(?:the|a|an|my|our|your|and|or|to|for|with|from|of|into|sang|vào|và|hoặc|của|với)$/u
+const THE_LAST = /(?:^| )(?:the|my|our|your) \p{L}+$/u, OPENS_ONE = /(?:^| )(?:on|in|off|at|by|under|over)$/u
+/** [words] are how [option] begins, and stop in the middle of it, as a pause cuts it: "put it" of "put it up", "keep the old" of "keep the old picture". */
+export function isHalf(option: string, words: string): boolean {
+  const all = plain(option.replace(/^(?:yes|no|có|không)(?=\W)/iu, '')), said = plain(words).replace(/^(?:(?:yes|yeah|ok|okay|ừ|please) )+(?=\S)/u, '')
+  if (!said || !all.startsWith(`${said} `)) return false
+  const next = all.slice(said.length + 1).split(' ')[0]!
+  return CUT.test(said) || (OPENS_ONE.test(said) && /^(?:the|a|an|my|our|your)$/u.test(next)) || (THE_LAST.test(said) && !COMMON.has(next) && !TIME.test(next))
+}
 /** "Do it", where a yes says only that. */
 const DOES = whole(`(?:(?:${YES}|alright|all right|fine|great|right|then|rồi|thì) )*(?:(?:please |let s )?do (?:it|that|so)|go ahead|go for it|(?:cứ )?làm (?:đi|luôn|vậy|thế|như vậy|như thế|cái đó))(?: (?:then|please|now|đi|nhé|luôn|nha))*`)
+/** "Do it", "yes, go ahead": more than a yes to whatever was asked last. */
+export const saysDo = (words: string): boolean => forms(words).some((form) => DOES.test(form))
 
 /** They tell how it is, or what others do or want: "it's closed" and "they want it open" went as their own answer (2026-12-29). */
 export const tellsOf = (words: string): boolean => TELLS_OF.test(plain(words))
@@ -303,7 +316,7 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
   if (nth >= 0 && nth < options.length && inOrder) return { option: nth, sure: true }
   // "Drop it", "keep it in": all that these words say is in one option alone.
   const named = got(words) || words, one = !HAS_NO.test(plain(words)) && !tellsOf(words) && plain(named).split(' ').length <= 5 ? inOne(named, options) : undefined
-  return one === undefined ? undefined : { option: one, sure: true }
+  return one === undefined ? undefined : { option: one, sure: put?.option === one || !isHalf(options[one]!, words) }
 }
 
 /** The words that carry a meaning, whole. */
@@ -401,6 +414,9 @@ export const asksElse = (words: string): boolean => ELSE.test(plain(words))
 const WHY = whole('(?:(?:but|and|so|ok|okay|hmm|well|wait|chief|mà|ủa|ơ) )*(?:why(?: (?:is (?:that|this|it)|that|this|now|me|tonight|today|so|do you ask|are you asking(?: (?:me|that|this))?|should i|do i (?:have|need) to|does (?:it|that) matter|do you need me|you ask))?|how come|what for|for what|what s the reason|(?:tại |vì )?sao(?: (?:vậy|thế|lại|hỏi|cần|phải|vào|tối nay|hôm nay|bây giờ))*|để làm gì|lý do(?: là)? gì|cần gì)(?: (?:then|chief|exactly|vậy|thế|nhỉ))?')
 /** They ask why, and nothing else: of what is before them. */
 export const asksWhy = (words: string): boolean => WHY.test(plain(words))
+/** "Why not tonight?", "sao không mở tối nay": what there is against it. "Why not" by itself is a yes, and what stands behind its comma is theirs to say. */
+const WHY_NOT = /^(?:(?:but|and|so|then|ok|okay|hm+|well|oh|chief|mà|nhưng|vậy|thế|ủa|ơ) )*(?:why not|why (?:don t|do not|shouldn t|can t|won t|not) (?:we|i|you|they|it)|(?:(?:tại|vì) )?sao (?:(?:lại|mình|anh|em|ta|chúng ta) )*(?:không|chưa)) (?!(?:then|chief|please|really|indeed|em|anh|chị|nhỉ|ta|chứ|ha|nhé|nha) ?$)/u
+export const asksWhyNot = (words: string): boolean => { const all = words.split(/[,.;!?…]+\s+/u), last = plain(all.at(-1)!); return WHY_NOT.test(`${last} `) && !/^(?:.* )?(?:why not|sao không|sao chưa)$/u.test(last) && !all.slice(0, -1).some(isYes) }
 /** They ask for Chief's own view, and of nothing but [about], which is before them. "I don't know" before it says why they ask. */
 export const asksViewOf = (words: string, about: string): boolean => asksView(words) && within(words, `${about} don know clue think recommend suggest prefer advise pick choose choice opinion view advice take yourself idea better best gut`)
 const RETRY = has('again|retry|resend|once more|gửi lại|thử lại|lần nữa')
@@ -543,7 +559,7 @@ const PASSING = new Set(['everyone', 'everybody', 'both', 'others', 'rest', 't�
  */
 export function ordersIt(words: string, names: string[]): boolean {
   if (doubts(words)) return false
-  const isTold = isOrder(words) || parted(words).some(isOrder), said = meant(words)
+  const isTold = isOrder(words) || parted(words).some(isOrder) || isOrder(orderBehind(words)), said = meant(words)
   const does = (): boolean => (names.length ? isSaidTo(words, names) : (BEGINS.has(said[0]) && !JOINS.has(said[0])) || SHOULD.test(plain(words)) || WANTS.test(`${said.join(' ')} `))
   if (!isTold && (isQuestion(words) || !does())) return false
   return tellsWhat(words, names)
@@ -921,11 +937,16 @@ const asksThroughout = (text: string, isAsked: boolean): boolean => text.split(/
 })
 /** And where a transcriber sets no mark at all: "how many pages are there yes print it", "mấy trang vậy ừ in đi". "What did you tell Docs" is no order. */
 const RUNS_ON = /^\S+(?: \S+)+? (?:(?:yes|yeah|yep|ừ|được rồi|thôi|vậy thì) \S|(?:no|okay|ok) (?:wait|don t|do it|do that|go|keep|leave|print|send|đừng|làm|để)|then (?:tell|print|do|send|make|start|stop|open|go)(?= |$)|(?<!(?:you|i|we|they|he|she|to|did|who|could|can|would|should) )(?:tell|remind) \S|(?<!(?:ai|em|anh|chị|đã|chưa|có|nên|cần|phải|vừa|mới|được|nó) )(?:bảo|nhắn|kêu|nhờ|nhắc|đừng|khoan) \S|(?!(?:ai|nào|giờ|mình|anh|em|nó|phải|cần|sẽ|đang|sắp|chưa|đã|về|ra|rồi|nghe) )\S+ (?:đi|luôn)$|(?:để sau|để mai|chốt|duyệt)$)/u
+const MARKED = /[.,;:!?…]\s*\S/u
+/** What they want done behind a question, where nothing stands between the two: "print it" of "how many pages are there print it". */
+const behindIt = (text: string): string | undefined => (MARKED.test(text) ? undefined : doneBehind(plain(text), wantsTold))
+/** The same, where it may go to an agent. "Anh không gửi cho shop" is no question with an order behind it: "không" is the verb's no there. */
+const orderBehind = (text: string): string => { const its = behindIt(text); return its === undefined || /(?:^| )(?:không|hông|chưa) $/u.test(plain(text).slice(0, -its.length)) ? '' : its }
 /** They want to be told something, and nothing done: a question, or "tell me about the shop". [isAsked]: with a question before them, to which "what if we
  *  wait until Monday?" may be their answer. */
 export function wantsAnswer(text: string, isAsked = false): boolean {
   const said = plain(text)
-  if (ONCE.test(said) || (isAsked && proposes(said)) || (!/[.,;:!?…]\s*\S/u.test(text) && RUNS_ON.test(said))) return false
+  if (ONCE.test(said) || (isAsked && proposes(said)) || (!MARKED.test(text) && RUNS_ON.test(said)) || behindIt(text) !== undefined) return false
   return wantsTold(text) && ((isAsked && askedBehindYes(text) !== undefined) || asksThroughout(text, isAsked))
 }
 

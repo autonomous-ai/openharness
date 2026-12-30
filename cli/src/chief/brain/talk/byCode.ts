@@ -12,7 +12,7 @@ import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { everything, project, troubles } from '../going.js'
 import { afterYes, answersIt, isAllDoubted, asksAgain, asksBackground, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
-import { asksForIdea, asksWhose, giveSaid, givesTo, IDEA_SAID, ideaLater, ideaView, likesIdea, saysOfIdea, wantsIdea } from '../initiative.js'
+import { asksForIdea, asksWhose, giveSaid, givesTo, IDEA_SAID, ideaLater, ideaView, likesIdea, saysOfIdea, saysToIdea, seasonIn, waitBehind, wantsIdea } from '../initiative.js'
 import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
 import { type Mention, mentioned, NAMED, named, namedIn, whichOf } from '../names.js'
@@ -190,6 +190,8 @@ export function openByCode(talk: Talking): ByCode {
       // somebody in the room, "yes. Really?" and "yes. Tell Site to stop", to Site's question, are of the same thing, and "yes, but …?" holds it back.
       const its = mentioned(talk.reader.agents(), then).some((one) => one.score >= NAMED && one.agent.id === d.agent), looks = talk.looksLike(then, undefined, undefined)
       if (its || !(looks.isNamed || (asksWhatWaits(then) && !/(?:^| )you(?= |$)/u.test(plain(then))) || asksElse(then)) || looks.forRoom || HOLDS_IT.test(plain(then)) || maybeOfIt(then, d) || proposes(plain(then)) || asksView(then) || endingIn(then, talk.namesIn(then))) continue
+      // Chief's own idea can wait for what they ask first, whomever that names.
+      if (isIdea(d) && isQuestion(then) && !asksElse(then) && !isNo(first)) continue
       if (PLAIN_YES.test(plain(first)) || (optionOf(d.options, first) ?? optionOf(d.options.map(bareOption), first)) !== undefined) return { first, then }
     }
     return undefined
@@ -347,15 +349,22 @@ export function openByCode(talk: Talking): ByCode {
     // An idea of Chief's own: nobody waits for it, so a no to it is told to nobody, and whoever they give it to has it.
     const idea = asked && isIdea(asked) && !turn.question && !turn.isBack && isAt(turn, asked) === 'said' && !turn.stands.offer && !turn.stands.crowd && !turn.stands.which && !turn.stands.again && !turn.stands.opens && !isQuestion(heard) && !isShaky(heard, turn.unsure) && !saysBye(heard) && !saysBye(turn.whole ?? '') && !hadEnough(heard, asked) && !wantsQuiet(heard) ? asked : undefined
     if (idea) {
-      const given = givesTo(heard, talk.reader.agents()), says = given ? undefined : saysOfIdea(heard)
+      const given = givesTo(heard, talk.reader.agents()), says = given ? undefined : saysToIdea(heard, idea, turn.put)
       // "Docs could do it" is a remark, and no order yet.
       if (given?.isRemark) return did(`Chief's own idea, and ${talk.nameOf(given.agent)} could have it: that is asked back`, () => talk.finish(turn, giveSaid(talk.nameOf(given.agent), talk.tongue), { asks: idea.id, put: { option: idea.yes ?? 0, how: 'back', to: given.agent } }))
+      if (!given && !says && turn.put?.option === (idea.no ?? 1) && isYesOrNo(heard)) return did('they were asked whether it is left, and this is no plain yes to that', () => talk.askOptions(turn, idea))
+      // "Sounds good but wait" is a wait, as "hold on" is.
+      const wait = says === 'later' ? waitBehind(heard) : undefined
+      if (wait !== undefined) {
+        Object.assign(turn, { heard: wait }, talk.looksLike(wait, asked, undefined))
+        return await byCode(turn)
+      }
       if (turn.put?.to !== undefined && says === 'no') return did('not that one: the idea itself is put again', () => talk.finish(turn, questionsIn(idea.spoken) || idea.spoken, { asks: idea.id }))
       const whom = given ?? (says === 'yes' && turn.put?.to !== undefined ? { agent: turn.put.to } : undefined)
       if (!whom && !says && !turn.put && likesIdea(heard) && !isYesOrNo(heard)) return did("Chief's own idea, and they like it, or leave it to Chief: it is said back once", () => talk.sayBack(turn, idea, { option: idea.yes ?? 0, sure: false }))
       // "Just a moment" is for whatever stands before them (below), and "not yet" no moment.
       if (says === 'later' && (!isWait(heard) || /(?:^| )yet(?= |$)/u.test(plain(heard)))) {
-        const now = talk.now(), until = enoughUntil(heard, now), isNamed = whenIn(heard, now) !== undefined || until - now > 2 * 60 * 60_000
+        const now = talk.now(), until = seasonIn(heard, now) ?? enoughUntil(heard, now), isNamed = whenIn(heard, now) !== undefined || until - now > 2 * 60 * 60_000
         talk.decisions.close(idea.id, 'later', { until: talk.iso(until) }, 'they want it another time')
         talk.table = undefined
         return did("Chief's own idea, and they want it another time: it is put off", () => talk.finish(turn, isNamed ? thenSaid(until, now, talk.tongue) : SAID.later[talk.tongue], { goesOn: true }))
@@ -364,6 +373,7 @@ export function openByCode(talk: Talking): ByCode {
       if (turn.asking) return await asks()
       if (gone?.ok) return sentThen(turn, whom ? `Chief's own idea, and they give it to ${talk.nameOf(whom.agent)}` : says === 'yes' ? "Chief's own idea, and they want it done" : "they want none of Chief's idea: it is closed, and nobody is told", turn.rest || undefined, did)
       if (gone?.elsewhere) return did('they have answered it at another computer: nothing is sent', () => talk.finish(turn, SAID.elsewhere[talk.tongue]))
+      if (gone && !gone.ok && gone.unsaid && await talk.askUnheard(turn, idea, whom?.agent)) return true
     }
     // "Sure. Just": they broke off behind their answer. It is said back in one go, and nothing goes on the half of it: to a question of an agent's that had been "And
     // just?" after nine seconds, and "yes, but only" was sent as it stands (2026-12-30).
