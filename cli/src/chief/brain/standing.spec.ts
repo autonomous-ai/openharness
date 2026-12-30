@@ -712,3 +712,56 @@ describe('a yes that changes a part of what was read back: the order says which 
     expect([back, sent()]).toEqual([expect.not.stringMatching(/customers,/), []])
   })
 })
+
+describe('a yes with another thing than what was read back, where it cannot be taken back', () => {
+  const yesTo = (order: string): string => (/^bảo/u.test(order) ? 'Ừ.' : 'Yes.')
+  it.each([
+    ['tell Docs to delete the photos', 'Yes, the videos.', 'The photos, or the videos?'], ['tell Docs to delete the photos from before June', 'Yes, videos.', 'The photos, or videos?'], ['tell Shop to publish the price list tonight', 'Right, the menu.', 'The price list, or the menu?'],
+    ['tell Docs to pay the printing bill', 'Yes, the phone bill.', 'The printing bill, or the phone bill?'], ['tell Docs to send the letter to all guests', 'Yes, the invoice.', 'The letter, or the invoice?'], ['tell Docs to send the letter to all guests', 'Yes, the staff.', 'All guests, or the staff?'],
+    ['tell Docs to delete the photos', 'Yes, the entire folder.', 'The photos, or the entire folder?'],
+    ['bảo Docs xoá ảnh', 'Ừ, video.', 'Ảnh hay video?'], ['bảo Shop đăng bảng giá', 'Ừ, thực đơn nhé.', 'Bảng giá hay thực đơn?'], ['bảo Docs gửi thư cho khách', 'Đúng rồi, hoá đơn.', 'Thư hay hoá đơn?'],
+  ])('%s, "%s": %s', async (order, words, which) => {
+    await say(order)
+    expect([await say(words), sent()]).toEqual([which, []])
+    // A yes to two things is none to either.
+    expect([await say(yesTo(order)), sent()]).toEqual([which, []])
+  })
+  it.each([
+    ['tell Docs to delete the photos from before June', 'Yes, the videos.', 'The videos.', 'Delete the videos from before June'], ['tell Docs to delete the photos from before June', 'Yes, the videos.', 'videos', 'Delete the videos from before June'],
+    ['tell Docs to delete the photos from before June', 'Yes, the videos.', 'The photos.', 'Delete the photos from before June'], ['tell Docs to delete the photos from before June', 'Yes, the videos.', 'The second one.', 'Delete the videos from before June'],
+    ['tell Docs to delete the photos from before June', 'Yes, the videos.', 'Both.', 'Delete the photos and the videos from before June'], ['tell Docs to delete the photos from before June', 'Yes, the videos.', 'No, the videos.', 'Delete the videos from before June'],
+    ['tell Docs to send the letter to all guests', 'Yes, the staff.', 'The staff.', 'Send the letter to the staff'],
+    ['bảo Docs xoá ảnh', 'Ừ, video.', 'Video.', 'Xoá video'], ['bảo Docs xoá ảnh', 'Ừ, video.', 'Ảnh.', 'Xoá ảnh'], ['bảo Docs xoá ảnh', 'Ừ, video.', 'Cả hai.', 'Xoá ảnh và video'],
+  ])('only the answer goes, read back whole: %s, "%s" "%s"', async (order, words, answer, want) => {
+    await say(order)
+    await say(words)
+    const back = await say(answer)
+    expect([back.toLowerCase(), sent()]).toEqual([expect.stringContaining(want.toLowerCase()), []])
+    await say(yesTo(order))
+    expect(sent().map((one) => one.replace(/^\S+ |\.$/gu, ''))).toEqual([want])
+  })
+  it.each([['Neither.'], ['No.'], ['Forget it.'], ['Hmm, the old ones, but not the last.']])('and else nothing goes, nor with the next yes: "%s"', async (answer) => {
+    await say('tell Docs to delete the photos')
+    await say('Yes, the videos.')
+    await say(answer)
+    await say('Yes.')
+    expect(sent()).toEqual([])
+  })
+  it.each([
+    ['tell Docs to delete the photos', 'Yes, the whole lot.'], ['tell Docs to delete the photos', 'Yes, all of them.'], ['tell Docs to delete the photos', 'Yes, the works.'], ['tell Docs to delete the photos', 'Yes, every last one.'], ['tell Docs to delete the photos', 'Yes, the photos.'], ['tell Docs to delete the photos', 'Yes, those photos.'], ['tell Docs to send the letter to all guests', 'Yes, the whole letter.'], ['bảo Docs xoá ảnh tháng một', 'Ừ, ảnh đó.'], ['tell Docs to delete the old photos', 'Yes, the old ones.'],
+    ['tell Docs to send the letter to all guests', 'Yes, the whole gang.'], ['bảo Docs xoá ảnh', 'Ừ, cả lũ.'], ['bảo Docs xoá ảnh', 'Ừ, hết luôn.'], ['bảo Docs xoá ảnh', 'Ừ, tất cả.'], ['bảo Docs gửi thư cho khách', 'Ừ, cả đám.'],
+  ])('all of it is no other thing: %s, "%s"', async (order, words) => {
+    await say(order)
+    for (let n = 0; n < 2 && !devices.sends.length; n++) expect(await say(n ? yesTo(order) : words)).not.toMatch(/, or | hay /)
+    expect(sent()).toHaveLength(1)
+  })
+  it('and an order that can be taken back stays as it was', async () => {
+    await say('tell Docs to archive the photos, but only the ones from May')
+    expect(await say('Yes, the videos.')).not.toMatch(/, or /)
+  })
+  it('nor is one more thing the other of two', async () => {
+    await say('tell Docs to delete the photos')
+    expect(await say('Yes, the videos too.')).toBe('Should I ask Docs to delete the photos, the videos too?')
+  })
+})
+

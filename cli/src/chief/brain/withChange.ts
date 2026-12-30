@@ -13,7 +13,7 @@ const INSTEAD = /[\s,]+instead$/iu, REPLACES = /^(?:đổi (?:sang|thành|qua)|c
 /** It is one more thing, or how they come one after the other, and the first stays as it was. */
 const ADDS = /(?:^| )(?:too|also|as well|first|then|later|rest|cũng|nữa|thêm|trước|sau|rồi)(?= |$)/u, JOINS = /(?:^| )(?:too|also|as well|and|both|first|then|before|after|later|rest|cũng|cả|nữa|thêm|và|lẫn|trước|sau|rồi)(?= |$)/u
 const IS_NOT = [/^(?<own>.+?)[\s,]+(?<joint>(?:and |chứ )?(?:not|không phải(?: là)?)) (?<old>[^,;.]+)$/iu, /^(?<joint>not|không phải(?: là)?) (?<old>[^,;.]+?)(?:,\s*(?:but |mà )?(?:là )?| (?:but|mà là) )(?<own>[^,;.]+)$/iu]
-const SMALL = /^(?:to|for|in|at|on|by|with|from|the|a|an|cho|với|ở|vào|lúc|của)$/u
+export const SMALL = /^(?:to|for|in|at|on|by|with|from|the|a|an|cho|với|ở|vào|lúc|của)$/u
 
 /** "to Mina, not Maya" in "send the invoice to Maya": "send the invoice to Mina, not Maya". Undefined where code can't put it so for sure. */
 function swapped(was: string, limit: string): string | undefined {
@@ -35,10 +35,12 @@ function swapped(was: string, limit: string): string | undefined {
 /** "Make it", "send it", "gửi", before what they put in its place. */
 const TURNS = /^(?:(?:and|và|just|only|chỉ) )?(?:(?:make|change|turn|set) (?:it|that|them)(?: (?:to|into))?|đổi (?:sang|thành|qua)|chuyển sang|thay bằng|để)\s+(?=\S)/iu
 const ONLY_NUMBER = new RegExp(`^(?:${N}|\\d+)$`, 'u')
-const PRONOUN = /^(?:it|them|that|those|these|this|nó|chúng)$/u, STANDS_FOR = /^(?:one|ones)$/u, ARTICLE = /^(?:the|a|an|all|my|our|their|cái|mấy|những|các)$/u
-const WHOM = /^(?:to|for|from|cho)$/u, A_NUMBER = new RegExp(`^(?:\\d+|${N}|thirteen|fourteen|fifteen|twenty|thirty|forty|fifty|sixty|hundred|mươi|trăm)$`, 'u')
+const PRONOUN = /^(?:it|them|that|those|these|this|nó|chúng)$/u
+export const STANDS_FOR = /^(?:one|ones)$/u, ARTICLE = /^(?:the|a|an|all|my|our|their|cái|mấy|những|các)$/u
+export const WHOM = /^(?:to|for|from|cho)$/u
+export const A_NUMBER = new RegExp(`^(?:\\d+|${N}|thirteen|fourteen|fifteen|twenty|thirty|forty|fifty|sixty|hundred|mươi|trăm)$`, 'u')
 /** What follows it is no more of whom it goes to. */
-const PART = new RegExp(`^(?:with|without|on|at|by|before|after|until|if|when|and|but|in|except|kèm|vào|lúc|trước|sau|khi|nếu|và|nhưng|trừ|${DAY})$`, 'u')
+export const PART = new RegExp(`^(?:with|without|on|at|by|before|after|until|if|when|and|but|in|except|kèm|vào|lúc|trước|sau|khi|nếu|và|nhưng|trừ|${DAY})$`, 'u')
 
 const CHANGES = /^(?:(?:change|turn|switch|set) (?:it|that|them)|đổi|chuyển|thay) /iu
 /** It says the same thing to do once more: what stands behind that. "To Jo", of "send it to Jo". */
