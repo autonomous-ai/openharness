@@ -58,7 +58,7 @@ export interface Exchange {
   /** One of their words may have been heard wrong. */
   isDoubted?: true
   /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. [asks]: that agent asks something first. */
-  sent?: Array<{ agent: string; ok: boolean; held?: boolean; asks?: true; id?: string; text?: string; decision?: string; unwanted?: true }>
+  sent?: Array<{ agent: string; ok: boolean; /** Nobody knows whether it arrived. */ unknown?: true; held?: boolean; asks?: true; id?: string; text?: string; /** What it was told, the first line of it, for as long as it is asked about. */ went?: string; decision?: string; unwanted?: true }>
   ms?: number
   /** How loud their voice was, in dB of full scale, where it surely was theirs. */
   loud?: number
@@ -106,8 +106,9 @@ export interface Stands {
   replyTo?: string
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
   offer?: { agent: string; words: string; warning?: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What is before them comes once more after it. */ goesOn?: true;
-    /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true; /** An agent wrote much the same, or another question stood beside it: code reads it back before it goes. */ isUnsure?: true;
-    /** The question said no word of what goes ("Shall I pass that on to Shop?"): their own words are read back first. */ isLoose?: true }
+    /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true;
+    /** The model thought of it: what cannot be taken back is read back once more after their yes. */ isChiefs?: true;
+    /** The last of that agent's messages that had an answer, as it was asked: one that got another word since has gone on. */ answered?: number }
   /** It told what an agent asked, and that is before them: a yes is the answer to that agent, read back first (ownOffer.ts). */
   quote?: Quote
   /** It asked the decision's options back. */

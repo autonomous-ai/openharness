@@ -7,7 +7,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { openWaits } from './waits.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
 const MINUTE = 60_000
 const READ = 'Should I ask Docs to publish the guide?', TAP = `${READ} Tap me and say yes.`
@@ -21,7 +21,7 @@ beforeEach(async () => {
   ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
   const delivery = openDelivery({ reader, decisions, devices })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => ({ text: `<say>${reply}</say>`, tokens: 1 }), close: async () => {} }, log: () => {}, trace: ({ id }) => id ?? `s${++steps}`, now, whom: async () => odds })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async (text) => ({ text: written(reply, text), tokens: 1 }), close: async () => {} }, log: () => {}, trace: ({ id }) => id ?? `s${++steps}`, now, whom: async () => odds })
   reply = 'I see.'
   tap()
   for (let n = 0; n < 6; n++) await say('how is Docs')
@@ -175,18 +175,30 @@ describe('in a place with people a tap is the yes', () => {
   })
   it.each([['Docs needs the winter prices by Monday.', 'Docs needs the winter prices by Monday'], ['It would be nice if Docs had the hours as well.', 'It would be nice if Docs had the hours as well'], ['That line under the picture is crooked.', 'That line under the picture is crooked'], ['That button in Docs is too small.', 'That button in Docs is too small'], ['Bìa sách chói quá.', 'Bìa sách chói quá']])('what the model offers to tell of "%s": a yes only has it read back, and the tap sends it, once', async (words, own) => {
     await people(); tap()
-    const isVi = words.startsWith('Bìa'), offer = isVi ? `Em nói với Docs: ${own} nhé?` : `Shall I tell Docs: ${own}?`
-    reply = `[curious] ${offer}`
-    expect([await say(words), sent()]).toEqual([offer, []])
+    const isVi = words.startsWith('Bìa'), offer = isVi ? `Bảo Docs ${own} nhé?` : `Should I tell Docs, ‘${own}’?`
+    reply = `<offer to="Docs">${own}</offer>`
+    const heard = await say(words)
+    expect([heard.toLowerCase(), sent()]).toEqual([offer.toLowerCase(), []])
     reply = 'I see.'
     const back = await say(isVi ? 'Ừ.' : 'Yes.')
     expect(back).toMatch(isVi ? /^Nói Docs: bìa / : /^Should I tell Docs: (?:Docs needs|it would|that line|that button) /)
     expect([back, sent()]).toEqual([expect.stringMatching(isVi ? /Muốn gửi thì chạm một lần\.$/u : /To send it, tap once\.$/), []])
     await tapped()
     tap(); tap()
-    expect(sent()).toEqual([`${own}.`])
+    expect(sent()).toEqual([own])
   })
-  it('a loose "Shall I pass that on to Docs?": their yes has their own words read back, and the tap sends them', async () => {
+  it('what the model offers and cannot be taken back takes a tap and a yes there', async () => {
+    await people(); tap()
+    reply = '<offer to="Docs">Delete the old branch.</offer>'
+    expect(await say('what could be better')).toBe('Should I tell Docs to delete the old branch?')
+    reply = 'I see.'
+    expect([await say('Yes.'), sent()]).toEqual(['Should I ask Docs to delete the old branch? Tap me and say yes.', []])
+    ends(1_500); tap()
+    expect(sent()).toEqual([])
+    await say('Yes.')
+    expect(sent()).toEqual(['Delete the old branch.'])
+  })
+  it('a loose "Shall I pass that on to Docs?": they hear their own words, and the tap sends them', async () => {
     await people(); tap()
     reply = '[curious] Shall I pass that on to Docs?'
     await say('The back page looks too pale.')
@@ -197,12 +209,12 @@ describe('in a place with people a tap is the yes', () => {
   })
   it('a yes in the other language: what is Vietnamese is read back in Vietnamese', async () => {
     await people(); tap()
-    reply = '[curious] Shall I tell Docs: Bìa sách chói quá?'
+    reply = '<offer to="Docs">Bìa sách chói quá</offer>'
     await say('Bìa sách chói quá.')
     reply = 'I see.'
     expect([await say('Yes.'), sent()]).toEqual(['Nói Docs: bìa sách chói quá, đúng không? Muốn gửi thì chạm một lần.', []])
     await tapped()
-    expect(sent()).toEqual(['Bìa sách chói quá.'])
+    expect(sent()).toEqual(['Bìa sách chói quá'])
   })
   it('a colleague\'s words in it are heard before the tap', async () => {
     await people(); await ask('Use the short title?')
@@ -485,12 +497,11 @@ describe('what is no such place', () => {
   })
 })
 
-describe('"Can you hear me?" from the next desk, while what was read back waits for their tap', () => {
+describe('"Can you hear me?" while what was read back waits for their tap', () => {
   it('is answered, and it is read back again: one tap sends it', async () => {
     await people()
     tap()
     expect(await say('Tell Docs to use the short title.')).toBe(PLAIN)
-    odds = undefined
     expect([await say('Can you hear me?', -21), sent()]).toEqual([`I can hear you. ${PLAIN}`, []])
     await tapped()
     expect(sent()).toEqual(['Use the short title.'])
@@ -499,11 +510,9 @@ describe('"Can you hear me?" from the next desk, while what was read back waits 
     await people()
     tap()
     expect(await say('Tell Docs to publish the guide.')).toMatch(/Tap me and say yes\.$/)
-    odds = undefined
     expect(await say('Can you hear me?', -21)).toMatch(/^I can hear you\. .*Tap me and say yes\.$/)
     ends(1_500); tap()
     expect(sent()).toEqual([])
-    odds = 4
     await say('Yes.')
     expect(sent()).toEqual(['Publish the guide.'])
   })
@@ -512,7 +521,6 @@ describe('"Can you hear me?" from the next desk, while what was read back waits 
     talk.line({ pro: true, quiet: true })
     tap()
     await say('Tell Docs to raise the salary of Anna to 60000 euros.')
-    odds = undefined
     expect(await say('Can you hear me?', -21)).toBe('I can hear you.')
     ends(1_500); tap()
     for (let n = 0; n < 5; n++) await new Promise((done) => setImmediate(done))
@@ -523,8 +531,48 @@ describe('"Can you hear me?" from the next desk, while what was read back waits 
     const d = await ask('Open the guide to all?', { comes: { option: 0, said: 'Anyone can read it then.' } } as Partial<Decision>)
     const first = await say('Yes.')
     expect(first).toContain('Anyone can read it then.')
-    odds = undefined
     expect(await say('Can you hear me?', -21)).toBe(`I can hear you. ${first}`)
     expect([sent(), open_()]).toEqual([[], [d.id]])
+  })
+  it('nor does a yes, with nobody else about', async () => {
+    talk.line({ pro: true, quiet: true })
+    tap()
+    await say('Tell Docs to publish the guide.')
+    expect(await say('Can you hear me?')).toBe('I can hear you.')
+    await say('Yes.')
+    expect(sent()).toEqual([])
+  })
+  it('and there too what comes of it is said again, and the yes sends it', async () => {
+    await ask('Open the guide to all?', { comes: { option: 0, said: 'Anyone can read it then.' } } as Partial<Decision>)
+    const first = await say('Yes.')
+    expect([first, sent()]).toEqual([expect.stringContaining('Anyone can read it then.'), []])
+    expect(await say('Can you hear me?')).toBe(`I can hear you. ${first}`)
+    await say('Yes.')
+    expect([sent().length, open_()]).toEqual([1, []])
+  })
+})
+
+describe('what is not for aloud, where it is quiet and others are about', () => {
+  beforeEach(async () => { talk.line({ pro: true, quiet: true }); await people(); tap() })
+  it.each([
+    ['The page still has the old price.', 'Should I tell Docs, ‘the page still has the old price’?', 'Yes.'], ['Trang sách còn giá cũ.', 'Bảo Docs trang sách còn giá cũ nhé?', 'Ừ.'],
+  ])('is read back for their tap where they said it themselves a moment ago: "%s"', async (words, asks, yes) => {
+    reply = `<say></say><offer to="Docs">${words}</offer>`
+    expect(await say(words)).toBe(asks)
+    expect((await say(yes)).toLowerCase()).toContain(words.toLowerCase().slice(0, -1))
+    expect(devices.sends).toEqual([])
+    await tapped()
+    expect(sent()).toEqual([words])
+  })
+  it('and an order of theirs is', async () => {
+    expect(await say('Tell Docs to change the old price.')).toMatch(/change the old price.*tap once/)
+    await tapped()
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('and what they did not say is not: it stays on the screen, and no tap sends it', async () => {
+    await ask('Pay the 900 dollars to Anna?', { isPrivate: true })
+    expect(await say('Yes.')).toBe('Not out loud now. Open Docs to read it.')
+    ends(1_500); tap(); await say('she is back on Thursday')
+    expect(devices.sends).toEqual([])
   })
 })
