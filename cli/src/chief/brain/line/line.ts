@@ -25,8 +25,6 @@ import { openVoices } from './voices.js'
 const AGAIN_MS = 60_000
 /** They are at LIVE for so long after they touched it or spoke there: Chief begins nothing. */
 const AT_IT_MS = 10 * 60_000
-/** A clip that ends within this after a touch was cut off by it: they had heard what they wanted. */
-const CUT_MS = 1_500
 /** What is new grows old with nobody writing anything. */
 const LOOK_MS = 60_000
 /** An agent at work is read anew so often, while they wait for its answer, and where its tile is green: they may have written to it since, which
@@ -91,8 +89,10 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   let at: string | undefined
   /** When each of them was last heard to speak. */
   const spokeAt = new Map<string, number>()
-  let press = 0, touchedAt = -Infinity, cutAt = -Infinity, number = randomInt(2_000_000_000), said_ = 0, green = '', isOver = false
+  let press = 0, touchedAt = -Infinity, number = randomInt(2_000_000_000), said_ = 0, green = '', isOver = false
   const told = new Map<string, Told>(), asked = new Map<string, Asked>(), clips = new Map<number, { to: string; upTo?: string }>(), versions = new Map<string, { key: string; text: Promise<string> }>(), spoken = new Map<string, Tongue>()
+  /** What was not heard to its end. The cable tells that first, and right after it how the talk ended. */
+  let stopped: { to: string; upTo?: string } | undefined
   /** It has something for them, and the Pro takes none as they speak, or as it does: next, once that is over. */
   let next: New | undefined
   /** Who has their words on the way to it, and how many of whose are on the way to them: these tiles do not turn green meanwhile. */
@@ -369,7 +369,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       if ('touch' in line && 'to' in line) {
         const { to } = line
         screen = 'live'
-        touchedAt = cutAt = now()
+        touchedAt = now()
         const mine = opens(to)
         look()
         if (line.touch === 'next') going(tells(to, mine))
@@ -396,8 +396,8 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         const clip = clips.get(line.said.id)
         if (!clip) return false
         clips.delete(line.said.id)
-        // Cut off by a touch of theirs, they had heard enough of it. One that the voice failed stays news.
-        if (clip.upTo && (line.said.ok || now() - cutAt < CUT_MS)) news.heard(clip.to, clip.upTo)
+        if (line.said.ok && clip.upTo) news.heard(clip.to, clip.upTo)
+        stopped = line.said.ok ? undefined : clip
         // They stopped it: what else it had is news.
         if (!line.said.ok) next = undefined
         look()
@@ -409,11 +409,14 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         // The light, or a row of DECISIONS: they are with Chief then.
         if (on && ('decision' in line || line.touch === 'talk')) leaves()
         if (!on) return false
-        touchedAt = cutAt = now()
+        touchedAt = now()
         return true
       }
       if ('over' in line) {
         noted = undefined
+        // Cut off by a touch of theirs, they had heard enough of it. One that the voice failed stays news.
+        if (line.over === 'tap' && stopped?.upTo) news.heard(stopped.to, stopped.upTo)
+        stopped = undefined
         if (!on) return false
         goesOn()
         closes()

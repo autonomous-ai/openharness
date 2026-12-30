@@ -43,7 +43,7 @@ another app, and I answer there.", and its tile is never green.
 ## What is news, and what is spoken
 
 - News: what comes of their words of LIVE, the first thing the agent writes after them and what its turn ends with; and what waits for them, a question on its screen or an open decision, whoever
-  began that work. Not what comes of words that they typed: they are at the computer with that agent then, also where they had called it before. Of the last four hours, and
+  began that work. Not leave to do something, which is given at the computer alone: only an agent that they called says so, once. Not what comes of words that they typed: they are at the computer with that agent then, also where they had called it before. Of the last four hours, and
   until they heard it, here or from Chief. An agent that went on working after its question says the question, and not what it wrote of its work.
 - Of a message that is short and plain (up to 200 letters, no code, no list) its own words are spoken. Of any other a short version by the model of the talk
   (`prompts/line-says.md`): in the first person, in the language they speak, what they asked first, then what it needs of them, as a question. Nothing that is not in the
