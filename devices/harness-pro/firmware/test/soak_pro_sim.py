@@ -173,7 +173,7 @@ class Day:
         self.rule(self.mode_word(s) != "ask" or not [r for r in s["runs"] if r.get("text", "").startswith("Option")], "a pick in Ask")
         ids = [r["id"] for r in s["rows"]]
         self.rule(len(ids) == len(set(ids)) and len(ids) <= 57, "a row is there twice")
-        self.rule(all(-49 * 126 <= r["y"] <= 57 * 126 for r in s["rows"]), "a row stands nowhere")
+        self.rule(all(-49 * 192 <= r["y"] <= 57 * 192 for r in s["rows"]), "a row stands nowhere")
         if s["light"] != "thinks" or s["note"]:   # his answer waits behind a note, however long that is
             self.thinks_since = None
         elif self.thinks_since is None:
@@ -721,7 +721,7 @@ class Day:
     @staticmethod
     def sliding(s):   # a slide that was on its way ends, also under a finger. As it begins the rows stand on whole places, and one is empty
         ys = [r["y"] for r in s["rows"]]
-        return any(y % 126 for y in ys) or ys[:1] > [0] or any(b - a != 126 for a, b in zip(ys, ys[1:])) or any(r["green"] for r in s["rows"])
+        return any(y % 192 for y in ys) or ys[:1] > [0] or any(b - a != 192 for a, b in zip(ys, ys[1:])) or any(r["green"] for r in s["rows"])
 
     def tap(self, h, ms=80):
         x, y = h["x"] + h["w"] // 2, h["y"] + h["h"] // 2
