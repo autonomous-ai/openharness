@@ -245,7 +245,7 @@ const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIde
   const inOwnWords = async (turn: Answering): Promise<void> => {
     const { asked, heard } = turn
     if (!asked) {
-      if (leavesAsIs(turn.whole ?? heard)) return await talk.finish(turn, SAID.okay[talk.tongue], { heardBySession: true })
+      if (leavesAsIs(turn.whole ?? heard, false, questionsIn(turn.before))) return await talk.finish(turn, SAID.okay[talk.tongue], { heardBySession: true })
       const { text, offer } = isQuestion(heard) ? unseen(heard) : { text: SAID.unsent[talk.tongue], offer: undefined }
       return await talk.finish(turn, text, { offer, heardBySession: true })
     }
