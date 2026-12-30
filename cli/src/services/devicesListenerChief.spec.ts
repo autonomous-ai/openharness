@@ -228,11 +228,17 @@ describe('Chief\'s messages', () => {
   it('how likely it is that they were through is one of a recording, from 0 to 1', () => {
     const { did, handlers } = acts()
     for (const chance of [0, 0.25, 1]) expect(handle(handlers.chiefThrough, { type: 'chiefThrough', id: 'v1', chance, extra: 'x' })).toBeUndefined()
-    expect(did.through.mock.calls).toEqual([['v1', 0], ['v1', 0.25], ['v1', 1]])
+    expect(did.through.mock.calls).toEqual([['v1', { chance: 0 }], ['v1', { chance: 0.25 }], ['v1', { chance: 1 }]])
     for (const bad of [{ id: undefined }, { id: '' }, { id: 7 }, { chance: undefined }, { chance: '1' }, { chance: -0.1 }, { chance: 1.1 }, { chance: null }, { chance: NaN }]) {
       expect(handle(handlers.chiefThrough, { type: 'chiefThrough', id: 'v1', chance: 0.5, ...bad })).toBe(REFUSED)
     }
     expect(did.through).toHaveBeenCalledTimes(3)
+    // Or that Chief has what comes next, or whose they were: each by itself.
+    for (const read of [{ ready: true }, { ready: true, plain: true }, { room: true }]) {
+      expect(handle(handlers.chiefThrough, { type: 'chiefThrough', id: 'v1', ...read })).toBeUndefined()
+      expect(did.through).toHaveBeenLastCalledWith('v1', read)
+    }
+    for (const bad of [{}, { plain: true }, { ready: false }, { room: 1 }]) expect(handle(handlers.chiefThrough, { type: 'chiefThrough', id: 'v1', ...bad })).toBe(REFUSED)
     expect(Buffer.byteLength(JSON.stringify({ type: 'chiefThrough', id: 'v'.repeat(64), chance: 1 / 3 }))).toBeLessThanOrEqual(handlers.chiefThrough.maxBytes)
   })
 

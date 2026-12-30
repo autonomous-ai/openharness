@@ -261,9 +261,15 @@ export function openByModel(talk: Talking): ByModel {
       const live = show?.(step)
       try {
         const reply = await talk.session.ask(`${withoutTags(words)}\n${codeLine(offerCode)}`, {
-          begins: how, timeoutMs, signal: AbortSignal.any([signal, turn.over.signal, ...(early ? [early.signal] : [])]), ...(live && { onWords: (soFar: string) => live(withoutCode(withoutOffers(soFar), offerCode)) }), onCalls(calls) { turn.calls = calls },
+          begins: how, timeoutMs, signal: AbortSignal.any([signal, turn.over.signal, ...(early ? [early.signal] : [])]), ...(live && { onWords: (soFar: string) => live(withoutCode(withoutOffers(soFar), offerCode)) }), onCalls(calls) {
+            turn.calls = calls
+            // Asked anew: what this one wants done need not wait. A call of the one that was dropped may still come until now.
+            if (!early) turn.mayAct = undefined
+            else if (calls.all.length) early.comes()
+          },
           onText(...soFar) {
             turn.isWriting ||= soFar[0].trim() !== ''
+            if (early && wholeSoFar(soFar[0]).length) early.comes()
             if (isTheirs) begins(...soFar)
             else written_ = soFar
           },
@@ -339,6 +345,7 @@ export function openByModel(talk: Talking): ByModel {
       reply = await ask(talk.brief.compose(turn, { ...talked(), unheard: talk.past.slice(-EXCHANGES) }).text)
     }
     // What is not for Chief, or has its answer from code, has none here.
+    early?.comes()
     if (early && !await early.isTheirs) return
     // An empty look back cannot support an answer about those days, even if today has news.
     const missing = pastQuestion && !acting && !maybe && !did() && !turn.spoken && !turn.hasFound && !turn.past?.length && !written.length

@@ -56,14 +56,14 @@ static unsigned turn(pod_turn_t *t, bool on, uint32_t now, unsigned comes, unsig
     return (unsigned)(255 * (on ? much : 1 - much) + .5f);
 }
 
-// Under a finger it is all the way down in the same picture. A press takes its time however short the touch was; then it comes up by half, and whole.
-static pod_key_depth_t depth(pod_live_key_t *k, bool finger, uint32_t now)
+// Under a finger it is all the way down in the same picture. A press takes its time however short the touch was; then it comes up by half, and whole. A finger that goes on, to stroke or to swipe, lets it up at once.
+static pod_key_depth_t depth(pod_live_key_t *k, bool finger, bool strokes, uint32_t now)
 {
     enum { PRESS = 190, HALF = 60 };
     if (finger && !k->held) k->in = now;
     if (!finger && k->held) {
         k->rises = true;
-        k->up = now - k->in < PRESS ? k->in + PRESS : now;
+        k->up = !strokes && now - k->in < PRESS ? k->in + PRESS : now;
     }
     k->held = finger;
     const int32_t since = (int32_t)(now - k->up);
@@ -176,7 +176,7 @@ static void key(pod_out_frame_t *f, const pod_model_t *m, const pod_agent_t *a, 
     const unsigned light = turn(&k->light, talks && !k->green.on && !k->green.moves, now, 200, 200);
     const uint32_t since = now - k->light.at;   // figure and name go before the light is there, and come back as it leaves
     const float seen = !k->light.moves ? !k->light.on : k->light.on ? 1 - ease(since / 140.f) : ease(((float)since - 60) / 160);
-    const pod_key_depth_t down = depth(k, !strcmp(f->finger, a->id), now);
+    const pod_key_depth_t down = depth(k, !strcmp(f->finger, a->id), f->strokes, now);
     const bool lit = awaited || talks || down != POD_KEY_UP;
 
     const int cx = x + POD_KEY_W / 2, cy = y + POD_KEY_FACE + pod_key(s, x, y, down, green, lit ? POD_KEY_LAMPS - 1 : lamp(now));

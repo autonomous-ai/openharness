@@ -161,6 +161,7 @@ typedef struct {
         uint32_t heard_at;               // since when a voice is in this recording, 0 none: its pause ends it, as no noise does
         uint32_t word_at;                // when the computer last made out a word in it, 0 never
         unsigned level;                  // how loud those words were
+        uint32_t held_at;                // when the computer last held it open, as their sentence is not finished, 0 never
         uint32_t near_at, near_from;     // when a voice as near as theirs was last heard in it, 0 never; and since when
         bool noise;                      // there was a sound in it at least: as the 20 s end the computer looks for a word in it
         bool hushed;                     // the computer was told of a pause in what they say

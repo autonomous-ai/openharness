@@ -708,9 +708,15 @@ export const halfHeard = (half: string, tongue: Tongue): string => {
   if (first && !content(one).some((word) => !HEADS.has(word))) return `${first.charAt(0).toUpperCase()}${first.slice(1)} ${tongue !== 'vi' ? 'what' : first.toLowerCase() === 'và' ? 'gì nữa' : 'sao'}? ${ask}`
   return `${tongue === 'vi' ? 'Chỉ nghe được' : 'I only heard'}: ${one}. ${ask}`
 }
+/** They found no more of it: its last sentence, or the end of that, with what is missing. */
+export const restSaid = (half: string, tongue: Tongue): string => {
+  const words = (sentences(half).at(-1) ?? half).replace(/[\s.!…,;:?]+$/u, '').split(/\s+/), end = words.slice(-REST_WORDS).join(' ')
+  return `[curious] ${end.charAt(0).toUpperCase()}${end.slice(1)}… ${tongue === 'vi' ? 'gì' : 'what'}?`
+}
+const REST_WORDS = 8
 const HEADS = new Set(content('and but only except unless until if when yes và nhưng chỉ trừ miễn khi nếu ừ'))
 /** Chief could not put all of what they said to them, and asked for it: no yes to that is one to what it had asked before. */
-export const asksHalf = (said: string): boolean => Object.values(SAID.notIn).some((one) => said.endsWith(one)) || /(?:^| )(?:(?:I only heard|Chỉ nghe được): |\p{Lu}\p{L}+ (?:what|sao|gì nữa)\? )/u.test(said) && asksWhole(said)
+export const asksHalf = (said: string): boolean => Object.values(SAID.notIn).some((one) => said.endsWith(one)) || /… (?:what|gì)\?$/u.test(said) || /(?:^| )(?:(?:I only heard|Chỉ nghe được): |\p{Lu}\p{L}+ (?:what|sao|gì nữa)\? )/u.test(said) && asksWhole(said)
 /** Chief asked for the whole of what they said once more. */
 export const asksWhole = (said: string): boolean => [SAID.unsent, SAID.whole, SAID.notIn].flatMap((one) => Object.values(one)).some((one) => said.endsWith(sentences(one).at(-1)!))
 

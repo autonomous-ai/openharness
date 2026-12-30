@@ -24,7 +24,7 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
   line has ended by itself, or as it ends, meant to hang up: nothing begins.
 - **The twenty seconds** are real time, from the last word of the last turn that was surely theirs, or from the end of what an agent said. Nothing the room does holds a line beyond them: no
   hum, no music, no words of people farther off, however many are made out. Only two things do: a clip of the agent that is on its way, and a voice as near as theirs that began before they
-  were over. That one is heard out, and the line waits until it is known whose words those were: theirs begin twenty new ones, else it is over at that moment, whatever has been said since.
+  were over. That one is heard out, through every pause in which the computer holds the sentence open, and the line waits until it is known whose words those were: theirs begin twenty new ones, else it is over at that moment, whatever has been said since.
   On the light it is the same.
 - As near as theirs is a voice at least half as loud as their own words, and half as loud again as what never stops behind it. How loud those are the Pro knows from a recording that began with
   their press, and from each turn that `renews`. Their pause, too, begins as the near voice stops: others who talk on undo it no more than a fan does.
@@ -36,9 +36,10 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 
 ## When they are through
 
-No length of silence tells it, on the light or here: the model of the talk is asked how likely it is ([chief.md](chief.md), the end of a turn), of what they said and of what the agent
-said before it. On the light that is waited for between one second and four, as Chief answers in the next. An agent takes five seconds and more for its first word, so nobody waits for
-the end of a sentence here, and it may take its time: **2.5 s after what is whole, up to 6 s after what is not, 4 s where the model tells nothing**. Who is in a hurry presses.
+No length of silence tells it, on the light or here: the model of the talk is asked, of what they said and what the agent said before it, and asked again as the silence grows
+([chief.md](chief.md), the end of a turn). **What is whole goes 2.5 s after their last sound; what is not is waited for as long as it reads so, 14 s at the most, and 3.5 s where the
+model tells nothing.** An agent takes five seconds and more for its first word, so nobody waits for the end of a sentence here, and it never gets half of one while they look for
+the word. Who is in a hurry presses.
 
 Where it goes too early all the same, nothing is lost and nobody talks into it: the microphone is open again at once, with no word missing between the two, and what they add goes to
 the agent after it.

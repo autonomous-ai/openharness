@@ -155,6 +155,9 @@ export class World {
   /** How likely Chief's model takes it to be that they were through, by what they had said at their pause, and how long it reads. As a rule they were. */
   reads: (text: string) => number | undefined = () => 1
   readMs = 300
+  /** And how long after their pause Chief has what comes next. */
+  readyMs = 900
+  private pausedIn: string | undefined
   private busy = 0   // recognizers, and a Chief, that are at it
 
   constructor(seed: number, private readonly kind: { isLossy?: boolean; isLoud?: boolean } = {}) {
@@ -189,8 +192,17 @@ export class World {
         this.note(`    Chief hears ${JSON.stringify(line).slice(0, 170)}`)
         if ('said' in line) this.taken.delete(line.said.id)
         if ('perhaps' in line) {
-          const { id, text } = line.perhaps, { desk } = this
-          this.later(this.readMs, () => { const chance = this.reads(text); if (chance !== undefined) desk.through(id, chance) })
+          const { id, text, silentMs } = line.perhaps, { desk } = this
+          // As Chief does: read as they pause, again as their silence grows for as long as it is the half of something, and at some time it has what comes next.
+          this.pausedIn = id
+          const from = this.t - (silentMs ?? 450), reads = ([at, ...more]: number[]): void => this.later(Math.max(0, from + at! - this.t) + this.readMs, () => {
+            const chance = this.reads(text)
+            if (this.pausedIn !== id || chance === undefined) return
+            desk.through(id, { chance })
+            if (chance < 0.5 && more.length) reads(more)
+          })
+          reads([500, 1_500, 3_000, 5_000, 8_000, 12_000])
+          this.later(this.readyMs, () => { if (this.pausedIn === id) desk.through(id, { ready: true }) })
         }
         this.hears(line)
         return true

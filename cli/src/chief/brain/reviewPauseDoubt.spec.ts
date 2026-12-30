@@ -52,7 +52,8 @@ it('G1 a word that the recognizer doubts is doubted also where they had paused b
   await tap(d)
   talk.line({ perhaps: { id: 'v1', text: 'could you keep it closed', unsure: ['closed'] } } as never)
   await settle()
-  expect(asked).toEqual([])
+  // Thought about by now, and nothing goes on it.
+  expect([asked.length, devices.sends]).toEqual([1, []])
   talk.line({ heard: { id: 'v1', text: 'could you keep it closed', unsure: ['closed'] } } as never)
   await settle()
   expect(await delivery.decide(talk.turn(), { decision: d.id, option: 'Keep it closed', words: 'keep it closed' })).toMatchObject({ ok: false })

@@ -119,7 +119,7 @@ describe('which boards are told of Chief', () => {
     await greet()
     const kinds = port.sent.map(({ t }) => t)
     expect(kinds.indexOf('chief.ready')).toBeGreaterThan(kinds.indexOf('welcome'))
-    expect(port.of('chief.')).toEqual([{ t: 'chief.over' }, { t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready' }, { t: 'chief.list', total: 0, at: 0, items: [] }, { t: 'chief.keys', ids: [] }])
+    expect(port.of('chief.')).toEqual([{ t: 'chief.over' }, { t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready', overs: true }, { t: 'chief.list', total: 0, at: 0, items: [] }, { t: 'chief.keys', ids: [] }])
     expect(volumes.of).toHaveBeenCalledWith(digestOf(PRO.mac))
     expect(start).toHaveBeenCalledOnce()
     expect(states.at(-1)).toEqual(awake)
@@ -236,6 +236,26 @@ describe('what the person says to Chief', () => {
     expect(port.of('chief.end')).toEqual([{ t: 'chief.end' }])
     expect(vi.mocked(host.voiceEnded!).mock.calls).toEqual([[{ outcome: 'other' }]])
     expect(logged.join('\n')).not.toContain('europe')
+  })
+
+  // An agent got "How" for "How far are you with the map?" (2026-12-30): its sound lay in the port, and the look ran first.
+  it('a computer that stood still for as long ends nothing: what lies in the port is heard first', async () => {
+    const { port, greet, logged } = await plugged()
+    await greet()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u1' })
+    await vi.advanceTimersByTimeAsync(1_500)
+    port.pcm(sentence())
+    const real = performance.now.bind(performance), stood = vi.spyOn(performance, 'now').mockImplementation(() => real() + 2_500)
+    await vi.advanceTimersByTimeAsync(600)
+    expect(logged.filter((line) => line.includes('no sound'))).toEqual([])
+    port.pcm(sentence())
+    await vi.advanceTimersByTimeAsync(1_900)
+    expect(logged.filter((line) => line.includes('no sound'))).toEqual([])
+    await vi.advanceTimersByTimeAsync(300)
+    expect(logged.filter((line) => line.includes('no sound'))).toHaveLength(1)
+    stood.mockRestore()
   })
 
   // Its voice.end lost on the cable: frames of the Pro's are not acknowledged, and the light thought for a minute with nothing to come
@@ -416,10 +436,10 @@ describe('a recording on an agent\'s line', () => {
     await before.greet({ ...PRO, lines: 'v2' })
     await pro.greet(LINES)
     for (const one of [old, before]) {
-      expect(one.port.of('chief.ready')).toEqual([{ t: 'chief.ready' }])
+      expect(one.port.of('chief.ready')).toEqual([{ t: 'chief.ready', overs: true }])
       expect(one.port.of('chief.news')).toEqual([])
     }
-    expect(pro.port.of('chief.ready')).toEqual([{ t: 'chief.ready', lines: true }])
+    expect(pro.port.of('chief.ready')).toEqual([{ t: 'chief.ready', overs: true, lines: true }])
     expect(pro.port.of('chief.news')).toEqual([{ t: 'chief.news', ids: [] }])
   })
 
@@ -774,7 +794,7 @@ describe('a note to Chief that the Pro ended while they still spoke', () => {
       all.say({ type: 'partial', text: '', final: true, start: 0.4, end: before.length / 32_000 })
       // Their model is sure that they were through.
       const told = await vi.waitFor(() => all.lines.flatMap((line) => 'perhaps' in line ? [line.perhaps.id] : []).at(-1) ?? Promise.reject(new Error('nothing told')))
-      all.desk.through(told, 1)
+      all.desk.through(told, { chance: 1, ready: true, plain: true })
       await vi.waitFor(() => expect(all.port.of('chief.heard').at(-1)).toEqual({ t: 'chief.heard', over: true }))
       all.port.say({ t: 'chief.control', op: 'resume' })
       all.port.pcm(then)

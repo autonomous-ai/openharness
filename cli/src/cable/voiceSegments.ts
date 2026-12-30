@@ -63,6 +63,8 @@ export interface VoiceRecording {
   soFar?(): { text: string; behindMs: number; listenedMs: number; isFinal: boolean; unsure: string[] } | undefined
   /** They speak now, about as loud as up to [wordMs], where their last word was, whatever of it is known yet. */
   speaks?(wordMs: number): boolean
+  /** Somebody as near as they are was heard from [fromMs] on. */
+  isNear?(fromMs: number): boolean
 }
 
 /** The rate a recording is read at: the backend's WAV range, which also bounds the segment count whatever rate the dial

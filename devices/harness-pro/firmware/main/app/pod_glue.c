@@ -87,6 +87,7 @@ static void draw(pod_ui_t *u, uint32_t now_ms)
     }
     u->moved = false;
     set_id(u->frame.finger, on_key(u) ? u->hit.id : "");
+    u->frame.strokes = u->dragging || u->sideways || (u->down && !u->cancelled && !u->hit_valid);
     ph_render(&u->frame, &u->nav, &u->model, now_ms);
     if (live) u->frame.moves |= u->grid.takes || u->apps.takes;
     u->tiles = live ? u->frame.hit_count : 0;
@@ -438,7 +439,7 @@ void pod_ui_turn_over(pod_ui_t *u, bool renews, uint32_t now_ms)
 
 static void nothing_yet(struct pod_chief *c, uint32_t now)   // a recording begins: nobody was heard in it
 {
-    c->first_sound = c->last_sound = c->heard_at = c->word_at = c->near_at = c->near_from = 0;
+    c->first_sound = c->last_sound = c->heard_at = c->word_at = c->near_at = c->near_from = c->held_at = 0;
     c->noise = c->hushed = false;
     c->level = 0;
     c->started = now;

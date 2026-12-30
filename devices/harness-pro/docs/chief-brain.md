@@ -18,8 +18,8 @@ nobody meant. Code never turns their meaning round. Nothing goes because the mod
 
 ## Whom an order is for
 The model that holds the talk says so, and nothing else does. Until 2026-12-30 code read orders by names and phrases ("tell Docs to wait"), refused what the model
-picked where no name fitted, and asked "Which one?" by itself. On an afternoon of real use the model had the right agent twice and was refused. The owner: "no adhoc
-rule. no if/else", "just use deepseek", "deepseek is already handling the conversation". Do not put a rule by names back, nor a second reader that checks the first.
+picked where no name fitted, and asked "Which one?" by itself. On an afternoon of real use the model had the right agent twice and was refused. That is anh Dee's rule of that day: the model that holds the
+conversation reads it, with no rule beside it. Do not put a rule by names back, nor a second reader that checks the first.
 
 - **What it is given** (`brief.ts`): every agent that runs, by its name; the twelve that they wrote to last first, with when and what they wrote; what each said last, as far as
   there is room; and the twenty that stopped last, as an order for one of them is for no other. Where it picks wrong, look first at what it was not told.

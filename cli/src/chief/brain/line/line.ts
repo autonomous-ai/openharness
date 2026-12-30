@@ -60,7 +60,7 @@ export interface LineOptions {
   book: Book
   reader: Reader
   decisions: Pick<Decisions, 'all'>
-  devices: Pick<Devices, 'say' | 'send' | 'end' | 'news' | 'through' | 'over'>
+  devices: Pick<Devices, 'say' | 'send' | 'end' | 'news' | 'through' | 'aside' | 'room' | 'over'>
   /** The model of the talk. */
   access: LookAccess
   voices: readonly string[]
@@ -119,7 +119,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   let louds: number[] = []
   /** What they said to each lately, and what each said last on its line. */
   const saidTo = new Map<string, string[]>(), lastSaid = new Map<string, string>()
-  const pause: Pause = openPause(through, devices)
+  const pause: Pause = openPause(through, devices, whose)
   /** They left a line by a swipe, and its end is told after that. */
   let isLeft = false
   /** A Pro that knows no lines: that agent answered a note, and what they say next goes to it. */
@@ -498,10 +498,14 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       if ('perhaps' in line && line.perhaps.to !== undefined) {
         const { id, text, to } = line.perhaps, said = withoutMachines(text.trim()), last = lastSaid.get(to)
         if (!said) return true
-        pause.at(id, { said, isOnLine: true, talk: { past: [], ...(last !== undefined && { before: { text: last, ago: 0 } }) } })
-        if (!pressed.has(to)) void oddsOf(to, said)
+        pause.at(id, { said, isOnLine: true, talk: { past: [], ...(last !== undefined && { before: { text: last, ago: 0 } }) } }, line.perhaps.silentMs)
+        if (!pressed.has(to)) void oddsOf(to, said).then((odds) => {
+          // Their time is over: a colleague at the desk holds the line no longer than to here. With nothing read it goes on.
+          if (line.perhaps.late && odds !== undefined && !isForAgent(said, odds, nearer(line.perhaps.loud, louds))) return devices.room(id)
+        }).catch(() => {})
         return true
       }
+      if ('aside' in line && line.aside.to !== undefined) { pause.aside(line.aside); return true }
       if (on && 'speaking' in line && line.speaking) begins(on.to)
       // They speak on a line: Chief thinks nothing about it.
       return on !== undefined && ('speaking' in line || 'perhaps' in line)

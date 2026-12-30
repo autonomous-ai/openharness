@@ -111,6 +111,8 @@ it('a call beside the Pro, in another language than they talk to Chief in, is no
   // One word of the call is in what an agent wrote last.
   reader.write(van, 'agent', 'Hết giấy in rồi.')
   const from = asked.length, call = 'Dạ, đúng xe đó nha. Tự lái về. Đúng rồi, đúng rồi, đúng rồi. Thì chiếc xe màu trắng là xe của anh Tư, không có đồ gì trong đó hết, mai em qua lấy.'
+  // Whose the first of it is the model tells, and the rest is the call's too.
+  odds = -6
   for (const words of [call, 'Đúng rồi.', 'Dạ, vâng.', call, 'Ừ.']) expect(await say(words), words).toBe('')
   expect(asked).toHaveLength(from)
   expect(devices.sends).toEqual([])
@@ -121,6 +123,12 @@ it('a call beside the Pro, in another language than they talk to Chief in, is no
   expect(devices.sends).toHaveLength(1)
 })
 
+it('a long turn of theirs in the other language, with nothing asked before it, is the model\'s to tell too: it is not thrown away by code', async () => {
+  await say('what is Shelf doing')
+  mind = async () => '<say>[calm] Bên đó sửa xong giá rồi.</say>'
+  odds = 3
+  expect(await say('Giá vẫn ghi bằng đô la. Hai cái nút trông giống nhau. Chân trang mất trên điện thoại. Bên đó có gì mới?')).toBe('Bên đó sửa xong giá rồi.')
+})
 /** Made up: an answer of theirs, as long as a call, in the other language. */
 const LONG = 'cứ dán cho họ đi em nha, mà viết to to lên một chút, tại mấy người đó hay đi nhanh lắm, không ai chịu đứng lại đọc đâu'
 it('a long one right after a question of Chief\'s may be their answer: the model tells, and what it takes it for is said back before it goes', async () => {
