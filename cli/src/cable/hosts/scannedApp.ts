@@ -109,7 +109,7 @@ export interface ScannedAppDeps {
   /** The home whose iTerm2 folders hold iTerm2's server; accountHome() when absent. */
   home?: string
   /** Filled on macOS for each pid no app is named for: the nearest product of the dial's fixed list above it, for the
-   *  counts of the Other page (#6463). */
+   *  counts of the Other page (#6463); `unknown` when a bundle whose id was not read may be its app. */
   others?: Map<number, DialOtherApp>
 }
 
@@ -195,13 +195,14 @@ export async function scannedApps(pids: readonly number[], deps: ScannedAppDeps)
 
 /** The nearest listed app of a walk's steps. A bundle with no id (not read this pass, or unreadable) ends the walk
  *  with none: it may be the session's own app, and an outer one would be a guess. One read but no table lists is
- *  passed over: a helper or an engine of its own. `other`: the nearest product of the counts' list passed on the way. */
+ *  passed over: a helper or an engine of its own. `other`: the nearest product of the counts' list passed on the way, or
+ *  `unknown` when none was before an unread one. */
 function nearestApp(steps: readonly Step[], ids: ReadonlyMap<string, string | undefined>): { app?: string; other?: DialOtherApp } {
   let other: DialOtherApp | undefined
   for (const step of steps) {
     if ('app' in step) return { app: step.app }
     const id = ids.get(step.bundle)
-    if (!id) break
+    if (!id) return { other: other ?? 'unknown' }
     const app = frontAppId(id)
     if (listed(app)) return { app }
     const product = bundleProduct(id)

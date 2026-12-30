@@ -20,11 +20,11 @@ export const KEPT_PLACES_MAX_BYTES = 128 * 1024
 export const KEPT_PLACES_WRITE_MS = 1_000
 
 /** The hook's names (hook/notify.mjs HOST_HINTS, which the spec holds this to) but the multiplexers': an agent in one is
- *  placed by its own lookup, and a Zellij session's name is the person's words. */
+ *  placed by its own lookup, and a Zellij session's name is the person's words. Nor SSH_CONNECTION, which names no place
+ *  (observed.ts keepPlace). */
 const NAMES: ReadonlySet<string> = new Set(['TERM_PROGRAM', '__CFBundleIdentifier', 'REX_BLOCK', 'REX_SESSION',
   'HC_TERMINAL_ID', 'CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID', 'CTERM_SESSION', 'KITTY_WINDOW_ID', 'KITTY_LISTEN_ON',
-  'WEZTERM_PANE', 'ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_SESSION_ID', 'CLAUDE_CODE_HOST_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT',
-  'SSH_CONNECTION'])
+  'WEZTERM_PANE', 'ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_SESSION_ID', 'CLAUDE_CODE_HOST_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT'])
 /** As the core bounds them (core/observedHook.ts MAX_HINTS, MAX_HINT_VALUE), and plain ASCII, so the file has a size. */
 const HINTS_MAX = 10
 const VALUE = /^[\x20-\x7e]{0,64}$/

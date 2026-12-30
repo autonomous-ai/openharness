@@ -374,7 +374,7 @@ interface Entry {
   pid: number
   /** Its latest event's host hints: none for a session the scan found, until its first. */
   hints: Readonly<Record<string, string>>
-  /** The product its latest event's hints name, for the dial's counts of the Other page: never the hint itself. None for
+  /** What its latest event's hints name for the dial's counts of the Other page (otherProduct): never the hint itself. None for
    *  a session the scan found, until its first. */
   otherApp?: DialOtherApp
   /** The process its latest event came from: none for a session the scan found, until its first. */
@@ -458,6 +458,8 @@ interface Entry {
    *  Placed at an app by them, the tick takes it off that app once one of them exits, as that one may have been its
    *  client; the dialog look reads none of them (listedPids). */
   servedClients?: readonly ServedClient[]
+  /** Whether that session has a TUI could not be told (Served.unread). */
+  servedUnread?: true
   /** The multiplexer's pane a Codex server's answer placed its TUI at (Served.pane): a daemon answered is not asked
    *  again, while each hook clears the place a rest and a tap show (ingest), so it is put back from here (askServed). */
   servedPane?: Pane
@@ -1843,7 +1845,9 @@ export class ObservedSource implements HostSource {
     if (!nested || a.nest) delete a.appPending
     // Every event's own: a session resumed elsewhere must not be typed into the terminal it left.
     entry.hints = e.hostHints
-    entry.otherApp = otherProduct(e.hostHints)
+    // Claude Code's word on how it was started, which another engine run from its shell inherits, is no word on that one.
+    const { CLAUDE_CODE_ENTRYPOINT: _entrypoint, ...others } = e.hostHints
+    entry.otherApp = otherProduct(e.engine === 'claude' ? e.hostHints : others)
     entry.caller = e.callerPid
     this.learnPtyOwner(entry, e.callerPid)
     return nested
@@ -1930,9 +1934,10 @@ export class ObservedSource implements HostSource {
   /** A Codex server's session at its client: that TUI's app, tab and process, or that app alone for several TUIs there,
    *  or, for a TUI in tmux or herdr, the app holding the multiplexer's client, nested at its pane, or no app's page when
    *  none is known. */
-  private placeServed(entry: Entry, { client, clients, nest, pane }: Served): void {
+  private placeServed(entry: Entry, { client, clients, nest, pane, unread }: Served): void {
     entry.outer = client
     entry.servedClients = clients
+    entry.servedUnread = unread
     entry.tty = client?.tty
     entry.agent.app = client?.app ?? UNKNOWN_APP
     if (nest) entry.agent.nest = nest
@@ -1954,7 +1959,9 @@ export class ObservedSource implements HostSource {
    */
   private keepPlace(entry: Entry): void {
     if (entry.generation === undefined || entry.caller !== entry.pid) return
-    this.deps.kept?.keep(entry.agent.engine, entry.pid, entry.generation, entry.hints)
+    // For the counts alone: kept, a row of it would place nothing.
+    const { SSH_CONNECTION: _ssh, ...hints } = entry.hints
+    this.deps.kept?.keep(entry.agent.engine, entry.pid, entry.generation, hints)
   }
 
   /** The panes the hints kept of its very process name, in the adapters' order, each held to its form as a hook's is. */
@@ -2075,22 +2082,23 @@ export class ObservedSource implements HostSource {
 
   /** What is behind the Other page it is on: a product or how it was started, from its latest hook's hints (otherProduct);
    *  the product its caller's parents name when the hints name none; else whether it has a terminal (learnTerminal). None
-   *  on a host's page. Read at each call, as a walk of its parents or its outer place can move it off that page after the
-   *  hook. A Codex its daemon runs has no hints of its own (askServed): with its TUI found, in an app with no page, it is
-   *  unknown. */
+   *  while its app is known. Read at each call, as a walk of its parents or its outer place can name its app after the
+   *  hook. A Codex its daemon runs has no hints of its own (askServed): with its TUI found but no app for it, or a read of
+   *  its TUIs failed, it is unknown. So is an editor's tab until its parents were read, which may name VS Code itself. */
   otherApp(agentId: string): DialOtherApp | undefined {
     const e = this.entries.get(agentId)
     if (e?.agent.app !== UNKNOWN_APP) return undefined
-    if (e.served?.is) return e.servedClients?.length ? 'unknown' : 'codex_no_client'
+    if (e.served?.is) return e.servedClients?.length || e.servedUnread ? 'unknown' : 'codex_no_client'
     if (e.otherApp !== 'unknown' && e.otherApp !== 'ssh' && e.otherApp !== 'vscode_fork') return e.otherApp
     const product = e.appPid === e.caller ? e.callerOther : undefined
     if (product && product !== 'unknown') return product
+    if (e.otherApp === 'vscode_fork' && (e.appWalking || product)) return 'unknown'
     return e.otherApp === 'unknown' && e.terminalPid === e.caller ? e.terminal ?? 'unknown' : e.otherApp
   }
 
   /** Whether a caller nothing names (otherApp) has a terminal, for the dial's counts: read once a process, in the
    *  background, and only as a count asks where the agent is (placing), once every other lookup landed. Its parents
-   *  unread, it stays unknown: one of them may name its app. */
+   *  or the app of one unread, it stays unknown: that may be its app. */
   private learnTerminal(entry: Entry): void {
     const pid = entry.caller
     if (!this.deps.terminal || entry.lookups || pid === undefined || entry.terminalPid === pid || !this.live(entry)
