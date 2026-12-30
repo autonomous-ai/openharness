@@ -1013,7 +1013,16 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         if (line.pro !== talk.pro?.pro) talk.trace({ kind: 'touch', title: line.pro ? 'A Pro is there' : 'No Pro is there', ...(line.quiet && { code: ['it is set quiet'] }) })
         else if (line.quiet !== talk.pro?.quiet) talk.trace({ kind: 'touch', title: line.quiet ? 'Set the Pro quiet' : 'Took quiet off' })
         if (line.pro && !talk.pro?.pro) talk.proAt = talk.now()
-        if (talk.pro?.quiet && !line.quiet) talk.hushed = undefined
+        // Opened again, here or at another computer: the time their wish for quiet set as "not now" is over with it, here and for what
+        // Chief had asked as they wished it (that line comes to every computer).
+        if (talk.pro?.quiet && !line.quiet) {
+          talk.hushed = undefined
+          const hush = talk.begun.until, at = talk.now()
+          if (hush > at) {
+            talk.begun.until = 0
+            for (const [id, one] of talk.begun.raised) if (one.isTheirs && one.due === hush) talk.begun.raised.set(id, { ...one, due: at })
+          }
+        }
         talk.pro = { pro: line.pro, quiet: line.quiet }
         if (!line.pro || line.quiet) {
           // A tap or a yes after quiet cannot confirm what was read back before it.
