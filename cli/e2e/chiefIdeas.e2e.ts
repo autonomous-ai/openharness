@@ -155,7 +155,8 @@ describe.skipIf(!REAL_CLAUDE)('The third mind', () => {
     world.later(16 * 60_000)
     await sleep(4_000)
     await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 60_000, 50)
-    expect(await asks()).toBe("Nothing good enough yet. Let me think, I'll come to you when I have one.")
+    // Or it had begun by itself, that quarter of an hour being over, and has one.
+    expect(await asks()).toMatch(/^(?:Nothing good enough yet\. Let me think, I'll come to you when I have one\.$|I had an idea\. )/)
     world.pro.hangUp()
     await until('one to be there', () => world.decisions().find((d) => d.kind === 'idea') ?? null, 90_000, 100)
     await sleep(5_000)

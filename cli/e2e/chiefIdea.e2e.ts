@@ -104,9 +104,11 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
     expect(world.pro.rows.map(({ topic }) => topic)).toEqual(['Green label', 'Tea'])
     expect(await begins()).toMatch(/green label/i)
     expect(await says('Yes.')).toContain('Print it?')
-    const heard = await says('Yes.')
+    const from = world.pro.heard.length
+    await says('Yes.')
     expect(await world.given(timer, 'print it')).toContain('That is my answer to')
-    expect(heard).toMatch(/And I had an idea\. Nobody hears when the tea is done\./)
+    await until('what comes after it', () => world.pro.heard.slice(from).some(({ text }) => /And I had an idea\. Nobody hears when the tea is done\./.test(text)) || null, 20_000, 50)
+    await until('it to listen', () => world.pro.isListening || null, 15_000, 20)
     expect(await says('Give it to docs.')).toMatch(/docs/)
     expect(await world.given(docs, 'tea is done')).toMatch(/^Say when the tea is done\./)
     expect(world.allGiven(timer).join('\n')).not.toContain('Say when the tea is done.')
