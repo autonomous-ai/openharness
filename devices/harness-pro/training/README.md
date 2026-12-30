@@ -56,6 +56,9 @@ Whose Chief has not asked for thirty days is forgotten, and who has no model 14 
 What goes between Chief and here goes through Harness's server. Where that changes it is released first, then these files on every GPU
 server (`systemctl restart chief-decide`), then the computers: each may then send what the next one takes.
 
+A card that learns has twenty hours a day for people's nights, and each person counts with the minutes of their last one, half an hour until
+they had one: that is the room a server says it has. One more card, or one more server, is all there is to do for more people.
+
 ## What the model is asked
 
 Kind, day and hour, question, options, what the agent itself proposes, facts and what Chief said, as they stood before the

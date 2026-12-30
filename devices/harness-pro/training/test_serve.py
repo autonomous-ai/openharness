@@ -9,6 +9,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -110,6 +111,13 @@ class Serving(unittest.TestCase):
                 return state
             time.sleep(0.005)
         self.fail("it never ended")
+
+    def until(self, is_so):
+        for _ in range(1000):
+            if is_so():
+                return
+            time.sleep(0.005)
+        self.fail("never so")
 
 
 class Asked(Serving):
@@ -552,7 +560,7 @@ class Asked(Serving):
 
     def test_there_is_room_for_so_many_people_and_as_the_disk_has_it(self):
         people, disk = self.desk.people, mock.Mock(free=serve.FREE + 3 * serve.EACH)
-        with mock.patch.object(serve, "MOST_PEOPLE", 2), mock.patch.object(serve.shutil, "disk_usage", lambda _: disk):
+        with mock.patch.object(serve, "A_DAY", 2 * serve.A_NIGHT), mock.patch.object(serve.shutil, "disk_usage", lambda _: disk):
             self.assertEqual(people.room(), 2)
             self.assertEqual(self.teach(KIM)[0], 202)
             self.assertEqual(people.room(), 1)
@@ -563,6 +571,56 @@ class Asked(Serving):
             disk.free = serve.FREE + 9 * serve.EACH
             self.assertEqual(serve.People(self.people, 3).room(), 5)
             self.learned(KIM)
+
+    def test_there_is_room_for_as_many_as_a_card_has_time_for(self):
+        """By how long their nights take, and not by heads: a hundred people of 28 minutes each are 47 hours a day."""
+        def folders(minutes):
+            for number, last in enumerate(minutes):
+                folder = self.people / f"{number:032x}"
+                folder.mkdir()
+                (folder / "runs.jsonl").write_text("".join(json.dumps(run) + "\n" for run in last))
+        room = lambda cards=1: serve.People(self.people, cards).room()
+        disk = mock.Mock(free=10**15)
+        with mock.patch.object(serve.shutil, "disk_usage", lambda _: disk):
+            self.assertEqual((room(), room(2)), (40, 80))
+            folders([[{"minutes": 20.0}, {"minutes": 600.0}]] * 2)
+            self.assertEqual((room(), room(2)), (0, 40))
+            shutil.rmtree(self.people), self.people.mkdir()
+            # One that had nothing to learn is over in a moment, and says nothing of how long theirs take. Nor does a line that somebody damaged.
+            folders([[{"minutes": 300.0}, {"did": "nothing new", "minutes": 0.0}], [{"did": "not enough yet", "minutes": 0.1}], [{"minutes": "long"}], []])
+            self.assertEqual(room(), 27)
+            disk.free = serve.FREE + 5 * serve.EACH
+            self.assertEqual(room(), 5)
+
+    def test_the_room_is_reckoned_anew_with_each_night_and_each_who_comes_or_goes_and_no_folder_is_read_for_it(self):
+        people, took = self.desk.people, [600.0]
+        night = self.learner.night
+
+        def long(folder, *others):
+            said = night(folder, *others)
+            lines = (folder / "runs.jsonl").read_text().splitlines()
+            (folder / "runs.jsonl").write_text("\n".join([*lines[:-1], json.dumps({**json.loads(lines[-1]), "minutes": took[0]})]) + "\n")
+            return said
+
+        self.learner.night = long
+        with mock.patch.object(serve.shutil, "disk_usage", lambda _: mock.Mock(free=10**15)):
+            self.may_end.clear()
+            self.assertEqual((self.teach(KIM)[0], people.room()), (202, 39))
+            self.may_end.set()
+            self.learned(KIM)
+            self.until(lambda: people.room() == 20)
+            took[0] = 150.0
+            self.teach(KIM), self.learned(KIM)
+            self.until(lambda: people.room() == 35)
+            with mock.patch.object(serve, "runs_of", side_effect=AssertionError("read")), mock.patch.object(people, "folders", side_effect=AssertionError("read")):
+                self.assertEqual(people.room(), 35)
+            self.ask(KIM, "forget")
+            self.assertEqual(people.room(), 40)
+            for number in range(40):
+                self.assertIsNotNone(people.welcome(f"{number:032x}"))
+            self.assertEqual((people.room(), people.welcome(LEE)), (0, None))
+            people.sweep(time.time() + serve.GONE_AFTER + 60)
+            self.assertEqual(people.room(), 40)
 
     def test_who_is_gone_is_forgotten_with_all_that_was_here(self):
         self.person(KIM), self.person(LEE)

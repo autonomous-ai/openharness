@@ -68,8 +68,9 @@ IN_ONE, IN_ALL = 12_000, 60_000
 MOST_LINES = 100_000
 # Chief gives a question up after 5 seconds: what waited so long for the card is read for nobody.
 CARD_WAIT = 5
-# One card has time for so many people's nights.
-MOST_PEOPLE = 100
+# In minutes: a card learns for twenty hours a day, and the rest is for what goes wrong. Everybody counts with their last night, one person's 2,460 calls with
+# 28, and with so many until they had one. By heads, a hundred to a card, that was up to 47 hours a day (2026-12-30).
+A_DAY, A_NIGHT = 1200, 30
 # An adapter is 160 MB on the disk, and while its next one is made it is there twice. So much of the disk stays free.
 EACH, FREE = 500_000_000, 5_000_000_000
 # As much of the card: those asked for last stay on it.
@@ -150,6 +151,10 @@ class People:
 
     def __init__(self, folder, learning=1):
         self.folder, self.learning = folder, learning
+        # What each one's nights take. Asked for with every request for work, so no folder is read for it.
+        self.takes = {}
+        for one in self.folders():
+            self.count(one.name)
 
     def folders(self):
         return [folder for folder in sorted(self.folder.iterdir()) if folder.is_dir() and PERSON.fullmatch(folder.name)] if self.folder.exists() else []
@@ -162,15 +167,28 @@ class People:
         (folder / "seen").touch()
         return folder
 
+    def count(self, person):
+        """Anew after each night of theirs, and as they come or go."""
+        if not (self.folder / person).is_dir():
+            self.takes.pop(person, None)
+            return
+        with contextlib.suppress(OSError):
+            runs = [run.get("minutes") for run in runs_of(self.folder / person)]
+            # One that had nothing to learn was over at once, and the next is as long as those before.
+            self.takes[person] = next((minutes for minutes in reversed(runs) if isinstance(minutes, (int, float)) and minutes >= 1), A_NIGHT)
+            return
+        self.takes[person] = A_NIGHT
+
     def room(self):
         """For how many more: Harness's server sends new people to whichever has the most."""
-        return max(0, min(MOST_PEOPLE * self.learning - len(self.folders()), (shutil.disk_usage(self.folder).free - FREE) // EACH))
+        return max(0, min(int(A_DAY * self.learning - sum(self.takes.values())) // A_NIGHT, (shutil.disk_usage(self.folder).free - FREE) // EACH))
 
     def welcome(self, person):
         """Theirs, made where there is none. None where there is no room."""
         if not (folder := self.of(person)) and self.room():
             (self.folder / person).mkdir(mode=0o700)
             folder = self.of(person)
+            self.count(person)
         return folder
 
     def forget(self, person, but=None):
@@ -183,6 +201,7 @@ class People:
                 folder.mkdir(mode=0o700, exist_ok=True)
                 (gone / but).replace(folder / but)
                 (folder / "seen").touch()
+            self.count(person)
             shutil.rmtree(gone, ignore_errors=True)
 
     def sweep(self, now):
@@ -313,6 +332,7 @@ class Learner:
                 # One whose folder cannot be written. All others learn on.
                 print(f"{folder.name}: nothing learned, {type(error).__name__}", flush=True)
                 stuck = {folder.name}
+            self.people.count(folder.name)
             with self.due:
                 self.at_it.discard(folder.name)
                 self.stuck |= stuck

@@ -159,7 +159,8 @@ answers, and each of the others learns for one person at a time: first who never
 1. On it, as root, `training/setup.sh`, then `training/service.sh gpu-2`. That makes its key, has it run from now on and after each start, and prints one line.
 2. That line goes behind the others in `CHIEF_DECIDE_SERVERS`, and the backend is released. New people go to it, as it has the most room.
 
-Each card that learns is counted for 100 people. `chief_decide_room` falls to 0 on every server before anybody is refused.
+Each card that learns has twenty hours a day for nights, and each person counts with the minutes of their last one, half an hour until they had one: room for 40
+new people on a new card, and more once their nights turn out shorter. One more card, or one more server, is all there is to do for more people. `chief_decide_room` falls to 0 on every server before anybody is refused.
 
 Their decisions are gone from there as the learning ends; what stays is the adapter and numbers. Chief keeps nothing of its own about it: what the server
 says is where it stands. So it also sees whether what was learned is from before they had everything forgotten ([chief.md](chief.md#forgetting)), and has it
@@ -198,14 +199,14 @@ What passes the Harness server, the calls and the questions, is in its memory an
 
 ## Design (docs/feature-design-rules.md)
 
-1. **Growth.** The table above. A GPU server takes nobody new without 0.5 GB free for them beside 5 GB, and has 100 people at most for each card that learns.
+1. **Growth.** The table above. A GPU server takes nobody new without 0.5 GB free for them beside 5 GB, and no more people than its learning cards have time for, twenty hours a day each.
 2. **Concurrency.** Each card learns for one person at a time, and a second `PUT` meanwhile is learned next. Work is told again until it is answered (after 0.4 s,
    then twice as long each time, while no request waits; 3 s after one took it), under one id, and a server does each id once. Once whoever asked is answered or
    gone it is told no more. Two computers that send first calls at once may land on two servers: the later one stands, and the other forgets them after 30 days.
 3. **Read cost.** A pick is one request: some 3 KB up packed, 1 KB down, 0.3 s. The state is under 1 KB, asked at a start, each night, and every ten minutes while it
    learns. The calls go once a night, and by day each time there are half as many more: 110 KB packed for 1.8 MB of one person's file, 906 KB for 5 MB. Each person's
    night begins at a minute of its own between three and four.
-4. **Scale.** 2,439 calls take one card 28 minutes, so it learns some 50 such nights a day, and most people have fewer. A night has two hours and a minute more for every 40 calls, 12 hours for 25,000. At ten times the people there are
+4. **Scale.** 2,439 calls take one card 28 minutes, so it learns some 40 such nights in its twenty hours, and most people have fewer. A night has two hours and a minute more for every 40 calls, 12 hours for 25,000. At ten times the people there are
    ten times the cards: no two servers share anything, and none knows of another. `chief_decide_room` warns first, then `chief_decide_seconds{outcome="late"}`.
 5. **Compatibility.** No release has any of it. A computer that is older asks nothing. A backend that is older answers 404, and the pick by past calls stands.
    The new field is optional, and `UserService.toPublic` leaves it out.
