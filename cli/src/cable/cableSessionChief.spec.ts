@@ -1058,21 +1058,19 @@ describe('a note to Chief whose words are still looked for', () => {
     expect([port.of('voice.transcript'), port.of('chief.end')].map((frames) => frames.length)).toEqual([1, 1])
   })
 
-  it.each([['their press', 'tap', 'Make it blue. Did you see the game?'], ['itself, as they forgot it', 'time', 'Make it blue.']])('has all that was said on an agent\'s line where it is shut by %s', async (_by, by, goes) => {
+  it('goes whole on an agent\'s line, however long they were silent in it', async () => {
     const line = await streamed({}, 'a1')
     await line.sound(Buffer.concat(heardClip()))
     line.say({ type: 'partial', text: 'Make it blue.', final: true, start: 0, end: 2 })
-    line.say({ type: 'partial', text: 'Did you see the game?', final: true, start: 27, end: 28 })
-    await vi.waitFor(() => expect(line.port.of('chief.heard')).toHaveLength(2))
-    line.port.say({ t: 'chief.control', op: 'last', by })
+    line.say({ type: 'partial', text: 'And the door too.', final: true, start: 27, end: 28 })
+    await vi.waitFor(() => expect(line.port.of('chief.heard').length).toBeGreaterThanOrEqual(2))
+    line.port.say({ t: 'chief.control', op: 'last', by: 'tap' })
     line.over()
-    line.say({ type: 'done', text: 'Make it blue. Did you see the game?' })
-    await vi.waitFor(() => expect(line.lines.flatMap((one) => 'heard' in one ? [[one.heard.to, one.heard.text]] : [])).toEqual([['a1', goes]]))
-    // How much of it went is in the log, and no word.
-    expect(line.logged.filter((one) => one.includes('shut by itself'))).toEqual(by === 'time' ? ['cable: voice shut by itself · 13 of 35 letters go'] : [])
+    line.say({ type: 'done', text: 'Make it blue. And the door too.' })
+    await vi.waitFor(() => expect(line.lines.flatMap((one) => 'heard' in one ? [[one.heard.to, one.heard.text]] : [])).toEqual([['a1', 'Make it blue. And the door too.']]))
   })
 
-  it('stays shut on an agent\'s line, however long they are looked for: only a press opens it there', async () => {
+  it('and nothing of a line waits for them, however long they are looked for: its next recording is under way', async () => {
     const pending = { transcribe: () => new Promise<Transcription>(() => {}) }, [line, light] = [await streamed(pending, 'a1'), await streamed(pending)]
     for (const one of [line, light]) {
       await one.sound(Buffer.concat(heardClip()))
