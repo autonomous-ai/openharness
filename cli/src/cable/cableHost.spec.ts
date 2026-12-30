@@ -1357,7 +1357,7 @@ describe('the dial with no window: this computer\'s agents', () => {
   it('a tap opens an agent of any app, a question screen only a Harness one, and an agent no list holds is told', async () => {
     const told: string[] = []
     const host = new DaemonCableHost(wiring({ sessions, opened: (_machine, id) => told.push(`opened ${id}`),
-      tapped: (id) => told.push(`tapped ${id}`), tappedUnlisted: (id) => told.push(`unlisted ${id}`) }), fleetOf([]))
+      tapped: (id) => told.push(`tapped ${id}`), tappedUnlisted: (id) => told.push(`unlisted ${id}`) > 0 }), fleetOf([]))
     host.setRegistry(new HostRegistry([host.harness, { ...observed([observedAgent({ id: 'o1', host: 'orca' })]),
       focus: async (agent) => { told.push(`focus ${agent.id}`); return true } }]))
     onTab(host, ['h1'])
@@ -1373,7 +1373,7 @@ describe('the dial with no window: this computer\'s agents', () => {
   it('a tap\'s row reaches both tells, and a question screen\'s open tells neither', async () => {
     const told: unknown[][] = []
     const host = new DaemonCableHost(wiring({ sessions, opened: vi.fn(), tapped: (...tap) => told.push(['tapped', ...tap]),
-      tappedUnlisted: (...tap) => told.push(['unlisted', ...tap]) }), fleetOf([]))
+      tappedUnlisted: (id, row) => told.push(['unlisted', id, row]) > 0 }), fleetOf([]))
     host.setRegistry(new HostRegistry([host.harness, { ...observed([observedAgent({ id: 'o1' })]), focus: async () => true }]))
     onTab(host, ['h1'])
     await host.listAgentSnapshot()
@@ -1444,7 +1444,7 @@ describe('the dial with no window: this computer\'s agents', () => {
     await host.openAgent('k1', 'question', 's1a2b3c4d')
     await host.openAgent('k1')
     expect(focus).not.toHaveBeenCalled()
-    expect(tappedUnlisted.mock.calls).toEqual([['k1', undefined]])
+    expect(tappedUnlisted.mock.calls).toEqual([['k1', undefined, undefined]])
     expect(w.log).toHaveBeenCalledWith('cable: ignored open for unknown agent k1')
   })
 
@@ -1453,7 +1453,7 @@ describe('the dial with no window: this computer\'s agents', () => {
   it('a tap on an agent whose stop a shell keeps opens that shell, told as its tap', async () => {
     const told: string[] = []
     const w = wiring({ sessions, opened: (_machine, id) => told.push(`opened ${id}`), tapped: (id) => told.push(`tapped ${id}`),
-      tappedUnlisted: (id) => told.push(`unlisted ${id}`), tapOpens: (id) => id === 'gone' ? 'h1' : undefined })
+      tappedUnlisted: (id) => told.push(`unlisted ${id}`) > 0, tapOpens: (id) => id === 'gone' ? 'h1' : undefined })
     const host = new DaemonCableHost(w, fleetOf([]))
     host.setRegistry(new HostRegistry([host.harness]))
     onTab(host, ['h1'])
@@ -1470,7 +1470,7 @@ describe('the dial with no window: this computer\'s agents', () => {
     const elsewhere = vi.fn((id: string, _row?: string) => id === 'n1' ? 'Studio' : undefined)
     const openEnded = vi.fn()
     const w = wiring({ sessions, opened: (_machine, id) => told.push(`opened ${id}`), tapped: (id) => told.push(`tapped ${id}`),
-      tappedUnlisted: (id) => told.push(`unlisted ${id}`), elsewhere, openEnded })
+      tappedUnlisted: (id) => told.push(`unlisted ${id}`) > 0, elsewhere, openEnded })
     const host = new DaemonCableHost(w, fleetOf([]))
     host.setRegistry(new HostRegistry([host.harness]))
     const ON = { ok: false, line: { kind: 'on_machine', name: 'Studio' } }
@@ -1754,6 +1754,19 @@ describe('the dial with no window: this computer\'s agents', () => {
       const { host } = await setup({ openEnded })
       await host.openAgent('ghost')
       expect(openEnded.mock.calls).toEqual([['ghost', { outcome: 'failed', code: 'unknown_agent' }]])
+    })
+
+    // #6459: what the notice desk knows as its own card is no failed open. The dial that named the card is told where to go.
+    it('a tap on a card of a caller no list holds is no failed open, and a dial that named the card is told so', async () => {
+      const openEnded = vi.fn()
+      const tappedUnlisted = vi.fn((_id: string, _row?: string, _clears?: boolean) => true)
+      const { host } = await setup({ openEnded, tappedUnlisted })
+      const line = { ok: false, line: { kind: 'open_in_its_app' } }
+      expect(await host.openAgent('ghost', undefined, '0a1b2c3d', false, true)).toEqual(line)
+      expect(await host.openAgent('ghost', undefined, '0a1b2c3d')).toEqual(line)
+      expect(await host.openAgent('ghost')).toBeUndefined()
+      expect(tappedUnlisted.mock.calls).toEqual([['ghost', '0a1b2c3d', true], ['ghost', '0a1b2c3d', undefined], ['ghost', undefined, undefined]])
+      expect(openEnded).not.toHaveBeenCalled()
     })
 
     it('a tap reports its open: the window Desktop started takes it', async () => {

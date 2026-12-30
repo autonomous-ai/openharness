@@ -1,10 +1,10 @@
 /**
  * A disk that doesn't answer, as a network volume whose computer is off: whoever asks for [path], or for anything below
- * it, by whatever link, waits until [answers], whose promise ends once each has its answer. [asks]: which of its questions do. `most`: how many waited at once, each on
- * a file thread of the process. And [held]: what the system refuses, each with its error, as Windows does for what another
- * process has open: a `rename`, `unlink` or `rmdir` and its path, as `rmdir /a/1`. A folder a walk moved aside
- * (accounts/folderRemoval.ts) is held by the path it had. And [unnumbered]: the path whose disk gives no file numbers, as some
- * Windows drives. In a spec:
+ * it, by whatever link, waits until [answers], whose promise ends once each has its answer, and what is asked after it.
+ * [asks]: which of its questions do. `most`: how many waited at once, each on a file thread of the process. And [held]:
+ * what the system refuses, each with its error, as Windows does for what another process has open: a `rename`, `unlink` or
+ * `rmdir` and its path, as `rmdir /a/1`. A folder a walk moved aside (accounts/folderRemoval.ts) is held by the path it had.
+ * And [unnumbered]: the path whose disk gives no file numbers, as some Windows drives. In a spec:
  * `vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))`.
  * So nothing that asks for a file with that module is imported here.
  */
@@ -29,7 +29,11 @@ const refuse = (name: string, path: string): void => {
 export async function answers(): Promise<void> {
   Object.assign(silentDisk, { path: '', asks: ASKS, asked: [], most: 0, held: {}, unnumbered: '' })
   for (const go of silentDisk.waiting.splice(0)) go()
-  while (under.size) await Promise.allSettled(under)
+  // Who asks one thing after another has asked the next by the loop's next turn.
+  do {
+    await Promise.allSettled(under)
+    await new Promise((go) => { setImmediate(go) })
+  } while (under.size)
 }
 
 export function withSilentDisk(actual: typeof FsPromises): typeof FsPromises {

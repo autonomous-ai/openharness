@@ -48,6 +48,11 @@ export function paneAgent(agents: Pick<CoreApi['agents'], 'byAgent'>, agentId: s
   return agent?.active && agent.runtimes.length > 0 ? agent : undefined
 }
 
+/** What became of the words, for the dial's counts (dialUsage.ts), to the end the core tells: `typed` into the pane, which more
+ *  follows, then once `started` (their turn), `queued` (into a running turn, its follow-up), `refused` (never sent: untyped, or
+ *  typed and their Enter withheld) or `unknown` (nobody can tell). */
+export type WordsFate = 'typed' | 'started' | 'queued' | 'refused' | 'unknown'
+
 /** What a press became, as its log line says it. */
 type End = 'reached' | 'queued' | 'refused' | 'unknown'
 
@@ -110,6 +115,9 @@ function refusedLine(name: string, reason?: string): ToastLine | undefined {
 export class PaneDelivery {
   /** Each press not yet answered, by its delivery id. */
   private readonly presses = new Map<string, Press>()
+  /** Each press's words still followed for the counts, by delivery id, oldest first: past the press's own answer, which
+   *  `delivered` gives. */
+  private readonly followed = new Map<string, { fate: (fate: WordsFate) => void; cancel: () => void }>()
   private readonly unhear: () => void
   /** Ends `settle`'s wait, told as the last press is answered. */
   private settled: (() => void) | undefined
@@ -124,11 +132,11 @@ export class PaneDelivery {
   }
 
   /** [text] into Harness agent [agentId], answered as the dial says it: reached, queued, refused or no answer. [name] is
-   *  the agent's, for the sentences. Each press is a delivery of its own, under a new id. */
-  send(agentId: string, text: string, name: string): Promise<SendOutcome> {
+   *  the agent's, for the sentences. Each press is a delivery of its own, under a new id. [fate]: the counts'. */
+  send(agentId: string, text: string, name: string, fate?: (fate: WordsFate) => void): Promise<SendOutcome> {
     return new Promise((resolve, reject) => {
       try {
-        this.press(agentId, text, false, (end, reason) => resolve(outcome(end, name, reason)))
+        this.press(agentId, text, false, (end, reason) => resolve(outcome(end, name, reason)), fate)
       } catch (error) {
         reject(error)
       }
@@ -137,32 +145,53 @@ export class PaneDelivery {
 
   /** Plain words to a Harness agent with no card on the dials (#5497): answered ok at once, as `turns.send` answered them,
    *  so the reply is no slower, and [tell] the device later only when the core refused them: words it does not know the
-   *  end of may be in the pane already, and a "Not sent" there would have them said again. [name] is the agent's. */
-  sendTold(agentId: string, text: string, name: string, tell: DeviceTell | undefined): SendOutcome {
+   *  end of may be in the pane already, and a "Not sent" there would have them said again. [name] is the agent's.
+   *  [fate]: the counts'. */
+  sendTold(agentId: string, text: string, name: string, tell: DeviceTell | undefined, fate?: (fate: WordsFate) => void): SendOutcome {
     const oldest = [...this.presses].find(([, press]) => press.told)
     if (oldest && [...this.presses.values()].filter((press) => press.told).length >= PANE_TOLD_MAX) this.end(...oldest, 'unknown')
     this.press(agentId, text, true, (end, reason) => {
       const line = end === 'refused' ? refusedLine(name, reason) : undefined
       if (line) tell?.say(line)
-    })
+    }, fate)
     return { ok: true }
   }
 
   /** One delivery of [text] under a new id, [answer] told once what became of it. A deliver that throws is the caller's. */
-  private press(agentId: string, text: string, told: boolean, answer: Press['answer']): void {
+  private press(agentId: string, text: string, told: boolean, answer: Press['answer'], fate?: (fate: WordsFate) => void): void {
     // `dial:`, never `team:` or `program:`: the core treats those as Agent Messages' and acknowledged input's.
     const id = `dial:${this.deps.uuid()}`
     const press: Press = { answer, told, timers: [] }
     press.timers = [this.deps.after(told ? PANE_TOLD_MS : PANE_WAIT_MS, () => this.end(id, press, 'unknown'))]
     // Known before it is delivered: a core in this process may say what became of it before `deliver` returns.
     this.presses.set(id, press)
+    if (fate) this.follow(id, fate)
     try {
       this.deps.turns.deliver(agentId, text, id)
     } catch (error) {
       // It may have reached the core: the caller's, as any send that throws, with nothing left waiting here.
       this.forget(id, press)
+      this.unfollow(id)
       throw error
     }
+  }
+
+  /** At most PANE_TOLD_MAX, each for PANE_TOLD_MS: one the core never answers, as one a core that went held, ends unknown. */
+  private follow(id: string, fate: (fate: WordsFate) => void): void {
+    this.followed.set(id, { fate, cancel: this.deps.after(PANE_TOLD_MS, () => this.fated(id, 'unknown')) })
+    if (this.followed.size > PANE_TOLD_MAX) this.fated(this.followed.keys().next().value!, 'unknown')
+  }
+
+  private unfollow(id: string): void {
+    this.followed.get(id)?.cancel()
+    this.followed.delete(id)
+  }
+
+  /** Tells the counts [said] of those words; any but `typed` is the last of them. */
+  private fated(id: string, said: WordsFate): void {
+    const words = this.followed.get(id)
+    if (said !== 'typed') this.unfollow(id)
+    words?.fate(said)
   }
 
   /** The devices stop, on `harness stop` beside the core, which says what became of each press before it goes (#6058): over
@@ -186,13 +215,17 @@ export class PaneDelivery {
     if (!up) this.settled?.()
   }
 
-  /** The devices stop: nothing more is heard, and each press waiting is answered that its agent did not answer. */
+  /** The devices stop: nothing more is heard, and each press waiting is answered that its agent did not answer. The counts
+   *  are told nothing: they stop too, and words unanswered by then count as nothing. */
   stop(): void {
     this.unhear()
+    for (const id of [...this.followed.keys()]) this.unfollow(id)
     for (const [id, press] of this.presses) this.end(id, press, 'unknown')
   }
 
   private heard(event: TurnDelivery): void {
+    if (event.state !== 'queued') this.fated(event.deliveryId, event.state === 'delivered' ? 'typed' : event.state === 'rejected' ? 'refused'
+      : event.state === 'unknown' && event.reason === TYPED_MID_TURN ? 'queued' : event.state)
     const press = this.presses.get(event.deliveryId)
     if (!press) return
     if (event.state === 'queued') {
