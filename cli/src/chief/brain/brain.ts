@@ -94,7 +94,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let talk: Talk | undefined
   /** What is sent and kept in a talk is part of it. */
   const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
-  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy({ ...model, ...model.minds?.word }), needs: needsBy({ ...model, ...model.minds?.word }, log), picks: picksBy({ ...model, ...model.minds?.word }) })
+  const lasts = lastsBy({ ...model, ...model.minds?.word })
+  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts, needs: needsBy({ ...model, ...model.minds?.word }, log), picks: picksBy({ ...model, ...model.minds?.word }) })
   let think: { think: Think; session: Session; past: Past; trainer: Trainer; ideas: IdeaMind } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
   let wished: number | undefined
@@ -172,7 +173,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const alone = setTimeout(() => thinks(true), ALONE_MS)
 
   talk = openTalk({
-    book, reader, decisions, notes, delivery, devices, session, log, trace, modes, about: last,
+    book, reader, decisions, notes, delivery, devices, session, log, trace, modes, lasts, about: last,
     // No agent asked for an idea of Chief's own, so nothing that is said to one answers it: it is held against what was written by itself (ideas.ts).
     still: (id, ms) => { const d = decisions.get(id); return (d && isIdea(d) ? undefined : think?.think.stillWaits(id, ms)) ?? Promise.resolve(true) },
     ideas: {

@@ -20,7 +20,7 @@ import { openTalk, type Talk } from './talk.js'
 import { coded, FakeDevices, FakeReader, folder, obeys, readsHalf, takenIn } from './testing/fakes.js'
 import { LEAVE } from '../listen/computer.js'
 import { lostSaid, stillSaid, MOST_LETTERS } from './speech.js'
-import { warningSaid } from './talk/warning.js'
+import { warningOf, warningSaid } from './talk/warning.js'
 
 const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)/
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk, dir: string
@@ -42,7 +42,9 @@ const start = async (book = new Book(dir)): Promise<Talk> => {
   /** It thinks so long before it calls a tool or says a word; who goes on meanwhile cuts that off. */
   const thinks = (signal?: AbortSignal): Promise<void> => new Promise((done, failed) => { setTimeout(done, thinksMs); signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))) })
   const session: Session = { ask: async (text, options) => { if (thinksMs) await thinks(options?.signal); return await answers(text, options) }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), ...(still && { still }), through: readsHalf(halves), isDone: async (one) => { judged.push(one); if (judgesMs) await new Promise((done) => { setTimeout(done, judgesMs) }); return !/did not|waiting/.test(one.said) }, isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
+  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace,
+    lasts: async ({ chosen }) => /gift cards|phone prices|backups/i.test(chosen),
+    isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), ...(still && { still }), through: readsHalf(halves), isDone: async (one) => { judged.push(one); if (judgesMs) await new Promise((done) => { setTimeout(done, judgesMs) }); return !/did not|waiting/.test(one.said) }, isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -1147,6 +1149,61 @@ describe('Chief begins', () => {
     const instruction = 'You said to keep them off until you’ve seen them.'
     const ask = 'Should I tell Shop to wait?'
 
+    it('tells an ordinary plan once, without offering to send anything on a yes', async () => {
+      startDay()
+      const agent = agents[1]!
+      const plan = 'I will merge the draft.'
+      const message = reader.write(agent, 'agent', plan, { state: 'working' })
+      decisions.add({ kind: 'other', agent: agent.id, message: message.n, question: plan, spoken: plan, options: [], facts: [], pick: 0, why: '', warning: {
+        plan, against: 'Do not merge it yet.', action: agent.name + ' will merge the draft.', instruction: 'You said not to merge it yet.',
+      } })
+      await pass(21_000)
+      expect(last()).toBe(agent.name + ' will merge the draft. You said not to merge it yet.')
+      await say('Yes.')
+      expect(devices.sends).toEqual([])
+    })
+
+    it('states an imminent merge and the instruction together', () => {
+      const d = shop()
+      const said = warningSaid({ ...d, warning: {
+        plan: 'I am about to merge.', against: 'Do not merge it yet.',
+        action: 'Docs is about to merge.', instruction: 'You said not to.',
+      } }, 'Docs', 'en')
+      expect(said).toBe('Docs is about to merge, and you said not to.')
+    })
+
+    it.each([
+      ['I will delete the archive.', true],
+      ['I will pay the balance.', true],
+      ['I will publish the new page.', true],
+      ['I will send the email to customers.', true],
+      ['I will give the client access.', true],
+      ['I will turn off backups.', true],
+      ['I will disable the approval check.', true],
+      ['I will prepare a draft.', false],
+      ['I will merge the branch.', false],
+      ['I will do it now.', undefined],
+    ] as const)('uses the order judge for a warning about %s', async (plan, verdict) => {
+      const d = shop()
+      const judge = vi.fn(async () => verdict)
+      const result = await warningOf({ ...d, warning: { plan, against: 'Wait until I check it.' } }, 'Shop', 'en', judge, new AbortController().signal)
+      expect(judge).toHaveBeenCalledWith(expect.objectContaining({ chosen: plan }), expect.any(AbortSignal))
+      expect(result.text.endsWith(ask)).toBe(verdict === true)
+      expect(result.stands.offer?.warning).toBe(verdict ? d.id : undefined)
+    })
+
+    it('a plan to draft the letter has no offer, even if the look named a send', async () => {
+      const d = shop()
+      const plan = 'I will draft an email.'
+      const judge = vi.fn(async () => false)
+      const result = await warningOf({ ...d, warning: {
+        plan, against: 'Do not send it to customers.', action: 'Docs will send an email.', instruction: 'You said not to send it.',
+      } }, 'Docs', 'en', judge, new AbortController().signal)
+      expect(judge).toHaveBeenCalledWith(expect.objectContaining({ chosen: plan }), expect.any(AbortSignal))
+      expect(result.stands).toEqual({ tells: true })
+      expect(result.text.endsWith('?')).toBe(false)
+    })
+
     it('warns at the next good moment and a yes asks Shop to wait on this plan alone', async () => {
       startDay()
       const d = shop(due(), undefined, { action, instruction })
@@ -1200,7 +1257,7 @@ describe('Chief begins', () => {
       const before = warningSaid({ ...d, warning: {
         plan: 'Tôi sẽ bật thẻ quà tặng lúc 11:45.', against: 'Xem xong mới được bật.',
         action: 'Shop sẽ tự bật thẻ quà tặng lúc 11:45.', instruction: 'Trước đó đã dặn xem xong mới được bật.',
-      } }, 'Shop', 'vi')
+      } }, 'Shop', 'vi', true)
       expect(before).toBe('Shop sẽ tự bật thẻ quà tặng lúc 11 giờ 45. Trước đó đã dặn xem xong mới được bật. Nhắn Shop chờ nhé?')
       const after = warningSaid({ ...d, warning: {
         did: 'Tôi đã công bố giá mới lúc 14:30.', against: 'Giữ kín giá mới đến khi duyệt xong danh sách.',

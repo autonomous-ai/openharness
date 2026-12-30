@@ -12,7 +12,7 @@ export type Doubt = 'unknown' | 'misheard' | 'not asked' | 'not their words' | '
 /** A line of talk.jsonl: the computer it was said at, and its number there. */
 export type TalkRow = Exchange & { on: string; n: number }
 export interface KeptSend {
-  /** `<computer>:<line>:<which>`, as `harness chief counts sends right` takes it. */
+  /** `<computer>:<line>:<which>`, as earlier marks recorded it. */
   id: string
   at: string
   agent: string
@@ -67,19 +67,3 @@ export function keptSends(rows: readonly TalkRow[], landed: ReadonlyMap<string, 
 
 /** One the person should look at and has said nothing of. */
 export const isToLookAt = (one: KeptSend): boolean => one.doubts.length > 0 && one.right === undefined
-
-/** What a terminal may obey: controls, and the marks that turn the order of letters. */
-const OBEYED = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu
-const escaped = (text: string): string => text.replace(OBEYED, (one) => `\\u${one.charCodeAt(0).toString(16).padStart(4, '0')}`)
-/** Quoted, and nothing in it moves a cursor or turns what follows. */
-const quoted = (text: string): string => `"${escaped(text.replace(/["\\]/g, (one) => `\\${one}`))}"`
-
-/** For them alone, on their own computer: their words and the agent's, quoted and escaped. */
-export function sendsSaid(all: readonly KeptSend[]): string[] {
-  return all.flatMap((one) => [
-    `${escaped(one.id)}  ${new Date(one.at).toLocaleString()}  to ${escaped(one.agent)}  ${one.came}${one.doubts.length ? `  look at: ${one.doubts.join(', ')}` : ''}${one.right === undefined ? '' : one.right ? '  right' : '  wrong'}`,
-    `  Chief had said: ${quoted(one.before)}`,
-    `  Heard: ${quoted(one.heard)}`,
-    `  Sent: ${quoted(one.text)}`,
-  ])
-}

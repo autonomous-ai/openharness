@@ -6,7 +6,7 @@ import type { Decision, Mode } from '../../types.js'
 import { asHeard, takes } from '../../decide/advice.js'
 import { isGrave } from '../../decide/final.js'
 import { yesTo } from '../../decide/yesTo.js'
-import { asksMode, MODE_ASKED, MODE_SAID } from '../../decide/mode.js'
+import { asksMode, MODE_SAID } from '../../decide/mode.js'
 import { type Exchange, LATELY_MS, type Stands, took } from '../brief.js'
 import { asksApproval, asksChanged, callsSaid, changeOf, isChange, isForNext, lastOf, stopping, wantsNone } from '../change.js'
 import { isBreach, isIdea, isOpen } from '../check.js'
@@ -375,8 +375,6 @@ export function openByCode(talk: Talking): ByCode {
     // "Which one, auto or by hand?" "Auto.": that is what they were asked.
     return mode && asked && (optionOf(asked.options, heard) !== undefined || typeof understood({ ...asked, advice: undefined }, heard, turn.put, turn.before, turn.isBack) === 'object') ? undefined : mode
   }
-  /** Asked before anything changes. What an agent asked stands behind it, and a yes is to this. */
-  const askMode = (turn: Answering, mode: Mode): Promise<void> => talk.finish(turn, MODE_ASKED[mode][talk.tongue], { mode })
   const whoseWish: ByCode['whoseWish'] = async (turn) => {
     if (!turn.isAmong && !turn.isWhose && turn.odds === undefined) return 'theirs'
     const odds = await talk.oddsOf(turn)
@@ -384,13 +382,12 @@ export function openByCode(talk: Talking): ByCode {
   }
   /** Whoever is in the room can say "go to auto", and in Auto Chief answers agents by itself. */
   const goesTo = async (turn: Answering, mode: Mode, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<true> => {
-    const whose = mode === talk.modes.get() ? 'theirs' : await whoseWish(turn)
+    const whose = await whoseWish(turn)
     if (turn.signal.aborted) return true
     if (whose === 'theirs') return goTo(turn, mode, did)
-    if (whose === 'unknown') return did(`nobody can tell that it was they who want ${mode}: nothing changes, and they are asked`, () => askMode(turn, mode))
     talk.passesOver(turn)
     turn.spoken = true
-    return did(`somebody else in the room said ${mode}: nothing changes, and nothing is said`, () => talk.listenOn())
+    return did(`unclear who asked for ${mode}: nothing changes, and nothing is said`, () => talk.listenOn())
   }
   /** "Yes, tell Docs as well", said to what is for others. */
   const tellsAnother = (heard: string, agents: string[]): boolean => /^(?:(?:and|but|và|nhưng) )?(?:tell|ask|have|let|bảo|nhắn|nhắc|kêu|dặn) /u.test(plain(afterYes(heard))) && mentioned(talk.reader.agents(), heard).some(({ agent, score }) => score >= NAMED && !agents.includes(agent.id))
@@ -539,13 +536,6 @@ export function openByCode(talk: Talking): ByCode {
         return await byCode(turn)
       }
       return did(rest ? 'what else they said waits: it is no answer, and no order' : 'nothing else is said', () => talk.finish(turn, ''))
-    }
-    const newMode = turn.forRoom ? undefined : turn.stands.mode
-    if (newMode && isNo(heard)) return did('no other mode, then', () => talk.finish(turn, SAID.okay[talk.tongue], { asks: asked?.id }))
-    if (newMode && agrees_(heard)) {
-      if (turn.isAmong && !turn.isByName) return did('a yes with no name', () => talk.askName(turn, [], { isChiefs: true }))
-      if (isShaky(heard, turn.unsure)) return did('nobody can be sure of that yes: nothing changes, and they are asked again', () => askMode(turn, newMode))
-      return goTo(turn, newMode, did)
     }
     const mode = wantsMode(turn)
     if (mode) return mode === 'which' ? goTo(turn, mode, did) : goesTo(turn, mode, did)
