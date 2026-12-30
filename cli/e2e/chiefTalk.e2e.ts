@@ -708,23 +708,31 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(await goesOn(it, 'How many orders came in?')).toContain('Four came in this morning.')
   })
 
-  // A tap shuts the microphone for good, in the noise of an office, where nothing else would: it only opens again where Chief asks.
+  // In the noise of an office nothing but a tap ends their words: it sends them. With nothing said, or where it was for somebody else, it is the end.
   const isDeaf = async (it: ChiefWorld, ms = 6_000): Promise<void> => {
     await until('the talk to be over', () => it.pro.talk === null || null, 10_000, 20)
     const opened = it.pro.opened.length, heard = it.pro.heard.length
     await sleep(ms)
     expect([it.pro.opened.length, it.pro.heard.length, it.pro.isListening], 'deaf and still').toEqual([opened, heard, false])
   }
-  story('a tap in a loud office: what they said is answered, and the Pro is dark and deaf after it', async (it, mind) => {
+  story('a tap in a loud office: what they said is answered at once, and it listens again, until they tap with nothing said', async (it, mind) => {
     await it.agent('site')
     await it.plug()
     mind.hears.push({ when: /orders/i, answer: ['Four came in this morning.'] })
     it.pro.touch()
-    it.backend.speech = 'How many orders came in?'
-    const since = it.pro.heard.length
-    it.pro.press(true)
+    // Two turns, with the room going on behind their words: no pause would have ended them.
+    for (let turn = 0; turn < 2; turn++) {
+      await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
+      it.backend.speech = 'How many orders came in?'
+      const since = it.pro.heard.length
+      it.pro.press(true)
+      await sleep(400)
+      it.pro.touch()
+      expect((await it.pro.says(since)).text).toContain('Four came in this morning.')
+    }
+    await until('it to listen', () => it.pro.isListening || null, 5_000, 20)
+    await sleep(700)
     it.pro.touch()
-    expect((await it.pro.says(since)).text).toContain('Four came in this morning.')
     await isDeaf(it)
     // And begins again as ever.
     it.pro.touch()
