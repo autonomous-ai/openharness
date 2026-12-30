@@ -32,7 +32,7 @@ import { isWait, hasNoTime, isBusy, isNear, newsAndSaid, openingSaid, openOpenin
 import { wantsTopic } from './picking.js'
 import { holdLooks } from './reason.js'
 import { openReports, reportSaid, type Report } from './report.js'
-import { callsSomebody, forWhom, isCall, isChiefs, withoutChiefs } from './room.js'
+import { callsSomebody, forWhom, isCall, isChiefs, orderBeside, withoutChiefs } from './room.js'
 import { SessionFailed } from './session.js'
 import { takesIt } from './second.js'
 import { aloud, asksHalf, asksWhole, leaveSaid, MOST_LETTERS, questionsIn, SAID } from './speech.js'
@@ -612,12 +612,24 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return turn
   }
   const run = async (turn: Answering): Promise<void> => {
-    const { step: first, heard } = turn
+    const { step: first } = turn
+    let { heard } = turn
     turn.early ??= talk.askEarly(turn)
     try {
       // Beside the judge, and not after it: it is there before anything is to go.
       if (turn.asked && !talk.isOut() && !isQuestion(heard) && !isYesOrNo(heard) && optionOf(turn.asked.options, heard) === undefined) void turn.reading?.(turn.asked)
       if (!await isForUs(turn)) Object.assign(turn, { acting: false, maybe: false, isOurs: false, forRoom: 'somebody else in the room', mayBeCall: undefined, ...(turn.mayBeCall ? { isCall: true } : { isRooms: true }) })
+      else {
+        const own = orderBeside(turn.whole ?? heard, talk.reader.agents())
+        if (own) {
+          // Neither the tool nor its quotation of the whole turn may carry the other person's words.
+          turn.early?.drop()
+          turn.early = undefined
+          heard = turn.heard = own
+          turn.whole = turn.earlier = undefined
+          Object.assign(turn, talk.looksLike(own, turn.asked, undefined))
+        }
+      }
       if (turn.forRoom && asksSomething(turn.whole ?? heard)) askedAfter = talk.before
       // What they say after their touch is still to come.
       if (turn.forRoom && turn.isAfterTouch) isTouched = true

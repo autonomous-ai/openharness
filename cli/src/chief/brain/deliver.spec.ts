@@ -255,6 +255,28 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     expect(await delivery.tell(turn('tell dogs to stop'), { agents: ['Docs'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true, sent: [{ ok: true }] })
   })
 
+  it.each([
+    ['tell Docs to pack the rest of the boxes', 'Pack the rest of the boxes.'],
+    ['tell Docs to keep the others', 'Keep the others.'],
+    ['bảo Docs đếm số vé còn lại', 'Đếm số vé còn lại.'],
+    ['bảo Docs dọn tất cả bàn', 'Dọn tất cả bàn.'],
+  ])('the things in "%s" do not name more recipients', async (words, message) => {
+    const sent = await delivery.tell(turn(words), { agents: ['Docs'], message, words })
+    expect(sent.ok).toBe(true)
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual([docs.id])
+    const all = await delivery.tell(turn(words), { agents: ['Docs', 'Site'], message, words })
+    expect(all.ok).toBe(false)
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual([docs.id])
+  })
+
+  it('a model cannot widen one order by getting a yes to a count it invented', async () => {
+    const earlier = 'tell Docs to pack the rest of the boxes'
+    const yes = turn('Yes', { before: 'Both, pack the rest of the boxes?', earlier })
+    const sent = await delivery.tell(yes, { agents: [site.id, docs.id], words: 'Yes', message: 'Pack the rest of the boxes.', isSure: true })
+    expect(sent.ok).toBe(false)
+    expect(devices.sends).toEqual([])
+  })
+
   it('sends to the one they mean by half of its name, whatever else is a word like another\'s name', async () => {
     const desk = reader.add('Cut back desk plants on the server')
     reader.add('Tomorrow list')
