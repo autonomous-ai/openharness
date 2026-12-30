@@ -802,7 +802,7 @@ export class FakeBackend {
         else heard.push({ word, blocks: 1, part: Math.max(0, part) })
       }
     }
-    const wordsOf = (stretch: number): string => heard.length ? heard.filter((one) => one.part === stretch && one.blocks > 12).map(({ word }) => this.numbered[word]).join(' ') : said[stretch] ?? ''
+    const wordsOf = (stretch: number): string => this.numbered.length > 1 ? heard.filter((one) => one.part === stretch && one.blocks > 12).map(({ word }) => this.numbered[word]).join(' ') : said[stretch] ?? ''
     const words = (final: boolean) => later(wordMs, { type: 'partial', text: wordsOf(part), final, start: from / 1_000, end: until / 1_000 })
     later(0, { type: 'ready', model: 'e2e' }, () => { this.speechOpened++ })
     ws.on('error', () => { /* its close says so */ })
