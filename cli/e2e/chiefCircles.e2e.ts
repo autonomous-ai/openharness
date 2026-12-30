@@ -21,7 +21,8 @@ it.skipIf(!REAL_CLAUDE)('an update takes back what was brought of one that only 
     const [counter, garden] = [await world.agent('counter'), await world.agent('garden')] as const
     await world.plug()
     await world.says(counter, 'Nothing for me yet. Waiting for noon.')
-    await world.says(garden, 'The beds are dug. Roses or tulips, both would do.')
+    const asks = 'The beds are dug. Roses or tulips, both would do.'
+    await world.says(garden, asks)
     await sleep(4_000)
     await world.unplug()
     await world.daemon.stop()
@@ -51,6 +52,12 @@ it.skipIf(!REAL_CLAUDE)('an update takes back what was brought of one that only 
     const since = pro.heard.length
     pro.pick(pro.rows[0]!.id)
     expect((await pro.says(since)).text).toContain('Plant the roses?')
+    await until('it to listen', () => pro.isListening || null, 10_000, 20)
+    // Its line is from before the update and does not say in which conversation it was asked: once they are asked again, and the next yes goes.
+    const again = pro.heard.length
+    world.tell('Yes.')
+    expect((await pro.says(again)).text).toBe('The beds are dug. Plant the roses?')
+    expect(world.allGiven(garden).filter((text) => text.includes('Yes, the roses')), 'sent on the first yes').toEqual([])
     await until('it to listen', () => pro.isListening || null, 10_000, 20)
     const from = pro.heard.length
     world.tell('Yes.')

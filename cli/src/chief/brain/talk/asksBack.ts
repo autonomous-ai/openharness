@@ -23,7 +23,7 @@ import { asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSai
 import { unsaidOfIdea } from '../unsaid.js'
 import { BACK_LETTERS, heardFirst, inSay, type Talking, type Answering } from './talking.js'
 
-/** More than this nobody follows by ear: it is looked at on the computer. */
+/** More than this nobody follows by ear: they are asked for fewer words. */
 
 /** A fact that is said by itself is no longer than this. */
 const FACT_LETTERS = 80
@@ -224,7 +224,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     const words = isMore && limit !== undefined ? `${isVi ? 'Có' : 'Yes'}, ${limit}` : said_, key = isMore ? keyOf(agents, words, decision) : key_
     const whole = plain(text) === plain(turn.before) ? askWhole(turn, d) : undefined
     if (whole) return whole
-    if (text.length > MOST_WHOLE) return talk.finish(turn, SAID.look[talk.tongue], { ...(d && { asks: d.id }), heardBySession: true })
+    if (text.length > MOST_WHOLE) return talk.finish(turn, SAID.tooLong[talk.tongue], { ...(d && { asks: d.id }), heardBySession: true })
     // What Chief took for them stays as it is until then (talk/tooks.ts).
     const isTook = d?.how === 'auto', asks = isTook ? turn.asked : d ?? turn.asked
     const stands: Stands = isTook ? { took: [d.id], redo: { id: d.id, ...(option !== undefined ? { option } : { words }) } } : d && option !== undefined ? { put: { option, how: 'back', ...(to !== undefined && { to }) } } : agents.length === 1 || d ? { offer: { agent: (d && !isIdea(d) ? d.agent : undefined) ?? agents[0]!, words, ...(d && { decision: d.id }), ...(turn.isChiefs && { isChiefs: true as const }) } } : { crowd: { agents, message: words, words } }
@@ -250,7 +250,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     const limit = limitToIdea(turn.whole ?? turn.heard, talk.reader.agents().map(({ name }) => name))
     if (limit !== undefined) { await askLimited(turn, d, limit, to); return true }
     turn.code.push('its agent would be asked for more than they heard: that is said back first, and nothing is sent')
-    if (more.length > 2 * BACK_LETTERS) await talk.finish(turn, SAID.look[talk.tongue], { asks: d.id, heardBySession: true })
+    if (more.length > 2 * BACK_LETTERS) await talk.finish(turn, SAID.moreToIt[talk.tongue], { asks: d.id, heardBySession: true })
     else await talk.finish(turn, backSaid(more, talk.tongue), { asks: d.id, heardBySession: true, put: { option: d.yes ?? 0, how: 'back', ...(to !== undefined && { to }) } })
     return true
   }

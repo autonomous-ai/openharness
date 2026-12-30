@@ -203,6 +203,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     // Where it was refused no Chief is on the Pro, until the model answers again.
     await until('Chief to be back', () => it.pro.dial.messages.findLast(({ t }) => t === 'chief.ready' || t === 'chief.gone')?.t === 'chief.ready' || null, 45_000, 50)
     if (!isSent) {
+      // A tap on a Pro that shows no Chief has the model tried again, and begins no talk.
+      await it.pro.light(1)
       await hear(it)
       it.tell(YES)
     }

@@ -12,10 +12,8 @@ import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rena
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { b64e, newIdentity } from '../../src/lib/e2ee/core.js'
-import { digestOf } from '../../src/cable/chiefVolume.js'
 import { resolveBinaryOnPath } from '../../src/lib/binaryOnPath.js'
 import { outweighs } from '../../src/chief/brain/decisions.js'
-import { proAges } from '../../src/chief/brain/private.js'
 import { chiefFolder } from '../../src/chief/folder.js'
 import { Book } from '../../src/chief/shared/book.js'
 import { stepsFolder } from '../../src/chief/watch/store.js'
@@ -68,8 +66,8 @@ export interface WorldOptions {
   /** How Chief goes about what waits (chief/decide/mode.ts). Left out, with the question alone, as most stories are about something else; `null`: as it is
    *  where nobody ever chose. */
   mode?: Mode | null
-  /** The Pro came today: for a week others may hear it, and what is private is only on its screen (brain/private.ts). */
-  isNewPro?: true
+  /** Others were heard here this week: what is private is only offered (brain/private.ts). */
+  isOfMany?: true
 }
 
 /** What is there of Chief already: they spoke with it two days ago, and said how it goes about what waits. */
@@ -82,11 +80,11 @@ function knowsChief({ daemon, machineId }: { daemon: IsolatedDaemon; machineId: 
   if (!isNew) book.write('talk', { t: new Date(Date.now() - 48 * 60 * 60_000).toISOString(), heard: 'bye', said: 'Bye.' })
 }
 
-/** Every Pro of a story has been on their desk for eight days, but in one that says `isNewPro`. */
-function knowsPros({ daemon, machineId }: { daemon: IsolatedDaemon; machineId: string }): void {
+/** Somebody else was heard beside this Pro two days ago. */
+function heardOthers({ daemon, machineId }: { daemon: IsolatedDaemon; machineId: string }): void {
   const folder = chiefFolder(machineId, daemon.dataDir)!
   mkdirSync(folder, { recursive: true, mode: 0o700 })
-  proAges(folder, () => Date.now() - 8 * 24 * 60 * 60_000, (line) => { throw new Error(line) })(Object.values(MACS).map(digestOf))
+  new Book(folder).write('talk', { t: new Date(Date.now() - 48 * 60 * 60_000).toISOString(), heard: '', said: '', over: true, many: true })
 }
 
 /** Claude Code as Chief starts it is the real one; as an agent, in a pane, the suite's fake, as everywhere. One program by
@@ -174,7 +172,7 @@ export class ChiefWorld {
       }
       // Chief starts once a Pro is there.
       for (const desk of desks) knowsChief(desk, options)
-      if (!options.isNewPro) desks.forEach(knowsPros)
+      if (options.isOfMany) desks.forEach(heardOthers)
       // Its steps are kept, as for one who has watched it: what a story prints as it fails is read from them.
       for (const { daemon, machineId } of desks) mkdirSync(stepsFolder(chiefFolder(machineId, daemon.dataDir)!), { recursive: true, mode: 0o700 })
       const [desk, second] = await Promise.all(desks.map(async ({ daemon, machineId }, i) => ({ daemon, machineId, dials: dials[i], window: await LocalClient.connect(daemon, { machineId }) })))
@@ -282,6 +280,11 @@ export class ChiefWorld {
     let notes = this.aside.get(desk)
     if (!notes) this.aside.set(desk, notes = await this.agent('notes', desk))
     await this.says(notes, 'Noted.', desk)
+  }
+  /** The same once Chief has opened a decision on each of [topics]: only what they do after that is a pause it may begin at. */
+  async leaves(...topics: string[]): Promise<void> {
+    await until(`${topics.join(', ')} to be open`, () => topics.every((topic) => this.decisions().some((d) => d.topic === topic && !d.how)) || null, 30_000, 50)
+    await this.elsewhere()
   }
   /** In the middle of a turn that `works` began, the agent says what it is at and runs its next command, as Claude Code writes that down. */
   async writes(agentId: string, text: string): Promise<void> {

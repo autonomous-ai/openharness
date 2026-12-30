@@ -248,7 +248,7 @@ describe('a look', () => {
     await turn(0)
     await turn(1)
     expect(looked).toEqual([])
-    expect(made).toEqual([expect.objectContaining({ kind: 'access', agent: 'shop', options: [], isAtKeyboard: true, spoken: "On your MacBook, review shop's request to run a command." })])
+    expect(made).toEqual([expect.objectContaining({ kind: 'access', agent: 'shop', options: [], isAtKeyboard: true, spoken: "shop needs permission to run a command on your MacBook. I can't approve it by voice." })])
     expect(JSON.stringify(made)).not.toContain('git push')
   })
 

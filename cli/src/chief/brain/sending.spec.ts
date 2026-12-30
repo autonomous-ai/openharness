@@ -5,7 +5,6 @@ import type { ChiefAgent } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
-import { proAges } from './private.js'
 import { asksWhole, sendingSaid, toldSaid, notSentSaid, withoutClaims, type Sending } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
@@ -25,9 +24,6 @@ beforeEach(async () => {
   docs = reader.add('Docs'); reader.add('Site')
   // A model that says of every sending what is not so.
   mind = () => "<say>[calm] I won't send that to Docs.</say>"
-  // A Pro they have had for long: nothing on it is covered.
-  const pros = ['1234567890abcdef']
-  proAges(dir, () => Date.UTC(2025, 0, 1), () => {})(pros)
   const book = new Book(dir), notes = await openNotes({ book, log: () => {} })
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   talk = openTalk({
@@ -35,7 +31,7 @@ beforeEach(async () => {
     session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: await mind(), tokens: 1, run: { out: '', ms: 1 } })), close: async () => {} },
   })
   decisions.follow(() => talk.changed())
-  talk.line({ pro: true, quiet: false, pros }); talk.line({ locked: false })
+  talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
   talk.line({ touch: 'talk' }); await pass(50)
 })
 afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
@@ -214,7 +210,7 @@ describe.each(['en', 'vi'] as const)('what they ask of it later is answered from
   })
   it('and where somebody else may hear it, only that it is there', async () => {
     await say(ORDER[tongue])
-    talk.line({ pro: true, quiet: false, pros: ['fedcba0987654321'] }); await pass(50)
+    new Book(dir).write('talk', { t: new Date().toISOString(), heard: '', said: '', over: true, many: true }); talk.shared(); await pass(50)
     expect(await say(ASKS[tongue][0]!)).toBe(tongue === 'en' ? 'Docs has it.' : 'Docs nhận được rồi.')
   })
   it('and an agent that was told nothing has none', async () => {

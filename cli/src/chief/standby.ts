@@ -24,7 +24,7 @@ export const AWAY = {
   away: { en: "[sorry] I can't think right now. I'll tell you once I'm back.", vi: '[sorry] Giờ chưa trả lời được. Có lại là báo ngay nhé.' },
   down: { en: "[sorry] I can't think right now. Ask me again in a minute.", vi: '[sorry] Giờ chưa trả lời được. Một phút nữa hỏi lại nhé.' },
   /** Their own model for talking failed: nothing went to ours in its place (part 9). Said once; after it, `down`. */
-  theirsDown: { en: "[sorry] I can't use your Talk model. Check Chief models in Harness Device.", vi: '[sorry] Không dùng được mô hình Talk. Kiểm tra mục Chief models trong Harness Device nhé.' },
+  theirsDown: { en: "[sorry] I can't use your Talk model right now.", vi: '[sorry] Hiện không dùng được mô hình Talk.' },
   /** An answer or an order that code alone could not carry out. */
   unsentAway: { en: "[sorry] That is not sent. [concerned] I can't think right now.", vi: '[sorry] Chưa gửi được. Giờ chưa nghĩ được gì.' },
 } as const satisfies Record<string, Said>
@@ -48,7 +48,7 @@ export const SHORT = {
   wait: { en: '[curious] Shall I bring it up again later?', vi: '[curious] Có cần nhắc lại sau không?' },
   underway: { en: '[calm] Your message is on its way.', vi: '[calm] Lời nhắn đang trên đường tới.' },
   settled: { en: '[happy] That one has its answer.', vi: '[happy] Việc đó có câu trả lời rồi.' },
-  sure: { en: "[calm] I'm here when you're ready.", vi: '[calm] Cứ thong thả, khi nào xong thì nói nhé.' },
+  sure: { en: "[calm] I'm here when you're ready.", vi: '[calm] Cứ thong thả nhé.' },
   busy: { en: "[calm] I won't disturb you now.", vi: '[calm] Sẽ không làm phiền lúc này.' },
   welcome: { en: '[happy] My pleasure.', vi: '[happy] Rất sẵn lòng.' },
   neither: { en: '[curious] What would you like instead?', vi: '[curious] Vậy muốn thế nào?' },
@@ -67,7 +67,7 @@ export const MOMENTS: Record<'en' | 'vi', { asked: string[]; told: string[] }> =
   vi: { asked: ['[calm] Để xem giúp cho.', '[calm] Đang tìm giúp đây.', '[calm] Đang kiểm tra giúp đây.'], told: ['[calm] Đang lo giúp đây.', '[calm] Sắp xong giúp rồi đây.'] },
 }
 /** The ways to say goodbye: another each time. */
-export const BYES: Record<'en' | 'vi', string[]> = { en: ["[cheerful] I'm here when you need me.", '[happy] Talk to you later.', "[cheerful] I'll keep an eye on your agents."], vi: ['[cheerful] Khi nào cần, Chief ở đây nhé.', '[happy] Hẹn lát nữa nhé.', '[cheerful] Có gì mới sẽ báo giúp ngay.'] }
+export const BYES: Record<'en' | 'vi', string[]> = { en: ["[cheerful] I'm here if you need me.", '[happy] Talk to you later.', "[cheerful] I'll keep an eye on your agents."], vi: ['[cheerful] Khi nào cần, Chief vẫn ở đây.', '[happy] Hẹn gặp lại nhé.', '[cheerful] Có gì mới sẽ báo giúp ngay.'] }
 
 /** All of them, each as the devices get it: with the feeling it is said in. */
 export const STANDBY: Record<'en' | 'vi', readonly string[]> = { en: all('en'), vi: all('vi') }
@@ -79,7 +79,7 @@ function all(tongue: 'en' | 'vi'): string[] {
  *  it. By itself it tells of no other Chief, until one was heard there (brain/room.ts). */
 export const ANYBODYS: readonly string[] = [
   "I'm passing that on.", "They'll have it in a second.", "I'll get that to them.", 'Let me look that up.', "I'll find that out.", "I'm seeing to it.", 'That was the last one.', 'That one has its answer.',
-  "I couldn't make that out. Once more?", "I can't think right now. Ask me again in a minute.", "I can't think right now. I'll tell you once I'm back.", 'Sorry, I dropped out for a second. Go on.', "Take your time, I'm here.", "I'm here when you're ready.",
+  "I couldn't make that out. Once more?", "I can't think right now. Ask me again in a minute.", "I can't think right now. I'll tell you once I'm back.", 'Sorry, I dropped out for a second. Go on.', "Take your time, I'm here.", "I'm here when you're ready.", "I'm here if you need me.", 'Talk to you later.',
   'Để chuyển lời ngay.', 'Đang chuyển lời đây.', 'Để báo ngay cho.', 'Đang tìm giúp đây.', 'Đang kiểm tra giúp đây.', 'Rất sẵn lòng.', 'Ghi nhận rồi.', 'Việc đó có câu trả lời rồi.',
-  'Chưa nghe ra câu đó. Nói lại giúp nhé?', 'Giờ chưa trả lời được. Một phút nữa hỏi lại nhé.', 'Giờ chưa trả lời được. Có lại là báo ngay nhé.', 'Mất kết nối rồi. Có lại là báo ngay nhé.', 'Xin lỗi, vừa mất kết nối một chút. Nói tiếp nhé.', 'Cứ từ từ nghĩ nhé, không vội.',
+  'Chưa nghe ra câu đó. Nói lại giúp nhé?', 'Giờ chưa trả lời được. Một phút nữa hỏi lại nhé.', 'Giờ chưa trả lời được. Có lại là báo ngay nhé.', 'Mất kết nối rồi. Có lại là báo ngay nhé.', 'Xin lỗi, vừa mất kết nối một chút. Nói tiếp nhé.', 'Cứ từ từ nghĩ nhé, không vội.', 'Cứ thong thả nhé.', 'Hẹn gặp lại nhé.',
 ]

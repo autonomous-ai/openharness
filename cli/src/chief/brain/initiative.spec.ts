@@ -9,7 +9,6 @@ import type { Asking } from './look.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { proAges } from './private.js'
 import { openWaits } from './waits.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
@@ -22,11 +21,9 @@ const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; ste
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const start = async (): Promise<void> => {
   const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); await meddles?.(); const out = mind(text); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
-  const pros = ['1234567890abcdef']
-  proAges(book.folder, () => Date.UTC(2025, 0, 1), () => {})(pros)
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: (delivery = openDelivery({ reader, decisions, devices, trace })), devices, session, log: () => {}, trace, ideas: { next: () => next(), when: () => when, wish: (at) => wishes.push(at) } })
   decisions.follow(() => talk.changed())
-  talk.line({ pro: true, quiet: false, pros })
+  talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
 }
 const last = (): string => devices.clips.at(-1)?.text ?? ''

@@ -26,5 +26,5 @@ it('nothing that is said by code asks for a hand or an eye', () => {
 it('and the model of the talk is told so, before it reads how he works', () => {
   const talk = prompt('talk'), rule = talk.indexOf('Never ask them to tap, press, swipe or look at a screen: say it, or ask it.')
   expect(rule).toBeGreaterThan(-1)
-  expect(rule).toBeLessThan(talk.indexOf('They tap the light and talk'))
+  expect(rule).toBeLessThan(talk.indexOf('They talk to you as to a person'))
 })

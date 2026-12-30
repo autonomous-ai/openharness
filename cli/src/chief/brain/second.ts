@@ -143,7 +143,7 @@ export function repeatsLimit(heard: string, words: string): boolean {
 
 /** "The front page looks too dark.", "Trang đầu tối quá.": a thing that is so. Nobody can be asked "to" that: it is told. An order that is taken for one is
  *  told too, which says the same. */
-const IS_SO = /^(?:the|an?|it|he|she|we|they|there|that|this|those|these|my|our|your|his|her|their|its|some|every|all) |^(?!(?:see|check|find|ask|tell|show|say|know) )(?:(?!(?:what|which|who|whether|if|that|where|how|when) )\p{L}+ ){1,3}(?:is|are|was|were|isn['’]t|aren['’]t|has|have|had|needs?|looks?|seems?|feels?|should|would|could|will|must) |^(?:\p{L}+ )+(?:quá|lắm)$|^(?:\p{L}+ ){1,5}(?:bị|vẫn|đang|cần|nên|hơi|chưa) /iu
+const IS_SO = /^(?:the|an?|it|he|she|we|they|there|that|this|those|these|my|our|your|his|her|their|its|some|every|all) |^(?!(?:see|check|find|ask|tell|show|say|know) )(?:(?!(?:what|which|who|whether|if|that|where|how|when) )\p{L}+ ){1,3}(?:is|are|was|were|isn['’]t|aren['’]t|has|have|had|needs?|looks?|seems?|feels?|should|would|could|will|must) |^\p{L}+ (?:says|said|wants|wanted|asks|asked|thinks)(?=[ ,:])|^(?:\p{L}+ )+(?:quá|lắm)$|^(?:\p{L}+ ){1,5}(?:bị|vẫn|đang|cần|nên|hơi|chưa) /iu
 const isSo = (words: string, who: string): boolean => IS_SO.test(words.replace(/[.!?…]+$/u, '')) || words.toLowerCase().startsWith(`${who.toLowerCase()} `)
 /** All that would be done, and by whom, as one question. */
 export function wholeSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue): string {

@@ -126,7 +126,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(await goesOn(it, 'Who are you?')).toMatch(/^I'm Chief\. I read along with your agents/)
   }, { isNew: true })
 
-  story('a Pro that came today: of what is private it says only whose it is, and the rest once they ask for it by its name', async (it, mind) => {
+  story('where others were heard this week: of what is private it says only whose it is, and the rest once they ask for it by its name', async (it, mind) => {
     const pay = matter('Pay for Mina', 'Raise it this month?')
     mind.brings.push({ when: pay.words, open: { ...pay.open, isPrivate: true } })
     const shop = await it.agent('shop')
@@ -139,7 +139,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(whose, 'what is private, where others may hear').not.toMatch(/Mina|pay|raise|month/i)
     expect(await goesOn(it, 'What about Pay for Mina?')).toContain('Raise it this month?')
     expect(it.allGiven(shop)).toEqual([])
-  }, { isNewPro: true })
+  }, { isOfMany: true })
 
   story('a goodbye ends it, in either language: Chief says one back, and the microphone stays shut', async (it, mind) => {
     await it.agent('site')

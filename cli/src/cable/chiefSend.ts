@@ -8,6 +8,7 @@
  * sent again.
  */
 import { randomUUID } from 'node:crypto'
+import { BLOCKED } from '../chief/blocked.js'
 import type { About, Over } from '../chief/types.js'
 import { NOT_LINKED } from '../device/deviceLink.js'
 import { isMessageHold } from '../lib/messageHolds.js'
@@ -65,10 +66,10 @@ const lateOf = ({ about }: Send): Became => ({ ok: false, reason: REASONS.unknow
 export const REASONS = {
   gone: 'It is not there any more.',
   stopped: 'It is not running.',
-  question: 'It waits for an answer on its screen.',
-  permission: 'It is asking for permission on its screen. That is answered at the keyboard.',
-  screen: 'Something is open on its screen. It takes no words until that is closed.',
-  draft: 'Words already wait in its prompt. They have to be sent or cleared first.',
+  question: BLOCKED.question.reason,
+  permission: BLOCKED.permission.reason,
+  screen: BLOCKED.screen.reason,
+  draft: BLOCKED.draft.reason,
   full: 'Too many messages wait for it already.',
   busy: 'It is at work, or somebody types to it.',
   refused: 'It did not take them. Try again.',

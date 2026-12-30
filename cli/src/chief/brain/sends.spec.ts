@@ -644,7 +644,7 @@ describe('a word that the recognizer itself doubts', () => {
     const d = beta()
     await tap()
     const asked = [await doubt('Yes.', 'Yes.'), await doubt('Yes.', 'Yes.'), await doubt('Yes.', 'Yes.')]
-    expect(asked).toEqual(['Open it, yes?', 'Open it, yes?', "It's loud here. I'm around when you want to talk."])
+    expect(asked).toEqual(['Open it, yes?', 'Open it, yes?', "It's too noisy for me to hear clearly. I'll pause here."])
     expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
   })
 
@@ -832,7 +832,7 @@ describe('a yes with a limit behind it', () => {
     await offers()
     for (let i = 0; i < 2; i++) expect([await say(words), devices.sends]).toEqual([expect.stringMatching(/\?$/), []])
     // A third time what waits stays on the screen, as with words that are doubted.
-    expect([await say(words), devices.sends]).toEqual(["It's loud here. I'm around when you want to talk.", []])
+    expect([await say(words), devices.sends]).toEqual(["It's too noisy for me to hear clearly. I'll pause here.", []])
   })
   it('is one too where its words are part of the order: "not" may be what is missing', async () => {
     const from = devices.clips.length, words = 'tell Docs to print the menu and the map'

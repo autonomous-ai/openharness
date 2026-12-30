@@ -23,7 +23,7 @@ ANSWERED = ("call", "words", "reason", "how", "until", "called", "sent", "outcom
 # Names and numbers of the record, which say nothing of the decision, how Chief says it, and Chief's own pick: a model shown
 # the pick can copy it, and once this model makes the pick it would be reading its own answers.
 LEFT_OUT = ("id", "on", "n", "w", "agent", "machine", "message", "saw", "also", "alone", "screen", "shows", "isAtKeyboard", "still", "yes", "no",
-            "topic", "tone", "because", "about", "due", "isPlan", "isPrivate", "warning", "pick", "why", "by", "brought", "beside", "recalled", "sure", "enough", "final", "tried",
+            "topic", "tone", "because", "about", "due", "isPlan", "isPrivate", "checkedNames", "warning", "pick", "why", "by", "brought", "beside", "recalled", "sure", "enough", "final", "tried",
             "imported", "read", "order", "afterView", "comes")
 
 SYSTEM = (

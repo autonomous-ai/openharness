@@ -505,7 +505,8 @@ export function openByCode(talk: Talking): ByCode {
     if (mode && !(asked && (optionOf(asked.options, heard) !== undefined || typeof understood({ ...asked, advice: undefined }, heard, turn.put, turn.before, turn.isBack) === 'object'))) return goTo(turn, mode, did)
     const isGarbled = isAllDoubted(heard, turn.unsure), { stands } = turn, asksIt = questionsIn(turn.before)
     const report = stands.replyTo && talk.decisions.get(stands.replyTo)
-    if (report && isBreach(report) && !turn.broke && !turn.question && !isShaky(heard, turn.unsure) && DISMISS_REPORT.test(plain(heard))) {
+    // Right after their own touch it is theirs, also where others are about: a doubt of whose words they are is there for what would be sent, and this sends nothing.
+    if (report && isBreach(report) && !turn.broke && !turn.question && (!isShaky(heard, turn.unsure) || (turn.isWhose && turn.isAfterTouch)) && DISMISS_REPORT.test(plain(heard))) {
       talk.decisions.close(report.id, 'moved_on', { outcome: 'They left it alone.' })
       return did('they want the report left alone', () => talk.finish(turn, SAID.okay[talk.tongue]))
     }
@@ -822,7 +823,9 @@ export function openByCode(talk: Talking): ByCode {
     // An idea of Chief's own: nobody waits for it, so a no to it is told to nobody, and whoever they give it to has it.
     // A question about the idea can leave it near, without putting the pitch to them again.
     const atIdea = asked && isIdea(asked) ? isAt(turn, asked) : undefined
-    const idea = asked && !turn.question && !turn.isBack && (atIdea === 'said' || (atIdea === 'near' && dropsForNow(heard))) && !turn.stands.offer && !turn.stands.crowd && !turn.stands.again && !turn.stands.opens && !isQuestion(heard) && !isShaky(heard, turn.unsure) && !saysBye(heard) && !saysBye(turn.whole ?? '') && !hadEnough(heard, asked) && !wantsQuiet(heard) ? asked : undefined
+    // "So you don't need that one any more?" "Yes." is to that, and no yes to the idea.
+    const isToNeeded = turn.stands.leaves !== undefined && (agrees_(heard) || isNo(heard))
+    const idea = asked && !isToNeeded && !turn.question && !turn.isBack && (atIdea === 'said' || (atIdea === 'near' && dropsForNow(heard))) && !turn.stands.offer && !turn.stands.crowd && !turn.stands.again && !turn.stands.opens && !isQuestion(heard) && !isShaky(heard, turn.unsure) && !saysBye(heard) && !saysBye(turn.whole ?? '') && !hadEnough(heard, asked) && !wantsQuiet(heard) ? asked : undefined
     if (idea) {
       // "Yes. But Yes.": of the limit nothing was heard but that there is one.
       if (held === '') return did('a yes to an idea, and a limit nobody heard: it is asked back, and nothing goes', () => talk.askOptions(turn, idea))
@@ -1157,7 +1160,8 @@ export function openByCode(talk: Talking): ByCode {
     const itself = asked && (asksBackground(heard) || asksWhatFor(heard)) ? undefined : asksOfItself(heard) ?? (asksWhatsNew(heard, asked !== undefined, lastSaid) ? 'new' : undefined)
     const itsWords = asked && [asked.question, asked.spoken, asked.topic ?? '', ...asked.options, ...asked.facts].join(' ')
     const ofItself = ((itself === 'near' || itself === 'kept') && !isOfTheTalk(heard, itsWords, turn.before)) || ((itself === 'voice' || itself === 'voices') && !isOfItsVoice(heard, itsWords, turn.before)) ? undefined : itself
-    const isTest = ofItself === 'there' || ofItself === 'test'
+    if (ofItself === 'hearsMe' && (asked || turn.stands.opens || !talk.intro())) return did('they ask whether it hears them: it says so, and what was asked before is asked again', () => hearsThem(turn))
+    const isTest = ofItself === 'hearsMe' || ofItself === 'there' || ofItself === 'test'
     if (ofItself && !(isTest && (turn.stands.opens || talk.intro())) && !(asked && (ofItself === 'test' || ofItself === 'this'))) return did('they ask of Chief itself: what it is, how to use it, when it listens, how fast it is, or what is new', () => { const { opens } = turn.stands; return talk.finish(turn, [ofItselfSaid(ofItself === 'kept' && talk.isElsewhere ? 'out' : ofItself, talk.tongue), opens && questionsIn(turn.before)].filter(Boolean).join(' '), { asks: asked?.id, ...(opens && { opens }) }) })
     const intro = (isGreeting(heard) || (isTest && !asked)) && !turn.stands.opens ? talk.intro() : undefined
     if (intro) return did('they greet, and have never spoken with Chief: it says who it is and how many things wait', () => talk.finish(turn, intro, { tells: true, told: talk.toldFirst('who') }))
@@ -1584,6 +1588,17 @@ export function openByCode(talk: Talking): ByCode {
   }
 
   /** As loud as they want it. What they were asked stays before them, and what they could not hear is said again. */
+  /** As with "Louder.", what stood before them stands: another at the next desk may have asked it, in the middle of their order. */
+  const hearsThem = async (turn: Answering): Promise<void> => {
+    if (turn.spoken || turn.signal.aborted) return
+    const last = talk.recent(), hears = ofItselfSaid('hearsMe', talk.tongue)
+    turn.spoken = true
+    // While it is quiet the question may not be said again, and a "yes" would be to what they did not hear.
+    const stood = talk.isQuiet() ? undefined : last, asks = questionsIn(stood?.text ?? '')
+    const text = sayable([hears, asks, asks && stood?.second?.comes].filter(Boolean).join(' '))
+    talk.keep({ ...talk.exchange(turn, text), ms: talk.now() - turn.since }, false)
+    await talk.speak({ text, answers: turn.id, ...(stood && { keeps: stood }), from: [turn.step], decision: turn.asked?.id })
+  }
   const turnUp = async (turn: Answering, wanted: Loudness): Promise<void> => {
     const last = talk.recent()
     const { said, clear, level } = await setLoudness(talk.devices, wanted, talk.tongue)

@@ -154,5 +154,5 @@ export function isPrivate(text: string, names: string[] = [], theirs = ''): bool
 }
 /** A number in it, in figures or in words. */
 export const hasNumber = (text: string): boolean => /\p{N}|(?<!\p{L})(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\p{L}+teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|mười|mươi|(?:hai|ba|bốn|năm|sáu|bảy|tám|chín) (?:mốt|hai|ba|bốn|tư|lăm|sáu|bảy|tám|chín))(?!\p{L})/iu.test(text)
-/** Said in its place: where it is read, in that agent's own window. */
-export const notAloud = (agent: string | undefined, tongue: Tongue): string => tongue === 'vi' ? `Lúc này không nói ra được.${agent ? ` Mở ${agent} để xem.` : ''}` : `Not out loud now.${agent ? ` Open ${agent} to read it.` : ''}`
+/** Said in its place. */
+export const notAloud = (tongue: Tongue): string => tongue === 'vi' ? 'Trong lúc im lặng, Chief sẽ giữ kín chuyện đó.' : "I'll keep that private while I'm quiet."

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lastingIn, lastingOf, type Lasting } from './lasting.js'
+import { isUndone, lastingIn, lastingOf, type Lasting } from './lasting.js'
 
 const d = (question: string, options = ['Yes', 'No'], kind = 'other', spoken = question) => ({ kind: kind as never, question, options, spoken })
 
@@ -60,3 +60,26 @@ describe('everyday words for it', () => {
   it.each(['Do I send the letter?', 'Accept the quote?', 'It costs 40 dollars. Go ahead?', 'Shall I clean up the old photos?', 'Tom wants the password. Give it to him?'])('and a yes to "%s"', (question) => { expect(lastingIn(d(question), 0)).toBeDefined() })
   it.each(['find out why it deletes photos', 'fix the bug that customers cannot pay', "users can't delete their photos, fix it", 'add a button to delete a photo', 'let people pay by card', 'let users publish a post', 'write a test that deletes a file', 'build the page where people pay', 'write Python tests', 'call Stripe from the backend', 'post a summary here', 'reply to me here', 'delete the old code', 'delete the build folder', 'share it with the team', 'deploy it locally', 'post it in the pull request', 'announce the change in the changelog'])('and "%s" is ordinary work', (words) => { expect(lastingOf(words, ['Docs', 'Shop'])).toBeUndefined() })
 })
+
+describe('a plain order that can be undone', () => {
+  it.each(['Skip them.', 'skip it', 'Please skip that one', 'skip the first two for now', 'Leave it out.', 'leave those two out', 'wait', 'Hold off until Monday', 'wait with it until tomorrow morning', 'Use the short title.', 'go with the first title', 'take the round logo',
+    'use the dark green colour instead', 'make the title shorter', 'make it a bit bigger', 'make the header dark green', 'Bỏ qua đi.', 'bỏ qua mấy cái đó', 'dùng tên ngắn thôi', 'lấy màu xanh đậm nhé', 'dùng tựa thứ hai đi', 'Dùng tiêu đề ngắn nhé', 'chờ đã', 'đợi đến thứ hai'])('"%s" is one', (words) => { expect([isUndone(words), lastingOf(words)]).toEqual([true, undefined]) })
+  it.each(['Skip them and pay the rest', 'Skip them. Send the others.', 'skip the backup', 'skip the check and go on', 'leave the customers out', 'wait until noon, then send it', 'wait until it is live', 'wait for the money and pass it on', 'Use the short title and let it out', 'use the company card', 'use the new version',
+    'use the short name for the customer mail', 'take the second flat', 'take it down', 'go with the cheaper supplier', 'make it public', 'make it live', 'make the title public', 'make it final', 'make her go', 'Bỏ mấy cái đó', 'bỏ qua rồi gửi luôn', 'dùng thẻ công ty', 'chờ xong thì gửi', '', 'Dùng tiêu đề đó, gửi luôn', 'dùng tiêu đề đó gửi luôn', 'Dùng tên đó, chốt luôn', 'Lấy tên miền đó đi', 'Take the shorter domain name', 'Take the .com name', 'Skip it, send it', 'use the new company name'])('"%s" is not told by its words alone', (words) => { expect(isUndone(words)).toBe(false) })
+})
+it.each(['save the new list over the old one', 'copy the draft over the current guide', 'Record over it', 'save it over the previous version'])('"%s": what was there is gone', (words) => { expect(lastingOf(words)).toBe('delete') })
+it.each(['save a copy over the weekend', 'copy the numbers over the last two weeks', 'record the calls over the next month', 'record the sales over the last quarter', 'save what we did over the last sprint', 'copy the notes over the last couple of weeks', 'copy the title over to the new page'])('"%s" loses nothing', (words) => { expect(lastingOf(words)).toBeUndefined() })
+it.each([
+  ["This month's wages for all nine staff are lined up at the bank. Hold them back?", 'Yes, hold them', 'No, let them go through'], ['Hold the letters back?', 'Yes', 'No, let it go'],
+  ['Clip của lớp múa đang để riêng tư. Có giữ vậy không ạ?', 'Có, giữ vậy', 'Không, để công khai'],
+])('"%s": the no is what cannot be taken back', (question, keeps, goes) => {
+  const asked = d(question, [keeps, goes])
+  expect([lastingIn(asked, 0), lastingIn(asked, 1)]).toEqual([undefined, 'publish'])
+})
+describe('what is cancelled', () => {
+  it.each(['cancel all bookings', 'Cancel all the bookings for May', 'cancel the order', 'cancel both orders', 'cancel our subscriptions', 'cancel the cleaning contract', 'cancel the flights', 'cancel the hotel', 'cancel my appointment', 'please cancel the delivery',
+    'huỷ hết các đơn đặt', 'hủy đơn hàng', 'huỷ hợp đồng thuê', 'hủy đặt phòng', 'huỷ gói đăng ký', 'huỷ vé'])('"%s" cannot be taken back', (words) => { expect(lastingOf(words)).toBe('delete') })
+  it('nor can it as an answer or an idea', () => { expect([lastingIn(d('Cancel all bookings for May?'), 0), lastingIn(d('Cancel all bookings for May?'), 1), lastingOf('Harbor could cancel the bookings')]).toEqual(['delete', undefined, 'delete']) })
+  it.each(['cancel that', 'cancel it', 'Cancel.', 'cancel the test run', 'cancel the build', 'cancel the timer', "don't cancel the bookings", 'add a cancel button to the booking page', 'huỷ đi', 'huỷ cái đó', 'đừng huỷ đơn hàng', 'thêm nút huỷ đơn hàng', 'cancel that ticket', 'cancel the orders export', 'cancel the booking page test', 'huỷ cài đặt đi', 'Mở trang công khai ra kiểm tra', 'chuyển từ công khai sang riêng tư', 'để nó không công khai nhé'])('"%s" is not that', (words) => { expect(lastingOf(words)).toBeUndefined() })
+})
+it.each([['Bấm nút thanh toán đi', 'pay'], ['bấm nút xoá đi', 'delete'], ['nhấn nút xoá', 'delete'], ['bấm vào nút thanh toán', 'pay'], ['bấm cái nút xoá', 'delete'], ['click nút mua', 'pay']])('"%s" is that: the button does it', (words, is) => { expect(lastingOf(words)).toBe(is) })

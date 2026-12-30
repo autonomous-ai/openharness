@@ -9,17 +9,12 @@ import { openDecisions, type Decisions } from '../decisions.js'
 import type { Delivery } from '../deliver.js'
 import { plain } from '../heard.js'
 import { sectionsOf } from '../page.js'
-import { proAges } from '../private.js'
 import type { Session } from '../session.js'
 import type { Talk } from '../talk.js'
 import type { Answering } from '../talk/talking.js'
 
-export const familiarPro = { pro: true, quiet: false, pros: ['1234567890abcdef'] }
-
-/** Ordinary work on a Pro already here last week. A test can still supply its own mark or greet with another Pro. */
+/** Ordinary work: nothing of it private, unless a test marks it so. */
 export async function ordinaryDesk(options: Parameters<typeof openDecisions>[0]): Promise<Decisions> {
-  const now = options.now ?? Date.now
-  proAges(options.book.folder, () => now() - 8 * 24 * 60 * 60_000, options.log)(familiarPro.pros)
   const decisions = await openDecisions(options)
   const { add } = decisions
   decisions.add = decision => add({ isPrivate: false, ...decision })
