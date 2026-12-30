@@ -616,7 +616,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
    *  Not what no look at its one message sees: what Think opened itself, what two agents wait on, what a second look brought,
    *  where the first had said no as well. Nor what the person put off themselves, or has on the agent's own screen. One from before that was
    *  written down is read anew: where it still waits, a second look brings it again. */
-  const isOthers = (d: Decision): boolean => d.how === undefined && d.brought !== ask.by && !NO_LOOKS.has(d.brought ?? '') && !d.also?.length && reader.agent(d.agent)?.state !== 'asking'
+  const isOthers = (d: Decision): boolean => isOpen(d) && d.how === undefined && d.brought !== ask.by && !NO_LOOKS.has(d.brought ?? '') && !d.also?.length && reader.agent(d.agent)?.state !== 'asking'
   /** It was read anew. A single look that would still bring it is enough for it to stay. */
   const readAnew = (l: Looked): void => {
     const d = decisions.get(l.open!)
@@ -830,7 +830,6 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
         agent: agent.id, message: l.message, kind: a.kind, question: a.did!, options: [], pick: 0, why: a.why, facts: [],
         topic: a.topic, spoken: a.did!, warning, brought: ask.by,
       })
-      if (!d.how) decisions.close(d.id, 'moved_on')
       trace({ kind: 'decision', title: `${it.name} did what they asked it not to do`, agent: agent.id, decision: d.id, ...from(l.step) })
       return
     }

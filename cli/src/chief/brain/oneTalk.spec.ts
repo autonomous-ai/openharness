@@ -691,14 +691,16 @@ describe('Chief begins', () => {
     const instruction = 'You said to keep them off until you’ve seen them.'
     const ask = 'Should I tell Shop to wait?'
 
-    it('warns at the next good moment and a yes sends only Wait to Shop', async () => {
+    it('warns at the next good moment and a yes asks Shop to wait on this plan alone', async () => {
       startDay()
       const d = shop(due(), undefined, { action, instruction })
       await pass(21_000)
       expect(last()).toBe([action, instruction, ask].join(' '))
       expect(devices.clips.at(-1)?.about).toBe(d.id)
       await say('Yes')
-      expect(devices.sends).toEqual([{ agentId: agents[2]!.id, text: 'Wait' }])
+      expect(devices.sends).toEqual([{
+        agentId: agents[2]!.id, text: 'Wait on this plan: “I will switch on gift cards at 11:45.” Keep them switched off until I have seen them.',
+      }])
       talk.line({ over: 'silence' })
       await pass(46 * 60_000)
       expect(devices.clips.filter((clip) => clip.about === d.id)).toHaveLength(1)
@@ -795,6 +797,42 @@ describe('Chief begins', () => {
       reader.goes({ there: true, since: at, lastWord: at, wentAt: new Date(Date.now() - 16 * 60_000).toISOString() })
       await pass(61 * 60_000)
       expect(devices.clips.filter((clip) => clip.text.includes(ask))).toHaveLength(1)
+    })
+
+    it('says a confirmed report once at an unlocked desk even when nobody touched it since 10:49', async () => {
+      vi.setSystemTime(new Date(2026, 11, 29, 11, 45))
+      const lastWord = new Date(2026, 11, 29, 10, 49).toISOString()
+      reader.goes({ there: false, since: lastWord, lastWord })
+      const d = shop(undefined, did)
+      await pass(1_000)
+      expect(last()).toContain('What should I tell Shop?')
+      expect(devices.clips.at(-1)?.about).toBe(d.id)
+      expect(decisions.open()).toEqual([])
+      talk.line({ over: 'silence' })
+      const at = new Date().toISOString()
+      reader.goes({ there: true, since: at, lastWord: at, wentAt: lastWord })
+      await pass(2_100)
+      expect(devices.clips).toHaveLength(1)
+    })
+
+    it('keeps the report until it is heard, even after the agent goes on and Chief restarts', async () => {
+      talk.line({ locked: true })
+      const d = shop(undefined, did)
+      reader.write(agents[2]!, 'agent', 'Now I will check the sign.', { state: 'idle' })
+      await pass(1_000)
+      expect(devices.clips).toEqual([])
+      expect(decisions.get(d.id)?.how).toBeUndefined()
+      expect(decisions.open()).toEqual([])
+      await talk.close()
+      await start()
+      await pass(3_000)
+      expect(last()).toContain('What should I tell Shop?')
+      expect(devices.clips.at(-1)?.about).toBe(d.id)
+      talk.line({ over: 'silence' })
+      await talk.close()
+      await start()
+      await pass(3_000)
+      expect(devices.clips).toHaveLength(1)
     })
 
     it('tells a confirmed breach on its own once, with the instruction, without sending on silence', async () => {

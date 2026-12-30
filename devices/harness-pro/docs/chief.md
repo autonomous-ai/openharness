@@ -206,9 +206,11 @@ biggest feature"). `brain/opening.ts`:
   go on the page. A conflict comes once at the next good moment, at least fifteen minutes ahead if the person is
   available. If they are away or busy, Chief waits for their return and checks that there is still time.
   “Shop will turn on gift cards automatically at 11:45. You said to keep them off until you’ve seen them.
-  Should I tell Shop to wait?” A yes sends only “Wait” to Shop. Chief checks the name, the act and its time.
-  If it cannot use the two sentences from the look, it quotes the agent and the person instead.
-  A greeting gives a count only. It never counts as telling someone about the warning, even if they did not answer.
+  Should I tell Shop to wait?” A yes tells Shop to wait on that plan, quoting the plan and the instruction
+  so that Shop knows which work to hold. Chief checks the name, the act and its time. If it cannot use the
+  two sentences from the look, it quotes the agent and the person instead.
+  A greeting gives a count only. If a warning comes first, it takes the place of the introduction.
+  Chief remembers which warning it spoke, even after a restart.
   A bare clock time such as “by 14:30” means its next occurrence. “In 45 minutes” runs from the message.
   If the agent reports that it already acted against the instruction, Chief tells them once at the first chance,
   then asks what to tell that agent. Only the person's own order can go, with the usual checks.
@@ -674,6 +676,11 @@ Chief to devices:
   gửi." turn the yes round, and nothing goes: it is never read back as a limit. "Actually, keep the ones from May" is a limit, and "open the
   other one" another order. Words that break off ("So the one from last…") are asked for whole once, and then let be; a yes behind them
   is to nothing (`talk/standing.ts`).
+- **A limit of theirs is never lost on the way** (`forgets` in `brain/second.ts`). "Up with it, but hide the discount line." "So up it goes, with the
+  discount line hidden?" "Yes.": the option says nothing of that line, so nothing goes yet, and what is read back holds their own words for it.
+  The same for a number, a day, a shade, an order of theirs and an idea of Chief's, whoever worded the question.
+- **Words for somebody in the room are no limit** (`besideYes` in `brain/room.ts`). "Yes, the coffee is in the kitchen.", to an order read back: the
+  same question comes once more, without them. Only where the words themselves tell of the room; "Yes, the bus is here." does not.
 - **What goes is what the question said**, to a crowd too, and not what they had said around it. Whom an order is for is said once, though
   their words say it as well (`partOf` in `brain/speech.ts`). "Đừng kèm" is in "mà không kèm": what they held back is asked for once.
 - **What wants nothing sent is no order that did not go** (`leavesAsIs`). "Nothing. Let's leave it there.", "No thanks. I'll read the draft

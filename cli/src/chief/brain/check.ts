@@ -82,7 +82,7 @@ const no = (why: string, because?: Refused['because'], ids?: string[]): Refused 
 const line = (value: unknown, most: number): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, most) : '')
 
 /** It waits for the person, put off or not. */
-export const isOpen = (d: Decision): boolean => d.how === undefined || d.how === 'later'
+export const isOpen = (d: Decision): boolean => !d.warning?.did && (d.how === undefined || d.how === 'later')
 /** Chief thought of it itself: no agent asked, and none waits for the answer. What is said to its agent, or by it, has nothing to do with it. */
 export const isIdea = (d: Pick<Decision, 'order'>): boolean => d.order !== undefined
 
