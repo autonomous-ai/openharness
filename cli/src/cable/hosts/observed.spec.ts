@@ -11445,6 +11445,38 @@ describe('ObservedSource and a waiting prompt', () => {
     expect(src.promptsAsked(observedAgentId('claude', 'unknown'))).toBe(0)
   })
 
+  // For who may be told that it waits and never on what: Chief's list of these agents (outsideList.ts).
+  it.each([['Bash', 'leave'], ['mcp__shed__open', 'leave'], ['AskUserQuestion', 'question'], ['request_user_input', 'question']] as const)(
+    'waitsFor: a prompt of %s is a %s, counted, with none of its words', (tool, kind) => {
+      const { src, ev } = setup()
+      src.ingest(ev('turn-start'))
+      const id = src.list()[0].id
+      expect(src.waitsFor(id)).toBeUndefined()
+      src.ingest(asked({ tool }))
+      expect(src.waitsFor(id)).toEqual({ kind, nth: 1 })
+      src.ingest(asked({ tool }))
+      expect(src.waitsFor(id)).toEqual({ kind, nth: 2 })
+      src.ingest(ev('turn-start'))
+      expect(src.waitsFor(id)).toBeUndefined()
+      expect(src.waitsFor(observedAgentId('claude', 'unknown'))).toBeUndefined()
+    })
+
+  it('waitsFor: a notice that names no tool says neither', () => {
+    const { src, ev } = setup()
+    src.ingest(ev('turn-start'))
+    src.ingest(ev('needs-input'))
+    expect(src.waitsFor(src.list()[0].id)).toBeUndefined()
+    src.ingest(asked({ tool: undefined }))
+    expect(src.waitsFor(src.list()[0].id)).toBeUndefined()
+  })
+
+  it('a session taken up in another process names that one', () => {
+    const { src, ev } = setup()
+    src.ingest(ev('session-start'))
+    src.ingest(ev('session-start', { callerPid: 200 }))
+    expect(src.list()[0].callerPid).toBe(200)
+  })
+
   it.each(['turn-start', 'turn-stop', 'turn-error', 'session-end'] as const)(
     'the session\'s own %s clears it, and another session\'s does not', async (event) => {
       vi.useFakeTimers()
@@ -13768,6 +13800,8 @@ describe('ObservedSource and a question Codex queued outside a pane', () => {
     expect(s.src.list()[0].state).toBe('needs-you')
     expect(s.src.waitingOn(s.id)).toBe('Which database?')
     expect(s.src.waitsOnQueued(s.id)).toBe(true)
+    // The same question, not a third.
+    expect(s.src.waitsFor(s.id)).toEqual({ kind: 'question', nth: 1 })
     expect(s.src.promptsAsked(s.id)).toBe(2)
     expect(s.src.takeCleared(s.id)).toBeUndefined()
     // And it holds as Codex works on, until its turn ends.
