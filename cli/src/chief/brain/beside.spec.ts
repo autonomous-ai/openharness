@@ -58,6 +58,26 @@ describe('beside a question', () => {
     expect((await lines('is the cover ready?')).join()).not.toContain('Your')
   })
 
+  it('is what is newer too, however many say "your" of it', async () => {
+    for (let i = 0; i < 9; i++) ago(20 - i / 10, site, 'agent', `Your guide went to the printer, try ${i}.`)
+    ago(1, site, 'agent', 'Plug the printer in and the new guide goes to it by itself.')
+    expect((await lines('when does the guide go to my printer?')).at(-1)).toContain('Plug the printer in')
+    expect((await lines('what about my guide and the printer?')).at(-1)).toContain('Plug the printer in')
+  })
+
+  it('takes a word of saying for a name where it is one', async () => {
+    ago(6, site, 'agent', 'The "tell me more" fix is in.')
+    for (let i = 0; i < 9; i++) ago(4 - i / 10, docs, 'agent', `Fix ${i} of the guide is in.`)
+    expect((await lines('did you fix the tell me more thing?')).join()).toContain('tell me more')
+    expect((await lines('can you tell me about the fix?')).join()).not.toContain('tell me more')
+  })
+
+  it('finds a time as it is written, though they say it', async () => {
+    ago(5, site, 'agent', 'The trial at 17:15 shows how long the clock takes.')
+    for (let i = 0; i < 9; i++) ago(4 - i / 10, docs, 'agent', `Trial ${i}: five pages, fifteen pictures.`)
+    expect((await lines('what is the trial at five fifteen about?')).join()).toContain('17:15')
+  })
+
   it('is only of agents they write to, never what one agent wrote to another, nothing older than a week, and each thing once', async () => {
     const other = reader.add('Harbor')
     ago(1, other, 'agent', 'The export of the harbor is ready.')

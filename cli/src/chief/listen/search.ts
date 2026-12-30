@@ -28,7 +28,7 @@ const HALF_APART = 800
 const NOWHERE = 30
 /** What an agent tells in passing says less than its answer: "the export is ready, but one file is odd, so I read that one again". */
 const IN_PASSING = 0.5
-/** Of so many times as many as were asked for it is looked how near the words stand: that alone takes the whole text. */
+/** Of so many times as many as were asked for it is looked how near the words stand. */
 const WEIGHED = 4
 
 export interface SearchOptions {
@@ -82,21 +82,27 @@ export function nearest(text: string, words: readonly string[]): { from: number;
 
 const wantedOf = (words: string): string[] => [...new Set(words.normalize('NFC').toLowerCase().split(/\s+/).filter(Boolean))].slice(0, WORDS)
 
-/** The newest of what has the same of the words: more of each than were asked for would never be shown. */
+/** The newest of what has the same of the words. What was told in passing is kept by itself: an agent tells sixty things an hour so, and its
+ *  answer of an hour ago was behind all of them. */
 class Newest {
   private readonly groups = new Map<number, Held[]>()
   /** How many messages have each word: the fewer, the more it tells. */
   private readonly counts: number[]
-  constructor(private readonly words: readonly string[], private readonly most: number) { this.counts = words.map(() => 0) }
+  private readonly pool: number
+  constructor(private readonly words: readonly string[], private readonly most: number) {
+    this.counts = words.map(() => 0)
+    this.pool = most * WEIGHED
+  }
 
+  private group(has: number, inPassing: boolean | undefined): number { return inPassing ? has | (1 << this.words.length) : has }
   count(has: number): void { for (let i = 0; i < this.counts.length; i++) if (has & (1 << i)) this.counts[i]!++ }
   /** Whether one from [at] would come before one that is kept. */
-  wants(has: number, at: string): boolean { const kept = this.groups.get(has); return !kept || kept.length < this.most || kept.at(-1)!.message.at < at }
+  wants(has: number, at: string, inPassing?: boolean): boolean { const kept = this.groups.get(this.group(has, inPassing)); return !kept || kept.length < this.pool || kept.at(-1)!.message.at < at }
   add(one: Held): void {
-    const kept = this.groups.get(one.has) ?? [], place = kept.findIndex((other) => other.message.at < one.message.at)
-    this.groups.set(one.has, kept)
+    const key = this.group(one.has, one.message.update), kept = this.groups.get(key) ?? [], place = kept.findIndex((other) => other.message.at < one.message.at)
+    this.groups.set(key, kept)
     kept.splice(place < 0 ? kept.length : place, 0, one)
-    if (kept.length > this.most) kept.length = this.most
+    if (kept.length > this.pool) kept.length = this.pool
   }
 
   /** The best first. Its age is counted from the newest there is. */
@@ -106,7 +112,7 @@ class Newest {
     return all.map(({ agent, message, has }) => {
       const part = tells.reduce((sum, one, i) => (has & (1 << i) ? sum + one : sum), 0) / whole
       return { agent, message, part, worth: part * part * (message.update ? IN_PASSING : 1) / (1 + (now - Date.parse(message.at)) / HALF_MS) }
-    }).sort((a, b) => b.worth - a.worth).slice(0, this.most * WEIGHED).map((one) => {
+    }).sort((a, b) => b.worth - a.worth).slice(0, this.pool).map((one) => {
       const { from, to } = nearest(one.message.text.toLowerCase(), this.words)
       return { ...one, worth: one.worth / (1 + (to - from) / HALF_APART) }
     }).sort((a, b) => b.worth - a.worth).slice(0, this.most).map(({ agent, message, part }) => ({ agent, message, part }))
@@ -155,10 +161,10 @@ export async function search(kept: Kept, words: string, { agents, since = '', li
           rest = bytes.subarray(0, start)
           end = from
           const whole = bytes.subarray(start)
-          for (const { at, author, has, line } of linesWith(whole, needles, named)) {
+          for (const { at, author, has, inPassing, line } of linesWith(whole, needles, named)) {
             if (at < since || (by && !by.includes(author as ChiefMessage['from']))) continue
             newest.count(has)
-            if (!newest.wants(has, at)) continue
+            if (!newest.wants(has, at, inPassing)) continue
             const message = parseLine(line())
             // Its author, its time and its number are in the line as well, and are none of its words.
             const its = message && (named | hasOf(wanted, message.text.toLowerCase()))
@@ -176,13 +182,14 @@ export async function search(kept: Kept, words: string, { agents, since = '', li
 }
 
 const HEAD = /"at":"([^"]+)"(?:,"from":"([a-z]+)")?/i
+const IS_PASSING = '"update":true}'
 const firstTime = (bytes: Buffer): string => HEAD.exec(bytes.toString('latin1', 0, 80))?.[1] ?? ''
 
 /** Whether [needle] stands inside a longer word there, as far as the bytes tell: the `n` before it may be of a line's end, `\\n`. */
 const isInside = (text: string, at: number, needle: string): boolean => /[a-z\d]/.test(text[at - 1] ?? '') && /[a-z\d\x80-\xff]/.test(needle[0]!) && !(/[nrt]/.test(text[at - 1]!) && text[at - 2] === '\\')
 
 /** The lines of [bytes] that hold one of [words] at least, or all of them where the agent's name holds one already, newest first. */
-function* linesWith(bytes: Buffer, words: ReadonlyArray<readonly string[]>, named: number): Generator<{ at: string; author: string; has: number; line(): string }> {
+function* linesWith(bytes: Buffer, words: ReadonlyArray<readonly string[]>, named: number): Generator<{ at: string; author: string; has: number; inPassing: boolean; line(): string }> {
   const text = bytes.toString('latin1').toLowerCase(), found = new Map<number, number>()
   const mark = (needle: string, bit: number): void => {
     for (let at = text.indexOf(needle); at >= 0;) {
@@ -196,7 +203,7 @@ function* linesWith(bytes: Buffer, words: ReadonlyArray<readonly string[]>, name
   words.forEach((needles, i) => { for (const needle of needles) mark(needle, 1 << i) })
   if (named) mark('{"n":', 0)
   for (const start of [...found.keys()].sort((a, b) => b - a)) {
-    const [, at = '', author = ''] = HEAD.exec(text.slice(start, start + 90)) ?? []
-    yield { at: at.toUpperCase(), author, has: found.get(start)!, line: () => { const next = text.indexOf('\n', start); return bytes.toString('utf8', start, next < 0 ? bytes.length : next) } }
+    const [, at = '', author = ''] = HEAD.exec(text.slice(start, start + 90)) ?? [], next = text.indexOf('\n', start), end = next < 0 ? bytes.length : next
+    yield { at: at.toUpperCase(), author, has: found.get(start)!, inPassing: text.endsWith(IS_PASSING, end), line: () => bytes.toString('utf8', start, end) }
   }
 }

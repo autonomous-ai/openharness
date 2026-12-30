@@ -47,6 +47,17 @@ it('puts an answer before what was told in passing, between two calls', async ()
   expect((await search(kept, 'export ready', { agentOf })).map(({ message }) => message.update)).toEqual([undefined, true])
 })
 
+it('finds an answer behind any number of words told in passing since', async () => {
+  const at = (minute: number): string => new Date(START + minute * 60_000).toISOString()
+  kept.append('m', 'a', [{ at: at(0), from: 'agent', text: 'The export is ready.' }, ...Array.from({ length: 60 }, (_, i) => ({ at: at(1 + i), from: 'agent' as const, text: `Export ${i} is ready to be read.`, update: true as const }))])
+  expect((await find('export ready', { limit: 6 }))[0]).toBe('a: The export is ready.')
+})
+
+it('finds what has the words near to one another behind newer ones that have them a page apart', async () => {
+  write('a', [[1, 'The price of the kitchen is 40'], ...Array.from({ length: 20 }, (_, i): [number, string] => [2 + i / 100, `Price list ${i} came. ${'More on that below. '.repeat(120)}Somebody cleaned the kitchen.`])])
+  expect((await find('kitchen price', { limit: 6 }))[0]).toBe('a: The price of the kitchen is 40')
+})
+
 it('puts what is new before what is old, and what has the words near to one another before what has them a page apart', async () => {
   write('a', [[1, 'The price of the kitchen is 40'], [100, 'The price of the kitchen is 50']])
   expect(await find('kitchen price')).toEqual(['a: The price of the kitchen is 50', 'a: The price of the kitchen is 40'])

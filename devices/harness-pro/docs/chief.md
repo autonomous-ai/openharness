@@ -459,7 +459,7 @@ Chief to devices:
   the page has six lines for a project and an agent one: six messages at most, of the last seven days, between them and the agents they
   write to themselves, or only their own words where they ask what they said. The closest come first: those with most of their words, a
   rare one for more than a common one; a new one before an old one; words that stand near to one another; an answer before what was told
-  in passing. None to a question that names nothing ("is it done yet?"), to small talk, and to how a project stands that the page has.
+  in passing, however much of that has come since; and of "my printer" those where an agent writes "your printer", three at most. None to a question that names nothing ("is it done yet?"), to small talk, and to how a project stands that the page has.
   `search` gives both sessions the same, and says where no message has every word.
 - **Without a model** (`brain/reach.ts`, `brain/talk/self.ts`). The first refusal of our key (401, 403), of whatever call, is known
   to all of Chief: no look begins, Think waits, and nothing is asked for the person. Claude Code tells of one 2.3 s after the
