@@ -185,11 +185,14 @@ describe.skipIf(!REAL_CLAUDE)('Chief in a room', () => {
     failure()
     room.world.relay.whom = () => 0.01
     await sleep(1_000)
-    room.world.pro.swipe('light')
+    // The talk before was tapped shut, and after that Chief begins nothing for ten minutes. This one ends by itself.
+    await talks()
+    await until('the talk to be over', () => room.world.pro.talk === null || null, 40_000, 20)
+    expect(room.world.pro.talks.at(-1)!.over).toBe('silence')
     const since = room.world.pro.heard.length
     await brought()
-    // Chief begins by itself, a minute after the last talk.
-    expect((await room.world.pro.says(since, 110_000, 'Chief to begin')).text).toMatch(/minute|time\?|quick/i)
+    // Chief begins by itself, a minute after the last talk, in a pause of theirs.
+    expect((await room.world.pro.says(since, 150_000, 'Chief to begin')).text).toMatch(/minute|time\?|quick/i)
     await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
     expect((await say('Yes.')).text).toMatch(/print it today\?/i)
     await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
@@ -203,5 +206,5 @@ describe.skipIf(!REAL_CLAUDE)('Chief in a room', () => {
     await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
     story.hears.push({ when: /weather|chief/i, answer: ['Right here.'] })
     expect((await say('Chief, are you still there?')).text).not.toBe('')
-  }, 240_000)
+  }, 360_000)
 })
