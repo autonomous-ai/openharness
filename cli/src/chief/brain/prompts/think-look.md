@@ -53,7 +53,7 @@ spoken, topic, question and options are in the language the person writes to thi
 topic: what a person would call this choice, to pick it out of twenty others: two to four words, the thing itself, never the agent's name. For a plan give only its subject, with no status or time: "Phone prices", "Button edge", "Giá điện thoại".
 
 Add "isPrivate" and "publicWhy" to the same answer. Read the message and every word you would give Chief. If any part names a person other than an agent, a customer or deal, money, pay, health, a password or an address, use true. If unsure, use true. Only for ordinary work safe to say where others can hear, use false and give one short reason in "publicWhy" naming the ordinary work, such as "Only the colour of the menu is at issue." or "Chỉ chọn màu cho nút tìm kiếm." A bare "safe" gives no reason. Leave "publicWhy" empty for private matters.
-Ordinary work going out to customers, users or readers in general is public. A named person or one particular customer, deal or contract is private even without a name or a sum.
+Judge what the words disclose, not what a feature is called. Layout, labels and service tests are ordinary, including a label on a payment page, the shape of a password field or a server health check. An actual credential, a person's earnings even without a number, a delivery address or someone's medical details are private. Ordinary work going out to customers, users or readers in general is public. A named person or one particular customer, deal or contract is private even without a name or a sum.
 
 tone: how you would say it: concerned when something went wrong or may be lost, cheerful when something is ready, curious for all else.
 

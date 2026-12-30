@@ -219,6 +219,8 @@ export interface TalkOptions {
   session: Session
   /** A call with room to think, for the sentence of what came of an order (report.ts). Left out, code has its own. */
   report?: Reason
+  /** The existing privacy judge for a row whose look is missing or ambiguous. */
+  ordinary?: (text: string, signal: AbortSignal) => Promise<string>
   /** The same with no room to think, for whoever waits to hear how it stands (askedFor.ts). */
   standing?: Reason
   /** The model refuses us, as another call has found already (reach.ts). */

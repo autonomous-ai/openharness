@@ -450,12 +450,12 @@ describe('with somebody there, nothing but what became of their word and the qui
     expect(said).toMatch(/(?:Quiet for an hour|Im lặng trong một tiếng)\.$/)
     if (devices.sends.length === from && !devices.dropped.length) expect(said).toMatch(/isn't done yet|chưa làm/)
   })
-  it('a question of money that they tap is on the screen, whatever its name', async () => {
+  it('a question of money that they tap is offered, whatever its name', async () => {
     const d = waits('Salary of Anna', { question: 'Raise it to 4,500?', options: ['Yes', 'No'], spoken: 'Raise the salary of Anna to 4,500?', topic: 'Salary of Anna', isPrivate: true })
     talk.line({ pro: true, quiet: true }); await pass(50)
     talk.line({ touch: 'next', decision: d.id }); await pass(50)
     expect(devices.felt.join(' ')).not.toMatch(/4,500|salary/i)
-    expect(devices.felt.at(-1)).toContain('on screen')
+    expect(devices.felt.at(-1)).toMatch(/Want to hear it\?|Nghe luôn nhé\?/)
   })
   it.each(['I have a client here.', "I'm with the client."])('"%s" chooses no way that is called so', async (words) => {
     const d = waits('First', { question: 'Which page goes first, for the client or the team?', options: ['The client page', 'The team page'], spoken: 'Which page goes first, for the client or the team?', yes: undefined, no: undefined })
@@ -466,11 +466,11 @@ describe('with somebody there, nothing but what became of their word and the qui
   it.each([
     ['Anna', 'Raise it to 4,500?', 'The salary of Anna is due. Raise it to 4,500?'], ['Miller', 'Send them 900 today?', 'The invoice of Miller is open. Send them 900 today?'],
     ['Letter', 'Send them the 4,500?', 'The letter is ready. Send them the 4,500?'], ['Phone prices', 'Put them at forty nine from today?', 'Put them at forty nine from today?'],
-  ])('a sum in "%s" that they tap is on the screen alone', async (topic, question, spoken) => {
+  ])('a sum in "%s" that they tap is only offered', async (topic, question, spoken) => {
     const d = waits(topic, { question, options: ['Yes', 'No'], spoken, topic, isPrivate: true })
     talk.line({ pro: true, quiet: true }); await pass(50)
     talk.line({ touch: 'next', decision: d.id }); await pass(50)
-    expect(devices.felt.at(-1)).toContain('on screen')
+    expect(devices.felt.at(-1)).toMatch(/Want to hear it\?|Nghe luôn nhé\?/)
     expect(devices.felt.join(' ')).not.toMatch(/4,500|900|forty nine/)
   })
   it.each(["Never mind, that's fine. I have a client here.", 'Never mind, thanks. I have a client here.', 'Đừng gửi nữa, cảm ơn. Có khách rồi.'])('"%s" leaves nothing undone', async (words) => {
@@ -853,7 +853,7 @@ describe.each([['Please stay quiet for the next hour. I have a client here.', 'e
     expect(await say(tongue === 'vi' ? 'Tất cả.' : 'All of them.')).toMatch(/\?$/)
     expect(await say(tongue === 'vi' ? 'Có.' : 'Yes.')).toMatch(/\?$/)
   })
-  it('a tap with no word brings nothing, and to one thing they ask that alone is answered, what is private on the screen', async () => {
+  it('a tap with no word brings nothing, and to one thing they ask that alone is answered, what is private is offered', async () => {
     waits('Page order'); reader.write(agents[3]!, 'agent', 'The payment firm charged you twice in December: 480 dollars.')
     const clips = await begins()
     talk.line({ touch: 'talk' }); talk.line({ touch: 'talk' }); await pass(20_000)
