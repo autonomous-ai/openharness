@@ -8,7 +8,7 @@ picture() { screencapture -x "$out/$mark-$(uname -m)-$1.png"; say $? "picture: $
 [ "$(uname -m)" = arm64 ] && file=Tim-macos-arm64 || file=Tim-macos
 sw_vers; uname -m; [ ! -e /Applications/Tim.app ] && [ ! -e "$HOME/.harness" ]; say $? "this Mac never had Tim"
 curl -fsSL --retry 2 -o "$out/../$file.dmg" "$address/$file.dmg" || { say 1 "$file.dmg could not be fetched"; exit 1; }
-dmg="$out/../$file.dmg"; quarantine="0081;$(printf %x "$(date +%s)");Safari;$(uuidgen)"
+dmg="$out/../$file.dmg"; shasum -a 256 "$dmg"; quarantine="0081;$(printf %x "$(date +%s)");Safari;$(uuidgen)"
 xattr -w com.apple.quarantine "$quarantine" "$dmg"
 spctl -a -vv -t open --context context:primary-signature "$dmg"; say $? "Gatekeeper takes the marked disk image"
 mount="$(mktemp -d)"; hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount" "$dmg"; say $? "the disk image opens"

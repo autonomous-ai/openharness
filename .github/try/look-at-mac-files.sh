@@ -30,4 +30,5 @@ for file in Tim-macos Tim-macos-arm64; do
   else say 1 "$file.dmg did not open"; fi
   echo "      version $(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist") build $(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")"
 done
+(cd "$work/new" && shasum -a 256 ./*/*.zip ./*/*.dmg)
 [ "$bad" = 0 ] && echo "ALL OK" || { echo "NOT OK"; exit 1; }

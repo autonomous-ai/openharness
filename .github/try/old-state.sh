@@ -11,6 +11,7 @@ state="$HOME/.harness/desktop-app-v2/state.json"
 install() { # address version
   local dmg="$out/../$2-$file.dmg" mount; mount="$(mktemp -d)"
   curl -fsSL --retry 2 -o "$dmg" "$1/$file.dmg" && hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount" "$dmg" || { say 1 "$2 could not be fetched or opened"; exit 1; }
+  shasum -a 256 "$dmg"
   rm -rf /Applications/Tim.app; ditto "$mount/Tim.app" /Applications/Tim.app; hdiutil detach -quiet "$mount"
   xattr -r -d com.apple.quarantine /Applications/Tim.app 2>/dev/null
   [ "$(plutil -extract CFBundleShortVersionString raw /Applications/Tim.app/Contents/Info.plist)" = "$2" ]; say $? "installed: $2"
@@ -37,7 +38,7 @@ with open(path, "w") as f: json.dump(document, f, indent=2)
 PY
 start "$before, set to Light,"; picture "$before"; quit "$before"
 keys >"$out/../keys.before"; files >"$out/../files.before"
-echo "what $before left: $(wc -l <"$out/../keys.before") saved values, $(wc -l <"$out/../files.before") files"; cut -d' ' -f1 "$out/../keys.before"; head -40 "$out/../files.before"
+echo "what $before left: $(wc -l <"$out/../keys.before") saved values, $(wc -l <"$out/../files.before") files"; cut -d' ' -f1 "$out/../keys.before"; grep -v '/lean/' "$out/../files.before" | head -40
 install "$address" "$version"
 start "$version, beside the folder of $before,"; picture "$version"
 keys >"$out/../keys.after"; files >"$out/../files.after"

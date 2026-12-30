@@ -10,12 +10,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15]
-        mark: [old-state]
+        os: [macos-15, macos-15-intel]
+        mark: [marked, unmarked, old-state]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
-      ADDRESS: https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop-candidates/52511178566-1-a1e28e556d419398cb5956fada0c2a58
+      ADDRESS: https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop-candidates/52671666387-1-188965133992d2dacb735443b358fc84
       VERSION: 1.5.4
       MARK: ${{ matrix.mark }}
     steps:
