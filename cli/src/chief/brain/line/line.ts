@@ -28,6 +28,8 @@ const AT_IT_MS = 10 * 60_000
 const CUT_MS = 1_500
 /** What is new grows old with nobody writing anything. */
 const LOOK_MS = 60_000
+/** What agents write together is looked at together. */
+const SOON_MS = 5
 /** A line that nobody closed, as its Pro is gone without a word. */
 const LEFT_MS = 5 * 60_000
 /** So many green tiles have their words ready before a press, the newest, and so many are made at once. */
@@ -79,7 +81,9 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   let screen: 'light' | 'live' | 'decisions' | undefined
   /** The line they are on. [hasSpoken]: since they pressed, so that what comes next may be the room's. */
   let on: { to: string; hasSpoken: boolean; press: number; last?: { text: string; at: number } } | undefined
-  let press = 0, touchedAt = -Infinity, cutAt = -Infinity, number = randomInt(2_000_000_000), green = '', isOver = false
+  /** When each of them was last heard to speak. */
+  const spokeAt = new Map<string, number>()
+  let press = 0, touchedAt = -Infinity, cutAt = -Infinity, number = randomInt(2_000_000_000), said_ = 0, green = '', isOver = false
   const told = new Map<string, Told>(), asked = new Map<string, Asked>(), clips = new Map<number, { to: string; upTo?: string }>(), versions = new Map<string, { key: string; text: Promise<string> }>(), spoken = new Map<string, Tongue>()
   /** It has more for them than the clip that they hear: next, once that is over. */
   let next: New | undefined
@@ -117,7 +121,8 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     const next = isOver || making >= LANES ? undefined : news.green().slice(0, READY).map((id) => news.of(id)).find((item) => item !== undefined && versions.get(item.agent)?.key !== keyOf(item))
     if (!next) return
     making++
-    void version(next.agent, next, true).catch(() => '').finally(() => { making--; make() })
+    const item = next
+    void version(item.agent, item, true).then((text) => { if (!text) { news.heard(item.agent, item.at); soon() } }, () => {}).finally(() => { making--; make() })
     make()
   }
   /** The green tiles, and what each of them would say. */
@@ -130,6 +135,8 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     green = sent
     going(devices.news(ids))
   }
+  let looks: NodeJS.Timeout | undefined
+  const soon = (): void => { looks ??= setTimeout(() => { looks = undefined; look() }, SOON_MS) }
   const opens = (to: string): number => {
     hold ??= holdLooks()
     on = { to, hasSpoken: false, press: ++press }
@@ -156,6 +163,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       trace({ id: step, title: `Not said, so it is news: ${text}`, code: ['the Pro did not take it: they are elsewhere, or had gone on'] })
       return false
     }
+    spokeAt.set(to, ++said_)
     if (isNote) noted = to
     else if (on?.to !== to) { hold ??= holdLooks(); on = { to, hasSpoken: true, press: ++press } }
     if (on?.to === to) on.last = { text, at: now() }
@@ -166,15 +174,17 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   /** Something that [to] has for them: spoken where they are on its line, or a minute after their last word to it on no other. Else its tile turns green. */
   const offer = async (to: string, item: New): Promise<void> => {
     const text = await version(to, item), was = told.get(to), isLately = was !== undefined && now() - was.at < AGAIN_MS
-    if (!text) return look()
+    if (!text) { news.heard(to, item.at); return look() }
     if (was?.isNote) { if (isLately && !isTalking()) await say(to, text, { upTo: item.at, isNote: true }); return look() }
     if (screen === 'live' && !isTalking() && (on ? on.to === to : isLately) && !await say(to, text, { upTo: item.at }) && on?.to === to) next = item
     look()
   }
   /** Where it stands, in a sentence: they pressed and said nothing, or it had nothing new. */
   const stands = async (to: string, mine: number): Promise<void> => {
-    const agent = reader.agent(to), its = tongueWith(to), last = news.last(to)
-    const item = news.of(to) ?? (last && { agent: to, at: last.at, text: last.text, n: last.n, of: 'message' as const })
+    const agent = reader.agent(to), its = tongueWith(to), last = news.last(to) ?? (await reader.read(to, { limit: 1, by: 'agent' })).at(-1)
+    // Of one at work only what it has said of this very turn: what it was done with before is no "still at it".
+    const isOld = agent?.state === 'working' && last !== undefined && last.n < Math.max(agent.person, agent.answered)
+    const item = news.of(to) ?? (last && !isOld ? { agent: to, at: last.at, text: last.text, n: last.n, of: 'message' as const } : undefined)
     const text = !agent || agent.state === 'stopped' || agent.state === 'gone' ? OWN.resting[its]
       : agent.state === 'asking' ? screenSaid(agent, its) || OWN.permission[its] : [agent.state === 'working' ? OWN.working[its] : '', item ? await version(to, item) : ''].filter(Boolean).join(' ') || OWN.nothing[its]
     if (on?.press === mine) await say(to, text, item && { upTo: item.at })
@@ -206,8 +216,10 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     const agent = reader.agent(to), step = trace({ kind: 'sent', title: `To ${nameOf(to)}, from LIVE: ${words}`, in: words, agent: to, code: ['word for word, as if typed: no model has seen it'] })
     // Its answer may be there before the devices say that it has them.
     const at = now(), send = (said: string): ReturnType<Devices['send']> => devices.send({ agentId: to, text: said, ...(agent?.machine && { machine: agent.machine }) }).catch((error: unknown) => ({ ok: false, reason: errorKind(error) }))
+    const before = said_
     next = undefined
-    told.set(to, { at, words })
+    told.set(to, { at, words, ...(noted === to && { isNote: true as const }) })
+    news.lost(to)
     asked.set(to, { n: agent?.last ?? 0 })
     keep({ heard: words, said: '', to })
     let answer = await send(words)
@@ -221,13 +233,24 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       // Its answer may have come before that: what they had not heard yet is what was there as they spoke.
       news.heard(to, iso(at))
       look()
-      return await devices.end(true, id)
+      // It has spoken by now: that was the answer to what they said, and the microphone is open behind it.
+      if ((spokeAt.get(to) ?? 0) > before) return
+      await devices.end(true, id)
+      // Or it could not yet, as they were still being answered.
+      const more = next
+      next = undefined
+      return more && on?.to === to ? await offer(to, more) : undefined
     }
     if (!answer.unknown) asked.delete(to)
     trace({ id: step, title: `It did not reach ${nameOf(to)}: ${words}`, code: [answer.reason ?? 'no reason was given'] })
     // What it would take is said again, where it asks for one of a few.
     const again = /takes only one of its own/i.test(answer.reason ?? '') ? screenSaid(reader.agent(to) ?? {}, tongueWith(to)) : ''
-    if (!await say(to, again || whyNot(answer, tongueWith(to)), { answers: id })) await devices.end(true, id)
+    const why = again || whyNot(answer, tongueWith(to))
+    if ((!on || on.to === to || noted === to) && await say(to, why, { answers: id, isNote: noted === to })) return
+    // They are with another by now: its tile turns green, and says it then.
+    news.lost(to, why)
+    look()
+    await devices.end(true, id)
   }
 
   const changed = (change: ChiefChange): void => {
@@ -247,7 +270,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       // What it writes in a turn that others begin is no answer to them.
       if (ended && (needs || (newest && newest.n > from))) asked.delete(agent.id)
     }
-    look()
+    soon()
   }
   const unfollow = reader.follow(changed), looking = setInterval(() => { if (on && now() - Math.max(touchedAt, on.last?.at ?? 0) > LEFT_MS) closes(); else look() }, LOOK_MS)
   read()
@@ -256,6 +279,8 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   return {
     takes(line) {
       if ('screen' in line) {
+        // As the stream opens it says where it is: that is no touch of theirs.
+        if (screen !== undefined && screen !== line.screen) touchedAt = now()
         screen = line.screen
         if (screen !== 'live' && on) closes()
         return true
@@ -328,6 +353,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       stop.abort()
       unfollow()
       clearInterval(looking)
+      clearTimeout(looks)
       hold?.()
       hold = undefined
     },
