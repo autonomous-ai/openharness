@@ -2,6 +2,7 @@
 # Golden hashes of every screen pod_render draws (dev tool for refactors that must not change a pixel).
 #   test/golden.sh           writes the baseline: test/golden.txt, or test/golden-liberation.txt when PRO_FONT is Liberation
 #   test/golden.sh --check   compares a fresh render with that baseline: exit 0 match, 1 differs, 2 no baseline
+# Exit 2 as well with another Pillow than CI's, the pin in scripts/upload-firmware.sh: 13 bakes the letters into other bytes.
 # Builds test/pod_render.c the way pod_render.py does, into test/out/golden/.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -16,6 +17,12 @@ done
 case "${PRO_FONT:-}" in *Liberation*) base="$here/golden-liberation.txt" ;; *) base="$here/golden.txt" ;; esac
 if [[ -n "$check" && ! -f "$base" ]]; then
     echo "golden: no baseline $base (run test/golden.sh first)" >&2
+    exit 2
+fi
+pin="$(sed -n 's/^PILLOW=//p' "$fw/scripts/upload-firmware.sh")"
+pillow="$(python3 -c 'import PIL; print(PIL.__version__)' 2>/dev/null)" || pillow="none"
+if [[ "$pillow" != "$pin" ]]; then
+    echo "golden: needs Pillow $pin (CI's pin), and python3 has $pillow" >&2
     exit 2
 fi
 

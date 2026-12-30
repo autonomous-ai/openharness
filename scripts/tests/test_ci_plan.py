@@ -984,10 +984,17 @@ class SelectionTests(unittest.TestCase):
                   if re.search(rf"(?m)^\s+bash {re.escape(test)}/run\.sh$", step)]
         self.assertNotIn("continue-on-error", step)
         self.assertNotIn("continue-on-error", job.split("\n    steps:\n", 1)[0])
-        # run.sh stops on the first failure and reaches the call, which is a line of its own: no exit at the top level
-        # before it (the `exit 1`s of its checks are inside them).
+        # run.sh takes down every failure from its start and ends with 1 after any, held here too: its own test_checks.py
+        # runs inside it, and a run.sh that forgives reds would forgive that one. It reaches the call, which is a line of
+        # its own: no exit at the top level before it (the `exit 1`s of its checks are inside them).
         run_sh = (REPOSITORY / f"{test}/run.sh").read_text()
-        self.assertRegex(run_sh, r"(?m)^set -euo pipefail$")
+        self.assertRegex(run_sh, r"(?m)^set -Euo pipefail$")
+        self.assertEqual(re.findall(r"(?m)^(?!\s*#).*\btrap .*\bERR$", run_sh),
+                         ["    trap - ERR", """trap 'red "$LINENO" "$BASH_COMMAND"' ERR"""])
+        self.assertEqual(re.findall(r"(?m)^(?!\s*#).*\btrap .*\bEXIT\b.*$", run_sh), ["trap finish EXIT"])
+        [finish] = re.findall(r"(?ms)^finish\(\) \{\n(.*?)^\}$", run_sh)
+        self.assertRegex(finish, r"(?m)^    \[\[ \$\{#reds\[@\]\} -eq 0 \]\] \|\| \{ .*; exit 1; \}$")
+        self.assertRegex(run_sh, r'(?m)^python3 "\$here/test_checks\.py"')
         call = re.search(r'(?m)^bash "\$here/test_upload_checks\.sh"$', run_sh)
         self.assertIsNotNone(call)
         self.assertEqual(re.findall(r"(?m)^exit\b.*$", run_sh[:call.start()]), [])
