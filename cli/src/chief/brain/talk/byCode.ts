@@ -8,7 +8,7 @@ import { asksApproval, asksChanged, callsSaid, changeOf, isChange, isForNext, la
 import { isBreach, isIdea, isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
-import { isOnlyLimit, isBareYes, type Again } from '../deliver.js'
+import { isOnlyLimit, type Again } from '../deliver.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { freshFor, type Fresh, unknownStates } from '../fresh.js'
 import { everything, project, projectAsked, troubles } from '../going.js'
@@ -533,10 +533,12 @@ export function openByCode(talk: Talking): ByCode {
     if (stands.replyTo && !turn.question && (isYesOrNo(heard) || agrees_(heard) || isGlad(heard) || isHum(heard))) {
       return did('the report offered no order to approve', () => talk.finish(turn, ''))
     }
+    // It might send the other option: what was read back, or was to be confirmed, is refused, and that is all.
+    if (turn.isAmong && (turn.second || stands.byName === 'yes') && (isNo(heard) || isOnlyNo(heard))) return did('a no to what was read back sends nothing', () => talk.finish(turn, SAID.unsaid[talk.tongue], { heardBySession: true }))
+    // "Yes, Shop.", to "To confirm, say no, Shop", may confirm that no.
+    if (stands.byName === 'no' && turn.isByName && isYes(heard)) return did('they were asked for a no, and that is a yes: nothing goes, and it is asked again', () => talk.finish(turn, questionsIn(turn.before) || turn.before, { ...stands, byName: undefined, ...(asked && { asks: asked.id }) }))
     const wasBack = turn.put?.how === 'back' || turn.isBack === true || putsOwn(stands)
     // They may have heard half of it, or none, and it may be minutes ago. What they choose by its own words is as clear as ever.
-    const waiting = talk.tap?.isDropped ? undefined : talk.tap?.agents ?? turn.second?.agents
-    if (turn.isPlace && waiting && !turn.isTapped && isBareYes(turn.whole ?? heard)) return did('no word is the yes there', () => talk.stillWaits(turn, waiting, asked))
     if (turn.broke && !stands.opens && !stands.tells && (asked || wasBack || turn.second || asksIt) && (isYesOrNo(heard) || isHum(heard) || agrees_(heard) || isGladYes(heard) || wantsAsked(heard) || isRetry(heard) || (leadsWithYes(heard) && !shares(heard, `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`)))) {
       return did('the line broke since they were asked: it is put to them once more, and nothing is sent', () => asked && !wasBack && !turn.second && !turn.put ? talk.bring([asked], SAID.settled[talk.tongue], { answers: turn.id, from: turn.step }) : talk.finish(turn, asksIt || turn.before, stands))
     }
@@ -1662,8 +1664,6 @@ export function openByCode(talk: Talking): ByCode {
   const hearsThem = async (turn: Answering): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
     const last = talk.recent(), hears = ofItselfSaid('hearsMe', talk.tongue)
-    // What was read back waits for their tap, and that question had dropped it: it is read back with the answer, and a tap sends it.
-    if (last && await talk.askForTapAgain(turn, hears)) return
     turn.spoken = true
     // While it is quiet the question may not be said again, and a "yes" would be to what they did not hear.
     const stood = talk.isQuiet() ? undefined : last, asks = questionsIn(stood?.text ?? '')

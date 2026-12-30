@@ -24,8 +24,6 @@ export interface Piece {
   text: string
   /** The voice note this answers. */
   answers?: string
-  /** It answers a tap of theirs, a yes to what was read back. */
-  taps?: true
   from: string[]
   decision?: string
   code?: string[]
@@ -57,7 +55,7 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
 
   return {
     under: () => [...going.values()].findLast(({ clip }) => !clip.isOver)?.clip,
-    say({ text, answers, taps, from, decision, code = [], ends, more, quiet }, on) {
+    say({ text, answers, from, decision, code = [], ends, more, quiet }, on) {
       const lines = [...code, ...(ends ? ['the talk is over with it'] : [])]
       let one = on && going.get(on.id)
       if (on && !one) return { clip: on, taken: Promise.resolve(false) }
@@ -80,7 +78,7 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
       const { clip } = one, its = one
       const give = async (): Promise<boolean> => {
         if (clip.isOver) return false
-        const took = await devices.say({ id: clip.id, text: felt.text, ...(its.answers !== undefined && { answers: its.answers }), ...(taps && { taps }), ...(decision && { about: decision }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }) })
+        const took = await devices.say({ id: clip.id, text: felt.text, ...(its.answers !== undefined && { answers: its.answers }), ...(decision && { about: decision }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }) })
         if (took) return true
         clip.isOver = true
         its.end()

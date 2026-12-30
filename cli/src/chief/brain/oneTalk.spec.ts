@@ -1814,8 +1814,8 @@ describe('Chief begins', () => {
     }
     await pass(5_000)
     expect(devices.pieces).toHaveLength(pieces)
-    // It is still what they are asked.
-    expect(await say('hi')).toBe(phone.spoken)
+    // It is still what they are asked, and whose it is, as others are about by now.
+    expect(await say('hi')).toBe(`Site asks: ${phone.spoken}`)
   })
 
   it('and something of their own is done first, with the decision after it in the same clip', async () => {
