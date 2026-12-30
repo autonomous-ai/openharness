@@ -34,7 +34,7 @@ import type { Stated } from '../borne.js'
 import type { Claimed } from '../claims.js'
 import type { Ideas } from '../initiative.js'
 import type { HeardThere } from '../line/whose.js'
-import type { Paused } from '../pause.js'
+import type { Paused, Chances } from '../pause.js'
 import type { Overheard } from '../toWhom.js'
 
 /** The clock of a turn, in ms from the end of their words. What measures whether an answer is right gives it more (talkScore.ts). */
@@ -230,7 +230,7 @@ export interface TalkOptions {
   /** The log of the odds that something heard was for Chief, and not somebody else's in the room (toWhom.ts). Left out, code alone tells. */
   whom?: (asked: Overheard, signal: AbortSignal) => Promise<number | undefined>
   /** How likely it is, from 0 to 1, that they were through as they paused (through.ts). Left out, nobody has an idea. */
-  through?: (asked: Paused, signal: AbortSignal) => Promise<number | undefined>
+  through?: (asked: Paused, signal: AbortSignal) => Promise<Chances | undefined>
   /** The log of the odds that something softer behind their words is theirs (line/whose.ts). Left out, nobody has an idea. */
   aside?: (asked: HeardThere, signal: AbortSignal) => Promise<number | undefined>
   /** Those of its sentences that are so by what it was told (borne.ts). Left out, none is taken for so. */

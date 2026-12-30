@@ -37,7 +37,7 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 ## When they are through
 
 No length of silence tells it, on the light or here: the model of the talk is asked, of what they said and what the agent said before it, and asked again as the silence grows
-([chief.md](chief.md), the end of a turn). **What is whole goes 2.5 s after their last sound; what is not is waited for as long as it reads so, 14 s at the most, and 3.5 s where the
+([chief.md](chief.md), the end of a turn). **What is whole goes 2.5 s after their last sound, and up to 3.95 s the more they have said; what only tells something, and wants nothing yet, after five; what is not whole is waited for as long as it reads so, 14 s at the most, and 3.5 s where the
 model tells nothing.** An agent takes five seconds and more for its first word, so nobody waits for the end of a sentence here, and it never gets half of one while they look for
 the word. Who is in a hurry presses.
 

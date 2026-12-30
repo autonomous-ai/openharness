@@ -56,6 +56,8 @@ const PLAIN_MS = 1_050
 const LIGHT = { least: 1_950, most: 3_000, unread: 2_550 }
 /** An agent needs five seconds and more for its first word, so nobody waits for the end of a sentence there. */
 const LINE = { least: 2_500, unread: 3_500 }
+/** Who has said much has more to say, and takes longer to find it: so much longer for each word beyond the first six. */
+const BREATH = { from: 6, ms: 35, most: 1_450 }
 /** As likely as not. Under it they are in the middle, and no clock cuts them off: it is read again as their silence grows (chief/brain/pause.ts), after so long each time. */
 const EVEN = 0.5
 const READ_AT_MS = [500, 1_500, 3_000, 5_000, 8_000, 12_000]
@@ -943,7 +945,10 @@ export class ChiefPro {
   private until(since: number): number {
     const { perhaps } = this, { chance, ready, plain } = perhaps?.known ?? {}, isOnLight = this.saidTo === undefined
     if (chance === undefined) return Math.max(since + (isOnLight ? LIGHT : LINE).unread, perhaps ? perhaps.at + READ_MS : 0)
-    if (chance >= EVEN) return since + (!isOnLight ? LINE.least : plain ? PLAIN_MS : ready ? LIGHT.least : LIGHT.most)
+    if (chance >= EVEN) {
+      const breath = Math.min(BREATH.most, BREATH.ms * Math.max(0, wordsOf(perhaps!.text).length - BREATH.from))
+      return since + (!isOnLight ? LINE.least + breath : plain ? PLAIN_MS : ready ? LIGHT.least + breath : Math.max(LIGHT.most, LIGHT.least + breath))
+    }
     const next = READ_AT_MS.find((ms) => ms > perhaps!.silentMs!)
     return Math.min(since + MOST_MS, next === undefined ? Infinity : perhaps!.since + next + READ_LATE_MS)
   }
