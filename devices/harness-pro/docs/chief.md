@@ -249,7 +249,7 @@ Pro to computer:
 
 | Frame | Meaning |
 |---|---|
-| `voice.begin {agentId:"@chief"}`, bytes, `voice.end {heard}`, `voice.abort` | What the person says to Chief, as any voice note is sent. Its end is answered `voice.transcript {uploadId, text:""}` once the words are in, or none were made out: the note is over, and the light thinks on until `chief.say` or `chief.end`. Never `voice.error`. One that no word has shown of by its end is the room's, and over within 0.3 s, at once where nobody spoke: words show 0.25 s after they are said. Far from the speech service it is waited for as much longer as the way there and back takes. The recognizer's own last word is waited for, 1.5 s at most, where the stream has been open for less than 2 s, or somebody was heard (`heard`: the Pro's own ear heard a voice's hum in it; one that does not say it tells a pause only after a voice; or they were loud enough for the dial's gate); and only such a voice is asked of the second transcriber, once and for 2.5 s at most. Past 0.3 s of that the note is over on the Pro, with `chief.end {renews}`, so that what they add is heard; a late word is answered by a clip without `answer`, unless they said more. The room's, too, is a lone letter with nobody heard. It is heard whatever they record next, to an agent or to Chief, so that answer may come, by its own `uploadId`, while they do. |
+| `voice.begin {agentId:"@chief"}`, bytes, `voice.end {heard}`, `voice.abort` | What the person says to Chief, as any voice note is sent. Its end is answered `voice.transcript {uploadId, text:""}` once the words are in, or none were made out: the note is over, and the light thinks on until `chief.say` or `chief.end`. Never `voice.error`. One that no word has shown of by its end is the room's, and over within 0.3 s, at once where nobody spoke: words show 0.25 s after they are said. Far from the speech service it is waited for as much longer as the way there and back takes. The recognizer's own last word is waited for, 1.5 s at most, where the stream has been open for less than 2 s, or somebody was heard (`heard`: the Pro's own ear heard a voice's hum in it; one that does not say it tells a pause only after a voice; or they were loud enough for the dial's gate); and only such a voice is asked of the second transcriber, or one with far more speech in it than words, once and for 2.5 s at most. Past 0.3 s of that the note is over on the Pro, with `chief.end {renews}`, so that what they add is heard; a late word is answered by a clip without `answer`, unless they said more. The room's, too, is a lone letter with nobody heard. It is heard whatever they record next, to an agent or to Chief, so that answer may come, by its own `uploadId`, while they do. |
 | `chief.ack {id, offset}` | The bytes it holds of that clip: the next frame starts there, also when that is less than was sent. -1 refuses it. |
 | `chief.played {id, ok}` | The clip reached its end, or did not. |
 | `chief.control {op:"talk"}` | A tap on a light with no talk on: they lead, and `voice.begin` comes with it. No clip is due. |
@@ -994,6 +994,15 @@ has it until a release.
   nothing: it is heard as before.
 - **A word it doubts** has a confidence under 0.65, where Deepgram's own scale says "very likely wrong". It stands in `unsure`: of
   the server's `partial`, `done` and upload answer, and of `perhaps` and `heard`. The fallback transcriber doubts none.
+- **Far fewer words than speech never count as they are.** The stream hears one language: "Yes, … but not today." on a Pro set to
+  Vietnamese was "Yes,", and an agent had it (2026-12-30). So the computer counts for how long somebody spoke in a note to Chief
+  (`spokenFrom` in `cli/src/cable/voiceLevel.ts`). More than 0.4 s and 0.1 s a letter, or more than 0.4 s behind what the stream was
+  sure of, and the whole recording is asked of the fallback transcriber, which hears both; nor are its words sure at a pause. Where that
+  one gives nothing in 2.5 s, or too few as well, or no more letters than were known, every word is doubted and Chief asks back,
+  whatever the words are: "do it" and "never mind" too. Of 435 made-up answers and orders in seven
+  voices none is asked again in a quiet room or with others 14 dB under the voice, and 4 with others 10 dB under it; of 50 such halves it
+  finds 50, 50 and 45. Not found: a few words lost off the end of a long sentence with no pause before them, and those said far lower than the rest, or
+  hardly over the room: under a third of the loudest, or three times the room, is no speech here.
 
 What it is worth is measured by `backend/src/heardRight.ts`: a folder of recordings with an office under them, each heard twice,
 without the words and with them, and scored by what was said. Thirty sentences and the words a computer would name are beside it.

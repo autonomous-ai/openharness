@@ -450,7 +450,7 @@ export function openByCode(talk: Talking): ByCode {
       return did('that would answer what stood before them until they turned down what Chief asked last: it is put to them again', () => talk.bring([stood], SAID.settled[talk.tongue], { answers: turn.id, from: turn.step }))
     }
     // They let go of what they were asked. It is no order, no end of a project, and nothing to be asked about.
-    if (turn.stands.leaves && agrees_(heard)) {
+    if (turn.stands.leaves && agrees_(heard) && !isShaky(heard, turn.unsure)) {
       // A yes to what they were asked is that, whoever else reads it: the same question had come back for ever.
       turn.isOffered = true
       return did('it is not needed any more: it closes, and its agent is told so', () => letGo(turn, turn.stands.leaves!))
@@ -496,7 +496,7 @@ export function openByCode(talk: Talking): ByCode {
       const endsElse = beforeDoubt(heard) !== undefined || (end !== plain(heard) && (asksLater(end) || asksAgain(end) || wantsTime(end, left)))
       // Something else came in between, and they name nothing: they are asked by its name.
       const isFar = asked !== undefined && !isTold && isAt(turn, asked) === undefined && !shares(heard, `${left.topic ?? ''} ${left.question}`)
-      if (!another && !isFar && !endsElse && (goes === 'now' || isTold || isIdea(left))) return did('they let go of it: it closes, and its agent is told that it is not needed, or settled already', () => letGo(turn, left.id))
+      if (!another && !isFar && !endsElse && !isShaky(heard, turn.unsure) && (goes === 'now' || isTold || isIdea(left))) return did('they let go of it: it closes, and its agent is told that it is not needed, or settled already', () => letGo(turn, left.id))
       talk.lean.add(left.id)
       if (another) return did('they take it for the one like it that they settled: what this one is comes once more', () => talk.finish(turn, another, { asks: left.id }))
       return did(isFar ? 'they let go of something, and it was asked a while ago: they are asked about it by name' : 'it sounds solved: they are asked once whether it is still needed', () => talk.askNeeded(turn, left))
@@ -563,7 +563,7 @@ export function openByCode(talk: Talking): ByCode {
     /** They are asked whether these words go to [agent], as the answer to [decision] where they are one. */
     const askFirst = (agent: string, words: string, decision?: string, why = 'one of these words may have been heard wrong'): Promise<boolean> => isTwice(agent, words) ? Promise.resolve(false) : did(`${why}: they are asked, and nothing is sent`, () => talk.finish(turn, tellSaid(decision ? talk.whoHas(decision) : talk.nameOf(agent), words, talk.tongue), { offer: { agent, words, ...(decision && { decision }) } }))
     // A yes that the recognizer doubts is no yes yet, and nor is "Yes?": what it was to is asked again.
-    if ((shaky || rises) && isYesOrNo(answer_) && (again || turn.stands.rest || turn.stands.crowd || turn.stands.offer || turn.stands.later) && questionsIn(turn.before)) return did('that yes or no may have been heard wrong: they are asked again', () => talk.finish(turn, questionsIn(turn.before), turn.stands))
+    if ((shaky || rises) && (isYesOrNo(answer_) || (again && isRetry(heard))) && (again || turn.stands.rest || turn.stands.crowd || turn.stands.offer || turn.stands.later) && questionsIn(turn.before)) return did('that yes or no may have been heard wrong: they are asked again', () => talk.finish(turn, questionsIn(turn.before), turn.stands))
     if (again && (isYes(heard) || isRetry(heard))) {
       const sent = await talk.delivery.again(turn, again)
       return did('they want it sent again: the very same words go', () => talk.finish(turn, sent.ok ? '' : SAID.settled[talk.tongue]))

@@ -29,6 +29,7 @@ import { DialPlainText, HEAD_BYTES, headOnce, plainHead } from './dialPlainText.
 import { VoiceSegments, realTimer, type RecordingLevel, type SegmentTranscriber, type TranscribeOptions, type Transcription, type VoiceRecording } from './voiceSegments.js'
 import { VoiceAhead } from './voiceAhead.js'
 import { loudnessOf } from './voiceGain.js'
+import { AFTER_WORDS_MS, isTooFew, lettersOf } from './voiceLevel.js'
 import { NO_WORD_MS, VoiceStream, type VoiceStreamDial } from './voiceStream.js'
 import { FirmwareTransfer, isP4Board, otaKeyFor } from './fwPush.js'
 import { PACK_VERSION } from './pets/pack.js'
@@ -260,6 +261,8 @@ const VOICE_WAIT_MS = 65_000
 const VOICE_RETRY_BY_MS = VOICE_WAIT_MS - 10_000
 /** And a note to Chief, whose microphone is shut meanwhile: it takes 1.3 to 1.8 s. */
 const CHIEF_RETRY_MS = 2_500
+/** Some of what they said to Chief is not in these [words]: there is far more speech than they can take, or more of it behind the last one. */
+const isCutShort = (words: string, level: RecordingLevel, of: VoiceRecording): boolean => isTooFew(words, level.spoken) || (of.spokenAfter?.() ?? 0) > AFTER_WORDS_MS
 
 /** How long a stop waits, in all, for what is being written before the port closes: a dial that takes nothing must not hold
  *  it. At the 238 KB/s measured while a firmware image was sent (devices/harness-device/firmware/main/audio_capture.h:11) the
@@ -3132,7 +3135,11 @@ export class CableSession {
       talking: () => this.voice ? (this.voice.chief ? 'chief' : 'agent') : this.agentNotes > 0 ? 'agent' : undefined,
       words: () => {
         const words = this.voice?.chief ? this.voiceSegments?.soFar?.() : undefined
-        return words && isLetter(words.text) && !this.voiceSegments!.level().heard ? { ...words, text: '' } : words
+        if (!words?.text) return words
+        const level = this.voiceSegments!.level()
+        if (isLetter(words.text) && !level.heard) return { ...words, text: '' }
+        // There is more in it than these: they are not all of it.
+        return words.isFinal && isCutShort(words.text, level, this.voiceSegments!) ? { ...words, isFinal: false } : words
       },
       speaks: (wordMs) => this.voiceSegments?.speaks?.(wordMs) ?? false,
       loud: () => this.voiceSegments && loudnessOf(this.voiceSegments.level().loud),
@@ -3864,8 +3871,10 @@ export class CableSession {
       chief?.listensOn()
     }
     this.voice = null
-    // Words that are known already are told now, but behind those of a note before it.
-    if (note && !note.before) note.known = chief?.ended()
+    /** [words] are not all of it, by how long they spoke. */
+    const isShort = (words: string | undefined) => !!words && !!segments && isCutShort(words, segments.level(), segments)
+    // Words that are known already are told now, but behind those of a note before it, and not where they are not all.
+    if (note && !note.before && !isShort(segments?.soFar?.()?.text)) note.known = chief?.ended()
     const isVoice = note !== undefined && chief?.hasVoice === true
     const refusal = this.voiceRefusal?.generation === generation ? this.voiceRefusal : undefined
     this.voiceRefusal = undefined
@@ -3935,7 +3944,7 @@ export class CableSession {
     const logTurn = (level: RecordingLevel, transcript: string) => this.log(`cable: voice turn agent=${turn.chief ? CHIEF : turn.agentId ?? 'none'} ` +
       `cmd=${turn.cmd || 'none'} lang=${turn.lang} sr=${turn.rate} peak=${level.peak} rms=${level.rms} ` +
       `clip=${level.clip} heard=${level.heard ? 1 : 0} speech=${level.speech ? 1 : 0} ` +
-      `voice=${level.voice} floor=${level.floor} ${turn.chief ? `loud=${level.loud} ` : ''}gain=${level.gain} ` +
+      `voice=${level.voice} floor=${level.floor} ${turn.chief ? `loud=${level.loud} spoken=${level.spoken} after=${segments.spokenAfter?.() ?? 0} ` : ''}gain=${level.gain} ` +
       `sent=${segments.counts().segments > 0 ? 1 : 0} transcript=${transcript}`)
     let transcript: string
     try {
@@ -3962,6 +3971,7 @@ export class CableSession {
     // the backend's fallback, which it then asks for (#5574). One that went up as it came with none offered, here or in
     // a stream before it, is not, as it would be the same request (#5340). Lengths only in the log.
     const retry = !transcript && (level.speech || turn.chief) ? segments.again(turn.chief ? CHIEF_RETRY_MS : VOICE_RETRY_BY_MS - (performance.now() - arrived)) : undefined
+    let isSecond = retry !== undefined
     if (retry) {
       const again = await retry
       transcript = again.text
@@ -3970,6 +3980,17 @@ export class CableSession {
       if (!current()) return
     }
     if (note && isLetter(transcript) && !level.heard) transcript = ''
+    // Words that are far too few for what was said never count as they are: a "Yes, but not today." was "Yes," to the first transcriber.
+    // The second one hears all of it; where it knows no better, each word is doubted, and Chief asks back.
+    let isDoubted = false
+    if (note && transcript && (retry ? isTooFew(transcript, level.spoken) : isShort(transcript))) {
+      const again = retry ? undefined : await segments.again(CHIEF_RETRY_MS, true)
+      if (!retry) this.log(`cable: voice too few · ${!again ? 'nobody else to ask' : again.end === 'answered' ? `transcript=${again.text.length}` : again.end}`)
+      if (!current()) return
+      // Somebody spoke behind those that were known: no more letters are no more words.
+      isDoubted = !again?.text || isTooFew(again.text, level.spoken) || lettersOf(again.text) <= lettersOf(transcript)
+      if (again?.text) { transcript = again.text; isSecond = true }
+    }
     if (!transcript) {
       // Speech with no word in the transcript is the transcriber's miss (language, noise, clipping), not a press with
       // nothing said; that one is told apart at a second, under which segments upload none (voiceSegments.ts, #6372).
@@ -3981,7 +4002,7 @@ export class CableSession {
 
     if (note) {
       // Asked for once more, they are another transcriber's, which doubts none.
-      await toChief(transcript, retry ? undefined : segments.unsure())
+      await toChief(transcript, isDoubted ? transcript.split(/\s+/) : isSecond ? undefined : segments.unsure())
       return
     }
     if (turn.search) {

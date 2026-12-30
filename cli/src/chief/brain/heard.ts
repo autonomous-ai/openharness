@@ -461,10 +461,12 @@ const NEGATES = has('not|never|no|nor|none|nothing|nobody|without|cannot|(?:don|
 /** What is said after a yes or a no that stands by itself: "No, keep it closed" does not say not to. */
 const bared = (text: string): string => text.normalize('NFC').replace(/^(?:\s*(?:yes|yeah|yep|ok|okay|sure|no|nope|nah|có|không|ừ|vâng|dạ|được|rồi)\s*[,:;.!–-]+\s*)+(?=\S)/iu, '')
 export const saysNot = (text: string): boolean => NEGATES.test(plain(bared(text)))
-/** What they want rests on a word that the recognizer itself doubts: a yes, a no, a not, or one that carries a meaning. It is
- *  asked back then, in a few words, and not sent. */
+/** What they want rests on a word that the recognizer itself doubts: a yes, a no, a not, or one that carries a meaning; or it doubts
+ *  every one of them, "do it" too, as some may be missing. It is asked back then, in a few words, and not sent. */
 export function isShaky(words: string, unsure: string[] | undefined): boolean {
-  const doubted = new Set(unsure?.flatMap((one) => one.split(/[^\p{L}\p{N}\p{M}]+/u)).map((one) => one.trim()).filter(Boolean)), said = new Set(plain(words).split(' '))
+  const doubted = new Set(unsure?.flatMap((one) => one.split(/[^\p{L}\p{N}\p{M}]+/u)).map((one) => one.trim()).filter(Boolean)), said = new Set(plain(words).split(' ').filter(Boolean))
+  const doubts = new Set([...doubted].map(plain))
+  if (said.size && [...said].every((one) => doubts.has(one))) return true
   // In capitals it is a name, whatever word it looks like: "US".
   return [...doubted].some((one) => { const word = plain(one); return said.has(word) && (/\d|\p{Lu}{2}/u.test(one) || content(word).length > 0 || isYes(word) || isNo(word) || NEGATES.test(word)) })
 }

@@ -556,6 +556,25 @@ describe('a word that the recognizer itself doubts', () => {
     expect(devices.sends).toHaveLength(3)
   })
 
+  // Far fewer words than speech: something of it is missing, and nobody knows what (cableSession.ts).
+  it.each(['Do it.', 'Please do.', 'Never mind.', 'The first one.', 'Go ahead.', 'Làm đi.', 'Thôi khỏi.'])('sends nothing where it doubts every word: "%s"', async (words) => {
+    const d = beta()
+    await tap()
+    await doubt(words, ...words.split(' '))
+    expect(devices.sends).toEqual([])
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+  })
+
+  it('and a yes to whether it is still needed is one of those: only a sure one lets go of it', async () => {
+    const d = beta()
+    await tap()
+    const asked = await doubt('Never mind.', 'Never', 'mind.')
+    expect(await doubt('Yes.', 'Yes.')).toBe(asked)
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+    await say('yes')
+    expect(devices.sends).toMatchObject([{ agentId: d.agent }])
+  })
+
   it('and changes nothing where it carries nothing', async () => {
     const d = beta()
     await tap()
