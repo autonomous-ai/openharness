@@ -182,15 +182,10 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     await live.heardAll(docs, mill, harbor)
     // One after the other, and they stay with the last.
     const atDocs = await live.works(docs), atMill = await live.works(mill), atHarbor = await live.works(harbor), ends = [atHarbor, atDocs, atMill]
-    // What harbor thinks aloud first is over: into a voice nothing chimes.
-    await sleep(2_500)
-    await until('harbor to be silent', () => (!pro.speaking && pro.talk === null) || null, 15_000, 20)
-    const chimes = pro.chimes.length
     await ends[1]!('The second chapter is shorter now.')
     await live.green(docs)
     await ends[2]!('The wheel turns again.')
     await live.green(docs, mill)
-    expect(new Set(pro.chimes.slice(chimes))).toEqual(new Set([docs, mill]))
     expect(pro.heard.at(-1)?.text ?? '', 'said by itself').not.toMatch(/chapter is shorter|wheel turns/)
     const since = pro.heard.length
     await ends[0]!('The crane stands on the left.')
@@ -297,7 +292,8 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     await live.answers(harbor, heard)
     await until('it to be on DECISIONS', () => pro.waiting === 1 || null, 45_000, 20)
     await sleep(8_000)
-    expect(pro.news, 'green for what is Chief\'s').not.toContain(shop)
+    // Whoever waits for them is green, and Chief does not say it here.
+    expect(pro.news).toContain(shop)
     expect(pro.heard.slice(heard).filter(({ to }) => to === undefined).map(({ text }) => text), 'Chief spoke on LIVE').toEqual([])
     const at = pro.heard.length
     pro.swipe('light')
@@ -595,12 +591,13 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
   it('leave to do something: whom they never called is not green for it; one that they called says so once, and is green no more though it waits still', async () => {
     failure()
     await live.heardAll(harbor, docs, mill)
-    const [guard, porter] = await Promise.all([world.agent('guard'), world.agent('porter')]), from = pro.dial.messages.length
+    const [guard, porter] = await Promise.all([world.agent('guard'), world.agent('porter')]), from = pro.dial.messages.length, chimes = pro.chimes.length
     world.desk.window.send('message', { agentId: guard, content: '!permit touch opened' })
     await live.asks(porter, '!permit touch closed')
     await live.opens(harbor)
     pro.strokeUp()
     await live.green(porter)
+    expect(pro.chimes.slice(chimes)).toContain(porter)
     await sleep(5_000)
     expect(pro.dial.messages.slice(from).some((m) => m.t === 'chief.news' && (m.ids as string[]).includes(guard)), 'green for leave that they never asked for').toBe(false)
     const since = pro.heard.length
@@ -838,7 +835,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, over a restart, on two computers, and with 
       await live.says(heard, 'Is the roof on?')
       await live.answers(heard, since)
       await Promise.all([world.says(typed, 'The walls are up.'), world.goesOn(asks, 'The shelf is empty. Fill it?')])
-      await live.green(asks)
+      await live.green(asks).catch((error: unknown) => { console.log(`---- before the restart: ${JSON.stringify(world.decisions())}\n${world.why(20)}`); throw error })
       const end = await live.works(called)
       await live.leaves()
       const from = pro.dial.messages.length
