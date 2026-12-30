@@ -14,6 +14,8 @@ export interface Gone { agents: string[]; decision?: Decision }
 
 const CHANGED = /(?:^| )(?:(?:and )?(?:did|have) (?:i|we) change(?:d)? (?:my|our) mind|(?:và )?(?:mình |tôi |anh |chị )?có đổi ý không)(?: |$)/u
 
+const fill = (said: string, by: Record<string, string>): string => said.replace(/\{(\w+)\}/gu, (_, name: string) => by[name] ?? '')
+
 /** Compare the choices on the same question by their words. The option numbers can move. */
 export function callsSaid(heard: string, decisions: Decision[], tongue: Tongue): string | undefined {
   if (!asksDecided(heard)) return undefined
@@ -36,13 +38,13 @@ export function callsSaid(heard: string, decisions: Decision[], tongue: Tongue):
   const chose = option(last)
   if (!chose) return SAID.noDecision[tongue]
   const reason = sayable(last.reason ?? '', 90).replace(/[.!?…]+$/u, '')
-  const why = reason ? ' ' + SAID.gaveReason[tongue] + reason.replace(/^The /u, 'the ') + '.' : ''
-  const answer = SAID.chose[tongue] + chose
-  if (!change) return answer + '.' + why
-  if (calls.length === 1) return answer + '. ' + SAID.oneDecision[tongue] + why
+  const why = reason ? ' ' + fill(SAID.gaveReason[tongue], { reason: reason.replace(/^The /u, 'the ') }) : ''
+  const answer = fill(SAID.chose[tongue], { option: chose })
+  if (!change) return answer + why
+  if (calls.length === 1) return `${answer} ${SAID.oneDecision[tongue]}${why}`
   const previous = calls.findLast(d => option(d) && plain(option(d)) !== plain(chose))
-  if (!previous) return answer + (calls.length === 2 ? SAID.choseAgain : SAID.choseEachTime)[tongue] + why
-  return SAID.changedFrom[tongue] + option(previous) + SAID.changedTo[tongue] + chose + '.' + why
+  if (!previous) return fill((calls.length === 2 ? SAID.choseAgain : SAID.choseEachTime)[tongue], { option: chose }) + why
+  return fill(SAID.changedChoice[tongue], { was: option(previous), option: chose }) + why
 }
 /** Whom to tell, in what words, and how that is asked. */
 export interface Change { agents: string[]; words: string; said: string }
