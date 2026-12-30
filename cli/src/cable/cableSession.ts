@@ -273,6 +273,9 @@ const VOICE_LOST_MS = 1_000
 /** How long after that new session begins the person is told: a dial that just booted goes Home as its first list lands
  *  (ui_habitat.c ui_land_after_reload), some 20 ms after it came, and would take the words off its glass. */
 const VOICE_LOST_SAY_MS = 1_000
+/** A Pro sends its sound the whole time it records Chief's words, and holds a second of it at most before it gives the recording up: this
+ *  long with none, and the recording is over there. Its voice.end was lost on the cable, where the Pro's frames are not acknowledged. */
+const CHIEF_SILENT_MS = 2_000
 /** How long an update waits for a draft to be sent or discarded, from its last recording: time to read it. */
 const DRAFT_WAIT_MS = 10 * 60_000
 /** The longest a recording's answer takes: its transcript (VOICE_RETRY_BY_MS), the window's choice of an agent
@@ -2977,6 +2980,7 @@ export class CableSession {
         if (toChief) {
           this.chief!.begun()
           this.voice.talk = this.chief!.current
+          this.watchChiefSound(this.voice)
         }
         return
       }
@@ -3758,6 +3762,21 @@ export class CableSession {
       if (link !== this.link || generation !== this.voiceGeneration) return
       void this.toast({ kind: 'voice_lost' }).catch((error: unknown) => this.fault(error))
     }, VOICE_LOST_SAY_MS).unref()
+  }
+
+  /** Chief's recording [turn] ends here as its voice.end would, once no sound came for CHIEF_SILENT_MS: one timer a recording, not one a
+   *  frame of sound. */
+  private watchChiefSound(turn: VoiceTurn): void {
+    const check = (): void => {
+      if (this.voice !== turn) return
+      const quiet = performance.now() - Math.max(this.voiceOpenedAt, this.voiceHeardAt)
+      if (quiet < CHIEF_SILENT_MS) return void setTimeout(check, CHIEF_SILENT_MS - quiet).unref()
+      this.log('cable: Chief\'s recording ended here · no sound for 2 s, its voice.end lost')
+      this.chief?.recorded(undefined)
+      // A throw out of a timer would end the whole devices process.
+      this.finishVoice().catch((error: unknown) => this.fault(error))
+    }
+    setTimeout(check, CHIEF_SILENT_MS).unref()
   }
 
   /** A recording whose voice.end never came ends here, its one end said: a newer recording, an abort, a cancelled
