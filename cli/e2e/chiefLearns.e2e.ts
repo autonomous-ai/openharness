@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { describe, expect, it, onTestFailed } from 'vitest'
 import { prompt } from '../src/chief/brain/prompts.js'
+import { momentOf } from '../src/chief/decide/trainer.js'
 import { chiefFolder } from '../src/chief/folder.js'
 import { Book } from '../src/chief/shared/book.js'
 import { StoryMind } from './harness/chiefMind.js'
@@ -170,9 +171,10 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
 
   it('learns again in the night where enough is new, and not before that', async () => {
     const world = await ChiefWorld.start({ clock: true }), story = new StoryMind(), { machineId } = world.desk
-    // Half a minute before three, by the clock of this computer. Each person's is at another minute of the hour, and here soon.
+    // Half a minute before it begins, by the clock of this computer: at a moment of their own in the hour after three.
     const night = new Date()
-    night.setHours(2, 59, 30, 0)
+    night.setHours(3, 0, 0, 0)
+    night.setTime(night.getTime() + momentOf(chiefFolder(machineId, world.daemon.dataDir)!) - 30_000)
     if (night.getTime() < Date.now()) night.setDate(night.getDate() + 1)
     const ahead = night.getTime() - Date.now(), now = (): number => Date.now() + ahead, trainer = new ChiefTrainer(false, now)
     onTestFailed(() => { console.log(`---- nights ${JSON.stringify(trainer.nights.map(({ at, calls }) => [new Date(at + ahead).toString(), calls.length]))}\n${world.log.split('\n').filter((line) => /\[chief\]/.test(line)).slice(-15).join('\n')}`) })

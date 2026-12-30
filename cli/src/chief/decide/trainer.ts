@@ -8,6 +8,7 @@
  * a server that knows nothing of them is sent all of it again, as where theirs went away and they are on another. By that Chief also knows whether it was
  * learned before they had everything forgotten: then it is forgotten there as well, first of all, and asked for until it is.
  */
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
@@ -45,22 +46,24 @@ const SENT = ['id', 'w', 't', 'kind', 'question', 'options', 'facts', 'spoken', 
  *  [since]: when what it learns from now came there. */
 interface State { ready: boolean; learning: boolean; since?: string; failed?: boolean; at?: string; calls?: number; newest?: string | null; right?: number; of?: number; recalled?: number }
 
-/** The last time that a night of theirs began. */
-function lastNight(now: number): number {
-  const at = new Date(now)
+/** The last time that a night of theirs began, which is [its] after [NIGHT]. */
+function lastNight(now: number, its: number): number {
+  const at = new Date(now - its)
   at.setHours(NIGHT, 0, 0, 0)
-  if (at.getTime() > now) at.setDate(at.getDate() - 1)
-  return at.getTime()
+  if (at.getTime() > now - its) at.setDate(at.getDate() - 1)
+  return at.getTime() + its
 }
+/** How long after [NIGHT] the Chief of [folder] has it: at another moment of that hour than others, as a server learns from one person after the other. */
+export const momentOf = (folder: string): number => createHash('sha256').update(folder).digest().readUInt32BE() / 2 ** 32 * HOUR_MS
 const time = (iso: string | null | undefined): number => (iso ? Date.parse(iso) || 0 : 0)
 
 /** Whether it is to learn from [calls] now. [isAll]: Chief no longer looks back. */
-export function isDue(calls: readonly Decision[], state: State, isAll: boolean, now: number): boolean {
+export function isDue(calls: readonly Decision[], state: State, isAll: boolean, now: number, its = 0): boolean {
   const { at, calls: before = 0, newest } = state
   const fresh = Math.max(calls.length - before, calls.filter(({ called }) => time(called) > time(newest)).length)
   if (calls.length < (isAll ? LEAST : FIRST) || fresh < NEW || now - time(at) < HOUR_MS) return false
   // A night that failed for want of room fails an hour later as well: all their calls went to it twelve times in a day.
-  return (calls.length >= MORE * before && !state.failed) || time(at) < lastNight(now)
+  return (calls.length >= MORE * before && !state.failed) || time(at) < lastNight(now, its)
 }
 
 /** Whether something there is from before [forgot], when they had everything forgotten: by the calls' own times, or for what is learned now by when it came. Where
@@ -104,7 +107,7 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
   now?: () => number
   againMs?: number
 }): Trainer {
-  const stop = new AbortController()
+  const stop = new AbortController(), its = momentOf(book.folder)
   /** Where it stood when it was last asked. */
   let is: State | undefined, waits = againMs, said: string | undefined, working: Promise<void> | undefined
   let again: NodeJS.Timeout | undefined, night: NodeJS.Timeout | undefined
@@ -125,7 +128,7 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
     }
     if (before?.learning && !is.learning) learned(is)
     const mine = calls()
-    if (!is.learning && isDue(mine, is, past.isOver(), now())) {
+    if (!is.learning && isDue(mine, is, past.isOver(), now(), its)) {
       is = await ask('calls', { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, calls: linesOf(readFileSync(join(book.folder, 'decisions.jsonl'), 'utf8'), mine) })
       log(`[chief] their own model: it learns from ${mine.length} calls`)
     }
@@ -157,10 +160,8 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
     }).finally(() => { working = undefined })
   }
   /** Asks its server by day only where something may come of it. */
-  const look = (): void => { if (!said && is && !is.learning && isDue(calls(), is, past.isOver(), now())) begin() }
-  /** Everybody has theirs within an hour, each at another minute: a server learns from one after the other. */
-  const minute = Math.random() * HOUR_MS
-  const nightly = (): void => { night = setTimeout(() => { begin(); nightly() }, lastNight(now() - minute) + 24 * HOUR_MS + minute - now()) }
+  const look = (): void => { if (!said && is && !is.learning && isDue(calls(), is, past.isOver(), now(), its)) begin() }
+  const nightly = (): void => { night = setTimeout(() => { begin(); nightly() }, lastNight(now(), its) + 24 * HOUR_MS - now()) }
   const unfollow = decisions.follow(look)
   begin()
   nightly()

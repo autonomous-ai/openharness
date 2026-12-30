@@ -5,7 +5,7 @@ import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DecideAccess, Decision, Step, Trace } from '../types.js'
 import { none } from '../shared/book.js'
-import { isDue, linesOf, openTrainer, type Trainer } from './trainer.js'
+import { isDue, linesOf, momentOf, openTrainer, type Trainer } from './trainer.js'
 
 /** The calls of somebody who does not exist, one an hour. */
 const HOUR = 60 * 60_000
@@ -193,18 +193,19 @@ describe('at work', () => {
     await vi.advanceTimersByTimeAsync(3 * HOUR)
     expect([asked.map(({ what }) => what).slice(0, 3), sent()[0]!.body!.calls.length]).toEqual([['state', 'state', 'calls'], 300])
   })
-  it('has its night at another minute than others, and one each day', async () => {
+  it('has its night at another moment than others, and one each day', async () => {
+    const all = Array.from({ length: 200 }, (_, n) => momentOf(`/chief/${n}`))
+    expect([Math.min(...all) < HOUR / 20, Math.max(...all) > HOUR * 19 / 20, Math.max(...all) < HOUR]).toEqual([true, true, true])
     vi.useFakeTimers({ now: new Date('2027-01-20T12:00:00') })
-    vi.spyOn(Math, 'random').mockReturnValue(0.5)
     open(600_000, Date.now)
     const nights: string[] = []
     await vi.advanceTimersByTimeAsync(1)
-    for (let quarter = 0; quarter < 3 * 24 * 4; quarter++) {
+    for (let minute = 0; minute < 3 * 24 * 60; minute++) {
       const before = asked.length
-      await vi.advanceTimersByTimeAsync(HOUR / 4)
+      await vi.advanceTimersByTimeAsync(60_000)
       if (asked.length > before) nights.push(`${new Date().getDate()} ${new Date().getHours()}:${new Date().getMinutes()}`)
     }
-    expect(nights).toEqual(['21 3:30', '22 3:30', '23 3:30'])
-    vi.restoreAllMocks()
+    const minute = Math.floor(momentOf(folder) / 60_000) + 1, at_ = minute < 60 ? `3:${minute}` : '4:0'
+    expect(nights).toEqual(['21', '22', '23'].map((day) => `${day} ${at_}`))
   })
 })
