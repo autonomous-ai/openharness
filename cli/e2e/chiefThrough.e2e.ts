@@ -31,7 +31,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('The end of what they say 
     pro = await RealPro.open(world)
     await pro.plug()
     await until('the light', () => pro.screen.page === 'chief' || null, 60_000, 50)
-    pro.hold()
+    world.setQuiet(true)
     await sleep(2_500)
   }, 200_000)
   afterAll(async () => { await pro?.close(); await world?.close() })

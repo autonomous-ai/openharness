@@ -183,7 +183,7 @@ export function openSays(talk: Talking): Says {
     return spoken === undefined ? undefined : talk.decisions.better(d.id, { spoken }) ?? { ...d, spoken }
   }
   /** Says the first of [turn]'s answer, or what comes after it, while the rest is still being written. */
-  /** It became quiet after they spoke, by their word or as the light was held: what is still to come of [turn] is for the screen. */
+  /** It became quiet after they spoke, by their word: what is still to come of [turn] is for the screen. */
   const isShutSince = (turn: Answering): boolean => turn.hush !== undefined || (talk.isQuiet() && (!turn.isOnQuiet || !talk.talking))
   const begin = (turn: Answering, text: string, stands: Stands = {}): void => {
     if (turn.hush === undefined && isShutSince(turn)) return
