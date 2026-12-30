@@ -250,6 +250,8 @@ pub enum LoginEvent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Tick { now: u64, desktop_running: bool },
+    /// Chief models' page holds what the person typed, or an ask under way; false once it is empty again.
+    ChiefHeld(bool),
     MenuOpened { now: u64, desktop_installed: bool },
     PointerOver,
     Cli(bool),

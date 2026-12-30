@@ -60,7 +60,9 @@ where a signed-in person sets their own model for each of Chief's three tasks, t
   Chief models' command (`chief_models`, `chief.rs`) a verb and a mind, each matched to Rust's own list (`read`,
   `test`, `set`, `clear`; `talk`, `ideas`, `think`) or refused, and for `test` and `set` the fields `url`, `model`
   and `key` (at most 512, 200 and 1024 bytes, else refused). The fields go to the CLI's stdin as one JSON line, never
-  on a command line or in an environment variable.
+  on a command line or in an environment variable. `chief_held` takes one boolean, whether the page holds what was
+  typed or an ask under way: an update's restart waits while it does (`app.rs` `relaunch_waits`), and closing the
+  window clears it.
   - The CLI it found; `logs export --json`, `chief model` and `chief model test|set|clear <mind>` are among its
     commands.
   - The two install lines, `install.sh --host` and `--desktop`, through `/bin/sh -c` (`install.rs`). On Linux the

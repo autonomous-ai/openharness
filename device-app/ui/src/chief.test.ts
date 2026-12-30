@@ -66,6 +66,34 @@ describe('chief models', () => {
     ask = vi.fn<(ask: ChiefAsk) => Promise<ChiefAnswer>>()
   })
 
+  // An update restarts the app: it waits while this holds what is typed, or an ask runs, and goes once it is empty again.
+  it('tells the app while it holds what is typed or an ask runs, and when it is empty again', async () => {
+    const held: boolean[] = []
+    answering(ALL_HARNESS, { test: 'passed' }, { test: 'passed', saved: true })
+    await startChief(root, ask, (is) => { held.push(is) })
+    expect(held).toEqual([])
+    choose('talk', 'own')
+    type('talk', 'url', URL)
+    type('talk', 'model', MODEL)
+    type('talk', 'key', KEY)
+    await click('talk', 'Test')
+    await click('talk', 'Save')
+    await vi.waitFor(() => expect(held).toEqual([true, false]))
+  })
+
+  it('signed out meanwhile, a test shows nothing, as opening does, and holds nothing', async () => {
+    const held: boolean[] = []
+    answering(ALL_HARNESS, { error: 'signed out' })
+    await startChief(root, ask, (is) => { held.push(is) })
+    choose('talk', 'own')
+    type('talk', 'url', URL)
+    type('talk', 'model', MODEL)
+    type('talk', 'key', KEY)
+    button('talk', 'Test')!.click()
+    await vi.waitFor(() => expect(text()).toBe(''))
+    expect(held).toEqual([true, false])
+  })
+
   it('reads the state as it opens, and says every word', async () => {
     await open(ALL_HARNESS)
     expect(ask).toHaveBeenCalledWith({ verb: 'read' })

@@ -50,6 +50,11 @@ export type ChiefAnswer =
   | { test?: Tested; saved?: boolean }
   | { error: 'signed out' | 'no answer' | 'refused' }
 
+/** Whether Chief models holds what was typed or an ask under way: the app's update waits for it. */
+export function chiefHeld(held: boolean): Promise<void> {
+  return invoke<void>('chief_held', { held }).catch(() => {})
+}
+
 /** Rust refuses an ask it does not take before anything runs: to the window that is no answer, as a run that gave
  *  none. */
 export function chiefModels(ask: ChiefAsk): Promise<ChiefAnswer> {

@@ -75,6 +75,12 @@ async fn chief_models(ask: Ask, shared: tauri::State<'_, Shared>) -> Result<Answ
     tauri::async_runtime::spawn_blocking(move || runner.chief_models(&ask)).await.map_err(|_| ())
 }
 
+/// Chief models says whether its page holds what was typed, or an ask under way: an update waits for it (app.rs).
+#[tauri::command]
+fn chief_held(held: bool, shared: tauri::State<Shared>) {
+    let _ = shared.events.send(Event::ChiefHeld(held));
+}
+
 fn main() {
     let (events, queue) = mpsc::channel();
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
@@ -88,7 +94,7 @@ fn main() {
             runner: OnceLock::new(),
         })
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![view, act, chief_models])
+        .invoke_handler(tauri::generate_handler![view, act, chief_models, chief_held])
         .setup(move |app| start(app.handle(), events, queue).map_err(Into::into))
         // Closing never quits: the window hides, and the app decides what closing answers.
         .on_window_event(|window, event| {

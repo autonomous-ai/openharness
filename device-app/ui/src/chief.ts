@@ -61,6 +61,14 @@ export function pageOf(models: Models): Page {
   return { models, rows: { talk: row(models.talk), ideas: row(models.ideas), think: row(models.think) } }
 }
 
+/** Whether the page holds what the person typed or chose and has not saved, or an ask under way. */
+function holds(page: Page): boolean {
+  return MINDS.some((mind) => {
+    const row = page.rows[mind], shown = page.models[mind]
+    return !!row.busy || row.key !== '' || row.own !== shown.own || row.url !== (shown.url ?? '') || row.model !== (shown.model ?? '')
+  })
+}
+
 function isModels(answer: ChiefAnswer | undefined): answer is Models {
   return !!answer && MINDS.every((mind) => typeof (answer as Partial<Models>)[mind]?.own === 'boolean')
 }
@@ -249,21 +257,40 @@ export function drawChief(root: HTMLElement, page: Page): void {
 }
 
 /** Opens the screen in root: reads what is set, then answers the person. Signed out, or with no answer, it shows
- *  nothing. A screen root no longer holds hears nothing more. */
-export async function startChief(root: HTMLElement, ask: Ask): Promise<void> {
+ *  nothing. A screen root no longer holds hears nothing more. [held]: told as the page comes to hold what was typed
+ *  or an ask under way, and as it is empty again; an update of the app waits for it. */
+export async function startChief(root: HTMLElement, ask: Ask, held: (is: boolean) => void = () => {}): Promise<void> {
   const screen = element('main', 'screen chief')
   root.replaceChildren(screen)
   const here = () => screen.isConnected
+  let holding = false
+  /** The page shown: one a read has replaced tells nothing more. */
+  let current: Page | undefined
+  const tell = (is: boolean) => {
+    if (is === holding) return
+    holding = is
+    held(is)
+  }
+  const empty = () => {
+    screen.replaceChildren()
+    current = undefined
+    tell(false)
+  }
 
   const read = async () => {
     const answer = await ask({ verb: 'read' })
     if (!here()) return
-    if (!isModels(answer)) return screen.replaceChildren()
-    const page = pageOf(answer)
+    if (!isModels(answer)) return empty()
+    const page = current = pageOf(answer)
     fill(screen, page, (mind, sync) => hands(page, mind, sync))
+    tell(holds(page))
   }
 
-  const hands = (page: Page, mind: Mind, sync: () => void): Hands => {
+  const hands = (page: Page, mind: Mind, drawn: () => void): Hands => {
+    const sync = () => {
+      drawn()
+      if (page === current) tell(holds(page))
+    }
     const row = page.rows[mind]
     const shown = page.models[mind]
     // The key goes from the page once the action that took it has run.
@@ -277,6 +304,8 @@ export async function startChief(root: HTMLElement, ask: Ask): Promise<void> {
       sync()
       const answer = await ask(asked)
       if (!here()) return
+      // Signed out since it opened: nothing more to show, as on opening.
+      if ('error' in answer && answer.error === 'signed out') return empty()
       await then(answer)
       row.busy = false
       sync()

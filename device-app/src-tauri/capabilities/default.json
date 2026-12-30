@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The window may listen for its view, close itself and call the app's three commands, nothing else.",
+  "description": "The window may listen for its view, close itself and call the app's four commands, nothing else.",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
@@ -9,6 +9,7 @@
     "core:window:allow-close",
     "allow-view",
     "allow-act",
-    "allow-chief-models"
+    "allow-chief-models",
+    "allow-chief-held"
   ]
 }

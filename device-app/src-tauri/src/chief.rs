@@ -208,10 +208,11 @@ fn parse(verb: Verb, output: &Output) -> Answer {
     let Some(Ok(Value::Object(answer))) = line.map(serde_json::from_str::<Value>) else { return NO_ANSWER };
     let tested = answer.get("test").and_then(Value::as_str).and_then(tested);
     let saved = answer.get("saved").and_then(Value::as_bool);
+    // Signed out since the window opened: a test, a save or a clear is told so, as a read is.
+    if answer.get("error").and_then(Value::as_str) == Some("signed out") {
+        return Answer::Failed { error: Failure::SignedOut };
+    }
     let parsed = match verb {
-        Verb::Read if answer.get("error").and_then(Value::as_str) == Some("signed out") => {
-            Some(Answer::Failed { error: Failure::SignedOut })
-        }
         Verb::Read => models(&answer),
         Verb::Test => tested.map(|test| Answer::Done { test: Some(test), saved: None }),
         Verb::Set => tested.map(|test| Answer::Done { test: Some(test), saved }),
@@ -399,8 +400,11 @@ mod tests {
             "think": { "own": false }
         });
         assert_eq!(read(&later.to_string())["talk"], json!({ "own": true, "url": URL, "model": MODEL, "key": true }));
-        let signed_out = sent(parse(Verb::Read, &ended(1, r#"{"error":"signed out"}"#)));
-        assert_eq!(signed_out, json!({ "error": "signed out" }));
+        // Signed out meanwhile, a test, a save or a clear is told so, as a read is: not as no answer.
+        for verb in [Verb::Read, Verb::Test, Verb::Set, Verb::Clear] {
+            let signed_out = sent(parse(verb, &ended(1, r#"{"error":"signed out"}"#)));
+            assert_eq!(signed_out, json!({ "error": "signed out" }));
+        }
 
         let done = |verb: Verb, code: i32, stdout: &str| sent(parse(verb, &ended(code, stdout)));
         for word in ["passed", "https", "unreachable", "key", "model", "format"] {
