@@ -461,7 +461,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
   const stores = openStores({ log, now, told: (news) => { const one = byKey.get(news.key); if (one) safely(one, () => fromStore(one, news)) } })
 
   const fromFile = (one: Reading, { line, place, changedAt, isOld }: FileNews): void => {
-    const lines = one.lines!, { since } = lines, words = lines.read(line, place.at), time = timeOf(one.engine, line)
+    const lines = one.lines!, { since } = lines, words = lines.read(line, place.at), { isAnothers } = lines, time = timeOf(one.engine, line)
     // Where no line ever tells one, when its file was last written.
     const own = time !== null ? new Date(time).toISOString() : isTimeless(one) ? null : one.at || null, at = own ?? new Date(changedAt).toISOString()
     const { resume } = one, goesOnAt = resume && isAt(resume.w) ? resume.w.at : -1
@@ -481,7 +481,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       // All before the last of its words that were written is of before, and with none of them all before the last prompt.
       if (one.isUncut && (isThere || (word.from === 'person' && !one.isMet))) { one.waiting = []; one.isMet ||= isThere }
       if (isPast || isThere || (place.at === goesOnAt && i < resume!.i)) return
-      wait(one, word, at, { s: one.talk, w: place, i: i + 1, ...k }, time !== null, () => isMarked(one.engine, line))
+      wait(one, word, at, { s: one.talk, w: place, i: i + 1, ...k }, time !== null, () => isAnothers || isMarked(one.engine, line))
     })
     keepQuestion(one, words, at, lines.standing)
     if (place.at >= goesOnAt && !isOld) one.resume = undefined

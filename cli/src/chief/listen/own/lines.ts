@@ -55,6 +55,18 @@ export function timeOf(engine: string, line: string): number | null {
 /** A line that says one word in Claude Code's history, unless what came before hides it. */
 const WORD = JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: '.' }] } })
 
+/** Whether [line] of Codex's begins a turn of the person's or of another's, or ends one; undefined for any other line. A turn that
+ *  was typed in is marked `user`, an editor's or an older version's has no mark, and `codex exec` marks its own,
+ *  also in a conversation that the person began. By a mark that is not known here it is another's. */
+function codexTurn(line: string): 'person' | 'another' | 'over' | undefined {
+  if (!/"(?:task_started|task_complete|turn_aborted)"/.test(line)) return undefined
+  const { type, payload } = JSON.parse(line) as { type?: unknown; payload?: { type?: unknown; turn_attribution?: { turn_trigger?: unknown } | null } }
+  if (type !== 'event_msg') return undefined
+  if (payload?.type === 'task_complete' || payload?.type === 'turn_aborted') return 'over'
+  if (payload?.type !== 'task_started') return undefined
+  return ['user', undefined, null].includes(payload.turn_attribution?.turn_trigger as string) ? 'person' : 'another'
+}
+
 /** Why a line is kept that has no open call: how the ones after it are read hangs on it. */
 type Sets = 'hidden' | 'continued' | 'goal' | 'turn'
 interface KeptLine { line: string; at: number; sets?: Sets }
@@ -82,6 +94,8 @@ function isSidechain(line: string): boolean {
 export class Lines {
   /** The last line held a command's call. */
   hasCalled = false
+  /** The last line is of a turn that its engine marks as another's than the person's. */
+  isAnothers = false
   /** What a call in it has a schedule ask later. */
   scheduled: string[] = []
   /** The call that has no result yet, and the question it asks. */
@@ -116,6 +130,7 @@ export class Lines {
     this.standing = all.standing
     this.hasCalled = said.some(({ from }) => from === 'tool')
     this.scheduled = scheduledIn(said)
+    this.isAnothers = this.engine === 'codex' && this.kept.some(({ sets }) => sets === 'turn')
     return said.filter(({ from }) => from !== 'tool')
   }
 
@@ -162,7 +177,7 @@ export class Lines {
 
   /** What [line] sets for those after it, if anything. [isTold]: it said something itself. */
   private setBy(line: string, isTold: boolean): Sets | undefined {
-    if (this.engine === 'codex') return codexGoalOf(line) === null ? undefined : 'goal'
+    if (this.engine === 'codex') return codexTurn(line) === 'another' ? 'turn' : codexGoalOf(line) === null ? undefined : 'goal'
     if (this.engine === 'amp') return ampRecord(line)?.t === 'turn_start' ? 'turn' : undefined
     if (this.engine !== 'claude') return undefined
     if (isTold) return line.includes('"attachment"') && stopHookContinuation(JSON.parse(line) as Record<string, unknown>) !== null ? 'continued' : undefined
@@ -175,7 +190,7 @@ export class Lines {
   /** Whether what an earlier line set ends with [line], which [sets] something itself. */
   private isOver(set: Sets, line: string, sets: Sets | undefined, all: Read): boolean {
     if (set === 'goal') return sets === 'goal'
-    if (set === 'turn') return sets === 'turn' || ampRecord(line)?.t === 'turn_end'
+    if (set === 'turn') return this.engine === 'codex' ? codexTurn(line) !== undefined : sets === 'turn' || ampRecord(line)?.t === 'turn_end'
     if (set === 'continued') return all.events > this.before.events
     const opener = this.kept.find((one) => one.sets === 'hidden')!
     return sets === 'hidden' || !this.isHiding([opener.line, line])
