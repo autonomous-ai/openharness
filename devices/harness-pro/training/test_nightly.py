@@ -108,6 +108,12 @@ class Night(ANight):
         code, line = self.night(new=40)
         self.assertEqual((code, line["did"], line["used"], self.asked, self.kept()), (0, "nothing new", "trained", [], before))
 
+    def test_the_same_decisions_read_anew_are_learned_again(self):
+        self.night()
+        lines = [json.loads(line) for line in self.decisions.read_text().splitlines()]
+        self.decisions.write_text("".join(json.dumps({**line, "read": 0.9}) + "\n" for line in lines))
+        self.assertNotEqual(self.night()[1]["did"], "nothing new")
+
     def test_the_same_decisions_after_a_failure_are_tried_again(self):
         self.night(fails=("train.py", nightly.Stopped("train.py failed")))
         self.assertEqual(self.night()[1]["used"], "trained")

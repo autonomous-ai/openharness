@@ -108,7 +108,8 @@ def learn(folder, zone, base, run=script):
     did = {"answered": len(questions), "newest": questions[-1].at.isoformat() if questions else None, "learned": len(train), "held": len(held), "used": before.get("used", RECALLED)}
     if len(held) < 2 * ENOUGH:
         return {"did": f"not enough yet, {len(held)} of {2 * ENOUGH} calls held out", **did}
-    did["of"] = hashlib.sha256(json.dumps([base, [(question.id, question.call) for question in questions]]).encode()).hexdigest()[:16]
+    # All that it learns from, and what the bar is found with: the same call may have been read anew.
+    did["of"] = hashlib.sha256(repr([base, questions]).encode()).hexdigest()[:16]
     if before.get("of") == did["of"]:
         return {"did": "nothing new", **did}
     if shutil.disk_usage(folder).free < FREE_GB * 1e9:
