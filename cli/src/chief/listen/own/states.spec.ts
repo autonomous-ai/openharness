@@ -18,6 +18,8 @@ let registry: { guests: Set<string>; unknown: Set<string>; clouds: Set<string>; 
 /** The agents the daemon's own files have, running or not; null where one of those can't be read. */
 let remains: Set<string> | null
 /** Those of registries that were set aside, and when. */
+/** Of each agent whose conversation others had before it, those; and which of them are set aside with nobody else who has it. */
+let before: Record<string, string[]>, alone: Set<string>
 let broken: { at: number; ids: Set<string> | null } | undefined
 /** The record of an agent that had stopped leaves the daemon's folder. */
 let recordGone: (agent: string) => void
@@ -33,6 +35,8 @@ beforeEach(() => {
   registry = { guests: new Set(), unknown: new Set(), clouds: new Set(), changed: () => {} }
   remains = new Set()
   broken = undefined
+  before = {}
+  alone = new Set()
   recordGone = () => {}
   own = { kept: [], standing: new Map(), reads: [], forgot: [], canForget: true, added: [], canAdd: true, tell: () => {} }
 })
@@ -56,8 +60,9 @@ async function start(more: Partial<StatesOptions> = {}): Promise<void> {
       add: (agent, lines) => { if (own.canAdd) own.added.push(...lines.map((one) => ({ agent, ...one }))); return own.canAdd },
       forget: (agent) => { if (!own.canForget) throw new Error('held: SECRET'); own.forgot.push(agent); own.kept = own.kept.filter((one) => one !== agent) },
       kept: () => own.kept,
+      before: (agent) => before[agent] ?? [],
     },
-    remains: (after = -Infinity) => (!broken || broken.at < after ? remains : remains && broken.ids && new Set([...remains, ...broken.ids])), gone: (heard) => { recordGone = heard; return () => { recordGone = () => {} } },
+    isLeftAlone: (agent) => alone.has(agent), remains: (after = -Infinity) => (!broken || broken.at < after ? remains : remains && broken.ids && new Set([...remains, ...broken.ids])), gone: (heard) => { recordGone = heard; return () => { recordGone = () => {} } },
     roster: (changed) => { registry.changed = changed; return { knows: (agent) => !registry.unknown.has(agent), isGuest: (agent) => registry.guests.has(agent), clouds: () => registry.clouds, close: () => {} } },
     starterOf: () => undefined, ownFolder: '/made-up/chief', log: (line) => { logged.push(line) }, now: Date.now, ...more,
   })
@@ -851,6 +856,30 @@ describe('what stands in no conversation', () => {
     expect(added(agent)).toEqual(['one that waits'])
   })
 
+  it('is told also where it was given just after another agent\'s ask, which still had it as one that waits', async () => {
+    const other = computer.agent('door', { activity: { state: 'working' } }), agent = computer.agent('shed', { activity: { state: 'working' } })
+    await start()
+    await pass(10_000)
+    hand(agent, 'one that waits')
+    const [status] = computer.messages[0]!.statuses as Array<Record<string, unknown>>
+    status!.state = 'queued'
+    // Both ask at once: the other first, and as that is answered it is given.
+    const { answer } = computer
+    let isGiven = false
+    computer.answer = async (type, payload) => {
+      const reply = structuredClone(await answer.call(computer, type, payload))
+      if (type === 'agent_messages' && payload.action === 'history' && !isGiven) { isGiven = true; Object.assign(status!, { state: 'delivered', at: Date.now() }) }
+      return reply
+    }
+    own.tell(other.id, { hasCalled: true })
+    own.tell(agent.id, { hasCalled: true })
+    await pass()
+    expect(isGiven).toBe(true)
+    for (let i = 0; i < 30; i++) hand(other, `news ${i}`)
+    for (let i = 0; i < 20; i++) { own.tell(agent.id, { hasCalled: true }); await pass(1_000) }
+    expect(added(agent)).toEqual(['one that waits'])
+  })
+
   it('is asked for once the line is back, and of a daemon that pushes nothing as the list says the turn is over', async () => {
     const agent = computer.agent('shed', { activity: { state: 'working' } })
     await start()
@@ -1101,6 +1130,19 @@ describe('the list', () => {
     expect(row(agent)!.state).toBe('asking')
   })
 
+  it('asks for nothing while a cloud agent rests that the list has', async () => {
+    const agent = computer.agent('shed', { location: 'cloud', sessionId: undefined, engine: 'jules', cloud: { state: 'idle' }, activity: undefined })
+    registry.clouds.add(agent.id)
+    await start()
+    const before = lists()
+    await pass(HOUR)
+    expect(lists()).toBe(before)
+    agent.row.cloud = { state: 'working' }
+    registry.changed()
+    await pass(500)
+    expect(row(agent)!.state).toBe('working')
+  })
+
   it('knows a cloud agent that starts while all others rest, by its service\'s file, also where the list has it later', async () => {
     computer.agent('door')
     await start()
@@ -1287,6 +1329,31 @@ describe('whose agents', () => {
     computer.agents.set(agent.id, agent)
     await pass(31_000)
     expect([own.forgot, row(agent)!.state]).toEqual([[], 'working'])
+  })
+
+  it.each([['while Listen is on', true], ['while it was off', false]])('one set aside, as another has its conversation now, goes with that other as it is deleted %s', async (_, isOn) => {
+    const [shed, door, barn] = [computer.agent('shed'), computer.agent('door'), computer.agent('barn')]
+    const [aside, runs] = ['computer-1-loft', 'computer-1-attic']
+    own.kept = [shed.id, door.id, barn.id, aside, runs]
+    for (const id of own.kept) remains!.add(id)
+    before = { [door.id]: [aside, runs] }
+    alone.add(aside)
+    if (isOn) await start()
+    // Another one's end says nothing of it, and nor does it that nobody names its conversation.
+    computer.agents.delete(barn.id)
+    remains!.delete(barn.id)
+    if (isOn) { recordGone(barn.id); await pass(3 * MINUTE); expect(own.forgot).toEqual([barn.id]) }
+    computer.agents.delete(door.id)
+    remains!.delete(door.id)
+    if (isOn) recordGone(door.id)
+    else await start()
+    // One can't be taken: the other isn't either, and both are tried again.
+    own.canForget = false
+    await pass(2 * MINUTE)
+    own.canForget = true
+    await pass(2 * MINUTE)
+    expect([[...own.forgot].sort(), own.kept.sort()]).toEqual([[barn.id, door.id, aside].sort(), [runs, shed.id].sort()])
+    expect(news.flatMap((one) => ('purged' in one ? [one.purged] : [])).sort()).toEqual([...own.forgot].sort())
   })
 
   it('one that a person deletes goes also where a registry that can\'t be read was set aside before that', async () => {

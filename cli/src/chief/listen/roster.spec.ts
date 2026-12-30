@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProgramRecords } from '../../agentClient/program.js'
 import { atomicWriteFile } from '../../lib/secureState.js'
-import { remainsIn, watchRoster, watchStopped, type Roster } from './roster.js'
+import { isLeftAlone, remainsIn, watchRoster, watchStopped, type Roster } from './roster.js'
 import { Slots } from './slots.js'
 
 let dataDir: string
@@ -133,40 +133,6 @@ describe('the agents that remain', () => {
     expect(remainsIn(dataDir, Date.now() + 60_000)).toEqual(new Set(['runs']))
   })
 
-  describe('of one set aside, as another has its conversation now', () => {
-    const record = (session: Record<string, unknown>): string => JSON.stringify({ version: 1, session })
-    const has = (): boolean => remainsIn(dataDir)!.has('aside')
-    beforeEach(() => {
-      write([])
-      mkdirSync(stopped('superseded'), { recursive: true })
-      writeFileSync(stopped('superseded', 'aside.json'), record({ agentId: 'aside', sessionId: 's1' }))
-    })
-
-    it.each<[string, () => void]>([
-      ['runs', () => write([{ agentId: 'b', sessionId: 's1' }])],
-      ['runs, and has gone on to another conversation', () => write([{ agentId: 'b', sessionId: 's2', earlierSessionIds: ['s1'] }])],
-      ['had so many conversations that not all are written down', () => write([{ agentId: 'b', sessionId: 's2', earlierSessionIds: Array.from({ length: 32 }, (_, i) => `e${i}`) }])],
-      ['stopped', () => writeFileSync(stopped('b.json'), record({ agentId: 'b', sessionId: 's1' }))],
-      ['was set aside itself, for one that stopped', () => { writeFileSync(stopped('superseded', 'b.json'), record({ agentId: 'b', sessionId: 's1' })); writeFileSync(stopped('c.json'), record({ agentId: 'c', sessionId: 's1' })) }],
-      ['may be one whose record can\'t be read', () => writeFileSync(stopped('b.json'), '{')],
-      ['was in a registry that was set aside', () => setAside(JSON.stringify([{ agentId: 'b', sessionId: 's1' }]))],
-    ])('it is one while that one %s', (_, is) => {
-      is()
-      expect(has()).toBe(true)
-    })
-
-    it('it is none once that one was deleted, and nor is any other of that conversation', () => {
-      writeFileSync(stopped('superseded', 'b.json'), record({ agentId: 'b', sessionId: 's1' }))
-      writeFileSync(stopped('c.json'), record({ agentId: 'c', sessionId: 's9' }))
-      expect(remainsIn(dataDir)).toEqual(new Set(['c', 'superseded']))
-    })
-
-    it('it is one where its own record says no conversation', () => {
-      writeFileSync(stopped('superseded', 'aside.json'), record({ agentId: 'aside' }))
-      expect(has()).toBe(true)
-    })
-  })
-
   it.each<[string, () => void]>([
     ['there is no registry', () => rmSync(join(dataDir, 'registry.json'))],
     ['the registry is broken', () => writeFileSync(join(dataDir, 'registry.json'), '[{"agentId":"ru')],
@@ -180,6 +146,35 @@ describe('the agents that remain', () => {
     expect(remainsIn(dataDir)).not.toBeNull()
     is()
     expect(remainsIn(dataDir)).toBeNull()
+  })
+})
+
+describe('one set aside, as another has its conversation now', () => {
+  const stopped = (...path: string[]): string => join(dataDir, 'stopped-agents', ...path)
+  const record = (session: Record<string, unknown>): string => JSON.stringify({ version: 1, session })
+  beforeEach(() => {
+    write([])
+    mkdirSync(stopped('superseded'), { recursive: true })
+    writeFileSync(stopped('superseded', 'aside.json'), record({ agentId: 'aside', sessionId: 's1' }))
+  })
+
+  it('is left alone once no agent has that', () => {
+    writeFileSync(stopped('c.json'), record({ agentId: 'c', sessionId: 's9' }))
+    writeFileSync(stopped('superseded', 'b.json'), record({ agentId: 'b', sessionId: 's1' }))
+    expect(['aside', 'b', 'c', 'nobody'].map((id) => isLeftAlone(dataDir, id))).toEqual([true, true, false, false])
+  })
+
+  it.each<[string, () => void]>([
+    ['one that runs has it', () => write([{ agentId: 'b', sessionId: 's1' }])],
+    ['one that runs had it before', () => write([{ agentId: 'b', sessionId: 's2', earlierSessionIds: ['s1'] }])],
+    ['one that stopped has it', () => writeFileSync(stopped('b.json'), record({ agentId: 'b', sessionId: 's1' }))],
+    ['one may have it whose record can\'t be read', () => writeFileSync(stopped('b.json'), '{')],
+    ['one of a registry that was set aside has it', () => writeFileSync(join(dataDir, 'registry.json.corrupt-1'), JSON.stringify([{ agentId: 'b', sessionId: 's1' }]))],
+    ['the registry can\'t be read', () => writeFileSync(join(dataDir, 'registry.json'), '{')],
+    ['its own record names none', () => writeFileSync(stopped('superseded', 'aside.json'), record({ agentId: 'aside' }))],
+  ])('is not while %s', (_, is) => {
+    is()
+    expect(isLeftAlone(dataDir, 'aside')).toBe(false)
   })
 })
 
