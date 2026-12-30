@@ -41,7 +41,11 @@ class Live {
   async listens(agent: string, pro = this.pro): Promise<void> { await until('the microphone to be open for it', () => this.isOn(agent, pro) || null, 20_000, 10) }
   /** They are on its line: they press its tile, where they are not. A green one says first what is new. */
   async picksUp(agent: string, pro = this.pro): Promise<void> {
-    if (!this.isOn(agent, pro)) pro.tile(agent)
+    if (!this.isOn(agent, pro)) {
+      // What it says takes a tenth of the time here, so the next press on its tile could come so soon that it is one by habit.
+      await until('the finger to be off that tile', () => !pro.isByHabit(agent) || null, 2_000, 10)
+      pro.tile(agent)
+    }
     await this.listens(agent, pro)
   }
   /** On its line they say it, and [agent] has exactly that, once they are through. How long that took. */
@@ -86,6 +90,7 @@ class Live {
   /** They press its green key: what it says. Then it listens, as they may answer. */
   async presses(agent: string): Promise<Heard> {
     const { pro } = this, since = pro.heard.length
+    await until('the finger to be off that tile', () => !pro.isByHabit(agent) || null, 2_000, 10)
     pro.tile(agent)
     expect(pro.isListening, 'a microphone before a green one has said it').toBe(false)
     const heard = await this.hears(agent, since)
