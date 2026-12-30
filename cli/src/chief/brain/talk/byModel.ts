@@ -580,6 +580,12 @@ export function openByModel(talk: Talking): ByModel {
       reply.text = reply.text.replace(questionsIn(reply.text), '').trim() || reply.text
       code.push(put.option === undefined ? 'its view is none of the options that code can tell: what a "do that" is to, only the model can say' : `its view is "${asked!.options[put.option]}": a "do that" now means this`)
     }
+    // Only readPrivate can read a covered offer. A refusal or an order can skip the near check below.
+    if (turn.isAmong && turn.stands.reads && !turn.spoken && reply.text && talk.openOf(turn.stands.reads).some(d =>
+      talk.covered(d) && shares(reply.text, `${d.topic ?? ''} ${d.question} ${d.spoken}`))) {
+      code.push('the answer repeats a private question that was only offered: it stays covered')
+      return await talk.finish(turn, '', { heardBySession: true, tells: true })
+    }
     // The model never puts a decision in its own words: one that its answer comes near is put whole, by code, and is before them
     // from then on. "Can you add it tonight?" had told them nothing of what for. A question of theirs is answered, and never met
     // with one they did not bring up: "How many days are in May" got "Add the key tonight, or leave it?".
