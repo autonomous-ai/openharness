@@ -35,6 +35,8 @@ class Desk {
   site = ''
   shop = ''
   lamp = ''
+  /** The one that they type to themselves: it asks nothing. */
+  own = ''
   private constructor(readonly world: ChiefWorld, readonly mind: StoryMind, readonly pro: RealPro) {}
 
   static async start(): Promise<Desk> {
@@ -43,9 +45,11 @@ class Desk {
     world.relay.mind = mind.mind
     const desk = new Desk(world, mind, await RealPro.open(world))
     try {
-      ;[desk.site, desk.shop, desk.lamp] = [await world.agent('site'), await world.agent('shop'), await world.agent('lamp')]
+      ;[desk.site, desk.shop, desk.lamp, desk.own] = [await world.agent('site'), await world.agent('shop'), await world.agent('lamp'), await world.agent('notes')]
       await desk.pro.plug()
       await until('the light', () => desk.pro.screen.page === 'chief' || null, 60_000, 50)
+      // They are there: they type to an agent that has no question for them.
+      world.desk.window.send('message', { agentId: desk.own, content: 'Good morning.' })
     } catch (error) {
       await desk.close()
       throw error
@@ -66,7 +70,7 @@ class Desk {
   async worksOn(minutes: number, what: string): Promise<void> {
     this.note(`-- ${what}`)
     for (let at = 0; at < minutes * 60; at += STEP_S) {
-      if (at % 300 === 0) this.world.desk.window.send('message', { agentId: this.lamp, content: 'Go on.' })
+      if (at % 300 === 0) this.world.desk.window.send('message', { agentId: this.own, content: 'Go on.' })
       this.world.later(STEP_S * 1_000)
       this.moved += STEP_S * 1_000
       await sleep(250)

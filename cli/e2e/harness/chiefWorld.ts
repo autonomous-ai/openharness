@@ -334,7 +334,9 @@ export class ChiefWorld {
   /** They are back after [ms], and touch the Pro now and then: a computer whose clock moved on so far takes itself for one that
    *  slept, and opens its cables anew, and what is touched meanwhile it never hears of. */
   async back(ms: number): Promise<void> {
+    const readies = (): number => this.pro.dial.messages.filter(({ t }) => t === 'chief.ready').length, before = readies()
     this.later(ms)
+    await until('its cable to be open again', () => readies() > before || null, 16_000, 100).catch(() => {})
     for (const screen of ['live', 'light', 'decisions', 'light'] as const) {
       this.pro.passes(60_000)
       this.pro.swipe(screen)

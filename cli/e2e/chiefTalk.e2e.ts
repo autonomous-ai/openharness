@@ -891,7 +891,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect((await it.pro.says(since)).text).toContain('Four came in this morning.')
     await until('the talk to be over', () => it.pro.talk === null || null, 5_000, 20)
     // As by a tap: Chief's answer is the last of it.
-    expect([it.pro.talks.at(-1)!.over, it.pro.screen]).toEqual(['end', 'live'])
+    // Behind the answer the Pro ends it, as they are elsewhere.
+    expect([it.pro.talks.at(-1)!.over, it.pro.screen]).toEqual(['tap', 'live'])
     // With nothing said, at once.
     it.pro.touch()
     await sleep(500)
