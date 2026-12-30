@@ -1142,8 +1142,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.reports = openReports({
     reader: talk.reader, waits: () => talk.decisions.open().filter((d) => !isIdea(d)),
     ...(talk.report && { reason: talk.report }), log: talk.log, now: talk.now, trace: talk.trace,
-    changed: (news, source, signal) => {
-      if (talk.mayBeHeard()) privacy.reviewNews(news, source, signal)
+    changed: (row, source, signal) => {
+      if (talk.mayBeHeard()) privacy.reviewNews(row.news, reportSaid([row], handles(reader.agents()), talk.tongue), source, signal)
       talk.opening.changed()
     },
   })
