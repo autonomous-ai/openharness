@@ -46,7 +46,7 @@ public static class Con {
 }
 '@
 $p = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue
-if (-not $p -or $p.ProcessName -notlike 'muse*') { "refused: pid $TargetPid is not a muse process"; exit 2 }
+if (-not $p -or ($p.ProcessName -notlike 'muse*' -and $p.ProcessName -ne 'cmd')) { "refused: pid $TargetPid is not a muse process"; exit 2 }
 $utf8 = New-Object Text.UTF8Encoding $false
 if ($Do -eq 'read') { $r = [Con]::Read([uint32]$TargetPid) }
 elseif ($Do -eq 'type') { $r = [Con]::Type([uint32]$TargetPid, [IO.File]::ReadAllText($TextFile, $utf8), $false, 0) }

@@ -50,7 +50,13 @@ function Start-Muse($label) {
     $m = Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'muse-bin*.exe' } | Select-Object -First 1
     if ($m) { $script:musePid = $m.ProcessId }
   }
-  if (-not $script:musePid) { Say 'no muse process'; exit 1 }
+  if (-not $script:musePid) {
+    Say "no muse process; the console of cmd $($p.Id) shows:"
+    $script:musePid = $p.Id; Screen 'no-muse'
+    Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq $p.Id } | ForEach-Object { "  child $($_.ProcessId) $($_.Name)" }
+    exit 1
+  }
+  $script:cmdPid = $p.Id
   Say "muse pid $script:musePid"
   Start-Sleep 8
 }
@@ -69,7 +75,8 @@ Screen 'question-after-1'
 Vk 'esc-on-question' 'esc'
 Start-Sleep 3
 Say "muse still running after Esc: $([bool](Get-Process -Id $script:musePid -ErrorAction SilentlyContinue))"
-Stop-Process -Id $script:musePid -Force -ErrorAction SilentlyContinue
+& taskkill /PID $script:cmdPid /T /F 2>&1 | Out-Null
+Start-Sleep 2
 Say 'sandbox set up from the command line, so the TUI asks nothing'
 & $muse sandbox windows setup 2>&1 | Select-Object -Last 5
 & $muse sandbox windows check 2>&1 | Select-Object -Last 5
