@@ -5,7 +5,7 @@
 import { doneBehind } from './behind.js'
 import { soundsLike } from './names.js'
 import type { Decision } from '../types.js'
-import { GLAD_WORDS, holdsBack, led, MAYBE_NO, MAYBE_YES, MERE_OKAYS, NO_WORDS, OF_AN_END, proposes, saysEnough, YES_WORDS } from './words.js'
+import { DOES_EN, DOES_VI, GLAD_WORDS, holdsBack, led, MAYBE_NO, MAYBE_YES, MERE_OKAYS, NO_WORDS, OF_AN_END, proposes, saysEnough, YES_WORDS } from './words.js'
 
 export type Tongue = 'en' | 'vi'
 
@@ -720,7 +720,16 @@ export function onlyAnswers(words: string, asks: string): boolean {
 const WITH_LIMIT = has('only|but|except|without|unless|until|first|instead|after|before|once|if|when|chỉ|trừ|nhưng|ngoại trừ|cho đến khi|đến khi|sau khi|trước khi|thay vì|nếu|khi')
 /** What is done with a thing. */
 const DOES_WITH = new Set([...BEGINS].filter((word) => !/^(?:but|if|when|once|until|unless|after|with|without|for|instead|rather|either|neither|both|all|none|half|except|yes|no|never|not|only|just|always|nhưng|nếu|khi|sau|trước|cho|cả|ừ|vâng|dạ|được|không|chỉ|đừng|cứ|thôi)$/u.test(word)))
-export const startsWithAction = (text: string): boolean => DOES_WITH.has(plain(text).split(' ')[0]!)
+/** At a clause boundary these words take a capital even when nobody is named. */
+const OPENERS = set('shall whose where otherwise everyone everybody nobody somebody anybody each every other another '
+  + 'ready done mind accept decline reject agree book invite archive remind notify confirm message '
+  + 'afternoon midnight day yesterday later earlier soon next '
+  + 'ai bao lúc tại vì thế hay hoặc chưa mọi mỗi tất mấy vài '
+  + 'bây hôm ngày tuần tháng mai chiều sáng trưa tối đêm giờ phút qua nay lát chút sớm muộn '
+  + 'từ trong ngoài trên dưới giữa bằng riêng vẫn luôn giá xong theo '
+  + 'bảo nhắn nhờ gọi báo đưa thay ghép tiếp xem kiểm hỏi nói trả dặn hẹn chốt xác nhận')
+export const isClauseOpener = (word: string): boolean =>
+  BEGINS.has(word) || BARE.has(word) || DOES_EN.has(word) || DOES_VI.has(word) || TIME.test(word) || OPENERS.has(word)
 export function answersIt(words: string, d: Pick<Decision, 'question' | 'spoken' | 'options' | 'topic' | 'facts' | 'yes' | 'no'>): boolean | undefined {
   if (isAbout(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`)) return true
   if (tongueOf(words) !== tongueOf(d.spoken)) return undefined
