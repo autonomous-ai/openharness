@@ -302,7 +302,10 @@ export class Kept {
     for (const line of newestFirst(this.path(machine, agent))) {
       if (!line.includes(needle)) continue
       const kept = parseLine(line)
-      if (kept && (kept.at < since || (test(kept) && found.push(kept) >= most))) break
+      if (!kept) continue
+      // One that is in no history was written when it was heard of, which may be long after: it says nothing of those before it.
+      if (kept.at < since) { if (kept.aside) continue; break }
+      if (test(kept) && found.push(kept) >= most) break
     }
     return found
   }
