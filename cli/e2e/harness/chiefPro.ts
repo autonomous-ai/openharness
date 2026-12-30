@@ -57,7 +57,7 @@ const WISH_MS = 10_000
  *  why he is not there, that was the answer. */
 const EARLY_MS = 10_000
 /** The most rows of DECISIONS a frame has, the most there are, and what a row holds, in bytes. */
-const ROWS = { page: 12, most: 49, id: 24, words: 48 }
+const ROWS = { pick: 40, page: 12, most: 49, id: 24, words: 48 }
 
 export interface Heard {
   id: number
@@ -72,7 +72,12 @@ export interface Heard {
   still: number
 }
 /** A row of DECISIONS. */
-export interface Row { id: string; topic: string; agent: string; /** When it opened, in seconds since 1970. */ since?: number; urgent?: boolean }
+export interface Row { id: string; topic: string; agent: string; /** When it opened, in seconds since 1970. */ since?: number; urgent?: boolean; /** What Chief would choose, in the option's own words. */ pick?: string }
+/** How Chief goes about what waits, as it stands over DECISIONS; a tap goes to the next (devices/harness-pro/docs/decision-model.md). */
+export const MODES = ['advice', 'auto', 'ask'] as const
+export type Mode = (typeof MODES)[number]
+/** Two taps on it so soon after each other are one, and for so long after a tap no list that was on its way takes it back. */
+const MODE_TWICE_MS = 350, MODE_STANDS_MS = 3_000
 export type Over = 'silence' | 'tap' | 'end'
 /** A talk, from its first moment: who began it, and what ended it, when. */
 export interface Talk { by: 'tap' | 'row' | 'chief'; at: number; over?: Over | 'lost' | 'elsewhere'; overAt?: number }
@@ -110,7 +115,14 @@ export class ChiefPro {
   readonly talks: Talk[] = []
   readonly opened: number[] = []
   /** DECISIONS as it is drawn, the row that is talked about, and those that turned green, in order. */
-  rows: Row[] = []
+  /** DECISIONS as they see it: in Ask nobody is told what Chief would choose. */
+  get rows(): Row[] { return this.mode === 'ask' ? this.held.map(({ pick: _, ...row }) => row) : this.held }
+  private held: Row[] = []
+  /** The word at the top right of DECISIONS, none while no list has named one; and the one the last list said (firmware pod/decisions.c). */
+  mode: Mode | null = null
+  private toldMode: Mode | null = null
+  private tappedMode = 0
+  private standing?: NodeJS.Timeout
   lit: string | null = null
   readonly decided: string[] = []
   /** The screen it shows. A talk brings the light, and once it is over the glass is back where it was; else only they move it. */
@@ -295,6 +307,25 @@ export class ChiefPro {
       if (this.next) this.draw(this.next)
       return row.id
     }
+  }
+  /** A tap on the mode, at the top right of DECISIONS: it shows the next at once, and the picks go with a tap to Ask. Nothing is said to it. What Chief is
+   *  saying goes on, as with any look at another screen. */
+  tapMode(): void {
+    if (this.screen !== 'decisions') this.swipe('decisions')
+    const now = Date.now()
+    if (!this.mode || !this.isThere || now - this.tappedMode < MODE_TWICE_MS) return
+    this.tappedMode = now
+    this.seen()
+    this.mode = MODES[(MODES.indexOf(this.mode) + 1) % MODES.length]!
+    clearTimeout(this.standing)
+    // Nobody said so by then: it is the one the computer has.
+    this.standing = setTimeout(() => this.settles(), MODE_STANDS_MS)
+    this.dial.send({ t: 'chief.control', op: 'mode', id: 0, mode: this.mode })
+  }
+  private settles(): void {
+    clearTimeout(this.standing)
+    this.standing = undefined
+    this.mode = this.toldMode
   }
   /** A tap on the row of [decision]. */
   pick(decision: string): void {
@@ -634,20 +665,26 @@ export class ChiefPro {
   }
 
   /** A page of DECISIONS: drawn once its last is there. */
-  private listed({ total, at, items }: DialMessage): void {
+  private listed({ total, at, items, mode }: DialMessage): void {
     const rows = items as Row[], fits = (text: unknown, most: number) => typeof text === 'string' && text !== '' && Buffer.byteLength(text) <= most
     if (at === 0) this.pages = []
     if (!Array.isArray(rows) || rows.length > ROWS.page || (total as number) > ROWS.most || at !== this.pages.length || this.pages.length + rows.length > (total as number)
-      || !rows.every((row) => fits(row.id, ROWS.id) && fits(row.topic, ROWS.words) && fits(row.agent, ROWS.words) && (row.since === undefined || Number.isInteger(row.since)))) {
-      this.broken.push(`chief.list ${JSON.stringify({ total, at, items })}`)
+      || !rows.every((row) => fits(row.id, ROWS.id) && fits(row.topic, ROWS.words) && fits(row.agent, ROWS.words) && (row.since === undefined || Number.isInteger(row.since)) && (row.pick === undefined || (mode !== 'ask' && fits(row.pick, 4 * ROWS.pick) && [...row.pick].length <= ROWS.pick)))
+      // One from before the modes names none.
+      || (mode !== undefined && !MODES.includes(mode as Mode))) {
+      this.broken.push(`chief.list ${JSON.stringify({ total, at, items, mode })}`)
       return
     }
     this.pages.push(...rows)
-    if (this.pages.length === total) this.draw(this.pages)
+    if (this.pages.length !== total) return
+    // One that was on its way as they tapped still has the mode before: the tapped one stands, and gives way once its three seconds are over.
+    this.toldMode = (mode as Mode | undefined) ?? null
+    if (!this.standing || this.mode === this.toldMode) this.settles()
+    this.draw(this.pages)
   }
   private draw(rows: Row[]): void {
     this.next = this.isTouched ? rows : null
-    if (!this.isTouched) this.rows = [...rows]
+    if (!this.isTouched) this.held = [...rows]
   }
   /** Chief has said it, or has nothing to say: the microphone opens, for [ms] with nobody speaking. */
   private goesOn(ms: number): void {
