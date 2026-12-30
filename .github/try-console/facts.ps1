@@ -14,10 +14,10 @@ function Logs { @(Get-ChildItem -Path (Join-Path $data 'sessions') -Recurse -Fil
 function Show($p, $label) {
   $lines = (Read-Shared $p) -split "`n" | Where-Object { $_ }
   Say "$label : $p ($($lines.Count) lines)"
-  Say 'first 4 lines:'; $lines | Select-Object -First 4 | ForEach-Object { Write-Host $_.Substring(0, [Math]::Min(1500, $_.Length)) }
-  Say 'route_facts lines:'; $lines | Where-Object { $_ -match 'route_facts' } | ForEach-Object { Write-Host $_.Substring(0, [Math]::Min(1500, $_.Length)) }
+  Say 'first 4 lines, whole:'; $lines | Select-Object -First 4 | ForEach-Object { Write-Host $_ }
+  Say 'lines with route or a pid, whole:'; $lines | Where-Object { $_ -match 'route|\bpid\b|"pid"|process_id' } | ForEach-Object { Write-Host $_ }
+  Say 'top-level kinds in order:'; Write-Host (($lines | ForEach-Object { if ($_ -match '^\{"retained_frame":"([a-z_]+)"') { "frame:" + $Matches[1] } elseif ($_ -match '"payload_type":"([a-z_.0-9]+)"') { $Matches[1] } else { '?' } }) -join ' ')
   Say 'session_end / ended lines:'; $lines | Where-Object { $_ -match 'session_end|"ended"|SessionEnd' } | ForEach-Object { Write-Host $_.Substring(0, [Math]::Min(800, $_.Length)) }
-  Say 'kinds in order:'; Write-Host (($lines | ForEach-Object { if ($_ -match '"kind":"([a-z_]+)"') { $Matches[1] } }) -join ' ')
 }
 function Screen($label) { $f = Join-Path $out "screen-$label.txt"; & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do read -Out $f | Out-Null; Say "screen $label"; Get-Content -LiteralPath $f -Encoding UTF8 | Where-Object { $_ -notmatch '^\s*$' } | ForEach-Object { Write-Host $_ } }
 function Keys($label, $text, [switch]$Enter) { $f = Join-Path $out "k-$label.in"; [IO.File]::WriteAllText($f, $text, $utf8); $do = if ($Enter) { 'typeenter' } else { 'type' }; & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do $do -TextFile $f -Out "$f.r" | Out-Null; Say "keys $label" }
@@ -57,6 +57,8 @@ $first = (Logs | Select-Object -Last 1).FullName
 Show $first 'after two prompts'
 Say "path mtime now $((Get-Item -LiteralPath $first).LastWriteTimeUtc.ToString('o')), size $((Get-Item -LiteralPath $first).Length)"
 
+function Idle { for ($i = 0; $i -lt 120; $i++) { $f = Join-Path $out 'probe.txt'; & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do read -Out $f | Out-Null; if (-not (Select-String -LiteralPath $f -Pattern 'Working|Thinking|Double checking|Queued' -Quiet)) { Say "idle after $($i / 2) s"; return }; Start-Sleep -Milliseconds 500 } }
+Idle
 Say '/clear'
 Keys 'clear' '/clear' -Enter
 Start-Sleep 6
@@ -70,6 +72,7 @@ Keys 'after-clear' 'a prompt after clear' -Enter
 Start-Sleep 12
 if ($second -ne $first) { Show $second 'the new log after a prompt' }
 
+Idle
 $oldId = Split-Path (Split-Path $first) -Leaf
 Say "/resume $oldId"
 Keys 'resume' "/resume $oldId" -Enter
@@ -78,11 +81,13 @@ Screen 'after-resume'
 Procs
 $logs = Logs; Say "logs now: $(($logs | ForEach-Object { $_.FullName }) -join ', ')"
 foreach ($l in $logs) { Show $l.FullName 'after /resume' }
+Idle
 Keys 'after-resume' 'a prompt after resume' -Enter
 Start-Sleep 12
 foreach ($l in Logs) { Show $l.FullName 'after a prompt on the resumed one' }
 
 [IO.File]::WriteAllText($stop, '')
+$n = 0; foreach ($l in Logs) { $n++; Copy-Item -LiteralPath $l.FullName -Destination (Join-Path $out "session-$n.jsonl") }
 Start-Sleep 1
 Say 'stat log (Date.now, by path and by a handle)'
 Get-Content (Join-Path $out 'stat.log') | ForEach-Object { Write-Host $_ }
