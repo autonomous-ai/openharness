@@ -16,13 +16,13 @@ function Vk($label, $do) {
   & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do $do -Out $r 2>&1
   Say "key $label ($do): $(if (Test-Path -LiteralPath $r) { Get-Content -LiteralPath $r -Raw } else { 'no result file' })"
 }
-function Keys($label, $text, [switch]$Enter) {
+function Keys($label, $text, [switch]$Enter, $Form = 'auto') {
   $f = Join-Path $out "keys-$label.txt"; [IO.File]::WriteAllText($f, $text, (New-Object Text.UTF8Encoding $false))
   $r = Join-Path $out "keys-$label.result"
   $do = if ($Enter) { 'typeenter' } else { 'type' }
-  & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do $do -TextFile $f -Out $r 2>&1
+  & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do $do -TextFile $f -Out $r -Form $Form 2>&1
   $res = if (Test-Path -LiteralPath $r) { Get-Content -LiteralPath $r -Raw -Encoding UTF8 } else { 'no result file' }
-  Say "keys $label ($($text.Length) letters, enter=$Enter): $res"
+  Say "keys $label form=$Form ($($text.Length) units, enter=$Enter): $res"
 }
 
 Say 'install'
@@ -39,7 +39,7 @@ $hookCmd = Join-Path $t 'hook.cmd'
 $events = 'SessionStart','UserPromptSubmit','Stop','SubagentStop','SessionEnd','PermissionRequest','Notification','StopFailure','PreToolUse'
 $hooks = [ordered]@{}
 foreach ($e in $events) { $hooks[$e] = @(@{ hooks = @(@{ type = 'command'; command = "$hookCmd $e" }, @{ type = 'command'; command = "echo $e COMSPEC=%ComSpec% PS=`$PSVersionTable SH=`$0 >> $t\shell.log" }) }) }
-@{ schema_version = 1; hooks = $hooks } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$cfg\muse\settings.json" -Encoding utf8
+[IO.File]::WriteAllText("$cfg\muse\settings.json", (@{ schema_version = 1; hooks = $hooks } | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
 
 function Start-Muse($label) {
   Say "start in a console of its own ($label)"
@@ -87,10 +87,37 @@ Say 'sessions --json before any prompt'
 Say 'runtime session files'
 Get-ChildItem -Path $env:LOCALAPPDATA, $env:APPDATA, "$env:USERPROFILE\.local" -Recurse -Filter '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\runtime\\muse\\sessions\\' } | ForEach-Object { "file: $($_.FullName -replace [regex]::Escape($env:USERPROFILE), '~')"; Get-Content -LiteralPath $_.FullName -Raw }
 
+function Box($label) {
+  # The rows of the screen that hold the box: the last rows, with the cursor row.
+  $f = Join-Path $out "screen-$label.txt"
+  & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do read -Out $f | Out-Null
+  $all = @(Get-Content -LiteralPath $f -Encoding UTF8); Say "box $label :: $($all[0])"
+  $all | Select-Object -Skip 1 | Where-Object { $_ -ne '' } | Select-Object -Last 6
+}
+function Probe($label, $text, $form) {
+  Keys $label ('x' + $text + 'x') -Form $form; Start-Sleep 1; Box $label
+  Keys "$label-clear" ('x' + $text + 'x') -Form back; Start-Sleep 1
+}
+Probe 'A-a' 'a' 'A'
+Probe 'A-A' 'A' 'A'
+Probe 'Ashift-A' 'A' 'Ashift'
+Probe 'A-question' '?' 'A'
+Probe 'Ashift-question' '?' 'Ashift'
+Probe 'A-space' ' ' 'A'
+Probe 'B-e-dot' 'ệ' 'B'
+Probe 'B-d-bar' 'đ' 'B'
+Probe 'B-emoji' '😀' 'B'
+Probe 'C-e-dot' 'ệ' 'C'
+Probe 'C-d-bar' 'đ' 'C'
+Probe 'A-slash' '/' 'A'
+Probe 'A-at' 'a@b' 'A'
 Keys 'hello' 'hello from another console' -Enter
 Start-Sleep 6
 Screen 'after-hello'
 Keys 'vietnamese' 'Xin chào, đây là một câu tiếng Việt có dấu.' -Enter
+Start-Sleep 6
+Screen 'after-vietnamese-auto'
+Keys 'vietnamese-C' 'Tiếng Việt lần hai, chữ gốc mang dấu.' -Enter -Form C
 Start-Sleep 6
 Screen 'after-vietnamese'
 Keys 'long' ('a' * 300) -Enter
