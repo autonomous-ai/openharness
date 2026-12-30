@@ -579,6 +579,8 @@ Chief to devices:
   agent and whether that works on. Words to the agent, the person's or another agent's, close nothing by themselves. What can
   mean nothing else does, with no model: one of the options, a yes or no to it, the agent saying that it took one of its own
   options or needs no answer. A bare yes at the keyboard is for what the agent asked last, and its older question waits on.
+  When Listen reads back a message Chief sent, only the question it answered is settled. An order settles none. The checks
+  use that message's number, so the same words typed later can still answer a question.
   The rest is asked of the model in one call, 25 messages at a time and none left out, and no answer from it means that it
   stays. What was read and answers nothing is marked (`still`), so it is asked once. Right before Chief says a decision, this
   is asked once more when anything was written since, beside the talk that all else gives way to.

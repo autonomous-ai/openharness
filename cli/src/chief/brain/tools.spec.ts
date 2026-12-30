@@ -325,6 +325,15 @@ describe('Think', () => {
     expect(await use('think', 'write_page', { project: 'Beta' })).toMatchObject({ refused: true })
   })
 
+  it('does not let Think use a delivered order as a keyboard answer, even for another agent', async () => {
+    const d = decisions.add({ ...one, kind: 'ship', agent: site.id, message: reader.write(site, 'agent', one.question).n })
+    const order = 'Fix the footer first.'
+    decisions.sending(docs.id, order)
+    const { n } = reader.write(docs, 'person', order)
+    expect(await use('think', 'close_decision', { id: d.id, agent: 'Docs', message: n })).toMatchObject({ refused: true })
+    expect(decisions.get(d.id)?.how).toBeUndefined()
+  })
+
   it('writes down what came of a decision, once it was made', async () => {
     const beta = { ...one, also: also() }
     const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to the testers tonight?')

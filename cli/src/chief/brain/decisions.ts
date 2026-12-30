@@ -7,7 +7,7 @@ import { errorKind } from '../../lib/log.js'
 import { redact } from '../listen/redact.js'
 import type { Book, Line } from '../shared/book.js'
 import { askedDigest, findSeen } from '../shared/saw.js'
-import type { ChiefAgent, Decision, Log, Reader, Saw } from '../types.js'
+import type { ChiefAgent, ChiefMessage, Decision, Log, Reader, Saw } from '../types.js'
 import { isBreach, isIdea, isOpen } from './check.js'
 import { namesThing, plain, understood } from './heard.js'
 import { inOrder } from './list.js'
@@ -46,6 +46,8 @@ export interface Decisions {
   isAnswering(id: string): boolean
   /** Words Chief is about to send [agent] for the person: when Listen reads them there, the person did not type them. */
   sending(agent: string, text: string): void
+  /** The particular message Listen read back, not a later repetition at the keyboard. */
+  sentByUs(agent: string, message: ChiefMessage): boolean
   /** The person heard Chief's pick while this decision still waited for their call. */
   heardView(id: string): void
   /** The person's call, `how` said once an agent took it. With none that did it still waits, with the call and what went wrong on
@@ -157,7 +159,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   const followers = new Set<(open: Decision[]) => void>()
   const answering = new Map<string, () => boolean>()
   let put: { id: string; at: number } | undefined
-  const ours: Array<{ agent: string; text: string; at: number }> = []
+  const ours: Array<{ agent: string; text: string; at: number; after: number; n?: number }> = []
   const timers = new Set<NodeJS.Timeout>()
   /** Answered in plain words, as a Chief that rests can tell too: off its light, and written down by the one that thinks. */
   const plainly = new Set<string>()
@@ -331,9 +333,16 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     return d
   }
 
-  const sentByUs = (agent: string, text: string): boolean => {
+  const sentByUs = (agent: string, message: ChiefMessage): boolean => {
+    if (message.from !== 'person') return false
     while (ours[0] && now() - ours[0].at > OURS_MS) ours.shift()
-    return ours.some((words) => words.agent === agent && plain(words.text) === plain(text))
+    if (!ours.length) return false
+    if (ours.some((one) => one.agent === agent && one.n === message.n)) return true
+    const text = plain(message.text)
+    const sent = ours.find((one) => one.agent === agent && one.n === undefined && message.n > one.after && one.text === text)
+    if (!sent) return false
+    sent.n = message.n
+    return true
   }
 
   /**
@@ -347,7 +356,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     for (const words of since.filter((m) => m.from === 'person' && (!d.still || m.at > d.still))) {
       const last = since.findLast((m) => m.n < words.n && m.from === 'agent' && asks(m.text))
       if (!wasOnScreen && last && !asksSame(d.question, last.text)) continue
-      if (sentByUs(agent, words.text)) return undefined
+      if (sentByUs(agent, words)) continue
       const choice = understood(d, words.text)
       const call = typeof choice === 'object' && choice.sure ? choice.option : undefined
       return wasOnScreen || call !== undefined ? { words: words.text, ...(call !== undefined && { call }) } : undefined
@@ -460,7 +469,8 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   }
   const queuePlace = (of?: string): void => { work = work.then(() => place(of)).catch((error) => log(`decisions: one could not be found here: ${errorKind(error)}`)) }
 
-  const unfollow = reader.follow(({ agent }) => {
+  const unfollow = reader.follow(({ agent, messages }) => {
+    for (const message of messages) sentByUs(agent.id, message)
     pin(agent)
     // The light first: what became of it is read and written after.
     tell()
@@ -508,7 +518,8 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
         void queue(id)
       }
     },
-    sending(agent, text) { ours.push({ agent, text, at: now() }) },
+    sending(agent, text) { ours.push({ agent, text: plain(text), at: now(), after: reader.agent(agent)?.last ?? 0 }) },
+    sentByUs,
     heardView(id) {
       const d = decisions.get(id)
       if (d && isOpen(d) && d.call === undefined) viewed.add(id)

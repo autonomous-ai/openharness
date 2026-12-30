@@ -55,7 +55,7 @@ export interface CloseInput {
 
 /** The decisions as they stand, one of each, and the time it is. [between]: Think's session opens it, so it must lie between
  *  two agents. */
-export interface World { reader: Reader; decisions: Decision[]; now: number; between?: true }
+export interface World { reader: Reader; decisions: Decision[]; now: number; between?: true; sentByUs?: (agent: string, message: ChiefMessage) => boolean }
 
 /**
  * [why] is for the model. [because] is for code that opens one itself: `over`, nobody waits for it any more; `own`, the
@@ -333,6 +333,7 @@ export async function checkClose(input: CloseInput, world: World): Promise<Close
     if (d.agent !== agent.id || n <= d.message || message.from !== 'agent' || !reversed(d, message.text)) return no('The report stays until that agent confirms it undid the act.')
     return { ok: true, id: d.id, how: 'moved_on', settled: { outcome: line(message.text, 500) } }
   }
+  if (message.from === 'person' && world.sentByUs?.(agent.id, message)) return no('Chief sent that message. It is no answer at the keyboard.')
   if (message.from === 'person' && Date.parse(message.at) > Date.parse(d.t)) return { ok: true, id: d.id, how: 'typed', settled: { words: line(message.text, 500), ...(call === undefined ? {} : { call }) } }
   const from = agent.id === d.agent ? d.message : d.also?.find((a) => a.agent === agent.id)?.message
   if (from === undefined || n <= from || message.from === 'other' || message.from === 'person') return no('Only a later message of an agent that waits on it, or the person\'s own words since, settle a decision.')

@@ -33,7 +33,7 @@ export interface Waits {
 export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, log, now, timed, signal }: {
   reader: Reader
   decisions: Decisions
-  ask: Asking
+  ask: Pick<Asking, 'still'>
   nameOf: (agent: ChiefAgent) => string
   /** Whether a message of [agent]'s between these two numbers is being looked at: it may be a question of its own. */
   isLooking: (agent: string, after: number, before: number) => boolean
@@ -90,7 +90,9 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
       if (decisions.busy(id, isFresh)) return false
       const message = d.agent === agent ? d.message : d.also?.find((a) => a.agent === agent)?.message
       if (!message) return true
-      const said = (await writtenSince(reader, agent, message, isFresh)).filter((m) => m.from !== 'tool' && m.from !== 'harness')
+      // A delivery settles only the question it was sent for, in called(). Never offer it as a keyboard answer here.
+      const said = (await writtenSince(reader, agent, message, isFresh)).filter((m) =>
+        m.from !== 'tool' && m.from !== 'harness' && !decisions.sentByUs(agent, m))
       const from = said.findIndex((m) => (read ? m.n > read : !d.still || m.at > d.still))
       if (from < 0) return true
       const part = said.slice(from, from + PART)
