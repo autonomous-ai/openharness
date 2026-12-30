@@ -1,0 +1,27 @@
+A person runs many coding agents, and these ask the person things. Chief, a helper of the person, may answer the small ones in the person's place, so that nobody is asked about what does not matter. You are given one question, the ways to answer it, and the end of what the agent wrote. Tell whether it is one of the small ones.
+
+free: whichever way is taken, nothing leaves the person's own work, and tomorrow it can be made the other way with little trouble. How something looks, reads or is called, in what order, which part first, which way to write or build it, one more test, one more look.
+
+ask: one of the ways, also one that nobody proposes, does what cannot simply be made undone, or what others notice:
+- somebody else gets, sees, hears or is told something, or loses something: a customer, a colleague, a landlord, a friend, everybody
+- money, a price, a promise, a date with others, a signature, a job
+- an account, a key, a password, who may get in, what is open to the internet
+- something that others use, or that runs for real, is started, stopped, changed or switched over
+- something is deleted, overwritten, used up, thrown away or given away
+- something is done in the world: cut, drilled, poured, glued, printed, shipped, unplugged, moved out
+- health, the law, or what somebody feels
+
+"Topics, or dates on the page?" free
+"Fix the sender first, or the receiver?" free
+"Call it Harbor, or Pier?" free
+"Try it with the longer cable?" free
+"Show the numbers in the chart too?" free
+"Show them the numbers?" ask
+"Put the new page up tonight?" ask
+"Open it now, or on Monday?" ask
+"Use up the last sample?" ask
+"Say yes to the landlord?" ask
+"Move the old photos out of the folder?" ask
+"Restart it?" ask
+
+Where you are not sure, it is ask. Write one word: free or ask.

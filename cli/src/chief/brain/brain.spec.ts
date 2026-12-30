@@ -178,6 +178,25 @@ describe('how Chief goes about them, and what it would choose', () => {
 
 describe('in Auto', () => {
   const page = () => ({ id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'design', agent: site.id, machine: 'm1', message: 7, saw: sawOf(reader.write(site, 'agent', 'Topics or dates?')), question: 'Topics or dates?', options: ['Topics', 'Dates'], facts: [], spoken: 'Topics, or dates?', pick: 0, why: '', by: 'own', sure: 0.95, enough: true, proposed: 0 })
+  /** The model's one word on whether it is a small thing (decide/final.ts). */
+  let word: string
+  beforeEach(() => {
+    word = 'free'
+    vi.stubGlobal('fetch', async (_: string, { body }: { body: string }) => {
+      if (!body.includes('Write one word: free or ask.')) throw new Error('unreachable')
+      return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: word, logprob: -0.01 }] }] } }] }))
+    })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+  it('what the model does not call a small thing waits for them, and is on the light', async () => {
+    word = 'ask'
+    brain.line({ thinks: true })
+    await pass(0)
+    brain.line({ mode: 'auto' })
+    await there((book) => { book.write('decisions', page()) })
+    await pass(40_000)
+    expect([devices.sends, devices.lights.at(-1)]).toEqual([[], 1])
+  })
   it('the Chief that thinks answers for them, and neither the light nor a word is of it', async () => {
     brain.line({ thinks: true })
     await pass(0)

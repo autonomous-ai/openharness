@@ -5,7 +5,7 @@
 import { errorKind } from '../../lib/log.js'
 import { isIdea, isOpen } from '../brain/check.js'
 import type { Decisions } from '../brain/decisions.js'
-import { cannotBeUndone } from '../brain/heard.js'
+import { cannotBeUndone } from './final.js'
 import { handles } from '../brain/names.js'
 import { isUntold, questionsIn } from '../brain/speech.js'
 import type { ChiefAgent, Decision, Devices, Log, Mode, Reader, Trace } from '../types.js'
@@ -27,6 +27,7 @@ export function never(d: Decision): string | undefined {
   if (d.also?.length) return 'more than one agent waits for it'
   if (isUntold(d)) return 'nobody could put it in words'
   // As it was asked, and as they would be asked it.
+  if (d.final) return 'the model says that it cannot simply be taken back'
   if (cannotBeUndone(d) || cannotBeUndone({ ...d, question: questionsIn(d.spoken) || d.spoken })) return 'it cannot be taken back'
   return undefined
 }
@@ -66,7 +67,7 @@ export interface Auto {
   close(): Promise<void>
 }
 
-export function openAuto({ reader, decisions, devices, modes, isHere, isTalking, still, trace, log, now = Date.now }: {
+export function openAuto({ reader, decisions, devices, modes, isHere, isTalking, still, small, trace, log, now = Date.now }: {
   reader: Reader
   decisions: Decisions
   devices: Pick<Devices, 'send' | 'take'>
@@ -77,6 +78,8 @@ export function openAuto({ reader, decisions, devices, modes, isHere, isTalking,
   isTalking: () => boolean
   /** Whether its agent still waits, by what was written since. */
   still: (id: string, ms: number) => Promise<boolean>
+  /** Whether it is a small thing that can be made the other way tomorrow, by the model (final.ts): with no answer it is none. */
+  small: (d: Decision) => Promise<boolean>
   trace: Trace
   log: Log
   now?: () => number
@@ -92,8 +95,12 @@ export function openAuto({ reader, decisions, devices, modes, isHere, isTalking,
     return theirs(d, { mode: modes.get(), agent: reader.agent(d.agent), all: decisions.all() })
   }
   const take = async (id: string): Promise<void> => {
-    // Of the five the last thing that can change is asked of a model: whether its agent still waits.
-    if (why(id) || decisions.busy(id) || !await still(id, STILL_MS) || why(id) || decisions.busy(id)) return
+    const asked = decisions.get(id)
+    if (!asked || why(id) || decisions.busy(id)) return
+    // Two things that code cannot know, asked at once: each can only hold it back.
+    const [isSmall, waits] = await Promise.all([small(asked), still(id, STILL_MS)])
+    if (!isSmall) return void decisions.better(id, { final: true })
+    if (!waits || why(id) || decisions.busy(id)) return
     const release = decisions.answering(id)
     try {
       if (!await devices.take(id)) return

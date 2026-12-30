@@ -39,9 +39,9 @@ const count = (text: string): number => text.split(/\s+/).filter(Boolean).length
 /** "I'll add the key" is an option in their own voice. */
 const THEIR_VOICE = /^(?:(?:I|we)(?:['’]ll| will|['’]d| would| can)|let me|let['’]s|(?:tôi|anh|em|chị|mình) sẽ|để (?:tôi|anh|em|chị|mình))\s+(?=\S)/iu
 /** Nothing but a yes or a no, and when. */
-const ONLY_SAYS = /^(?:yes|no|not (?:yet|now|today|tonight)|later|có|không|chưa|để sau)$/u
+export const ONLY_SAYS = /^(?:yes|no|not (?:yet|now|today|tonight)|later|có|không|chưa|để sau)$/u
 /** The shortest way to say [option]: its own words, or those the question had for it. */
-function inWords(d: Asked, option: number): string | undefined {
+export function inWords(d: Asked, option: number): string | undefined {
   const own = bareOption(d.options[option]!).replace(THEIR_VOICE, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase()), asked = offers(d.spoken), tongue = tongueOf(d.spoken)
   // "Open it to everyone tonight?" is what a yes does, and the option may say no more than "Yes".
   const isYes = takes(d) === option, parts = asked.second === undefined ? (isYes ? [asked.first] : []) : [asked.first, asked.second].filter((part) => { const one = understood({ ...d, spoken: '' }, part); return typeof one === 'object' && one.option === option })

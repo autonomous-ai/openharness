@@ -204,6 +204,13 @@ describe('their own words', () => {
     expect(got()).toBe('Yes, but only after lunch.\n\nThat is my answer to "Site is ready. Open it now, or on Monday?" Chief had added: "I\'d open it on Monday."')
     expect(decisions.all()[0]).toMatchObject({ call: 1, how: 'said' })
   })
+  it.each(['good morning', 'nice shirt', 'okay so what is it', 'go to the shop', 'có nên huỷ dự án không', 'yes, put them up'])('nothing goes for "%s", said by anybody in the room', async (words) => {
+    mind = () => '-'
+    await tap(open(site, DAYS, 1))
+    talk.line({ heard: { id: `v${++voices}`, text: words } })
+    await settle()
+    expect(devices.sends).toEqual([])
+  })
   it('"Yes, tomorrow." is theirs, and no "Monday it is"', async () => {
     const d = open(site, DAYS, 1)
     takesIt(d)
