@@ -37,6 +37,7 @@ import { LEVEL_MAX } from '../cable/chiefVolume.js'
 import { CHIEF_HELD_FILE, ChiefHeld, endOf } from '../cable/chiefHeld.js'
 import { CHIEF_VOICE_FOLDER, KeptVoice } from '../cable/chiefKept.js'
 import { VoiceWatch } from '../cable/chiefVoice.js'
+import { chiefFolder } from '../chief/folder.js'
 import { STANDBY } from '../chief/standby.js'
 import { createChiefSend, REASONS } from '../cable/chiefSend.js'
 import { createChiefWords } from '../cable/chiefWords.js'
@@ -104,6 +105,7 @@ import { createOrcaAdapter, createOrcaReads, orcaDeps, orcaHandle, type OrcaFocu
 import { createOrcaChatAdapter, ORCA_CHAT_ADAPTER } from '../cable/hosts/orcaChat.js'
 import { ORCA_CHAT_TIMEOUT_MS, OrcaChatSource } from '../cable/hosts/orcaChatSource.js'
 import { firstOuter, type NestedLookup } from '../cable/hosts/outer.js'
+import type { OutsideList } from '../cable/hosts/outsideList.js'
 import { readRecord } from '../cable/hosts/record.js'
 import { HostRegistry, type HostEntry } from '../cable/hosts/registry.js'
 import { codexStarted, scanViews } from '../cable/hosts/scanView.js'
@@ -185,7 +187,7 @@ import { pidAlive } from '../lib/processProof.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import { ptyHostBinary } from '../lib/ptyHost/launch.js'
 import { OpenSessions, SessionRows } from '../lib/sessionSearch/external.js'
-import { externalProviders } from '../lib/sessionSearch/externals/index.js'
+import { externalPaths, externalProviders } from '../lib/sessionSearch/externals/index.js'
 import { engineFiles, fileStamp, listProcesses, processAlive, processTtys, processView } from '../lib/sessionSearch/externals/support.js'
 import type { RunningProcess } from '../lib/sessionSearch/externals/types.js'
 import { setVoiceRouterDeviceConnected, setVoiceRouterSessions, shutdownVoiceRouter } from '../lib/voiceRouter.js'
@@ -274,8 +276,10 @@ export interface DevicesDeps {
    *  `watchNearest` (cable/hosts/folderWatch.ts) by default. */
   watchStore?: (folders: readonly string[], changed: (file?: string) => void) => () => void
   /** For this service's tests: Chief's process, its voice, and the line to another computer (chief/host.ts, chief/model.ts,
-   *  agentClient/daemon.ts by default). */
-  chief?: { start(log: (line: string) => void): { stop(): void }; voice(): Promise<VoiceAccess | null>; standby?: readonly string[]; line?: ChiefLineDeps['open'] }
+   *  agentClient/daemon.ts by default). [listens] is given what is to be told whether Chief listens: nobody tells it yet, so it
+   *  never does. */
+  chief?: { start(log: (line: string) => void): { stop(): void }; voice(): Promise<VoiceAccess | null>; standby?: readonly string[]; line?: ChiefLineDeps['open']
+    listens?(turned: (isOn: boolean) => Promise<void>): void }
   /** For this service's tests: the transcriber of a dial's speech, handed to the dial's host in place of the backend's. */
   transcribe?: CableHostWiring['transcribe']
   /** For this service's tests: an app bundle's id from its Info.plist; `readBundleId` (cable/hosts/scannedApp.ts) by
@@ -1459,6 +1463,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** Muse Code's hooks, looked at with each open scan: only a dial's rows need them, so nobody without one is written any.
    *  Set up where the dial setup is, with a listener of the devices' own. */
   const museHooks = deps.listen ? createMuseHookSetup({ port: () => savedDaemonPort(core.dataDir, env.PORT), log }) : null
+  /** The agents outside Harness, written down for Chief: there while it listens (chiefListens). */
+  let outsideList: OutsideList | undefined
   /** The watch for a Muse Code that opens: pushed, so one nobody has typed into yet is listed at once, not at the next scan.
    *  Held only while a dial needs rows and Muse has kept anything here. */
   let museWatch: (() => void) | undefined
@@ -1479,6 +1485,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (museHooks) part.call('museHooks', () => museHooks.pass())
     part.call('muse', () => watchMuses(source))
     await source.scanOpen()
+    // An agent of Harness's own that this process has not heard of yet would be told of as one outside it.
+    if (outsideList) part.call('outside', async () => { await refresh(); outsideList?.scanned() })
     // The dialog look reads the process list this scan read (#5624), for a dial still there. Not waited for: the dial's
     // greeting waits for the attach's scan, and a look's reads take up to LOOK_MS.
     if (dialogs && rowsDial && !stopped) void partEnd('dialogs', () => dialogs.look())
@@ -2370,7 +2378,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     sendReply: (pin, words, tell) => REMOTE_ROW_ID.test(pin.id) ? remoteReply(pin, words) : replySends.voice(pin, words, tell),
     clarify: async (id, tell) => {
       const sent = await replySends.clarify(id, tell)
-      if (sent.ok) count((usage) => usage.pressed('clarify', sent.agentId))
+      if (sent.ok) {
+        count((usage) => usage.pressed('clarify', sent.agentId))
+        part.call('outside', () => outsideList?.clarified(sent.agentId))
+      }
       return sent
     },
     openEnded: (agentId, end) => count((usage) => usage.opened(agentId, end)),
@@ -4259,6 +4270,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   orcaChats?.onChange(() => part.call('dial', outsideTurn))
   // After the dial's look, so its ring holds the chat it turns to.
   orcaChats?.onChange(() => part.call('dial', () => chatListed(orcaChats)))
+  // A part of its own, and after all that is the dial's.
+  for (const source of [observed, herdr, hcSource, cmuxSource, opencode, claudeAppSource, codexAppSource, ctermSleeping, orcaChats]) {
+    source?.onChange(() => part.call('outside', () => outsideList?.changed()))
+  }
   /** One of the observed source's timers, each run guarded as a notice is: one that throws is logged and the next runs. */
   const every = (ms: number, run: () => unknown): ReturnType<typeof setInterval> => {
     const timer = setInterval(() => part.call('observed', run), ms)
@@ -5182,6 +5197,28 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     part.call(name, () => (work = run()))
     return Promise.resolve(work).catch(() => {})
   }
+  let listens: Promise<unknown> = Promise.resolve()
+  /** One turn after another, each done once the list is open, or closed with the last of it written. On again is another list: the
+   *  account may be another. Its code is read once Chief listens, and not before. */
+  const chiefListens = (isOn: boolean): Promise<void> => {
+    const turn = listens.then(() => partEnd('outside', async () => {
+      const last = outsideList
+      outsideList = undefined
+      await last?.close()
+      const machineId = core.machine.id()
+      if (!isOn || stopped || !scan || !observed || !machineId) return
+      const { openOutsideList } = await import('../cable/hosts/outsideList.js')
+      outsideList = openOutsideList({
+        folder: chiefFolder(machineId, core.dataDir)!, log, observed, entries: () => registry.entries(), own: () => core.agents.advertised(),
+        conversations: { paths: externalPaths(), places: scan.places, dataDir: core.dataDir, log },
+      })
+      // Not waited for: with no dial there is none, and what is written until it is in is what was.
+      void partEnd('observed', () => scanOpen(observed))
+    }))
+    listens = turn
+    return turn.then(() => {})
+  }
+  deps.chief?.listens?.(chiefListens)
   /** The open scan, one timer whoever it runs for. */
   let scanning: ReturnType<typeof setInterval> | undefined
   /** Ends once herdr's first list and the scans asked so far have landed: a dial's greeting waits for it (dialAttached). */
@@ -6415,6 +6452,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         chiefLine.stop()
         voiceWatch.stop()
       })
+      // While the lists it is made of are whole: emptied, every agent on them would be written down as one that ended.
+      await chiefListens(false)
       // Every ask told exit 5 while its stream is still open, and the Eye's files deleted: the listener's close would end
       // the streams with no answer.
       await eye?.stop()

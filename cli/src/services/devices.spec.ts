@@ -39208,7 +39208,7 @@ describe('the agents outside Harness, written down while Chief listens (cable/ho
   /** The scan is in, and what no head was found of in five seconds is told of all the same. */
   const headWait = async () => {
     await eventually(() => expect(readers.scans).toBeGreaterThan(0))
-    for (let i = 0; i < 8; i++) { await vi.advanceTimersByTimeAsync(1_000); await landed() }
+    for (let i = 0; i < 8; i++) { await vi.advanceTimersByTimeAsync(1_000); await new Promise((resolve) => { realTimeout(resolve, 5) }) }
   }
 
   it('nobody listens: none of its code is read, and nothing is written', async () => {

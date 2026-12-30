@@ -1,6 +1,6 @@
 // The agents outside Harness that Chief is told of (outsideList.ts): the real hooks' source and the real file, over processes, verdicts
 // and terminals that are made up. Every id, name and word is made up.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -271,6 +271,18 @@ describe('who is on it', () => {
 })
 
 describe('after a start', () => {
+  it('Chief\'s folder is made where Chief was never here, for this user alone', async () => {
+    const above = folder
+    folder = join(above, 'chief', 'one')
+    const list = await begun()
+    hook('session-start')
+    await soon()
+    await list.close()
+    expect(saved()).toHaveLength(1)
+    if (process.platform !== 'win32') expect(statSync(folder).mode & 0o777).toBe(0o700)
+    folder = above
+  })
+
   it('the same ids and times, and nothing is told before the first scan is in', async () => {
     const before = await begun()
     hook('turn-start')

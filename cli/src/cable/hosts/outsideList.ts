@@ -6,6 +6,7 @@
  * a turn of it begins, as another process or terminal has it, and ever more seldom while not enough of it is written.
  */
 import { randomUUID } from 'node:crypto'
+import { mkdirSync } from 'node:fs'
 import { keepOutside, openOutsideFile, type OutsideRow, ROWS_MOST } from '../../chief/shared/outsideFile.js'
 import { PROCESS_ENGINES, type ProcessEngine } from '../../engines/types.js'
 import { errorKind } from '../../lib/log.js'
@@ -85,6 +86,8 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
   /** The one the others wait for, and how many have not answered. */
   let current: Held | undefined, hanging = 0
 
+  // It is there before Chief is, whose folder this is.
+  mkdirSync(deps.folder, { recursive: true, mode: 0o700 })
   const seen = openOutsideFile({ folder: deps.folder, changed: () => {} }), before = seen.rows() ?? []
   seen.close()
   const keeper = keepOutside({ folder: deps.folder, log: deps.log })
