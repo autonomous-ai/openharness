@@ -374,6 +374,16 @@ describe('a judge that is wrong as it can be', () => {
     await puts(); await say('What waits?', -34)
     expect(await say('No, wait.', -34)).toMatch(/\?$/); expect(whose()).toEqual([])
   })
+  // Nobody else had been heard there yet. "Not yet." three metres away, right after "Sent!", was asked back as any change of mind is, and the "Yes." from
+  // there went (chiefBeside.e2e.ts, 1 of 8). At home one more yes is enough, from wherever they are.
+  it('N19 what is asked back of words from far away is not sent by the first yes from there, also where nobody else was heard', async () => {
+    await known(false); await puts(); await say('Yes, open it.', -20)
+    for (const words of ['Not yet.', 'Yes.']) expect(await say(words, -34)).toMatch(/^Shall I tell Site to wait/)
+    expect(whose()).toEqual(['Site: Yes, open it']); await say('Yes.', -34); expect(whose()).toHaveLength(2)
+  })
+  it('N20 and at home a yes from there goes at once where it is to what Chief asked by itself', async () => {
+    await known(false); for (const _ of [1, 2]) { await puts(); expect(await say('Yes.', -34)).toMatch(/Sent|Done|have your/) }
+  })
   // To a colleague beside the Pro they are as loud as to Chief: once their voice was known, "Are we going for lunch?" had an answer (chiefRoom.e2e.ts).
   it.each([['at home a near voice says nothing of whom it speaks to', false, -2.6, ''], ['in a full office it tells theirs from the others\'', true, 1, 'I see.']] as const)('N18 %s', async (_what, isFull, says, answer) => {
     await known(isFull); odds = says

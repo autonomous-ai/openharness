@@ -352,6 +352,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   let askedAfter: Before | undefined
   /** Their last words were asked back, as nobody could be sure that they were theirs. */
   let isDoubted = false
+  /** And these came from much farther away than theirs mostly do. */
+  let wasFar = false
   /** They have touched the Pro, and said nothing since. */
   let isTouched = false
   /** The same thing said again, in the same words or nearly. */
@@ -383,12 +385,15 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const isToThem = askedAfter !== undefined && askedAfter === talk.before && isYesOrNo(turn.heard), isFar = known.length > 0 && voice <= FAR
       // It was asked back: a doubt of a question, for which nothing is sent, says nothing of what comes after that.
       const { offer, crowd, again, later, leaves } = turn.stands, isBack = turn.put?.how === 'back' || [offer, crowd, again, later, leaves].some((one) => one !== undefined)
-      const isEnough = isDoubted && isBack && !(isFar && isYes(yesOrNoIn(turn.heard) ?? '') && !shares(turn.heard, turn.before))
-      isDoubted = isToThem || (turn.loud !== undefined && (known.length ? isFar && room.hasOthers() : room.lean() <= 0) && !isEnough)
+      const others = room.hasOthers(), isEnough = isDoubted && isBack && !(isFar && others && isYes(yesOrNoIn(turn.heard) ?? '') && !shares(turn.heard, turn.before))
+      // Nobody else was heard yet, and what Chief asked back came from far away as this does: it may have been the first of somebody else.
+      const isPair = isBack && wasFar
+      isDoubted = isToThem || (turn.loud !== undefined && (known.length ? isFar && (others || isPair) : room.lean() <= 0) && !isEnough)
+      wasFar = isFar
       // With nothing known, what they say to that is the first to learn from.
       if (!isDoubted) return void (turn.isMeasure ||= isEnough && !known.length)
       Object.assign(turn, { unsure: turn.heard.split(/\s+/), isWhose: true, isMeasure: turn.isNamed === true || (turn.isMeasure === true && !known.length) })
-      turn.code.push(`${isToThem ? 'somebody else has just asked something, and that may be the answer to them' : known.length ? 'they were heard from much farther away than they mostly are, and somebody else is here' : 'their voice is not known yet, in a full office'}: what that would send is asked first`)
+      turn.code.push(`${isToThem ? 'somebody else has just asked something, and that may be the answer to them' : known.length ? 'they were heard from much farther away than they mostly are, and that may be somebody else' : 'their voice is not known yet, in a full office'}: what that would send is asked first`)
     }
     if (isTheirs) return true
     // But what makes it sure may be that nobody else was heard, or that they have just tapped: from much farther away it is somebody else's
