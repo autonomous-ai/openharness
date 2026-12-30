@@ -84,6 +84,11 @@ describe('the name need not stand right behind the yes', () => {
     const does = 'Should I ask Shop to wait until tomorrow?', said = (heard: string): string | undefined => takeByName(heard, 3_000, { whom: [shop], text: does, does, over: 1_000, hasCue: false }, reader.agents())?.heard
     expect(['Yes, tell Shop to wait until tomorrow.', 'Tell Shop to wait until tomorrow.', 'Yes, tell Shop to wait until Friday.', "Yes, tell Shop don't wait until tomorrow."].map(said)).toEqual(['Yes.', undefined, undefined, undefined])
   })
+  it('"ờ" is a yes too where what was asked is said again, and "với" at the end is no broken sentence', () => {
+    const said = (heard: string, more: { does?: string; isToRead?: true }): string | undefined => takeByName(heard, 3_000, { whom: [cau], text: 'Cau hỏi: Cắt ngắn nhé?', over: 1_000, hasCue: false, ...more }, reader.agents())?.heard
+    expect([said('ờ cau cắt đi em', { does: 'Cắt ngắn' }), said('Ờ, Cau cắt mai đi.', { does: 'Cắt ngắn' }), said('Cau cắt.', { does: 'Cắt ngắn' })]).toEqual(['Ừ.', undefined, undefined])
+    expect([said('Đọc của Cau cho chị nghe với.', { isToRead: true }), said('Ừ, để Cau làm với.', {}), said('Ừ, nói với', {})]).toEqual(['Ừ.', 'Ừ.', undefined])
+  })
   it('a name that was heard a little wrong counts there too, and another word never as one', () => {
     expect([taken('Yep, that one is for harbour.', harbor, 'Harbor asks: Print it?'), taken('Yep, that one is for the garden.', harbor, 'Harbor asks: Print it?')]).toEqual(['Yes.', undefined])
   })
