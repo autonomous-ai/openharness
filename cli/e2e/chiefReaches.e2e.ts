@@ -20,7 +20,7 @@ const matter = (topic: string, question: string) => ({
   topic, question, words: `${topic}: all is ready. ${question}`, open: { kind: 'ship', topic, question: `${topic}: ${question}`, options: ['Yes', 'Not now'], spoken: `${topic}. ${question}` },
 })
 type Matter = ReturnType<typeof matter>
-const PHONE = matter('Phone prices', 'Put them up today?'), BUTTON = matter('Button edge', 'Order the longer one?'), LAMP = matter('Lamp', 'Hang it up tonight?')
+const PHONE = matter('Phone prices', 'Put them up today?'), BUTTON = matter('Button edge', 'Use the longer one?'), LAMP = matter('Lamp', 'Hang it up tonight?')
 const decides = (look: Parameters<typeof asked>[0]): Answer => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }]
 
 /** Somebody at a desk, with three agents and a Pro. */
@@ -236,7 +236,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
   }
 
   story('with three at once, in one breath; one that is settled at the keyboard meanwhile is not asked', async (desk) => {
-    const all = [[PHONE, desk.site, 'Yes, put them up.'], [BUTTON, desk.shop, 'Yes, order it.'], [LAMP, desk.lamp, 'Yes, hang it up.']] as const
+    const all = [[PHONE, desk.site, 'Yes, put them up.'], [BUTTON, desk.shop, 'Yes, use it.'], [LAMP, desk.lamp, 'Yes, hang it up.']] as const
     await Promise.all(all.map(([of, agent]) => desk.asks(agent, of)))
     const { text } = await desk.reaches(60_000)
     expect(text).toMatch(/three/i)

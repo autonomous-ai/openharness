@@ -41,11 +41,11 @@ describe('a judge that is wrong as it can be', () => {
   }
   const puts = async (): Promise<void> => {
     beta = decisions.add({
-      kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Should I open it?').n, question: 'Open the beta to everyone?', options: ['Yes, open it', 'No, wait'],
-      facts: [], spoken: 'The beta is ready. Open it to everyone tonight?', pick: 0, why: 'It is green.', topic: 'Open the beta', yes: 0, no: 1,
+      kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Should I open it?').n, question: 'Open the beta to the testers?', options: ['Yes, open it', 'No, wait'],
+      facts: [], spoken: 'The beta is ready. Open it to the testers tonight?', pick: 0, why: 'It is green.', topic: 'Open the beta', yes: 0, no: 1,
     })
     talk.line({ touch: 'next', decision: beta.id })
-    await devices.until(() => devices.clips.some((clip) => clip.text.includes('Open it to everyone')))
+    await devices.until(() => devices.clips.some((clip) => clip.text.includes('Open it to the testers')))
   }
 
   const firsts = (): string[] => devices.sends.map((one) => one.text.split('\n')[0]!)
@@ -255,7 +255,7 @@ describe('a judge that is wrong as it can be', () => {
   })
   it.each([['another Chief', "I'm passing that on. Sent!", -21], ['somebody further off', 'the soup was too hot', -34]])('N9 they tap and say nothing, and %s speaks: what waits is brought all the same, once', async (_who, words, loud) => {
     await known(false); odds = -4; await puts(); talk.line({ over: 'tap' }); talk.line({ touch: 'talk' })
-    expect(await say(words, loud)).toContain('Open it to everyone tonight?')
+    expect(await say(words, loud)).toContain('Open it to the testers tonight?')
     expect(devices.clips.at(-1)).toMatchObject({ answers: `v${voices}`, about: beta.id })
     expect(await say('she took the train', -34)).toBe('')
     expect(await say('yes', -21)).toMatch(/Sent|Done|have it/); expect(whose()).toHaveLength(1)
@@ -309,7 +309,7 @@ describe('a judge that is wrong as it can be', () => {
     const from = devices.clips.length
     talk.line({ nothing: true }); await devices.until(() => devices.clips.length > from)
     for (const words of ['The poster is ready. Print it?', "I'm passing that on. Sent!", 'the soup was too hot']) expect(await say(words, -34)).toBe('')
-    expect(devices.clips.slice(from).map(({ text }) => text)).toEqual([expect.stringContaining('Open it to everyone tonight?')])
+    expect(devices.clips.slice(from).map(({ text }) => text)).toEqual([expect.stringContaining('Open it to the testers tonight?')])
     // Their own words are heard as ever.
     odds = 1; expect(await say('what does it cost', -21)).toBe('I see.'); expect(await say('yes', -21)).toMatch(/Sent|Done|have your/)
   })

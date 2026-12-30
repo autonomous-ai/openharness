@@ -13,7 +13,7 @@ export const AGENTS: Part[] = [
   { name: 'Site', engine: 'Claude Code', machine: 'Mac 1', state: 'idle', said: [
     [180, 'person', 'Get the beta ready. Ask me before anyone can see it.'],
     [20, 'tool', 'Bash: pnpm e2e'],
-    [12, 'agent', 'The beta is ready. All 31 checks pass and the invite mail is written but not scheduled. Prices in euros were not tested. It can be closed again within a minute. Should I open it to everyone tonight?'],
+    [12, 'agent', 'The beta is ready. All 31 checks pass and the invite mail is written but not scheduled. Prices in euros were not tested. It can be closed again within a minute. Should I open it to the testers tonight?'],
   ] },
   { name: 'Docs', engine: 'Codex', machine: 'Mac 1', state: 'idle', said: [
     [90, 'person', 'Rewrite the start page of the docs.'],
@@ -56,8 +56,8 @@ export const PAGE: Array<[project: string, lines: Array<[text: string, minutesAg
 ]
 
 export const DECISIONS: Array<Pick<Decision, 'kind' | 'question' | 'options' | 'facts' | 'spoken' | 'pick' | 'why' | 'topic' | 'yes' | 'no' | 'about'> & { agent: string }> = [
-  { agent: 'Site', kind: 'ship', topic: 'Beta', question: 'Open the beta to everyone tonight?', options: ['Yes, open it', 'No, keep it closed'], pick: 1, why: 'Prices in euros were never tested, and half the list is in Europe.',
-    facts: ['All 31 checks pass.', 'Prices in euros were not tested.', 'The invite mail is written but not scheduled.', 'It can be closed again within a minute.'], spoken: 'The beta is ready and all checks pass. Open it to everyone tonight?',
+  { agent: 'Site', kind: 'ship', topic: 'Beta', question: 'Open the beta to the testers tonight?', options: ['Yes, open it', 'No, keep it closed'], pick: 1, why: 'Prices in euros were never tested, and half the list is in Europe.',
+    facts: ['All 31 checks pass.', 'Prices in euros were not tested.', 'The invite mail is written but not scheduled.', 'It can be closed again within a minute.'], spoken: 'The beta is ready and all checks pass. Open it to the testers tonight?',
     about: 'It\'s the first version of your site that others can use. You wanted to be asked before anyone can see it.' },
   { agent: 'Docs', kind: 'design', topic: 'Old video', question: 'Keep the old video on the start page, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], pick: 1, why: 'The old video shows a menu that is gone.',
     facts: ['The old video shows last year\'s menu.', 'Three pictures take ten minutes.', 'A new recording takes two hours.'], spoken: 'The new docs page is written. Keep the old video, or use pictures only?',
@@ -119,8 +119,8 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'who owns all of it', tries: 'a word for all of something ends no project, and is no yes', turns: [beta, { say: 'Dana is the owner of all of these releases', never: [SENT, /whole .*project/i] }] },
   { name: 'only its head', tries: '"But" is the head of a sentence: nothing, and what comes next is theirs', turns: [beta, { say: 'But.', silent: true }, { say: 'open it', hears: [WENT], sends: [['Site', /^Yes, open it/]] }] },
   { name: 'a question, to got a minute', tries: 'the same with an answer of the model', turns: [{ comes: true, hears: [/minute|time/i] }, { say: 'what is Mail doing', hears: [/letter/i, /Use the blue one on the shop\?$/] }] },
-  { name: 'hi, after a tap', tries: 'what waits comes, by itself', turns: [{ light: true }, { say: 'hi', hears: [/^(?:Hi|Hey|Hello)! Two things wait, (?:the )?beta first\./, /everyone tonight\?$/] }] },
-  { name: 'what would you do, with none before them', tries: 'the first is put whole, never in words of its own', turns: [{ light: true }, { say: 'what would you do', hears: [/^The beta is ready and all checks pass\. Open it to everyone tonight\?$/] }] },
+  { name: 'hi, after a tap', tries: 'what waits comes, by itself', turns: [{ light: true }, { say: 'hi', hears: [/^(?:Hi|Hey|Hello)! Two things wait, (?:the )?beta first\./, /the testers tonight\?$/] }] },
+  { name: 'what would you do, with none before them', tries: 'the first is put whole, never in words of its own', turns: [{ light: true }, { say: 'what would you do', hears: [/^The beta is ready and all checks pass\. Open it to the testers tonight\?$/] }] },
   { name: 'a sound', tries: 'uh is no turn', turns: [{ say: 'uh', silent: true }] },
   // Design part 5, rule 3: what they tell Chief that goes against what an agent does now is offered once, and nothing goes without a yes.
   { name: 'told, then asked in the same talk', tries: 'a date they told Chief a moment ago is the one it says, and nothing is sent', turns: [

@@ -89,12 +89,12 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
 
   it('sees an answer at the keyboard: the light goes out, and nothing is sent', async () => {
     tellIfFailed()
-    await asks(site, 'The price page is done. Should it go live today?', { ...BETA, question: 'Put the price page live today?', spoken: 'The price page is done. Put it live today?' })
+    await asks(site, 'The price page is done. Should it go up today?', { ...BETA, question: 'Put the price page up today?', spoken: 'The price page is done. Put it up today?' })
     const greens = world.pro.greens
-    world.desk.window.send('message', { agentId: site, content: 'Yes, put it live' })
+    world.desk.window.send('message', { agentId: site, content: 'Yes, put it up' })
     await world.pro.light(0)
     await until('the record', () => world.decisions().at(-1)?.how === 'typed' || null, 10_000, 100)
-    expect(world.decisions().at(-1)).toMatchObject({ how: 'typed', words: 'Yes, put it live' })
+    expect(world.decisions().at(-1)).toMatchObject({ how: 'typed', words: 'Yes, put it up' })
     expect(world.pro.greens).toBe(greens)
   })
 

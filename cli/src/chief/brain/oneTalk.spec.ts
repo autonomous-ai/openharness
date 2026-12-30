@@ -1004,11 +1004,11 @@ describe('the model never puts a decision in its own words', () => {
 
   it('where the answer has told how it stands, only what is asked comes after it', async () => {
     const agent = agents[0]
-    decisions.add({ kind: 'ship', agent: agent.id, message: reader.write(agent, 'agent', 'The van page is ready.').n, question: 'Publish the van page tonight?', options: ['Yes, publish it', 'No, wait'], facts: [], spoken: 'The van page is ready and all checks pass. Publish it to everyone tonight?', pick: 0, why: 'x', yes: 0, no: 1, topic: 'Van page' })
+    decisions.add({ kind: 'ship', agent: agent.id, message: reader.write(agent, 'agent', 'The van page is ready.').n, question: 'Publish the van page tonight?', options: ['Yes, publish it', 'No, wait'], facts: [], spoken: 'The van page is ready and all checks pass. Publish it to the testers tonight?', pick: 0, why: 'x', yes: 0, no: 1, topic: 'Van page' })
     talk.line({ touch: 'talk' })
     mind = () => '<say>[cheerful] The van page is ready and all checks pass; the prices are untested.</say>'
     const text = await say('how is the van page coming along')
-    expect(text).toMatch(/Publish it to everyone tonight\?$/)
+    expect(text).toMatch(/Publish it to the testers tonight\?$/)
     expect(text.match(/all checks pass/g)).toHaveLength(1)
     await say('yes')
     expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^Yes, publish it/) }])
@@ -1016,7 +1016,7 @@ describe('the model never puts a decision in its own words', () => {
 
   it('and none of it in another language than the talk is in', async () => {
     const agent = agents[0]
-    decisions.add({ kind: 'ship', agent: agent.id, message: reader.write(agent, 'agent', 'The van page is ready.').n, question: 'Publish the van page tonight?', options: ['Yes, publish it', 'No, wait'], facts: [], spoken: 'The van page is ready and all checks pass. Publish it to everyone tonight?', pick: 0, why: 'x', yes: 0, no: 1, topic: 'Van page' })
+    decisions.add({ kind: 'ship', agent: agent.id, message: reader.write(agent, 'agent', 'The van page is ready.').n, question: 'Publish the van page tonight?', options: ['Yes, publish it', 'No, wait'], facts: [], spoken: 'The van page is ready and all checks pass. Publish it to the testers tonight?', pick: 0, why: 'x', yes: 0, no: 1, topic: 'Van page' })
     talk.line({ touch: 'talk' })
     mind = () => '<say>[cheerful] Trang van page xong rồi, publish tonight được, checks đều pass.</say>'
     expect(await say('van page tới đâu rồi')).not.toMatch(/Publish it to everyone/)

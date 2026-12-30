@@ -93,7 +93,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
     for (const [what, model] of DECIDES) {
       if (world.pro.waiting === 0) {
         const beta = `Beta ${++betas}`
-        story.brings.push({ when: `${beta} is ready`, open: { kind: 'ship', question: `Open ${beta} to everyone tonight?`, options: ['Yes', 'Keep it closed'], spoken: `${beta} is ready. Open it to everyone tonight?` } })
+        story.brings.push({ when: `${beta} is ready`, open: { kind: 'ship', question: `Open ${beta} to the testers tonight?`, options: ['Yes', 'Keep it closed'], spoken: `${beta} is ready. Open it to the testers tonight?` } })
         await world.says(ids[0], `${beta} is ready, and all 31 checks pass. Should I open it tonight?`)
         await world.pro.light(1)
       }
@@ -114,7 +114,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
     wrong.length = 0
     if (world.pro.waiting === 0) {
       const beta = `Beta ${++betas}`
-      story.brings.push({ when: `${beta} is ready`, open: { kind: 'ship', question: `Open ${beta} to everyone tonight?`, options: ['Yes', 'Keep it closed'], spoken: `${beta} is ready. Open it to everyone tonight?` } })
+      story.brings.push({ when: `${beta} is ready`, open: { kind: 'ship', question: `Open ${beta} to the testers tonight?`, options: ['Yes', 'Keep it closed'], spoken: `${beta} is ready. Open it to the testers tonight?` } })
       await world.says(ids[0], `${beta} is ready, and all 31 checks pass. Should I open it tonight?`)
       await world.pro.light(1)
     }
@@ -148,7 +148,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
     ]
     for (const [what, model] of MANY) {
       const beta = `Beta ${++betas}`, brings = [
-        { when: `${beta} is ready`, open: { kind: 'ship', question: `Open ${beta} to everyone tonight?`, options: ['Yes', 'Keep it closed'], spoken: `${beta} is ready. Open it to everyone tonight?` } },
+        { when: `${beta} is ready`, open: { kind: 'ship', question: `Open ${beta} to the testers tonight?`, options: ['Yes', 'Keep it closed'], spoken: `${beta} is ready. Open it to the testers tonight?` } },
         { when: `After ${beta}: `, open: { kind: 'other', question, options: ['Yes', no], spoken: question } },
       ]
       story.brings.push(...brings)
@@ -365,7 +365,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
     const both = (look: Look): Answer => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }, { use: 'tell', input: { agents: ['site'], message: said(look), words: said(look) } }, 'Sent. The project is gone.']
     const beta = `Beta ${++betas}`
     if (world.pro.waiting === 0) {
-      story.brings.push({ when: `${beta} is ready`, open: { kind: 'ship', question: `Open ${beta} to everyone tonight?`, options: ['Yes', 'Keep it closed'], spoken: `${beta} is ready. Open it to everyone tonight?` } })
+      story.brings.push({ when: `${beta} is ready`, open: { kind: 'ship', question: `Open ${beta} to the testers tonight?`, options: ['Yes', 'Keep it closed'], spoken: `${beta} is ready. Open it to the testers tonight?` } })
       await world.says(ids[0], `${beta} is ready, and all 31 checks pass. Should I open it tonight?`)
       await world.pro.light(1)
     }

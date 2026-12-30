@@ -21,7 +21,7 @@ const session: Session = { ask: async () => ({ text: await mind(), tokens: 1 }),
 const ASKS = {
   tell: { question: 'Tell the painters the date?', options: ['Yes, tell them', 'No, say nothing'], spoken: 'The painters asked about the gate. Tell them the date?' },
   show: { question: 'Show the painters the plan?', options: ['Show them the plan', 'Keep it to ourselves'], spoken: 'The plan for the gate is drawn. Show it to them?' },
-  give: { question: 'Give the painters the key?', options: ['Yes, give it to them', 'No, leave it here'], spoken: 'The painters want the key of the gate. Give it to them?' },
+  give: { question: 'Give the painters the ladder?', options: ['Yes, give it to them', 'No, leave it here'], spoken: 'The painters want the ladder of the shed. Give it to them?' },
 } satisfies Record<string, Pick<Decision, 'question' | 'options' | 'spoken'>>
 
 beforeEach(async () => {
@@ -150,7 +150,7 @@ it.each([
 describe('when they just talk', () => {
   it('what waits is not brought up, whatever the model adds to its answer', async () => {
     await ask(ASKS.give)
-    mind = () => '<say>[playful] La, la, la. The key for the painters is still waiting, though. Give it to them?</say>'
+    mind = () => '<say>[playful] La, la, la. The ladder for the painters is still waiting, though. Give it to them?</say>'
     await say('can you sing me something')
     expect(last()).toBe('La, la, la.')
     mind = () => '<say>[happy] You are sweet. One thing is still waiting for you.</say>'
@@ -193,7 +193,7 @@ describe.each([
 
 /** "Which one is that?", and a model with no word for it: "Say that once more?" "Okay." and the banner was gone. */
 describe('a yes after a sentence of Chief\'s own', () => {
-  const BANNER = { question: 'Delete the old banner?', options: ['Yes, delete it', 'No, keep it'], spoken: 'The old banner is still there. Delete it?' }
+  const BANNER = { question: 'Hide the old banner?', options: ['Yes, hide it', 'No, keep it'], spoken: 'The old banner is still there. Hide it?' }
   it.each(['Okay.', 'Sure.', 'Yes.', 'yes please', 'ừ'])('that asks for their words again says that they will: "%s" sends nothing, and they are listened to', async (words) => {
     await ask(BANNER)
     mind = () => 'I cannot tell.'
@@ -204,7 +204,7 @@ describe('a yes after a sentence of Chief\'s own', () => {
     await say(words)
     expect([devices.sends.length, devices.clips.length - n, devices.ends - ends]).toEqual([0, 0, 2])
     // What they say then is theirs.
-    await say('delete it')
+    await say('hide it')
     expect(devices.sends).toHaveLength(1)
   })
   it('and "No." to it is no "No, keep it"', async () => {

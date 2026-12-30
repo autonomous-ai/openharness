@@ -25,7 +25,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
       for (const [which, { daemon }] of [['first', world.desk], ['second', world.second!]] as const) console.log(`---- the ${which} computer's log\n${daemon.log().split('\n').filter((line) => /chief|share|talk|think|devices\]|lane/i.test(line)).slice(-60).join('\n')}`)
     })
     const mind = new StoryMind([
-      { when: BETA, open: { question: 'Open the beta to everyone tonight?', options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' } },
+      { when: BETA, open: { question: 'Open the beta to the testers tonight?', options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?' } },
       { when: GUIDE, open: { question: 'Publish the guide now?', options: ['Yes', 'Not yet'], spoken: 'The guide is written. Publish it now?' } },
     ], [{ when: /from now on/i, answer: (look) => [{ use: 'remember', input: { words: said(look) } }, 'Got it.'] }])
     world.relay.mind = mind.mind
@@ -65,7 +65,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await world.plug()
     await world.says(site, BETA, desk)
     await pro.light(1, 90_000)
-    expect(await tapped(pro)).toBe('The beta is ready. Open it to everyone tonight?')
+    expect(await tapped(pro)).toBe('The beta is ready. Open it to the testers tonight?')
     await heard(world, 'Yes')
     await world.given(site, 'Yes', desk)
     await pro.light(0)
@@ -90,7 +90,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await heard(world, 'What was that about again, and what did I say before?')
     const told = world.relay.of('talk').slice(asked).map(({ text }) => text).join('\n')
     expect(told).toContain(RULE)
-    expect(told).toContain('Open the beta to everyone tonight?')
+    expect(told).toContain('Open the beta to the testers tonight?')
     // They had asked for more than what that is: a bare yes has it put to them again.
     expect(await heard(world, 'Yes')).toBe('The guide is written. Publish it now?')
     world.tell('Yes')
@@ -123,13 +123,13 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
 
     // At the first they pick both, and are asked the one. They walk over to the other, and say yes there.
     expect(await heard(world, 'What\'s waiting?')).toMatch(/^Two: .*\?$/)
-    expect(await heard(world, 'All of them.')).toBe('The beta is ready. Open it to everyone tonight?')
+    expect(await heard(world, 'All of them.')).toBe('The beta is ready. Open it to the testers tonight?')
     const walked = Date.now()
     other.touch()
     await until('the first to let the talk go', () => pro.talk ? null : pro.talks.at(-1)!.over, 5_000, 5)
     const freed = Date.now() - walked
     // Before they can say a word, that Chief has what was said at the first.
-    await until('what the talk stood on to be there', () => world.files(second).some(({ path, text }) => path.endsWith('/talk.jsonl') && text.includes('Open it to everyone tonight?')) || null, 5_000, 5)
+    await until('what the talk stood on to be there', () => world.files(second).some(({ path, text }) => path.endsWith('/talk.jsonl') && text.includes('Open it to the testers tonight?')) || null, 5_000, 5)
     console.log(`the first Pro let the talk go ${freed} ms after a tap on the other, and what it stood on was there after ${Date.now() - walked} ms`)
     expect([pro.talks.at(-1)!.over, pro.isListening, other.isListening]).toEqual(['elsewhere', false, true])
     const before = other.heard.length

@@ -32,7 +32,7 @@ const use = async (session: 'think' | 'talk' | 'ideas', name: string, args: unkn
 }
 const saying = (heard: string, more: Partial<Turn> = {}): Turn => turn = { heard, before: '', signal: new AbortController().signal, sent: [], done: new Map(), step: '', ...more }
 /** What Think's session gives when it opens one. */
-const one = { agent: 'Site', kind: 'ship', question: 'Open the beta to everyone tonight?', options: ['Yes', 'Keep it closed'], facts: ['All 31 checks pass'], spoken: 'The beta is ready. Open it to everyone tonight?', pick: 1, why: 'Euros are untested.' }
+const one = { agent: 'Site', kind: 'ship', question: 'Open the beta to the testers tonight?', options: ['Yes', 'Keep it closed'], facts: ['All 31 checks pass'], spoken: 'The beta is ready. Open it to the testers tonight?', pick: 1, why: 'Euros are untested.' }
 
 beforeEach(async () => {
   const dir = folder()
@@ -240,12 +240,12 @@ describe('reading', () => {
 
 describe('Think', () => {
   /** The other side of it: what Docs wrote of the same beta. */
-  const also = () => [{ agent: 'Docs', message: reader.write(docs, 'agent', 'I closed the beta to everyone again: the checks for tonight do not pass on its page.').n }]
+  const also = () => [{ agent: 'Docs', message: reader.write(docs, 'agent', 'I closed the beta to the testers again: the checks for tonight do not pass on its page.').n }]
 
   it('opens a decision only on a message that is there and still waits', async () => {
     const beta = { ...one, also: also() }
     reader.write(site, 'person', 'Get the beta ready')
-    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to everyone tonight?')
+    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to the testers tonight?')
     expect(await use('think', 'open_decision', { ...beta, message: 99 })).toMatchObject({ refused: true })
     expect(await use('think', 'open_decision', { ...beta, message: 1 })).toMatchObject({ refused: true })
     // A small model writes lists and numbers as strings now and then.
@@ -271,7 +271,7 @@ describe('Think', () => {
 
   it('opens none that was answered while its messages were read', async () => {
     const beta = { ...one, also: also() }
-    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to everyone tonight?')
+    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to the testers tonight?')
     const read = reader.read.bind(reader)
     reader.read = async (...args) => {
       const found = await read(...args)
@@ -284,7 +284,7 @@ describe('Think', () => {
 
   it('does not take a decision from under the person as they answer it', async () => {
     const beta = { ...one, also: also() }
-    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to everyone tonight?')
+    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to the testers tonight?')
     await use('think', 'open_decision', { ...beta, message: n })
     const later = reader.write(site, 'agent', 'All 31 checks pass. Or open it to half of them tonight?')
     saying('hmm', { table: 'd1-aaa' })
@@ -306,7 +306,7 @@ describe('Think', () => {
 
   it('writes down what came of a decision, once it was made', async () => {
     const beta = { ...one, also: also() }
-    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to everyone tonight?')
+    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to the testers tonight?')
     await use('think', 'open_decision', { ...beta, message: n })
     expect(await use('think', 'set_outcome', { id: 'd1-aaa', outcome: 'It is live.' })).toMatchObject({ refused: true })
     decisions.called('d1-aaa', { call: 0, words: 'yes', sent: [{ agent: site.id, ok: true }] })
@@ -329,7 +329,7 @@ describe('Talk', () => {
   })
 
   it('decides, and is never told to say that it was sent', async () => {
-    const d = open()
+    const d = decisions.add({ kind: 'ship', agent: site.id, message: reader.write(site, 'agent', 'Open the beta?').n, question: 'Open the beta to the testers tonight?', options: one.options, facts: [], spoken: 'Open the beta to the testers tonight?', pick: 1, why: one.why })
     saying('yes', { table: d.id })
     const { text, refused } = await use('talk', 'decide', { decision: d.id, option: 'Yes', words: 'yes' })
     expect(refused).toBe(false)

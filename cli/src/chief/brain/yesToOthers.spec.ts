@@ -54,8 +54,8 @@ const say = async (text: string): Promise<string> => {
 }
 const tap = async (): Promise<void> => { const from = devices.clips.length; talk.line({ touch: 'next', decision: decisions.open()[0].id }); await devices.until(() => devices.clips.length > from) }
 const beta = (): Decision => decisions.add({
-  kind: 'ship', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Prices in euros were not tested. Should I open it to everyone tonight?').n, question: 'Open the beta to everyone tonight?', options: ['Yes, open it', 'Keep it closed'],
-  facts: ['31 of 31 checks pass'], spoken: 'The beta is ready. Open it to everyone tonight?', pick: 1, why: 'Euros are untested.', yes: 0, no: 1,
+  kind: 'ship', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Prices in euros were not tested. Should I open it to the testers tonight?').n, question: 'Open the beta to the testers tonight?', options: ['Yes, open it', 'Keep it closed'],
+  facts: ['31 of 31 checks pass'], spoken: 'The beta is ready. Open it to the testers tonight?', pick: 1, why: 'Euros are untested.', yes: 0, no: 1,
 })
 
 describe('a yes with more behind it, right after the question', () => {

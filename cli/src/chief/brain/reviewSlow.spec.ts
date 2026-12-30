@@ -139,7 +139,7 @@ it('T6 the model fails at once, twice: they hear one thing, once', async () => {
   await answered(); await settle()
   expect(devices.clips.map((one) => one.text)).toHaveLength(1)
 })
-it.each(['open it tomorrow morning', 'do it at nine tonight', 'open it later today', 'open it after lunch', 'tomorrow is better, open it then', 'open it on Monday', 'answer the customers first, then open it'])('T7 a time for the agent is no time for Chief: %s', async (words) => {
+it.each(['open it tomorrow morning', 'do it at nine tonight', 'open it later today', 'open it after lunch', 'tomorrow is better, open it then', 'open it on Monday', 'do the prices first, then open it'])('T7 a time for the agent is no time for Chief: %s', async (words) => {
   const d = open(site, 'Open it tonight?')
   await tap()
   mind = async () => { const got = await delivery.decide(talk.turn(), { decision: d.id, words, clear: true }); return got.ok ? '' : 'Which one?' }

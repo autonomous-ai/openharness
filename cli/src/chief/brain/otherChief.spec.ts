@@ -56,8 +56,8 @@ describe('what another Chief says beside this one', () => {
       kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The lamp is dark. Can you plug it in?').n, question: 'Plug the lamp in?', options: ['It is plugged in', 'Not today'],
       facts: [], spoken: tongue === 'vi' ? 'Đèn không sáng. Cắm điện giúp được không?' : 'The lamp is dark. Can you plug it in?', pick: 0, why: 'It has no power.', topic: 'The lamp', no: 1,
     } : {
-      kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Should I open it?').n, question: 'Open the beta to everyone?', options: ['Yes, open it', 'No, wait'],
-      facts: [], spoken: tongue === 'vi' ? 'Bản thử xong rồi. Mở cho mọi người tối nay nhé?' : 'The beta is ready. Open it to everyone tonight?', pick: 0, why: 'It is green.', topic: 'Open the beta', yes: 0, no: 1,
+      kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Should I open it?').n, question: 'Open the beta to the testers?', options: ['Yes, open it', 'No, wait'],
+      facts: [], spoken: tongue === 'vi' ? 'Bản thử xong rồi. Mở cho mọi người tối nay nhé?' : 'The beta is ready. Open it to the testers tonight?', pick: 0, why: 'It is green.', topic: 'Open the beta', yes: 0, no: 1,
     })
     talk.line({ touch: 'next', decision: beta.id })
     await devices.until(() => devices.clips.some((clip) => clip.text.includes(beta.spoken.split('. ')[1]!)))

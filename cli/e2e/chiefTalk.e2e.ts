@@ -37,7 +37,7 @@ async function buildOf(version: string): Promise<string> {
 const matter = (topic: string, question: string, options = ['Yes', 'Not now']) => ({
   words: `${topic}: all is ready. ${question}`, spoken: `${topic}. ${question}`, open: { kind: 'ship', topic, question: `${topic}: ${question}`, options, spoken: `${topic}. ${question}` },
 })
-const PHONE = matter('Phone prices', 'Put them up today?'), BUTTON = matter('Button edge', 'Order the longer one?'), MAC = matter('Mac 5', 'Restart it tonight?')
+const PHONE = matter('Phone prices', 'Put them up today?'), BUTTON = matter('Button edge', 'Use the longer one?'), MAC = matter('Mac 5', 'Restart it tonight?')
 
 describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   const story = (name: string, tell: (world: ChiefWorld, mind: StoryMind) => Promise<void>, { ms = 240_000, version, ...options }: WorldOptions & { ms?: number; version?: string } = {}) => (ONE_BY_ONE ? it.skipIf(!isMine()) : it.concurrent)(name, async () => {
@@ -111,7 +111,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(await goesOn(it, 'And what is waiting?')).toMatch(/phone prices|button edge/i)
     it.pro.hangUp()
     await sleep(1_000)
-    expect(await hears(it, () => it.pro.pick(it.pro.rows[0]!.id))).toMatch(/Put them up today\?|Order the longer one\?/)
+    expect(await hears(it, () => it.pro.pick(it.pro.rows[0]!.id))).toMatch(/Put them up today\?|Use the longer one\?/)
     expect(await goesOn(it, 'Yes.')).toMatch(SAYS_SENT)
     expect(it.pro.heard.filter(({ text }) => /^Hi, I'm Chief/.test(text)), 'how often it said who it is').toHaveLength(1)
   }, { isNew: true })
@@ -170,7 +170,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.says(site, BUTTON.words)
     await it.pro.light(1)
     const touched = Date.now()
-    expect(await hears(it, () => it.pro.touch())).toContain('Order the longer one?')
+    expect(await hears(it, () => it.pro.touch())).toContain('Use the longer one?')
     const after = it.pro.heard.at(-1)!.began - touched
     expect(after).toBeGreaterThan(2_400)
     expect(after).toBeLessThan(5_000)
@@ -211,7 +211,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(heard.text, 'both in one').toMatch(/two/i)
     expect(it.pro.talks).toEqual([expect.objectContaining({ by: 'chief' })])
     // Yes: it brings the first. That is no yes to what waits.
-    expect(await goesOn(it, 'Yes, what is it?')).toMatch(/Put them up today\?|Order the longer one\?/)
+    expect(await goesOn(it, 'Yes, what is it?')).toMatch(/Put them up today\?|Use the longer one\?/)
     expect([site, shop].flatMap((agent) => it.allGiven(agent)), 'sent by a yes to “got a minute”').toEqual([])
     expect(it.pro.waiting).toBe(2)
   })

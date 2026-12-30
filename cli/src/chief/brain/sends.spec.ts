@@ -54,8 +54,8 @@ const say = async (text: string): Promise<string> => {
 }
 const tap = async (): Promise<void> => { const from = devices.clips.length; talk.line({ touch: 'next', decision: decisions.open()[0].id }); await devices.until(() => devices.clips.length > from) }
 const beta = (): Decision => decisions.add({
-  kind: 'ship', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Prices in euros were not tested. Should I open it to everyone tonight?').n, question: 'Open the beta to everyone tonight?', options: ['Yes, open it', 'Keep it closed'],
-  facts: ['31 of 31 checks pass'], spoken: 'The beta is ready. Open it to everyone tonight?', pick: 1, why: 'Euros are untested.', yes: 0, no: 1,
+  kind: 'ship', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Prices in euros were not tested. Should I open it to the testers tonight?').n, question: 'Open the beta to the testers tonight?', options: ['Yes, open it', 'Keep it closed'],
+  facts: ['31 of 31 checks pass'], spoken: 'The beta is ready. Open it to the testers tonight?', pick: 1, why: 'Euros are untested.', yes: 0, no: 1,
 })
 /** Every way out there is, tried with these words. */
 const everyWay = (d: Decision | undefined, heard: string) => async (): Promise<void> => {
@@ -76,7 +76,7 @@ describe('sends nothing, whatever a model tries', () => {
     'why tonight', 'what about the euros', 'how many checks passed', 'the page looks broken', 'I love the new logo', 'sao lại tối nay', 'trang đó nhìn lạ quá',
     // Nobody can follow them.
     'the pumps one', 'that one', 'them', 'Trouble label on rock', 'Purple monkey dishwasher', 'and', 'the other thing', 'cái kia',
-  ])('"%s", to "Open it to everyone tonight?"', async (words) => {
+  ])('"%s", to "Open it to the testers tonight?"', async (words) => {
     const d = beta()
     await tap()
     tries = everyWay(d, words)
@@ -102,7 +102,7 @@ describe('sends nothing, whatever a model tries', () => {
 // 1 time in 45 it tried to send a plain question as the answer to what was before them. That was refused, and its good answer was thrown away with it: "What was cleaned?
 // 22 rooms.", to "how many boats are in the harbor?" (2026-12-30). What it states after that is heard where what it was told bears it out, and nothing else of it.
 describe('a question of theirs that the model tried to send', () => {
-  const FACT = '31 of 31 checks pass. Open it to everyone tonight?'
+  const FACT = '31 of 31 checks pass. Open it to the testers tonight?'
   const asksOf = async (words: string, says: string): Promise<{ d: Decision; said: string }> => {
     const d = beta()
     await tap()
@@ -150,7 +150,7 @@ describe('a question of theirs that the model tried to send', () => {
   it.each(['Yes, but what does it cost?', 'Okay, but how many are in it?', 'Yes. How many boats are in the harbor?', 'Yes, is that a problem?'])('"%s": the answer first, then the question, and their next yes counts', async (words) => {
     borne = (one) => /Forty/.test(one)
     const { d, said } = await asksOf(words, 'Forty of them. Site opens it now.')
-    expect(said).toBe('Forty of them. Open it to everyone tonight?')
+    expect(said).toBe('Forty of them. Open it to the testers tonight?')
     expect(devices.sends).toEqual([])
     tries = async () => {}
     await say('Yes.')
@@ -158,7 +158,7 @@ describe('a question of theirs that the model tried to send', () => {
   })
   it('and is not put twice where the model has put it itself', async () => {
     borne = (one) => /Forty/.test(one)
-    expect((await asksOf('Yes, but what does it cost?', 'Forty of them. Open it to everyone tonight?')).said).toBe('Forty of them. Open it to everyone tonight?')
+    expect((await asksOf('Yes, but what does it cost?', 'Forty of them. Open it to the testers tonight?')).said).toBe('Forty of them. Open it to the testers tonight?')
   })
 })
 
@@ -178,7 +178,7 @@ it('answers a question with a fact and what they were asked, when the model did 
   await tap()
   tries = everyWay(d, 'is it really ready')
   claims = 'Sent. Site opens it now.'
-  expect(await say('is it really ready')).toBe('31 of 31 checks pass. Open it to everyone tonight?')
+  expect(await say('is it really ready')).toBe('31 of 31 checks pass. Open it to the testers tonight?')
   await say('yes')
   expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
 })
@@ -188,7 +188,7 @@ describe('sends at once, with no question back', () => {
     'yes', 'yeah', 'yep', 'sure', 'go ahead', 'do it', 'open it', 'okay open it', "yes, but not in Europe", 'open it but not for Europe', 'only for the US', 'yes and close it again on Friday',
     'no', 'nope', "don't", 'not yet', 'keep it closed', 'wait until Monday', 'hold it until the euros are tested', "I'd rather wait for the euros", 'leave it closed until Friday',
     'ừ', 'dạ', 'được', 'đồng ý', 'mở đi', 'mở đi nhưng đừng mở cho châu Âu', 'chỉ mở cho Mỹ thôi', 'không', 'đừng mở', 'để thứ hai đi', 'đợi test xong euro đã',
-  ])('"%s", to "Open it to everyone tonight?"', async (words) => {
+  ])('"%s", to "Open it to the testers tonight?"', async (words) => {
     const d = beta()
     await tap()
     tries = async () => { await delivery.decide(talk.turn(), { decision: d.id, words, clear: true }) }
@@ -504,7 +504,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
   it('what an agent will do is never said to words that ask nothing, unless something was sent', async () => {
     beta()
     await tap()
-    for (const claim of ['Docs will add the one-screen overview before the first command.', 'Site is going to open it tonight.', "It'll go live tonight.", 'The guide will use topics.', 'Site can now go on with it.', 'Docs sẽ dùng chủ đề.']) for (const words of ['topics for the guide', 'topics, like last time', 'the overview thing from Friday']) {
+    for (const claim of ['Docs will add the one-screen overview before the first command.', 'Site is going to open it tonight.', "It'll go up tonight.", 'The guide will use topics.', 'Site can now go on with it.', 'Docs sẽ dùng chủ đề.']) for (const words of ['topics for the guide', 'topics, like last time', 'the overview thing from Friday']) {
       claims = claim
       expect(await say(words), `${words}: ${claim}`).not.toMatch(/will|going to|'ll|can now|sẽ/)
     }
@@ -640,7 +640,7 @@ describe('a change of mind just after it was sent, with the next question before
     talk.line({ touch: 'talk' })
     await say("what's waiting")
     await say('both')
-    expect(await say('blue')).toMatch(/Open it to everyone tonight\?$/)
+    expect(await say('blue')).toMatch(/Open it to the testers tonight\?$/)
     expect(devices.sends).toMatchObject([{ agentId: docs.id }])
     return { first, next }
   }
@@ -651,7 +651,7 @@ describe('a change of mind just after it was sent, with the next question before
     expect(await say(words)).toBe('Shall I tell Docs: white instead?')
     expect([devices.sends.length, decisions.get(next.id)!.how]).toEqual([1, undefined])
     // With their yes it goes, and what they were asked comes again.
-    expect(await say('yes')).toMatch(/Docs.*Open it to everyone tonight\?$/)
+    expect(await say('yes')).toMatch(/Docs.*Open it to the testers tonight\?$/)
     expect(devices.sends.slice(1)).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/^White, instead of my last answer\./) }])
     await say('yes')
     expect(decisions.get(next.id)).toMatchObject({ how: 'said', call: 0 })
@@ -660,7 +660,7 @@ describe('a change of mind just after it was sent, with the next question before
   it('is not sent with their no, and the question is before them again', async () => {
     const { next } = await both()
     await say('no, I meant white')
-    expect(await say('no')).toBe('Noted. Open it to everyone tonight?')
+    expect(await say('no')).toBe('Noted. Open it to the testers tonight?')
     expect([devices.sends.length, decisions.get(next.id)!.how]).toEqual([1, undefined])
   })
 
