@@ -70,7 +70,7 @@ export const OWN: Record<'working' | 'waits' | 'offline' | 'resting' | 'outside'
   screen: { en: 'That did not reach me. Something is open on my screen.', vi: 'Lời đó chưa tới. Trên màn hình đang mở gì đó.' },
   prompt: { en: 'That did not reach me. Words already wait in my prompt.', vi: 'Lời đó chưa tới. Ô nhập đang có chữ sẵn.' },
   full: { en: 'That did not reach me. Say it once more?', vi: 'Lời đó chưa tới. Nói lại giúp nhé?' },
-  unknown: { en: 'I cannot tell whether that reached me. Look before you say it again.', vi: 'Không rõ lời đó tới chưa. Xem lại trước khi nói nữa nhé.' },
+  unknown: { en: 'I cannot tell whether that reached me. Ask me in a moment.', vi: 'Không rõ lời đó tới chưa. Lát nữa hỏi lại giúp nhé.' },
   nothing: { en: "I'm here. Nothing new.", vi: 'Vẫn ở đây. Chưa có gì mới.' },
   changed: { en: 'That did not reach me. I ask something else now.', vi: 'Lời đó chưa tới. Đang hỏi chuyện khác rồi.' },
   closed: { en: 'That did not reach me. I wait for that answer no more.', vi: 'Lời đó chưa tới. Câu đó không còn chờ trả lời nữa.' },

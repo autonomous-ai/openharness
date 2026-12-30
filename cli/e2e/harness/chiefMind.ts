@@ -77,7 +77,7 @@ export class StoryMind {
   /** One agent on its own: whether what it said last, or asks on its screen, is the person's. */
   private look(look: Look): Answer {
     const prompt = JSON.stringify(look.request.system ?? '')
-    if (prompt.includes('is on the phone with you')) return [this.phones.find(({ when }) => look.asked.includes(when))?.said ?? 'It is done, and the rest is on your screen.']
+    if (prompt.includes('is on the phone with you')) return [this.phones.find(({ when }) => look.asked.includes(when))?.said ?? 'It is done, and there is more, just ask.']
     if (/\bmoot\b/.test(prompt)) return this.still(look)
     if (prompt.includes('{\\"done\\":')) {
       const { done, said } = this.comes.find(({ when }) => holds(look.asked, when)) ?? { done: 'no', said: '' }

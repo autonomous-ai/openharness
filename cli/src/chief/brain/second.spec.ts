@@ -212,7 +212,7 @@ describe('that yes is fresh, and to just that', () => {
   it('what is too long to follow by ear is looked at on the computer, and no yes sends it', async () => {
     await ask('Publish the guide?')
     const limit = Array.from({ length: 12 }, (_, at) => `not page ${at + 1} of the winter list`).join(' and ')
-    expect(await say(`Yes, but ${limit}.`)).toBe('There is more in that than I can say. Look at it on the computer first.')
+    expect(await say(`Yes, but ${limit}.`)).toBe('There is more in that than I can say aloud. It waits at your computer.')
     await say('Yes.')
     expect(sent()).toEqual([])
   })

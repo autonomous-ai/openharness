@@ -114,7 +114,7 @@ it('names both ways where its agent puts it the other way round: a yes to that i
 it('says that it cannot be said aloud where that is so, and takes no answer to it', async () => {
   await waitsOnly('Which one goes in src/hinge_v2/index.ts: https://example.com/a or /tmp/b?')
   await say('yes')
-  expect(last()).toBe('That one is hard to say aloud. Have a look at Van.')
+  expect(last()).toBe('That one is hard to say aloud. Van has all of it.')
   await say('no')
   await say('yes')
   expect(devices.sends).toEqual([])

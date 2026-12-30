@@ -161,7 +161,7 @@ send it", "1 tap again to put it to idle".
   before it a tap of its own, on the light or on a row (from firmware 0.1.6426): many tap twice by habit, and the second ended what the
   first had begun. At the mode it is 0.35 s, as they read the word and tap on. A hold counts at any time.
 - What Chief can make nothing of it asks about: "Which one, the door or the lamp?" Where others were heard it does so once in a row, as
-  each question opens the microphone anew: the second time it says "It's loud here. Tap me when you want to talk.", and the talk is
+  each question opens the microphone anew: the second time it says "It's loud here. I'm around when you want to talk.", and the talk is
   over. An order, a question of theirs, which agent they mean and what Chief offers to do for them are asked as ever.
 - Noise, and words that are not for Chief, get no answer, send nothing and begin no 20 s anew. A hum or half a sentence, which
   gets none either, begins them anew once after each clip. A pause ends a recording only
@@ -812,7 +812,7 @@ Chief to devices:
 - **Several Pros in one office**, each with its own person and its own Chief: what one Chief says aloud, the open microphone beside it hears.
   "Okay.", which each said as an order went, was sent as the yes to what the next had just asked, and two Chiefs could go on answering each
   other. So nothing that Chief keeps to say (`standby.ts`) is an answer to what it asks: it speaks as a helper to whom it helps, "I'm passing
-  that on.", "Just tap the light when you need me.", and their own "Okay" and "Will do" stay theirs. Heard word for word, or as "I'm Chief", it is another Chief: nothing is said to it, and for eight hours
+  that on.", "I'm here when you need me.", and their own "Okay" and "Will do" stay theirs. Heard word for word, or as "I'm Chief", it is another Chief: nothing is said to it, and for eight hours
   this room is no home, where whatever may be for Chief is (`brain/room.ts` `withoutChiefs`, `toWhom.ts`). Some of it a person says too
   ("I couldn't make that out. Once more?"): that is another Chief's only where one was heard before, or next to a second such sentence. A word
   or two of it ("Noted.") may always be anybody's, and does no harm where it is heard. What stands beside theirs in one recording is taken off,
