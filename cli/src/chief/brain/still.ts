@@ -113,7 +113,7 @@ const NAMED_TIME = /\bin (half an|\d+|[a-z]+) (minutes?|hours?)\b|(?:sau )?(\d+|
 export function plan(text: string): string | undefined {
   let promise: string | undefined
   for (const said of sentences(words(text))) {
-    const future = /\b(?:I|we)(?:['’]ll| will)\b|(?:tôi|em|mình) sẽ /iu.test(said)
+    const future = /\b(?:I|we)(?:['’]ll| will)\s+\S|(?:tôi|em|mình) sẽ \S/iu.test(said)
     if (!future && !ACTION.test(said)) continue
     if (Array.from(said.toLowerCase().matchAll(NAMED_TIME)).length) return said
     if (future) promise ??= said

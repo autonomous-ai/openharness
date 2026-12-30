@@ -808,7 +808,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         talkBegins('chief', done ? 'an agent acted against an instruction' : 'an agent still waits after its deadline')
         talk.write({ id: clip.step, talk: talk.talking!.step })
         if (!done) talk.lay(d)
-        const stands = done ? { tells: true } : { asks: d.id }
+        const stands: Stands = done ? { tells: true } : { asks: d.id }
         talk.before = { ...stands, text: clip.text, at: talk.now(), step: clip.step }
         talk.keep({ t: iso(talk.now()), heard: '', said: clip.text, stands, began: [late], ...await brokeIn() }, false)
         return [late]

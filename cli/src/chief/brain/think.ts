@@ -541,11 +541,14 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const first = messages[0]?.n ?? agent.last + 1
     const told = await toldBefore(agent, first)
     // An unrelated prompt does not lift an earlier restriction. Show the person's words and calls in order.
-    const recent = await reader.read(agent.id, { before: first, limit: ASKED_FOR, by: 'person' })
-    for (const m of recent) if (!told.some((one) => one.n === m.n)) told.push(m)
-    told.sort((a, b) => a.n - b.n)
-    const calls = decisions.all().filter((d) => (d.agent === agent.id || d.also?.some((side) => side.agent === agent.id)) && (d.how === 'said' || d.how === 'typed'))
-      .slice(-ASKED_FOR).map((d) => `${stamp(d.called ?? d.t)} · ${flat(d.question, 200)}: ${flat(d.words ?? d.options[d.call ?? -1] ?? '', 400)}`)
+    const isPlan = messages.some((m) => m.n <= l.message && m.from === 'agent' && plan(m.text))
+    if (isPlan && agent.person && first > 1) {
+      const recent = await reader.read(agent.id, { before: first, limit: ASKED_FOR, by: 'person' })
+      for (const m of recent) if (!told.some((one) => one.n === m.n)) told.push(m)
+      told.sort((a, b) => a.n - b.n)
+    }
+    const calls = isPlan ? decisions.all().filter((d) => (d.agent === agent.id || d.also?.some((side) => side.agent === agent.id)) && (d.how === 'said' || d.how === 'typed'))
+      .slice(-ASKED_FOR).map((d) => `${stamp(d.called ?? d.t)} · ${flat(d.question, 200)}: ${flat(d.words ?? d.options[d.call ?? -1] ?? '', 400)}`) : []
     const rules = rulesText()
     const page = sectionsOn(freshPage(notes.page(), now()), `${agent.name} ${agent.folder}`)
     const included = new Set<number>()
