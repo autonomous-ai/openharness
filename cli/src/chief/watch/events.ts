@@ -18,7 +18,7 @@ const AGREE = 2
 /** What a decision's step is of, by the titles Chief's parts give it (brain/steps.ts, brain/think.ts). */
 type Act = 'opened' | 'typed' | 'decided' | 'later' | 'back' | 'closed' | 'refused' | 'outcome' | 'stays'
 const ACTS: Array<[RegExp, Act]> = [
-  [/^Opened\b/, 'opened'], [/^They answered .* at the keyboard:/s, 'typed'], [/^They decided for\b/, 'decided'], [/^Put off\b/, 'later'], [/^Back after\b/, 'back'],
+  [/^(?:Opened|An idea of its own)\b/, 'opened'], [/^They answered .* at the keyboard:/s, 'typed'], [/^They decided for\b/, 'decided'], [/^Put off\b/, 'later'], [/^Back after\b/, 'back'],
   [/^(?:No longer waits|Closed|Answered:)/, 'closed'], [/^(?:Not opened|Held back|Taken back)\b/, 'refused'], [/^What came of\b/, 'outcome'],
 ]
 export const actOf = (title: string): Act => ACTS.find(([shape]) => shape.test(title))?.[1] ?? 'stays'
@@ -195,7 +195,8 @@ export class Events {
     else if (root.kind === 'think' && root.from?.length) {
       const names = [...new Set((root.from ?? []).flatMap((step) => this.known.brief(step)?.agent ?? []))].map((agent) => this.known.name(agent)), { text, more } = listed(names)
       event.in = { who: 'news', text, ...(more ? { more } : {}) }
-    } else if (act === 'back') event.in = { who: 'chief', text: `Put off until now: ${asks(root)}` }
+    } else if (root.kind === 'think' && root.title.startsWith('Ideas')) event.in = { who: 'chief', text: 'Time to think up something new.' }
+    else if (act === 'back') event.in = { who: 'chief', text: `Put off until now: ${asks(root)}` }
     else if (root.agent) event.in = { who: 'agent', ...about, text: root.decision && question(root.decision) ? `More was said since it asked: ${question(root.decision)}` : 'It wrote on.' }
     else event.in = { who: 'chief', text: root.kind === 'fault' ? 'Something went wrong.' : say(root.title) }
 
@@ -307,7 +308,7 @@ export function gistOf({ kind, in: told, runs }: { kind?: string; in?: string; r
   const run = runs?.at(-1)
   if (!run) return undefined
   const from = (run.out ?? '').indexOf('{')
-  if (from >= 0) try { const { why } = JSON.parse(run.out!.slice(from, run.out!.lastIndexOf('}') + 1)) as { why?: unknown }; if (typeof why === 'string') return short(why) } catch { /* no JSON: its thought says it */ }
+  if (from >= 0) try { const { why, is } = JSON.parse(run.out!.slice(from, run.out!.lastIndexOf('}') + 1)) as { why?: unknown; is?: unknown }, said = why ?? is; if (typeof said === 'string') return short(said) } catch { /* no JSON: its thought says it */ }
   // Of an answer what it wrote outside <say> is its thought too.
   const thought = [run.thought, /<\s*say\s*>/i.test(run.out ?? '') ? aloud(run.out!).aside : ''].filter(Boolean).join('\n')
   return thought ? lastOf(thought) || undefined : undefined

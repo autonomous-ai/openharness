@@ -68,8 +68,8 @@ const WAYS: Record<Tongue, [string, string]> = { en: ['Yes, do it', 'No, leave i
 
 /** One that can be brought. [agent]: by its id. */
 export interface Idea { kind: Kind; agent: string; seen: string; quotes: string[]; order: string; topic: string; spoken: string; because?: string; about?: string }
-/** Held against all that was written at [at]: how it stands. No [is]: the model gave no word, and it is asked again. */
-interface Good extends Idea { is?: string; at: string }
+/** Held against all that was written at [at]: how it stands. No [is]: the model gave no word, and it is asked again. [step]: the round it came of. */
+interface Good extends Idea { is?: string; at: string; step?: string }
 interface Kept { /** When it last thought all over. */ at: string; /** The best first. */ ready: Good[]; dropped: Array<{ said: string; why: string; at: string }> }
 
 /** Asked to do it: "Delete the old ones", "and buy a second", "at 50 pause it". That something was paid, or is clear, asks for nothing. */
@@ -231,8 +231,7 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
       few.forEach((idea, i) => {
         const its = answers[i], why = its?.no ?? its?.more
         if (why) kept.dropped.push({ said: idea.spoken, why, at })
-        else if (its) good.push({ ...idea, is: its.is, at })
-        else later.push({ ...idea, is: undefined, at })
+        else (its ? good : later).push({ ...idea, is: its?.is, at, ...(cause && { step: cause }) })
       })
     }
     if (signal.aborted) return
@@ -298,7 +297,7 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
     })
     held.set(d.id, Date.parse(idea.at))
     isAsked = false
-    trace({ kind: 'decision', title: `An idea of its own, ${d.id}: ${idea.topic}`, agent: d.agent, decision: d.id, code: [`They hear, ${d.tone}: "${d.spoken}"`, `On a yes ${names.get(d.agent)} gets: "${d.order}"`] })
+    trace({ kind: 'decision', title: `An idea of its own, ${d.id}: ${idea.topic}`, ...(idea.step && { from: [idea.step] }), agent: d.agent, decision: d.id, code: [`They hear, ${d.tone}: "${d.spoken}"`, `On a yes ${names.get(d.agent)} gets: "${d.order}"`] })
     return d
   }
 
