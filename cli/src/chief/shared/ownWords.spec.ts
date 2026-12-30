@@ -65,7 +65,7 @@ class Computer {
   private openStates(): States {
     return openStates({
       open: (asked) => this.daemon.open(asked), own: this.own, roster: () => ({ knows: () => true, isGuest: (agent) => this.daemon.guests.has(agent), close: () => {} }),
-      remains: () => null, starterOf: () => undefined, ownFolder: this.folder, log: (line) => { logged.push(line) }, now: Date.now, pace: { ...STATES_PACE, gone: 100 },
+      remains: () => new Set(this.daemon.agents.keys()), gone: () => () => {}, starterOf: () => undefined, ownFolder: this.folder, log: (line) => { logged.push(line) }, now: Date.now, pace: { ...STATES_PACE, gone: 100 },
     })
   }
   private openOwn(): Own {

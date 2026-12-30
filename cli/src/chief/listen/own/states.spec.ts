@@ -17,6 +17,8 @@ let computer: FakeComputer, states: States | undefined, news: StatesNews[], logg
 let registry: { guests: Set<string>; unknown: Set<string>; changed: () => void }
 /** The agents the daemon's own files have, running or not; null where one of those can't be read. */
 let remains: Set<string> | null
+/** The record of an agent that had stopped leaves the daemon's folder. */
+let recordGone: (agent: string) => void
 let own: { kept: string[]; standing: Map<string, OwnStanding>; reads: Array<{ agent: string; how: Stands }>; until?: Promise<void>; forgot: string[]; canForget: boolean; added: Array<Added & { agent: string }>; canAdd: boolean; tell(agent: string, more?: Partial<OwnNews>): void }
 
 beforeEach(() => {
@@ -28,6 +30,7 @@ beforeEach(() => {
   logged = []
   registry = { guests: new Set(), unknown: new Set(), changed: () => {} }
   remains = new Set()
+  recordGone = () => {}
   own = { kept: [], standing: new Map(), reads: [], forgot: [], canForget: true, added: [], canAdd: true, tell: () => {} }
 })
 afterEach(() => {
@@ -51,7 +54,7 @@ async function start(more: Partial<StatesOptions> = {}): Promise<void> {
       forget: (agent) => { if (!own.canForget) throw new Error('held: SECRET'); own.forgot.push(agent); own.kept = own.kept.filter((one) => one !== agent) },
       kept: () => own.kept,
     },
-    remains: () => remains,
+    remains: () => remains, gone: (heard) => { recordGone = heard; return () => { recordGone = () => {} } },
     roster: (changed) => { registry.changed = changed; return { knows: (agent) => !registry.unknown.has(agent), isGuest: (agent) => registry.guests.has(agent), close: () => {} } },
     starterOf: () => undefined, ownFolder: '/made-up/chief', log: (line) => { logged.push(line) }, now: Date.now, ...more,
   })
@@ -1231,6 +1234,38 @@ describe('whose agents', () => {
     expect(states!.rows()).toEqual([])
   })
 
+  it('one that had stopped goes at once as it is deleted for good, its record with it', async () => {
+    const [shed, door] = [computer.agent('shed'), computer.agent('door')]
+    computer.stop(shed)
+    remains!.add(shed.id)
+    await start()
+    await pass(HOUR)
+    computer.agents.delete(shed.id)
+    remains!.delete(shed.id)
+    recordGone(shed.id)
+    await pass(500)
+    expect([own.forgot, news.at(-1), states!.rows().map(({ id }) => id)]).toEqual([[shed.id], { purged: shed.id }, [door.id]])
+  })
+
+  it('one whose record left the folder as it is started again, or set aside, stays', async () => {
+    const [shed, door] = [computer.agent('shed'), computer.agent('door')]
+    for (const agent of [shed, door]) computer.stop(agent)
+    await start()
+    Object.assign(shed.row, { status: 'active', activity: { state: 'idle' } })
+    computer.agents.delete(door.id)
+    remains!.add(door.id)
+    for (const { id } of [shed, door]) recordGone(id)
+    await pass(3 * MINUTE)
+    expect(own.forgot).toEqual([])
+    // Started again, it counts as any other: what its record did before says nothing.
+    computer.agents.delete(shed.id)
+    computer.push(shed, 'agent_deleted')
+    await pass(MINUTE / 2)
+    expect(own.forgot).toEqual([])
+    await pass(MINUTE)
+    expect(own.forgot).toEqual([shed.id])
+  })
+
   it.each<[string, (id: string) => Set<string> | null]>([
     ['its record is there, which the daemon can\'t read', (id) => new Set([id])], ['what the daemon has is not known', () => null],
   ])('one that the daemon says it has nothing of keeps its words while %s', async (_, has) => {
@@ -1340,6 +1375,17 @@ describe('the words of an agent that nobody saw go', () => {
     await start()
     await pass(3 * MINUTE)
     expect([...own.forgot, ...purged()]).not.toContain(GONE)
+  })
+
+  it('go at once where the daemon has the record of it taken away while Listen is on, however long ago it stopped', async () => {
+    computer.agent('shed')
+    own.kept = [GONE, 'computer-1-loft']
+    remains!.add(GONE)
+    await start()
+    remains!.delete(GONE)
+    recordGone(GONE)
+    await pass(500)
+    expect([own.forgot, purged()]).toEqual([[GONE], [GONE]])
   })
 
   it('stay where one list between two that lack it has it', async () => {

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProgramRecords } from '../../agentClient/program.js'
 import { atomicWriteFile } from '../../lib/secureState.js'
-import { remainsIn, watchRoster, type Roster } from './roster.js'
+import { remainsIn, watchRoster, watchStopped, type Roster } from './roster.js'
 import { Slots } from './slots.js'
 
 let dataDir: string
@@ -114,6 +114,34 @@ describe('the agents that remain', () => {
     is()
     expect(remainsIn(dataDir)).toBeNull()
   })
+})
+
+describe('the record of an agent that stopped', () => {
+  it('is told of as it leaves its folder, also one that was made only then, and none that is there', async () => {
+    const folder = join(dataDir, 'stopped-agents'), gone: string[] = [], put = (name: string): void => writeFileSync(join(folder, name), '{}')
+    const stop = watchStopped(dataDir, (agent) => gone.push(agent))
+    try {
+      mkdirSync(folder)
+      for (const name of ['a.json', 'b.json', 'b.resume', 'c.json']) put(name)
+      // Seen there before it goes.
+      await new Promise((done) => { setTimeout(done, 2_500) })
+      expect(gone).toEqual([])
+      // One that is being started again has its other file still.
+      for (const name of ['a.json', 'b.json']) rmSync(join(folder, name))
+      await vi.waitFor(() => expect(gone).toEqual(['a']), { timeout: 5_000 })
+      // Two in a row, the second as the first is looked at.
+      rmSync(join(folder, 'b.resume'))
+      await vi.waitFor(() => expect(gone).toEqual(['a', 'b']), { timeout: 5_000 })
+      rmSync(join(folder, 'c.json'))
+      await vi.waitFor(() => expect(gone).toEqual(['a', 'b', 'c']), { timeout: 5_000 })
+      // A folder that can't be read says nothing.
+      put('d.json')
+      await new Promise((done) => { setTimeout(done, 2_500) })
+      rmSync(folder, { recursive: true })
+      await new Promise((done) => { setTimeout(done, 2_500) })
+      expect(gone).toEqual(['a', 'b', 'c'])
+    } finally { stop() }
+  }, 40_000)
 })
 
 it('runs so many at once, and of those that wait the highest first', async () => {
