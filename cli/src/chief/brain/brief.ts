@@ -52,10 +52,10 @@ export interface Exchange {
   heard: string
   said: string
   table?: string
-  /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. */
   /** One of their words may have been heard wrong. */
   isDoubted?: true
-  sent?: Array<{ agent: string; ok: boolean; held?: boolean; id?: string; text?: string; decision?: string }>
+  /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. [asks]: that agent asks something first. */
+  sent?: Array<{ agent: string; ok: boolean; held?: boolean; asks?: true; id?: string; text?: string; decision?: string; unwanted?: true }>
   ms?: number
   /** How loud their voice was, in dB of full scale, where it surely was theirs. */
   loud?: number
@@ -83,6 +83,8 @@ export interface Exchange {
   lost?: true
   /** And they had tapped it shut. */
   by?: 'tap'
+  /** Orders that waited behind a question, by their ids, which they want no more, where it was not known here whether they went. */
+  unwanted?: string[]
   /** What came of words that an agent did not have yet when they were sent, by their id: no exchange of its own. */
   landed?: { id: string; ok: boolean }
 }
@@ -95,7 +97,7 @@ export interface Stands {
   /** It read the whole of what cannot be taken back, and just that goes with their yes (second.ts). */
   second?: ReadBack
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
-  offer?: { agent: string; words: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What they had said beside it. */ besides?: string; /** What is before them comes once more after it. */ goesOn?: true;
+  offer?: { agent: string; words: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What is before them comes once more after it. */ goesOn?: true;
     /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true }
   /** It asked the decision's options back. */
   isBack?: boolean
@@ -103,10 +105,12 @@ export interface Stands {
   isAgain?: true
   /** The decision it offered to put off. */
   later?: string
+  /** What they said beside it: that is heard once this is over. */
+  besides?: string
   /** An order for many, that goes with their yes. */
   crowd?: { agents: string[]; message: string; words: string }
   /** Their order fits each of these by name, and it asked which. */
-  which?: { agents: string[]; message: string; words: string; besides?: string; isDoubted?: true }
+  which?: { agents: string[]; message: string; words: string; isDoubted?: true }
   /** They asked whether it is ready, it could be the work of each of these, and it asked whose. */
   whose?: { agents: string[]; words: string }
   /** What did not arrive, and is sent again with their yes. */

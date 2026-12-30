@@ -153,7 +153,8 @@ export function openByModel(talk: Talking): ByModel {
     const isStated = !isQuestion(heard) && !isForChief(heard) && !asksStatus(heard) && !asksPicture(heard) && !wantsMore(heard) && !asksBackground(heard)
     const isFact = isStated && !asked && !acting && !maybe && !wishesForWork(heard)
     const sentBefore = isQuestion(heard) && (OF_DONE.test(plain(heard)) || asksStatus(heard) || asksPicture(heard) || mentioned(talk.reader.agents(), heard).length > 0) && talk.past.some((one) => took(one).length && turn.since - Date.parse(one.t) < LATELY_MS)
-    const did = (): boolean => turn.sent.length > 0 || turn.did === true
+    // Of two orders in one breath the first has gone by then, and is none of this.
+    const gone = turn.isNext ? turn.sent.length : 0, did = (): boolean => turn.sent.length > gone || turn.did === true
     /** The model had nothing to say: whether they are for Chief all the same. Where code was sure for the name of an agent, which may be a shelf as
      *  well, or for want of anybody else in the room, nobody was asked yet, and is now, before Chief speaks into two people's talk. */
     const isMeant = async (): Promise<boolean> => {
@@ -405,6 +406,7 @@ export function openByModel(talk: Talking): ByModel {
           // nobody had wanted sent (2026-12-29).
           const isMeant = (asked !== undefined && isAnswer(asked, heard)) || mentioned(talk.reader.agents(), heard).length > 0 || passesOn(heard) || !isOrder(heard)
           if (acting && isMeant) reply.text = onlyQuestions(reply.text)
+          if (!reply.text && await talk.askOwed(turn)) return
           if (!reply.text) code.push('still nothing was done, so they are told that')
           // What is neither an order nor an answer, and names no agent, is something that Chief cannot do.
           reply.text ||= (acting || maybe || asked || mentioned(talk.reader.agents(), heard).length ? SAID.unsent : SAID.cannot)[talk.tongue]

@@ -172,6 +172,21 @@ export function ruleEnd(text: string, now: number): End | Day | 'unclear' | unde
   return undefined
 }
 
+/** A reminder relative to the agent's own deadline. An unspecified deadline or interval supplies no time. */
+export function beforeDeadline(text: string, due: string | undefined, now: number): number | undefined {
+  const said = counted(plain(text))
+  const ahead = says(said, `${N} (minutes?|hours?) before (?:the )?deadline`)
+    ?? says(said, `trước (?:hạn|hạn chót) ${N} (phút|giờ)`)
+    ?? says(said, `${N} (phút|giờ) trước (?:hạn|hạn chót)`)
+  if (!ahead || !due) return undefined
+  const span = number(ahead[1]!)! * (/^(?:hour|giờ)/u.test(ahead[2]!) ? HOUR : MINUTE)
+  const when = Date.parse(due) - span
+  return span > 0 && when > now ? when : undefined
+}
+
+/** The clock time, even when it is only a few minutes from now. */
+export const reminderClock = (time: number): string => new Date(time).toTimeString().slice(0, 5)
+
 /** They ask for it again some time, or say later. */
 export const asksLater = (text: string): boolean => ASKED_LATER.test(plain(text))
 /** They want it brought to them again, at a time of theirs or in a while; undefined: they do not. [isOffered]: Chief had just

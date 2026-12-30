@@ -253,6 +253,23 @@ describe('more words than the loud speech can hold', () => {
     expect(isTooMany(text, 0)).toBe(false)
   })
 
+  const mostIn = (clip: Buffer) => { const level = new VoiceLevel(16_000); level.add(clip); return level.mayHaveSpoken() }
+  const mixed = (one: Buffer, other: Buffer) => { const out = Buffer.from(one); for (let i = 0; i + 1 < out.length; i += 2) out.writeInt16LE(Math.max(-32_768, Math.min(32_767, one.readInt16LE(i) + other.readInt16LE(i % other.length))), i); return out }
+
+  it.each([800, 1_200, 1_600, 2_400])('throws no sentence away as the room is loud: a fan of %i under a voice of 2,400', (fan) => {
+    const voice = spoken('a sentence with pauses', { rms: 2_400, room: 270 })
+    expect(isTooMany('Keep both of them until the count is over, then tell me.', mostIn(mixed(voice, unspoken(voice.length / 32, fan))))).toBe(false)
+  })
+
+  it('nor as they begin at the tap and leave no quiet in it', () => {
+    expect(isTooMany('How many orders came in?', mostIn(Buffer.alloc(12_800, 7)))).toBe(false)
+  })
+
+  it('and still counts nothing in a still room, and little in a bang', () => {
+    for (const room of [20, 110, 250]) expect(mostIn(unspoken(2_000, room)), `a room of ${room}`).toBe(0)
+    expect(mostIn(Buffer.concat([unspoken(500, 110), Buffer.alloc(6_400, 20), unspoken(1_300, 110)]))).toBe(200)
+  })
+
   it('counts spoken letters, not punctuation or combining marks', () => {
     const text = 'Được rồi, gửi đi nhé.'
     const ms = (lettersOf(text) - 10) * 20

@@ -10,6 +10,7 @@ import type { Stated } from './borne.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
+import { orderBeside } from './room.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
@@ -100,6 +101,31 @@ describe('sends nothing, whatever a model tries', () => {
 })
 
 describe('one order beside words for somebody else', () => {
+  it.each([
+    ['Nhắn Site giữ riêng tư.', 'Để anh xem đã.'],
+    ['Nhắn Site giữ bản nháp.', 'Nếu chị duyệt thì mới đăng.'],
+    ['Nhắn Site giữ bản nháp.', 'Khi em xem xong mới đăng.'],
+    ['Nhắn Site giữ bản nháp.', 'Chờ anh xem xong.'],
+    ['Nhắn Site giữ bản nháp.', 'Cho chị xem trước.'],
+    ['Nhắn Site giữ bản nháp.', 'Mai em sẽ xem.'],
+    ['Nhắn Site giữ bản nháp.', 'Rồi anh sẽ xem.'],
+    ['Nhắn Site giữ bản nháp.', 'Chút em xem.'],
+    ['Nhắn Site giữ bản nháp.', 'Tối chị xem.'],
+    ['Nhắn Site giữ bản nháp.', 'Lát anh xem.'],
+    ['Tell Site to hold the draft.', 'When you finish, check it again.'],
+    ['Tell Site to hold the draft.', 'If you change it, let me know.'],
+    ['Tell Site to hold the draft.', 'Once you finish, check it again.'],
+    ['Tell Site to hold the draft.', 'Then you can review it.'],
+    ['Tell Site to hold the draft.', 'Before you send it, check it again.'],
+    ['Tell Site to hold the draft.', 'Unless you hear from me, wait.'],
+  ])('does not cut off a clause after "%s" in "%s"', async (order, clause) => {
+    const words = `${order} ${clause}`
+    expect(orderBeside(words, reader.agents())).toBeUndefined()
+    tries = async () => { await delivery.tell(talk.turn(), { agents: ['Site'], message: words, words }) }
+    const said = await say(words)
+    if (said.endsWith('?')) await say('Yes')
+    for (const sent of devices.sends) expect(sent.text.toLowerCase()).toContain(clause.toLowerCase())
+  })
   it.each([
     ['Chief tell Site to close the window and Nina could you put that cup here', 'Site', 'close the window', 'Nina'],
     ['Chief tell Docs to take the posters down and Ben you can leave the rest', 'Docs', 'take the posters down', 'Ben'],

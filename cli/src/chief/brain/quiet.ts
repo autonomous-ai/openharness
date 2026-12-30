@@ -106,6 +106,8 @@ export function hushSaid(until: number, now: number, tongue: Tongue): string {
   return isVi ? `Im lặng tới ${whenSaid(until, now, tongue)}.` : `Quiet until ${whenSaid(until, now, tongue).replace(/^(?:at|on) /, '')}.`
 }
 
+/** What they said beside it was to go to an agent, and all of it, or what is left, did not. */
+export const unsentSaid = (isRest: boolean, tongue: Tongue): string => (tongue === 'vi' ? (isRest ? 'Phần còn lại chưa gửi.' : 'Chưa gửi gì.') : isRest ? 'The rest is not sent.' : 'Nothing is sent yet.')
 /** What nobody beside them is to hear: money above all, and pay, contracts, keys, health, the law, who comes and who goes. Too much counts for it
  * rather than too little: it stands on the screen all the same. */
 const PRIVATE = new RegExp([

@@ -33,11 +33,11 @@ export function openStanding(talk: Talking): Standing {
     return { which, options: [...which.agents.map(talk.nameOf), all, isVi ? 'Không agent nào' : 'None of them'] }
   }
   /** Those they mean are in the question now, and their next yes sends it. */
-  const askFor = async (turn: Answering, { message, besides, isDoubted }: NonNullable<Stands['which']>, agents: string[]): Promise<void> => {
+  const askFor = async (turn: Answering, { message, isDoubted }: NonNullable<Stands['which']>, agents: string[]): Promise<void> => {
     const whole = await talk.delivery.whole(turn, { agents, words: message })
     if (whole) return talk.askSecond(turn, whole)
     if (agents.length > 1) return talk.finish(turn, crowdSaid(agents.length, message, talk.tongue), { crowd: { agents, message, words: message } })
-    return talk.finish(turn, tellSaid(talk.nameOf(agents[0]!), message, talk.tongue), { offer: { agent: agents[0]!, words: message, isSaid: true, ...(besides && { besides }), ...(isDoubted && { isDoubted }) } })
+    return talk.finish(turn, tellSaid(talk.nameOf(agents[0]!), message, talk.tongue), { offer: { agent: agents[0]!, words: message, isSaid: true, ...(isDoubted && { isDoubted }) } })
   }
 
   const saysYesTo = async (turn: Answering): Promise<boolean> => {
