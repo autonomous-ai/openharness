@@ -250,6 +250,8 @@ terminal to see.
   that was left undone, and it holds no file, id or builders' word. Only the model says that something is done: code knows
   that a turn is over. With no sentence in 20 s it is the agent's own about the order, "Shelf says: The new photo is up.",
   and where none of those can be said either, nothing, and the model is asked again in a minute, three times at most.
+- A sentence that would be heard with a hole, where a hidden value or an id with no kind to name it stood ("currently at
+  reference if you need it later"), is left out, the model's or the agent's own (`withoutHoles`).
 - Nothing new is stored: it follows from the talk's lines and the agents, and that it was told is on the line that told it
   (`began`), as for a decision.
 
