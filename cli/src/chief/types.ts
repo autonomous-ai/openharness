@@ -349,7 +349,9 @@ export interface Decision {
   about?: string
   /** What comes of it once they choose [option], which cannot be taken back, as its agent told it (brain/comes.ts). */
   comes?: { option: number; said: string }
-  /** The time today by which it has to be settled, ISO, where a message says one. Urgent only while its agent stands still. */
+  /** An instruction this plan would break. Only an agent's own report of the act makes it news instead of a choice. */
+  warning?: { against: string; did?: string }
+  /** When the agent says it will act, ISO. A warning can come even while the agent works on. */
   due?: string
   /** Which of [options] the agent itself proposes, -1 where it proposes none of them (brain/proposes.ts). Left out where nobody asked that. */
   proposed?: number

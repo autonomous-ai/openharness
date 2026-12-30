@@ -4,7 +4,7 @@
 import type { Decision } from '../types.js'
 import { afterYes, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue } from './heard.js'
 import { lastingOf } from './lasting.js'
-import { bareOption, INSIDE, ORDERS, sentences } from './speech.js'
+import { bareOption, INSIDE, ORDERS, sentences, SAID } from './speech.js'
 
 /** What waits for that yes. [key]: just this, to just these. */
 export interface Second { key: string; agents: string[]; /** In their words, or Chief's own order. */ words: string; decision?: string; option?: number; /** Whom they gave an idea to. */ to?: string; }
@@ -145,7 +145,7 @@ export function wholeSaid(who: string, { d, option, heard }: Whole, tongue: Tong
 /** What they said behind the yes, where it is something and no mere chatter. */
 export const isMore = (rest: string): boolean => rest !== '' && !CHATTER.test(plain(rest)) && !isYesOrNo(rest) && !isQuestion(rest) && !stopsShort(rest)
 /** They say no to it with something else than a limit, and nobody can tell what instead. */
-export const insteadSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `Chưa gửi gì cho ${who}. Vậy nói sao?` : `Nothing goes to ${who}. What should I say instead?`)
+export const insteadSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `Chưa gửi gì cho ${who}. ${SAID.instead.vi}` : `Nothing goes to ${who}. ${SAID.instead.en}`)
 // A yes sends only what the question itself said: "All except the Saturday people." "Should I ask Docs to send the letter to all guests?" "Yes." had sent it
 // to all of them, and "So the price page waits until the baby's up?" "Yes." had put it up (2026-12-30).
 const FRAME = new Set('yes có ừ please tell ask have to with it that a the and bảo hỏi nói với cho và nhờ'.split(' '))

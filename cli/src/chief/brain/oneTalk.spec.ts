@@ -437,6 +437,64 @@ describe('Chief begins', () => {
     expect(last()).toMatch(/phone prices/i)
   })
 
+  describe('a plan against their instructions', () => {
+    const against = 'Keep them switched off until I have seen them.'
+    const did = 'I switched the gift cards on.'
+    const shop = (due?: string, done?: string) => {
+      const agent = agents[2]!
+      reader.write(agent, 'person', against)
+      const message = reader.write(agent, 'agent', done ?? 'I will switch on gift cards.', { state: 'working' })
+      return decisions.add({
+        kind: 'ship', agent: agent.id, message: message.n, topic: 'Gift cards live', due,
+        question: 'Switch gift cards on?', spoken: 'You asked to see the gift cards first. Switch them on now?',
+        options: ['Switch on', 'Keep off'], facts: [], pick: 1, why: 'Wait for review.',
+        warning: { against, ...(done && { did: done }) },
+      })
+    }
+
+    it('warns about gift cards at 11:30 despite another row at 11:20 and no recent touch', async () => {
+      vi.setSystemTime(new Date(2026, 11, 29, 10, 58))
+      const d = shop(new Date(2026, 11, 29, 11, 45).toISOString())
+      reader.is = { ...reader.is, there: false, lastWord: new Date(Date.now() - 9 * 60_000).toISOString() }
+      await pass(22 * 60_000)
+      waits('Button edge')
+      await pass(2 * 60_000 + 100)
+      expect(last()).toMatch(/button edge/i)
+      talk.line({ over: 'silence' })
+      await pass(8 * 60_000)
+      expect(last()).toContain('11:45')
+      expect(last()).toContain(against)
+      expect(last()).toMatch(/gift cards/i)
+      expect(devices.clips.at(-1)?.about).toBe(d.id)
+      talk.line({ over: 'silence' })
+      await pass(15 * 60_000)
+      expect(devices.clips.filter((clip) => clip.about === d.id)).toHaveLength(1)
+    })
+
+    it('speaks soon without an hour even while the agent works on', async () => {
+      const d = shop()
+      await pass(21_000)
+      expect(devices.clips.at(-1)?.about).toBe(d.id)
+      expect(last()).toMatch(/gift cards/i)
+      expect(last()).not.toMatch(/\d:\d\d/)
+    })
+
+    it('tells a confirmed breach on its own once, with the instruction, without asking or sending', async () => {
+      const d = shop(undefined, did)
+      decisions.close(d.id, 'moved_on')
+      await pass(1_000)
+      expect(last()).toContain('Shop')
+      expect(last()).toContain(did)
+      expect(last()).toContain(against)
+      expect(last()).not.toContain('?')
+      expect(decisions.open()).toEqual([])
+      talk.line({ over: 'silence' })
+      talk.changed()
+      await pass(2 * 60_000)
+      expect(devices.clips).toHaveLength(1)
+    })
+  })
+
   it('names a working agent’s choice and its time once, before the deadline', async () => {
     reader.change(agents[0]!, { state: 'working' })
     const d = waits('Phone prices', { due: new Date(Date.now() + 10 * 60_000).toISOString() })
@@ -452,6 +510,21 @@ describe('Chief begins', () => {
     reader.goes({ there: true, since: at, lastWord: at, wentAt: new Date(Date.now() - 15 * 60_000).toISOString() })
     await pass(2_100)
     expect(devices.clips).toHaveLength(1)
+  })
+
+  it.each([false, true])('starts with the decision that frees more agents, unless the other has a near deadline: %s', async (timed) => {
+    const [site, docs, shop, mail] = agents
+    const only = waits('Button edge', timed ? { due: new Date(Date.now() + 60_000).toISOString() } : {})
+    const both = waits('Phone prices', {
+      also: [shop, mail].map((agent) => ({ agent: agent.id, message: reader.write(agent, 'agent', 'Phone prices?').n })),
+    })
+    reader.change(mail, { state: 'working' })
+    await pass(21_000)
+    expect(last()).toMatch(timed ? /button edge/i : /phone prices/i)
+    await say('Yes, go ahead.')
+    expect(last()).toBe((timed ? only : both).spoken)
+    expect(reader.agent(site.id)?.state).toBe('idle')
+    expect(reader.agent(docs.id)?.state).toBe('idle')
   })
 
   it('gathers two deadlines in one sentence, naming the earlier one first', async () => {

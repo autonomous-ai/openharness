@@ -184,16 +184,26 @@ biggest feature"). `brain/opening.ts`:
   sign for ten minutes may sit at other work. Where the computer is locked, or nothing was seen of them for an hour, it waits
   for their coming back. That they type is not known: a minute with no prompt is taken for a pause. What is urgent, leave to
   run a command, a time they said and the first words go as before, and take the rest with them. What came up
-  meanwhile is in the same opening.
+  meanwhile is in the same opening. Of several questions, a near deadline comes first. Otherwise Chief starts with
+  the question that would free the most agents, counting only those that have stopped to wait. Ties keep list order.
 - Nothing of the agent they are talking with (part 5): the one they wrote to last, while they have been here since. Not its
   questions, its leave to run a command, its news or what is urgent of it: they see it in its own window. Only a deadline it named
   comes, once, at the last useful moment, and a time they said themselves. Leaving it is a prompt to another agent, going away, a
   talk with Chief or its closing; what waited then comes at that pause. What Chief typed for them to an agent is no talk with it.
 - While the agent works on, its question stays on the list. A deadline the agent named can bring it up once even then.
   Chief gives fifteen minutes to act. If it first hears of the deadline with less time left, it waits half of what remains.
+  A pause for another item keeps its own end. Chief checks the deadline at the warning time even if the pause had
+  no end time. The warning can come within a minute of the previous talk. Quiet, a lock, absence, a live talk or
+  a missing Pro still prevents speech.
   Deadlines within fifteen minutes of the first go together in one sentence, with the earliest time named. Before speaking,
   Chief checks that the choice still waits and there is time left. It leaves a settled or expired choice alone, even on
   a return. An explicit request to ask again has its own time, provided the deadline has yet to pass.
+- A plan that would break an instruction can need attention even without a question. Chief checks the person's
+  recent messages to that agent, their rules and their decisions for it, including any later permission. Ordinary plans
+  go on the page. For a conflict, Chief names the instruction and the time, or speaks soon if none was named.
+  A bare clock time such as “by 14:30” means its next occurrence. “In 45 minutes” runs from the message.
+  If the agent reports that it already acted against the instruction, Chief tells them once at the first chance,
+  without asking for an answer. A promise or a clock passing is no proof of the act.
 - If a deadline passed while Chief was off or the computer slept, Chief reads what came after it. Only a question the
   agent still needs answered can begin a talk. Chief checks again before asking and says how long it has waited where
   that is known. If the agent says it chose A, Chief says so once. If the outcome is unclear, Chief says that once.
@@ -564,8 +574,10 @@ Chief to devices:
   and the agents of the project they name are known. Otherwise the model answers, with the page and what came after it: of
   eight agents at most, those that failed or ask first, the newest three messages each, as a model of others is given them
   (outward.ts), and the newer counts where they differ; the rest are named as not looked at yet, and it says it has not looked
-  at them, never that nothing is wrong. "Nothing is broken" is not told from the page alone either: where an agent has failed by
-  now, of a project the page's answer leaves out, the model answers, with its state. The page lags Think by a round,
+  at them, never that nothing is wrong. That all is well is not told from the page alone either (`fresh.ts` unknownStates): to
+  "is anything broken?" where an agent has failed by now and its project's lines tell no failure, and to "how is everything?"
+  also where one asks while its lines tell nothing that waits and no question of it is open, the model answers, with the
+  states; an agent of no project the page knows of is told by no line. Where nothing says otherwise the page's answer stands. The page lags Think by a round,
   and Think writes nothing while they talk: of 36 questions asked 5 s, a minute and five minutes after an agent failed or mended,
   19 were answered wrong from the page, and none so (`testing/freshReplay.spec.ts`, 30 Dec). Of three talks in which an agent
   mended or failed a minute after the page, code had none right in three runs, the model all, its first word after 0.5 to 0.9 s
@@ -615,6 +627,16 @@ Chief to devices:
   sends it, or the same words again: of an answer to what Chief itself has just asked no reader is asked, or it would come back for
   ever. A plain yes or no and the option's own words wait for nobody. How often it reads as a person would:
   `brain/testing/readsScore.ts`.
+- **A yes costs one question more at most.** Where their yes to a short question would only get the whole of it read back, the whole
+  is asked at once ("Should I ask Docs to publish the price page tonight?", and not "Put it up?" before it): `whole` in
+  `brain/deliver.ts` says which those are. Of an idea of Chief's own that is its whole order, as soon as the second reader takes their
+  words for the yes. Where Chief itself has asked something ("Shall I tell Docs: ...?", "Both, ...?", "Which one, ...?") and code
+  does not know their answer, the second reader reads it against just that question, before the model that talks (`talk/standing.ts`): a yes
+  has the same question put once more, unchanged, or with whom they mean; a no or "later" is a no; something of their own is asked for
+  whole. None of these sends anything. Where the model speaks as if something were done and nothing went, the option that the second
+  reader hears is asked back. "Shall I tell Shop to add the cake?" in the model's own words is such a question too: a plain yes sends
+  what it says, where it names one agent and what to do. A part of what was read back, said as a yes ("right, just those two"), has it
+  asked once more too. A bare yes to "Say the whole thing again?" or "What should I say instead?" is to nothing.
 - **"I settled that already"** (`brain/letgo.ts`) closes a question at once, and its agent is told that it is settled, where "we do not
   need that" tells it that it is not needed. Where the question looks like one they did settle, what is different about this one is
   said once more first: "That was another one. This is a second one, for the tests. Get it?" That others did something ("they opened
@@ -756,7 +778,8 @@ Chief to devices:
     So is a no in words that code does not know ("No, the map first."): "Leave it, yes?" A bare yes to that closes it. "Do it" to that, or one more
     no, is asked about again, and nothing goes before their yes to the idea itself.
   - "Give it to Docs instead" sends it to Docs, and "Docs could do it" is asked back: "Shall I give it to Docs?" What comes of it is told as
-    with any order.
+    with any order. The second reader calls such words a wish of their own, or the yes: both are that. Where it reads anything else in them,
+    whom they named stays in the question.
   - A no, a reason against it ("we have that already") and "never mind" close it as said, with nothing sent to anybody: "I won't bring that
     one up again." "Not yet", "not today" and "tomorrow" put it off, and "just a moment" is one. What is none of these ("no, the page order
     first") is the model's.

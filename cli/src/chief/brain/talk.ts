@@ -50,6 +50,7 @@ import { openAsksBack } from './talk/asksBack.js'
 import { openByList } from './talk/byList.js'
 import { openByCode } from './talk/byCode.js'
 import { openByModel } from './talk/byModel.js'
+import { openStanding } from './talk/standing.js'
 import { openEarly } from './talk/early.js'
 import { FIRST, HELLO, openSelf, REST } from './talk/self.js'
 import { openLost } from './talk/lost.js'
@@ -562,10 +563,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       read.set(key, known)
       return known
     }
-    turn.onUnread = (d, goes, reading) => {
+    turn.onUnread = (d, goes, reading, to) => {
       if (turn.spoken || turn.asking) return
       turn.code.push(`a second reader takes their words for ${readingSaid(reading, d.options)}: nothing is sent, and they are asked`)
-      turn.asking = talk.askUnread(turn, d, goes, mostly(reading))
+      turn.asking = talk.askUnread(turn, d, goes, mostly(reading), to)
       turn.asking.catch(() => { /* told where it is waited for */ })
     }
     turn.onAsked = (order, d) => {
@@ -611,6 +612,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (turn.signal.aborted) turn.code.push(WENT_ON)
       else if (!await talk.byCode(turn)) {
         if (talk.isOut()) await talk.toldOut(turn)
+        else if (await talk.toStanding(turn)) { /* it is answered, and no model is asked for an answer */ }
         else if (turn.early?.fits()) await turn.early.stand()
         else {
           turn.early?.drop()
@@ -698,7 +700,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return talk.trace({ id: heard.step, ...step, ms: all, spent: [{ what: 'They spoke', ms: all - made }, { what: 'Their words made out', ms: made }] })
   }
 
-  Object.assign(talk, openStandsOn(talk), openSays(talk), openAsksBack(talk), openByList(talk), openByCode(talk), openByModel(talk), openEarly(talk), openLost(talk), openSelf(talk), { raise, nameOf, whoHas, stayOn, iso, isNews, namesIn, looksLike, unfinished, turnOf, isSaid, run, tellAnew, go })
+  Object.assign(talk, openStandsOn(talk), openSays(talk), openAsksBack(talk), openByList(talk), openByCode(talk), openStanding(talk), openByModel(talk), openEarly(talk), openLost(talk), openSelf(talk), { raise, nameOf, whoHas, stayOn, iso, isNews, namesIn, looksLike, unfinished, turnOf, isSaid, run, tellAnew, go })
   talk.trace = Object.assign((step: Parameters<Trace>[0]) => talk.write({ ...(talk.talking && step.kind !== 'conversation' && { talk: talk.talking.step }), ...step }), { words: talk.write.words })
   talk.brief = openBrief({ reader: talk.reader, decisions: talk.decisions, notes: talk.notes, log: talk.log, now: talk.now })
   talk.reports = openReports({ reader: talk.reader, waits: () => talk.decisions.open().filter((d) => !isIdea(d)), ...(talk.report && { reason: talk.report }), log: talk.log, now: talk.now, trace: talk.trace, changed: () => talk.opening.changed() })
@@ -722,15 +724,16 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
   /** Part 13a: the agent that asks it does nothing until it is answered: its turn is over and nothing of it runs beside. Not known:
    *  it stands still. Of one that works on Chief begins nothing by itself. */
-  const isStill = async (id: string): Promise<boolean> => {
+  const isStill = async (id: string): Promise<number> => {
     const d = talk.decisions.get(id)
-    if (!d || isIdea(d)) return true
-    for (const side of [d, ...d.also ?? []]) {
-      if (talk.reader.agent(side.agent)?.state === 'working') continue
-      if ((await talk.reader.runs(side.agent).catch(() => null) ?? 0) > 0) continue
-      return true
+    if (!d || isIdea(d)) return 1
+    let count = 0
+    for (const agent of new Set([d, ...d.also ?? []].map((side) => side.agent))) {
+      if (talk.reader.agent(agent)?.state === 'working') continue
+      if ((await talk.reader.runs(agent).catch(() => null) ?? 0) > 0) continue
+      count++
     }
-    return false
+    return count
   }
   const deadline = (id: string): number | undefined => {
     const d = talk.decisions.get(id)
@@ -763,11 +766,16 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const isLate = (id: string): boolean => id.startsWith('deadline:')
   talk.opening = openOpening({
     deadline,
+    isWarning: (id) => {
+      if (isLate(id)) return talk.late.breach(id)
+      const d = talk.decisions.get(id)
+      return !!d?.warning && !d.due
+    },
     waits: () => {
       talk.late.check()
       return [...talk.late.questions(), ...talk.lostRows(), ...[talk.own()].flatMap((one) => one ? [{ id: one.id, topic: '', agent: '' }] : []), ...news().map(({ id, agent }) => ({ id, topic: nameOf(agent), agent: nameOf(agent) })), ...talk.waits(), ...(talk.waits().length ? [] : talk.ideaRows())]
     },
-    now: talk.now, isIdea: isAnIdea, isStill, isWith, toldOf: talk.toldOf, isNews: (id) => isLate(id) || isAnIdea(id) || isLeave(id) || id === talk.own()?.id || talk.reports.rows().some((one) => one.id === id), isLeave, isFirst: (id) => [FIRST, HELLO, REST].includes(id), isBack: (id) => talk.decisions.get(id)?.brought === 'them', isUrgent: (id) => { if (isLate(id) || id === talk.own()?.id) return true; const d = talk.decisions.get(id); return talk.lost.has(id) || (d !== undefined && talk.isUrgent(d)) },
+    now: talk.now, isIdea: isAnIdea, isStill, isWith, toldOf: talk.toldOf, isNews: (id) => isLate(id) || isAnIdea(id) || isLeave(id) || id === talk.own()?.id || talk.reports.rows().some((one) => one.id === id), isLeave, isFirst: (id) => [FIRST, HELLO, REST].includes(id) || (isLate(id) && talk.late.breach(id)), isBack: (id) => talk.decisions.get(id)?.brought === 'them', isUrgent: (id) => { if (isLate(id) || id === talk.own()?.id) return true; const d = talk.decisions.get(id); return talk.lost.has(id) || (d !== undefined && talk.isUrgent(d)) },
     around: () => ({ pro: talk.pro?.pro === true, quiet: talk.pro?.quiet === true, locked: talk.isLocked, there: isNear(talk.reader.presence(), talk.now()), ...hereNow(), isTalking: talk.talking !== undefined || talk.speaking !== undefined || talk.current !== undefined,
       // They heard the introduction and are waiting for the count.
       endedAt: talk.isFaded && talk.owesRest() ? 0 : talk.endedAt, notYet: talk.notYet() }),
@@ -808,10 +816,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         const { d, text } = waiting
         const { clip, taken } = talk.voice.say({ text, from: [], decision: d.id })
         if (!await taken) return undefined
-        talkBegins('chief', 'an agent still waits after its deadline')
+        const done = d.warning?.did !== undefined
+        talkBegins('chief', done ? 'an agent acted against an instruction' : 'an agent still waits after its deadline')
         talk.write({ id: clip.step, talk: talk.talking!.step })
-        talk.lay(d)
-        const stands = { asks: d.id }
+        if (!done) talk.lay(d)
+        const stands: Stands = done ? { tells: true } : { asks: d.id }
         talk.before = { ...stands, text: clip.text, at: talk.now(), step: clip.step }
         talk.keep({ t: iso(talk.now()), heard: '', said: clip.text, stands, began: [late], ...await brokeIn() }, false)
         return [late]
@@ -821,14 +830,20 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const told = gone.length ? [] : news().filter(({ id }) => ids.includes(id)), leaves = gone.length ? [] : ids.filter(isLeave)
       const asks = ids.filter((id) => !told.some((one) => one.id === id) && !leaves.includes(id))
       const rows = talk.waits(), needs = asks.flatMap((id) => rows.filter((one) => one.id === id)), isBack = back !== undefined
-      needs.sort((a, b) => (deadline(a.id) ?? Infinity) - (deadline(b.id) ?? Infinity))
+      // The first topic and the question heard after a yes must use the same order.
+      if (needs.length && deadline(needs[0].id) !== undefined) {
+        needs.sort((a, b) => (deadline(a.id) ?? Infinity) - (deadline(b.id) ?? Infinity))
+        asks.splice(0, asks.length, ...needs.map((row) => row.id))
+      }
       const by = needs.length ? deadline(needs[0].id) : undefined
+      const against = needs.length ? talk.decisions.get(needs[0].id)?.warning?.against : undefined
       const leaveText = leaves.length ? leavesSaid(leaves) : '', also = told.length ? newsAndSaid(leaveText, needs, { isBack, tongue: talk.tongue }).length + 1 : 0
       const [bright] = ideas.length === every.length ? talk.ideaRows().filter(({ id }) => id === all[0]) : []
       // As quiet ends, its sentence asks the first question itself: what they say to it is to that question.
       const isQuietOver = !again && back?.isQuiet === true && !told.length && (needs.length > 0 || leaves.length > 0)
       const first = isQuietOver && needs[0] ? talk.decisions.get(needs[0].id)?.spoken : undefined
-      const text = again?.text ?? (isQuietOver ? quietOverSaid({ asks: needs.length, first, leave: leaveText, leaves: leaves.length, tongue: talk.tongue }) : bright && !back?.finished ? ideaOpening(bright.topic, { times: talk.begun.times, isBack, tongue: tongueOf(talk.decisions.get(bright.id)?.spoken ?? bright.topic, talk.tongue) }) : told.length || leaves.length ? newsAndSaid([told.length ? reportSaid(told, handles(talk.reader.agents()), talk.tongue, MOST_LETTERS - also) : '', leaveText].filter(Boolean).join(' '), needs, { isBack, tongue: talk.tongue }) : openingSaid(needs, { isBack, isAgain: isAgain(ids), finished: back?.finished, times: talk.begun.times, tongue: talk.tongue, by, now: n }))
+      const warning = against && !isQuietOver ? openingSaid(needs, { times: talk.begun.times, tongue: talk.tongue, by, against, now: n }) : undefined
+      const text = again?.text ?? warning ?? (isQuietOver ? quietOverSaid({ asks: needs.length, first, leave: leaveText, leaves: leaves.length, tongue: talk.tongue }) : bright && !back?.finished ? ideaOpening(bright.topic, { times: talk.begun.times, isBack, tongue: tongueOf(talk.decisions.get(bright.id)?.spoken ?? bright.topic, talk.tongue) }) : told.length || leaves.length ? newsAndSaid([told.length ? reportSaid(told, handles(talk.reader.agents()), talk.tongue, MOST_LETTERS - also) : '', leaveText].filter(Boolean).join(' '), needs, { isBack, tongue: talk.tongue }) : openingSaid(needs, { isBack, isAgain: isAgain(ids), finished: back?.finished, times: talk.begun.times, tongue: talk.tongue, by, now: n }))
       const from = [...told.map(({ step }) => step), ...ids.map((id) => talk.about(id))].filter((one) => one !== undefined)
       const lateNews = isBack ? talk.late.notes() : []
       const said = [...lateNews.map((one) => one.text), text].join(' ')

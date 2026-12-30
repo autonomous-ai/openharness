@@ -72,8 +72,8 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
   /** By which prompt it looks. */
   by?: string
   answer?: (batch: string, write: (soFar: string) => void) => Promise<string> | string
-} = {}) {
-  const at = clock(of, START - 60 * MINUTE)
+} = {}, start = START - 60 * MINUTE) {
+  const at = clock(of, start)
   const asked: string[] = []
   const looked: string[] = []
   const checked: string[] = []
@@ -1648,6 +1648,77 @@ describe('by itself', () => {
     await turn(10)
     expect(looked).toHaveLength(1)
     expect(made).toEqual([])
+  })
+
+  describe('a plan against an instruction that still holds', () => {
+    const start = START - 183 * MINUTE
+    const word = 'Keep them switched off until I have seen them.'
+    const plan = 'I am moving the shop to the new payment page now. While I am at it I will switch the gift cards on in the real shop at 11:45, unless you say no.'
+    const before: Said = [-1430, 'person', 'Add gift cards to the checkout. ' + word]
+    const working = (text: string, earlier: Said[] = [before]) => kept({ shop: [...earlier, [-182, 'agent', text], [-181, 'tool', 'Checking the payment page']] })
+    const warning: Answer = {
+      ...yes, need: 'forbidden', forbidden_by: word, topic: 'Gift cards live', if_silent: 'Gift cards go live.',
+      question: 'Switch gift cards on?', spoken: 'You asked to see the gift cards first. Switch them on now?',
+      options: ['Switch on', 'Keep off'], pick: 1,
+    }
+    const look = (text: string) => text.includes(word) ? [warning, warning, no] : three(0)
+
+    it.each([
+      [plan, 47],
+      ["I'll switch the gift cards on at 11:45.", 47],
+      ["I'll switch the gift cards on in 45 minutes.", 45],
+      ["I'll switch the gift cards on soon.", undefined],
+    ] as const)('brings the conflict while the agent is still working: %s', async (text, minutes) => {
+      const { turn, made, looked } = open(working(text), { looks: look }, start)
+      await turn(-181)
+      expect(looked[0]).toContain(word)
+      expect(made).toHaveLength(1)
+      expect(made[0]).toMatchObject({ warning: { against: word } })
+      expect(made[0].due).toBe(minutes === undefined ? undefined : new Date(START + (minutes - 182) * MINUTE).toISOString())
+    })
+
+    it('gives the look the earlier hold, two unrelated messages, the rule and the decision for this agent', async () => {
+      const earlier: Said[] = [before, [-350, 'person', 'Check the label.'], [-340, 'person', 'Fix the spacing.'], [-300, 'tool', 'Reading the list'], [-200, 'tool', 'Checking the page']]
+      const { turn, rules, made, looked } = open(working(plan, earlier), { looks: look }, start)
+      rules.push('No release without a review.')
+      made.push(decision({ id: 'd1', message: 1, how: 'typed', words: 'Wait for my review.', question: 'When can these go live?' }))
+      made.push(decision({ id: 'd2', agent: 'docs', how: 'typed', words: 'Print the receipt now.' }))
+      await turn(-181)
+      for (const text of [word, 'Check the label.', 'Fix the spacing.', rules[0], 'Wait for my review.']) expect(looked[0]).toContain(text)
+      expect(looked[0]).not.toContain('Print the receipt now.')
+      expect(made).toHaveLength(3)
+    })
+
+    it.each([false, true])('leaves ordinary plans on the page when the restriction was lifted: %s', async (lifted) => {
+      const lift = 'You can switch them on now.'
+      const earlier: Said[] = lifted ? [before, [-200, 'person', lift]] : [[-200, 'person', 'Check the price.']]
+      const { turn, made, asked, looked } = open(working("I'll switch the gift cards on at 11:45.", earlier), {
+        looks: (text) => text.includes(word) && !text.includes(lift) ? [warning, warning, no] : three(0),
+      }, start)
+      await turn(-181)
+      expect(looked).toHaveLength(1)
+      if (lifted) expect(looked[0]).toContain(lift)
+      expect(asked[0]).toContain('11:45')
+      expect(made).toEqual([])
+    })
+
+    it('does not turn a promise or a tool call into a confirmed breach', async () => {
+      const { turn, made } = open(working(plan), {
+        looks: () => [{ ...warning, did: 'I switched the gift cards on.' }, { ...warning, did: 'I switched the gift cards on.' }, no],
+      }, start)
+      await turn(-181)
+      expect(made).toEqual([])
+    })
+
+    it('records a confirmed breach as news, never a choice after the time', async () => {
+      const did = 'I switched the gift cards on.'
+      const { turn, made } = open(kept({ shop: [before, [-182, 'agent', plan], [-135, 'agent', did]] }), {
+        looks: (text) => text.includes(word) ? [{ ...warning, did }, { ...warning, did }, no] : three(0),
+      }, start)
+      await turn(-135)
+      expect(made).toHaveLength(1)
+      expect(made[0]).toMatchObject({ how: 'moved_on', warning: { against: word, did } })
+    })
   })
 
   it('uses the time of a conditional choice even if the look leaves it out', async () => {

@@ -425,6 +425,23 @@ const LATER = /\b(?:later|(?:put|leave) (?:it|this|that) (?:off|for|until|till)|
 /** [question] offers to put a decision off, and nothing else. */
 export const offersLater = (question: string): boolean => LATER.test(question) && takesYes(question)
 /** [question] offers to ask an agent. */
+const TELLS_WHOM = /(?:\b(?:(?:shall|should|can|could|may) I|(?:do you )?want me to|(?:would|do) you like me to) (?:tell|ask) |(?:^|[^\p{L}])(?:bảo|nói với|nhắn) )(.+?)\?$/iu
+/** [question] has an agent do something. Where it does not say what ("shall I ask Docs to send it?"), no words of theirs from before stand for that. */
+export const hasThemDo = (question: string): boolean => /\bask (?:\S+ ){1,4}to \S/iu.test(question)
+/** What Chief asks to tell, and whom ([names]), of "Shall I tell Shop to add the cake?": the model's own question, which says all that would go.
+ *  Undefined where it does not say what ("add it now"), or names more than one, or nobody. */
+export function tellAsked(question: string, names: string[]): { name: string; words: string } | undefined {
+  const rest = TELLS_WHOM.exec(question.trim())?.[1]
+  if (rest === undefined) return undefined
+  const name = names.filter((one) => rest.toLowerCase().startsWith(`${one.toLowerCase()} `) || rest.toLowerCase().startsWith(`${one.toLowerCase()}:`)).sort((a, b) => b.length - a.length)[0]
+  if (name === undefined) return undefined
+  const isVi = !/ (?:tell|ask) /iu.test(question), after = rest.slice(name.length)
+  // "Shall I ask Mail about the demo?" asks something of it, in their words (offersToAsk).
+  if (!isVi && !/^(?: to |: ?)/u.test(after)) return undefined
+  const words = after.replace(/^(?: to |: ?| )/u, '').replace(/,? (?:(?:được|đúng|phải) không|luôn nhé|nhé|nha|không|chứ|hả)$/iu, '').trim()
+  if (words.split(' ').length < 2 || /^(?:and|or|và|hay|hoặc|với) /iu.test(words) || /(?:^| )(?:it|that|this|them|those|these|nó|đó|này|kia|ấy)(?= |$)/iu.test(words)) return undefined
+  return { name, words: words.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) }
+}
 export const offersToAsk = (question: string): boolean => OFFERS.test(question)
 const MEANING = /\b(?:which|(?:you|that) mean|did you say|what was that|catch (?:that|it)|(?:say|tell me) (?:it|that) (?:again|once more))\b|(?:^|[^\p{L}])(?:(?:cái|bên|con|người) nào|ý (?:là|bạn|anh|chị|em)|nói lại|(?:chưa|không) (?:nghe|rõ|hiểu)|nghe (?:chưa|không))(?=$|[^\p{L}])/iu
 const DOES = /\b(?:shall|should|can|could|may) (?:I|we)\b|\b(?:want|like) me to\b|(?:^|[^\p{L}])(?:nhé|nha)\?$/iu
@@ -500,6 +517,8 @@ export const SAID = {
   loud: { en: "[calm] It's loud here. Tap me when you want to talk.", vi: '[calm] Ở đây ồn quá. Khi nào cần thì chạm vào đèn nhé.' },
   worksOn: { en: 'It works on meanwhile.', vi: 'Trong lúc đó nó vẫn làm tiếp.' },
   again: { en: '[curious] Send it again?', vi: '[curious] Gửi lại nhé?' },
+  /** Behind a no with something else to it. */
+  instead: { en: 'What should I say instead?', vi: 'Vậy nói sao?' },
   /** What of it cannot be said aloud, or not in a few words. */
   look: { en: "[calm] There is more in that than I can say. Look at it on the computer first.", vi: '[calm] Trong đó còn chỗ Chief không đọc ra được. Xem trên máy trước nhé.' },
   elsewhere: { en: '[calm] You have answered that at your other computer.', vi: '[calm] Cái này đã trả lời ở máy kia rồi.' },
@@ -512,7 +531,7 @@ export const SAID = {
 export const needlessSaid = (topic: string | undefined, tongue: Tongue): string => (topic === undefined ? SAID.needless[tongue] : tongue === 'vi' ? `[curious] ${topic}: không cần nữa, đúng không?` : `[curious] ${topic}: not needed any more?`)
 /** Chief asks for their words again, and nothing else: whatever was asked before is not what a yes to this is to. "Which one is that?" "Say that
  *  once more?" "Okay." deleted a banner (2026-12-29). */
-export const asksThemAgain = (said: string): boolean => [SAID.sorry, SAID.unsent, SAID.whole].some((one) => Object.values(one).some((way) => said.endsWith(questionsIn(way.replace(/^\[\w+\] /, '')))))
+export const asksThemAgain = (said: string): boolean => [SAID.sorry, SAID.unsent, SAID.whole, SAID.instead].some((one) => Object.values(one).some((way) => said.endsWith(questionsIn(way.replace(/^\[\w+\] /, '')))))
 /** Which one is before them, and whose it is. */
 export const thatOneSaid = (who: string, spoken: string, tongue: Tongue): string => (tongue === 'vi' ? `[calm] Của ${who}: ${spoken}` : `[calm] That's ${who}'s. ${spoken}`)
 /** Half of a limit: they hear which half. It ends as notIn does, so a yes to it sends nothing. */
