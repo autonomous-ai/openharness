@@ -203,11 +203,16 @@ biggest feature"). `brain/opening.ts`:
   The decision keeps the time after the row returns, so Chief can say what it promised. An answer ends the reminder.
 - A plan that would break an instruction can need attention even without a question. Chief checks the person's
   recent messages to that agent, their rules and their decisions for it, including any later permission. Ordinary plans
-  go on the page. For a conflict, Chief names the instruction and the time, or speaks soon if none was named.
+  go on the page. A conflict comes once at the next good moment, at least fifteen minutes ahead if the person is
+  available. If they are away or busy, Chief waits for their return and checks that there is still time.
+  “Shop will turn on gift cards automatically at 11:45. You said to keep them off until you’ve seen them.
+  Should I tell Shop to wait?” A yes sends only “Wait” to Shop. Chief checks the name, the act and its time.
+  If it cannot use the two sentences from the look, it quotes the agent and the person instead.
   A greeting gives a count only. It never counts as telling someone about the warning, even if they did not answer.
   A bare clock time such as “by 14:30” means its next occurrence. “In 45 minutes” runs from the message.
   If the agent reports that it already acted against the instruction, Chief tells them once at the first chance,
-  without asking for an answer. A promise or a clock passing is no proof of the act.
+  then asks what to tell that agent. Only the person's own order can go, with the usual checks.
+  A bare yes, an okay or silence sends nothing. A promise or a clock passing is no proof of the act.
 - If a deadline passed while Chief was off or the computer slept, Chief reads what came after it. Only a question the
   agent still needs answered can begin a talk. Chief checks again before asking and says how long it has waited where
   that is known. If the agent says it chose A, Chief says so once. If the outcome is unclear, Chief says that once.
