@@ -118,6 +118,36 @@ describe.each([['heard of', false], ['looked at by its size', true]])('a file th
     })
   })
 
+  // As long as it was and the same just before its place: only its start tells of the one, only its number of the other.
+  it.each([['was written anew with another first line', 0, false], ['gave its place to one with another line in its middle', 10, true]])('is read from its start when it %s', async (_, at, isReplaced) => {
+    const before = lines('old', 20), other = [...before.with(at, line(`odd ${at}`)), line('more')]
+    writeFileSync(path, before.join(''))
+    await follow()
+    told.length = 0
+    writeFileSync(isReplaced ? `${path}.tmp` : path, other.join(''))
+    if (isReplaced) renameSync(`${path}.tmp`, path)
+    await untilTold(wordsOf(other))
+    expect(anew).toEqual([KEY])
+  })
+
+  it('is read from its start when it is shorter than its place as it is looked at, and longer again as it is read', async () => {
+    const before = lines('old', 20), other = [...before.with(10, line('odd 10')), line('more')]
+    writeFileSync(path, before.join(''))
+    await follow()
+    told.length = 0
+    const one: Asked = { calls: [], longest: 0, at: -1, then: () => {
+      // All it is known by at its start is still there.
+      truncateSync(path, Buffer.byteLength(before.slice(0, 8).join('')))
+      // Once its size was asked for.
+      one.at = 1
+      one.then = () => writeFileSync(path, other.join(''))
+    } }
+    asked.set(path, one)
+    appendFileSync(path, line('new'))
+    await untilTold(wordsOf(other))
+    expect(anew).toEqual([KEY])
+  })
+
   it('is told on, each line once, with the byte it starts at', async () => {
     writeFileSync(path, line('one'))
     await follow()
