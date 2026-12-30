@@ -464,6 +464,63 @@ it.each([['tell Kite to give the sales team access to the draft., Go ahead and l
   const plainly = (text: string): string => text.replace(/^\[\w+\] /, '')
   expect([plainly(tellSaid('Kite', words, 'en')), plainly(wholeSaid('Kite', { heard: words }, 'en'))]).toEqual([told, whole])
 })
+describe('"Shall I pass that on to Shop?" does not say what', () => {
+  it.each([
+    ['The soup page is far too dark.', 'Shall I pass that on to Shop?', 'Yes.', 'Should I tell Shop: the soup page is far too dark?', 'The soup page is far too dark.'],
+    ['The soup page is far too dark.', 'I have not heard of that. Do you want me to tell Shop about that?', 'Yes, please.', 'Should I tell Shop: the soup page is far too dark?', 'The soup page is far too dark.'],
+    ['We need two more tables by Friday.', 'Want me to let Shop know?', 'Sure.', 'Should I tell Shop: we need two more tables by Friday?', 'We need two more tables by Friday.'],
+    ['The menu has the old prices.', 'Is that something for Shop?', 'Yes.', 'Should I tell Shop: the menu has the old prices?', 'The menu has the old prices.'],
+    ['Trang món canh tối quá.', 'Em chuyển chuyện đó cho Shop nhé?', 'Ừ.', 'Nói Shop: trang món canh tối quá, đúng không?', 'Trang món canh tối quá.'],
+    ['Thực đơn vẫn còn giá cũ.', 'Em báo Shop chuyện đó nhé?', 'Ừ.', 'Nói Shop: thực đơn vẫn còn giá cũ, đúng không?', 'Thực đơn vẫn còn giá cũ.'],
+  ])('to "%s", "%s", a yes has their own words read back, and only the next one sends them', async (words, question, yes, back, went) => {
+    mind = () => `<say>[curious] ${question}</say>`
+    expect(await say(`${words.replace(/[.]$/, '')}, Chief.`)).toBe(question)
+    mind = () => '<say>[calm] I see.</say>'
+    expect([await say(yes), sent()]).toEqual([back, []])
+    await say(yes)
+    expect(sent()).toEqual([`Shop: ${went.replace(/[.]$/, '')}`])
+  })
+  it.each([['When is the soup page ready?', 'Should I ask Shop: when is the soup page ready?'], ['Bao giờ trang món canh xong?', 'Hỏi Shop: bao giờ trang món canh xong, đúng không?']])('a question of theirs is asked: "%s"', async (words, back) => {
+    const isVi = back.startsWith('Hỏi')
+    mind = () => `<say>[calm] ${isVi ? 'Chưa ai nói gì về chuyện đó. Em chuyển câu đó cho Shop nhé?' : 'Nobody has said. Shall I pass that on to Shop?'}</say>`
+    await say(words)
+    mind = () => '<say>[calm] I see.</say>'
+    expect([await say(isVi ? 'Ừ.' : 'Yes.'), sent()]).toEqual([back, []])
+    await say(isVi ? 'Ừ.' : 'Yes.')
+    expect(sent()).toEqual([`Shop: ${words}`])
+  })
+  it("what they said is not to go is not offered again", async () => {
+    mind = () => '<say>[curious] Shall I pass that on to Shop?</say>'
+    await say("The soup page is too dark, but don't tell Shop.")
+    mind = () => '<say>[calm] I see.</say>'
+    expect(await say('Yes.')).not.toMatch(/Should I tell Shop/)
+    expect(sent()).toEqual([])
+  })
+  it('with what they had said before a yes to something else', async () => {
+    mind = () => '<say>[curious] The one with the leek?</say>'
+    await say('The soup page is far too dark, Chief.')
+    mind = () => '<say>[curious] Shall I pass that on to Shop?</say>'
+    await say('Yes.')
+    mind = () => '<say>[calm] I see.</say>'
+    expect([await say('Yes.'), sent()]).toEqual(['Should I tell Shop: the soup page is far too dark?', []])
+  })
+  it('a no to it, or to the read-back, sends nothing', async () => {
+    mind = () => '<say>[curious] Shall I pass that on to Shop?</say>'
+    await say('The soup page is far too dark, Chief.')
+    mind = () => '<say>[calm] I see.</say>'
+    await say('Yes.')
+    await say('No.'); await say('Yes.')
+    expect(sent()).toEqual([])
+  })
+  it('without words of theirs they are asked for them, and nothing goes', async () => {
+    mind = () => '<say>[curious] Shall I pass that on to Shop?</say>'
+    await say('Hello Chief.')
+    mind = () => '<say>[calm] I see.</say>'
+    expect(await say('Yes.')).not.toMatch(/Should I tell Shop/)
+    await say('Yes.')
+    expect(sent()).toEqual([])
+  })
+})
 describe('"and the rest as you said it"', () => {
   const OWN = "I'll tell Shop to put the soups on the first page, use the blue cover for the summer, and then write to the printers that the old list was wrong."
   const LONG = 'tell Shop to put the soups on the first page, use the blue cover for the summer, and then write to the printers that the old list was wrong'

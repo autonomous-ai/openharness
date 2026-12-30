@@ -150,6 +150,8 @@ export function wholeSaid(who: string, { d, option, heard: all }: Whole, tongue:
     const order = inside(heard)
     return tongue === 'vi' ? `Bảo ${who} ${order}, đúng không?` : `Should I ask ${who} to ${order}?`
   }
+  // What they want to know is asked, and nobody is asked "to" it: "When is the soup page ready?"
+  if (!d && /\?\s*$/u.test(heard)) return tongue === 'vi' ? `Hỏi ${who}: ${inside(heard)}, đúng không?` : `Should I ask ${who}: ${inside(heard)}?`
   if (!d && isSo(heard, who)) {
     // Its name keeps its capital at the beginning.
     const so = heard.startsWith(`${who} `) ? `${who}${inside(heard).slice(who.length)}` : inside(heard)
