@@ -11,9 +11,9 @@ import { env } from '../config/env.js'
  */
 
 export const CHIEF_MODEL = 'qwen/qwen4-35b-a3b'
-/** One of ElevenLabs' voices, the owner's choice (2026-12-29). Its model plays a tag in the text ("[cheerful]") and does not say
- *  it. The CLI's is the same (cli/src/chief/model.ts). */
-const VOICE = 'g7LVvkPWALzPxOQbF6OE'
+/** Will, one of ElevenLabs' voices (2026-12-30). Its model plays a tag in the text ("[cheerful]") and does not say it.
+ *  The CLI's is the same (cli/src/chief/model.ts). */
+const VOICE = 'bIHbv24MWmeRgasZH58o'
 const VOICE_MODEL = 'eleven_v4_turbo'
 const VOICE_SETTINGS = { speed: 1.04 }
 

@@ -33,7 +33,8 @@ const MODEL = 'qwen/qwen4-35b-a3b'
  * morning not one was worth a minute. What reads along all day stays on ours, which is there for that and costs nothing.
  */
 const DEEPSEEK = '/deepseek/anthropic', MINDS = { talk: 'deepseek-flash', ideas: 'deepseek-v4-pro' }
-const VOICE = { path: '/elevenlabs/text-to-speech/g7LVvkPWALzPxOQbF6OE/stream?output_format=pcm_16000', model: 'eleven_v4_turbo', settings: { speed: 1.04 } }
+/** Will, one of ElevenLabs' voices: young, American, at ease (2026-12-30). As loud on a Pro as the one before (cable/chiefLoud.ts). */
+const VOICE = { path: '/elevenlabs/text-to-speech/bIHbv24MWmeRgasZH58o/stream?output_format=pcm_16000', model: 'eleven_v4_turbo', settings: { speed: 1.04 } }
 /** The voice's maker keeps neither the words nor the sound, as behind the sign-in. No setting of the voice: what is kept of it here stays its own. */
 const KEEPS_NOTHING = '&enable_logging=false'
 /** Which voice that is, to its last setting: the sound that is kept of it is no other's (cable/chiefKept.ts). */
