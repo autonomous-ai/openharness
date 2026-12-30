@@ -52,13 +52,16 @@ export interface ChiefEvent {
   /** `news`: of several agents at once. `more`: how many of those there are beside the ones named. */
   in: { who: 'agent' | 'you' | 'pro' | 'chief' | 'news'; agent?: string; name?: string; text: string; more?: number }
   /** [bring]: how many of how many would bring it to the person. Without a [text] it has none yet: it is being thought. */
-  /** [more]: how many agents more it wrote of, for one that was told of several. */
-  thoughts: Array<{ step: string; text: string; more?: number; ms?: number; bring?: [number, number]; failed?: boolean }>
+  /** [more]: how many agents more it wrote of, for one that was told of several. [votes]: each of those with its reason, of an
+   *  event that is not quiet; without a [yes] no answer came. A Chief of an older Harness tells none. */
+  thoughts: Array<{ step: string; text: string; more?: number; ms?: number; bring?: [number, number]; votes?: Array<{ yes?: boolean; why: string }>; failed?: boolean }>
   did: Array<{
     what: 'brought' | 'said' | 'sent' | 'closed' | 'noted' | 'nothing' | 'waits' | 'failed'
     text: string; step: string; at: string; agent?: string
     /** Of `sent`: left out while nobody knows. */
     arrived?: boolean
+    /** Of `brought`: what they may choose, which of it Chief would pick (an index), and why. */
+    choice?: { options: string[]; pick?: number; why?: string }
   }>
   /** Of an answer to the person, from their last word to Chief's first. [slow]: more than twice the middle of their last ones. */
   took?: Array<{ what: 'heard' | 'thought' | 'voice'; ms: number; slow?: true }>
@@ -107,7 +110,7 @@ export interface Now {
   /** The steps under way this moment, the oldest first. */
   doing: Brief[]
   /** Each decision that waits, in the Pro's order where that is known, and else the oldest first. */
-  waiting: Array<{ id: string; question: string; t: string; until?: string; topic?: string }>
+  waiting: Array<{ id: string; question: string; t: string; agent?: string; until?: string; topic?: string }>
   /** The person's talk with Chief that is on, or was over two minutes ago at most: when it began, how often they spoke, and
    *  how many messages went to agents. */
   talk?: { id: string; at: string; turns: number; sent: number }

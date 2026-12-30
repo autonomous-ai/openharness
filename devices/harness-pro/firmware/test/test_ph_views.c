@@ -76,6 +76,80 @@ static void the_light_has_no_words(void)
     }
 }
 
+// The light as it is painted: the mean of its lit pixels, 0..255 a channel.
+typedef struct { int r, g, b; } tone_t;
+static tone_t painted(uint32_t now)
+{
+    render(now);
+    ph_light_paint();
+    const ht_pro_bitmap_t *image = NULL;
+    for (int i = 0; i < S.count; i++) if (S.runs[i].bitmap.pixels) image = &S.runs[i].bitmap;
+    CHECK(image);
+    long r = 0, g = 0, b = 0, n = 0;
+    for (int i = 0; i < image->width * image->height; i++) {
+        const unsigned p = image->pixels[i], pr = (p >> 11) << 3, pg = (p >> 5 & 63) << 2, pb = (p & 31) << 3;
+        if (pr + pg + pb < 90) continue;
+        r += pr; g += pg; b += pb; n++;
+    }
+    CHECK(n > 1000);
+    return (tone_t){(int)(r / n), (int)(g / n), (int)(b / n)};
+}
+static bool orange(tone_t t) { return t.r > t.g + 20 && t.g > t.b; }
+static bool violet(tone_t t) { return t.b > t.r + 20 && t.r > t.g + 10; }
+static bool blue(tone_t t) { return t.b > t.g && t.g > t.r + 10; }
+static tone_t settled(uint32_t from) { tone_t t = {0}; for (int k = 0; k < 60; k++) t = painted(from + (uint32_t)k * 33); return t; }
+
+// Whose turn it is, by the colour alone: orange they speak, violet Chief thinks, blue he speaks.
+static void the_light_says_whose_turn_it_is(void)
+{
+    fresh();
+    C->ready = C->talk = true;
+    uint32_t t = NOW;
+    CHECK(blue(settled(t)));
+    C->recording = true; C->heard_at = t; F.mic_level = 40;
+    CHECK(orange(settled(t += 2000)));
+    C->recording = false; C->thinking = true; F.mic_level = 0;
+    CHECK(violet(settled(t += 2000)));
+    C->thinking = false; C->speaking = true; F.speech_level = 40;
+    CHECK(blue(settled(t += 2000)));
+    C->speaking = false; F.speech_level = 0; C->sent_at = t += 2000;
+    const tone_t sent = painted(t + 200);
+    CHECK(sent.g > sent.r && sent.g > sent.b);
+}
+
+// A breath between two words is still theirs: the glint runs, and the light stays orange until the recording is over.
+static void a_pause_is_not_chiefs_turn(void)
+{
+    fresh();
+    C->ready = C->talk = C->recording = true;
+    C->heard_at = NOW;
+    F.mic_level = 40;
+    uint32_t t = NOW;
+    CHECK(orange(settled(t)));
+    t += 2000;
+    for (int k = 0; k < 90; k++, t += 33) {
+        C->hushed = k / 15 % 2;   // words, half a second without one, words
+        F.mic_level = C->hushed ? 0 : 40;
+        CHECK(orange(painted(t)));
+    }
+    C->recording = C->hushed = false;
+    C->thinking = true;
+    CHECK(violet(settled(t)));
+}
+
+// Their twenty seconds run out: it sinks, but in their own colour. An open microphone never looks like Chief's turn, nor like one
+// that is shut.
+static void an_open_microphone_stays_orange(void)
+{
+    fresh();
+    C->ready = C->talk = C->recording = true;
+    C->turn_at = NOW;
+    F.mic_level = 0;
+    for (uint32_t t = 0; t < POD_LISTEN_MS + 2000; t += 100) CHECK(orange(painted(NOW + t)));
+    C->recording = C->talk = false;
+    CHECK(blue(settled(NOW + POD_LISTEN_MS + 2000)));
+}
+
 // DECISIONS, wherever it is scrolled and whatever slides: a row's words stay inside it, a touch is on what is in sight, no
 // more of them than places, and how many are below is said.
 static void decisions_keep_to_their_rows(void)
@@ -358,6 +432,9 @@ static void live_names_run_to_the_edge(void)
 int main(void)
 {
     the_light_has_no_words();
+    the_light_says_whose_turn_it_is();
+    a_pause_is_not_chiefs_turn();
+    an_open_microphone_stays_orange();
     decisions_keep_to_their_rows();
     decisions_say_when_none_waits();
     decisions_say_since_when();

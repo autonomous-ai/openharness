@@ -37,7 +37,8 @@ const STORY_STEPS = 200
 const ASKS = new Set<string>(['look', 'check', 'think', 'talk'])
 /** Steps read side by side while words are looked for. */
 const SEARCH_AT_ONCE = 64
-const WHY_CHARS = 200
+/** As much as a line of an event holds (plain.ts). */
+const WHY_CHARS = 400
 /** Sentences kept of a message: the one that made Chief act is chosen among them. */
 const SAID_MOST = 16
 const WORDS_CHARS = 1_000
@@ -65,7 +66,7 @@ const jsonl = async <T>(path: string): Promise<T[]> =>
 /** What it thought up, each as they would hear it. */
 const ideasIn = (out: string): string[] => {
   const all = jsonIn(out)?.ideas
-  return Array.isArray(all) ? (all as Array<{ topic?: unknown; spoken?: unknown } | null>).flatMap((one) => (typeof one?.topic === 'string' && typeof one.spoken === 'string' ? `${one.topic}: ${one.spoken}`.slice(0, WHY_CHARS * 2) : [])) : []
+  return Array.isArray(all) ? (all as Array<{ topic?: unknown; spoken?: unknown } | null>).flatMap((one) => (typeof one?.topic === 'string' && typeof one.spoken === 'string' ? `${one.topic}: ${one.spoken}`.slice(0, WHY_CHARS) : [])) : []
 }
 
 export function briefOf(step: Partial<Step> & { id: string }): Partial<Brief> & { id: string } {
@@ -460,7 +461,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     const rows = new Map(list?.rows.map((row, i) => [row.id, { topic: row.topic, i }] as const))
     const at = (id: string): number => rows.get(id)?.i ?? Infinity
     return [...decisions.values()].filter(isOpen).sort((a, b) => (at(a.id) === at(b.id) ? a.t.localeCompare(b.t) : at(a.id) - at(b.id)))
-      .map(({ id, question, t, until }) => ({ id, question, t, ...(until ? { until } : {}), ...(rows.has(id) ? { topic: rows.get(id)!.topic } : {}) }))
+      .map(({ id, question, t, until, agent }) => ({ id, question, t, agent: nameOf(agent), ...(until ? { until } : {}), ...(rows.has(id) ? { topic: rows.get(id)!.topic } : {}) }))
   }
 
   function now(): Now {
