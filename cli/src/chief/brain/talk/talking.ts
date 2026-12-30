@@ -339,6 +339,8 @@ export interface Turns {
   oddsOf(turn: Answering): Promise<number | undefined>
   /** Others speak here, so many that what makes no sense is theirs. */
   isCrowded(): boolean
+  /** So a talk here had it that ended [at]: others work beside this desk. */
+  wasOfMany(at: number): void
   looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'isOfRoom' | 'isHome' | 'forRoom' | 'isDoubt' | 'isCall' | 'isChiefs' | 'mayBeCall'>
   /** Their order that Chief asked back about, when these words answer that. */
   unfinished(): string | undefined

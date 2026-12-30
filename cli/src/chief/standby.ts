@@ -48,6 +48,8 @@ export const SHORT = {
   welcome: { en: '[happy] My pleasure.', vi: '[happy] Rất sẵn lòng.' },
   neither: { en: '[curious] What would you like instead?', vi: '[curious] Vậy muốn thế nào?' },
   unsent: { en: '[sorry] That is not sent yet. Say it once more?', vi: '[sorry] Chưa gửi được gì. Nói lại giúp nhé?' },
+  /** To a bare yes after that: silence left them waiting (2026-12-30). Once, and it asks for all of it as that did. */
+  whole: { en: "[curious] A yes won't do here. What exactly shall I pass on?", vi: '[curious] Chỉ ừ thì chưa đủ. Cần chuyển nguyên câu nào?' },
   which: { en: "[sorry] I can't find that among your agents. Which one do you mean?", vi: '[sorry] Chưa thấy cái đó trong các agent. Ý là cái nào?' },
 } as const satisfies Record<string, Said>
 

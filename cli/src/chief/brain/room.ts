@@ -82,6 +82,14 @@ function namesSomebody(heard: string, agents: ChiefAgent[]): 'surely' | 'perhaps
   if (mentioned(agents, `tell ${found}`).some(({ score }) => score >= SURE)) return undefined
   return first ? 'perhaps' : 'surely'
 }
+/** Somebody is called in the middle or at the end of it, as no answer to Chief does: "Yes, each one, Daniel, one of each.", "Minh ơi, người ta đợi kìa." */
+export function callsSomebody(heard: string, agents: ChiefAgent[]): boolean {
+  const said = heard.normalize('NFC').trim()
+  const names = [...said.matchAll(/,\s*(\p{Lu}\p{Ll}+)(?=[,.!?]|$)/gu), ...said.matchAll(/(?:^|[\s,])(\p{Lu}\p{Ll}+)(?= ơi(?:[\s,.!?]|$))/gu)].map((one) => one[1]!)
+  return CALLED.test(said) || names.some((name) => !NO_PERSON.has(name.toLowerCase()) && name !== 'Chief' && !isYesOrNo(name) && !mentioned(agents, `tell ${name}`).some(({ score }) => score >= SURE))
+}
+/** As people at home and at work call each other, between commas or at an end: "I deleted it, Mum, the photo's gone". */
+const CALLED = /(?:^|,\s*)(?:mum|mom|mummy|mommy|dad|daddy|grandad|grandpa|grandma|granny|darling|love|honey|sweetheart|dear|mate|guys)(?=[,.!?]|$)|(?:^|[\s,])(?:mẹ|má|ba|bố|con|cưng|anh|chị|em|cô|chú|bác) ơi(?=[\s,.!?]|$)/iu
 const NO_PERSON = new Set('personally both whatever ugh sorry actually hello today tomorrow wait listen look honestly basically later again next stop anyway because monday tuesday wednesday thursday friday saturday sunday'.split(' '))
 
 /** Whom [heard] is for, and by what. */

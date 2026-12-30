@@ -33,7 +33,7 @@ import { answeredLately, CHANGE_MS, namesOther, othersNamed, yesOrNoIn } from '.
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stuckSaid, wantsTopic } from '../picking.js'
 import { asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, order, orderForOne, sinceSaid, whetherDone } from '../plain.js'
-import { MOST_LETTERS, awaySaid, anotherSaid, sentences, arrivedSaid, asksThemAgain, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whichSaid, whySaid, saysNoAnswer } from '../speech.js'
+import { MOST_LETTERS, awaySaid, anotherSaid, sentences, arrivedSaid, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whichSaid, whySaid, saysNoAnswer } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { hasAll, insteadSaid, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitToIdea, namesSaid, saysWhole, withLimit } from '../second.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
@@ -875,6 +875,8 @@ export function openByCode(talk: Talking): ByCode {
     // "Say that once more?" "Okay.": they are about to say it. It is to nothing that was asked before, also not once that came again: "Sure."
     // brought the question back, and the "Okay." to that was a release nobody wanted (reviewPuts.spec.ts, the walk).
     if (isAgain && (isYesOrNo(heard) || agrees_(heard) || isNote)) {
+      // A yes waits for something to happen, and an "Okay." is about to say it.
+      if (SAYS_YES.test(plain(heard)) && asksWhole(turn.before) && !Object.values(SAID.whole).some((one) => turn.before.endsWith(questionsIn(one)))) return did('they were asked for the whole of it, and said yes alone: they hear what is needed, once', () => talk.finish(turn, SAID.whole[talk.tongue]))
       turn.spoken = true
       return did('they were asked to say something once more, and will: nothing is said, and they are listened to', () => talk.devices.end(true))
     }

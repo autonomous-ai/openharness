@@ -93,7 +93,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    for Chief (`brain/toWhom.ts`), the talk's model is asked once more when it gave nothing to be heard, and with no tool to choose
    (`brain/door.ts`) when it only thought. With nothing again they hear what code knows of the agent they ask about, that Chief has
    not seen anything about it, or that it has no answer. They are asked to say it once more only where they asked nothing and a
-   question stands before them. What is for the room gets silence.
+   question stands before them; a yes alone to that hears once that it takes the whole of it (`SAID.whole`), and "Okay." is about to say
+   it. What is for the room gets silence.
 14. What only leads up to a sentence or ends it ("um, okay so, …", "…, please", `brain/lead.ts`) is taken off once, before anything
    reads it. Right after a question "okay" is a yes, and stays. The agent, the model and the record have what was said whole.
    Which words those are stands in one place, by kind (`brain/words.ts`). "Em" is taken off as "Chief" is: "không em." is a no, and
@@ -683,6 +684,19 @@ Chief to devices:
   near the voice, and one that names what it is to ("Yes, open it.") goes at once. Chief never says the room back to it. A hum may be
   anybody's: it is a yes to "Got a minute?" alone, and what else
   was asked is asked once more in a few words.
+- **A room of many** (`openRoom` in `brain/toWhom.ts`): where others were heard twice within eight hours, in the last four days, whoever stands beside the person is as
+  loud as they are, and no loudness tells the two apart, nor what the person says to a colleague. There the model is asked of
+  everything but a call by name, the first words after a touch with nobody in between, and a bare yes or no while
+  nobody else spoke in the last minute; and it is told what others said in that minute, four sentences at most, as "Why is that?" goes on
+  with one of two talks. What the person says again is not shown to it as somebody else's. No verdict in time while others talk is
+  silence for what code can't tell either, and without one nothing is sent. What would be sent is said back first while others were heard in the last ten minutes; and
+  for those four days what comes from far away, or has something in it that Chief had not spoken of ("Yes, until six."). A yes to that is
+  a bare one or names the thing, with nobody in between. Alone in the room nothing of this holds.
+  That it is such a room outlasts a weekend and a restart: the end of a talk says so in this computer's `talk.jsonl` (`many`), with no word
+  of theirs. `brain/testing/roomDay.ts` plays such days with the real model, and counts.
+- **Somebody else called by name** right after Chief's question, "I deleted it, Mum, the photo's gone" (`callsSomebody` in `brain/room.ts`): the
+  model is asked whom that is for, also alone in the room and as the first words after a touch, and no sign that code sees in it counts
+  against its verdict. Without one nothing is sent before a yes. The name of an agent of theirs, or Chief's, is no such call.
 - **Several Pros in one office**, each with its own person and its own Chief: what one Chief says aloud, the open microphone beside it hears.
   "Okay.", which each said as an order went, was sent as the yes to what the next had just asked, and two Chiefs could go on answering each
   other. So nothing that Chief keeps to say (`standby.ts`) is an answer to what it asks: it speaks as a helper to whom it helps, "I'm passing
@@ -896,7 +910,7 @@ each of their own computers that is on. What agents wrote is not copied: every c
 | What | How two copies join |
 |---|---|
 | `decisions.jsonl` | Every line of every computer. Of one decision's lines, what the person said to Chief stands; with none, the newest. |
-| `talk.jsonl` | Every line, by its time. The newest says what the talk stands on, or that it is over. A line may tell only what came of words that were held (`landed`). One where they asked for an idea and there was none says so (`wished`): the Chief that thinks comes with one. |
+| `talk.jsonl` | Every line, by its time. The newest says what the talk stands on, or that it is over, and there whether others spoke in it (`many`), never what. A line may tell only what came of words that were held (`landed`). One where they asked for an idea and there was none says so (`wished`): the Chief that thinks comes with one. |
 | `rules.jsonl`: a line each time a rule is kept or dropped | Every line. The newest word on a rule stands. `rules.md` is written from it, and what the person changed there by hand is taken up. |
 | `settings.jsonl`: how loud each Pro speaks, a line each time the person asks for another | Every line. The newest stands, for the Pro it is about, wherever that is plugged in. |
 | `quiet.jsonl`: quiet or not, held or said, until when | Every line, sent at once. The newest by its count `q` stands, never by a clock: each is one more than the highest its computer held, ties by `on`. Only `until` is a time. |

@@ -40,10 +40,9 @@ Red, and why:
 2. **The weights for near and far were fitted on wrong loudness.** One is asked back for nothing ("Open it, yes?"), or somebody else is answered.
    Why: until 2026-12-30 a recording's loudness had the silence before the words in it. That is mended (`voiceLevel.ts`); `PER_DB`, `FURTHER`, `MOSTLY`, `KNOWN` in `toWhom.ts` and `FAR` in `talk.ts` are still from before.
    See and do: one day of `loud=` in the log line `voice turn agent=@chief`, theirs and the room's apart, and fit them again.
-3. **An order to somebody else in the room is answered.** After "Are you coming for lunch?", "Get us a table." or "Can you pass me that?" gets "That is not sent yet. Say it once more?" or the like. Nothing is sent.
-   Why: while few others were heard lately (`room.lean() > 0`), what reads as an order or a known ask is theirs without asking the model (`isHome` in `looksLike`, `talk.ts`).
-   See: in `reviewWhom.spec.ts`, `puts()`, "Can you say that again?", the lunch question with the judge at -3.5, then the order: the judge is never asked.
-   Do: ask it whenever somebody else spoke within the last minute.
+3. **For one Pro: what people beside it say to each other.** In a room of many the judge is asked of nearly everything and told what others just
+   said, and what would be sent is said back first ([chief.md](chief.md), "A room of many"). `brain/testing/roomDay.ts` plays the day, on
+   made-up words. Alone in the room none is lost.
 4. **Mended: a `voice.end` lost on the wire left the recording open at the computer.** Now two seconds with no sound in a recording to Chief end it
    there as its `voice.end` would, and what they said is heard (`watchChiefSound` in `cableSession.ts`; "a recording whose voice.end never comes" in
    `cableSessionChief.spec.ts`). Not `last` or `over`, as first proposed: both may come before that recording's `voice.end`.
