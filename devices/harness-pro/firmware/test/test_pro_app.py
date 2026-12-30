@@ -51,6 +51,7 @@ code = r'''
 #include "pro_display.h"
 #include "pro_frame.h"
 #include "home/ph.h"
+#include "pod/pod_key.h"
 #include "pod/pod_wake.h"
 #include "toast_lines.h"
 
@@ -122,6 +123,7 @@ static int RENDER_PASSES;   // the passes left; the wait after the last one leav
 static jmp_buf RENDER_OUT;
 BaseType_t xTaskCreatePinnedToCore(TaskFunction_t f, const char *n, uint32_t s, void *a, unsigned p, TaskHandle_t *o, int core) { (void)s; (void)a; (void)p; (void)o; (void)core; if (!strcmp(n, "pro_render")) RENDER_TASK = f; return pdPASS; }
 BaseType_t xTaskNotifyGive(TaskHandle_t t) { (void)t; return pdTRUE; }
+void vTaskDelete(TaskHandle_t t) { (void)t; }
 uint32_t ulTaskNotifyTake(BaseType_t c, TickType_t w) { (void)c; (void)w; if (RENDER_PASSES && --RENDER_PASSES == 0) longjmp(RENDER_OUT, 1); return 0; }
 void vTaskDelay(TickType_t t) { (void)t; }
 uint32_t uxTaskGetStackHighWaterMark(TaskHandle_t t) { (void)t; return 0; }
@@ -2556,6 +2558,9 @@ static void a_slow_voice_on_a_still_live(void) {
     c->thinks_from = now;
     snprintf(c->line, sizeof c->line, "a1");
     render();
+    now += 200;                                  // its green has come
+    pro_app_tick();
+    render();
     CHECK(pro_app_next_wake_ms() == 1000);
     static uint8_t pcm[4096];
     pro_app_chief_say(1, true, "", true, "a1");
@@ -2604,6 +2609,7 @@ static void small_cable_stack(void) {
 }
 
 int main(int argc, char **argv) {
+    pod_key_unpack();
     static const struct { const char *name; void (*run)(void); } tests[] = {
         {"a_slow_voice_on_a_still_live", a_slow_voice_on_a_still_live},
         {"a_voice_waits_for_the_start", a_voice_waits_for_the_start},

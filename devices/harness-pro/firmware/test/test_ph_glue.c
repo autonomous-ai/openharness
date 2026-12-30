@@ -191,16 +191,11 @@ static void the_apps_slide(void)
     CHECK(on("off"));
 }
 
-// How far in the key of an agent is, as it is drawn; -1: it is not on the glass.
+// How far down the key of an agent is, as it is drawn; -1: it is not on the glass.
 static int depth(const char *id)
 {
     const pod_hit_t *h = hit(POD_A_FOLLOW, id);
-    pod_key_t k;
-    for (int i = 0; h && i < S.count; i++) {
-        const int x = S.runs[i].x + S.runs[i].w / 2, y = S.runs[i].y + S.runs[i].pro_height / 2;
-        if (x >= h->x && x < h->x + h->w && y >= h->y && y < h->y + h->h && pod_key_of(&S.runs[i], &k)) return k.in;
-    }
-    return -1;
+    return h ? (int)pod_key_read(&S, h->x, h->y).depth : -1;
 }
 static bool moves(bool down, int x, int y)   // whether the app is to draw at once
 {
@@ -212,53 +207,56 @@ static bool moves(bool down, int x, int y)   // whether the app is to draw at on
     return changed;
 }
 
-// The key under a finger goes in as it comes down, and that is drawn at once. A finger that goes on, to stroke or to swipe, lets it up again; so does one that is lost.
-static void a_key_goes_in_under_the_finger(void)
+// The key under a finger goes down as that lands, and is drawn so at once. A press takes its time, then it comes up in two pictures; so it does as the finger goes on, to stroke or to swipe,
+// or is lost.
+static void a_key_goes_down_under_the_finger(void)
 {
     enum { TAP, SIDEWAYS, STROKE, LOST, HELD, WAYS };
     for (int way = 0; way < WAYS; way++) {
         live(20, 1);
         const pod_hit_t *h = hit(POD_A_FOLLOW, "a04");
         const int x = h->x + 100, y = h->y + 100;
-        CHECK(depth("a04") == 0);
-        CHECK(moves(true, x, y) && depth("a04") == POD_KEY_DEEP && depth("a03") == 0);
+        CHECK(depth("a04") == POD_KEY_UP);
+        CHECK(moves(true, x, y) && depth("a04") == POD_KEY_DOWN && depth("a03") == POD_KEY_UP);
         CHECK(!moves(true, x + POD_TAP_SLOP - 4, y) && !moves(true, x, y));   // a finger is never quite still
-        if (way == TAP) {   // let go it comes up, whatever the press begins
-            CHECK(moves(false, x, y) && C->recording && depth("a04") > 0);
-            now += 100;
-            render();
-            CHECK(depth("a04") == 0 && C->recording);
+        bool rises = false;
+        if (way == TAP) {
+            CHECK(moves(false, x, y) && C->recording);   // whatever the press begins
+            rises = true;
         }
         if (way == SIDEWAYS) {
-            CHECK(moves(true, x - 40, y) && depth("a04") < POD_KEY_DEEP && pod_ui_wake_ms(&U, now) <= 33);
-            now += 100;
-            render();
-            CHECK(depth("a04") == 0 && !C->recording);
-            (void)moves(true, x, y);
-            CHECK(depth("a04") == 0);   // nor does it go in again as the finger comes back
+            CHECK(moves(true, x - 40, y) && !C->recording);
+            rises = true;
         }
         if (way == STROKE) CHECK(moves(true, x, y - 60) && depth("a04") == -1 && U.nav.live_y == 60);
         if (way == LOST) {
             pod_ui_touch_cancel(&U);
             CHECK(pod_ui_take_changed(&U));
-            now += 100;
             render();
-            render();
-            CHECK(depth("a04") < POD_KEY_DEEP);
-            now += 100;
-            render();
-            CHECK(depth("a04") == 0);
+            rises = true;
         }
         if (way == HELD) {
             now += 600;
             CHECK(moves(false, x, y) && on("agent"));
             (void)drag(200, 360, 500, 360);
-            CHECK(on("live") && depth("a04") == 0);
+            CHECK(on("live") && depth("a04") == POD_KEY_UP);
         }
+        if (!rises) continue;
+        CHECK(depth("a04") == POD_KEY_DOWN && pod_ui_wake_ms(&U, now) <= 33);
+        int half = 0, pictures = 0;
+        while (depth("a04") != POD_KEY_UP) {   // the glass draws as the glue asks it to
+            now += pod_ui_wake_ms(&U, now);
+            render();
+            half += depth("a04") == POD_KEY_HALF;
+            CHECK(++pictures < 10);
+        }
+        CHECK(half >= 1);
+        if (way == SIDEWAYS) (void)moves(true, x, y);
+        CHECK(depth("a04") == POD_KEY_UP);   // nor does it go down again as the finger comes back
     }
     live(20, 1);   // on the line above them no key is pressed
     CHECK(!moves(true, 100, 30));
-    for (int i = 0; i < 9; i++) CHECK(depth(IDS[i]) == 0);
+    for (int i = 0; i < 9; i++) CHECK(depth(IDS[i]) == POD_KEY_UP);
 }
 
 // Whoever asks comes first, but not under a finger, while a note records, or before its "Sent" is over: a tile a person
@@ -537,12 +535,12 @@ static void full_roster_names_only_the_list_in_progress(void) {
 
 int main(void)
 {
-    while (pod_key_work()) {}
+    pod_key_unpack();
     the_grid_stops_on_a_row();
     an_app_filters_the_grid();
     a_chosen_app_waits_for_its_agents();
     the_apps_slide();
-    a_key_goes_in_under_the_finger();
+    a_key_goes_down_under_the_finger();
     tiles_hold_still_under_a_finger();
     a_closer_look_and_out();
     a_note_and_its_stroke();
