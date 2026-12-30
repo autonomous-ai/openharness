@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-enum { LIVE_ART_BYTES = 2942756, LIVE_ART_PACKED = 445595, LIVE_FIGURES = 4, LIVE_STEPS = 84 };
+enum { LIVE_ART_BYTES = 3191588, LIVE_ART_PACKED = 462727, LIVE_FIGURES = 16, LIVE_STEPS = 96 };
 extern const uint8_t live_art[LIVE_ART_PACKED];   // DEFLATE: live_art_t, whole
 enum { LIVE_TILE_W = 222, LIVE_TILE_H = 200 };
 typedef uint16_t live_tile_t[LIVE_TILE_W * LIVE_TILE_H];   // a key without its outermost 5 points
@@ -13,12 +13,12 @@ typedef struct {
     live_tile_t lit_half, lit_down; // green, its lamp full
     live_tile_t out, lit;           // green, at rest: its lamp out, and full
     // The figures, 0xAABBGGRR: the light that comes through the glass, and how much of the lamp behind it it hides. The lowest bit of that: a dark edge, which hides half of it.
-    uint32_t points[343289];
+    uint32_t points[405497];
 } live_art_t;
 _Static_assert(sizeof(live_art_t) == LIVE_ART_BYTES, "live_art_t");
 
 typedef struct { int8_t x, y; uint8_t w, h; uint32_t at; } live_picture_t;   // its corner from the middle of the key's face
-extern const live_picture_t live_picture[38];
+extern const live_picture_t live_picture[50];
 typedef struct { const char *engine; uint8_t rests, works, steps; uint16_t step_ms; bool nods; uint16_t loop; } live_figure_t;   // rests, works: its first pictures
 extern const live_figure_t live_figure[LIVE_FIGURES];
 extern const uint8_t live_loop[LIVE_STEPS];   // of a figure at work, from .loop on: which of its pictures a step shows

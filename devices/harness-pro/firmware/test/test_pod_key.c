@@ -115,7 +115,7 @@ static void a_figure_in_black_glass(void)
         for (int t = 0; t < 40; t++) {
             key_with(ENGINES[e], works, false, 0, 255, 1000 + 70u * (unsigned)t, t ? two : one);
             const pod_key_t k = pod_key_read(&S, X, Y);
-            CHECK(k.figure && !strcmp(k.figure, e < 4 ? ENGINES[e] : "") && k.works == works && k.much == 255 && S.count == (e == 5 ? 6 : 4));
+            CHECK(k.figure && !strcmp(k.figure, e < 5 ? ENGINES[e] : "") && k.works == works && k.much == 255 && S.count == 4);
             if (t) moved += memcmp(one, two, sizeof one) != 0;
         }
         CHECK(works ? moved > 10 : !moved);
@@ -125,12 +125,26 @@ static void a_figure_in_black_glass(void)
             if (is == was) continue;
             CHECK(inside(x, y));
             if (e < 4) CHECK(is >> 11 >= was >> 11 && (is >> 5 & 63) >= (was >> 5 & 63) && (is & 31) >= (was & 31));
-            if (far(is, was) < 60) continue;
+            if (far(is, was) < (e < 4 ? 60 : 8)) continue;   // the square of a mark is dark itself
             top = y < top ? y : top; foot = y > foot ? y : foot; left = x < left ? x : left; right = x > right ? x : right;
         }
         CHECK(foot >= CY + 1 && foot <= CY + 15 && top >= CY - 78 && top <= CY - 45 && left >= CX - 88 && right <= CX + 88);
         if (e < 4 && !works) CHECK(foot >= CY + 9 && foot <= CY + 12 && abs(left + right - 2 * CX) <= 8);
+        if (e >= 4 && !works) CHECK(top == CY - 62 && foot == CY + 9 && left == CX - 36 && right == CX + 35);   // one square for all of them
     }
+}
+
+// Every engine whose logo the image has stands on its key with a picture of its own, and only the others have the one of nobody.
+static void every_engine_has_its_own(void)
+{
+    static uint16_t nobody[G * G];
+    key_with("nobody-knows-it", false, false, 0, 255, 0, nobody);
+    for (unsigned i = 0; i < pod_mark_count; i++) {
+        key_with(pod_marks[i].engine, false, false, 0, 255, 0, one);
+        CHECK(!strcmp(pod_key_read(&S, X, Y).figure, pod_marks[i].engine) && memcmp(one, nobody, sizeof one));
+    }
+    key_with(NULL, false, false, 0, 255, 0, one);
+    CHECK(!memcmp(one, nobody, sizeof one));
 }
 
 // Under green glass it stands before the lamp: what it hides is the same whether that is dim or full. The eyes of Muse were holes in its sprite, and shone green (jony, 2026-12-30).
@@ -234,6 +248,7 @@ int main(void)
     a_key_keeps_to_its_place();
     a_lamp_and_its_steps();
     a_figure_in_black_glass();
+    every_engine_has_its_own();
     a_figure_before_the_lamp();
     a_part_of_a_figure();
     a_ring_is_added();

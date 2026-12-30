@@ -161,6 +161,7 @@ class Day:
         self.rule(not s["mic"] or not s["note"] or s["page"] in ("live", "agent"), "a note is open where nobody sees its tile")
         if s["page"] == "live":
             self.look_at_keys(s)
+            self.rule(self.finger or self.shown - self.touched < 1100 or not s["shade"], f"the grid stands between two rows, and nobody holds it: {s['shade']}")
         self.rule(s["talk"] or s["light"] == "rests" and not s["lit"], f"no talk is on, and the light {s['light']}, lit {s['lit']}")
         since = self.t - self.mode_tap[1] if self.mode_tap else 9999
         if s["page"] == "decisions" and self.chief and self.mode_said != "?" and not 2900 < since < 4200:   # where nothing moves the Pro looks once a second
@@ -282,10 +283,12 @@ class Day:
 
     def tell_news(self, ids):   # the green tiles, whole. While they are on Live nothing moves for it
         tiles = lambda s: [h["id"] for h in s["hits"] if h["action"] == "follow"] if s["page"] == "live" and not s["dark"] else None
+        self.cmd()   # up to now: it may have come to rest since it was last looked at
         was = tiles(self.screen())
         self.fresh = ids = [k for k in ids if not self.talk or k != self.line][:9]   # the one they are on is not among them, from the press to its over
         self.rx({"t": "chief.news", "ids": ids})
-        self.rule(was is None or self.t - self.came < 3100 or tiles(self.screen()) == was, "the tiles moved while they are on Live")
+        glides = self.finger or self.t - self.touched < 1100   # by their own stroke
+        self.rule(was is None or glides or self.t - self.came < 3100 or tiles(self.screen()) == was, "the tiles moved while they are on Live")
 
     def takes_out(self, k):   # they hear it now
         if self.session and self.chief:
@@ -755,6 +758,25 @@ class Day:
         self.swiped = self.t
         self.touch([1, x0, y, 0], [1, (x0 + x1) // 2, y, 80], [0, x1, y, 160])
 
+    def stroke(self):   # along the grid, or the names above it: slowly or quickly, let go as it moves or after a rest; and now and then a finger catches it
+        names, ms, far, rests = R.random() < .3, R.choice((60, 100, 180, 400)), R.randint(40, 420) * R.choice((-1, 1)), R.choice((0, 0, 90))
+        def at(k): return (360 + far // 2 - far * k // 5, 40) if names else (360, 392 + far // 2 - far * k // 5)
+        self.touch(*[[1, *at(k), ms * k // 5] for k in range(6)], *([[1, *at(5), ms + rests]] if rests else []), [0, *at(5), ms + rests + 15])
+        self.count("strokes along the names" if names else "strokes")
+        if not names and R.random() < .6:
+            self.at(R.choice((30, 90, 200, 400)), self.catch)
+
+    def catch(self):   # it stands still under the finger, which means none of the keys
+        s = self.screen()
+        if self.held or s["dark"] or s["page"] != "live" or s["shade"] < 255 or s["talk"] or s["note"]:
+            return
+        since = self.t
+        self.count("caught")
+        self.touch([1, 130, 400, 0], [0, 130, 400, R.choice((40, 120, 700))])
+        meant = [m["pro"] for m in self.log if "pro" in m and m["at"] >= since and m["pro"]["t"] in ("voice.begin", "agent.open") and m["pro"].get("agentId") != "@chief" or
+                 "pro" in m and m["at"] >= since and m["pro"]["t"] == "voice.begin" and m["pro"].get("to")]
+        self.rule(not meant, f"a finger that caught the grid pressed a key: {meant}")
+
     def person(self):
         if not self.held:
             s, what = self.screen(), R.random()
@@ -795,8 +817,7 @@ class Day:
             elif what < .62 and hits:
                 self.tap(R.choice(hits), R.choice((80, 80, 80, 650)))
             elif what < .72:
-                y = R.randint(200, 600)
-                self.touch([1, 360, y, 0], [1, 362, (y + 300) // 2, 90], [0, 362, 300, 200])
+                self.stroke()
             elif what < .76:
                 self.swipe(620, 200, 40)
             elif what < .86:

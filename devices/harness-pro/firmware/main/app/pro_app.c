@@ -515,8 +515,7 @@ void pro_app_chief_keys(const char *const ids[], int n)
     }
     // Follow new prompts at the top, without moving a target under a finger or a voice note.
     const struct pod_chief *c = &s_pod.model.chief;
-    if (changed && s_pod.nav.screen == POD_LIVE && (!c->lines || settles()) && !s_pod.down && !to_agent() && !on_line() && !c->sent_until &&
-        !(s_pod.nav.app[0] ? s_pod.nav.app_y : s_pod.nav.live_y)) {
+    if (changed && s_pod.nav.screen == POD_LIVE && (!c->lines || settles()) && !s_pod.down && !to_agent() && !on_line() && !c->sent_until && pod_ui_at_top(&s_pod)) {
         pod_live_arrange(&s_pod.model);
         change();
     }
@@ -1795,9 +1794,7 @@ void pro_app_tick(void)
     if (to_chief() && voice_waiting && !begin_pending()) pod_ui_said(&s_pod, now);
     if (chief->sent_until && (int32_t)(now - chief->sent_until) >= 0) {
         chief->sent_until = 0;
-        if (s_pod.nav.screen == POD_LIVE && !s_pod.down && !to_agent() &&
-            !(s_pod.nav.app[0] ? s_pod.nav.app_y : s_pod.nav.live_y))
-            pod_live_arrange(&s_pod.model);
+        if (s_pod.nav.screen == POD_LIVE && !s_pod.down && !to_agent() && pod_ui_at_top(&s_pod)) pod_live_arrange(&s_pod.model);
         change();
     }
     if (s_news_by && (int32_t)(now - s_news_by) >= 0) {

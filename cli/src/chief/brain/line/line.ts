@@ -86,7 +86,7 @@ export interface Line {
   /** They are on LIVE and at it. */
   isBusy(): boolean
   /** They heard [message] of [agent]'s here, or at another computer of theirs. */
-  hasHeard(agent: string, message: Pick<ChiefMessage, 'at' | 'text'>): boolean
+  hasHeard(agent: string, message: Pick<ChiefMessage, 'at' | 'text'> & { n?: number }): boolean
   /** Another computer's lines are in the files. */
   shared(): void
   /** What agents have for them may be another. */
@@ -160,7 +160,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     if (!next) return
     making++
     const item = next
-    void version(item.agent, item, true).then((text) => { if (!text) { news.heard(item.agent, { at: item.at }); soon() } }, () => {}).finally(() => { making--; make() })
+    void version(item.agent, item, true).then((text) => { if (!text) { news.heard(item.agent, { at: item.at, ...(item.of === 'message' && { n: item.n }) }); soon() } }, () => {}).finally(() => { making--; make() })
     make()
   }
   /** Their last word to it was a moment ago. */
@@ -206,7 +206,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   const waitsSaid = new Map<string, number>()
   const knowsWait = ({ to, said }: Clip): void => { if (WAITS.includes(said)) waitsSaid.set(to, now()) }
   const wasHeard = ({ to, said, item, told }: Clip): void => {
-    if (item) news.heard(to, { at: item.at, of: item.of })
+    if (item) news.heard(to, { at: item.at, of: item.of, ...(item.of === 'message' && { n: item.n }) })
     keep({ heard: '', said, to, ...(item && item.of !== 'own' && { upTo: item.at, words: sawOf(item).text }), ...(told.length && { told }) })
   }
   /** [to] says it, where the Pro takes it. [item]: what of its they have heard with that. */

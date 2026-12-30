@@ -194,11 +194,11 @@ static void key(pod_out_frame_t *f, const pod_model_t *m, const pod_agent_t *a, 
 // All, and the apps that have agents. It runs on to the edge of the glass, which cuts it: that there are more needs no dots.
 static void line(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m)
 {
-    enum { LEFT = 30, APART = 38, ROOM = APART / 2 };
+    enum { START = 30, APART = 38, ROOM = APART / 2 };
     uint8_t rows[POD_APPS_MAX];
     const int n = pod_line(m, rows);
     const char *id[POD_APPS_MAX + 1] = {""}, *name[POD_APPS_MAX + 1] = {"All"};
-    int wide[POD_APPS_MAX + 1], total = LEFT;
+    int wide[POD_APPS_MAX + 1], total = START;
     for (int i = 1; i <= n; i++) {
         const pod_app_t *a = &m->apps[rows[i - 1]];
         id[i] = a->id;
@@ -206,7 +206,7 @@ static void line(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m)
     }
     for (int i = 0; i <= n; i++) total += APART + (wide[i] = ht_pro_width(&ph_sb_25, name[i]));
     f->apps_max = total > POD_W ? total - POD_W : 0;
-    int x = LEFT - (nav->apps_x > f->apps_max ? f->apps_max : nav->apps_x);
+    int x = START - (nav->apps_x > f->apps_max ? f->apps_max : nav->apps_x) - nav->apps_away;
     for (int i = 0; i <= n; x += wide[i++] + APART) {
         const int left = x - ROOM, right = x + wide[i] + ROOM;
         if (right <= 0 || left >= POD_W) continue;
@@ -216,20 +216,31 @@ static void line(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m)
     }
 }
 
-// A green key outside the glass: a short green bar at the edge that they stroke it in from.
-enum { BOTTOM = POD_LIVE_TOP + POD_LIVE_COLS * POD_LIVE_STEP };   // of the keys
-static void further(ht_scene_t *s, const pod_model_t *m, const pod_agent_t *const *list, int n, int first, int end)
+enum { LEFT = 12, BOTTOM = POD_LIVE_TOP + POD_LIVE_COLS * POD_LIVE_STEP };   // of the keys
+
+// A green key that is out of sight lies under the plate: its light comes out under the edge that they stroke it in from, in its column, and calls as it does. The more is to be seen of
+// the key itself, the less of that.
+static void further(pod_out_frame_t *f, const pod_model_t *m, const pod_agent_t *const *list, int n, int scroll, uint32_t now)
 {
-    enum { W = 96, H = 5 };
-    bool up = false, down = false;
-    for (int i = 0; i < n; i++)
-        if ((i < first || i >= end) && pod_is_green(m, list[i])) *(i < first ? &up : &down) = true;
-    if (up) ht_pro_rect_aa(s, (POD_W - W) / 2, POD_LIVE_TOP - 8, W, H, 2, C(PH_NEWS));
-    if (down) ht_pro_rect_aa(s, (POD_W - W) / 2, BOTTOM + 3, W, H, 2, C(PH_NEWS));
+    enum { SEEN = 60, DIM = 41 };   // DIM: a lamp's least, of 255
+    int light[2][POD_LIVE_COLS] = {{0}};
+    for (int i = 0; i < n; i++) {
+        if (!pod_is_green(m, list[i])) continue;
+        const int above = (i / POD_LIVE_COLS + 1) * POD_LIVE_STEP - scroll, below = scroll + BOTTOM - POD_LIVE_TOP - i / POD_LIVE_COLS * POD_LIVE_STEP;   // what is to be seen of it
+        const int seen = above < below ? above : below, much = seen <= 0 ? 255 : seen < SEEN ? 255 - 255 * seen / SEEN : 0;
+        int *at = &light[above < below][i % POD_LIVE_COLS];
+        if (much > *at) *at = much;
+    }
+    const int calls = DIM + (255 - DIM) * (int)lamp(now) / (POD_KEY_LAMPS - 1);
+    for (int top = 0; top < 2; top++) for (int c = 0; c < POD_LIVE_COLS; c++) {
+        pod_key_glow(f->scene, LEFT + POD_KEY_W * c, top ? POD_LIVE_TOP : BOTTOM, top, (unsigned)(light[top][c] * calls / 255));
+        f->blinks |= light[top][c] != 0;
+    }
 }
 
-// The plate. Under a stroke its keys move, and the plate around them does not: it is a breath lighter at its top, so each row shows the keys of the plate that are the nearest to it.
-static void plate(ht_scene_t *s, int moved)
+// The plate. Under a stroke its keys move, and the plate around them does not: it is a breath lighter at its top, so each row shows the keys of the plate that are the nearest to it. Past
+// the first and the last row there is the bare plate.
+static void plate(ht_scene_t *s, int moved, bool past)
 {
     if (!moved) {
         pod_key_plate(s, 0, POD_W, 0);
@@ -238,16 +249,16 @@ static void plate(ht_scene_t *s, int moved)
     const int by = moved * 2 < POD_LIVE_STEP ? moved : moved - POD_LIVE_STEP;
     if (by > 0) {
         pod_key_plate(s, POD_LIVE_TOP, BOTTOM - POD_LIVE_TOP - by, POD_LIVE_TOP + by);
-        pod_key_plate(s, BOTTOM - by, by, BOTTOM - POD_LIVE_STEP);
+        pod_key_plate(s, BOTTOM - by, by, past ? POD_LIVE_TOP - by : BOTTOM - POD_LIVE_STEP);
     } else {
-        pod_key_plate(s, POD_LIVE_TOP, -by, POD_LIVE_TOP + POD_LIVE_STEP + by);
+        pod_key_plate(s, POD_LIVE_TOP, -by, past ? POD_LIVE_TOP + by : POD_LIVE_TOP + POD_LIVE_STEP + by);
         pod_key_plate(s, POD_LIVE_TOP - by, BOTTOM - POD_LIVE_TOP + by, POD_LIVE_TOP);
     }
 }
 
 void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uint32_t now)
 {
-    enum { LEFT = 12 };
+    enum { UNDER = 24 };        // a key that has gone so far under the plate's edge has the whole of its shadow
     if (!pod_key_ready()) {   // the first moment after a start
         f->moves = true;
         return;
@@ -255,23 +266,27 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
     ht_scene_t *s = f->scene;
     const pod_agent_t *list[POD_AGENTS_MAX];
     const int n = pod_members(nav, m, list), offset = nav->app[0] ? nav->app_y : nav->live_y, limit = pod_live_max(n);
-    const int scroll = offset > limit ? limit : offset, moved = scroll % POD_LIVE_STEP, first = scroll / POD_LIVE_STEP * POD_LIVE_COLS;
-    const int last = first + POD_LIVE_COLS * (POD_LIVE_COLS + (moved ? 1 : 0)), end = last < n ? last : n;
+    const int rests = offset > limit ? limit : offset, scroll = rests + nav->away;   // it may be past an end, by a little
+    const int row = (scroll + POD_LIVE_STEP) / POD_LIVE_STEP - 1, moved = scroll - row * POD_LIVE_STEP, first = row < 0 ? 0 : row * POD_LIVE_COLS;
+    const int last = (row + POD_LIVE_COLS + (moved ? 1 : 0)) * POD_LIVE_COLS, end = last < n ? last : n;
     for (size_t k = 0; k < sizeof f->keys / sizeof f->keys[0]; k++) {
         bool there = false;
         for (int i = first; i < end; i++) there |= !strcmp(f->keys[k].id, list[i]->id);
         if (!there) f->keys[k].id[0] = 0;
     }
-    plate(s, moved);
+    plate(s, moved, scroll < 0 || scroll > limit);
+    const bool there = rests % POD_LIVE_STEP == 0 && nav->away <= POD_NEARLY && nav->away >= -POD_NEARLY;
     for (int i = first; i < end; i++) {
-        const int x = LEFT + POD_KEY_W * ((i - first) % POD_LIVE_COLS), y = POD_LIVE_TOP - moved + POD_LIVE_STEP * ((i - first) / POD_LIVE_COLS);
+        const int x = LEFT + POD_KEY_W * (i % POD_LIVE_COLS), y = POD_LIVE_TOP - scroll + POD_LIVE_STEP * (i / POD_LIVE_COLS), at = y + nav->away;
         key(f, m, list[i], x, y, now);
-        if (!moved) pod_hit_add_id(f, x, y, POD_KEY_W, POD_LIVE_STEP, POD_A_FOLLOW, (int)(list[i] - m->agents), list[i]->id);   // all of its place is the finger's
+        if (there && at >= POD_LIVE_TOP && at < BOTTOM) pod_hit_add_id(f, x, at, POD_KEY_W, POD_LIVE_STEP, POD_A_FOLLOW, (int)(list[i] - m->agents), list[i]->id);   // all of its place is the finger's
     }
+    const int under = moved * 2 < POD_LIVE_STEP ? moved : POD_LIVE_STEP - moved;
+    for (int top = 0; top < 2; top++) pod_key_shade(s, top ? POD_LIVE_TOP : BOTTOM, top, under < UNDER ? (unsigned)(255 * under / UNDER) : 255);
     if (moved) {   // they go under the edges of the plate
         pod_key_plate(s, 0, POD_LIVE_TOP, 0);
         pod_key_plate(s, BOTTOM, POD_W - BOTTOM, BOTTOM);
     }
     if (pod_home_keys(m)) line(f, nav, m);
-    further(s, m, list, n, first, last);
+    further(f, m, list, n, scroll, now);
 }

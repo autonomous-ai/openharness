@@ -579,6 +579,26 @@ describe('its answer', () => {
     expect(await hear(site)).toBe('The harbor is drawn, on the left.')
     expect(green()).toEqual([])
   })
+  // All three lines had the very same millisecond, and "heard up to then" was the answer as well: never said, and its key black (chiefLive.e2e.ts, 2026-12-30). There are
+  // engines that write their times in seconds.
+  it('of the same moment as what they have just heard of it comes behind that, on the line and with a press', async () => {
+    const both = (): void => {
+      const { last: n } = reader.agent(site.id)!, at = new Date().toISOString()
+      reader.change(site, { state: 'working', last: n + 2, at }, ['The map is open now.', 'The pier is on the left.'].map((text, i) => ({ n: n + 1 + i, at, from: 'agent' as const, text })))
+    }
+    await press(site)
+    await tells(site, 'Where is the pier?')
+    has(site, 'Where is the pier?')
+    both()
+    await pass()
+    expect(last()!.text).toBe('The map is open now.')
+    await hears()
+    reader.change(site, { state: 'idle' })
+    await pass()
+    expect(last()!.text).toBe('The pier is on the left.')
+    await heard()
+    expect(green()).toEqual([])
+  })
   it('to what they typed is none of LIVE', async () => {
     reader.write(site, 'person', 'Paint the door.', { state: 'working' })
     await press(site)
