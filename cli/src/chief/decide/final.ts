@@ -19,12 +19,20 @@ const FORMS = words(
   // The two that the model has for small.
   'squash(?:ing|ed)?', 'tag (?:it|the|a) ?\\S*', 'đẩy (?:\\S+ ){0,3}lên',
 )
+/** One thing in the place of another, which is gone then: "put mine in their place", "write over the old one", "chép đè lên". Not "in its place", where a thing belongs,
+ *  nor "write it over", which is once more. */
+const IN_ITS_STEAD = words(
+  'in (?:their|his|her) place', 'tak(?:e|es|ing) (?:its|their) place', '(?:writ(?:e|es|ing|ten)|wrote) over', 'over the (?:only|last|old|original|existing) (?:one|ones|copy|copies|version|file|files)',
+  '(?:chép|ghi|lưu|viết|copy|save) đè', 'đè lên',
+)
+/** How many are printed, or get something: "In 5.000 bản?", "Print 200?", "Out to 40 customers?". */
+const NUMBER = '(?:\\d[\\d.,]*|(?:two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|a) ?(?:hundred|thousand)?|hundreds|thousands)', AMOUNT = new RegExp(`(?<![\\p{L}\\p{N}])(?:print(?:s|ing|ed)?(?: \\S+){0,2} \\d[\\d.,]*|${NUMBER} (?:copies|prints|printouts)|in \\d[\\d.,]* ?(?:bản|tờ|cuốn|quyển|tấm|cái)|${NUMBER} (?:people|customers|clients|users|guests|subscribers|addresses|người|khách|địa chỉ))(?![\\p{L}\\p{N}])`, 'iu')
 /** A sum of money, which is gone with the marks. */
 const SUM = /[$€£¥₫]\s?\d|\d\s?(?:[$€£¥₫]|(?:k|usd|eur|vnd|đ)\b)/iu
 
 const isFinal = (text: string): boolean => {
   const said = plain(text)
-  return (said.match(FINAL) ?? []).some((word) => word !== 'order') || SUM.test(text) || FORMS.test(said)
+  return (said.match(FINAL) ?? []).some((word) => word !== 'order') || SUM.test(text) || AMOUNT.test(text) || FORMS.test(said) || IN_ITS_STEAD.test(said)
 }
 /** It deletes, costs, goes out or lets in, and says so: "you decide" is said back then, though they leave it to Chief. */
 export const isGrave = ({ kind, question, options }: Pick<Decision, 'kind' | 'question' | 'options'>): boolean => FINAL_KINDS.includes(kind) || [question, ...options].some((text) => (plain(text).match(FINAL) ?? []).length > 0)

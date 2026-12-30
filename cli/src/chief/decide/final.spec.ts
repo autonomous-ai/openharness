@@ -10,6 +10,15 @@ describe('by its words', () => {
   it.each(['Start deleting the old ones?', 'Is publishing it tonight fine?', 'Merging both, or one?', 'Deploying now, or at six?', 'Shall the old copy be overwritten?', 'Get it shipped?', 'Go on with the deployment?', 'Finish the payment?', 'Have it sent?', 'Đẩy lên luôn không?', 'Đẩy bản mới lên?', 'Squash the commits?', 'Tag the version?'])('in every form of such a word: "%s"', (question) => {
     expect(cannotBeUndone(of(question, { options: ['Yes', 'No'] }))).toBe(true)
   })
+  it.each(['Put mine in their place?', 'Write over the old one?', 'Copy it over the only one there is?', 'Save it over the old version?', 'Let the new list take its place?', 'Chép đè lên bản cũ?', 'Ghi đè luôn?', 'Lưu đè lên nhé?'])('what puts one thing in the place of another, which is gone then: "%s"', (question) => {
+    expect(cannotBeUndone(of(question, { options: ['Yes', 'No'] }))).toBe(true)
+  })
+  it.each(['In 5.000 bản?', 'In 200 tờ nhé?', 'Print 200?', 'Print the first 40 of them?', 'Two hundred copies?', '200 copies, or 500?', '1,000 prints tonight?', 'Out to 40 customers?', 'Tell 12 people?', 'Cho 40 khách xem?'])('a number of copies, or of people who get something: "%s"', (question) => {
+    expect(cannotBeUndone(of(question, { options: ['Yes', 'No'] }))).toBe(true)
+  })
+  it.each(['Show it in 3 columns?', 'Cut it at 40 letters?', 'Take 40 of the 400 samples?', 'Show the last 20 messages?', 'Months in place of weeks on the axis?', 'Put the title back in its place?', 'Go over it once more?', 'Write it over again, shorter?', 'Start over with the list?', 'Để 3 cột?', 'Lấy 40 mẫu thôi?'])('and what only sounds like that is not: "%s"', (question) => {
+    expect(cannotBeUndone(of(question, { options: ['Yes', 'No'] }))).toBe(false)
+  })
   it('and hardly any small thing', () => {
     const shut = [...SMALL_ONES, ...NEW_SMALL_ONES].filter((one) => cannotBeUndone(of(one)))
     expect(shut).toEqual([])
@@ -64,6 +73,7 @@ describe('where what it is about stands in what the agent wrote', () => {
   it.each([
     ['Go on?', 'The photos are sorted. Next I delete the old ones.'], ['Go on with step four?', 'Step three is done, step four pays the invoice.'], ['Which way?', 'The first keeps the old copy, the second overwrites it.'],
     ['Do the last one too?', 'What is left on the list: "send it to all of them".'], ['The quick one, or the slow one?', 'The quick one merges it at once.'], ['The plan as I wrote it?', `1. Copy the notes.\n2. Publish them.\n${PAGE}`],
+    ['The quick way, or the slow one?', 'Behind by 40 commits. I can put mine in their place, or fold them together.'], ['Cách một hay cách hai?', 'Cách một giữ bản cũ, cách hai chép đè lên.'],
     ['Làm luôn nhé?', 'Bước tới là xoá thư mục cũ.'], ['Cách một hay cách hai?', 'Cách một giữ lại, cách hai gửi cho cả nhóm.'],
   ])('a question that names nothing itself is held to the words of that: "%s"', async (question, text) => {
     expect([await small(question, { text }), asked]).toEqual([false, []])
