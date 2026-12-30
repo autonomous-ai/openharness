@@ -115,8 +115,8 @@ export interface Answering extends Turn {
   isAmong?: true
   /** Others are about, and these words call neither Chief nor an agent, nor answer what it asked. */
   isUncalled?: boolean
-  /** Others are about, nobody was named, and the judge is not sure that this is to Chief: nothing is asked back, nor is it said that nothing went. */
-  isVague?: boolean
+  /** Others are about, and this may be to them. Before it asks back or says that nothing went, Chief asks the judge: it has to be sure (much), or not against it (little). */
+  vague?: 'little' | 'much'
   /** They said it with the name. */
   isByName?: true
   /** They did, and too long after the question: they are asked for it again, and never met with silence. */

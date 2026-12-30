@@ -111,6 +111,9 @@ export function openRoom(now: () => number): Room {
   }
 }
 
+/** From this much of the judge's odds on, words where others are about are the person's to Chief. */
+export const SURELY = 2
+
 /** They are heard as loud as this many dB under what they mostly are, where the room's voices and theirs meet. */
 const FURTHER = 4
 /** How loud they mostly are is the louder part of what was learned: what of somebody else's got in there is lower. */

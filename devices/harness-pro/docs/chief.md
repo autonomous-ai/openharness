@@ -898,7 +898,8 @@ Chief to devices:
   who calls it or names an agent, and to an answer to what it has just asked. Any other words have to be surely theirs (`SURELY` in
   `brain/talk.ts`), and with no verdict in time they are met with silence: 50 times a day Chief had spoken because of a colleague. Said again they
   are theirs where the judge was half sure, and with a name they always are. Where it is not sure of an answer, Chief does what that answer says or
-  nothing: it asks nothing back, and says nothing of what it did not send (`isVague`). What a yes needs there is rule 20. Alone in the room nothing of this holds.
+  nothing: before it asks back, or says what it did not send, the judge is asked (`vague` in `brain/talk/talking.ts`), also where
+  an agent's name stands in it, as that may be a word: "Yeah, a little pepper." What a yes needs there is rule 20. Alone in the room nothing of this holds.
   That it is such a room outlasts a weekend and a restart: the end of a talk says so in this computer's `talk.jsonl` (`many`), with no word
   of theirs. `brain/testing/roomDay.ts` plays such days with the real model, and counts.
 - **Somebody else called by name** right after Chief's question, "I deleted it, Mum, the photo's gone" (`callsSomebody` in `brain/room.ts`): the

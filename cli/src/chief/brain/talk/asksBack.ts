@@ -205,10 +205,10 @@ export function openAsksBack(talk: Talking): AsksBack {
     })()
   }
 
-  /** The question whose cue was said, as it was put to them then: asked anew it has its cue again. */
+  /** The question whose cue was said, as it was put to them then: asked anew, in whatever words, it has its cue again. */
   let cued: { id: string; at: number } | undefined
   /** They were asked for the name to this already: whoever says yes again without it hears nothing more, however late. */
-  const isAskedForIt = (turn: Answering): boolean => turn.needsName === true && !turn.isNamedLate && (turn.stands.byName !== undefined || (turn.stands.offer === undefined && cued !== undefined && turn.asked?.id === cued.id && talk.table?.at === cued.at))
+  const isAskedForIt = (turn: Answering): boolean => turn.needsName === true && !turn.isNamedLate && (turn.stands.byName !== undefined || (!turn.before.endsWith('?') && cued !== undefined && turn.asked?.id === cued.id && talk.table?.at === cued.at))
   const waitsForName = (turn: Answering): Promise<void> => {
     turn.spoken = true
     turn.code.push('the name was asked for already: it waits, and nothing is said')

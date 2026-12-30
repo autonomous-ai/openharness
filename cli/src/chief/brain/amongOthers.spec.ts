@@ -66,6 +66,11 @@ describe('where others are about', () => {
     const from = devices.clips.length; talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
     expect(await say('Yes.')).toBe(CUE)
   })
+  it('and so it has where Chief says the question again', async () => {
+    await ask(POSTER); await say('Yes.')
+    expect(await say('Can you say that again?')).toContain('Print it?')
+    expect(await say('Yes.')).toBe(CUE)
+  })
   it.each(['Not the dry stuff.', 'So let us go on with the next one.', 'You know what I mean, and then you do it.', 'Then put it up in the kitchen.', 'Cứ lấy đi.'])('"%s", to a question or to none: nothing is said, and nothing goes', async (words) => {
     odds = 0.6; reply = 'Shall I tell Shop to do that?'
     await ask(POSTER)
@@ -94,6 +99,10 @@ describe('where others are about', () => {
   it.each(['Yes, twice.', 'No, in green.'])('"%s" answers what was just asked, with more in it: it does not meet silence', async (words) => {
     odds = 0.6; await ask(POSTER)
     expect([await say(words), sent()]).toEqual([expect.stringMatching(/\S/), []])
+  })
+  it.each(['Right, shop, and the curtains in white.', 'Yeah, a little shop and it is perfect.', 'Yes, see you at three.'])('"%s", with a name in it that is a word there: the judge is asked before anything is asked back', async (words) => {
+    await ask(POSTER); odds = -4; reply = 'Shall I tell Shop to do that?'
+    expect([await say(words), sent()]).toEqual(['', []])
   })
   it.each([['Print it now.', 'Print it now'], ['Wait with it, please.', 'Wait with it']])('"%s", an answer to what was just asked, goes', async (words, goes) => {
     odds = 0.6; await ask(POSTER); await say(words)
