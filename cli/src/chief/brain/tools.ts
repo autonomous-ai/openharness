@@ -328,7 +328,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const turn = talk?.turn(), its = orderOf(input)
         // One call for each of them is one order for all of them: it goes to all at once, and is asked first where that is many.
         const alike = (turn?.calls?.all ?? []).filter(({ name }) => name === 'tell').map((one) => orderOf(asMeant(this, one.input))).filter(({ message }) => plain(message) === plain(its.message))
-        return delivered(talk?.delivery.tell(turn, { ...its, agents: [...new Set([...its.agents, ...alike.flatMap(({ agents }) => agents)])] }))
+        const beside = (turn?.calls?.all ?? []).filter(({ name }) => name === 'tell').flatMap((one) => orderOf(asMeant(this, one.input)).agents)
+        return delivered(talk?.delivery.tell(turn, { ...its, beside, agents: [...new Set([...its.agents, ...alike.flatMap(({ agents }) => agents)])] }))
       },
     },
     {

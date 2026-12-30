@@ -900,6 +900,10 @@ Chief to devices:
   of, else of the one they asked for something in the last hour, themselves or through Chief, else of the one Chief sent something to last. Where two or
   more fit they are asked, "Which one, Docs or Site?", and the name they say then is the answer to that alone: it sends nothing. With a question just
   put to them it is of that, and nothing is asked back.
+- **Whom an order is for is the model's to tell, and a name in their words is the border** (`brain/saidWhom.ts`). Where an agent's own name stands in them, the order goes to
+  no other: it is read back with the one they named. "Tell it to check the lamp" is for "it", though one is called Lamp, as they say so before the name. "Everyone" is only for words that
+  say all of them, without those they leave out ("all but Lamp"). A name that stands there as any other word may, in small letters or at the head of a sentence, is told to the model
+  with what they said. Where they have something for each of two and it tells only one of them, it hears of the other, once, before anything goes.
 - **An order that the model asks back about** ("Which one, web in shop or web in bakery?") is the model's to finish: it has their next words with the order that
   stood before them, and calls `tell` with both. Code reads of those words only whether they ask something of their own (`asksOwn` in `brain/plain.ts`): "How is the
   bakery?", "Tell me about the bakery", "And the bakery?". That is answered, the order goes to nobody, and no "yes" after it sends it.

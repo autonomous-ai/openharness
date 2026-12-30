@@ -335,7 +335,7 @@ describe('an order for many', () => {
     tries = async (options) => {
       const calls: Calls = { all: ['Site', 'Docs'].map(() => ({ name: 'tell', input: {} })), whole: Promise.resolve(), begun: 0 }
       options!.onCalls!(calls)
-      for (const name of ['Site', 'Docs']) { calls.begun++; await delivery.tell(talk.turn(), { agents: [name], message: 'Stop until tomorrow.', words }) }
+      for (const name of ['Site', 'Docs']) { calls.begun++; await delivery.tell(talk.turn(), { agents: [name], message: 'Stop until tomorrow.', words, beside: ['Site', 'Docs'] }) }
     }
     expect(await say(words)).toMatch(/Site and Docs/)
   })

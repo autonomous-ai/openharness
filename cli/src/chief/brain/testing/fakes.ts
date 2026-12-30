@@ -56,7 +56,10 @@ export const obeys = (talk: () => Pick<Talk, 'turn'>, delivery: Pick<Delivery, '
   if (its?.first && (!asked || agents().some(({ id, name }) => id === asked.agent && its.agents.includes(name)))) return await ask(text, options)
   const option = asked && (/^(?:no|nope|không)$/iu.test(its?.first ?? '') ? asked.options[asked.no ?? 1] : /^(?:yes|yeah|có)$/iu.test(its?.first ?? '') ? asked.options[asked.yes ?? 0] : undefined)
   if (its?.first && asked) await delivery.decide(turn, { decision: asked.id, option, words: its.first, clear: true })
-  return its && (await delivery.tell(turn, its)).ok && !turn.left ? { text: '<say></say>', tokens: 1, run: { out: '<say></say>', ms: 1 } } : await ask(text, options)
+  let sent = its && await delivery.tell(turn, its)
+  // It has nothing for the other one that they named: it says so by the same call once more.
+  if (its && sent && !sent.ok && sent.why.includes('call this one again as it was')) sent = await delivery.tell(turn, its)
+  return sent?.ok && !turn.left ? { text: '<say></say>', tokens: 1, run: { out: '<say></say>', ms: 1 } } : await ask(text, options)
 }
 
 /** Talk's model, asked at a pause whether they are through (through.ts): [halves] are half sentences, and all else is whole. */
