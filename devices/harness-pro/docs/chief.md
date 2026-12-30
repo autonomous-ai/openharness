@@ -191,9 +191,18 @@ biggest feature"). `brain/opening.ts`:
   talk with Chief or its closing; what waited then comes at that pause. What Chief typed for them to an agent is no talk with it.
 - While the agent works on, its question stays on the list. A deadline the agent named can bring it up once even then.
   Chief gives fifteen minutes to act. If it first hears of the deadline with less time left, it waits half of what remains.
+  A pause for another item keeps its own end. Chief checks the deadline at the warning time even if the pause had
+  no end time. The warning can come within a minute of the previous talk. Quiet, a lock, absence, a live talk or
+  a missing Pro still prevents speech.
   Deadlines within fifteen minutes of the first go together in one sentence, with the earliest time named. Before speaking,
   Chief checks that the choice still waits and there is time left. It leaves a settled or expired choice alone, even on
   a return. An explicit request to ask again has its own time, provided the deadline has yet to pass.
+- A plan that would break an instruction can need attention even without a question. Chief checks the person's
+  recent messages to that agent, their rules and their decisions for it, including any later permission. Ordinary plans
+  go on the page. For a conflict, Chief names the instruction and the time, or speaks soon if none was named.
+  A bare clock time such as “by 14:30” means its next occurrence. “In 45 minutes” runs from the message.
+  If the agent reports that it already acted against the instruction, Chief tells them once at the first chance,
+  without asking for an answer. A promise or a clock passing is no proof of the act.
 - If a deadline passed while Chief was off or the computer slept, Chief reads what came after it. Only a question the
   agent still needs answered can begin a talk. Chief checks again before asking and says how long it has waited where
   that is known. If the agent says it chose A, Chief says so once. If the outcome is unclear, Chief says that once.
