@@ -46,8 +46,10 @@ export interface FilesDeps {
   anew(key: string, size: number): void
   log(line: string): void
   now(): number
-  /** Swapped in tests: for one that hears nothing, and for Windows' way. */
-  watcher?(options: { readChunkBytes: number; openFile(path: string): Promise<FileHandle> }): Watcher
+  /** Swapped in tests: for one that hears nothing. */
+  watcher?(options: { readChunkBytes: number; followBySize: boolean; openFile(path: string): Promise<FileHandle> }): Watcher
+  /** Whether the follower goes by the files' size, as on Windows. Swapped in tests. */
+  followBySize?: boolean
   every?(ms: number, act: () => void): () => void
 }
 
@@ -90,6 +92,22 @@ async function bytesAt(handle: FileHandle, position: number, length: number): Pr
     read += bytesRead
   }
   return bytes.subarray(0, read)
+}
+
+/** Reads what a growth asks for, each thing once: from [HEAD] before [at] to the end, a block at most, and what the file
+ *  begins with. `check` and then the follower are answered from it, and by the file for all else: so what is told is of the
+ *  file that was looked at. Written anew between the two, it was told from the middle of a line (macOS, 2026-12-30). */
+async function readGrowth(handle: FileHandle, info: BigIntStats, at: number): Promise<void> {
+  const size = Number(info.size), from = Math.max(0, at - HEAD)
+  const parts = [{ from, bytes: await bytesAt(handle, from, Math.min(size, at + BLOCK) - from) }]
+  if (from) parts.push({ from: 0, bytes: await bytesAt(handle, 0, Math.min(HEAD, size)) })
+  const read = handle.read.bind(handle) as (...all: unknown[]) => Promise<unknown>
+  handle.stat = (async () => info) as unknown as FileHandle['stat']
+  handle.read = (async (buffer: Buffer, offset: number, length: number, position: number) => {
+    const part = parts.find((one) => position >= one.from && position + length <= one.from + one.bytes.length)
+    if (!part) return read(buffer, offset, length, position)
+    return { buffer, bytesRead: part.bytes.copy(buffer, offset, position - part.from, position - part.from + length) }
+  }) as unknown as FileHandle['read']
 }
 
 /** The start of the first line at or after [from]; [size] when none starts there. */
@@ -136,10 +154,12 @@ export class Files {
   private readonly byPath = new Map<string, Followed>()
   private readonly said = new Set<string>()
   private readonly stopLooking: () => void
+  private readonly followBySize: boolean
   private count = 0
 
   constructor(private readonly deps: FilesDeps) {
-    const options = { readChunkBytes: BLOCK, openFile: (path: string) => this.openToRead(path) }
+    this.followBySize = deps.followBySize ?? process.platform === 'win32'
+    const options = { readChunkBytes: BLOCK, followBySize: this.followBySize, openFile: (path: string) => this.openToRead(path) }
     this.watcher = deps.watcher?.(options) ?? new Watcher(options)
     this.watcher.on('line', (line: LineEvent) => this.take(line))
     // What was there when the file was cut short: told as any line is, from where `check` had it begin.
@@ -232,7 +252,8 @@ export class Files {
       await handle.close().catch(() => {})
       throw error
     }
-    this.lookSoon(one)
+    // One that goes by the size looks again by itself, 250 ms after its last look.
+    if (!this.followBySize) this.lookSoon(one)
     return handle
   }
 
@@ -258,7 +279,9 @@ export class Files {
       one.told = 0
       return
     }
-    const head = await bytesAt(handle, 0, Math.min(HEAD, size)), known = one.known
+    const known = one.known
+    if (known && known.at <= size) await readGrowth(handle, info, known.at)
+    const head = await bytesAt(handle, 0, Math.min(HEAD, size))
     const isSame = known !== undefined && await this.isStill(one.engine, handle, known, info, head)
     if (!isSame || !one.isOpen) {
       const at = isSame ? known.at : known ? await lineFrom(handle, size - BACK_MAX, size) : await dayFrom(one.engine, handle, info, this.deps.now() - DAY_MS)
@@ -274,7 +297,7 @@ export class Files {
     one.seen = info
     if (isCursor) return
     // Said each time: a file that was empty for a moment has the follower at its start again, and it is there no matter
-    // what it holds now. This ends a read that was asked for meanwhile: the look soon after finds what that one would have.
+    // what it holds now. This ends a read that was asked for meanwhile: the next look finds what that one would have.
     this.watcher.setTail(one.id, one.known!.at)
   }
 
