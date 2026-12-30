@@ -110,6 +110,16 @@ describe('where others are about', () => {
     talk.line({ over: 'silence' }); talk.line({ touch: 'talk' }); await say('How is Shop?'); odds = 0.6
     expect(await say(words)).not.toBe('')
   })
+  it.each(['The shop, it needs new curtains.', 'My shop, it closes at six.', 'So, shop, then lunch.', 'Right, shop, and the curtains in white.'])('"%s" calls no agent: the judge is asked', async (words) => {
+    await say('How is Docs?'); odds = -4
+    expect([await say(words), sent()]).toEqual(['', []])
+  })
+  it.each(['Ask the shop to use blue.', 'On Friday.'])('"%s", which the judge is against, is taken once it is said again, after a touch too', async (words) => {
+    await ask(POSTER); odds = -1
+    expect(await say(words)).toBe('')
+    talk.line({ touch: 'talk' })
+    expect(await say(words)).not.toBe('')
+  })
   it.each(['On Friday.', 'Not before Monday.', 'The first one.'])('"%s", an answer of their own, is said back, and where the judge was in doubt once it is said again', async (words) => {
     await ask(POSTER); odds = 1.2
     expect(await say(words)).not.toBe('')
@@ -117,7 +127,11 @@ describe('where others are about', () => {
     expect(await say(words)).toBe('')
     expect(await say(words)).not.toBe('')
   })
-  it.each(['Cancel that.', "Don't send that.", 'No, wait.'])('"%s", right after something went, never meets silence', async (words) => {
+  it.each(['Will do.', 'Shall we split the bill?', 'Give me your half later.'])('but "%s", right after something went, does', async (words) => {
+    await say('Tell Shop to print the poster.'); odds = -3
+    expect(await say(words)).toBe('')
+  })
+  it.each(['Cancel that.', "Don't send that.", 'No, wait.', 'Take that back.', 'Hủy đi.', 'Đừng gửi.'])('"%s", right after something went, never meets silence', async (words) => {
     await say('Tell Shop to print the poster.'); expect(sent()).toHaveLength(1)
     odds = 0.6
     expect(await say(words)).not.toBe('')

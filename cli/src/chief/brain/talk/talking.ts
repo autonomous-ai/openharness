@@ -368,8 +368,8 @@ export interface Turns {
    *  what waits. */
   /** What the model says of whom [turn]'s words were for: how sure it is that they were for Chief. Undefined: nobody could be asked. */
   oddsOf(turn: Answering): Promise<number | undefined>
-  /** Nothing was said to it: said again it is theirs, where the judge was not against it. */
-  passesOver(turn: Answering, isMaybe: boolean): void
+  /** Nothing was said to it: said again it is theirs. */
+  passesOver(turn: Answering): void
   /** Others speak here, so many that what makes no sense is theirs. */
   isCrowded(): boolean
   /** This Pro has heard somebody else within seven days. */

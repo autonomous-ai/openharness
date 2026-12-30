@@ -276,7 +276,7 @@ export function openSays(talk: Talking): Says {
       const odds = await talk.oddsOf(turn)
       if (turn.spoken || turn.signal.aborted) return
       if (turn.vague === 'much' ? odds === undefined || odds < LIKELY : odds !== undefined && odds < 0) {
-        talk.passesOver(turn, odds === undefined || odds >= 0)
+        talk.passesOver(turn)
         turn.spoken = true
         turn.code.push(`others are about, and it may well be to them (${odds === undefined ? 'no verdict' : odds.toFixed(1)}): nothing is asked back`)
         return await talk.listenOn()
