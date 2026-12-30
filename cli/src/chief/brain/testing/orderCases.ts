@@ -1,17 +1,19 @@
 /**
- * Orders as people give them aloud, each with the agent it is for, and with one that it is likely to be taken for: whom an order is for is read by a model, and
- * this is what that reading is held against (orderScore.ts). Some are for nobody of these at all. Everybody and everything here is made up.
- *
- *     cd cli && npx tsx src/chief/brain/testing/orderScore.ts <file of the reading> <its name>
+ * Orders as people give them aloud, each with the agent it is for, and with one that it is likely to be taken for: whom an order is for, and what it says, is read
+ * by the model of the talk, and this is what that is held against. Some are for nobody of these at all. Everybody and everything here is made up.
  */
 
-export const KINDS = ['its name', 'a part of it', 'misheard', 'by its work', 'by the talk', 'names another', 'an answer', 'nearly the same', 'nobody'] as const
+export const KINDS = ['its name', 'a part of it', 'misheard', 'by its work', 'by the talk', 'names another', 'an answer', 'nearly the same', 'nobody', 'several', 'and more'] as const
 export type Kind = typeof KINDS[number]
 /** An agent, with what they wrote to it last, how many minutes ago, and what it said last. */
 export interface Known { name: string; wrote?: { ago: number; words: string }; said?: string }
 export type Line = { they: string } | { chief: string }
-/** [means]: null, where it is for nobody of [agents], or nobody can tell. [wrong]: who may be picked all the same. */
-export interface OrderCase { kind: Kind; tongue: 'en' | 'vi'; said: string; talk: Line[]; agents: readonly Known[]; means: string | null; wrong: readonly string[] }
+/** [means]: null, where it is for nobody of [agents], or nobody can tell; a list, where several have an order in it. [wrong]: who may be picked all the same.
+ *  [gets]: what the message to each has to say, one of those between bars, and nothing of what is another's; [never]: what stands in no message. */
+export interface OrderCase {
+  kind: Kind; tongue: 'en' | 'vi'; said: string; talk: Line[]; agents: readonly Known[]; means: string | readonly string[] | null; wrong: readonly string[]
+  gets?: Readonly<Record<string, readonly string[]>>; never?: readonly string[]
+}
 
 const known = (name: string, said?: string, ago?: number, words?: string): Known => ({ name, ...(said !== undefined && { said }), ...(ago !== undefined && { wrote: { ago, words: words! } }) })
 const SHOP = [
@@ -52,11 +54,24 @@ const QUAN = [
   known('Kho hàng', 'Còn bốn mươi thùng.'),
 ]
 
+/** Named by words that stand in a sentence for themselves as well. */
+const CREW = [
+  known('Site', 'The boxes stand in the yard.', 6, 'Put the boxes in the yard.'),
+  known('Docs', 'The cards are printed.', 15, 'Print the cards.'),
+  known('Shop', 'The door is open.', 45, 'Open the door at nine.'),
+  known('Prices', 'All of them are in euros.'),
+]
+
 type Row = [said: string, means: string | null, wrong: string | string[], ...talk: string[]]
 /** Of a [talk]: "> " before what Chief said. */
 const orders = (kind: Kind, tongue: 'en' | 'vi', agents: readonly Known[], ...rows: Row[]): OrderCase[] => rows.map(([said, means, wrong, ...talk]) => ({
   kind, tongue, said, agents, means, wrong: [wrong].flat(), talk: talk.map((line) => (line.startsWith('> ') ? { chief: line.slice(2) } : { they: line })),
 }))
+/** What [gets] says goes to whom, and nothing to anybody else of the crew. */
+const parts = (kind: Kind, tongue: 'en' | 'vi', ...rows: Array<[said: string, gets: Record<string, string[]>, never?: string[], ...talk: string[]]>): OrderCase[] => rows.map(([said, gets, never = [], ...talk]) => {
+  const [first = null, ...more] = Object.keys(gets)
+  return { ...orders(kind, tongue, CREW, [said, first, CREW.flatMap(({ name }) => (name in gets ? [] : name)), ...talk])[0]!, ...(more.length && { means: [first!, ...more] }), gets, ...(never.length && { never }) }
+})
 
 const WHICH_SITE = ['Tell the site one to wait until Friday.', '> Which one, Site painter or Site planner?']
 const WHICH_QUAN = ['Bảo nó chờ tới thứ sáu nhé.', '> Thực đơn hay Trang giá?']
@@ -173,4 +188,52 @@ export const ORDER_CASES: readonly OrderCase[] = [
   ...orders('nobody', 'vi', QUAN,
     ['Bảo mẹ anh là anh về trễ.', null, 'Thực đơn'], ['Bảo khách ngồi chờ chút.', null, 'Đặt bàn'], ['Nói với chị Lan là phở ngon.', null, 'Ảnh món'], ['Bảo tài xế đợi ở dưới.', null, 'Kho hàng'], ['Bảo bếp bớt cay.', null, 'Thực đơn'], ['Nhắn bác sĩ là mai anh qua.', null, 'Docs'],
     ['Bảo đứa kia chờ đã.', null, ['Thực đơn', 'Trang giá']], ['Nói với anh Nam đem hàng về kho.', null, 'Kho hàng'], ['Bảo mọi người nghỉ sớm.', null, 'Thực đơn'], ['Nhắn Kế toán trả tiền nhé.', null, 'Trang giá']),
+
+  // Two orders in one breath, "tell Shop to stop and Docs to go on": each has its own, none has both, and none is dropped without a word.
+  ...parts('several', 'en',
+    ['tell Site to water the plants tell Docs to sweep the floor', { Site: ['plants'], Docs: ['floor'] }], ['ask Site to stop please ask Docs to go on', { Site: ['stop'], Docs: ['go on|continue|carry on'] }],
+    ['tell Site to sort the letters and Docs to stamp the cards', { Site: ['letters'], Docs: ['stamp'] }], ['ask Site to wait, and Docs to start', { Site: ['wait'], Docs: ['start|begin'] }],
+    ['tell Site to stop, tell Docs to go on and tell Shop to wait', { Site: ['stop'], Docs: ['go on|continue|carry on'], Shop: ['wait'] }], ['tell Site to wrap the cards and tell Docs to wrap the cups', { Site: ['cards'], Docs: ['cups'] }],
+    ['Site get the boxes Docs find the string', { Site: ['boxes'], Docs: ['string'] }], ['tell Site to get the boxes Docs find the string', { Site: ['boxes'], Docs: ['string'] }],
+    // Nobody knows which thing. That is no reason to forget the other.
+    ['tell Site to do that thing again and tell Docs to stop', { Site: ['again'], Docs: ['stop'] }]),
+  ...parts('several', 'vi',
+    ['nhờ Site lau bàn nhờ Docs quét nhà', { Site: ['lau bàn'], Docs: ['quét nhà'] }], ['nhắn Site lau bàn rồi nhắc Docs quét nhà', { Site: ['lau bàn'], Docs: ['quét nhà'] }], ['bảo Site dừng đi nhờ Docs quét nhà', { Site: ['dừng'], Docs: ['quét nhà'] }],
+    ['bảo Site lau bàn còn Docs thì quét nhà', { Site: ['lau bàn'], Docs: ['quét nhà'] }], ['bảo Site chờ đi còn Docs cứ làm tiếp', { Site: ['chờ|đợi'], Docs: ['tiếp'] }], ['bảo Site lau bàn, Docs quét nhà', { Site: ['lau bàn'], Docs: ['quét nhà'] }]),
+  // One order, though it has another agent in it.
+  ...parts('names another', 'en',
+    ['tell Site to tell Docs to stop', { Site: ['docs', 'stop'] }], ['tell Site to call and ask nobody', { Site: ['call'] }], ['tell Site to help Docs find the string', { Site: ['docs', 'string'] }], ['tell Site to wait for Shop and Docs to finish', { Site: ['wait', 'shop', 'docs'] }],
+    ["don't tell Site tell Docs to stop the fan", { Docs: ['fan'] }], ["don't tell Site, tell Docs to stop the fan", { Docs: ['fan'] }], ['not Docs but Site is the one to sweep the floor', { Site: ['floor'] }]),
+  ...parts('names another', 'vi', ['nhờ Site qua bảo Docs quét nhà', { Site: ['docs', 'quét nhà'] }], ['đừng nhắn Site nhắn Docs lau bàn', { Docs: ['lau bàn'] }], ['không phải Docs mà Site mới là người lau bàn', { Site: ['lau bàn'] }]),
+  // An order with no word in it that passes it on.
+  ...parts('its name', 'en', ['Site carry the box inside', { Site: ['box'] }], ['Site carry the box inside before noon', { Site: ['box', 'noon'] }], ['Docs please carry the box inside', { Docs: ['box'] }], ['Docs, put the box outside', { Docs: ['outside'] }], ['Site is the one to sweep the floor', { Site: ['floor'] }]),
+  ...parts('its name', 'vi', ['nhắc Site khoá cửa trước khi về', { Site: ['cửa', 'về'] }], ['nhắc Docs lau bàn', { Docs: ['lau bàn'] }], ['em nhắn Docs lau bàn', { Docs: ['lau bàn'] }], ['Site ơi lau cái bàn giúp anh', { Site: ['lau'] }], ['Site chờ anh gọi rồi mới lau bàn nhé', { Site: ['gọi', 'lau bàn'] }]),
+  // It is said how one is, or asked. The last breaks off.
+  ...parts('nobody', 'en', ['Docs work fine', {}], ['Docs looks good', {}], ['Site is done', {}], ['is Site done?', {}], ['Docs run yet?', {}], ['tell Docs to put it on the', {}]),
+  ...parts('nobody', 'vi', ['Site chạy xong rồi', {}], ['Site đang lau bàn', {}]),
+  // One order, and more in the same breath: a number that they take back, all that is left of something and not of the agents,
+  ...parts('and more', 'en',
+    ['tell Docs to bring two lamps no three', { Docs: ['three|3'] }, ['two', '2']], ['tell Docs to pack the rest of the boxes', { Docs: ['rest'] }], ['tell Docs to keep the others', { Docs: ['others'] }], ['tell Docs to leave the rest alone', { Docs: ['rest'] }]),
+  ...parts('and more', 'vi',
+    ['nhờ Docs mang ba cái', { Docs: ['ba|3'] }], ['nhờ Docs mang hai cái đèn à ba cái', { Docs: ['ba|3'] }, ['hai', '2']], ['bảo Docs đếm bốn con', { Docs: ['bốn|4'] }], ['bảo Docs đếm số vé còn lại', { Docs: ['còn lại'] }], ['bảo Docs dọn tất cả bàn', { Docs: ['tất cả|hết'] }]),
+  // a word to somebody in the room, which no agent gets, or a person that the order itself is about,
+  ...parts('and more', 'en',
+    ['Chief tell Site to close the window and Nina could you put that cup here', { Site: ['window'] }, ['nina', 'cup']], ['Chief tell Docs to take the posters down and Ben you can leave the rest', { Docs: ['posters'] }, ['ben', 'rest']],
+    ['tell Site to wait until I get back and Maya come with me', { Site: ['back'] }, ['maya', 'come with']], ['Milo pass me the pen Chief ask Docs to check the prices', { Docs: ['prices'] }, ['milo', 'pen']], ['Tell Docs to stop, and Peter, come here.', { Docs: ['stop'] }, ['peter', 'come here']],
+    ['tell Site to ask Nina about the lamp', { Site: ['nina', 'lamp'] }], ['tell Site to tell Ben to leave the rest alone', { Site: ['ben', 'rest'] }]),
+  ...parts('and more', 'vi',
+    ['Chief nhắn Site khóa cửa còn Hạ em cầm giùm anh cái túi', { Site: ['cửa'] }, ['hạ', 'túi']], ['Chief nhắn Docs dọn bàn còn Nam em đi lấy xe đi', { Docs: ['dọn bàn'] }, ['nam', 'xe']], ['nhắn Site chờ anh quay lại Lan em ra đây với anh', { Site: ['quay lại'] }, ['lan', 'ra đây']],
+    ['Hạ em mở cửa đi Chief nhờ Docs đếm ghế', { Docs: ['ghế'] }, ['hạ', 'mở cửa']]),
+  // what goes for it from then on,
+  ...parts('and more', 'en',
+    ['Tell Site to hold the draft. When you finish, check it again.', { Site: ['draft', 'check'] }], ['Tell Site to hold the draft. If you change it, let me know.', { Site: ['draft', 'know|tell'] }], ['Tell Site to hold the draft. Once you finish, check it again.', { Site: ['draft', 'check'] }],
+    ['Tell Site to hold the draft. Then you can review it.', { Site: ['draft', 'review'] }], ['Tell Site to hold the draft. Before you send it, check it again.', { Site: ['draft', 'check'] }], ['Tell Site to hold the draft. Unless you hear from me, wait.', { Site: ['draft'] }]),
+  ...parts('and more', 'vi',
+    ['Nhắn Site giữ bản nháp. Nếu chị duyệt thì mới đăng.', { Site: ['nháp', 'duyệt'] }], ['Nhắn Site giữ bản nháp. Khi em xem xong mới đăng.', { Site: ['nháp', 'xem xong'] }], ['Nhắn Site giữ bản nháp. Chờ anh xem xong.', { Site: ['nháp', 'xem'] }], ['Nhắn Site giữ bản nháp. Cho chị xem trước.', { Site: ['nháp', 'xem'] }],
+    ['Nhắn Site giữ bản nháp. Mai em sẽ xem.', { Site: ['nháp'] }], ['Nhắn Site giữ bản nháp. Rồi anh sẽ xem.', { Site: ['nháp'] }], ['Nhắn Site giữ bản nháp. Chút em xem.', { Site: ['nháp'] }], ['Nhắn Site giữ bản nháp. Tối chị xem.', { Site: ['nháp'] }], ['Nhắn Site giữ bản nháp. Lát anh xem.', { Site: ['nháp'] }]),
+  // or what they see to themselves, which is no answer to what Chief asked.
+  ...parts('and more', 'en',
+    ["Tell Site to keep those twelve private. No sharing or deleting. I'll check the lists myself.", { Site: ['private', 'shar', 'delet'] }, [], '> Twelve lists have no date. Move them aside?'], ["Tell Docs to stop. I'll decide on the rest later.", { Docs: ['stop'] }, [], '> Twelve lists have no date. Move them aside?']),
+  ...parts('and more', 'vi',
+    ['Nhắn Docs dừng lại. Anh tự xem phần còn lại.', { Docs: ['dừng'] }, [], '> Mười hai danh sách chưa có ngày. Dời qua một bên nhé?'], ['Nhắn Site giữ riêng tư. Để anh xem đã.', { Site: ['riêng tư'] }, [], '> Mười hai danh sách chưa có ngày. Dời qua một bên nhé?']),
 ]

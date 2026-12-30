@@ -3,10 +3,10 @@
  * little of the next one: it is held against these once, when it is done. Whoever writes on that reading does not look in here, and what it gets wrong here is not
  * mended by a word for that very case. Everybody and everything is made up.
  */
-import type { Kind, Known, OrderCase } from './orderCases.js'
+import type { Known, OrderCase } from './orderCases.js'
 
-/** [means]: a list where it is for several of them. [about]: whom Chief spoke of last, in its order, by their names, also where it did not say those. */
-export interface UnseenCase extends Omit<OrderCase, 'kind' | 'means'> { kind: Kind | 'several'; means: string | readonly string[] | null; about?: readonly string[] }
+/** [about]: whom Chief spoke of last, in its order, by their names, also where it did not say those. */
+export interface UnseenCase extends OrderCase { about?: readonly string[] }
 
 const known = (name: string, said?: string, ago?: number, words?: string): Known => ({ name, ...(said !== undefined && { said }), ...(ago !== undefined && { wrote: { ago, words: words! } }) })
 /** One project's agents, each under its name. */
