@@ -307,7 +307,7 @@ export function openByModel(talk: Talking): ByModel {
       // It was told no, and may say all the same that it was done: only what it asks is said, else code's own words. They asked something, and its answer to that is
       // heard as well, where what it was told bears it out.
       const states = isQuestion(heard) && !acting && !maybe && !turn.earlier ? sentences(reply.text).filter((one) => !one.endsWith('?')) : []
-      const borne = states.length && talk.bears ? await talk.bears({ told: [...talk.brief.sources(asked), written.join('\n'), ...turn.found ?? []], sentences: states }, signal) : []
+      const borne = states.length && talk.bears ? await talk.bears({ asked: heard, told: [...talk.brief.sources(asked), written.join('\n'), ...turn.found ?? []], sentences: states }, signal) : []
       if (states.length) code.push(borne.length ? `it wanted to send that, which was refused. What it says to their question is so by what it was told: "${borne.join(' ')}"` : 'it wanted to send that, which was refused, and nothing it was told bears out what it says')
       reply.text = [...borne, questionsIn(reply.text) || (isFirst && borne.length ? questionOf(asked!.spoken) : '')].filter(Boolean).join(' ')
       if (!reply.text && !turn.mayBeCall) {

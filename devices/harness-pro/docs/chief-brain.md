@@ -49,8 +49,7 @@ nobody meant. Code never turns their meaning round. Nothing goes because the mod
 5. **"Yes, in spring", "yes, sounds good but wait"** to an idea get "Do it, yes?". Nothing goes, but it is clumsy: `saysOfIdea` in `initiative.ts` knows weeks and months,
    no seasons.
 6. **A name of six letters or more is still found by its letters anywhere in a sentence**: "bacon" is one called Beacon. `mentioned` in `names.ts`, wanted so.
-7. **Not measured on a real model:** how often an answer to a question has to be asked for a second time with no tool, and what is said after a refused send.
-8. **Never run:** a net with a yes, a no or an order behind each of the 1,882 sentences. The one before each of them found 184 wrong sends in its first hour.
+7. **Never run:** a net with a yes, a no or an order behind each of the 1,882 sentences. The one before each of them found 184 wrong sends in its first hour.
 
 ## Measured, and dropped
 - A list of the words that may follow a yes ("not", "keep", "if"): 17 of 165 sentences gave an idea away ("Yes, but not now."). Only what is surely a limit passes.
