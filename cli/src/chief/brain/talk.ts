@@ -724,15 +724,16 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
   /** Part 13a: the agent that asks it does nothing until it is answered: its turn is over and nothing of it runs beside. Not known:
    *  it stands still. Of one that works on Chief begins nothing by itself. */
-  const isStill = async (id: string): Promise<boolean> => {
+  const isStill = async (id: string): Promise<number> => {
     const d = talk.decisions.get(id)
-    if (!d || isIdea(d)) return true
-    for (const side of [d, ...d.also ?? []]) {
-      if (talk.reader.agent(side.agent)?.state === 'working') continue
-      if ((await talk.reader.runs(side.agent).catch(() => null) ?? 0) > 0) continue
-      return true
+    if (!d || isIdea(d)) return 1
+    let count = 0
+    for (const agent of new Set([d, ...d.also ?? []].map((side) => side.agent))) {
+      if (talk.reader.agent(agent)?.state === 'working') continue
+      if ((await talk.reader.runs(agent).catch(() => null) ?? 0) > 0) continue
+      count++
     }
-    return false
+    return count
   }
   const deadline = (id: string): number | undefined => {
     const d = talk.decisions.get(id)
@@ -829,7 +830,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const told = gone.length ? [] : news().filter(({ id }) => ids.includes(id)), leaves = gone.length ? [] : ids.filter(isLeave)
       const asks = ids.filter((id) => !told.some((one) => one.id === id) && !leaves.includes(id))
       const rows = talk.waits(), needs = asks.flatMap((id) => rows.filter((one) => one.id === id)), isBack = back !== undefined
-      needs.sort((a, b) => (deadline(a.id) ?? Infinity) - (deadline(b.id) ?? Infinity))
+      // The first topic and the question heard after a yes must use the same order.
+      if (needs.length && deadline(needs[0].id) !== undefined) {
+        needs.sort((a, b) => (deadline(a.id) ?? Infinity) - (deadline(b.id) ?? Infinity))
+        asks.splice(0, asks.length, ...needs.map((row) => row.id))
+      }
       const by = needs.length ? deadline(needs[0].id) : undefined
       const against = needs.length ? talk.decisions.get(needs[0].id)?.warning?.against : undefined
       const leaveText = leaves.length ? leavesSaid(leaves) : '', also = told.length ? newsAndSaid(leaveText, needs, { isBack, tongue: talk.tongue }).length + 1 : 0

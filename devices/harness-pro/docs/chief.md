@@ -184,7 +184,8 @@ biggest feature"). `brain/opening.ts`:
   sign for ten minutes may sit at other work. Where the computer is locked, or nothing was seen of them for an hour, it waits
   for their coming back. That they type is not known: a minute with no prompt is taken for a pause. What is urgent, leave to
   run a command, a time they said and the first words go as before, and take the rest with them. What came up
-  meanwhile is in the same opening.
+  meanwhile is in the same opening. Of several questions, a near deadline comes first. Otherwise Chief starts with
+  the question that would free the most agents, counting only those that have stopped to wait. Ties keep list order.
 - Nothing of the agent they are talking with (part 5): the one they wrote to last, while they have been here since. Not its
   questions, its leave to run a command, its news or what is urgent of it: they see it in its own window. Only a deadline it named
   comes, once, at the last useful moment, and a time they said themselves. Leaving it is a prompt to another agent, going away, a

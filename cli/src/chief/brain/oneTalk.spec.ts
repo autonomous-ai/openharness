@@ -511,6 +511,21 @@ describe('Chief begins', () => {
     expect(devices.clips).toHaveLength(1)
   })
 
+  it.each([false, true])('starts with the decision that frees more agents, unless the other has a near deadline: %s', async (timed) => {
+    const [site, docs, shop, mail] = agents
+    const only = waits('Button edge', timed ? { due: new Date(Date.now() + 60_000).toISOString() } : {})
+    const both = waits('Phone prices', {
+      also: [shop, mail].map((agent) => ({ agent: agent.id, message: reader.write(agent, 'agent', 'Phone prices?').n })),
+    })
+    reader.change(mail, { state: 'working' })
+    await pass(21_000)
+    expect(last()).toMatch(timed ? /button edge/i : /phone prices/i)
+    await say('Yes, go ahead.')
+    expect(last()).toBe((timed ? only : both).spoken)
+    expect(reader.agent(site.id)?.state).toBe('idle')
+    expect(reader.agent(docs.id)?.state).toBe('idle')
+  })
+
   it('gathers two deadlines in one sentence, naming the earlier one first', async () => {
     for (const agent of agents.slice(0, 2)) reader.change(agent, { state: 'working' })
     waits('Button edges', { due: new Date(Date.now() + 45 * 60_000).toISOString() })
