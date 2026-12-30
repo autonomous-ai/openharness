@@ -11,7 +11,7 @@
 import type { ChiefAgent, Decision } from '../types.js'
 import { buildersWords, content, plain, tongueOf, type Tongue } from './heard.js'
 import { isUrgent } from './list.js'
-import { bare, lineTime, movedAt, sectionsOf, stamp, type Section } from './page.js'
+import { bare, lineTime, movedAt, OLD_MS, sectionsOf, stamp, waitsOrBroken, type Section } from './page.js'
 import { aloudOf, asOf, daysBetween, daysIn, hasFailed, HANGS, isBroken, fromPoints, isForComputers, isForEar, passingOf, saidOf, sentence, STUCK, troubleOf, waitsForThem } from './passing.js'
 import { dueToday } from './sound.js'
 import { behindSaid, COUNTS, isBehind, type Behind } from './speech.js'
@@ -137,6 +137,18 @@ function sinceSaid(at: number, now: number, tongue: Tongue): string {
   return days === 0 && hour < 11.5 && hours >= 12 ? say('this morning', 'sáng') : say('we last spoke', 'lúc nãy')
 }
 
+/** A newer point about a project does not change the date of an unresolved problem. */
+function withSince(text: string, section: Section, now: number, tongue: Tongue): string {
+  if (!waitsOrBroken(text)) return text
+  const point = section.lines.find(line => waitsOrBroken(line) && now - (lineTime(line, now) ?? now) >= OLD_MS)
+  if (!point) return text
+  const at = lineTime(point, now)!
+  const since = daysBetween(at, now) < 7 ? sinceSaid(at, now, tongue) : tongue === 'vi'
+    ? 'từ ' + new Date(at).toLocaleDateString('vi-VN', { day: 'numeric', month: 'long' })
+    : 'since ' + new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })
+  return text.replace(/[.!…]+$/u, '') + ' ' + since + '.'
+}
+
 const NAMES = /^(?:I|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|January|February|March|April|May|June|July|August|September|October|November|December)$/
 /** What they hear of a project names it: a word of its name, or the name before it. */
 function named(line: string, { project, lines }: Pick<Section, 'project' | 'lines'>): string {
@@ -196,7 +208,7 @@ export function everything(asked: GoingAsked): Going | undefined {
     const line = its.get(s) ?? (s.lines.some(isBroken) ? STUCK[tongue] : s.lines.some(hasFailed) ? FAILED[tongue] : undefined), stakes = stakesOf(s, waitsOn(s), asked)
     const trouble = troubleOf(s, tongue, now), [first, ...later] = saidOf(s, tongue, now)
     return {
-      project: s.project, ...(line && { line: named(trouble ? `${line} ${trouble}` : line, s), main: named(trouble ?? mainPart(line, stakes, now), s) }), stakes, at: movedAt(s, now), ...(first && { known: first.at }),
+      project: s.project, ...(line && { line: named(withSince(trouble ? `${line} ${trouble}` : line, s, now, tongue), s), main: named(withSince(trouble ?? mainPart(line, stakes, now), s, now, tongue), s) }), stakes, at: movedAt(s, now), ...(first && { known: first.at }),
       later: later.map(({ text, at }) => ({ text: named(text, s), at })),
     }
   }).sort((a, b) => weight(b.stakes) - weight(a.stakes) || (a.stakes.near ?? 9) - (b.stakes.near ?? 9) || b.at - a.at)
@@ -252,7 +264,7 @@ const wrongIn = (s: Section, tongue: Tongue, now: number): string => aloudOf(s, 
 export function troubles({ page, behind, tongue, now }: Pick<GoingAsked, 'page' | 'behind' | 'tongue' | 'now'>): Going | undefined {
   const sections = sectionsOf(page, now), still = behindSaid(behind, tongue)
   if (!sections.length) return undefined
-  const bad = sections.filter((s) => s.lines.some(hasFailed)).map((s) => ({ project: s.project, line: named(wrongIn(s, tongue, now), s), isNow: s.lines.some(isBroken), at: movedAt(s, now) })).sort((a, b) => Number(b.isNow) - Number(a.isNow) || b.at - a.at)
+  const bad = sections.filter((s) => s.lines.some(hasFailed)).map((s) => ({ project: s.project, line: named(withSince(wrongIn(s, tongue, now), s, now, tongue), s), isNow: s.lines.some(isBroken), at: movedAt(s, now) })).sort((a, b) => Number(b.isNow) - Number(a.isNow) || b.at - a.at)
   const code = [`Said by code, from the page: something is stuck or failed in ${bad.length} of ${sections.length} projects.`]
   for (let n = Math.min(TOLD, bad.length); n > 0; n--) {
     const more = bad.length - n, others = !more ? '' : tongue === 'vi' ? `${upper(count(more, 'vi'))} dự án nữa có trục trặc.` : `${upper(count(more, 'en'))} more ${more === 1 ? 'has' : 'have'} trouble.`
@@ -284,11 +296,11 @@ function asksOf(sections: Section[], heard: string): Section | undefined {
 export function project({ page, open, agentOf, heard, tongue, now }: Pick<GoingAsked, 'page' | 'open' | 'agentOf' | 'tongue' | 'now'> & { heard: string }): Going | undefined {
   const its = asksOf(sectionsOf(page, now), heard)
   if (!its) return undefined
-  const waits = waitingOn({ open, agentOf })(its).length, age = ageSaid(movedAt(its, now), now, tongue), aloud = aloudOf(its, tongue, now)
+  const waits = waitingOn({ open, agentOf })(its).length, age = ageSaid(movedAt(its, now), now, tongue), aloud = aloudOf(its, tongue, now).map(line => withSince(line, its, now, tongue))
   if (aloud.length) return { text: [age, ...aloud, waits ? waitSaid(waits, false, false, tongue) : ''].filter(Boolean).join(' '), projects: [its.project], code: [`Said by code, as it was written of ${its.project} for them.`] }
   const points = its.lines.flatMap((line) => {
     const text = asOf(bare(line), lineTime(line, now) ?? now, now)
-    return text && tongueOf(text, tongue) === tongue && isForEar(text, tongue) && !isForComputers(text) && !buildersWords(`${text} ${text.toLowerCase()}`, heard).length && (waits > 0 || !waitsForThem(text)) ? [sentence(text)] : []
+    return text && tongueOf(text, tongue) === tongue && isForEar(text, tongue) && !isForComputers(text) && !buildersWords(`${text} ${text.toLowerCase()}`, heard).length && (waits > 0 || !waitsForThem(text)) ? [withSince(sentence(text), its, now, tongue)] : []
   })
   const some: string[] = []
   // What is broken is never what there was no room for.

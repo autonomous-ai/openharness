@@ -7,6 +7,7 @@ import type { ChiefAgent, Decision, Devices, Reader, Trace } from '../types.js'
 import { isIdea, isOpen } from './check.js'
 import { givesTo, ideaText, saysToIdea } from './initiative.js'
 import { goesAhead } from './choice.js'
+import type { Left } from './page.js'
 import type { Decisions } from './decisions.js'
 import { endingIn, endsUnasked } from './ending.js'
 import type { Going, Lasts } from './effect.js'
@@ -111,6 +112,10 @@ export interface Turn {
   hasFound?: boolean
   /** What they found, word for word. */
   found?: string[]
+  /** What they found of the past: whatever is said of it has its day (back.ts). */
+  past?: Left[]
+  /** An elliptical question, e.g. "And in November?", after one about the past. */
+  followsPast?: true
   /** Told as a delivery is over, with the words of theirs it was for. */
   onSent?: (words: string) => void
   /** Their words say nothing of what was asked: with nothing else to say, Chief says nothing. */
@@ -157,7 +162,7 @@ const TELLS_IT = /(?:^| )(?:tell|ask|remind|message|notify|bảo|nhắn|nói v�
 /** What one answer may look up. Asked for the token limit, it searched 45 times in 44 s and never answered (2026-12-29). */
 const MOST_LOOKS = 2
 /** The tools that only look something up. */
-export const LOOKS = ['read_agent', 'search'] as const
+export const LOOKS = ['read_agent', 'search', 'look_back'] as const
 /** Nothing more is looked up for this answer. */
 export const looksNoMore = (turn: Turn): boolean => turn.isLate === true || (turn.looks?.length ?? 0) >= MOST_LOOKS
 

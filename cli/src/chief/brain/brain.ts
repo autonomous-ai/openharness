@@ -189,7 +189,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   return {
     line(line) {
       if ('thinks' in line) thinks(line.thinks, line.from)
-      else if ('shared' in line) for (const part of [decisions, notes, talk!]) part.shared()
+      else if ('shared' in line) for (const part of [decisions, notes, talk!, think?.think]) part?.shared()
       else if ('taken' in line) decisions.taken(line.taken)
       else if ('talks' in line) giveWay(line.talks)
       else talk!.line(line)

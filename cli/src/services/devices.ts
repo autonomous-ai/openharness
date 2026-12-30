@@ -1927,6 +1927,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     ask: (machineId, payload, timeoutMs) => laneAsks(fleet)(machineId, 'notice_post', payload, timeoutMs),
     tell: (line) => chiefLines.tell(line),
     without: (body) => chief.without(body),
+    forgot: (until) => part.call('chief', () => chiefHeld.forget(Date.parse(until))),
     changed: () => part.call('dial', () => holdLane()),
     volume: (pro) => part.call('chief', () => chief.volumeHeard(pro)),
     over: () => part.call('chief', () => chief.over()),
@@ -5549,10 +5550,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       wrote: (to) => chiefSharing.wrote(to),
       model: (out) => chief.isOut('model', out),
       take: (id) => chiefSharing.take(id),
-      forget: () => {
-        part.call('chief', () => chiefHeld.forget())
-        return chiefSharing.forget()
-      },
+      forget: () => chiefSharing.forget(),
     }),
     // `harness eye`'s `eyeAsk` and `eyeShow`: the Eye's module is made whenever there is a listener to give them to.
     ...eye?.handlers,

@@ -1,8 +1,9 @@
 /**
- * page.md: what every project is doing, in plain words, for Talk to speak from. Think writes it one project at a time;
+ * The page: what every project is doing, in plain words, for Talk to speak from. Think writes it one project at a time;
  * code keeps the times honest and takes old news off it. Beside a project's points stands what is said of it aloud (passing.ts), in lines
  * that begin with ">": code speaks them, and the model that talks reads them.
  */
+import { redact } from '../listen/redact.js'
 import type { Tongue } from './heard.js'
 
 /** Of the points. What is said aloud comes on top. */
@@ -12,7 +13,7 @@ export const PAGE_MOST = 2 * PAGE_BYTES
 const SECTION_LINES = 6
 const LINE_CHARS = 240
 /** A line this old says nothing about now. Three days, so Monday morning still knows of Friday. */
-const OLD_MS = 72 * 60 * 60_000
+export const OLD_MS = 72 * 60 * 60_000
 /** A clock read a little ahead of ours. */
 const AHEAD_MS = 5 * 60_000
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -72,15 +73,67 @@ export function sectionsOn(page: string, names: string): string {
 /** When the newest of its points was written. */
 export const movedAt = (s: Section, now: number): number => Math.max(...s.lines.map((l) => lineTime(l, now) ?? 0))
 
-/** The projects with old lines gone, the one that moved last first, and no more of them than there is room for. What is said of
- *  one goes with a line of it: it may have been that one's. */
+const WORK = '(?:work|start|open|load|connect|answer|respond|run|build|send|reach|charge|arrive|sign|log|print|play|sync|show)'
+const BROKEN = new RegExp(`\\b(?:stuck|broken|breaks|fail(?:s|ing)?|crash(?:es|ing)|(?:is|are|went|goes) down|blocked|(?:cannot|can['’]t|do(?:es)? not|do(?:es)?n['’]t|won['’]t|will not|no longer) ${WORK}s?)\\b|(?:^|[^\\p{L}])(?:kẹt|lỗi|hỏng|sập|treo|bị chặn|thất bại|trục trặc|sự cố|(?:không|chưa) (?:chạy|vào|mở|gửi|kết nối|hoạt động) được)(?=$|[^\\p{L}])`, 'iu')
+const MENDED = /\b(?:fixed|solved|resolved|repaired|works? (?:again|now)|working again|back up|no longer (?:fails?|breaks?|crashe?s?|stuck|broken|blocked|down))\b|đã sửa|sửa xong|hết lỗi|(?:chạy|hoạt động) lại/iu
+/** Something in [text] is broken now, or cannot go on. That is always said. */
+export const isBroken = (text: string): boolean => /^(?:stuck|kẹt)\b/iu.test(bare(text)) || (BROKEN.test(text) && !MENDED.test(text))
+/** And here it did, and no word says that it is mended: "the import failed". */
+export const hasFailed = (text: string): boolean => isBroken(text) || (/\b(?:broke|failed|crashed|failures?)\b/i.test(text) && !MENDED.test(text))
+/** What waits for them is counted from the decisions that are open: said here it would be told after they had answered. */
+const WAITS = /\b(?:wait(?:s|ing)? (?:for|on) (?:you|the person|them)\b|needs? (?:you|the person)\b|your (?:okay|ok|word|say|decision|choice|answer|yes|approval)\b|for you to\b)|chờ (?:bạn|anh|chị|quyết|duyệt|trả lời|ý)|cần (?:quyết|duyệt|bạn|anh|chị)/iu
+export const waitsForThem = (text: string): boolean => WAITS.test(text)
+
+/** These are judged by Think's latest wording. Only its next account can settle them. */
+export const waitsOrBroken = (line: string): boolean => isBroken(line) || waitsForThem(line)
+export function stillOnPage(line: string, now: number): boolean {
+  const at = lineTime(line, now)
+  return at !== undefined && (now - at < OLD_MS || waitsOrBroken(line))
+}
+const DONE = /\b(?:done|finished|completed|shipped|delivered|published|ready|live|works|mended)\b|đã xong|hoàn thành|đã giao|đã gửi|đã lên/iu
+function priority(line: string): number {
+  if (waitsOrBroken(line)) return 2
+  return MENDED.test(line) || (DONE.test(line) && !/\b(?:not|yet|still|next|will|when|if)\b|chưa|sẽ|còn/iu.test(line)) ? 0 : 1
+}
+
+/** The page's points keep their own order. Only the choice of which ones leave is by priority. */
+function makeRoom(sections: Section[], now: number): void {
+  let bytes = Buffer.byteLength(joined(sections, false))
+  if (bytes <= PAGE_BYTES) return
+  const points = sections.flatMap(section => section.lines.map(line => ({
+    section, line, rank: priority(line), at: lineTime(line, now) ?? 0,
+  }))).sort((a, b) => a.rank - b.rank || a.at - b.at)
+  for (const { section, line, rank } of points) {
+    if (bytes <= PAGE_BYTES) break
+    if (rank === 2 && section.lines.length === 1) continue
+    section.lines.splice(section.lines.indexOf(line), 1)
+    section.passing = {}
+    bytes -= Buffer.byteLength(line) + 1
+    if (!section.lines.length) bytes -= Buffer.byteLength(section.project) + 5
+  }
+  // Keep a sentence for each project while there is room for the names and their dates.
+  for (const { section, line, at } of points) {
+    if (bytes <= PAGE_BYTES) break
+    if (section.lines[0] !== line) continue
+    const first = bare(line).split(/(?<=[.!?])\s/u, 1)[0]
+    const shorter = '- ' + first + ' (' + stamp(at) + ')'
+    if (Buffer.byteLength(shorter) >= Buffer.byteLength(line)) continue
+    section.lines[0] = shorter
+    section.passing = {}
+    bytes -= Buffer.byteLength(line) - Buffer.byteLength(shorter)
+  }
+}
+
+/** What is said of a project goes with a line of it: it may have been that one's. */
 export function sectionsOf(page: string, now: number): Section[] {
   const kept = parse(page, now)
-    .map((s) => { const lines = s.lines.filter((l) => now - (lineTime(l, now) ?? 0) < OLD_MS); return lines.length === s.lines.length ? s : { ...s, lines, passing: {} } })
+    .map((s) => { const lines = s.lines.filter((l) => stillOnPage(l, now)); return lines.length === s.lines.length ? s : { ...s, lines, passing: {} } })
     .filter((s) => s.lines.length)
     .sort((a, b) => movedAt(b, now) - movedAt(a, now))
-  while (Buffer.byteLength(joined(kept, false)) > PAGE_BYTES) kept.pop()
-  return kept
+  makeRoom(kept, now)
+  const active = kept.filter(s => s.lines.length)
+  while (Buffer.byteLength(joined(active, false)) > PAGE_BYTES) active.pop()
+  return active
 }
 const joined = (sections: Section[], isWhole: boolean): string => sections.map((s) => `${textOf(s, isWhole)}\n`).join('\n')
 /** The page as it is kept. With more said of its projects than there is room for, those that moved longest ago lose it: first what comes
@@ -93,6 +146,11 @@ function whole(sections: Section[]): string {
   }
   return joined(kept, true)
 }
+
+/** Every project that [page] has, old lines too. */
+export const sectionsIn = (page: string, now: number): Section[] => parse(page, now)
+/** A page of [sections], with old lines gone and no longer than one may be. */
+export const fitted = (sections: Section[], now: number): string => whole(sectionsOf(joined(sections, true), now))
 
 /** The page as a model reads it: the points alone. */
 export const freshPage = (page: string, now: number): string => joined(sectionsOf(page, now), false)
@@ -124,7 +182,7 @@ export function writeSection(page: string, project: string, said: string | strin
   const asWritten = (all: string[]): string => all.map((line) => `${new Date(lineTime(line, now) ?? 0).toDateString()} ${bare(line)}`).join('\n')
   const isSame = had !== undefined && asWritten(had.lines) === asWritten(lines)
   const next = lines.length ? [{ project: name, lines: lines.map((l) => `- ${l}`), passing: isSame ? had.passing : {} }, ...others] : others
-  return { ok: true, page: whole(sectionsOf(joined(next, true), now)) }
+  return { ok: true, page: fitted(next, now) }
 }
 
 /** The page with what is said of a project beside the points it was made from. Undefined once these are others. */
@@ -133,4 +191,14 @@ export function withPassing(page: string, { project, lines }: Pick<Section, 'pro
   if (its?.lines.join('\n') !== lines.join('\n')) return undefined
   Object.assign(its.passing, said)
   return whole(all)
+}
+
+/** A line that left the page, as it stood there, with the time of its fact. */
+export interface Left { at: string; project: string; text: string }
+/** The points of [old] that [next] says no more, with no key in them. One that is there with another time has not left. */
+export function leftBehind(old: string, next: string, now: number): Left[] {
+  const keyOf = (project: string, text: string): string => `${project.trim().toLowerCase()}\n${text}`
+  const all = (page: string): Left[] => parse(page, now).flatMap(({ project, lines }) => lines.map((line) => ({ at: new Date(lineTime(line, now) ?? now).toISOString(), project, text: bare(line) })))
+  const stays = new Set(all(next).map(({ project, text }) => keyOf(project, text)))
+  return all(old).filter(({ project, text }) => text && !stays.has(keyOf(project, text))).map(({ at, project, text }) => ({ at, project: redact(project), text: redact(text) }))
 }

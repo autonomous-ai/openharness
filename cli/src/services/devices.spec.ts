@@ -1554,6 +1554,15 @@ describe('Chief at the devices', () => {
     expect(lines.at(-1)).toEqual({ sent: { id: 'h1', agentId: 'a1', ok: false, reason: 'Harness started again before it took them.' } })
   })
 
+  it('words that were on their way as the person says forget are followed no more', async () => {
+    const file = join(dataDir, 'chief-held.json')
+    writeFileSync(file, JSON.stringify({ held: [{ id: 'h1', agentId: 'a1', machine: 'machine-1', words: 'x', size: 9, at: Date.now() - 8_000, said: 'held' }] }))
+    const { open, tell } = begin({ line: daemon(['Another.']) })
+    open()
+    expect(await tell('chiefForget')).toMatchObject({ ok: true })
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ held: [] })
+  })
+
   it('words an app outside Harness holds are followed by that app\'s own word', async () => {
     const { lines, open, tell } = begin()
     open()

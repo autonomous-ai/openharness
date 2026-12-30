@@ -180,10 +180,8 @@ describe('the page', () => {
   it('is written whole, and is another computer\'s once that one came', () => {
     expect(notes.page()).toBe('')
     notes.writePage('Site: ready')
-    expect(readFileSync(join(at, 'page.md'), 'utf8')).toBe('Site: ready')
-    new Book(at).takePage({ w: '2099-01-01T00:00:00.000Z', text: 'Site: live' })
-    expect(notes.page()).toBe('Site: ready')
-    notes.shared()
+    expect(new Book(at).page()!.text).toBe('Site: ready')
+    new Book(at).takePage({ w: '2099-01-01T00:00:00.000Z', text: 'Site: live', at: {} })
     expect(notes.page()).toBe('Site: live')
     expect(() => notes.writePage('x'.repeat(PAGE_MOST + 1))).toThrow('too long')
     expect(existsSync(join(at, 'rules.jsonl'))).toBe(false)
@@ -194,5 +192,30 @@ describe('the page', () => {
     const { w } = new Book(at).page()!
     notes.writePage('Site: ready')
     expect(new Book(at).page()!.w).toBe(w)
+  })
+
+  it('goes with its marks, also where only those move, and is not written again where nothing does', async () => {
+    const at = folder(), book = new Book(at), notes = await openNotes({ book, log: () => {} })
+    expect(notes.marks()).toEqual({})
+    let writes = 0
+    book.wrote = () => { writes++ }
+    notes.writePage('Site: ready', { read: { site: 7 }, of: { site: ['site'] } })
+    notes.writePage(notes.page(), { read: { site: 8 } })
+    notes.writePage(notes.page(), { read: { site: 8 } })
+    expect(notes.marks()).toEqual({ read: { site: 8 }, of: { site: ['site'] } })
+    expect(writes).toBe(2)
+  })
+
+  it('leaves what is on it no more in the journal, with no key in it, and is written also where that cannot be', async () => {
+    const key = `tvly-${'c3D4'.repeat(8)}`, journal = () => readFileSync(join(at, 'journal.jsonl'), 'utf8').trim().split('\n').map((line) => { const { on: _, n: __, w: ___, ...rest } = JSON.parse(line) as Record<string, unknown>; return rest })
+    // As it stood on the page before the mask knew that key.
+    writeFileSync(join(at, 'page.md'), `## Shop\n- The key ${key} is in (29 Dec 09:00)\n- Billing waits (29 Dec 09:00)\n`)
+    notes.shared()
+    notes.writePage('## Shop\n- Billing waits (29 Dec 09:00)\n')
+    expect(journal()).toEqual([{ at: new Date(2026, 11, 29, 9).toISOString(), project: 'Shop', text: 'The key [secret] is in' }])
+    rmSync(join(at, 'journal.jsonl')); mkdirSync(join(at, 'journal.jsonl'))
+    const said: string[] = [], other = await openNotes({ book: new Book(at, now), log: (line) => said.push(line) }).catch(() => undefined)
+    other?.writePage('## Shop\n- Live (29 Dec 10:00)\n')
+    if (other) { expect(new Book(at).page()!.text).toContain('Live'); expect(said.join()).toMatch(/journal/); expect(said.join()).not.toMatch(/Billing/) }
   })
 })

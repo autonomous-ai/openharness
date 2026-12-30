@@ -7,7 +7,8 @@ import type { Decisions, NewDecision } from './decisions.js'
 import { tokens } from './describe.js'
 import { LEAVE } from '../listen/computer.js'
 import { clock, type Kept } from './testing/kept.js'
-import type { Notes } from './notes.js'
+import { Book } from '../shared/book.js'
+import { openNotes, type Notes } from './notes.js'
 import { LookFailed, type Answer, type LookOptions, type Looks as Taken, type Run } from './look.js'
 import { holdLooks, reason } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
@@ -115,7 +116,7 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
     stands: (id: string, until: string) => Object.assign(made.find((d) => d.id === id)!, { still: until }),
     settled: (id: string, _: string, how: Decision['how'], more: Partial<Decision> = {}) => Object.assign(made.find((d) => d.id === id)!, { how, ...more }),
   } as unknown as Decisions
-  const notes = { page: () => page, writePage: (text: string) => { page = text }, rules: () => rules } as unknown as Notes
+  const notes = { page: () => page, writePage: (text: string) => { page = text }, rules: () => rules, apart: () => [], unread: () => [], give: () => () => {} } as unknown as Notes
   think = openThink({
     folder: mkdtempSync(join(folder, 'one-')), reader: at.reader, decisions, notes, session, log: (line) => logged.push(line), now: at.now, timed: false,
     ask: {
@@ -1261,7 +1262,7 @@ describe('for whoever watches', () => {
     const steps: Array<Parameters<Trace>[0]> = []
     think = openThink({
       folder, reader: at.reader, now: at.now, timed: false, log: () => {}, trace: (step) => `s${steps.push(step)}`,
-      decisions: { all: () => [], get: () => undefined } as unknown as Decisions, notes: { page: () => '', rules: () => [] } as unknown as Notes,
+      decisions: { all: () => [], get: () => undefined } as unknown as Decisions, notes: { page: () => '', rules: () => [], apart: () => [], unread: () => [], give: () => () => {} } as unknown as Notes,
       session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { by: '', look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, unlike: async () => ({ text: '', ms: 0 }), check: async () => ({ text: '', ms: 1 }), still: async () => ({ text: '', ms: 1 }), about: async () => ({ text: '', ms: 1 }), say: async () => ({ text: '', ms: 1 }), passing: async () => ({ text: '', ms: 1 }), borne: async () => 6, nears: async () => ({ text: '', ms: 1 }), ends: async () => ({ text: '', ms: 1 }), idea: async () => ({ text: '', ms: 1 }) },
     })
     at.go(START)
@@ -1852,5 +1853,46 @@ describe('what the person told Chief', () => {
     const { turn } = open(kept({}), { toldChief, answer: () => { throw new SessionFailed('timeout') } })
     await expect(turn(1)).rejects.toThrow()
     expect(had).toEqual([])
+  })
+})
+
+describe('a page that two computers wrote', () => {
+  const page = (projects: Record<string, string>): string => Object.entries(projects).map(([name, line]) => `## ${name}\n- ${line} (29 Dec 13:00)\n`).join('\n')
+  const two = async (more: Parameters<typeof open>[1] = {}) => {
+    const book = new Book(mkdtempSync(join(folder, 'here-')), () => START), there = new Book(mkdtempSync(join(folder, 'there-')), () => START)
+    const notes = await openNotes({ book, log: () => {}, now: () => START })
+    notes.writePage(page({ Shop: 'It sells', Docs: 'They wait' }))
+    there.takePage(book.page()!)
+    const at = open(kept({ shop: [[-5, 'person', 'Build it'], [0, 'agent', 'Built.'], [3, 'person', 'And the cart'], [5, 'agent', 'The cart too.']] }), { notes, ...more })
+    /** What the other computer wrote comes. */
+    const comes = (projects: Record<string, string>): void => { there.page(); there.writePage(page(projects)); book.takePage(there.page()!) }
+    return { ...at, notes, comes }
+  }
+  it('is told where the other wrote, with the next that is new, and once', async () => {
+    const { turn, asked, comes } = await two()
+    await turn(1)
+    comes({ Shop: 'It sells', Docs: 'They are out' })
+    expect(await turn(2)).toBeUndefined()
+    await turn(6)
+    expect(asked).toHaveLength(2)
+    expect(asked[1]).toMatch(/WRITTEN ON ANOTHER COMPUTER meanwhile[^]*Docs\n- They are out/)
+    expect(asked[1]).not.toContain('It sells')
+  })
+  it('is written as one at once where both wrote the same project, and asked for again only where the model gave no answer', async () => {
+    let fails = 1
+    const { turn, asked, comes, notes } = await two({ answer: async (text) => { if (text.includes('WRITTEN ON TWO') && fails-- > 0) throw new SessionFailed('timeout'); return 'ok' } })
+    await turn(1)
+    notes.page()
+    notes.writePage(page({ Shop: 'It sells well', Docs: 'They wait' }))
+    comes({ Shop: 'It is shut', Docs: 'They wait' })
+    await turn(1.5).catch(() => {})
+    await turn(2)
+    const told = asked.slice(1)
+    expect(told).toHaveLength(2)
+    for (const one of told) expect(one).toMatch(/WRITTEN ON TWO COMPUTERS[^]*Shop\n- It (?:is shut|sells well) [^]*- It (?:is shut|sells well)/)
+    expect(told[1]).not.toContain('- They wait')
+    expect(await turn(3)).toBeUndefined()
+    notes.writePage(page({ Shop: 'It sells, and is shut at night', Docs: 'They wait' }))
+    expect(notes.apart()).toEqual([])
   })
 })

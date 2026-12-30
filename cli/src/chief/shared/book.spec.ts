@@ -6,7 +6,8 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FileLockBusy } from '../../lib/fileLock.js'
 import { setProcessTableSource } from '../../lib/processTable.js'
-import { Book, empty, holding, KINDS, none, TALK_DAYS, writtenAt, type Have, type Line } from './book.js'
+import type { Left } from '../brain/page.js'
+import { Book, empty, holding, JOURNAL_BYTES, JOURNAL_DAYS, KINDS, none, PAGE_TEXT_BYTES, pageIn, TALK_DAYS, writtenAt, type Have, type Line } from './book.js'
 
 const root = mkdtempSync(join(tmpdir(), 'chief-book-'))
 let folders = 0, clock: number
@@ -115,7 +116,7 @@ describe('two copies', () => {
     give(a, b); give(b, a); give(a, b); give(b, a)
     for (const one of [a, b]) {
       expect(said(one).sort()).toEqual(['a1', 'b1'])
-      expect(one.have()).toEqual({ decisions: { [a.me]: 1 }, talk: { [a.me]: 1, [b.me]: 1 }, rules: { [b.me]: 1 }, settings: {}, quiet: {} })
+      expect(one.have()).toEqual({ decisions: { [a.me]: 1 }, talk: { [a.me]: 1, [b.me]: 1 }, rules: { [b.me]: 1 }, settings: {}, quiet: {}, journal: {} })
     }
     const base = b.have()
     expect(b.take({ ...empty(), talk: file(a, 'talk').trim().split('\n') }, base)).toBe(0)
@@ -203,23 +204,241 @@ describe('a long log', () => {
 })
 
 describe('talk', () => {
-  it('goes after a month, but for the last of each computer, so it is not given again', () => {
+  const DAY = 86_400_000
+  /** The last line of a computer, once its words are gone: Talk's own form of a talk that is over. */
+  const wordless = ({ on, n, w }: Line) => `{"on":"${on}","n":${n},"w":"${w}","t":"${w}","heard":"","said":"","over":true}`
+
+  it('keeps the last quiet setting from each computer when old talk is stripped', () => {
     const [a, b] = [book(), book()]
-    a.write('talk', talk('old')); a.write('talk', talk('old too'))
+    a.write('quiet', { q: 1, is: false, by: 'hold' })
+    const last = a.write('quiet', { q: 2, is: true, by: 'hold' })
+    a.write('talk', talk('old'))
     give(a, b)
-    clock += (TALK_DAYS + 1) * 86_400_000
+    const other = b.write('quiet', { q: 3, is: false, by: 'hold' })
+    clock += (TALK_DAYS + 1) * DAY
+    b.prune()
+    expect(said(b)).toEqual([''])
+    expect(file(b, 'quiet').trim().split('\n').map(line => JSON.parse(line))).toEqual([last, other])
+    expect(news(new Book(b.folder, now)).filter(line => line.q)).toEqual([last, other])
+  })
+
+  it('goes after a month, words and all; how far each computer was had stays, so it is not given again', () => {
+    const [a, b] = [book(), book()]
+    a.write('talk', talk('old')); const last = a.write('talk', talk('old too')) as unknown as Line
+    give(a, b)
+    clock += (TALK_DAYS + 1) * DAY
     b.write('talk', talk('new'))
     const chief = new Book(b.folder, now)
     news(chief)
     b.prune()
-    expect(said(b)).toEqual(['old too', 'new'])
+    expect(file(b, 'talk').split('\n')[0]).toBe(wordless(last))
+    expect(said(b)).toEqual(['', 'new'])
     // A process that had read it before hears nothing twice.
     expect(news(chief)).toEqual([])
     expect(chief.have()).toEqual(b.have())
     give(a, b)
-    expect(said(b)).toEqual(['old too', 'new'])
+    expect(said(b)).toEqual(['', 'new'])
+    const before = statSync(join(b.folder, 'talk.jsonl')).ino
     b.prune()
-    expect(said(b)).toEqual(['old too', 'new'])
+    // With nothing past its month the file is left as it is: each process reads one that was written anew from its start.
+    expect(statSync(join(b.folder, 'talk.jsonl')).ino).toBe(before)
+    // What is written there after it goes on from its number.
+    a.prune()
+    expect(a.write('talk', talk('later'))).toMatchObject({ n: 3 })
+    give(a, b)
+    expect(said(b)).toEqual(['', 'new', 'later'])
+  })
+
+  it('of a computer that is no longer there stops no other from going', () => {
+    const [gone, b] = [book(), book()]
+    gone.write('talk', talk('from the old laptop'))
+    give(gone, b)
+    clock += DAY
+    b.write('talk', talk('one')); b.write('talk', talk('two'))
+    clock += (TALK_DAYS + 1) * DAY
+    b.prune()
+    expect(said(b)).toEqual(['', ''])
+    clock += DAY
+    b.write('talk', talk('three'))
+    clock += (TALK_DAYS + 1) * DAY
+    b.write('talk', talk('four'))
+    b.prune()
+    expect(said(b)).toEqual(['', 'four'])
+  })
+
+  it('from a computer that was off for weeks comes without its words, and what is not a month old with them', () => {
+    const [a, b] = [book(), book()]
+    a.write('talk', talk('SECRET')); a.write('talk', talk('SECRET too'))
+    clock += (TALK_DAYS + 1) * DAY
+    a.write('talk', talk('today'))
+    give(a, b)
+    expect(said(b)).toEqual(['', '', 'today'])
+    expect(b.have()).toEqual(a.have())
+  })
+
+  it('that a crash cut goes too, and the line that has its number since stays', () => {
+    const a = book()
+    a.write('talk', talk('one')); a.write('talk', talk('SECRET'))
+    const path = join(a.folder, 'talk.jsonl'), bytes = readFileSync(path)
+    truncateSync(path, bytes.length - 12)
+    clock += (TALK_DAYS + 1) * DAY
+    const again = new Book(a.folder, now)
+    expect(again.write('talk', talk('two')).n).toBe(2)
+    again.prune()
+    expect(said(again)).toEqual(['two'])
+    expect(news(new Book(a.folder, now)).map(({ n, heard }) => [n, heard])).toEqual([[2, 'two']])
+  })
+
+  it('past its month goes also where a crash cut it, or killed the one that wrote the file anew', () => {
+    const a = book()
+    a.write('talk', talk('Old'))
+    clock += (TALK_DAYS + 10) * DAY
+    a.prune()
+    appendFileSync(join(a.folder, 'talk.jsonl'), `{"on":"${a.me}","n":2,"w":"${new Date(clock).toISOString()}","heard":"SECRET wor`)
+    writeFileSync(join(a.folder, 'talk.jsonl.123.00000000.tmp'), 'SECRET')
+    new Book(a.folder, now).prune()
+    expect(readdirSync(a.folder).map((name) => readFileSync(join(a.folder, name), 'utf8')).join('\n')).not.toContain('SECRET')
+    expect(a.write('talk', talk('New')).n).toBe(2)
+  })
+})
+
+describe('the journal', () => {
+  const DAY = 86_400_000
+  const left = (text: string, at = clock) => ({ at: new Date(at).toISOString(), project: 'Shop', text })
+  const texts = (b: Book) => file(b, 'journal').trim().split('\n').map((line) => (JSON.parse(line) as { text: string }).text)
+
+  it('is one on every computer, and is held in no memory', () => {
+    const [a, b] = [book(), book()], chief = new Book(b.folder, now)
+    a.write('journal', left('The cart was broken')); b.write('journal', left('The cart is fixed'))
+    give(a, b); give(b, a)
+    for (const one of [a, b]) expect(texts(one).sort()).toEqual(['The cart is fixed', 'The cart was broken'])
+    chief.readOn()
+    expect(news(chief)).toEqual([])
+    // What is none of its lines is not taken.
+    const base = b.have(), bad = [{ at: 'x' }, { project: 7 }, { text: undefined }].map((more, i) => JSON.stringify({ on: 'zzzzzzzz', n: i + 1, w: new Date(clock).toISOString(), ...left('x'), ...more }))
+    expect(b.take({ ...empty(), journal: bad }, base)).toBe(0)
+  })
+
+  it('comes after all else that a computer lacks', () => {
+    const [a, b] = [book(), book()]
+    for (let i = 0; i < 5; i++) a.write('journal', left(`Point ${i}`))
+    a.write('decisions', decision('d1-aaa')); a.write('talk', talk('one'))
+    a.readOn()
+    const { lines, more } = a.after(b.have(), 400)
+    expect([lines.decisions.length, lines.talk.length, more]).toEqual([1, 1, true])
+    expect(lines.journal.length).toBeLessThan(5)
+  })
+
+  it('goes after a year, and past its size the oldest first; what is left says how far it was had', () => {
+    const [a, b] = [book(), book()]
+    a.write('journal', left('SECRET'))
+    give(a, b)
+    clock += 3 * DAY
+    b.write('journal', left('Of that week'))
+    clock += 197 * DAY
+    b.write('journal', left('In summer'))
+    b.prune()
+    expect(texts(b)).toEqual(['SECRET', 'Of that week', 'In summer'])
+    clock += (JOURNAL_DAYS - 199) * DAY
+    b.write('journal', left('Today'))
+    b.prune()
+    expect(texts(b)).toEqual(['', 'In summer', 'Today'])
+    give(a, b)
+    expect(texts(b)).toEqual(['', 'In summer', 'Today'])
+    // Past its size.
+    const long = 'x'.repeat(60_000), path = join(b.folder, 'journal.jsonl')
+    for (let i = 0; i * long.length <= JOURNAL_BYTES; i++) appendFileSync(path, `${JSON.stringify({ on: 'zzzzzzzz', n: i + 1, w: new Date(clock + i).toISOString(), ...left(`${i} ${long}`) })}\n`)
+    clock += DAY
+    b.prune()
+    expect(statSync(path).size).toBeLessThan(JOURNAL_BYTES)
+    expect(texts(b).slice(-1)[0]!.slice(0, 5)).toBe(`${Math.floor(JOURNAL_BYTES / long.length)} xx`.slice(0, 5))
+    expect(texts(b)).not.toContain('Today')
+  }, 30_000)
+
+  it('is not deleted by a clock that is a year ahead for a minute', () => {
+    const a = book()
+    a.write('journal', left('The cart was broken'))
+    clock += 2 * JOURNAL_DAYS * DAY
+    a.prune()
+    expect(texts(a)).toEqual(['The cart was broken'])
+  })
+
+  it('of a forgetting keeps no fact from before it, also where the line left the page only after it', () => {
+    const [a, late] = [book(), book()], fact = clock
+    late.write('journal', left('SECRET'))
+    clock += 60_000
+    a.forget()
+    clock += 60_000
+    late.write('journal', left('SECRET', fact)); late.write('journal', left('New'))
+    late.forget(a.forgot)
+    expect(texts(late)).toEqual(['New'])
+    // Nor is it taken from a computer that has not heard of it.
+    const other = book(), again = new Book(a.folder, now)
+    other.write('journal', left('SECRET', fact)); other.write('journal', left('Newer'))
+    give(other, again)
+    expect(texts(again)).toEqual(['Newer'])
+  })
+
+  it('was unknown to a forgetting of before: that counts none of it', () => {
+    const a = book(), { journal: _, ...have } = none()
+    writeFileSync(join(a.folder, 'book.json'), JSON.stringify({ me: 'aaaaaaaa', forgot: { w: new Date(clock - 1).toISOString(), have } }))
+    const [again, b] = [new Book(a.folder, now), book()]
+    b.write('journal', left('New'))
+    give(b, again)
+    expect(texts(again)).toEqual(['New'])
+    expect(again.forget()).toBe(true)
+  })
+
+  it('has what left the page as another computer\'s took its place, unless it came with it', () => {
+    const [a, b] = [book(), book()], at = '29 Dec 09:00'
+    clock = new Date(2026, 11, 29, 14).getTime()
+    a.writePage(`## Shop\n- The cart is fixed (${at})\n`)
+    b.writePage(`## Shop\n- The cart was broken (${at})\n- Billing waits (${at})\n`)
+    a.write('journal', { at: new Date(2026, 11, 29, 9).toISOString(), project: 'Shop', text: 'The cart was broken' })
+    give(a, b)
+    // Written there with this one's page in sight.
+    expect(b.takePage({ ...a.page()!, w: '2099-01-01T00:00:00.000Z', at: { shop: { ...b.page()!.at!.shop, there: '2099-01-01T00:00:00.000Z' } } })).toBe(true)
+    expect(texts(b)).toEqual(['The cart was broken', 'Billing waits'])
+  })
+
+  const leave = (of: Book, one: Left): void => { (of as unknown as { leave(left: Left[]): void }).leave([one]) }
+  it('is written once, whoever wrote between and however often the page is tried', () => {
+    const a = book(), one = left('The cart was broken')
+    leave(a, one)
+    for (let i = 0; i < 5; i++) { a.write('journal', left(`Point ${i}`)); leave(a, one) }
+    expect(texts(a).filter((text) => text === one.text)).toHaveLength(1)
+    // The same hours apart is another time zone's, and days apart it was so again.
+    leave(a, { ...one, at: new Date(clock - 7 * 3_600_000).toISOString() })
+    expect(texts(a).filter((text) => text === one.text)).toHaveLength(1)
+    leave(a, { ...one, at: new Date(clock + 3 * DAY).toISOString() })
+    expect(texts(a).filter((text) => text === one.text)).toHaveLength(2)
+  })
+
+  it('keeps a second outage after a recovery, even on the next day at the same hour', () => {
+    const a = book(), outage = left('The shop is down')
+    leave(a, outage)
+    leave(a, { ...outage, text: 'The shop is back up', at: new Date(clock + 3_600_000).toISOString() })
+    leave(a, { ...outage, at: new Date(clock + DAY).toISOString() })
+    expect(texts(a)).toEqual(['The shop is down', 'The shop is back up', 'The shop is down'])
+  })
+
+  it('clears unfinished page replacements with the other crash copies', () => {
+    const a = book()
+    for (const name of ['page.md.123.tmp', 'page.json.123.tmp', 'page.md', 'page.md.saved']) writeFileSync(join(a.folder, name), 'old words')
+    a.prune()
+    expect(readdirSync(a.folder).filter(name => name.startsWith('page.')).sort()).toEqual(['page.md', 'page.md.saved'])
+  })
+
+  it('is never written beside the lock: two processes write it, and one number would be two lines\'', () => {
+    const a = book()
+    a.writePage(`## Shop\n- Old (29 Dec 09:00)\n`)
+    vi.spyOn(a as unknown as { locked: (body: () => unknown) => unknown }, 'locked').mockImplementation(() => { throw new FileLockBusy() })
+    const unkept: unknown[] = []
+    a.unkept = (error) => unkept.push(error)
+    a.writePage('## Shop\n- New (29 Dec 10:00)\n')
+    expect([a.page()!.text, unkept]).toEqual(['## Shop\n- New (29 Dec 10:00)\n', [expect.any(FileLockBusy)]])
+    expect(() => a.takePage({ w: '2027-01-01T00:00:00.000Z', text: '## Shop\n- Newer (29 Dec 11:00)\n' })).toThrow(FileLockBusy)
+    expect(existsSync(join(a.folder, 'journal.jsonl'))).toBe(false)
   })
 })
 
@@ -230,10 +449,44 @@ describe('the page', () => {
     expect(b.takePage({ w: '2026-12-29T03:00:00.000Z', text: 'from a' })).toBe(true)
     expect(b.page()).toEqual({ w: '2026-12-29T03:00:00.000Z', text: 'from a' })
     expect(b.takePage({ w: '2026-12-29T02:59:59.000Z', text: 'older' })).toBe(false)
-    expect(b.takePage({ w: '2026-12-29T03:00:00.000Z', text: 'the same' })).toBe(false)
     b.writePage('mine')
     expect(b.page()!.text).toBe('mine')
     expect(b.page()!.w > '2026-12-29T03:00:00.000Z').toBe(true)
+  })
+
+  describe('and its marks', () => {
+    const marks = { read: { site: 7, docs: 3 }, of: { shop: ['site'] } }
+    it('are one write and one file, and stay as they are where only the words are written', () => {
+      const a = book()
+      a.writePage('## Shop\n- One (29 Dec 09:00)\n', marks)
+      expect(readdirSync(a.folder).filter((name) => name.startsWith('page'))).toEqual(['page.json'])
+      a.writePage('## Shop\n- Two (29 Dec 09:00)\n')
+      expect(a.page()).toMatchObject({ text: '## Shop\n- Two (29 Dec 09:00)\n', ...marks })
+      a.writePage(a.page()!.text, { read: { site: 8 } })
+      expect(a.page()).toMatchObject({ read: { site: 8 }, of: marks.of })
+      const { w } = a.page()!
+      a.writePage(a.page()!.text, { read: { site: 8 } })
+      expect(a.page()!.w).toBe(w)
+    })
+    it('go with it to another computer that has none, as they are', () => {
+      const [a, b] = [book(), book()]
+      a.writePage('## Shop\n- One (29 Dec 09:00)\n', marks)
+      expect(b.takePage(pageIn(JSON.parse(JSON.stringify(a.page())))!)).toBe(true)
+      expect(b.page()).toEqual(a.page())
+    })
+    it('are none where they are not what they should be, and a page that is none is not taken', () => {
+      const w = '2026-12-29T03:00:00.000Z'
+      expect(pageIn({ w, text: 'x', read: { a: 1, b: -1, c: '2' }, at: { a: { x: w, y: 'soon' }, b: 'soon' }, of: { a: ['x'], b: [1], c: 'x' }, apart: ['a', 1], more: 1 })).toEqual({ w, text: 'x', read: { a: 1 }, at: { a: { x: w } }, of: { a: ['x'] }, apart: ['a'] })
+      expect(pageIn({ w, text: 'x', read: [1], at: 7, of: null, apart: 'a' })).toEqual({ w, text: 'x' })
+      for (const bad of [null, 'x', { w: 1, text: 'x' }, { w, text: 1 }, { w, text: 'x'.repeat(PAGE_TEXT_BYTES + 1) }]) expect(pageIn(bad)).toBeUndefined()
+    })
+    it('and a page from before it was one file is read as it was, and gives way to the first that is written', () => {
+      const a = book()
+      writeFileSync(join(a.folder, 'page.md'), 'old')
+      expect(a.page()).toEqual({ w: new Date(statSync(join(a.folder, 'page.md')).mtimeMs).toISOString(), text: 'old' })
+      a.writePage('new')
+      expect([a.page()!.text, existsSync(join(a.folder, 'page.md'))]).toEqual(['new', false])
+    })
   })
 })
 
@@ -307,6 +560,31 @@ describe('forget', () => {
     expect(again.write('talk', talk('and this')).n).toBe(1)
   })
 
+  it('takes what went on after it about something from before, on a computer that was off', () => {
+    const [a, late] = [book(), book()]
+    late.write('decisions', decision('d1-old', { question: 'SECRET' })); late.write('rules', { rule: 'SECRET', kept: true }); late.write('rules', { rule: 'Speak slowly.', kept: true })
+    clock += 1_000
+    a.forget()
+    clock += 1_000
+    // They answered it there, dropped a rule, and Chief looked back at what they had typed the week before.
+    late.write('decisions', decision('d1-old', { question: 'SECRET', call: 0, how: 'said' })); late.write('rules', { rule: 'secret', kept: false })
+    late.write('decisions', decision('dpast', { t: '2026-12-22T03:00:00.000Z', question: 'SECRET', imported: true }))
+    late.write('decisions', decision('d2-new')); late.write('rules', { rule: 'Speak slowly.', kept: true })
+    expect(late.forget(a.forgot)).toBe(true)
+    for (const kind of ['decisions', 'rules']) expect(file(late, kind)).not.toMatch(/secret/i)
+    expect(news(new Book(late.folder, now)).map(({ id, rule }) => id ?? rule)).toEqual(['d2-new', 'Speak slowly.'])
+  })
+
+  it('takes nothing that a computer of before looked back at, from before it', () => {
+    const [a, other] = [book(), book()]
+    a.forget()
+    clock += 1_000
+    other.write('decisions', decision('dpast', { t: '2026-12-22T03:00:00.000Z', question: 'SECRET', imported: true })); other.write('decisions', decision('d2-new'))
+    const again = new Book(a.folder, now)
+    give(other, again)
+    expect(news(new Book(a.folder, now)).map(({ id }) => id)).toEqual(['d2-new'])
+  })
+
   it('that broke off is finished as the folder is next opened, and until it is nothing there is read', () => {
     const a = book()
     a.write('talk', talk('SECRET')); put(a.folder, 'events/m1/x.jsonl')
@@ -357,6 +635,15 @@ describe('forget', () => {
     end()
     await Promise.all([running, deleting])
     expect(did).toEqual(['Chief ended', 'deleted'])
+  })
+
+  it('leaves a rule dropped that was said again after it, and dropped again', () => {
+    const a = book()
+    a.write('rules', { rule: 'Be brief', kept: true })
+    const forgot = { w: new Date(clock + 1).toISOString(), have: a.have() }
+    for (const kept of [false, true, false]) { clock += 60_000; a.write('rules', { rule: 'Be brief', kept }) }
+    a.forget(forgot)
+    expect(news(new Book(a.folder, now)).map(({ kept }) => kept)).toEqual([true, false])
   })
 })
 

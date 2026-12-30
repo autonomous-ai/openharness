@@ -1,5 +1,5 @@
 /**
- * Chief's words for itself: `page.md`, what matters now, Think's (brain/page.ts); and how the person wants things done, in
+ * Chief's words for itself: `page.json`, what matters now, Think's (brain/page.ts); and how the person wants things done, in
  * their words. A rule is a line of `rules.jsonl` each time it is kept or dropped, on any computer of theirs (shared/
  * book.ts). `rules.md` is written from it, a rule a line, and is theirs to change: what they did there is taken up before
  * it is written again, and `rules.was` is how it was written last.
@@ -8,9 +8,10 @@ import { join } from 'node:path'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, readState } from '../../lib/secureState.js'
 import { redact } from '../listen/redact.js'
-import { PAGE_MOST } from './page.js'
+import { lookBack, type Asked } from './back.js'
+import { PAGE_MOST, sectionsOf, type Left, type Section } from './page.js'
+import type { Book, PageMarks } from '../shared/book.js'
 import { ruleEnd } from './when.js'
-import type { Book } from '../shared/book.js'
 import type { Log } from '../types.js'
 
 /** All the rules together at most. */
@@ -18,8 +19,15 @@ export const NOTE_BYTES = 8 * 1024
 
 export interface Notes {
   page(): string
-  /** Written whole. Throws past 16 KB. */
-  writePage(text: string): void
+  /** Written whole, with what is given of its marks (shared/book.ts); the others stay. Throws past 16 KB. */
+  writePage(text: string, marks?: PageMarks): void
+  marks(): PageMarks
+  /** The projects with a line that Think was not given and has not written: another computer's. None before Think was given any. */
+  unread(): Section[]
+  /** Those that were written on two computers apart, both forms in one. */
+  apart(): Section[]
+  /** Think has these as they stand here, and with [isAll] no others; what comes back takes that back. */
+  give(sections: Section[], isAll?: boolean): () => void
   /** Oldest first. */
   rules(): string[]
   /** False when it is there already, or there is no room for it. */
@@ -28,6 +36,8 @@ export interface Notes {
   expired(): Array<{ rule: string; until: number }>
   /** By its number, from 1. The rule it was, if there was one. */
   dropRule(number: number): string | undefined
+  /** What left it, out of the journal. */
+  lookBack(asked: Asked): Promise<Left[]>
   /** Another computer's lines are in the file, or its page: what they say is so here too. */
   shared(): void
 }
@@ -49,8 +59,7 @@ export async function openNotes({ book, log, now = () => Date.now() }: { book: B
     if (found.state === 'unreadable') log('notes: the rules in the person\'s own file could not be read')
     return found.state === 'ok' ? found.value : undefined
   }
-  const readPage = (): string => book.page()?.text ?? ''
-  let page = readPage()
+  book.unkept = (error) => log(`notes: what left the page could not be kept in the journal (${errorKind(error)})`)
 
   const holdsAt = (word: Word, time: number): boolean => word.kept && (word.until === undefined || time < word.until)
   const hear = ({ rule, kept = true, w, until }: Said): void => {
@@ -109,13 +118,25 @@ export async function openNotes({ book, log, now = () => Date.now() }: { book: B
   book.news('rules', (line) => hear(line as unknown as Said))
   hearAll()
 
+  const marks = (): PageMarks => { const { read, of } = book.page() ?? {}; return { ...(read && { read }), ...(of && { of }) } }
+  const sections = (): Section[] => sectionsOf(book.page()?.text ?? '', now())
+  const keyFor = ({ project }: Section): string => project.toLowerCase()
+  let given: ReadonlyMap<string, readonly string[]> | undefined
   return {
-    page: () => page,
-    writePage(next) {
+    unread: () => (given === undefined ? [] : sections().filter((one) => one.lines.some((line) => !given!.get(keyFor(one))?.includes(line)))),
+    apart: () => { const { apart = [] } = book.page() ?? {}; return apart.length ? sections().filter((one) => apart.includes(keyFor(one))) : [] },
+    give(some, isAll) {
+      const before = given
+      given = new Map([...(isAll ? [] : given ?? []), ...some.map((one) => [keyFor(one), one.lines] as const)])
+      return () => { given = before }
+    },
+    page: () => book.page()?.text ?? '',
+    marks,
+    lookBack: (asked) => lookBack(book, asked),
+    writePage(next, given) {
       const kept = redact(next)
       if (Buffer.byteLength(kept) > PAGE_MOST) throw new Error('the page is too long')
-      if (kept !== page) book.writePage(kept)
-      page = kept
+      book.writePage(kept, given)
     },
     rules,
     expired() {
@@ -139,9 +160,6 @@ export async function openNotes({ book, log, now = () => Date.now() }: { book: B
       write()
       return gone
     },
-    shared() {
-      page = readPage()
-      hearAll()
-    },
+    shared: hearAll,
   }
 }

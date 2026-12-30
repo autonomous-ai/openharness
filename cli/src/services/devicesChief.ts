@@ -17,7 +17,7 @@ const LIST_MS = 3_000
 const LIST_FRESH_MS = 45_000
 
 /** As Share is given them, and what tells it of the account's computers. */
-export interface ChiefSharingDeps extends Required<Pick<ShareDeps, 'ask' | 'tell' | 'without' | 'changed' | 'volume' | 'over' | 'quiet' | 'log'>> {
+export interface ChiefSharingDeps extends Required<Pick<ShareDeps, 'ask' | 'tell' | 'without' | 'forgot' | 'changed' | 'volume' | 'over' | 'quiet' | 'log'>> {
   dataDir: string
   /** This computer's id in the account, empty while nobody is signed in or it is not known yet. */
   self(): string

@@ -732,6 +732,7 @@ What reasoning is worth, on 99 real moments labelled by hand (2026-12-29):
 | Tool | Think | Talk | Ideas |
 |---|---|---|---|
 | `read_agent`, `search` | yes | yes | yes |
+| `look_back` ([what left the page](#what-left-the-page)) | | yes | yes |
 | `write_page`, `open_decision`, `close_decision`, `set_outcome` | yes | | |
 | `decide` (records the call and sends it), `tell`, `later`, `remember` | | yes | |
 
@@ -814,10 +815,11 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 |---|---|---|---|
 | `events/<machine>/<agent>.jsonl`: each message, with its number and time | as an agent or the person writes; written anew where a prompt turns out to be a program's | about 7 MB a day for 50 busy agents | 30 days, and the oldest first past 1 GB; an agent's file when the agent is purged |
 | `state.json`: computers and agents, no model involved | on each change | under 100 KB | replaced |
-| `page.md`: what matters now, a time on every line; of each project what is said aloud | by Think | 8 KB of lines, 16 KB with what is said aloud | replaced; a line after three days |
+| `page.json`: what matters now, a time on every line; of each project what is said aloud, when it was last written and which agents it is of; how far each agent was read. All in one write | by Think | 8 KB of lines, 16 KB with what is said aloud; 40 bytes an agent | replaced; a line after three days |
 | `read.json`: the last message of each agent that Think was told, and the agents of each project on the page | after each time | under 100 KB | replaced |
 | `looks.json`: what the three looks made of each agent's last messages | as they land, every two seconds at most | about 3 KB an agent | after a day, or as the agent is purged |
 | `ideas.json`: when Chief last thought for itself, three ideas that are ready at most, those that are still to be held, and forty it dropped, each with why | before each round, every two hours at most, and with what comes of it | under 40 KB | replaced; a dropped one after seven days |
+| `journal.jsonl`: each line that left the page, as it stood there, with its project and the time of its fact ([What left the page](#what-left-the-page)) | as Think writes the page | about 300 bytes each; how many a week is not measured yet | a year, and the oldest first past 64 MB; of each computer's last line its number stays |
 | `rules.jsonl`: how the person wants things done, in their words, a line each time one is kept or dropped | when they say so | 200 bytes each | kept: the newest word on a rule stands |
 | `rules.md`: the rules that hold, for the person to read and change; `rules.was`: how Chief wrote it last | with each | 8 KB | replaced |
 | `settings.jsonl`: each Pro's loudness, by a digest of its mac | as they ask for another | 120 bytes each | kept |
@@ -825,7 +827,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends; and those they made before Chief was there, once, 70 at most, `imported` | about 3.5 KB each | kept: Chief learns from it. `harness chief forget` |
 | `night.log`: how often recalling and the trained model had the person's call, and which is used | by `training/night.sh`, each night | 100 bytes a night | kept: it has none of their words |
 | `past.json`: from when to when Chief looks back, how many answers it looked at and of how many, and how far back each computer is done | as it goes, once ([Learning](#learning)) | 300 bytes | kept: it says that it is done |
-| `talk.jsonl`: what was said, both ways | each turn of talk | 1 KB a turn | 30 days |
+| `talk.jsonl`: what was said, both ways | each turn of talk | 1 KB a turn | 30 days; of each computer's last line its number stays, with no words |
 | `told-chief.json`: how far this computer's talk was told to Think, by its letters | after each round that took it | under 1 KB | replaced |
 | `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken | about 100 MB a busy day | 7 days, and the oldest first past 500 MB |
 | `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself | when they do | about 20 KB each | kept, with `decisions.jsonl` |
@@ -862,7 +864,7 @@ each of their own computers that is on. What agents wrote is not copied: every c
 | `rules.jsonl`: a line each time a rule is kept or dropped | Every line. The newest word on a rule stands. `rules.md` is written from it, and what the person changed there by hand is taken up. |
 | `settings.jsonl`: how loud each Pro speaks, a line each time the person asks for another | Every line. The newest stands, for the Pro it is about, wherever that is plugged in. |
 | `quiet.jsonl`: quiet or not, held or said, until when | Every line, sent at once. The newest by its count `q` stands, never by a clock: each is one more than the highest its computer held, ties by `on`. Only `until` is a time. |
-| `page.md` | The newest. A Chief that thinks keeps its own. |
+| `page.json` | Project by project, also at a Chief that thinks (`shared/pages.ts`): the form that was written with the other in sight. Two that were written apart stand there both, the newest line first, until Think writes that project as one, which it is asked for at once. A project taken off is off, unless it was written meanwhile. Of each agent the further of the two marks: the lines that were made of it came along. |
 
 - **A line is known by where it was written:** `on`, eight letters made with the folder that name no computer; `n`, 1, 2, 3
   there; `w`, when, never before the line it changes. A computer says how far it has each `on` and is given what comes after,
@@ -932,11 +934,11 @@ computer that does not answer in that time stops nothing.
 **The design check** ([rules](../../../docs/feature-design-rules.md)):
 
 1. Growth: a decision is about 3.5 KB over its life, so 50 a day are 62 MB a year, a ninth of that as it travels, and 32 MB
-   in Chief's memory; kept, as Chief learns from them. Talk 30 days; rules a few hundred lines; the page one copy. A purged
-   agent's decisions stay.
+   in Chief's memory; kept, as Chief learns from them. Talk 30 days; what left the page a year, 64 MB at most; rules a few hundred
+   lines; the page one copy. A purged agent's decisions stay.
 2. Concurrency: every file but the page only grows, and a line is written whole. A computer's own lines are written by its
    Chief, the others' by its devices process, one write at a time (`book.lock`). A file is written anew only for talk past
-   30 days and to forget.
+   30 days, for the journal past its year or its size, which is once a week (56 MB in half a second, 2026-12-30), and to forget.
 3. Read cost: what comes after what the other has, found by a mark each megabyte. A line is one small request and its
    answer, and is on the other computer 0.4 s after it was written. A move, and a talk that begins or ends, is one of 100
    bytes to each computer where Chief is at work, and so is one each 30 s while they touch a Pro. A year of decisions goes
@@ -944,7 +946,8 @@ computer that does not answer in that time stops nothing.
    2026-12-29).
 4. Scale: 16 computers, as notices have. A line of 64 KB. A request of 160 KB packed, as the relay takes 256 KB from a
    computer, sealed. The log says how many lines came from another computer.
-5. Compatibility: a Harness from before this refuses the request, and is asked again when it is next back. A line is kept
+5. Compatibility: a Harness from before this refuses the request, and is asked again when it is next back. A Chief of before the
+   journal is given none of it. A line is kept
    and passed on as it came, with what a newer Chief wrote in it.
 6. Migration and rollback: none. A Chief from before reads the file as it did, by the last line of an id.
 7. Audience: the account's own computers, asked at each request (`noticeSender`). [Forgetting](#forgetting) reaches each copy.
@@ -960,6 +963,25 @@ computer that does not answer in that time stops nothing.
 - Where a Pro was once, Chief goes on at rest after it is moved: it reads the agents and is ready to talk, and thinks nothing.
 - All of this was tried between daemons over the tests' own relay, and over no real one.
 
+## What left the page
+
+A line leaves the page after three days, for want of room, as Think writes its project anew, or as its project is taken off.
+What is broken or waits for the person stays until Think settles it. When the page fills up, completed work leaves first.
+Code keeps each line in `journal.jsonl`, as it stood there, before the page is written (`shared/book.ts`): no model writes it or shortens
+it. One that says the same with another time has not left. Where another computer's page takes the place of this one's, what stood
+here alone is kept too.
+
+It joins with the other computers' as decisions do, after all else. During a talk Chief keeps the entries it looked up until
+the session starts anew, so the next answer still gives their dates.
+
+`look_back` finds it by its words and days, the newest first, and is the only way to it: nothing of it is ever given ahead. Two things about
+it are held by code (`brain/back.ts`), as a model forgets them:
+
+- It is opened only where the person's words name a time that is over: "last month", "two weeks ago", "when did", "tháng trước". Asked how
+  something is now, the tool refuses.
+- Whatever Talk says out of it has its day: "On 12 November: …" goes before a sentence that names none, or another. A sentence that tells it as
+  if it were so now is not said. What the page has as much of is of now, and stays as it is.
+
 ## Forgetting
 
 `harness chief forget` deletes all that Chief keeps for the account, on each of the person's computers. It says so once it is
@@ -973,7 +995,9 @@ so, and never before.
 3. **Chief starts over,** from the agents' last day.
 4. **Each other computer that is on does the same** before the command ends. One that could not be told is named, `MacBook is told
    when it is back`, and is: by the computer where it was said, or by any where Chief works. What was forgotten is the first
-   thing two computers tell each other, so nothing of it is given or taken before. What was written there after it stays.
+   thing two computers tell each other, so nothing of it is given or taken before. What was written there after it stays,
+   but for what goes on about something from before: a decision they answered since, a rule they dropped, a call of theirs from before that
+   Chief looked back at only then, and what left the page since but was a fact before. The words that are on their way to an agent are followed no more: their digests are kept beside the folder.
 
 - *It breaks off* (a crash, a file another program holds): `book.json` says so, and the folder is deleted before anything in it
   is read again. The command says that it may not be done.

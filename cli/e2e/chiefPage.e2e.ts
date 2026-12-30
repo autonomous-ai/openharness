@@ -4,6 +4,7 @@
  * The world of chief.e2e.ts, one of its own for each story.
  */
 import { describe, expect, it } from 'vitest'
+import { Book } from '../src/chief/shared/book.js'
 import { StoryMind } from './harness/chiefMind.js'
 import { ChiefWorld, isMine, ONE_BY_ONE, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
@@ -31,7 +32,7 @@ describe.skipIf(!REAL_CLAUDE)('What is going on', () => {
     expect(world.pro.broken, 'the contract on the cable').toEqual([])
   }, 300_000)
   /** What Chief keeps of the projects. */
-  const page = (world: ChiefWorld): string => world.files().find(({ path }) => path.endsWith('/page.md'))?.text ?? ''
+  const page = (world: ChiefWorld): string => new Book(world.folder).page()?.text ?? ''
   const work = async (world: ChiefWorld): Promise<void> => {
     const shop = await world.agent('shop'), garden = await world.agent('garden')
     await world.plug()

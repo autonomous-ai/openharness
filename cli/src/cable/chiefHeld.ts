@@ -150,9 +150,9 @@ export class ChiefHeld {
     for (const one of [...this.held]) if (one.end) this.over(one, one.end)
   }
 
-  /** The person had everything deleted that Chief keeps. */
-  forget(): void {
-    this.held = []
+  /** The person had everything deleted that Chief keeps from [until] and before. */
+  forget(until: number): void {
+    this.held = this.held.filter(({ at }) => at > until)
     this.keep()
   }
 

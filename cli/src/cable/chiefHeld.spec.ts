@@ -231,7 +231,7 @@ describe('what is kept', () => {
     expect(one.told).toEqual([{ sent: { id, agentId: 'a1', ok: false, reason: LOST.busy } }])
     one.follow()
     one.agent.state = 'gone'
-    one.held.forget()
+    one.held.forget(Date.now())
     await pass(60_000)
     expect(one.told).toHaveLength(1)
     expect(JSON.parse(readFileSync(one.deps.file, 'utf8'))).toEqual({ held: [] })
@@ -242,10 +242,20 @@ describe('what is kept', () => {
     const one = setup({ look: () => new Promise((resolve) => { seen = resolve }) })
     one.follow()
     await pass(5_000)
-    one.held.forget()
+    one.held.forget(Date.now())
     seen({ state: 'gone' })
     await pass(0)
     expect(one.told).toEqual([])
+  })
+
+  it('was sent after the forgetting, which this computer heard of later: it is followed on', async () => {
+    const one = setup(), until = Date.now()
+    one.follow({ at: until })
+    const id = one.follow({ at: until + 1 })
+    one.agent.state = 'gone'
+    one.held.forget(until)
+    await pass(60_000)
+    expect(one.told).toEqual([{ sent: { id, agentId: 'a1', ok: false, reason: expect.any(String) } }])
   })
 
   it('is bounded, read back whole or not at all, and followed in memory when it cannot be written', async () => {

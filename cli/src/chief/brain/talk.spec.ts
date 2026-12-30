@@ -297,6 +297,66 @@ describe('a rule of their own', () => {
   })
 })
 
+describe('what they decided and whether they changed their mind', () => {
+  const choice = (option: number, reason?: string) => {
+    const d = open(site, 'Which price for checkout?', { topic: 'Checkout price', options: ['Ten dollars', 'Twelve dollars'], pick: 1, why: 'Chief prefers the higher price.' })
+    decisions.called(d.id, { call: option, words: 'yes', ...(reason && { reason }), sent: [{ agent: site.id, ok: true }] })
+  }
+
+  it('uses the recorded calls and their own reason, even after a restart and a later unrelated choice', async () => {
+    choice(0)
+    choice(1, 'The shipping cost went up')
+    const other = open(docs, 'Which title?', { topic: 'Guide title', options: ['Blue', 'Green'] })
+    decisions.close(other.id, 'typed', { call: 0, words: 'Blue' })
+    await talk.close()
+    decisions.stop()
+    decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
+    start()
+    hear('What did I decide about checkout price, and did I change my mind?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('You switched from Ten dollars to Twelve dollars. You said the shipping cost went up.')
+    expect(asked).toEqual([])
+    expect(devices.sends).toEqual([])
+  })
+
+  it('does not infer a change from an agent moving on or from Chief’s pick', async () => {
+    choice(0)
+    const d = open(site, 'Which price for checkout?', { topic: 'Checkout price', options: ['Ten dollars', 'Twelve dollars'], pick: 1 })
+    decisions.close(d.id, 'moved_on')
+    hear('What did I decide about the checkout price and did I change my mind?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe("You chose Ten dollars. That's the only decision I found.")
+    expect(asked).toEqual([])
+  })
+
+  it('does not mistake an option that moved for a change of mind', async () => {
+    choice(0)
+    const d = open(site, 'Which price for checkout?', { topic: 'Checkout price', options: ['Twelve dollars', 'Ten dollars'] })
+    decisions.close(d.id, 'typed', { call: 1, words: 'Ten dollars' })
+    hear('What did I decide about checkout price, and did I change my mind?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('You chose Ten dollars both times.')
+    expect(asked).toEqual([])
+  })
+
+  it('answers in Vietnamese without inventing a reason', async () => {
+    const d = open(site, 'Mở cửa hàng không?', { topic: 'Cửa hàng', options: ['Mở', 'Để sau'] })
+    decisions.close(d.id, 'typed', { words: 'Để sau', call: 1 })
+    hear('Mình đã quyết gì về cửa hàng, có đổi ý không?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('Đã chọn Để sau. Đó là quyết định duy nhất về việc này.')
+    expect(asked).toEqual([])
+  })
+
+  it('says when it lacks a decision on that subject', async () => {
+    choice(0)
+    hear('What did I decide about taxes, and did I change my mind?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe("I couldn't find a decision on that.")
+    expect(asked).toEqual([])
+  })
+})
+
 describe('a decision', () => {
   it('is told at once in the words it has, and the microphone opens', async () => {
     const beta = open(site, 'Open the beta to the testers tonight?')
@@ -1275,6 +1335,74 @@ describe('it begins to speak with its first sentence', () => {
     goOn()
     expect((await devices.says()).text).toBe(`${devices.pieces[0].text} The label is blue since Monday.`)
     expect(plain).toEqual([true, false])
+  })
+
+  describe('of days that the page has no more', () => {
+    const then = new Date(Date.now() - 40 * 86_400_000), day = `${then.getDate()} ${then.toLocaleDateString('en-GB', { month: 'long' })}`
+    const looks = (...answers: string[]): string[] => {
+      const told: string[] = []
+      mind = (text) => {
+        told.push(text)
+        const turn = talk.turn()!
+        expect(turn.isPlain ?? false).toBe(told.length > 1)
+        turn.past = [{ at: then.toISOString(), project: 'Payments', text: 'Card payments went live in test.' }]
+        turn.hasFound = true
+        return answers[told.length - 1] ?? ''
+      }
+      return told
+    }
+    it('keeps the day in the same session even when the next turn uses no tool', async () => {
+      looks('Card payments went live in test.')
+      await say('What did we do on payments last month?')
+      await answered()
+      mind = () => 'Card payments went live in test.'
+      const next = await say('And what about the cards?')
+      expect(next.text).toContain('On ' + day)
+      await answered()
+      talk.fresh()
+      expect((await say('How are card payments?')).text).not.toContain('On ' + day)
+    })
+
+    it('uses present evidence from the agents and a search without dating it as past', async () => {
+      reader.write(site, 'agent', 'Site is testing refunds.')
+      mind = () => {
+        const turn = talk.turn()!
+        turn.past = [{ at: then.toISOString(), project: 'Payments', text: 'Site tested refunds.' }]
+        turn.found = ['#12 · Site: The cart is working now.']
+        return 'Site is testing refunds now. The cart is working now.'
+      }
+      const clip = await say('What happened to payments last month?')
+      expect(clip.text).toContain('Site is testing refunds now.')
+      expect(clip.text).toContain('The cart is working now.')
+      expect(clip.text).not.toContain('On ' + day)
+    })
+
+    it('does not speak before the look gives the first sentence its date', async () => {
+      mind = (_text, options) => {
+        options.onText?.('<say>Card payments went live in test. Another thing.', false)
+        const turn = talk.turn()!
+        turn.past = [{ at: then.toISOString(), project: 'Payments', text: 'Card payments went live in test.' }]
+        turn.hasFound = true
+        return 'Card payments went live in test.'
+      }
+      const clip = await say('What did we do on payments last month?')
+      expect(clip.text).toContain('On ' + day)
+      expect(clip.text.match(/went live/g)).toHaveLength(1)
+    })
+
+    it('looks back at once, and says the day, by code', async () => {
+      const told = looks('Card payments went live in test.')
+      hear('What did we do on payments last month?')
+      expect((await devices.says()).text).toContain(`On ${day}: Card payments went live in test.`)
+      expect(told[0]).toContain('call look_back once')
+      expect(told[0]).not.toContain('with no tool: from the newest')
+    })
+    it('never tells it as how it is now: it is asked once more, and then has no answer', async () => {
+      const told = looks('Card payments are live now.', 'Card payments are live now.')
+      hear('What did we do on payments last month?')
+      expect((await devices.says()).text).not.toContain('live')
+      expect(told).toHaveLength(2)
+    })
   })
 
   it('puts the question again behind what they asked before their yes, or wanted more of', async () => {
