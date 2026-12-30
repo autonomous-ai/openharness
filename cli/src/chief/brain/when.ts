@@ -116,6 +116,7 @@ export function timeIn(text: string, now: number): number | undefined {
   // "Half past five", "quarter to six". "At ten past six", "until ten to six": "from ten minutes to five" is no time, and "page two past three" none.
   const past = says(said, `(half|quarter) (past|to) ${N}`) ?? says(said, `(?:at|until|till|by|around|about|before|after) (${N}(?: minutes)?) (past|to) ${N}`)
     ?? says(said, `(?:remind me|today|tonight|tomorrow|morning|afternoon|evening|${DAYS.join('|')}) (${N}(?: minutes)?) (past) ${N}`)
+    ?? new RegExp(`remind me(?: (?:today|tonight|tomorrow|${DAYS.join('|')}))? (${N}(?: minutes)?) (to) ${N}$`, 'u').exec(said)
     ?? new RegExp(`^(${N}(?: minutes)?) (past) ${N}(?= (?:today|tonight|tomorrow|this|in the|on)(?: |$)|$)`, 'u').exec(said)
   if (past) {
     const isTo = past.includes('to'), by = past[1] === 'half' ? 30 : past[1] === 'quarter' ? 15 : number(past[1]!.replace(/ minutes$/u, '')) ?? 0
