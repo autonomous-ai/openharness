@@ -459,13 +459,16 @@ vi.mock('../cable/hosts/folderWatch.js', () => ({
   },
 }))
 
-// A note written in the background (lib/voiceOpen.ts), held for as long as a spec holds it.
-const noteWrite = vi.hoisted(() => ({ held: undefined as Promise<void> | undefined }))
+// A note written in the background (lib/voiceOpen.ts), held for as long as a spec holds it: `begun` is told of a write as it is
+// asked for, with its end.
+const noteWrite = vi.hoisted(() => ({ held: undefined as Promise<void> | undefined,
+  begun: undefined as ((write: { ended: Promise<boolean> }) => void) | undefined }))
 vi.mock('../lib/secureState.js', async (real) => {
   const state = await real<typeof import('../lib/secureState.js')>()
-  const atomicWriteFileAsync: typeof state.atomicWriteFileAsync = async (...args) => {
-    await noteWrite.held
-    return state.atomicWriteFileAsync(...args)
+  const atomicWriteFileAsync: typeof state.atomicWriteFileAsync = (...args) => {
+    const ended = Promise.resolve(noteWrite.held).then(() => state.atomicWriteFileAsync(...args))
+    noteWrite.begun?.({ ended })
+    return ended
   }
   return { ...state, atomicWriteFileAsync }
 })
@@ -1516,13 +1519,15 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
       await eventually(() => expect(calls('start')).toHaveLength(1))
       let release!: () => void
       noteWrite.held = new Promise((resolve) => { release = resolve })
-      onTestFinished(() => { noteWrite.held = undefined; release() })
+      const begun = new Promise<{ ended: Promise<boolean> }>((resolve) => { noteWrite.begun = resolve })
+      onTestFinished(() => { noteWrite.held = noteWrite.begun = undefined; release() })
       ;(seen.dial as unknown as DaemonCableHost).voiceOpen({}, 5_000)
+      const write = await begun
       let stopped = false
       const stop = port.stop().then(() => { stopped = true })
       await eventually(() => expect(calls('stop')).toHaveLength(1))
       for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve))
-      return { stop, release, stopped: () => stopped }
+      return { stop, release, write, stopped: () => stopped }
     }
 
     it('is waited for, and nothing is written after the stop', async () => {
@@ -1538,15 +1543,16 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
     })
 
     it('holds the stop no longer than its bound, and a line says so', async () => {
-      const { stop, release, stopped } = await stoppingMidWrite()
+      const { stop, release, write, stopped } = await stoppingMidWrite()
       await vi.advanceTimersByTimeAsync(99)
       expect(stopped()).toBe(false)
       await vi.advanceTimersByTimeAsync(1)
       await stop
       expect(logs.filter((line) => line === GIVEN_UP)).toHaveLength(1)
-      // Ended here, before the folder goes.
+      // Ended here, before the folder goes: that one write lands, on the disk's own time.
       release()
-      await eventually(() => expect(notes()).toEqual(['voice-open.json']))
+      await write.ended
+      expect(notes()).toEqual(['voice-open.json'])
     })
   })
 
