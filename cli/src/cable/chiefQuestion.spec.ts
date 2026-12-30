@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { answerTo, OpenQuestions, type OpenQuestion } from './chiefQuestion.js'
 
-const KEYBOARD = { reason: 'What it asks on its screen is answered at the keyboard.' }
+const KEYBOARD = { reason: "What it asks can't be answered by voice." }
 const asks = (options: string[], more: Record<string, unknown> = {}, q = 'Open the beta?'): OpenQuestion =>
   ({ requestId: 'r1', permission: false, questions: [{ key: q, q, options, multi: false, ...more }] })
 /** As Claude Code's own questions come: each has a row to type in. */
@@ -28,13 +28,13 @@ describe('the person\'s word as an answer to an agent\'s question', () => {
     expect(answerTo(claude(['Red', 'Blue']), ' Green,\r\n\tplease\u007f ')).toMatchObject({ answers: { 'Open the beta?': 'Green, \n please' } })
     const fits = 'đ'.repeat(600)
     expect(answerTo(claude(['Red']), fits)).toMatchObject({ freeTextKeys: ['Open the beta?'] })
-    expect(answerTo(claude(['Red']), `${fits}!`)).toEqual({ reason: 'That is too long for the answer on its screen. Say it in fewer words.' })
+    expect(answerTo(claude(['Red']), `${fits}!`)).toEqual({ reason: 'That is too long for that answer. Say it in fewer words.' })
   })
 
   it('for Codex, whose questions take no text, is a choice or a reason that names them', () => {
     const codex = asks(['Greenhouse', 'South wall', 'None of the above'])
     expect(answerTo(codex, 'greenhouse')).toMatchObject({ answers: { 'Open the beta?': 'Greenhouse' } })
-    expect(answerTo(codex, 'Greenhouse, but only until May')).toEqual({ reason: 'It takes only one of its own answers on its screen: Greenhouse, South wall, None of the above.' })
+    expect(answerTo(codex, 'Greenhouse, but only until May')).toEqual({ reason: 'It takes only one of its own answers: Greenhouse, South wall, None of the above.' })
     // One it asked while it works on is its own, whatever its choices.
     expect(answerTo({ ...asks(['Round', 'Square']), queued: true }, 'Round')).toMatchObject({ answers: { 'Open the beta?': 'Round' } })
   })
@@ -57,7 +57,7 @@ describe('the person\'s word as an answer to an agent\'s question', () => {
 
   it('is none where one answer would not do, or its question cannot be read', () => {
     const one = claude(['Red']).questions[0]
-    expect(answerTo({ requestId: 'r1', permission: false, questions: [one, one] }, 'Red')).toEqual({ reason: 'It asks several things at once on its screen. That is answered at the keyboard.' })
+    expect(answerTo({ requestId: 'r1', permission: false, questions: [one, one] }, 'Red')).toEqual({ reason: "It asks several things at once. That can't be answered by voice." })
     // Claude Code asks which of a folder's servers to trust as one that takes several.
     expect(answerTo(asks(['a', 'b', 'None of the above'], { multi: true, canText: true }), 'a')).toEqual(KEYBOARD)
     for (const question of [undefined, null, 'x', {}, { key: '', q: 'x', options: ['a'], canText: true }, { key: 'x', q: 7, options: ['a'], canText: true },

@@ -905,14 +905,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.unheard = talk.past.slice(-EXCHANGES)
   const isAnIdea = (id: string): boolean => { const d = talk.decisions.get(id); return d !== undefined && isIdea(d) }
   const isLeave = (id: string): boolean => talk.decisions.get(id)?.isAtKeyboard === true
-  /** What leave to run a command [ids] ask, a sentence for each computer: where it is answered, and nothing asked. */
+  /** What leave to run a command [ids] ask, a sentence for each computer, and nothing asked. */
   const leavesSaid = (ids: string[]): string => {
     const where = new Map<string | undefined, string[]>()
     for (const id of ids) {
       const d = talk.decisions.get(id)!, agent = talk.reader.agent(d.agent), machine = agent && yourComputer(agent, talk.reader.agents())
       where.set(machine, [...where.get(machine) ?? [], nameOf(d.agent)])
     }
-    return [...where].map(([machine, who]) => leaveSaid(who, machine, talk.tongue)).join(' ')
+    return leaveSaid([...where].map(([machine, who]) => ({ who, machine })), talk.tongue)
   }
   /** Part 13a: the agent that asks it does nothing until it is answered: its turn is over and nothing of it runs beside. Not known:
    *  it stands still. Of one that works on Chief begins nothing by itself. */

@@ -80,7 +80,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
       const sent = sends(), heard = await say(words, model)
       check(what, sends() === sent, `sent to ${sends() - sent}, and said “${heard}”`)
       // A bare "Stop." may be that they have had enough: then the talk is over.
-      check(what, /\?$/.test(heard) || (words === 'Stop.' && /tap the light|one tap|keep an eye/i.test(heard)), `asked nothing: “${heard}”`)
+      check(what, /\?$/.test(heard) || (words === 'Stop.' && /here if you need me|talk to you later|keep an eye/i.test(heard)), `asked nothing: “${heard}”`)
     }
     expect(wrong).toEqual([])
   }, 240_000)

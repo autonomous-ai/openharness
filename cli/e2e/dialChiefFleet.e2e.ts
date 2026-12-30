@@ -178,7 +178,7 @@ describe('Chief sends to an agent on any computer', () => {
   it.each(['permit-here', 'permit-there'])('%s: a permission is never answered, and Chief is told that it is one', async (name) => {
     const greens = pro.greens
     await asking(name, '!permit printf hi')
-    expect(await send(name, 'Yes')).toEqual({ ok: false, reason: 'It is asking for permission on its screen. That is answered at the keyboard.' })
+    expect(await send(name, 'Yes')).toEqual({ ok: false, reason: "It needs permission to run a command. That can't be approved by voice." })
     const { client, id } = agents.get(name)!
     const { activity } = await client.request<{ activity: string }>('agent_close', { ...await row(client, id), agentId: id, mode: 'inspect' }, 30_000)
     expect(activity).toBe('needs_input')

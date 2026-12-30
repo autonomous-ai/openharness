@@ -512,8 +512,8 @@ const ITS_OWN: Record<OfItself | 'out', Record<Tongue, string>> = {
   // VOICE in model.ts, and in the backend's chiefRelay.ts.
   voice: { en: "[cheerful] That's Will, a computer-generated voice from ElevenLabs.", vi: '[cheerful] Đó là Will, giọng do máy tạo của ElevenLabs.' },
   voices: { en: "[cheerful] That's Will, a computer-generated voice from ElevenLabs. I have no other.", vi: '[cheerful] Đó là Will, giọng do máy tạo của ElevenLabs. Chief không có giọng khác.' },
-  how: { en: '[cheerful] Tap the light and just talk. Swipe for what waits on you, or for your agents. Hold the light to keep me quiet.', vi: '[cheerful] Chạm vào đèn rồi cứ nói. Vuốt sang để xem việc đang chờ, hoặc các agent. Giữ đèn là Chief im.' },
-  off: { en: '[calm] Hold the light, and I stay quiet until you hold it again. Or say "be quiet", and you have ten minutes.', vi: '[calm] Giữ đèn là im, giữ lần nữa thì nói lại. Hoặc nói "im lặng" để yên mười phút.' },
+  how: { en: '[cheerful] Ask me what needs you or how your agents are doing. To pause me, say "be quiet."', vi: '[cheerful] Cứ hỏi việc nào đang chờ hoặc các agent đang làm gì. Muốn Chief im thì nói "im lặng".' },
+  off: { en: '[calm] Say "be quiet" and I\'ll stay quiet for ten minutes.', vi: '[calm] Nói "im lặng" thì Chief sẽ im trong mười phút.' },
   light: { en: "[calm] I can't change my light. It's bright while one of us talks, and dim while I rest.", vi: '[calm] Đèn này Chief không đổi được. Sáng là đang nói chuyện, mờ là đang nghỉ.' },
   // Each part of these is so in the code, and nothing more is promised: not that the microphone is off (it runs, and only a recording is kept and sent), nor
   // that nobody keeps anything (backend/README.md, "Voice"; chief.md, "Behind the sign-in").
@@ -521,7 +521,7 @@ const ITS_OWN: Record<OfItself | 'out', Record<Tongue, string>> = {
   kept: { en: '[calm] What we say is written down on your own computers. Your voice goes through our servers to become text, and I keep no sound.', vi: '[calm] Lời mình nói được ghi lại trên máy của mình. Giọng đi qua máy chủ để thành chữ, còn tiếng thì Chief không giữ.' },
   // And where the model that answers is not on our own servers (model.ts).
   out: { en: "[calm] What we say is written down on your own computers, and I keep no sound. Your voice becomes text on our servers, and DeepSeek's model reads that text to answer you.", vi: '[calm] Lời mình nói được ghi lại trên máy của mình, còn tiếng thì Chief không giữ. Giọng thành chữ trên máy chủ, rồi mô hình của DeepSeek đọc chữ đó để trả lời.' },
-  hears: { en: '[calm] Only after a tap, and for twenty seconds after I speak. When the light is dim, I hear nothing.', vi: '[calm] Chỉ sau một cái chạm, và hai mươi giây sau khi Chief nói. Đèn mờ là Chief không nghe gì.' },
+  hears: { en: '[calm] I listen while the light is bright, including twenty seconds after I speak.', vi: '[calm] Chief nghe khi đèn sáng, kể cả hai mươi giây sau khi nói xong.' },
 }
 export const ofItselfSaid = (what: OfItself | 'out', tongue: Tongue): string => ITS_OWN[what][tongue]
 /** All of that, without its feelings. */

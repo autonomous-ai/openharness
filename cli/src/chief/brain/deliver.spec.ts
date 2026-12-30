@@ -531,10 +531,10 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
       ['yes, but a bit smaller', (d) => delivery.decide(turn('yes, but a bit smaller', { table: d.id }), { decision: d.id, words: 'yes, but a bit smaller' })],
       ['never mind', (d) => delivery.letGo(turn('never mind', { table: d.id }), d.id)],
     ])('"%s" to another is not for that one, and waits on where its agent takes no words', async (_heard, answer) => {
-      devices.taking = async () => ({ ok: false, reason: 'It waits for an answer on its screen.' })
+      devices.taking = async () => ({ ok: false, reason: 'It has a question open.' })
       const d = open(docs, roof)
       shows()
-      expect(await answer(d)).toMatchObject({ ok: true, sent: [{ agent: docs.id, ok: false, reason: 'It waits for an answer on its screen.' }] })
+      expect(await answer(d)).toMatchObject({ ok: true, sent: [{ agent: docs.id, ok: false, reason: 'It has a question open.' }] })
       expect(there()).toEqual([undefined])
       expect(devices.sends[0].text).toContain(`That is my answer to "${roof}"`)
       expect(decisions.open().map((one) => one.id)).toContain(d.id)
