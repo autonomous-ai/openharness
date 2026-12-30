@@ -14,6 +14,9 @@ const NEAR_MS = 2 * 60_000
 const digest = (text: string): string => createHash('sha256').update(text.replace(/\s+/g, ' ').trim()).digest('hex').slice(0, 12)
 export const sawOf = ({ at, text }: Pick<ChiefMessage, 'at' | 'text'>): Saw => ({ at, text: digest(text) })
 
+/** [message], as this computer read it, is the one that another [saw]: each has a time of its own for it, and the same words may come again. */
+export const isSaw = ({ at, text }: Pick<ChiefMessage, 'at' | 'text'>, saw: Saw): boolean => Math.abs(Date.parse(at) - Date.parse(saw.at)) <= NEAR_MS && digest(text) === saw.text
+
 /** The number here of each message [saw] of one agent's, 0 for one that this computer has not read, or not yet. */
 export async function findSeen(reader: Pick<Reader, 'read'>, agent: ChiefAgent, saws: Saw[]): Promise<number[]> {
   const far = (at: string, saw: Saw): number => Math.abs(Date.parse(at) - Date.parse(saw.at))

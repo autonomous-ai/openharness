@@ -1,6 +1,7 @@
 /** LIVE as a desk phone (devices/harness-pro/docs/live-talk.md): what goes to whom, what is spoken when, and which tiles are green. Made-up work only. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Book } from '../../shared/book.js'
+import { Book, type Line as Written, none } from '../../shared/book.js'
+import { sawOf } from '../../shared/saw.js'
 import type { ChiefAgent, ChiefClip, ChiefLine, Decision } from '../../types.js'
 import { FakeDevices, FakeReader, folder } from '../testing/fakes.js'
 import { openLine, type Line, type LineOptions } from './line.js'
@@ -607,6 +608,51 @@ describe('what is news', () => {
     await pass(5_000)
     await writesTo(docs, 'The second coat is on.')
     expect(devices.green.at(-1)).toEqual([docs.id])
+  })
+  // What they heard at one Pro stayed green at the other for good: each computer has a time of its own for one message, 98 ms apart (a story of chief-check's, 2026-12-30).
+  describe('what they heard at another computer of theirs is none here', () => {
+    const text = 'The gate is painted.'
+    let there: Book
+    beforeEach(() => { there = new Book(folder('bbbbbbbb')) })
+    /** That computer's Chief said it [ms] before this one read it, and its lines are here now. */
+    const heardThere = (ms: number, line: Partial<Written> = {}): void => {
+      const at = new Date(Date.now() - ms).toISOString()
+      there.write('talk', { t: at, heard: '', said: text, to: docs.id, upTo: at, words: sawOf({ at, text }).text, ...line })
+      new Book(dir).take(there.after(none(), 1e6).lines, none())
+    }
+    it.each([['before', true], ['after', false]])('where it was told of %s this one had read it', async (_, isBefore) => {
+      calls(docs, 'Paint the gate.')
+      if (isBefore) { heardThere(98); line.shared() }
+      await writesTo(docs, text)
+      if (!isBefore) { expect(green()).toEqual([docs.id]); heardThere(98); line.shared(); await pass() }
+      expect(green()).toEqual([])
+      expect(line.hasHeard(docs.id, { at: new Date().toISOString(), text })).toBe(true)
+      expect(line.hasHeard(docs.id, { at: new Date().toISOString(), text: 'The fence as well.' })).toBe(false)
+    })
+    it('nor what it asks on its screen, and what Chief told of there', async () => {
+      const question = { id: 'q1', text: 'Which colour?', options: ['Blue', 'Green'] }
+      reader.change(site, { state: 'asking', question, at: new Date().toISOString() })
+      await pass(200)
+      expect(green()).toEqual([site.id])
+      heardThere(300, { to: site.id, words: sawOf({ at: '', text: question.text }).text })
+      line.shared(); await pass()
+      expect(green()).toEqual([])
+      const { n, at } = reader.write(docs, 'agent', 'Blue, or red?')
+      open = [{ id: 'd1-aaa', agent: docs.id, message: n, t: at, saw: sawOf({ at: new Date(Date.now() - 98).toISOString(), text: 'Blue, or red?' }), options: ['Blue', 'Red'], spoken: 'Blue, or red?' } as Decision]
+      line.look(); await pass()
+      expect(green()).toEqual([docs.id])
+      heardThere(0, { to: undefined, upTo: undefined, words: undefined, table: 'd1-aaa' })
+      line.shared(); await pass()
+      expect(green()).toEqual([])
+    })
+    it('and what it writes later is, also in the same words', async () => {
+      calls(docs, 'Paint the gate.')
+      await writesTo(docs, text)
+      heardThere(98); line.shared()
+      await pass(3 * 60_000)
+      await writesTo(docs, text)
+      expect(green()).toEqual([docs.id])
+    })
   })
   it('what Chief has put to them or told is none', async () => {
     calls(docs, 'Paint it.')

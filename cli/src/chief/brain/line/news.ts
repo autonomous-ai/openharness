@@ -2,7 +2,8 @@
  * Which tiles on LIVE are green (devices/harness-pro/docs/live-talk.md, "What is news, and what is spoken"): an agent that they called has something for them, as what they said to
  * it last they said here; or one waits for their decision. That another is done with its work is no news here: with a hundred at work every tile would be green. By code alone.
  */
-import type { ChiefAgent, ChiefChange, ChiefMessage, Decision, Reader } from '../../types.js'
+import { isSaw } from '../../shared/saw.js'
+import type { ChiefAgent, ChiefChange, ChiefMessage, Decision, Reader, Saw } from '../../types.js'
 import { isIdea, isOpen } from '../check.js'
 import { plain } from '../heard.js'
 import { saysNothingYet, wantsLeave } from './says.js'
@@ -21,6 +22,8 @@ const LANES = 4
 /** Something an agent has for them. [of]: the question on its screen, else a message of its. */
 export interface New { agent: string; at: string; text: string; n: number; of: 'message' | 'screen'; /** It waits for their answer. */ asks?: true; /** It stopped on this. */ failure?: string }
 
+export type Heard = Pick<Saw, 'at'> & Partial<Saw>
+
 export interface NewsOf {
   /** What is new of [agent] for them, or undefined. */
   of(agent: string): New | undefined
@@ -30,11 +33,11 @@ export interface NewsOf {
   called(agent: string, words: string, at: string): void
   /** The newest that [agent] has written, whoever it was for. */
   last(agent: string): ChiefMessage | undefined
-  /** They heard all of [agent]'s up to [at]. */
-  heard(agent: string, at: string): void
+  /** They heard all of [agent]'s until then. With its words: at another computer of theirs, by the time that it has there. */
+  heard(agent: string, until: Heard): void
   /** Their words did not reach it, and it could not say so: [text] is that. Without it that is over. */
   lost(agent: string, text?: string): void
-  hasHeard(agent: string, at: string): boolean
+  hasHeard(agent: string, message: Pick<ChiefMessage, 'at' | 'text'>): boolean
   /** The first that [agent] wrote after their words of LIVE that says something: it is for them, in the middle of a turn as well. */
   answers(agent: string, message: ChiefMessage): void
   change(change: ChiefChange): void
@@ -44,11 +47,12 @@ export interface NewsOf {
 
 export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'agents' | 'agent' | 'read'>; decisions: () => Decision[]; now: () => number }): NewsOf {
   /** Whom they called, and what they said to it since they last typed to it, and when that was. Of whom of those they know that it waits for their leave. */
-  const calls = new Map<string, { words: string[]; at: string; typedAt: string }>(), knowsLeave = new Set<string>(), latest = new Map<string, ChiefMessage>(), notices = new Map<string, ChiefMessage>(), upTo = new Map<string, string>(), theirs = new Map<string, ChiefMessage>(), undelivered = new Map<string, New>(), screens = new Map<string, { asks?: string; at: string }>()
+  const calls = new Map<string, { words: string[]; at: string; typedAt: string }>(), knowsLeave = new Set<string>(), latest = new Map<string, ChiefMessage>(), notices = new Map<string, ChiefMessage>(), upTo = new Map<string, Heard>(), theirs = new Map<string, ChiefMessage>(), undelivered = new Map<string, New>(), screens = new Map<string, { asks?: string; at: string }>()
   const put = (id: string, message: ChiefMessage): void => { if (message.from === 'harness') notices.set(id, message); if (message.from === 'agent' && message.text.trim() && message.n > (latest.get(id)?.n ?? 0)) latest.set(id, message) }
   const isFresh = (at: string): boolean => now() - Date.parse(at) < NEWS_MS
+  const hasHeard = (id: string, message: Pick<ChiefMessage, 'at' | 'text'>): boolean => { const until = upTo.get(id); return until !== undefined && (until.at >= message.at || (until.text !== undefined && isSaw(message, until as Saw))) }
   /** They have heard it, or have typed to that agent since. */
-  const isKnown = (agent: ChiefAgent, at: string): boolean => (upTo.get(agent.id) ?? '') >= at || (calls.get(agent.id)?.typedAt ?? agent.personAt) > at
+  const isKnown = (agent: ChiefAgent, message: Pick<ChiefMessage, 'at' | 'text'>): boolean => hasHeard(agent.id, message) || (calls.get(agent.id)?.typedAt ?? agent.personAt) > message.at
 
   /** What stands on its screen, and since when: that is what they have heard of it or not. By its words, as a form is read in the conversation first, and a moment later
    *  from the screen under another id. */
@@ -78,24 +82,24 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
     if (!agent || agent.state === 'gone') return undefined
     // One that they called says once that it waits for their leave. Of any other that is no news here, as nothing they do here ends it: such a tile stayed green under their finger.
     if (agent.state === 'asking' && (isForVoice(agent) || (calls.has(id) && !knowsLeave.has(id)))) {
-      const { at } = see(agent)!
+      const { at } = see(agent)!, text = agent.question?.text ?? ''
       // Its screen is read a moment after it stopped, and what it had written before that is not what it asks. Where nothing is read there it wants leave to do
       // something: no other question of an engine's has no words.
-      if (!isFresh(agent.at) || (!agent.question && now() - Date.parse(at) < SCREEN_MS) || (upTo.get(id) ?? '') >= at) return undefined
-      return { agent: id, at, text: agent.question?.text ?? '', n: agent.last, of: 'screen', asks: true }
+      if (!isFresh(agent.at) || (!agent.question && now() - Date.parse(at) < SCREEN_MS) || hasHeard(id, { at, text })) return undefined
+      return { agent: id, at, text, n: agent.last, of: 'screen', asks: true }
     }
     const newest = latest.get(id), notice = notices.get(id)
     // It failed in what they had it do: that is news, whatever it wrote before.
     if (agent.state === 'failed' && isTheirs(agent)) {
       const isOf = notice !== undefined && notice.n > agent.person, since = newest !== undefined && newest.n > agent.person ? newest : undefined
-      return isFresh(agent.at) && !isKnown(agent, agent.at) ? { agent: id, at: agent.at, text: since?.text ?? '', n: agent.last, of: 'message', failure: isOf ? notice.text : '' } : undefined
+      return isFresh(agent.at) && !isKnown(agent, { at: agent.at, text: since?.text ?? '' }) ? { agent: id, at: agent.at, text: since?.text ?? '', n: agent.last, of: 'message', failure: isOf ? notice.text : '' } : undefined
     }
     // What it asks them, or what was for them: that stays so while it works on something else since. It asks in the words that Chief has for it then: what it wrote
     // last is of its work.
     const asks = waits.get(id), its = theirs.get(id)
     const isSince = asks !== undefined && its !== undefined && its.n > asks.message
     const message = !asks || isSince ? its : newest && newest.n <= asks.message ? newest : { n: asks.message, at: asks.saw?.at ?? asks.t, text: asks.spoken }
-    if (!message || !isFresh(message.at) || isKnown(agent, message.at) || saysNothingYet(message.text)) return undefined
+    if (!message || !isFresh(message.at) || isKnown(agent, message) || saysNothingYet(message.text)) return undefined
     return { agent: id, at: message.at, text: message.text, n: message.n, of: 'message', ...(asks && !isSince && { asks: true }) }
   }
   /** Its turn is over, and the last word to it was theirs: what it ended with is for them. */
@@ -109,15 +113,15 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
     green: () => { const waits = waiting(); return [...new Set([...undelivered.keys(), ...reader.agents().map(({ id }) => id)])].flatMap((id) => of(id, waits) ?? []).sort((a, b) => Number(b.asks ?? false) - Number(a.asks ?? false) || (a.at > b.at ? -1 : 1)).slice(0, MOST).map(({ agent }) => agent) },
     called(id, words, at) { const was = calls.get(id); if (at > (was?.at ?? '')) { calls.set(id, { words: [...(was?.words ?? []), words].slice(-CALLS), at, typedAt: was?.typedAt ?? reader.agent(id)?.personAt ?? '' }); knowsLeave.delete(id) } },
     last: (id) => latest.get(id),
-    heard(id, at) {
-      const agent = reader.agent(id)
+    heard(id, until) {
+      const agent = reader.agent(id), its = theirs.get(id)
       if (agent?.state === 'asking' && !isForVoice(agent)) knowsLeave.add(id)
-      if (at > (upTo.get(id) ?? '')) upTo.set(id, at)
-      if ((undelivered.get(id)?.at ?? '') <= at) undelivered.delete(id)
-      if ((theirs.get(id)?.at ?? '') <= at) theirs.delete(id)
+      if (until.at > (upTo.get(id)?.at ?? '')) upTo.set(id, until)
+      if ((undelivered.get(id)?.at ?? '') <= until.at) undelivered.delete(id)
+      if (its && hasHeard(id, its)) theirs.delete(id)
     },
     lost(id, text) { if (text === undefined) undelivered.delete(id); else undelivered.set(id, { agent: id, at: new Date(now()).toISOString(), text, n: reader.agent(id)?.last ?? 0, of: 'message' }) },
-    hasHeard: (id, at) => (upTo.get(id) ?? '') >= at,
+    hasHeard,
     answers(id, message) { theirs.set(id, message) },
     change({ agent, messages, older }) {
       if (older) return
