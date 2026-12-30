@@ -137,6 +137,19 @@ static void a_pause_is_not_chiefs_turn(void)
     CHECK(violet(settled(t)));
 }
 
+// Their twenty seconds run out: it sinks, but in their own colour. An open microphone never looks like Chief's turn, nor like one
+// that is shut.
+static void an_open_microphone_stays_orange(void)
+{
+    fresh();
+    C->ready = C->talk = C->recording = true;
+    C->turn_at = NOW;
+    F.mic_level = 0;
+    for (uint32_t t = 0; t < POD_LISTEN_MS + 2000; t += 100) CHECK(orange(painted(NOW + t)));
+    C->recording = C->talk = false;
+    CHECK(blue(settled(NOW + POD_LISTEN_MS + 2000)));
+}
+
 // DECISIONS, wherever it is scrolled and whatever slides: a row's words stay inside it, a touch is on what is in sight, no
 // more of them than places, and how many are below is said.
 static void decisions_keep_to_their_rows(void)
@@ -421,6 +434,7 @@ int main(void)
     the_light_has_no_words();
     the_light_says_whose_turn_it_is();
     a_pause_is_not_chiefs_turn();
+    an_open_microphone_stays_orange();
     decisions_keep_to_their_rows();
     decisions_say_when_none_waits();
     decisions_say_since_when();

@@ -63,7 +63,7 @@ static void light(ht_scene_t *s, int x, int y, int side, int theme, uint32_t now
     ring->motion=motion;
     ring->energy=energy;
     ring->open=open;
-    const unsigned revision = (now&0x7ffff) | ((unsigned)motion<<19) | ((unsigned)theme<<21) | ((unsigned)energy<<24);
+    const unsigned revision = (now&0x7ffff) | ((unsigned)motion<<19) | ((unsigned)theme<<22) | ((unsigned)energy<<25);
     ring->revision=revision;
     const ht_pro_bitmap_t image = { frame, NULL, side, side, revision, NULL };
     ht_pro_image(s,x-side/2,y-side/2,&image);
@@ -127,10 +127,25 @@ static void map_ring(uint16_t *map, span_t *spans, int side)
 static unsigned channel(float x) { return x<=0 ? 0 : x>=255 ? 255 : (unsigned)x; }
 static float glow(float d) { return 1.f/(1.f+d*d); }
 
+// A colour: its bright tone and what is added towards its deep one, how much of it there is, how much white its edges have, and
+// the glint that runs over it.
+typedef struct { float r, g, b, to_r, to_g, to_b, body, shine; unsigned glint; } tone_t;
+static const tone_t TONES[THEMES]={
+    [PH_BLUE]  ={  8,248,264,   91,-195,   0,    1,   1,0xD4FAFF},
+    [PH_DIM]   ={3.2f,99.2f,121.44f, 36.4f,-78, 0, 1,.3f,0xD4FAFF},
+    [PH_ORANGE]={268,168, 40,  -13,-116,  -4,    1,   1,0xFFECD2},
+    [PH_EMBER] ={107,67.2f,18.4f,-5.2f,-46.4f,-1.8f,1,.3f,0xFFECD2},   // as DIM is to BLUE
+    [PH_VIOLET]={190,120,264,  -78, -76,   0, .62f, .5f,0xEEDEFF},
+    [PH_SILVER]={ 88, 93,100,   24,  24,  24,    1, .6f,0xFFFFFF},
+    [PH_GREEN] ={ 24,304,126,   70,   0, 108,    1,   1,0xC2FFE4},
+    [PH_OFF]   ={ 38, 42, 48,    0,   0,   0,    1,.16f,0x3C4046},
+};
+
 static void bake(int theme)
 {
     static bool ready[THEMES];
     if (ready[theme]) return;
+    const tone_t *tone=&TONES[theme];
     for (int i=0; i<256; i++) {
         const float a = i*(TAU/256.f), dx=cosf(a), dy=sinf(a);
         for (int j=0; j<256; j++) {
@@ -144,16 +159,11 @@ static void bake(int theme)
             const float silk=glow((outer-.041f)*100)+glow((outer-.093f)*90)+glow((inner+.056f)*110)+glow((c+.032f)*95);
             const float mist=.26f*glow(rim*5)+.36f*glow(outer*6)+.34f*glow(inner*7)+.28f*glow(c*9);
             const float threads=.12f*silk+.44f*edge+.21f*glow(c*42);
-            const float light=mist+threads;
+            const float light=(mist+threads)*tone->body;
             const float white=106*edge+13*silk;
             const float shift=.5f+.31f*x-.27f*y+.28f*v*y;
             const float fade=j<28 ? j/28.f : j>183 ? (j>=216 ? 0.f : (216-j)/33.f) : 1.f;
-            float r=8+91*shift, g=248-195*shift, b=264;
-            if (theme==PH_DIM) { r*=.4f; g*=.4f; b*=.46f; }
-            if (theme==PH_GREEN) { r=24+70*shift; g=304; b=126+108*shift; }
-            if (theme==PH_SILVER) { r=88+24*shift; g=r+5; b=r+12; }
-            if (theme==PH_OFF) { r=38; g=42; b=48; }
-            const float shine=theme==PH_OFF ? .16f*white : theme==PH_DIM ? .3f*white : theme==PH_SILVER ? .6f*white : white;
+            const float r=tone->r+tone->to_r*shift, g=tone->g+tone->to_g*shift, b=tone->b+tone->to_b*shift, shine=tone->shine*white;
             strands[theme][i*256+j] = ht_rgb((channel(3+fade*(light*r+shine))<<16) | (channel(6+fade*(light*g+shine))<<8) | channel(11+fade*(light*b+shine)));
         }
     }
@@ -170,7 +180,7 @@ static float ease(float x) { return x*x*(3-2*x); }
 // The light is one body: from whatever it was doing it moves to what it does now. After a while unseen it is there at once.
 static void moves(ring_t *ring)
 {
-    static const float MS[STATES]={[PH_LIGHT_IDLE]=TO_REST_MS,[PH_LIGHT_LISTEN]=280,[PH_LIGHT_THINK]=320,[PH_LIGHT_SPEAK]=160};
+    static const float MS[STATES]={[PH_LIGHT_IDLE]=TO_REST_MS,[PH_LIGHT_LISTEN]=280,[PH_LIGHT_HUSH]=320,[PH_LIGHT_THINK]=320,[PH_LIGHT_SPEAK]=160};
     const float gone=ring->now-ring->at, wide=ring->open*.01f, level=ring->energy*.01f;
     const bool cut=!ring->drawn || ring->side!=ring->painted_side || ring->now-ring->at>UNSEEN_MS;
     for (int i=0; i<STATES; i++) {
@@ -201,7 +211,7 @@ static void shape(const ring_t *ring, const float *much)
             case PH_LIGHT_IDLE:   // small, so that a talk that begins is seen from the corner of the eye
                 to=-26+6*sinf(slow)+1.9f*sinf(3*a-slow);
                 break;
-            case PH_LIGHT_THINK: {
+            case PH_LIGHT_HUSH: case PH_LIGHT_THINK: {
                 // One tapered highlight follows the outer curve clockwise.
                 const float trail=(1.f+cosf(a-lap))*.5f;
                 const float head=trail*trail*trail*trail;
@@ -211,7 +221,7 @@ static void shape(const ring_t *ring, const float *much)
                 break;
             }
             case PH_LIGHT_LISTEN: case PH_LIGHT_SPEAK: {
-                // One light for whoever talks: the whole ring goes out and in with the voice that is heard. Theirs sinks back to its
+                // The whole ring goes out and in with the voice that is heard. Theirs sinks back to its
                 // rest as their time runs out.
                 const float wide=state==PH_LIGHT_LISTEN ? ring->wide : 1;
                 to=-26+wide*(22+3*ripple)+energy*(27+13*sinf(4*a+lap)+7*fold);
@@ -235,28 +245,43 @@ enum { STRANDS_END = 216 };
 static inline int starts(int shift) { return shift<1 ? 1 : shift; }
 static inline int stops(int shift, int last) { return shift+STRANDS_END<last+1 ? shift+STRANDS_END : last+1; }
 
+// The glint's colour, on the way with the light from one turn to the next. At rest there is none.
+static uint16_t glint_of(const ring_t *ring, const int *theme, const float *much)
+{
+    if (ring->theme==PH_GREEN) return ht_rgb(TONES[PH_GREEN].glint);
+    float all=0, r=0, g=0, b=0;
+    for (int i=PH_LIGHT_LISTEN; i<STATES; i++) {
+        const unsigned c=TONES[theme[i]].glint;
+        all+=much[i];
+        r+=much[i]*(c>>16); g+=much[i]*(c>>8&255); b+=much[i]*(c&255);
+    }
+    if (all<=0) return ht_rgb(NIGHT);
+    return ht_rgb((channel(r/all+.5f)<<16) | (channel(g/all+.5f)<<8) | channel(b/all+.5f));
+}
+
 // The light of this frame, spoke by spoke.
 static void spin(const ring_t *ring, const float *much, int last)
 {
-    // Its colours: bright blue while one of the two talks, dim at rest and while he thinks. One, or two on the way from one to the other.
-    const int theme[STATES]={[PH_LIGHT_IDLE]=ring->theme,[PH_LIGHT_LISTEN]=PH_BLUE,[PH_LIGHT_THINK]=PH_DIM,[PH_LIGHT_SPEAK]=PH_BLUE};
+    // Its colours say whose turn it is. One, or two on the way from one to the other.
+    const int theme[STATES]={[PH_LIGHT_IDLE]=ring->theme,[PH_LIGHT_LISTEN]=PH_ORANGE,[PH_LIGHT_HUSH]=PH_ORANGE,
+                             [PH_LIGHT_THINK]=PH_VIOLET,[PH_LIGHT_SPEAK]=PH_BLUE};
     const uint16_t *texture[STATES+2];
     unsigned over[STATES+2], textures=0;
     float under=0;
-    for (int i=-1; i<=STATES; i++) {   // -1: the colour at rest that goes; the last: the one that theirs sinks to as their time runs out
+    for (int i=-1; i<=STATES; i++) {   // -1: the colour at rest that goes; the last: what theirs sinks to as their time runs out
         const float left=i==PH_LIGHT_LISTEN || i==STATES ? 1-ring->wide : 1-ease(ring->mixed);
         const float all=much[i<0 ? PH_LIGHT_IDLE : i==STATES ? PH_LIGHT_LISTEN : i];
         const float share=i<0 || i==STATES ? all*left : i==PH_LIGHT_IDLE || i==PH_LIGHT_LISTEN ? all*(1-left) : all;
         if (share<.004f) continue;
-        const int colour=i<0 ? ring->from : i==STATES ? ring->theme : theme[i];
+        const int colour=i<0 ? ring->from : i==STATES ? PH_EMBER : theme[i];
         bake(colour);
         under+=share;
         texture[textures]=strands[colour];
         over[textures++]=(unsigned)(255*share/under);
     }
-    const uint16_t ground=ht_rgb(NIGHT), glint=ht_rgb(ring->theme==PH_GREEN ? 0xC2FFE4 : 0xD4FAFF);
+    const uint16_t ground=ht_rgb(NIGHT), glint=glint_of(ring,theme,much);
     uint8_t soft_by[64];   // how soft the glint is
-    const float width=much[PH_LIGHT_THINK]>.5f ? 90 : 12, rest=width/(width+63*63);
+    const float width=much[PH_LIGHT_HUSH]+much[PH_LIGHT_THINK]>.5f ? 90 : 12, rest=width/(width+63*63);
     for (int i=0; i<64; i++) soft_by[i]=(uint8_t)(255*(width/(width+i*i)-rest)/(1-rest));
     uint8_t ends[44];   // towards the edge of the picture it ends in the dark
     for (int i=0; i<44; i++) ends[i]=(uint8_t)(255*ease(i/44.f));
