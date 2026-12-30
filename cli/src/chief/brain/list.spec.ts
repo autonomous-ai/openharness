@@ -119,7 +119,7 @@ it('is a row each, named also when nobody named it, with why it stands there', (
   ])
 })
 
-// "Where do I see what my model would pick?" was asked of the first drawing (2026-12-30).
+// The first drawing did not show what Chief would choose (2026-12-30).
 it('has what Chief would choose, in the option\'s own words, but with the question alone', () => {
   const beta = decision('d1', 'idle', at(12), { options: ['Yes, open it to everyone', 'No, keep it closed'], pick: 1 }), of = (d: Decision, mode?: 'advice' | 'auto' | 'ask', now = NOW) => rowsOf([d], reader, now, mode)[0]!.pick
   expect([of(beta, 'advice'), of(beta, 'auto'), of(beta, 'ask'), of(beta)]).toEqual(['Keep it closed', 'Keep it closed', undefined, undefined])

@@ -441,7 +441,7 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     expect(devices.sends.some(({ agentId }) => agentId === other.id)).toBe(false)
   })
 
-  // "They named camera, not the PM": they were asked which agent should check the camera, right after "Sent to the PM!" (2026-12-30).
+  // Code held the model back for a name: they were asked which agent should check a thing, right after it was sent to the one that they meant (2026-12-30).
   it('goes to whom the model of the talk says: whom they mean is its to know, whatever they call it', async () => {
     const camera = reader.add('camera')
     for (const [heard, message, whom, who] of [

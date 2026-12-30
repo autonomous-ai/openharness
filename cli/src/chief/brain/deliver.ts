@@ -754,19 +754,19 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         return no(`"${words}" asks for something, and chooses none of these. Nothing was sent. ${asksOfChief(words) ? 'Answer it.' : 'Answer it, or, where only the agent can do it, call decide with no option.'}`)
       }
       if (picked === undefined) return no(`option is one of: ${d.options.map((option) => `"${option}"`).join(', ')}. Leave it out when they want something else. Nothing was sent.`)
-      // "They want it open" went as "Yes, open it", by the model, after 7 s (2026-12-29).
+      // What they said of a wish of others went as a yes, by the model, after 7 s (2026-12-29).
       if (asked && !said.turn.isOffered && exact === undefined && tellsOfOthers(said.turn.heard, typeof understood(d, 'yes') === 'object')) return no(`"${said.turn.heard}" tells how it is, or what others want, and not what they want themselves. Nothing was sent. Ask them, in one short question, whether they want that too.`)
       // A yes to what Chief would do, and something of theirs to that.
       if (asked && !said.turn.put && !said.turn.question && !said.turn.isBack && yesTo(heardAs, words) === 'advice') return give(said.turn, d, null, { first: words, heard: said.turn.heard, words, why: input.reason })
       // Their own words, and they say nothing of what was asked: they were for somebody else, or nobody can follow them.
       if (asked && picked === null && !said.turn.isOffered && !isYesOrNo(words) && answersIt(said.turn.heard, d) === false && !shares(words, await near(d))) {
-        // "Use the birds instead" may be what they want: that is asked. What does not even begin as an answer gets nothing.
+        // Another thing instead may be what they want: that is asked. What does not even begin as an answer gets nothing.
         if (readsAsWish(words)) said.turn.onOther?.(d)
         else said.turn.isAside = true
         return no(`"${said.turn.heard}" says nothing of what ${d.id} asks. Nothing was sent. If it was for somebody else, say nothing.`)
       }
       if (exact === undefined && !isYesOrNo(words) && !said.turn.isOffered) {
-        // The owner said "Drop the label", it was heard as "Trouble label on rock", and that went to the agent (2026-12-29).
+        // An order was heard as other words that made no sense, and those went to the agent (2026-12-29).
         const other = saysWhen(words) ? undefined : misheard(d.options, words)
         // A clear choice with a limit of theirs is clear, whatever the model doubts: "open it, but not in Europe".
         const reads = saysWhen(words) || yesAndWhen(words) ? 'plain' : readsAsAnswer(words, `${about} ${d.facts.join(' ')}`) ?? (shares(words, await near(d)) ? 'maybe' : undefined)
