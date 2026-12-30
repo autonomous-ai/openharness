@@ -10,6 +10,8 @@ import { saysNothingYet } from './says.js'
 const NEWS_MS = 4 * 60 * 60_000
 /** So many green tiles go to the Pro. */
 const MOST = 100
+/** By then what an agent asks on its screen is read. */
+const SCREEN_MS = 3_000
 /** So many are read at once as it starts. */
 const LANES = 4
 
@@ -36,20 +38,34 @@ export interface NewsOf {
 }
 
 export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'agents' | 'agent' | 'read'>; decisions: () => Decision[]; now: () => number }): NewsOf {
-  const latest = new Map<string, ChiefMessage>(), notices = new Map<string, ChiefMessage>(), upTo = new Map<string, string>(), theirs = new Map<string, ChiefMessage>(), undelivered = new Map<string, New>()
+  const latest = new Map<string, ChiefMessage>(), notices = new Map<string, ChiefMessage>(), upTo = new Map<string, string>(), theirs = new Map<string, ChiefMessage>(), undelivered = new Map<string, New>(), screens = new Map<string, { id?: string; at: string }>()
   const put = (id: string, message: ChiefMessage): void => { if (message.from === 'harness') notices.set(id, message); if (message.from === 'agent' && message.text.trim() && message.n > (latest.get(id)?.n ?? 0)) latest.set(id, message) }
   const isFresh = (at: string): boolean => now() - Date.parse(at) < NEWS_MS
   /** They have heard it, or have written to that agent since. */
   const isKnown = (agent: ChiefAgent, at: string): boolean => (upTo.get(agent.id) ?? '') >= at || (agent.personAt !== '' && agent.personAt > at)
 
+  /** What stands on its screen, and since when: that is what they have heard of it or not. */
+  const see = ({ id, state, question }: ChiefAgent): { id?: string; at: string } | undefined => {
+    if (state !== 'asking') return void screens.delete(id)
+    const was = screens.get(id)
+    if (was && was.id === question?.id) return was
+    const is = { ...(question && { id: question.id }), at: new Date(now()).toISOString() }
+    screens.set(id, is)
+    return is
+  }
   /** Which agents have a question before them that is open, and since which message of theirs. */
   const waiting = (): Map<string, number> => { const all = new Map<string, number>(); for (const d of decisions()) if (isOpen(d) && !isIdea(d) && d.how === undefined && d.message > 0) all.set(d.agent, Math.min(d.message, all.get(d.agent) ?? Infinity)); return all }
   const of = (id: string, waits = waiting()): New | undefined => {
     const own = undelivered.get(id), agent = reader.agent(id)
     if (own) return own
     if (!agent || agent.state === 'gone') return undefined
-    // Its screen is read a moment after it stopped: until then nobody knows what it asks, and what it had written before that is not it.
-    if (agent.state === 'asking') return agent.question && isFresh(agent.at) && !isKnown(agent, agent.at) ? { agent: id, at: agent.at, text: agent.question.text, n: agent.last, of: 'screen' } : undefined
+    if (agent.state === 'asking') {
+      const { at } = see(agent)!
+      // Its screen is read a moment after it stopped, and what it had written before that is not what it asks. Where nothing is read there it wants leave to do
+      // something: no other question of an engine's has no words.
+      if (!isFresh(agent.at) || (!agent.question && now() - Date.parse(at) < SCREEN_MS) || (upTo.get(id) ?? '') >= at) return undefined
+      return { agent: id, at, text: agent.question?.text ?? '', n: agent.last, of: 'screen' }
+    }
     const newest = latest.get(id), notice = notices.get(id)
     // It failed in what they had it do: that is news, whatever it wrote before.
     if (agent.state === 'failed' && agent.person > 0 && agent.answered === agent.person) {
@@ -82,6 +98,7 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
       if (older) return
       for (const message of messages) put(agent.id, message)
       ended(agent)
+      see(agent)
     },
     async begin() {
       // A few at a time: a computer may have hundreds of them.

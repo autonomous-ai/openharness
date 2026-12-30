@@ -114,7 +114,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   const version = (to: string, item: New, isSoon = false): Promise<string> => {
     const its = tongueWith(to), key = keyOf(item), had = versions.get(to)
     if (had?.key === key) return had.text
-    const text = item.of === 'screen' ? Promise.resolve(screenSaid(reader.agent(to) ?? {}, its)) : saysOf({ text: item.text, asked: told.get(to)?.words, ...(item.failure !== undefined && { failure: item.failure }), tongue: its, isSoon }, access, stop.signal)
+    const text = item.of === 'screen' ? Promise.resolve(screenSaid(reader.agent(to) ?? {}, its) || OWN.permission[its]) : saysOf({ text: item.text, asked: told.get(to)?.words, ...(item.failure !== undefined && { failure: item.failure }), tongue: its, isSoon }, access, stop.signal)
     versions.set(to, { key, text })
     return text
   }
@@ -174,8 +174,11 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     keep({ heard: '', said: text, to, ...(upTo && { upTo }), ...(its.length && { told: its }) })
     return true
   }
+  /** What was last offered of each. */
+  const offered = new Map<string, string>()
   /** Something that [to] has for them: spoken where they are on its line, or a minute after their last word to it on no other. Else its tile turns green. */
   const offer = async (to: string, item: New): Promise<void> => {
+    offered.set(to, item.at)
     const text = await version(to, item), was = told.get(to), isLately = was !== undefined && now() - was.at < AGAIN_MS
     if (!text) { news.heard(to, item.at); return look() }
     if (was?.isNote) { if (isLately && !isTalking()) await say(to, text, { upTo: item.at, isNote: true }); return look() }
@@ -296,6 +299,10 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       // Reading it tells of what is new: that comes as any change of its does.
       going(reader.read(id, { limit: 1 }))
     }
+    // What an agent wants leave for is told by nothing but that no question comes.
+    const still = reader.agents().filter(({ id, state }) => state === 'asking' && !green.includes(id))
+    for (const { id } of still) { const item = news.of(id); if (item && offered.get(id) !== item.at && (on ? on.to === id : told.has(id))) going(offer(id, item)) }
+    if (still.length) look()
   }, AT_WORK_MS)
 
   return {

@@ -266,6 +266,23 @@ describe('what it needs of them', () => {
     await asks(site, 'Do you want to proceed?', ['Yes', "Yes, and don't ask again", 'No'])
     expect(last()!.text).toBe('I need your permission first. That waits at the computer.')
   })
+  it('and so it is where its screen says nothing that is read: on its line at once, else its tile turns green', async () => {
+    await press(site)
+    await says(site, 'Go on.')
+    has(site, 'Go on.')
+    reader.change(site, { state: 'asking' })
+    reader.write(docs, 'person', 'Go on.', { state: 'asking' })
+    await pass(1_000)
+    expect([devices.clips, devices.green.flat()]).toEqual([[], []])
+    await pass(4_000)
+    expect(devices.clips.map((clip) => [clip.to, clip.text])).toEqual([[site.id, 'I need your permission first. That waits at the computer.']])
+    expect(devices.green.at(-1)).toEqual([docs.id])
+    await heard()
+    await take({ over: 'silence' })
+    // Heard once, it is not told again as long as it is the same.
+    await pass(30_000)
+    expect([devices.clips.length, devices.green.at(-1)]).toEqual([1, [docs.id]])
+  })
   it('one that failed says that it did, and on what', async () => {
     writes = () => 'I stopped: my limit is used up until five.'
     await press(site)
