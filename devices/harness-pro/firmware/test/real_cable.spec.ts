@@ -605,7 +605,7 @@ it(`a day by chance, seed ${SEED}`, () => played(SEED, { isLossy: SEED % 3 === 0
     await rests(world)
   }
   // Whose words went where: what was said to the light is no agent's, and what was said on a line is no one else's.
-  const saidTo = (to?: string): string[] => all(world, (line) => 'heard' in line ? (line.heard.to === to ? line.heard.text : undefined) : 'perhaps' in line && !to ? line.perhaps.text : undefined).join(' ').replaceAll('.', '').split(' ')
+  const saidTo = (to?: string): string[] => all(world, (line) => 'heard' in line ? (line.heard.to === to ? line.heard.text : undefined) : 'perhaps' in line && line.perhaps.to === to ? line.perhaps.text : undefined).join(' ').replaceAll('.', '').split(' ')
   const at = new Map([undefined, 'a1', 'a2', 'a3'].map((to) => [to ?? 'Chief', saidTo(to)]))
   for (const [n, whose] of world.into.entries()) {
     const word = world.words[n]!, got = [...at].filter(([, words]) => words.includes(word)).map(([who]) => who)

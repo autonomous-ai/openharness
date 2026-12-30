@@ -472,6 +472,21 @@ describe('a recording on an agent\'s line', () => {
     await vi.waitFor(() => expect(lines.flatMap((line) => 'heard' in line ? [[line.heard.to, line.heard.text]] : [])).toEqual([['a1', 'Make it blue.'], ['b2', 'Print it.']]))
   })
 
+  // On the board the last sound of a recording leaves after the press that ended it is told.
+  it.each(['talk', 'next'] as const)('is that agent\'s also where the press on another tile (%s) is told before its end, and that one\'s line goes on', async (op) => {
+    const { port, desk, greet, lines } = await plugged()
+    await greet(LINES)
+    const sound = spoken('one syllable', { rms: 2_400, room: 270 })
+    port.say({ t: 'voice.begin', agentId: '@chief', to: 'a1', lang: 'en', sr: 16_000, uploadId: 'u1' })
+    port.pcm(sound)
+    port.say({ t: 'chief.control', op, to: 'b2' })
+    port.pcm(sound)
+    port.say({ t: 'voice.end', uploadId: 'u1', heard: true })
+    await vi.waitFor(() => expect(lines.flatMap((line) => 'heard' in line ? [[line.heard.to, line.heard.text]] : [])).toEqual([['a1', WORDS]]))
+    expect(lines.filter((line) => 'touch' in line || 'over' in line)).toEqual([{ touch: 'talk', to: 'a1' }, { over: 'tap' }, { touch: op, to: 'b2' }])
+    expect(desk.say({ id: 7, text: 'The page is there.', to: 'b2' })).toBe(true)
+  })
+
   it('a note to an agent is told to Chief too where the Pro knows no lines, once that agent has it', async () => {
     const [old, pro] = [await plugged(), await plugged()]
     await old.greet()
