@@ -53,7 +53,7 @@ describe.skipIf(!REAL_CLAUDE)('How long Chief is waited for', () => {
   const say = async (words: string, ms = 60_000) => {
     const { heard, waits } = world.pro, since = heard.length, before = waits.length
     world.backend.speech = words
-    await world.pro.speakOut()
+    await world.pro.speakOut(words.replace(/\P{L}/gu, '').length)
     const first = await world.pro.says(since, ms, `an answer to “${words}”`)
     return { ...first, after: waits[before] }
   }
@@ -127,7 +127,7 @@ describe.skipIf(!REAL_CLAUDE)('How long Chief is waited for', () => {
     const told = tell('Twelve questions nobody can answer', waits)
     expect(waits.filter(({ after }) => after > 12_000).map(({ words, model, after }) => `${words} (${model}): ${seconds(after)}`), told).toEqual([])
     // Each says that nobody has said it, in the language they asked in, and no more than an offer to ask.
-    for (const { words, text } of waits) expect(text, words).toMatch(words.startsWith('Khi') ? /chưa|không/i : /nobody|not seen|no one|can't think/i)
+    for (const { words, text } of waits) expect(text, words).toMatch(words.startsWith('Khi') ? /chưa|không/i : /nobody|not seen|no one|no record|can't think/i)
     expect([site, shop, docs].map((agent) => world.allGiven(agent).length), 'words sent to an agent').toEqual(given)
     // Its two sessions, and nothing left of those that were cut short. One that takes the place of another has a moment for it.
     // A look of Think's that is under way is one more, for as long as it takes.

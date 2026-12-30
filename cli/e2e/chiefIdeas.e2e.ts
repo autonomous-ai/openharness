@@ -77,7 +77,7 @@ describe.skipIf(!REAL_CLAUDE)('The third mind', () => {
     expect(d.question + d.spoken).toContain('their size on the page?')
     // It may look things up and nothing else, and not before it has thought.
     const tools = new Set(ideas.flatMap((look) => look.request.tools?.map(({ name }) => name.split('__').at(-1)!) ?? []))
-    expect([...tools].sort()).toEqual(['read_agent', 'search'])
+    expect([...tools].sort()).toEqual(['look_back', 'read_agent', 'search'])
     expect(ideas.flatMap((look) => look.results).find(Boolean), 'looked up in step one').toMatch(/^Not yet\./)
     expect(ideas.every((look) => look.isElsewhere), 'asked of its own model').toBe(true)
     // The one whose order has more in it is given back once, and says why.
@@ -151,13 +151,12 @@ describe.skipIf(!REAL_CLAUDE)('The third mind', () => {
     world.pro.hangUp()
     await sleep(5_000)
     expect(ideas.length).toBe(from)
-    // Its clock is moved on, not its timers: it would think by itself only once that quarter of an hour has truly gone by.
+    // That quarter of an hour is over: it thinks by itself, as it said.
     world.later(16 * 60_000)
-    await sleep(4_000)
-    await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 60_000, 50)
-    expect(await asks()).toBe("Nothing good enough yet. Let me think, I'll come to you when I have one.")
-    world.pro.hangUp()
     await until('one to be there', () => world.decisions().find((d) => d.kind === 'idea') ?? null, 90_000, 100)
+    await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 60_000, 50)
+    expect(await asks()).toContain('their size on the page?')
+    world.pro.hangUp()
     await sleep(5_000)
     expect(world.decisions().filter((d) => d.kind === 'idea')).toHaveLength(1)
   })

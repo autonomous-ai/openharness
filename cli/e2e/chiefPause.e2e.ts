@@ -52,7 +52,7 @@ describe.skipIf(!REAL_CLAUDE)('What the model is asked at their pause', () => {
   const goesOn = async (first: string, then: string, meanwhile?: () => unknown): Promise<string> => {
     const { pro } = world, since = pro.heard.length, ends = pro.ended
     world.backend.speech = `${first} … ${then}`
-    const over = pro.speakOut(STOP_MS)
+    const over = pro.speakOut(0, STOP_MS)
     if (meanwhile) { await sleep(STOP_MS + 100); await meanwhile() }
     await over.catch(() => {})
     await until(`an end to “${first} … ${then}”`, () => (pro.thinking === null && !pro.speaking && (pro.heard.length > since || pro.ended > ends)) || null, 30_000, 25).catch(() => {})
@@ -123,7 +123,7 @@ describe.skipIf(!REAL_CLAUDE)('What the model is asked at their pause', () => {
   it('what code answers is code\'s, whatever the model wrote at the pause', async () => {
     failure()
     const { pro } = world
-    for (const [words, says] of [['Are you always listening?', /only after a tap/i], ['Can you hear me?', /loud and clear|hear you/i], ['How do I turn you off?', /hold the light/i], ['What waits?', /nothing|card/i]] as const) {
+    for (const [words, says] of [['Are you always listening?', /while the light is bright/i], ['Can you hear me?', /loud and clear|hear you/i], ['How do I turn you off?', /say "be quiet"/i], ['What waits?', /nothing|card/i]] as const) {
       if (!pro.isListening) pro.touch()
       await until('it to listen', () => pro.isListening || null, 10_000, 20)
       const heard = await goesOn(words, '')
