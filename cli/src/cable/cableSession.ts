@@ -3934,7 +3934,8 @@ export class CableSession {
     this.voice = null
     /** [words] are not all of it, by how long they spoke. */
     const isShort = (words: string | undefined) => !!words && !!segments && isCutShort(words, segments)
-    const isMadeUp = (words: string | undefined) => !!words && !!segments && isTooMany(words, segments.spokenFrom(0))
+    /** Nor can so short a voice have said so much: it is somebody else's, or made up. What is said to an agent on LIVE goes to it as it was made out. */
+    const isMadeUp = (words: string | undefined) => !!words && !!segments && note?.to === undefined && isTooMany(words, segments.spokenFrom(0))
     /** They spoke on in the pause for which it was ended. */
     const isCutOff = () => turn?.pause !== undefined && (segments?.spokenFrom(turn.pause.fromMs, turn.wordMs) ?? 0) > CUT_OFF_MS
     // Words that are known already are told now, but behind those of a note before it, and not where they are not all.
