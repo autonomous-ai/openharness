@@ -4,11 +4,13 @@ import { join } from 'node:path'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile } from '../../lib/secureState.js'
 import { VERSION } from '../../version.js'
+import { Book } from '../shared/book.js'
 import type { ChiefList, OpenBrain, Trace } from '../types.js'
 import { isIdea } from './check.js'
 import { openDecisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { IDEAS_THINKS, openIdeas, type IdeaMind } from './ideas.js'
+import { VOICES } from '../voices.js'
 import { openLine, type Line } from './line/line.js'
 import { isUrgent, rowsOf } from './list.js'
 import { asking } from './look.js'
@@ -164,7 +166,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const lines = new Book(folder)
   lines.wrote = () => book.wrote?.()
   line = openLine({
-    book: lines, reader, decisions, devices, access: door.model, voices: VOICES, log, trace,
+    book: lines, reader, decisions, devices, access: door.model, voices: VOICES.map(({ id }) => id), log, trace,
     tongue: () => talk!.tongues().at(-1) ?? 'en', isTalking: () => talk!.talking() !== undefined, whom: (asked, signal) => toWhom(asked, model, signal), wrote: () => talk!.shared(),
   })
   talk.meets()
