@@ -113,9 +113,12 @@ export function timeIn(text: string, now: number): number | undefined {
   const { day, isToday, isNamed } = dayOf()
   let said_ = said
   const part = says(said, 'morning|sáng') ? 9 : says(said, 'noon|midday|trưa') ? 12 : says(said, 'afternoon|chiều') ? 15 : says(said, 'evening|tonight|night|tối|đêm') ? 20 : undefined
-  // "Half past five", "quarter to six".
-  const past = says(said, `(half|quarter) (past|to) ${N}`)
-  if (past) said_ = said.replace(past[0], ` at ${(number(past[3]) ?? 1) - (past[2] === 'to' ? 1 : 0)} ${past[1] === 'half' ? 30 : past[2] === 'to' ? 45 : 15}`)
+  // "Half past five", "quarter to six", "ten past six". "Ten to six" alone may be two numbers.
+  const past = says(said, `(half|quarter|${N}(?: minutes)?) (past) ${N}`) ?? says(said, `(half|quarter|${N} minutes) (to) ${N}`)
+  if (past) {
+    const isTo = past.includes('to'), by = past[1] === 'half' ? 30 : past[1] === 'quarter' ? 15 : number(past[1]!.replace(/ minutes$/u, '')) ?? 0
+    said_ = said.replace(past[0], ` at ${(number(past.at(-1)!) ?? 1) - (isTo ? 1 : 0)} ${String(isTo ? 60 - by : by).padStart(2, '0')}`)
+  }
   const clock = says(said_, `(?:at|around|about|by|lúc|khoảng) ${N}(?: (?:giờ|oclock|o clock))?(?: (rưỡi|\\d{2}))?(?: (am|pm|a m|p m))?`) ?? says(said_, `${N} (?:giờ|h|oclock|o clock)(?: (rưỡi|\\d{2}))?(?: (am|pm))?`) ?? says(said_, '(\\d{1,2})()(?: )?(am|pm)')
   if (clock) {
     const hour = number(clock[1])!, minute = { rưỡi: 30 }[clock[2] ?? ''] ?? (clock[2] ? Number(clock[2]) : 0)
