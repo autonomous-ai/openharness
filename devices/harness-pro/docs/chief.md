@@ -375,7 +375,8 @@ speaks as to one alone, from its first minute. The look that opens a question ma
 or when it is unsure. Chief also checks for sums. The mark alone never enters training. A question is announced by agent.
 The person's own words can still be read back for confirmation.
 
-For a covered row Chief sends the topic and a short cover to the devices process. Only the cover goes in the list on each Pro. A tap sends the true topic on
+For a covered row Chief sends the topic and a short cover to the devices process. Only the cover goes in the list on each Pro. It says
+“Private”, or “Private · before 11:45” where a plan can still be stopped, and asks for no tap. A tap sends the true topic on
 that Pro alone, under the usual 48-byte limit, for at most a minute or until the talk ends. The person can ask to hear the
 question by name or say “read it to me” after a tap. The list is covered again even when another Pro takes over.
 
