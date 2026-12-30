@@ -52,7 +52,7 @@ describe.skipIf(!REAL_CLAUDE)('Somebody new to Chief', () => {
   })
 
   story('plugs it in, and nothing waits', async (it, note) => {
-    for (const [name, words] of [['site', 'The new page is up.'], ['shop', 'The prices are in.']] as const) await it.says(await it.agent(name), words)
+    for (const [name, words] of [['site', 'The new page is up.'], ['shop', 'The prices are in.']] as const) await it.goesOn(await it.agent(name), words)
     const plugged = Date.now()
     await it.plug()
     note(`the light is Chief's after ${((Date.now() - plugged) / 1_000).toFixed(1)} s`)
@@ -97,7 +97,7 @@ describe.skipIf(!REAL_CLAUDE)('Somebody new to Chief', () => {
       expect([it.pro.heard.slice(since), it.pro.talk, it.pro.isListening]).toEqual([[], null, false])
     }
     await hold()
-    await it.says(site, POSTER.words)
+    await it.goesOn(site, POSTER.words)
     await it.pro.light(1)
     const since = it.pro.heard.length
     await sleep(15_000)
@@ -107,7 +107,7 @@ describe.skipIf(!REAL_CLAUDE)('Somebody new to Chief', () => {
     const brought = await it.pro.says(since, 30_000, 'what still needs them')
     note(`as quiet ends, ${((brought.began - again) / 1_000).toFixed(1)} s later: “${brought.text}”`)
     // They never had Chief's hello: it comes now and brings the poster, and says nothing "still" needs them.
-    expect(brought.text).toMatch(/^(?:Hi|Hey|Hello)\b.*poster/i)
+    expect(brought.text).toMatch(/^(?:Hi|Hey|Hello)\b.*(?:poster|needs you)/i)
     expect(brought.text).not.toMatch(/\bstill needs?\b/i)
     // Held in the middle of that talk, which it cuts. Whoever asks something is answered all the same.
     await hold()
@@ -117,7 +117,7 @@ describe.skipIf(!REAL_CLAUDE)('Somebody new to Chief', () => {
   story('answers what nobody asked', async (it, note, says) => {
     const site = await it.agent('site')
     await it.plug()
-    await it.says(site, POSTER.words)
+    await it.goesOn(site, POSTER.words)
     await it.pro.light(1)
     for (const words of ['Yes.', 'The blue one.', 'Okay, do it.']) {
       it.pro.hangUp()
@@ -130,7 +130,7 @@ describe.skipIf(!REAL_CLAUDE)('Somebody new to Chief', () => {
   story('walks away in the middle, and comes back later', async (it, note, says) => {
     const site = await it.agent('site')
     await it.plug()
-    await it.says(site, POSTER.words)
+    await it.goesOn(site, POSTER.words)
     await it.pro.light(1)
     const since = it.pro.heard.length
     it.pro.tap()

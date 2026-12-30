@@ -4,9 +4,10 @@
  * taken in: an answer about it is no answer from the page alone.
  */
 import type { PageMarks } from '../shared/book.js'
-import type { ChiefAgent, Reader } from '../types.js'
+import type { ChiefAgent, Decision, Reader } from '../types.js'
 import type { Exchange } from './brief.js'
 import { plain } from './heard.js'
+import { hasFailed, sectionsOf, waitsOrBroken } from './page.js'
 import { isTold } from './toldChief.js'
 
 /** Of so many agents with something new the model is told; the others are named as not looked at. */
@@ -37,4 +38,17 @@ export function freshFor({ agents, machines, marks, project, past = [], me = '' 
     .sort((a, b) => (FIRST[a.state] ?? 2) - (FIRST[b.state] ?? 2))
   const said = past.some((one) => isTold(one) && one.t > (marks.told?.[one.on ?? me] ?? ''))
   return { news: news.slice(0, NEWS_AGENTS), unread: news.slice(NEWS_AGENTS), away: machines.filter((one) => !one.reachable).map((one) => one.name), known, ...(said && { said: true as const }) }
+}
+
+/** Agents that stand now otherwise than the page tells: one that failed, where the lines of its project tell no failure; one that
+ *  asks ([asking]), where they tell nothing that waits and no question of it is open. One of no project the page knows of is told
+ *  of by no line. Where there is any, "all is well" is not said from the page (part 6). */
+export function unknownStates({ agents, page, marks, open, now, asking }: { agents: readonly ChiefAgent[]; page: string; marks: PageMarks; open: readonly Decision[]; now: number; asking: boolean }): ChiefAgent[] {
+  const sections = sectionsOf(page, now)
+  const linesOf = (id: string): string[] => sections.filter((one) => marks.of?.[plain(one.project)]?.includes(id)).flatMap((one) => one.lines)
+  return agents.filter((agent) => {
+    if (agent.state === 'failed') return !linesOf(agent.id).some(hasFailed)
+    if (!asking || agent.state !== 'asking') return false
+    return !open.some((d) => [d, ...d.also ?? []].some((side) => side.agent === agent.id)) && !linesOf(agent.id).some(waitsOrBroken)
+  })
 }

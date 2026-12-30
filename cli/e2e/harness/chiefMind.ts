@@ -4,6 +4,7 @@
  * brain/think.ts writes, so a batch that lost an agent's words brings no decision, and the story fails.
  */
 import type { OpenInput } from '../../src/chief/brain/check.js'
+import { told } from '../../src/chief/brain/testing/fakes.js'
 import type { Answer, Look, Mind } from './chiefRelay.js'
 
 export interface Message { n: number; who: string; text: string }
@@ -41,6 +42,11 @@ export function asked(look: Look): string {
 export const said = (look: Look): string => {
   const words = (text: string) => [...text.matchAll(/^They said: "(.*)"$/gm)].at(-1)?.[1]
   return words(look.asked) ?? (/^They (?:touched|were just asked)/.test(look.asked) ? undefined : words(look.text)) ?? ''
+}
+/** What it does with an order for an agent that they call as its line begins: its `tell`. Whom any other order is for a story says itself. */
+const orders = (look: Look): Answer | undefined => {
+  const its = told(said(look), [...look.text.matchAll(/<agents>\n([^]*?)\n<\/agents>/g)].flatMap(([, lines]) => lines!.split('\n').map((line) => ({ name: line.split(' · ')[0]! }))))
+  return its && [{ use: 'tell', input: its }]
 }
 /** Chief says that their words reached an agent, in any of its ways (brain/speech.ts WENT_TO). */
 export const SAYS_SENT = /(?:^|[.!?]\s)(?:Sent\b|Done, it is with|It is with [^.!?]{1,40} now|On its way|Gửi cho|[^.!?]{1,40} (?:nhận được rồi|có rồi nhé))/i
@@ -125,7 +131,7 @@ export class StoryMind {
     const heard = this.hears.find(({ when }) => when.test(said(look)))
     // Its tool has answered: what became of it is said by code, and nothing else was asked.
     if (look.results.length && !heard?.goesOn) return ['-']
-    if (!heard) return ['I did not get that.']
+    if (!heard) return orders(look) ?? ['I did not get that.']
     return typeof heard.answer === 'function' ? heard.answer(look) : heard.answer
   }
 }

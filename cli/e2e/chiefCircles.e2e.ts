@@ -5,10 +5,11 @@
  */
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, onTestFailed } from 'vitest'
 import { SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
+import { sawOf } from '../src/chief/shared/saw.js'
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 
@@ -25,13 +26,13 @@ it.skipIf(!REAL_CLAUDE)('an update takes back what was brought of one that only 
     await world.unplug()
     await world.daemon.stop()
     const t = new Date(Date.now()).toISOString()
-    /** The number that what [agent] wrote last has in what Chief keeps of it. */
-    const lastOf = (agent: string): number => world.files().find(({ path }) => path.includes('/events/') && path.includes(agent))!.text.split('\n').filter(Boolean).map((line) => JSON.parse(line) as { n: number; from?: string }).findLast((one) => one.from === 'agent')!.n
+    /** What [agent] wrote last, as Chief keeps it. */
+    const lastOf = (agent: string): { n: number; at: string; text: string } => world.files().find(({ path }) => path.includes('/events/') && path.includes(agent))!.text.split('\n').filter(Boolean).map((line) => JSON.parse(line) as { n: number; at: string; text: string; from?: string }).findLast((one) => one.from === 'agent')!
     /** This computer, as its Chief signs what it writes down: what another one had numbered counts for nothing here. */
     const on = world.files().map(({ text }) => /"on":"([^"]+)"/.exec(text)?.[1]).find(Boolean)
     expect(on, 'what this computer signs with').toBeTruthy()
     const row = (n: number, agent: string, topic: string, question: string, options: string[], brought: string) => ({
-      on, n: 900 + n, w: t, id: `d${90 + n}-zzz`, t, kind: 'other', agent, machine: '', message: lastOf(agent), question, options, facts: [], spoken: question, topic, pick: 0, yes: 0, no: 1, why: 'It is yours.', by: 'an older one', brought,
+      on, n: 900 + n, w: t, id: `d${90 + n}-zzz`, t, kind: 'other', agent, machine: '', message: lastOf(agent).n, saw: sawOf(lastOf(agent)), question, options, facts: [], spoken: question, topic, pick: 0, yes: 0, no: 1, why: 'It is yours.', by: 'an older one', brought,
     })
     for (const one of [row(1, counter, 'Counter', 'The counter tries the same thing again and again. Stop it?', ['Yes, stop it', 'No, let it try on'], 'circle'), row(2, garden, 'Beds', 'The beds are dug. Plant the roses?', ['Yes, the roses', 'No, the tulips'], 'think')]) {
       appendFileSync(join(world.folderOn(world.desk), 'decisions.jsonl'), `${JSON.stringify(one)}\n`)
@@ -53,10 +54,64 @@ it.skipIf(!REAL_CLAUDE)('an update takes back what was brought of one that only 
     await until('it to listen', () => pro.isListening || null, 10_000, 20)
     const from = pro.heard.length
     world.tell('Yes.')
-    expect((await pro.says(from)).text).toMatch(SAYS_SENT)
+    // The line to them broke since that was first put to them, and a bare yes may be to anything: it is asked once more.
+    if (!SAYS_SENT.test((await pro.says(from)).text)) {
+      await until('it to listen', () => pro.isListening || null, 10_000, 20)
+      const again = pro.heard.length
+      world.tell('Yes.')
+      expect((await pro.says(again)).text).toMatch(SAYS_SENT)
+    }
     expect(await world.given(garden, 'Yes, the roses')).toContain('That is my answer to')
     await sleep(1_500)
     expect(world.allGiven(counter).filter((text) => /stop/i.test(text)), 'given to the one that only waited').toEqual([])
     expect(pro.broken).toEqual([])
   } finally { await world.close() }
 }, 400_000)
+
+// Of a question that was open as the update came nothing says which one of its agent's it is: it is asked once more, and then goes. What the owner has on the light in the
+// evening they answer in the morning, on another build.
+it.skipIf(!REAL_CLAUDE || !process.env.CHIEF_OLD_BUILD)('what waited as the update came is answered after it: three questions, by a yes, a no and words of their own', async () => {
+  const world = await ChiefWorld.start({ build: process.env.CHIEF_OLD_BUILD! }), { pro } = world, story = new StoryMind()
+  onTestFailed(() => { console.log(`---- heard\n${pro.heard.map(({ text }) => text).join('\n')}\n---- decisions\n${JSON.stringify(world.decisions(), null, 1)}\n---- why\n${world.why(20)}`) })
+  world.relay.mind = story.mind
+  try {
+    const all = [['Bed', 'Yes.', /^Yes, /], ['Shelf', 'No, leave it.', /^No, /], ['Gate', 'Yes, but only the front of it.', /only the front/]] as const, ids = new Map<string, string>()
+    for (const [thing] of all) {
+      story.brings.push({ when: `The ${thing.toLowerCase()} is ready`, open: { kind: 'other', topic: thing, question: `Paint the ${thing.toLowerCase()} today?`, options: ['Yes, paint it', 'No, leave it'], spoken: `The ${thing.toLowerCase()} is ready. Paint it today?` } })
+      ids.set(thing, await world.agent(thing.toLowerCase()))
+    }
+    await world.plug()
+    pro.setQuiet(true)
+    for (const [thing] of all) await world.goesOn(ids.get(thing)!, `The ${thing.toLowerCase()} is ready. Should I paint it today?`)
+    await pro.light(3, 60_000)
+    await world.unplug()
+    await world.daemon.stop()
+    if (process.env.E2E_BUNDLE_PATH) Object.assign(world.daemon['options'], { scriptPath: process.env.E2E_BUNDLE_PATH })
+    await world.daemon.start()
+    await world.reconnect()
+    await world.plug()
+    await pro.light(3, 60_000)
+    for (const [thing, words, is] of all) {
+      const row = pro.rows.find(({ topic }) => topic === thing)!, before = world.allGiven(ids.get(thing)!).length
+      let since = pro.heard.length
+      pro.pick(row.id)
+      expect((await pro.says(since)).text).toContain('Paint it today?')
+      const said: string[] = []
+      // Asked once more, they say it once more.
+      for (let n = 0; n < 2; n++) {
+        await until('it to listen', () => pro.isListening || null, 15_000, 20)
+        since = pro.heard.length
+        world.tell(words)
+        said.push((await pro.says(since)).text)
+        if (SAYS_SENT.test(said.at(-1)!)) break
+      }
+      console.log(`${thing}: “${words}” → ${said.map((one) => `“${one}”`).join(' ')}`)
+      await until(`${thing} to have it`, () => world.allGiven(ids.get(thing)!).length > before || null, 15_000, 50)
+      expect(world.allGiven(ids.get(thing)!).slice(before)).toEqual([expect.stringMatching(is)])
+      pro.hangUp()
+      await sleep(600)
+    }
+    await pro.light(0)
+    expect(pro.broken).toEqual([])
+  } finally { await world.close() }
+}, 300_000)

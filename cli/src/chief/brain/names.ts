@@ -286,7 +286,7 @@ function nearest(agents: ChiefAgent[], names: Map<string, Name>, weigh: (word: s
 }
 
 /** Right before an agent's name, with or without "the": "tell dogs to wait". Not "to": that is before what it should do. */
-const BEFORE_A_NAME = new Set('tell ask is has does did about with how s from remind and or bảo nhắn với của hỏi kêu nhờ cho và hoặc'.split(' '))
+const BEFORE_A_NAME = new Set('tell ask is has does did about with how s from remind and or bảo nhắn nhắc với của hỏi kêu nhờ cho và hoặc'.split(' '))
 /** Whoever else is spoken of. By its sound alone none of these is a name: "tell them to wait" went to Thyme. */
 const NOBODY = new Set('them they team everyone everybody all him her he she it its us we me you i anyone anybody someone somebody nobody people guys folks others other both who nó họ tụi bọn mấy đứa thằng tất cả mọi người ai mình đúng vâng'.split(' '))
 const isWhomever = (word: string): boolean => NOBODY.has(word) || FUNCTION.has(word)
@@ -309,7 +309,7 @@ const DETERMINERS = new Set('the my our that this'.split(' ')), OURS = new Set([
 /** "What is next?", "what about later?" */
 const WHEN = new Set('later now soon today tonight tomorrow yesterday morning evening night week month next last first second third then again sau mai nay'.split(' '))
 /** Right after these somebody is meant, whatever they are called, and before these somebody was. */
-const TOLD_TO = new Set('tell ask remind message notify bảo nhắn hỏi kêu nhờ dặn'.split(' ')), AS_A_NAME = new Set('doing done ready stuck finished working going up say said think need needs want wants asking waiting writing answer answered agent sao thế xong đang làm'.split(' '))
+const TOLD_TO = new Set('tell ask remind message notify bảo nhắn nhắc hỏi kêu nhờ dặn'.split(' ')), AS_A_NAME = new Set('doing done ready stuck finished working going up say said think need needs want wants asking waiting writing answer answered agent sao thế xong đang làm'.split(' '))
 
 export interface Mention {
   agent: ChiefAgent
@@ -425,16 +425,6 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   // A name inside another's ("Site" in "Site planner") is not said when the longer one is.
   return [...best.values()].sort((a, b) => b.score - a.score || b.heard.length - a.heard.length)
     .filter((one, index, all) => !all.slice(0, index).some((other) => other.heard !== one.heard && ` ${other.heard} `.includes(` ${one.heard} `)))
-}
-
-/** Right before the name of one that something is done with: "stop Site". */
-const DONE_WITH = new Set('stop pause start restart resume wake close open for from to dừng mở tắt bật chạy cho'.split(' '))
-/** The agents that do not run and are named in [text] where a name stands, while no running one is: nothing reaches them. "Tell
- *  Site to stop" went to the only one that ran. */
-export function restingIn(agents: ChiefAgent[], text: string): ChiefAgent[] {
-  const words = tokens(text), said = words.join(' ')
-  const stands = (heard: string): boolean => { const at = said.indexOf(heard); if (at < 0) return false; const before = said.slice(0, at).trim().split(' ').filter((word) => word && !DETERMINERS.has(word)).at(-1); return before === undefined || BEFORE_A_NAME.has(before) || DONE_WITH.has(before) }
-  return mentioned(agents, text, (agent) => !runs(agent)).filter((one) => one.score >= NAMED && stands(one.heard)).map((one) => one.agent)
 }
 
 /** Those that run and are named in what Chief said itself, in that order: its names are written as they are, so nothing is matched

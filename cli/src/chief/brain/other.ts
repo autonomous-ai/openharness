@@ -4,17 +4,21 @@
  * another of what waits, is not one to that question by itself, whatever it begins with: they are asked.
  */
 import type { ChiefAgent, Decision } from '../types.js'
-import { clauses, content, isNo, isYes } from './heard.js'
+import { clauses, content, isNo, isYes, passesOn, plain } from './heard.js'
 import { type Mention, mentioned, NAMED, SURE } from './names.js'
-import { order } from './plain.js'
 
-/** What of [heard] can be an answer: not what they ask Chief, nor a whole order for an agent it names. */
-const answering = (heard: string, agents: ChiefAgent[]): string[] => clauses(heard).filter((one) => !order(one, agents)?.agents)
+/** Whom [words] names, where they want something told: "tell Docs to wait", "have Docs wait". "Hold the beta launch" may name no agent called "beta". */
+export function whomTold(words: string, agents: ChiefAgent[]): string[] {
+  const said = plain(words), named = mentioned(agents, words).filter(({ score }) => score >= NAMED)
+  return (passesOn(said.replace(/^(?:(?:and|then|also|but|và|rồi|còn) )+/u, '')) ? named : named.filter(({ heard }) => new RegExp(`(?:^| )have (?:the )?${heard} `, 'u').test(said))).map(({ agent }) => agent.id)
+}
+/** What of [heard] can be an answer: not what they ask Chief, nor an order for an agent it names. */
+const answering = (heard: string, agents: ChiefAgent[]): string[] => clauses(heard).filter((one) => !whomTold(one, agents).length)
 
-/** What of [heard] is for [asker]: without a whole order for another agent, and '' where that is all there is. "Yes, and tell the price page to use
+/** What of [heard] is for [asker]: without an order for another agent, and '' where that is all there is. "Yes, and tell the price page to use
  *  title 2" had gone to the one that asked as it was (2026-12-29). */
 export function theirPart(heard: string, agents: ChiefAgent[], asker: string): string {
-  const all = clauses(heard), own = all.filter((one) => !order(one, agents)?.agents?.some((id) => id !== asker))
+  const all = clauses(heard), own = all.filter((one) => !whomTold(one, agents).some((id) => id !== asker))
   return own.length === all.length ? heard : own.join(', ')
 }
 

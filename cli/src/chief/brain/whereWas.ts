@@ -7,8 +7,8 @@ import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
 import type { Exchange } from './brief.js'
 import { plain, type Tongue } from './heard.js'
 import { MASK } from '../listen/redact.js'
+import { MOST_LETTERS } from './speech.js'
 import { CODE_LEFT_OUT, CUT_END, CUT_MIDDLE, CUT_START, outward } from './outward.js'
-import { awaySaid } from './speech.js'
 import { led } from './words.js'
 
 const MINUTE = 60_000
@@ -20,6 +20,8 @@ const BESIDE_MS = 10 * MINUTE
 export const BACK_MS = 8 * 60 * MINUTE
 /** Of their words, so much is said aloud: with the rest, one breath (speech.ts MOST_LETTERS). */
 const WORDS = 120
+/** And no fewer, however much else is said. */
+const SOME_WORDS = 30
 /** Of so many agents, newest written to first, their own last words are read. */
 const READ_AGENTS = 6
 /** What Chief sends for them lands in the agent as theirs this soon after the exchange that sent it. */
@@ -67,32 +69,38 @@ export async function wasNow(reader: Reader, past: readonly Exchange[], now: num
   return { at: new Date(now).toISOString(), of: [first, second].flatMap((one) => (one ? [{ agent: one.agent.id, n: one.message.n }] : [])) }
 }
 
-/** "10:42", "10 giờ 42". */
+/** "10:42", "10 giờ 42 phút"; "noon", "12 giờ trưa". Local time, as the person's computer has it. */
 function clock(at: number, tongue: Tongue): string {
   const time = new Date(at), hour = time.getHours(), minute = time.getMinutes()
-  return tongue === 'vi' ? `${hour} giờ${minute ? ` ${minute}` : ''}` : `${hour % 12 || 12}:${String(minute).padStart(2, '0')}`
+  if (hour === 12 && !minute) return tongue === 'vi' ? '12 giờ trưa' : 'noon'
+  return tongue === 'vi' ? `${hour} giờ${minute ? ` ${minute} phút` : ''}` : `${hour % 12 || 12}:${String(minute).padStart(2, '0')}`
+}
+
+/** The computers it cannot reach now, as the last sentence of an answer. */
+function unreachable(names: readonly string[], tongue: Tongue): string {
+  const all = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} ${tongue === 'vi' ? 'và' : 'and'} ${names.at(-1)}`
+  return tongue === 'vi' ? `Hiện chưa kết nối được với ${all}.` : `I can't reach ${all} right now.`
 }
 
 /** Their words as anything spoken is: masked, no code, a few sentences; and what stands in for what was left out said in words, as the
  *  voice drops what is in brackets. */
-const words = (message: ChiefMessage, tongue: Tongue): string => {
+const words = (message: ChiefMessage, tongue: Tongue, most = WORDS): string => {
   const vi = tongue === 'vi'
-  return outward(message.text, { most: WORDS, flat: true }).replaceAll(MASK, vi ? 'một khoá' : 'a key').replaceAll(CODE_LEFT_OUT, vi ? 'một đoạn code' : 'some code')
+  return outward(message.text, { most, flat: true }).replaceAll(MASK, vi ? 'một khoá' : 'a key').replaceAll(CODE_LEFT_OUT, vi ? 'một đoạn code' : 'some code')
     .replace(` ${CUT_END}`, '…').replace(`${CUT_START} `, '…').replace(` ${CUT_MIDDLE} `, '… ')
 }
 
 /** It says that it is done, and not that it is not. */
 const SAYS_DONE = /\b(?:done|finished|complete(?:d)?|all set)\b|\bxong\b|hoàn (?:thành|tất)/iu, NOT_DONE = /\b(?:not|n't|never|almost|nearly|once)\b[^.!?]{0,20}\b(?:done|finished|complete)|chưa (?:\p{L}+ )?xong/iu
 
-/** How the agent stands now, of what they wrote to it. At rest it may be done or not: that is its own word, never its state's. */
+/** How the agent stands now, of what they wrote to it. At rest it is finished only where its own last words say so, never by its state. */
 function standsSaid(agent: ChiefAgent | undefined, name: string, { waits, said }: { waits: boolean; said: string | undefined }, tongue: Tongue): string {
   const vi = tongue === 'vi', state = agent?.state ?? 'gone'
-  if (state === 'failed') return vi ? `${name} đã dừng vì lỗi.` : `${name} stopped on a failure.`
-  if (waits) return vi ? `${name} đang chờ câu trả lời.` : `${name} waits for your answer.`
-  if (state === 'idle') return said !== undefined && SAYS_DONE.test(said) && !NOT_DONE.test(said) ? vi ? `${name} nhắn lần cuối: "${said}"` : `${name} last said: "${said}"` : vi ? `${name} đang dừng.` : `${name} has stopped for now.`
+  if (state === 'failed') return vi ? `${name} gặp lỗi nên đã dừng.` : `${name} stopped because of an error.`
+  if (waits || state === 'asking') return vi ? `${name} có câu hỏi.` : `${name} has a question for you.`
+  if (state === 'idle') return said !== undefined && SAYS_DONE.test(said) && !NOT_DONE.test(said) ? vi ? `${name} đã làm xong.` : `${name} has finished.` : vi ? `${name} đang dừng.` : `${name} has stopped for now.`
   const of = {
-    working: { en: `${name} is still working on it.`, vi: `${name} vẫn đang làm việc đó.` },
-    asking: { en: `${name} asks you something.`, vi: `${name} đang có câu hỏi.` },
+    working: { en: `${name} is still working.`, vi: `${name} vẫn đang làm.` },
     stopped: { en: `${name} was stopped.`, vi: `${name} đã bị dừng.` },
     gone: { en: `${name} is closed now.`, vi: `${name} đã đóng.` },
   }[state]
@@ -114,15 +122,15 @@ export async function whereWasSaid({ reader, past, open, now, tongue, nameOf }: 
   const vi = tongue === 'vi', away = reader.machines().filter((one) => !one.reachable).map((one) => one.name)
   const line = past.findLast((one) => one.was !== undefined && Date.parse(one.t) > now - BACK_MS)
   const isAway = (agent: ChiefAgent | undefined): boolean => agent !== undefined && away.includes(agent.machineName)
-  const tail = (agents: Array<ChiefAgent | undefined>): string => { const names = [...new Set(agents.filter(isAway).map((one) => one!.machineName))]; return names.length ? ` ${awaySaid(names, tongue)}` : '' }
+  const tail = (agents: Array<ChiefAgent | undefined>): string => { const names = [...new Set(agents.filter(isAway).map((one) => one!.machineName))]; return names.length ? ` ${unreachable(names, tongue)}` : '' }
   if (!line?.was) {
     const [last] = await written(reader, past, now)
     const none = away.length
-      ? vi ? `Trong 8 giờ qua chưa xen vào lần nào ở máy này, còn ${away.join(', ')} thì chưa liên lạc được.` : `I haven't broken in here in the last 8 hours, and I can't reach ${away.join(', ')} now.`
-      : vi ? 'Trong 8 giờ qua chưa xen vào lần nào.' : "I haven't broken in in the last 8 hours."
+      ? `${vi ? 'Tám tiếng qua Chief chưa ngắt lời lần nào trên máy này.' : "I haven't interrupted you here in the last eight hours."} ${unreachable(away, tongue)}`
+      : vi ? 'Tám tiếng qua Chief chưa ngắt lời lần nào.' : "I haven't interrupted you in the last eight hours."
     if (!last) return none
     const name = nameOf(last.agent.id), at = clock(Date.parse(last.message.at), tongue)
-    return `${none} ${vi ? `Lần nhắn gần nhất là cho ${name} lúc ${at}: "${words(last.message, tongue)}"` : `You last wrote to ${name} at ${at}: "${words(last.message, tongue)}"`}`
+    return `${none} ${vi ? `Tin nhắn gần nhất gửi cho ${name} lúc ${at} là "${words(last.message, tongue)}"` : `Your last message was to ${name} at ${at}. "${words(last.message, tongue)}"`}`
   }
   const at = Date.parse(line.was.at), when = clock(at, tongue)
   const found = (await Promise.all(line.was.of.map(async ({ agent, n }) => {
@@ -132,16 +140,21 @@ export async function whereWasSaid({ reader, past, open, now, tongue, nameOf }: 
   }))).flat()
   const [first, second] = found
   if (!first) {
-    const ofAway = line.was.of.length && away.length ? ` ${awaySaid(away, tongue)}` : ''
-    return vi ? `Không rõ: chỉ thấy được những gì nhắn cho các agent, và trước lúc xen vào (${when}) không có gì.${ofAway}` : `I don't know: I only see what you write to your agents, and there's nothing from you before I broke in at ${when}.${ofAway}`
+    const ofAway = line.was.of.length && away.length ? ` ${unreachable(away, tongue)}` : ''
+    return vi ? `Chief chỉ thấy những gì đã nhắn cho các agent. Trước lúc Chief ngắt lời vào ${when}, không thấy tin nhắn nào.${ofAway}` : `I can only go by your messages to agents. I can't see any from before I interrupted at ${when}.${ofAway}`
   }
   const name = nameOf(first.id), gap = Math.round((at - Date.parse(first.message.at)) / MINUTE)
-  const head = gap * MINUTE > AT_MS
-    ? vi ? `Lúc xen vào (${when}), đã ${gap} phút không nhắn cho agent nào. Lần cuối là cho ${name}: "${words(first.message, tongue)}"` : `When I broke in at ${when}, you hadn't written to an agent for ${gap} minutes. The last was to ${name}: "${words(first.message, tongue)}"`
-    : vi ? `Trước lúc xen vào (${when}), việc đang làm là ${name}: "${words(first.message, tongue)}"` : `Before I broke in at ${when}, you were on ${name}: "${words(first.message, tongue)}"`
-  const also = second ? ` ${vi ? `Ngay trước đó là ${nameOf(second.id)}.` : `Just before, ${nameOf(second.id)}.`}` : ''
-  const waits = (line.began ?? []).some((id) => open.some((d) => d.id === id)) ? ` ${vi ? 'Việc xen vào lúc đó vẫn còn chờ.' : 'And what I broke in with still waits.'}` : ''
+  const headOf = (said: string): string => gap * MINUTE > AT_MS
+    ? vi ? `Lúc Chief ngắt lời là ${when}. Tin nhắn cuối cùng trước đó cách ${gap} phút, gửi cho ${name}. ${said}` : `When I interrupted at ${when}, your last message to an agent was ${gap} minutes earlier. You wrote to ${name}, ${said}`
+    : vi ? `Lúc Chief ngắt lời là ${when}. Tin nhắn gần nhất trước đó gửi cho ${name} là ${said}` : `Before I interrupted at ${when}, your last message was to ${name}. ${said}`
+  const also = second ? ` ${vi ? `Trước đó là tin nhắn gửi cho ${nameOf(second.id)}.` : `Before that, you wrote to ${nameOf(second.id)}.`}` : ''
+  const broke = open.filter((d) => (line.began ?? []).includes(d.id))
+  const isAsked = broke.some((d) => d.question.trim().endsWith('?'))
+  const waits = broke.length ? ` ${isAsked ? vi ? 'Câu Chief hỏi lúc nãy vẫn đang chờ trả lời.' : 'My earlier question still needs an answer.' : vi ? 'Việc đó vẫn chưa giải quyết xong.' : 'That still needs your attention.'}` : ''
   const [itsLast] = first.agent?.state === 'idle' ? await reader.read(first.id, { by: 'agent', limit: 1 }) : []
   const stands = standsSaid(first.agent, name, { waits: open.some((d) => d.agent === first.id), said: itsLast && words(itsLast, tongue) }, tongue)
-  return `${head} ${stands}${also}${waits}${tail([first.agent, second?.agent])}`
+  const rest = ` ${stands}${also}${waits}${tail([first.agent, second?.agent])}`
+  // One breath, and what stands now is never what is cut: their words get what is left.
+  const most = Math.max(SOME_WORDS, Math.min(WORDS, MOST_LETTERS - headOf('""').length - rest.length))
+  return `${headOf(`"${words(first.message, tongue, most)}"`)}${rest}`
 }

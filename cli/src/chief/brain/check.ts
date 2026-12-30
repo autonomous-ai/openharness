@@ -82,7 +82,7 @@ const no = (why: string, because?: Refused['because'], ids?: string[]): Refused 
 const line = (value: unknown, most: number): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, most) : '')
 
 /** It waits for the person, put off or not. */
-export const isOpen = (d: Decision): boolean => d.how === undefined || d.how === 'later'
+export const isOpen = (d: Decision): boolean => !d.warning?.did && (d.how === undefined || d.how === 'later')
 /** Chief thought of it itself: no agent asked, and none waits for the answer. What is said to its agent, or by it, has nothing to do with it. */
 export const isIdea = (d: Pick<Decision, 'order'>): boolean => d.order !== undefined
 
@@ -287,7 +287,11 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   const topic = ownTopic([line(input.topic, 80), ...(input.topics ?? [])], { question, spoken }, taken, from.name)
   const said = line(input.due, 80)
   const has = (text: string, some: string) => { const all = new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []); return (some.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).every((w) => all.has(w)) }
-  const wrote = said ? near.findLast((m) => m.from !== 'tool' && has(m.text, said)) : undefined
+  // A title, a quotation or a time in a status report is not a time to decide by.
+  const wrote = said ? near.findLast((m) => m.from !== 'tool' && m.text
+    .replace(/“[^”]*”|"[^"]*"|\x60[^\x60]*\x60|^\s*>[^\n]*/gmu, ' ')
+    .split(/(?<=[.!?;])\s+|\n/u)
+    .some(line => has(line, said) && /(?:^| )(?:deadline|due|by|before|within|must|has to|have to|no later than|expires?|ends?|closes?|trước|đến hạn|hết hạn|hạn (?:chót|cuối)|phải|chậm nhất)(?= |$)/u.test(plain(line)))) : undefined
   const due = wrote && dueToday(said, wrote.at, world.now)
   const facts: string[] = []
   for (const fact of (Array.isArray(input.facts) ? input.facts : []).map((f) => line(f, FACT_CHARS))) {

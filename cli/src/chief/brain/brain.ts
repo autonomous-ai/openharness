@@ -36,6 +36,7 @@ import { chained, decisionStep, untraced } from './steps.js'
 import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { readsAs } from './reads.js'
 import { bears } from './borne.js'
+import { unclaimed } from './claims.js'
 import { through } from './through.js'
 import { toWhom } from './toWhom.js'
 import { lastsBy } from './effect.js'
@@ -44,7 +45,7 @@ import { openToldChief } from './toldChief.js'
 import { openTools } from './tools.js'
 import { accessOf, openMindDoor, openTalkDoor } from './door.js'
 import { openOwnState, type Heard, type Mind } from '../shared/ownModel.js'
-import { isMicHeld } from './microphone.js'
+import { isMicHeld, watchMic } from './microphone.js'
 
 /** Lines that are written together are told of together. */
 const WROTE_MS = 100
@@ -86,7 +87,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let talk: Talk | undefined
   /** What is sent and kept in a talk is part of it. */
   const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
-  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy(model) })
+  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy({ ...model, ...model.minds?.word }) })
   let think: { think: Think; session: Session; past: Past; trainer?: Trainer; ideas: IdeaMind } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
   let wished: number | undefined
@@ -187,8 +188,10 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     through: (asked, signal) => through(asked, { ...model, ...model.minds?.word }, signal),
     reads: (asked, signal) => readsAs(asked, model, signal),
     bears: (asked, signal) => bears(asked, accessFor('talk'), signal),
+    claims: (asked, signal) => unclaimed(asked, { ...model, ...model.minds?.word }, signal),
     tryNow: () => { void reach.tryNow() },
     isMicHeld: () => isMicHeld(),
+    watchMic: (told) => watchMic(told, { log }),
     ended: () => auto?.look(),
     onLive: () => line?.isBusy() === true,
     heardThere: (agent, at) => line?.hasHeard(agent, at) === true,

@@ -51,6 +51,8 @@ export interface VoiceRecording {
   /** For how many ms somebody spoke in it from [fromMs] on, and behind the word that was made out at [wordMs]: where it goes up whole,
    *  only once it is over. */
   spokenFrom(fromMs: number, wordMs?: number): number
+  /** The most ms that they may have spoken in it, in whatever room. */
+  mayHaveSpoken(): number
   /** For how many ms somebody spoke behind the last word that was made out, where that is known. */
   spokenAfter?(): number
   counts(): SegmentCounts
@@ -215,6 +217,7 @@ export class VoiceSegments implements VoiceRecording {
   }
 
   spokenFrom(fromMs: number, wordMs?: number): number { return this.runningLevel.spokenFrom(fromMs, wordMs) }
+  mayHaveSpoken(): number { return this.runningLevel.mayHaveSpoken() }
 
   /**
    * Once, after finish() gave no words, when the recording went up raised (#5173) or its answer offered the backend's

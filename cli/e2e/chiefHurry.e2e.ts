@@ -58,7 +58,7 @@ describe.skipIf(!REAL_CLAUDE)('A talk in a hurry', () => {
         if (rush % 3 === 0) {
           const lamp = `Lamp ${rush + 1}`
           story.brings.push({ when: `${lamp} is ready`, open: { kind: 'other', topic: lamp, question: `Hang up ${lamp}?`, options: ['Yes, hang it up', 'Not now'], spoken: `${lamp} is ready. Hang it up?` } })
-          await world.says(site, `${lamp} is ready. Should I hang it up?`)
+          await world.goesOn(site, `${lamp} is ready. Should I hang it up?`)
           await until('it to wait', () => pro.rows.some(({ topic }) => topic === lamp) || null, 30_000, 20)
         }
         for (let step = 1 + Math.floor(roll() * 4); step > 0; step--) {

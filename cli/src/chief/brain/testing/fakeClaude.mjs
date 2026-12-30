@@ -4,7 +4,7 @@
  * question says what happens. `say X` answers X, `slow` begins and waits to be interrupted, `deaf` hears no interrupt,
  * `die` ends the process, `fail` is a model's error, `long` a conversation past its room, `holds N` counts N tokens,
  * `env NAME` and `args` show how it was started, `use X` thinks, uses a tool that answers X, and says so, `both X` says X in
- * the same breath as it calls a tool. `muse X` writes X, then a thousand tokens of its thoughts, seventy a second, until it is
+ * the same breath as it calls a tool, `calls A B` calls `tell` for A, and while that runs writes the call for B. `muse X` writes X, then a thousand tokens of its thoughts, seventy a second, until it is
  * interrupted: what it had written stands in the conversation then, as with 2.1.358. `seek X` searches for X every half a second until then.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -86,6 +86,22 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'mcp__chief__search', input: { words: text } }] } })
     out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: `found ${text}` }] }] } })
     answer(`It is ${text}.`)
+  } else if (word === 'calls') {
+    event({ type: 'message_start', message: { usage: { input_tokens: 10, output_tokens: 1 } } })
+    const call = (agent) => {
+      event({ type: 'content_block_start', content_block: { type: 'tool_use', id: `c${agent}`, name: 'mcp__chief__tell', input: {} } })
+      out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: `c${agent}`, name: 'mcp__chief__tell', input: { agents: [agent] } }] } })
+      event({ type: 'content_block_stop' })
+    }
+    const [first, ...others] = text.split(' ')
+    call(first)
+    setTimeout(() => {
+      for (const agent of others) call(agent)
+      event({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 5 } })
+      event({ type: 'message_stop' })
+      for (const agent of [first, ...others]) out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `c${agent}`, content: [{ type: 'text', text: 'Done.' }] }] } })
+      answer('Both have it.')
+    }, 60)
   } else if (word === 'both') {
     event({ type: 'message_start', message: { usage: { input_tokens: 10, output_tokens: 1 } } })
     event({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 't2', name: 'mcp__chief__decide', input: {} } })

@@ -240,6 +240,36 @@ describe('VoiceLevel speech', () => {
   })
 })
 
+/** A voice by syllables of an eighth of a second, each fading into the next, for [ms] at [rms], over a room at [room], with [quiet] ms of that before and after. */
+function speaks(ms: number, rms: number, room: number, quiet = 400): Buffer {
+  const samples = 16 * (ms + 2 * quiet), clip = Buffer.alloc(samples * 2)
+  for (let i = 0; i < samples; i++) {
+    const at = i / 16 - quiet, syllable = at < 0 || at >= ms ? 0 : 1.9 * Math.sin(Math.PI * (at % 125) / 125) ** 2
+    clip.writeInt16LE(Math.round((syllable * rms * Math.sin(i * 0.12) + room * Math.sin(i * 0.31)) * Math.SQRT2), 2 * i)
+  }
+  return clip
+}
+
+// "The words of a voice as low as 300 reach him whole", on the wire, had come as nothing: what is counted for it is not how long somebody spoke up, but whether there
+// was a sound that the words may stand in (2026-12-30).
+describe('the sound that words may stand in', () => {
+  const sounded = (clip: Buffer) => { const level = new VoiceLevel(16_000); level.add(clip); return level.mayHaveSpoken() }
+  const SENTENCE = 'Tell the planner that I moved the meeting to Friday.'
+  it.each<[string, number, number, number?]>([
+    ['a low voice in a quiet room', 120, 20], ['one below what counts as speaking up', 280, 60], ['a voice in a loud office', 900, 400], ['one as loud as others there', 1_300, 1_000],
+    // They tap, speak at once and tap to send: no part of it is the room.
+    ['a recording that is their words from end to end', 1_800, 20, 0], ['and that in an office', 1_800, 500, 0],
+  ])('is there for %s: nothing of it is dropped', (_name, rms, room, quiet) => {
+    expect(isTooMany(SENTENCE, sounded(speaks(3_000, rms, room, quiet)))).toBe(false)
+  })
+  it.each([20, 100, 270])('is not there in a room at %i with nobody in it, whatever the recognizer writes', (room) => {
+    expect(sounded(speaks(0, 0, room, 2_000))).toBe(0)
+    expect(isTooMany(SENTENCE, sounded(speaks(0, 0, room, 2_000)))).toBe(true)
+  })
+  it('and a bang holds no sentence', () => { expect(isTooMany(SENTENCE, sounded(speaks(125, 4_000, 60, 1_500)))).toBe(true) })
+  it('of a room that is as loud as a voice nothing is known, so nothing is dropped for it', () => { expect(isTooMany(SENTENCE, sounded(speaks(0, 0, 420, 2_000)))).toBe(false) })
+})
+
 describe('more words than the loud speech can hold', () => {
   it.each([
     [13, 780, false], [11, 540, false], [19, 840, false], [4, 100, false],
@@ -251,6 +281,23 @@ describe('more words than the loud speech can hold', () => {
 
   it.each(['Yes.', 'Yeah.', 'No.', 'Ừ.', 'Được.', 'Vâng.'])('keeps a short answer even when the meter misses it', (text) => {
     expect(isTooMany(text, 0)).toBe(false)
+  })
+
+  const mostIn = (clip: Buffer) => { const level = new VoiceLevel(16_000); level.add(clip); return level.mayHaveSpoken() }
+  const mixed = (one: Buffer, other: Buffer) => { const out = Buffer.from(one); for (let i = 0; i + 1 < out.length; i += 2) out.writeInt16LE(Math.max(-32_768, Math.min(32_767, one.readInt16LE(i) + other.readInt16LE(i % other.length))), i); return out }
+
+  it.each([800, 1_200, 1_600, 2_400])('throws no sentence away as the room is loud: a fan of %i under a voice of 2,400', (fan) => {
+    const voice = spoken('a sentence with pauses', { rms: 2_400, room: 270 })
+    expect(isTooMany('Keep both of them until the count is over, then tell me.', mostIn(mixed(voice, unspoken(voice.length / 32, fan))))).toBe(false)
+  })
+
+  it('nor as they begin at the tap and leave no quiet in it', () => {
+    expect(isTooMany('How many orders came in?', mostIn(Buffer.alloc(12_800, 7)))).toBe(false)
+  })
+
+  it('and still counts nothing in a still room, and little in a bang', () => {
+    for (const room of [20, 110, 250]) expect(mostIn(unspoken(2_000, room)), `a room of ${room}`).toBe(0)
+    expect(mostIn(Buffer.concat([unspoken(500, 110), Buffer.alloc(6_400, 20), unspoken(1_300, 110)]))).toBe(200)
   })
 
   it('counts spoken letters, not punctuation or combining marks', () => {

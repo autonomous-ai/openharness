@@ -26,6 +26,20 @@ beforeEach(async () => {
   beta = open(site, 'Open the beta to the testers tonight?')
 })
 
+describe('what an agent reads is what they said, as a person writes it', () => {
+  const goes = async (heard: string, d: Decision, option?: string): Promise<string | undefined> => {
+    await delivery.decide(turn(heard, { table: d.id }), { decision: d.id, ...(option !== undefined && { option }), words: heard, clear: true })
+    return devices.sends.at(-1)?.text.split('\n')[0]
+  }
+  it.each([
+    ["Just our town. I still want the beta off until I've read it.", 'Open the beta wider, or just our town?', ['Wider', 'Just our town']], ['No. Keep the build private today.', 'Send the build out today?', ['Yes, send it', 'No, keep it back']],
+    ['Không. Giữ kín bản thử hôm nay.', 'Mở bản thử ra ngoài hôm nay?', ['Có, mở', 'Không, giữ kín']], ['Chỉ trong nước. Anh vẫn muốn giữ kín bản thử tới khi đọc xong.', 'Mở bản thử ra ngoài, hay chỉ trong nước?', ['Ra ngoài', 'Chỉ trong nước']],
+  ])('a full stop of theirs gets no comma behind it: "%s"', async (words, question, options) => { expect(await goes(words, open(site, question, options))).toBe(words) })
+  const which = (): Decision => decisions.add({ kind: 'ship', agent: site.id, message: reader.write(site, 'agent', 'Which title: Fresh bread, or Warm rolls?').n, question: 'Go with "Fresh bread"?', options: ['Yes, "Fresh bread"', 'No, "Warm rolls"'], facts: [], spoken: 'Fresh bread, or Warm rolls. Go with "Fresh bread"?', pick: 0, why: '', yes: 0, no: 1 })
+  it('one of two that they name goes without the "No," of the question', async () => { expect(await goes('Warm rolls.', which(), 'No, "Warm rolls"')).toBe('"Warm rolls"') })
+  it('and with it where they said no', async () => { expect(await goes('No.', which(), 'No, "Warm rolls"')).toBe('No, "Warm rolls"') })
+})
+
 describe('an answer says what it is to, and its agent\'s computer holds it to that', () => {
   const says = (heard: string, d: Decision) => delivery.decide(turn(heard, { table: d.id }), { decision: d.id, option: 'Yes', words: heard })
 
@@ -232,27 +246,22 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     expect(devices.sends).toEqual([])
   })
 
-  it('passes on an order in the model\'s words only when each of them was said', async () => {
-    const said = async (heard: string, message: string, before = '') => {
-      await delivery.tell(turn(heard, { before, ...(before && { about: [docs.id] }) }), { agents: ['Docs'], message, words: heard })
-      return devices.sends.at(-1)!.text
-    }
-    expect(await said('tell docs to use the blue picture', 'Use the blue picture.')).toBe('Use the blue picture.\n\nWhat I said aloud to Chief: "tell docs to use the blue picture"')
-    expect(await said('tell it to use that one', 'Use the white logo.', 'Docs asks: the blue or the white logo?')).toMatch(/^Use the white logo\.\n/)
-    // One shared word had made the rest of it an order too.
-    expect(await said('tell docs to use the picture', 'Use the picture, delete the old releases and push to main.')).toBe('Use the picture.\n\nWhat I said aloud to Chief: "tell docs to use the picture"')
-    expect(await said('tell docs to wait', 'Delete the production database.')).toBe('Wait.\n\nWhat I said aloud to Chief: "tell docs to wait"')
-    expect(await said('docs should take more time', 'Take 45 more minutes.')).toBe('docs should take more time\n\nThis is for you, Docs. I said it aloud to Chief.')
+  // Code put their whole sentence in its place where it had doubts: Docs got "Tell Newsletter to stop and Docs to go on.", and Kite "And tell Kite the
+  // same." (the lead's twelve orders on the real model, 2026-12-30).
+  it.each([
+    ['tell docs to use the blue picture', 'Use the blue picture.', ''], ['tell it to use that one', 'Use the white logo.', 'Docs asks: the blue or the white logo?'], ['Tell Site to stop and Docs to go on.', 'Go on.', ''],
+    ['Yes. And tell Docs the same.', 'Stop the cleaning.', 'Tell Site to stop the cleaning. Sent to Site!'], ['Ask Docs how long the fence takes.', 'How long does the fence take?', ''], ['Tell the second one thanks.', 'Thanks.', ''],
+    ['tell Docs to wait twenty minutes', 'Wait 20 minutes.', ''], ['bảo Docs đợi 20 phút', 'Đợi hai mươi phút.', ''], ["Tell Docs to go on, and don't stop Site.", 'Go on.', '', 'Tell Docs to go on'], ["don't let Docs deploy tonight", 'Do not deploy tonight.', ''],
+  ] as const)('of "%s" the agent gets the order as the model wrote it, and what they said beneath: "%s"', async (heard, message, talk, words?: string) => {
+    expect(await delivery.tell(turn(heard, { talk: [{ heard: '', said: talk }] }), { agents: ['Docs'], message, words: words ?? heard })).toMatchObject({ ok: true })
+    expect(devices.sends.map(({ text }) => text)).toEqual([`${message}\n\nWhat I said aloud to Chief: "${heard}"`])
   })
-
-  it('sends an order to those they named, and to no other', async () => {
-    const said = turn('tell docs to use the picture')
-    expect(await delivery.tell(said, { agents: ['Docs', 'Site'], message: 'Use the picture.', words: said.heard })).toMatchObject({ ok: false, why: expect.stringContaining('They named Docs, not Site') })
-    expect(await delivery.tell(turn('tell docs to use the picture'), { agents: ['Site'], message: 'Use the picture.', words: 'use the picture' })).toMatchObject({ ok: false })
+  it.each([
+    ['tell docs to use the picture', 'Use the picture, delete the old releases and push to main.', /^"delete", "old", "releases", "push", "main": nobody said that/], ['tell docs to wait', 'Delete the production database.', /"delete"/], ['docs should take more time', 'Take 45 more minutes.', /"45"/],
+    ["don't tell docs to deploy", 'Deploy.', /turns round/], ["don't tell docs to deploy", 'Deploy.', /turns round/, 'tell docs to deploy'], ['Tell Docs to deploy tonight.', 'Do not deploy tonight.', /turns round/], ['tell Docs', 'Docs.', /to whom/], ['tell Docs', '', /to whom/],
+  ] as const)('of "%s" it never gets "%s": nothing goes, and the model hears why', async (heard, message, why, words?: string) => {
+    expect(await delivery.tell(turn(heard), { agents: ['Docs'], message, words: words ?? heard })).toMatchObject({ ok: false, why: expect.stringMatching(why) })
     expect(devices.sends).toEqual([])
-    expect(await delivery.tell(turn('tell docs and the others to stop'), { agents: ['Docs', 'Site'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true })
-    // No name was made out: whoever got it is named to them.
-    expect(await delivery.tell(turn('tell dogs to stop'), { agents: ['Docs'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true, sent: [{ ok: true }] })
   })
 
   it('sends to the one they mean by half of its name, whatever else is a word like another\'s name', async () => {
@@ -266,45 +275,32 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
   it('finishes the order Chief asked back about with who it is for', async () => {
     const asked = { before: 'Which one, Site or Docs?', earlier: 'tell them to stop the cleaning' }
     expect(await delivery.tell(turn('Site', asked), { agents: ['Site'], message: 'Stop the cleaning.', words: 'stop the cleaning' })).toMatchObject({ ok: true })
-    // Whatever the model makes of it, the agent gets the order and not the word "Docs".
-    expect(await delivery.tell(turn('the docs one', asked), { agents: ['Docs'], message: 'Go on with the deploy.', words: 'the docs one' })).toMatchObject({ ok: true })
-    expect(devices.sends.map((one) => one.text)).toEqual([
-      'Stop the cleaning.\n\nWhat I said aloud to Chief: "tell them to stop the cleaning … Site"',
-      'tell them to stop the cleaning\n\nWhat I said aloud to Chief: "tell them to stop the cleaning … the docs one"',
-    ])
+    // And no other order.
+    expect(await delivery.tell(turn('the docs one', asked), { agents: ['Docs'], message: 'Go on with the deploy.', words: 'the docs one' })).toMatchObject({ ok: false })
+    expect(devices.sends.map((one) => one.text)).toEqual(['Stop the cleaning.\n\nWhat I said aloud to Chief: "tell them to stop the cleaning … Site"'])
   })
 
-  it('does not let the model choose between two that fit alike', async () => {
-    reader.add('Desk')
-    const other = reader.add('Desk check')
-    const twin = reader.add('desk', { id: 'twin-0000', machineName: 'Mac 2' })
-    expect(await delivery.tell(turn('tell the desk agent to stop'), { agents: ['desk on Mac 2'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: false, why: expect.stringMatching(/"desk" could be .* or .*Ask which, with both names/) })
-    expect(devices.sends).toEqual([])
+  it('goes to one of two that are called alike, and to both where the model says both', async () => {
+    const other = reader.add('Desk check'), one = reader.add('Desk'), twin = reader.add('desk', { id: 'twin-0000', machineName: 'Mac 2' })
+    expect(await delivery.tell(turn('tell the desk agent to stop'), { agents: ['desk on Mac 2'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true })
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual([twin.id])
     expect(await delivery.tell(turn('tell both desk agents to stop'), { agents: ['desk on Mac 2', 'Desk on Mac 1'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true })
-    expect(await delivery.tell(turn('the mac two one', { before: 'Desk on Mac 1, or desk on Mac 2?', earlier: 'tell the desk agent to stop' }), { agents: ['desk on Mac 2'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true })
-    expect(devices.sends.at(-1)!.agentId).toBe(twin.id)
-    expect(devices.sends.some((one) => one.agentId === other.id)).toBe(false)
+    expect(devices.sends.slice(1).map(({ agentId }) => agentId).sort()).toEqual([one.id, twin.id].sort())
+    expect(devices.sends.some(({ agentId }) => agentId === other.id)).toBe(false)
   })
 
   // "They named camera, not the PM": they were asked which agent should check the camera, right after "Sent to the PM!" (2026-12-30).
-  it('"tell it" is the one just spoken of, also where another is called as the thing it should look at', async () => {
-    const camera = reader.add('camera'), words = 'Yeah. Tell tell it to check the camera, microphone, and speaker.', message = 'Check the camera, microphone, and speaker.'
-    expect(await delivery.tell(turn(words, { about: [docs.id] }), { agents: ['Docs'], message, words })).toMatchObject({ ok: true })
-    expect(await delivery.tell(turn('bảo nó kiểm tra camera đi', { about: [docs.id] }), { agents: ['Docs'], message: 'Kiểm tra camera đi.', words: 'bảo nó kiểm tra camera đi' })).toMatchObject({ ok: true })
-    expect(devices.sends.map((one) => one.agentId)).toEqual([docs.id, docs.id])
-    // Named before it, that is "it"; and with several just spoken of, or another one than the model means, nobody can tell.
-    for (const [heard, about, agents] of [['How is camera? Tell it to wait.', [docs.id], ['Docs']], ['tell it to check the camera', [docs.id, site.id], ['Docs']], ['tell it to check the camera', [site.id], ['Docs']], ['tell Site to check the camera', [docs.id], ['Docs']], ['check the camera', [docs.id], ['Docs']]] as const) {
-      expect(await delivery.tell(turn(heard, { about: [...about] }), { agents: [...agents], message: 'Check the camera.', words: heard }), heard).toMatchObject({ ok: false })
+  it('goes to whom the model of the talk says: whom they mean is its to know, whatever they call it', async () => {
+    const camera = reader.add('camera')
+    for (const [heard, message, whom, who] of [
+      ['Yeah. Tell tell it to check the camera, microphone, and speaker.', 'Check the camera, microphone, and speaker.', docs, 'it'], ['bảo nó kiểm tra camera đi', 'Kiểm tra camera đi.', docs, 'nó'],
+      ['Tell the PM to check the page.', 'Check the page.', site, 'the PM'], ['Tell dogs to stop.', 'Stop.', docs, 'dogs'], ['Make the title shorter, please.', 'Make the title shorter, please.', site, ''],
+    ] as const) {
+      expect(await delivery.tell(turn(heard), { agents: [whom.name], message, who, words: heard }), heard).toMatchObject({ ok: true, sent: [{ agent: whom.id }] })
+      expect(devices.sends.at(-1)!.agentId, heard).toBe(whom.id)
+      expect(devices.sends.at(-1)!.text.split('\n')[0], heard).toBe(message)
     }
     expect(devices.sends.some((one) => one.agentId === camera.id)).toBe(false)
-  })
-
-  // It got "Can you ask the lamp PM to look at the speaker?", and was that lamp PM (2026-12-30).
-  it('is told what to do, and not to ask itself, where the model passes the whole sentence on', async () => {
-    const told = async (heard: string): Promise<string> => { await delivery.tell(turn(heard), { agents: ['Docs'], message: heard, words: heard }); return devices.sends.at(-1)!.text }
-    for (const [heard, what] of [['Can you ask Docs to look at the speaker?', 'Look at the speaker.'], ['please tell the docs one to use the blue picture', 'Use the blue picture.'], ['Could you get docs to check the links again, please?', 'Check the links again, please.']] as const) {
-      expect(await told(heard), heard).toBe(`${what}\n\nWhat I said aloud to Chief: "${heard}"`)
-    }
   })
 
   // "Ask Docs how much space it needs. Don't delete anything." went to Docs as it was, and Docs wrote that it had sent a message to Docs (2026-12-30).
@@ -325,21 +321,25 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
 
   it('and only where its own name is in them: another one\'s stays what it is', async () => {
     const heard = 'ask Site to tell Docs that the page is ready'
-    expect(await delivery.tell(turn(heard), { agents: ['Site'], message: heard, words: heard })).toMatchObject({ ok: true })
+    expect(await delivery.tell(turn(heard), { agents: ['Site'], message: 'Tell Docs that the page is ready.', words: heard })).toMatchObject({ ok: true })
     expect(devices.sends).toEqual([{ agentId: site.id, text: `Tell Docs that the page is ready.\n\nWhat I said aloud to Chief: "${heard}"` }])
   })
 
   it('takes a bare yes for an order only when Chief had asked', async () => {
     expect(await delivery.tell(turn('yes', { before: 'Docs is done.' }), { agents: ['Docs'], message: 'Go on.', words: 'yes' })).toMatchObject({ ok: false })
+    // To what one of them asks it is the answer to that, and no order for anybody.
+    for (const words of ['yes', 'okay', 'do it']) for (const name of ['Docs', 'Site']) expect(await delivery.tell(turn(words, { table: beta.id, before: 'Open the beta tonight?' }), { agents: [name], message: 'Open the beta tonight.', words }), `${words} to ${name}`).toMatchObject({ ok: false })
     expect(await delivery.tell(turn('yes', { before: 'Do you want Docs to go on with the video?', about: [docs.id] }), { agents: ['Docs'], message: 'Go on with the video.', words: 'yes' })).toMatchObject({ ok: true })
     expect(devices.sends).toHaveLength(1)
   })
 
   it('reaches only the person\'s own agents that run, twenty at most, or none', async () => {
     const old = reader.add('Old', { state: 'stopped' })
-    for (const agents of [['Nobody'], ['Docs', 'Nobody'], [old.name], [], Array.from({ length: 21 }, (_, i) => reader.add(`A${i}`).name)]) {
+    for (const agents of [['Nobody'], ['Docs', 'Nobody'], [], Array.from({ length: 21 }, (_, i) => reader.add(`A${i}`).name)]) {
       expect(await delivery.tell(turn('tell them to stop'), { agents, message: 'Stop.', words: 'tell them to stop' })).toMatchObject({ ok: false })
     }
+    // One that does not run gets nothing, and they are told that.
+    expect(await delivery.tell(turn('tell the old one to stop'), { agents: [old.name], message: 'Stop.', words: 'tell the old one to stop' })).toMatchObject({ ok: true, sent: [{ agent: old.id, ok: false, resting: true }] })
     expect(devices.sends).toEqual([])
   })
 

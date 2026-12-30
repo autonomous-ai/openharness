@@ -4,16 +4,35 @@
  * for whose words they were, which may be known only later: a line a crash cut is taken off before the next is written, and
  * no number is used twice.
  */
-import { appendFileSync, closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync } from 'node:fs'
+import { appendFileSync, closeSync, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { atomicWriteFile, secureStateDirectory } from '../../lib/secureState.js'
 import type { ChiefMessage } from '../types.js'
+import type { Place } from './own/types.js'
+
+/** How far a conversation was read as a message of it was written, in the message's own line, so that a crash cannot part the two
+ *  (own/own.ts). Letters for names: a search goes through the whole line (search.ts), and a word here would be found there. */
+export interface Reached {
+  /** Which conversation, by its engine and its id. */
+  s: string
+  /** The line, or the row, the message is of. */
+  w: Place
+  /** Which of that line's messages it is, from 1. */
+  i: number
+  /** Of a row: there are more. */
+  m?: true
+  /** Where the oldest line started whose call was still open: the answer to come is read with it. */
+  k?: number
+}
 
 /** A line of a file: a message, and what only Listen needs to know of it. */
 export interface KeptLine extends ChiefMessage {
   /** Not in its agent's own history: read off its screen or its row, so its history is never matched against it. */
   aside?: true
+  /** Before `update`, which a search looks for at a line's end (search.ts `IS_PASSING`). */
+  p?: Reached
 }
 
 export const KEPT_DAYS = 30
@@ -71,12 +90,63 @@ export function parseLine(line: string): KeptLine | null {
   } catch { return null }
 }
 
+/** A line by where it stands in its file, without its words. */
+export interface Mark { n: number; at: string; start: number; length: number }
+
+/** The start of [line] as every line is written, which is all that is read of most; the whole of one written otherwise. */
+function headOf(line: Buffer): Pick<Mark, 'n' | 'at'> | null {
+  const head = /^\{"n":(\d+),"at":"([^"]+)"/.exec(line.toString('latin1', 0, 80))
+  return head ? { n: Number(head[1]), at: head[2]! } : parseLine(line.toString('utf8'))
+}
+
+/** The whole lines of [path], newest first. What stands after the last line's end is none yet: another process is writing
+ *  it, or a crash cut it, and then its number goes to other words. None when the file is not there. */
+function* marksIn(path: string): Generator<Mark> {
+  let fd: number
+  try { fd = openSync(path, 'r') } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
+  try {
+    let start = fstatSync(fd).size, rest: Buffer = Buffer.alloc(0), isWhole = false
+    const markOf = (line: Buffer, at: number): Mark | null => { const head = headOf(line); return head && { n: head.n, at: head.at, start: at, length: line.length } }
+    while (start > 0) {
+      const length = Math.min(BLOCK, start)
+      start -= length
+      const block = Buffer.concat([readAt(fd, start, length), rest])
+      let end: number = isWhole ? block.length : block.lastIndexOf(NEW_LINE) + 1
+      isWhole ||= end > 0
+      while (end > 1) {
+        const before = block.lastIndexOf(NEW_LINE, end - 2)
+        if (before < 0) break
+        const mark = markOf(block.subarray(before + 1, end - 1), start + before + 1)
+        if (mark) yield mark
+        end = before + 1
+      }
+      rest = block.subarray(0, end)
+    }
+    const mark = rest.length ? markOf(rest.subarray(0, -1), 0) : null
+    if (mark) yield mark
+  } finally { closeSync(fd) }
+}
+
+/** The newest line of a file: its number, 0 for none, and its time. */
+export type Newest = Pick<Mark, 'n' | 'at'>
+function newestIn(path: string): Newest {
+  for (const { n, at } of marksIn(path)) return { n, at }
+  return { n: 0, at: '' }
+}
+
 /** A message alone, as the parts of Chief share it. */
 export const shared = ({ n, at, from, text, cut, update, program, aside }: KeptLine): ChiefMessage => ({ n, at, from, text, ...(cut ? { cut } : {}), ...(update ? { update } : {}), ...(program ? { program } : {}), ...(aside && from === 'agent' ? { onScreen: true } : {}) })
 
 export class Kept {
   readonly folder: string
   private readonly numbers = new Map<string, number>()
+  /** What `newest` found, for as long as the file is as it was. */
+  private readonly tops = new Map<string, Newest & { size: number; changedAt: number }>()
+  /** Each file as it was when all of it was last known to be on the disk. */
+  private readonly onDisk = new Map<string, string>()
 
   /** [folder] is Chief's own for this account. */
   constructor(folder: string) {
@@ -109,6 +179,12 @@ export class Kept {
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
     this.numbers.set(path, last)
     return last
+  }
+
+  /** The highest number there is, of every computer's agents, 0 for none. Nothing is cut off: another process may be adding
+   *  to another computer's files. One that cannot be read is told to [failed], and left out. */
+  highest(failed: (error: unknown) => void = (error) => { throw error }): number {
+    return this.files().reduce((most, { path }) => { try { return Math.max(most, newestIn(path).n) } catch (error) { failed(error); return most } }, 0)
   }
 
   /** Writes [lines] after the newest, numbered from past [least] at least. On disk once it returns. Throws once Chief's
@@ -210,26 +286,27 @@ export class Kept {
   }
 
   /** Takes out what is over 30 days old, and past 1 GB a day more at a time, the oldest first. Counted from the newest there
-   *  is where that is before [now]: a computer whose clock is a year ahead for a minute would have all of it deleted. */
-  async prune(now: number, most = KEPT_BYTES): Promise<void> {
-    now = Math.min(now, this.files().reduce((newest, { path }) => Math.max(newest, this.lastTime(path)), 0))
-    for (let days = KEPT_DAYS; days > 0; days--) {
-      let bytes = 0
-      for (const { path, size } of this.files()) {
-        bytes += this.dropBefore(path, size, new Date(now - days * DAY_MS).toISOString())
+   *  is where that is before [now]: a computer whose clock is a year ahead for a minute would have all of it deleted. [machine]:
+   *  its files alone, where another process has the others'. One that fails is left out, and thrown once the rest is done. */
+  async prune(now: number, most = KEPT_BYTES, machine?: string): Promise<void> {
+    const files = (): ReturnType<Kept['files']> => this.files().filter((file) => machine === undefined || file.machine === machine)
+    let failure: { error: unknown } | undefined
+    const tried = (run: () => number): number => { try { return run() } catch (error) { failure ??= { error }; return 0 } }
+    now = Math.min(now, files().reduce((newest, { path }) => Math.max(newest, tried(() => Date.parse(newestIn(path).at) || 0)), 0))
+    for (let days = KEPT_DAYS, bytes = Infinity; days > 0 && bytes > most; days--) {
+      bytes = 0
+      for (const { path, size } of files()) {
+        bytes += tried(() => this.dropBefore(path, size, new Date(now - days * DAY_MS).toISOString()))
         await nextTurn()
       }
-      if (bytes <= most) return
     }
-  }
-
-  private lastTime(path: string): number {
-    for (const line of newestFirst(path)) { const kept = parseLine(line); if (kept) return Date.parse(kept.at) || 0 }
-    return 0
+    if (failure) throw failure.error
   }
 
   /** What is left of [path] once the lines from before [time] are out of it. */
   private dropBefore(path: string, size: number, time: string): number {
+    // The agent was deleted while the files before its own were gone through.
+    if (!existsSync(path)) return 0
     const timeOf = (bytes: Buffer, at: number): string => /^\{"n":\d+,"at":"([^"]+)"/.exec(bytes.toString('latin1', at, at + 80))?.[1] ?? ''
     const fd = openSync(path, 'r')
     try { if (timeOf(readAt(fd, 0, Math.min(size, 80)), 0) >= time) return size } finally { closeSync(fd) }
@@ -242,5 +319,82 @@ export class Kept {
     if (start >= bytes.length) { rmSync(path, { force: true }); return 0 }
     atomicWriteFile(path, bytes.subarray(start), 'cache')
     return bytes.length - start
+  }
+
+  // ── Between computers (shared/words.ts) ───────────────────────────────────────────────────────────
+
+  /** Writes another computer's [lines], the oldest first, with the numbers they came with, and tells how many: what is not
+   *  newer than all there is has come before. */
+  take(machine: string, agent: string, lines: readonly KeptLine[]): number {
+    const last = this.last(machine, agent), fresh = lines.filter(({ n }) => n > last)
+    if (!fresh.length) return 0
+    // A line's own number stands before the one it would be given.
+    this.append(machine, agent, fresh)
+    this.numbers.set(this.path(machine, agent), fresh.at(-1)!.n)
+    return fresh.length
+  }
+
+  /** The newest whole line of each of [machine]'s files. Unlike `last` it changes no file, so it is for a process that does
+   *  not write them; and it opens only those that changed since. One that cannot be read is told to [failed], and left out. */
+  newest(machine: string, failed: (agent: string, error: unknown) => void = (_, error) => { throw error }): Map<string, Newest> {
+    const found = new Map<string, Newest>()
+    let names: string[]
+    try { names = readdirSync(join(this.folder, machine)) } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return found
+      throw error
+    }
+    for (const name of names) {
+      if (!name.endsWith('.jsonl')) continue
+      const path = join(this.folder, machine, name), agent = name.slice(0, -'.jsonl'.length)
+      try {
+        const stat = statSync(path, { throwIfNoEntry: false })
+        if (!stat) continue
+        let top = this.tops.get(path)
+        if (top?.size !== stat.size || top.changedAt !== stat.mtimeMs) this.tops.set(path, top = { size: stat.size, changedAt: stat.mtimeMs, ...newestIn(path) })
+        found.set(agent, { n: top.n, at: top.at })
+      } catch (error) { failed(agent, error) }
+    }
+    return found
+  }
+
+  /** Its whole lines, newest first, read as far as they are asked for. */
+  marks(machine: string, agent: string): Generator<Mark> { return marksIn(this.path(machine, agent)) }
+
+  /** The lines that stand at [marks]. Throws where its file was written anew since. */
+  lines(machine: string, agent: string, marks: readonly Mark[]): KeptLine[] {
+    const fd = openSync(this.path(machine, agent), 'r')
+    try {
+      return marks.flatMap(({ n, start, length }) => {
+        const bytes = readAt(fd, start, length)
+        if (headOf(bytes)?.n !== n) throw Object.assign(new Error('MOVED'), { code: 'MOVED' })
+        return parseLine(bytes.toString('utf8')) ?? []
+      })
+    } finally { closeSync(fd) }
+  }
+
+  /** Until all there is of these agents' is on the disk: a power cut takes what is not, and its numbers go to other words. */
+  async keep(machine: string, agents: readonly string[]): Promise<void> {
+    await Promise.all(agents.map(async (agent) => {
+      const path = this.path(machine, agent)
+      let handle
+      try { handle = await open(path, 'r+') } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+        throw error
+      }
+      try {
+        const { size, mtimeMs } = await handle.stat(), as = `${size} ${mtimeMs}`
+        if (this.onDisk.get(path) === as) return
+        await handle.datasync()
+        this.onDisk.set(path, as)
+      } finally { await handle.close() }
+    }))
+  }
+
+  /** Takes out what was said at [time] or before. */
+  dropUntil(machine: string, agent: string, time: string): void {
+    const lines = this.findAll(machine, agent, () => true, '', Infinity).reverse(), left = lines.filter(({ at }) => at > time)
+    if (left.length === lines.length) return
+    if (left.length) this.write(machine, agent, left)
+    else this.forget(machine, agent)
   }
 }

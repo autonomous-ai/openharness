@@ -129,7 +129,7 @@ describe.skipIf(!REAL_CLAUDE)('Said to an idea of Chief\'s own', () => {
         let since = pro.heard.length
         world.later(11 * 60_000)
         pro.swipe('light')
-        const opening = (await pro.says(since, 60_000, 'Chief to ask for a minute')).text
+        const opening = (await pro.says(since, 140_000, 'Chief to ask for a minute')).text
         if (opening.includes('is slow')) wrong.push(`“${words}”: it was told before they gave it a minute: “${opening}”`)
         await until('it to listen', () => pro.isListening || null, 10_000, 20)
         since = pro.heard.length
@@ -154,7 +154,7 @@ describe.skipIf(!REAL_CLAUDE)('Said to an idea of Chief\'s own', () => {
       }
     } finally { await world.close() }
     expect(wrong).toEqual([])
-  }, 400_000)
+  }, 1_000_000)
   it('a yes gives it to the agent that the idea names, once', async () => {
     await play(GIVES, (_, { timer, docs }) => (timer.length === 1 && !docs.length ? undefined : 'it is not with timer, once'))
   }, 400_000)

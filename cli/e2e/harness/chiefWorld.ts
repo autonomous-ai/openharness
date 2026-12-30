@@ -16,6 +16,7 @@ import { resolveBinaryOnPath } from '../../src/lib/binaryOnPath.js'
 import { outweighs } from '../../src/chief/brain/decisions.js'
 import { chiefFolder } from '../../src/chief/folder.js'
 import { Book } from '../../src/chief/shared/book.js'
+import { stepsFolder } from '../../src/chief/watch/store.js'
 import type { Decision, Mode } from '../../src/chief/types.js'
 import { tellDevices } from '../../src/devices/listenerClient.js'
 import { ChiefPro } from './chiefPro.js'
@@ -98,6 +99,9 @@ async function signIn(backend: FakeBackend, who: typeof MACHINE, env: DaemonOpti
   return daemon
 }
 
+/** What stands over a word of another agent's. */
+export const BY_ITS_LEAD = '[from lead · Claude Code · kim-mac, the harness that started you. It reads your answer itself.]\n\n'
+
 /** One of the person's computers. [dials]: the list of what is on its cable, in the person's hand. */
 export interface Desk { readonly daemon: IsolatedDaemon; readonly machineId: string; window: LocalClient; readonly dials: string }
 
@@ -106,6 +110,8 @@ export const asTapped = (spoken: string): RegExp => new RegExp(`^(?:[^.?!:]+: )?
 
 export class ChiefWorld {
   private words = 0
+  /** Of each desk, an agent of the person's own that asks nothing: where they go on to something else. */
+  private aside = new Map<Desk, string>()
   private readonly more: ChiefPro[] = []
   private readonly others: IsolatedDaemon[] = []
   private constructor(
@@ -152,6 +158,8 @@ export class ChiefWorld {
       }
       // Chief starts once a Pro is there.
       for (const desk of desks) knowsChief(desk, options)
+      // Its steps are kept, as for one who has watched it: what a story prints as it fails is read from them.
+      for (const { daemon, machineId } of desks) mkdirSync(stepsFolder(chiefFolder(machineId, daemon.dataDir)!), { recursive: true, mode: 0o700 })
       const [desk, second] = await Promise.all(desks.map(async ({ daemon, machineId }, i) => ({ daemon, machineId, dials: dials[i], window: await LocalClient.connect(daemon, { machineId }) })))
       if (MODE) {
         backend.decides = new ChiefTrainer(true)
@@ -236,9 +244,10 @@ export class ChiefWorld {
   async says(agentId: string, text: string, desk: Desk = this.desk): Promise<void> {
     await (await this.works(agentId, desk))(text)
   }
-  /** It goes on by itself, with no word of the person's: the agent it works for gave it something to do, and its turn ends with [text]. */
+  /** It goes on by itself, with no word of the person's: the agent it works for gave it something to do, and its turn ends with [text]. Chief begins with that by itself, and never
+   *  with what comes from the agent that they are typing to. */
   async goesOn(agentId: string, text: string, desk: Desk = this.desk): Promise<void> {
-    await (await this.works(agentId, desk, '[from lead · Claude Code · kim-mac, the harness that started you. It reads your answer itself.]\n\n'))(text)
+    await (await this.works(agentId, desk, BY_ITS_LEAD))(text)
   }
   /** The person has the agent work, now, until it ends its turn with what the function is given: long after they left, it may be. */
   async works(agentId: string, desk: Desk = this.desk, header = '', tells: (content: string) => unknown = (content) => desk.window.send('message', { agentId, content })): Promise<(text: string) => Promise<void>> {
@@ -255,6 +264,13 @@ export class ChiefWorld {
     }
   }
 
+  /** They go on to something else: a prompt to an agent of their own that asks nothing. A pause in what they do (part 13a), and
+   *  they leave the agent they were with, whose asks Chief may bring from then on (part 5). */
+  async elsewhere(desk: Desk = this.desk): Promise<void> {
+    let notes = this.aside.get(desk)
+    if (!notes) this.aside.set(desk, notes = await this.agent('notes', desk))
+    await this.says(notes, 'Noted.', desk)
+  }
   /** In the middle of a turn that `works` began, the agent says what it is at and runs its next command, as Claude Code writes that down. */
   async writes(agentId: string, text: string): Promise<void> {
     const { agents } = await this.desk.window.request<{ agents: Array<Record<string, any>> }>('agents_list', {}, 30_000), { sessionId } = agents.find(({ id }) => id === agentId)!
@@ -327,10 +343,18 @@ export class ChiefWorld {
     writeFileSync(file, String(Number(readFileSync(file, 'utf8')) + ms))
     for (const pro of [this.pro, ...this.more]) pro.passes(ms)
   }
+  /** The computer slept for [ms], and they unlock it. Chief's timers stood still, and a touch alone has it look at nothing. */
+  async wakes(ms: number): Promise<void> {
+    this.later(ms)
+    await this.lock(true)
+    await this.lock(false)
+  }
   /** They are back after [ms], and touch the Pro now and then: a computer whose clock moved on so far takes itself for one that
    *  slept, and opens its cables anew, and what is touched meanwhile it never hears of. */
   async back(ms: number): Promise<void> {
+    const readies = (): number => this.pro.dial.messages.filter(({ t }) => t === 'chief.ready').length, before = readies()
     this.later(ms)
+    await until('its cable to be open again', () => readies() > before || null, 16_000, 100).catch(() => {})
     for (const screen of ['live', 'light', 'decisions', 'light'] as const) {
       this.pro.passes(60_000)
       this.pro.swipe(screen)
