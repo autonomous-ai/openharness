@@ -40,8 +40,6 @@ nobody meant. Code never turns their meaning round. Nothing goes because the mod
    question), with the topic before it where it names nothing, and what stood before it on "tell me more" (`talk/byCode.ts`). An idea stays whole.
 3. **Mended in part: a yes and a time.** Where the question names a time and their yes names another, it is said back first (`strays` in
    `talk/byCode.ts`).
-5. **"Yes, in spring", "yes, sounds good but wait"** to an idea get "Do it, yes?". Nothing goes, but it is clumsy: `saysOfIdea` in `initiative.ts` knows weeks and months,
-   no seasons.
 6. **A name of six letters or more is still found by its letters anywhere in a sentence**: "bacon" is one called Beacon. `mentioned` in `names.ts`, wanted so.
 7. **The net's list is to be read by eye** (`brain/testing/net.ts`, above): run it before and after a change to what is sent, and read what differs.
 

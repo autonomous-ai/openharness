@@ -531,3 +531,30 @@ describe('a no in words that code does not know is asked back, also with a model
     }
   })
 })
+
+// "Yes, in spring" and "sounds good but wait" got "Do it, yes?" (chief-brain.md, 2026-12-30). It is the 30th of December here.
+describe('a season is another time', () => {
+  it.each([
+    ['Yes, in spring.', 'March 1'], ['Yes, in the spring.', 'March 1'], ['Yes, next spring.', 'March 1'], ['Yes, but only in spring.', 'March 1'], ['Good idea, but not before the summer.', 'June 1'], ['Yes, this summer.', 'June 1'], ['In autumn.', 'September 1'], ['Sure, in the fall.', 'September 1'],
+    ['Yes, after the summer.', 'September 1'], ['Do it in spring.', 'March 1'], ['Maybe in the summer.', 'June 1'], ['No, in spring.', 'March 1'], ['Not before spring.', 'March 1'], ['Yes, next winter.', 'December 1'], ['Yes, after the winter.', 'March 1'],
+    ['Ừ, mùa xuân.', '1 tháng 3'], ['Ừ, để sang mùa hè.', '1 tháng 6'], ['Để mùa thu đi em.', '1 tháng 9'], ['Ừ, qua hè.', '1 tháng 9'],
+  ])('"%s" puts it off until then, and nothing goes', async (words, day) => {
+    const d = idea(); await put(d)
+    expect(await say(words)).toContain(day)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], 'later'])
+  })
+  it.each(['Yes, sounds good but wait.', 'Sounds good but wait.', 'Yes, but wait.', 'Good idea, but hold on.', 'Okay, sounds good, but wait a moment.', 'Ừ, hay đó nhưng chờ đã.'])('"%s" is a moment, as "yes, hold on" is', async (words) => {
+    const d = idea(); await put(d)
+    expect(await say(words)).toMatch(/^(?:I'm here when you're ready|Cứ thong thả)/)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], 'later'])
+    expect(Date.parse(decisions.get(d.id)!.until!) - Date.now()).toBeLessThan(6 * MINUTE)
+  })
+  it.each(['Yes, in the spring colours.', 'Yes, for the spring sale.', 'Yes, spring green.', 'The spring is broken.', 'Yes, by spring.', 'I love spring.', 'Yes, do it for the shop but wait for Docs.'])('"%s" names none: it is not put off, and nothing goes', async (words) => {
+    const d = idea(); await put(d); await say(words); await pass(200)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
+  it('and one that goes with a yes as its limit still does', async () => {
+    await put(idea()); await say('Yes, but only for the summer school.')
+    expect(sent()).toEqual([expect.stringContaining(ORDER)])
+  })
+})

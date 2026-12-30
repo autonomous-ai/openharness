@@ -648,7 +648,7 @@ Chief to devices:
 - **An idea of Chief's own** (`brain/initiative.ts`; what thinks one up is `brain/ideas.ts`) is a decision with an `order`, of kind
   `idea`: nobody asked for it, and nobody waits.
   - Only a clear yes sends the `order` to its agent, and under it that the idea was Chief's and they said yes to it, with all they said where
-    that is more than a yes. What stands behind a yes counts more than the yes: another time ("yes, but not now") puts it off, a reason
+    that is more than a yes. What stands behind a yes counts more than the yes: another time ("yes, but not now", "sounds good but wait") puts it off, a season until it begins, a reason
     against it ("yes, but it is too expensive") closes it, and a limit that code knows ("but only for the shop", "but ask me before it goes
     live", "tonight") goes with it. All else is asked back, whatever the model makes of it: "Do it, yes?"
     So is a no in words that code does not know ("No, the map first."): "Leave it, yes?" A bare yes to that closes it. "Do it" to that, or one more
