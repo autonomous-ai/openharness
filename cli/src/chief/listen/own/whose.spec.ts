@@ -191,7 +191,7 @@ describe('while a file of the daemon\'s can\'t be read', () => {
       appendFileSync(path, typed(text, NOW - HOUR + 2 + i))
       await until(() => expect(whose().slice(4)).toEqual(Array.from({ length: i + 1 }, () => 'person')))
     }
-    expect(saidOf()).toEqual([isBroken, `[chief] listen: ${what} can be read again · prompts are taken for the person's`])
+    expect(saidOf()).toEqual([isBroken, `[chief] listen: ${what} can be read again`])
   })
 
   it.each(FILES)('and is the person\'s where it can be by then: %s', async (name, whole) => {

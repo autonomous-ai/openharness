@@ -202,7 +202,7 @@ export class Whose {
   private in<T>(file: string, what: string, unread: string[], parse: (text: string) => T): T | null | undefined {
     const value = this.valueOf(file, parse)
     if (value === null) unread.push(what)
-    else if (this.told.delete(what)) this.log(`[chief] listen: ${what} can be read again · prompts are taken for the person's`)
+    else if (this.told.delete(what)) this.log(`[chief] listen: ${what} can be read again`)
     return value
   }
 
