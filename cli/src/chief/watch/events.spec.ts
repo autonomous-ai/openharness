@@ -57,6 +57,26 @@ describe('an agent stopped', () => {
   })
 })
 
+describe('its own ideas', () => {
+  const thought = { id: 'i', kind: 'think' as const, title: 'Ideas: Size on the page, Lost orders', ms: 400_000, runs: [
+    { out: 'They want to sell more. One: tell people their size.', ms: 1 },
+    { out: JSON.stringify({ ideas: [{ topic: 'Size on the page', spoken: 'The page could tell people their size. Shall I have shop try that?' }, { topic: 'Lost orders', spoken: 'A slow card loses orders. Shall I ask shop to end that?' }] }), thought: 'Let me write the JSON.', ms: 1 },
+  ] }
+  const held = (id: string, title: string, is: string) => ({ id, kind: 'check' as const, title, agent: 'a3', from: ['i'], runs: [{ out: JSON.stringify({ true: true, is, taken: false, same: true }), thought: 'JSON.', ms: 9 }] })
+  it('are one event: what it thought up, how each stands, and the one that is brought', () => {
+    const [event, ...others] = joined([thought, held('c1', 'Dropped: Lost orders', 'Shop mended it at 9:40.'), held('c2', 'Worth bringing: Size on the page', 'Nobody has written of it.'),
+      { id: 'd', kind: 'decision', title: 'An idea of its own, d1-k3f: Size on the page', agent: 'a3', decision: 'd1-k3f', from: ['i'], code: ['x'] }], { decisions: [decision({ spoken: 'The page could tell people their size. Shall I have shop try that?' })] })
+    expect(others).toEqual([])
+    expect(event!.in).toEqual({ who: 'chief', text: 'Time to think up something new.' })
+    expect(event!.thoughts.map((one) => one.text)).toEqual(['Size on the page: The page could tell people their size. Shall I have shop try that? Lost orders: A slow card loses orders. Shall I ask shop to end that?', 'Shop mended it at 9:40.', 'Nobody has written of it.'])
+    expect(event).toMatchObject({ did: [{ what: 'brought', text: 'The page could tell people their size. Shall I have shop try that?' }], quiet: false })
+  })
+  it('are a quiet line where nothing was good enough, and are seen while it thinks', () => {
+    expect(joined([{ id: 'i', kind: 'think', title: 'Ideas: nothing to bring', runs: [{ out: '{"ideas": []}', ms: 1 }] }])[0]).toMatchObject({ in: { who: 'chief' }, did: [{ what: 'nothing' }], quiet: true })
+    expect(joined([{ id: 'i', kind: 'think', title: 'Ideas: thinking for itself' }], { live: ['i'] })[0]).toMatchObject({ now: 'thinking', in: { who: 'chief', text: 'Time to think up something new.' } })
+  })
+})
+
 describe('the person', () => {
   const opened: Array<Partial<Step> & { id: string }> = [message('m', 'a1', 'Open it?'), look('l', 'a1', 'm', run(true, 'x'), run(true, 'x')), { id: 'd', kind: 'decision', title: 'Opened d1-k3f for site: Open the beta tonight?', agent: 'a1', decision: 'd1-k3f', from: ['l'] }]
   it('answers in an event of its own that names what it answers, with what was sent, whether it arrived, and what was said', () => {

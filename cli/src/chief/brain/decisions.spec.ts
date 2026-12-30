@@ -547,3 +547,42 @@ describe('one Chief on two computers', () => {
     c.stop()
   })
 })
+
+// Chief thought of it, and nobody waits: what is said to its agent, or by it, has nothing to do with it (2026-12-30).
+describe("an idea of Chief's own", () => {
+  const idea = (more: Partial<Decision> = {}): Decision => decisions.add({
+    kind: 'idea', order: 'Make the reminders come within two seconds.', agent: site.id, message: 0, question: 'Shall Site make the reminders faster?', options: ['Yes, do it', 'No, leave it'], facts: ['Up to twenty seconds'],
+    spoken: 'The reminders take up to twenty seconds, and nobody is on it. Shall I have Site end that?', pick: 0, yes: 0, no: 1, why: 'Nobody waits that long.', topic: 'Reminders', brought: 'idea', ...more,
+  })
+  it('is kept with its order, and waits though it rests on no message', async () => {
+    const d = idea()
+    expect(decisions.open()).toMatchObject([{ id: d.id, kind: 'idea', order: 'Make the reminders come within two seconds.', brought: 'idea' }])
+    decisions.stop(); decisions = await reopen()
+    expect(decisions.open()).toMatchObject([{ id: d.id, order: 'Make the reminders come within two seconds.' }])
+  })
+  it('comes after what an agent waits for, whichever was first', () => {
+    const d = idea(), asks = ask(docs, 'Drop the video?')
+    expect(decisions.open().map((one) => one.id)).toEqual([asks.id, d.id])
+  })
+  it('stays as it is whatever they type to its agent, and whatever that writes', async () => {
+    const d = idea()
+    for (const words of ['yes', 'no, leave it', 'do something else']) { reader.write(site, 'person', words); await settled() }
+    reader.write(site, 'agent', 'Done with that. Shall I go on?'); await settled()
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+    expect(decisions.open().map((one) => one.id)).toEqual([d.id])
+  })
+  it('and a question of the same agent beside it is another one, also where both rest on one message', async () => {
+    const asks = ask(site, 'Open the beta?'), d = idea({ message: asks.message })
+    expect(decisions.open().map((one) => one.id)).toEqual([asks.id, d.id])
+    reader.write(site, 'person', 'yes'); await settled()
+    expect([decisions.get(asks.id)!.how, decisions.get(d.id)!.how]).toEqual(['typed', undefined])
+  })
+  it('is no question on its screen, waits for nobody while its agent is not there, and goes with it', async () => {
+    Object.assign(reader.agent(site.id)!, { state: 'asking', question: { id: 'q1', text: 'Which one?', options: [] } })
+    const d = idea()
+    expect(d.screen).toBeUndefined()
+    Object.assign(reader.agent(site.id)!, { state: 'stopped' })
+    expect(decisions.open()).toEqual([])
+  })
+  it('stores no key that is in its order', () => { expect(idea({ order: 'Use sk-ant-api03-' + 'a'.repeat(40) + ' for it.' }).order).not.toContain('a'.repeat(40)) })
+})

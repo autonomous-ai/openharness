@@ -5,11 +5,11 @@
  *   npx tsx src/chief/brain/testing/lookScore.ts [--runs 1] [--all | --still] [--prompt <file>] [--thinking 1500]
  *
  * One look at each of the 12 agents in TELLING, those on which prompts and models have differed most: 12 calls. That tells a
- * worse prompt from a better one, not a good one from one a little better. --all does: three looks at every agent of all 50
+ * worse prompt from a better one, not a good one from one a little better. --all does: three looks at every agent of all 51
  * moments, of which two must agree, with what code makes of them. --prompt: another file in place of prompts/think-look.md.
  * --thinking: how many tokens a look may think, 2,500 unless said: on a slow server that is most of what it takes.
  *
- * --still: the other call, whether a question still waits after more was said, on its 14 moments (stillCases.ts).
+ * --still: the other call, whether a question still waits after more was said, on its 17 moments (stillCases.ts).
  *
  * CHIEF_SCORE_CALLS: at most so many calls at once, 4 unless it says another number.
  */
@@ -56,7 +56,7 @@ export async function lookText(c: Case, agent: string): Promise<string> {
   const kept = scene(c)
   const name = handles(kept.agents).get(caseId(agent))
   const texts: string[] = []
-  const ask: Asking = { by: '', look: async (text) => { texts.push(text); return { answers: [], failed: [], runs: [] } }, check: async () => ({ text: '', ms: 0 }), still: async () => ({ text: '', ms: 0 }), say: async () => ({ text: '', ms: 0 }), about: async () => ({ text: '', ms: 0 }), unlike: async () => ({ text: '', ms: 0 }), passing: async () => ({ text: '', ms: 0 }), borne: async () => 6, nears: async () => ({ text: '', ms: 0 }), ends: async () => ({ text: '', ms: 0 }) }
+  const ask: Asking = { by: '', look: async (text) => { texts.push(text); return { answers: [], failed: [], runs: [] } }, check: async () => ({ text: '', ms: 0 }), still: async () => ({ text: '', ms: 0 }), say: async () => ({ text: '', ms: 0 }), about: async () => ({ text: '', ms: 0 }), unlike: async () => ({ text: '', ms: 0 }), passing: async () => ({ text: '', ms: 0 }), borne: async () => 6, nears: async () => ({ text: '', ms: 0 }), ends: async () => ({ text: '', ms: 0 }), idea: async () => ({ text: '', ms: 0 }) }
   await rehearse({ kept, start: startOf(c), times: timesOf(c), rules: c.rules, model: { baseUrl: '', model: '', keyHelper: '', key: async () => '' }, log: () => {}, session: silent, ask })
   const text = texts.findLast((one) => one.includes(`=== ${name} ·`))
   if (!text) throw new Error(`No look is taken at ${agent} in "${c.name}".`)
@@ -114,6 +114,7 @@ export function limited(ask: Asking, calls: number): Asking {
     borne: ask.borne,
     nears: ask.nears,
     ends: ask.ends,
+    idea: ask.idea,
     async look(text, options) {
       if (free > 0) free--
       else await new Promise<void>((go) => waiting.push(go))

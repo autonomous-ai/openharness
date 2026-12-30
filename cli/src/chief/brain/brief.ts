@@ -6,6 +6,7 @@
 import { errorKind } from '../../lib/log.js'
 import type { ChiefAgent, Decision, Log, Reader } from '../types.js'
 import { naming } from './beside.js'
+import { isIdea } from './check.js'
 import type { Decisions } from './decisions.js'
 import type { Again } from './deliver.js'
 import type { Turn } from './deliver.js'
@@ -184,7 +185,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
   const listed = (): ChiefAgent[] => reader.agents().filter((agent) => agent.state !== 'gone' && agent.state !== 'stopped').sort((a, b) => (a.at < b.at ? 1 : -1))
   const sides = (d: Decision): string[] => [d.agent, ...d.also?.map((side) => side.agent) ?? []]
   const cannot = (): ReturnType<Brief['cannot']> => {
-    const theirs = [...new Set(decisions.open().flatMap(sides))], of = (state: ChiefAgent['state']): ChiefAgent[] => listed().filter((agent) => agent.state === state && !theirs.includes(agent.id)).slice(0, NEWS)
+    const theirs = [...new Set(decisions.open().filter((d) => !isIdea(d)).flatMap(sides))], of = (state: ChiefAgent['state']): ChiefAgent[] => listed().filter((agent) => agent.state === state && !theirs.includes(agent.id)).slice(0, NEWS)
     return { theirs, asking: of('asking'), failed: of('failed') }
   }
   const unfollow = reader.follow(({ agent, messages }) => keepWords(agent.id, messages))
@@ -230,11 +231,12 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       const nameOf = (id: string): string => names.get(id)?.say ?? 'an agent that is gone'
       const who = (d: Decision): string => sides(d).map(nameOf).join(' and ')
       const agents = listed()
-      const waiting = decisions.open()
+      const waiting = decisions.open(), needs = waiting.filter((d) => !isIdea(d))
 
       const waits = (d: Decision): string => [
-        `${d.id} · ${who(d)}: ${d.question} Options: ${d.options.map((option) => `"${option}"`).join(' or ')}.`,
+        `${d.id} · ${isIdea(d) ? 'your own idea: nobody asked for it, and nobody waits for it' : who(d)}: ${d.question} Options: ${d.options.map((option) => `"${option}"`).join(' or ')}.`,
         d.facts.length ? `Facts: ${d.facts.slice(0, FACTS_SHOWN).join('; ')}.` : '',
+        isIdea(d) ? `On a yes ${nameOf(d.agent)}, or whomever they name for it, is asked: "${oneLine(d.order!, 300)}" On a no nobody is told anything.` : '',
         d.sent ? `They answered "${oneLine(d.words ?? '', 80)}", and it did not reach the agent.` : '',
         `To put it to them, say: "${d.spoken}"`,
       ].filter(Boolean).join(' ')
@@ -251,14 +253,14 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       }
       const lately = (t: string): boolean => at - Date.parse(t) < LATELY_MS
       const done: Array<[at: string, key: string, text: string]> = [
-        ...decisions.all().filter((d) => d.called !== undefined && d.how !== undefined && d.how !== 'moved_on' && lately(d.called)).map((d): [string, string, string] => [d.called!, d.id, `${d.id} · ${who(d)}: ${d.question} ${became(d)}`]),
+        ...[...decisions.all(), ...decisions.ideas()].filter((d) => d.called !== undefined && d.how !== undefined && d.how !== 'moved_on' && lately(d.called)).map((d): [string, string, string] => [d.called!, d.id, `${d.id} · ${isIdea(d) ? `your own idea, for ${who(d)}` : who(d)}: ${d.question} ${isIdea(d) && d.call === d.no ? `They want none of it: "${oneLine(d.words ?? '', 120)}" Do not bring it up again.` : became(d)}`]),
         ...past.filter((one) => took(one).length && !one.table && lately(one.t))
           .map((one): [string, string, string] => [one.t, `the order of ${stamp(one.t)}`, `${stamp(one.t)} · they told ${took(one).map(nameOf).join(' and ')}: "${oneLine(one.heard, 160)}" ${since(took(one), one.t)}`]),
       ].sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-DONE_SHOWN)
 
       const { theirs, asking, failed } = cannot()
       const stuck: Array<[string, string]> = [
-        ...(waiting.length ? [['those that wait for them', `Wait for the person: ${waiting.slice(0, NEWS).map((d) => `${who(d)} (${d.id})`).join(', ')}.`] as [string, string]] : []),
+        ...(needs.length ? [['those that wait for them', `Wait for the person: ${needs.slice(0, NEWS).map((d) => `${who(d)} (${d.id})`).join(', ')}.`] as [string, string]] : []),
         ...asking.map((agent): [string, string] => [`${nameOf(agent.id)}'s question`, `${nameOf(agent.id)} waits with a question on its screen: "${oneLine(agent.question?.text ?? '', 160)}"`]),
         // Not read yet is not "it did not say why": the person heard that of one that had said it.
         ...failed.map((agent): [string, string] => { const words = lastWords.get(agent.id); return [`${nameOf(agent.id)}'s failure`, `${nameOf(agent.id)} stopped on a failure at ${stamp(agent.at)}${words ? `: "${words.text}"` : '.'}`] }),
@@ -282,7 +284,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         text += `You have not looked at ${behind.agents ? `${behind.agents} of their agents` : 'all of their agents'} yet${behind.since ? `, since ${stamp(behind.since)}` : ''}. More may wait for them: never say that nothing does, or that all is well.\n`
       }
       // What this turn needs stands right before what they said, where a small model heeds it.
-      if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.about ? `What it is: ${asked.about}\n` : ''}${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
+      if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${isIdea(asked) ? 'That is your own idea: nobody asked for it, and nobody waits for it.\n' : ''}${asked.about ? `What it is: ${asked.about}\n` : ''}${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
       if (background) {
         text += `They do not know what this is about. ${background.order ? `What ${background.who} was asked: "${background.order}" ` : ''}${background.wrote ? `What it wrote that needs them: "${background.wrote}" ` : ''}\n`
           + 'Tell them in two short sentences who asks and what that is for, and why it came to them. Then put the question again in other, simpler words. At most 35 words in all. No tool.\n'

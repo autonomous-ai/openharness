@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { openDoor, type Door } from './door.js'
+import { openDoor, openTalkDoor, type Door } from './door.js'
 
 let model: Server, door: Door, isPlain: boolean, answers: (request: IncomingMessage, response: ServerResponse) => void
 let got: Array<{ url: string; headers: IncomingMessage['headers']; body: string }>, logged: string[]
@@ -38,6 +38,15 @@ describe('between Talk and the model', () => {
     expect(got[1].body).toBe(JSON.stringify(asked))
   })
 
+  it('lets no key through, and leaves what names a thing as it is', async () => {
+    const key = `shop_${'a1b2c3d4'.repeat(4)}`, id = `toolu_${'a1b2c3d4'.repeat(4)}`, said = (text: string) => ({
+      ...asked, system: [{ type: 'text', text: `The notes say: ${text}` }],
+      messages: [{ role: 'user', content: `use ${text}, "please"` }, { role: 'assistant', content: [{ type: 'tool_use', id, name: 'tell', input: { words: `it is ${text}` } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text }] }],
+    })
+    for (const path of ['/v1/messages', '/v1/messages', '/v1/messages/count_tokens']) await (await ask(path, { body: JSON.stringify(said(key)) })).text()
+    expect(got.map(({ body }) => JSON.parse(body) as unknown)).toEqual([said('[secret]'), said('[secret]'), said('[secret]')])
+  })
+
   it('gives on each piece of an answer as it comes', async () => {
     let more = (): void => {}
     answers = (_, response) => { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write('data: one\n\n'); more = () => response.end('data: two\n\n') }
@@ -72,5 +81,97 @@ describe('between Talk and the model', () => {
     const { request } = await import('node:http')
     const status = await new Promise((done) => request(`${door.url}/v1/messages`, { method: 'POST', headers: { host: 'a-page.example' } }, (response) => { response.resume(); done(response.statusCode) }).end('{}'))
     expect([status, got]).toEqual([403, []])
+  })
+
+  describe('with ours to answer where that one does not', () => {
+    let ours: Server, asks: string[], time: number, two: Door
+    const say = async (): Promise<unknown> => (await fetch(`${two.url}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) })).text()
+    beforeEach(async () => {
+      asks = []; time = 0
+      ours = createServer(async (request, response) => {
+        let body = ''
+        for await (const part of request) body += part
+        asks.push(body)
+        response.writeHead(200).end('ours')
+      })
+      await new Promise<void>((done) => ours.listen(0, '127.0.0.1', done))
+      const at = (server: Server): string => `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      two = await openDoor({ baseUrl: at(model), instead: { baseUrl: at(ours), model: 'our own' }, isPlain: () => isPlain, log: (line) => logged.push(line), now: () => time, lateMs: 200 })
+      answers = (_, response) => { response.writeHead(200).end('theirs') }
+    })
+    afterEach(async () => { await two.close(); ours.closeAllConnections(); await new Promise((done) => ours.close(done)) })
+
+    it('asks only the first while that answers, also where the request itself is wrong', async () => {
+      expect(await say()).toBe('theirs')
+      answers = (_, response) => { response.writeHead(400).end('too long') }
+      expect(await say()).toBe('too long')
+      expect([asks, logged]).toEqual([[], []])
+    })
+
+    it.each<[string, () => void, string]>([
+      ['refuses', () => { answers = (_, response) => { response.writeHead(402).end('no money') } }, '402'],
+      ['is broken', () => { answers = (_, response) => { response.writeHead(524).end() } }, '524'],
+      ['hangs up', () => { answers = (_, response) => { response.destroy() } }, 'TypeError'],
+      ['says nothing in time', () => { answers = () => {} }, 'no word in time'],
+    ])('lets ours answer the very same where it %s, and asks it again after a minute', async (_, breaks, why) => {
+      isPlain = true
+      breaks()
+      expect(await say()).toBe('ours')
+      expect(JSON.parse(asks[0]!)).toEqual({ ...asked, model: 'our own', tool_choice: { type: 'none' } })
+      expect(logged).toEqual([expect.stringContaining(`does not answer (${why}`)])
+      // Nobody waits for it again in the next turns.
+      answers = (_, response) => { response.writeHead(200).end('theirs') }
+      time += 59_000
+      expect(await say()).toBe('ours')
+      expect(got).toHaveLength(1)
+      time += 1_000
+      expect(await say()).toBe('theirs')
+    })
+
+    const event = (name: string, of: object = {}): string => `event: ${name}\ndata: ${JSON.stringify({ type: name, ...of })}\n\n`
+    const BEGINS = event('message_start'), WORD = event('content_block_delta', { delta: { text: 'theirs' } })
+    it.each<[string, (response: ServerResponse) => void]>([
+      ['is taken at once and held open, with a comment now and then', (response) => { response.write(': keep-alive\n\n') }],
+      ['has begun, and no word comes', (response) => { response.write(BEGINS) }],
+      ['fails before its first word', (response) => { response.write(BEGINS); response.end(event('error', { error: { type: 'overloaded_error' } })) }],
+      ['ends before its first word', (response) => { response.end(BEGINS) }],
+    ])('and where a request %s', async (_, says) => {
+      answers = (_request, response) => { response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' }); says(response) }
+      expect(await say()).toBe('ours')
+      expect(asks).toHaveLength(1)
+    })
+
+    it('gives on all of an answer that has begun, piece by piece, however long it takes from there', async () => {
+      let more = (): void => {}
+      answers = (_, response) => { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write(BEGINS); response.write(WORD); more = () => response.end(event('message_stop')) }
+      const response = await fetch(`${two.url}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) }), reader = response.body!.getReader(), decoder = new TextDecoder()
+      let text = ''
+      while (!text.includes(WORD)) text += decoder.decode((await reader.read()).value)
+      time += 60_000
+      more()
+      for (let part = await reader.read(); !part.done; part = await reader.read()) text += decoder.decode(part.value)
+      expect(text).toBe(BEGINS + WORD + event('message_stop'))
+      expect([asks, logged]).toEqual([[], []])
+    })
+
+    it('asks nobody else where Claude Code itself stopped the turn', async () => {
+      const over = new AbortController(), came = new Promise<void>((done) => { answers = () => done() })
+      const stopped = fetch(`${two.url}/v1/messages`, { method: 'POST', body: JSON.stringify(asked), signal: over.signal }).catch(() => 'stopped')
+      await came
+      over.abort()
+      expect(await stopped).toBe('stopped')
+      await two.close()
+      expect(asks).toEqual([])
+    })
+  })
+
+  it('is the door to the model for the talk where there is one, and to ours where there is none', async () => {
+    const at = (way: string): string => `http://127.0.0.1:${(model.address() as AddressInfo).port}${way}`, ours = { baseUrl: at('/ours'), model: 'our own', key: async () => 'k', keyHelper: 'x' }
+    answers = (request, response) => { response.writeHead(request.url!.startsWith('/theirs') ? 503 : 200).end('here') }
+    const doors = [await openTalkDoor(ours, { isPlain: () => false, log: () => {} }), await openTalkDoor({ ...ours, minds: { talk: { baseUrl: at('/theirs'), model: 'their own' } } }, { isPlain: () => false, log: () => {} })]
+    expect(doors.map((one) => one.model.model)).toEqual(['our own', 'their own'])
+    for (const { model: { baseUrl, model: name } } of doors) expect(await (await fetch(`${baseUrl}/v1/messages`, { method: 'POST', body: JSON.stringify({ ...asked, model: name }) })).text()).toBe('here')
+    expect(got.map(({ url, body }) => [url, JSON.parse(body).model])).toEqual([['/ours/v1/messages', 'our own'], ['/theirs/v1/messages', 'their own'], ['/ours/v1/messages', 'our own']])
+    await Promise.all(doors.map((one) => one.close()))
   })
 })

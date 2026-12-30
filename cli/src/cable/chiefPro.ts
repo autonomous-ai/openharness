@@ -236,6 +236,9 @@ export class ChiefDesk {
   /** As `say`; but of what Chief begins a talk with, once it sounds, or never will: taken alone it had counted as said, and the voice or the
    *  cable failed before anybody heard a word of it. */
   begin(clip: ChiefClip): boolean | Promise<boolean> {
+    // "I'll speak up again." is on: he begins right behind it. Refused for that he came a minute later.
+    const aside = [...this.pros].map((pro) => pro.aside).find((over) => over !== undefined)
+    if (aside) return aside.then(() => this.begin(clip))
     const isOn = [...this.pros].some((pro) => pro.talks)
     if (!this.say(clip)) return false
     return isOn || clip.answers !== undefined || [...this.pros].find((pro) => pro.says === clip.id)!.sounds
@@ -358,9 +361,8 @@ interface Clip {
   /** The devices say it themselves, and Chief is told of no such clip. `isAside`: to a touch, that Chief is out or how it is set now, which
    *  begins no talk and is said on a quiet Pro too. */
   own?: { isAside: boolean }
-  /** It is made, and not said before `go`: it answers what they may still go on with ('words'), or the Pro heard a voice as it came,
-   *  which may be the room's, and what that said is not known yet ('recording'). */
-  waits?: 'words' | 'recording'
+  /** It is not said before `go`: the Pro heard a voice as it came, which may be the room's, and what that said is not known yet. */
+  waits?: true
   /** So long it waits for the first word of the Pro on it. */
   still: number
   go(): void
@@ -439,6 +441,8 @@ export class ChiefPro {
   get about(): string | undefined { return this.talk?.about }
   /** The clip it says, by its id, and whether that is heard. */
   get says(): number | undefined { return this.clip?.id }
+  /** Until the one sentence of its own is over that it says now, as a hold of its light gets it. */
+  get aside(): Promise<void> | undefined { return this.clip?.own?.isAside ? this.clip.over : undefined }
   get sounds(): Promise<boolean> { return this.clip!.begun }
 
   // ── what the Pro shows ────────────────────────────────────────────────────────────────────────────────────────
@@ -630,7 +634,7 @@ export class ChiefPro {
    *  that is said. */
   unheard(): void {
     this.isUnknown = false
-    if (this.clip?.waits === 'recording') this.clip.go()
+    if (this.clip?.waits) this.clip.go()
   }
 
   /** What it recorded was taken back, or lost. */
@@ -685,11 +689,10 @@ export class ChiefPro {
     if (this.desk.tell({ perhaps: { id, text, ...doubts(unsure), ...loudness(loud) } })) this.perhaps = { id, text, isFinal: false, unsure, loud }
   }
 
-  /** It was not all: what Chief began on it is over. */
+  /** It was not all. */
   private drops(): boolean {
     const { perhaps } = this
     this.perhaps = undefined
-    if (perhaps && this.clip?.waits === 'words') this.cut()
     return perhaps !== undefined
   }
 
@@ -750,12 +753,12 @@ export class ChiefPro {
     const { perhaps } = this
     this.perhaps = undefined
     if (!isLate) this.isUnknown = false
-    // It was all, and what Chief began on it at the pause stands: said from here on.
+    // It was all, and what Chief began on it at the pause stands.
     const isAll = perhaps !== undefined && isSame(text, perhaps.text)
     // It was nothing, and what Chief says by now, or is about to, answers the words before it.
-    const isBeside = !text && this.clip !== undefined && this.clip.waits !== 'words'
+    const isBeside = !text && this.clip !== undefined
     if (isBeside) this.clip!.go()
-    else if (!isAll) this.cut(true)
+    else this.cut(true)
     // Words end it by themselves.
     if (text) this.speaking = false
     else this.speaks(false)
@@ -779,7 +782,6 @@ export class ChiefPro {
       return
     }
     this.think(note)
-    if (isAll) this.clip?.go()
     if (!text || !told || this.desk.outSince !== undefined) this.end()
   }
 
@@ -923,7 +925,7 @@ export class ChiefPro {
     let begins = (_is: boolean): void => {}
     const begun = new Promise<boolean>((resolve) => { begins = resolve })
     const mine: Clip = { begun, begins, still: clip.answers === undefined ? STILL_MS : ANSWER_STILL_MS, id: clip.id, stop: new AbortController(), ends: false, isWhole: false, own,
-      waits: clip.answers !== undefined && clip.answers === this.perhaps?.id ? 'words' : undefined, go: () => { mine.waits = undefined }, hush: () => {}, over: Promise.resolve(),
+      go: () => { mine.waits = undefined }, hush: () => {}, over: Promise.resolve(),
       add: (...piece) => { pieces.push(piece) }, acked: () => {}, played: () => {}, told: (ok) => {
         mine.told = () => {}
         begins(false)
@@ -961,7 +963,7 @@ export class ChiefPro {
 
   private takes({ answers }: ChiefClip, own: Clip['own']): boolean {
     if (this.asleep || this.clip || (this.isUpdating && !this.talk)) return false
-    if (answers !== undefined) return answers === this.perhaps?.id || answers === this.thinking?.note || (answers === this.late && this.talks && !this.madeOut)
+    if (answers !== undefined) return answers === this.thinking?.note || (answers === this.late && this.talks && !this.madeOut)
     // Words of its own while the person waits for an answer to theirs would come out of nowhere: only a touch asks for any.
     if (this.thinking) return this.thinking.note === undefined
     // In a talk it goes on before the person has begun: the Pro knows whether they have, and refuses it then. While they record
@@ -1067,7 +1069,7 @@ export class ChiefPro {
         // the light thinks by now: to say it then as an answer would be one to words that nobody has read yet.
         const isRecording = this.port.talking() === 'chief'
         if (held || !(isRecording || this.lightThinks !== answer)) return end('refused')
-        if (isRecording || this.isUnknown) clip.waits = 'recording'
+        if (isRecording || this.isUnknown) clip.waits = true
         ends = undefined
         return wake()
       }
@@ -1101,7 +1103,7 @@ export class ChiefPro {
     let moved = 0, waits = ACK_MS
     while (!isHeld && !over) {
       // Said now, it would be the answer to words that nobody has read yet.
-      if (!held && this.isUnknown) clip.waits ??= 'recording'
+      if (!held && this.isUnknown) clip.waits = true
       if (clip.waits || (held === speech.length && !speech.isOver)) {
         isIdle = true
         await word()

@@ -46,7 +46,7 @@ class FakePro {
   /** A whole clip is said to its end at once; else the test says when. */
   plays = true
   up = true
-  private clip: { id: number; bytes: Buffer; total: number; ends: boolean } | undefined
+  clip: { id: number; bytes: Buffer; total: number; ends: boolean } | undefined
   private dry: NodeJS.Timeout | undefined
   pro!: ReturnType<ChiefDesk['connect']>
 
@@ -631,6 +631,23 @@ describe('a hold of the light', () => {
     expect(desk.say(clip())).toBe(true)
     await settled()
     expect([pro.sentOf('chief.say').length, other.frames]).toEqual([2, []])
+  })
+
+  // What waited is tried two seconds after the hold, and the sentence may take longer: refused for it, he came a minute later (2026-12-30).
+  it('what waited begins right behind its sentence', async () => {
+    const { desk, pro } = held()
+    pro.quiet = true
+    pro.plays = false
+    pro.hold()
+    await settled()
+    const [sentence] = pro.sentOf('chief.say'), begun = desk.begin(clip())
+    await settled()
+    expect(pro.sentOf('chief.say')).toEqual([sentence])
+    pro.plays = true
+    pro.say({ t: 'chief.played', id: sentence!.id, ok: true })
+    pro.clip = undefined
+    expect(await begun).toBe(true)
+    expect(pro.sentOf('chief.say').slice(1)).toEqual([expect.objectContaining({ id: clip().id, answer: false })])
   })
 
   it('held again while it says so, it says the other', async () => {
@@ -1771,12 +1788,12 @@ describe('a room that is never quiet', () => {
     expect(guesses(lines)).toEqual(['Take the lower one.'])
     known(pro, 'Take the lower one. And tell them today.', 4)
     expect(guesses(lines)).toEqual(['Take the lower one.', 'Take the lower one. And tell them today.'])
-    // What was made ready for the last of them is said once it is over.
+    // Once the last of them is over, it is what they said.
     const { perhaps } = lines.findLast((line) => 'perhaps' in line) as { perhaps: { id: string } }
-    expect(desk.say(clip({ id: 6, answers: perhaps.id }))).toBe(true)
     pro.thinking = true
     pro.pro.recorded(true)
     pro.pro.heard('Take the lower one. And tell them today.', 300, pro.pro.ended())
+    expect(desk.say(clip({ id: 6, answers: perhaps.id }))).toBe(true)
     await pass(100)
     expect(said(lines)).toEqual([{ said: { id: 6, ok: true } }])
   })
@@ -2162,19 +2179,18 @@ describe('a pause in what they say to Chief', () => {
     return known
   }
 
-  it('is thought about at once, and its answer said when it was all: the same words, however they are written now', async () => {
+  it('is told at once, and is what they said when it was all: the same words, however they are written now', async () => {
     const { desk, lines, pro } = paused()
     const { id, text } = perhaps(lines)[0]!
     expect(text).toBe('What waits for me?')
-    expect(desk.say(clip({ answers: id }))).toBe(true)
-    await pass(500)
-    // Made, and not said over them.
-    expect(pro.sentOf('chief.say')).toEqual([])
+    // They may still go on: there is nothing to answer yet.
+    expect(desk.say(clip({ id: 6, answers: id }))).toBe(false)
     ends(pro)
     await settled()
-    expect([heard(lines), pro.sentOf('chief.say')]).toEqual([[], []])
+    expect(heard(lines)).toEqual([])
     pro.pro.heard('what waits, for me', 300)
     expect(heard(lines)).toEqual([{ id, text: 'what waits, for me', ms: 300 }])
+    expect(desk.say(clip({ answers: id }))).toBe(true)
     await settled()
     expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 7, answer: true, ends: false }])
     expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
@@ -2183,10 +2199,9 @@ describe('a pause in what they say to Chief', () => {
   it('whose words were sure is over with the note: they are not waited for again, nor told twice', async () => {
     const { desk, lines, pro } = paused('Yes.', { isFinal: true })
     const { id } = perhaps(lines)[0]!
-    desk.say(clip({ answers: id }))
-    await settled()
     const known = ends(pro)
     expect(heard(lines)).toEqual([{ id, text: 'Yes.', ms: 0 }])
+    desk.say(clip({ answers: id }))
     await settled()
     expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
     pro.pro.heard('yes', 300, known)
@@ -2196,16 +2211,14 @@ describe('a pause in what they say to Chief', () => {
     expect(heard(lines)).toHaveLength(2)
   })
 
-  it('that was not the end drops what was begun: they speak on, or said something else', async () => {
+  it('that was not the end is told as such: they speak on, or said something else', async () => {
     const more = paused('Yes', {}, {})
     const { id } = perhaps(more.lines)[0]!
-    more.desk.say(clip({ answers: id }))
-    await settled()
     more.pro.control('resume')
     more.pro.words = { text: 'Yes but not Europe', behindMs: 450, listenedMs: 0, isFinal: false, unsure: [] }
     more.pro.pro.listened()
     await settled()
-    expect(more.lines.slice(-2)).toEqual([{ said: { id: 7, ok: false } }, { speaking: true }])
+    expect(more.lines.slice(-1)).toEqual([{ speaking: true }])
     expect(more.desk.say(clip({ id: 8, answers: id }))).toBe(false)
     more.pro.control('pause')
     expect(perhaps(more.lines).map(({ text }) => text)).toEqual(['Yes', 'Yes but not Europe'])
@@ -2221,25 +2234,19 @@ describe('a pause in what they say to Chief', () => {
   })
 
   // The Pro says that they speak on when it was somebody at another desk: what Chief had begun was dropped, and it thought anew.
-  it('that a voice in the room ends takes nothing from what was begun, and its words are sure no more: the last look tells', async () => {
-    const { desk, lines, pro } = paused('Yes.', { isFinal: true })
+  it('that a voice in the room ends is still what they said, and its words are sure no more: the last look tells', async () => {
+    const { lines, pro } = paused('Yes.', { isFinal: true })
     const { id } = perhaps(lines)[0]!
-    expect(desk.say(clip({ answers: id }))).toBe(true)
-    await settled()
     pro.control('resume')
     pro.pro.listened()
-    expect(said(lines)).toEqual([])
     const known = ends(pro)
     expect([known, heard(lines)]).toEqual([undefined, []])
     pro.pro.heard('Yes.', 300, known)
-    await settled()
-    expect([heard(lines).length, said(lines)]).toEqual([1, [{ said: { id: 7, ok: true } }]])
+    expect(heard(lines)).toEqual([{ id, text: 'Yes.', ms: 300 }])
   })
 
   it('has sure words only where every sound before it was listened to: "yes" may go on "but not Europe"', async () => {
-    const { desk, lines, pro } = paused('Yes.', { isFinal: true })
-    desk.say(clip({ answers: perhaps(lines)[0]!.id }))
-    await settled()
+    const { lines, pro } = paused('Yes.', { isFinal: true })
     pro.control('resume')
     // The next pause, with what they said before it still on its way.
     pro.words = { text: 'Yes.', behindMs: 900, listenedMs: 0, isFinal: true, unsure: [] }
@@ -2247,9 +2254,8 @@ describe('a pause in what they say to Chief', () => {
     const known = ends(pro)
     expect([known, heard(lines)]).toEqual([undefined, []])
     pro.pro.heard('Yes. But not Europe.', 300, known)
-    await settled()
     expect(heard(lines).map(({ text }) => text)).toEqual(['Yes. But not Europe.'])
-    expect(said(lines)).toEqual([{ said: { id: 7, ok: false } }])
+    expect(heard(lines)[0]!.id).not.toBe(perhaps(lines)[0]!.id)
   })
 
   it('is told once every word before it is there, and no sooner', async () => {
@@ -2287,12 +2293,10 @@ describe('a pause in what they say to Chief', () => {
   it('in a note that is taken back, or on a Pro that goes, comes to nothing', async () => {
     for (const over of [(pro: FakePro) => pro.pro.dropped(), (pro: FakePro) => pro.pro.close(), (pro: FakePro) => pro.pro.begun()]) {
       const { desk, lines, pro } = paused()
-      desk.say(clip({ answers: perhaps(lines)[0]!.id }))
-      await settled()
       over(pro)
       await settled()
-      expect(said(lines)).toEqual([{ said: { id: 7, ok: false } }])
-      expect(pro.sentOf('chief.say')).toEqual([])
+      expect(heard(lines)).toEqual([])
+      expect(desk.say(clip({ answers: perhaps(lines)[0]!.id }))).toBe(false)
     }
   })
 })

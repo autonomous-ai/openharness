@@ -102,8 +102,8 @@ export function clock({ machines, agents, messages }: Kept, at = -Infinity): Clo
     agent: (id) => standing().find((a) => a.id === id),
     runs: async () => 0,
     // As Listen's own: with `after` the first ones past that number, else the newest.
-    read: async (id, { before = Infinity, after, limit = 50 } = {}) => {
-      const near = known(id).filter((m) => m.n < before && m.n > (after ?? 0))
+    read: async (id, { before = Infinity, after, limit = 50, by } = {}) => {
+      const near = known(id).filter((m) => m.n < before && m.n > (after ?? 0) && (!by || m.from === by))
       return after === undefined ? near.slice(-limit) : near.slice(0, limit)
     },
     search: async (words, options) => searchIn(standing().flatMap((agent) => known(agent.id).map((message) => ({ agent, message }))), words, options),

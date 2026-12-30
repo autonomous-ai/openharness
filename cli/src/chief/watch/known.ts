@@ -57,7 +57,8 @@ export function known(lines: readonly Decision[]): Known {
     return [{ stands, asked: history[at - 1], first: history[at]! }]
   })
   const imported = answered.filter(({ stands }) => stands.imported && optionOf(stands, stands.call) !== undefined).map(({ stands }) => stands)
-  const own = answered.filter(({ stands }) => !stands.imported)
+  // An idea of Chief's own is always what it would do: that says nothing of how well it knows them.
+  const own = answered.filter(({ stands }) => !stands.imported && stands.kind !== 'idea')
 
   const isAgain = (asked: Decision, first: Decision): boolean => sameTime(written(first), asked.t)
     || own.some((one) => one.stands.id !== asked.id && one.first.question === asked.question && one.first.options.join('\n') === asked.options.join('\n') && sameTime(written(one.first), asked.t))

@@ -7,7 +7,7 @@
  */
 import { ANYBODYS, STANDBY } from '../standby.js'
 import type { ChiefAgent, Decision } from '../types.js'
-import { asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isForChief, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
+import { asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
 import { EXACT, mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
 import { OF_ITSELF_SAID } from './opening.js'
@@ -26,7 +26,8 @@ export interface Stood {
   /** An agent works on something that they speak of (brief.ts `near`). */
   isNear?: boolean
 }
-export interface Whom { to: 'chief' | 'room' | 'unsure'; why: string; /** It speaks of something of theirs. */ isTheirs?: boolean; /** It reads as an answer to Chief and says more, or sounds like a name: a colleague may say the same. */ isLoose?: true }
+export interface Whom { to: 'chief' | 'room' | 'unsure'; why: string; /** Lunch, the door, the weather: something in it is the room's, whatever else is in it. */ isOfRoom?: true; /** It speaks of something of theirs. */ isTheirs?: boolean; /** It reads as an answer to Chief and says more, or sounds like a name: a colleague may say the same. Of the room's: nothing
+ *  but its first word says so, which may be no name. */ isLoose?: true }
 
 const has = (words: string): RegExp => new RegExp(`(?:^| )(?:${words})(?= |$)`, 'u')
 const whole = (words: string): RegExp => new RegExp(`^(?:${words})$`, 'u')
@@ -72,12 +73,16 @@ const NTH = has('(?:the )?(?:first|second|third|last|other|former|latter|left|ri
 /** So few words, twice at most, are an answer; more tell something. */
 const SHORT = 4
 
-/** Somebody is spoken to by a name that is no agent's: "Peter, did you …", "happy birthday Anna", "anh Tuấn ơi". */
-function namesSomebody(heard: string, agents: ChiefAgent[]): boolean {
-  const said = heard.normalize('NFC').trim(), found = /^(?:(?:hey|hi|yo|ok|okay|oh|no|yes|yeah|thanks|sorry|hello),? )?(\p{Lu}\p{Ll}+),/iu.exec(said)?.[1] ?? /(?:^|\s)(?:anh|chị|em|cô|chú|bác|ông|bà|bạn) (\p{Lu}\p{Ll}+)(?= ơi| à|,|$)/u.exec(said)?.[1]
-  return found !== undefined && /^\p{Lu}/u.test(found) && !NO_PERSON.has(found.toLowerCase()) && !isHum(found) && !isNoise(found) && !mentioned(agents, `tell ${found}`).some(({ score }) => score >= SURE)
+/** Somebody is spoken to by a name that is no agent's: "anh Tuấn ơi", "chị Lan, …". A first word before a comma only may be a name: "Peter, did you …"
+ *  is one, "Đúng, mở đi." and "Obviously, …" are not, and no list has them all. */
+function namesSomebody(heard: string, agents: ChiefAgent[]): 'surely' | 'perhaps' | undefined {
+  const said = heard.normalize('NFC').trim(), first = /^(?:(?:hey|hi|yo|ok|okay|oh|no|yes|yeah|thanks|sorry|hello),? )?(\p{Lu}\p{Ll}+),/iu.exec(said)?.[1]
+  const found = first ?? /(?:^|\s)(?:anh|chị|em|cô|chú|bác|ông|bà|bạn) (\p{Lu}\p{Ll}+)(?= ơi| à|,|$)/u.exec(said)?.[1]
+  if (found === undefined || !/^\p{Lu}/u.test(found) || NO_PERSON.has(found.toLowerCase()) || [isBare, isYesOrNo, isGlad, isHum, isNoise].some((says) => says(found))) return undefined
+  if (mentioned(agents, `tell ${found}`).some(({ score }) => score >= SURE)) return undefined
+  return first ? 'perhaps' : 'surely'
 }
-const NO_PERSON = new Set('chief personally both whatever ugh yes no ok okay well so and now right sure thanks sorry please actually maybe hello hi hey great good fine today tomorrow first second third also then oh wait listen look honestly basically alright cool perfect nope yeah later again next stop anyway but because if when monday tuesday wednesday thursday friday saturday sunday'.split(' '))
+const NO_PERSON = new Set('personally both whatever ugh sorry actually hello today tomorrow wait listen look honestly basically later again next stop anyway because monday tuesday wednesday thursday friday saturday sunday'.split(' '))
 
 /** Whom [heard] is for, and by what. */
 export function forWhom(heard: string, { agents, waits, asked, before = '', isNear = false }: Stood): Whom {
@@ -111,8 +116,9 @@ export function forWhom(heard: string, { agents, waits, asked, before = '', isNe
     || WORK.test(said) || LOUD.test(said) || TO_DO.test(said) || isForChief(heard) || [asksPicture, asksStatus, asksView, wantsMore, asksBackground, asksDecided, saysBye, hadEnough, saysThanks].some((asks) => asks(heard)) || shortOf(heard) !== undefined || (asksBeside(heard) && !isToSomebody)
   const isAnswer = (words: string): boolean => words !== heard && !isQuestion(words) && (doubts(words) || leavesIt(words) || understood({ options: [], ...asked, spoken: asked?.spoken ?? before }, words) !== undefined)
   const mayAnswer = before.trim().endsWith('?') && signs.every(({ weight, is }) => weight < 2 || THEIR_DAY.has(is) || (is === BY_NAME && isAnswer(heard.replace(/^[^,]*,\s*/u, ''))))
-  if (against >= 2 && !isOurs && !mayAnswer) return { to: 'room', why: `it ${signs.map(({ is }) => is).join(' and ')}, and names nothing of theirs` }
-  return { to: 'unsure', isTheirs: isOurs, why: against && isOurs ? `it ${signs[0].is}, and may be about something of theirs` : isOurs ? 'it may be about something of theirs' : 'nothing in it tells' }
+  const isNameOnly = isToSomebody === 'perhaps' && signs.length === 1, ofRoom = against >= 2 && !isNameOnly && { isOfRoom: true as const }
+  if (against >= 2 && !isOurs && !mayAnswer) return { to: 'room', why: `it ${signs.map(({ is }) => is).join(' and ')}, and names nothing of theirs`, ...ofRoom, ...(isNameOnly && { isLoose: true }) }
+  return { to: 'unsure', isTheirs: isOurs, ...ofRoom, why: against && isOurs ? `it ${signs[0].is}, and may be about something of theirs` : isOurs ? 'it may be about something of theirs' : 'nothing in it tells' }
 }
 
 /** What a Chief says word for word (standby.ts), and of itself (opening.ts) a sentence at a time, as one of them may be misheard. And when that tells

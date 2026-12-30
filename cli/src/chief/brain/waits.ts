@@ -5,7 +5,7 @@
  */
 import { errorKind } from '../../lib/log.js'
 import type { ChiefAgent, ChiefMessage, Decision, Log, Reader, Trace } from '../types.js'
-import { isOpen } from './check.js'
+import { isIdea, isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import { flat } from './describe.js'
 import { isBare, isYesOrNo, optionOf } from './heard.js'
@@ -44,7 +44,7 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
   signal: AbortSignal
 }): Waits {
   /** By decision and agent: what was said since is weighed, or will be, and when it last was. */
-  const weighed = new Map<string, { timer?: NodeJS.Timeout; running?: Promise<void>; again?: boolean; last: number }>()
+  const weighed = new Map<string, { timer?: NodeJS.Timeout; running?: Promise<void>; /** That one is asked beside a talk. */ isFresh?: boolean; again?: boolean; last: number }>()
 
   /** More was said to an agent whose question waits, or by it. [isSoon]: someone wrote to it, or it stopped. */
   const weigh = (id: string, agent: string, isSoon: boolean) => {
@@ -64,12 +64,13 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
     w.again = false
     w.last = now()
     let isAsked = true
-    w.running = stillWaits(id, agent, isFresh).then((is) => { isAsked = is }).catch((error: unknown) => {
+    const running = stillWaits(id, agent, isFresh).then((is) => { isAsked = is }).catch((error: unknown) => {
       if (!signal.aborted) log(`[chief] think: whether one still waits could not be asked (${errorKind(error)})`)
       isAsked = false
     })
-    await w.running
-    w.running = undefined
+    Object.assign(w, { running, isFresh })
+    await running
+    if (w.running === running) w.running = undefined
     if (signal.aborted) return
     const d = decisions.get(id)
     if (!d || !isOpen(d)) weighed.delete(key)
@@ -166,10 +167,16 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
     async stillWaits(id, ms) {
       const d = decisions.get(id)
       if (!d || !isOpen(d)) return false
+      // Nobody waits for an idea of Chief's own: what was written to its agent, or by it, answers nothing.
+      if (isIdea(d)) return true
       const sides = [d.agent, ...(d.also ?? []).map((a) => a.agent)]
       let timer: NodeJS.Timeout | undefined
       const late = new Promise<void>((done) => { timer = setTimeout(done, ms) })
-      await Promise.race([late, Promise.all(sides.map((agent) => weighed.get(`${id} ${agent}`)?.running ?? run(`${id} ${agent}`, id, agent, true)))])
+      // One that began by itself waits for the end of the talk, and this is in the middle of it.
+      await Promise.race([late, Promise.all(sides.map((agent) => {
+        const key = `${id} ${agent}`, w = weighed.get(key)
+        return w?.running && w.isFresh ? w.running : run(key, id, agent, true)
+      }))])
       clearTimeout(timer)
       return isOpen(decisions.get(id) ?? d)
     },

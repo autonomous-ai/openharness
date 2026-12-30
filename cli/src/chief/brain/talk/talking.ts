@@ -25,6 +25,7 @@ import type { Lost } from './lost.js'
 import type { Self } from './self.js'
 import type { Heard, Reading } from '../reads.js'
 import type { Stated } from '../borne.js'
+import type { Ideas } from '../initiative.js'
 import type { Overheard } from '../toWhom.js'
 
 /** The clock of a turn, in ms from the end of their words. What measures whether an answer is right gives it more (talkScore.ts). */
@@ -113,6 +114,8 @@ export interface Answering extends Turn {
   /** They read as meant for Chief, though a colleague may say the same: "that's Tom's call" to what it asked, or "anything new?" in another
    *  language than the talk's. */
   isLikely?: boolean
+  /** Lunch, the door, the weather: something in them is the room's, whatever else is in them. */
+  isOfRoom?: true
   /** They are, and what makes that sure is that nobody else was heard here lately. */
   isHome?: true
   /** How loud their voice was, in dB of full scale. */
@@ -183,6 +186,10 @@ export interface TalkOptions {
   whom?: (asked: Overheard, signal: AbortSignal) => Promise<number | undefined>
   /** Those of its sentences that are so by what it was told (borne.ts). Left out, none is taken for so. */
   bears?: (asked: Stated, signal: AbortSignal) => Promise<string[]>
+  /** What thinks up ideas of Chief's own (ideas.ts): asked for one, where none is open. Left out, there is none. */
+  ideas?: Ideas
+  /** The model that answers them is not on our own servers (model.ts): they are told so when they ask where their words go. */
+  isElsewhere?: boolean
   /** They touched: it is tried now. */
   tryNow?: () => void
   log: Log
@@ -208,7 +215,7 @@ export interface Given extends Required<Omit<TalkOptions, 'trace'>> {
 /** What changes as a talk goes on. */
 export interface State {
   /** The talk that is on, a block of all that happens in it for whoever watches. */
-  talking?: { step: string; at: number; isLater?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They shut the microphone with a tap: it opens again only for what Chief asks. */ isShut?: true }
+  talking?: { step: string; at: number; isLater?: true; /** An idea of Chief's own came in it: one in a talk. */ hadIdea?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They shut the microphone with a tap: it opens again only for what Chief asks. */ isShut?: true }
   /** What thinks gives way while they talk, a minute past the last word at most: a talk whose end was never told holds nothing. */
   holding?: { release: () => void; idle: NodeJS.Timeout }
   endedAt: number
@@ -309,7 +316,7 @@ export interface Turns {
    *  what waits. */
   /** What the model says of whom [turn]'s words were for: how sure it is that they were for Chief. Undefined: nobody could be asked. */
   oddsOf(turn: Answering): Promise<number | undefined>
-  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'isHome' | 'forRoom' | 'isDoubt' | 'isCall' | 'isChiefs' | 'mayBeCall'>
+  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'isOfRoom' | 'isHome' | 'forRoom' | 'isDoubt' | 'isCall' | 'isChiefs' | 'mayBeCall'>
   /** Their order that Chief asked back about, when these words answer that. */
   unfinished(): string | undefined
   /** What answers [heard] from now on. [whole]: what they said, where something only led up to that (lead.ts). */

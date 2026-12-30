@@ -14,9 +14,9 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string, agents: ChiefAgent[], behind: Behind, voices: number, asked: string[]
 const DONE: Behind = { agents: 0, starting: false }, pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
-const start = async (): Promise<void> => {
+const start = async (more: Partial<Parameters<typeof openTalk>[0]> = {}): Promise<void> => {
   const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); return { text: '<say>[calm] It is fine.</say>', tokens: 1 } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, behind: () => behind })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, behind: () => behind, ...more })
   decisions.follow(() => talk.changed())
   talk.meets()
   talk.line({ pro: true, quiet: false })
@@ -572,6 +572,14 @@ describe('who hears them, and what is kept', () => {
   ])('and so is a word that the question has itself: "%s" "%s"', async (question, words) => {
     await puts(question, ['Yes', 'No'])
     expect(await say(words)).not.toBe(KEPT)
+  })
+  it('and names whose model it is that answers, where that is not on our own servers', async () => {
+    const OUT = "What we say is written down on your own computers, and I keep no sound. Your voice becomes text on our servers, and DeepSeek's model reads that text to answer you."
+    await talk.close()
+    await start({ isElsewhere: true })
+    talk.line({ touch: 'talk' }); await pass(50)
+    expect(await say('Where does this go?')).toBe(OUT)
+    expect(await say('Who can hear me?')).toBe(NEAR)
   })
   it('nor is it of the talk after an answer about an agent', async () => {
     talk.line({ touch: 'talk' })

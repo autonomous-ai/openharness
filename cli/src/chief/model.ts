@@ -27,6 +27,12 @@ export const KEY_COMMAND = '__chief-key'
 
 /** The relay's names for what the backend names behind the sign-in (backend/src/lib/chiefRelay.ts). */
 const MODEL = 'qwen/qwen4-35b-a3b'
+/**
+ * Two of Chief's minds run on DeepSeek's models, where the relay has them (2026-12-30). The talk: of 20 questions about a real morning it answered
+ * more right than ours, and in 1.6 s instead of 3.1; of 82 made-up talks 81 were right, and 78. And the ideas: of 16 that ours thought of on a real
+ * morning not one was worth a minute. What reads along all day stays on ours, which is there for that and costs nothing.
+ */
+const DEEPSEEK = '/deepseek/anthropic', MINDS = { talk: 'deepseek-flash', ideas: 'deepseek-v4-pro' }
 const VOICE = { path: '/elevenlabs/text-to-speech/g7LVvkPWALzPxOQbF6OE/stream?output_format=pcm_16000', model: 'eleven_v4_turbo', settings: { speed: 1.04 } }
 /** The voice's maker keeps neither the words nor the sound, as behind the sign-in. No setting of the voice: what is kept of it here stays its own. */
 const KEEPS_NOTHING = '&enable_logging=false'
@@ -61,7 +67,7 @@ export async function modelAccess(log: Log): Promise<ModelAccess | null> {
       let held = file.key
       // Refused, it is looked for again: its tester may have put another in the file.
       const key = async (refused?: string) => { if (refused === held) held = keyFile()?.key ?? held; return held }
-      return { baseUrl: `${file.url}/qwen`, model: MODEL, keyHelper: keyHelper(), key, own: () => ownModel(log) }
+      return { baseUrl: `${file.url}/qwen`, model: MODEL, keyHelper: keyHelper(), key, minds: { talk: { baseUrl: `${file.url}${DEEPSEEK}`, model: MINDS.talk }, ideas: { baseUrl: `${file.url}${DEEPSEEK}`, model: MINDS.ideas } }, own: () => ownModel(log) }
     }
     const accessToken = ownSignIn()
     const first = await chiefToken(accessToken)

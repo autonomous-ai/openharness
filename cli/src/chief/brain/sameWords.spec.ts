@@ -76,6 +76,21 @@ describe('to a question that waits', () => {
     await say('in five minutes')
     expect(Math.round((Date.parse(decisions.get(d.id)!.until!) - Date.now()) / 60_000)).toBe(5)
   })
+  // "Yes, in five minutes." got "I'm here when you're ready.", and nobody heard the yes (chief-check, 2026-12-30).
+  it.each(['yes, in five minutes', 'yeah, in ten minutes', 'sure, in an hour', 'yes, but in half an hour', 'yes, tonight', 'yeah, tomorrow at nine', 'yes, on Friday'])('"%s" is a yes, and when: it goes with all they said', async (words) => {
+    expect(await say(words)).toMatch(/^Sent/)
+    expect(sends()).toEqual([words])
+  })
+  it.each(['in five minutes, please', 'yes, in a minute', 'yes, one moment', 'yes, five minutes', 'okay, in five minutes', 'yes, later', 'yes, later today', 'yes, another day', 'ừ, lát nữa', 'ừ, chờ năm phút'])('"%s" wants that time first, and tells its agent nothing', async (words) => {
+    await say(words)
+    expect(sends()).toEqual([])
+    expect(decisions.get(d.id)).toMatchObject({ how: 'later' })
+  })
+  it.each(['ừ, để mai', 'yes, tonight we are open', 'yes, tomorrow is Friday', 'yes, in five minutes?', 'yes, see you tomorrow'])('"%s" is no yes with a time', async (words) => { await say(words); expect(sends()).toEqual([]) })
+  it.each(['khỏi cần đâu', 'thôi khỏi đâu', 'không cần đâu'])('"%s" lets go of it, and asks nothing', async (words) => {
+    await say(words)
+    expect(sends()).toEqual([expect.stringMatching(/not needed/)])
+  })
 })
 
 describe('to "Shall I tell Van: …?"', () => {

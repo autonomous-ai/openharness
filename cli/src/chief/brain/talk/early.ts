@@ -7,6 +7,8 @@
 import { errorKind } from '../../../lib/log.js'
 import type { Decision } from '../../types.js'
 import { asksDecided, asksElse, asksOptions, asksSent, asksView, asksWhy, hadEnough, isQuestion, plain, saysBye, saysThanks, shortOf, stopsShort, wantsAnswer } from '../heard.js'
+import { isIdea } from '../check.js'
+import { asksForIdea, asksWhose, wantsIdea } from '../initiative.js'
 import { asSaid } from '../lead.js'
 import { asksLimits } from '../limits.js'
 import { mentioned } from '../names.js'
@@ -57,6 +59,9 @@ export function openEarly(talk: Talking): Early {
     if (shortOf(heard) || saysBye(heard) || hadEnough(heard) || saysThanks(heard) || asksDecided(heard) || asksElse(heard) || asksLimits(heard) || order(heard, names) || asksDone(heard, names, [])) return false
     if (asksSent(heard, named.map((one) => one.heard)) || loudness(heard, asked, named.length > 0) || pick(heard, talk.waits(), { asked, queue: talk.queue }, talk.now())) return false
     if (isGreeting(heard) || asksOfItself(heard) || asksWhatsNew(heard, asked !== undefined, talk.past.at(-1)?.said ?? '')) return false
+    // What has its answer from code alone, whatever stands before the model.
+    const [came] = talk.recent()?.opens?.length === 1 ? talk.openOf(talk.recent()!.opens!).filter(isIdea) : []
+    if (asksForIdea(heard) || (came && wantsIdea(heard, came.topic)) || (asked && isIdea(asked) && asksWhose(heard))) return false
     if (asked && (asksWhy(heard) || asksOptions(heard) || asksView(heard) || passedOn(plain(heard)) !== undefined || talk.thenElse(heard, asked))) return false
     return talk.whoWaits(heard) === undefined && talk.pageSays(heard, asked) === undefined
   }

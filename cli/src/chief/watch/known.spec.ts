@@ -112,6 +112,13 @@ describe('how well Chief knows them', () => {
     expect(knows()).toMatchObject({ calls: 1, same: 1, own: 2 })
   })
 
+  it("counts no answer to an idea of Chief's own: it always would do that", () => {
+    says(opens(), 0)
+    says(opens({ kind: 'idea', order: 'Make it faster.', yes: 0, no: 1 }), 0)
+    decisions.called(opens({ kind: 'idea', order: 'Make it red.', yes: 0, no: 1 }).id, { call: 1, words: 'no' })
+    expect(knows()).toMatchObject({ calls: 1, same: 1, own: 0 })
+  })
+
   it('counts one answer once, however many agents it goes to and however often it is sent', () => {
     // It never reached its agent, and goes again an hour later.
     const lost = opens()

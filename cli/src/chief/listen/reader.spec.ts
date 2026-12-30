@@ -1096,13 +1096,23 @@ describe('whether the person is there', () => {
     await until(() => expect(presences).toMatchObject([{ there: true, wentAt: lastWord }]))
   })
 
-  it.each([{ touch: 'talk' }, { heard: { id: 'v', text: 'hi' } }, { speaking: true }, { seen: true }] as ChiefLine[])('is by %j', async (line) => {
+  it.each([{ touch: 'talk' }, { heard: { id: 'v', text: 'hi' } }, { perhaps: { id: 'v', text: 'hi' } }, { seen: true }] as ChiefLine[])('is by %j', async (line) => {
     await open()
     reader!.line({ pro: true, quiet: false })
     reader!.line({ speaking: false })
     expect(reader!.presence().there).toBe(false)
     reader!.line(line)
     expect(reader!.presence().there).toBe(true)
+  })
+
+  // After whatever Chief says the microphone opens by itself. That was something they had done: he began in a room with nobody in it, said "There you
+  // are." a minute after nobody had answered, and was near somebody for another hour (chiefReaches.e2e.ts, 2026-12-30).
+  it('is not by the microphone that opens after Chief has spoken, nor by a noise of which no word was made out', async () => {
+    await open()
+    reader!.line({ pro: true, quiet: false })
+    reader!.line({ speaking: true })
+    reader!.line({ heard: { id: 'v', text: '' } })
+    expect(reader!.presence().there).toBe(false)
   })
 })
 

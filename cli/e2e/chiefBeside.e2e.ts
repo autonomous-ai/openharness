@@ -91,6 +91,8 @@ describe.skipIf(!REAL_CLAUDE)('Two Chiefs in one office', () => {
       /** They answer their Chief, and once more where it asks them again: it may have heard the other desk's question since its own. */
       const answers = async (side: Side, words: string): Promise<void> => {
         for (let asked = ''; ;) {
+          // A touch while the light thinks about what the other desk said shuts the microphone, and one while Chief speaks cuts it off.
+          await until(`${side.name}'s Chief to be done`, () => (side.world.pro.thinking === null && !side.world.pro.speaking) || null, 20_000, 10)
           const since = side.world.pro.heard.length
           if (!side.world.pro.isListening) side.world.pro.touch()
           await listens(side)

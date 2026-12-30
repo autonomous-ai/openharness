@@ -51,7 +51,7 @@ class NothingLeaks(unittest.TestCase):
             "call": 0, "words": "canary words", "reason": "canary reason", "how": "typed", "called": "2026-12-19T01:00:00Z",
             "sent": [{"agent": "canary", "ok": False, "reason": "canary"}], "outcome": "canary outcome", "pick": 1,
             "why": "canary why", "by": "canary", "agent": "canary", "machine": "canary", "message": 7,
-            "also": [{"agent": "canary", "message": 1}], "screen": "canary", "until": "2026-12-19T01:00:00Z", "imported": True, "on": "canary", "n": 7,
+            "also": [{"agent": "canary", "message": 1}], "screen": "canary", "until": "2026-12-19T01:00:00Z", "imported": True, "order": "canary", "on": "canary", "n": 7,
             "w": "2026-12-19T01:00:00Z", "saw": {"at": "canary", "text": "canary"}, "still": "canary", "yes": 1, "no": 0, "beside": 16,
             "topic": "canary topic", "tone": "concerned", "because": "canary because", "about": "canary about", "brought": "canary", "sure": 0.9, "recalled": 1, "due": "2026-12-19T02:00:00Z", "a field of tomorrow": "canary",
         }
@@ -126,6 +126,11 @@ class WhatIsRead(unittest.TestCase):
         ])
         self.assertEqual({question.id for question in questions}, {"said", "typed"})
         self.assertEqual(aside, {"later": 2, "moved on": 1, "none of the options": 1, "not a decision": 3, "waiting": 1})
+
+    def test_an_idea_of_chiefs_own_is_no_call_of_theirs(self):
+        questions, aside = reading([answered("d1"), answered("d2", kind="idea", order="Make it faster.", options=["Yes, do it", "No, leave it"], call=0)])
+        self.assertEqual([question.id for question in questions], ["d1"])
+        self.assertEqual(aside["an idea of Chief's"], 1)
 
     def test_the_last_line_of_an_id_is_how_it_stands(self):
         questions, _ = reading([answered(call=0), answered(call=1)])

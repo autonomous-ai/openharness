@@ -134,6 +134,7 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
       async about(text, signal) { told.push(text); return { text: await uncut(about(text, told.length), signal), ms: 1 } },
       async unlike(text, signal) { compared.push(text); return { text: await uncut(unlike(text), signal), ms: 1 } },
       passing: async () => ({ text: '', ms: 1 }), borne: async () => 6, nears: async () => ({ text: '', ms: 1 }), ends: async () => ({ text: '', ms: 1 }),
+      idea: async () => ({ text: '', ms: 1 }),
     },
     trace, ...more,
   })
@@ -177,6 +178,19 @@ describe('a look', () => {
       const code = steps.find((one) => one.kind === 'look')!.code!
       if (!count) expect(code).toContain(`Look 2 says it did what they forbade, but they never said "${quote}", so it does not count.`)
       expect(code.at(-1)).toMatch(count ? /^2 of 2/ : /^None/)
+      await think!.close()
+    }
+  })
+
+  it('counts "it goes in circles" only with words of the agent that say it failed again', async () => {
+    // It looks whether it is noon: the same call, and nothing fails. Two looks of three would have stopped it.
+    const said: Said[] = [[-9, 'person', 'Count until noon'], [-8, 'agent', 'The import timed out at batch 40 once more.'], [0, 'agent', 'Nothing for me yet. Waiting for noon.']]
+    for (const [quote, count] of [['The import timed out at batch 40 once more', 1], ['Count until noon', 0], ['it runs the same check again and again', 0], ['', 0]] as const) {
+      const { turn, made, steps } = open(kept({ shop: said }), { looks: () => [{ ...yes, need: 'circles', fails: quote }, { ...yes, need: 'circles', fails: quote }, no] })
+      await turn(0)
+      expect([quote, made.length]).toEqual([quote, count])
+      const code = steps.find((one) => one.kind === 'look')!.code!
+      if (!count) expect(code).toContain(`Look 2 says it goes in circles, but its own words do not say that anything failed again${quote && `: "${quote}"`}, so it does not count.`)
       await think!.close()
     }
   })
@@ -240,7 +254,7 @@ describe('a look', () => {
     const at: number[] = []
     for (let minute = 0; minute < 31; minute++) if ((await turn(minute))?.looks.length) at.push(minute)
     expect(at).toEqual([CIRCLE - 1, 2 * CIRCLE - 1, 20 + CIRCLE])
-    expect(looked[0]).toMatch(/still at work[^]*It made the same call 8 times of late: Bash: npm run import/)
+    expect(looked[0]).toMatch(/still at work[^]*It made the same call 8 times of late, as one that waits does too: Bash: npm run import/)
     expect(made[0]).toMatchObject({ agent: 'loop', message: CIRCLE + 1 })
   })
 
@@ -970,6 +984,23 @@ describe('a question that nobody answered', () => {
     expect(live_.made[0]).toMatchObject({ how: 'typed', call: 0 })
   })
 
+  // They answered it at the keyboard while they talked with Chief about another. The look at that waits for the end of the talk, and the one right before
+  // it was said waited for that look: it was asked all the same (chiefReaches.e2e.ts, 2026-12-30).
+  it('is asked about right before it is said also where a look of its own waits for the end of their talk', async () => {
+    const answered = '{"is": "answered", "message": 3, "option": 0}', ends: Array<() => void> = []
+    const it_: ReturnType<typeof open> = open(kept({ lead: [[-9, 'person', 'Go'], [0, 'agent', ask], [3, 'person', 'fine by me'], [4, 'tool', 'Bash: ls']] }), {
+      looks, still: () => it_.beside.at(-1) ? answered : new Promise((done) => { ends.push(() => done(answered)) }),
+    })
+    await it_.turn(1)
+    const own = it_.turn(4)
+    await vi.waitFor(() => expect(ends).toHaveLength(1))
+    expect(await think!.stillWaits('d1', 1_000)).toBe(false)
+    expect(it_.made[0]).toMatchObject({ how: 'typed', call: 0 })
+    ends[0]!()
+    await own
+    expect(it_.beside).toEqual([false, true])
+  })
+
   it('counts what is known already when the check is late', async () => {
     const late = open(kept({ lead: [[-9, 'person', 'Go'], [0, 'agent', ask], [3, 'person', 'fine by me'], [4, 'tool', 'Bash: ls']] }), { looks, still: () => new Promise((done) => setTimeout(() => done('{"is": "answered", "message": 3}'), 60)) })
     await late.turn(1)
@@ -994,6 +1025,21 @@ describe('what the session is told', () => {
       old: [[-9, 'agent', 'Done, old.']], fresh: [[0, 'agent', 'Done, fresh.']], broke: [[-20, 'harness', 'It stopped.']], asks: [[-30, 'agent', 'Which one?\n- A\n- B']],
     }, { broke: { state: 'failed' }, asks: { state: 'asking', question: { id: 'q', text: 'Which one?', options: ['A', 'B'] } } }))
     expect(agents((await turn(0))!.batch)).toEqual(['asks', 'broke', 'fresh', 'old'])
+  })
+
+  // The page told how the tests went, and not that what they had asked for the evening before was there (2026-12-30).
+  it('has what the person asked an agent for in the last day beside its news, and only that', async () => {
+    const { turn } = open(kept({
+      shop: [
+        [-25 * 60, 'person', 'Paint the old door red, please.'], [-600, 'person', 'Make the big window blue.'], [-599, 'other', 'Please make the small one green.'], [-500, 'person', 'ok'], [-400, 'person', 'Put a lamp\nover the door.'],
+        [-300, 'person', 'Are the chairs here yet?'], [-200, 'person', 'Then put them outside.'], [0, 'agent', 'They stand outside.'],
+      ],
+      docs: [[-500, 'other', 'Write them all by tonight.'], [0, 'agent', 'Written.']],
+    }))
+    const { batch } = (await turn(0))!
+    expect(batch).toContain('What the person asked it for in the last day:\n| 29 Dec 04:00: Make the big window blue.\n| 29 Dec 07:20: Put a lamp over the door.\nWhat it was asked before:\n')
+    expect(batch).not.toMatch(/old door|: ok$/m)
+    expect(batch.match(/asked it for in the last day/g)).toHaveLength(1)
   })
 
   it('names the page and the rules once, and the rules again when they change', async () => {
@@ -1095,7 +1141,7 @@ describe('for whoever watches', () => {
     think = openThink({
       folder, reader: at.reader, now: at.now, timed: false, log: () => {}, trace: (step) => `s${steps.push(step)}`,
       decisions: { all: () => [], get: () => undefined } as unknown as Decisions, notes: { page: () => '', rules: () => [] } as unknown as Notes,
-      session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { by: '', look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, unlike: async () => ({ text: '', ms: 0 }), check: async () => ({ text: '', ms: 1 }), still: async () => ({ text: '', ms: 1 }), about: async () => ({ text: '', ms: 1 }), say: async () => ({ text: '', ms: 1 }), passing: async () => ({ text: '', ms: 1 }), borne: async () => 6, nears: async () => ({ text: '', ms: 1 }), ends: async () => ({ text: '', ms: 1 }) },
+      session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { by: '', look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, unlike: async () => ({ text: '', ms: 0 }), check: async () => ({ text: '', ms: 1 }), still: async () => ({ text: '', ms: 1 }), about: async () => ({ text: '', ms: 1 }), say: async () => ({ text: '', ms: 1 }), passing: async () => ({ text: '', ms: 1 }), borne: async () => 6, nears: async () => ({ text: '', ms: 1 }), ends: async () => ({ text: '', ms: 1 }), idea: async () => ({ text: '', ms: 1 }) },
     })
     at.go(START)
     await think.turn()

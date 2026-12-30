@@ -28,15 +28,16 @@ export type Block = string | { use: string; input: Record<string, unknown> }
 export type Answer = Block[] | { status: number } | { hang: true } | { raw: string }
 export type Mind = (request: Look) => Answer | undefined | Promise<Answer | undefined>
 
-/** `look`: a call of its own about one agent, with no tools (brain/look.ts). */
-export type Session = 'think' | 'talk' | 'look' | 'none'
+/** `look`: a call of its own about one agent, with no tools (brain/look.ts). `ideas`: the third mind, which may only look things up (brain/ideas.ts). */
+export type Session = 'think' | 'talk' | 'ideas' | 'look' | 'none'
 
 /** One request to the model, read as a test asks about it. */
 export class Look {
   readonly session: Session
-  constructor(readonly request: ModelRequest) {
+  /** [isElsewhere]: asked of DeepSeek, and not of our own model (model.ts). */
+  constructor(readonly request: ModelRequest, readonly isElsewhere = false) {
     const has = (tool: string) => this.tool(tool) !== undefined
-    this.session = has('open_decision') ? 'think' : has('decide') ? 'talk' : request.tools?.length ? 'none' : 'look'
+    this.session = has('open_decision') ? 'think' : has('decide') ? 'talk' : has('search') ? 'ideas' : request.tools?.length ? 'none' : 'look'
   }
   /** Claude Code's name for one of Chief's tools, when it is offered. */
   tool(name: string): string | undefined { return this.request.tools?.map((tool) => tool.name).find((offered) => offered === name || offered.endsWith(`__${name}`)) }
@@ -73,6 +74,10 @@ export class ChiefRelay {
   readonly looks: Look[] = []
   readonly spoken: string[] = []
   mind: Mind = () => undefined
+  /** How DeepSeek fails, where it does: it refuses, never answers, answers and then says nothing, or breaks off in the middle of the first words. */
+  elsewhere?: { status: number } | 'hangs' | 'is silent' | 'breaks'
+  /** So often it was asked, however it took that. */
+  elsewhereAsked = 0
   /** A model, or a server between, that calls its tools also where the request says that it has none to choose (brain/door.ts). */
   isWilful = false
   /** What the second reader takes words for that answer a question (brain/reads.ts): an option by its number from 1, or one of its words. Left
@@ -148,7 +153,24 @@ export class ChiefRelay {
     if (path.endsWith('/chat/completions') && this.proposes && body.includes('The end of what the agent wrote:')) return this.propose(body, res)
     if (path.endsWith('/chat/completions') && this.recalls && body.includes('What they chose before:')) return this.recall(body, res)
     if (!path.endsWith('/messages')) { res.writeHead(404).end('{}'); return }
-    const look = new Look(JSON.parse(body) as ModelRequest)
+    const look = new Look(JSON.parse(body) as ModelRequest, path.startsWith('/deepseek/'))
+    if (look.isElsewhere) {
+      this.elsewhereAsked++
+      if (this.elsewhere === 'hangs') return
+      if (typeof this.elsewhere === 'object') { res.writeHead(this.elsewhere.status, { 'content-type': 'application/json' }).end('{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'); return }
+      if (this.elsewhere) {
+        res.writeHead(200, { 'content-type': 'text/event-stream' }).flushHeaders()
+        if (this.elsewhere === 'breaks') {
+          res.write(`event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { id: `msg_${++this.ids}`, type: 'message', role: 'assistant', model: look.request.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 1 } } })}\n\n`)
+          setTimeout(() => res.destroy(), 200)
+        } else {
+          // As its own service does under load, until its turn comes.
+          const alive = setInterval(() => { res.write(': keep-alive\n\n') }, 1_000)
+          res.once('close', () => clearInterval(alive))
+        }
+        return
+      }
+    }
     this.looks.push(look)
     const answer = await this.mind(look) ?? ['Nothing to do.']
     if (res.destroyed) return

@@ -1,9 +1,11 @@
 /**
  * DECISIONS in its order, for the Pro's list, for "what's waiting?" and for "next" alike: first what is urgent, then what an
  * agent stands still on, then what its agent works on beside; of each the older first. What was asked while no Chief was there comes
- * after the rest of each, the newest of it first: somebody new would begin with what they had let lie since yesterday.
+ * after the rest of each, the newest of it first: somebody new would begin with what they had let lie since yesterday. An idea of
+ * Chief's own comes after all that an agent waits for.
  */
 import type { ChiefAgent, ChiefRow, Decision, Reader } from '../types.js'
+import { isIdea } from './check.js'
 import { topicFor } from './sound.js'
 import { handles } from './names.js'
 import { stamp } from './page.js'
@@ -18,7 +20,7 @@ const standsStill = (d: Decision, agentOf: AgentOf): boolean => [d, ...d.also ??
 
 /** What amber means on the Pro: an agent stands still on it, and its time is within the next 24 hours or was up to an hour ago. */
 export const isUrgent = (d: Decision, agentOf: AgentOf, now: number): boolean => {
-  if (!d.due) return false
+  if (!d.due || isIdea(d)) return false
   const due = Date.parse(d.due)
   return due > now - LATE_MS && due < now + 24 * 60 * 60_000 && standsStill(d, agentOf)
 }
@@ -34,7 +36,7 @@ const MISSED_MS = 30 * 60_000
 /** When it was asked, where that was before Chief was there. */
 const askedBefore = (d: Decision): number | undefined => { const asked = Date.parse(d.saw?.at ?? ''); return Date.parse(d.t) - asked > MISSED_MS ? asked : undefined }
 
-const rank = (d: Decision, agentOf: AgentOf, now: number): number => (isUrgent(d, agentOf, now) ? 0 : standsStill(d, agentOf) ? 1 : 2)
+const rank = (d: Decision, agentOf: AgentOf, now: number): number => (isIdea(d) ? 3 : isUrgent(d, agentOf, now) ? 0 : standsStill(d, agentOf) ? 1 : 2)
 
 export function inOrder(open: Decision[], agentOf: AgentOf, now: number): Decision[] {
   const ranks = new Map(open.map((d) => [d, rank(d, agentOf, now)]))
@@ -50,8 +52,8 @@ export function rowsOf(open: Decision[], reader: Pick<Reader, 'agents' | 'agent'
   const agentOf: AgentOf = (id) => reader.agent(id)
   return open.map((d) => {
     const urgent = isUrgent(d, agentOf, now)
-    const why = urgent ? `its agent stands still, and it has to be settled by ${stamp(d.due!)}` : standsStill(d, agentOf) ? 'its agent stands still on it' : 'its agent works on beside it'
+    const why = isIdea(d) ? "an idea of Chief's own: no agent waits for it" : urgent ? `its agent stands still, and it has to be settled by ${stamp(d.due!)}` : standsStill(d, agentOf) ? 'its agent stands still on it' : 'its agent works on beside it'
     const agent = names.get(d.agent) ?? reader.agent(d.agent)?.name ?? ''
-    return { id: d.id, topic: topicFor(d, agent), agent, since: Math.floor((askedBefore(d) ?? Date.parse(d.t)) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), why: `${why}, open since ${stamp(d.t)}` }
+    return { id: d.id, topic: topicFor(d, agent), agent: isIdea(d) ? 'Chief' : agent, since: Math.floor((askedBefore(d) ?? Date.parse(d.t)) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), why: `${why}, open since ${stamp(d.t)}` }
   })
 }

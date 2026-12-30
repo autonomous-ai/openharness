@@ -28,9 +28,11 @@ const APART_MS = 10 * 60_000
 export const BUSY_MS = 60 * 60_000
 /** Each time twice as long, up to this. */
 const MOST_MS = 24 * 60 * 60_000
-/** The Pro did not take it, for a reason of its own: asked again after this. */
-const AGAIN_MS = 60_000
-/** The computer is unlocked, or the Pro awake, a moment before it is known that they came back, and from what. */
+/** The Pro did not take it, for a reason of its own, as a finger that is on it: asked again after this, then after twice as long each time, up
+ *  to a minute. */
+const SOON_MS = 3_000, AGAIN_MS = 60_000
+/** The computer is unlocked, or the Pro awake, a moment before it is known that they came back, and from what. And who comes back with a touch
+ *  has the finger still on the Pro, which takes nothing then. */
 export const BACK_MS = 2_000
 /** Who did something at one of their computers within this may hear Chief. After ten minutes they were "away", and whoever sat at
  *  their desk with other work was never called (2026-12-29). Said to an empty room it is lost for nothing: it comes again. */
@@ -83,12 +85,16 @@ export interface Opening {
   close(): void
 }
 
-export function openOpening({ waits, isUrgent, isNews = () => false, isFirst = () => false, around, begun, begin, held, now = Date.now }: {
+export function openOpening({ waits, isUrgent, isNews = () => false, isIdea = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, around, begun, begin, held, now = Date.now }: {
   /** What waits for them, the most pressing first. */
   waits: () => Waits[]
   isUrgent: (id: string) => boolean
   /** It is no decision, but what came of an order of theirs. */
   isNews?: (id: string) => boolean
+  /** It is an idea of Chief's own: told once as news are, but where they said when, then. */
+  isIdea?: (id: string) => boolean
+  /** What became of a piece of news, or an idea, that was told already. */
+  toldOf?: (id: string) => Raised | undefined
   /** It is what somebody new hears first of all: others are not waited for. */
   isFirst?: (id: string) => boolean
   around: () => Around
@@ -120,7 +126,8 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isFirst = (
   /** From when on Chief may begin with it. */
   const dueAt = (id: string): number => {
     if (isNews(id)) {
-      const told = begun().raised.get(id)
+      const told = toldOf(id)
+      if (told && isIdea(id) && told.isTheirs) return told.due
       if (told) return returned && told.isMissed && told.times < 2 ? 0 : Infinity
       return returned || isFirst(id) ? 0 : came.get(id)! + GATHER_MS
     }
@@ -169,9 +176,9 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isFirst = (
     isBeginning = false
     if (!told) {
       for (const id of ids) held(id, 'the Pro did not take it')
-      // Somebody new has heard nothing yet, and the voice may not be there in its first seconds.
-      return wait(ids.some(isFirst) ? Math.min(AGAIN_MS, READING_MS * 2 ** refused++) : AGAIN_MS)
+      return wait(Math.min(AGAIN_MS, SOON_MS * 2 ** refused++))
     }
+    refused = 0
     if (told.length === ids.length) returned = undefined
     rest()
   }
@@ -182,7 +189,7 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isFirst = (
     changed() { void attempt() },
     back(finished) {
       returned = { finished }
-      void attempt()
+      wait(BACK_MS)
     },
     poke() { if (returned || waits().length) wait(BACK_MS) },
     close() { isClosed = true; clearTimeout(timer) },
@@ -308,10 +315,10 @@ const ITSELF = OF_ITSELF.map(([what, ways]): [OfItself, RegExp] => [what, itself
 export const asksOfItself = (words: string): OfItself | undefined => { const said = plain(words); return ITSELF.find(([, way]) => way.test(said))?.[0] }
 /** What the newest version brings, for who asks after "The new version is on.": a thing or two that they see or hear. Set anew with each release (chief.md, "A new version"). */
 const WHATS_NEW: Record<Tongue, string> = {
-  en: '[cheerful] One light for both of us now: it swells with whoever talks. And what I suggest goes by what you decided before.',
-  vi: '[cheerful] Giờ hai bên chung một đèn: ai nói thì đèn sáng theo giọng người đó. Còn gợi ý thì dựa vào những gì mình đã quyết trước đây.',
+  en: '[cheerful] I think up ideas of my own now, and bring you the best one. And I answer about twice as fast.',
+  vi: '[cheerful] Giờ Chief biết tự nghĩ ra ý tưởng, cái nào hay nhất thì mang tới. Và trả lời nhanh gấp đôi.',
 }
-const ITS_OWN: Record<OfItself, Record<Tongue, string>> = {
+const ITS_OWN: Record<OfItself | 'out', Record<Tongue, string>> = {
   new: WHATS_NEW,
   there: { en: '[cheerful] Loud and clear.', vi: '[cheerful] Nghe rõ nhé.' },
   test: { en: '[cheerful] Loud and clear.', vi: '[cheerful] Nghe rõ nhé.' },
@@ -324,9 +331,11 @@ const ITS_OWN: Record<OfItself, Record<Tongue, string>> = {
   // that nobody keeps anything (backend/README.md, "Voice"; chief.md, "Behind the sign-in").
   near: { en: '[calm] I do, while the light is bright. My answers are out loud, so whoever is near hears those.', vi: '[calm] Đèn sáng thì Chief nghe. Chief trả lời thành tiếng, nên ai ở gần cũng nghe được.' },
   kept: { en: '[calm] What we say is written down on your own computers. Your voice goes through our servers to become text, and I keep no sound.', vi: '[calm] Lời mình nói được ghi lại trên máy của mình. Giọng đi qua máy chủ để thành chữ, còn tiếng thì Chief không giữ.' },
+  // And where the model that answers is not on our own servers (model.ts).
+  out: { en: "[calm] What we say is written down on your own computers, and I keep no sound. Your voice becomes text on our servers, and DeepSeek's model reads that text to answer you.", vi: '[calm] Lời mình nói được ghi lại trên máy của mình, còn tiếng thì Chief không giữ. Giọng thành chữ trên máy chủ, rồi mô hình của DeepSeek đọc chữ đó để trả lời.' },
   hears: { en: '[calm] Only after a tap, and for twenty seconds after I speak. When the light is dim, I hear nothing.', vi: '[calm] Chỉ sau một cái chạm, và hai mươi giây sau khi Chief nói. Đèn mờ là Chief không nghe gì.' },
 }
-export const ofItselfSaid = (what: OfItself, tongue: Tongue): string => ITS_OWN[what][tongue]
+export const ofItselfSaid = (what: OfItself | 'out', tongue: Tongue): string => ITS_OWN[what][tongue]
 /** All of that, without its feelings. */
 export const OF_ITSELF_SAID: readonly string[] = Object.values(ITS_OWN).flatMap((one) => Object.values(one)).map((one) => one.replace(/\[\w+\] /g, ''))
 const SAYS_ITSELF = new Set(OF_ITSELF_SAID.map(plain))
@@ -365,7 +374,7 @@ const GREETS = 'hi|hello|hey|yo|hiya|hey there|hi there|hello there|good (?:morn
 const YES_THEN = SAYS_YES + '|right|good|m+ ?h+m+|m+|u+h+ ?h+u+h+|dạ|vâng|ừ+m*|ừa|ờ+|được|rồi'
 const GOES_ON = [
   'what(?: is it| s up| s that| is that| s it| s going on| s wrong| now| then| about(?: it)?| happened| have you got| do you (?:need|want|have)| did (?:they|it|he|she) do)?(?: this time)?', 'huh', 'hm+', 'about what', 'which one', 'go(?: on| ahead| for it)?', 'shoot', 'tell me(?: about it| more)?', 'talk(?: to me)?', 'speak(?: up)?', 'say it', 'hit me', 'spill(?: it)?', 'bring it(?: on)?', 'let s (?:hear it|go|do it|have it)', 'come on',
-  '(?:i m |i am |im |yes i m )?(?:(?:right |over |still )?here(?: now)?|back|listening|all ears|ready|free)', 'speaking', '(?:what s |whats |was)?sup|whats up|what are you up to', '(?:i do|i have|i ve got|i got|got)(?: (?:a|one) (?:minute|second|moment|sec|min))?', '(?:a|one) minute', '(?:now(?: s| is)? )?(?:is )?(?:a )?(?:good|fine)(?: time)?', 'now', '(?:make it |be |real |but )?quick(?:ly)?', 'why not', '(?:but |just )?(?:make|keep) it (?:short|quick|brief|fast)', 'i (?:guess|suppose)(?: so)?', '(?:but )?(?:only )?if it(?: s| is) (?:quick|short|brief|important|urgent)', '(?:nói )?(?:nhanh|ngắn|lẹ)(?: (?:thôi|nhé|nha))*', 'can i help(?: you)?', 'how can i help', 'is it (?:bad|urgent|important)', 'again', 'please',
+  '(?:i m |i am |im |yes i m )?(?:(?:right |over |still )?here(?: now)?|back|listening|all ears|ready|free)', 'speaking', '(?:what s |whats |was)?sup|whats up|what are you up to', '(?:i do|i have|i ve got|i got|got)(?: (?:a|one) (?:minute|second|moment|sec|min))?', '(?:a|one) minute', '(?:now(?: s| is)? )?(?:is )?(?:a )?(?:good|fine)(?: time)?', 'now', '(?:make it |be |real |but )?quick(?:ly)?', 'why not', '(?:but |just )?(?:make|keep) it (?:short|quick|brief|fast)', 'i (?:guess|suppose)(?: so)?', '(?:but )?(?:only )?if it(?: s| is) (?:quick|short|brief|important|urgent)', '(?:nói )?(?:nhanh|ngắn|lẹ)(?: (?:thôi|nhé|nha))*', 'can i help(?: you)?', 'how can i help', 'is it (?:bad|urgent|important)', '(?:có )?(?:quan trọng|gấp)(?: lắm)? không', 'again', 'please',
   '(?:có )?(?:gì|cái gì|chuyện gì|việc gì|vụ gì)(?: (?:đó|vậy|thế|đấy|nữa|hả|không|ta))*', 'về (?:cái gì|gì|chuyện gì|vụ gì)(?: (?:đó|vậy|thế))?', 'sao(?: (?:vậy|thế|đó|rồi))?', 'nói(?: (?:đi|nghe|luôn|lẹ|nhanh|coi|xem|thử|nào))*', 'kể(?: (?:đi|nghe|coi|xem))*', '(?:anh |tôi |mình |chị )?(?:đang )?nghe(?: (?:nè|đây|đi|nói))*', '(?:anh |tôi |mình |chị )?(?:đây|rảnh)(?: (?:nè|đây|mà))?', 'có(?: đây)?', 'hả|hở|hử', '(?:anh |tôi |mình |chị )?(?:về rồi|tới rồi|xong rồi)', 'nhé|nha|nè|ạ|vậy|thì|đi|luôn',
 ].join('|')
 const BACK_AGAIN = '(?:i m |i am |im |we re )?(?:back|ready|done|free)(?: (?:now|again|here))*|(?:so )?where were we|(?:we can |let s |you can )?(?:go on|continue|carry on)(?: now)?|(?:anh |chị |tôi |mình )?(?:về rồi|quay lại rồi|xong rồi|rảnh rồi)|tiếp (?:đi|nào|tục)(?: nào)?', IS_BACK = only(BACK_AGAIN, 'ok|okay|so|alright|all right|right|well|yes|yeah|chief|rồi|ok rồi|nhé|nha|nè'), SAYS_BACK = new RegExp(`(?:^| )(?:${BACK_AGAIN})(?= |$)`, 'u')

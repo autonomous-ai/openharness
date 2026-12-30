@@ -127,8 +127,8 @@ export interface PastAnswer {
 export interface Reader {
   agents(): ChiefAgent[]
   agent(id: string): ChiefAgent | undefined
-  /** One agent's messages, oldest first: the newest [limit], or those around a number. */
-  read(id: string, options?: { before?: number; after?: number; limit?: number }): Promise<ChiefMessage[]>
+  /** One agent's messages, oldest first: the newest [limit], or those around a number. [by]: only what that one wrote. */
+  read(id: string, options?: { before?: number; after?: number; limit?: number; by?: ChiefMessage['from'] }): Promise<ChiefMessage[]>
   /** The messages that come closest to the words, the best first (listen/search.ts). [agents]: only in these conversations. [by]: only
    *  what these wrote. [called]: what an answer would call it, which counts for more. `part`: how much of the words it has, 1 for all of them. */
   search(words: string, options?: { agents?: readonly string[]; since?: string; limit?: number; by?: ReadonlyArray<ChiefMessage['from']>; called?: RegExp }): Promise<Array<{ agent: ChiefAgent; message: ChiefMessage; part: number }>>
@@ -254,7 +254,8 @@ export interface Devices {
 }
 
 export const DECISION_KINDS = ['ship', 'design', 'scope', 'order', 'access', 'spend', 'delete', 'fix', 'other'] as const
-export type DecisionKind = (typeof DECISION_KINDS)[number]
+/** `idea`: what Chief thought of itself (`Decision.order`). No look opens one, so it is not among those that a look may choose from. */
+export type DecisionKind = (typeof DECISION_KINDS)[number] | 'idea'
 
 /** How Chief says a decision. The voice plays it, as `[curious] ` before the words, and nobody else is ever given it. */
 export const TONES = ['curious', 'concerned', 'cheerful'] as const
@@ -285,6 +286,9 @@ export interface Decision {
   still?: string
   /** The question on the agent's screen it is about (`ChiefAgent.question.id`): once that is gone, so is this. */
   screen?: string
+  /** An idea of Chief's own, which nobody asked for and nobody waits for (brain/check.ts `isIdea`): what [agent] is asked to do on a yes, as the person
+   *  would write it. */
+  order?: string
   question: string
   options: string[]
   facts: string[]
@@ -317,8 +321,8 @@ export interface Decision {
   sure?: number
   /** What recalling picked, where their own model's pick took its place: which of the two is right more often is told by it (training/score.py). */
   recalled?: number
-  /** Which text of the looks brought it (brain/look.ts): another one reads it anew at a start. 'think' for what Think opened itself, 'again' and
-   *  'circle' for what a second look or one at circles brought, 'them' for what they put off and want asked again: those are not read anew.
+  /** Which text of the looks brought it (brain/look.ts): another one reads it anew at a start, as it does a 'circle', one that went in
+   *  circles. 'think' for what Think opened itself, 'again' for what a second look brought, 'them' for what they put off and want asked again, 'idea' for one of Chief's own: those are not read anew.
    *  'back': read anew it was not theirs, and it was taken back; another look may bring it again. */
   brought?: string
   /** How many of their own past calls were beside the question when [pick] was made (brain/recall.ts). None: the look's pick. */
@@ -360,6 +364,9 @@ export interface ModelAccess {
    * again when there is a newer. Rejects with `NoKey`, whose words are safe to log.
    */
   key(refused?: string): Promise<string>
+  /** Another model for one of Chief's minds, with the same key: where it is, and its name there. It is paid for by the word, and what it is told
+   *  leaves for its maker. A mind that is left out runs on this one. */
+  minds?: Partial<Record<'talk' | 'ideas', Pick<ModelAccess, 'baseUrl' | 'model'>>>
   /** Where the model of the person's own is, asked each time it is needed: it may be there from today on, with no new start of Chief. */
   own?(): OwnAccess | undefined
 }

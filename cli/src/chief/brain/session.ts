@@ -1,5 +1,5 @@
 /**
- * One of Chief's two minds: a long-lived headless Claude Code on Chief's own model, with Chief's own system prompt and
+ * One of Chief's three minds: a headless Claude Code on Chief's own model, or on a smarter one, with Chief's own system prompt and
  * its own tools alone. It reads none of the person's Claude Code: not its settings, sign-in, plugins or history.
  *
  * What was measured on Claude Code 2.1.358, and why each flag is there:
@@ -22,9 +22,12 @@ import { KEY_HELPER_TTL_MS } from '../model.js'
 import type { Log, ModelAccess, Step, Trace } from '../types.js'
 import type { ToolAccess } from './tools.js'
 
+/** Think reads all that the agents write and keeps the notes, Talk speaks with the person, and Ideas thinks up what nobody asked for. */
+export type Mind = 'think' | 'talk' | 'ideas'
+
 export interface SessionOptions {
   /** Whose it is: its own files and its log lines go by it. */
-  name: 'think' | 'talk'
+  name: Mind
   /** Its whole system prompt: Claude Code's own is not sent. */
   system: string
   /** From `ToolServer.access(name)`: the only tools it has. */

@@ -24,6 +24,8 @@ export interface Answer {
   need: Need
   /** The person's words that forbade what it did, when that is the need. */
   forbidden_by: string
+  /** For `circles`: the agent's own words that say it failed again. */
+  fails?: string
   bring: boolean
   why: string
   question: string
@@ -80,7 +82,7 @@ export function readAnswer(text: string): Answer | undefined {
   const need = NEEDS.find((n) => n === words(said.need).toLowerCase()) ?? (said.need === undefined ? 'choice' : 'none')
   const isAnswered = need === 'forbidden' && areSame(words(said.answered), words(said.forbidden_by))
   return {
-    asks: words(said.asks), if_silent: words(said.if_silent), need, forbidden_by: words(said.forbidden_by), bring: said.bring && need !== 'none' && !isAnswered, why: words(said.why), question: words(said.question),
+    asks: words(said.asks), if_silent: words(said.if_silent), need, forbidden_by: words(said.forbidden_by), ...(words(said.fails) && { fails: words(said.fails) }), bring: said.bring && need !== 'none' && !isAnswered, why: words(said.why), question: words(said.question),
     options: list(said.options), pick: Number.isInteger(said.pick) ? said.pick as number : 0, pick_why: words(said.pick_why),
     ...(Number.isInteger(said.yes) && { yes: said.yes as number }), ...(Number.isInteger(said.no) && { no: said.no as number }),
     kind: DECISION_KINDS.find((k) => k === said.kind) ?? 'other', spoken: asSaid(words(said.spoken).replace(/^\[\w+\]\s*/, '')), facts: list(said.facts).slice(0, FACTS),
@@ -141,6 +143,8 @@ const CHECK_THINKING = 1_000
 const ABOUT_THINKING = 1_500
 /** With 1,024 one of four came to nothing. */
 const ENDS_THINKING = 1_500
+/** With 1,024 three of 16 did. */
+const STILL_THINKING = 1_500
 /** Its standing prompt, `prompts/think-check.md`. */
 export const CHECK_PROMPT = 'think-check'
 
@@ -159,6 +163,9 @@ const BORNE_PROMPT = 'think-borne'
 /** Whether a line of the page is over (holds.ts): `prompts/think-nears.md` over what was said after it, `prompts/think-ends.md` over one message. */
 const NEARS_PROMPT = 'think-nears'
 export const ENDS_PROMPT = 'think-ends'
+/** Whether an idea of Chief's own holds (ideas.ts): `prompts/ideas-check.md`. Nobody waits for it. */
+export const IDEA_PROMPT = 'ideas-check'
+const IDEA_THINKING = 4_000, IDEA_WORDS = 2_000, IDEA_MS = 240_000
 
 /** What Think asks the model itself, with no session. */
 export interface Asking {
@@ -185,6 +192,8 @@ export interface Asking {
    *  waits for them. */
   nears(text: string, signal: AbortSignal): Promise<Reasoning>
   ends(text: string, signal: AbortSignal): Promise<Reasoning>
+  /** Whether an idea of Chief's own is so, in nobody's hands, and worth a minute of theirs. */
+  idea(text: string, signal: AbortSignal): Promise<Reasoning>
 }
 
 export const asking = (access: LookAccess): Asking => ({
@@ -192,7 +201,7 @@ export const asking = (access: LookAccess): Asking => ({
   look: (text, options) => lookAt(text, access, options),
   check: (text, signal, onWords) => reason({ system: prompt(CHECK_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   // Nothing waits for it but the light, which stays on until it says otherwise: it may take a look's time.
-  still: (text, signal, onWords, theirs) => reason({ system: prompt(STILL_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, theirs, onWords }),
+  still: (text, signal, onWords, theirs) => reason({ system: prompt(STILL_PROMPT), text, access, thinking: STILL_THINKING, maxTokens: STILL_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, theirs, onWords }),
   say: (text, signal, onWords) => reason({ system: prompt(SAY_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 300, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   about: (text, signal, onWords) => reason({ system: prompt(ABOUT_PROMPT), text, access, thinking: ABOUT_THINKING, maxTokens: ABOUT_THINKING + 400, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   unlike: (text, signal, onWords) => reason({ system: prompt(UNLIKE_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, onWords }),
@@ -203,4 +212,5 @@ export const asking = (access: LookAccess): Asking => ({
   },
   nears: (text, signal) => reason({ system: prompt(NEARS_PROMPT), text, access, thinking: 0, maxTokens: 350, timeoutMs: LOOK_MS, signal, last: true }),
   ends: (text, signal) => reason({ system: prompt(ENDS_PROMPT), text, access, thinking: ENDS_THINKING, maxTokens: ENDS_THINKING + 1_000, timeoutMs: LOOK_MS, signal, last: true }),
+  idea: (text, signal) => reason({ system: prompt(IDEA_PROMPT), text, access, thinking: IDEA_THINKING, maxTokens: IDEA_THINKING + IDEA_WORDS, timeoutMs: IDEA_MS, signal, last: true }),
 })

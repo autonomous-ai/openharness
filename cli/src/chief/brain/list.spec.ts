@@ -49,3 +49,12 @@ it('is a row each, named also when nobody named it, with why it stands there', (
     { id: 'd2', topic: 'the working one\'s question', agent: 'the working one', since: Date.parse(at(11)) / 1_000, why: 'its agent works on beside it, open since 29 Dec 11:00' },
   ])
 })
+
+// Nobody asked for it, and nobody waits.
+it("has an idea of Chief's own after all that an agent waits for, never urgent, and as Chief's", () => {
+  const idea = decision('idea', 'idle', at(8), { kind: 'idea', order: 'Make the reminders faster.', topic: 'Reminders', due: at(15) })
+  expect(inOrder([idea, decision('beside', 'working', at(13)), decision('late', 'idle', at(13, 59))], reader.agent, NOW).map((d) => d.id)).toEqual(['late', 'beside', 'idea'])
+  expect(isUrgent(idea, reader.agent, NOW)).toBe(false)
+  expect(rowsOf([idea], reader, NOW)[0]).toMatchObject({ topic: 'Reminders', agent: 'Chief', why: expect.stringMatching(/idea of Chief's own: no agent waits/) })
+  expect(rowsOf([idea], reader, NOW)[0]).not.toHaveProperty('urgent')
+})

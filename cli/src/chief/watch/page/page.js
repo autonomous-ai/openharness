@@ -327,7 +327,7 @@ function drawNow() {
         : now.chief === 'no-model' ? ['fault', 'Chief has no model', 'It waits for its key or the Harness server, and looks again every minute.']
           : now.chief === 'starting' ? ['off', 'Chief is reading your agents', '']
             : [waits.length ? 'waits' : 'well', doing('heard').length ? 'Listening to you' : doing('said').length ? 'Speaking to you' : doing('talk').length ? 'Thinking of an answer for you'
-              : looks.length ? `Reading ${and(looks.map((step) => nameOf(step.agent)))}` : doing('think').length || doing('check').length ? 'Thinking about what is new' : `Following ${count(now.agents.length, 'agent')} on ${count(here, 'computer')}`]
+              : looks.length ? `Reading ${and(looks.map((step) => nameOf(step.agent)))}` : doing('think').some((step) => step.title.startsWith('Ideas')) ? 'Thinking up something new' : doing('think').length || doing('check').length ? 'Thinking about what is new' : `Following ${count(now.agents.length, 'agent')} on ${count(here, 'computer')}`]
   document.title = waits.length && now.chief === 'ready' ? `(${waits.length}) Chief` : 'Chief'
   top.replaceChildren(h(`.light.${light}`), h('div', h('h1', title),
     h('p', { title: waits.map((one) => one.question).join('\n') }, line !== undefined ? line : waits.length ? [h('span.count', `${count(waits.length, 'decision waits', 'decisions wait')} for you: `), waits.map((one) => one.topic ?? one.question).join(' · ')] : 'Nothing waits for you.'),

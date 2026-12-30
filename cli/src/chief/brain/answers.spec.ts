@@ -87,6 +87,37 @@ it('is asked for an answer with no tool to choose where it had nothing to say to
   expect(await say('could we go to the sea')).toBe('Perhaps on Sunday.')
   expect([plain.length, plain.at(-1), asked.at(-1)!.startsWith('They speak to you')]).toEqual([2, true, true])
 })
+// Who only asks something is answered with no tool to choose, so nothing can have gone out: "Is it raining there?" "Sent." (chief-check, 2026-12-30).
+describe('an answer to a question that claims to have sent or done something', () => {
+  it.each([
+    ['is it raining there', 'Sent.'], ['is it really ready', 'Sent. Site opens it now.'], ['how long does an egg take', 'Done, Site has it. It takes an hour.'], ['how long does an egg take', 'I told Site to look. Ten minutes.'],
+  ])('"%s": nothing of "%s" is said', async (words, claims) => {
+    for (const isAfter of [false, true]) {
+      await puts()
+      if (isAfter) await say('yes')
+      const n = devices.sends.length, told = asked.length
+      mind = async () => `<say>[cheerful] ${claims}</say>`
+      const said = await say(words)
+      expect(said).not.toMatch(/Sent|Done|Site opens|I told|Ten minutes/)
+      expect(devices.sends).toHaveLength(n)
+      // What became of what they have just sent code may know by itself.
+      if (asked.length === told) continue
+      expect(said).toBe('I have no answer to that.')
+      expect(asked.at(-1)).toMatch(/^Nothing was sent or done: they only asked you something/)
+      talk.line({ over: 'silence' })
+    }
+  })
+  it('is asked for once more, and that is said', async () => {
+    await puts()
+    mind = async (text) => (text.startsWith('Nothing was sent or done') ? '<say>[calm] Ten minutes, when it is large.</say>' : '<say>[cheerful] Sent. Site has it.</say>')
+    expect(await say('how long does an egg take')).toBe('Ten minutes, when it is large.')
+  })
+  it('is what they asked for where they ask what became of something that went out', async () => {
+    await puts(); await say('yes')
+    mind = async () => '<say>[calm] I told Site a minute ago, and it is at it.</say>'
+    expect(await say('and how is Site now')).toMatch(/I told Site a minute ago/)
+  })
+})
 it.each(['No.', "Don't.", 'Never mind.'])('"%s" to "Once more?" is no answer to the question before that, and nor is the yes after it', async (no) => {
   mind = async () => '<say></say>'
   await puts()

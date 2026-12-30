@@ -38,20 +38,20 @@ describe('the score of the looks alone', () => {
   it('takes one look, which is three calls, beside a check with four at once, and two with seven', async () => {
     for (const [calls, looks] of [[4, 1], [7, 2], [1, 1]] as const) {
       let now = 0, most = 0
-      const ask = limited({ by: '', look: async () => { most = Math.max(most, ++now); await new Promise((next) => setTimeout(next, 1)); now--; return {} as Looks }, check: async () => ({ text: '', ms: 0 }), still: async () => ({ text: '', ms: 0 }), say: async () => ({ text: '', ms: 0 }), about: async () => ({ text: '', ms: 0 }), unlike: async () => ({ text: '', ms: 0 }), passing: async () => ({ text: '', ms: 0 }), borne: async () => 6, nears: async () => ({ text: '', ms: 0 }), ends: async () => ({ text: '', ms: 0 }) }, calls)
+      const ask = limited({ by: '', look: async () => { most = Math.max(most, ++now); await new Promise((next) => setTimeout(next, 1)); now--; return {} as Looks }, check: async () => ({ text: '', ms: 0 }), still: async () => ({ text: '', ms: 0 }), say: async () => ({ text: '', ms: 0 }), about: async () => ({ text: '', ms: 0 }), unlike: async () => ({ text: '', ms: 0 }), passing: async () => ({ text: '', ms: 0 }), borne: async () => 6, nears: async () => ({ text: '', ms: 0 }), ends: async () => ({ text: '', ms: 0 }), idea: async () => ({ text: '', ms: 0 }) }, calls)
       await Promise.all(Array.from({ length: 5 }, () => ask.look('', {})))
       expect(most).toBe(looks)
     }
   })
 
   it('counts a question that is called over and still waits by itself', async () => {
-    expect(STILL).toHaveLength(14)
+    expect(STILL).toHaveLength(17)
     const printed: string[] = []
     const say = (answers: (text: string) => string) => stillScore(async (text) => answers(text), { runs: 1, atOnce: 4, print: (line) => printed.push(line) })
-    // Eight of the fourteen are open.
-    expect(await say(() => '{"is": "open"}')).toMatch(/^8 of 14 right, 0 questions lost that still wait\. 14 calls, 4 at once, \d+ s\.$/)
+    // Nine of the seventeen are open.
+    expect(await say(() => '{"is": "open"}')).toMatch(/^9 of 17 right, 0 questions lost that still wait\. 17 calls, 4 at once, \d+ s\.$/)
     printed.length = 0
-    expect(await say(() => '{"is": "answered", "message": 11, "option": 0, "why": "they wrote to it"}')).toMatch(/^\d of 14 right, 5 questions lost that still wait/)
+    expect(await say(() => '{"is": "answered", "message": 11, "option": 0, "why": "they wrote to it"}')).toMatch(/^\d of 17 right, 5 questions lost that still wait/)
     expect(printed).toContain('LOST  they ask about something else: answered with option 0, not open. they wrote to it')
     expect(printed).toContain('WRONG said in other words: answered with option 0, not answered with option 1. they wrote to it')
   })

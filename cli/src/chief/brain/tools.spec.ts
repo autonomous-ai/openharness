@@ -15,7 +15,7 @@ let turn: Turn | undefined
 let logged: string[]
 
 type Answer = { status: number; body: any }
-const post = async (session: 'think' | 'talk', method: string, params: unknown = {}, more: { token?: string; id?: number | null } = {}): Promise<Answer> => {
+const post = async (session: 'think' | 'talk' | 'ideas', method: string, params: unknown = {}, more: { token?: string; id?: number | null } = {}): Promise<Answer> => {
   const { url, token } = tools.access(session)
   const response = await fetch(url, {
     method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${more.token ?? token}` },
@@ -24,7 +24,7 @@ const post = async (session: 'think' | 'talk', method: string, params: unknown =
   const text = await response.text()
   return { status: response.status, body: text ? JSON.parse(text) : undefined }
 }
-const use = async (session: 'think' | 'talk', name: string, args: unknown): Promise<{ text: string; refused: boolean }> => {
+const use = async (session: 'think' | 'talk' | 'ideas', name: string, args: unknown): Promise<{ text: string; refused: boolean }> => {
   const { body } = await post(session, 'tools/call', { name, arguments: args })
   return { text: body.result.content[0].text, refused: body.result.isError === true }
 }
@@ -68,6 +68,20 @@ describe('who may use what', () => {
     expect(await use('think', 'tell', { agents: ['Site'], message: 'Stop.', words: 'tell Site to stop' })).toMatchObject({ refused: true })
     expect(await use('talk', 'write_page', { project: 'Site', text: '' })).toMatchObject({ refused: true })
     expect(devices.sends).toEqual([])
+  })
+
+  it('gives the third mind the two that look, once it has thought and so many times a round, and no key that was kept before the mask knew it', async () => {
+    const key = `shop_${'a1b2c3d4'.repeat(4)}`
+    reader.write(site, 'person', `the key of the shop is ${key}`)
+    expect((await post('ideas', 'tools/list')).body.result.tools.map(({ name }: { name: string }) => name)).toEqual(['read_agent', 'search'])
+    const look = () => use('ideas', 'read_agent', { agent: 'Site' })
+    tools.looks(0)
+    expect(await look()).toEqual({ refused: true, text: 'Not yet. Write down your ten ideas first, from the notes alone: nothing is looked up in step one.' })
+    tools.looks(2)
+    const looks = [await look(), await look(), await look()]
+    expect(looks.map(({ refused }) => refused)).toEqual([false, false, true])
+    expect(looks[0].text).toContain('the key of the shop is [secret]')
+    expect(looks[2].text).toBe('That was the last look. Write down what stands by what you have seen.')
   })
 
   it('answers no one without a token, and no other name for this computer', async () => {

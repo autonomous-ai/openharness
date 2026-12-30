@@ -844,13 +844,12 @@ describe('a note to Chief that pauses', () => {
     say({ type: 'partial', text: 'Open it', final: true, start: 0, end: 0.7 })
     const perhaps = await vi.waitFor(() => { const line = lines.find((one) => 'perhaps' in one); expect(line).toBeDefined(); return (line as { perhaps: { id: string; text: string } }).perhaps })
     expect(perhaps.text).toBe('Open it')
-    expect(desk.say({ id: 41, text: 'Open.', answers: perhaps.id })).toBe(true)
-    await settle()
-    expect(port.of('chief.say')).toEqual([])
+    expect(desk.say({ id: 41, text: 'Open.', answers: perhaps.id })).toBe(false)
     port.say({ t: 'voice.end', uploadId: 'u1' })
-    // Its words were sure: Chief hears them now, and the Pro what it made ready, before the transcriber has said its last.
+    // Its words were sure: Chief hears them now, and the Pro his answer, before the transcriber has said its last.
+    await vi.waitFor(() => expect(lines.filter((line) => 'heard' in line)).toEqual([{ heard: { id: perhaps.id, text: 'Open it', ms: 0, loud: expect.any(Number) } }]))
+    expect(desk.say({ id: 42, text: 'Open.', answers: perhaps.id })).toBe(true)
     await vi.waitFor(() => expect(port.of('chief.say')).toHaveLength(1))
-    expect(lines.filter((line) => 'heard' in line)).toEqual([{ heard: { id: perhaps.id, text: 'Open it', ms: 0, loud: expect.any(Number) } }])
     say({ type: 'done', text: 'Open it.' })
     await vi.waitFor(() => expect(port.of('voice.')).toEqual([{ t: 'voice.transcript', agentId: '', text: '', routeId: '', uploadId: 'u1' }]))
     await settle()

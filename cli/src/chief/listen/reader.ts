@@ -195,7 +195,8 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
     followPresence(changed) { watchers.add(changed); return () => { watchers.delete(changed) } },
     line(line) {
       if ('locked' in line) person.locked(line.locked)
-      else if ('seen' in line || 'touch' in line || 'heard' in line || 'perhaps' in line || 'speaking' in line && line.speaking) person.seen()
+      // `speaking` tells of the microphone, which opens by itself after whatever Chief says: no sign of them.
+      else if ('seen' in line || 'touch' in line || 'perhaps' in line || ('heard' in line && line.heard.text)) person.seen()
     },
     async close() {
       if (isClosed) return

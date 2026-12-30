@@ -61,6 +61,8 @@ const KEEP = 80
 const OVER_CHARS = 2_000
 /** At the start, an agent that changed this lately is read. */
 const RECENT_MS = 24 * 60 * MINUTE
+/** Of what they asked an agent for in that time so many are told again with its news. What is said in three words or less asks for nothing by itself. */
+const ASKED_FOR = 12, ASKS_WORDS = 4
 /** One that stopped this long ago, with nobody answering its last words, is looked at a second time. */
 const LYING_MS = 30 * MINUTE
 const LYING_EVERY_MS = 5 * MINUTE
@@ -246,7 +248,7 @@ function isIn(quote: string, text: string): boolean {
 }
 
 /** What brought a decision, where it was no look at its one message (types.ts `brought`). */
-const NO_LOOKS = new Set(['think', 'again', 'circle', 'them'])
+const NO_LOOKS = new Set(['think', 'again', 'them'])
 
 const would = (l: Looked) => l.answers.filter((a) => a.bring)
 /** It is the person's. A second look was silent once, so all of it must be there and agree. */
@@ -461,6 +463,11 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     return [...people, ...(other ? [other] : [])].sort((a, b) => a.n - b.n)
   }
 
+  /** What they asked it for in the last day, before those: what came of that is what they want to hear of first. */
+  const askedFor = async (agent: ChiefAgent, told: ChiefMessage[], first: number): Promise<ChiefMessage[]> => agent.person === 0 ? []
+    : (await reader.read(agent.id, { before: told.find((m) => m.from === 'person')?.n ?? first, limit: ASKED_FOR, by: 'person' }))
+      .filter((m) => now() - Date.parse(m.at) < RECENT_MS && m.text.trim().split(/\s+/).length >= ASKS_WORDS)
+
   const waitsIn = (id: string) => decisions.all().filter((d) => openFor(d, id))
   const rulesText = () => notes.rules().map((r) => `- ${r}`).join('\n')
 
@@ -472,7 +479,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   }
 
   /** All that a look is told, and what in it the person said themselves. */
-  const lookText = async (l: Looked): Promise<{ text: string; theirs: string }> => {
+  const lookText = async (l: Looked): Promise<{ text: string; theirs: string; its: string }> => {
     const { agent } = l
     const messages = await readFor(l)
     const name = nameOf(agent)
@@ -499,7 +506,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const said = read.filter((m) => m.from === 'person').map((m) => m.text)
     l.theirs = [rules, ...said].join('\n')
     l.tongue = theirTongue(said)
-    return { text, theirs: l.theirs }
+    return { text, theirs: l.theirs, its: read.filter((m) => m.from === 'agent').map((m) => m.text).join('\n') }
   }
 
   const startLook = (agent: ChiefAgent, why: Looked['why'], message: number, cause?: string) => {
@@ -533,7 +540,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   }
 
   /** Open, and brought by another text of the looks than this one: it is read anew, as what was mended in the text may be just what brought it.
-   *  Not what no look at its one message sees: what Think opened itself, what two agents wait on, what a second look brought or one at circles,
+   *  Not what no look at its one message sees: what Think opened itself, what two agents wait on, what a second look brought,
    *  where the first had said no as well. Nor what the person put off themselves, or has on the agent's own screen. One from before that was
    *  written down is read anew: where it still waits, a second look brings it again. */
   const isOthers = (d: Decision): boolean => d.how === undefined && d.brought !== ask.by && !NO_LOOKS.has(d.brought ?? '') && !d.also?.length && reader.agent(d.agent)?.state !== 'asking'
@@ -594,7 +601,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     /** How often some gave no answer. */
     let tries = 0
     for (let isStart = true; ; isStart = false) {
-      const { text, theirs: said } = await lookText(l)
+      const { text, theirs: said, its } = await lookText(l)
       if (signal.aborted) return
       const doubts: string[] = []
       /** Nothing that is still to come changes anything: what runs on is stopped. */
@@ -609,9 +616,12 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
         first: isFirst && why !== 'again', last: why === 'again', only: NUMBERS.filter((n) => !l.numbers.includes(n)).slice(0, most), tries, signal: AbortSignal.any([signal, enough.signal]), words: (run) => trace.words?.(l.step!, run),
         onAnswer(answer, number) {
           if (isSettled(l)) return
-          // "It did what they forbade" counts with their own words for it, and with no others.
-          const isMadeUp = answer.bring && answer.need === 'forbidden' && !isIn(answer.forbidden_by, said)
-          if (isMadeUp) doubts.push(`Look ${number} says it did what they forbade, but they never said "${flat(answer.forbidden_by, 200)}", so it does not count.`)
+          // "It did what they forbade" counts with their own words for it, and with no others. And "it goes in circles" with those of the agent:
+          // of 41 looks at one that made the same call over and over two would have stopped it, and both agents only waited (2026-12-30).
+          const wrong = !answer.bring ? undefined : answer.need === 'forbidden' && !isIn(answer.forbidden_by, said) ? `it did what they forbade, but they never said "${flat(answer.forbidden_by, 200)}"`
+            : answer.need === 'circles' && !isIn(answer.fails ?? '', its) ? `it goes in circles, but its own words do not say that anything failed again${answer.fails ? `: "${flat(answer.fails, 200)}"` : ''}` : undefined
+          const isMadeUp = wrong !== undefined
+          if (wrong) doubts.push(`Look ${number} says ${wrong}, so it does not count.`)
           l.answers.push(isMadeUp ? { ...answer, bring: false } : answer)
           l.numbers.push(number)
           mute = undefined
@@ -991,9 +1001,9 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     for (const agent of waiting) {
       const taken_ = looksAt(agent.id)
       const { messages: all, told: before = 0 } = news.get(agent.id)!, messages = all.filter((m) => m.n > before)
-      const told = await toldBefore(agent, messages[0]?.n ?? agent.last + 1)
+      const first = messages[0]?.n ?? agent.last + 1, told = await toldBefore(agent, first)
       const text = [
-        describe(agent, names.get(agent.id) ?? agent.name, { news: messages, told, circle: circleOf(agent.id), waits: waitsIn(agent.id), now: now() }),
+        describe(agent, names.get(agent.id) ?? agent.name, { news: messages, told, asked: await askedFor(agent, told, first), circle: circleOf(agent.id), waits: waitsIn(agent.id), now: now() }),
         ...taken_.flatMap((l) => {
           const [yes] = would(l)
           if (l.note) return [`It has a choice for the person, which was not opened. ${l.note}`]

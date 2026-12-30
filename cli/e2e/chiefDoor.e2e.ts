@@ -1,0 +1,115 @@
+/**
+ * The talk runs on a model that is not ours (model.ts), and somebody waits for each of its answers. Where it refuses, never answers, falls silent or breaks
+ * off, ours answers that very question, soon, and the next ones at once; after a minute the other is asked again. What they stop themselves says nothing of
+ * it. What they decide goes all the same. The way in between is brain/door.ts. The world of chief.e2e.ts, with a clock that is moved on.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
+import { SAYS_SENT, StoryMind } from './harness/chiefMind.js'
+import type { ChiefRelay } from './harness/chiefRelay.js'
+import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
+import { until } from './harness/daemon.js'
+
+const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
+/** It is waited for so long (door.ts LATE_MS), and what else an answer takes comes on top. */
+const LATE_MS = 5_000, ELSE_MS = 4_000
+
+describe.skipIf(!REAL_CLAUDE)('The model of the talk is not ours', () => {
+  let world: ChiefWorld, site: string, asked = 0
+  const story = new StoryMind()
+  beforeAll(async () => {
+    world = await ChiefWorld.start({ clock: true })
+    // Who answered, and what: so that it tells.
+    world.relay.mind = (look) => {
+      const n = look.session === 'talk' && !look.results.length ? [...look.asked.matchAll(/^They said: "How many orders came in on day (\d+)/gm)].at(-1)?.[1] : undefined
+      return n ? [`<say>${look.isElsewhere ? 'Theirs' : 'Ours'} says ${n}.</say>`] : story.mind(look)
+    }
+    site = await world.agent('site')
+    await world.plug()
+    world.pro.setQuiet(true)
+  }, 200_000)
+  // Each begins with the other model there, and none that has just failed.
+  beforeEach(async () => { world.relay.elsewhere = undefined; world.pro.hangUp(); await aMinute() })
+  afterAll(async () => { await world?.close() })
+  /** A minute goes by. A clock that moves on so far is one of a computer that slept: it opens its cable anew, and what is said meanwhile it never hears. */
+  const aMinute = async (): Promise<void> => { world.later(61_000); await sleep(4_000); await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 30_000, 50) }
+  const failure = () => onTestFailed(() => { console.log(`---- heard\n${world.pro.heard.slice(-6).map(({ text }) => text).join('\n')}\n---- why\n${world.why(8)}\n---- log\n${world.log.split('\n').filter((line) => /door|talk:|cable: chief/.test(line)).slice(-16).join('\n')}`) })
+  /** They ask, and what they hear to it, and after how long. */
+  const ask = async (): Promise<{ heard: string; ms: number; n: number }> => {
+    const { pro } = world, n = ++asked
+    if (!pro.isListening) pro.touch()
+    await until('it to listen', () => pro.isListening || null, 10_000, 20)
+    const since = pro.heard.length, from = Date.now()
+    world.tell(`How many orders came in on day ${n}?`)
+    await until('an answer', () => pro.heard.length > since || null, 60_000, 10).catch(() => {})
+    const ms = Date.now() - from
+    await sleep(900)
+    return { heard: pro.heard.slice(since).map(({ text }) => text).join(' | '), ms, n }
+  }
+
+  it('is asked first, and answers', async () => {
+    failure()
+    const { heard, ms, n } = await ask()
+    expect(heard).toBe(`Theirs says ${n}.`)
+    expect(ms).toBeLessThan(ELSE_MS)
+  }, 60_000)
+
+  const WAYS: Array<[string, NonNullable<ChiefRelay['elsewhere']>, number]> = [['refuses', { status: 529 }, 0], ['refuses the key', { status: 401 }, 0], ['is gone', { status: 502 }, 0], ['never answers', 'hangs', LATE_MS], ['answers and then says nothing', 'is silent', LATE_MS], ['breaks off in the middle', 'breaks', LATE_MS]]
+  it.each(WAYS)('it %s: ours answers that question, and the next at once, and after a minute the other is asked again', async (_, how, waits) => {
+    failure()
+    world.relay.elsewhere = how
+    const first = await ask(), tried = world.relay.elsewhereAsked
+    console.log(`DOOR ${JSON.stringify(how)}: “${first.heard}” after ${(first.ms / 1_000).toFixed(1)} s`)
+    // Where it takes a moment they hear so first.
+    expect(first.heard).toMatch(new RegExp(`^(?:[A-Z][^.|]*\\. )?Ours says ${first.n}\\.$`))
+    expect(first.ms, 'until the first answer').toBeLessThan(waits + ELSE_MS)
+    const next = await ask()
+    expect(next.heard).toBe(`Ours says ${next.n}.`)
+    expect(next.ms, 'until the next').toBeLessThan(ELSE_MS)
+    expect(world.relay.elsewhereAsked, 'asked again within the minute').toBe(tried)
+    world.relay.elsewhere = undefined
+    world.pro.hangUp()
+    await aMinute()
+    const later = await ask()
+    expect(later.heard).toBe(`Theirs says ${later.n}.`)
+  }, 180_000)
+
+  it('they stop it while it is waited for: nothing is said to that, and the other is not taken for gone', async () => {
+    failure()
+    const { pro } = world
+    world.relay.elsewhere = 'hangs'
+    pro.touch()
+    await until('it to listen', () => pro.isListening || null, 10_000, 20)
+    const since = pro.heard.length
+    world.tell(`How many orders came in on day ${++asked}?`)
+    await sleep(2_000)
+    pro.touch()
+    await sleep(6_000)
+    expect(pro.heard.slice(since).map(({ text }) => text), 'said to what they stopped').toEqual([])
+    world.relay.elsewhere = undefined
+    const { heard, n } = await ask()
+    expect(heard).toBe(`Theirs says ${n}.`)
+  }, 60_000)
+
+  it('an answer for an agent goes all the same, whatever that model does', async () => {
+    failure()
+    const { pro } = world
+    story.brings.push({ when: 'The lamp is mended.', open: { kind: 'other', topic: 'Lamp', question: 'Hang the lamp up today?', options: ['Yes, hang it up', 'Not yet'], spoken: 'The lamp is mended. Hang it up today?' } })
+    await world.says(site, 'The lamp is mended. Should I hang it up today?')
+    await pro.light(1)
+    world.relay.elsewhere = 'hangs'
+    let since = pro.heard.length
+    pro.pick(pro.rows[0]!.id)
+    expect((await pro.says(since)).text).toContain('Hang it up today?')
+    await until('it to listen', () => pro.isListening || null, 10_000, 20)
+    since = pro.heard.length
+    world.tell('Yes.')
+    expect((await pro.says(since, 8_000)).text).toMatch(SAYS_SENT)
+    expect(await world.given(site, 'Yes')).toMatch(/^Yes/)
+  }, 90_000)
+
+  it('no key goes to it, though one stands in what was kept', () => {
+    expect(world.pro.broken).toEqual([])
+    const sent = world.relay.sent.filter((one) => one.startsWith('POST /deepseek/'))
+    expect(sent.length).toBeGreaterThan(5)
+  })
+})

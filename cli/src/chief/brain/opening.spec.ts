@@ -179,26 +179,49 @@ describe('Chief begins a talk', () => {
     expect(said.map(({ ids }) => ids)).toEqual([['a'], ['b'], ['a']])
   })
 
-  it('has said nothing where the Pro did not take it, and tries again', async () => {
+  // A Pro takes nothing that Chief begins with while a finger is on it: a minute later nobody knew any more what had been touched.
+  it('has said nothing where the Pro did not take it, and tries again in three seconds, then in six, and at last once in a minute', async () => {
+    const tries = async (ms: number): Promise<number[]> => { const from = Date.now(), at: number[] = []; for (let n = held.length; Date.now() < from + ms;) { await pass(100); if (held.length > n) at.push(Math.round((Date.now() - from) / 1_000)); n = held.length } return at }
     isTaken = false
     opens('a')
     await pass(20_100)
     expect(held).toEqual(['a: the Pro did not take it'])
+    expect(await tries(230_000)).toEqual([3, 9, 21, 45, 93, 153, 213])
     isTaken = true
     await pass(60_100)
     expect(said).toEqual([{ ids: ['a'] }])
+    answered('a')
+    isTaken = false
+    opens('b')
+    await pass(20_100)
+    isTaken = true
+    await pass(3_100)
+    expect(said.map(({ ids }) => ids)).toEqual([['a'], ['b']])
+  })
+
+  // They were back for 40 ms, and swiped still: the Pro refused it, and as far as they knew nothing waited (2026-12-30, with the real firmware).
+  it('as they come back with a touch: once the finger is off again', async () => {
+    around.there = false
+    opens('a')
+    await pass(HOUR)
+    around.there = true
+    opening.back(0)
+    await pass(1_900)
+    expect(said).toEqual([])
+    await pass(200)
+    expect(said).toEqual([{ ids: ['a'], back: { finished: 0 } }])
   })
 
   it('as they come back: at once, with what is new and what nobody had answered, and not when nothing waits', async () => {
     opening.back(0)
-    await pass(1_000)
+    await pass(3_000)
     expect(said).toEqual([])
     opens('a')
     await pass(20_100)
     opens('b')
     await pass(10_000)
     opening.back(1)
-    await pass(10)
+    await pass(2_100)
     expect(said).toEqual([{ ids: ['a'] }, { ids: ['a', 'b'], back: { finished: 1 } }])
     // What they had heard waits for its hour: they know of it.
     answered('a')
@@ -207,7 +230,7 @@ describe('Chief begins a talk', () => {
     await pass(MINUTE)
     expect(said).toHaveLength(2)
     opening.back(2)
-    await pass(10)
+    await pass(2_100)
     expect(said[2]).toEqual({ ids: [], back: { finished: 2 } })
   })
 
@@ -238,7 +261,7 @@ describe('Chief begins a talk', () => {
     await pass(MINUTE)
     expect(said).toEqual([{ ids: ['n'] }])
     opening.back(0)
-    await pass(100)
+    await pass(2_100)
     expect(said).toEqual([{ ids: ['n'] }, { ids: ['n'], back: { finished: 0 } }])
     opening.back(0)
     await pass(3 * HOUR)

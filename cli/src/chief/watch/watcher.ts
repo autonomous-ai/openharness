@@ -8,6 +8,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ChiefAgent, ChiefList, ChiefMessage, Decision, Log, Mark, Step } from '../types.js'
 import { isOpen } from '../brain/check.js'
+import { jsonIn } from '../brain/reason.js'
 import { outweighs } from '../brain/decisions.js'
 import { readAnswer } from '../brain/look.js'
 import { isFileName } from '../listen/kept.js'
@@ -61,6 +62,12 @@ const jsonl = async <T>(path: string): Promise<T[]> =>
   (await readFile(path, 'utf8').catch(() => '')).split('\n').flatMap((line) => { const value = line && parse<T>(line); return value ? [value] : [] })
 
 /** What the stream needs of a step, or of a line that adds to one. */
+/** What it thought up, each as they would hear it. */
+const ideasIn = (out: string): string[] => {
+  const all = jsonIn(out)?.ideas
+  return Array.isArray(all) ? (all as Array<{ topic?: unknown; spoken?: unknown } | null>).flatMap((one) => (typeof one?.topic === 'string' && typeof one.spoken === 'string' ? `${one.topic}: ${one.spoken}`.slice(0, WHY_CHARS * 2) : [])) : []
+}
+
 export function briefOf(step: Partial<Step> & { id: string }): Partial<Brief> & { id: string } {
   const { id, at, ms, kind, title, from, agent, decision, runs, code, spent, early, talk, began, ended } = step
   const brief: Partial<Brief> & { id: string } = { id, at, ms, kind, title, from, agent, decision, spent, early, talk, began, ended }
@@ -82,6 +89,7 @@ export function briefOf(step: Partial<Step> & { id: string }): Partial<Brief> & 
   if (kind === 'message' && step.in !== undefined) brief.lines = saidIn(ownWords(step.in) ?? '', SAID_MOST)
   else if (kind === 'page' && step.in !== undefined) brief.lines = noteLines(step.in)
   else if (runs?.length && title?.startsWith('Thought about')) brief.lines = madeOf(runs.at(-1)!.out ?? '')
+  else if (runs?.length && title?.startsWith('Ideas: ')) brief.lines = ideasIn(runs.at(-1)!.out ?? '')
   for (const key of Object.keys(brief) as Array<keyof Brief>) if (brief[key] === undefined) delete brief[key]
   return brief
 }

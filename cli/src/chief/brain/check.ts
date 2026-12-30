@@ -83,6 +83,8 @@ const line = (value: unknown, most: number): string => (typeof value === 'string
 
 /** It waits for the person, put off or not. */
 export const isOpen = (d: Decision): boolean => d.how === undefined || d.how === 'later'
+/** Chief thought of it itself: no agent asked, and none waits for the answer. What is said to its agent, or by it, has nothing to do with it. */
+export const isIdea = (d: Pick<Decision, 'order'>): boolean => d.order !== undefined
 
 const COMMON = new Set(('the an and or but of to in on at for from by with is are was were be been it its this that these those has have had do '
   + 'does did not no yes if then than so as we you he she they them our your my me can could will would should may might one all any '
@@ -237,7 +239,8 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
     }
   }
 
-  if (!DECISION_KINDS.includes(input.kind as DecisionKind)) return no(`kind is one of ${DECISION_KINDS.join(', ')}.`)
+  // An idea is none of these: only what Chief thinks up itself opens one (ideas.ts).
+  if (!DECISION_KINDS.includes(input.kind as (typeof DECISION_KINDS)[number])) return no(`kind is one of ${DECISION_KINDS.join(', ')}.`)
   const question = line(input.question, 300)
   if (!question) return no('question is empty.', 'words')
   const options = (Array.isArray(input.options) ? input.options : []).map((o) => line(o, 80)).filter(Boolean)
