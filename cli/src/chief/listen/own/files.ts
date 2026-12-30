@@ -454,6 +454,7 @@ export class Files {
       if (isAnothers(info)) {
         this.sayOnce(`[chief] listen: a conversation of ${one.engine} is another user's · it is not read`)
         if (one.isTailed) this.untail(one)
+        one.isShut = true
         return
       }
       if (!one.isTailed) { await this.tail(one); return }
