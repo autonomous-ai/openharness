@@ -272,7 +272,7 @@ static struct {
     // judged the start pending (pro_voice_start_pending). It stays tried until the next start.
     bool mic_tried;
     enum { UPLOAD_SENDING, UPLOAD_ENDED, UPLOAD_CLOSED } phase;
-    char upload[24];
+    char upload[24], agent[ID_MAX], to[ID_MAX];
 } g_rec;
 
 // The sender's end of an utterance: voice.end, or voice.abort unless the cable is dead.
@@ -295,12 +295,26 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     voice_activity_start(&g_rec.activity, room);
     g_rec.active = g_rec.recording = true;
     snprintf(g_rec.upload, sizeof g_rec.upload, "%s", upload ? upload : "");
+    snprintf(g_rec.agent, sizeof g_rec.agent, "%s", agent);
+    snprintf(g_rec.to, sizeof g_rec.to, "%s", to ? to : "");
     if (!pro_cable_voice_begin(agent, lang, AUDIO_SAMPLE_RATE, upload, reply && reply[0] ? reply : NULL, to)) {
         g_rec.aborted = true;
         rec_finish();
     }
     return true;
 }
+// The next one begins with the next sample. That none is lost between the two is the real recorder's to test.
+bool pro_rec_next(const char *upload)
+{
+    if (!g_rec.recording || g_rec.aborted) return false;
+    pro_cable_voice_end(g_rec.upload, pro_rec_voice());
+    snprintf(g_rec.upload, sizeof g_rec.upload, "%s", upload);
+    voice_activity_start(&g_rec.activity, g_rec.activity.room);
+    g_rec.speaking = false;
+    pro_cable_voice_begin(g_rec.agent, "", AUDIO_SAMPLE_RATE, upload, NULL, g_rec.to);
+    return true;
+}
+bool pro_rec_turns(void) { return false; }
 void pro_rec_stop(void)
 {
     if (g_rec.active) rec_finish();

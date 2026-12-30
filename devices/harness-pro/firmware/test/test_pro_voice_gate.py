@@ -175,6 +175,16 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     if (pro_test_in_start) pro_test_in_start();
     return true;
 }
+bool pro_rec_next(const char *upload) {
+    CHECK(LOCK_DEPTH == 0);
+    if (!REC.recording || REC.abort || REC.refuse) return false;
+    on_wire("end", REC.upload);
+    snprintf(REC.upload, sizeof REC.upload, "%s", upload);
+    on_wire("begin", upload);
+    REC.speaking = false;
+    return true;
+}
+bool pro_rec_turns(void) { return false; }
 void pro_rec_stop(void) { CHECK(LOCK_DEPTH == 0); REC.stops++; REC.recording = false; }   // the sender then finalises
 void pro_rec_abort(bool quiet) {
     CHECK(LOCK_DEPTH == 0);

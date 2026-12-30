@@ -167,6 +167,10 @@ typedef struct {
         bool led;                        // they began the talk and nothing is heard yet
         bool fresh;                      // they pressed a green tile: it says what is new
         uint32_t turn_at;                // when the last turn was: the 20 s run from here, over all recordings
+        // On a line of Live each turn of theirs begins them anew, until the computer tells that it was for somebody in the room: when those went that it
+        // has not told of, and when the last thing was that counts for sure.
+        uint32_t turns[4], sure_at;
+        uint8_t turned;
         uint32_t listen_at;              // when the microphone opens for Chief, 0 never
         uint32_t over_at;                // when a talk ended at the open microphone: the light fades from here
         uint32_t sent_until;             // Live: a note has gone, and its tile stays where it is until then

@@ -151,7 +151,7 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
 // ---- feeds --------------------------------------------------------------------------------------------------
 
 static void contact_drop(pod_ui_t *u);
-static void line_closes(pod_ui_t *u, uint32_t now);
+static void closes(pod_ui_t *u, uint32_t now);
 
 static bool shown(const pod_ui_t *u, const char *id)   // it has a tile on Live, or its closer look is open
 {
@@ -380,6 +380,10 @@ static void think(pod_ui_t *u, uint32_t now)
     c->thinks_from = now;
 }
 
+// The twenty seconds begin anew, by something that counts for sure: their press, or the end of what was said to them.
+static void anew(struct pod_chief *c, uint32_t now) { c->turn_at = c->sure_at = now; }
+static uint32_t later(uint32_t a, uint32_t b) { return (int32_t)(a - b) > 0 ? a : b; }
+
 void pod_ui_talk_over(pod_ui_t *u, const char *by)
 {
     struct pod_chief *c = &u->model.chief;
@@ -398,19 +402,26 @@ void pod_ui_talk_over(pod_ui_t *u, const char *by)
     if (on && by) say(u, "over", by);
 }
 
-// The microphone opens for Chief as soon as the speaker and the voice before it have let go.
+// The microphone opens for Chief, or on the line, as soon as the speaker and the voice before it have let go.
 void pod_ui_turn_over(pod_ui_t *u, bool renews, uint32_t now_ms)
 {
     struct pod_chief *c = &u->model.chief;
-    if (c->shut_by || on_line(c)) {   // on a line their press alone opens it
-        pod_ui_talk_over(u, c->shut_by ? c->shut_by : "silence");
+    if (c->shut_by) {
+        pod_ui_talk_over(u, c->shut_by);
         return;
     }
     c->talk = true;
     c->thinking = c->fresh = false;
     c->listen_at = now_ms ? now_ms : 1;
-    if (renews) c->turn_at = now_ms;
+    if (renews) anew(c, now_ms);
     else if (now_ms - c->turn_at >= POD_LISTEN_MS) pod_ui_talk_over(u, "silence");
+}
+
+static void nothing_yet(struct pod_chief *c, uint32_t now)   // a recording begins: nobody was heard in it
+{
+    c->first_sound = c->last_sound = c->heard_at = c->word_at = 0;
+    c->noise = c->hushed = false;
+    c->started = now;
 }
 
 void pod_ui_listen(pod_ui_t *u, uint32_t now_ms)
@@ -418,24 +429,69 @@ void pod_ui_listen(pod_ui_t *u, uint32_t now_ms)
     struct pod_chief *c = &u->model.chief;
     c->listen_at = 0;
     c->recording = true;
-    c->sending = c->thinking = c->speaking = c->hushed = false;
+    c->sending = c->thinking = c->speaking = false;
     c->direct[0] = 0;
     c->sent_at = 0;   // the green would hide the open microphone
-    c->first_sound = c->last_sound = c->said_at = 0;
-    c->heard_at = c->word_at = 0;
-    c->noise = false;
+    c->said_at = 0;
     c->shut_by = NULL;
-    c->started = now_ms;
-    if (c->led) c->turn_at = now_ms;   // it may have waited for a note
+    nothing_yet(c, now_ms);
+    if (c->led) anew(c, now_ms);   // it may have waited for a note
     u->dirty = true;
     if (on_line(c)) put(u, POD_FX_VOICE_BEGIN, c->line, "@chief");
     else put(u, POD_FX_VOICE_BEGIN, "@chief", "");
+}
+
+// ---- the twenty seconds of a line ---------------------------------------------------------------------------
+
+static void recount(struct pod_chief *c) { c->turn_at = c->turned ? later(c->turns[c->turned - 1], c->sure_at) : c->sure_at; }
+
+static void goes(struct pod_chief *c, uint32_t now)   // a turn of theirs
+{
+    enum { MOST = sizeof c->turns / sizeof c->turns[0] };
+    if (c->turned == MOST) memmove(c->turns, c->turns + 1, --c->turned * sizeof c->turns[0]);
+    c->turns[c->turned++] = now;
+    recount(c);
+}
+
+void pod_ui_turn_was(pod_ui_t *u, bool theirs)
+{
+    struct pod_chief *c = &u->model.chief;
+    if (!on_line(c) || !c->turned) return;
+    if (theirs) c->sure_at = later(c->turns[0], c->sure_at);
+    memmove(c->turns, c->turns + 1, --c->turned * sizeof c->turns[0]);
+    recount(c);
+}
+
+void pod_ui_line_again(pod_ui_t *u, uint32_t now_ms)
+{
+    struct pod_chief *c = &u->model.chief;
+    c->recording = false;
+    c->listen_at = now_ms ? now_ms : 1;
+    u->dirty = true;
+}
+
+void pod_ui_line_over(pod_ui_t *u, const char *by)
+{
+    struct pod_chief *c = &u->model.chief;
+    if (hears_chief(c)) {
+        c->recording = false;
+        put(u, POD_FX_VOICE_END, "@chief", "");
+    }
+    pod_ui_talk_over(u, by);
 }
 
 void pod_ui_said(pod_ui_t *u, uint32_t now_ms)
 {
     struct pod_chief *c = &u->model.chief;
     if (!hears_chief(c)) return;
+    if (on_line(c)) {   // nobody thinks there, and each turn is a recording of its own
+        goes(c, now_ms);
+        nothing_yet(c, now_ms);
+        c->led = false;
+        u->dirty = true;
+        put(u, POD_FX_VOICE_NEXT, c->line, "");
+        return;
+    }
     think(u, now_ms);
     c->led = false;
     c->said_at = now_ms ? now_ms : 1;
@@ -453,36 +509,35 @@ void pod_ui_shut_for_good(pod_ui_t *u, const char *by, uint32_t now_ms)
 }
 
 // They close the microphone, or are gone before it opens. What was said until then is answered. Where nobody was heard, by the Pro's own
-// ear or by the computer, there is nothing to wait for: the talk is over at once. Not so on a line, where they press to say something: a low "yes" goes too.
+// ear or by the computer, there is nothing to wait for: the talk is over at once. A line always is, and what was said there goes: also a "yes" too low for that ear.
 static void closes(pod_ui_t *u, uint32_t now)
 {
     const struct pod_chief *c = &u->model.chief;
-    if (hears_chief(c) && !c->heard_at && !on_line(c)) pod_ui_talk_over(u, "tap");
+    if (on_line(c)) {
+        if (hears_chief(c)) say(u, "last", "tap");
+        pod_ui_line_over(u, "tap");
+    } else if (hears_chief(c) && !c->heard_at) pod_ui_talk_over(u, "tap");
     else pod_ui_shut_for_good(u, "tap", now);
 }
 
 // They go on to somebody else: what they were saying goes to whom they said it, and what was being said stops. Only of a talk with Chief the computer hears
 // that it is over: of a line it knows by the next one.
-static void leaves(pod_ui_t *u, uint32_t now)
+static void leaves(pod_ui_t *u)
 {
-    struct pod_chief *c = &u->model.chief;
-    if (!on_line(c)) {
-        pod_ui_talk_over(u, "tap");
-        return;
-    }
-    pod_ui_said(u, now);
-    pod_ui_talk_over(u, NULL);
+    if (on_line(&u->model.chief)) pod_ui_line_over(u, NULL);
+    else pod_ui_talk_over(u, "tap");
 }
 
 static void begin_talk(pod_ui_t *u, const char *to, uint32_t now)   // to: an agent, on its line, or "" for Chief
 {
     struct pod_chief *c = &u->model.chief;
-    if (c->talk) leaves(u, now);
+    if (c->talk) leaves(u);
     hush(u);   // what he was about to begin with is not said: they lead
     c->talk = c->led = true;
     c->fresh = false;
     set_id(c->line, to);
-    c->turn_at = now;
+    c->turned = 0;
+    anew(c, now);
     c->early_at = *to ? 0 : now ? now : 1;
     if (*to) put(u, POD_FX_LINE, to, "talk");
     else say(u, "talk", "");
@@ -508,7 +563,7 @@ static void light_tap(pod_ui_t *u, uint32_t now)
     if (u->down_ms - c->ended_at < c->late_ms) return;   // for what has just ended
     switch (u->down_light) {
     case POD_LIGHT_RESTS:
-        if (!c->talk || (on_line(c) && u->nav.screen == POD_LIGHT)) begin_talk(u, "", now);
+        if (!c->talk) begin_talk(u, "", now);
         break;
     case POD_LIGHT_SPEAKS:
         if (!c->speaking) break;   // they ended under the finger
@@ -536,39 +591,36 @@ static void light_hold(pod_ui_t *u, uint32_t now)
     say(u, c->quiet ? "quiet" : "voice", "hold");
 }
 
-// A press on a tile where the computer knows lines. It ends what they are saying there. Else they talk from here on, whatever its agent does: only a green one
-// says first what is new.
+// A press on a tile where the computer knows lines. On the one whose line is open it sends what they have said, and that was it. Else they talk from here on, whatever
+// its agent does: only a green one says first what is new.
 static void line_press(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
 {
     struct pod_chief *c = &u->model.chief;
-    const bool its = !strcmp(c->line, a->id);
-    if (its && u->down_light == POD_LIGHT_LISTENS) {
-        if (hears_chief(c)) closes(u, now);   // else it shut by itself under the finger
-        return;
+    if (!strcmp(c->line, a->id)) {   // it means what they saw as the finger came down
+        const bool said = hears_chief(c) && c->heard_at;
+        if (!said && u->down_ms - c->ended_at < c->late_ms) return;             // it was on its way for the voice that has just ended, or for the line that has
+        if (u->down_light == POD_LIGHT_SPEAKS && !c->speaking) return;          // … or that ended under it: the microphone opens by itself
+        if (u->down_light == POD_LIGHT_LISTENS) {
+            if (c->talk) closes(u, now);   // else it shut by itself under the finger
+            return;
+        }
     }
-    if (its && c->thinking && c->shut_by && !strcmp(c->shut_by, "silence") && u->down_ms - c->said_at < LIGHT_SAID_MS) return;   // or right before it
     if (!pod_has_tile(&u->model, a->id)) return;   // a closer look at a plain terminal
     if (u->voice_out) { pod_ui_notice(u, "Still sending the last message", now); return; }   // a note, from before the computer knew lines
     if (!pod_has_news(&u->model, a->id) || pod_on_line(&u->model, a->id)) {
         begin_talk(u, a->id, now);
         return;
     }
-    if (c->talk) leaves(u, now);
+    if (c->talk) leaves(u);
     hush(u);
     think(u, now);
     c->talk = c->fresh = true;
     c->led = false;
     c->said_at = 0;
+    c->turned = 0;
+    anew(c, now);
     set_id(c->line, a->id);
     put(u, POD_FX_LINE, a->id, "next");
-}
-
-// They leave Live, or its tile: the line is closed. What they had said goes, and what the agent was saying stops.
-static void line_closes(pod_ui_t *u, uint32_t now)
-{
-    const struct pod_chief *c = &u->model.chief;
-    if (hears_chief(c)) closes(u, now);
-    else if (!c->thinking || !c->said_at) pod_ui_talk_over(u, "tap");
 }
 
 // A row of DECISIONS: Chief tells that one, in a talk that begins with it or in the one that is on.
@@ -630,7 +682,10 @@ static void show(pod_ui_t *u, pod_screen_t screen)   // the person goes there: n
     u->nav.screen = screen;
     pod_ui_tell_screen(u);
     if (from == POD_LIGHT && (hears_chief(&u->model.chief) || u->model.chief.listen_at)) closes(u, clock_of(u));
-    if (from == POD_LIVE && on_line(&u->model.chief)) line_closes(u, clock_of(u));
+    if (from == POD_LIVE && on_line(&u->model.chief)) {
+        closes(u, clock_of(u));        // what the agent was saying stops, too
+        u->model.chief.late_ms = 0;    // and a touch of the light, right after, is meant for that
+    }
     u->nav.agent[0] = 0;   // a closer look that the light covered: only the way back by itself leads to it
     u->dirty = u->moved = true;
     if (screen == POD_LIVE) {
@@ -825,7 +880,7 @@ static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
         u->nav.apps_x += h->arg;   // the whole name is seen
         if (u->nav.apps_x < 0) u->nav.apps_x = 0;
         pod_nav_sync(&u->nav, &u->model);   // it may have gone under the finger
-        if (on_line(c) && !shown(u, c->line)) line_closes(u, now);
+        if (on_line(c) && !shown(u, c->line)) closes(u, now);
         break;
     default:
         break;
@@ -848,8 +903,7 @@ static void touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
     if (down && !u->down) {
         u->down = true;
         u->down_ms = now_ms;
-        const bool away = on_line(c) && u->nav.screen != POD_LIVE;   // the last words of a line are on their way: no light on this screen shows it
-        u->down_light = away ? POD_LIGHT_RESTS : hears_chief(c) ? POD_LIGHT_LISTENS : c->thinking || c->listen_at ? POD_LIGHT_THINKS :
+        u->down_light = hears_chief(c) ? POD_LIGHT_LISTENS : c->thinking || c->listen_at ? POD_LIGHT_THINKS :
                         c->speaking ? POD_LIGHT_SPEAKS : POD_LIGHT_RESTS;
         pod_ui_touched(u, now_ms);
         u->dragging = u->hit_valid = false;

@@ -28,7 +28,7 @@ typedef enum {
     POD_A_NEED_SEND,    // the menu row's Send: needs.pick of the choice picked
 } pod_action_t;
 
-typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,
+typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_NEXT, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,
                POD_FX_CHIEF,     // chief.control: row holds the op, agent the decision or by what a talk is over
                POD_FX_LINE,      // the same of a line of Live: agent holds whom it is with
                POD_FX_APP_PICK,  // app.pick: agent holds the app id

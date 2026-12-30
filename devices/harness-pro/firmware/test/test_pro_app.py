@@ -153,7 +153,8 @@ bool audio_speech_ready(void) { return SETTLED; }
 unsigned audio_speech_level(void) { return 0; }
 bool audio_beep_active(void) { return false; }
 bool pro_rec_recording(void) { return pro_voice_open() && !pro_voice_waiting(); }
-bool pro_rec_active(void) { return false; }   // the voice before has always let go
+static bool REC_SENDS;   // the voice before has not let go yet
+bool pro_rec_active(void) { return REC_SENDS; }
 static char TOLD[128];   // what Chief was told, in order
 bool pro_cable_chief(const char *op, const char *what) {
     CHECK(LOCK_DEPTH == 0);
@@ -207,7 +208,7 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y) { (void)x; (void)y; return PRO
 bool pro_touch_wait(uint32_t timeout_ms) { (void)timeout_ms; return false; }
 
 static struct {   // what the last contact (or call) made the app send
-    int opens, begins, end_send, end_abort, lib_fail_next;
+    int opens, begins, nexts, end_send, end_abort, lib_fail_next;
     bool abort_was_pending, open_swipe;
     char open_id[ID_MAX];
 } R;
@@ -238,6 +239,14 @@ void pro_voice_begin(const char *agent, const char *reply, const char *upload, c
     V.open = true; V.pending = true; V.waiting = false;
     snprintf(V.agent, sizeof V.agent, "%s", agent);
 }
+bool pro_voice_next(const char *upload) {
+    CHECK(LOCK_DEPTH == 0);
+    if (!V.open || V.pending || V.waiting) return false;
+    snprintf(V.upload, sizeof V.upload, "%s", upload);
+    R.nexts++;
+    return true;
+}
+bool pro_rec_turns(void) { return false; }
 void pro_voice_end(bool send) {
     CHECK(LOCK_DEPTH == 0);
     if (send) { R.end_send++; V.waiting = true; }
@@ -2449,6 +2458,63 @@ static void the_cap_sends_chief_the_words(void) {
     CHECK(!pod_ui_talking(&U) && U.model.chief.thinking && V.open && !R.end_abort);
 }
 
+// As a line ends the sender still sends the last words: the computer hears of its end behind them, by the cable's reader, or not at all where they are on the next one by then.
+static void a_line_is_over_behind_its_last_words(void) {
+    bool ok;
+    const char *over;
+    for (int way = 0; way < 4; way++) {   // by a press, with the words gone or on their way; by the next tile; by the computer that went
+        notif_setup();
+        to_live();
+        (void)pro_app_chief_ready(true);
+        render();
+        expect(tap_tile("a1"), POD_FX_VOICE_BEGIN, "@chief");
+        CHECK(!strcmp(LINE_OP, "talk") && !strcmp(LINE_TO, "a1") && !strcmp(V.to, "a1") && U.model.chief.recording);
+        V.pending = false;
+        now += 2000;
+        pro_app_tick();
+        TOLD[0] = 0;
+        REC_SENDS = way > 0;
+        (void)tap_tile("a1");
+        CHECK(!U.model.chief.talk && !U.model.chief.recording && R.end_send == 1 && !R.end_abort);
+        CHECK(!strcmp(TOLD, way ? "last " : "last over "));
+        CHECK(!pro_app_chief_played(&ok, &over) && !over);
+        now += 1500;
+        if (way == 2) (void)tap_tile("a2");
+        if (way == 3) pro_app_chief_over();
+        REC_SENDS = false;
+        CHECK(!pro_app_chief_played(&ok, &over));
+        CHECK(way == 1 ? over && !strcmp(over, "tap") : !over);
+        CHECK(!pro_app_chief_played(&ok, &over) && !over);   // once
+    }
+}
+
+// A turn on a line goes, and they are heard on: no light thinks, and the next recording is there. Where the recorder cannot go on it is ended, and another begins behind it.
+static void a_turn_goes_and_the_line_goes_on(void) {
+    for (int full = 0; full < 2; full++) {
+        notif_setup();
+        to_live();
+        (void)pro_app_chief_ready(true);
+        render();
+        (void)tap_tile("a1");
+        V.pending = false;
+        char first[sizeof V.upload];
+        memcpy(first, V.upload, sizeof first);
+        now += 1000;
+        pro_app_chief_heard(false, false);
+        pro_app_tick();
+        CHECK(U.model.chief.word_at);
+        V.waiting = full;                       // its ten minutes are full: it has gone already
+        pro_app_chief_heard(true, false);
+        const struct pod_chief *c = &U.model.chief;
+        CHECK(c->talk && !c->thinking && !c->word_at && !c->heard_at && c->turned == 1 && c->recording == !full);
+        CHECK(full ? !R.nexts : R.nexts == 1 && strcmp(first, V.upload) && !R.end_send);
+        if (!full) continue;
+        now += 40;
+        pro_app_tick();                         // nobody waits for what becomes of those words
+        CHECK(c->recording && c->talk && V.open && !V.waiting && R.begins == 2 && !strcmp(V.to, "a1"));
+    }
+}
+
 // Chief ends while its light listens: nothing is left open, and the light is off.
 static void chief_ends_while_it_listens(void) {
     to_chief();
@@ -2535,7 +2601,7 @@ static void *cable_task(void *arg) {
     pro_app_chief_sent("d7", "");
     pro_app_chief_sent("", CIDS[0]);
     pro_app_chief_say(2, false, "", false, CIDS[0]);
-    pro_app_chief_end(true);
+    pro_app_chief_end("", true);
     pro_app_chief_over();
     pro_app_chief_gone();
     pro_app_turn("a1", "done", "", 0);
@@ -2665,6 +2731,8 @@ int main(int argc, char **argv) {
         {"words_chief_did_not_get", words_chief_did_not_get}, {"no_pause_after_the_end", no_pause_after_the_end},
         {"the_clock_runs_on", the_clock_runs_on}, {"the_cap_sends_chief_the_words", the_cap_sends_chief_the_words},
         {"chief_ends_while_it_listens", chief_ends_while_it_listens},
+        {"a_line_is_over_behind_its_last_words", a_line_is_over_behind_its_last_words},
+        {"a_turn_goes_and_the_line_goes_on", a_turn_goes_and_the_line_goes_on},
         {"small_cable_stack", small_cable_stack},
         
         

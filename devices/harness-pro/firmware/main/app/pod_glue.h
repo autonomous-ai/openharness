@@ -198,10 +198,16 @@ void pod_ui_talk_over(pod_ui_t *, const char *by);
 void pod_ui_turn_over(pod_ui_t *, bool renews, uint32_t now_ms);
 // Chief's open microphone closes, and nothing it heard is sent. A note to an agent stays open.
 void pod_ui_shut(pod_ui_t *);
-// The microphone opens for Chief.
+// The microphone opens for Chief, or on the line.
 void pod_ui_listen(pod_ui_t *, uint32_t now_ms);
-// What they said goes to Chief, and the light waits for his words.
+// What they said goes to Chief, and the light waits for his words. On a line it goes to its agent, and they are heard on without a gap.
 void pod_ui_said(pod_ui_t *, uint32_t now_ms);
+// On a line: the recorder could not go on, so the microphone opens again as soon as it has let go.
+void pod_ui_line_again(pod_ui_t *, uint32_t now_ms);
+// Whether the first of their turns on the line that this was not known of was for its agent. One that was not gives nobody more time.
+void pod_ui_turn_was(pod_ui_t *, bool theirs);
+// The line is over `by` this. What they have said goes, and nothing waits for it.
+void pod_ui_line_over(pod_ui_t *, const char *by);
 // The same, and the microphone stays shut: only an answer opens it again, and without one the talk is over `by` this. The
 // computer is told, as it would else open it while it still looks for a word, and that word would find the talk over; and
 // whether it was a tap: then an answer that asks them nothing is the last of the talk.
