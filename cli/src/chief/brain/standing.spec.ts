@@ -268,6 +268,22 @@ describe('what the second reader has said already', () => {
     await say('off you go, my dear')
     expect(read.at(-1)!.d).toMatchObject({ question: 'Nothing new so far. Shall I tell Shop to look at the oven?' })
   })
+  it.each(['keep in mind that Mia is off until the ninth', 'bear in mind the oven is broken', 'note that the spare key is with Mia', 'just so you know, Mia is off until the ninth', 'don’t forget that Mia is off until the ninth', 'nhớ giúp mình là chị Hoa nghỉ tới mùng chín nhé', 'lưu ý là chị Hoa nghỉ tới mùng chín'])('a note to Chief is never met with silence, nor told that it cannot be done: "%s"', async (words) => {
+    // The model has nothing to say to it but the question that waits, which is put again for no answer to it.
+    mind = () => '<say>[calm] Put the price page up tonight?</say>'
+    await put({ question: 'Put the price page up tonight?', options: ['Yes, put it up', 'No, wait'] })
+    const called = `Chief${/^(?:nhớ|lưu)/u.test(words) ? ' ơi' : ''}, ${words}`
+    expect(await say(called)).toMatch(/^(?:Noted|Ghi nhận rồi|Put the price page)/)
+    expect(await say(called)).toMatch(/^(?:Noted|Ghi nhận rồi)\.$/)
+    for (const own of ['Noted.', "I'll keep it in mind."]) {
+      mind = () => `<say>[calm] ${own}</say>`
+      expect(await say(called), own).toMatch(/^(?:Noted|Ghi nhận rồi|I'll keep it in mind)\.$/)
+    }
+    // Said to somebody beside the Pro it is theirs.
+    mind = () => '<say></say>'
+    expect(await say(words)).toBe('')
+    expect(sent()).toEqual([])
+  })
   it('a yes to "say the whole thing again" is to nothing, whatever the model makes of it', async () => {
     await put({ question: 'Put the price page up tonight?', options: ['Yes, put it up', 'No, wait'] })
     await say('Let Shop do it.')
