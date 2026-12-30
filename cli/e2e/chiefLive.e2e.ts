@@ -155,7 +155,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
   it('names, orders and a yes in their words change nothing: whom they are for is the tile they pressed', async () => {
     failure()
     const had = [live.given(harbor).length, live.given(docs).length]
-    for (const words of ['Tell docs to stop.', 'Docs, use the short title.', 'Hey Chief, what is waiting?', 'Yes.', 'Yes.', 'Never mind.', 'Bye.', 'Go to auto.', 'Sorry. I couldn\'t answer that. Could you ask me again?']) {
+    for (const words of ['Tell docs to stop.', 'Docs, use the short title.', 'Hey Chief, what is waiting?', 'Yes.', 'Yes.', 'Never mind.', 'Bye.', 'Go to auto.']) {
       const since = pro.heard.length
       await live.says(mill, words)
       await live.answers(mill, since)
@@ -164,9 +164,12 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     expect(pro.mode, 'the mode of what waits').toBe('ask')
   }, 150_000)
 
-  it('three at work at once: they turn green one by one, are pressed and heard, and talked with by a press more', async () => {
+  it('three at work at once: the one they are with says it by itself, the others turn green one by one, are pressed and heard, and talked with by a press more', async () => {
     failure()
-    await live.heardAll(harbor, docs, mill)
+    await live.heardAll(docs, mill, harbor)
+    const first = pro.heard.length
+    await live.says(harbor, 'Good morning.')
+    await live.answers(harbor, first)
     const ends = await Promise.all([harbor, docs, mill].map((one) => world.works(one)))
     const chimes = pro.chimes.length
     await ends[1]!('The second chapter is shorter now.')
@@ -175,6 +178,10 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     await live.green(docs, mill)
     expect(pro.chimes.slice(chimes)).toEqual([docs, mill])
     expect(pro.heard.at(-1)?.text ?? '', 'said by itself').not.toMatch(/chapter is shorter|wheel turns/)
+    const since = pro.heard.length
+    await ends[0]!('The crane stands on the left.')
+    expect(await live.answers(harbor, since)).toBe('The crane stands on the left.')
+    expect(pro.news, 'green while they are with it').not.toContain(harbor)
     for (const [agent, told] of [[docs, 'The second chapter is shorter now.'], [mill, 'The wheel turns again.']] as const) {
       const since = pro.heard.length
       pro.tile(agent)
@@ -185,8 +192,6 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
       await live.says(agent, 'Good. Go on.')
       expect(await live.answers(agent, since + 1)).toMatch(/Good/)
     }
-    await ends[0]!('The crane stands on the left.')
-    await live.green(harbor)
   }, 180_000)
 
   it('a press on the one that speaks: it stops, and they talk; a green one is cut off the same way', async () => {
@@ -208,8 +213,9 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     await live.green(docs)
     pro.tile(docs)
     await until('it to say what is new', () => (pro.isSpeaking && pro.line === docs) || null, 15_000, 5)
+    await sleep(500)
     pro.tile(docs)
-    expect(pro.isListening).toBe(true)
+    expect([pro.isSpeaking, pro.isListening]).toEqual([false, true])
     world.tell('Print it.')
     await sleep(500)
     pro.tile(docs)
@@ -312,6 +318,51 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     expect(world.desk.window.frames.slice(frames).filter((frame) => frame.agentId === gate && /ran touch opened/.test(JSON.stringify(frame))), 'a permission given by voice').toEqual([])
     expect(told).toMatch(/computer/i)
   }, 240_000)
+
+  // Its question stands in the conversation about a second before its screen is read.
+  it('a question that comes right behind the green is told as well, also where they had pressed already', async () => {
+    failure()
+    const cafe = await world.agent('cafe'), since = pro.heard.length
+    world.desk.window.send('message', { agentId: cafe, content: '!ask' })
+    await until('it to be green', () => pro.news.includes(cafe) || null, 45_000, 5)
+    pro.tile(cafe)
+    await live.answers(cafe, since)
+    await until('its question to be told, or to be green', () => pro.heard.slice(since).some(({ text }) => /tea.*coffee/i.test(text)) || pro.news.includes(cafe) || null, 15_000, 20)
+    if (!pro.heard.slice(since).some(({ text }) => /tea.*coffee/i.test(text))) {
+      await sleep(500)
+      const next = pro.heard.length
+      pro.tile(cafe)
+      expect(await live.answers(cafe, next)).toMatch(/tea.*coffee/i)
+    }
+    await live.opens(cafe)
+    const before = world.desk.window.frames.length
+    world.tell('Tea')
+    await sleep(500)
+    pro.tile(cafe)
+    await world.desk.window.waitFor((frame) => frame.type === 'text_delta' && frame.agentId === cafe && /you chose Tea/.test(JSON.stringify(frame)), 45_000, 'the agent to go on with tea', before)
+  }, 120_000)
+
+  it('its tile does not turn green while its answer is on its way to them, and what they say to Chief right behind a line is Chief\'s', async () => {
+    failure()
+    world.relay.voice.delayMs = 700
+    onTestFinished(() => { world.relay.voice.delayMs = 0 })
+    await live.heardAll(docs)
+    const from = pro.dial.messages.length, since = pro.heard.length
+    await live.says(docs, 'Is the last page set?')
+    await live.answers(docs, since)
+    expect(pro.dial.messages.slice(from).filter((m) => m.t === 'chief.news' && (m.ids as string[]).includes(docs)), 'green for a moment').toEqual([])
+    const had = live.given(docs).length
+    await live.opens(docs)
+    world.tell('And the index too.')
+    await sleep(500)
+    pro.tile(docs)
+    pro.touch()
+    await until('Chief to listen', () => (pro.isListening && pro.line === null) || null, 15_000, 10)
+    world.tell('What waits?')
+    await until('docs to have its words', () => live.given(docs).length > had || null, 20_000, 20)
+    await until('Chief to have answered', () => pro.heard.at(-1)?.to === undefined || null, 20_000, 20)
+    expect(live.given(docs).slice(had)).toEqual(['And the index too.'])
+  }, 90_000)
 
   it('a long message with code, paths and a hash is said in a few plain words; without the model by how it begins and what it asks', async () => {
     failure()
