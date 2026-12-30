@@ -59,7 +59,16 @@ function rest(heard: string, sent: NonNullable<Exchange['sent']>): string | unde
 const isNothing = (one: Exchange): boolean => !one.heard || !one.said || one.over === true || isQuestion(one.heard) || isYesOrNo(one.heard)
   || isGreeting(one.heard) || saysBye(one.heard)
   // Chief asked whether their very words go somewhere: it was not sure they were for it, or heard right. Not told, yes or no.
-  || (one.stands?.offer !== undefined && plain(one.stands.offer.words) === plain(one.heard))
+  || (one.stands?.offer !== undefined && one.stands.offer.fact === undefined && plain(one.stands.offer.words) === plain(one.heard))
+
+/** A fact stays theirs even if Chief offered to pass it on. Only the receipt for that offer takes it off the page. */
+function wentWithYes(lines: Exchange[], i: number): boolean {
+  const offer = lines[i]?.stands?.offer
+  if (offer?.fact === undefined) return false
+  const next = lines[i + 1], second = next?.stands?.offer
+  const reply = next?.stands?.second && second?.fact === offer.fact && second.agent === offer.agent && second.words === offer.words ? lines[i + 2] : next
+  return reply?.sent?.some((sent) => sent.agent === offer.agent && sent.ok && sent.text === offer.words) === true
+}
 
 export function openToldChief({ book, folder, now = Date.now }: { book: Book; folder: string; now?: () => number }): ToldChief {
   const file = join(folder, 'told-chief.json'), began = now()
@@ -83,7 +92,7 @@ export function openToldChief({ book, folder, now = Date.now }: { book: Book; fo
     })
     if (end < 0) return undefined
     const over = ours.slice(0, end + 1)
-    const told = over.filter((one) => !isNothing(one)).flatMap((one) => {
+    const told = over.filter((one, i) => !isNothing(one) && !wentWithYes(over, i)).flatMap((one) => {
       const went = (one.sent ?? []).filter((sent) => sent.ok && sent.text), left = went.length ? rest(one.heard, went) : undefined
       if (left !== undefined) return left && /\p{L}/u.test(left) ? [{ t: one.t, heard: redact(left), went: [] }] : []
       return [{ t: one.t, heard: redact(one.heard), went: went.map((sent) => redact(sent.text!)) }]
