@@ -3,7 +3,8 @@
  * sure, or with the question alone. One for the person, on every computer and Pro of theirs: a line of `settings.jsonl` each time they change it, and the
  * newest stands. Everybody begins with advice.
  *
- * They change it by a tap on the Pro or by saying so, and no model is asked which they mean.
+ * They change it by a tap on the Pro or by saying so, and no model is asked which they mean. Where others are about, saying so counts once the judge of
+ * whose words they are says that they were to Chief, and else with their yes (brain/talk/byCode.ts).
  */
 import { led } from '../brain/words.js'
 import { plain, type Tongue } from '../brain/heard.js'
@@ -81,4 +82,10 @@ export const MODE_SAID: Record<Mode, Record<Tongue, string>> = {
   advice: { en: "[cheerful] Advice. I ask, and say what I'd do.", vi: '[cheerful] Có hỏi, và nói luôn Chief thấy sao.' },
   ask: { en: '[cheerful] Just the question, then.', vi: '[cheerful] Vậy chỉ hỏi thôi.' },
 }
-const IS_SAID = Object.values(MODE_SAID).flatMap((one) => Object.values(one)).map((said) => plain(said.replace(/\[\w+\] /, '')))
+/** Said where nobody can tell that it was theirs: only their yes changes it. */
+export const MODE_ASKED: Record<Mode, Record<Tongue, string>> = {
+  auto: { en: '[curious] Switch to Auto?', vi: '[curious] Chuyển sang Auto nhé?' },
+  advice: { en: '[curious] Switch to Advice?', vi: '[curious] Chuyển sang Advice nhé?' },
+  ask: { en: '[curious] Switch to Ask?', vi: '[curious] Chuyển sang Ask nhé?' },
+}
+const IS_SAID = [MODE_SAID, MODE_ASKED].flatMap((all) => Object.values(all)).flatMap((one) => Object.values(one)).map((said) => plain(said.replace(/\[\w+\] /, '')))

@@ -25,11 +25,11 @@ beforeEach(async () => {
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 
-const say = async (text: string): Promise<string> => {
+const say = async (text: string, loud = -20): Promise<string> => {
   const from = devices.clips.length, ends = devices.ends, last = devices.clips.at(-1)
   if (last) talk.line({ said: { id: last.id!, ok: true } })
   clock += 2_000
-  talk.line({ heard: { id: `t${++voices}`, text, loud: -20 } })
+  talk.line({ heard: { id: `t${++voices}`, text, loud } })
   await devices.until(() => devices.clips.length > from || devices.ends > ends)
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   return devices.clips.slice(from).map((clip) => clip.text).join(' ')
@@ -115,5 +115,21 @@ describe('at home', () => {
     modes.set(was)
     odds = undefined
     expect([await say(words), modes.get(), judged]).toEqual([said(to, tongue), to, []])
+  })
+  it('from across the room, with no verdict, it is asked, and a plain yes is enough', async () => {
+    odds = undefined
+    expect([await say('Go to auto.', -45), modes.get()]).toEqual(['Switch to Auto?', 'advice'])
+    expect([await say('Yes.'), modes.get()]).toEqual([said('auto', 'en'), 'auto'])
+  })
+  it.each(['Sounds good.', 'Mm-hm.', 'Go ahead.', 'Sure, why not.', 'Yes, do that.', 'Great.', 'Do it.', 'No.', 'Better not.'])('"%s" to that is no answer to what an agent asked before it', async (words) => {
+    await asks()
+    odds = undefined
+    expect(await say('Go to auto.', -45)).toBe('Switch to Auto?')
+    await say(words)
+    expect(devices.sends).toEqual([])
+    // It still waits for theirs.
+    odds = 4
+    await say('Yes, open it.')
+    expect(devices.sends).toMatchObject([{ agentId: site.id }])
   })
 })
