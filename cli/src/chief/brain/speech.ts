@@ -505,15 +505,15 @@ export const tellSaid = (who: string, words: string, tongue: Tongue, isWhole = f
 /** What the model hands over, as code asks it: always with the name, and with all that goes (offerMark.ts). [asks]: it is a question to that agent. */
 export function offerSaid(who: string, words: string, tongue: Tongue, asks = words.trim().endsWith('?')): string {
   const what = goesOut(partOf(words, who), tongue, true), isOne = sentences(words).length < 2
-  if (asks) return tongue === 'vi' ? `[curious] Hỏi ${who}: ${what} nhé?` : `[curious] Should I ask ${who}: ${what}?`
-  if (tongue === 'vi') return `[curious] ${isOne ? `Bảo ${who} ` : `Nói ${who}: `}${what} nhé?`
-  return isOne && ORDERS.test(plain(words)) ? `[curious] Should I ask ${who} to ${what}?` : `[curious] Should I tell ${who}: ${what}?`
+  if (asks) return tongue === 'vi' ? `[curious] Hỏi ${who} ‘${what}’ nhé?` : `[curious] Should I ask ${who}, ‘${what}’?`
+  if (tongue === 'vi') return `[curious] Bảo ${who} ${isOne ? what : `‘${what}’`} nhé?`
+  return isOne && ORDERS.test(plain(words)) ? `[curious] Should I tell ${who} to ${what}?` : `[curious] Should I tell ${who}, ‘${what}’?`
 }
 const TOLD = /^[^?]*?(?<!\p{L})(?:asks|asked|said|says|wrote|writes|hỏi|nói|viết)\s*:\s*/iu
-/** What an agent asks, told with its name. */
-export const asksSaid = (who: string, question: string, tongue: Tongue): string => `[curious] ${who} ${tongue === 'vi' ? 'hỏi' : 'asks'}: ${question.replace(TOLD, '').replace(INSIDE, (first) => first.toLowerCase())}`
+/** What an agent asks, told with its name. The mark stands last: by it all that hears a question knows one. */
+export const asksSaid = (who: string, question: string, tongue: Tongue): string => `[curious] ${who} ${tongue === 'vi' ? 'hỏi' : 'asks,'} ‘${question.replace(TOLD, '').replace(INSIDE, (first) => first.toLowerCase()).replace(/\?+$/u, '')}’?`
 /** The model would tell [who] something, and handed over nothing that a yes could be to. */
-export const whatSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `[curious] Cần nói gì với ${who}?` : `[curious] What should ${who} hear?`
+export const whatSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `[curious] Nhắn gì cho ${who}?` : `[curious] What should I tell ${who}?`
 export const ORDERS = /^(?:add|allow|ask|begin|book|bring|build|buy|cancel|change|check|clean|clear|close|continue|copy|cut|delay|delete|deploy|do|double|drop|empty|finish|fix|get|give|go|hold|keep|leave|let|look|make|merge|move|open|order|pause|pay|pick|play|post|publish|pull|push|put|raise|release|remove|rename|replace|restart|run|save|send|set|share|ship|show|sign|skip|start|stay|stop|swap|switch|take|tell|test|throw|try|turn|use|wipe|wait|write)(?= |$)/i
 /** Chief's own view, by code: what it would pick, and why. Both were written as the decision was opened. Undefined when they are in
  *  another language than theirs. */
@@ -671,7 +671,7 @@ export const SAID = {
   changed: { en: '[calm] One of them has changed since. I sent nothing, and will ask you again.', vi: '[calm] Có một agent vừa đổi rồi. Chief chưa gửi gì, và sẽ hỏi lại.' },
   isNew: { en: '[cheerful] The new version is on.', vi: '[cheerful] Bản mới chạy rồi.' },
   isReady: { en: 'Ready when you are.', vi: 'Sẵn sàng nhé.' },
-  whom: { en: '[curious] What should I pass on, and to whom?', vi: '[curious] Cần nhắn gì, và cho ai?' },
+  whom: { en: '[curious] Who should I tell, and what should I say?', vi: '[curious] Nhắn cho ai, và nhắn gì?' },
   closed: { en: '[concerned] That agent is closed now. Nothing was sent.', vi: '[concerned] Agent đó đã đóng rồi. Chưa gửi gì cả.' },
   missing: { en: '[concerned] I need Claude Code on this computer to answer.', vi: '[concerned] Máy này cần có Claude Code thì mới trả lời được.' },
 } as const satisfies Record<string, Record<Tongue, string>>

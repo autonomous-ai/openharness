@@ -773,14 +773,14 @@ Chief to devices:
 - **An offer is what the model hands over** (`brain/offerMark.ts`), and no sentence that code guesses at. Behind its words it writes a mark with one agent's name and
   what that agent is to read. The mark has the code of this talk: another in each talk, given at the very end of a request, kept in no log, step or stored talk.
   Marks in what an agent, a page or a file has are taken out before the model reads it, and what it writes of one is never said or shown, cut off or in pieces.
-- **Code asks it**, always with the name and with all that goes: "Should I ask Shop to delete the old branch?", "Should I ask Docs: when is it ready?", "Bảo Shop xoá
+- **Code asks it**, always with the name and with all that goes: "Should I tell Shop to delete the old branch?", "Should I ask Docs, ‘when is it ready’?", "Bảo Shop xoá
   nhánh cũ nhé?". What was asked is kept as it is asked, the agent by its id, one at a time. A yes, a "do that" or a tap sends just that; with nothing kept a yes sends
   nothing. What cannot be taken back is read back and asked once more, whoever thought of it. It is over once something else is asked, or the talk is; where that
   agent has got other words since, it is asked anew. An agent that is gone gets nothing, and neither does another of its name.
-- **A mark that is not whole**, comes twice, or names no agent or two is no offer: "What should I pass on, and to whom?" What the model asks in words alone
-  ("Shall I tell Shop to ...?") is not said, and nothing is kept of it: "What should Shop hear?" Only "Shall I pass that on to Docs?" (`passesOn` in
-  `brain/speech.ts`) is asked with what the person had said last, at most two minutes before and not sent yet: "Should I tell Docs: the back page looks too pale?"
-- **What an agent asks is told with its name**, by code (`brain/ownOffer.ts`): "Docs asks: shall I tell Shop to delete the old branch?" A yes to it is the answer to
+- **A mark that is not whole**, comes twice, or names no agent or two is no offer: "Who should I tell, and what should I say?" What the model asks in words alone
+  ("Shall I tell Shop to ...?") is not said, and nothing is kept of it: "What should I tell Shop?" Only "Shall I pass that on to Docs?" (`passesOn` in
+  `brain/speech.ts`) is asked with what the person had said last, at most two minutes before and not sent yet: "Should I tell Docs, ‘the back page looks too pale’?"
+- **What an agent asks is told with its name**, by code (`brain/ownOffer.ts`): "Docs asks, ‘shall I tell Shop to delete the old branch’?" A yes to it is the answer to
   that agent alone, read back first: "Tell Docs yes: tell Shop to delete the old branch?" A tap is a yes to what was read back last: once Chief has said something
   else it is none.
 - **A limit of theirs is never lost on the way** (`forgets` in `brain/second.ts`). "Up with it, but hide the discount line." "So up it goes, with the
@@ -940,6 +940,8 @@ Chief to devices:
     that is more than a yes. What stands behind a yes counts more than the yes: another time ("yes, but not now", "sounds good but wait") puts it off, a season until it begins, a reason
     against it ("yes, but it is too expensive") closes it, and a limit that code knows ("but only for the shop", "but ask me before it goes
     live", "tonight") goes with it. All else is asked back, whatever the model makes of it: "Do it, yes?"
+    A yes that changes a part of it ("yes, five seconds instead") changes the order itself (`brain/withChange.ts`): it is read back as it is now, that alone goes with
+    the next yes, and the old one goes nowhere. Where it is not clear what it has become, nothing goes and they are asked for the whole of it.
     So is a no in words that code does not know ("No, the map first."): "Leave it, yes?" A bare yes to that closes it. "Do it" to that, or one more
     no, is asked about again, and nothing goes before their yes to the idea itself.
   - "Give it to Docs instead" sends it to Docs, and "Docs could do it" is asked back: "Shall I give it to Docs?" What comes of it is told as

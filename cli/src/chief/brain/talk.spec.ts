@@ -255,7 +255,7 @@ describe('a fact told to Chief alone', () => {
   })
 
   it.each([
-    ['The demo should be moved to Friday.', 'Should I ask Site to move the demo to Friday?', 'Move the demo to Friday.'],
+    ['The demo should be moved to Friday.', 'Should I tell Site to move the demo to Friday?', 'Move the demo to Friday.'],
     ['Buổi demo cần chuyển sang thứ sáu.', 'Bảo Site chuyển buổi demo sang thứ sáu nhé?', 'Chuyển buổi demo sang thứ sáu.'],
   ])('keeps a wish about the plan distinct from a change that already happened: "%s"', async (words, offer, order) => {
     reader.write(site, 'agent', old)
@@ -2619,7 +2619,7 @@ describe('a yes is to what Chief asked last', () => {
 })
 
 it('asks an agent what nobody had seen, when they say yes to that', async () => {
-  for (const [words, offer, whole, yes, said] of [['how many people signed up', 'Nobody has said. Shall I ask Docs?', 'Nobody has said. Should I ask Docs: how many people signed up?', 'yes', wentTo('Docs')], ['bao nhiêu người đăng ký rồi', 'Chưa ai nói. Hỏi Docs nhé?', 'Chưa ai nói. Hỏi Docs: bao nhiêu người đăng ký rồi nhé?', 'ừ hỏi đi', wentTo('Docs')]] as const) {
+  for (const [words, offer, whole, yes, said] of [['how many people signed up', 'Nobody has said. Shall I ask Docs?', 'Nobody has said. Should I ask Docs, ‘how many people signed up’?', 'yes', wentTo('Docs')], ['bao nhiêu người đăng ký rồi', 'Chưa ai nói. Hỏi Docs nhé?', 'Chưa ai nói. Hỏi Docs ‘bao nhiêu người đăng ký rồi’ nhé?', 'ừ hỏi đi', wentTo('Docs')]] as const) {
     talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
     mind = () => offer
     // It looks for it first, and they hear that it does.

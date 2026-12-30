@@ -2,6 +2,7 @@
  * An idea of Chief's own, once it is open (ideas.ts thinks them up, and opens them as a decision with an `order`): nobody asked for it, and nobody
  * waits. What a yes sends and to whom, what is a no to it, how Chief brings it, and what they say to have one.
  */
+import { ideaWith } from './withChange.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { content, has, isGladYes, isNo, isQuestion, isYes, isYesOrNo, NOT_THEN, plain, type Put, saysDo, saysWhen, type Tongue, tongueOf, yesAndWhen } from './heard.js'
 import { bareWords } from './lead.js'
@@ -162,7 +163,9 @@ export function saysToIdea(words: string, d: Pick<Decision, 'no'>, put?: Put): R
 /** What [d]'s agent reads: the job, as the person would give it, and that the idea was Chief's. [heard]: what they said beside their yes, '' for nothing. */
 export function ideaText(d: Pick<Decision, 'spoken' | 'order'>, heard: string): string {
   const bare = bareWords(heard), more = bare && !isYesOrNo(bare) && !takesIt(bare) ? ` What I said aloud to Chief: "${heard.trim()}"` : '', limit = more ? limitToIdea(heard, [''])?.replace(/^(?:but|nhưng)\s+/iu, '') : undefined
-  return `${d.order}${limit ? `\n\nAnd this from me counts with it: ${limit}.` : ''}\n\nThat is Chief's idea, and I said yes to it: "${d.spoken}" I agreed to that${limit ? ', with what I added' : ''}, and to nothing beside it.${more}`
+  // What they changed stands in the order, and the old one goes nowhere beside it.
+  const its = d.order === undefined ? undefined : ideaWith(d.order, limit), order = its?.order ?? d.order, beside = its ? its.beside?.replace(/^(?:but|nhưng)\s+/iu, '') : limit
+  return `${order}${beside ? `\n\nAnd this from me counts with it: ${beside}.` : ''}\n\nThat is Chief's idea, and I said yes to it: "${d.spoken}" I agreed to that${beside ? ', with what I added' : order !== d.order ? ', as I changed it' : ''}, and to nothing beside it.${more}`
 }
 
 const OPENS: Record<Tongue, Array<(topic: string) => string>> = {

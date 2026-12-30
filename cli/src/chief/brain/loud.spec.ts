@@ -76,10 +76,10 @@ describe('what makes no sense to Chief', () => {
     expect((await heard('okay, I mean, something green')).said).toBe('')
   })
   it.each([
-    ['Someone should check the door.', 'Should I ask Shelf to check the door?', 'Check the door.'],
-    ['It needs to be checked.', 'Should I ask Shelf to check it?', 'Check it.'],
-    ['It has to be checked.', 'Should I ask Shelf to check it?', 'Check it.'],
-    ['Someone ought to check the door.', 'Should I ask Shelf to check the door?', 'Check the door.'],
+    ['Someone should check the door.', 'Should I tell Shelf to check the door?', 'Check the door.'],
+    ['It needs to be checked.', 'Should I tell Shelf to check it?', 'Check it.'],
+    ['It has to be checked.', 'Should I tell Shelf to check it?', 'Check it.'],
+    ['Someone ought to check the door.', 'Should I tell Shelf to check the door?', 'Check the door.'],
     ['Cần kiểm tra lại cửa.', 'Bảo Shelf kiểm tra lại cửa nhé?', 'Kiểm tra lại cửa.'],
     ['Nên kiểm tra lại cửa.', 'Bảo Shelf kiểm tra lại cửa nhé?', 'Kiểm tra lại cửa.'],
     ['Phải kiểm tra lại cửa.', 'Bảo Shelf kiểm tra lại cửa nhé?', 'Kiểm tra lại cửa.'],
@@ -89,9 +89,9 @@ describe('what makes no sense to Chief', () => {
     expect(devices.sends).toEqual([])
   })
   it.each([
-    ['The front page looks too dark.', 'Should I tell Site: the front page looks too dark?', '<say>[curious] Shall I tell Site about that?</say>'],
-    ['The site still has the old price.', 'Should I ask Site to change the price?', '<say></say><offer to="Site">Change the price.</offer>'],
-    ['Someone should look at the shelf again.', 'Should I ask Shelf to look at it again?', '<say></say><offer to="Shelf">Look at it again.</offer>'],
+    ['The front page looks too dark.', 'Should I tell Site, ‘the front page looks too dark’?', '<say>[curious] Shall I tell Site about that?</say>'],
+    ['The site still has the old price.', 'Should I tell Site to change the price?', '<say></say><offer to="Site">Change the price.</offer>'],
+    ['Someone should look at the shelf again.', 'Should I tell Shelf to look at it again?', '<say></say><offer to="Shelf">Look at it again.</offer>'],
     ['It needs the new logo by Friday.', 'Which one do you mean, Site or Shelf?', '<say>[curious] Which one do you mean, Site or Shelf?</say>'],
   ])('and what it offers to do, or which agent they mean, is no such question: "%s"', async (words, back, wrote) => {
     await isFull()

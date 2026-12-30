@@ -20,6 +20,7 @@ import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
 import { asksNow, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { hasAll, isMore as saysMore, keyOf, limitToIdea, namesSaid, wholeSaid, type Second } from '../second.js'
+import { ideaWith } from '../withChange.js'
 import { SessionFailed } from '../session.js'
 import { askSaid, asksEither, backSaid, bareOption, bothSaid, asksSaid, crowdSaid, few, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, offerSaid, notSentTo, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, tapSaid, tellAsked, tellSaid, whatSaid, notSentSaid } from '../speech.js'
 import { unsaidOfIdea } from '../unsaid.js'
@@ -248,7 +249,9 @@ export function openAsksBack(talk: Talking): AsksBack {
     const d = decision === undefined ? undefined : talk.decisions.get(decision), who = namesSaid(agents.map(talk.nameOf), talk.tongue)
     const isPlace = turn.isPlace === true
     const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIdea(d) ? limitToIdea(words_, ours) : undefined, isVi = talk.tongue === 'vi'
-    const read = (heard: string, option?: number): string => wholeSaid(who, { ...(d && !isIdea(d) && { d }), ...(option !== undefined && { option }), heard: d && isIdea(d) ? [(d.order ?? '').replace(/[.!…]+$/u, ''), limit].filter(Boolean).join(', ') : heard }, talk.tongue)
+    const idea = d && isIdea(d) ? ideaWith(d.order ?? '', limit) : undefined
+    if (d && isIdea(d) && !idea) return sayNotIn(turn, d)
+    const read = (heard: string, option?: number): string => wholeSaid(who, { ...(d && !isIdea(d) && { d }), ...(option !== undefined && { option }), heard: idea ? [idea.order.replace(/[.!…]+$/u, ''), idea.beside].filter(Boolean).join(', ') : heard }, talk.tongue)
     const quote = turn.stands.quote, text = quote && agents.length === 1 && agents[0] === quote.agent && words_ === yesWords(quote.words, talk.tongue) ? yesSaid(who, quote.words, talk.tongue) : read(words_, option_)
     // What goes is what was read back. An option says nothing of what stands beside it: "delete the ones from May" had gone as "Yes".
     const isMore = option_ !== undefined && (d && isIdea(d) ? limit !== undefined : read(isVi ? 'Có' : 'Yes', option_) !== text), option = isMore ? undefined : option_
