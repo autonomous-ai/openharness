@@ -228,6 +228,14 @@ const no = (why: string): Delivered => ({ ok: false, why })
 const A_FEW = 2
 /** And so many get it with their yes to that. */
 const MOST_OF_ALL = 100
+const PLAN_CHARS = 240
+
+/** The agent's text must stay within Chief's one pair of quotes, on a single line. */
+function planQuote(plan: string): string {
+  const text = plan.replace(/[\p{Quotation_Mark}\p{Bidi_Control}\p{Cc}`]/gu, ' ').replace(/\s+/gu, ' ').trim()
+  const letters = Array.from(text)
+  return letters.length <= PLAN_CHARS ? text : letters.slice(0, PLAN_CHARS - 1).join('').trimEnd() + '…'
+}
 
 /**
  * What an agent reads as the answer to its question. It heard nothing of the talk, so it gets the choice in full, the question
@@ -817,15 +825,17 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // A yes to "Shall I ask Site?" adds nothing to what is asked.
       let what = (!turn?.currentFact && to.length === 1 && toldTo(to[0]!, own, reader.agents())) || own
       if (input.warning) {
-        // The yes is to Wait alone. Attach the exact plan and the person's instruction so the agent knows what must wait.
+        // The yes is to Wait alone. Keep the agent's words separate from the person's instruction.
         const d = decisions.get(input.warning)
         if (!isOffered || !d || d.how || !d.warning?.plan || d.warning.did || to.length !== 1 || to[0]!.id !== d.agent
           || (what !== 'Wait' && what !== 'Chờ') || (d.due && Date.parse(d.due) <= Date.now())) return no('The plan changed. Nothing was sent.')
+        const plan = planQuote(d.warning.plan)
+        if (!plan) return no('The plan is missing. Nothing was sent.')
         const wait = what === 'Chờ' ? 'Chờ việc này' : 'Wait on this plan'
-        what = `${wait}: “${d.warning.plan}” ${d.warning.against}`
+        what = `${wait}: “${plan}” ${d.warning.against}`
       }
       const text = input.warning ? what : turn?.currentFact ? message : plain(what) === plain(aloud) ? aloud : earlier && plain(what) === plain(earlier) && isBare(heard) ? what : `${what}\n\nWhat I said aloud to Chief: "${aloud}"`
-      const order = turn?.currentFact ? message : what
+      const order = input.warning ? own : turn?.currentFact ? message : what
       const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${plain(text)}`, async () => ({ ok: true, sent: [await send(said.turn, agent.id, forYou(text, order, agent, reader.agents()))] }))))
       said.turn.onSent?.(words)
       return { ok: true, sent: sent.flatMap((one) => (one.ok ? one.sent : [])) }
