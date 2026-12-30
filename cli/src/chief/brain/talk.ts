@@ -798,17 +798,21 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       }
       if (!all.length && !back?.finished) return []
       const own = talk.own()
-      if (own && (all.includes(own.id) || own.isFirst)) {
+      const warns = all.some((id) => isLate(id) ? talk.late.breach(id) : !!talk.decisions.get(id)?.warning)
+      if (own && !warns && (all.includes(own.id) || own.isFirst)) {
         const { clip, taken } = talk.voice.say({ text: own.text, from: [] })
         if (!await taken) return undefined
         talkBegins('chief', 'it has something to say of itself')
         talk.write({ id: clip.step, talk: talk.talking!.step })
         talk.before = { ...own.stands, text: clip.text, at: talk.now(), step: clip.step }
-        talk.keep({ t: iso(talk.now()), heard: '', said: clip.text, stands: own.stands, began: [own.id, ...own.ids], ...await brokeIn() }, false)
+        // A count is no warning. Keep the clock of every timed or conflicting plan even after the introduction.
+        const began = [own.id, ...own.ids.filter((id) => !talk.decisions.get(id)?.warning && deadline(id) === undefined)]
+        talk.keep({ t: iso(talk.now()), heard: '', said: clip.text, stands: own.stands, began, ...await brokeIn() }, false)
         talk.ownTold(own.id)
         stayOn()
-        return [own.id, ...own.ids]
+        return began
       }
+      if (own && warns && all.includes(own.id)) all.splice(all.indexOf(own.id), 1)
       const late = all.find(isLate)
       if (late) {
         const waiting = await talk.late.ask(late)
@@ -841,8 +845,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const [bright] = ideas.length === every.length ? talk.ideaRows().filter(({ id }) => id === all[0]) : []
       // As quiet ends, its sentence asks the first question itself: what they say to it is to that question.
       const isQuietOver = !again && back?.isQuiet === true && !told.length && (needs.length > 0 || leaves.length > 0)
-      const first = isQuietOver && needs[0] ? talk.decisions.get(needs[0].id)?.spoken : undefined
-      const warning = against && !isQuietOver ? openingSaid(needs, { times: talk.begun.times, tongue: talk.tongue, by, against, now: n }) : undefined
+      const first = isQuietOver && !against && needs[0] ? talk.decisions.get(needs[0].id)?.spoken : undefined
+      const warning = against ? openingSaid(needs, { times: talk.begun.times, tongue: talk.tongue, by, against, now: n }) : undefined
       const text = again?.text ?? warning ?? (isQuietOver ? quietOverSaid({ asks: needs.length, first, leave: leaveText, leaves: leaves.length, tongue: talk.tongue }) : bright && !back?.finished ? ideaOpening(bright.topic, { times: talk.begun.times, isBack, tongue: tongueOf(talk.decisions.get(bright.id)?.spoken ?? bright.topic, talk.tongue) }) : told.length || leaves.length ? newsAndSaid([told.length ? reportSaid(told, handles(talk.reader.agents()), talk.tongue, MOST_LETTERS - also) : '', leaveText].filter(Boolean).join(' '), needs, { isBack, tongue: talk.tongue }) : openingSaid(needs, { isBack, isAgain: isAgain(ids), finished: back?.finished, times: talk.begun.times, tongue: talk.tongue, by, now: n }))
       const from = [...told.map(({ step }) => step), ...ids.map((id) => talk.about(id))].filter((one) => one !== undefined)
       const lateNews = isBack ? talk.late.notes() : []

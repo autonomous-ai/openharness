@@ -101,6 +101,28 @@ describe('Chief says who it is, once', () => {
     expect(devices.sends).toEqual([])
   })
 
+  it('does not count the warning as spoken when another agent prompts an introduction at 11:22', async () => {
+    vi.setSystemTime(new Date(2026, 11, 30, 10, 47))
+    await pass(25_000)
+    talk.line({ over: 'silence' })
+    await pass(11 * 60_000)
+    const shop = agents[2]!, against = 'Keep them switched off until I have seen them.'
+    const d = decisions.add({
+      agent: shop.id, message: reader.write(shop, 'agent', 'I will switch gift cards on at 11:45.', { state: 'working' }).n,
+      kind: 'ship', topic: 'Gift cards live', question: 'Switch them on?', spoken: 'Switch gift cards on?', options: ['Yes', 'No'],
+      facts: [], pick: 1, why: 'Wait for review.', warning: { against }, due: new Date(2026, 11, 30, 11, 45).toISOString(),
+    })
+    await pass(22 * 60_000)
+    waits('Disk space', 1)
+    await pass(2 * 60_000)
+    expect(last()).toContain('Two things need you.')
+    talk.line({ over: 'silence' })
+    await pass(8 * 60_000)
+    expect(last()).toContain('11:45')
+    expect(last()).toContain(against)
+    expect(devices.clips.at(-1)?.about).toBe(d.id)
+  })
+
   it('one thing without its name', async () => {
     waits('Phone prices')
     await pass(21_000)
