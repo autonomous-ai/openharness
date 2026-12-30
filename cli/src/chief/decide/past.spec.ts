@@ -30,7 +30,7 @@ beforeEach(() => {
 })
 afterEach(async () => { await past?.close(); rmSync(folder, { recursive: true, force: true }) })
 
-function open(): void {
+function open(more: { againMs?: number; soonMs?: number } = {}): void {
   past = openPast({
     book: { folder, get forgot() { return forgot as never } }, access: {} as LookAccess, log: (line) => logs.push(line), trace: ((step) => { steps.push(step); return 's' }) as Trace, pace: () => pace, told: () => { told++ },
     decisions: { all: () => own, past: () => kept, bringIn: (d) => { kept.push(d) }, takeBack: (id) => { tookBack.push(id); kept = kept.filter((d) => d.id !== id) } },
@@ -52,7 +52,7 @@ function open(): void {
       if (found instanceof Error) throw found
       return found
     },
-    againMs: 10, slowMs: 5,
+    againMs: 10, soonMs: 10, slowMs: 5, ...more,
   })
 }
 const isDone = async (): Promise<void> => { await vi.waitFor(() => { expect(past!.isOver()).toBe(true) }, { timeout: 3_000, interval: 2 }) }
@@ -70,6 +70,17 @@ describe('Chief looks back', () => {
     // Of each that was kept, and of the end.
     expect(told).toBe(11)
     expect(readFileSync(join(folder, 'past.json'), 'utf8')).not.toMatch(/garden|for 4/)
+  })
+  it('has another computer that is on read right after a start, at which none is within reach yet, and it may still read itself; one that is off waits', async () => {
+    isOff.add('laptop')
+    neverGives.add('laptop')
+    open({ againMs: 60_000, soonMs: 30 })
+    await vi.waitFor(() => { expect(logs).toEqual(['[chief] past: it goes on later, as the model or a computer is out of reach']) }, { timeout: 3_000, interval: 2 })
+    isOff.clear()
+    await vi.waitFor(() => { expect(asked.map(({ machine }) => machine)).toContain('laptop') }, { timeout: 3_000, interval: 2 })
+    neverGives.clear()
+    await isDone()
+    expect(seen).toHaveLength(40)
   })
   it('once: a second start asks for nothing', async () => {
     open()

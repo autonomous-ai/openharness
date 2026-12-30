@@ -32,6 +32,8 @@ const SLOW_MS = 30_000
 /** It goes on later where the model gives no answer, or a computer is out of reach. An answer that the model fails at so often is left out. */
 const AGAIN_MS = 10 * 60_000
 const TRIES = 3
+/** The first times after a start: no other computer is within reach at the moment that Chief begins, and one that has just come on still reads what it has. */
+const SOON_MS = 10_000, SOON = 3
 /** A computer that was not there for so long is not waited for. */
 const GONE_MS = 7 * 24 * 60 * 60_000
 
@@ -49,7 +51,7 @@ export interface Past {
 interface Shelf { id: string; answers: PastAnswer[]; before?: string; more: boolean }
 
 /** Looks back where that is not done yet, and goes on where it was cut short. By the Chief that thinks. [told]: of each it kept, and of the end. */
-export function openPast({ book, reader, decisions, access, log, trace, pace, told, read = readOne, now = Date.now, againMs = AGAIN_MS, slowMs = SLOW_MS }: {
+export function openPast({ book, reader, decisions, access, log, trace, pace, told, read = readOne, now = Date.now, againMs = AGAIN_MS, soonMs = SOON_MS, slowMs = SLOW_MS }: {
   book: Pick<Book, 'folder' | 'forgot'>
   reader: Pick<Reader, 'machines' | 'past'>
   decisions: Pick<Decisions, 'all' | 'past' | 'bringIn' | 'takeBack'>
@@ -61,6 +63,7 @@ export function openPast({ book, reader, decisions, access, log, trace, pace, to
   read?: typeof readOne
   now?: () => number
   againMs?: number
+  soonMs?: number
   slowMs?: number
 }): Past {
   const file = join(book.folder, 'past.json'), stop = new AbortController(), tries = new Map<string, number>(), none = new Map<None, number>()
@@ -180,7 +183,7 @@ export function openPast({ book, reader, decisions, access, log, trace, pace, to
     told?.()
   }
 
-  let working: Promise<void> = Promise.resolve(), wasAway: boolean | undefined
+  let working: Promise<void> = Promise.resolve(), wasAway: boolean | undefined, soon = SOON
   const begin = (): void => {
     working = lookBack().catch((error: unknown) => {
       if (stop.signal.aborted) return
@@ -188,7 +191,7 @@ export function openPast({ book, reader, decisions, access, log, trace, pace, to
       // Once: a laptop may be off for days.
       if (isAway !== wasAway) log(isAway ? '[chief] past: it goes on later, as the model or a computer is out of reach' : `[chief] past: it goes on later (${errorKind(error)})`)
       wasAway = isAway
-      again = setTimeout(begin, againMs)
+      again = setTimeout(begin, isAway && soon-- > 0 ? soonMs : againMs)
     })
   }
   begin()
