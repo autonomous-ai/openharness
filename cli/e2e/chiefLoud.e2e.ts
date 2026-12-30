@@ -39,7 +39,7 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
     } })
   }, 200_000)
   afterAll(async () => { await world?.close() })
-  const failure = () => onTestFailed(() => { console.log(`---- heard\n${world.pro.heard.slice(-8).map(({ text }) => text).join('\n')}\n---- why\n${world.why(9)}`) })
+  const failure = () => onTestFailed(() => { console.log(`---- heard\n${world.pro.heard.slice(-8).map(({ text }) => text).join('\n')}\n---- talks\n${world.pro.talks.slice(-4).map((one) => JSON.stringify(one)).join('\n')}\n---- frames\n${world.pro.dial.messages.filter(({ t }) => /^(?:chief|voice|welcome)/.test(t ?? '')).slice(-24).map((one) => JSON.stringify(one).slice(0, 160)).join('\n')}\n---- why\n${world.why(9)}`) })
   const listens = async (): Promise<void> => { const { pro } = world; if (!pro.isListening) pro.touch(); await until('it to listen', () => pro.isListening || null, 10_000, 20) }
   /** They say it, [isShut]: and tap the light, as many do. What they hear. */
   const says = async (words: string, isShut = false, gain = 1): Promise<string> => {
@@ -54,7 +54,7 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
   const isLoud = async (): Promise<void> => { for (const one of OTHERS) await says(one, false, 0.35); world.pro.hangUp(); await sleep(600) }
   const given = (): number => AGENTS.reduce((sum, name) => sum + world.allGiven(ids.get(name)!).length, 0)
   /** Eleven minutes on nobody else was heard "lately". */
-  const isQuiet = async (): Promise<void> => { world.pro.hangUp(); world.later(20 * 60_000); await sleep(4_000); await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 30_000, 50); world.pro.setQuiet(true) }
+  const isQuiet = async (): Promise<void> => { world.pro.hangUp(); world.later(20 * 60_000); await sleep(4_000); await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 30_000, 50); world.pro.setQuiet(true); /* A hold ends a talk, and nobody taps in that very moment. */ await sleep(1_000) }
   beforeEach(async () => { world.pro.hangUp(); await sleep(600) })
 
   it.each([['said, and the microphone shut with a tap', true], ['said, with a pause behind it', false]] as const)('what they want done is offered in a loud office: %s', async (_, isShut) => {
