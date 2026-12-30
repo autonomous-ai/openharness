@@ -63,6 +63,7 @@ class Day:
         self.noise = 0                                 # how loud the desk is without them
         self.going = False   # Chief is about to go
         self.finger, self.touched, self.on, self.on_at = False, 0, set(), 0   # a finger is on the glass, and when it last came or went; whom they were with at the last look, and since when
+        self.sends = {}   # whose pet sends their words, and since when
         self.looks, self.talked, self.swiped = 0, False, 0   # looks at the glass; a talk was on at the last one; when they last went to another screen
         self.thinks_since = None
         self.counts = {}
@@ -178,8 +179,13 @@ class Day:
         if on != self.on:
             self.on, self.on_at = on, self.shown
         for k, b in keys.items():
-            self.rule((b["look"] == "glass") == (k in on), f"they are with {on}, and the key of {k} is {b['look']}")
-            self.rule(b["figure"] != (b["look"] == "glass"), f"on the key of {k}, {b['look']}, is {'a' if b['figure'] else 'no'} figure")
+            self.rule((b["look"] == "glass") == (b["shows"] in ("listens", "ring")), f"the key of {k} is {b['look']}, and shows: {b['shows']}")
+            self.rule(k in on or b["look"] != "glass", f"they are with {on}, and the key of {k} is glass")
+            self.rule((b["shows"] == "listens") == (k in on and s["mic"]), f"with {on}, the microphone {'open' if s['mic'] else 'shut'}, the key of {k} shows: {b['shows']}")
+            self.rule(b["figure"] or b["shows"] != "figure", f"on the key of {k}, {b['look']}, is no figure")
+            if b["shows"] != "sends":
+                self.sends.pop(k, None)
+            self.rule(self.shown - self.sends.setdefault(k, self.shown) < 3500 if b["shows"] == "sends" else True, f"the pet of {k} sends for ever")
             self.rule(b["in"] == 0 or self.finger or k in on or self.shown - max(self.touched, self.on_at) < 300, f"the key of {k} stays {b['in']} px in")
             self.rule(b["in"] < 11 or self.finger or self.shown - self.touched < 150, f"the key of {k} is held, and by no finger")
         green = {k for k, b in keys.items() if b["look"] == "green"}
@@ -501,7 +507,7 @@ class Day:
         if u["line"] and not refuse:   # it goes to that agent, whomever they are with by now; and the agent says something, soon or late
             self.rx({"t": "chief.sent", "id": "s1", "to": u["line"]})
             key = self.screen()["keys"].get(u["line"]) if self.screen()["page"] == "live" and not self.screen()["dark"] else None
-            self.rule(key is None or key["works"] or key["look"] == "glass", "its figure does not set to work")
+            self.rule(key is None or key["works"] or key["shows"] == "sends" or key["look"] == "glass", "its figure does not set to work")
             self.at(R.randint(1500, 50000), self.agent_says, u["line"])
             if not self.talk or self.line != u["line"]:
                 return
@@ -840,7 +846,7 @@ class Day:
             self.run(self.t + 50)
             self.rule(self.upload is None and self.noted == tile["id"], "a second tap does not send it")
             self.run(self.t + 1200)
-            self.rule(self.screen()["keys"][tile["id"]]["works"], "its figure does not set to work as it was sent")
+            self.rule(self.screen()["keys"][tile["id"]]["works"] or self.screen()["keys"][tile["id"]]["shows"] == "sends", "its figure does not set to work as it was sent")
         self.run(self.t + 3000)
         self.swipe(110, 610)
         self.run(self.t + 300)

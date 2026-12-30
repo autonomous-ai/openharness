@@ -28,6 +28,7 @@
 #include "board/power.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
+#include "pod/home/ph.h"
 #include "pod/pod_apps.h"
 #include "pod/pod_key.h"
 #include "pro_display.h"
@@ -739,12 +740,14 @@ static void put_keys(const pod_ui_t *u)
             const pod_hit_t *hit = &u->frame.hits[h];
             if (hit->action != POD_A_FOLLOW || x < hit->x || x >= hit->x + hit->w || y < hit->y || y >= hit->y + hit->h) continue;
             bool works = false;
+            const pod_agent_t *a = pod_model_find(&u->model, hit->id);
+            static const char *const SHOWS[] = {[PH_KEY_FIGURE] = "figure", [PH_KEY_LISTENS] = "listens", [PH_KEY_SENDS] = "sends", [PH_KEY_RING] = "ring"};
             const char *figure = i + 1 < g_scene.count ? pod_key_figure_of(&g_scene.runs[i + 1], &works) : NULL;
             if (!first) fputc(',', g_out);
             first = false;
             put_str(hit->id, sizeof hit->id);
-            fprintf(g_out, ":{\"look\":\"%s\",\"lamp\":%d,\"in\":%d,\"figure\":%s,\"works\":%s,\"dim\":%s}", LOOK[k.look], k.lamp, k.in,
-                    figure ? "true" : "false", works ? "true" : "false", figure && g_scene.runs[i + 1].radius ? "true" : "false");
+            fprintf(g_out, ":{\"look\":\"%s\",\"lamp\":%d,\"in\":%d,\"figure\":%s,\"works\":%s,\"dim\":%s,\"shows\":\"%s\"}", LOOK[k.look], k.lamp, k.in,
+                    figure ? "true" : "false", works ? "true" : "false", figure && g_scene.runs[i + 1].radius ? "true" : "false", a ? SHOWS[ph_key_shows(&u->model, a, (uint32_t)g_now_ms)] : "");
         }
     }
     fputc('}', g_out);

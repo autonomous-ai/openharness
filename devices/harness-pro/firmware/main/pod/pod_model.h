@@ -146,6 +146,8 @@ typedef struct {
         char line[ID_MAX];               // whom the talk is with, an agent on Live or "" for Chief; once it is over, whom the last one was with
         char told[ID_MAX];               // Live: the agent that has just got their words: its figure works until then, whatever its turn does
         uint32_t told_until;
+        char sends[ID_MAX];              // Live: the agent that their last words are on their way to, with a voice in them: its pet sends them
+        uint32_t sends_at;               // since when: that is played once
         bool thinking;                   // the light waits for Chief's words
         bool speaking;                   // Chief's clip is playing
         bool gap;                        // … and waits for its next words: the light thinks

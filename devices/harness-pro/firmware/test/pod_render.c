@@ -10,6 +10,7 @@
 //   live[:note|:sending|:sent][:needs][:hundred][:team][:empty][:news][:finger][:names][:offline][:marks][:flat]   every agent; :news, one has something new; :finger, on
 //                                             a key; :flat, before the keys are worked out
 //   live|look:<id>…:line[:listen[:low|:loud|:late]|:think|:speak][:told]   they are on the line with one, and it has their words
+//   live:line:think:sends[:told]   … its pet sends them; live…:codex|:muse|:fo|:cursor, last: that one's engine
 //   look:<id>[:note|:sending|:sent|:needs|:offline|:long]   one agent (fw ota be cli web desk docs vault site cur notes2 kilo)
 //   ota:<pct>|ota:restart                     the update
 //   time:<screen>                             prints how long that screen takes to draw instead
@@ -249,6 +250,16 @@ static bool build(const char *screen, uint32_t *now, bool relative)
         if (has(screen, ":empty")) { pod_model_agents_begin(&M); pod_model_agents_end(&M); pod_model_swarms(&M, NULL, NULL, NULL, 0, "", NULL, 0); }
         note(screen, "fw");
         line(screen, "ota");
+        for (int i = 0; i < 4; i++) {   // the one they are with has another engine
+            static const char *const OF[] = {"codex", "muse", "fo", "cursor"};
+            const size_t n = strlen(OF[i]), all = strlen(screen);
+            if (all > n && !strcmp(screen + all - n, OF[i])) snprintf(((pod_agent_t *)pod_model_find(&M, "ota"))->engine, sizeof M.agents[0].engine, "%s", OF[i]);
+        }
+        if (has(screen, ":sends") || c->sending) {   // its pet does, for a second by now, or as long as the clock says
+            snprintf(c->sends, sizeof c->sends, "%s", c->sending ? "fw" : "ota");
+            c->sends_at = *now >= T0 ? *now - 1000 : 0;
+            c->said_at = 1;
+        }
         c->turn_at = *now - (has(screen, ":late") ? 17000 : 3000);
         return true;
     }

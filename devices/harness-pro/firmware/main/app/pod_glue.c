@@ -359,8 +359,17 @@ static void ended(pod_ui_t *u, uint32_t late_ms)
     c->late_ms = late_ms;
 }
 
+// Its pet sends their words, or no longer does: nothing was said, or it did not get them.
+static void sends(struct pod_chief *c, const char *id, uint32_t now)
+{
+    set_id(c->sends, id);
+    c->sends_at = now;
+}
+static void sends_no_more(struct pod_chief *c, const char *id) { if (!strcmp(c->sends, id)) c->sends[0] = 0; }
+
 void pod_ui_spoke(pod_ui_t *u)
 {
+    if (u->model.chief.speaking) sends_no_more(&u->model.chief, u->model.chief.line);   // it answered, or says that it got nothing
     if (u->model.chief.speaking) ended(u, POD_SPOKE_MS);
     u->model.chief.speaking = false;
 }
@@ -401,6 +410,7 @@ void pod_ui_talk_over(pod_ui_t *u, const char *by)
     hush(u);
     c->talk = c->thinking = c->led = c->fresh = false;
     c->listen_at = 0;
+    if (by && !(c->told_until && !strcmp(c->told, c->line))) sends_no_more(c, c->line);   // by nothing: they went on, and what they said goes
     decisions_light(&u->model.decisions, "");
     u->dirty = true;
     if (on && by) say(u, "over", by);
@@ -444,6 +454,7 @@ void pod_ui_said(pod_ui_t *u, uint32_t now_ms)
 {
     struct pod_chief *c = &u->model.chief;
     if (!hears_chief(c)) return;
+    if (on_line(c) && c->heard_at) sends(c, c->line, now_ms);
     think(u, now_ms);
     c->led = false;
     c->said_at = now_ms ? now_ms : 1;
@@ -490,6 +501,7 @@ static void begin_talk(pod_ui_t *u, const char *to, uint32_t now)   // to: an ag
     c->talk = c->led = true;
     c->fresh = false;
     set_id(c->line, to);
+    sends_no_more(c, to);
     c->turn_at = now;
     c->early_at = *to ? 0 : now ? now : 1;
     if (*to) put(u, POD_FX_LINE, to, "talk");
@@ -568,6 +580,7 @@ static void line_press(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
     c->led = false;
     c->said_at = 0;
     set_id(c->line, a->id);
+    sends_no_more(c, a->id);
     put(u, POD_FX_LINE, a->id, "next");
 }
 
@@ -741,6 +754,7 @@ static void tile_tap(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
     if (c->speaking) hush(u);
     c->listen_at = 0;
     set_id(c->direct, a->id);
+    sends_no_more(c, a->id);
     c->recording = true;
     c->sending = c->hushed = false;
     c->sent_until = c->first_sound = c->last_sound = 0;
@@ -770,6 +784,7 @@ static void note_up(pod_ui_t *u, int x, int y, bool tap, uint32_t now)   // the 
         pod_ui_note_over(u, false, now);
     } else if (tap && u->hit.action == POD_A_FOLLOW && !strcmp(u->hit.id, c->direct)) {
         c->sending = true;
+        sends(c, c->direct, now);
         u->dirty = true;
         put(u, POD_FX_VOICE_END, c->direct, "");
     }
@@ -779,6 +794,7 @@ void pod_ui_note_over(pod_ui_t *u, bool sent, uint32_t now_ms)
 {
     struct pod_chief *c = &u->model.chief;
     c->recording = c->sending = false;
+    if (!sent) sends_no_more(c, c->direct);
     c->sent_until = sent ? now_ms + POD_TILE_SENT_MS : 0;
     // The talk that waited goes on: with Chief's words where the light waits for them, else with theirs.
     if (c->talk && !c->thinking) pod_ui_turn_over(u, true, now_ms);

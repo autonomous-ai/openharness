@@ -485,7 +485,7 @@ static void a_long_name_has_two_rows(void)
 }
 
 // Green is for those that have something new, and for nobody else: the computer tells which they are, and to one that knows no lines it is who asks. Nothing else has a colour, nothing
-// is amber, and the one that they talk with has the light instead, and no figure.
+// is amber, and the one that they talk to is dark glass.
 static void green_is_what_is_new(void)
 {
     static uint16_t px[POD_W * POD_W];
@@ -504,13 +504,14 @@ static void green_is_what_is_new(void)
         for (int i = 0; i < 9; i++) {
             const bool asks = i % 5 == 3, new = i == 7 || i == 2;
             const pod_key_t k = key_of(IDS[i]);
-            CHECK(k.look == (i == with ? POD_KEY_GLASS : (lines ? new : asks) ? POD_KEY_GREEN : POD_KEY_BLACK));
-            CHECK(k.in == (i == with ? POD_KEY_LINE : 0));
+            const bool in = i == with && !C->sending;   // a note on its way: its key is up again, and not green
+            CHECK(k.look == (in ? POD_KEY_GLASS : i != with && (lines ? new : asks) ? POD_KEY_GREEN : POD_KEY_BLACK));
+            CHECK(k.in == (in ? POD_KEY_LINE : 0));
         }
         int figures = 0;
         bool moves;
         for (int i = 0; i < S.count; i++) figures += pod_key_figure_of(&S.runs[i], &moves) != NULL;
-        CHECK(figures == (with < 0 ? 9 : 8));   // the light has its key to itself
+        CHECK(figures == 9);
         for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == K_TEXT) CHECK(S.runs[i].fg != ht_rgb(PH_NOTICE1) && strcmp(S.runs[i].text, "?") && strcmp(S.runs[i].text, "Sending") && strcmp(S.runs[i].text, "New"));
         ph_light_paint();
         ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, px);
@@ -638,7 +639,7 @@ static void what_changed_is_drawn_anew(void)
         case 4: { const char *const ids[] = {IDS[rand() % 9], id}; pod_model_news(&M, ids, rand() % 3); break; }
         case 5: snprintf(F.finger, sizeof F.finger, "%s", rand() % 2 ? IDS[rand() % 9] : ""); break;
         case 6: C->talk = C->recording = rand() % 2; snprintf(C->line, sizeof C->line, "%s", IDS[rand() % 9]); F.mic_level = rand() % 100; break;
-        case 7: C->thinking = C->talk && rand() % 2; C->told_until = rand() % 2; snprintf(C->told, sizeof C->told, "%s", id); break;
+        case 7: C->thinking = C->talk && rand() % 2; C->said_at = rand() % 2; snprintf(C->sends, sizeof C->sends, "%s", rand() % 3 ? C->line : id); C->sends_at = now; C->told_until = rand() % 2; snprintf(C->told, sizeof C->told, "%s", id); break;
         case 8: N.live_y = rand() % 3 ? rand() % 3 * POD_LIVE_STEP : rand() % 1000; break;
         case 9: pod_model_link(&M, rand() % 4 != 0); C->ready = C->lines = true; break;
         case 10: N.filters_x = rand() % 300; snprintf(N.team_id, sizeof N.team_id, "%s", rand() % 3 ? "" : "t1"); break;
@@ -660,7 +661,7 @@ static void what_changed_is_drawn_anew(void)
     CHECK(little > 350);   // and most of the time that is little
 }
 
-// An open note, and that it is on its way, are its own key's, which stays under the finger; once it is through the key is up, and the figure works.
+// An open note is its own key's, which stays under the finger; with the second press the key is up, and once it is through the figure works.
 static void a_note_is_its_keys(void)
 {
     fresh();
@@ -674,7 +675,7 @@ static void a_note_is_its_keys(void)
         C->recording = step < 2; C->sending = step == 1; C->sent_until = step == 2 ? NOW + 900 : 0;
         F.mic_level = step ? 0 : 100;
         render(NOW + 1000 * (unsigned)(step + 1));
-        CHECK(key_of("a6").look == (step < 2 ? POD_KEY_GLASS : POD_KEY_BLACK) && (step < 2 || works("a6")));
+        CHECK(key_of("a6").look == (step < 1 ? POD_KEY_GLASS : POD_KEY_BLACK) && (step < 2 || works("a6")));
         CHECK(!drawn("Sending") && !drawn("Sent"));
         const pod_hit_t *h = hit_of("a6");
         CHECK(h && h->x == was.x && h->y == was.y && h->w == was.w && h->h == was.h);

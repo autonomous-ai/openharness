@@ -1203,6 +1203,7 @@ bool pod_model_news(pod_model_t *m, const char *const ids[], int n)
             if (stays != old || count == POD_NEWS_MAX) continue;
             pod_copy_str(m->news[count++], ID_MAX, id);
             fresh |= !old;
+            if (!old && !strcmp(m->chief.sends, id)) m->chief.sends[0] = 0;   // it says something already, and be it that it got nothing
         }
     }
     m->news_count = (uint8_t)count;

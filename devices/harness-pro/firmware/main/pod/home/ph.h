@@ -32,6 +32,9 @@ void ph_text(ht_scene_t *, int x, int cy, int w, const ht_pro_font_t *, unsigned
 unsigned ph_mix(unsigned a, unsigned b, unsigned pct);
 void ph_decisions(pod_out_frame_t *, const pod_model_t *, uint32_t now_ms);
 void ph_live(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
+// What stands on a key of Live: its agent's figure, its pet as it listens or as it sends their words, or the ring of who speaks.
+typedef enum { PH_KEY_FIGURE, PH_KEY_LISTENS, PH_KEY_SENDS, PH_KEY_RING } ph_key_shows_t;
+ph_key_shows_t ph_key_shows(const pod_model_t *, const pod_agent_t *, uint32_t now_ms);
 uint32_t ph_blink_ms(uint32_t now_ms);   // until the lamp behind the green keys next changes
 void ph_engine_logo(ht_scene_t *, int x, int y, int size, const char *engine, unsigned fill);
 void ph_engine_tint(const char *engine, unsigned *c1, unsigned *c2);

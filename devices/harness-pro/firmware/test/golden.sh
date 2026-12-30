@@ -36,6 +36,8 @@ screens=(chief chief:listen chief:listen:low chief:listen:loud chief:listen:late
  decisions:off:auto:pick
  live live:note live:sending live:sent live:needs live:hundred live:team live:team:needs live:empty live:offline live:names live:marks
  live:news live:hundred:news live:told live:line:listen live:line:listen:low live:line:think live:line:think:told live:line:speak live:line:listen:names live:finger live:news:finger live:line:listen:finger
+ live:line:listen:codex live:line:listen:muse live:line:listen:fo live:line:listen:cursor
+ live:line:think:sends live:line:think:sends:codex live:line:think:sends:muse live:line:think:sends:fo live:line:think:sends:cursor live:line:think:sends:told live:told:sends
  live:flat live:flat:news live:flat:line:listen:finger
  look:fw look:cli look:be look:web look:desk look:docs look:cur look:kilo look:be:offline look:desk:long look:fw:needs look:fw:note look:fw:sending look:fw:sent look:fw:told
  look:fw:line:listen look:fw:line:think:told look:fw:line:speak

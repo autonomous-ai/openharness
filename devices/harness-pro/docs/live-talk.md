@@ -7,8 +7,8 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 ## What it is like
 
 1. **Press a tile, talk, press it again.** The microphone is open from the first press to the second, and at no other time. Nothing ends it in between: they may stop and
-   think. The key stays in and has the light on it while they speak, and the agent's pane comes up on the computer. With the second press it goes to that agent, word for word,
-   as if typed: the key comes up, and the agent's figure sets to work.
+   think. The key stays in and the agent's own pet listens on it while they speak, and the agent's pane comes up on the computer. With the second press it goes to that agent, word for word,
+   as if typed: the key comes up, the pet sends it, and the key says "Sent" once the agent has it.
 2. **It answers, in its own voice.** While they are still with that one its answer is spoken as soon as it is there, in one to three short sentences. To say something
    back they press.
 3. **Press another tile** and they are with that one. What they had said to the first goes, and it goes on working.
@@ -33,7 +33,14 @@ Nine keys on a dark board, three by three, as on a switchboard; more agents are 
 - **Black**: nothing for them. **Green**, lit from behind: it answers their call, or waits for their decision. Green keys blink twice every two seconds, all at once, and are never quite dark.
   Nothing else on LIVE has a colour, and nothing is amber.
 - **The figure** works or stands still, as its agent does. It sets to work as soon as the agent has their words. An engine without a figure has its mark, which nods as it works.
-- **The key they are on** stays in, and has the ring of light alone, as large as it takes, for as long as somebody talks there, they or the agent. Then the figure is back.
+- **The key they talk to** stays in, and the agent's own pet listens on it for as long as the microphone is open. With the second press it comes up, and the pet plays once how it sends
+  their words, for two to three seconds. An engine without a pet has its mark, which nods meanwhile. Then the figure is back.
+- **"Sent"** stands for the name for 1.5 s from the moment the agent has their words (`chief.sent`), and the pet is not cut short by it. Of words that are held, refused or lost, or of which nobody
+  knows, nobody says it, nor of a note where the computer knows no lines: there the Pro hears only that its recording was taken.
+- Where no voice was heard, where they throw it away, and where the agent did not get it, nothing is sent, and a pet that was at it stops. One limit: they press another tile at once and the
+  computer makes out no word in what they had said to the first. The Pro is not told, and that pet plays it once. "Sent" it never says.
+- **The key of the agent that speaks** stays in, and has the ring of light alone, as large as it takes; so has a green one that was pressed, until its agent speaks. A closer look has the ring
+  for both.
 - A key goes in under a finger at once, and comes up in a tenth of a second. A finger that goes on, to stroke or to swipe, lets it up and has pressed nothing.
 - A long name has two rows and ends with the key, without dots.
 - An agent whose computer is away has no key. While the Pro itself has no computer all of them are dim and still.
@@ -82,7 +89,7 @@ the microphone does not open by itself. `played`, a cut and `last` hold as there
 | `chief.control {op:"screen", screen:"live"\|"light"\|"decisions"}` | They went there. Also after each `chief.ready`. |
 | `chief.say {…, to}` | That agent speaks, and its tile is lit. Taken on LIVE alone and of an agent that has a tile, else refused (-1). |
 | `chief.news {ids}` | The green tiles, whole each time, nine at most, as many as one screen has: who asks them first, then the newest. The next one is among them once they have heard one. One that was not in the last list chimes, where they are on LIVE and no talk is on. With none told 1.5 s after a `chief.ready` none is green. |
-| `chief.sent {id, to}` | `to` has their words: its figure works, for 1.5 s if its turn does not begin by then. |
+| `chief.sent {id, to}` | `to` has their words: its key says "Sent" for 1.5 s, and its figure works, for as long if its turn does not begin by then. |
 
 A press on another tile while a recording is under way ends that with `voice.end`; a talk with Chief is over (`over` by `tap`). The tile of the line is always on the glass: a grid that
 shows another page goes there. On LIVE green is news alone, and no other alert makes a sound there. To a computer that does not know lines, green is who asks. Two quick taps on a tile

@@ -1,5 +1,5 @@
 // Live, a switchboard: nine keys, one for each agent, for everyone and for every filter (docs/live-talk.md). A key is a figure and a name. Black, it has nothing new; green and
-// blinking, it has; the one they are on is in, and has the light of who speaks. Dim are all of them while the Pro has no computer.
+// blinking, it has; the one they talk to is in, and its pet listens, then sends; the one that speaks is in, and has the ring. Dim are all of them while the Pro has no computer.
 #include <string.h>
 
 #include "pod/home/ph.h"
@@ -160,6 +160,29 @@ static void further(ht_scene_t *s, const pod_model_t *m, const pod_agent_t *cons
     if (down) ht_pro_rect_aa(s, (POD_W - W) / 2, POD_W - 12, W, H, 2, C(PH_NEWS));
 }
 
+// They are on its line, or record a note for it: whatever is new, it is not green meanwhile.
+static bool busy_with(const pod_model_t *m, const char *id) { return pod_on_line(m, id) || (m->chief.recording && !strcmp(id, m->chief.direct)); }
+
+ph_key_shows_t ph_key_shows(const pod_model_t *m, const pod_agent_t *a, uint32_t now)
+{
+    enum { NOD_MS = 2000 };   // for so long an engine without a pet sends
+    const struct pod_chief *c = &m->chief;
+    const bool line = pod_on_line(m, a->id), note = c->recording && !strcmp(a->id, c->direct);
+    if (note ? !c->sending : line && c->recording) return PH_KEY_LISTENS;
+    if (line && !(c->thinking && c->said_at)) return PH_KEY_RING;
+    if (strcmp(a->id, c->sends) || (!busy_with(m, a->id) && pod_is_green(m, a))) return PH_KEY_FIGURE;
+    uint32_t step;
+    const uint32_t whole = pod_pet_steps(a->engine, POD_SCENE_SEND, &step) * step;
+    return (int32_t)(now - c->sends_at) < (int32_t)(whole ? whole : NOD_MS) ? PH_KEY_SENDS : PH_KEY_FIGURE;
+}
+
+static void pet(ht_scene_t *s, int cx, int cy, const char *engine, bool listens, uint32_t now, uint32_t since)
+{
+    const int side = !strcmp(engine, "claude") ? 176 : 132, x = cx - side / 2, y = cy - side / 2;   // as large as a key takes: Claude's is wide
+    if (listens) pod_pet_draw_flat(s, x, y, side, engine, POD_SCENE_LISTEN, now, 0, 0x000000, 8);   // the glass is as good as black: a frame is made smaller once
+    else pod_pet_draw_black(s, x, y, side, engine, POD_SCENE_SEND, now, since, 8);
+}
+
 void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
     enum { LEFT = 18, ACROSS = 228 };   // a key's place, all of which is the finger's: no gap between two
@@ -174,16 +197,19 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
     for (int i = first; i < end && i < n; i++) {
         const pod_agent_t *a = list[i];
         const pod_state_t state = pod_model_eff(m, a);
-        const bool talks = pod_on_line(m, a->id) || (c->recording && !strcmp(a->id, c->direct));   // they or the agent, or a note
-        const bool green = !talks && pod_is_green(m, a), works = m->linked && (state == POD_WORKING || pod_told(m, a->id));
+        const ph_key_shows_t shows = ph_key_shows(m, a, now_ms);
+        const bool listens = shows == PH_KEY_LISTENS, sends = shows == PH_KEY_SENDS, talks = listens || shows == PH_KEY_RING;   // they, or the agent
+        const bool sent = !talks && c->told_until && !strcmp(c->told, a->id);   // it has their words. Of a note nobody knows
+        const bool green = !busy_with(m, a->id) && pod_is_green(m, a), works = m->linked && (state == POD_WORKING || pod_told(m, a->id));
         const pod_key_look_t look = talks ? POD_KEY_GLASS : green ? POD_KEY_GREEN : POD_KEY_BLACK;
         const int x = LEFT + ACROSS * ((i - first) % POD_LIVE_COLS), y = POD_LIVE_TOP - partial + POD_LIVE_STEP * ((i - first) / POD_LIVE_COLS), cx = x + ACROSS / 2;
         const int cap = y + 10 + pod_key(s, cx - POD_KEY_W / 2, y + 10, look, lamp(now_ms), key_in(f, a->id, talks, now_ms));   // its top edge
-        if (talks) ph_agent_light(f, m, cx, cap + 71, true, now_ms);   // the ring alone, for as long as somebody talks there; then the figure is back
-        else pod_key_figure(s, cx, cap + 64, a->engine, works, look, m->linked ? 255 : 96, now_ms);
-        print(s, a->name, cx, cap + (talks ? 151 : 142), m->linked ? INK : GONE_INK, green);
+        if (shows == PH_KEY_RING) ph_agent_light(f, m, cx, cap + 71, true, now_ms);
+        else if ((listens || sends) && pod_pet_for(a->engine)) pet(s, cx, cap + (listens ? 74 : 66), a->engine, listens, now_ms, c->sends_at);
+        else pod_key_figure(s, cx, cap + 64, a->engine, works || listens || sends, look, m->linked ? 255 : 96, now_ms);
+        print(s, sent ? "Sent" : a->name, cx, cap + (talks ? 151 : 142), m->linked ? INK : GONE_INK, green);
         f->blinks |= green;
-        f->works |= works && !talks;
+        f->works |= (works && !talks) || sends;
         if (!partial) pod_hit_add_id(f, x, y, ACROSS, POD_LIVE_STEP, POD_A_FOLLOW, (int)(a - m->agents), a->id);
     }
     for (size_t k = 0; k < sizeof f->keys / sizeof f->keys[0]; k++) if (!f->keys[k].seen) f->keys[k].id[0] = 0;
