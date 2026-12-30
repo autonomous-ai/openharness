@@ -60,6 +60,26 @@ describe('a name in a choice the looks marked public', () => {
     expect(privateRow({ ...d, spoken: 'Send Safari to a customer?' }, agents)).toBe(true)
     expect(privateRow({ ...d, spoken: 'Send Safari to Rami?' }, agents)).toBe(true)
   })
+  it.each([
+    'The shelf price: Raise it by five?',
+    'The layout: Keep the two columns?',
+    'The guide is ready. Publish it now?',
+    'Bản nháp: Giữ đoạn cuối?',
+    'Đã thử xong? Bật chế độ tối?',
+  ])('does not ask about an action at the start of a clause: %s', async text => {
+    const { d, calls, agents } = await open(text, 'unsure')
+    expect(calls).toEqual([])
+    expect(privateRow(d, agents)).toBe(false)
+  })
+  it.each([
+    ['The invite: Omar gets one?', 'Omar'],
+    ['Bản nháp: Hạ duyệt chưa?', 'Hạ'],
+  ])('still checks a name at the start of a clause: %s', async (text, name) => {
+    const { d, calls, agents } = await open(text, 'unsure')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toContain(`Is "${name}" a person`)
+    expect(privateRow(d, agents)).toBe(true)
+  })
   it('tries a silent name check once more, but does not retry an unsure answer', async () => {
     for (const reply of ['failed', '']) {
       const { d, calls, agents } = await open('Use the name Leona?', [reply, 'no'])
