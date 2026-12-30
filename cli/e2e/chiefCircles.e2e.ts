@@ -6,6 +6,7 @@
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
+import { digest } from '../src/chief/shared/saw.js'
 import { SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
@@ -20,7 +21,8 @@ it.skipIf(!REAL_CLAUDE)('an update takes back what was brought of one that only 
     const [counter, garden] = [await world.agent('counter'), await world.agent('garden')] as const
     await world.plug()
     await world.says(counter, 'Nothing for me yet. Waiting for noon.')
-    await world.says(garden, 'The beds are dug. Roses or tulips, both would do.')
+    const asks = 'The beds are dug. Roses or tulips, both would do.'
+    await world.says(garden, asks)
     await sleep(4_000)
     await world.unplug()
     await world.daemon.stop()
@@ -31,7 +33,7 @@ it.skipIf(!REAL_CLAUDE)('an update takes back what was brought of one that only 
     const on = world.files().map(({ text }) => /"on":"([^"]+)"/.exec(text)?.[1]).find(Boolean)
     expect(on, 'what this computer signs with').toBeTruthy()
     const row = (n: number, agent: string, topic: string, question: string, options: string[], brought: string) => ({
-      on, n: 900 + n, w: t, id: `d${90 + n}-zzz`, t, kind: 'other', agent, machine: '', message: lastOf(agent), question, options, facts: [], spoken: question, topic, pick: 0, yes: 0, no: 1, why: 'It is yours.', by: 'an older one', brought,
+      on, n: 900 + n, w: t, id: `d${90 + n}-zzz`, t, kind: 'other', agent, machine: '', message: lastOf(agent), ...(agent === garden && { saw: { at: t, text: digest(asks) } }), question, options, facts: [], spoken: question, topic, pick: 0, yes: 0, no: 1, why: 'It is yours.', by: 'an older one', brought,
     })
     for (const one of [row(1, counter, 'Counter', 'The counter tries the same thing again and again. Stop it?', ['Yes, stop it', 'No, let it try on'], 'circle'), row(2, garden, 'Beds', 'The beds are dug. Plant the roses?', ['Yes, the roses', 'No, the tulips'], 'think')]) {
       appendFileSync(join(world.folderOn(world.desk), 'decisions.jsonl'), `${JSON.stringify(one)}\n`)
@@ -50,6 +52,12 @@ it.skipIf(!REAL_CLAUDE)('an update takes back what was brought of one that only 
     const since = pro.heard.length
     pro.pick(pro.rows[0]!.id)
     expect((await pro.says(since)).text).toContain('Plant the roses?')
+    await until('it to listen', () => pro.isListening || null, 10_000, 20)
+    // Its line is from before the update and does not say in which conversation it was asked: once they are asked again, and the next yes goes.
+    const again = pro.heard.length
+    world.tell('Yes.')
+    expect((await pro.says(again)).text).toBe('The beds are dug. Plant the roses?')
+    expect(world.allGiven(garden).filter((text) => text.includes('Yes, the roses')), 'sent on the first yes').toEqual([])
     await until('it to listen', () => pro.isListening || null, 10_000, 20)
     const from = pro.heard.length
     world.tell('Yes.')
