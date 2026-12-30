@@ -18,6 +18,7 @@ import { answered, answerSchema, askDecide, forgetDecide, nextWork, personOf, ro
 import { GZIP_JSON_TYPE } from '../lib/gzipJson.js'
 import { metrics } from '../lib/metrics.js'
 import { createRateLimiter } from '../lib/rateLimit.js'
+import { whenOver } from '../lib/whenOver.js'
 import { validateBody } from '../middlewares/validation.js'
 import { logger } from '../utils/logger.js'
 import { sendError, sendSuccess } from '../utils/response.js'
@@ -30,11 +31,12 @@ const NOTHING: Answer = { status: 200, said: { ready: false, learning: false } }
  * at once, and what it hears that no server knows: only its calls find it one. Chief gives up a pick after 5 s and asks for one after the other, and one card
  * answers everybody's. One person's 2,592 calls are 0.8 MB packed, and all of them count, so 8 MB is seven years of the most that anybody we know decides: it
  * is there against a Chief that is broken. A question has all its options in a few thousand letters. What is on its way is held here, and goes over Redis, so
- * four people's calls at once are enough (8 MB each were across in half a second, 2026-12-30): whoever comes then tries again after ten minutes.
+ * two people's calls at once are enough: 8 MB are 11 in a message, across in 0.2 s (2026-12-30), and Redis cuts off a pod that has 32 MB still to read. Whoever
+ * comes then hears 429 and sends them again within minutes (cli/src/chief/decide/trainer.ts).
  */
 const ASKS: Record<Asked, { method: 'GET' | 'PUT' | 'POST' | 'DELETE'; most: number; waitMs: number; perHour: number; mine: number; all: number; unknown?: Answer }> = {
   state: { method: 'GET', most: 0, waitMs: 10_000, perHour: 600, mine: 4, all: 1_000, unknown: NOTHING },
-  calls: { method: 'PUT', most: 8 * 1024 * 1024, waitMs: 30_000, perHour: 12, mine: 1, all: 4 },
+  calls: { method: 'PUT', most: 8 * 1024 * 1024, waitMs: 30_000, perHour: 12, mine: 1, all: 2 },
   pick: { method: 'POST', most: 256 * 1024, waitMs: 8_000, perHour: 300, mine: 2, all: 100, unknown: { status: 409, said: { error: 'no model is used for them' } } },
   forget: { method: 'DELETE', most: 0, waitMs: 10_000, perHour: 12, mine: 1, all: 100, unknown: NOTHING },
 }
@@ -43,12 +45,10 @@ const BODY_MS = 30_000
 const ANSWER_MAX_BYTES = 64 * 1024
 const workBody = z.object({ room: z.number().int().min(0).max(1_000_000) })
 
-/** Aborted when the caller's connection is over. An answer that stands behind another one on it is told of no end of its own, so the connection is asked too. */
+/** Aborted when the answer is over, or its caller gone. */
 function whileThere(reply: FastifyReply): AbortSignal {
-  const left = new AbortController(), ends = [reply.raw, reply.request.raw.socket]
-  const over = (): void => { for (const one of ends) one.off('close', over); left.abort() }
-  if (ends.some(({ destroyed }) => destroyed)) left.abort()
-  else for (const one of ends) one.once('close', over)
+  const left = new AbortController()
+  whenOver(reply.raw, () => left.abort())
   return left.signal
 }
 
@@ -82,7 +82,7 @@ export async function chiefDecideRoutes(app: FastifyInstance, { bodyMs = BODY_MS
         else left.addEventListener('abort', over, { once: true })
         if (!isIn) {
           logger.error('chief decide: too many at once on this pod', undefined, { what })
-          return sendError(reply, 'Too many people at once. Try again later.', 'DECIDE_UNAVAILABLE', 503)
+          return sendError(reply, 'Too many people at once. Try again later.', 'RATE_LIMITED', 429)
         }
         if (!most) return
         const late = setTimeout(() => { req.raw.destroy() }, bodyMs), isHere = (): void => clearTimeout(late)
@@ -132,5 +132,5 @@ export async function chiefDecideRoutes(app: FastifyInstance, { bodyMs = BODY_MS
 
   app.post<{ Params: { id: string }; Body: Answer }>('/api/chief/decide/work/:id', {
     onRequest: isServer, bodyLimit: ANSWER_MAX_BYTES, preHandler: [validateBody(answerSchema)],
-  }, async (req, reply) => sendSuccess(reply, { taken: await answered(req.params.id, req.body) > 0 }))
+  }, async (req, reply) => sendSuccess(reply, { taken: await answered(from.get(req)!, req.params.id, req.body) }))
 }

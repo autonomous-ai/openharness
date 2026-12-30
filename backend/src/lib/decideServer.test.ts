@@ -6,12 +6,12 @@ import { Redis } from 'ioredis'
 
 vi.unmock('ioredis')
 const bus = vi.hoisted(() => ({ pub: undefined as unknown as Redis }))
-vi.mock('./bus.js', () => ({ get pub() { return bus.pub } }))
+vi.mock('./bus.js', () => ({ get pub() { return bus.pub }, subscribeDecideWork: async () => () => {} }))
 vi.mock('./prisma.js', () => ({ prisma: {} }))
 
 import { env } from '../config/env.js'
 import { decideServers } from './decideKeys.js'
-import { roomiest } from './decideServer.js'
+import { nextWork, answered, roomiest } from './decideServer.js'
 
 const url = process.env.REDIS_TEST_URL, real = env.CHIEF_DECIDE_SERVERS
 /** Names that no server has. */
@@ -35,6 +35,20 @@ describe.skipIf(!url)('who is new', () => {
     expect(await roomiest()).toBe('test-c')
     // And what is known of a server ends when it did.
     expect(await bus.pub.pttl(heard('test-a'))).toBeGreaterThan(0)
+  })
+  it('is owed a forgetting until the server says that it is done, and each is given to one of its lines', async () => {
+    const person = 'f'.repeat(32), owed = 'chief-decide:owed:test-a', given = `chief-decide:given:test-a:${person}`, gone = AbortSignal.abort()
+    await bus.pub.del(owed, given)
+    try {
+      await bus.pub.sadd(owed, person)
+      const lines = await Promise.all([1, 2, 3].map(() => nextWork('test-a', 1, new AbortController().signal, 20))), [work] = lines.flat()
+      expect(lines.flat()).toEqual([{ id: work!.id, nth: 0, what: 'forget', person }])
+      expect(await bus.pub.pttl(given)).toBeGreaterThan(0)
+      expect(await answered('test-a', work!.id, { status: 503, said: {} })).toBe(false)
+      expect(await bus.pub.smembers(owed)).toEqual([person])
+      expect(await answered('test-a', work!.id, { status: 200, said: {} })).toBe(true)
+      expect([await bus.pub.exists(owed), await nextWork('test-a', 1, gone)]).toEqual([0, []])
+    } finally { await bus.pub.del(owed, given) }
   })
   it('is on none that is full or away', async () => {
     await has('test-a', 1); await has('test-b', 0); await has('test-c', 100, 60_000)

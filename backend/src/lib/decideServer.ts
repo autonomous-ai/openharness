@@ -55,6 +55,8 @@ const OWED_MS = 30 * 24 * 60 * 60_000, OWED_AT_ONCE = 100
 export const personOf = (userId: string): string => createHash('sha256').update(`chief-decide ${userId}`).digest('hex').slice(0, 32)
 
 const heardKey = (server: string): string => `chief-decide:heard:${server}`
+/** How the id of a forgetting begins that nobody waits for: who it is of comes next, as its answer may come to any pod. */
+const OWED = 'owed.'
 /** Whom it has still to forget. */
 const owedKey = (server: string): string => `chief-decide:owed:${server}`
 /** Those that were heard of and are not gone. */
@@ -142,8 +144,11 @@ export async function forgetDecide(userId: string): Promise<boolean> {
 export async function nextWork(server: string, room: number, signal: AbortSignal, waitMs = WORK_WAIT_MS): Promise<Work[]> {
   if (signal.aborted) return []
   // Before it is there for anybody: who is to be forgotten may be new to it a moment later.
-  const owed = await pub.spop(owedKey(server), OWED_AT_ONCE)
-  if (owed.length) return owed.map((person) => ({ id: randomUUID(), nth: 0, person, what: 'forget' }))
+  const owed = await pub.srandmember(owedKey(server), OWED_AT_ONCE)
+  // Each stays owed until the server says that it is done ([answered]): what it is given may not come to it. Then it is given it again, after a while.
+  const given = await Promise.all(owed.map((person) => pub.set(`chief-decide:given:${server}:${person}`, '1', 'PX', TAKEN_MS, 'NX')))
+  const forgets = owed.filter((_person, n) => given[n] === 'OK')
+  if (forgets.length) return forgets.map((person) => ({ id: `${OWED}${person}.${randomUUID()}`, nth: 0, person, what: 'forget' }))
   const some: Work[] = []
   let over!: () => void
   const came = new Promise<void>((resolve) => { over = resolve })
@@ -173,7 +178,11 @@ export async function nextWork(server: string, room: number, signal: AbortSignal
   return some
 }
 
-export const answered = (id: string, answer: Answer): Promise<number> => publishDecideAnswer(id, answer)
+/** [server] has done what has that [id]. Whether anybody waited for it. */
+export async function answered(server: string, id: string, answer: Answer): Promise<boolean> {
+  if (!id.startsWith(OWED)) return await publishDecideAnswer(id, answer) > 0
+  return answer.status === 200 && await pub.srem(owedKey(server), id.slice(OWED.length).split('.')[0]!) > 0
+}
 
 /** `x-harness-signed`: the server's name, when it signed, a word that is used once, and the signature over these and the path. */
 const SIGNED = /^([a-z0-9-]{1,32})\.(\d{13})\.([\w-]{16,64})\.([A-Za-z0-9+/]{64,128}={0,2})$/

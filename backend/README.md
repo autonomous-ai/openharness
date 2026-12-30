@@ -228,14 +228,14 @@ A person's model is on one of them, the one with the most room as their first de
 
 What goes through is somebody's own words, packed by their Chief, 8 MB at most. The live ingress takes that as it is
 (measured on 2026-12-30: a body of 8,000,000 bytes came whole). It is not unpacked, stored, logged or measured here:
-Redis passes it on and holds none of it, and nothing of it is told again once whoever sent it is answered or gone. Four people's
-decisions at once are on their way through one pod, and no more; a body that has not come within 30 s ends its connection. One
+Redis passes it on and holds none of it, and nothing of it is told again once whoever sent it is answered or gone. Two people's
+decisions at once are on their way through one pod, and no more: whoever comes then hears 429 and sends them again within minutes; a body that has not come within 30 s ends its connection. One
 account may ask for 300 picks an hour, two at once.
 
 The GPU server keeps what it learned, under an id that says nothing of the person, and deletes the decisions once it has learned from
 them. Deleting an account, or their Chief as it is told to forget, deletes what was learned of it on every server of the list. That is
 answered with 200 once each of them has forgotten the person or is owed it: one that is away is told as it next asks for work, for
-thirty days (`chief-decide:owed:<server>` in Redis, the ids alone). After thirty days a server forgets by itself whom it has not heard
+thirty days (`chief-decide:owed:<server>` in Redis, the ids alone), and again each minute until it says that it is done. After thirty days a server forgets by itself whom it has not heard
 of.
 
 ### Product usage with an account-wide privacy control

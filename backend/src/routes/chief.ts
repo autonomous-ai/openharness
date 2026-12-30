@@ -35,6 +35,7 @@ import { authenticateChiefToken, CHIEF_TOKEN_TTL_SEC, issueChiefToken } from '..
 import { metrics } from '../lib/metrics.js'
 import { createRateLimiter } from '../lib/rateLimit.js'
 import { bearerToken, SsoAuthError } from '../lib/ssoAuth.js'
+import { whenOver } from '../lib/whenOver.js'
 import { errorHandler } from '../middlewares/errorHandler.js'
 import { validateBody } from '../middlewares/validation.js'
 import { sendError, sendSuccess } from '../utils/response.js'
@@ -61,12 +62,6 @@ const asksAMinute = createRateLimiter('chief-model', MINUTE_MS, 2 * 60 * MODEL_A
 const tokensAMinute = createRateLimiter('chief-token', MINUTE_MS, 60)
 
 const NOT_SET_UP = 'Chief is not set up on this server'
-
-/** Runs [done] when the answer's connection is over, however the request ended: answered, refused or its caller gone. */
-function afterwards(reply: FastifyReply, done: () => void): void {
-  if (reply.raw.destroyed) done()
-  else reply.raw.once('close', done)
-}
 
 export async function chiefRoutes(app: FastifyInstance): Promise<void> {
   if (!chiefRelayConfigured()) logger.info('chief off: no CHIEF_RELAY_URL and CHIEF_RELAY_KEY')
@@ -99,7 +94,7 @@ export async function chiefRoutes(app: FastifyInstance): Promise<void> {
     if (!chiefRelayConfigured()) return sendError(reply, NOT_SET_UP, 'CHIEF_NOT_CONFIGURED', 503)
     const release = await takeSpeechSlot(userId)
     if (!release) return sendError(reply, 'Chief is already speaking', 'SPEECH_BUSY', 429)
-    afterwards(reply, release)
+    whenOver(reply.raw, release)
     let settle
     try {
       settle = await takeToday('characters', userId, text.length, CHARACTERS_A_DAY)
@@ -231,18 +226,18 @@ async function modelRoutes(app: FastifyInstance): Promise<void> {
     if (!await asksAMinute.allows(userId)) return refuse(reply, 429, 'rate_limit_error', 'Too many requests.', { retryAfter: 30 })
     const release = await takeModelSlot(userId)
     if (!release) return refuse(reply, 429, 'rate_limit_error', 'Chief is already asking as much as it can at once.', { retryAfter: 1 })
-    afterwards(reply, release)
+    whenOver(reply.raw, release)
     const room = openRoom(userId)
     if (!room.fits(Math.min(Number(req.headers['content-length']) || 0, MODEL_MAX_BYTES))) return noRoom(req, reply)
     rooms.set(req, room)
-    afterwards(reply, () => { room.letGo() })
+    whenOver(reply.raw, () => { room.letGo() })
     const late = setTimeout(() => {
       logger.warn('chief: a request did not arrive in time', { user: userId })
       metrics.chief(whatOf(req), 'late_request', undefined, {})
       req.raw.destroy()
     }, MODEL_COMES_MS)
     req.raw.once('end', () => { clearTimeout(late) })
-    afterwards(reply, () => { clearTimeout(late) })
+    whenOver(reply.raw, () => { clearTimeout(late) })
   }
 
   /** The request as it comes, each piece taking its room: past the last of it the rest is let by unread. */

@@ -50,11 +50,8 @@ const fakes = vi.hoisted(() => {
       }),
       sadd: vi.fn(async (key: string, member: string) => { sets.set(key, new Set([...sets.get(key) ?? [], member])) }),
       pexpire: vi.fn(async () => 1),
-      spop: vi.fn(async (key: string, most: number) => {
-        const some = [...sets.get(key) ?? []].slice(0, most)
-        for (const one of some) sets.get(key)!.delete(one)
-        return some
-      }),
+      srandmember: vi.fn(async (key: string, most: number) => [...sets.get(key) ?? []].slice(0, most)),
+      srem: vi.fn(async (key: string, member: string) => (sets.get(key)?.delete(member) ? 1 : 0)),
     },
     subscribeDecideWork: (server: string, cb: (msg: unknown) => void) => subscribe(`work:${server}`, cb),
     publishDecideWork: (server: string, msg: unknown) => publish(`work:${server}`, msg),
@@ -293,15 +290,15 @@ describe('what a person\'s Chief asks', () => {
   })
 
   it('has no place where so many people\'s calls are on their way already, which is logged', async () => {
-    const people = ['kim', 'noa', 'lee', 'max']
+    const people = ['kim', 'noa']
     for (const who of people) lives(who, 'gpu-1')
-    const left = new AbortController(), four = people.map((who) => asks('calls', { who, method: 'PUT', body: packed({ calls: WORDS }), signal: left.signal }).catch(() => 'left'))
-    await waits(() => new Set(fakes.told).size > 0 && fakes.listens.size === 4)
+    const left = new AbortController(), both = people.map((who) => asks('calls', { who, method: 'PUT', body: packed({ calls: WORDS }), signal: left.signal }).catch(() => 'left'))
+    await waits(() => new Set(fakes.told).size > 0 && fakes.listens.size === 2)
     lives('ann', 'gpu-1')
-    expect((await asks('calls', { who: 'ann', method: 'PUT', body: packed({ calls: WORDS }) })).status).toBe(503)
+    expect((await asks('calls', { who: 'ann', method: 'PUT', body: packed({ calls: WORDS }) })).status).toBe(429)
     expect(written.join('\n')).toMatch(/too many at once/)
     left.abort()
-    await Promise.all(four)
+    await Promise.all(both)
     await waits(() => fakes.listens.size === 0)
     const work = takes(), asked = asks('calls', { who: 'ann', method: 'PUT', body: packed({}) })
     await says((await work)[0]!.id, 202, { learning: true })
@@ -428,8 +425,12 @@ describe('a person\'s model', () => {
     await says(one!.id, 200, { ready: false, learning: false })
     expect((await asked).status).toBe(200)
     for (const as of ['gpu-2', 'gpu-3']) {
-      expect(await takes(0, { as })).toEqual([{ id: expect.any(String) as string, nth: 0, what: 'forget', person: personOf('account-kim') }])
+      const owed = await takes(0, { as })
+      expect(owed).toEqual([{ id: expect.any(String) as string, nth: 0, what: 'forget', person: personOf('account-kim') }])
+      // Over the other pod, as it may be.
+      expect((await says(owed[0]!.id, 200, { ready: false, learning: false }, 1, as)).status).toBe(200)
     }
+    expect([...fakes.sets.values()].map(({ size }) => size)).toEqual([0, 0])
     // It is told that once.
     const { work: next } = await isThere('gpu-2')
     lives('noa', 'gpu-2')
@@ -437,6 +438,28 @@ describe('a person\'s model', () => {
     expect(then).toMatchObject({ what: 'state', person: personOf('account-noa') })
     await says(then!.id, 200, { ready: false, learning: false }, 0, 'gpu-2')
     expect((await state).status).toBe(200)
+  })
+
+  it('is told again to a server that was away, until it says that they are gone', async () => {
+    env.CHIEF_DECIDE_SERVERS = listed('gpu-1')
+    expect(await forgetDecide('account-kim')).toBe(true)
+    // What it was given never came to it, or it could not do it. For a minute its other work goes on, and nobody is told of it by another server's word.
+    const told = async (): Promise<Work> => { const [one] = await takes(); expect(one).toMatchObject({ what: 'forget', person: personOf('account-kim') }); return one! }
+    const minute = (): void => { for (const key of fakes.kept.keys()) if (key.startsWith('chief-decide:given:')) fakes.kept.delete(key) }
+    const lost = await told()
+    const { work } = await isThere(), state = asks('state', { who: 'noa' }), [other] = await work
+    expect(other).toMatchObject({ what: 'state', person: personOf('account-noa') })
+    await says(other!.id, 200, { ready: false, learning: false })
+    expect((await state).status).toBe(200)
+    await says(lost.id, 200, {}, 0, 'gpu-2')
+    minute()
+    await says((await told()).id, 503, { error: 'not now' })
+    minute()
+    await says((await told()).id, 200, { ready: false, learning: false })
+    minute()
+    const next = await isThere()
+    line.abort()
+    await expect(next.work).rejects.toThrow()
   })
 
   it('is asked for again by their Chief where nothing could be kept of it', async () => {
