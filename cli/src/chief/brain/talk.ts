@@ -118,9 +118,9 @@ const ORDER_MS = 2 * 60_000
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, reads, bears, ideas, isElsewhere = false, tryNow = () => {}, modes = { get: () => 'ask', set: () => {} } }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, reads, bears, ideas, isElsewhere = false, tryNow = () => {}, ended = () => {}, modes = { get: () => 'ask', set: () => {} } }: TalkOptions): Talk {
   const talk = {
-    book, reader, decisions, notes, delivery, devices, session, report, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, whom, reads, bears, ideas, isElsewhere, tryNow, modes,
+    book, reader, decisions, notes, delivery, devices, session, report, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, whom, reads, bears, ideas, isElsewhere, tryNow, ended, modes,
     endedAt: 0,
     past: [],
     tongue: 'en',
@@ -206,6 +206,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       talk.decisions.put()
     }
     talk.opening.poke()
+    talk.ended()
   }
 
   talk.ordered = () => {

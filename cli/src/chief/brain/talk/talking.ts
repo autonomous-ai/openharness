@@ -198,6 +198,8 @@ export interface TalkOptions {
   isElsewhere?: boolean
   /** They touched: it is tried now. */
   tryNow?: () => void
+  /** A talk is over. */
+  ended?: () => void
   log: Log
   now?: () => number
   limits?: Limits

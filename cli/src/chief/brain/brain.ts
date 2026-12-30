@@ -13,6 +13,7 @@ import { isUrgent, rowsOf } from './list.js'
 import { asking } from './look.js'
 import { handles } from './names.js'
 import { openNotes } from './notes.js'
+import { openAuto, type Auto } from '../decide/auto.js'
 import { openMode } from '../decide/mode.js'
 import { openPast, type Past } from '../decide/past.js'
 import { openTrainer, type Trainer } from '../decide/trainer.js'
@@ -56,14 +57,15 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
 
   /** DECISIONS on the Pro is looked at again: from when there is one. */
   let show = (): void => {}
+  let auto: Auto | undefined
   const decisions = await openDecisions({
-    book, reader, model: model.model, log, thinks: false,
+    book, reader, model: model.model, log, thinks: false, weighs: (d) => auto?.weighs(d) ?? 0,
     changed(now, before, why) {
       const step = decisionStep(now, before, (id) => handles(reader.agents()).get(id) ?? 'an agent that is gone', why)
       const from = last(now.id)
       if (step) trace({ kind: 'decision', ...step, agent: now.agent, decision: now.id, ...(from && { from: [from] }) })
       // What Chief would choose is there seconds after the question is, and then it is on its row.
-      if (now.pick !== before?.pick || now.by !== before.by || now.beside !== before.beside) show()
+      if (now.pick !== before?.pick || now.by !== before.by || now.beside !== before.beside) { show(); auto?.look(now.id) }
     },
   })
   const notes = await openNotes({ book, log }), modes = openMode(book)
@@ -152,6 +154,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     reads: (asked, signal) => readsAs(asked, model, signal),
     bears: (asked, signal) => bears(asked, model, signal),
     tryNow: () => { void reach.tryNow() },
+    ended: () => auto?.look(),
   })
   talk.meets()
   let shown: string | undefined
@@ -170,9 +173,15 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const giveWay = (is: boolean): void => {
     given?.()
     given = is ? holdLooks() : undefined
+    if (!is) auto?.look()
   }
-  const unfollow = decisions.follow(() => { show(); talk!.changed() }), unfollowMode = modes.follow(() => show())
-  const looking = setInterval(show, LIST_MS)
+  auto = openAuto({
+    reader, decisions, devices, modes, log, trace,
+    isHere: () => isMine === true && think !== undefined, isTalking: () => talk!.talking() !== undefined || given !== undefined,
+    still: (id, ms) => think?.think.stillWaits(id, ms) ?? Promise.resolve(false),
+  })
+  const unfollow = decisions.follow(() => { show(); talk!.changed() }), unfollowMode = modes.follow(() => { show(); auto!.look() })
+  const looking = setInterval(() => { show(); auto!.look() }, LIST_MS)
   show()
   if (isUnsaid) void reach.tryNow()
 
@@ -195,6 +204,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       clearInterval(looking)
       untold()
       reach.close()
+      await auto!.close()
       decisions.stop()
       await Promise.all([talk!.close(), turning, session.close()])
       clearTimeout(telling)

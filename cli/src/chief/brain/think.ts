@@ -969,12 +969,12 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const name = (d: Decision) => [d.agent, ...(d.also ?? []).map((a) => a.agent)].map((id) => names.get(id) ?? 'an agent that is gone').join(' and ')
     const all = decisions.all()
     parts.push(`Open now, already brought to the person:\n${all.filter(isOpen).map((d) => `- ${d.id}, ${name(d)}: ${d.question}`).join('\n') || 'none'}`)
-    const decided = all.filter((d) => (d.how === 'said' || d.how === 'typed') && reading.has(d.agent) && d.outcome === undefined).slice(-12)
+    const decided = all.filter((d) => (d.how === 'said' || d.how === 'typed' || d.how === 'auto') && reading.has(d.agent) && d.outcome === undefined).slice(-12)
     if (decided.length) {
       parts.push(`Decided by the person, for the agents below; what came of it is not written down yet:\n${decided.map((d) => {
         const which = d.how === 'typed' && d.call === undefined && !asked.has(d.id)
         if (which) asked.add(d.id)
-        return `- ${d.id}, ${name(d)}: ${d.question} They said: "${flat(d.words || d.options[d.call ?? -1] || 'an answer at the keyboard', 200)}"${which ? `. Which was it, ${d.options.map((o, i) => `${i} ${o}`).join(', ')}? Tell close_decision its call, or nothing if it was none of them` : ''}`
+        return `- ${d.id}, ${name(d)}: ${d.question} ${d.how === 'auto' ? 'You answered it for them' : 'They said'}: "${flat(d.words || d.options[d.call ?? -1] || 'an answer at the keyboard', 200)}"${which ? `. Which was it, ${d.options.map((o, i) => `${i} ${o}`).join(', ')}? Tell close_decision its call, or nothing if it was none of them` : ''}`
       }).join('\n')}`)
     }
     return parts

@@ -175,6 +175,33 @@ describe('how Chief goes about them, and what it would choose', () => {
   })
 })
 
+describe('in Auto', () => {
+  const page = () => ({ id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'design', agent: site.id, machine: 'm1', message: 7, saw: sawOf(reader.write(site, 'agent', 'Topics or dates?')), question: 'Topics or dates?', options: ['Topics', 'Dates'], facts: [], spoken: 'Topics, or dates?', pick: 0, why: '', by: 'own', sure: 0.95, enough: true, proposed: 0 })
+  it('the Chief that thinks answers for them, and neither the light nor a word is of it', async () => {
+    brain.line({ thinks: true })
+    await pass(0)
+    brain.line({ mode: 'auto' })
+    await there((book) => { book.write('decisions', page()) })
+    await pass(40_000)
+    expect(devices.sends).toEqual([{ agentId: site.id, text: 'Topics\n\nMy answer to "Topics, or dates?", given for me by Chief.' }])
+    expect([devices.lights.at(-1), devices.clips]).toEqual([0, []])
+  })
+  it('one that rests leaves it to the other, and in Advice nobody does', async () => {
+    brain.line({ mode: 'auto' })
+    await there((book) => { book.write('decisions', page()) })
+    await pass(25_000)
+    expect(devices.sends).toEqual([])
+    brain.line({ mode: 'advice' })
+    brain.line({ thinks: true })
+    await pass(60_000)
+    expect(devices.sends).toEqual([])
+    // As soon as they go there it is answered.
+    brain.line({ mode: 'auto' })
+    await pass(5_000)
+    expect(devices.sends).toHaveLength(1)
+  })
+})
+
 describe('what this one writes', () => {
   it('is told of once for what comes together, with how far it has thought', async () => {
     brain.line({ thinks: true })

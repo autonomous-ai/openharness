@@ -46,6 +46,7 @@ export function decisionStep(now: Decision, before: Decision | undefined, nameOf
   if (!before) return why === undefined ? undefined : { title: `Opened for ${who}: ${now.question}`, ...code(why) }
   if (now.how !== before.how) {
     if (now.how === 'said') return { title: `They decided for ${who}: ${answer}`, ...code(typeof now.call !== 'number' && 'none of the options: their own words are the answer', now.sent?.some((one) => one.held) ? `${who} gets it when its turn ends` : `${who} has it, so it no longer waits`, typeof now.call === 'number' && (now.call === now.pick ? 'Chief would have picked the same' : `Chief would have picked "${now.options[now.pick]}"`)) }
+    if (now.how === 'auto') return { title: `Chief took it for them: ${answer}`, ...code(`${who} has it, so it no longer waits`, 'they hear of it in the next talk, and it is no call of theirs: nothing learns from it') }
     if (now.how === 'typed') return { title: `They answered ${who} at the keyboard: ${answer}`, ...code('so it no longer waits, and Chief does not ask', now.call === undefined && 'none of the options word for word: Think says later which one it was') }
     if (now.how === 'later') return { title: `Put off until ${stamp(now.until ?? now.t)}: ${now.question}`, ...code(why ?? 'off the light until then') }
     if (now.how === 'moved_on') return why === undefined ? undefined : { title: `No longer waits: ${now.question}`, ...code(why) }

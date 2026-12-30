@@ -44,6 +44,8 @@ export interface Decisions {
   /** The person's call, `how` said once an agent took it. With none that did it still waits, with the call and what went wrong on
    *  it. Those of its agents that did not take it, or were not sent it, go on waiting as one of their own. */
   called(id: string, call: Pick<Decision, 'call' | 'words' | 'reason' | 'sent'>): Decision | undefined
+  /** Chief answered it for them, by the mode they chose (decide/auto.ts), and [sent] took it. It is no call of theirs: nothing learns from it, and no score counts it. */
+  took(id: string, call: number, sent: NonNullable<Decision['sent']>): Decision | undefined
   /** The answer that [agent] was to get when its turn ended never reached it: it waits again, as one of its own, with what they said. */
   lost(id: string, agent: string): Decision | undefined
   /** It no longer waits. [why], for whoever watches. `call`: which option it was, when that is known; also for one closed as typed before it was. */
@@ -120,7 +122,7 @@ const clean = (d: Decision, its?: ChiefAgent): Decision => {
 }
 
 /** `model` is written on each pick (`by`); `now` is the replay's, which runs at the time of its events. */
-export async function openDecisions({ book, reader, model, log, now = Date.now, thinks: isMine = true, changed }: {
+export async function openDecisions({ book, reader, model, log, now = Date.now, thinks: isMine = true, changed, weighs }: {
   book: Book
   reader: Reader
   model: string
@@ -130,6 +132,8 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   thinks?: boolean
   /** Told of each line as it is written: how the decision was before, and why, when it was the store's own doing. */
   changed?: (now: Decision, before: Decision | undefined, why?: string) => void
+  /** So many ms more Chief weighs whether to answer it itself (decide/auto.ts): it waits for nobody until then. */
+  weighs?: (d: Decision) => number
 }): Promise<Decisions> {
   const decisions = new Map<string, Decision>()
   /** Where the message each decision saw is in what this computer read, and which question on a screen here it is about. */
@@ -217,9 +221,13 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     return undefined
   }
 
+  /** Told again once the first of those that are weighed is not any more. */
+  let weighed: NodeJS.Timeout | undefined
   const open = (): Decision[] => {
-    const all = [...decisions.values()].filter(waits)
-    return inOrder(all.filter((d) => !sameBefore(d, all)), (id) => reader.agent(id), now()).slice(0, MOST_OPEN)
+    const all = [...decisions.values()].filter(waits), left = new Map(all.map((d) => [d, weighs?.(d) ?? 0])), next = Math.min(...[...left.values()].filter((ms) => ms > 0))
+    clearTimeout(weighed)
+    if (Number.isFinite(next) && !stopped) weighed = setTimeout(tell, next)
+    return inOrder(all.filter((d) => !left.get(d) && !sameBefore(d, all)), (id) => reader.agent(id), now()).slice(0, MOST_OPEN)
   }
 
   const tell = (): void => {
@@ -488,6 +496,15 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       tell()
       return made
     },
+    took(id, call, sent) {
+      const d = decisions.get(id)
+      if (!d || !isOpen(d)) return undefined
+      const { until: _, ...rest } = d
+      const made = save({ ...rest, call, sent, how: 'auto', called: new Date(now()).toISOString() })
+      answering.delete(id)
+      tell()
+      return made
+    },
     lost(id, agent) {
       const d = decisions.get(id), side = d && sides(d).find((one) => one.agent === agent)
       if (!d || d.how !== 'said' || !side || d.words === undefined) return undefined
@@ -561,6 +578,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       stopped = true
       unfollow()
       clearTimeout(back)
+      clearTimeout(weighed)
       for (const timer of timers) clearTimeout(timer)
     },
   }

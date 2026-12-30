@@ -251,7 +251,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       }).join(' ')
       const became = (d: Decision): string => {
         if (d.how === 'later') return `Put off until ${stamp(d.until ?? at)}.`
-        const call = `they ${d.how === 'said' ? 'told you' : 'typed'} ${typeof d.call === 'number' ? `"${d.options[d.call]}"` : `"${oneLine(d.words ?? '', 120)}"`} at ${stamp(d.called!)}.`
+        const call = `${d.how === 'auto' ? 'you took it for them, as they want it in Auto:' : `they ${d.how === 'said' ? 'told you' : 'typed'}`} ${typeof d.call === 'number' ? `"${d.options[d.call]}"` : `"${oneLine(d.words ?? '', 120)}"`} at ${stamp(d.called!)}.`
         return `${call} ${d.outcome ? `What came of it: ${oneLine(d.outcome, 160)}` : d.sent?.some((one) => one.held) ? 'It gets this when its turn ends.' : since(sides(d), d.called!)}`
       }
       const lately = (t: string): boolean => at - Date.parse(t) < LATELY_MS
