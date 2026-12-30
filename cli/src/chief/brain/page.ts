@@ -3,6 +3,7 @@
  * code keeps the times honest and takes old news off it. Beside a project's points stands what is said of it aloud (passing.ts), in lines
  * that begin with ">": code speaks them, and the model that talks reads them.
  */
+import { redact } from '../listen/redact.js'
 import type { Tongue } from './heard.js'
 
 /** Of the points. What is said aloud comes on top. */
@@ -133,4 +134,14 @@ export function withPassing(page: string, { project, lines }: Pick<Section, 'pro
   if (its?.lines.join('\n') !== lines.join('\n')) return undefined
   Object.assign(its.passing, said)
   return whole(all)
+}
+
+/** A line that left the page, as it stood there, with the time of its fact. */
+export interface Left { at: string; project: string; text: string }
+/** The points of [old] that [next] says no more, with no key in them. One that is there with another time has not left. */
+export function leftBehind(old: string, next: string, now: number): Left[] {
+  const keyOf = (project: string, text: string): string => `${project.trim().toLowerCase()}\n${text}`
+  const all = (page: string): Left[] => parse(page, now).flatMap(({ project, lines }) => lines.map((line) => ({ at: new Date(lineTime(line, now) ?? now).toISOString(), project, text: bare(line) })))
+  const stays = new Set(all(next).map(({ project, text }) => keyOf(project, text)))
+  return all(old).filter(({ project, text }) => text && !stays.has(keyOf(project, text))).map(({ at, project, text }) => ({ at, project: redact(project), text: redact(text) }))
 }

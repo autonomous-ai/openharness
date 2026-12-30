@@ -3,9 +3,12 @@
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { gunzipSync } from 'node:zlib'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefLine } from '../types.js'
-import { Book } from './book.js'
+import { openNotes } from '../brain/notes.js'
+import { stamp } from '../brain/page.js'
+import { Book, none, TALK_DAYS } from './book.js'
 import { AGAIN_MS, FIRST_MS, GONE_MS, HERE_MS, OVER_MS, PAGE_BYTES, RETRY_MOST_MS, Share, SOON_MS, TAKE_MS, TAKEN_MS } from './share.js'
 
 const root = mkdtempSync(join(tmpdir(), 'chief-share-'))
@@ -890,8 +893,8 @@ describe('forget', () => {
     for (const one of [desk, laptop]) expect(one.all).not.toContain('SECRET')
     expect([desk.starts, laptop.starts, mini.starts]).toEqual([2, 2, 0])
     // Each is told until when: words on their way to an agent are kept beside the folder.
-    expect(desk.untils).toEqual([JSON.parse(readFileSync(join(desk.folder, 'book.json'), 'utf8')).forgot.w])
-    expect(laptop.untils).toEqual(desk.untils)
+    const { w } = JSON.parse(readFileSync(join(desk.folder, 'book.json'), 'utf8')).forgot
+    for (const one of [desk, laptop]) expect([...new Set(one.untils)]).toEqual([w])
     expect(mini.all).toContain('SECRET')
     // It comes back with all of it, and asks first.
     mini.isOn = true
@@ -956,7 +959,111 @@ describe('forget', () => {
   })
 })
 
+describe('forget, where the network was away and both went on', () => {
+  /** [laptop] is out of reach while they say forget at [desk], and goes on. */
+  const parted = async (before: (desk: Computer, laptop: Computer) => void, meanwhile: (laptop: Computer) => void): Promise<Computer[]> => {
+    const desk = await new Computer('desk').plug(), mini = new Computer('mini'), laptop = await new Computer('laptop').plug()
+    before(desk, laptop)
+    await pass(SOON_MS + 100)
+    // A Chief that thinks keeps its own page: only the copy has the laptop's.
+    for (const one of [laptop, mini]) expect(one.all).toContain('SECRET')
+    cut.add('desklaptop').add('minilaptop')
+    const over = desk.share.forget()
+    await pass(20_000)
+    await over
+    meanwhile(laptop)
+    await pass(1_000)
+    cut.clear()
+    laptop.share.back('mini'); laptop.share.back('desk')
+    await pass(2_000)
+    desk.share.back('laptop')
+    await pass(AGAIN_MS + 5_000)
+    return [desk, laptop, mini]
+  }
+  it('takes no decision from before that was answered since', async () => {
+    for (const one of await parted((desk) => desk.decide('d1-abc', { question: 'SECRET' }), (laptop) => laptop.decide('d1-abc', { question: 'SECRET', how: 'said' }))) expect(one.all).not.toContain('SECRET')
+  })
+  it('no rule from before that was dropped since, and what they said since that is new', async () => {
+    const rule = (one: Computer, words: string, kept: boolean): void => { one.chief!.write('rules', { t: '', rule: words, kept }); one.share.wrote() }
+    for (const one of await parted((desk) => rule(desk, 'SECRET', true), (laptop) => { rule(laptop, 'SECRET', false); rule(laptop, 'Be brief', true) })) {
+      expect(one.all).not.toContain('SECRET')
+      expect(one.file('rules')).toContain('Be brief')
+    }
+  })
+  it('and no page with something from before', async () => {
+    const page = (one: Computer, text: string): void => { one.chief!.writePage(`## Shop\n- SECRET (29 Dec 09:00)\n${text}`); one.share.wrote() }
+    for (const one of await parted((_, laptop) => page(laptop, ''), (laptop) => page(laptop, '- New (29 Dec 10:01)\n'))) expect(one.all).not.toContain('SECRET')
+  })
+  it('that broke off between the folder and the words on their way does those as it starts again', async () => {
+    const desk = await new Computer('desk').plug()
+    desk.write('SECRET')
+    await quiet()
+    desk.share.stop()
+    new Book(desk.folder).forget()
+    await desk.restart()
+    expect(desk.untils).toEqual([desk.chief!.forgot!.w])
+  })
+})
+
+it('talk past its month goes also from a computer that only has a copy, and hears of nobody any more', async () => {
+  const desk = await new Computer('desk').plug(), mini = new Computer('mini')
+  desk.write('SECRET')
+  await pass(1_000)
+  expect(mini.file('talk')).toContain('SECRET')
+  desk.isOn = false
+  desk.share.stop(); mini.share.stop()
+  mini.share = mini.start()
+  mini.share.resume()
+  for (let day = 0; day < TALK_DAYS + 2; day++) await vi.advanceTimersByTimeAsync(86_400_000)
+  await quiet()
+  expect(mini.file('talk')).not.toContain('SECRET')
+})
+
+describe('the journal', () => {
+  const texts = (one: Computer): string[] => one.file('journal').split('\n').filter(Boolean).map((line) => (JSON.parse(line) as { text: string }).text)
+  it('has nothing twice where the page came behind a long backlog', async () => {
+    const desk = await new Computer('desk').plug(), laptop = new Computer('laptop'), notes = await openNotes({ book: desk.chief!, log: () => {} }), at = stamp(Date.now())
+    // More than a request has room for behind the rest.
+    const facts = Array.from({ length: 24 }, (_, i) => `${i} `.padEnd(200, 'x'))
+    notes.writePage([0, 1, 2, 3].map((n) => `## Project ${n}\n${facts.slice(n * 6, n * 6 + 6).map((fact) => `- ${fact} (${at})\n`).join('')}`).join('\n'))
+    for (let i = 0; i < 2; i++) { desk.share.wrote(); await pass(1_000) }
+    expect(new Book(laptop.folder).page()!.text).toContain(facts[23])
+    laptop.isOn = false
+    for (let i = 0; i * 3_000 < 2 * PAGE_BYTES; i++) desk.decide(`d${i}-abc`, { question: `${i}`.padEnd(3_000, 'q') })
+    notes.writePage(`## Shop\n- New (${at})\n`)
+    desk.share.wrote()
+    await pass(1_000)
+    laptop.isOn = true
+    desk.share.back('laptop')
+    await pass(AGAIN_MS + 6_000)
+    for (const one of [desk, laptop]) expect(texts(one).sort()).toEqual([...facts].sort())
+    expect(new Book(laptop.folder).page()!.text).toContain('New')
+  })
+  it('keeps no fact from before a forgetting that left the page after it: no other computer would take it, and it would be given each time', async () => {
+    const desk = await new Computer('desk').plug(), laptop = await new Computer('laptop').plug(), over = desk.share.forget()
+    await pass(20_000)
+    await over
+    const notes = await openNotes({ book: laptop.chief!, log: () => {} })
+    notes.writePage(`## Shop\n- SECRET (${stamp(Date.now() - 3 * 3_600_000)})\n`)
+    notes.writePage(`## Shop\n- New (${stamp(Date.now())})\n`)
+    laptop.share.wrote()
+    await pass(5_000)
+    expect([laptop, desk].map((one) => one.file('journal'))).toEqual(['', ''])
+  })
+})
+
 describe('what is not a Chief\'s', () => {
+  it('a Chief of before the journal is given none of it, and all else', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    const { journal: _, ...have } = none(), folder = new Book(laptop.folder)
+    await desk.plug()
+    desk.chief!.write('journal', { at: new Date().toISOString(), project: 'Shop', text: 'The cart was broken' }); desk.write('one')
+    await pass(SOON_MS)
+    const { chief } = await desk.share.heard('laptop', { me: folder.me, have, base: have }) as { chief: { pack: string; more?: true } }
+    const pack = JSON.parse(gunzipSync(Buffer.from(chief.pack, 'base64')).toString('utf8')) as { lines: Record<string, string[]> }
+    expect([pack.lines.talk!.length, pack.lines.journal, chief.more]).toEqual([1, [], undefined])
+  })
+
   it('a Harness from before this is asked once, and again when it is next back', async () => {
     const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
     laptop.isOld = true
@@ -1006,7 +1113,7 @@ it('a decision that was answered here is given to no other computer, also after 
 })
 
 it('a Chief whose clock is ahead has thought about nothing that is still to come', async () => {
-  const one = new Computer('one'), nothing = { decisions: {}, talk: {}, rules: {}, settings: {} }
+  const one = new Computer('one'), nothing = { decisions: {}, talk: {}, rules: {}, settings: {}, quiet: {}, journal: {} }
   const other = new Computer('two')
   await one.share.heard(other.id, { me: 'zzzzzzzz', have: nothing, base: nothing, to: new Date(Date.now() + 3_600_000).toISOString() })
   await one.plug()

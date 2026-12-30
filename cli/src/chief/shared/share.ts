@@ -13,7 +13,7 @@ import { gunzip, gzip } from 'node:zlib'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
 import type { ChiefLine } from '../types.js'
-import { Book, empty, holding, KINDS, none, type Forgot, type Have, type Line, type Lines, type Page } from './book.js'
+import { Book, empty, holding, KINDS, none, type Forgot, type Have, type Kind, type Line, type Lines, type Page } from './book.js'
 
 /** After a line, for those that come with it. */
 export const SOON_MS = 300
@@ -82,6 +82,8 @@ interface At {
 /** What one side of an exchange says. */
 interface Said {
   me: string
+  /** What it keeps: a Chief of before the journal would be given the same lines of it again and again, and takes none. */
+  kinds?: readonly Kind[]
   /** When, by that computer's own clock. */
   t?: string
   have: Have
@@ -118,14 +120,15 @@ function atIn(value: unknown): At | undefined {
 }
 
 /** Whether [a] has anything that [b] lacks. */
-const isAhead = (a: Have, b: Have): boolean => KINDS.some((kind) => Object.entries(a[kind]).some(([on, n]) => n > (b[kind][on] ?? 0)))
+const isAhead = (a: Have, b: Have, kinds: readonly Kind[] = KINDS): boolean => kinds.some((kind) => Object.entries(a[kind]).some(([on, n]) => n > (b[kind][on] ?? 0)))
 
 /** Null for what no Chief says. */
 function saidIn(value: unknown): Said | null {
   const { me, t, have, base, pack, more, page, forgot, since, to, at } = object(value), { w, have: until } = object(forgot), where = atIn(at)
+  const named = object(have)
   if (!isLetters(me)) return null
   return {
-    me, ...(isTime(t) && { t }), have: haveOf(have), base: haveOf(base), ...(typeof pack === 'string' && { pack }), ...(more === true && { more }),
+    me, ...(isTime(t) && { t }), have: haveOf(have), kinds: KINDS.filter((kind) => (kind !== 'journal' && kind !== 'quiet') || named[kind] !== undefined), base: haveOf(base), ...(typeof pack === 'string' && { pack }), ...(more === true && { more }),
     ...(isTime(page) && { page }), ...(isTime(w) && { forgot: { w, have: haveOf(until) } }), ...(isTime(since) && { since }), ...(isTime(to) && { to }), ...(where && { at: where }),
   }
 }
@@ -302,6 +305,8 @@ export class Share {
 
   /** The devices process has started, with what an earlier one kept: a computer may still have to be told to forget. */
   resume(): void {
+    // Also where nobody is waited for: what is past its time goes from every copy.
+    this.tidy()
     if (!this.isWaiting) return
     this.begin()
     this.deps.changed?.()
@@ -327,6 +332,12 @@ export class Share {
       const owed = this.owed()
       this.exchangeAll(({ id }) => this.proAt !== undefined || this.since !== undefined || owed.includes(id))
     }, AGAIN_MS))
+    this.tidy()
+  }
+
+  /** Once a day. */
+  private tidy(): void {
+    if (this.timers.has('prune') || this.isStopped) return
     const prune = (): void => { void this.alone(() => this.prune()).catch((error: unknown) => this.deps.log(`[chief] share: old talk was not taken out (${errorKind(error)})`)) }
     this.timers.set('prune', setInterval(prune, PRUNE_MS))
     prune()
@@ -369,6 +380,8 @@ export class Share {
         else if (kind === 'quiet') this.heardQuiet(line)
       })
       for (const peer of this.peers.values()) peer.said = undefined
+      // One that broke off between the folder and the words on their way has not done those yet.
+      if (this.open.forgot) this.deps.forgot(this.open.forgot.w)
       const kept = readState(join(folder, 'share.json'), 'cache', jsonObject), { to, n } = kept.state === 'ok' ? kept.value : {}
       this.farthest = isTime(to) ? to : undefined
       this.here.n = Number.isSafeInteger(n) && (n as number) > 0 ? n as number : 0
@@ -521,7 +534,7 @@ export class Share {
 
   /** Whether [peer] lacks something that is here. */
   private owes(peer: Peer): Promise<boolean> {
-    return this.alone(() => { const book = this.book(); return !!book && !!peer.said && isAhead(book.have(), peer.said.have) })
+    return this.alone(() => { const book = this.book(); return !!book && !!peer.said && isAhead(book.have(), peer.said.have, peer.said.kinds) })
   }
 
   private say(peer: Peer): Promise<Said | null> {
@@ -530,11 +543,13 @@ export class Share {
       if (!book) return null
       await book.readOnSoon()
       const { said } = peer, page = book.page(), { forgot } = book
-      const givenPage = said && page && (said.page === undefined || page.w > said.page) ? { page } : {}
+      const isNewer = said && page && (said.page === undefined || page.w > said.page)
       let packed: string | undefined, more = false
       for (let most = PAGE_BYTES; said; most /= 4) {
-        const found = book.after(said.have, most), count = KINDS.reduce((sum, kind) => sum + found.lines[kind].length, 0)
+        const found = book.after(said.have, most, said.kinds), count = KINDS.reduce((sum, kind) => sum + found.lines[kind].length, 0)
         more = found.more
+        // After all lines: what left it is among them, and would be kept there once more.
+        const givenPage = isNewer && !more ? { page } : {}
         if (!count && !givenPage.page) break
         if (count) await book.kept()
         packed = (await pack(JSON.stringify({ ...(count && { lines: found.lines }), ...givenPage }))).toString('base64')
@@ -567,6 +582,9 @@ export class Share {
         const { w, text } = object(opened.page)
         if (isTime(w) && typeof text === 'string' && Buffer.byteLength(text) <= PAGE_MD_BYTES) page = { w, text }
       }
+      // It gave this before it knew of a forgetting that is known here: what it wrote since may be about something from before, and its page of it. It
+      // hears of that now, and gives what is left then.
+      if (book.forgot && !(said.forgot && said.forgot.w >= book.forgot.w)) { lines = empty(); page = undefined }
       const count = book.take(lines, said.base)
       this.prune()
       // A Chief that thinks keeps its own page.

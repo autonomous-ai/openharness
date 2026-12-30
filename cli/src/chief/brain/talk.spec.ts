@@ -1337,6 +1337,35 @@ describe('it begins to speak with its first sentence', () => {
     expect(plain).toEqual([true, false])
   })
 
+  describe('of days that the page has no more', () => {
+    const then = new Date(Date.now() - 40 * 86_400_000), day = `${then.getDate()} ${then.toLocaleDateString('en-GB', { month: 'long' })}`
+    const looks = (...answers: string[]): string[] => {
+      const told: string[] = []
+      mind = (text) => {
+        told.push(text)
+        const turn = talk.turn()!
+        expect(turn.isPlain ?? false).toBe(told.length > 1)
+        turn.past = [{ at: then.toISOString(), project: 'Payments', text: 'Card payments went live in test.' }]
+        turn.hasFound = true
+        return answers[told.length - 1] ?? ''
+      }
+      return told
+    }
+    it('looks back at once, and says the day, by code', async () => {
+      const told = looks('Card payments went live in test.')
+      hear('What did we do on payments last month?')
+      expect((await devices.says()).text).toContain(`On ${day}: Card payments went live in test.`)
+      expect(told[0]).toContain('call look_back once')
+      expect(told[0]).not.toContain('with no tool: from the newest')
+    })
+    it('never tells it as how it is now: it is asked once more, and then has no answer', async () => {
+      const told = looks('Card payments are live now.', 'Card payments are live now.')
+      hear('What did we do on payments last month?')
+      expect((await devices.says()).text).not.toContain('live')
+      expect(told).toHaveLength(2)
+    })
+  })
+
   it('puts the question again behind what they asked before their yes, or wanted more of', async () => {
     const beta = open(site, 'Open the beta to the testers tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?', yes: 0, no: 1 })
     // After a tap that said the question alone, "more" is first the words it left out.

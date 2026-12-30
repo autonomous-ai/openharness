@@ -8,7 +8,8 @@ import { join } from 'node:path'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, readState } from '../../lib/secureState.js'
 import { redact } from '../listen/redact.js'
-import { PAGE_MOST } from './page.js'
+import { lookBack, type Asked } from './back.js'
+import { leftBehind, PAGE_MOST, type Left } from './page.js'
 import { ruleEnd } from './when.js'
 import type { Book } from '../shared/book.js'
 import type { Log } from '../types.js'
@@ -28,6 +29,8 @@ export interface Notes {
   expired(): Array<{ rule: string; until: number }>
   /** By its number, from 1. The rule it was, if there was one. */
   dropRule(number: number): string | undefined
+  /** What left it, out of the journal. */
+  lookBack(asked: Asked): Promise<Left[]>
   /** Another computer's lines are in the file, or its page: what they say is so here too. */
   shared(): void
 }
@@ -111,10 +114,16 @@ export async function openNotes({ book, log, now = () => Date.now() }: { book: B
 
   return {
     page: () => page,
+    lookBack: (asked) => lookBack(book, asked),
     writePage(next) {
       const kept = redact(next)
       if (Buffer.byteLength(kept) > PAGE_MOST) throw new Error('the page is too long')
-      if (kept !== page) book.writePage(kept)
+      if (kept === page) return
+      // Before the page: one that breaks off in between has a line in both, and none in neither. The page is what Talk needs now, and goes on without.
+      try {
+        book.leave(leftBehind(page, kept, Date.now()))
+      } catch (error) { log(`notes: what left the page could not be kept in the journal (${errorKind(error)})`) }
+      book.writePage(kept)
       page = kept
     },
     rules,

@@ -4,6 +4,7 @@
  * second: each 1,000 tokens are a tenth of a second the person waits.
  */
 import { asksIn, outward } from './outward.js'
+import { asksPast } from './back.js'
 import { errorKind } from '../../lib/log.js'
 import type { ChiefAgent, Decision, Log, Reader } from '../types.js'
 import { naming } from './beside.js'
@@ -303,7 +304,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
           + 'Tell them in two short sentences who asks and what that is for, and why it came to them. Then put the question again in other, simpler words. At most 35 words in all. No tool.\n'
       }
       if (asked && doubts(turn.heard)) text += `They are not sure yet: that is no answer, so call nothing. Say the one fact that matters most for it, in a few words, and ask whether to leave it for later.\n`
-      const isStatus = asksStatus(turn.heard), words = new Set(content(turn.heard))
+      const isPast = !isBare && !background && !isWhy && asksPast(turn.heard), isStatus = !isPast && asksStatus(turn.heard), words = new Set(content(turn.heard))
       // What they tell you that names what an agent is at: its own words beside theirs, so that a clash is before your eyes (design part 5).
       const touched = asked || isStatus || isQuestion(turn.heard) ? [] : agents.filter((agent) => content(lastWords.get(agent.id)?.text ?? '').some((word) => words.has(word))).slice(0, 2)
       if (touched.length) text += `What they say names what ${touched.map((agent) => nameOf(agent.id)).join(' and ')} works on. ${touched.map((agent) => `${nameOf(agent.id)} wrote at ${stamp(lastWords.get(agent.id)!.at)}: "${oneLine(lastWords.get(agent.id)!.text, 200)}"`).join(' ')} Where what they say goes against it, name the agent and ask once whether to tell it.\n`
@@ -337,8 +338,9 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (turn.earlier) text += `You asked them back about this order of theirs: "${turn.earlier}". What they say now answers that. With it the order is whole: call tell.\n`
       if (written?.length && !isBare && !its?.isAll) {
         text += `This is what search finds for what they ask, the newest last: where they just talk with you, it has nothing to do with it. "You" and "your" in an agent's words are the person's own.\n${written.map((line) => `- ${line}`).join('\n')}\n`
-          + 'Answer from it at once, with no tool: from the newest that tells it, as an older one may be over. Only where none of it tells what they ask, and nothing else you were given does, look further.\n'
+          + (isPast ? '' : 'Answer from it at once, with no tool: from the newest that tells it, as an older one may be over. Only where none of it tells what they ask, and nothing else you were given does, look further.\n')
       }
+      if (isPast) text += 'They ask of days that are over, and the page has no more of those: call look_back once, with the words that matter and the days they mean. Say the day with what you tell, and nothing of it as if it were so now.\n'
       // A transcriber knows no names ("chip cable" is what it made of "chief cable"), and a person says half of one. Who is meant
       // is settled here, so the model asks back only when two fit alike.
       const { one, either } = named(all, turn.heard)

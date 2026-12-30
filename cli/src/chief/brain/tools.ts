@@ -18,11 +18,12 @@ import { looksNoMore, type Delivery, type Turn } from './deliver.js'
 import { content, isShaky, plain, takenBack, takesBack, theirWords } from './heard.js'
 import { redact } from '../listen/redact.js'
 import { WRITERS } from '../listen/search.js'
+import { backSaid, daySaid, dayOf, namesPast } from './back.js'
 import { around } from './outward.js'
 import { withoutOrders } from './describe.js'
 import { findAgent, handles } from './names.js'
 import type { Notes } from './notes.js'
-import { stamp, writeSection } from './page.js'
+import { sectionsOf, stamp, writeSection } from './page.js'
 import { readRule } from './rules.js'
 import { untraced } from './steps.js'
 import type { Mind } from './session.js'
@@ -84,6 +85,8 @@ export function messageLine(message: ChiefMessage, agent: string, isOthers = fal
 
 /** So many found lines are one answer. */
 const FOUND: Record<Mind, number> = { think: 12, talk: 8, ideas: 8 }
+/** And so many of what left the page: a line is 240 letters at most. */
+const LEFT = 16
 /** Beside so many that have every word, what has only some of them is not shown. */
 const ENOUGH = 3
 
@@ -158,6 +161,35 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       },
     },
   ]
+
+  const lookBack = (session: Mind): Tool => ({
+    name: 'look_back',
+    description: 'What was on the page in the last year and is no more, the newest first, each with its day. Only for a question about the past: it never tells how anything is now.',
+    properties: {
+      words: { type: 'string', description: 'One to three words, such as the project. Left out: something of each project.' },
+      from: { type: 'string', description: 'Only from this day on, such as 1 Nov.' },
+      to: { type: 'string', description: 'Only until this day, such as 30 Nov.' },
+    },
+    required: [],
+    looksAt: (input) => `${content(text(input.words)).sort().join(' ') || plain(text(input.words))} from ${dayOf(text(input.from), now()) ?? 0} to ${dayOf(text(input.to), now()) ?? 0}`,
+    async run(input) {
+      const turn = session === 'talk' ? talk?.turn() : undefined, given = text(input.words)
+      if (turn && !namesPast(turn.whole ?? turn.heard)) throw new Refused('They ask how it is now, and this only tells what was. Answer from the page and the agents.')
+      const from = dayOf(text(input.from), now()), last = dayOf(text(input.to), now()), to = last === undefined ? undefined : new Date(last).setHours(24, 0, 0, 0)
+      const asked = { words: given, most: LEFT, now: now() }, isWithin = from !== undefined || to !== undefined
+      let found = await notes.lookBack({ ...asked, ...(from !== undefined && { from }), ...(to !== undefined && to > (from ?? 0) && { to }) })
+      const isOther = !found.length && isWithin && given !== ''
+      if (isOther) found = await notes.lookBack(asked)
+      if (!found.length) return `Nothing was kept of ${given || 'those days'}. Say so.`
+      if (turn) turn.past = [...turn.past ?? [], ...found]
+      const names = new Set(found.map(({ project }) => project.toLowerCase())), page = sectionsOf(notes.page(), now()).filter(({ project }) => names.has(project.toLowerCase()))
+      return [
+        ...(page.length ? ['How it is now, from the page:', ...page.flatMap(({ project, lines }) => lines.map((line) => `- ${project}: ${line.replace(/^[-*•]\s*/, '')}`))] : []),
+        `${isOther ? 'Nothing was kept of those days. Of other days' : 'What was'}, the newest first. None of it tells how anything is now: say the day with each thing, such as "On ${daySaid(found[0]!.at)}". Of two on the same thing the newer counts.`,
+        backSaid(found),
+      ].join('\n')
+    },
+  })
 
   const think: Tool[] = [
     {
@@ -354,13 +386,13 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       const end = looksNoMore(turn) ? `\n\n${ANSWER_NOW}` : ''
       try {
         const found = await tool.run(input)
-        if (!/^Nobody has written of|Nothing was written/.test(found)) { turn.hasFound = true; (turn.found ??= []).push(found) }
+        if (!/^Nobody has written of|^Nothing was kept|Nothing was written/.test(found)) { turn.hasFound = true; (turn.found ??= []).push(found) }
         return `${found}${end}`
       } catch (error) { throw error instanceof Refused ? new Refused(`${error.message}${end}`) : error }
     },
   })
 
-  const sets: Record<Mind, Tool[]> = { think: [...reading('think'), ...think], talk: [...reading('talk').map(forAnswer), ...talking], ideas: reading('ideas') }
+  const sets: Record<Mind, Tool[]> = { think: [...reading('think'), ...think], talk: [...[...reading('talk'), lookBack('talk')].map(forAnswer), ...talking], ideas: [...reading('ideas'), lookBack('ideas')] }
   const digest = (token: string): Buffer => createHash('sha256').update(token).digest()
   const keys = (['think', 'talk', 'ideas'] as const).map((session) => ({ session, token: randomBytes(32).toString('base64url') }))
   const digests = keys.map(({ session, token }) => ({ session, digest: digest(token) }))

@@ -1,14 +1,15 @@
 /**
  * What Chief remembers, in files that every computer of the person's has a copy of (devices/harness-pro/docs/chief.md,
  * "One Chief, every computer"): `decisions.jsonl`, `talk.jsonl`, `rules.jsonl`, `settings.jsonl` (how loud each Pro
- * speaks) and `quiet.jsonl` (whether Chief is to be quiet), a record a line, and `page.md`.
+ * speaks), `quiet.jsonl` (whether Chief is to be quiet) and `journal.jsonl` (what left the page), a record a line, and `page.md`.
  *
  * A line is known by where and when it was written, which is how it begins: `on`, letters made with the folder; `n`, its
  * number there; `w`. So two copies join by adding what is missing, and a line that comes twice is one.
  *
  * Two processes have a Book on the same files. Chief's writes this computer's own lines; the devices' writes those of the
  * other computers, whether Chief runs or not. Files only grow, and each reads on from where it was to find what the other
- * wrote. A file is written anew only for talk past its month and when the person says forget, so every write holds a lock.
+ * wrote. A file is written anew only for talk past its month, the journal past its year, and when the person says forget, so every
+ * write holds a lock.
  *
  * Whoever keeps anything in the folder holds `run.lock` for as long as it does (`holding`): Chief's process while it runs,
  * and whoever deletes it all. So what is forgotten is in no memory, and nothing late is written after it.
@@ -19,11 +20,13 @@ import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { isLevel } from '../../cable/chiefVolume.js'
+import { leftBehind, type Left } from '../brain/page.js'
 import { lockOwnerReused } from '../../lib/engineRuns.js'
 import { FileLockBusy, withFileLock, withFileLockSync } from '../../lib/fileLock.js'
 import { atomicWriteFile, jsonObject, readState, secureStateDirectory } from '../../lib/secureState.js'
 
-export const KINDS = ['decisions', 'talk', 'rules', 'settings', 'quiet'] as const
+/** The journal last: a year of it holds up nothing else that another computer lacks. */
+export const KINDS = ['decisions', 'talk', 'rules', 'settings', 'quiet', 'journal'] as const
 export type Kind = (typeof KINDS)[number]
 export interface Stamp { on: string; n: number; w: string }
 export type Line = Stamp & Record<string, unknown>
@@ -33,8 +36,15 @@ export type Lines = Record<Kind, string[]>
 
 /** Ten minutes of speech in any script, with room. */
 export const LINE_BYTES = 64 * 1024
-export const TALK_DAYS = 30
 const DAY_MS = 86_400_000
+export const TALK_DAYS = 30
+export const JOURNAL_DAYS = 365
+export const JOURNAL_BYTES = 64 * 1024 * 1024
+/** Once some of it is past its time or its size, a week more goes, or a tenth: writing 56 MB anew takes half a second (2026-12-30), and is not for each day. */
+const JOURNAL_MORE_MS = 7 * DAY_MS
+const JOURNAL_LEFT = 0.9
+/** From the first time zone to the last. */
+const ZONES_MS = 26 * 60 * 60_000
 const BLOCK = 1024 * 1024
 const NEW_LINE = 10
 const LOCK_MS = 5_000
@@ -51,7 +61,7 @@ interface Identity { me: string; forgot?: Forgot; isHalf?: true }
 
 const letters = (): string => Array.from(randomBytes(8), (byte) => 'abcdefghijkmnpqrstuvwxyz23456789'[byte % 32]).join('')
 /** Something of each kind. */
-const each = <T>(make: () => T): Record<Kind, T> => ({ decisions: make(), talk: make(), rules: make(), settings: make(), quiet: make() })
+const each = <T>(make: () => T): Record<Kind, T> => ({ decisions: make(), talk: make(), rules: make(), settings: make(), quiet: make(), journal: make() })
 export const none = (): Have => each(() => ({}))
 export const empty = (): Lines => each(() => [])
 
@@ -71,8 +81,9 @@ export function parsed(line: string): Line | null {
   try { return Object.assign(JSON.parse(line) as Line, stamp) } catch { return null }
 }
 
-/** What stays of a line of talk past its month: a talk that is over, as Talk writes one, so a Harness of before takes it too. */
-const wordless = ({ on, n, w }: Stamp): string => JSON.stringify({ on, n, w, t: w, heard: '', said: '', over: true })
+/** What stays of a line past its time. Of talk it is a talk that is over, as Talk writes one, so a Harness of before takes it too. */
+const wordless = (kind: 'talk' | 'journal', { on, n, w }: Stamp): string => JSON.stringify({ on, n, w, ...(kind === 'talk' ? { t: w, heard: '', said: '', over: true } : { at: w, project: '', text: '' }) })
+const hasWords = ({ heard, said, text, q }: Line): boolean => Boolean(heard || said || text || q)
 
 /** The whole lines of [fd] from [at] until [to], a megabyte of them or one longer line at a time, and where those end. */
 function* blocks(fd: number, at: number, to: number): Generator<{ lines: string[]; end: number }> {
@@ -90,7 +101,7 @@ function* blocks(fd: number, at: number, to: number): Generator<{ lines: string[
 /** One of the files, read on from where it was. */
 class Log {
   have: Record<string, number> = {}
-  /** Where each megabyte starts, and how far everything was had before it. */
+  /** Where each megabyte or so starts, and how far everything was had before it. */
   private marks: Array<{ at: number; have: Record<string, number> }> = []
   private at = 0
   private file = 0n
@@ -98,10 +109,16 @@ class Log {
   private kept = 0
   /** It ends in a line that a crash cut. */
   isCut = false
+  /** When the oldest of its lines with any words was written, and the newest of all. */
+  oldest: string | undefined
+  newest = ''
   /** Lines that are none: left out, and counted for the log. */
   broken = 0
 
   constructor(readonly path: string) {}
+
+  /** How much of it was read. */
+  get size(): number { return this.at }
 
   /** Reads what was written since, a block at each step, and gives each whole line that is new. A file written anew is read
    *  from its start, and only what comes after what was had is new. */
@@ -116,13 +133,15 @@ class Log {
     try {
       const { ino, size: bytes } = fstatSync(fd, { bigint: true }), size = Number(bytes)
       const before = this.file === ino && size >= this.at ? null : this.have
-      if (before) { this.have = {}; this.marks = []; this.at = this.kept = 0; this.file = ino }
+      if (before) { this.have = {}; this.marks = []; this.at = this.kept = 0; this.file = ino; this.oldest = undefined; this.newest = '' }
       for (const { lines, end } of blocks(fd, this.at, size)) {
-        this.marks.push({ at: this.at, have: { ...this.have } })
+        if (!this.marks.length || this.at - this.marks.at(-1)!.at >= BLOCK) this.marks.push({ at: this.at, have: { ...this.have } })
         for (const text of lines) {
           const line = parsed(text)
           // One that was cut after its stamp has no number: the next line written, or given again, has that.
           if (!line) { if (text) this.broken++; continue }
+          if (line.w > this.newest) this.newest = line.w
+          if ((this.oldest === undefined || line.w < this.oldest) && hasWords(line)) this.oldest = line.w
           const had = this.have[line.on] ?? 0
           if (line.n > had) this.have[line.on] = line.n
           if (line.n > Math.max(had, before?.[line.on] ?? 0)) each(line)
@@ -141,6 +160,19 @@ class Log {
     const handle = await open(this.path, 'r+')
     try { await handle.datasync() } finally { await handle.close() }
     if (file === this.file) this.kept = at
+  }
+
+  /** Its lines from the end, a megabyte or so at a time. */
+  * back(): Generator<Line[]> {
+    if (!this.at) return
+    const marks = [...this.marks], fd = openSync(this.path, 'r')
+    try {
+      let end = this.at
+      for (const { at } of marks.reverse()) {
+        yield [...blocks(fd, at, end)].flatMap(({ lines }) => lines.map(parsed).filter((line) => line !== null))
+        end = at
+      }
+    } finally { closeSync(fd) }
   }
 
   /** The lines that come after [have], oldest first, until they are [most] bytes. `more`: there are others. */
@@ -164,6 +196,7 @@ class Log {
   }
 }
 
+const isDate = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && Number.isFinite(Date.parse(value))
 /** Whether a line of another computer's, read as [record], is one of these files': the words in it are for whoever reads the file. */
 function isOne(kind: Kind, line: string, record: Line): boolean {
   if (Buffer.byteLength(line) > LINE_BYTES || line.includes('\n')) return false
@@ -172,6 +205,7 @@ function isOne(kind: Kind, line: string, record: Line): boolean {
   if (kind === 'rules') return typeof record.rule === 'string'
   if (kind === 'quiet') return Number.isSafeInteger(record.q) && (record.q as number) > 0 && typeof record.is === 'boolean' && (record.by === 'hold' || record.by === 'said')
     && (record.until === undefined || (typeof record.until === 'string' && ISO.test(record.until)))
+  if (kind === 'journal') return isDate(record.at) && typeof record.project === 'string' && typeof record.text === 'string'
   return typeof record.pro === 'string' && /^[0-9a-f]{16}$/.test(record.pro) && isLevel(record.volume)
 }
 
@@ -179,8 +213,12 @@ export interface Page { w: string; text: string }
 
 // A book.json written before a kind was added names none of it: nothing of that kind was forgotten.
 const isForgotten = (forgot: Forgot | undefined, kind: Kind, { on, n, w }: Stamp): boolean => forgot !== undefined && (n <= (forgot.have[kind]?.[on] ?? 0) || w <= forgot.w)
-/** What Chief looked back at and wrote down only later (brain/past.ts): from before the forgetting, by when they had said it. */
-const isFromBefore = (forgot: Forgot | undefined, line: Line): boolean => forgot !== undefined && line.imported === true && typeof line.t === 'string' && line.t <= forgot.w
+/** What was written down only after the forgetting, and is from before it: a call of theirs that Chief looked back at (brain/past.ts), by when they
+ *  had made it, and a line of the journal, by its fact. */
+const isFromBefore = (forgot: Forgot | undefined, kind: Kind, { imported, t, at }: Line): boolean => {
+  const when = kind === 'journal' ? at : kind === 'decisions' && imported === true ? t : undefined
+  return forgot !== undefined && typeof when === 'string' && when <= forgot.w
+}
 /** What a later line of [kind] goes on about: a decision they answered, a rule they dropped. With what it was about forgotten, so is that line.
  *  A rule they said again stays: they said it. */
 const aboutOf = (kind: Kind, { id, rule, kept }: Line): string | undefined =>
@@ -240,7 +278,7 @@ export class Book {
 
   // ── Reading ───────────────────────────────────────────────────────────────────────────────────────
 
-  private * steps(kinds: readonly Kind[] = KINDS, give: (kind: Kind, line: Line) => void = (kind, line) => { this.pending[kind].push(line) }): Generator<void> {
+  private * steps(kinds: readonly Kind[] = KINDS, give: (kind: Kind, line: Line) => void = (kind, line) => { if (kind !== 'journal') this.pending[kind].push(line) }): Generator<void> {
     for (const kind of kinds) yield* this.logs[kind].read((line) => {
       if (this.eachLine) this.eachLine(kind, line)
       else if (line.on !== this.me || !this.mine[kind].has(line.n)) give(kind, line)
@@ -259,6 +297,12 @@ export class Book {
     for (const _ of this.steps([kind], (_kind, line) => each(line))) { /* a block at a time */ }
   }
 
+  /** The lines of [kind] from the file's end, a block at a time, and the rest of the process runs between two. */
+  async * back(kind: Kind): AsyncGenerator<Line[]> {
+    await this.readOnSoon()
+    for (const lines of this.logs[kind].back()) { yield lines; await nextTurn() }
+  }
+
   /** How many lines of [kind] could not be read. */
   broken(kind: Kind): number { return this.logs[kind].broken }
 
@@ -270,11 +314,11 @@ export class Book {
    *  line's: a computer that was given it never takes that one. */
   async kept(): Promise<void> { for (const kind of KINDS) await this.logs[kind].keep() }
 
-  /** What comes after [have] in each file, oldest first, [most] bytes in all. */
-  after(have: Have, most: number): { lines: Lines; more: boolean } {
+  /** What comes after [have] in each file, or in each of [kinds], oldest first, [most] bytes in all. */
+  after(have: Have, most: number, kinds: readonly Kind[] = KINDS): { lines: Lines; more: boolean } {
     const lines = empty()
     let room = most, more = false
-    for (const kind of KINDS) {
+    for (const kind of kinds) {
       if (room <= 0) { more ||= this.logs[kind].after(have[kind], 1).lines.length > 0; continue }
       const found = this.logs[kind].after(have[kind], room)
       lines[kind] = found.lines
@@ -286,7 +330,7 @@ export class Book {
 
   // ── Writing ───────────────────────────────────────────────────────────────────────────────────────
 
-  /** Writes a line of this computer's own: Chief's process all but the settings, which are the devices'. [after]: when the
+  /** Writes a line of this computer's own: Chief's process all but the settings, which are the devices', and the journal, which is of both (`leave`). [after]: when the
    *  line it changes was written. Never before what was forgotten either, or no other computer takes it. */
   write<T extends object>(kind: Kind, record: T, after?: string): T & Stamp {
     const log = this.logs[kind]
@@ -312,7 +356,7 @@ export class Book {
   take(given: Lines, base: Have): number {
     return this.locked(() => {
       this.readOn()
-      const { forgot } = this, oldest = this.oldestTalk()
+      const { forgot } = this, oldest = { talk: this.oldest('talk'), journal: this.oldest('journal') }
       let count = 0
       for (const kind of KINDS) {
         const log = this.logs[kind], had = { ...log.have }, kept: string[] = []
@@ -320,10 +364,10 @@ export class Book {
           const stamp = stampOf(line)
           if (!stamp || (base[kind][stamp.on] ?? 0) > (log.have[stamp.on] ?? 0) || stamp.n <= (had[stamp.on] ?? 0) || isForgotten(forgot, kind, stamp)) continue
           const record = parsed(line)
-          if (!record || !isOne(kind, line, record) || isFromBefore(forgot, record)) continue
+          if (!record || !isOne(kind, line, record) || isFromBefore(forgot, kind, record)) continue
           had[stamp.on] = stamp.n
           // A computer that was off for weeks still has what is past its month here.
-          kept.push(kind === 'talk' && stamp.w < oldest ? wordless(stamp) : line)
+          kept.push((kind === 'talk' || kind === 'journal') && stamp.w < oldest[kind] ? wordless(kind, stamp) : line)
         }
         if (!kept.length) continue
         appendFileSync(log.path, `${log.isCut ? '\n' : ''}${kept.join('\n')}\n`, { mode: 0o600 })
@@ -334,24 +378,41 @@ export class Book {
     })
   }
 
-  /** Takes out talk and quiet that is over a month old, and what a crash cut. The last line of each computer stays, with the words of talk taken out:
-   *  it says how far that was had. */
+  /** Takes out talk and quiet past a month, the journal past a year, and unfinished copies.
+   *  Each computer keeps its last quiet setting and the numbers of its last talk and journal lines. */
   prune(): void {
-    for (const kind of ['talk', 'quiet'] as const) this.locked(() => {
-      this.readOn()
-      const { have, path } = this.logs[kind], read = readState(path, 'trust', (text) => text)
-      if (read.state !== 'ok') return
-      const oldest = this.oldestTalk(), kept = read.value.split('\n').flatMap((line) => {
-        const its = parsed(line)
-        if (!its) return []
-        return its.w >= oldest ? [line] : have[its.on] === its.n ? [kind === 'quiet' ? line : wordless(its)] : []
-      }).map((line) => `${line}\n`).join('')
-      if (kept === read.value) return
-      atomicWriteFile(path, kept, 'trust')
-      this.readOn()
-    })
+    this.readOn()
+    for (const kind of ['talk', 'quiet', 'journal'] as const) {
+      const log = this.logs[kind], { path } = log, most = kind === 'journal' ? JOURNAL_BYTES : Infinity
+      // One that was killed as it wrote the file anew has left its copy, words and all.
+      const copies = readdirSync(this.folder).filter((name) => name.startsWith(`${kind}.jsonl.`) && name.endsWith('.tmp'))
+      if (copies.length) this.locked(() => { for (const name of copies) rmSync(join(this.folder, name), { force: true, maxRetries: 10, retryDelay: 50 }) })
+      if (!log.broken && !log.isCut && !(log.oldest !== undefined && log.oldest < this.oldest(kind)) && log.size <= most) continue
+      this.locked(() => {
+        this.readOn()
+        const read = readState(path, 'trust', (text) => text)
+        if (read.state !== 'ok') return
+        const lines = read.value.split('\n').flatMap((line) => { const its = parsed(line); return its ? [{ line, its }] : [] })
+        const oldest = this.oldest(kind, kind === 'journal' ? JOURNAL_MORE_MS : 0), isTooMuch = log.size > most, places = new Map<unknown, number>()
+        // By when they were written: what a computer that was off gave late stands behind what is newer.
+        if (isTooMuch) lines.toSorted((a, b) => (a.its.w > b.its.w ? -1 : 1)).reduce((sum, one) => { places.set(one, sum); return sum + Buffer.byteLength(one.line) + 1 }, 0)
+        const kept = lines.flatMap((one) => {
+          const { line, its } = one
+          if (its.w >= oldest && (places.get(one) ?? 0) + Buffer.byteLength(line) < most * JOURNAL_LEFT) return [`${line}\n`]
+          return log.have[its.on] === its.n ? [`${kind === 'quiet' ? line : wordless(kind, its)}\n`] : []
+        }).join('')
+        if (kept === read.value) return
+        atomicWriteFile(path, kept, 'trust')
+        this.readOn()
+      })
+    }
   }
-  private oldestTalk(): string { return new Date(this.now() - TALK_DAYS * DAY_MS).toISOString() }
+  /** Before this a line is past its time. A clock that is a year ahead for a minute would take the whole journal, so that counts from its
+   *  newest line. Talk does not: after a quiet month its words have to go. */
+  private oldest(kind: 'talk' | 'quiet' | 'journal', more = 0): string {
+    const now = kind !== 'journal' ? this.now() : Math.min(this.now(), Date.parse(this.logs.journal.newest) || Infinity)
+    return new Date(now - (kind !== 'journal' ? TALK_DAYS : JOURNAL_DAYS) * DAY_MS + more).toISOString()
+  }
 
   // ── The page ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -372,10 +433,38 @@ export class Book {
   takePage({ w, text }: Page): boolean {
     const here = this.page(), { forgot } = this
     if ((here && here.w >= w) || (forgot && w <= forgot.w)) return false
+    // Busy, or no room on the disk: the page is what they need now.
+    if (here) try { this.leave(leftBehind(here.text, text, this.now())) } catch { /* it goes without */ }
     this.writePage(text)
     const at = new Date(w)
     utimesSync(join(this.folder, 'page.md'), at, at)
     return true
+  }
+
+  /**
+   * Keeps what left the page: not what the journal's last two megabytes have already, as another computer's page brings its lines too, and as a page that
+   * could not be written is written again. The page has no time zone, so one fact may be some hours apart on two computers. Nor what is from
+   * before the last forgetting, as no other computer takes that. Two processes write these lines, so never beside the lock: it throws where that is busy.
+   */
+  leave(left: Left[]): void {
+    const { forgot } = this, all = left.filter((one) => !isFromBefore(forgot, 'journal', one as unknown as Line))
+    if (!all.length) return
+    this.locked(() => {
+      this.readOn()
+      const log = this.logs.journal, had = new Map<string, number[]>(), keyOf = ({ project, text }: Left | Line): string => `${String(project).toLowerCase()}\n${String(text)}`
+      let blocksRead = 0
+      for (const lines of log.back()) {
+        for (const line of lines) { had.set(keyOf(line), [...had.get(keyOf(line)) ?? [], Date.parse(String(line.at))]); }
+        if (++blocksRead === 3) break
+      }
+      const news = all.filter((one) => !had.get(keyOf(one))?.some((at) => Math.abs(at - Date.parse(one.at)) <= ZONES_MS))
+      if (!news.length) return
+      let n = log.have[this.me] ?? 0
+      const w = writtenAt(this.now(), forgot?.w)
+      appendFileSync(log.path, `${log.isCut ? '\n' : ''}${news.map(({ at, project, text }) => `${JSON.stringify({ on: this.me, n: ++n, w, at, project, text })}\n`).join('')}`, { mode: 0o600 })
+      this.readOn()
+    })
+    this.wrote?.()
   }
 
   // ── Forgetting ────────────────────────────────────────────────────────────────────────────────────
@@ -405,9 +494,16 @@ export class Book {
     for (const [name, kind] of written) {
       const read = readState(join(this.folder, name), 'cache', (text) => {
         const lines = text.split('\n').flatMap((line) => { const its = parsed(line); return its ? [{ line, its }] : [] })
-        const isOld = (its: Line): boolean => isForgotten(forgot, kind, its) || isFromBefore(forgot, its)
+        const isOld = (its: Line): boolean => isForgotten(forgot, kind, its) || isFromBefore(forgot, kind, its)
         const gone = new Set(lines.filter(({ its }) => isOld(its)).map(({ its }) => (kind === 'rules' ? aboutOf(kind, { ...its, kept: false }) : aboutOf(kind, its))))
-        return lines.filter(({ its }) => { const about = aboutOf(kind, its); return !isOld(its) && (about === undefined || !gone.has(about)) }).map(({ line }) => line)
+        // Said again since, and dropped again: that one is dropped.
+        const again = new Set<string>()
+        return lines.filter(({ its }) => {
+          if (isOld(its)) return false
+          const about = aboutOf(kind, its)
+          if (kind === 'rules' && about === undefined && typeof its.rule === 'string') again.add(its.rule.toLowerCase())
+          return about === undefined || !gone.has(about) || again.has(about)
+        }).map(({ line }) => line)
       })
       if (read.state === 'ok' && read.value.length) atomicWriteFile(join(this.folder, name), read.value.map((line) => `${line}\n`).join(''), 'cache')
       else written.delete(name)

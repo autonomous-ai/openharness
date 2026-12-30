@@ -195,4 +195,17 @@ describe('the page', () => {
     notes.writePage('Site: ready')
     expect(new Book(at).page()!.w).toBe(w)
   })
+
+  it('leaves what is on it no more in the journal, with no key in it, and is written also where that cannot be', async () => {
+    const key = `tvly-${'c3D4'.repeat(8)}`, journal = () => readFileSync(join(at, 'journal.jsonl'), 'utf8').trim().split('\n').map((line) => { const { on: _, n: __, w: ___, ...rest } = JSON.parse(line) as Record<string, unknown>; return rest })
+    // As it stood on the page before the mask knew that key.
+    writeFileSync(join(at, 'page.md'), `## Shop\n- The key ${key} is in (29 Dec 09:00)\n- Billing waits (29 Dec 09:00)\n`)
+    notes.shared()
+    notes.writePage('## Shop\n- Billing waits (29 Dec 09:00)\n')
+    expect(journal()).toEqual([{ at: new Date(2026, 11, 29, 9).toISOString(), project: 'Shop', text: 'The key [secret] is in' }])
+    rmSync(join(at, 'journal.jsonl')); mkdirSync(join(at, 'journal.jsonl'))
+    const said: string[] = [], other = await openNotes({ book: new Book(at, now), log: (line) => said.push(line) }).catch(() => undefined)
+    other?.writePage('## Shop\n- Live (29 Dec 10:00)\n')
+    if (other) { expect(new Book(at).page()!.text).toContain('Live'); expect(said.join()).toMatch(/journal/); expect(said.join()).not.toMatch(/Billing/) }
+  })
 })

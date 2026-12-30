@@ -7,6 +7,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Turn } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
 import { CODE_LEFT_OUT, CUT_END, CUT_MIDDLE, OTHERS_LETTERS } from './outward.js'
+import { stamp } from './page.js'
 import { openTools, type ToolServer } from './tools.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
@@ -95,17 +96,17 @@ describe('who may use what', () => {
   it('gives each session its own tools alone', async () => {
     const names = async (session: 'think' | 'talk') => (await post(session, 'tools/list')).body.result.tools.map((tool: { name: string }) => tool.name)
     expect(await names('think')).toEqual(['read_agent', 'search', 'write_page', 'open_decision', 'close_decision', 'set_outcome'])
-    expect(await names('talk')).toEqual(['read_agent', 'search', 'decide', 'tell', 'later', 'remember'])
+    expect(await names('talk')).toEqual(['read_agent', 'search', 'look_back', 'decide', 'tell', 'later', 'remember'])
     saying('tell Site to stop')
     expect(await use('think', 'tell', { agents: ['Site'], message: 'Stop.', words: 'tell Site to stop' })).toMatchObject({ refused: true })
     expect(await use('talk', 'write_page', { project: 'Site', text: '' })).toMatchObject({ refused: true })
     expect(devices.sends).toEqual([])
   })
 
-  it('gives the third mind the two that look, once it has thought and so many times a round, and no key that was kept before the mask knew it', async () => {
+  it('gives the third mind the three that look, once it has thought and so many times a round, and no key that was kept before the mask knew it', async () => {
     const key = `shop_${'a1b2c3d4'.repeat(4)}`
     reader.write(site, 'person', `the key of the shop is ${key}`)
-    expect((await post('ideas', 'tools/list')).body.result.tools.map(({ name }: { name: string }) => name)).toEqual(['read_agent', 'search'])
+    expect((await post('ideas', 'tools/list')).body.result.tools.map(({ name }: { name: string }) => name)).toEqual(['read_agent', 'search', 'look_back'])
     const look = () => use('ideas', 'read_agent', { agent: 'Site' })
     tools.looks(0)
     expect(await look()).toEqual({ refused: true, text: 'Not yet. Write down your ten ideas first, from the notes alone: nothing is looked up in step one.' })
@@ -478,4 +479,35 @@ it('logs what was used and how it went, and no word of anyone', async () => {
   await use('talk', 'read_agent', { agent: 'Site' })
   await use('talk', 'read_agent', { agent: 'Nobody Special' })
   expect(logged).toEqual([expect.stringMatching(/^tools: talk read_agent ok in \d+ ms$/), expect.stringMatching(/^tools: talk read_agent refused in \d+ ms$/)])
+})
+
+describe('look_back', () => {
+  const DAY = 86_400_000, ago = (days: number): Date => new Date(Date.now() - days * DAY)
+  const wrote = (days: number, project: string, text: string): void => notes.writePage(`${notes.page()}${notes.page().includes(`## ${project}\n`) ? '' : `## ${project}\n`}- ${text} (${stamp(ago(days).getTime())})\n`)
+  beforeEach(() => {
+    wrote(2, 'Payments', 'The cart loses items.')
+    notes.writePage(`## Payments\n- The cart keeps its items (${stamp(Date.now())})\n`)
+  })
+  it('tells what was, with its day, behind how it is now', async () => {
+    saying('What did we do on payments last week?')
+    const { text, refused } = await use('talk', 'look_back', { words: 'payments' }), day = `${ago(2).getDate()} ${ago(2).toLocaleDateString('en-GB', { month: 'long' })}`
+    expect(refused).toBe(false)
+    expect(text.indexOf('The cart keeps its items')).toBeLessThan(text.indexOf(`- ${day}, Payments: The cart loses items.`))
+    expect(text).toContain('None of it tells how anything is now')
+    expect(turn!.past).toEqual([{ at: expect.any(String), project: 'Payments', text: 'The cart loses items.' }])
+    expect(turn!.hasFound).toBe(true)
+  })
+  it('is refused where they ask how it is now, and finds nothing for them', async () => {
+    saying('How is payments now?')
+    expect(await use('talk', 'look_back', { words: 'payments' })).toMatchObject({ refused: true })
+    expect(turn!.past).toBeUndefined()
+  })
+  it('says so where nothing was kept, and where it is of other days', async () => {
+    saying('What did we do last month?')
+    expect((await use('talk', 'look_back', { words: 'euros' })).text).toMatch(/^Nothing was kept of euros/)
+    expect(turn!.hasFound).toBeUndefined()
+    tools.looks(3)
+    expect((await use('ideas', 'look_back', { words: 'payments', to: stamp(ago(20).getTime()) })).text).toContain('Nothing was kept of those days. Of other days')
+  })
+  it('is none of Think\'s: what it writes is of now', async () => { expect((await use('think', 'look_back', { words: 'payments' }).catch(() => ({ refused: true }))).refused).toBe(true) })
 })

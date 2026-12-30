@@ -67,7 +67,7 @@ function* placesOf(text: string, word: string): Generator<number> {
 }
 const isIn = (text: string, word: string): boolean => !placesOf(text, word).next().done
 /** Which of [words] are in [text], a bit for each. */
-const hasOf = (words: readonly string[], text: string): number => words.reduce((has, word, i) => (isIn(text, word) ? has | (1 << i) : has), 0)
+export const hasOf = (words: readonly string[], text: string): number => words.reduce((has, word, i) => (isIn(text, word) ? has | (1 << i) : has), 0)
 
 /** The shortest stretch of [text] that has each of [words] it has at all. */
 export function nearest(text: string, words: readonly string[]): { from: number; to: number } {
@@ -85,7 +85,7 @@ export function nearest(text: string, words: readonly string[]): { from: number;
   return best
 }
 
-const wantedOf = (words: string): string[] => [...new Set(words.normalize('NFC').toLowerCase().split(/\s+/).filter(Boolean))].slice(0, WORDS)
+export const wantedOf = (words: string): string[] => [...new Set(words.normalize('NFC').toLowerCase().split(/\s+/).filter(Boolean))].slice(0, WORDS)
 
 /** The newest of what has the same of the words. What was told in passing is kept by itself: an agent tells sixty things an hour so, and its
  *  answer of an hour ago was behind all of them. And so is what calls it as an answer would. */
