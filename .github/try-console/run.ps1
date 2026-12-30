@@ -11,12 +11,18 @@ function Screen($label) {
   & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do read -Out $f | Out-Null
   Say "screen $label"; Get-Content -LiteralPath $f -Encoding UTF8 | Where-Object { $_ -ne '' }
 }
+function Vk($label, $do) {
+  $r = Join-Path $out "vk-$label.result"
+  & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do $do -Out $r 2>&1
+  Say "key $label ($do): $(if (Test-Path -LiteralPath $r) { Get-Content -LiteralPath $r -Raw } else { 'no result file' })"
+}
 function Keys($label, $text, [switch]$Enter) {
   $f = Join-Path $out "keys-$label.txt"; [IO.File]::WriteAllText($f, $text, (New-Object Text.UTF8Encoding $false))
   $r = Join-Path $out "keys-$label.result"
   $do = if ($Enter) { 'typeenter' } else { 'type' }
-  & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do $do -TextFile $f -Out $r | Out-Null
-  Say "keys $label ($($text.Length) letters, enter=$Enter): $(Get-Content -LiteralPath $r -Raw)"
+  & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do $do -TextFile $f -Out $r 2>&1
+  $res = if (Test-Path -LiteralPath $r) { Get-Content -LiteralPath $r -Raw -Encoding UTF8 } else { 'no result file' }
+  Say "keys $label ($($text.Length) letters, enter=$Enter): $res"
 }
 
 Say 'install'
@@ -35,31 +41,45 @@ $hooks = [ordered]@{}
 foreach ($e in $events) { $hooks[$e] = @(@{ hooks = @(@{ type = 'command'; command = "$hookCmd $e" }, @{ type = 'command'; command = "echo $e COMSPEC=%ComSpec% PS=`$PSVersionTable SH=`$0 >> $t\shell.log" }) }) }
 @{ schema_version = 1; hooks = $hooks } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$cfg\muse\settings.json" -Encoding utf8
 
-Say 'start in a console of its own'
-$env:XDG_CONFIG_HOME = $cfg
-$p = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList '/k', "cd /d `"$work`" && `"$muse`" --provider echo" -WorkingDirectory $work -PassThru
-$script:musePid = $null
-for ($i = 0; $i -lt 60 -and -not $script:musePid; $i++) {
-  Start-Sleep 1
-  $m = Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'muse*.exe' } | Select-Object -First 1
-  if ($m) { $script:musePid = $m.ProcessId }
+function Start-Muse($label) {
+  Say "start in a console of its own ($label)"
+  $p = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList '/k', "cd /d `"$work`" && `"$muse`" --provider echo" -WorkingDirectory $work -PassThru
+  $script:musePid = $null
+  for ($i = 0; $i -lt 60 -and -not $script:musePid; $i++) {
+    Start-Sleep 1
+    $m = Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'muse-bin*.exe' } | Select-Object -First 1
+    if ($m) { $script:musePid = $m.ProcessId }
+  }
+  if (-not $script:musePid) { Say 'no muse process'; exit 1 }
+  Say "muse pid $script:musePid"
+  Start-Sleep 8
 }
-if (-not $script:musePid) { Say 'no muse process'; Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq $p.Id } | Select-Object ProcessId, Name; exit 1 }
-Say "muse pid $script:musePid"
-Start-Sleep 8
+$env:XDG_CONFIG_HOME = $cfg
+Start-Muse 'first'
 Say 'parents of muse'
 $id = $script:musePid
 for ($i = 0; $i -lt 8 -and $id; $i++) { $q = Get-CimInstance Win32_Process -Filter "ProcessId=$id"; if (-not $q) { break }; "  $($q.ProcessId) $($q.Name) :: $($q.CommandLine -replace [regex]::Escape($env:USERPROFILE), '~')"; $id = $q.ParentProcessId }
-
+Screen 'question'
+Vk 'down-on-question' 'down'
+Start-Sleep 2
+Screen 'question-after-down'
+Keys 'digit-1' '1'
+Start-Sleep 2
+Screen 'question-after-1'
+Vk 'esc-on-question' 'esc'
+Start-Sleep 3
+Say "muse still running after Esc: $([bool](Get-Process -Id $script:musePid -ErrorAction SilentlyContinue))"
+Stop-Process -Id $script:musePid -Force -ErrorAction SilentlyContinue
+Say 'sandbox set up from the command line, so the TUI asks nothing'
+& $muse sandbox windows setup 2>&1 | Select-Object -Last 5
+& $muse sandbox windows check 2>&1 | Select-Object -Last 5
+Start-Muse 'second'
 Screen 'opened'
 Say 'sessions --json before any prompt'
 & $muse sessions --json 2>&1
 Say 'runtime session files'
 Get-ChildItem -Path $env:LOCALAPPDATA, $env:APPDATA, "$env:USERPROFILE\.local" -Recurse -Filter '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\runtime\\muse\\sessions\\' } | ForEach-Object { "file: $($_.FullName -replace [regex]::Escape($env:USERPROFILE), '~')"; Get-Content -LiteralPath $_.FullName -Raw }
 
-Keys 'trust-enter' '' -Enter
-Start-Sleep 3
-Screen 'after-first-enter'
 Keys 'hello' 'hello from another console' -Enter
 Start-Sleep 6
 Screen 'after-hello'
