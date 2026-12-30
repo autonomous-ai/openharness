@@ -43,7 +43,7 @@ export function openLost(talk: Talking): Lost {
     talk.lost.set(key, { agent: agentId, text: one.text, ...(d && { decision: d.id }) })
     talk.trace({ kind: 'sent', title: `${talk.nameOf(agentId)} never got what was held for it`, agent: agentId, ...(d && { decision: d.id }), code: ['it is not sent again by itself: they are asked'] })
     // In a talk, between two turns, it is said as it is known. Else Chief begins one with it.
-    if (!talk.talking || talk.current || talk.speaking) return talk.opening.changed()
+    if (talk.isQuiet() || !talk.talking || talk.current || talk.speaking) return talk.opening.changed()
     const { text, stands } = await askAgain([key]), was = { before: talk.before, table: talk.table }
     if (stands.asks) talk.table = { id: stands.asks, at: talk.now() }
     if (await talk.speak({ text, ...stands, from: [] }) === undefined) {

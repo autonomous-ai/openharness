@@ -595,7 +595,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   story('the second of two things in a row is answered as well when it is made out before the first', async (it, mind) => {
     const site = await it.agent('site')
     await it.plug()
-    it.pro.setQuiet(true)
+    await it.pro.wantsNone()
     mind.hears.unshift({ when: /orders/i, answer: ['Four came in this morning.'] })
     const without: string[] = []
     for (const [at, after] of [0, 100, 200, 300, 400, 500].entries()) {
@@ -627,7 +627,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   for (const [when, waitMs] of [['at once', 2_500], ['half a minute later', 30_000]] as const) story(`what they answer at the keyboard right after they heard it is not asked again: they tap ${when}`, async (it, mind) => {
     const site = await it.agent('site')
     await it.plug()
-    it.pro.setQuiet(true)
+    await it.pro.wantsNone()
     await it.says(site, PHONE.words)
     await it.pro.light(1)
     expect(await hears(it, () => it.pro.tap())).toContain('Put them up today?')
@@ -725,7 +725,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   story('a question that did not get out any more, as they had spoken after all, is not before them', async (it, mind) => {
     const site = await it.agent('site')
     await it.plug()
-    it.pro.setQuiet(true)
+    await it.pro.wantsNone()
     await it.says(site, PHONE.words)
     await it.pro.light(1)
     mind.hears.unshift({ when: /what time/i, answer: ['I only follow your agents.'] })

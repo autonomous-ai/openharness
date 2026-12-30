@@ -453,6 +453,17 @@ describe('quiet', () => {
     expect(desk.share.isQuiet).toBe(true)
   })
 
+  it('said at one holds at a computer that comes later too, before it begins anything', async () => {
+    const desk = await new Computer('desk').plug()
+    await desk.share.told(at(60 * MINUTE))
+    await quiet()
+    const laptop = await new Computer('laptop').plug()
+    await quiet()
+    expect(laptop.share.isQuiet).toBe(true)
+    await pass(59 * MINUTE)
+    expect([desk.share.isQuiet, laptop.share.isQuiet]).toEqual([true, true])
+  })
+
   it('said for a time ends by itself then, at every computer, and each is told', async () => {
     const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
     await desk.plug(); await laptop.plug()

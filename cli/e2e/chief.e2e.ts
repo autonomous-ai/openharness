@@ -225,7 +225,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     expect((await answered('Hold on, what about the site?')).text).toBe('Go ahead.')
   })
 
-  it('stays quiet when it is set quiet, and still answers a touch', async () => {
+  it('stays quiet when it is set quiet, brings nothing to a tap with no word, and still answers what they pick', async () => {
     tellIfFailed()
     world.pro.setQuiet(true)
     try {
@@ -233,11 +233,15 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
       const since = world.pro.heard.length
       await new Promise((done) => setTimeout(done, 1_500))
       expect(world.pro.heard).toHaveLength(since)
-      expect((await tapped()).text).toBe('The rack is full. Order one more?')
+      world.pro.tap()
+      await new Promise((done) => setTimeout(done, 6_000))
+      expect(world.pro.heard).toHaveLength(since)
+      world.pro.pick(world.pro.rows[0]!.id)
+      expect((await world.pro.says(since)).text).toBe('Rack: Order one more?')
+      world.tell('Not now')
+      await world.given(site, 'Not now')
+      await world.pro.light(0)
     } finally { world.pro.setQuiet(false) }
-    world.tell('Not now')
-    await world.given(site, 'Not now')
-    await world.pro.light(0)
   })
 
   it('begins nothing while another app has the computer\'s microphone, and once that is free what waited comes as after quiet', async () => {
