@@ -14,7 +14,7 @@ import { openSession, SessionFailed, type AskOptions, type Session } from './ses
 import type { Behind } from './speech.js'
 import { MOMENTS } from '../standby.js'
 import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, takenIn } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk
 let site: ChiefAgent, docs: ChiefAgent, dir: string
@@ -1460,6 +1460,40 @@ describe('it begins to speak with its first sentence', () => {
     expect((await devices.says()).text).toBe('Sent to Docs! Site is live since ten. All is well.')
   })
 
+  // The page is one write with how far it took in each agent (fresh.ts): what is newer goes to the model, a page with no marks too.
+  it('from the page only where nothing is newer, the same on another computer, and one that is not heard from is named', async () => {
+    reader.write(site, 'agent', 'The export fails on big files.')
+    notes.writePage(`## Site\n- Stuck: the export fails on big files (${stamp(Date.now())})\n`, takenIn(reader, `## Site\n- x (${stamp(Date.now())})\n`))
+    const here = (await say('is anything broken?')).text
+    expect(here).toMatch(/Site/)
+    // Another computer takes the page with its marks, and says the same.
+    await talk.close()
+    const there = folder()
+    new Book(there).takePage(new Book(dir).page()!)
+    notes = await openNotes({ book: new Book(there), log: () => {} })
+    start()
+    expect((await say('is anything broken?')).text).toBe(here)
+    // A computer it does not hear from is named: what is there is as it last was.
+    reader.away = ['Mac 1']
+    expect((await say('is anything broken?')).text).toBe(`${here} I can't reach Mac 1 now.`)
+    reader.away = []
+    // What came after the page is for the model, with those messages beside the page: their own words to an agent too.
+    reader.write(site, 'person', 'Hold the export until Monday.')
+    mind = () => '<say>[calm] The model said it.</say>'
+    expect((await say('is anything broken?')).text).toBe('The model said it.')
+    expect(asked.at(-1)).toMatch(/<since>[^]*Site: [^]*they wrote to it: "Hold the export until Monday\."[^]*<\/since>/)
+    // A page from a computer of an older version has no marks: taken whole, nothing on it counts as taken in.
+    await talk.close()
+    const third = folder()
+    new Book(third).takePage({ w: new Date(Date.now() + 60_000).toISOString(), text: notes.page() })
+    notes = await openNotes({ book: new Book(third), log: () => {} })
+    start()
+    expect(notes.marks()).toEqual({})
+    asked = []
+    expect((await say('is anything broken?')).text).toBe('The model said it.')
+    expect(asked).toHaveLength(1)
+  })
+
   it('from the page alone when they ask how everything goes, and one project after it', async () => {
     const write = (project: string, points: string[], en?: string, vi?: string, ...more: string[]): void => {
       const at = Date.now()
@@ -1467,10 +1501,13 @@ describe('it begins to speak with its first sentence', () => {
       if (!page.ok) throw new Error(page.why)
       notes.writePage(page.page)
       if (en) notes.writePage(withPassing(page.page, sectionsOf(page.page, Date.now()).find((one) => one.project === project)!, { en: [en, ...more].map((text) => ({ text, at })), ...(vi && { vi: [{ text: vi, at }] }) }, at)!)
+      notes.writePage(notes.page(), takenIn(reader, notes.page()))
     }
     write('Shop', ['The new menu page is live', 'Next: photos of the cakes'], 'The shop\'s menu page is live, photos come next.', 'Trang thực đơn của Shop đã lên.', 'Orders come in by themselves now.')
     write('Billing', ['Stuck: card payments fail on phones'], 'Card payments fail on phones.', 'Thanh toán thẻ trên điện thoại đang lỗi.')
     open(docs, 'Publish the guide?')
+    // Think took that in: nothing is newer than the page.
+    notes.writePage(notes.page(), takenIn(reader, notes.page()))
     mind = () => { throw new Error('no model is asked') }
     const whole = 'One thing waits for you. Billing: card payments fail on phones. The shop\'s menu page is live, photos come next.'
     const first = await say('How is everything going?')

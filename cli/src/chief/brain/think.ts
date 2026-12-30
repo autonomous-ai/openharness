@@ -1214,6 +1214,12 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
         delete seen.told[agent.id]
       }
       for (const map of [seen.read, seen.lying, seen.told, seen.gaps]) for (const id of Object.keys(map)) if (!here.has(id)) delete map[id]
+      // How far the page took in each agent goes with it, in one write, also where nothing on it changed: a mark for what was shown, never
+      // past what was left out for want of room (part 6).
+      const read = { ...notes.marks().read }
+      for (const { agent, until, gap } of made.taken) read[agent.id] = Math.max(read[agent.id] ?? 0, gap ? Math.min(until, gap.n - 1) : until)
+      for (const id of Object.keys(read)) if (!here.has(id)) delete read[id]
+      notes.writePage(notes.page(), { read, of: seen.of })
       save()
       reached?.(upTo())
       log(`[chief] think: ${made.taken.length} agents told, in ${(took / SECOND).toFixed(1)} s, ${tokens(made.batch)} tokens at most, ${held} held`)

@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import type { PageMarks } from '../shared/book.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -116,7 +117,8 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
     stands: (id: string, until: string) => Object.assign(made.find((d) => d.id === id)!, { still: until }),
     settled: (id: string, _: string, how: Decision['how'], more: Partial<Decision> = {}) => Object.assign(made.find((d) => d.id === id)!, { how, ...more }),
   } as unknown as Decisions
-  const notes = { page: () => page, writePage: (text: string) => { page = text }, rules: () => rules, apart: () => [], unread: () => [], give: () => () => {} } as unknown as Notes
+  let marks: PageMarks = {}
+  const notes = { page: () => page, writePage: (text: string, given?: PageMarks) => { page = text; marks = { ...marks, ...given } }, marks: () => marks, rules: () => rules, apart: () => [], unread: () => [], give: () => () => {} } as unknown as Notes
   think = openThink({
     folder: mkdtempSync(join(folder, 'one-')), reader: at.reader, decisions, notes, session, log: (line) => logged.push(line), now: at.now, timed: false,
     ask: {
@@ -1033,9 +1035,11 @@ describe('what the session is told', () => {
       [1, 'person', 'thanks'],
     ] })
     const reached: string[] = []
-    const { turn, asked } = open(of, { folder, reached: (to) => reached.push(to) })
+    const { turn, asked, notes } = open(of, { folder, reached: (to) => reached.push(to) })
     await turn(0)
     expect(asked[0]).not.toContain('Friday, not Wednesday')
+    // The page's mark stops before what was left out: Talk tells it as news (fresh.ts).
+    expect(notes.marks().read).toEqual({ film: 0 })
     const seen = () => JSON.parse(readFileSync(join(folder, 'read.json'), 'utf8'))
     expect(seen().read.film ?? 0).toBe(0)
     expect(seen().gaps).toEqual({ film: 1 })
@@ -1045,6 +1049,7 @@ describe('what the session is told', () => {
     expect(asked.at(-1)).toContain('thanks')
     expect(seen().told.film).toBe(15)
     expect(seen().gaps).toEqual({})
+    expect(notes.marks().read).toEqual({ film: 15 })
     expect(Date.parse(reached.at(-1)!)).toBeGreaterThanOrEqual(START + MINUTE)
   })
 
@@ -1262,7 +1267,7 @@ describe('for whoever watches', () => {
     const steps: Array<Parameters<Trace>[0]> = []
     think = openThink({
       folder, reader: at.reader, now: at.now, timed: false, log: () => {}, trace: (step) => `s${steps.push(step)}`,
-      decisions: { all: () => [], get: () => undefined } as unknown as Decisions, notes: { page: () => '', rules: () => [], apart: () => [], unread: () => [], give: () => () => {} } as unknown as Notes,
+      decisions: { all: () => [], get: () => undefined } as unknown as Decisions, notes: { page: () => '', marks: () => ({}), writePage: () => {}, rules: () => [], apart: () => [], unread: () => [], give: () => () => {} } as unknown as Notes,
       session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { by: '', look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, unlike: async () => ({ text: '', ms: 0 }), check: async () => ({ text: '', ms: 1 }), still: async () => ({ text: '', ms: 1 }), about: async () => ({ text: '', ms: 1 }), say: async () => ({ text: '', ms: 1 }), passing: async () => ({ text: '', ms: 1 }), borne: async () => 6, nears: async () => ({ text: '', ms: 1 }), ends: async () => ({ text: '', ms: 1 }), idea: async () => ({ text: '', ms: 1 }) },
     })
     at.go(START)

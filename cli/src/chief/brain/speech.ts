@@ -257,6 +257,12 @@ export interface Behind { agents: number; starting: boolean; since?: string }
 export const isBehind = (b: Behind): boolean => b.agents > 0 || b.starting || b.since !== undefined
 const clock = (at: string): string => { const time = new Date(at); return `${time.getHours()}:${String(time.getMinutes()).padStart(2, '0')}` }
 
+/** The computers it does not hear from now, named: what is there is as it last was. */
+export function awaySaid(names: readonly string[], tongue: Tongue): string {
+  const all = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} ${tongue === 'vi' ? 'và' : 'and'} ${names.at(-1)}`
+  return tongue === 'vi' ? `Hiện chưa liên lạc được với ${all}.` : `I can't reach ${all} now.`
+}
+
 /** That there is more to look at, as a sentence of its own; nothing when there is not. */
 export function behindSaid(b: Behind, tongue: Tongue): string {
   if (!isBehind(b)) return ''

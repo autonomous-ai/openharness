@@ -498,7 +498,9 @@ Chief to devices:
   mark behind it, even if later words fit. Think starts at the first such gap in the next round, including after a restart.
   If nothing else happens, it starts a round within ten minutes of the one that left the gap. When an agent closes, Think
   reads what remains in its last window before letting it go. A correction like “Friday, not Wednesday” can still reach it
-  after “thanks”. A message counts as read even when Think rightly adds nothing.
+  after “thanks”. A message counts as read even when Think rightly adds nothing. After each round the page carries these marks, in
+  the same write as its words (`page.json`): of each agent the newest message Think was shown, never past a gap; and of each
+  project the agents it is of. A page without them, from a computer of an older version, has taken in nothing.
 - **Ideas** (`brain/ideas.ts`). Where nobody asked anything, the third mind thinks for itself: what is new and worth beginning (for those
   who use the product, for the person's own day, or as two things that are worth more together), and what has slipped through (they asked
   for it and never heard what came of it; it is broken and in nobody's hands; the same trouble for the third time; two agents at the same
@@ -538,7 +540,16 @@ Chief to devices:
   night." News of an hour or more says how old it is. After it "and the shop?" gets all that is said of the shop aloud, and how
   much waits for them there. "Is anything broken?" gets the projects in which something is stuck or failed, what is stuck now
   first, three at most, or that Chief knows of nothing. Where the page has no words in their language, or they ask more than that,
-  the model answers.
+  the model answers. Code answers from the page only where nothing of what they ask about is newer than the page
+  (`brain/fresh.ts`): no agent of it, or of all where they ask of all, wrote, or was written to by them, past the page's mark,
+  and the agents of the project they name are known. Otherwise the model answers, with the page and what came after it: of
+  eight agents at most, those that failed or ask first, the newest three messages each, as a model of others is given them
+  (outward.ts), and the newer counts where they differ; the rest are named as not looked at yet. The page lags Think by a round,
+  and Think writes nothing while they talk: of 36 questions asked 5 s, a minute and five minutes after an agent failed or mended,
+  19 were answered wrong from the page, and none so (`testing/freshReplay.spec.ts`, 30 Dec). Of three talks in which an agent
+  mended or failed a minute after the page, code had none right in three runs, the model all, its first word after 0.5 to 0.9 s
+  (talkScore, 30 Dec): no sentence by code goes before it. A computer it does not hear from is named: what is there is as it
+  last was.
 - **What is said of a project aloud** (`brain/passing.ts`). The page's lines are in the agents' words, which the person has never
   read: "row 6 red, bar 1". So above them stands the one thing that matters most to them now, in ten words or so, and up to two
   sentences more for when they ask for this one. They begin with `>` and `>>`, in English, and in Vietnamese once they speak that with

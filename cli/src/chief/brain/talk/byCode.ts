@@ -10,7 +10,8 @@ import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
 import type { Again } from '../deliver.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
-import { everything, project, troubles } from '../going.js'
+import { freshFor, type Fresh } from '../fresh.js'
+import { everything, project, projectAsked, troubles } from '../going.js'
 import { afterYes, answersIt, isAllDoubted, asksAgain, asksBackground, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
 import { asksForIdea, asksWhose, giveSaid, givesTo, IDEA_SAID, ideaLater, ideaView, likesIdea, saysOfIdea, saysToIdea, seasonIn, waitBehind, wantsIdea } from '../initiative.js'
@@ -26,7 +27,7 @@ import { couldDo } from '../could.js'
 import { answeredLately, CHANGE_MS, namesOther, othersNamed, yesOrNoIn } from '../other.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stuckSaid, wantsTopic } from '../picking.js'
 import { asksOwn, asksReady, order, orderForOne, sinceSaid, whetherDone } from '../plain.js'
-import { anotherSaid, sentences, arrivedSaid, asksThemAgain, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whichSaid, whySaid } from '../speech.js'
+import { awaySaid, anotherSaid, sentences, arrivedSaid, asksThemAgain, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whichSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { hasAll, insteadSaid, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitToIdea, namesSaid, saysWhole } from '../second.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
@@ -101,8 +102,11 @@ export interface ByCode {
   saidOfOne(heard: string, asked: Decision | undefined): { d: Decision; words: string; isIt: boolean } | undefined
   /** What they say to the question before them, and something of its own right behind it. */
   thenElse(heard: string, d: Decision): { first: string; then: string } | undefined
-  /** How everything goes, whether anything is broken, or how one project stands: from the page and what is open, where that has words for it (going.ts). */
+  /** How everything goes, whether anything is broken, or how one project stands: from the page and what is open, where that has words for it (going.ts),
+   *  and nothing of it is newer in Listen than on the page (fresh.ts). */
   pageSays(heard: string, asked: Decision | undefined): ReturnType<typeof everything>
+  /** What is new since the page of what they ask how it stands; undefined where they ask no such thing. */
+  freshOf(heard: string): Fresh | undefined
   /** Who is stuck, where nobody is but those that wait for them. */
   whoWaits(heard: string): string | undefined
   /** What needs no model. True once the turn is answered. */
@@ -304,10 +308,19 @@ export function openByCode(talk: Talking): ByCode {
     return isDone
   }
 
+  const freshOf = (heard: string): Fresh | undefined => {
+    const own = afterPutOff(heard), isAll = asksPicture(heard) || asksTrouble(own), its = isAll ? undefined : projectAsked(talk.notes.page(), own, talk.now())
+    return isAll || its ? freshFor({ agents: talk.reader.agents(), machines: talk.reader.machines(), marks: talk.notes.marks(), ...(its && { project: its }) }) : undefined
+  }
   const pageSays = (heard: string, asked: Decision | undefined): ReturnType<typeof everything> => {
+    // What an agent wrote that the page has not taken in is told by the model, with the page and those messages (part 6).
+    const fresh = freshOf(heard)
+    if (fresh && (fresh.news.length || !fresh.known)) return undefined
     const around = { page: talk.notes.page(), open: talk.decisions.open().filter((d) => !isIdea(d)), agentOf: (id: string) => talk.reader.agent(id), tongue: talk.tongue, now: talk.now() }, own = afterPutOff(heard)
-    if (asksPicture(heard)) return everything({ ...around, heard, behind: talk.behind(), before: talk.past.filter((one) => !talk.halfHeard.has(one.t)) })
-    return asked ? undefined : asksTrouble(own) ? troubles({ ...around, behind: talk.behind() }) : project({ ...around, heard: own })
+    const said = asksPicture(heard) ? everything({ ...around, heard, behind: talk.behind(), before: talk.past.filter((one) => !talk.halfHeard.has(one.t)) })
+      : asked ? undefined : asksTrouble(own) ? troubles({ ...around, behind: talk.behind() }) : project({ ...around, heard: own })
+    // A computer it does not hear from: what is there is as it last was.
+    return said && fresh?.away.length ? { ...said, text: `${said.text} ${awaySaid(fresh.away, talk.tongue)}`, code: [...said.code, `Not heard from: ${fresh.away.join(', ')}.`] } : said
   }
   const whoWaits = (heard: string): string | undefined => {
     const { theirs, asking, failed } = talk.brief.cannot()
@@ -1190,5 +1203,5 @@ export function openByCode(talk: Talking): ByCode {
     await talk.speak({ text, answers: turn.id, keeps: last, from: [turn.step], decision: turn.asked?.id, code: [level === undefined ? 'the Pro did not say how loud it is' : `the volume is ${level} of 10`] })
   }
 
-  return { apart, known, isAt, saidOfOne, thenElse, pageSays, whoWaits, byCode }
+  return { apart, known, isAt, saidOfOne, thenElse, pageSays, freshOf, whoWaits, byCode }
 }

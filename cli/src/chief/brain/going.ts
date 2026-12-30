@@ -292,6 +292,9 @@ function asksOf(sections: Section[], heard: string): Section | undefined {
   return whole.length === 1 ? whole[0] : fits.length === 1 ? fits[0] : undefined
 }
 
+/** The one project [heard] asks how it stands, by the page's name for it. */
+export const projectAsked = (page: string, heard: string, now: number): string | undefined => asksOf(sectionsOf(page, now), heard)?.project
+
 /** The answer to "and the shop?": what the page has of it. Undefined when they ask more than that, or it cannot be said as it stands. */
 export function project({ page, open, agentOf, heard, tongue, now }: Pick<GoingAsked, 'page' | 'open' | 'agentOf' | 'tongue' | 'now'> & { heard: string }): Going | undefined {
   const its = asksOf(sectionsOf(page, now), heard)

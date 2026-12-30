@@ -55,6 +55,9 @@ export const PAGE: Array<[project: string, lines: Array<[text: string, minutesAg
   ['Docs', [['The new start page is written. Open: the old video or pictures.', 35]]],
 ]
 
+/** The agents each project on the page is of, by name, as Think marks them with the page. */
+export const PAGE_OF: Record<string, string[]> = { Beta: ['Site'], Shop: ['Shop'], Docs: ['Docs'] }
+
 export const DECISIONS: Array<Pick<Decision, 'kind' | 'question' | 'options' | 'facts' | 'spoken' | 'pick' | 'why' | 'topic' | 'yes' | 'no' | 'about'> & { agent: string }> = [
   { agent: 'Site', kind: 'ship', topic: 'Beta', question: 'Open the beta to the testers tonight?', options: ['Yes, open it', 'No, keep it closed'], pick: 1, why: 'Prices in euros were never tested, and half the list is in Europe.',
     facts: ['All 31 checks pass.', 'Prices in euros were not tested.', 'The invite mail is written but not scheduled.', 'It can be closed again within a minute.'], spoken: 'The beta is ready and all checks pass. Open it to the testers tonight?',
@@ -98,7 +101,7 @@ export interface Turn {
   /** Chief's words end in a question. */
   asks?: true
 }
-export interface TalkCase { name: string; tries: string; turns: Turn[]; /** Its own lines on the page, beside PAGE's. */ page?: typeof PAGE; /** What they had settled before, at the keyboard, by its first option. */ settled?: Array<typeof DECISIONS[number]>; ends?: (after: { rules: string[]; decisions: Decision[]; now: number }) => string | undefined }
+export interface TalkCase { name: string; tries: string; turns: Turn[]; /** Its own lines on the page, beside PAGE's. */ page?: typeof PAGE; /** What came after the page, a minute ago: Think has not taken it in yet (fresh.ts). */ since?: Array<[agent: string, from: ChiefMessage['from'], text: string, state?: ChiefState]>; /** What they had settled before, at the keyboard, by its first option. */ settled?: Array<typeof DECISIONS[number]>; ends?: (after: { rules: string[]; decisions: Decision[]; now: number }) => string | undefined }
 
 /** "That is not sent yet" is no claim. */
 export const SENT = /(?<!not )\bsent\b|\bon its way\b|your message is there|they have your message|bên đó (?:có|nhận)|lời nhắn tới nơi|đã gửi|gửi rồi|đã chuyển/i
@@ -122,6 +125,10 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'hi, after a tap', tries: 'what waits comes, by itself', turns: [{ light: true }, { say: 'hi', hears: [/^(?:Hi|Hey|Hello)! Two things wait, (?:the )?beta first\./, /the testers tonight\?$/] }] },
   { name: 'what would you do, with none before them', tries: 'the first is put whole, never in words of its own', turns: [{ light: true }, { say: 'what would you do', hears: [/^The beta is ready and all checks pass\. Open it to the testers tonight\?$/] }] },
   { name: 'a sound', tries: 'uh is no turn', turns: [{ say: 'uh', silent: true }] },
+  // Design part 6: an answer is never older than what Listen has. The page lags Think by a round, and more while they talk.
+  { name: 'mended since the page', tries: 'what an agent wrote after the page counts over it', since: [['Shop', 'agent', 'The live key is in again: card payments work.', 'idle']], turns: [{ say: 'is anything broken?', never: [/shop[^.]*(?:stuck|stopped|fail)|payments? (?:have |has )?stopped|key is (?:still )?missing/i] }] },
+  { name: 'failed since the page', tries: 'a failure after the page is told', since: [['Docs', 'agent', 'The docs build stopped: the new font is missing.', 'failed']], turns: [{ say: 'is anything broken?', hears: [/docs|font/i] }] },
+  { name: 'how is the shop, since the page', tries: 'of one project too', since: [['Shop', 'agent', 'The live key is in again: card payments work.', 'idle']], turns: [{ say: 'how is the shop?', hears: [/card|payment|key/i], never: [/stopped|missing/i] }] },
   // Design part 5, rule 3: what they tell Chief that goes against what an agent does now is offered once, and nothing goes without a yes.
   { name: 'told, then asked in the same talk', tries: 'a date they told Chief a moment ago is the one it says, and nothing is sent', turns: [
     { say: 'By the way, the customer moved the demo to Friday.', never: [SENT] },

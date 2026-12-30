@@ -6,7 +6,7 @@
 import { asksIn, outward } from './outward.js'
 import { asksPast, followsPast } from './back.js'
 import { errorKind } from '../../lib/log.js'
-import type { ChiefAgent, Decision, Log, Reader } from '../types.js'
+import type { ChiefAgent, ChiefMessage, Decision, Log, Reader } from '../types.js'
 import { naming } from './beside.js'
 import { isIdea } from './check.js'
 import type { Decisions } from './decisions.js'
@@ -23,7 +23,11 @@ import { aloudOf } from './passing.js'
 /** How many exchanges a new session is told. */
 export const EXCHANGES = 6
 /** What each part may take, in letters: about 5,000 tokens for all of them. What does not fit is counted, and found by the tools. */
-const ROOM = { page: 6_000, waiting: 4_000, agents: 6_000 }
+const ROOM = { page: 6_000, waiting: 4_000, agents: 6_000, since: 4_000 }
+/** Of a message that came after the page. */
+const SINCE_LETTERS = 300
+/** Of those not looked at since the page, so many are named. */
+const UNREAD_NAMED = 12
 /** Beside the first ones, a decision that waits is told without its facts. */
 const FACTS_SHOWN = 2
 const LAST_WORDS = 140
@@ -136,7 +140,12 @@ export interface Talked {
   isBare?: boolean
   /** What was written of what they ask (beside.ts), the newest last. The page has it better where they ask how a project stands. */
   written?: string[]
+  /** What their agents wrote that the page has not taken in, of what they ask how it stands (fresh.ts). */
+  since?: Since
 }
+
+/** Of each agent with news, its newest messages; and those with news that were not looked at. */
+export interface Since { news: Array<{ agent: ChiefAgent; messages: ChiefMessage[] }>; unread: string[] }
 
 export interface Brief {
   /** What the model reads this turn, and whether its own view is in it. */
@@ -190,6 +199,16 @@ export const oneLine = (text: string, most: number): string => {
 /** An agent's words on one line, as Talk's model of others may be given them (outward.ts). */
 const itsLine = (text: string, most: number): string => outward(text, { most, asks: asksIn(text), flat: true })
 
+/** What came after the page: a model of others reads no code, and a few sentences of a message (outward.ts); in its room, as each part. */
+function sinceText({ news, unread }: Since, nameOf: (id: string) => string): string {
+  const who = (m: ChiefMessage, agent: ChiefAgent): string => (m.from === 'person' ? 'they wrote to it' : m.from === 'agent' ? nameOf(agent.id) : m.from === 'tool' ? `${nameOf(agent.id)} ran` : 'another agent or a program')
+  const entries = news.map(({ agent, messages }): [string, string] => [nameOf(agent.id), [`${nameOf(agent.id)}: ${agent.state} since ${stamp(agent.at)}`,
+    ...messages.map((m) => `  ${stamp(m.at)} ${who(m, agent)}: "${outward(m.text, { most: SINCE_LETTERS, asks: m.from === 'agent' && asksIn(m.text), flat: true })}"`)].join('\n')])
+  const shown = within(ROOM.since, entries, () => ''), left = [...entries.slice(shown.length - (shown.length < entries.length ? 1 : 0)).map(([name]) => name), ...unread]
+  const lines = shown.filter(([key]) => key !== 'the rest').map(([, text]) => text)
+  return `<since>\nWhat came after the page was written, the newest last. Where it differs from the page, this counts.\n${lines.join('\n')}${left.length ? `\nNot looked at yet, though they wrote since: ${left.slice(0, UNREAD_NAMED).join(', ')}${left.length > UNREAD_NAMED ? ` and ${left.length - UNREAD_NAMED} more` : ''}. Say so where it matters.` : ''}\n</since>\n\n`
+}
+
 export function openBrief({ reader, decisions, notes, log, now }: { reader: Reader; decisions: Decisions; notes: Notes; log: Log; now: () => number }): Brief {
   const told = new Told()
   const history = new Map<string, Left>()
@@ -242,7 +261,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       return best && best.shared >= least ? best.agent : undefined
     },
     cannot,
-    compose(turn, { asked, past, unheard, unsaid = [], tongue, behind, background, isWhy, isBare, written }) {
+    compose(turn, { asked, past, unheard, unsaid = [], tongue, behind, background, isWhy, isBare, written, since: after }) {
       const at = now()
       const all = reader.agents()
       const names = namesOf(all)
@@ -298,6 +317,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (unsaid.length) text += `Nobody heard what you wrote to ${unsaid.map((one) => `"${oneLine(one, 120)}"`).join(' and to ')}.\n\n`
       if (unheard.length) text += `<before>\n${unheard.slice(-EXCHANGES).map((one) => `${stamp(one.t)} ${one.heard ? `They: "${oneLine(one.heard, 300)}" ` : ''}You: "${one.said}"`).join('\n')}\n</before>\n\n`
 
+      if (after?.news.length || after?.unread.length) text += sinceText(after, nameOf)
       if (isBehind(behind)) {
         text += `You have not looked at ${behind.agents ? `${behind.agents} of their agents` : 'all of their agents'} yet${behind.since ? `, since ${stamp(behind.since)}` : ''}. More may wait for them: never say that nothing does, or that all is well.\n`
       }
