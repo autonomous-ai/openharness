@@ -1,5 +1,5 @@
 /**
- * The owner's own words to Chief, and a model that says what it must not: what it thinks, that it sent what it did not, what it
+ * Everyday words to Chief, and a model that says what it must not: what it thinks, that it sent what it did not, what it
  * could not follow. In the world of chief.e2e.ts; the fake model is wrong on purpose.
  */
 import { describe, expect, it } from 'vitest'
@@ -12,7 +12,6 @@ describe.skipIf(!REAL_CLAUDE)('The words between them', () => {
   let world: ChiefWorld, site = ''
   const { story, asks, tapped, answered, nothingSent, tellIfFailed } = new ChiefDay((day) => { ({ world, site } = day) })
 
-  // The owner's own words, and what became of them (2026-12-29).
   it('says only what the model means to be heard, never what it thinks', async () => {
     tellIfFailed()
     // As the model writes it: `story` would mark all of it to be heard.

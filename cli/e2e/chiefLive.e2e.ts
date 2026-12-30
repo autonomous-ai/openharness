@@ -19,6 +19,9 @@ const reads = (words: string): number => (/[.!?]$/.test(words.trim()) && !/\b(?:
 /** They wait so long behind what is whole, behind what is not, and where the model tells nothing; and the line is over so long after the last word. */
 const WHOLE_MS = 2_500, HALF_MS = 6_000, UNKNOWN_MS = 4_000, LINE_MS = 20_000
 
+/** What the stand-in engine writes while it is at work on something, as Claude Code tells what it does between two calls. */
+const THINKS = /^considering: /
+
 /** Their side of it: the tiles, their words, and what they hear. */
 class Live {
   readonly story = new StoryMind()
@@ -60,9 +63,12 @@ class Live {
   }
   /** What it says next on its open line, by itself: the clip after [since]. */
   async hears(agent: string, since: number, ms = 30_000): Promise<Heard> {
-    const heard = await this.pro.says(since, ms, 'the agent to speak')
+    const { pro } = this, heard = await pro.says(since, ms, 'the agent to speak')
     expect(heard.to, `“${heard.text}” was said by another`).toBe(agent)
-    return heard
+    if (!THINKS.test(heard.text)) return heard
+    // What it tells while it works on it comes first, and its answer behind that.
+    const answer = await until('its answer, behind what it told at work', () => pro.heard.slice(since).find((one) => one.to === agent && !THINKS.test(one.text)) ?? null, ms, 10)
+    return answer
   }
   /** One turn of theirs, and its answer, after which it listens again. */
   async talks(agent: string, words: string): Promise<string> {
@@ -149,8 +155,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
   /** What was said since the clip [heard], by whom. That a stand-in for an agent thinks aloud before it answers is left out. */
   const saidSince = (heard: number): string[] => pro.heard.slice(heard).filter(({ text }) => !text.startsWith('considering: ')).map(({ to, text }) => `${to === undefined ? 'Chief' : to === harbor ? 'harbor' : to === docs ? 'docs' : to === mill ? 'mill' : 'another'}: ${text}`)
 
-  // The owner, 2026-12-30: "i feel like a back and forth is the most natural … after agents speak we have 20s renewable window for convo. if i don't want to have a convo i can
-  // just leave it there and it ends."
+  // The line is open for both of them: each answer gives twenty seconds more, and left alone it is over.
   it('back and forth with one agent and one press: it gets their words as they said them, answers by itself in a voice of its own, and listens; left alone it ends after twenty seconds', async () => {
     failure()
     const lines = pro.talks.length, voices = world.relay.voiced.length
@@ -161,7 +166,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
       expect(live.isOn(harbor), 'over within the twenty seconds').toBe(true)
       const since = pro.heard.length, sent = pro.sentTo.length, had = await live.says(harbor, words), at = Date.now()
       expect(pro.thinking, 'a light that thinks on a line').toBeNull()
-      expect(live.isOn(harbor), 'shut while it answers').toBe(true)
+      expect(live.isOn(harbor) || (pro.line === harbor && pro.speaking), 'neither open nor its voice').toBe(true)
       const { text } = await live.hears(harbor, since)
       console.log(`“${words}” · it had it ${had} ms after the last word · “${text}” ${Date.now() - at} ms later`)
       expect(text).toContain(words.replace(/[.?]$/, ''))
@@ -179,7 +184,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     expect([...live.given(docs), ...live.given(mill)]).toEqual([])
   }, 150_000)
 
-  // The owner, 2026-12-30: "it cuts me off in mid-sentence", with a fixed length of silence.
+  // A fixed length of silence had cut people off in the middle of a sentence.
   it.each([
     ['two seconds between its sentences', 'Move the crane to the left. … Paint the boat blue. … Put the lamp on the pier. … And close the gate.', [2_000, 2_000, 2_000]],
     ['five seconds behind half a sentence', 'Put the lighthouse on the … north side, and paint it white.', [5_000]],
@@ -412,7 +417,8 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     expect([live.given(mill).length, pro.news.includes(mill)]).toEqual([had, false])
   }, 150_000)
 
-  it('a press on the one that speaks: it stops, they talk, and what was cut off is not said again', async () => {
+  // As with a phone: one key picks up, and the same key hangs up.
+  it('a press on the one that speaks hangs up: it stops, the line is over, and what was cut off is not said again; one more picks up', async () => {
     failure()
     await live.heardAll(harbor)
     pro.hold = true
@@ -422,7 +428,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     await sleep(500)
     pro.tile(harbor)
     pro.hold = false
-    expect([pro.isSpeaking, pro.isListening, pro.line]).toEqual([false, true, harbor])
+    expect([pro.isSpeaking, pro.isListening, pro.line]).toEqual([false, false, null])
     const heard = pro.heard.length
     await sleep(2_500)
     expect([saidSince(heard), pro.news.includes(harbor)], 'said again, or green for what they cut off').toEqual([[], false])

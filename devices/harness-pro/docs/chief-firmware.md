@@ -73,6 +73,10 @@ stories in `cli/e2e` run in real time and slow down with the Mac. Two `golden.sh
 7. **Not measured on a board:** double taps and the hold of 1.2 s in many hands, how loud Chief is across a desk; what the new LIVE costs a picture (by this Mac's
    time 3 ms for a key that calls, 21 of 33 for a talk with eight agents at work: `frames screen=live`); and in a real office whether "half as loud as they" tells the
    person from the next desk (`theirs` in `struct pod_chief`, `LINE_NEAR_MS` in `pro_app.c`). *See it:* an agent that is refused on its open line says `chief: clip N not taken`.
+8. **A press on another key of LIVE while they still speak loses about 25 ms of sound, 50 at worst.** The recording for the next agent begins when the last one has let go (4 ms after
+   its last sample, by ten recordings of a real board), at the app's next pass (33 ms) and at a block of 10. No word is lost by it. *See it:* `pro_sim` with `sends=250` makes it as long
+   as a sentence's first word. *Next, if a board ever needs it:* let the recording go on from the next sample, as a turn on one line does (`pro_rec_next`, with a `to`). Ask for it
+   through `s_want`, where the latest wins: a pause that ends in one task and a press in another could else swap, and words would go to the wrong agent.
 
 ## Tried or thought through, and dropped
 - **Opening and closing the codecs at every turn** (measured): in that very millisecond fell 18 of a day's 27 lost frames and all three of its resets.

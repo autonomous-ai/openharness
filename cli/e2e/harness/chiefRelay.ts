@@ -245,7 +245,7 @@ export class ChiefRelay {
   }
   /** Whether they are through with what they said until a pause (brain/through.ts). */
   private through(body: string, res: ServerResponse): void {
-    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, said = /The person, since they began: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? ''
+    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, said = /The person, since they began: "([^]*)"\s*(?:They have been silent for [^"]*)?$/.exec(messages.at(-1)!.content)?.[1] ?? ''
     setTimeout(() => { this.word(['through', 'on'], this.throughs(said), res) }, this.throughMs)
   }
   private propose(body: string, res: ServerResponse): void {

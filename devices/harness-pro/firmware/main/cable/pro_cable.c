@@ -1324,7 +1324,7 @@ static void handle_chief(const char *t, const cJSON *p)
     double n;
     const char *line = str_of(p, "to"), *to = line ? line : "";   // whose line of Live it belongs to
     if (!strcmp(t, "chief.ready")) {
-        if (pro_app_chief_ready(flag(p, "lines"))) (void)pro_cable_chief("quiet", NULL);
+        if (pro_app_chief_ready(flag(p, "lines"), flag(p, "overs"))) (void)pro_cable_chief("quiet", NULL);
     } else if (!strcmp(t, "chief.gone")) {
         pro_app_chief_gone();
     } else if (!strcmp(t, "chief.light")) {   // how many wait, from a computer before 0.1.6415: the light says nothing of it

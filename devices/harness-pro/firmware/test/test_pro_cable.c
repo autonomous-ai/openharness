@@ -180,7 +180,7 @@ static bool chief_quiet;
 static int chief_next = 4096;
 static struct { uint32_t id; bool ok; const char *by; } chief_over;   // a clip that ended on the speaker, told at the next tick, and a talk with it
 static ev_t *chief(const char *what) { return add(EV_CHIEF, what); }
-bool pro_app_chief_ready(bool lines) { chief("ready")->n1 = lines; return chief_quiet; }
+bool pro_app_chief_ready(bool lines, bool overs) { chief("ready")->n1 = lines + 2 * overs; return chief_quiet; }
 void pro_app_chief_gone(void) { chief("gone"); }
 static char chief_about[32], chief_took[32], chief_to[ID_MAX];   // chief_to: whose line of Live
 void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends, const char *to)

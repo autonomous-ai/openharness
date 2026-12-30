@@ -9,6 +9,7 @@
 #include "pod/pod_apps.h"
 #include "pod/pod_key.h"
 #include "pod/home/ph.h"
+#include "pro_canvas.h"
 
 static int checks;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); abort(); } checks++; } while (0)
@@ -30,11 +31,15 @@ static pod_out_t asked(void)   // what was asked of the app; what is said to Chi
 static pod_out_t touch(bool down, int x, int y) { bool changed; now += 16; pod_ui_touch(&U, down, x, y, now, &changed); return asked(); }
 static pod_out_t tap(int x, int y) { (void)touch(true, x, y); const pod_out_t o = touch(false, x, y); render(); return o; }
 static pod_out_t hold(int x, int y) { (void)touch(true, x, y); now += 600; const pod_out_t o = touch(false, x, y); render(); return o; }
-static pod_out_t drag(int x0, int y0, int x1, int y1)
+static pod_out_t drag(int x0, int y0, int x1, int y1)   // the finger rests before it leaves, and what it moved comes to rest too
 {
     (void)touch(true, x0, y0);
     for (int i = 1; i <= 8; i++) (void)touch(true, x0 + (x1 - x0) * i / 8, y0 + (y1 - y0) * i / 8);
+    now += 90;
+    (void)touch(true, x1, y1);
     const pod_out_t o = touch(false, x1, y1);
+    render();
+    now += 400;
     render();
     return o;
 }
@@ -100,8 +105,13 @@ static void the_grid_stops_on_a_row(void)
     CHECK(U.nav.live_y == 100);
     render();
     CHECK(!count(POD_A_FOLLOW));   // between two rows no tile takes a finger
+    (void)touch(true, 360, 540);
+    now += 90;
+    (void)touch(true, 360, 540);
     (void)touch(false, 360, 540);
     CHECK(U.nav.live_y == row);    // 60 px: one row
+    render();
+    now += 400;
     render();
     CHECK(!strcmp(first_tile(), "a03"));
     (void)drag(360, 600, 360, 200);
@@ -113,6 +123,222 @@ static void the_grid_stops_on_a_row(void)
     live(9, 1);                    // all of it on the glass: nothing to drag
     (void)drag(360, 600, 360, 200);
     CHECK(U.nav.live_y == 0 && !C->recording);
+}
+
+// How far down the grid stands as it is drawn, by the names on its keys: a00, a01 and a02 are the first row. And how far to the left the line of the apps has gone, by theirs.
+static int drawn(void)
+{
+    static int rests;              // where the first row has its names
+    for (int i = 0; i < S.count; i++) {
+        int k;
+        char more;
+        if (!S.runs[i].pro_font || sscanf(S.runs[i].text, "a%d%c", &k, &more) != 1) continue;
+        if (!rests) rests = S.runs[i].y;
+        return k / POD_LIVE_COLS * POD_LIVE_STEP + rests - S.runs[i].y;
+    }
+    CHECK(!"a name on the glass");
+    return 0;
+}
+static int line_drawn(void)
+{
+    static int rests[POD_APPS_MAX];   // where each stands at rest, as the first look finds it: one behind the other
+    for (int i = 0; i < S.count; i++) {
+        int k;
+        if (S.runs[i].pro_font != &ph_sb_25 || sscanf(S.runs[i].text, "Project %d", &k) != 1) continue;
+        for (int n = k, x = S.runs[i].x; !rests[POD_APPS_MAX - 1] && n < POD_APPS_MAX; n++) {
+            char name[16];
+            snprintf(name, sizeof name, "Project %d", n);
+            rests[n] = x;
+            x += ht_pro_width(&ph_sb_25, name) + 38;
+        }
+        return rests[k] - S.runs[i].x;
+    }
+    CHECK(!"an app on the glass");
+    return 0;
+}
+static int picture(int ms) { now += (uint32_t)ms; render(); return drawn(); }
+static void finger(int x0, int y0, int x1, int y1, int steps)   // on the glass, a step in 16 ms, and each is drawn
+{
+    (void)touch(true, x0, y0);
+    for (int i = 1; i <= steps; i++) { (void)touch(true, x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps); render(); }
+}
+static void flick(int x0, int y0, int x1, int y1, int steps)   // it leaves as it moves
+{
+    finger(x0, y0, x1, y1, steps);
+    (void)touch(false, x1, y1);
+    render();
+}
+// What was let go goes on by itself: `way` 1 or -1, slower from picture to picture, and rests. Returns after how many ms. most: px in the first picture, 0 for one that has to get going.
+static int glides(int (*where)(void), int way, int most)
+{
+    int was = where(), ms = 0;
+    while (U.frame.moves) {
+        now += 33;
+        ms += 33;
+        render();
+        const int is = where(), by = (is - was) * way;
+        CHECK(by >= 0 && (!most || by <= most + 1) && ms < 1500);
+        if (most) most = by > 2 ? by : 2;
+        was = is;
+    }
+    return ms;
+}
+
+// The finger leaves, and nothing jumps: the grid goes on as fast as it was, slows down, and comes to rest on a whole row.
+static void a_stroke_glides_to_its_row(void)
+{
+    enum { ROW = POD_LIVE_STEP, UP = 140 };
+    live(125, 1);                  // 42 rows
+    CHECK(!drawn());
+    finger(360, 600, 360, 600 - UP, 20);   // slowly, and it rests before it leaves
+    now += 90;
+    (void)touch(true, 360, 600 - UP);
+    (void)touch(false, 360, 600 - UP);
+    render();
+    CHECK(drawn() == UP && U.frame.moves);
+    int ms = 0;
+    for (int was = UP, is; (is = picture(33)) != ROW; was = is) { ms += 33; CHECK(is >= was && !count(POD_A_FOLLOW) == (ROW - is > POD_NEARLY)); }
+    CHECK(ms >= 150 && ms <= 350);
+    now += 100;
+    render();
+    CHECK(drawn() == ROW && U.nav.live_y == ROW && !U.frame.moves && count(POD_A_FOLLOW) == 9 && !strcmp(first_tile(), "a03"));
+    // A quick flick goes several rows on and a quicker one farther, never so fast that a row is where the last one was. It begins as the finger was, and stops within a second.
+    int went[3];
+    for (int k = 0; k < 3; k++) {
+        const int from = drawn(), step = 32 + 16 * k;   // 2,000 to 4,000 px a second
+        flick(360, 640, 360, 640 - 6 * step, 6);
+        const int left = from + 6 * step;
+        CHECK(drawn() == left);
+        const int first = picture(33) - left;
+        CHECK(first <= 100 && first >= (k ? 80 : 50));
+        CHECK(glides(drawn, 1, first) <= 900 && drawn() % ROW == 0 && drawn() == U.nav.live_y);
+        went[k] = drawn() - left;
+    }
+    CHECK(went[0] >= ROW && went[1] >= 2 * ROW && went[2] >= 5 * ROW && went[2] <= 7 * ROW);
+    // One that still moves means the next row, however little it has moved; and never goes back.
+    const int at = drawn();
+    flick(360, 300, 360, 330, 6);   // 300 px a second, downwards
+    CHECK(glides(drawn, -1, 0) <= 350 + 33 && drawn() == at - ROW);
+    CHECK(!C->recording && on("live"));
+}
+
+// A finger on it while it moves holds it, and presses nothing. It goes on to a row as that leaves, or is lost.
+static void a_finger_holds_what_moves(void)
+{
+    for (int way = 0; way < 4; way++) {
+        live(125, 1);
+        flick(360, 640, 360, 400, 6);
+        for (int i = 0; i < 4; i++) (void)picture(33);
+        const int at = drawn();
+        CHECK(at % POD_LIVE_STEP);
+        CHECK(touch(true, 128, 400).fx == POD_FX_NONE);
+        for (int i = 0; i < 10; i++) { CHECK(picture(33) >= at - 1 && drawn() <= at + 60); (void)touch(true, 128, 400); }   // by what it moved until the finger came
+        const int held = drawn();
+        CHECK(picture(300) == held);
+        if (way == 0) CHECK(touch(false, 128, 400).fx == POD_FX_NONE);
+        if (way == 1) pod_ui_touch_cancel(&U);
+        if (way == 2) { flick(128, 400, 128, 200, 6); CHECK(drawn() == held + 200); }   // and on it goes, from where it was
+        if (way == 3) { (void)drag(128, 400, 500, 400); CHECK(on("off")); continue; }     // or to another screen
+        render();
+        while (U.frame.moves) (void)picture(33);
+        CHECK(drawn() % POD_LIVE_STEP == 0 && drawn() == U.nav.live_y && !C->recording && on("live") && count(POD_A_FOLLOW) == 9);
+        CHECK(way == 2 ? drawn() > held + 200 : abs(drawn() - held) <= POD_LIVE_STEP / 2);
+    }
+    // In its last moments it is as good as there: the key that they see is the one they press.
+    live(125, 1);
+    flick(360, 640, 360, 520, 6);
+    while (U.nav.live_y - drawn() > POD_NEARLY) (void)picture(10);
+    CHECK(U.nav.live_y != drawn() && count(POD_A_FOLLOW) == 9);
+    const char *first = first_tile();
+    char pressed[8];
+    snprintf(pressed, sizeof pressed, "%s", first);
+    CHECK(tap(128, 180).fx == POD_FX_VOICE_BEGIN && !strcmp(C->direct, pressed));
+}
+
+// Past its first and its last row the grid gives way a little and comes back, under a finger and by itself.
+static void its_ends_give_way(void)
+{
+    for (int agents = 9; agents <= 125; agents += 116) {
+        live(agents, 1);
+        const int end = pod_live_max(agents);
+        for (int bottom = 0; bottom < 2; bottom++) {
+            const int rests = bottom ? end : 0, way = bottom ? 1 : -1;
+            U.nav.live_y = rests;
+            render();
+            int most = 0;
+            (void)touch(true, 360, 360);
+            for (int i = 1; i <= 20; i++) {
+                (void)touch(true, 360, 360 - way * 15 * i);
+                render();
+                const int past = (drawn() - rests) * way;
+                CHECK(past >= most - 1 && past <= POD_GIVE);
+                most = past;
+            }
+            CHECK(most > POD_GIVE / 2);
+            now += 90;
+            (void)touch(true, 360, 360 - way * 300);
+            (void)touch(false, 360, 360 - way * 300);
+            render();
+            CHECK((drawn() - rests) * way == most && glides(drawn, -way, 0) <= 300 && drawn() == rests);
+            if (agents == 9) continue;
+            U.nav.live_y = rests - way * 2 * POD_LIVE_STEP;   // it comes there with all its speed
+            render();
+            flick(360, 360, 360, 360 - way * 240, 5);
+            int past = 0;
+            for (int i = 0; i < 20; i++) { const int is = (picture(33) - rests) * way; past = is > past ? is : past; }
+            CHECK(past <= POD_GIVE && drawn() == rests && !U.frame.moves);
+        }
+    }
+}
+
+// Whatever a finger does, and whenever it is lost: from one picture to the next the grid moves no farther than the finger did, or than its own speed takes it. Left alone it rests on a whole
+// row within a second. The names above it do the same.
+static void nothing_ever_jumps(void)
+{
+    enum { FASTEST = 3 };                    // px a ms, by itself
+    srand(6443);
+    for (int day = 0; day < 40; day++) {
+        live(day % 4 ? 125 : 14, POD_APPS_MAX);
+        const int limit = pod_live_max(day % 4 ? 125 : 14);
+        int x = 0, y = 0, was = 0, line = 0, alone = 0;
+        bool down = false;
+        for (int step = 0; step < 1500; step++) {
+            int moved = 0;
+            const int ms = 5 + rand() % 28, what = rand() % 100;
+            const bool lost = down && what == 0;
+            now += (uint32_t)ms;
+            bool changed;
+            if (lost) { pod_ui_touch_cancel(&U); down = false; }
+            else if (!down && what < 12) {
+                down = true;
+                x = 20 + rand() % 680;
+                y = rand() % 4 ? 90 + rand() % 600 : 40;
+                pod_ui_touch(&U, true, x, y, now, &changed);
+            } else if (down) {
+                const int dx = y < POD_LIVE_TOP ? rand() % 121 - 60 : rand() % 9 - 4, dy = y < POD_LIVE_TOP ? 0 : (rand() % 3 ? (step / 12 % 2 ? 1 : -1) : 1) * (rand() % 70);
+                const int nx = x + dx < 0 ? 0 : x + dx > 719 ? 719 : x + dx, ny = y < POD_LIVE_TOP ? y : y + dy < 80 ? 80 : y + dy > 719 ? 719 : y + dy;
+                moved = abs(nx - x) + abs(ny - y);
+                x = nx;
+                y = ny;
+                down = what >= 10;
+                pod_ui_touch(&U, down, x, y, now, &changed);
+            }
+            (void)asked();
+            C->recording = false;            // whatever a press began is another test's
+            C->direct[0] = 0;
+            const bool other = U.nav.app[0];   // a tap chose an app: another grid
+            U.nav.agent[0] = U.nav.app[0] = 0;
+            if (!on("live")) U.nav.screen = POD_LIVE;
+            render();
+            const int is = U.nav.live_y + U.nav.away, names = U.nav.apps_x + U.nav.apps_away;   // not by a name: a key that is down has it 11 px lower
+            CHECK(is >= -POD_GIVE && is <= limit + POD_GIVE && names >= -POD_GIVE && names <= U.frame.apps_max + POD_GIVE);
+            if (!other) CHECK(abs(is - was) <= moved + POD_TAP_SLOP + FASTEST * ms + 2 && abs(names - line) <= moved + POD_TAP_SLOP + FASTEST * ms + 2);
+            was = is;
+            line = names;
+            alone = down ? 0 : alone + ms;
+            if (alone > 1000) CHECK(!U.frame.moves && is % POD_LIVE_STEP == 0 && is == U.nav.live_y && names == U.nav.apps_x);
+        }
+    }
 }
 
 // An app shows its own agents, All brings everyone back, each where it was left. The computer is asked for nothing: they are all here.
@@ -189,6 +415,36 @@ static void the_apps_slide(void)
     CHECK(U.nav.apps_x == 0 && on("live") && !U.nav.live_y);
     (void)drag(100, 400, 600, 400);   // on the grid it is the way back to the light
     CHECK(on("off"));
+    // Let go they go on, as the grid does, but stop anywhere. A finger holds them, and means none of them; the grid stands still.
+    live(48, POD_APPS_MAX);
+    CHECK(!line_drawn() && U.frame.apps_max > 1200);
+    flick(600, 40, 440, 40, 5);
+    CHECK(line_drawn() == 160);
+    CHECK(glides(line_drawn, 1, 80) <= 900 && line_drawn() == U.nav.apps_x && U.nav.apps_x > 400 && !drawn());
+    flick(600, 40, 440, 40, 5);
+    now += 66;
+    CHECK(touch(true, 360, 40).fx == POD_FX_NONE);
+    render();
+    const int held = line_drawn();
+    now += 300;
+    render();
+    CHECK(line_drawn() == held && !U.frame.moves);
+    CHECK(touch(false, 360, 40).fx == POD_FX_NONE && !U.nav.app[0]);
+    render();
+    CHECK(line_drawn() == held && !U.frame.moves);
+    for (int i = 0; i < 3; i++) { flick(100, 40, 700, 40, 6); now += 1000; render(); }
+    CHECK(!line_drawn() && !U.nav.apps_x);
+    flick(100, 40, 400, 40, 6);
+    CHECK(line_drawn() < 0 && line_drawn() >= -POD_GIVE);
+    now += 400;
+    render();
+    CHECK(!line_drawn());
+    // A press on one that is cut brings it into sight, and it glides there.
+    for (int i = 0; i < U.frame.hit_count; i++) if (U.frame.hits[i].action == POD_A_PICK_APP && U.frame.hits[i].arg > 0) cut = &U.frame.hits[i];
+    CHECK(cut && cut->arg > 0);
+    const int hidden = cut->arg;
+    (void)tap(cut->x + 8, 40);
+    CHECK(U.nav.apps_x == hidden && line_drawn() < hidden && glides(line_drawn, 1, 0) <= 350 + 33 && line_drawn() == hidden);
 }
 
 // How far down the key of an agent is, as it is drawn; -1: it is not on the glass.
@@ -537,6 +793,10 @@ int main(void)
 {
     pod_key_unpack();
     the_grid_stops_on_a_row();
+    a_stroke_glides_to_its_row();
+    a_finger_holds_what_moves();
+    its_ends_give_way();
+    nothing_ever_jumps();
     an_app_filters_the_grid();
     a_chosen_app_waits_for_its_agents();
     the_apps_slide();

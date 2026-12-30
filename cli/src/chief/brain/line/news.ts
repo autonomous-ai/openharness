@@ -19,10 +19,12 @@ const CALLS = 10
 /** So many are read at once as it starts. */
 const LANES = 4
 
+/** What it wrote, as far as whether they have heard it hangs on that. */
+type Told = Pick<ChiefMessage, 'at' | 'text'> & { n?: number }
 /** Something an agent has for them. [of]: the question on its screen, a message of its, or what it says itself of words that did not reach it. */
 export interface New { agent: string; at: string; text: string; n: number; of: 'message' | 'screen' | 'own'; /** It waits for their answer. */ asks?: true; /** It stopped on this. */ failure?: string }
 
-export type Heard = Pick<Saw, 'at'> & Partial<Saw>
+export type Heard = Pick<Saw, 'at'> & Partial<Saw> & { /** Its number: two that it wrote may have the same time. */ n?: number }
 
 export interface NewsOf {
   /** What is new of [agent] for them, or undefined. */
@@ -45,7 +47,7 @@ export interface NewsOf {
   heard(agent: string, until: Heard & Partial<Pick<New, 'of'>>): void
   /** Their words did not reach it, and it could not say so: [text] is that. Without it that is over. */
   lost(agent: string, text?: string): void
-  hasHeard(agent: string, message: Pick<ChiefMessage, 'at' | 'text'>): boolean
+  hasHeard(agent: string, message: Told): boolean
   /** The first that [agent] wrote after their words of LIVE that says something: it is for them, in the middle of a turn as well. */
   answers(agent: string, message: ChiefMessage): void
   change(change: ChiefChange): void
@@ -61,9 +63,11 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
   const persons = new Map<string, ChiefMessage>()
   const put = (id: string, message: ChiefMessage): void => { if (message.from === 'harness') notices.set(id, message); if (message.from === 'person') persons.set(id, message); if (message.from === 'agent' && message.text.trim() && message.n > (latest.get(id)?.n ?? 0)) latest.set(id, message) }
   const isFresh = (at: string): boolean => now() - Date.parse(at) < NEWS_MS
-  const hasHeard = (id: string, message: Pick<ChiefMessage, 'at' | 'text'>): boolean => { const until = upTo.get(id); return until !== undefined && (until.at >= message.at || (until.text !== undefined && isSaw(message, until as Saw))) }
+  /** Of two of the same time the later one is not heard with the first: "Let me see." and its answer had one millisecond, and that was never said (2026-12-30). */
+  const isBehind = (message: Told, until: Heard): boolean => message.at === until.at && message.n !== undefined && until.n !== undefined && message.n > until.n
+  const hasHeard = (id: string, message: Told): boolean => { const until = upTo.get(id); return until !== undefined && ((until.at >= message.at && !isBehind(message, until)) || (until.text !== undefined && isSaw(message, until as Saw))) }
   /** They have heard it, or have typed to that agent since. */
-  const isKnown = (agent: ChiefAgent, message: Pick<ChiefMessage, 'at' | 'text'>): boolean => hasHeard(agent.id, message) || (calls.get(agent.id)?.typedAt ?? agent.personAt) > message.at
+  const isKnown = (agent: ChiefAgent, message: Told): boolean => hasHeard(agent.id, message) || (calls.get(agent.id)?.typedAt ?? agent.personAt) > message.at
 
   /** What stands on its screen, and since when: that is what they have heard of it or not. By its words, as a form is read in the conversation first, and a moment later
    *  from the screen under another id. */
@@ -146,7 +150,8 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
       const agent = reader.agent(id), its = theirs.get(id)
       if (what === 'own') { if (undelivered.get(id)?.at === until.at) undelivered.delete(id); return }
       if (agent?.state === 'asking' && !isForVoice(agent)) knowsLeave.add(id)
-      if (until.at > (upTo.get(id)?.at ?? '')) upTo.set(id, until)
+      const was = upTo.get(id)
+      if (until.at > (was?.at ?? '') || (was && isBehind({ text: '', ...until }, was))) upTo.set(id, until)
       if ((undelivered.get(id)?.at ?? '') <= until.at) undelivered.delete(id)
       if (its && hasHeard(id, its)) theirs.delete(id)
     },

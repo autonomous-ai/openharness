@@ -2,7 +2,6 @@
 // elsewhere (pod_pet.c), its outline smoothed there, and made small by the mean of what each point covers. All of one engine's are of one measure and stand on one line.
 //   live_figures OUT   for each picture a line on stdout, "engine works step step_ms steps nods x y w h", x and y from the middle of the key's face; its points go to OUT, four bytes each:
 //   red, green and blue, the light that comes through the glass, and how much of what lies under it it hides. The lowest bit of that: a dark point by its edge, which on green hides half.
-// (The drawing is jony's, 2026-12-30: his lay.c.)
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

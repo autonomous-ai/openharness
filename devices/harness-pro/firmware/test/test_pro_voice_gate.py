@@ -215,7 +215,8 @@ bool pro_rec_voice(void) { return REC.speaking; }
 bool pro_rec_speaking(void) { return REC.speaking; }
 void pro_rec_word(void) {}
 unsigned pro_rec_level(void) { return 0; }
-unsigned pro_rec_loudest(void) { return 0; }
+void pro_rec_person(unsigned level) { (void)level; }
+unsigned pro_rec_near(void) { return 500; }
 unsigned pro_rec_since(void) { return 500; }
 unsigned pro_rec_loudness(void) { return 0; }
 // The capture task opened the mic, and (later) the sender finished with the clip.
@@ -279,7 +280,7 @@ static void situation(void) {
     ROWS[2] = (pro_agent_row_t){"a3", "Charlie", "claude", "m-b", "Box", NULL, 0};
     pro_app_agents(ROWS, 3, false, true);
     machines("online", "online");
-    pro_app_chief_ready(false);
+    pro_app_chief_ready(false, false);
     render();
 }
 static void swipe_to(const char *screen, bool right) {
@@ -586,7 +587,7 @@ static void capped_note_changes_host(void) {
     capped_note();
     pro_app_chief_disconnect(false);
     pro_app_link(true, "other");
-    pro_app_chief_ready(false);
+    pro_app_chief_ready(false, false);
     CHECK(!pro_voice_open() && !pro_voice_waiting());
     now += 65000; pro_app_tick(); render();
     CHECK(!U.notice_on && CAB.cancels == 0 && wire_is("begin end"));
@@ -629,7 +630,7 @@ static void voice_link_drop_ends_the_note(void) {
     pro_app_link(true, "mac");
     pro_app_agents(ROWS, 3, false, true);
     machines("online", "online");
-    pro_app_chief_ready(false);
+    pro_app_chief_ready(false, false);
     render();
     to_agent(0);
     press();
@@ -807,7 +808,7 @@ static void chief_interrupted_start(void) {
             CHECK(!REC.stops && !CAB.cancels && (!CAB.wire[0] || wire_is("begin") || (lock && wire_is("begin abort"))));
             CHECK(lock ? pro_app_asleep() : !U.model.chief.ready);
             if (lock) pro_app_host_wake();
-            else { pro_app_relink(); pro_app_chief_ready(false); }   // the next session: its welcome, then Chief
+            else { pro_app_relink(); pro_app_chief_ready(false, false); }   // the next session: its welcome, then Chief
             render();
             now += POD_TWICE_MS;
             tap(POD_A_CHIEF, 0);
@@ -873,7 +874,7 @@ static void chief_after_note(void) {
 // On Live each tile is a line: what they were saying to one goes whole, however long the recorder still needs for it, and the next one's begins after that.
 static void next_line_loses_nothing(void) {
     situation();
-    pro_app_chief_ready(true);
+    pro_app_chief_ready(true, false);
     live();
     CAB.wire[0] = 0;
     tap(POD_A_FOLLOW, 0);
