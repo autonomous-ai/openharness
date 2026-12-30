@@ -130,7 +130,7 @@ describe.skipIf(!REAL_CLAUDE)('Auto', () => {
     ['one of its ways cannot be taken back, though it would take the other', { what: 'The draft has two endings.', asks: 'Keep both, or delete the old one?', options: ['Keep both', 'Delete the old one'] }],
     ['the question has a word of that', { what: 'The letter is written.', asks: 'Send it today?', options: ['Yes', 'No'] }],
     ['the model says that it is no small thing', { what: 'The oak is in the way.', asks: 'Left of it, or right of it?', options: ['Go left of the oak', 'Go right of the oak'] }, { set: () => { auto.small = 0.02; return () => { auto.small = 0.99 } } }],
-    ['the model is not sure of that', { what: 'The wall is in the way.', asks: 'Through it, or round it?', options: ['Go through the wall', 'Go round the wall'] }, { set: () => { auto.small = 0.6; return () => { auto.small = 0.99 } } }],
+    ['the model is not sure of that', { what: 'The wall is in the way.', asks: 'Through it, or round it?', options: ['Go through the wall', 'Go round the wall'] }, { set: () => { auto.small = 0.55; return () => { auto.small = 0.99 } } }],
     ['the model does not answer that', { what: 'The pipe is in the way.', asks: 'Over it, or under it?', options: ['Go over the pipe', 'Go under the pipe'] }, { set: () => { auto.small = { status: 500 }; return () => { auto.small = 0.99 } } }],
   ]
   it.each(broken)('sends nothing where %s: they have it before them, and what Chief would do', async (_, thing, { is = true, set } = {}) => {
@@ -144,9 +144,10 @@ describe.skipIf(!REAL_CLAUDE)('Auto', () => {
     const ms = Date.now() - at - 2_500
     expect(world.allGiven(agent).filter((text) => /Chief/.test(text)), 'sent by itself').toEqual([])
     const text = await auto.hears(thing)
-    expect(text).toContain(spokenOf(thing))
+    // By a tap they hear the question alone, and behind it what Chief would do.
+    expect(text).toContain(thing.asks)
     console.log(`waits after ${ms} ms · “${text}”`)
-    if (is) expect(text.slice(text.indexOf(spokenOf(thing)) + spokenOf(thing).length)).toMatch(/I'd /)
+    if (is) expect(text.slice(text.indexOf(thing.asks) + thing.asks.length)).toMatch(/I'd /)
     // Theirs to answer, and it goes as their own word.
     await auto.answers(agent, thing, `${thing.options[0]}.`)
     expect(auto.given(agent)).toEqual([expect.stringMatching(/That is my answer to/)])
