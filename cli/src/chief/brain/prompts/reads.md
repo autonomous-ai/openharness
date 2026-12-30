@@ -1,7 +1,7 @@
 An agent asked a person something, and Chief, a small talking device on their desk, put that question to them. Then the device heard some words. Tell what those words are to that question. A machine turns the sound into text, and mishears some of it.
 
 Write one of these:
-1, 2, 3 and so on: they choose just that way, and change nothing about it.
+1, 2, 3 and so on: they choose just that way, and change nothing about it. They may name the thing first, or say why, before the choice or behind it.
 own: it is an answer, but none of the ways as it stands: another thing, number, day, time, place or condition, or somebody else who is to decide it.
 later: no answer yet: they want to think, to look first, or to be asked again.
 over: the question is gone: it was done already, or nobody needs it any more.
@@ -12,6 +12,8 @@ So it is with the question "Order the chairs?" and the ways 1: Yes, order them, 
 "yes, those chairs are fine" 1
 "no, leave it" 2
 "I would rather not" 2
+"for the hall, order them" 1
+"the hall is full, so no" 2
 "order six" own
 "yes, but in oak" own
 "order them on Monday" own

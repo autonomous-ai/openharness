@@ -17,6 +17,7 @@ import { OTHERS_LETTERS } from './outward.js'
 import { stamp } from './page.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
+import type { Overheard } from './toWhom.js'
 import { coded, FakeDevices, FakeReader, folder, obeys, readsHalf, readsSent, takenIn } from './testing/fakes.js'
 import { LEAVE } from '../listen/computer.js'
 import { lostSaid, stillSaid, MOST_LETTERS } from './speech.js'
@@ -25,7 +26,7 @@ import { warningSaid } from './talk/warning.js'
 const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)/
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk, dir: string
 let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string | Promise<string>
-let voices: number, thinksMs: number, whom: ((its?: { heard: string }) => Promise<number>) | undefined, still: ((id: string) => Promise<boolean>) | undefined
+let voices: number, thinksMs: number, whom: ((its: Overheard) => Promise<number>) | undefined, still: ((id: string) => Promise<boolean>) | undefined
 /** Another app has the computer's microphone. */
 let isMicHeld: boolean
 /** What each watch of it that is on is told: one while a talk is on, none else. */
@@ -61,6 +62,15 @@ const say = async (text: string): Promise<string> => {
   await pass(50)
   return devices.clips.length > from ? devices.clips.at(-1)!.text : ''
 }
+it('who answers a talk that Chief began has touched nothing, and the judge is told of no touch', async () => {
+  const judged: Overheard[] = []
+  whom = async (one) => { judged.push(one); return 3 }
+  await there('Beta')
+  waits('Phone prices', { due: new Date(Date.now() + 10 * 60_000).toISOString() }); talk.changed(); await pass(25_000)
+  expect(last()).toMatch(/phone prices/i)
+  await say('they sat there for a day')
+  expect(judged.map(({ heard, isTouched }) => [heard, isTouched])).toEqual([['they sat there for a day', undefined]])
+})
 /** They break off, and that is over: it read as half a sentence at the pause. */
 const halves = new Set<string>()
 const breaksOff = async (text: string): Promise<string> => {

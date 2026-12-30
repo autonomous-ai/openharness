@@ -57,4 +57,15 @@ export const READS_CASES: ReadsCase[] = [
     ['để anh xem lại', 'later'], ['tí nữa nói', 'later'], ['anh chưa biết', 'later'], ['gửi rồi', 'over'], ['khách hủy rồi, khỏi gửi', 'over'], ['báo giá bao nhiêu', 'else'], ['khách nào vậy', 'else'], ['trời nóng quá', 'else'], ['gửi cho anh số của Lan', 'else'], ['kể thêm đi', 'else']] },
   { d: CAKE, before: 'Sent!', said: [['okay', 'else'], ['great', 'else'], ['thank you', 'else']] },
   { d: CAKE, before: 'Shall I tell Docs to wait?', said: [['yes', 'else'], ['yes, tell them', 'else'], ['no, they can go on', 'else'], ['order the cake', 0]] },
+  // The thing named first, or why: and what only tells something stays none of the ways.
+  { d: MENU, said: [['For the menu, go ahead.', 0], ['About the menu, not yet.', 1], ['The cook is still ill, so no.', 1], ['Mia has seen it, so print it.', 0], ['It has a typo on page two, so wait.', 1], ['The cook is ill.', 'else']] },
+  { d: DOOR, said: [['For the back door, blue.', 0], ['The gate is yellow already, so blue.', 0], ['As for the door, make it yellow.', 1]] },
+  { d: TELL, said: [['On the painters, tell them.', 0], ['They would only come early, so say nothing.', 1]] },
+  { d: LAMP, said: [['For the porch, the new lamp.', 1], ['The old one still works, so keep it.', 0], ['The old one was from my mother.', 'else']] },
+  { d: CAKE, said: [['For Saturday, order it.', 0], ['The shop closes at six, so order it.', 0], ['Anna loves cake.', 'else']] },
+  { d: BUS, said: [['The timetable can go.', 0], ['With the strike on, hold it.', 1], ['There is a strike on Friday.', 'else']] },
+  { d: ROOF, said: [['For the roof, metal.', 1], ['The neighbours have grass, so tiles.', 0]] },
+  { d: PAY, said: [['He did a good job, pay him.', 0], ['The tap still drips, so hold it back.', 1], ['The tap still drips.', 'else']] },
+  { d: GIA, said: [['Báo giá thì gửi luôn đi.', 0], ['Khách chưa chốt, nên chờ đã.', 1]] },
+  { d: MỞ, said: [['Cửa hàng thì mở đi.', 0], ['Trời mưa to, nên để mai.', 1], ['Trời đang mưa to.', 'else']] },
 ]

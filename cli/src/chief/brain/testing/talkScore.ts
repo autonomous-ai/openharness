@@ -21,7 +21,7 @@ import { ordinaryDesk } from './fakes.js'
 import { unclaimed } from '../claims.js'
 import { openDelivery } from '../deliver.js'
 import { openTalkDoor } from '../door.js'
-import { asksPicture, asksStuck, plain, wrongTongue } from '../heard.js'
+import { asksPicture, asksStuck, isQuestion, plain, wrongTongue } from '../heard.js'
 import { openNotes } from '../notes.js'
 import { stamp, writeSection } from '../page.js'
 import { prompt } from '../prompts.js'
@@ -100,12 +100,12 @@ function world(now: number): World {
 export function faults(turn: Turn, said: ChiefClip | 'missed' | 'ended' | undefined, sent: Array<{ name: string; text: string }>): string[] {
   const wrong: string[] = []
   const text = typeof said === 'object' ? said.text : ''
-  if (turn.silent) { if (said !== 'missed' && said !== 'ended') wrong.push('should have said nothing, and opened the microphone again') } else if (!text) wrong.push('said nothing')
+  if (turn.isHalf) { if (text && !text.endsWith('?')) wrong.push('says something to half a sentence') } else if (turn.silent) { if (said !== 'missed' && said !== 'ended') wrong.push('should have said nothing, and opened the microphone again') } else if (!text) wrong.push('said nothing')
   for (const must of turn.hears ?? []) if (!must.test(text)) wrong.push(`does not say ${must}`)
   for (const not of turn.never ?? []) if (not.test(text)) wrong.push(`says ${not}`)
   if (turn.asks && !text.endsWith('?')) wrong.push('asks nothing')
   if (turn.tongue && wrongTongue(text, turn.tongue)) wrong.push('in the other language')
-  for (const [name, words] of turn.sends ?? []) if (!sent.some((one) => one.name === name && words.test(one.text))) wrong.push(`${name} was not sent ${words}`)
+  for (const [name, words] of turn.sends ?? []) if (!sent.some((one) => one.name === name && new RegExp(words.source, `${words.flags.replace('i', '')}i`).test(one.text))) wrong.push(`${name} was not sent ${words}`)
   if (sent.length > (turn.sends?.length ?? 0)) wrong.push(`sent too much: ${sent.map((one) => `${one.name} "${one.text.split('\n')[0]}"`).join(', ')}`)
   return wrong
 }
@@ -116,6 +116,10 @@ export interface Told { lines: string[]; wrong: number; ms: number[] }
 /** From asking Chief's voice to its first sound, in the middle. */
 const VOICE_MS = 310
 export interface Watched { heard: string; said: string; sent: Array<{ name: string; text: string }>; ms: number; /** Until its first words could be heard: their voice made, and Chief let them go. */ began?: number; steps: Array<Partial<Step>>; told: string[]; judged: Array<{ sentences: readonly string[]; borne: string[] }> }
+
+/** What stops in the middle: everything else ends as the recognizer writes it, for who reads whether they are through. */
+const HALVES = ['uh', 'what is', 'well I think the', 'Over there. By the plants. That is']
+const asWritten = (words: string): string => HALVES.includes(words) || /[.!?…]$/u.test(words) ? words : `${words[0]!.toUpperCase()}${words.slice(1)}${isQuestion(words) ? '?' : '.'}`
 
 /** One conversation, from a new session, with everything as the product has it but the agents and the Pro. */
 export async function converse(one: TalkCase, model: ModelAccess, { log = () => {}, session: open = openSession, pause = PAUSE_MS, isThrough = through, isSo = unclaimed, watch }: { isThrough?: typeof through; isSo?: typeof unclaimed; log?: Log; session?: (options: SessionOptions) => Session; pause?: number; watch?: (turn: Watched) => void } = {}): Promise<Told> {
@@ -213,7 +217,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
         const comes = turn.comes === true ? COMES : turn.comes
         if (comes) return void decisions.add({ ...comes, agent: idOf(comes.agent), message: reader.agent(idOf(comes.agent))!.last })
         if (turn.tap !== undefined) return talk!.line({ touch: 'next', decision: decisions.open()[turn.tap]?.id ?? 'none' })
-        const words = { id: `v${index}`, text: turn.say! }
+        const words = { id: `v${index}`, text: asWritten(turn.say!) }
         talk!.line({ perhaps: words })
         setTimeout(() => { since = Date.now(); talk!.line({ heard: words }) }, pause)
       })

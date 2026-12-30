@@ -26,6 +26,8 @@ export interface Overheard {
   /** What their agents are called ([calledOf]). Nobody had told the judge that there are any: with others about it held 112 of 290 true orders, and with this 14
    *  (orderCases.ts, 2026-12-31). */
   agents?: readonly string[]
+  /** They touched the device to talk, and nothing was said since. Only code knows of it. */
+  isTouched?: true
 }
 
 const CALLED = 40
@@ -39,6 +41,7 @@ const PAST = 2
 
 /** Only beside what others said: told always, it made the judge a worse one where nobody else speaks (whomScore.ts, 2026-12-30). */
 const TWO_TALKS = "So two talks go on side by side: theirs, and the one with Chief. Tell by the meaning which of the two the words heard now go on with. What speaks of the same thing as Chief's last words is for Chief, however lively the room is."
+const TOUCHED = 'They touched the device a moment ago to talk with Chief, and these are the first words since.'
 /** From these odds on it is for Chief: this model says "room" a little too soon. */
 const EVEN = -0.5
 /** The log of the odds that it was for Chief, from [EVEN] on: over 0, it more likely was. Undefined: the model told nothing. */
@@ -50,7 +53,7 @@ export async function toWhom(asked: Overheard, access: LookAccess, signal: Abort
   const last = before && `Chief spoke last, ${Math.round(before.ago / 1000)} seconds ago: "${before.text}"\n${questionsIn(before.text) ? 'It asked them that, and waits for an answer.' : 'It asked them nothing.'}`
   const others = asked.room?.length ? `\nOther people in the room said in the last minute:\n${asked.room.map((one) => `Somebody: ${one}`).join('\n')}\n${TWO_TALKS}` : ''
   const called = asked.agents?.length ? `Their agents: ${asked.agents.join(', ')}.\n` : ''
-  const text = [called, lines.length ? `Before:\n${lines.join('\n')}` : '', last, others, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
+  const text = [called, lines.length ? `Before:\n${lines.join('\n')}` : '', last, asked.isTouched ? TOUCHED : '', others, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
   return await oddsOf({ system: prompt('whom'), text: redact(text), access, of: 'chief', against: 'room', timeoutMs: WHOM_MS, signal }).then((odds) => odds - EVEN, () => undefined)
 }
 
@@ -132,7 +135,8 @@ export function openRoom(now: () => number): Room {
   }
 }
 
-/** From this much of the judge's odds on, words where others are about are the person's to Chief. */
+/** From this much of the judge's odds on, words where others are about are the person's to Chief. With others heard lately, at their usual loudness, it takes 55 of 81 of theirs,
+ *  2 of 53 of others' and 2 of 52 of another Chief's (whomCases.ts, 2026-12-31); by the model before 39 of 79 of theirs. */
 export const SURELY = 2
 /** And from this much on Chief may ask back what they mean. */
 export const LIKELY = 1

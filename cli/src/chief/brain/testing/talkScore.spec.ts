@@ -32,4 +32,6 @@ it('knows each kind of fault', () => {
   expect(faults({ say: 'x', hears: [/zebra/], never: [/b/], asks: true, tongue: 'vi', sends: [['Site', /yes/]] }, clip('b and nothing else here'), [{ name: 'Docs', text: 'no' }, { name: 'Shop', text: 'no' }])).toHaveLength(6)
   expect(faults({ say: 'x' }, undefined, [])).toEqual(['said nothing'])
   expect(faults({ say: 'x', silent: true }, 'missed', [])).toEqual([])
+  expect([faults({ say: 'x', isHalf: true }, 'missed', []), faults({ say: 'x', isHalf: true }, clip('What holds you back?'), []), faults({ say: 'x', isHalf: true }, clip('Noted.'), [])].map((all) => all.length)).toEqual([0, 0, 1])
+  expect(faults({ say: 'keep it', sends: [['Site', /^keep it/]] }, clip('Sent to Site!'), [{ name: 'Site', text: 'Keep it.' }])).toEqual([])
 })

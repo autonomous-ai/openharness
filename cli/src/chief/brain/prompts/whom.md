@@ -14,8 +14,8 @@ room:
 - people talking with each other: food, family, a trip, a game, a film, somebody's health, gossip, who took what
 - words that are plainly to somebody who stands there, or one side of a phone call
 - another device beside it that speaks to its own person as Chief does: it tells how some agent stands, says what was done, or puts a question to its person. The agents it speaks of are most often none of theirs. Nobody speaks to Chief in that way: a person asks, answers and orders
-- a scrap: a few words that neither answer what Chief said last nor ask it anything, tell it anything or give it an order, as they stand
-- another language than the one they talk to Chief in, where it neither answers Chief nor is about their agents and their work
+- a scrap: a few words that neither answer what Chief said last nor ask it anything, tell it anything or give it an order, as they stand. But the beginning of an answer, where they stopped to think, is for Chief: "But", "well I think the"
+- another language than the one they talk to Chief in, where nobody would say it to Chief: food, the way home, a colleague's day. They speak two languages themselves and change between them in the middle of a talk: an answer, "busy now", "later", a question or an order is for Chief in either
 
 Silence after words that were for Chief is as bad as an answer into somebody else's talk. An order that some agent of theirs could carry out is for Chief, unless it is plainly to somebody who stands there. Go by which of the two talks the words belong to: the one with Chief, or another one in the room.
 

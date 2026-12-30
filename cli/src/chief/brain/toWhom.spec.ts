@@ -54,6 +54,11 @@ describe('the question to the model', () => {
       'Their agents: Menu photos, Docs.\n\nChief spoke last, 9 seconds ago: "Site is live."\nIt asked them nothing.\n\nHeard now: "the blue ones, over there"', expect.not.stringContaining('agents'),
     ])
   })
+  it('is told that they touched the device a moment ago, behind what Chief said last', async () => {
+    says = [{ token: 'chief', logprob: 0 }]
+    await ask({ isTouched: true, before: { text: 'Site is live.', ago: 9_000 }, room: ['is the shop open'] })
+    expect(sent[0]!.body.messages[1]!.content).toMatch(/It asked them nothing\.\nThey touched the device a moment ago to talk with Chief, and these are the first words since\.\n\nOther people/)
+  })
   it('those are the forty that they wrote to last, the newest first, and none that is gone', () => {
     const agents = Array.from({ length: 100 }, (_, i) => ({ name: `Agent ${i}`, state: i === 99 ? 'gone' as const : 'idle' as const, personAt: i < 10 ? '' : new Date(2026, 11, 1, i).toISOString() }))
     expect(calledOf(agents)).toEqual(Array.from({ length: 40 }, (_, i) => `Agent ${98 - i}`))
@@ -213,6 +218,12 @@ describe('in a talk', () => {
     expect(overheard.map(({ heard }) => heard)).toHaveLength(4)
     // What was theirs to hear is before them still.
     expect(overheard.at(-1)!.past.map(({ heard }) => heard)).toEqual(['how is Site'])
+  })
+  it('tells the judge of a touch right behind it, and of none at the next sentence', async () => {
+    odds = 3
+    await say('how is Site'); await puts()
+    for (const words of ['they sat there for a day', 'he left it by the door']) await say(words)
+    expect(overheard.map(({ heard, isTouched }) => [heard, isTouched])).toEqual([['they sat there for a day', true], ['he left it by the door', undefined]])
   })
   it('answers what the model takes for its own', async () => {
     await say('how is Site')
