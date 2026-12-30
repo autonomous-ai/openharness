@@ -1,8 +1,8 @@
-name: A console agent beside the daemon
+name: A console agent, packed
 # A try of one branch; it never goes to main.
 on:
   push:
-    branches: ['try/console-vim']
+    branches: ['try/console-pack']
 permissions:
   contents: read
 jobs:
@@ -12,7 +12,6 @@ jobs:
       matrix:
         include:
           - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -37,11 +36,18 @@ jobs:
           $env:BUNDLE_OUT_DIR = Join-Path $env:RUNNER_TEMP 'way\bundle'
           node build-bundle.mjs --test-home
           if ($LASTEXITCODE -ne 0) { throw 'bundle failed' }
-      - name: The whole way
-        shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github/try-way/run-final.ps1 "$env:GITHUB_WORKSPACE\pty\target\${{ matrix.target }}\release\harness-pty.exe"
-      - if: always()
-        uses: actions/upload-artifact@v4
+      - name: Pack
+        shell: pwsh
+        run: |
+          $p = Join-Path $env:RUNNER_TEMP 'pack'; New-Item -ItemType Directory -Force -Path $p | Out-Null
+          Copy-Item "pty\target\${{ matrix.target }}\release\harness-pty.exe" $p
+          Copy-Item (Get-Command node).Source $p
+          Compress-Archive -Path (Join-Path $env:RUNNER_TEMP 'way\bundle') -DestinationPath (Join-Path $p 'bundle.zip')
+          tar -a -c -f (Join-Path $p 'cli.zip') cli scripts pty/package.json 2>$null
+          if ($LASTEXITCODE -ne 0) { tar -a -c -f (Join-Path $p 'cli.zip') cli }
+          Get-ChildItem $p | ForEach-Object { "$($_.Name) $($_.Length)" }
+      - uses: actions/upload-artifact@v4
         with:
-          name: way-${{ matrix.os }}
-          path: ${{ runner.temp }}/way/out
+          name: pack
+          path: ${{ runner.temp }}/pack
+          retention-days: 1
