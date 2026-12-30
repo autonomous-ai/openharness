@@ -447,8 +447,10 @@ Chief to devices:
   agree. The page says first how that stands which the person asked for themselves: beside an agent's news is what they asked it
   in the last day, twelve things at most. Without it the page told of test counts, and lost the one thing they had waited for
   within the hour. For each conversation the page marks how far Think read. A message left out for lack of room keeps that
-  mark behind it, even if later words fit. With the next news or after a restart, Think starts at the first such gap. A correction
-  like “Friday, not Wednesday” can still reach it after “thanks”. A message counts as read even when Think rightly adds nothing.
+  mark behind it, even if later words fit. Think starts at the first such gap in the next round, including after a restart.
+  If nothing else happens, it starts a round within ten minutes of the one that left the gap. When an agent closes, Think
+  reads what remains in its last window before letting it go. A correction like “Friday, not Wednesday” can still reach it
+  after “thanks”. A message counts as read even when Think rightly adds nothing.
 - **Ideas** (`brain/ideas.ts`). Where nobody asked anything, the third mind thinks for itself: what is new and worth beginning (for those
   who use the product, for the person's own day, or as two things that are worth more together), and what has slipped through (they asked
   for it and never heard what came of it; it is broken and in nobody's hands; the same trouble for the third time; two agents at the same
