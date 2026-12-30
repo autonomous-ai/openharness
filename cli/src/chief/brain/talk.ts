@@ -51,6 +51,7 @@ import { openByCode } from './talk/byCode.js'
 import { openByModel } from './talk/byModel.js'
 import { openEarly } from './talk/early.js'
 import { FIRST, HELLO, openSelf, REST } from './talk/self.js'
+import { openTooks } from './talk/tooks.js'
 import { openLost } from './talk/lost.js'
 import { LIMITS, standsOf, type Answering, type Before, type Talking, type TalkOptions } from './talk/talking.js'
 
@@ -557,7 +558,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (turn) talk.tongue = turn.tongueWas ?? talk.tongue
     await talk.findTongue()
     const open = talk.decisions.open(), intro = talk.intro()
-    if (!open.length && !intro) return false
+    if (!open.length && !intro && !talk.hasTooks()) return false
     if (turn) turn.spoken = true
     // Once: each sentence from the next desk had the same question put to them again (2026-12-30). What they say now is to that, or to somebody else.
     if (talk.talking) talk.talking.isFresh = false
@@ -605,7 +606,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return talk.trace({ id: heard.step, ...step, ms: all, spent: [{ what: 'They spoke', ms: all - made }, { what: 'Their words made out', ms: made }] })
   }
 
-  Object.assign(talk, openStandsOn(talk), openSays(talk), openAsksBack(talk), openByList(talk), openByCode(talk), openByModel(talk), openEarly(talk), openLost(talk), openSelf(talk), { raise, nameOf, whoHas, stayOn, iso, isNews, namesIn, looksLike, unfinished, turnOf, isSaid, run, tellAnew, go })
+  Object.assign(talk, openStandsOn(talk), openSays(talk), openAsksBack(talk), openByList(talk), openByCode(talk), openByModel(talk), openEarly(talk), openLost(talk), openSelf(talk), openTooks(talk), { raise, nameOf, whoHas, stayOn, iso, isNews, namesIn, looksLike, unfinished, turnOf, isSaid, run, tellAnew, go })
   talk.trace = Object.assign((step: Parameters<Trace>[0]) => talk.write({ ...(talk.talking && step.kind !== 'conversation' && { talk: talk.talking.step }), ...step }), { words: talk.write.words })
   talk.brief = openBrief({ reader: talk.reader, decisions: talk.decisions, notes: talk.notes, log: talk.log, now: talk.now })
   talk.reports = openReports({ reader: talk.reader, waits: () => talk.decisions.open().filter((d) => !isIdea(d)), ...(talk.report && { reason: talk.report }), log: talk.log, now: talk.now, trace: talk.trace, changed: () => talk.opening.changed() })

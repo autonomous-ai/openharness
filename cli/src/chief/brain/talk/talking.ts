@@ -25,6 +25,7 @@ import type { ByModel } from './byModel.js'
 import type { AskedEarly, Early } from './early.js'
 import type { Lost } from './lost.js'
 import type { Self } from './self.js'
+import type { Tooks } from './tooks.js'
 import type { Heard, Reading } from '../reads.js'
 import type { Stated } from '../borne.js'
 import type { Ideas } from '../initiative.js'
@@ -167,7 +168,7 @@ export interface Before extends Stands { text: string; /** With what Chief would
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; keeps?: Before }
 /** What of a line stands for their next words. */
-export const standsOf = ({ put, asks, advice, offer, isBack, later, crowd, which, again, leaves, left, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, advice, offer, isBack, later, crowd, which, again, leaves, left, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ put, asks, advice, took, tookLeft, redo, offer, isBack, later, crowd, which, again, leaves, left, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, advice, took, tookLeft, redo, offer, isBack, later, crowd, which, again, leaves, left, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {
@@ -223,7 +224,7 @@ export interface Given extends Required<Omit<TalkOptions, 'trace'>> {
 /** What changes as a talk goes on. */
 export interface State {
   /** The talk that is on, a block of all that happens in it for whoever watches. */
-  talking?: { step: string; at: number; isLater?: true; /** An idea of Chief's own came in it: one in a talk. */ hadIdea?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They shut the microphone with a tap: it opens again only for what Chief asks. */ isShut?: true; /** Its last answer was no more than which, or what, they meant. */ hasAsked?: true }
+  talking?: { step: string; at: number; isLater?: true; /** An idea of Chief's own came in it: one in a talk. */ hadIdea?: true; /** They heard in it what Chief took for them. */ hasTook?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They shut the microphone with a tap: it opens again only for what Chief asks. */ isShut?: true; /** Its last answer was no more than which, or what, they meant. */ hasAsked?: true }
   /** What thinks gives way while they talk, a minute past the last word at most: a talk whose end was never told holds nothing. */
   holding?: { release: () => void; idle: NodeJS.Timeout }
   endedAt: number
@@ -341,4 +342,4 @@ export interface Turns {
 }
 
 /** One talk: what its parts share, and how each reaches the others. */
-export interface Talking extends Given, State, Turns, StandsOn, Says, AsksBack, ByList, ByCode, ByModel, Early, Lost, Self {}
+export interface Talking extends Given, State, Turns, StandsOn, Says, AsksBack, ByList, ByCode, ByModel, Early, Lost, Self, Tooks {}

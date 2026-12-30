@@ -472,7 +472,8 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     sending(agent, text) { ours.push({ agent, text, at: now() }) },
     called(id, { call, words, reason, sent = [] }) {
       const d = decisions.get(id)
-      if (!d || !isOpen(d)) return undefined
+      // One that Chief took for them is theirs once their own answer to it arrived ("no, open it now"), and stays as it was where it did not.
+      if (!d || !(isOpen(d) || (d.how === 'auto' && sent.some((one) => one.ok)))) return undefined
       const { until: _, ...rest } = d
       const answer = { call: call ?? null, ...(words && { words }), ...(reason && { reason }) }
       const took = new Set(sent.filter((one) => one.ok).map((one) => one.agent))
