@@ -14,7 +14,7 @@ import { freshFor, type Fresh, unknownStates } from '../fresh.js'
 import { everything, project, projectAsked, troubles } from '../going.js'
 import { afterYes, answersIt, isAllDoubted, isHum, asksAgain, asksBackground, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
-import { asksForIdea, asksWhose, giveSaid, givesTo, IDEA_SAID, ideaLater, ideaView, likesIdea, saysOfIdea, saysToIdea, seasonIn, waitBehind, wantsIdea } from '../initiative.js'
+import { asksForIdea, asksWhose, dropsForNow, giveSaid, givesTo, IDEA_SAID, ideaLater, ideaView, likesIdea, saysOfIdea, saysToIdea, seasonIn, waitBehind, wantsIdea } from '../initiative.js'
 import { lastingIn, lastingOf, lastingOfIdea } from '../lasting.js'
 import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
@@ -32,7 +32,7 @@ import { nextOf, orderAndNext } from '../oneEach.js'
 import { asksOwn, asksReady, order, orderForOne, sinceSaid, whetherDone } from '../plain.js'
 import { MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
-import { hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitToIdea, namesSaid, saysWhole } from '../second.js'
+import { hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitToIdea, namesSaid, repeatsLimit, saysWhole } from '../second.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
 import { takenFor } from '../unlike.js'
@@ -614,7 +614,8 @@ export function openByCode(talk: Talking): ByCode {
     // "Yes, not a problem.", and "Yes, but not today." to "Stop, but not today?": a plain yes.
     const manners = heard.replace(NO_LIMIT, ' ').replace(/[\s,.!…–-]+$/u, ''), endsSo = plain(asksIt || turn.before).replace(/ (?:nhé|đúng không|không)$/u, '')
     const isSaidBack = Boolean(itsLimit?.said) && ` ${plain(turn.before)} `.includes(` ${plain(itsLimit!.said)} `), isToThat = isSaidBack && (wasBack || turn.second !== undefined) && ` ${endsSo}`.endsWith(` ${plain(itsLimit!.said)}`)
-    if (!isGarbled && !turn.isWhose && !/\?\s*$/u.test(heard) && (isToThat || (manners !== heard.replace(/[\s,.!…–-]+$/u, '') && isYes(manners) && isYesOrNo(manners)))) {
+    const repeated = turn.second && stands.offer?.decision && repeatsLimit(heard, stands.offer.words)
+    if (!isGarbled && !turn.isWhose && !/\?\s*$/u.test(heard) && (repeated || isToThat || (manners !== heard.replace(/[\s,.!…–-]+$/u, '') && isYes(manners) && isYesOrNo(manners)))) {
       turn.whole ??= heard
       const yes = tongueOf(heard, talk.tongue) === 'vi' ? 'ừ' : 'yes'
       Object.assign(turn, { heard: yes }, talk.looksLike(yes, asked, undefined))
@@ -698,7 +699,9 @@ export function openByCode(talk: Talking): ByCode {
       return await byCode(turn)
     }
     // An idea of Chief's own: nobody waits for it, so a no to it is told to nobody, and whoever they give it to has it.
-    const idea = asked && isIdea(asked) && !turn.question && !turn.isBack && isAt(turn, asked) === 'said' && !turn.stands.offer && !turn.stands.crowd && !turn.stands.which && !turn.stands.again && !turn.stands.opens && !isQuestion(heard) && !isShaky(heard, turn.unsure) && !saysBye(heard) && !saysBye(turn.whole ?? '') && !hadEnough(heard, asked) && !wantsQuiet(heard) ? asked : undefined
+    // A question about the idea can leave it near, without putting the pitch to them again.
+    const atIdea = asked && isIdea(asked) ? isAt(turn, asked) : undefined
+    const idea = asked && !turn.question && !turn.isBack && (atIdea === 'said' || (atIdea === 'near' && dropsForNow(heard))) && !turn.stands.offer && !turn.stands.crowd && !turn.stands.which && !turn.stands.again && !turn.stands.opens && !isQuestion(heard) && !isShaky(heard, turn.unsure) && !saysBye(heard) && !saysBye(turn.whole ?? '') && !hadEnough(heard, asked) && !wantsQuiet(heard) ? asked : undefined
     if (idea) {
       // "Yes. But Yes.": of the limit nothing was heard but that there is one.
       if (held === '') return did('a yes to an idea, and a limit nobody heard: it is asked back, and nothing goes', () => talk.askOptions(turn, idea))

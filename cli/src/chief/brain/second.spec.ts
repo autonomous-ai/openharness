@@ -61,6 +61,29 @@ describe('the whole of it, read back', () => {
 })
 
 describe('an answer', () => {
+  it.each([
+    ['Should I write to the bank and ask for the transfer back?', 'Just draft the letter for me to review. Don’t contact the bank yet.', 'Yes, draft only.', 'Should I ask Docs to just draft the letter for me to review. Don’t contact the bank yet?', 'draft the letter'],
+    ['Gửi thư đòi tiền cho khách ngay nhé?', 'Chỉ soạn thư cho mình xem. Đừng gửi cho khách.', 'Ừ, chỉ soạn thôi.', 'Bảo Docs chỉ soạn thư cho mình xem. Đừng gửi cho khách, đúng không?', 'soạn thư'],
+  ])('reads only the actual instruction and takes a repeated limit as a yes: "%s"', async (question, words, yes, back, action) => {
+    const d = await ask(question)
+    eager = async () => { const turn = talk.turn(); if (turn) await delivery.decide(turn, { decision: d.id, words: turn.heard, clear: true }) }
+    expect(await say(words)).toBe(back)
+    expect(sent()).toEqual([])
+    await say(yes)
+    expect(devices.sends.map(one => one.agentId)).toEqual([docs.id])
+    expect(sent()[0]?.split('\n')[0]?.toLowerCase()).toContain(action)
+    expect(sent()[0]).toContain(words)
+  })
+  it.each([
+    ['Just draft the letter for me to review. Don’t contact the bank yet.', 'Yes, review only.'],
+    ['Chỉ soạn thư cho mình xem. Đừng gửi cho khách.', 'Ừ, chỉ xem thôi.'],
+  ])('a word in the explanation is not the action to confirm: "%s"', async (words, yes) => {
+    const d = await ask('Send the letter to the client?', { kind: 'spend' })
+    eager = async () => { const turn = talk.turn(); if (turn) await delivery.decide(turn, { decision: d.id, words: turn.heard, clear: true }) }
+    expect(await say(words)).toContain('Docs')
+    await say(yes)
+    expect(sent()).toEqual([])
+  })
   it('goes at the second yes, and not at the first', async () => {
     const d = await ask('Publish the guide?')
     expect(await say('Yes.')).toBe('Should I ask Docs to publish the guide?')
