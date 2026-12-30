@@ -17,22 +17,17 @@ void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now);
 void ph_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms);
 
 enum { PH_INK2 = 0xEFE7DE, PH_ROOM_INK = 0xF2F7FF, PH_MUTED = 0x9EADBD,
-       PH_NOTICE1 = 0xFFBD7C, PH_LETTER_INK = 0x1F1A14, PH_PILL_WORK = 0x9DFFC0,
-       PH_TINT_CODEX1 = 0x4F6CF2, PH_TINT_CODEX2 = 0x1C2A78, PH_TINT_CLAUDE1 = 0xE0805A, PH_TINT_CLAUDE2 = 0x7A3420,
-       PH_TINT_MUSE1 = 0xC2A684, PH_TINT_MUSE2 = 0x56442F, PH_TINT_OTHER1 = 0x55555C, PH_TINT_OTHER2 = 0x1D1D21,
-       PH_TINT_KILO1 = 0x8F8A2A, PH_TINT_KILO2 = 0x2C2A0C };
+       PH_NOTICE1 = 0xFFBD7C, PH_PILL_WORK = 0x9DFFC0 };
 
 enum { CHIEF_SENT_HOLD_MS = 260, CHIEF_SENT_MS = 900, CHIEF_NO_MS = 420, CHIEF_FADE_MS = 500 };
 
 void ph_title(ht_scene_t *, const char *, int cy);
 bool ph_has_recap(const pod_agent_t *);
 void ph_text(ht_scene_t *, int x, int cy, int w, const ht_pro_font_t *, unsigned rgb, const char *);
-unsigned ph_mix(unsigned a, unsigned b, unsigned pct);
 void ph_decisions(pod_out_frame_t *, const pod_model_t *, uint32_t now_ms);
 void ph_live(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
 pod_scene_t ph_card_scene(const pod_model_t *, const pod_agent_t *);
 void ph_engine_logo(ht_scene_t *, int x, int y, int size, const char *engine, unsigned fill);
-void ph_engine_tint(const char *engine, unsigned *c1, unsigned *c2);
 void ph_view_ota(pod_out_frame_t *, const char *from, const char *to, int pct, bool restarting);
 int ph_need_layout(const char *text, ht_need_line_t *out, int max);
 void ph_fit(char *out, size_t cap, const char *t, const ht_pro_font_t *f, int w);
