@@ -55,7 +55,6 @@ const people = async (): Promise<void> => {
   odds = 4
   talk.line({ over: 'silence' }); clock += 1_000
 }
-const tapped = async (): Promise<void> => { talk.line({ over: 'end' }); clock += 1_500; talk.line({ touch: 'talk' }); await new Promise((done) => setTimeout(done, 20)); await settled() }
 
 const YES = [['Yes.'], ['Do that.'], ['Yes, do it.'], ['Go ahead.']], CO = [['Ừ.'], ['Ừ làm đi.'], ['Có.'], ['Làm đi.']]
 /** What Docs wrote, what they ask Chief, what Chief says of it, and what their yes may come to. */
@@ -146,19 +145,12 @@ describe('of two questions one is asked, and a yes is to that', () => {
 })
 
 describe('in a place with people', () => {
-  it.each([[EN[0]!, 'Yes.'], [EN[5]!, 'Do that.'], [EN[2]!, 'Go ahead.']])('neither a yes nor the tap gives it to another: %s', async ([wrote, asks, told], yes) => {
-    reader.write(of('Docs'), 'agent', wrote); await people(); mind = ['<offer to="Mail">Use the blue cover.</offer>', 'I see.']
-    // It is one: Chief's own offer waits for the tap there.
-    await say('what could be better'); expect(await say('Yes.')).toMatch(/tap/i); expect(sent()).toEqual([])
-    talk.line({ over: 'end' }); mind = [told, 'I see.']
-    // Something else was said since: a tap is no yes any more to what was read back before it.
-    await say(asks); await tapped()
-    expect(sent()).toEqual([])
-    mind = [told, 'I see.']
+  it.each([[EN[0]!, 'Yes.'], [EN[5]!, 'Do that.'], [EN[2]!, 'Go ahead.']])('no yes gives it to another: %s', async ([wrote, asks, told], yes) => {
+    reader.write(of('Docs'), 'agent', wrote); await people(); mind = [told, 'I see.']
+    talk.line({ touch: 'talk' })
     await say(asks)
-    expect([await say(yes), sent()]).toEqual([expect.stringMatching(/^Tell Docs yes: .*[Tt]ap/), []])
-    await tapped()
-    if (!sent().length) await say('Yes.')
+    expect([await say(yes), sent()]).toEqual([expect.stringMatching(/^Tell Docs yes: .*\?$/), []])
+    await say('Yes.'); await say('Yes.')
     expect(sent()).toEqual([expect.stringMatching(/^Docs: Yes: /)])
   })
 })

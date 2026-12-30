@@ -33,16 +33,6 @@ const ask = async (text: string) => {
   await pass(50)
   return devices.clips.slice(before).map(c => c.text).join(' ')
 }
-/** A yes that is to send, where others are heard. */
-const yes = async (): Promise<string> => {
-  if (!/tap once\.$/.test(await ask('Yes.'))) return last()!
-  const from = devices.clips.length
-  talk.line({ over: 'end' })
-  await pass(1_500)
-  talk.line({ touch: 'talk' })
-  await pass(50)
-  return devices.clips.slice(from).map(c => c.text).join(' ')
-}
 const row = (topic: string, more: Partial<Decision> = {}) => {
   const agent = reader.agents()[0]!
   const spoken = more.spoken ?? `Use ${topic}?`
@@ -241,7 +231,7 @@ describe('where others may hear', () => {
     expect(last()).toBe(question)
     expect(await ask(words)).toBe(d.spoken)
     expect(devices.sends).toEqual([])
-    await yes()
+    await ask('Yes.')
     expect(devices.sends).toHaveLength(1)
   })
   it('a no to it reads nothing and sends nothing: it waits on', async () => {

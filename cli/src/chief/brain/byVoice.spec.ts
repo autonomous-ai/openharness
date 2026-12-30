@@ -22,8 +22,6 @@ function textsOf(file: string): string[] {
 }
 /** Still there, each until its own change is in. */
 const STILL: string[] = [
-  // A yes by tap (chief.md, 20).
-  'standby.ts: To send it, tap once.', 'standby.ts: Muốn gửi thì chạm một lần.', 'standby.ts: Tap me and say yes.', 'standby.ts: Chạm vào Chief rồi nói ừ nhé.', 'speech.ts: To send that to Shop, tap once.', 'speech.ts: Muốn gửi cho Shop thì chạm một lần.',
   // What is private, where others hear it.
   'private.ts: Đã hiện trên màn hình.',
 ]
