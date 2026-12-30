@@ -847,7 +847,8 @@ export function openByCode(talk: Talking): ByCode {
     // "Let us look at Docs" is to go on to that one, and no time for this.
     const goesOnTo = asked && /^(?:(?:ok|okay|so|then) )*let (?:us|s) (?:look at|talk about|do|see) /u.test(plain(heard)) && (othersNamed(heard, asked, talk.reader.agents()).some((one) => one.agent.id !== asked.agent) || (wantsTopic(talk.waits(), heard) ?? asked.id) !== asked.id)
     if (asked && !goesOnTo && !turn.stands.offer && !(turn.stands.later && isYes(heard))) {
-      const isOffered = turn.stands.later !== undefined || offersToKeep(turn.before), isTime = wantsTime(heard, asked, isOffered), mayBeTime = !isTime && isKept && !isYesOrNo(heard) && wantsTime(heard, asked, true)
+      // "Should I ask Site to open it?", read back whole (second.ts), is no offer to keep it open for them.
+      const isOffered = turn.stands.later !== undefined || (!turn.second && offersToKeep(turn.before)), isTime = wantsTime(heard, asked, isOffered), mayBeTime = !isTime && isKept && !isYesOrNo(heard) && wantsTime(heard, asked, true)
       // "Let me ask the others." "Take your time." "Keep it.": the question, for them, or the option of that name.
       const own = mayBeTime ? understood(asked, heard) ?? choiceOf(asked, heard) : undefined
       if (typeof own === 'object') return did('it may be the option of that name, or that the question is kept for them: the option is said back', () => talk.sayBack(turn, asked, { ...own, sure: false }))
