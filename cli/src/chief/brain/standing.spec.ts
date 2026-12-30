@@ -464,6 +464,11 @@ it.each([['tell Kite to give the sales team access to the draft., Go ahead and l
   const plainly = (text: string): string => text.replace(/^\[\w+\] /, '')
   expect([plainly(tellSaid('Kite', words, 'en')), plainly(wholeSaid('Kite', { heard: words }, 'en'))]).toEqual([told, whole])
 })
+it.each([['Kite needs the winter prices by Monday.', 'Should I tell Kite: Kite needs the winter prices by Monday?', 'en'], ['The back page looks too pale.', 'Should I tell Kite: the back page looks too pale?', 'en'], ['It would be nice if Kite had the hours as well.', 'Should I tell Kite: it would be nice if Kite had the hours as well?', 'en'],
+  ['That line under the picture is crooked.', 'Should I tell Kite: that line under the picture is crooked?', 'en'], ['Bìa sách chói quá.', 'Nói Kite: bìa sách chói quá, đúng không?', 'vi'],
+  ['Use the short title.', 'Should I ask Kite to use the short title?', 'en'], ['Regrade the lawn before noon.', 'Should I ask Kite to regrade the lawn before noon?', 'en'], ['Only print the first page.', 'Should I ask Kite to only print the first page?', 'en'], ['Prices on it are too high.', 'Should I tell Kite: prices on it are too high?', 'en'], ['See what is ready.', 'Should I ask Kite to see what is ready?', 'en'], ['Print what has changed.', 'Should I ask Kite to print what has changed?', 'en'], ['Sửa bìa sách.', 'Bảo Kite sửa bìa sách, đúng không?', 'vi']] as const)('what is no order is told, and not asked to be done: "%s"', (words, whole, tongue) => {
+  expect(wholeSaid('Kite', { heard: words }, tongue)).toBe(whole)
+})
 it('in Vietnamese too', () => {
   expect(tellSaid('Mây', 'bảo Mây đăng cả mười hai trang., Hình như còn', 'vi')).toBe('[curious] Nói Mây: đăng cả mười hai trang, hình như còn nhé?')
   expect(wholeSaid('Mây', { heard: 'Bảo Mây đăng cả mười hai trang.' }, 'vi')).toBe('Bảo Mây đăng cả mười hai trang, đúng không?')

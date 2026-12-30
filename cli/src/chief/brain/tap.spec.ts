@@ -112,18 +112,27 @@ describe('in a place with people a tap is the yes', () => {
     await tapped()
     expect(sent()).toEqual(['Use the short title.'])
   })
-  it.each([['Docs needs the winter prices by Monday.', 'Docs needs the winter prices by Monday'], ['It would be nice if Docs had the hours as well.', 'It would be nice if Docs had the hours as well'], ['That line under the picture is crooked.', 'That line under the picture is crooked'], ['Bìa sách chói quá.', 'Bìa sách chói quá']])('what the model offers to tell of "%s": a yes only has it read back, and the tap sends it, once', async (words, own) => {
+  it.each([['Docs needs the winter prices by Monday.', 'Docs needs the winter prices by Monday'], ['It would be nice if Docs had the hours as well.', 'It would be nice if Docs had the hours as well'], ['That line under the picture is crooked.', 'That line under the picture is crooked'], ['That button in Docs is too small.', 'That button in Docs is too small'], ['Bìa sách chói quá.', 'Bìa sách chói quá']])('what the model offers to tell of "%s": a yes only has it read back, and the tap sends it, once', async (words, own) => {
     await people(); tap()
     const isVi = words.startsWith('Bìa'), offer = isVi ? `Em nói với Docs: ${own} nhé?` : `Shall I tell Docs: ${own}?`
     reply = `[curious] ${offer}`
     expect([await say(words), sent()]).toEqual([offer, []])
     reply = 'I see.'
     const back = await say(isVi ? 'Ừ.' : 'Yes.')
-    expect(back).toContain(own.slice(1))
+    expect(back).toMatch(isVi ? /^Nói Docs: bìa / : /^Should I tell Docs: (?:Docs needs|it would|that line|that button) /)
     expect([back, sent()]).toEqual([expect.stringMatching(isVi ? /Muốn gửi thì chạm một lần\.$/u : /To send it, tap once\.$/), []])
     await tapped()
     tap(); tap()
     expect(sent()).toEqual([`${own}.`])
+  })
+  it('a yes in the other language: what is Vietnamese is read back in Vietnamese', async () => {
+    await people(); tap()
+    reply = '[curious] Shall I tell Docs: Bìa sách chói quá?'
+    await say('Bìa sách chói quá.')
+    reply = 'I see.'
+    expect([await say('Yes.'), sent()]).toEqual(['Nói Docs: bìa sách chói quá, đúng không? Muốn gửi thì chạm một lần.', []])
+    await tapped()
+    expect(sent()).toEqual(['Bìa sách chói quá.'])
   })
   it('a colleague\'s words in it are heard before the tap', async () => {
     await people(); await ask('Use the short title?')

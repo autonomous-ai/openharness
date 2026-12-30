@@ -194,6 +194,8 @@ export function openAsksBack(talk: Talking): AsksBack {
   const askTapAgain = (turn: Answering, andYes: boolean): Promise<void> => forTap(turn, questionsIn(turn.before), turn.stands, questionsIn(turn.before), andYes)
   /** What cannot be taken back, read back whole with whom it goes to. Their yes to that sends it. */
   const askSecond = (turn: Answering, { key: key_, agents, words: words_, decision, option: option_, to, andYes: andYes_ }: Second): Promise<void> => {
+    // Their "Yes." was English, and what goes is not: one question is in one language, and that is the one of what goes.
+    if (decision === undefined && wrongTongue(words_, 'en')) talk.tongue = 'vi'
     const d = decision === undefined ? undefined : talk.decisions.get(decision), who = namesSaid(agents.map(talk.nameOf), talk.tongue)
     const isPlace = turn.isPlace === true
     const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIdea(d) ? limitToIdea(words_, ours) : undefined, isVi = talk.tongue === 'vi'
