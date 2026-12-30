@@ -62,7 +62,9 @@ AT_ONCE = 12
 # Some 4,000 calls, or a question with 26 options, as text.
 MOST = 10_000_000
 # One order of a question of Chief's is two messages, of 12,000 letters at most (cli/src/chief/decide/recall.ts).
-MOST_LETTERS = 20_000
+IN_ONE, IN_ALL = 12_000, 60_000
+# And of lines to learn from: one person's 2,590 decisions had 3,955.
+MOST_LINES = 100_000
 # Chief gives a question up after 5 seconds: what waited so long for the card is read for nobody.
 CARD_WAIT = 5
 # One card has time for so many people's nights.
@@ -71,7 +73,7 @@ MOST_PEOPLE = 100
 EACH, FREE = 500_000_000, 5_000_000_000
 # As much of the card: those asked for last stay on it.
 ON_THE_CARD = 12
-GONE_AFTER = 60 * 24 * 3600
+GONE_AFTER = 30 * 24 * 3600
 # Who sent something once and has no model of it keeps no place for that long.
 NOTHING_AFTER = 14 * 24 * 3600
 # So often it is looked at who is gone, also where nobody sends anything.
@@ -93,7 +95,8 @@ def night_of(folder, field):
 
 def waits_since(folder):
     """Since when what they sent lies here to be learned from, or None where nothing does."""
-    for name in ("now.json", "sent.json"):
+    # Twice the one: as a night begins it goes from the other to that name, and may do so in between.
+    for name in ("now.json", "sent.json", "now.json"):
         with contextlib.suppress(OSError):
             return (folder / name).stat().st_mtime
     return None
@@ -115,7 +118,7 @@ def told_in(sent):
     """What they sent, or None where there is no call in it to learn from, or no day and hour of theirs."""
     with contextlib.suppress(ValueError, KeyError, TypeError, OSError):
         ZoneInfo(sent["zone"])
-        if isinstance(sent["calls"], list) and understood("\n".join(map(json.dumps, sent["calls"])))[0]:
+        if isinstance(sent["calls"], list) and len(sent["calls"]) <= MOST_LINES and understood("\n".join(map(json.dumps, sent["calls"])))[0]:
             return {"zone": sent["zone"], "calls": sent["calls"]}
     return None
 
@@ -124,7 +127,8 @@ def asked_in(sent):
     """The question in each order of its options, or None where that is no question, or longer than any."""
     with contextlib.suppress(ValueError, KeyError, TypeError):
         asked = [[{"role": str(one["role"]), "content": str(one["content"])} for one in messages] for messages in sent["asked"]]
-        if 0 < len(asked) <= len(ascii_uppercase) and all(0 < len(messages) <= 2 and sum(len(one["content"]) for one in messages) <= MOST_LETTERS for messages in asked):
+        sizes = [sum(len(one["content"]) for one in messages) for messages in asked]
+        if 0 < len(asked) <= len(ascii_uppercase) and all(0 < len(messages) <= 2 for messages in asked) and max(sizes) <= IN_ONE and sum(sizes) <= IN_ALL:
             return asked
     return None
 
@@ -167,34 +171,47 @@ class People:
             folder = self.of(person)
         return folder
 
-    def forget(self, person):
+    def forget(self, person, but=None):
+        """All of theirs goes, or all but that file."""
         folder = self.folder / person
         if folder.is_dir():
             # Out of the way in one step: a night may be on, and still write (Learner.learn).
-            shutil.rmtree(folder.replace(self.folder / f"gone-{secrets.token_hex(8)}"), ignore_errors=True)
+            gone = folder.replace(self.folder / f"gone-{secrets.token_hex(8)}")
+            if but and (gone / but).exists():
+                folder.mkdir(mode=0o700, exist_ok=True)
+                (gone / but).replace(folder / but)
+                (folder / "seen").touch()
+            shutil.rmtree(gone, ignore_errors=True)
 
     def sweep(self, now):
         for folder in self.folders():
-            ago = now - (folder / "seen" if (folder / "seen").exists() else folder).stat().st_mtime
-            if ago > GONE_AFTER or ago > NOTHING_AFTER and not adapter_of(folder) and not waits_since(folder):
+            changed = folder.stat().st_mtime
+            heard = (folder / "seen").stat().st_mtime if (folder / "seen").exists() else changed
+            # Their Chief asks every night how it stands, also where nothing ever came of what they sent.
+            if now - heard > GONE_AFTER or now - changed > NOTHING_AFTER and not adapter_of(folder) and not waits_since(folder):
                 self.forget(folder.name)
         for gone in self.folder.glob("gone-*"):
             shutil.rmtree(gone, ignore_errors=True)
 
     def tidy(self):
-        """At a start no night is on: what one left that was cut off is their words, and is removed. It is begun again, once: where it is that night that brings
-        this server down, it would do so without end."""
+        """At a start no night is on: what one left that was cut off is their words, and is removed. It waits again as others do, once: where it is that night that
+        brings this server down, it would do so without end."""
         for folder in self.folders():
-            shutil.rmtree(folder / "work", ignore_errors=True)
-            for new in folder.glob("*.new"):
-                new.unlink()
-            now, cut = folder / "now.json", folder / "cut"
-            if now.exists() and cut.exists():
-                add_run(folder, {"did": "nothing changed, it was cut off twice", "used": used_in(folder)})
-                now.unlink()
-                cut.unlink()
-            elif now.exists():
-                cut.touch()
+            try:
+                shutil.rmtree(folder / "work", ignore_errors=True)
+                for new in folder.glob("*.new"):
+                    new.unlink()
+                now, sent, cut = folder / "now.json", folder / "sent.json", folder / "cut"
+                if now.exists() and cut.exists():
+                    add_run(folder, {"did": "nothing changed, it was cut off twice", "used": used_in(folder)})
+                    now.unlink()
+                    cut.unlink()
+                elif now.exists():
+                    cut.touch()
+                    # What they sent since has all of it too.
+                    now.unlink() if sent.exists() else now.replace(sent)
+            except OSError as error:
+                print(f"{folder.name}: not tidied, {type(error).__name__}", flush=True)
         self.sweep(time.time())
 
     def adapters(self):
@@ -248,6 +265,8 @@ class Learner:
         self.people, self.reader, self.night, self.due = people, reader, night, threading.Condition()
         # Whom a card learns for, and whose folder could not be written: that one is tried again with the next that anybody sends.
         self.at_it, self.stuck = set(), set()
+        # When it last learned for each: who has all of theirs forgotten and sends it again is no more in haste than before.
+        self.last = {}
         self.threads = [threading.Thread(target=self.run, args=(card,), daemon=True) for card in cards]
 
     def start(self):
@@ -256,8 +275,11 @@ class Learner:
 
     def teach(self, folder, told):
         new = folder / f"sent.{secrets.token_hex(4)}.new"
-        new.write_text(json.dumps(told))
-        new.replace(folder / "sent.json")
+        try:
+            new.write_text(json.dumps(told))
+            new.replace(folder / "sent.json")
+        finally:
+            new.unlink(missing_ok=True)
         with self.due:
             self.stuck.clear()
             self.due.notify_all()
@@ -268,12 +290,13 @@ class Learner:
                 try:
                     self.people.sweep(time.time())
                     waiting = [
-                        (str((runs_of(folder) or [{}])[-1].get("at") or ""), since, folder)
+                        (max(str((runs_of(folder) or [{}])[-1].get("at") or ""), self.last.get(folder.name, "")), since, folder)
                         for folder in self.people.folders() if folder.name not in self.at_it | self.stuck and (since := waits_since(folder))
                     ]
                     if waiting:
                         folder = min(waiting)[-1]
                         self.at_it.add(folder.name)
+                        self.last[folder.name] = f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
                         return folder
                 except OSError as error:
                     print(f"nobody learns now, {type(error).__name__}", flush=True)
@@ -313,8 +336,8 @@ class Learner:
             # A night that was killed could not remove its copy of their words.
             shutil.rmtree(folder / "work", ignore_errors=True)
             if not now.exists():
-                # They were forgotten meanwhile, and what trains makes the folder anew that it writes to.
-                self.people.forget(folder.name)
+                # They were forgotten meanwhile, and what trains makes the folder anew that it writes to. What they sent since is learned next.
+                self.people.forget(folder.name, but="sent.json")
                 return
             try:
                 if not (folder / "runs.jsonl").exists() or (folder / "runs.jsonl").stat().st_mtime_ns == before:
@@ -332,7 +355,7 @@ class Desk:
 
     def __init__(self, people, reader, learner):
         self.people, self.reader, self.learner = people, reader, learner
-        self.known, self.lock = OrderedDict(), threading.Lock()
+        self.known, self.asking, self.lock = OrderedDict(), set(), threading.Lock()
 
     def take(self, one):
         """The status and what is said, or None while another line is at it."""
@@ -371,6 +394,18 @@ class Desk:
         return 202, {**state_of(folder), "learning": True}
 
     def pick(self, person, sent):
+        """One after the other, as their Chief asks: all lines would else wait for the card with one person's questions, and nobody else be heard."""
+        with self.lock:
+            if person in self.asking:
+                return 503, {"error": "one at a time"}
+            self.asking.add(person)
+        try:
+            return self.picked(person, sent)
+        finally:
+            with self.lock:
+                self.asking.discard(person)
+
+    def picked(self, person, sent):
         folder = self.people.of(person)
         adapter = folder and adapter_of(folder)
         if not adapter:

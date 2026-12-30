@@ -21,6 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 import made_up
+import nightly
 import serve
 from score import RECALLED
 
@@ -238,6 +239,37 @@ class Asked(Serving):
             self.learned(person)
         self.assertEqual([who for who, *_ in self.nights], [MAX, LEE, KIM])
 
+    def on(self, count):
+        """Until so many nights have begun."""
+        for _ in range(1000):
+            if len(self.nights) >= count:
+                return
+            time.sleep(0.005)
+        self.fail("it never began")
+
+    def test_who_has_everything_forgotten_is_not_first_again(self):
+        """By that one account had the card for itself: it forgot and sent again, night after night."""
+        self.teach(LEE), self.learned(LEE)
+        self.may_end.clear()
+        self.teach(MAX), self.on(2)
+        self.ask(LEE, "forget")
+        (self.person(KIM) / "runs.jsonl").write_text(json.dumps({"at": "2026-12-29T03:00:00Z", "used": "trained"}) + "\n")
+        self.teach(LEE), self.teach(KIM)
+        self.may_end.set()
+        self.learned(LEE), self.learned(KIM)
+        self.assertEqual([who for who, *_ in self.nights], [LEE, MAX, KIM, LEE])
+
+    def test_what_comes_after_a_forgetting_is_learned_though_a_night_was_on(self):
+        """It went with what that night had made, and their Chief had been told that it learns."""
+        self.may_end.clear()
+        self.teach(LEE), self.on(1)
+        self.ask(LEE, "forget")
+        self.assertEqual(self.teach(LEE, calls(5))[0], 202)
+        self.may_end.set()
+        state = self.learned(LEE)
+        self.assertEqual((state["ready"], state["calls"], [count for *_, count in self.nights]), (True, 5, [3, 5]))
+        self.assertEqual(len((self.people / LEE / "runs.jsonl").read_text().splitlines()), 1)
+
     def test_a_folder_that_is_damaged_is_nobody_elses_trouble(self):
         """Half a line, as a cut in the power leaves it. The server did not start with it, and what they sent stayed."""
         for person in (KIM, LEE):
@@ -291,16 +323,43 @@ class Asked(Serving):
 
     def test_a_night_that_was_cut_off_is_begun_again_once(self):
         """Where it is that night that brings the server down, it did so without end."""
-        folder = self.person(KIM)
-        for is_there in (True, False):
-            (folder / "now.json").write_text(json.dumps({"zone": "Asia/Tokyo", "calls": calls(4)}))
+        folder, told = self.person(KIM), json.dumps({"zone": "Asia/Tokyo", "calls": calls(4)})
+        (folder / "now.json").write_text(told)
+        # However often it starts while they only wait.
+        for _ in range(3):
             self.desk.people.tidy()
-            self.assertEqual((folder / "now.json").exists(), is_there)
+            self.assertEqual(((folder / "now.json").exists(), (folder / "sent.json").read_text()), (False, told))
+        (folder / "sent.json").replace(folder / "now.json")
+        self.desk.people.tidy()
+        self.assertEqual([path.name for path in folder.glob("*.json")], [])
         state = self.state(KIM)
         self.assertEqual((state["ready"], state["learning"], state["failed"], "at" in state), (True, False, True, True))
         # And the next that they send is learned as ever, also over one start.
         self.teach(KIM)
         self.assertEqual((self.learned(KIM)["calls"], (folder / "cut").exists()), (3, False))
+
+    def test_what_they_sent_since_is_what_is_begun_again(self):
+        folder = self.person(KIM)
+        for name, count in (("now", 4), ("sent", 5)):
+            (folder / f"{name}.json").write_text(json.dumps({"zone": "Asia/Tokyo", "calls": calls(count)}))
+        self.desk.people.tidy()
+        self.assertEqual((len(json.loads((folder / "sent.json").read_text())["calls"]), (folder / "now.json").exists()), (5, False))
+
+    def test_a_folder_that_cannot_be_written_keeps_no_server_from_starting(self):
+        for person in (KIM, LEE):
+            folder = self.person(person)
+            (folder / "cut").touch(), (folder / "now.json").write_text("{}"), (folder / "sent.1a2b.new").write_text("the violet kettle")
+        full = lambda folder, run: (_ for _ in ()).throw(OSError("No space left")) if folder.name == KIM else nightly.add_run(folder, run)
+        with mock.patch.object(serve, "add_run", full), contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.desk.people.tidy()
+        self.assertEqual((self.left(), (self.people / LEE / "now.json").exists()), ([], False))
+        self.assertEqual(printed.getvalue(), f"{KIM}: not tidied, OSError\n")
+
+    def test_what_could_not_be_written_whole_is_not_left(self):
+        (self.person(KIM) / "sent.json").mkdir()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.teach(KIM, calls(3, words="the violet kettle"))[0], 503)
+        self.assertEqual(self.left(), [])
 
     def test_who_was_forgotten_does_not_come_back_with_the_night_that_was_on(self):
         """What it writes to is made anew by what trains (peft makes the folder it saves to)."""
@@ -321,7 +380,7 @@ class Asked(Serving):
     def test_who_is_gone_is_forgotten_though_nobody_sends_anything(self):
         seen = self.person(LEE) / "seen"
         seen.touch()
-        os.utime(seen, (time.time() - 61 * 24 * 3600,) * 2)
+        os.utime(seen, (time.time() - 31 * 24 * 3600,) * 2)
         with mock.patch.object(serve, "LOOK", 0.01):
             self.person(KIM), self.teach(KIM), self.learned(KIM)
             for _ in range(1000):
@@ -336,9 +395,26 @@ class Asked(Serving):
             if used == "recalled":
                 (folder / "adapter").unlink()
             (folder / "seen").touch()
-            os.utime(folder / "seen", (time.time() - days * 24 * 3600,) * 2)
+            # Since then nothing came of them but the question how it stands, which their Chief has every night.
+            os.utime(folder, (time.time() - days * 24 * 3600,) * 2)
+            self.state(person)
         self.desk.people.sweep(time.time())
         self.assertEqual(sorted(path.name for path in self.people.iterdir()), [KIM, MAX])
+
+    def test_a_night_that_begins_while_it_is_asked_is_one_that_goes_on(self):
+        """What it learns from has another name then, and was found under neither."""
+        folder, stat, asked = self.person(KIM), Path.stat, []
+        (folder / "sent.json").write_text("{}")
+
+        def begins(path, **how):
+            asked.append(path.name)
+            if len(asked) == 1:
+                os.replace(folder / "sent.json", folder / "now.json")
+                raise FileNotFoundError
+            return stat(path, **how)
+
+        with mock.patch.object(Path, "stat", begins):
+            self.assertIsNotNone(serve.waits_since(folder))
 
     def test_it_says_since_when_what_it_learns_from_is_here(self):
         """By that their Chief knows whether it is from before they had it forget everything."""
@@ -358,6 +434,11 @@ class Asked(Serving):
             self.assertEqual(self.teach(LEE)[0], 400)
         self.assertEqual((self.nights, list(self.people.iterdir())), ([], []))
 
+    def test_far_more_lines_than_anybody_has_are_refused_unread(self):
+        """Three calls and then five million times 1 are 14 KB packed: every line of the server read them for half a minute."""
+        with mock.patch.object(serve, "understood", side_effect=AssertionError("read")):
+            self.assertEqual(self.teach(KIM, calls(3) + [1] * serve.MOST_LINES)[0], 400)
+
     def test_what_is_no_question_is_refused(self):
         self.person(KIM)
         for asked in ([], [[]], [[{"role": "user"}]], "abc", None, [ASKED] * 27):
@@ -367,10 +448,28 @@ class Asked(Serving):
     def test_a_question_far_longer_than_any_of_chiefs_is_refused(self):
         """It held the card, and with it everybody else's question: 26 orders of 380,000 letters are 15 KB packed."""
         self.person(KIM)
-        for asked in ([{"role": "user", "content": "a" * (serve.MOST_LETTERS + 1)}], [{"role": "user", "content": "a"}] * 5):
-            self.assertEqual(self.pick(KIM, ASKED, asked)[0], 400)
+        long = [{"role": "user", "content": "a" * serve.IN_ONE}]
+        for asked in ([[{"role": "user", "content": "a" * (serve.IN_ONE + 1)}]], [[{"role": "user", "content": "a"}] * 5], [long] * (serve.IN_ALL // serve.IN_ONE + 1)):
+            self.assertEqual(self.pick(KIM, *asked)[0], 400)
         self.assertEqual(self.reads, [])
-        self.assertEqual(self.pick(KIM, [{"role": "user", "content": "a" * serve.MOST_LETTERS}])[0], 200)
+        self.assertEqual(self.pick(KIM, *[long] * (serve.IN_ALL // serve.IN_ONE))[0], 200)
+
+    def test_one_person_has_one_question_at_a_time(self):
+        """All four lines waited for the card with one person's, and nobody else was heard."""
+        self.person(KIM), self.person(LEE)
+        with ThreadPoolExecutor(3) as pool:
+            with self.desk.reader.card:
+                first, other = pool.submit(self.pick, KIM), pool.submit(self.pick, LEE)
+                for _ in range(1000):
+                    if self.desk.asking == {KIM, LEE}:
+                        break
+                    time.sleep(0.005)
+                self.assertEqual(self.pick(KIM), (503, {"error": "one at a time"}))
+            self.assertEqual((first.result()[0], other.result()[0]), (200, 200))
+        self.assertEqual(self.pick(KIM)[0], 200)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.pick(KIM, [{"role": "user", "content": "break"}])[0], 503)
+        self.assertEqual(self.pick(KIM)[0], 200)
 
     def test_what_waited_too_long_for_the_card_is_read_for_nobody(self):
         self.person(KIM)
@@ -418,9 +517,9 @@ class Asked(Serving):
             return read(adapter, asked)
 
         self.desk.reader.read = slowly
-        with ThreadPoolExecutor(8) as pool:
-            said = list(pool.map(lambda place: self.pick((KIM, LEE)[place % 2])[1]["letters"][0], range(16)))
-        self.assertEqual([one.index(max(one)) for one in said], [1, 0] * 8)
+        with ThreadPoolExecutor(2) as pool:
+            said = list(pool.map(lambda person: [self.pick(person)[1]["letters"][0] for _ in range(8)], (KIM, LEE)))
+        self.assertEqual([[one.index(max(one)) for one in theirs] for theirs in said], [[1] * 8, [0] * 8])
         self.assertEqual(max(most), 1)
 
     def test_there_is_room_for_so_many_people_and_as_the_disk_has_it(self):
@@ -458,16 +557,16 @@ class Asked(Serving):
             self.assertTrue(self.learned(KIM)["ready"])
         self.assertEqual([path.name for path in self.people.iterdir()], [KIM])
 
-    def test_who_was_not_heard_of_for_sixty_days_is_forgotten(self):
-        for person, days in ((KIM, 59), (LEE, 61)):
+    def test_who_was_not_heard_of_for_thirty_days_is_forgotten(self):
+        for person, days in ((KIM, 29), (LEE, 31)):
             seen = self.person(person) / "seen"
             seen.touch()
             os.utime(seen, (time.time() - days * 24 * 3600,) * 2)
-        os.utime(self.person(MAX), (time.time() - 61 * 24 * 3600,) * 2)
+        os.utime(self.person(MAX), (time.time() - 31 * 24 * 3600,) * 2)
         serve.People(self.people).sweep(time.time())
         self.assertEqual([path.name for path in self.people.iterdir()], [KIM])
         self.state(KIM)
-        serve.People(self.people).sweep(time.time() + 59 * 24 * 3600)
+        serve.People(self.people).sweep(time.time() + 29 * 24 * 3600)
         self.assertEqual([path.name for path in self.people.iterdir()], [KIM])
 
     def test_at_a_start_those_in_use_are_read_in_and_no_others(self):

@@ -12,15 +12,17 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 name=${1:-}
 [[ $name =~ ^[a-z0-9-]{1,32}$ ]] || { echo "service: what is this server called? ./service.sh gpu-2" >&2; exit 1; }
 [ -x home/venv/bin/python ] || { echo "service: setup.sh comes first" >&2; exit 1; }
-# It runs as root and has everybody's calls: whoever could change a file or a folder of it would be root, and read them.
+# It runs as root and has everybody's calls: whoever could change a file or a folder of it would be root, and read them. So nobody else comes into this folder,
+# all in it is root's, and nobody else could put another in its place.
 theirs=$(find "$PWD" ! -user root -print -quit) at=$PWD
 while [ -z "$theirs" ] && [ "$at" != / ]; do
-  [ "$(stat -c %u "$at")" = 0 ] || theirs=$at
   at=$(dirname "$at")
+  [ -z "$(find "$at" -maxdepth 0 \( ! -user root -o -perm /022 \))" ] || theirs=$at
 done
 [ -z "$theirs" ] || { echo "service: $theirs is not root's. Put all of this where only root writes, and run setup.sh as root" >&2; exit 1; }
 
 umask 077
+chmod 700 .
 mkdir -p "servers/$name"
 [ -s "servers/$name/decide.key" ] || openssl ecparam -name prime256v1 -genkey -noout -out "servers/$name/decide.key"
 
