@@ -190,6 +190,18 @@ describe.each(APPS)('%s', (_name, make) => {
     await until(() => expect(told()).toEqual(['person: Paint the shed', 'agent: The shed is painted.']))
   })
 
+  it.skipIf(!process.getuid)('asks nothing of a store of another user, and says so once', { timeout: WAITS }, async () => {
+    const app = made(make), [one] = app.sessions
+    app.person(one, 'Paint the shed')
+    vi.spyOn(process, 'getuid').mockReturnValue(process.getuid!() + 1)
+    const stores = start(), before = queries()
+    stores.follow(talk(app))
+    await stores.caughtUp('one')
+    app.says(one, 'The shed is painted.')
+    await stores.caughtUp('one')
+    expect([news, queries(), logs]).toEqual([[], before, [`${app.engine} store is another user's · it is not read`]])
+  })
+
   it('asks a locked store again after 1 s, then 2, then 4, and says so once', { timeout: WAITS }, async () => {
     const app = made(make), [one] = app.sessions
     app.person(one, 'Paint the shed')

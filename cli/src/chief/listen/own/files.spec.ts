@@ -839,6 +839,25 @@ describe('a file nobody tells of', () => {
     await until(() => { look(); expect(words()).toEqual(['one']) })
   })
 
+  it.skipIf(!process.getuid)('of another user is not told, also where one took the place of the person\'s own, and that is said once', async () => {
+    writeFileSync(path, line('one'))
+    await follow()
+    expect(words()).toEqual(['one'])
+    // To this process every file here is another's now.
+    const user = vi.spyOn(process, 'getuid').mockReturnValue(process.getuid!() + 1)
+    const other = `${path}.other`
+    writeFileSync(other, line('of another'))
+    await files.follow({ key: 'other', engine: 'claude', path: other })
+    expect(words()).toEqual(['one'])
+    rmSync(path)
+    writeFileSync(path, line('two'))
+    for (let i = 0; i < 3; i++) { look(); await files.readNow(KEY) }
+    expect(words()).toEqual(['one'])
+    expect(logged.filter((one) => one.includes('another user'))).toEqual(['[chief] listen: a conversation of claude is another user\'s · it is not read'])
+    user.mockRestore()
+    await until(() => { look(); expect(words()).toEqual(expect.arrayContaining(['one', 'two', 'of another'])) })
+  })
+
   it('is not told once it was left', async () => {
     writeFileSync(path, line('one'))
     await follow()
