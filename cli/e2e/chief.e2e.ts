@@ -264,13 +264,14 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     await asks(shop, 'The sale can start. Today or Monday?', { ...BETA, question: 'When does the sale start?', options: ['Today', 'Monday'], spoken: 'The sale can start. Today or Monday?' }, 3)
     let since = world.pro.heard.length
     world.pro.tap(2)
-    expect((await world.pro.says(since)).text).toBe('The sale can start. Today or Monday?')
+    // A row they pick is said by its name in the list.
+    expect((await world.pro.says(since)).text).toBe('Sale: Today or Monday?')
     world.tell('Monday')
     expect(await world.given(shop, 'Monday')).toMatch(/^Monday/)
     await world.pro.light(2)
     since = world.pro.heard.length
     world.pro.tap(0)
-    expect((await world.pro.says(since)).text).toBe('The banner is drawn. Red or green?')
+    expect((await world.pro.says(since)).text).toBe('Banner: Red or green?')
     // The next one, without an answer to this.
     since = world.pro.heard.length
     world.tell('Next.')
