@@ -260,6 +260,8 @@ export class ChiefRelay {
   private weigh(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, is = this.lasts(/(?:It is told|The agent is told to do this): "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? '')
     if (is === undefined) { res.writeHead(404).end('{}'); return }
+    // Whether what a word names as grave is only a draft: never here.
+    if (/^small: /mu.test(messages[0]!.content)) return this.word(['small', 'grave'], 0.01, res)
     // Whether something protects less after it, the question beside that one: of nothing in these stories.
     if (/^loosens: /mu.test(messages[0]!.content)) return this.words({ plain: 0.98, loosens: 0.01, blind: 0.01 }, res)
     this.word(['never', 'undo'], is ? 0.98 : 0.02, res)
