@@ -222,6 +222,33 @@ describe('in Auto', () => {
   })
 })
 
+describe('LIVE, where they talk with an agent themselves', () => {
+  it('the line has it, in a voice of its own, and Chief begins nothing meanwhile', async () => {
+    brain.line({ pro: true, quiet: false }); brain.line({ locked: false }); brain.line({ screen: 'live' })
+    brain.line({ touch: 'talk', to: site.id })
+    brain.line({ heard: { id: 'n1', text: 'Is the page ready?', to: site.id } })
+    await pass(10)
+    expect(devices.sends).toEqual([{ agentId: site.id, text: 'Is the page ready?' }])
+    reader.write(site, 'person', 'Is the page ready?')
+    reader.write(site, 'agent', 'It is ready.')
+    await pass(10)
+    expect(devices.clips).toEqual([expect.objectContaining({ text: 'It is ready.', to: site.id, voice: expect.any(String) })])
+    brain.line({ said: { id: devices.clips[0]!.id, ok: true } }); brain.line({ over: 'silence' })
+    // Something waits for them: it is on DECISIONS, and Chief says no word of it here.
+    const shop = reader.add('Shop')
+    await there((book) => { book.write('decisions', { id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'design', agent: shop.id, machine: 'm1', message: 7, saw: sawOf(reader.write(shop, 'agent', 'Blue or red?')), question: 'Blue or red?', options: ['Blue', 'Red'], facts: [], spoken: 'Blue, or red?', pick: 0, why: 'x', by: 'm' }) })
+    await pass(5 * 60_000)
+    expect([devices.lights.at(-1), devices.clips.length]).toEqual([1, 1])
+  })
+  it('and what they said and heard there is none of the talk with Chief', async () => {
+    brain.line({ screen: 'live' }); brain.line({ touch: 'talk', to: site.id }); brain.line({ heard: { id: 'n1', text: 'Is the page ready?', to: site.id } })
+    await pass(10)
+    brain.line({ over: 'tap' }); brain.line({ screen: 'light' }); brain.line({ touch: 'talk' }); brain.line({ heard: { id: 'v1', text: 'Say that again?' } })
+    await pass(3_000)
+    expect(devices.clips.map((clip) => clip.text).join(' ')).not.toMatch(/page ready/)
+  })
+})
+
 describe('what this one writes', () => {
   it('is told of once for what comes together, with how far it has thought', async () => {
     brain.line({ thinks: true })

@@ -1,0 +1,80 @@
+/**
+ * What an agent says on its line of LIVE (devices/harness-pro/docs/live-talk.md): a message of its in one to three short sentences for the ear. A short and plain
+ * one is said as it stands. Of any other the talk's model writes a version, as the message comes, so that a press is answered at once.
+ */
+import type { ChiefAgent } from '../../types.js'
+import { unsayable } from '../check.js'
+import { tongueOf, type Tongue } from '../heard.js'
+import { prompt } from '../prompts.js'
+import { reason, type LookAccess } from '../reason.js'
+import { bareOption, sayable, sentences } from '../speech.js'
+
+/** Its standing prompt, `prompts/line-says.md`. */
+export const LINE_PROMPT = 'line-says'
+/** One that is said word for word has no more letters. */
+const SHORT = 200
+/** A clip of fourteen seconds. */
+const MOST = 260
+/** Of a long message its beginning and its end are read: there it says what came of it, and what it wants. */
+const BEGINS = 1_500, ENDS = 2_500
+const SAYS_MS = 8_000, TOKENS = 200
+
+const LIST = /^\s*(?:[-*•]|\d+[.)])\s/mu, HEADING = /^\s*#/mu
+/** It can be heard as it stands. */
+export const isPlain = (text: string): boolean => text.length <= SHORT && !LIST.test(text) && !HEADING.test(text) && !/\n\s*\n/.test(text.trim()) && unsayable(text) === undefined
+
+/** What it is about to do, and nothing yet: "Let me look at the tests first." */
+const ANNOUNCES = /^(?:(?:ok(?:ay)?|sure|got it|right|on it|alright|will do|understood|great|good|thanks)[,.! ]+)*(?:(?:let me|let['’]s|i['’]ll|i will|i['’]m going to|i am going to|now i|first,? i|next,? i|i need to|i['’]m (?:checking|looking|reading|starting|running)|checking|looking|reading|starting|running|để (?:em|tôi|mình)|(?:em|tôi|mình) (?:sẽ|đang))(?= |$)[^.!?]*[.!…:]?\s*){1,2}$/iu
+const ONLY_OKAY = /^(?:ok(?:ay)?|sure|got it|right|on it|alright|will do|understood|great|good|thanks|được|vâng|dạ|ok em)[.! ]*$/iu
+/** It tells them nothing yet: they are not kept with it. */
+export const saysNothingYet = (text: string): boolean => { const said = text.trim(); return said === '' || (said.length <= 220 && (ANNOUNCES.test(said) || ONLY_OKAY.test(said))) }
+
+/** What can be said of [text] by code: how it begins, and what it asks at its end. */
+function byCode(text: string): string {
+  const all = sentences(sayable(text.replace(/```[^]*?(?:```|$)/g, ' ').replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, ''), 4_000)).filter((one) => /\p{L}/u.test(one) && unsayable(one) === undefined)
+  const [first = ''] = all, last = all.at(-1) ?? '', said = last !== first && last.endsWith('?') ? `${first} ${last}` : [first, all[1]].filter(Boolean).join(' ')
+  return sayable(said.length <= MOST ? said : first, MOST)
+}
+
+/** [text] of an agent, to be heard in [tongue]. [asked]: what they had said to it. '' where it tells nothing yet. */
+export async function saysOf({ text, asked, tongue }: { text: string; asked?: string; tongue: Tongue }, access: LookAccess, signal: AbortSignal): Promise<string> {
+  if (saysNothingYet(text)) return ''
+  if (isPlain(text) && tongueOf(text, tongue) === tongue) return sayable(text, MOST)
+  const whole = text.trim(), some = whole.length > BEGINS + ENDS ? `${whole.slice(0, BEGINS)}\n…\n${whole.slice(-ENDS)}` : whole
+  const written = await reason({
+    system: prompt(LINE_PROMPT), text: `${asked ? `They said to it: "${asked.slice(0, 600)}"\n\n` : ''}It wrote:\n${some}\n\nSpeak ${tongue === 'vi' ? 'Vietnamese' : 'English'}.`,
+    access, thinking: 0, maxTokens: TOKENS, timeoutMs: SAYS_MS, signal, theirs: true,
+  }).then((found) => found.text.trim(), () => undefined)
+  if (written === '-' || written === '–') return ''
+  const said = sayable((written ?? '').replace(/^["“]|["”]$/g, '').replace(/\[[a-z]+\]\s*/gi, ''), MOST)
+  // A path in it all the same, or nothing at all: how the message begins, and what it asks.
+  return said && unsayable(said) === undefined ? said : byCode(text)
+}
+
+/** What it says of itself, by code. */
+export const OWN: Record<'working' | 'offline' | 'resting' | 'keyboard' | 'screen' | 'prompt' | 'full' | 'unknown' | 'nothing', Record<Tongue, string>> = {
+  working: { en: "I'm still at it.", vi: 'Vẫn đang làm.' },
+  offline: { en: "That did not reach me. I'm offline.", vi: 'Lời đó chưa tới. Đang tắt rồi.' },
+  resting: { en: "I'm offline right now.", vi: 'Đang tắt rồi.' },
+  keyboard: { en: 'I need your permission first. That waits at the computer.', vi: 'Cần cho phép trước đã, ngay trên máy.' },
+  screen: { en: 'That did not reach me. Something is open on my screen.', vi: 'Lời đó chưa tới. Trên màn hình đang mở gì đó.' },
+  prompt: { en: 'That did not reach me. Words already wait in my prompt.', vi: 'Lời đó chưa tới. Ô nhập đang có chữ sẵn.' },
+  full: { en: 'That did not reach me. Say it once more?', vi: 'Lời đó chưa tới. Nói lại giúp nhé?' },
+  unknown: { en: 'I cannot tell whether that reached me. Look before you say it again.', vi: 'Không rõ lời đó tới chưa. Xem lại trước khi nói nữa nhé.' },
+  nothing: { en: "I'm here. Nothing new.", vi: 'Vẫn ở đây. Chưa có gì mới.' },
+}
+/** Why its words did not arrive (cable/chiefSend.ts `REASONS`), as it says it itself. */
+export function whyNot({ reason = '', unknown }: { reason?: string; unknown?: true }, tongue: Tongue): string {
+  if (unknown) return OWN.unknown[tongue]
+  if (/permission/i.test(reason)) return OWN.keyboard[tongue]
+  if (/on its screen/i.test(reason)) return OWN.screen[tongue]
+  if (/in its prompt/i.test(reason)) return OWN.prompt[tongue]
+  return (/not (?:there|running)|offline|reach/i.test(reason) ? OWN.offline : OWN.full)[tongue]
+}
+/** What an agent asks on its screen, and the ways to answer it in a few words. */
+export function screenSaid({ question }: Pick<ChiefAgent, 'question'>, tongue: Tongue): string {
+  if (!question) return ''
+  const ways = question.options.map(bareOption).filter((one) => one.length <= 40 && unsayable(one) === undefined), asks = sayable(question.text, 160)
+  const isTold = ways.length < 2 || ways.length > 4 || ways.every((one) => asks.toLowerCase().includes(one.toLowerCase()))
+  return sayable([asks, isTold ? '' : `${ways.slice(0, -1).join(', ')}, ${tongue === 'vi' ? 'hay' : 'or'} ${ways.at(-1)}?`].filter(Boolean).join(' '), MOST)
+}
