@@ -1,4 +1,4 @@
-// Live under a finger, through pod_glue.c alone: the grid, the line of apps, a key that goes in, a closer look, and what
+// Live under a finger, through pod_glue.c alone: the grid, the line of apps, a key that goes in, and what
 // holds still meanwhile. And the roster at its cap, as the glue feeds it. No app, no cable and no clock but `now`: the talk
 // with Chief, DECISIONS and everything that is sent are test_pro_sim.sh's.
 #include <stdio.h>
@@ -30,7 +30,7 @@ static pod_out_t asked(void)   // what was asked of the app; what is said to Chi
 }
 static pod_out_t touch(bool down, int x, int y) { bool changed; now += 16; pod_ui_touch(&U, down, x, y, now, &changed); return asked(); }
 static pod_out_t tap(int x, int y) { (void)touch(true, x, y); const pod_out_t o = touch(false, x, y); render(); return o; }
-static pod_out_t hold(int x, int y) { (void)touch(true, x, y); now += 600; const pod_out_t o = touch(false, x, y); render(); return o; }
+static pod_out_t hold(int x, int y) { (void)touch(true, x, y); now += 3000; const pod_out_t o = touch(false, x, y); render(); return o; }
 static pod_out_t drag(int x0, int y0, int x1, int y1)   // the finger rests before it leaves, and what it moved comes to rest too
 {
     (void)touch(true, x0, y0);
@@ -327,7 +327,7 @@ static void nothing_ever_jumps(void)
             C->recording = false;            // whatever a press began is another test's
             C->direct[0] = 0;
             const bool other = U.nav.app[0];   // a tap chose an app: another grid
-            U.nav.agent[0] = U.nav.app[0] = 0;
+            U.nav.app[0] = 0;
             if (!on("live")) U.nav.screen = POD_LIVE;
             render();
             const int is = U.nav.live_y + U.nav.away, names = U.nav.apps_x + U.nav.apps_away;   // not by a name: a key that is down has it 11 px lower
@@ -505,9 +505,11 @@ static void a_key_goes_down_under_the_finger(void)
         }
         if (way == HELD) {
             now += 600;
-            CHECK(moves(false, x, y) && on("agent"));
-            (void)drag(200, 360, 500, 360);
-            CHECK(on("live") && depth("a04") == POD_KEY_UP);
+            CHECK(moves(false, x, y) && on("live") && C->recording);   // as any press, and it was down long enough: it is on its way up at once
+            CHECK(depth("a04") == POD_KEY_HALF);
+            now += 60;
+            render();
+            CHECK(depth("a04") == POD_KEY_UP);
         }
         if (!rises) continue;
         CHECK(depth("a04") == POD_KEY_DOWN && pod_ui_wake_ms(&U, now) <= 33);
@@ -584,25 +586,15 @@ static void tiles_hold_still_under_a_finger(void)
     CHECK(!strcmp(first_tile(), "a03"));
 }
 
-// Held, a tile opens a closer look; there a tap talks, a stroke up from the bottom or a swipe leaves, a hold does nothing.
-static void a_closer_look_and_out(void)
+// A press of any length is a press: held for three seconds it begins the note, and held again it sends it. Nothing else opens.
+static void a_long_press_is_a_press(void)
 {
     live(6, 1);
-    for (int way = 0; way < 2; way++) {
-        const pod_hit_t *h = hit(POD_A_FOLLOW, "a02");
-        CHECK(h && hold(h->x + 40, h->y + 40).fx == POD_FX_AGENT_OPEN && on("agent") && !C->recording);
-        CHECK(hold(360, 360).fx == POD_FX_NONE && on("agent") && !C->recording);
-        CHECK(drag(360, 500, 360, 380).fx == POD_FX_NONE && on("agent"));   // not from the bottom
-        if (way) (void)drag(200, 360, 500, 360);
-        else (void)drag(360, 700, 360, 560);
-        CHECK(on("live") && !C->recording);
-    }
     const pod_hit_t *h = hit(POD_A_FOLLOW, "a02");
-    (void)hold(h->x + 40, h->y + 40);
-    CHECK(tap(360, 360).fx == POD_FX_VOICE_BEGIN && !strcmp(C->direct, "a02"));
-    CHECK(drag(360, 700, 360, 560).fx == POD_FX_VOICE_ABORT && !C->recording && on("agent"));   // the note goes first
-    (void)drag(360, 700, 360, 560);
-    CHECK(on("live"));
+    CHECK(h);
+    const int x = h->x + 40, y = h->y + 40;
+    CHECK(hold(x, y).fx == POD_FX_VOICE_BEGIN && on("live") && C->recording && !strcmp(C->direct, "a02"));
+    CHECK(hold(x, y).fx == POD_FX_VOICE_END && on("live") && C->sending);
 }
 
 // On the grid a stroke up on the open note's tile discards it, never sends it; a tap beside it does nothing.
@@ -617,12 +609,12 @@ static void a_note_and_its_stroke(void)
     CHECK(drag(360, 600, 360, 480).fx == POD_FX_NONE && C->sending);     // it is on its way
 }
 
-// A tile is always its agent's, also when the agent waits for the person: a tap is a note to it, a hold a closer look.
+// A tile is always its agent's, also when the agent waits for the person: a press is a note to it.
 static void a_waiting_tile(void)
 {
     ht_need_t need = {.kind = HT_NEED_CARD, .act = HT_NEED_VOICE};
     snprintf(need.id, sizeof need.id, "n1"); snprintf(need.agent, sizeof need.agent, "a03"); snprintf(need.text, sizeof need.text, "Ship it?");
-    for (int way = 0; way < 4; way++) {   // tapped or held, with Chief and without
+    for (int way = 0; way < 4; way++) {   // pressed for a moment or for long, with Chief and without
         live(6, 1);
         C->ready = way & 1;
         pod_ui_needs_on(&U, true);
@@ -632,8 +624,8 @@ static void a_waiting_tile(void)
         CHECK(!strcmp(first_tile(), "a03"));
         const pod_hit_t *h = hit(POD_A_FOLLOW, "a03");
         const pod_out_t o = way & 2 ? hold(h->x + 40, h->y + 40) : tap(h->x + 40, h->y + 40);
-        CHECK(!strcmp(o.agent, "a03") && o.fx == (way & 2 ? POD_FX_AGENT_OPEN : POD_FX_VOICE_BEGIN));
-        CHECK(on(way & 2 ? "agent" : "live") && !C->talk && !C->thinking);
+        CHECK(!strcmp(o.agent, "a03") && o.fx == POD_FX_VOICE_BEGIN);
+        CHECK(on("live") && !C->talk && !C->thinking);
     }
 }
 
@@ -660,8 +652,8 @@ static void a_tap_is_for_the_tile_they_saw(void)
     CHECK(tap(x, y).fx == POD_FX_NONE && !C->recording);
 }
 
-// An open note is always where the person sees it. Its agent leaves, or its computer goes: it ends. Only its tile goes, as the
-// agent is in another app now: it goes on in the closer look.
+// An open note is always where the person sees it. Its agent leaves, or its computer goes: it ends. The
+// agent is in another app now than the one they chose: it goes on among all of them.
 static void a_note_stays_in_sight(void)
 {
     static const pod_roster_row_t rows[] = {{"a01", "a01", "codex", "mac", "k1", 0}, {"a05", "a05", "codex", "mac", NULL, 0}};
@@ -673,23 +665,16 @@ static void a_note_stays_in_sight(void)
         if (way == 1) { ((pod_agent_t *)pod_model_find(&U.model, "a05"))->state = POD_OFFLINE; pod_ui_question_close(&U, "a01"); }
         if (way == 2) pod_ui_roster(&U, rows, 2);   // k1 has a01 alone
         const pod_out_t o = asked();
-        if (way == 2) CHECK(o.fx == POD_FX_NONE && C->recording && on("agent") && !strcmp(U.nav.agent, "a05"));
-        else CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a05") && !C->recording);
+        if (way == 2) CHECK(o.fx == POD_FX_NONE && C->recording && on("live") && !U.nav.app[0] && (render(), hit(POD_A_FOLLOW, "a05")));
+        else CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a05") && !C->recording && !U.notice_on);   // its key says it, and no words
     }
 }
 
-// The page or its agent goes from under the finger: the rest of the contact is for nobody.
+// The key or the link goes from under the finger: the rest of the contact is for nobody.
 static void a_contact_is_its_pages(void)
 {
     live(6, 1);
-    const pod_hit_t *h = hit(POD_A_FOLLOW, "a05");
-    (void)hold(h->x + 40, h->y + 40);
-    CHECK(on("agent"));
-    (void)touch(true, 360, 360);
-    feed(5, 1);   // a05 is gone, and its closer look with it
-    CHECK(on("live") && touch(false, 360, 360).fx == POD_FX_NONE && !C->recording);
-    render();
-    h = hit(POD_A_FOLLOW, "a04");
+    const pod_hit_t *h = hit(POD_A_FOLLOW, "a04");
     (void)touch(true, h->x + 40, h->y + 40);
     feed(4, 1);
     CHECK(touch(false, h->x + 40, h->y + 40).fx == POD_FX_NONE && !C->recording);
@@ -842,7 +827,7 @@ int main(void)
     the_apps_slide();
     a_key_goes_down_under_the_finger();
     tiles_hold_still_under_a_finger();
-    a_closer_look_and_out();
+    a_long_press_is_a_press();
     a_note_and_its_stroke();
     a_waiting_tile();
     a_tap_is_for_the_tile_they_saw();

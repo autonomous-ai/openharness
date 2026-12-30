@@ -12,15 +12,13 @@ typedef enum { POD_DECISIONS, POD_LIGHT, POD_LIVE } pod_screen_t;
 typedef struct {
     pod_screen_t screen;
     // Live
-    char agent[ID_MAX];           // a closer look at this agent, "" the grid
     char app[CABLE_APP_ID_MAX];   // the app whose agents the grid shows, "" everyone
     int live_y, app_y;            // how far everyone's grid is scrolled, and that of the app
     int apps_x;                   // and the line of the apps over it
     int away, apps_away;          // how far from there the grid and that line are drawn: they glide to their place, or are pulled past their end
 } pod_nav_t;
 
-// After every change of the model: what is gone is left. A closer look at an agent that went is the grid again, and an app
-// that is no longer in the line is everyone.
+// After every change of the model: an app that is no longer in the line is everyone.
 void pod_nav_sync(pod_nav_t *, const pod_model_t *);
 
 // The line over the grid, after All: the apps that have agents, as rows of the model's, our own first. With one alone there is

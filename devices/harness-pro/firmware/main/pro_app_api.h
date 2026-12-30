@@ -132,10 +132,10 @@ void pro_app_needs_text(const char *id, const char *text);
 void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message);
 
 // ---- Chief (chief.md, "On the cable") ----
-// chief.ready: Chief is there, and the light is lit. True when the Pro was set quiet, which the computer is told again. lines: a tile of Live is
+// chief.ready: Chief is there, and the light is lit. lines: a tile of Live is
 // a line to its agent (live-talk.md), else it takes a note.
 // overs: the computer says of each recording to Chief when it is over, and the Pro waits longer before it does so itself.
-bool pro_app_chief_ready(bool lines, bool overs);
+void pro_app_chief_ready(bool lines, bool overs);
 // chief.gone: Chief ended while the session goes on. The light is dim and still until the next chief.ready.
 void pro_app_chief_gone(void);
 // chief.keys: Live's order, at most POD_FAMILIAR_MAX ids.

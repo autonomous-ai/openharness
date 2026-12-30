@@ -57,7 +57,7 @@ sim.rx(t, FIXTURE[RING_AT:])
 t+=100
 sim.cmd({"at":t})
 screen=sim.screen()
-check(sim.drawn==screen and screen["page"]=="live" and not screen["look"],"app opens in Live")
+check(sim.drawn==screen and screen["page"]=="live","app opens in Live")
 # 4. screen: the apps with their rings, named hits, the drawn text.
 claude = next((app for app in screen["apps"] if app["id"] == "claude"), {})
 check(claude.get("count") == 2, f"apps gives Claude's count: {claude}")
@@ -204,10 +204,8 @@ def press(t, x=360, y=330):
     sim.cmd({"at": t + 90, "touch": [[1, x, y, t], [0, x, y, t + 90]]})
 
 
-def hold_light(t, then=lambda t: None):   # for 1.2 s, a little unsteady, then lifted. [then]: what happens under the finger
-    sim.cmd({"at": t + 1200, "touch": [[1, 360, 354, t], [1, 364, 355, t + 600], [1, 362, 353, t + 1200]]})
-    then(t + 1220)
-    sim.cmd({"at": t + 1500, "touch": [[1, 360, 351, t + 1400], [0, 360, 351, t + 1500]]})
+def long_press(t, x=360, y=352):   # a second and a half, a little unsteady
+    sim.cmd({"at": t + 1500, "touch": [[1, x, y, t], [1, x + 4, y + 1, t + 600], [1, x + 2, y - 1, t + 1200], [0, x, y - 3, t + 1500]]})
 
 
 def stroke_up(t, start=470):
@@ -316,11 +314,6 @@ def rows_of(n, first=0):   # n decisions, as Chief lists them
 
 
 def listing(rows, total=None, at=0, **more): return dict(t="chief.list", total=len(rows) if total is None else total, at=at, items=rows, **more)
-
-
-def sentence(t, ident, ms=900):   # what the computer says to a hold: at once, and its first bytes again while the speaker lets go of a clip that was cut
-    sim.rx(t, [dict(t="chief.say", id=ident, answer=False, ends=True)])
-    return add(t + 100 * (pcm(t, ident, 0, 4096) == 0), ident, 0, ms)
 
 
 def heard(t):   # the computer has the words: the voice note is over
@@ -541,51 +534,20 @@ wait(63200, 64000)
 check(not mic() and overs()[-1] == "silence", "and no longer")
 ends("speaking first")
 
-# Quiet: Chief never speaks first. The light held for 1.2 s sets it, and ends it. A talk is over by that either way, and the computer knows by
-# the hold alone; it says at once what that has done, one sentence, and nobody listens after it.
-def holds(): return [(m["op"], m.get("by")) for m in sent("chief.control") if m["op"] in ("quiet", "voice")]
-boot("quiet")
-check(say(1000, 40, ms=2500), "Chief speaks")
-hold_light(1200, lambda t: check(holds() == [("quiet", "hold")] and not talk() and sentence(t, 41), f"a hold sets it quiet, and its sentence is taken: {holds()}"))
-sim.cmd({"at": 2750})
-check(played() == [(40, False)] and light() == "speaks" and not mic(), f"he stops, and says what it means: {played()} {light()}")
-sim.cmd({"at": 4000})
-check(played()[1:] == [(41, True)] and light() == "rests" and not talk() and not mic() and overs() == ["end"], f"which is all: {played()} {overs()}")
-sim.cmd({"at": 4600})
-check(colour() == "silver", "silver")
-check(not say(4700, 42, ends=True) and not say(4800, 43), "one sentence, and he begins nothing")
-sim.rx(5000, READY)
-check(holds()[1:] == [("quiet", None)], "a new session is told, and not that they held it")
-check(not say(5100, 44, ends=True), "so nothing is said to it")
-press(5500)
-check(mic() and ops()[-1] == "talk", "they can still talk")
-sound(5700, 6200, 4000)
-sound(6200, 7300, 0)
-heard(7400)
-check(say(7500, 45, answer=True), "and are answered")
-sim.cmd({"at": 8100})
-check(mic(), "in a talk like any other")
-hold_light(8300, lambda t: check(holds()[2:] == [("voice", "hold")] and not talk() and not mic() and sentence(t, 46), "a hold ends the quiet, and that talk"))
-sim.cmd({"at": 11000})
-check(played()[-1] == (46, True) and not mic() and not talk() and colour() == "blue", "with a sentence of its own")
-check(say(11200, 47, ms=400), "and he may begin again")
-sim.cmd({"at": 12500})
-check(mic(), "a talk")
-sound(12600, 13000, 4000)
-hold_light(13000, lambda t: check(holds()[-1] == ("quiet", "hold") and not talk() and not mic() and sentence(t, 48, ms=3000), "in the middle of their words too"))
-hold_light(14800, lambda t: check(holds()[-1] == ("voice", "hold") and sentence(t, 49), "held again while he says it"))
-sim.cmd({"at": 18000})
-check(played()[-2:] == [(48, False), (49, True)] and light() == "rests" and not mic(), f"that one stops, and the other is heard: {played()}")
-check(overs() == ["end"] * 3, f"and no talk was over by anything else: {overs()}")
-hold_light(19000)
-wait(20500, 30300)
-check(not sentence(30300, 50), "later than ten seconds nobody waits for it")
-ends("quiet")
-# A press that is no hold is a tap, however slow.
-boot("a slow tap")
-sim.cmd({"at": 2100, "touch": [[1, 360, 340, 1000], [1, 361, 341, 1600], [0, 361, 341, 2100]]})
-check(mic() and talk() and not holds(), f"for 1.1 s: they talk: {ops()}")
-ends("a slow tap")
+# A press on the light is a press, however long: it begins a talk, stops him, and ends the talk. Nothing on the light sets Chief quiet: that is said to him.
+boot("a long press")
+long_press(1000)
+check(mic() and talk() and ops()[-1] == "talk", f"it begins a talk: {ops()}")
+long_press(3500)
+check(not mic() and not talk() and light() == "rests" and overs() == ["tap"], f"the next one ends it: {overs()}")
+check(say(6000, 40, ms=6000), "Chief speaks")
+long_press(7000)
+sim.cmd({"at": 8750})
+check(played() == [(40, False)] and mic() and ops()[-1] == "stop", f"and one stops him, and the microphone is theirs: {played()} {ops()}")
+check(not {"quiet", "voice"} & set(ops()) and colour() == "blue", f"none sets him quiet: {ops()}")
+sim.rx(9000, READY)
+check(not {"quiet", "voice"} & set(ops()), "nor is a new session told of any quiet")
+ends("a long press")
 
 # Nothing said to what he heard: 20 s anew for words that were for him, else what is left of them.
 boot("nothing")
@@ -1136,9 +1098,11 @@ check(played()[-1] == (93, False), "and told so")
 press(54500)
 sim.rx(55000, [dict(t="chief.say", id=94, answer=False, ends=False)])
 check(add(55010, 94, 0, 300, last=False) and add(55100, 94, 9600, 1000, last=False), "a long one")
-hold_light(55200)
-check(ops()[-1] == "quiet" and light() == "rests" and pcm(56800, 94, 41600, 640) == -1, "a hold in the middle of it: quiet, and the rest is refused")
-hold_light(57000)
+press(55400)
+sim.cmd({"at": 55700})
+check(ops()[-1] == "stop" and mic() and pcm(55710, 94, 41600, 640) == -1, "a press in the middle of it: he stops, and the rest is refused")
+press(57000)
+check(light() == "rests" and not talk(), "and the next one ends the talk")
 sim.rx(58600, [dict(t="chief.say", id=95, answer=False, ends=False)])
 check(add(58610, 95, 0, 100, last=False), "a tenth of a second, and then nothing")
 wait(58700, 83000)
@@ -1375,23 +1339,6 @@ for where in ("decisions", "live"):
     wait(6100, 7600)
     check(page() == "chief", "and where they stay, as they went there")
     ends("away and back")
-
-# A closer look waits behind the light for its end. Who goes to Live by themselves meanwhile finds the grid.
-for how in ("by itself", "by a swipe"):
-    boot("closer look " + how, dict(t="agents.begin"), *RING, dict(t="agents.end", total=len(RING), tab="desk-1"))
-    slide(1000, True)
-    tile = sim.hit("follow")
-    x, y = tile["x"] + 60, tile["y"] + 60
-    sim.cmd({"at": 2000, "touch": [[1, x, y, 1300], [0, x, y, 2000]]})
-    check(page() == "agent", "a closer look")
-    check(say(2600, 210, ms=600) and page() == "chief", "Chief begins, on the light")
-    sim.cmd({"at": 3700})
-    if how == "by a swipe":
-        slide(3800, True)
-    sim.rx(4200, [dict(t="chief.over")])
-    sim.cmd({"at": 5200})
-    check(page() == ("agent" if how == "by itself" else "live"), f"{how}: {page()}")
-    ends("a closer look " + how)
 
 # A finger on its way to a tile as the light comes, or to the light as it goes, is for nobody.
 begins("live")
@@ -1678,7 +1625,6 @@ def nobody(t): sim.rx(t, [FIXTURE[0], dict(t="chief.gone")])
 def comes(t): sim.rx(t, [FIXTURE[0], *READY])
 def words(t): sound(t, t + 900, 4000)
 def pause(t): sound(t, t + 1200, 0)
-def quietly(): hold_light(900); return 3000
 def dim():
     global sim
     sim = Sim("twice")
@@ -1692,7 +1638,6 @@ def tapped_once(*after):   # a talk they began, and what followed; when the next
     return t
 LIGHTS = {   # each: how it comes to it, and what happens so long after the first tap
     "at rest": (lambda: 1000, {}),
-    "quiet": (quietly, {}),
     "listens": (tapped_once, {}),
     "listens to their words": (lambda: tapped_once(words) - 290, {}),
     "thinks, just after a pause": (lambda: tapped_once(words, pause) - 100, {}),
@@ -1730,13 +1675,13 @@ for name in LIGHTS:
     for gaps in ((80,), (200,), (390,), (410,), (550,), (690,), (150, 150)):
         more = came_of(name, *gaps)
         check(more == one, f"tapped again after {gaps} ms, {name}: {more}, and not as of one tap: {one}")
-# Later it is one, and so is a hold at any time, and a tap after a swipe.
+# Later it is one, and so is a tap after a swipe. A second one that stays long is none either.
 check(came_of("at rest", 750)[1:4] == ("rests", False, False), "0.75 s after the first it ends the talk")
-boot("a tap and a hold")
+boot("a tap and a long press")
 press(1000)
-hold_light(1290)
-check(holds() == [("quiet", "hold")] and not talk(), f"a hold counts as ever: {ops()}")
-ends("a tap and a hold")
+long_press(1290)
+check(mic() and talk() and not overs(), f"the talk of the first goes on: {ops()}")
+ends("a tap and a long press")
 boot("a tap and a swipe", listing(rows_of(3)))
 press(1000)
 slide(1150, False)
@@ -1935,9 +1880,9 @@ sim.rx(1700, [*FIXTURE, dict(t="needs", total=0, items=[]), dict(t="chief.sent")
 sim.cmd({"at": 1800})
 off("a computer without Chief")
 check(pcm(1810, 1, 0, 640, last=True) == -1, "a clip before chief.ready is not taken")
-for i, touch in enumerate((lambda t: press(t), lambda t: hold_light(t - 1410), lambda t: stroke_up(t - 110))):
+for i, touch in enumerate((lambda t: press(t), lambda t: long_press(t - 1410), lambda t: stroke_up(t - 110))):
     touch(2700 + 2200 * i)
-    shakes(2790 + 2200 * i + 30, ("a tap", "a hold", "a stroke up")[i])
+    shakes(2790 + 2200 * i + 30, ("a tap", "a long press", "a stroke up")[i])
 check(not ops() and not count("voice.begin") and not count("voice.abort"), "and nothing leaves the Pro")
 # Live works in full.
 one, two = RING[0]["id"], RING[1]["id"]
@@ -1956,20 +1901,10 @@ sim.cmd({"at": 13000})
 sim.rx(13100, [dict(t="turn.done", agentId=one), dict(t="summary", agentId=one, text="done", recap="All 41 tests pass.", tier="list")])
 sim.cmd({"at": 13200})
 check(not button(one)["works"], "and stands still when its answer is there")
-def look(t, h):
-    x, y = h["x"] + 60, h["y"] + 60
-    sim.cmd({"at": t + 650, "touch": [[1, x, y, t], [0, x, y, t + 650]]})
-    sim.cmd({"at": t + 700})
-look(13300, sim.hit("follow", one))
-check(page() == "agent" and "All 41 tests pass." in " ".join(texts(sim.screen())), "to read in a closer look")
-slide(14300, False)
 sim.rx(14600, [dict(t="needs", total=1, items=[dict(id="q1", agentId=two, ageS=5, kind="card", act="v", text="Ship the beta tonight?", take=True)])])
-sim.cmd({"at": 14700})
 sim.cmd({"at": 15100})
-look(15150, sim.hit("follow", two))
-check(page() == "agent" and "Ship the beta tonight?" in " ".join(texts(sim.screen())), "a waiting tile shows its question in a closer look")
+check(button(two)["green"], "a waiting one is green")
 capture("10-question-without-chief")
-slide(15900, False)
 slide(16100, False)
 off("and a swipe right is back at the light")
 check(not ops(), "with not one word to Chief")
@@ -2138,6 +2073,9 @@ ends("a tap before he is there")
 plugged("two taps", lambda: press(1000), lambda: press(1700))
 talks("two taps")
 ends("two taps before he is there")
+plugged("a long press", lambda: long_press(1000))
+talks("a long press")
+ends("a long press before he is there")
 plugged("the first time", lambda: press(1000), at=9900)
 talks("the first time")
 ends("the first time")
@@ -2146,7 +2084,7 @@ stays("longer ago")
 press(11000)
 check(mic() and ops() == ["seen", "talk"], "and a tap is a tap")
 ends("a tap too long before")
-for what, touch in (("a hold", lambda: hold_light(1500)), ("a stroke", lambda: stroke_up(2000)), ("on Live", lambda: (press(1500), slide(2000, True)))):
+for what, touch in (("a stroke", lambda: stroke_up(2000)), ("on Live", lambda: (press(1500), slide(2000, True)))):
     plugged(what, touch)
     stays(what)
     ends(what + " before he is there")
@@ -2199,18 +2137,6 @@ restarted("on Live", lambda: press(1500), lambda: slide(2200, True))
 is_over("on Live")
 ends("on Live")
 
-# A Pro set quiet says that first: said after the talk began, the computer would end it.
-boot("quiet as he comes")
-hold_light(1000)
-sim.cmd({"at": 2600, "host": False})
-sim.cmd({"at": 22000, "host": True})
-press(22300)
-quiets = ops().count("quiet")
-sim.rx(22900, [FIXTURE[0], *READY])
-sim.cmd({"at": 22960})
-check(mic() and talk() and ops()[-2:] == ["quiet", "talk"] and ops().count("quiet") == quiets + 1, f"a quiet Pro: {ops()}")
-ends("quiet as he comes")
-
 # ---- Live: every agent, by touch, and what the computer really receives ------------------------------------------
 ids = [f"w{i}" for i in range(10)]
 agents = [dict(RING[0], id=key, name=f"Checkout migration {i:02d}", host="harness", engine="claude" if i % 2 else "codex")
@@ -2226,11 +2152,13 @@ def keys():   # the tiles that talk, in the order they are drawn
     return [h["id"] for h in sim.screen()["hits"] if h["action"] == "follow"]
 
 
+def keys_say_more(): return [r["text"] for r in sim.screen()["runs"] if "text" in r and "gone" in r["text"].lower()]   # any words of an agent that went
+
+
 def tiles():
     return [tuple(h[k] for k in ("x", "y", "w", "h")) for h in sim.screen()["hits"] if h["action"] == "follow"]
 
 
-def ring(size): return any(r["w"] == size and r["h"] == size for r in sim.screen()["runs"])   # the light in a closer look
 def ring_on(): return any(b["light"] for b in sim.screen()["keys"].values())   # the light on a key
 def talks_on(k): return button(k)["light"] > 0 and not button(k)["green"]   # its key is black and has the light, for as long as somebody talks there
 def is_itself(k): return button(k)["seen"] == 255 and button(k)["is"] == "up" and not ring_on()   # a key with nobody on it: figure and name
@@ -2841,10 +2769,9 @@ for at in (7110, 7440, 7770):
 lines_on("green tiles", dict(t="settings.set", muted=False))
 sim.rx(1200, [dict(t="chief.news", ids=["w3", "w5"])])
 sim.cmd({"at": 1300})
-check(sim.screen()["news"] == ["w3", "w5"] and greens() == {"w3", "w5"} and sim.screen()["chimes"] == 1, "two have something new: green, and one chime")
+check(sim.screen()["news"] == ["w3", "w5"] and greens() == {"w3", "w5"} and not sim.screen()["beeps"], "two have something new: green, and no sound")
 sim.rx(1400, [dict(t="chief.news", ids=["w5", "w3"])])
 sim.cmd({"at": 3400})
-check(sim.screen()["chimes"] == 1, "the same ones once more chime no more")
 dial(3500, "w3")
 lamps = set()
 for at in range(3700, 6000, 50):
@@ -2860,15 +2787,15 @@ sim.cmd({"at": 7000})
 check(on_line() == "w3" and mic() and not overs() and greens() == {"w5"} and talks_on("w3"), f"then they are on its line: {told_him()}")
 news(7400, "w5", "w6")
 sim.cmd({"at": 7500})
-check(sim.screen()["chimes"] == 1 and sim.screen()["news"] == ["w6", "w5"] and mic(), "what is new meanwhile makes no sound")
+check(sim.screen()["news"] == ["w6", "w5"] and mic(), "what is new meanwhile ends nothing")
 dial(7900, "w3")
 news(8100, "w5", "w6", "w8")
 sim.cmd({"at": 8300})
-check(light() == "rests" and is_itself("w3") and overs() == ["tap"] and greens() == {"w5", "w6", "w8"} and sim.screen()["chimes"] == 2, f"once the line is over it does: {told_him()}")
+check(light() == "rests" and is_itself("w3") and overs() == ["tap"] and greens() == {"w5", "w6", "w8"}, f"a press hangs up, and what came is green: {told_him()}")
 said(8600, "w3", renews=False)
 news(8700, "w5", "w6", "w3")
 sim.cmd({"at": 8800})
-check(greens() == {"w3", "w5", "w6"} and sim.screen()["chimes"] == 3, "and what that agent wrote meanwhile is green right after")
+check(greens() == {"w3", "w5", "w6"}, "and what that agent wrote meanwhile is green right after")
 news(8850, "w5", "w6")
 dial(9000, "w5")
 check(told_him()[-1] == ("next", "w5"), "from there to a green one")
@@ -2887,7 +2814,7 @@ sim.cmd({"at": 23200})
 check(told_him()[-2:] == [("next", "w5"), ("over", "tap")] and not mic() and on_line() == "", f"a press before it has said a word hangs up: {told_him()}")
 sim.rx(24300, [dict(t="chief.news", ids=["w6", "w7"]), *LINES, dict(t="chief.news", ids=["w6", "w7"])])
 sim.cmd({"at": 27000})
-check(sim.screen()["news"] == ["w7", "w6"] and sim.screen()["chimes"] == 4, f"told again as Chief greets once more, they stay green, and chime once: {sim.screen()['news']}, {sim.screen()['chimes']}")
+check(sim.screen()["news"] == ["w7", "w6"], f"told again as Chief greets once more, they stay green: {sim.screen()['news']}")
 sim.rx(27100, LINES)
 sim.cmd({"at": 28400})
 check(sim.screen()["news"] == ["w7", "w6"], "not told yet")
@@ -2896,11 +2823,19 @@ check(not sim.screen()["news"], "and where none is told any more, none is green"
 slide(29100, False)
 sim.rx(29500, [dict(t="chief.news", ids=["w5", "w6", "w7"])])
 sim.cmd({"at": 30000})
-check(sim.screen()["chimes"] == 4, "nor does it while they are not on Live")
+check(not sim.screen()["beeps"], "and nothing of all this was heard")
 ends("green tiles")
 
 def under(side): return [c for c, much in enumerate(sim.screen()[side]) if much]   # the columns in which the light of a green key comes out under the plate's edge
 def bars(): return under("above") + under("below")
+lines_on("a long press on a key")
+key = sim.hit("follow", "w1")
+long_press(1500, key["x"] + 60, key["y"] + 60)
+check(page() == "live" and on_line() == "w1" and mic() and not count("agent.open"), f"it picks up, and nothing else opens: {told_him()}")
+long_press(4500, key["x"] + 60, key["y"] + 60)
+check(page() == "live" and on_line() == "" and not mic() and overs() == ["tap"], f"and hangs up: {told_him()}")
+ends("a long press on a key")
+
 lines_on("green in front")
 order = keys()
 check(order == ids[:9] and not bars(), f"nothing is new: {order}")
@@ -3053,7 +2988,7 @@ dial(1500, "w1")
 sound(1700, 2300, 3000)
 sim.rx(2350, [dict(t="agents.begin"), *agents[2:], dict(t="agents.end", total=8, tab="desk-1")])
 sim.cmd({"at": 2500})
-check(on_line() == "" and not mic() and overs() == ["tap"] and "That agent is gone" in texts(sim.screen()), f"its agent is gone, and the line with it: {told_him()}")
+check(on_line() == "" and not mic() and overs() == ["tap"] and not keys_say_more(), f"its agent is gone, and the line with it, without a word: {told_him()}")
 dial(3000, "w4")
 sound(3200, 3900, 3000)
 sim.rx(4000, [dict(t="chief.gone")])
@@ -3107,7 +3042,7 @@ check(sent("voice.begin")[-1]["agentId"] == place["id"], "what they moved themse
 aborts = count("voice.abort")
 sim.rx(7900, [dict(t="agents.begin"), *[a for a in agents if a["id"] != place["id"]], dict(t="agents.end", total=len(ids) - 1, tab="desk-1")])
 sim.cmd({"at": 8100})
-check(not mic() and count("voice.abort") == aborts + 1 and "That agent is gone" in texts(sim.screen()), "it is discarded, and says why")
+check(not mic() and count("voice.abort") == aborts + 1 and not keys_say_more(), "it is discarded, without a word")
 ends("the places")
 
 # A note in a talk with Chief: the note goes first, and Chief waits. He says what he has where they are, and that is the end of it.
@@ -3138,11 +3073,6 @@ sim.cmd({"at": 26400})
 check(played()[-1] == (141, True) and overs() == ["tap"] and not mic() and page() == "live", "and nobody listens there: the talk is over with it")
 order = [m["t"] if m["t"] != "chief.control" else m["op"] for m in sim.sent if m["t"] == "chief.played" or m.get("op") == "over"]
 check(order[-2:] == ["chief.played", "over"], "the computer hears first that it was heard")
-x, y = tile["x"] + 60, tile["y"] + 60
-sim.cmd({"at": 27600, "touch": [[1, x, y, 26900], [0, x, y, 27600]]})
-check(page() == "agent" and not sim.hit("chief"), "a closer look has no sign of him either")
-slide(27700, False)
-check(page() == "live", "and back on the grid")
 sim.tap(28000, sim.hit("follow", "w4"))
 check(mic() and sent("voice.begin")[-1]["agentId"] == "w4", "another note")
 sim.cmd({"at": 28500, "button": "press"})
@@ -3382,26 +3312,6 @@ check(line_of() == [""], f"with one app there is nothing to choose: {line_of()}"
 slide(6300, False)
 home("and a swipe right is the light")
 ends("the apps")
-
-# A closer look: one agent, what it last said, and a note to it.
-boot("look", dict(t="agents.begin"), *agents, dict(t="agents.end", total=len(ids), tab="desk-1"), dict(t="chief.keys", ids=["w9"]),
-     dict(t="turn.started", agentId="w9"))
-sim.rx(820, [dict(t="turn.done", agentId="w9"), dict(t="summary", agentId="w9", text="Tests passed.", recap="All 12 checkout tests passed.")])
-slide(1200, True)
-look(1600, sim.hit("follow", "w9"))
-check(page() == "agent" and "All 12 checkout tests passed." in " ".join(texts(sim.screen())), "a hold shows its answer")
-sim.rx(2700, [dict(t="needs", total=1, items=[need("away", "w4", "Wait?")])])
-sim.cmd({"at": 5500})
-check(sim.hit("follow", "w9") and not {"Wait?", "Checkout migration 04"} & set(texts(sim.screen())), "another agent's question does not come over it")
-capture("26-look")
-press(6100, 360, 349)
-sim.cmd({"at": 6330})
-check(mic() and ring(400), "a tap talks to it")
-stroke_up(6530, start=694)
-check(not mic() and page() == "agent", "a stroke up discards the note")
-slide(7000, False)
-check(page() == "live" and "w9" in keys(), "a swipe goes back to the grid")
-ends("the look")
 
 # The library spans the person's computers. All of them are there to scroll through, up to the 250 that the Pro has room for.
 for total, working in ((172, 25), (100, 100), (290, 60)):

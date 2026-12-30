@@ -53,7 +53,7 @@ bool pod_ui_at_top(const pod_ui_t *u) { return !(u->nav.app[0] ? u->nav.app_y : 
 // A key of Live that a finger is on goes in at once. It comes up again as that turns into a stroke or a swipe, or the finger leaves.
 static bool on_key(const pod_ui_t *u)
 {
-    return u->down && !u->cancelled && u->hit_valid && u->hit.action == POD_A_FOLLOW && u->nav.screen == POD_LIVE && !u->nav.agent[0];
+    return u->down && !u->cancelled && u->hit_valid && u->hit.action == POD_A_FOLLOW && u->nav.screen == POD_LIVE;
 }
 
 // Where Live's grid and the names above it are drawn in this picture. What a finger held between two rows, and has left or lost, goes to the nearest.
@@ -76,7 +76,7 @@ static void glide(pod_ui_t *u, uint32_t now)
 // means the tile it saw, so where they stood is kept for a moment. What the person moved they have seen move.
 static void draw(pod_ui_t *u, uint32_t now_ms)
 {
-    const bool live = u->nav.screen == POD_LIVE && !u->nav.agent[0];
+    const bool live = u->nav.screen == POD_LIVE;
     if (live) glide(u, now_ms);
     if (live && !u->moved) {
         memcpy(u->was.hits, u->frame.hits, u->tiles * sizeof u->frame.hits[0]);
@@ -101,13 +101,10 @@ static void draw(pod_ui_t *u, uint32_t now_ms)
     }
 }
 
-// The tile of the line is always on the glass: a grid that shows another page, or other agents, goes there.
-static void reveal(pod_ui_t *u)
+// The tile of a line or an open note is always on the glass: a grid that shows another page, or other agents, goes there.
+static void reveal(pod_ui_t *u, const char *id)
 {
     static const pod_agent_t *list[POD_AGENTS_MAX];   // under the app's lock, as all of this
-    const char *id = u->model.chief.line;
-    if (!strcmp(u->nav.agent, id)) return;
-    u->nav.agent[0] = 0;
     for (int all = 0; all < 2; all++) {
         const int n = pod_members(&u->nav, &u->model, list);
         int *offset = grid_y(u);
@@ -145,7 +142,7 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
     }
     // Preserve targets during a gesture, a recording or a receipt. Rank as soon as Live settles; where a tile is a line, on entry alone.
     struct pod_chief *c = &u->model.chief;
-    if (u->nav.screen == POD_LIVE && on_line(c)) reveal(u);
+    if (u->nav.screen == POD_LIVE && on_line(c)) reveal(u, c->line);
     if (u->nav.screen == POD_LIVE && !u->down && !c->lines && !(c->recording && c->direct[0]) && !c->sent_until && pod_ui_at_top(u)) {
         for (int i = 0; i < u->model.agent_count; i++) {
             pod_agent_t *a = &u->model.agents[i];
@@ -173,10 +170,9 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
 static void contact_drop(pod_ui_t *u);
 static void closes(pod_ui_t *u, uint32_t now);
 
-static bool shown(const pod_ui_t *u, const char *id)   // it has a tile on Live, or its closer look is open
+static bool shown(const pod_ui_t *u, const char *id)   // it has a tile on Live, among those of the app they chose
 {
     static const pod_agent_t *list[POD_AGENTS_MAX];   // under the app's lock, as all of this
-    if (u->nav.agent[0]) return !strcmp(u->nav.agent, id);
     const int n = pod_members(&u->nav, &u->model, list);
     for (int i = 0; i < n; i++) if (!strcmp(list[i]->id, id)) return true;
     return false;
@@ -186,20 +182,16 @@ static void synced(pod_ui_t *u)
 {
     pod_nav_sync(&u->nav, &u->model);
     const struct pod_chief *c = &u->model.chief;
-    if (on_line(c) && u->nav.screen == POD_LIVE && !pod_has_tile(&u->model, c->line)) {   // gone, or a plain terminal by now
-        pod_ui_talk_over(u, "tap");
-        pod_ui_notice(u, "That agent is gone", u->model.clock_ms);
-    }
+    if (on_line(c) && u->nav.screen == POD_LIVE && !pod_has_tile(&u->model, c->line)) pod_ui_talk_over(u, "tap");   // gone, or a plain terminal by now
     // The tile of an open note is gone, and its agent with it: nothing would show the microphone, and nothing end it.
     if (!c->recording || !c->direct[0] || c->sending || shown(u, c->direct)) return;
     const pod_agent_t *a = pod_model_find(&u->model, c->direct);
-    if (a && pod_model_eff(&u->model, a) != POD_OFFLINE) {   // only its tile is: the note goes on in its closer look
-        set_id(u->nav.agent, a->id);
+    if (a && pod_model_eff(&u->model, a) != POD_OFFLINE && pod_has_tile(&u->model, a->id)) {   // it is in another app now: the note goes on there
+        reveal(u, a->id);
         return;
     }
     put(u, POD_FX_VOICE_ABORT, c->direct, "");
     pod_ui_note_over(u, false, u->model.clock_ms);
-    pod_ui_notice(u, "That agent is gone", u->model.clock_ms);
 }
 
 void pod_ui_link(pod_ui_t *u, bool up)
@@ -604,9 +596,9 @@ void pod_ui_begin(pod_ui_t *u, uint32_t now_ms)
 
 // Their words ended this short a time before the finger came down, by a pause or a tap: it meant the microphone, and what they
 // said is answered.
-enum { LIGHT_SAID_MS = 1000, LIGHT_HOLD_MS = 1200 };   // a slow press is no hold: at 550 somebody new had set him quiet and did not know
+enum { LIGHT_SAID_MS = 1000 };
 
-// A tap on Chief's light. It means what they saw as the finger came down.
+// A press on Chief's light, however long. It means what they saw as the finger came down.
 static void light_tap(pod_ui_t *u, uint32_t now)
 {
     struct pod_chief *c = &u->model.chief;
@@ -631,17 +623,7 @@ static void light_tap(pod_ui_t *u, uint32_t now)
     }
 }
 
-// Quiet, or no more. A talk is over by it, which the computer knows by the hold; and it says at once what that has done.
-static void light_hold(pod_ui_t *u, uint32_t now)
-{
-    struct pod_chief *c = &u->model.chief;
-    pod_ui_talk_over(u, NULL);
-    c->quiet = !c->quiet;
-    c->asked_at = now ? now : 1;
-    say(u, c->quiet ? "quiet" : "voice", "hold");
-}
-
-// A press on a tile where the computer knows lines, as on a phone: it is picked up, or hung up. What they were saying goes as they hang up, and what its agent was saying stops. Picked up, a
+// A press on a tile, however long, where the computer knows lines, as on a phone: it is picked up, or hung up. What they were saying goes as they hang up, and what its agent was saying stops. Picked up, a
 // green one says first what is new; with any other they talk, whatever it does.
 static void line_press(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
 {
@@ -650,7 +632,7 @@ static void line_press(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
         if (c->talk) { closes(u, now); return; }
         if (u->down_light != POD_LIGHT_RESTS || u->down_ms - c->ended_at < c->late_ms) return;   // it ended by itself under the finger, or with that on its way to hang up
     }
-    if (!pod_has_tile(&u->model, a->id)) return;   // a closer look at a plain terminal
+    if (!pod_has_tile(&u->model, a->id)) return;   // a plain terminal, by the time the finger left
     if (u->voice_out) { pod_ui_notice(u, "Still sending the last message", now); return; }   // a note, from before the computer knew lines
     if (!pod_has_news(&u->model, a->id)) {
         begin_talk(u, a->id, now);
@@ -733,7 +715,6 @@ static void show(pod_ui_t *u, pod_screen_t screen)   // the person goes there: n
         closes(u, clock_of(u));        // what the agent was saying stops, too
         u->model.chief.late_ms = 0;    // and a touch of the light, right after, is meant for that
     }
-    u->nav.agent[0] = 0;   // a closer look that the light covered: only the way back by itself leads to it
     u->dirty = u->moved = true;
     if (screen == POD_LIVE) {
         u->model.chief.sent_until = 0;
@@ -768,10 +749,7 @@ bool pod_ui_return(pod_ui_t *u, bool seen, uint32_t now)
     return true;
 }
 
-// A closer look at an agent. It stays behind the light while a talk is on.
-static bool looks(const pod_ui_t *u) { return u->nav.screen == POD_LIVE && u->nav.agent[0]; }
-static bool live_grid(const pod_ui_t *u) { return u->nav.screen == POD_LIVE && !u->nav.agent[0]; }
-static bool sliding_apps(const pod_ui_t *u) { return live_grid(u) && u->start_y < POD_LIVE_TOP && u->frame.apps_max > 0; }
+static bool sliding_apps(const pod_ui_t *u) { return u->nav.screen == POD_LIVE && u->start_y < POD_LIVE_TOP && u->frame.apps_max > 0; }
 
 // What a stroke moves on this screen: the apps over Live, its grid, or the rows of DECISIONS, which glide by themselves (decisions_scroll).
 typedef struct { int *at, limit, step; pod_glide_t *glide; } travels_t;
@@ -925,13 +903,7 @@ static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
         break;
     case POD_A_FOLLOW: {
         const pod_agent_t *a = pod_model_find(&u->model, h->id);
-        if (!a) break;
-        if (now - u->down_ms < 500 || on_line(c)) tile_tap(u, a, now);
-        else if (!u->nav.agent[0] && a->state != POD_OFFLINE) {   // held: a closer look, and it comes up on the computer
-            set_id(u->nav.agent, a->id);
-            pod_model_unread_read(&u->model, a->id);
-            put(u, POD_FX_AGENT_OPEN, a->id, "");
-        }
+        if (a) tile_tap(u, a, now);
         break;
     }
     case POD_A_PICK_APP:   // nothing on the computer changes by it: whom each app holds is known here
@@ -986,7 +958,7 @@ static void touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
         u->start_y = y;
         const travels_t t = travels(u);
         // A finger on what moves holds it, and presses nothing.
-        const int away = live_grid(u) && t.glide == (y < POD_LIVE_TOP ? &u->apps : &u->grid) ? pod_glide(t.glide, now_ms) : 0, at = *t.at + away;
+        const int away = u->nav.screen == POD_LIVE && t.glide == (y < POD_LIVE_TOP ? &u->apps : &u->grid) ? pod_glide(t.glide, now_ms) : 0, at = *t.at + away;
         const bool holds = iabs(away) > POD_NEARLY;
         if (holds) {
             *t.at = at < 0 ? 0 : at > t.limit ? t.limit : at;
@@ -998,7 +970,6 @@ static void touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
         u->sw_vx = 0;
         u->sw_last_x = x;
         u->sw_last_ms = now_ms;
-        set_id(u->down_agent, u->nav.agent);
         const bool then = u->was.ms && now_ms - u->was.ms < POD_SAW_MS;
         const pod_hit_t *hits = then ? u->was.seen : u->frame.hits;
         // The later hit is drawn on top of the earlier ones: the last added wins.
@@ -1011,17 +982,8 @@ static void touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
         return;
     }
     if (down) touched_at(u, x, y, now_ms);
-    if (strcmp(u->nav.agent, u->down_agent)) contact_drop(u);   // the closer look closed under the finger: the rest is for nobody
     const bool note = c->recording && c->direct[0], line = on_line(c) && u->nav.screen == POD_LIVE;
-    // A hold on the light counts as soon as it settles; the lift after it is nothing more.
-    if (u->down && !u->cancelled && u->hit_valid && u->hit.action == POD_A_CHIEF && c->ready && !note &&
-        now_ms - u->down_ms >= LIGHT_HOLD_MS && still(u, x, y)) {
-        u->down = down;
-        u->cancelled = *changed = true;
-        light_hold(u, now_ms);
-        return;
-    }
-    if (u->down && !u->cancelled && !note && !(line && !sliding_apps(u)) && !looks(u) && u->nav.screen != POD_LIGHT && !u->sideways &&
+    if (u->down && !u->cancelled && !note && !(line && !sliding_apps(u)) && u->nav.screen != POD_LIGHT && !u->sideways &&
         drag(u, down, x, y, now_ms, changed)) return;
     if (down) {
         if (!u->down || u->cancelled) return;
@@ -1038,7 +1000,7 @@ static void touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
     // The finger is up.
     const bool was = u->down && !u->cancelled, tap = was && !u->dragging && u->hit_valid && inside(&u->hit, x, y);
     u->down = u->sideways = false;
-    *changed = live_grid(u) && ((!u->grid.takes && u->grid.from) || (!u->apps.takes && u->apps.from) || *grid_y(u) % POD_LIVE_STEP);   // it was held, and goes on
+    *changed = u->nav.screen == POD_LIVE && ((!u->grid.takes && u->grid.from) || (!u->apps.takes && u->apps.from) || *grid_y(u) % POD_LIVE_STEP);   // it was held, and goes on
     if (!was) return;
     if (note) { note_up(u, x, y, tap, now_ms); *changed = true; return; }
     if (line && stroke_up(u, x, y)) {   // it throws away what they are saying, and closes the line
@@ -1050,17 +1012,11 @@ static void touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
         u->tap_ms = 0;
         *changed = true;
         const bool right = x < u->start_x;   // the finger goes left: what lies right of this screen comes
-        if (looks(u)) u->nav.agent[0] = 0;
-        else if (right && u->nav.screen < POD_LIVE) show(u, u->nav.screen + 1);
+        if (right && u->nav.screen < POD_LIVE) show(u, u->nav.screen + 1);
         else if (!right && u->nav.screen > POD_DECISIONS) show(u, u->nav.screen - 1);
         return;
     }
-    if (looks(u) && u->start_y >= POD_BOTTOM_Y && u->start_y - y >= POD_EDGE_SWIPE) {   // up from the bottom leaves it
-        u->nav.agent[0] = 0;
-        *changed = true;
-        return;
-    }
-    const bool dim = u->nav.screen == POD_LIGHT && !c->ready, taps = still(u, x, y) && (dim ? now_ms - u->down_ms < LIGHT_HOLD_MS : tap);
+    const bool dim = u->nav.screen == POD_LIGHT && !c->ready, taps = still(u, x, y) && (dim || tap);
     // Many tap twice by habit. On Chief's screens, and on the tile of a line, the second is no tap of its own: it would end what the first began.
     const bool tile = c->ready && c->lines && u->hit.action == POD_A_FOLLOW;
     if (taps && (u->nav.screen != POD_LIVE || tile)) {
@@ -1105,8 +1061,7 @@ void pod_ui_back(pod_ui_t *u, uint32_t now_ms)
     if (c->recording && c->direct[0]) {
         put(u, POD_FX_VOICE_ABORT, c->direct, "");
         pod_ui_note_over(u, false, now_ms);
-    } else if (looks(u)) u->nav.agent[0] = 0;
-    else if (u->nav.screen != POD_LIGHT) show(u, POD_LIGHT);
+    } else if (u->nav.screen != POD_LIGHT) show(u, POD_LIGHT);
     else if (c->talk) pod_ui_talk_over(u, "tap");
 }
 
@@ -1128,7 +1083,7 @@ const char *pod_ui_screen_name(const pod_ui_t *u)
 {
     if (u->ota) return "ota";
     if (u->waiting_for_host) return "waiting";
-    if (u->nav.screen == POD_LIVE) return u->nav.agent[0] ? "agent" : "live";
+    if (u->nav.screen == POD_LIVE) return "live";
     if (u->nav.screen == POD_DECISIONS) return "decisions";
     return !u->model.chief.ready && !u->model.chief.speaking ? "off" : hears_chief(&u->model.chief) ? "listen" : "chief";
 }
@@ -1152,7 +1107,7 @@ static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
     enum { TALKS_MS = 33 };
     const bool shakes = c->refused_at && now_ms - c->refused_at < CHIEF_NO_MS, light = u->nav.screen == POD_LIGHT;
     const bool goes = (c->over_at && now_ms - c->over_at < CHIEF_FADE_MS) || (c->gone_at && now_ms - c->gone_at < CHIEF_FADE_MS);
-    const bool live = live_grid(u);   // it stands still, but for the light on a key, a key that comes up and a figure at work; and the lamps have a clock of their own
+    const bool live = u->nav.screen == POD_LIVE;   // it stands still, but for the light on a key, a key that comes up and a figure at work; and the lamps have a clock of their own
     const bool fast = live ? u->frame.moves : u->nav.screen == POD_LIVE ? on_line(c) : light && ((c->talk && !c->line[0]) || goes || shakes || (c->sent_at && now_ms - c->sent_at < CHIEF_SENT_MS + CHIEF_BACK_MS));
     const bool rests = live ? !fast && !u->frame.works : light && !c->ready && !c->talk && !goes && !shakes;
     const uint32_t step = fast ? TALKS_MS : POD_PH_ANIM_MS;
@@ -1285,18 +1240,16 @@ bool pod_ui_updating(const pod_ui_t *u) { return u->ota; }
 
 // ---- notifications -----------------------------------------------------------------------------------------
 
-bool pod_ui_notify(pod_ui_t *u, const char *agent_id, pod_tier_t tier, bool awake, uint32_t now_ms)
+bool pod_ui_notify(pod_ui_t *u, const char *agent_id, pod_tier_t tier, uint32_t now_ms)
 {
-    return pod_ui_notify_text(u, agent_id, tier, NULL, false, awake, now_ms);
+    return pod_ui_notify_text(u, agent_id, tier, NULL, false, now_ms);
 }
 
-bool pod_ui_notify_text(pod_ui_t *u, const char *agent_id, pod_tier_t tier, const char *text, bool question, bool awake, uint32_t now_ms)
+bool pod_ui_notify_text(pod_ui_t *u, const char *agent_id, pod_tier_t tier, const char *text, bool question, uint32_t now_ms)
 {
     pod_model_clock(&u->model, now_ms);
     const pod_agent_t *a = pod_model_find(&u->model, agent_id);
     if (!a || tier == POD_TIER_SILENT) return false;
-    // Its own closer look is on the glass: shown in place, and read at once.
-    const bool looking = awake && u->nav.screen == POD_LIVE && !strcmp(u->nav.agent, a->id);
     char joined[POD_UNREAD_TEXT];
     if (!text) {
         pod_model_recap_joined(a, joined, sizeof joined);
@@ -1305,7 +1258,6 @@ bool pod_ui_notify_text(pod_ui_t *u, const char *agent_id, pod_tier_t tier, cons
     if (question) pod_model_unread_ask(&u->model, a->id, a->name, text, now_ms);
     else pod_model_unread_add(&u->model, a->id, a->name, text, (int32_t)pod_agent_secs(a, now_ms), now_ms);
     u->dirty = true;
-    if (looking) pod_model_unread_read(&u->model, a->id);
     return tier == POD_TIER_ALERT;
 }
 
@@ -1326,7 +1278,6 @@ bool pod_ui_notif_seen(pod_ui_t *u, const char *agent_id, const char *token)
     return gone;
 }
 
-int pod_ui_take_reads(pod_ui_t *u, pod_read_out_t out[], int max) { return pod_model_take_reads(&u->model, out, max); }
 
 // ---- Needs you rows: who asks, on their tiles ----------------------------------------------------------------
 

@@ -6,7 +6,6 @@
 
 void pod_nav_sync(pod_nav_t *n, const pod_model_t *m)
 {
-    if (n->agent[0] && !pod_model_find(m, n->agent)) n->agent[0] = 0;
     const int most = pod_live_max(pod_home_keys(m));
     if (n->live_y > most) n->live_y = most;
     if (!n->app[0]) return;

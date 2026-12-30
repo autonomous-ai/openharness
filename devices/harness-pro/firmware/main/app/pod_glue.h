@@ -14,7 +14,7 @@
 
 enum { POD_MEMBERS_MAX = 24 };   // == POD_PANES_MAX == SWARM_MEMBERS_MAX
 enum { POD_TAP_SLOP = 24 };   // px: farther than this from the DOWN and the contact is a drag, not a tap
-// The travel of a stroke up, and where one that leaves a closer look starts, at the lowest.
+// The travel of a stroke up, and from where on one may lean.
 enum { POD_EDGE_SWIPE = 80, POD_BOTTOM_Y = 620 };
 
 // host and caps_off are the agent row's: the app it lives in (NULL: "") and the POD_CAP_* letters that app withholds (0: none),
@@ -86,7 +86,6 @@ typedef struct {
     pod_light_t down_light;      // Chief's light as this contact began: a tap means what the person saw
     pod_screen_t back;           // where the glass goes once the talk is over that brought the light; POD_LIGHT: it stays
     uint32_t came_ms;            // when a screen last came by itself
-    char down_agent[ID_MAX];     // the closer look it began on: gone under the finger, the rest of it is for nobody
     bool waiting_for_host;
     // The software update (see pod_ui_ota): while on, ph_view_ota is what is drawn.
     bool ota, ota_restarting;
@@ -157,19 +156,16 @@ bool pod_ui_updating(const pod_ui_t *);
 
 // ---- notifications ----
 // A live summary ended a turn: file an unread entry for the agent (its recap, name, elapsed; one per agent, the newest).
-// Nothing is filed when the agent is not on the roster. `tier` (alert / list / silent): silent files nothing. An agent
-// whose closer look is on a lit glass (`awake`) is read at once. True for an alert, which chimes. `text` NULL = the
-// agent's recap; `question`: the entry is a question's (it goes when the question closes).
-bool pod_ui_notify_text(pod_ui_t *, const char *agent_id, pod_tier_t tier, const char *text, bool question, bool awake, uint32_t now_ms);
-bool pod_ui_notify(pod_ui_t *, const char *agent_id, pod_tier_t tier, bool awake, uint32_t now_ms);
+// Nothing is filed when the agent is not on the roster. `tier` (alert / list / silent): silent files nothing. True
+// for an alert, which beeps. `text` NULL = the agent's recap; `question`: the entry is a question's (it goes when the question closes).
+bool pod_ui_notify_text(pod_ui_t *, const char *agent_id, pod_tier_t tier, const char *text, bool question, uint32_t now_ms);
+bool pod_ui_notify(pod_ui_t *, const char *agent_id, pod_tier_t tier, uint32_t now_ms);
 // notif.replace: begin (clears the list), one row per item, end.
 void pod_ui_notif_begin(pod_ui_t *);
 void pod_ui_notif_row(pod_ui_t *, const char *agent_id, const char *name, const char *token, const char *summary, uint32_t now_ms);
 void pod_ui_notif_end(pod_ui_t *);
 // notif.seen: read elsewhere. True if an entry was dropped.
 bool pod_ui_notif_seen(pod_ui_t *, const char *agent_id, const char *token);
-// The notif.read frames to send (entries read on the Pod that had a token); pro_app sends them after the lock.
-int pod_ui_take_reads(pod_ui_t *, pod_read_out_t out[], int max);
 
 // ---- Needs you rows: who asks, on their tiles ----
 bool pod_ui_needs(pod_ui_t *, const ht_need_t *rows, int count, uint32_t now_ms);   // true: a row rings
@@ -182,7 +178,7 @@ bool pod_ui_take_changed(pod_ui_t *);
 // `down` is the contact state at (x, y).
 void pod_ui_touch(pod_ui_t *, bool down, int x, int y, uint32_t now_ms, bool *changed);
 void pod_ui_touch_cancel(pod_ui_t *);   // the contact is dropped; an open recording does not depend on it and stays
-// The side button: a closer look closes, another screen gives way to the light, and there it ends the talk.
+// The side button: another screen gives way to the light, and there it ends the talk.
 void pod_ui_back(pod_ui_t *, uint32_t now_ms);
 // They touched the Pro in any way: the computer is told, once in 30 s.
 void pod_ui_touched(pod_ui_t *, uint32_t now_ms);
@@ -237,7 +233,7 @@ bool pod_ui_talking(const pod_ui_t *);
 // The recording is over with nothing to send (a refused start, link loss, the 600 s cap): its tile or the light rests.
 void pod_ui_mic_lost(pod_ui_t *);
 // The screen on the glass by name, for the `frames` log line: ota, off, chief, listen, decisions, live,
-// agent (a closer look), waiting. A fixed string: never an agent's name or any content.
+// waiting. A fixed string: never an agent's name or any content.
 const char *pod_ui_screen_name(const pod_ui_t *);
 // The next clock edge: the next step of what moves, else the next second.
 uint32_t pod_ui_wake_ms(const pod_ui_t *, uint32_t now_ms);

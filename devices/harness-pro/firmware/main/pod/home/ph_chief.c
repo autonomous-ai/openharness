@@ -1,73 +1,17 @@
 // Chief's own screen, and all talk with him: a light, no words. Bright, it moves with the voice of whoever talks, his or theirs. At
-// rest it is a dim blue, silver while he is to begin nothing; grey and still, nobody is there. His microphone is open here and nowhere
+// rest it is a dim blue; grey and still, nobody is there. His microphone is open here and nowhere
 // else, so the two screens beside it have no sign of him.
 #include <string.h>
 #include "pod/home/ph.h"
 #include "pod/pod_view_shared.h"
 #include "pro_canvas.h"
 
-enum { NIGHT = 0x03060B, INK = 0xF2F7FF, STEEL = 0x9EADBD };
+enum { NIGHT = 0x03060B, STEEL = 0x9EADBD };
 
 static void centered(ht_scene_t *s, int x, int cy, const ht_pro_font_t *font, unsigned color, const char *label)
 {
     const int w = ht_pro_width(font, label);
     ph_text(s, x-w/2, cy, w+2, font, color, label);
-}
-
-static void rows(ht_scene_t *s, const char *text, ht_need_line_t *lines, int n,
-                 int cy, unsigned color, bool more)
-{
-    // When two spoken sentences fit on separate lines, keep the second one together.
-    if (n == 2 && !more && !text[lines[1].at + lines[1].len]) {
-        for (int i=lines[0].at + lines[0].len - 1; i>lines[0].at; i--) {
-            if (text[i] != ' ' || !strchr(".?!",text[i-1])) continue;
-            const char *tail = text + i + 1;
-            ht_need_line_t last;
-            if (ph_need_layout(tail,&last,1) == 1 && !tail[last.at + last.len]) {
-                lines[0].len = i - lines[0].at;
-                lines[1] = (ht_need_line_t){i + 1 + last.at,last.len};
-            }
-            break;
-        }
-    }
-    for (int i=0; i<n; i++) {
-        char line[HT_TEXT_BYTES];
-        size_t len = lines[i].len;
-        memcpy(line,text+lines[i].at,len);
-        if (more && i == n-1) {
-            while (len > sizeof line-4) {
-                do len--; while (len && ((unsigned char)line[len]&0xc0)==0x80);
-            }
-            memcpy(line+len, "...", 3);
-            len+=3;
-        }
-        line[len]=0;
-        centered(s,360,cy-(n-1)*23+i*46,&ph_rg_36,color,line);
-    }
-}
-
-void ph_chief_agent(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uint32_t now)
-{
-    ht_scene_t *s=f->scene;
-    s->background=ht_rgb(NIGHT);
-    const pod_agent_t *a=pod_model_find(m,nav->agent);
-    if (!a) return;
-    ph_title(s,a->name,75);
-    if (pod_talks_on(m,a->id)) ph_agent_light(f,m,360,365,0,now);
-    else {
-        ph_room_pet(s,m,a,ph_room_scene(m,a),360,464,now,0);
-        const pod_state_t state=pod_model_eff(m,a);
-        const ht_need_t *request=pod_home_request(m,a);   // what its tile's "?" stands for
-        char answer[POD_UNREAD_TEXT];
-        pod_model_recap_joined(a,answer,sizeof answer);
-        const char *line=state==POD_OFFLINE ? "Offline" : request ? request->text : state==POD_WORKING ? a->activity : state==POD_ASKING ? a->question : answer;
-        if (*line) {
-            ht_need_line_t lines[4];
-            const int n=ph_need_layout(line,lines,4);
-            rows(s,line,lines,n>3 ? 3 : n,586,INK,n>3);
-        }
-    }
-    pod_hit_add_id(f,0,0,720,720,POD_A_FOLLOW,(int)(a-m->agents),a->id);
 }
 
 void ph_chief_sleep(ht_scene_t *s)
@@ -85,7 +29,6 @@ static ph_motion_t motion(const struct pod_chief *c)
            c->speaking || c->thinking ? PH_LIGHT_THINK : PH_LIGHT_IDLE;
 }
 
-static ph_colour_t rest(const struct pod_chief *c) { return c->quiet ? PH_SILVER : PH_DIM; }
 static int energy(const pod_out_frame_t *f, ph_motion_t mode) { return mode == PH_LIGHT_LISTEN ? f->mic_level : mode == PH_LIGHT_SPEAK ? f->speech_level : 0; }
 
 // Their twenty seconds are the ring itself: it is bright until nine of them are left, then it sinks to a step above its rest, and takes that
@@ -120,6 +63,6 @@ void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
         return;
     }
     const ph_motion_t mode = c->talk && c->line[0] ? PH_LIGHT_IDLE : motion(c);   // a line's last words are on their way: his light rests
-    ph_light(s, now, rest(c), mode, energy(f, mode), open(c, now));
+    ph_light(s, now, mode, energy(f, mode), open(c, now));
     if (c->sent_at && mode == PH_LIGHT_IDLE) ph_light_back(s, now - c->sent_at - CHIEF_SENT_MS);
 }
