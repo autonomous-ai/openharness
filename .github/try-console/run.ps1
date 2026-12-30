@@ -105,6 +105,8 @@ Files 'idle, no prompt yet'
 
 $data = Join-Path $env:USERPROFILE '.local\share\muse'
 $stop = Join-Path $t 'watch.stop'; $wlog = Join-Path $t 'watch.log'
+$plog = Join-Path $t 'procs.log'
+$pw = Start-Process -FilePath powershell -ArgumentList '-NoProfile', '-Command', "`$seen=@{}; while (-not (Test-Path '$stop')) { Get-CimInstance Win32_Process -Filter 'ParentProcessId=$($script:musePid)' | ForEach-Object { if (-not `$seen[`$_.ProcessId]) { `$seen[`$_.ProcessId]=1; Add-Content -LiteralPath '$plog' -Value ((Get-Date).ToString('HH:mm:ss.fff') + ' ' + `$_.ProcessId + ' ' + `$_.Name + ' :: ' + `$_.CommandLine) } }; Start-Sleep -Milliseconds 20 }" -WindowStyle Hidden -PassThru
 $w = Start-Process -FilePath powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$here\watch.ps1", '-TargetPid', $script:musePid, '-DataDir', $data, '-Log', $wlog, '-StopFile', $stop -WindowStyle Hidden -PassThru
 Start-Sleep 2
 
@@ -168,6 +170,10 @@ if ($j) { Get-Content -LiteralPath $j.FullName -Encoding UTF8 | ForEach-Object {
 Say 'any h-no-data-dir'; Get-ChildItem -LiteralPath (Join-Path $env:TEMP 'h-no-data-dir') -ErrorAction SilentlyContinue | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }
 Say 'Muse logs: lines about hooks'
 Get-ChildItem -Path (Join-Path $data 'local-tracing') -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { Select-String -LiteralPath $_.FullName -Pattern 'h\.mjs|node\.exe|hook.*(fail|error|spawn|exit)' -ErrorAction SilentlyContinue | Select-Object -First 8 | ForEach-Object { $_.Line.Substring(0, [Math]::Min(300, $_.Line.Length)) } }
+Say 'children of muse as started (command lines)'
+Get-Content -LiteralPath (Join-Path $t 'procs.log') -ErrorAction SilentlyContinue
+Say 'session.jsonl lines about hooks with output'
+Get-ChildItem -Path $data -Recurse -Filter 'session.jsonl' -ErrorAction SilentlyContinue | ForEach-Object { Select-String -LiteralPath $_.FullName -Pattern 'stderr|h\.mjs|node\.exe' -ErrorAction SilentlyContinue | Select-Object -First 6 | ForEach-Object { $l = $_.Line; $i = [Math]::Max(0, $l.IndexOf('stderr') - 200); $l.Substring($i, [Math]::Min(700, $l.Length - $i)) } }
 foreach ($v in 'plain', 'outer') { $d = Join-Path $t "c d\$v"; Say "node hook ($v quotes): files"; Get-ChildItem -LiteralPath $d -ErrorAction SilentlyContinue | ForEach-Object { "file $($_.Name)"; Get-Content -LiteralPath $_.FullName -Raw } }
 Copy-Item -LiteralPath $wlog, (Join-Path $t 'hooks.log') -Destination $out -ErrorAction SilentlyContinue
 & taskkill /PID $script:cmdPid /T /F 2>&1 | Out-Null
