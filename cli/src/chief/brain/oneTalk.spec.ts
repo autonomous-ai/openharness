@@ -587,6 +587,31 @@ it('what Chief had asked as they wished for quiet is asked again as soon as it i
   expect(devices.clips.length).toBeGreaterThan(clips)
   expect(last()).toMatch(/phone prices/i)
 })
+// A time they named themselves stands when the quiet is opened again; only the quiet's own goes (2026-12-30).
+it.each([
+  ['Not now. Get back to me in two hours.', 'Please stay quiet for the next hour. I have a client here.'],
+  ['Để sau, hai tiếng nữa.', 'Giữ im lặng một tiếng nhé, đang có khách.'],
+])('"%s", then quiet opened at another computer: what waits keeps their time, and only a warning comes before it', async (later, wish) => {
+  waits('Phone prices')
+  await pass(20_100)
+  await say(later); talk.line({ over: 'end' })
+  await pass(5 * 60_000)
+  talk.line({ touch: 'talk' }); await say(wish); talk.line({ over: 'end' })
+  talk.line({ pro: true, quiet: true }); await pass(10 * 60_000)
+  const clips = devices.clips.length
+  talk.line({ pro: false, quiet: true }); talk.line({ pro: false, quiet: false }); talk.line({ pro: true, quiet: false }); talk.changed()
+  await pass(30 * 60_000)
+  expect(devices.clips).toHaveLength(clips)
+  const warning = waits('Shop prices', { due: new Date(Date.now() + 15 * 60_000).toISOString(), warning: { against: 'Wait for my word before any price goes up.' } } as never)
+  talk.changed(); await pass(14 * 60_000)
+  expect(devices.clips.at(-1)?.about).toBe(warning.id)
+  await say(later.startsWith('Not') ? 'Not now.' : 'Để sau.'); talk.line({ over: 'end' })
+  const warned = devices.clips.length
+  // Their two hours end 2 h after they said it, and the "not now" to the warning one hour after that: past both.
+  await pass(65 * 60_000)
+  expect(devices.clips.length).toBeGreaterThan(warned)
+  expect(devices.clips.slice(warned).some(({ text }) => /phone prices|giá điện thoại/i.test(text))).toBe(true)
+})
 it('and "Docs, be quiet for an hour" is to Docs', async () => {
   talk.line({ touch: 'talk' }); mind = () => '<say>[curious] What should Docs do?</say>'
   expect(await say('Docs, be quiet for an hour.')).not.toContain('Quiet for')
