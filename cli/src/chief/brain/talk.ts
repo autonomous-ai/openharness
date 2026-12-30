@@ -409,10 +409,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // What code saw in it speaks for Chief, and more so where it reads as an answer or a known ask, is the first after Chief began or was
     // stopped by a touch, comes right after it sent something, or is said for the second time.
     const seen = (turn.isOurs ? 1 : 0) + (turn.isLikely ? 2 : 0) + (!isAcross && (!here.some((one) => one.heard !== '') || here.at(-1)?.sent?.length || turn.isAfterStop) ? 2 : 0) + (wasPassed ? 3 : 0)
-    const lean = room.lean(), sure = odds + seen + voice + lean
+    // Where nobody else is, a near voice says who speaks and not to whom: "are we going for lunch?" to a colleague is as loud.
+    const lean = room.lean(), near = lean > 0 ? Math.min(0, voice) : voice, sure = odds + seen + near + lean
     room.heard(odds + voice)
     const signed = (is: number): string => `${is < 0 ? '' : '+'}${is.toFixed(1)}`
-    turn.code.push(`for ${sure >= 0 ? 'Chief' : 'the room'}, the model says: its words ${signed(odds)}, what code saw in them ${signed(seen)}, the voice ${signed(voice)}, what else was heard here ${signed(lean)}`)
+    turn.code.push(`for ${sure >= 0 ? 'Chief' : 'the room'}, the model says: its words ${signed(odds)}, what code saw in them ${signed(seen)}, the voice ${signed(near)}, what else was heard here ${signed(lean)}`)
     // Where code was in doubt for want of any sign, this is one.
     if (sure >= 0 && turn.isDoubt) turn.forRoom = turn.isDoubt = undefined
     if (sure >= 0 && odds >= 0) turn.isMine = true

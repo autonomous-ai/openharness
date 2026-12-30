@@ -374,6 +374,12 @@ describe('a judge that is wrong as it can be', () => {
     await puts(); await say('What waits?', -34)
     expect(await say('No, wait.', -34)).toMatch(/\?$/); expect(whose()).toEqual([])
   })
+  // To a colleague beside the Pro they are as loud as to Chief: once their voice was known, "Are we going for lunch?" had an answer (chiefRoom.e2e.ts).
+  it.each([['at home a near voice says nothing of whom it speaks to', false, -2.6, ''], ['in a full office it tells theirs from the others\'', true, 1, 'I see.']] as const)('N18 %s', async (_what, isFull, says, answer) => {
+    await known(isFull); odds = says
+    expect(await say('it should be blue all over', -20)).toBe(answer)
+    if (isFull) expect(await say('it should be green all over', -30)).toBe('')
+  })
   it('N4 and where nobody else was heard their first yes goes at once', async () => {
     await puts(); expect(await say('yes', -45)).toMatch(/^Sent/)
   })
