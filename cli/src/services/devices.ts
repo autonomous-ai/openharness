@@ -5980,8 +5980,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
             const listed = entries.some(({ agent }) => running(agent)
               && (agent.id === hooked || (agent.engine === event.engine && agent.sessionId === event.sessionId)))
             const unknown = { engine: event.engine, host: UNKNOWN_APP, page: UNKNOWN_APP, held: false }
-            const place = () => usage.hooked(hooked, { ...unknown, ...usageAgent(hooked), listed, otherApp: observed.otherApp(hooked) })
-            whenPlaced(hooked, place)
+            const shown = usageAgent(hooked) !== undefined
+            whenPlaced(hooked, () => {
+              const agent = usageAgent(hooked)
+              // It left before its place was known: not counted, as it was not seen to be on no known app.
+              if (shown && !agent) return
+              usage.hooked(hooked, { ...unknown, ...agent, listed, otherApp: observed.otherApp(hooked) })
+            })
           })
         }
         // A session started where an outside agent died mid-turn takes its place: its row goes at a look a second later,

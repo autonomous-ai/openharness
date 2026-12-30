@@ -1690,7 +1690,7 @@ export class ObservedSource implements HostSource {
     entry.ptyPid = pid
     entry.ptyOwner = undefined
     entry.ptyFailedAt = undefined
-    this.deps.ptyOwner(pid).then((owner) => {
+    this.looksUp(entry, this.deps.ptyOwner(pid).then((owner) => {
       if (entry.ptyPid !== pid) return
       entry.ptyOwner = owner ?? null
       if (!this.live(entry)) return
@@ -1700,7 +1700,7 @@ export class ObservedSource implements HostSource {
       if (entry.ptyPid === pid) entry.ptyFailedAt = now
       // Its kind only: never the pid or the session.
       this.deps.log(`[observed] pty · not read · ${errorKind(error)}`)
-    })
+    }))
   }
 
   /**
@@ -2083,7 +2083,11 @@ export class ObservedSource implements HostSource {
 
   /** [lookup] is one placing waits for, beside those that run. */
   private looksUp(entry: Entry, lookup: Promise<void>): void {
-    const running = Promise.allSettled([entry.lookups, lookup]).then(() => {
+    const landed = lookup.catch((error: unknown) => {
+      // Its kind only: a listener's error may quote what it was told.
+      this.deps.log(`[observed] place · not landed · ${errorKind(error)}`)
+    })
+    const running = Promise.all([entry.lookups, landed]).then(() => {
       if (entry.lookups === running) entry.lookups = undefined
     })
     entry.lookups = running
@@ -2748,7 +2752,9 @@ export class ObservedSource implements HostSource {
     this.emit()
     // One at a time: a busy machine is not handed fifty lookups at once.
     let placed = 0
-    for (const [entry, nest] of asks) if (await this.placeNested(entry, nest)) placed++
+    const nested = (async () => { for (const [entry, nest] of asks) if (await this.placeNested(entry, nest)) placed++ })()
+    for (const [entry] of asks) this.looksUp(entry, nested)
+    await nested
     // Every read of the look and every nested lookup, so a slow one shows in the line, in its one count: the line's
     // readers match its form.
     const ms = this.deps.now() - learning

@@ -487,6 +487,8 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       if (agentId === null) return
       if (measure) endMeasure(bucket(now() - (measure.start ?? now()), FIRST_AGENT_EDGES, DIAL_FIRST_AGENT_BUCKETS))
       deps.whenPlaced(agentId, () => {
+        // Again: midnight may have passed while its place was looked up.
+        today()
         // Each asks before the agent is described: every move of the dial comes here.
         let agent: DialAgent | undefined
         account.agent(agentId, () => {
