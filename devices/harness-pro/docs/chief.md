@@ -546,8 +546,10 @@ Chief to devices:
   eight agents at most, those that failed or ask first, the newest three messages each, as a model of others is given them
   (outward.ts), and the newer counts where they differ; the rest are named as not looked at yet. The page lags Think by a round,
   and Think writes nothing while they talk: of 36 questions asked 5 s, a minute and five minutes after an agent failed or mended,
-  19 were answered wrong from the page, and none so (`testing/freshReplay.spec.ts`, 30 Dec). A computer it does not hear from is
-  named: what is there is as it last was.
+  19 were answered wrong from the page, and none so (`testing/freshReplay.spec.ts`, 30 Dec). Of three talks in which an agent
+  mended or failed a minute after the page, code had none right in three runs, the model all, its first word after 0.5 to 0.9 s
+  (talkScore, 30 Dec): no sentence by code goes before it. A computer it does not hear from is named: what is there is as it
+  last was.
 - **What is said of a project aloud** (`brain/passing.ts`). The page's lines are in the agents' words, which the person has never
   read: "row 6 red, bar 1". So above them stands the one thing that matters most to them now, in ten words or so, and up to two
   sentences more for when they ask for this one. They begin with `>` and `>>`, in English, and in Vietnamese once they speak that with
