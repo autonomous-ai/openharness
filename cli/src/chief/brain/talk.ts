@@ -17,7 +17,7 @@ import { redact } from '../listen/redact.js'
 import type { ChiefAgent, ChiefLine, Decision, Trace } from '../types.js'
 import { EXCHANGES, openBrief, took, type Exchange, type Stands } from './brief.js'
 import { halts } from './change.js'
-import { isIdea, isOpen } from './check.js'
+import { isBreach, isIdea, isOpen } from './check.js'
 import { ideaOpening } from './initiative.js'
 import { isBareYes, type Again, type Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
@@ -29,7 +29,7 @@ import { EXACT, handles, mentioned, NAMED, named, namedIn, yourComputer } from '
 import { asksOwn } from './plain.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
 import { isWait, hasNoTime, isBusy, isNear, newsAndSaid, openingSaid, openOpening, quietOverSaid, restMs, wantsIt } from './opening.js'
-import { warningSaid } from './talk/warning.js'
+import { reportQuestion, warningSaid } from './talk/warning.js'
 import { wantsTopic } from './picking.js'
 import { holdLooks } from './reason.js'
 import { openReports, reportSaid, type Report } from './report.js'
@@ -728,6 +728,15 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const d = talk.decisions.get(id)
     talkBegins('person', 'they tapped one on the list')
     const from = talk.trace({ kind: 'touch', title: d ? `Tapped on the list: ${d.topic ?? d.question}` : 'Tapped one on the list that is not there any more', ...(d && { decision: d.id }) })
+    if (d && isBreach(d)) {
+      const text = reportQuestion(talk.nameOf(d.agent), talk.tongue)
+      const stands: Stands = { tells: true, replyTo: d.id }
+      talk.table = undefined
+      if (await talk.speak({ ...stands, text, from: [from], decision: d.id }) !== undefined) {
+        talk.keep({ t: iso(talk.now()), heard: '', said: text, stands, told: [`deadline:${d.id}`] }, false)
+      }
+      return
+    }
     await talk.bring(d && isOpen(d) ? [d] : [], SAID.settled[talk.tongue], { from, isTapped: true })
   }
   /** They tapped, and said nothing: what waits first is brought, if anything does. [turn]: somebody else spoke meanwhile, and the light thinks
@@ -926,7 +935,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         // A warning names one act. Its yes can never answer the agent's own question or a second row.
         if (d.warning) talk.table = undefined
         else talk.lay(d)
-        const stands: Stands = done ? { tells: true, replyTo: d.agent } : d.warning
+        const stands: Stands = done ? { tells: true, replyTo: d.id } : d.warning
           ? { offer: { agent: d.agent, words: talk.tongue === 'vi' ? 'Chờ' : 'Wait', warning: d.id } }
           : { asks: d.id }
         talk.before = { ...stands, text: clip.text, at: talk.now(), step: clip.step }
