@@ -6,15 +6,16 @@ import { hashPassword } from '../lib/password.js'
 import { signInsChanged } from '../lib/harnessAuthCache.js'
 import { ConflictError, NotFoundError } from '../errors/index.js'
 import { deleteGoneAccountUsage } from '../lib/accountUsageRows.js'
+import { forgetDecide } from '../lib/decideServer.js'
 import type { AutonomousEnvironment } from '../lib/autonomousEnvironment.js'
 import type { SignInAttribution } from '../lib/signInAttribution.js'
 
 // The Google subject and its check time (lib/googleSubject.ts) are internal: they exist to answer the
 // control plane's `GET /api/grid/profile`, and must not reach every client a user is described to.
-export type PublicUser = Omit<User, 'passwordHash' | 'googleSub' | 'googleSubCheckedAt'>
+export type PublicUser = Omit<User, 'passwordHash' | 'googleSub' | 'googleSubCheckedAt' | 'decideServer'>
 
 function toPublic(u: User): PublicUser {
-  const { passwordHash: _hash, googleSub: _sub, googleSubCheckedAt: _checked, ...rest } = u
+  const { passwordHash: _hash, googleSub: _sub, googleSubCheckedAt: _checked, decideServer: _server, ...rest } = u
   return rest
 }
 
@@ -281,9 +282,12 @@ export const userService = {
   },
 
   async remove(id: string): Promise<void> {
-    if (!(await prisma.user.findUnique({ where: { id } }))) throw new NotFoundError('User')
+    const user = await prisma.user.findUnique({ where: { id } })
+    if (!user) throw new NotFoundError('User')
     await prisma.user.delete({ where: { id } })
     await deleteGoneAccountUsage(id)
+    // Not waited for: a server that is not there takes seconds to say so.
+    if (user.decideServer) void forgetDecide(id, user.decideServer)
     await signInsChanged(id)
   },
 }

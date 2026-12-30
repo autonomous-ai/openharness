@@ -7,6 +7,7 @@ const remove = vi.hoisted(() => vi.fn())
 const updateManyDevices = vi.hoisted(() => vi.fn())
 const transaction = vi.hoisted(() => vi.fn())
 const signInsChanged = vi.hoisted(() => vi.fn(async () => {}))
+const forgetDecide = vi.hoisted(() => vi.fn(async () => {}))
 
 vi.mock('../lib/prisma.js', () => ({
   prisma: {
@@ -19,6 +20,7 @@ vi.mock('../lib/prisma.js', () => ({
 vi.mock('../config/env.js', () => ({ ADMIN_EMAILS: new Set<string>(['boss@example.com']) }))
 vi.mock('../lib/password.js', () => ({ hashPassword: (p: string) => `hashed:${p}` }))
 vi.mock('../lib/harnessAuthCache.js', () => ({ signInsChanged }))
+vi.mock('../lib/decideServer.js', () => ({ forgetDecide }))
 
 import {
   isProvisionalUserEmail,
@@ -363,5 +365,12 @@ describe('a change to what a sign-in answers ends every pod\'s remembered sign-i
     await userService.remove('u1')
     expect(signInsChanged).toHaveBeenCalledWith('u1')
     after(remove)
+    expect(forgetDecide).not.toHaveBeenCalled()
+  })
+
+  it('what was learned of how they decide goes with the account, from the server that it is on', async () => {
+    findUnique.mockResolvedValue(row({ decideServer: 'gpu-1' }))
+    await userService.remove('u1')
+    expect(forgetDecide).toHaveBeenCalledWith('u1', 'gpu-1')
   })
 })

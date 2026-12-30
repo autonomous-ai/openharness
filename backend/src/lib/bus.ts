@@ -437,6 +437,24 @@ export function publishReply(requestId: string, msg: unknown): Promise<number> {
   return safePublish(replyChannel(requestId), JSON.stringify(msg))
 }
 
+// ── the servers that learn how each person decides (lib/decideServer.ts) ─────────────────────────
+
+// On the app-proxy's connection: a night's calls are up to 4 MB, and must not cost this pod its chats and presence.
+const decideChannel = (of: string): string => `chiefdecide:${of}`
+
+export function subscribeDecideWork(server: string, cb: (msg: unknown) => void): Promise<() => void> {
+  return addSubOn(appSubscriber, decideChannel(`work:${server}`), cb)
+}
+export function publishDecideWork(server: string, msg: unknown): Promise<number> {
+  return safePublish(decideChannel(`work:${server}`), JSON.stringify(msg))
+}
+export function subscribeDecideAnswer(id: string, cb: (msg: unknown) => void): Promise<() => void> {
+  return addSubOn(appSubscriber, decideChannel(id), cb)
+}
+export function publishDecideAnswer(id: string, msg: unknown): Promise<number> {
+  return safePublish(decideChannel(id), JSON.stringify(msg))
+}
+
 // ── agent→manager presence (which manager currently owns an agent's node) ─────────────────────────
 
 /** Set/refresh the presence key. Called on register + on each manager ping. */
