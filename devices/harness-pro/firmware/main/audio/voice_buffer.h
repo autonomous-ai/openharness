@@ -35,16 +35,20 @@ bool voice_start_feed(voice_start_t *start, const int16_t *pcm, size_t samples);
 
 // Whether somebody speaks: Chief's end-of-utterance signal, independent of the visual meter. The threshold follows the room:
 // `room`, how loud it is with nobody speaking, is kept from one recording to the next. `heard`: a voice was in this one.
-enum { VOICE_HUM = 160 };   // 40 ms at 4 kHz
+enum { VOICE_HUM = 160, VOICE_LATELY = 50 };   // 40 ms at 4 kHz; half a second of 10 ms blocks
 typedef struct {
     unsigned energy, level, room, lowest, blocks, hum, gap, longest, loudness;   // loudness: 0..100 over the room, for the eye
     unsigned loudest[2], lately, floors[4], windows, theirs, away;   // see voice_activity_word
     int x, y;
     bool heard;
     int16_t low[VOICE_HUM];
+    uint16_t hums[VOICE_LATELY];   // how loud each of the last blocks was, 0 if it was no voice
+    unsigned at;
 } voice_activity_t;
 void voice_activity_start(voice_activity_t *state, unsigned room);   // the last recording's, 0 before the first
 bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t samples);   // 10 ms at 16 kHz
 // The computer made out a word just now: the loudest hum of the last second is theirs. In a room where others are heard, what is
 // not half as loud is somebody else from here on.
 void voice_activity_word(voice_activity_t *state);
+// Were a word made out now, how many milliseconds ago its voice was heard last, by the same rule; half a second at the most.
+unsigned voice_activity_since(const voice_activity_t *state);

@@ -248,6 +248,7 @@ static bool SPEAKS;
 bool pro_rec_speaking(void) { return SPEAKS; }
 bool pro_rec_voice(void) { return false; }
 void pro_rec_word(void) {}
+unsigned pro_rec_since(void) { return 500; }
 unsigned pro_rec_loudness(void) { return 0; }
 
 static pro_touch_t TCH;

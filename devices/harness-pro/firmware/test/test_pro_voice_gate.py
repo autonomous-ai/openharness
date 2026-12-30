@@ -197,6 +197,7 @@ bool pro_rec_mic_tried(void) { return REC.mic_tried; }
 bool pro_rec_voice(void) { return REC.speaking; }
 bool pro_rec_speaking(void) { return REC.speaking; }
 void pro_rec_word(void) {}
+unsigned pro_rec_since(void) { return 500; }
 unsigned pro_rec_loudness(void) { return 0; }
 // The capture task opened the mic, and (later) the sender finished with the clip.
 static void mic_opens(void) { REC.mic_tried = true; }

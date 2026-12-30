@@ -121,10 +121,27 @@ static bool hums(const int16_t *low)
 // times each: their end is heard 1.2 s after the last word, 2.2 at the latest, and none is cut; without this, never in that office.
 enum { OTHERS = 100, LATELY = 80 };   // the least of a room where others are heard; and how many blocks half of "lately" is
 
-void voice_activity_word(voice_activity_t *state)
+static unsigned theirs(const voice_activity_t *state)
 {
     const unsigned most = state->loudest[0] > state->loudest[1] ? state->loudest[0] : state->loudest[1], before = state->theirs * 7 / 8;
-    state->theirs = most > before ? most : before;
+    return most > before ? most : before;
+}
+
+// Others are heard where it was never quiet for five seconds: whoever speaks alone takes a breath in that time.
+static bool crowd(const voice_activity_t *state)
+{
+    for (int i = 0; i < 4; i++) if (state->floors[i] < OTHERS * 16) return false;
+    return true;
+}
+
+void voice_activity_word(voice_activity_t *state) { state->theirs = theirs(state); }
+
+unsigned voice_activity_since(const voice_activity_t *state)
+{
+    const unsigned least = crowd(state) ? theirs(state) : 1;   // twice how loud it has to be
+    unsigned blocks = 0;
+    while (blocks < VOICE_LATELY && state->hums[(state->at + VOICE_LATELY - 1 - blocks) % VOICE_LATELY] * 2u < least) blocks++;
+    return blocks * 10;
 }
 
 void voice_activity_start(voice_activity_t *state, unsigned room)
@@ -192,11 +209,11 @@ bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t sam
         state->energy += (unsigned)samples;
         if (state->energy > 16 * 120) state->energy = 16 * 120;
     } else state->energy = state->energy > samples ? state->energy - (unsigned)samples : 0;
+    const bool lasts = state->energy >= 16 * 100, others = state->theirs && crowd(state);
+    state->hums[state->at] = (uint16_t)(hum && lasts ? state->level : 0);
+    state->at = (state->at + 1) % VOICE_LATELY;
     // After a voice only what is within 300 ms of its hum is of it: keys and paper right after the words do not go on for them.
-    // Others are heard where it was never quiet for five seconds: whoever speaks alone takes a breath in that time.
-    bool others = state->theirs;
-    for (int i = 0; i < 4; i++) others = others && state->floors[i] >= OTHERS * 16;
-    return state->energy >= 16 * 100 && (!state->heard || (others ? state->away <= VOICE_TAIL / 2 : state->gap <= VOICE_TAIL));
+    return lasts && (!state->heard || (others ? state->away <= VOICE_TAIL / 2 : state->gap <= VOICE_TAIL));
 }
 
 unsigned voice_level_feed(voice_level_t *meter, const int16_t *pcm, size_t samples)
