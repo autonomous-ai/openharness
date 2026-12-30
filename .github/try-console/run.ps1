@@ -68,14 +68,30 @@ $hooks = [ordered]@{}
 $node = (Get-Command node).Source
 $ab = Join-Path $t 'a b'; New-Item -ItemType Directory -Force -Path $ab | Out-Null
 Copy-Item -LiteralPath "$here\h.mjs" -Destination (Join-Path $ab 'h.mjs')
-$forms = [ordered]@{ a = 'a b'; b = 'ab'; c = 'a b&c'; d = 'a b(1)' }
+# Each form: the folder of its .cmd, the folder its node writes to, whether ')' gets a caret, whether the .cmd starts
+# with chcp 65001 (its own text read as UTF-8). Hard homes: a space, accented letters, & and ( ) in the user folder.
+$forms = [ordered]@{
+  a  = @((Join-Path $t 'a b'), (Join-Path $t 'c d\a'), $false, $false)
+  b  = @((Join-Path $t 'ab'), (Join-Path $t 'c d\b'), $false, $false)
+  c  = @((Join-Path $t 'a b&c'), (Join-Path $t 'c d\c'), $false, $false)
+  d  = @((Join-Path $t 'a b(1)'), (Join-Path $t 'c d\d'), $false, $false)
+  e  = @('C:\Users\Jo Smith\.harness', 'C:\Users\Jo Smith\.harness-data\e', $false, $false)
+  f  = @('C:\Users\Hoàng Đức\.harness', 'C:\Users\Hoàng Đức\.harness-data\f', $false, $true)
+  f2 = @('C:\Users\Hoàng Đức\.harness2', 'C:\Users\Hoàng Đức\.harness-data\f2', $false, $false)
+  g  = @('C:\Users\R&D (Tý)\.harness', 'C:\Users\R&D (Tý)\.harness-data\g', $false, $true)
+  g2 = @('C:\Users\R&D (Tý)\.harness2', 'C:\Users\R&D (Tý)\.harness-data\g2', $true, $true)
+}
 $formCmd = @{}
 foreach ($k in $forms.Keys) {
-  $dir = Join-Path $t $forms[$k]; New-Item -ItemType Directory -Force -Path $dir | Out-Null
-  $line = '@"' + $node + '" "' + (Join-Path $ab 'h.mjs') + '" --port 18473 --data-dir "' + (Join-Path $t "c d\$k") + '"'
-  [IO.File]::WriteAllText((Join-Path $dir 'h.cmd'), $line + "`r`n", (New-Object Text.ASCIIEncoding))
-  $formCmd[$k] = (Join-Path $dir 'h.cmd').Replace(' ', '^ ').Replace('&', '^&').Replace('(', '^(')
-  Say "form $k hook command: $($formCmd[$k])"
+  $dir, $dataDir, $closeCaret, $chcp = $forms[$k]
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  $line = '@"' + $node + '" "' + (Join-Path $ab 'h.mjs') + '" --port 18473 --data-dir "' + $dataDir + '"'
+  if ($chcp) { $line = "@chcp 65001 >nul`r`n" + $line }
+  [IO.File]::WriteAllText((Join-Path $dir 'h.cmd'), $line + "`r`n", (New-Object Text.UTF8Encoding $false))
+  $c = (Join-Path $dir 'h.cmd').Replace(' ', '^ ').Replace('&', '^&').Replace('(', '^(')
+  if ($closeCaret) { $c = $c.Replace(')', '^)') }
+  $formCmd[$k] = $c
+  Say "form $k hook command: $c (chcp $chcp)"
 }
 foreach ($e in $events) {
   $list = @(@{ type = 'command'; command = "$hookCmd $e" })
@@ -180,7 +196,7 @@ Say 'children of muse as started (command lines)'
 Get-Content -LiteralPath (Join-Path $t 'procs.log') -ErrorAction SilentlyContinue
 Say 'session.jsonl lines about hooks with output'
 Get-ChildItem -Path $data -Recurse -Filter 'session.jsonl' -ErrorAction SilentlyContinue | ForEach-Object { Select-String -LiteralPath $_.FullName -Pattern 'stderr|h\.mjs|node\.exe' -ErrorAction SilentlyContinue | Select-Object -First 6 | ForEach-Object { $l = $_.Line; $i = [Math]::Max(0, $l.IndexOf('stderr') - 200); $l.Substring($i, [Math]::Min(700, $l.Length - $i)) } }
-foreach ($k in 'a', 'b', 'c', 'd') { $d = Join-Path $t "c d\$k"; Say "form ${k}: files"; Get-ChildItem -LiteralPath $d -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { "file $($_.Name)"; Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 } }
+foreach ($k in $forms.Keys) { $d = $forms[$k][1]; Say "form ${k}: files"; Get-ChildItem -LiteralPath $d -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { "file $($_.Name)"; Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 } }
 Copy-Item -LiteralPath $wlog, (Join-Path $t 'hooks.log') -Destination $out -ErrorAction SilentlyContinue
 & taskkill /PID $script:cmdPid /T /F 2>&1 | Out-Null
 Start-Sleep 2
