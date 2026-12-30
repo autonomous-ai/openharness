@@ -9,7 +9,7 @@ import type { Exchange, Stands } from '../brief.js'
 import { shorter } from '../bring.js'
 import { onItsScreen } from '../still.js'
 import { isIdea, isOpen, unspeakable } from '../check.js'
-import { ideaBack, ideaLead } from '../initiative.js'
+import { dropsForNow, IDEA_SAID, ideaBack, ideaLead } from '../initiative.js'
 import type { Again, Sent } from '../deliver.js'
 import { isAllDoubted, isQuestion, isShaky, plain, saysNot, shares, tongueOf } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
@@ -180,7 +180,7 @@ export function openSays(talk: Talking): Says {
     const names = handles(talk.reader.agents()), told = turn.sent.slice(turn.told)
     const became = told.length ? outcomeSaid(told.map((one) => ({ ...one, who: names.get(one.agent) ?? 'it' })), talk.tongue, talk.way++, isBrought)
       // An idea they want none of: nobody was told, and they hear no more of it.
-      : turn.declined ? SAID.leave[talk.tongue] : '', first = turn.unsent ?? talk.talking?.canceled
+      : turn.declined ? (dropsForNow(turn.heard) ? IDEA_SAID.dropped : SAID.leave)[talk.tongue] : '', first = turn.unsent ?? talk.talking?.canceled
     // Told once in a turn; it is off the talk once a clip with it is taken.
     if (first) turn.unsent = ''
     return [first, became].filter(Boolean).join(' ')
@@ -344,7 +344,7 @@ export function openSays(talk: Talking): Says {
     const mends = talk.table?.broke && asks === talk.table.id && text.endsWith('?') ? talk.table : undefined
     if (mends) talk.table = { ...mends, broke: undefined }
     // "So I leave it off?" is the option that they were told, and no offer to wait: their yes to it had put it off.
-    const offer = stands.offer ?? (stands.second === undefined ? talk.offerIn(text, turn.heard) : undefined), doubt = isDoubted(turn) && { isDoubted: true as const }
+    const offer = stands.offer ?? (stands.second === undefined ? talk.offerIn(text, turn.heard, turn.asked) : undefined), doubt = isDoubted(turn) && { isDoubted: true as const }
     const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && !put && !offer && !stands.which && !stands.crowd && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: offer && { ...offer, ...doubt }, ...(stands.which && { which: { ...stands.which, ...doubt } }), ...(talk.queue.length && { queue: talk.queue }) }))
     // They asked about an agent, and hear of it: what came of their order to it is no news any more, though its sentence is not there yet.
     const told = text.includes('?') ? gone : [...gone, ...namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)]

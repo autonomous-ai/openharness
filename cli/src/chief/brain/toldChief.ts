@@ -14,7 +14,8 @@ import { redact } from '../listen/redact.js'
 import { type Book, parsed } from '../shared/book.js'
 import type { Exchange } from './brief.js'
 import { isAsSent } from './forYou.js'
-import { isQuestion, isYesOrNo, plain, saysBye } from './heard.js'
+import { content, isQuestion, isYesOrNo, plain, saysBye, takenBack, takesBackBefore } from './heard.js'
+import { sentences } from './speech.js'
 import { stamp } from './page.js'
 import { isGreeting } from './opening.js'
 
@@ -67,6 +68,50 @@ const isNothing = (one: Exchange): boolean => !one.heard || !one.said || one.ove
 
 /** What they said to Chief or decided in it: no page has it before Think was given it (part 6). */
 export const isTold = (one: Exchange): boolean => !isNothing(one) || one.sent?.some((sent) => sent.ok) === true
+
+/** Of their words today, so many are handed to a conversation begun anew, and so long each. */
+const MOST_THEIRS = 24, THEIR_LETTERS = 200
+/** A day's talk is read back this many blocks of a megabyte or so at most. */
+const MOST_BLOCKS = 4
+
+/** What they told Chief, in their own words, and when. */
+export interface Theirs { t: string; words: string; /** The question of Chief's that a yes or a no was to. */ to?: string }
+
+const short = (text: string, most: number): string => { const flat = text.replace(/\s+/g, ' ').trim(); return flat.length > most ? `${flat.slice(0, most).replace(/\s+\S*$/, '')}…` : flat }
+
+/** What they told Chief from [from] on, in their words, the oldest first: a limit, a name, a choice, a no. Not what they asked, nor what
+ *  they took back, nor what was not surely theirs; a yes or a no with the question it was to. */
+export function theirWords(lines: readonly Exchange[], from: number): Theirs[] {
+  const kept: Theirs[] = []
+  lines.forEach((one, i) => {
+    if (!one.heard || one.isDoubted || one.over || Date.parse(one.t) < from) return
+    if (takesBackBefore(one.heard)) { kept.pop(); return }
+    if (takenBack(one.heard) || isQuestion(one.heard) || isGreeting(one.heard) || saysBye(one.heard)) return
+    if (isYesOrNo(one.heard)) {
+      const to = sentences(lines[i - 1]?.said ?? '').findLast((sentence) => sentence.endsWith('?'))
+      if (to) kept.push({ t: one.t, words: short(one.heard, 60), to: short(to, 140) })
+      return
+    }
+    if (!content(one.heard).length) return
+    kept.push({ t: one.t, words: short(one.heard, THEIR_LETTERS) })
+  })
+  return kept.slice(-MOST_THEIRS)
+}
+
+/** When the day of [now] began, on this computer's clock. */
+export const dayOf = (now: number): number => new Date(now).setHours(0, 0, 0, 0)
+
+/** The same of today's talk, on every computer, read from the file's end. */
+export async function toldToday(book: Book, now: number): Promise<Theirs[]> {
+  const from = dayOf(now), all: Exchange[] = []
+  let blocks = 0
+  for await (const lines of book.back('talk')) {
+    const exchanges = lines.filter((line) => typeof line.t === 'string' && typeof line.heard === 'string') as unknown as Exchange[]
+    all.unshift(...exchanges)
+    if (++blocks >= MOST_BLOCKS || exchanges.some((one) => Date.parse(one.t) < from)) break
+  }
+  return theirWords(all.sort((a, b) => (a.t < b.t ? -1 : 1)), from)
+}
 
 /** A fact stays theirs even if Chief offered to pass it on. Only the receipt for that offer takes it off the page. */
 function wentWithYes(lines: Exchange[], i: number): boolean {

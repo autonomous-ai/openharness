@@ -203,11 +203,16 @@ biggest feature"). `brain/opening.ts`:
   The decision keeps the time after the row returns, so Chief can say what it promised. An answer ends the reminder.
 - A plan that would break an instruction can need attention even without a question. Chief checks the person's
   recent messages to that agent, their rules and their decisions for it, including any later permission. Ordinary plans
-  go on the page. For a conflict, Chief names the instruction and the time, or speaks soon if none was named.
+  go on the page. A conflict comes once at the next good moment, at least fifteen minutes ahead if the person is
+  available. If they are away or busy, Chief waits for their return and checks that there is still time.
+  “Shop will turn on gift cards automatically at 11:45. You said to keep them off until you’ve seen them.
+  Should I tell Shop to wait?” A yes sends only “Wait” to Shop. Chief checks the name, the act and its time.
+  If it cannot use the two sentences from the look, it quotes the agent and the person instead.
   A greeting gives a count only. It never counts as telling someone about the warning, even if they did not answer.
   A bare clock time such as “by 14:30” means its next occurrence. “In 45 minutes” runs from the message.
   If the agent reports that it already acted against the instruction, Chief tells them once at the first chance,
-  without asking for an answer. A promise or a clock passing is no proof of the act.
+  then asks what to tell that agent. Only the person's own order can go, with the usual checks.
+  A bare yes, an okay or silence sends nothing. A promise or a clock passing is no proof of the act.
 - If a deadline passed while Chief was off or the computer slept, Chief reads what came after it. Only a question the
   agent still needs answered can begin a talk. Chief checks again before asking and says how long it has waited where
   that is known. If the agent says it chose A, Chief says so once. If the outcome is unclear, Chief says that once.
@@ -577,6 +582,11 @@ Chief to devices:
   sentences, in the language they just spoke, and only what it marks to be heard is spoken. With an answer or an order that no
   tool was called for, only a question of its is said; and what an agent "will do" is never said unless something was sent to
   it in that turn. How work stands is told as to its owner: what they can use or see now, what comes next, what is stuck.
+- **A conversation begun anew** keeps what they told Chief (`brain/toldChief.ts`, `theirWords`). It is given the last six
+  exchanges, and once, before them, what they told Chief earlier today in their own words, the oldest first: a limit, a name, a
+  choice, a yes or a no with the question it was to, "I'll check it myself". Not what they asked, took back ("Scratch that.",
+  "Thôi bỏ đi.") or may not have said, nor an agent's words. Code picks them, from the talk held here at once and from the whole
+  day's talk file once that is read, so no turn waits for it; 24 at most, 200 letters each, and the newer word counts.
 - **"How is everything going?"** (`brain/going.ts`) is what they ask first, and code answers it from the page and the
   decisions that are open: how many wait, then up to three projects, one sentence each, then what the others are at: "Two more
   are stuck, the rest is quiet." The one with most at stake first: something due today or in two days, something stuck,
@@ -657,7 +667,19 @@ Chief to devices:
   whole. None of these sends anything. Where the model speaks as if something were done and nothing went, the option that the second
   reader hears is asked back. "Shall I tell Shop to add the cake?" in the model's own words is such a question too: a plain yes sends
   what it says, where it names one agent and what to do. A part of what was read back, said as a yes ("right, just those two"), has it
-  asked once more too. A bare yes to "Say the whole thing again?" or "What should I say instead?" is to nothing.
+  asked once more too. A bare yes to "Could you say the whole message again?" or "What
+  should I say instead?" is to nothing. A plain no to what was read back ends there: "I won't send that to Shop." Only who wants something else is
+  asked what.
+- **What ends their sentence counts** (`takenBack` in `brain/heard.ts`). "Sure, delete them. Actually, keep them.", "Ừ, gửi đi. À thôi, đừng
+  gửi." turn the yes round, and nothing goes: it is never read back as a limit. "Actually, keep the ones from May" is a limit, and "open the
+  other one" another order. Words that break off ("So the one from last…") are asked for whole once, and then let be; a yes behind them
+  is to nothing (`talk/standing.ts`).
+- **What goes is what the question said**, to a crowd too, and not what they had said around it. Whom an order is for is said once, though
+  their words say it as well (`partOf` in `brain/speech.ts`). "Đừng kèm" is in "mà không kèm": what they held back is asked for once.
+- **What wants nothing sent is no order that did not go** (`leavesAsIs`). "Nothing. Let's leave it there.", "No thanks. I'll read the draft
+  before I decide." get "Noted.", and a question of an agent waits on. "Cancel it" in an offer of Chief's own goes at their yes only to the agent
+  that knows what "it" is: the one that waits for an answer, or that has just got something of theirs. "Yes, ask Numbers." is a yes to
+  "Shall I ask Numbers?".
 - **"I settled that already"** (`brain/letgo.ts`) closes a question at once, and its agent is told that it is settled, where "we do not
   need that" tells it that it is not needed. Where the question looks like one they did settle, what is different about this one is
   said once more first: "That was another one. This is a second one, for the tests. Get it?" That others did something ("they opened
@@ -876,6 +898,10 @@ order it happened, and each decision from the message it came from to what came 
 thought, what it wrote, and what code did with that are four different things on it, and nothing is summed up by a model.
 The person marks a step right or wrong; Chief is tested and trained on the marks.
 
+Chief keeps this log only for who looks at it. The first `harness chief watch` turns it on, from then on, at each computer of theirs that
+is on: `steps/` being there is what says so (`store.ts`), and without it no step is written. `harness chief watch off` ends that and
+deletes the log at each of them, and `harness chief forget` does too.
+
 - **Steps** (`Step` in `cli/src/chief/types.ts`) are written by the part that takes them, through `Trace`: Think its
   messages, looks, turns, page and what it opens; Talk what it heard, answered, said and sent. Writing one makes nothing
   of Chief's slower, and a disk that is full stops nothing. A step that takes time is there from its start, with what went
@@ -953,7 +979,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `past.json`: from when to when Chief looks back, how many answers it looked at and of how many, and how far back each computer is done | as it goes, once ([Learning](#learning)) | 300 bytes | kept: it says that it is done |
 | `talk.jsonl`: what was said, both ways; where Chief broke in, where their last words were (an agent and a message's number) | each turn of talk | 1 KB a turn | 30 days; of each computer's last line its number stays, with no words |
 | `told-chief.json`: how far this computer's talk was told to Think, by its letters | after each round that took it | under 1 KB | replaced |
-| `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken | about 100 MB a busy day | 7 days, and the oldest first past 500 MB |
+| `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken, once somebody has watched | about 100 MB a busy day | 7 days, and the oldest first past 500 MB; `harness chief watch off` |
 | `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself | when they do | about 20 KB each | kept, with `decisions.jsonl` |
 | `watch.json`: the port and the secret of the page of `harness chief watch`, on the computer it is watched from | the first time it is watched | 60 bytes | when its port stays another program's |
 | `list.json`: DECISIONS as the Pro shows it, in its order | each time it is sent | under 20 KB | replaced |
@@ -1370,8 +1396,8 @@ has it until a release.
   made out as "Yes. But Yes.", and the yes went. To what Chief had said back it is said back once more, with the limit in it: "Shall I tell
   Docs: stop, but only on Friday?" To an agent's own question it goes whole where it was said in one breath, and is asked back behind a full
   stop, which the recognizer writes for a pause, and "if", "when", "after" and "without" right behind the yes are limits too.
-  Where the limit breaks off ("Yes. When shop" of "when Shop is done", "Yes, but only") or says nothing, they are asked for it: "I only heard: when shop. Say the
-  whole thing again?", "But what?". A yes to that sends nothing, and the question is put again (`isHalfLimit` in `second.ts`). What cannot be taken back is read back with whatever stands beside the yes, in one breath or not (`second.ts`).
+  Where the limit breaks off ("Yes. When shop" of "when Shop is done", "Yes, but only") or says nothing, they are asked for it: "I only heard: when shop. Could you say the
+  whole message again?", "But what?". A yes to that sends nothing, and the question is put again (`isHalfLimit` in `second.ts`). What cannot be taken back is read back with whatever stands beside the yes, in one breath or not (`second.ts`).
   The time of each word is not known here.
 
 What it is worth is measured by `backend/src/heardRight.ts`: a folder of recordings with an office under them, each heard twice,

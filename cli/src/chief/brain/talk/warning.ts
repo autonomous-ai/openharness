@@ -1,0 +1,40 @@
+import type { Decision } from '../../types.js'
+import { shares, type Tongue } from '../heard.js'
+import { stamp } from '../page.js'
+
+const times = (words: string): string[] => words.match(/\b\d{1,2}:\d{2}\b/g) ?? []
+
+/** Only the first two sentences come from the look. A question, or a different actor, cannot change what a yes does. */
+function checked(name: string, warning: NonNullable<Decision['warning']>, when: string, tongue: Tongue): string | undefined {
+  const { action, instruction, against, did, plan } = warning
+  if (!action || !instruction || !action.startsWith(name + ' ')) return
+  const act = action.slice(name.length + 1)
+  if (![act, instruction].every((line) => /^[^.!?\n]+\.$/u.test(line) && line.length <= 140)) return
+  const vi = tongue === 'vi'
+  if (vi ? !instruction.startsWith('Trước đó đã dặn ') : !instruction.startsWith('You said ')) return
+  if (did ? /^(?:will|sẽ|is going to)\s/iu.test(act) : !/^(?:will|sẽ tự)\s/iu.test(act)) return
+  if (/\b(?:you|your|they|them|we|must|should|won't|not|never)\b/iu.test(act) || /(?:^| )(?:anh|chị|em|tôi|bạn|mình|không|chưa)(?= )/iu.test(act)) return
+  const said = did ?? plan
+  if (!said || !shares(act.replace(/\d+/g, ''), said) || !shares(instruction, against)) return
+  const expected = did ? times(did) : when ? [when] : []
+  if (times(act).join() !== expected.join() || times(instruction).length) return
+  return action + ' ' + instruction
+}
+
+export function warningSaid(d: Decision, name: string, tongue: Tongue): string {
+  const warning = d.warning!
+  const { did, plan, against } = warning
+  const vi = tongue === 'vi'
+  const when = d.due && !did ? stamp(d.due).slice(-5) : ''
+  let words = checked(name, warning, when, tongue)
+  if (!words) {
+    const source = did ?? plan ?? d.topic ?? d.question
+    const time = when && !source.includes(when) ? (vi ? ` lúc ${when}` : ` at ${when}`) : ''
+    words = vi ? `${name} báo: “${source}”${time} Trước đó đã dặn: “${against}”` : `${name} says, “${source}”${time} You said, “${against}”`
+  }
+  if (vi) words = words.replace(/\b(\d{1,2}):(\d{2})\b/g, '$1 giờ $2')
+  const question = did
+    ? vi ? `Giờ nhắn gì cho ${name}?` : `What should I tell ${name}?`
+    : vi ? `Nhắn ${name} chờ nhé?` : `Should I tell ${name} to wait?`
+  return words + ' ' + question
+}

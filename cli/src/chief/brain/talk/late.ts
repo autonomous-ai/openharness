@@ -2,6 +2,7 @@
 import type { ChiefMessage, Decision } from '../../types.js'
 import type { Tongue } from '../heard.js'
 import type { Talking } from './talking.js'
+import { warningSaid } from './warning.js'
 
 const DAY = 86_400_000
 const LIMIT = 80
@@ -90,10 +91,7 @@ export function openLate(talk: Talking) {
   const ask = async (id: string) => {
     const reported = talk.decisions.get(id.slice('deadline:'.length))
     if (reported?.warning?.did && active(reported)) {
-      const { against, did } = reported.warning
-      const name = talk.nameOf(reported.agent)
-      const text = talk.tongue === 'vi' ? `${name} báo: “${did}” Trước đó đã dặn: “${against}”` : `${name} says, “${did}” You said, “${against}”`
-      return { d: reported, text }
+      return { d: reported, text: warningSaid(reported, talk.nameOf(reported.agent), talk.tongue) }
     }
     const d = talk.decisions.open().find((one) => key(one) === id)
     if (!d || !active(d) || !await talk.still(d.id, 3_000)) return undefined

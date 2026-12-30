@@ -75,6 +75,20 @@ describe('opening a decision', () => {
     expect((await of({ due: 'Friday before 17:00' }, [], 'It has to go live Friday before 17:00.')).due).toBeUndefined()
   })
 
+  it.each([
+    ['The subject line is “A walk before 17:00”.', 'before 17:00'],
+    ['The two titles are “A Walk” and “Tonight”.', 'tonight'],
+    ['Tiêu đề là “Nắng trước 17:00”.', 'trước 17:00'],
+    ['The preview says "It ends at 17:00".', '17:00'],
+    ['We last checked it at 17:00.', '17:00'],
+    ['Đã kiểm tra lúc 17:00.', '17:00'],
+  ])('a time mentioned without a deadline in "%s" is no deadline', async (text, due) => {
+    const source = agent('shop', [['person', 'Build it'], ['tool', 'x'], ['agent', text]])
+    const done = await checkOpen(input({ facts: [], due, spoken: 'Put it live?' }), world([source]))
+    expect(done.ok).toBe(true)
+    if (done.ok) expect(done.decision.due).toBeUndefined()
+  })
+
   it('takes a number said in words when it is about right', async () => {
     const lens = (spoken: string) => checkOpen(input({ message: 1, question: 'Buy both lenses?', options: ['Yes', 'No'], facts: [], spoken }), world([agent('shop', [['agent', 'The two sample lenses cost $71. Only you can pay.']])]))
     expect(await lens('The lens test needs two samples, about seventy dollars. Buy both?')).toMatchObject({ ok: true })

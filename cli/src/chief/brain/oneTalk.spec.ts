@@ -18,6 +18,7 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, takenIn } from './testing/fakes.js'
 import { LEAVE } from '../listen/computer.js'
 import { MOST_LETTERS } from './speech.js'
+import { warningSaid } from './talk/warning.js'
 
 const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)/
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, talk: Talk, dir: string
@@ -618,35 +619,111 @@ describe('Chief begins', () => {
   describe('a plan against their instructions', () => {
     const against = 'Keep them switched off until I have seen them.'
     const did = 'I switched the gift cards on.'
-    const shop = (due?: string, done?: string) => {
+    const shop = (due?: string, done?: string, lines?: { action: string; instruction: string }) => {
       const agent = agents[2]!
       reader.write(agent, 'person', against)
-      const message = reader.write(agent, 'agent', done ?? 'I will switch on gift cards.', { state: 'working' })
+      const message = reader.write(agent, 'agent', done ?? (due ? 'I will switch on gift cards at 11:45.' : 'I will switch on gift cards.'), { state: 'working' })
       return decisions.add({
         kind: 'ship', agent: agent.id, message: message.n, topic: 'Gift cards live', due,
         question: 'Switch gift cards on?', spoken: 'You asked to see the gift cards first. Switch them on now?',
         options: ['Switch on', 'Keep off'], facts: [], pick: 1, why: 'Wait for review.',
-        warning: { against, ...(done && { did: done }) },
+        warning: { against, plan: message.text, ...lines, ...(done && { did: done }) },
       })
     }
 
-    it('warns about gift cards at 11:30 despite another row at 11:20 and no recent touch', async () => {
+    const due = () => new Date(2026, 11, 29, 11, 45).toISOString()
+    const startDay = () => {
       vi.setSystemTime(new Date(2026, 11, 29, 10, 58))
-      const d = shop(new Date(2026, 11, 29, 11, 45).toISOString())
-      reader.is = { ...reader.is, there: false, lastWord: new Date(Date.now() - 9 * 60_000).toISOString() }
-      await pass(22 * 60_000)
-      waits('Button edge')
-      await pass(2 * 60_000 + 100)
-      expect(last()).toMatch(/button edge/i)
-      talk.line({ over: 'silence' })
-      await pass(8 * 60_000)
-      expect(last()).toContain('11:45')
-      expect(last()).toContain(against)
-      expect(last()).toMatch(/gift cards/i)
+      reader.is = { ...reader.is, lastWord: new Date(Date.now() - 9 * 60_000).toISOString() }
+    }
+    const action = 'Shop will turn on gift cards automatically at 11:45.'
+    const instruction = 'You said to keep them off until you’ve seen them.'
+    const ask = 'Should I tell Shop to wait?'
+
+    it('warns at the next good moment and a yes sends only Wait to Shop', async () => {
+      startDay()
+      const d = shop(due(), undefined, { action, instruction })
+      await pass(21_000)
+      expect(last()).toBe([action, instruction, ask].join(' '))
       expect(devices.clips.at(-1)?.about).toBe(d.id)
+      await say('Yes')
+      expect(devices.sends).toEqual([{ agentId: agents[2]!.id, text: 'Wait' }])
       talk.line({ over: 'silence' })
-      await pass(15 * 60_000)
+      await pass(46 * 60_000)
       expect(devices.clips.filter((clip) => clip.about === d.id)).toHaveLength(1)
+    })
+
+    it('speaks the two Vietnamese questions with the actual hour', () => {
+      const d = shop(due())
+      const before = warningSaid({ ...d, warning: {
+        plan: 'Tôi sẽ bật thẻ quà tặng lúc 11:45.', against: 'Xem xong mới được bật.',
+        action: 'Shop sẽ tự bật thẻ quà tặng lúc 11:45.', instruction: 'Trước đó đã dặn xem xong mới được bật.',
+      } }, 'Shop', 'vi')
+      expect(before).toBe('Shop sẽ tự bật thẻ quà tặng lúc 11 giờ 45. Trước đó đã dặn xem xong mới được bật. Nhắn Shop chờ nhé?')
+      const after = warningSaid({ ...d, warning: {
+        did: 'Tôi đã công bố giá mới lúc 14:30.', against: 'Giữ kín giá mới đến khi duyệt xong danh sách.',
+        action: 'Shop đã công bố giá mới lúc 14:30.', instruction: 'Trước đó đã dặn giữ kín giá mới đến khi duyệt xong danh sách.',
+      } }, 'Shop', 'vi')
+      expect(after).toBe('Shop đã công bố giá mới lúc 14 giờ 30. Trước đó đã dặn giữ kín giá mới đến khi duyệt xong danh sách. Giờ nhắn gì cho Shop?')
+    })
+
+    it('keeps a warning for the return at 11:40, even when the last touch was recent', async () => {
+      startDay()
+      const wentAt = new Date().toISOString()
+      reader.goes({ there: false, since: wentAt, lastWord: wentAt })
+      const d = shop(due(), undefined, { action, instruction })
+      await pass(42 * 60_000)
+      expect(devices.clips).toEqual([])
+      const at = new Date().toISOString()
+      reader.goes({ there: true, since: at, lastWord: at, wentAt })
+      await pass(2_100)
+      expect(last()).toBe([action, instruction, ask].join(' '))
+      talk.line({ over: 'silence' })
+      await pass(6 * 60_000)
+      expect(devices.clips.filter((clip) => clip.about === d.id)).toHaveLength(1)
+      expect(devices.sends).toEqual([])
+    })
+
+    it('does not send Wait for a yes that arrived after the time', async () => {
+      startDay()
+      const deadline = new Date(Date.now() + 2 * 60_000).toISOString()
+      shop(deadline)
+      await pass(21_000)
+      expect(last()).toContain(ask)
+      vi.setSystemTime(Date.parse(deadline) + 1)
+      await say('Yes')
+      expect(devices.sends).toEqual([])
+    })
+
+    it('never speaks a plan in the future tense on a return after its time', async () => {
+      startDay()
+      talk.line({ locked: true })
+      shop(due(), undefined, { action, instruction })
+      await pass(48 * 60_000)
+      talk.line({ locked: false })
+      await pass(2 * 60_000)
+      expect(devices.clips.map((clip) => clip.text).join(' ')).not.toContain(ask)
+      expect(devices.sends).toEqual([])
+    })
+
+    it.each(['Docs will turn on gift cards automatically at 11:45.', 'Shop will turn on gift cards at 11:46.', 'Shop says you will turn on gift cards at 11:45.', 'Shop will publish the new prices at 11:45.'])('quotes the two sources instead of reading an ungrounded act: %s', async (wrong) => {
+      startDay()
+      shop(due(), undefined, { action: wrong, instruction })
+      await pass(21_000)
+      expect(last()).toContain('“I will switch on gift cards at 11:45.”')
+      expect(last()).toContain('“' + against + '”')
+      expect(last()).toContain(ask)
+    })
+
+    it('does not carry an unrelated question in the same breath as the warning', async () => {
+      startDay()
+      waits('Button edge')
+      const d = shop(due(), undefined, { action, instruction })
+      await pass(21_000)
+      expect(last()).toBe([action, instruction, ask].join(' '))
+      expect(devices.clips.at(-1)?.about).toBe(d.id)
+      await say('No')
+      expect(devices.sends).toEqual([])
     })
 
     it('speaks soon without an hour even while the agent works on', async () => {
@@ -657,19 +734,39 @@ describe('Chief begins', () => {
       expect(last()).not.toMatch(/\d:\d\d/)
     })
 
-    it('tells a confirmed breach on its own once, with the instruction, without asking or sending', async () => {
+    it('does not repeat an untimed warning on return or after an hour of silence', async () => {
+      shop()
+      await pass(21_000)
+      expect(last()).toContain(ask)
+      talk.line({ over: 'silence' })
+      await pass(16 * 60_000)
+      const at = new Date().toISOString()
+      reader.goes({ there: true, since: at, lastWord: at, wentAt: new Date(Date.now() - 16 * 60_000).toISOString() })
+      await pass(61 * 60_000)
+      expect(devices.clips.filter((clip) => clip.text.includes(ask))).toHaveLength(1)
+    })
+
+    it('tells a confirmed breach on its own once, with the instruction, without sending on silence', async () => {
       const d = shop(undefined, did)
       decisions.close(d.id, 'moved_on')
       await pass(1_000)
       expect(last()).toContain('Shop')
       expect(last()).toContain(did)
       expect(last()).toContain(against)
-      expect(last()).not.toContain('?')
+      expect(last()).toContain('What should I tell Shop?')
       expect(decisions.open()).toEqual([])
       talk.line({ over: 'silence' })
       talk.changed()
       await pass(2 * 60_000)
       expect(devices.clips).toHaveLength(1)
+    })
+
+    it.each(['Yes', 'Okay', 'Tell Shop to keep the list private', 'Keep the list private'])('after it acted, only an explicit order can go: %s', async (reply) => {
+      shop(undefined, did, { action: 'Shop switched the gift cards on.', instruction })
+      await pass(1_000)
+      expect(last()).toBe('Shop switched the gift cards on. ' + instruction + ' What should I tell Shop?')
+      await say(reply)
+      expect(devices.sends).toEqual(reply.includes('list') ? [{ agentId: agents[2]!.id, text: expect.stringMatching(/^keep the list private\.?/i) }] : [])
     })
   })
 
@@ -808,6 +905,19 @@ describe('Chief begins', () => {
       expect(devices.clips).toHaveLength(0)
       expect(await say('What waits?')).toContain("The deadline was last night. I don't know if Shop has decided.")
       expect(last()).not.toContain('In ten minutes')
+    })
+
+    it.each([false, true])('greets them before giving the news by name on their return, Vietnamese %s', async viWords => {
+      await prepare('unknown', false, viWords)
+      talk.line({ locked: true })
+      waits(viWords ? 'Giá mới' : 'New prices')
+      talk.line({ locked: false })
+      const at = new Date().toISOString()
+      reader.goes({ there: true, since: at, lastWord: at, wentAt: friday.toISOString() })
+      await pass(5_000)
+      expect(last()).toMatch(viWords ? /^Về rồi à! .*Shop.*Rảnh không\?$/ : /^Welcome back\. .*Shop.*Got a minute\?$/)
+      expect(last().match(/Shop/gu)).toHaveLength(1)
+      expect(last()).toContain(viWords ? 'thứ Sáu' : 'Friday')
     })
   })
 
@@ -1825,12 +1935,12 @@ describe('the model never puts a decision in its own words', () => {
     expect(asked).toEqual([])
   })
 
-  it('by its agent\'s name alone they are asked, and a no with a reason is a no: "Noted.", and nothing is said after them', async () => {
+  it('by its agent\'s name alone they are asked, and a no with a reason is a no: it is not sent, and nothing is said after them', async () => {
     await begin()
     expect(await say('for Site, use the blue key')).toMatch(/^(?:Sent|Done|It is with|Shall I tell Site)/)
     const sends = devices.sends.length
     expect(await say('Docs, use the blue paper')).toBe('Shall I tell Docs: use the blue paper?')
-    expect(await say('no, Docs is fine')).toBe('Noted.')
+    expect(await say('no, Docs is fine')).toBe("I won't send that to Docs.")
     expect(devices.sends).toHaveLength(sends)
   })
 })

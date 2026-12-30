@@ -48,6 +48,8 @@ const OF_IT = /(?:^| )(?:it|its|that|this|they|them|these|those|more|nó|cái đ
 /** They may ask what became of something that went out: then "I told Site at ten" is news. To "is it raining there?" it is none. */
 const OF_DONE = /(?:^| )(?:sent|send|told|tell|said|say|asked|ask|pass|passed|gone|went|go|get|got|reach|reached|know|knows|hear|heard|answer|answered|reply|replied|did|done|has|have|had|news|happened|happening|gửi|nhắn|nói|bảo|báo|hỏi|nhận|xong|chưa|biết|tới|rồi)(?= |$)/u
 const DID_YOU = /(?:^| )(?:did|have) (?:you|we)(?= |$)/u
+/** A nod or a hum at the end does not turn a mention into a question. */
+const TAG = /(?:^|[\s,]+)(?:(?:h+m+|uh+|okay|ok|à|ờ|ừ)[\s,]+)*(?:right|correct|yeah|okay|ok|(?:ừ )?nhỉ)[.?!…\s]*$/iu
 /** Something still waits for them. */
 const WAITING = /\b(?:still|all|patiently)? ?(?:waits?|waiting|pending)\b|(?:^|\s)(?:đang|còn|vẫn) (?:chờ|đợi)(?=[\s,.!?]|$)/iu
 /** From here on an answer is what they had just heard. */
@@ -159,7 +161,13 @@ export function openByModel(talk: Talking): ByModel {
      *  well, or for want of anybody else in the room, nobody was asked yet, and is now, before Chief speaks into two people's talk. */
     const isMeant = async (): Promise<boolean> => {
       if (isGreeting(heard)) return false
-      if (!turn.isMine && turn.isSure) { const odds = await talk.oddsOf(turn); if (odds === undefined ? turn.isNamed : odds >= 0) turn.isMine = true }
+      // With no verdict, a question about the very work just put to them still deserves an answer.
+      const follows = asked && turn.isOurs && !turn.isOfRoom && !turn.isWhose && isQuestion(heard.replace(TAG, ''))
+        && shares(heard, `${asked.question} ${asked.spoken} ${asked.topic ?? ''}`)
+      if (!turn.isMine && (turn.isSure || follows)) {
+        const odds = await talk.oddsOf(turn)
+        if (odds === undefined ? turn.isNamed || follows : odds >= 0) turn.isMine = true
+      }
       return turn.isMine === true
     }
     const background = asked && asksWhatFor(heard) ? await backgroundOf(asked) : undefined
@@ -178,7 +186,8 @@ export function openByModel(talk: Talking): ByModel {
       news: await Promise.all(fresh.news.map(async (agent) => ({ agent, messages: await talk.reader.read(agent.id, { limit: SINCE_MESSAGES }) }))),
       unread: fresh.unread.map((agent) => talk.nameOf(agent.id)),
     } : undefined
-    const talked = (): Talked => ({ asked: talk.onTable(), past: talk.past, unheard: talk.unheard, unsaid: talk.unsaid, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil, written, since })
+    const today = talk.brief.isFresh() ? talk.theirs : []
+    const talked = (): Talked => ({ asked: talk.onTable(), past: talk.past, unheard: talk.unheard, theirs: today, unsaid: talk.unsaid, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil, written, since })
     // They went on meanwhile: the session is told nothing that it would take for said.
     if (signal.aborted || early?.signal.aborted) throw new SessionFailed('cancelled', true)
     const told = talk.brief.compose(turn, talked())
