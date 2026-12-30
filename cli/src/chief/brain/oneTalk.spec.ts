@@ -898,6 +898,23 @@ describe('Chief reports back', () => {
     expect(await say('yes')).toMatch(/^Docs has answered this: Fix the title of the first page\./)
   })
 
+  it.each([['before', 'Welcome back. You have one answer. Want to hear?'], ['after', undefined]] as const)('and where they went %s it was done, with its question settled by its agent', async (when, said) => {
+    const [d] = await there('Phone prices'), site = reader.agent(d!.agent)!
+    talk.line({ over: 'silence' })
+    reader.write(site, 'person', 'Fix the prices.', { state: 'working' })
+    const before = new Date().toISOString()
+    await pass(1_000)
+    ends(site, 'The prices are settled. I merged them already.')
+    decisions.close(d!.id, 'moved_on')
+    await pass(1_000)
+    const wentAt = when === 'before' ? before : new Date().toISOString()
+    await pass(35 * 60_000)
+    const at = new Date().toISOString(), clips = devices.clips.length
+    reader.goes({ there: true, since: at, lastWord: at, wentAt })
+    await pass(5_000)
+    expect(devices.clips.slice(clips).map((clip) => clip.text)).toEqual(said ? [said] : [])
+  })
+
   it('and "tell it to publish it" is then for the agent it told of', async () => {
     const site = await orders('Site', 'use the photo from the launch')
     await pass(5 * 60_000)

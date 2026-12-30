@@ -292,6 +292,12 @@ export class ChiefWorld {
     writeFileSync(file, String(Number(readFileSync(file, 'utf8')) + ms))
     for (const pro of [this.pro, ...this.more]) pro.passes(ms)
   }
+  /** The computer slept for [ms], and they unlock it. Chief's timers stood still, and a touch alone has it look at nothing. */
+  async wakes(ms: number): Promise<void> {
+    this.later(ms)
+    await this.lock(true)
+    await this.lock(false)
+  }
   /** They are back after [ms], and touch the Pro now and then: a computer whose clock moved on so far takes itself for one that
    *  slept, and opens its cables anew, and what is touched meanwhile it never hears of. */
   async back(ms: number): Promise<void> {
