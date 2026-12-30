@@ -396,6 +396,30 @@ describe('an order for another is no part of an answer', () => {
     await say(words)
     expect(goes()).toEqual([its])
   })
+  // "The painter.", to "Which one, Site painter or Site planner?", had a word of "Paint it", and that went to whoever had asked before.
+  describe('what they answer is what Chief asked last, also where that is the model\'s own question', () => {
+    const PAINT = { question: 'Paint the roof tonight?', options: ['Yes, paint it', 'No, leave it'], spoken: 'The roof is dry. Paint it tonight?' }
+    let given: number
+    beforeEach(async () => {
+      for (const name of ['Site painter', 'Site planner']) reader.add(name)
+      await ask(PAINT)
+      isClumsy = true
+      mind = () => '<say>[curious] Which one, Site painter or Site planner?</say>'
+      await say('Tell the site one to wait until Friday.')
+      given = 0
+      mind = () => { given++; return '<say>[calm] The painter, then.</say>' }
+    })
+    it.each(['The painter.', 'The painter', 'painter', 'Site painter.', 'the paint one'])('"%s" is the model\'s to read', async (words) => {
+      await say(words)
+      expect([devices.sends, given > 0]).toEqual([[], true])
+    })
+    // Also what does answer the one before: the model says so, with its tool.
+    it('"Paint it." goes there once the model has read it so', async () => {
+      mind = async () => { await delivery.decide(talk.turn(), { decision: decisions.open()[0]!.id, option: 'Yes, paint it', words: 'Paint it.', clear: true }); return '<say></say>' }
+      await say('Paint it.')
+      expect(devices.sends.map(({ text }) => text)).toEqual([expect.stringContaining('Yes, paint it')])
+    })
+  })
   it('and a plain yes is not for it either, once something else came in between', async () => {
     const d = await asks()
     await say('tell Shelf to use euros')
