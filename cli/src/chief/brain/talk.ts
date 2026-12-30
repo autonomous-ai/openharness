@@ -288,6 +288,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (!one.heard || one.sent?.length || !one.said.includes('?') || asksWhole(one.said) || from - at > ORDER_MS) return undefined
       said.unshift(one.heard)
       if (isOrder(one.heard)) return said.join(' … ')
+      // They asked something of their own meanwhile, and Chief's "?" since is about that: "Want to see it?" "Yes." sent the "Stop." (2026-12-30).
+      if (isQuestion(one.heard)) return undefined
       from = at
     }
     return undefined

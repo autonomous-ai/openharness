@@ -15,9 +15,10 @@ import { whoseWork } from './whose.js'
 const UP = 'The new page is up.', UP_VI = 'Trang mới lên rồi.'
 const MINUTE = 60_000, pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string, asked: string[], voices: number
+let up = UP
 let site: ChiefAgent, docs: ChiefAgent, shop: ChiefAgent
 const start = async (): Promise<void> => {
-  const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); return { text: `<say>[calm] ${text.includes('Answer in Vietnamese') ? UP_VI : UP}</say>`, tokens: 1 } }, close: async () => {} }
+  const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); return { text: `<say>[calm] ${text.includes('Answer in Vietnamese') ? UP_VI : up}</say>`, tokens: 1 } }, close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {} })
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -29,6 +30,7 @@ beforeEach(async () => {
   devices = new FakeDevices()
   ;[site, docs, shop] = ['Site', 'Docs', 'Shop'].map((name) => reader.add(name, { state: 'working' })) as [ChiefAgent, ChiefAgent, ChiefAgent]
   asked = []
+  up = UP
   voices = 0
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   await start()
@@ -121,15 +123,28 @@ describe('"Is it ready?" with nobody named', () => {
     expect(decisions.get(d.id)!.how).toBeUndefined()
     expect(devices.sends).toHaveLength(1)
   })
-  it('sends no order that was asked back about just before, whomever they name then', async () => {
+  it.each(['Docs.', 'Docs, I think.', 'I mean Docs.', 'The Docs page.', 'The bakery one, I think.', 'Docs của anh'])('sends no order that was asked back about just before, whomever they name then: "%s"', async (words) => {
     await writes(site)
     await writes(docs)
+    for (const at of ['cafe', 'bakery']) reader.add('web', { id: `web-${at}-0000`, folder: `/w/${at}` })
     await taps()
-    await say('Tell it to stop.')
-    const from = devices.sends.length
-    await say('Is it ready?')
-    await say('Docs.')
-    expect(devices.sends).toHaveLength(from)
+    expect(await say('tell web to stop')).toBe('Which one, web in cafe or web in bakery?')
+    expect(await say('Is it ready?')).toBe('Which one, web in cafe or web in bakery?')
+    await say(words)
+    // Nor is the model told that these words make that order whole.
+    expect([devices.sends, asked.filter((text) => text.includes('about this order of theirs'))]).toEqual([[], []])
+  })
+  it('leaves what waits for them alone, where they put off to say whose', async () => {
+    await writes(site)
+    await writes(docs)
+    for (const at of ['cafe', 'bakery']) reader.add('web', { id: `web-${at}-0000`, folder: `/w/${at}` })
+    await taps()
+    const d: Decision = decisions.add({ kind: 'design', agent: shop.id, message: reader.write(shop, 'agent', 'Print it?').n, question: 'Print the poster?', options: ['Yes, print it', 'No'], facts: ['The ink is dry.'], spoken: 'The poster is done. Print it?', pick: 0, yes: 0, no: 1, why: 'It is theirs.', sure: 0.9, risk: 'low', tone: 'curious', topic: 'the poster' } as unknown as Parameters<Decisions['add']>[0])
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    await say('tell web to stop')
+    expect(await say('Is it ready?')).toBe('Which one, web in cafe or web in bakery?')
+    await say('Later.')
+    expect([decisions.get(d.id)!.how, devices.sends]).toEqual([undefined, []])
   })
   it('stands at the next computer, or after Chief started again', async () => {
     await writes(site)
@@ -147,11 +162,19 @@ describe('"Is it ready?" with nobody named', () => {
 
 describe('"Which one?" to an order for one of two that are called the same', () => {
   beforeEach(() => { for (const at of ['shop', 'bakery']) reader.add('web', { id: `web-${at}-0000`, folder: `/w/${at}` }) })
-  it.each(['How is the bakery?', 'How is the web in the bakery?', 'What is the bakery one?', 'Is it the bakery?', 'Web bakery sao rồi?', 'Bakery xong chưa?'])('"%s" is no answer to it: the order goes to nobody', async (words) => {
+  it.each(['How is the bakery?', 'How is the web in the bakery?', 'What is the bakery one?', 'Is it the bakery?', 'Web bakery sao rồi?', 'Bakery xong chưa?', 'And the bakery?', 'Còn bakery?', 'the bakery one, is it?'])('"%s" is no answer to it: the order goes to nobody', async (words) => {
     await taps()
     expect(await say('tell web to stop')).toBe('Which one, web in shop or web in bakery?')
     await say(words)
     expect(devices.sends).toEqual([])
+  })
+  it.each(['Yes.', 'Okay.', 'bakery', 'Do it.'])('and after such a question the order waits no longer: "%s" sends nothing', async (words) => {
+    up = 'It is up. Want to see it?'
+    await taps()
+    await say('tell web to stop')
+    expect(await say('How is the bakery?')).toBe(up)
+    await say(words)
+    expect([devices.sends, asked.filter((text) => text.includes('about this order of theirs'))]).toEqual([[], []])
   })
   it.each(['the bakery one', 'The bakery one?', 'bakery'])('"%s" is', async (words) => {
     await taps()
