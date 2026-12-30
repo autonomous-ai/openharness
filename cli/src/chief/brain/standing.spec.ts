@@ -328,3 +328,33 @@ describe('a yes that they take back in the same breath', () => {
     expect(sent().join()).not.toContain('Yes, delete it')
   })
 })
+
+describe('words that broke off', () => {
+  it.each([['So the one from last…', 'I only heard: the one from last. Say the whole thing again?'], ['The bit at the top where it says...', 'I only heard: the bit at the top where it says. Say the whole thing again?']])('to an offer ("%s"): it is asked for whole, and no yes behind that sends anything', async (words, back) => {
+    await say('tell Docs to send the letter to all guests')
+    // What the model would make of it, and had made of it.
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Send the letter to all guests.', words: talk.turn()!.heard }); return '<say>[curious] Sorry, I missed the rest. Shall I tell Docs to send the letter to all guests?</say>' }
+    expect(await say(words)).toBe(back)
+    for (let n = 0; n < 3; n++) await say('Yes.')
+    expect(sent()).toEqual([])
+    expect(asked).toEqual([])
+  })
+  it('a second time it is let be, and nothing is said', async () => {
+    await say('tell Docs to send the letter to all guests')
+    await say('So the one from last…')
+    expect(await say('Um, if we could just…')).toBe('')
+    await say('Yes.')
+    expect(sent()).toEqual([])
+  })
+  it('to a question of an agent: a yes puts that again, and does not answer it', async () => {
+    await put({ question: 'Put the price page on the wall?', options: ['Yes, put it there', 'No, wait'] })
+    expect(await say('So the one from last…')).toContain('Say the whole thing again?')
+    expect(await say('Yes.')).toBe('Put the price page on the wall?')
+    expect(sent()).toEqual([])
+  })
+  it.each(['Yes…', 'Sure, send it…', 'No, leave it…'])('a yes or a no is one, however it ends: "%s"', async (words) => {
+    await say('tell Docs to send the letter to all guests')
+    expect(await say(words)).not.toContain('I only heard')
+  })
+})
+

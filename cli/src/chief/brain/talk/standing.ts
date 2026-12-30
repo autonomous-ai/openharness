@@ -4,9 +4,11 @@
  * were done. Nothing goes to an agent from here. A yes has the same question put once more, unchanged, and their plain yes to that sends it.
  */
 import type { Stands } from '../brief.js'
+import { isIdea } from '../check.js'
+import { afterYes, isNo, isOrder, isYes } from '../heard.js'
 import { isSame, mostly, type Way } from '../reads.js'
 import { isMore } from '../second.js'
-import { crowdSaid, questionsIn, SAID, tellSaid } from '../speech.js'
+import { asksHalf, crowdSaid, halfHeard, questionsIn, SAID, tellSaid } from '../speech.js'
 import type { Answering, Talking } from './talking.js'
 
 export interface Standing {
@@ -21,6 +23,10 @@ export const isAsking = (heard: string): boolean => /\?\s*$/u.test(heard)
 
 /** "Send it, but leave the last line out.": the question as it stood has nothing of that, and a yes to it would forget it. */
 const ADDS = /(?:^|[,.;–—] ?)(?:but|and|only|except|unless|nhưng|mà|với lại|trừ|chỉ|miễn)(?= )/iu
+
+/** They broke off: "So the one from last…". What is written without those dots waits for its rest (stopsShort). */
+const TRAILS = /(?:…|\.{3})\s*$/u
+const breaksOff = (heard: string): boolean => TRAILS.test(heard) && afterYes(heard) === heard && !isYes(heard) && !isNo(heard) && !isOrder(heard)
 
 export function openStanding(talk: Talking): Standing {
   const yesNo = (): string[] => (talk.tongue === 'vi' ? ['Có', 'Không'] : ['Yes', 'No'])
@@ -47,6 +53,14 @@ export function openStanding(talk: Talking): Standing {
   }
   const toStanding = async (turn: Answering): Promise<boolean> => {
     const { stands, heard, before } = turn, asked = askedOf(stands), question = questionsIn(before)
+    const d = turn.asked
+    // Nobody can tell what they were about to say, and what stood before it is no longer what their next yes is to.
+    if (breaksOff(heard) && (asked || stands.second || d || asksHalf(before)) && !turn.forRoom && !turn.isWhose) {
+      const isAsked = asksHalf(before)
+      turn.code.push(isAsked ? 'they broke off once more: it is let be, and nothing goes' : 'they broke off: they are asked for all of it, and no yes sends anything')
+      await talk.finish(turn, isAsked ? '' : halfHeard(heard.replace(TRAILS, ''), talk.tongue), { ...(d && !isIdea(d) && { asks: d.id }) })
+      return true
+    }
     // Once: to the same words again it would be the same question for ever.
     if (!asked || stands.isAgain || !question || !talk.reads || turn.forRoom || turn.isWhose || isAsking(heard)) return false
     const { options, which } = asked
