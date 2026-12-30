@@ -1,7 +1,7 @@
 /** Words of theirs that were held for a busy agent and never got there: they are asked once whether those go again. */
 import { errorKind } from '../../../lib/log.js'
 import type { Exchange, Stands } from '../brief.js'
-import type { Again, Turn } from '../deliver.js'
+import { toldTo, type Again, type Turn } from '../deliver.js'
 import { plain } from '../heard.js'
 import type { Waits } from '../picking.js'
 import { lostSaid } from '../speech.js'
@@ -30,7 +30,7 @@ const NO_MORE = /^(?:never ?mind|forget it|cancel (?:it|that)|don t send (?:it|t
 const pieces = (words: string): string[] => words.split(/[.!?;]+/u).map(plain).filter(Boolean)
 /** So many of what was taken are remembered: what is lost is asked about as soon as Chief may speak. */
 const TAKEN = 50
-const order = (text: string): string => plain(text.split('\n')[0]!)
+const order = (text: string): string => plain(text.split('\n')[0]!).replace(/(?: please)+$/u, '')
 
 export function openLost(talk: Talking): Lost {
   const since = new Map<string, number>()
@@ -44,8 +44,12 @@ export function openLost(talk: Talking): Lost {
    *  asked: that costs a "no", and a refusal that is never told costs the order. */
   const isSettled = ([id, { agent, text }]: [string, Again]): boolean => taken.some((one) => one.agent === agent && one.order === order(text) && one.at >= (since.get(id) ?? Infinity)) || talk.past.some(({ t, heard, sent }, i) => {
     if (Date.parse(t) <= (since.get(id) ?? Infinity)) return false
-    // "Tell Site it is ready. Don't tell Docs." is about that one.
-    if (!sent?.length && pieces(heard).some((one) => NOT_TO.exec(one)?.[1] === plain(talk.nameOf(agent)))) return true
+    // At another computer: the same order, read out of their words as it is where it is sent (deliver.ts).
+    const all = talk.reader.agents(), its = all.find((one) => one.id === agent)
+    if (its && sent?.length === 1 && sent[0]!.agent === agent && sent[0]!.ok && order(toldTo(its, heard, all) ?? '') === order(text)) return true
+    // "The logo is new. Don't tell Docs." is about the logo.
+    const said = pieces(heard), notTo = said.filter((one) => NOT_TO.exec(one)?.[1] === plain(talk.nameOf(agent)))
+    if (!sent?.length && notTo.length && said.every((one) => notTo.includes(one) || NO_MORE.test(one))) return true
     return NO_MORE.test(plain(heard)) && talk.lost.size === 1 && !talk.past[i - 1]?.said.trim().endsWith('?')
   })
   const lostRows = (): Waits[] => {

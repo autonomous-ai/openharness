@@ -75,6 +75,8 @@ export interface Answering extends Turn {
   /** Nothing could be made of their words, and Chief only asks what they meant. */
   asksWhat?: true
   since: number
+  /** It was quiet as they spoke: they hear their answer all the same, while they talk. */
+  isOnQuiet?: true
   /** The end of their words: its clock runs from there. */
   from: number
   /** Stops the model alone. */

@@ -188,7 +188,7 @@ export interface Turn {
 /** "Can you ask Site to look at the lamp?" goes to Site, and what it is told is to look at the lamp: it is not to ask itself. Undefined where more
  *  than its name stands before the "to": "tell Site we are going to close" is no order to close. */
 const ASKS_TO = /^(?:(?:can|could|would|will) you |please |just )*(?:ask|tell|have|get|remind) (.+?) to (\p{L}.*?)[?.!]*$/iu, BESIDE_A_NAME = /^(?:the|my|our|one|agent|session|please|also|just)$/u
-function toldTo(agent: ChiefAgent, words: string, all: ChiefAgent[]): string | undefined {
+export function toldTo(agent: ChiefAgent, words: string, all: ChiefAgent[]): string | undefined {
   const [, whom = '', what] = ASKS_TO.exec(words) ?? [], its = what === undefined ? undefined : mentioned(all, whom).find((one) => one.agent.id === agent.id)
   if (!its || !what || ` ${plain(whom)} `.replace(` ${its.heard} `, ' ').split(' ').some((word) => word && !BESIDE_A_NAME.test(word))) return undefined
   return `${what[0]!.toUpperCase()}${what.slice(1)}.`

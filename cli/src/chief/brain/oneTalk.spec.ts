@@ -464,7 +464,7 @@ describe('with somebody there, nothing but what became of their word and the qui
   })
   it.each([
     ['Tell Docs to stop the tests.', 'taken'], ['Tell Docs to stop the tests, please.', 'taken'],
-    ['Tell Docs to add the logo. Tell Site to stop the tests.', 'other'], ['Tell Docs to write down why we stop the tests.', 'other'], ["Tell Site the letter is ready. Don't tell Docs.", 'other'], ["Never mind, don't tell Docs.", 'refused'], ["Don't send that.", 'refused'], ["Don't tell Site.", 'asked'], ['How is Docs?', 'asked'],
+    ['Tell Docs to add the logo. Tell Site to stop the tests.', 'other'], ['Tell Docs to write down why we stop the tests.', 'other'], ["Tell Site the letter is ready. Don't tell Docs.", 'other'], ["The logo is new. Don't tell Docs.", 'asked'], ["Never mind. Don't tell Docs.", 'refused'], ["Never mind, don't tell Docs.", 'refused'], ["Don't send that.", 'refused'], ["Don't tell Site.", 'asked'], ['How is Docs?', 'asked'],
     ["Don't bother me now.", 'asked'], ['Đừng nói gì nữa.', 'asked'], ["Don't ask me again about the menu.", 'asked'], ['Cancel my reminder.', 'asked'], ['Never mind the noise, what is Docs doing?', 'asked'],
     ["Tell Docs: don't send the letter.", 'other'], ['Tell Docs to stop the tests of the menu.', 'other'],
   ] as const)('an order that its agent refused in the quiet, then "%s": it is asked about as the quiet ends only where that is not settled (%s)', async (words, how) => {
@@ -489,6 +489,37 @@ describe('with somebody there, nothing but what became of their word and the qui
     const clips = devices.clips.length
     talk.line({ pro: true, quiet: false }); talk.changed(); await pass(30_000)
     expect(devices.clips.slice(clips).filter(({ text }) => text.includes('did not arrive'))).toEqual([])
+  })
+  it.each([['Tell Docs to stop the tests.', 0], ['Please tell Docs to stop the tests, please.', 0], ['Tell Docs to stop the tests of the menu.', 1], ['Tell Docs to add the logo. Tell Site to stop the tests.', 1]] as const)('an order refused here in the quiet, and "%s" taken at another computer since: asked about %d times', async (words, times) => {
+    devices.taking = async () => { await new Promise((done) => { setTimeout(done, 40_000) }); return { ok: false, why: 'its input is taken' } }
+    talk.line({ touch: 'talk' }); await pass(50)
+    void say('Tell Docs to stop the tests. I have a client here.'); await pass(5_000); talk.line({ over: 'end' }); talk.line({ pro: true, quiet: true }); await pass(60_000)
+    const other = new Book(folder('bbbbbbdd')), here = new Book(dir)
+    other.write('talk', { t: new Date().toISOString(), heard: words, said: 'Sent!', sent: agents.filter(({ name }) => words.includes(name!)).map(({ id }) => ({ agent: id, ok: true })) })
+    other.readOn(); here.readOn(); const had = here.have(); here.take(other.after(had, 1e6).lines, had); talk.shared()
+    await pass(90_000)
+    const clips = devices.clips.length
+    talk.line({ pro: true, quiet: false }); talk.changed(); await pass(30_000)
+    expect(devices.clips.slice(clips).filter(({ text }) => text.includes('did not arrive'))).toHaveLength(times)
+  })
+  it.each((['the talk over', 'the talk still open'] as const).flatMap((end) => [[end, false], [end, true]] as const))('the light held while an order is on its way, %s (taken: %s): nothing is said into the quiet, and a refusal is asked about as it opens', async (end, ok) => {
+    devices.taking = async () => { await new Promise((done) => { setTimeout(done, 40_000) }); return ok ? { ok } : { ok, why: 'its input is taken' } }
+    talk.line({ touch: 'talk' }); await pass(50)
+    void say('Tell Docs to stop the tests.'); await pass(15_000)
+    if (end === 'the talk over') talk.line({ over: 'end' })
+    talk.line({ pro: true, quiet: true, pros })
+    const held = devices.clips.length
+    await pass(90_000); if (end !== 'the talk over') talk.line({ over: 'end' }); await pass(60_000)
+    expect(devices.clips.slice(held)).toEqual([])
+    talk.line({ pro: true, quiet: false, pros }); talk.changed(); await pass(30_000)
+    expect(devices.clips.slice(held).map(({ text }) => text).filter((text) => lostSaid(['Docs'], false, 'en').endsWith(text))).toHaveLength(ok ? 0 : 1)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('an order on a Pro that was quiet before is answered aloud, as they speak with it', async () => {
+    devices.taking = async () => { await new Promise((done) => { setTimeout(done, 40_000) }); return { ok: true } }
+    talk.line({ pro: true, quiet: true, pros }); talk.line({ touch: 'talk' }); await pass(50)
+    void say('Tell Docs to stop the tests.'); await pass(60_000)
+    expect(last()).toContain('Sent to Docs')
   })
   it('a yes to what is before them, beside an order they take back and a wish for quiet, is not hidden', async () => {
     reader.write(agents[1]!, 'agent', 'May I read the folder?', { state: 'asking' })
@@ -586,7 +617,7 @@ describe.each([['Please stay quiet for the next hour. I have a client here.', 'e
   const over = async (how: string): Promise<void> => {
     if (how === 'by its time') await pass(61 * 60_000 - 20 * 60_000)
     if (how === 'at another computer') { talk.line({ pro: false, quiet: true }); talk.line({ pro: false, quiet: false }) }
-    talk.line({ pro: true, quiet: false }); talk.changed(); await pass(30_000)
+    talk.line({ pro: true, quiet: false, pros }); talk.changed(); await pass(30_000)
   }
   it.each((['by a hold', 'by its time', 'at another computer'] as const).flatMap((how) => (['in time', 'too late'] as const).map((when) => [how, when] as const)))('a warning held back is the first thing said as it ends %s, %s', async (how, when) => {
     const against = 'Wait for my word before any price goes up.', plan = 'I will put the phone prices up.', did = 'I put the phone prices up.'
