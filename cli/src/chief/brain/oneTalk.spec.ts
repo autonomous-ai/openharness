@@ -495,14 +495,38 @@ describe('Chief begins', () => {
       expect(after).toBe('Shop đã công bố giá mới lúc 14 giờ 30. Trước đó đã dặn giữ kín giá mới đến khi duyệt xong danh sách. Giờ nhắn gì cho Shop?')
     })
 
+    it('does not lose the 11:45 warning when the desk goes idle during the first 20 seconds', async () => {
+      vi.setSystemTime(new Date(2026, 11, 29, 10, 58, 45, 780))
+      const lastWord = new Date(2026, 11, 29, 10, 49).toISOString()
+      reader.is = { ...reader.is, lastWord }
+      const d = shop(due(), undefined, { action, instruction })
+      await pass(14_220)
+      reader.goes({ there: false, since: lastWord, lastWord })
+      await pass(31 * 60_000)
+      expect(devices.clips.map((clip) => clip.text)).toEqual([[action, instruction, ask].join(' ')])
+      expect(devices.clips.at(-1)?.about).toBe(d.id)
+    })
+
+    it('still warns at an unlocked desk idle for over an hour, but never when locked', async () => {
+      startDay()
+      const lastWord = new Date(Date.now() - 61 * 60_000).toISOString()
+      reader.goes({ there: false, since: lastWord, lastWord })
+      const d = shop(due(), undefined, { action, instruction })
+      await pass(32 * 60_000)
+      expect(devices.clips.at(-1)?.about).toBe(d.id)
+      expect(last()).toContain(ask)
+    })
+
     it('keeps a warning for the return at 11:40, even when the last touch was recent', async () => {
       startDay()
       const wentAt = new Date().toISOString()
       reader.goes({ there: false, since: wentAt, lastWord: wentAt })
+      talk.line({ locked: true })
       const d = shop(due(), undefined, { action, instruction })
       await pass(42 * 60_000)
       expect(devices.clips).toEqual([])
       const at = new Date().toISOString()
+      talk.line({ locked: false })
       reader.goes({ there: true, since: at, lastWord: at, wentAt })
       await pass(2_100)
       expect(last()).toBe([action, instruction, ask].join(' '))
