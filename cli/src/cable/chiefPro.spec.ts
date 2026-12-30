@@ -480,10 +480,13 @@ describe('a line with an agent', () => {
     const { desk, plug } = deskOf()
     const [old, pro] = [plug(), plug()]
     pro.port.lines = true
-    desk.news(['site', 'docs'])
     for (const one of [old, pro]) await one.pro.ready()
     expect(pro.sentOf('chief.ready')).toEqual([{ t: 'chief.ready', lines: true }])
-    expect(pro.sentOf('chief.news')).toEqual([{ t: 'chief.news', ids: ['site', 'docs'] }, { t: 'chief.news', ids: ['site', 'docs'] }])
+    // None is green any more, whatever the Pro still shows.
+    expect(pro.sentOf('chief.news')).toEqual([{ t: 'chief.news', ids: [] }])
+    desk.news(['site', 'docs'])
+    await settled()
+    expect(pro.frames.at(-1)).toEqual({ t: 'chief.news', ids: ['site', 'docs'] })
     expect(old.sentOf('chief.ready')).toEqual([{ t: 'chief.ready' }])
     expect(old.sentOf('chief.news')).toEqual([])
     desk.news([])
@@ -590,6 +593,7 @@ describe('a line with an agent', () => {
 
   it('Chief begins nothing while they are on LIVE and at it, and does once they were not for ten minutes', async () => {
     const { desk, pro } = lineOf()
+    pro.pro.here()
     expect(desk.say(clip({ id: 21 }))).toBe(false)
     await pass(9 * 60_000)
     pro.pro.here()
@@ -601,6 +605,40 @@ describe('a line with an agent', () => {
     pro.control('over', { by: 'silence' })
     pro.control('screen', { screen: 'decisions' })
     expect(desk.say(clip({ id: 24 }))).toBe(true)
+  })
+
+  it('that it shows LIVE as it is greeted is no touch: Chief says good morning to a Pro that was left there', async () => {
+    const all = deskOf(), pro = all.plug()
+    pro.port.lines = true
+    pro.control('screen', { screen: 'live' })
+    expect(all.deps.here).not.toHaveBeenCalled()
+    await pro.pro.ready()
+    pro.control('screen', { screen: 'live' })
+    expect(all.deps.here).not.toHaveBeenCalled()
+    expect(all.desk.say(clip({ id: 31 }))).toBe(true)
+    await settled()
+    pro.control('over', { by: 'silence' })
+    // They went there themselves.
+    pro.control('screen', { screen: 'light' })
+    pro.control('screen', { screen: 'live' })
+    expect(all.deps.here).toHaveBeenCalledTimes(2)
+    expect(all.desk.say(clip({ id: 32 }))).toBe(false)
+  })
+
+  it('three minutes of speech are one recording, and nothing ends the line in it', async () => {
+    const { lines, pro } = lineOf()
+    pro.control('talk', { to: 'site' })
+    pro.pro.begun('site')
+    pro.talks = 'chief'
+    for (let second = 1; second <= 200; second++) {
+      pro.words = { text: 'word '.repeat(second), behindMs: 0, listenedMs: second * 1_000, isFinal: false, unsure: [] }
+      pro.pro.listened()
+      await pass(1_000)
+    }
+    expect(pro.pro.line).toBe('site')
+    expect(pro.sentOf('chief.over')).toEqual([])
+    expect(pro.sentOf('chief.heard').some(({ over }) => over)).toBe(false)
+    expect(lines.filter((line) => 'over' in line)).toEqual([])
   })
 
   it('tells which screen they are on, and takes nothing that is no agent and no screen', () => {
