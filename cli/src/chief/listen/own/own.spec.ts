@@ -43,7 +43,7 @@ function stores(): { open: OpenStores; followed: StoreConversation[]; left: stri
 }
 function start(source: Source, { into = folder, parts, by = stores().open }: { into?: string; parts?: OwnParts; by?: OpenStores } = {}): { own: Own; news: OwnNews[] } {
   mkdirSync(into, { recursive: true })
-  const own = openOwn({ folder: into, machine: 'computer-1', source, stores: by, log: (line) => logged.push(line), now: () => now, forgotten: () => forgotten }, parts), news: OwnNews[] = []
+  const own = openOwn({ folder: into, data: join(work, 'data'), machine: 'computer-1', source, stores: by, log: (line) => logged.push(line), now: () => now, forgotten: () => forgotten }, parts), news: OwnNews[] = []
   open.push(own)
   own.follow((one) => news.push(one))
   return { own, news }

@@ -319,3 +319,33 @@ describe('for another computer', () => {
     expect(kept.files()).toEqual([])
   })
 })
+
+describe('lines that were not the person\'s', () => {
+  const person = (text: string, more: Partial<KeptLine> = {}): Omit<KeptLine, 'n'> => line(text, NOW, { from: 'person', ...more })
+  const theirs = (kept: Kept): string[] => kept.read('m', 'a').map(({ n, from, program }) => `${n} ${from}${program ? ', a program' : ''}`)
+
+  it('are put right by the one that tells of them, and nothing is written where they are', () => {
+    const kept = new Kept(folder)
+    kept.append('m', 'a', [person('one', { p: { s: 'x', w: { f: 'y', at: 7 }, i: 1 } }), person('two'), line('three'), person('four')])
+    expect(kept.takeBack('m', 'a', { text: 'five', b: [1, 3, 4, 99] })).toEqual([1, 4])
+    expect(theirs(kept)).toEqual(['1 other, a program', '2 person', '3 agent', '4 other, a program'])
+    expect(readFileSync(kept.path('m', 'a'), 'utf8')).toMatch(/^\{"n":1,"at":"[^"]+","from":"other",.*"p":\{"s":"x"/)
+    const { ino } = statSync(kept.path('m', 'a'))
+    expect(kept.takeBack('m', 'a', { text: 'five', b: [1, 3, 4, 99] })).toEqual([])
+    expect(kept.takeBack('m', 'nobody', { text: 'five', b: [1] })).toEqual([])
+    expect(statSync(kept.path('m', 'a')).ino).toBe(ino)
+    expect(existsSync(kept.path('m', 'nobody'))).toBe(false)
+    expect(kept.append('m', 'a', [line('five')])[0]!.n).toBe(5)
+  })
+
+  it('are read nowhere by where they stood before: each is found again', () => {
+    const kept = new Kept(folder), long = 'Look at the shed and its doors. '.repeat(20)
+    kept.append('m', 'a', [person('one'), person(long), line('three')])
+    const marks = [...kept.marks('m', 'a')]
+    kept.takeBack('m', 'a', { text: 'x', b: [2] })
+    // The first stands where it stood; the second begins there, and is shorter.
+    expect(kept.lines('m', 'a', [marks[2]!]).map(({ text }) => text)).toEqual(['one'])
+    expect(() => kept.lines('m', 'a', [marks[1]!])).toThrow('MOVED')
+    expect(kept.lines('m', 'a', [...kept.marks('m', 'a')]).map(({ n }) => n)).toEqual([3, 2, 1])
+  })
+})

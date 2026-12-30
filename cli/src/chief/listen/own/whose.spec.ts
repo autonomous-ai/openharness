@@ -1,0 +1,550 @@
+// Whose words they are (whose.ts), by what is written down of them (own.ts): what a schedule, a program, a guest or another
+// agent wrote is never the person's, and what the person wrote is.
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { closeSqliteHandles } from '../../../lib/sqliteBuiltin.js'
+import { Kept, parseLine, type KeptLine } from '../kept.js'
+import { openOwn, type Conversation, type Own, type OwnNews, type OwnParts, type Source } from './own.js'
+import { openStores } from './stores.js'
+import { NOW as APP_NOW, Openclaw, Opencode } from './testing/engineApps.js'
+
+const NOW = Date.parse('2026-12-30T09:00:00.000Z'), MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR
+const LONG = 'Look at the shed and the two doors of it, say which of them is still wet and why, and ask whoever painted it what is missing.'
+let work: string, folder: string, data: string, now: number, logged: string[], printed: ReturnType<typeof vi.spyOn>[], open: Own[]
+/** What waits for its time: run by hand. */
+let waits: Array<{ ms: number; act: () => void; isOver: boolean }>
+
+beforeEach(() => {
+  work = mkdtempSync(join(tmpdir(), 'listen-whose-'))
+  folder = join(work, 'chief')
+  data = join(work, 'data')
+  mkdirSync(folder)
+  mkdirSync(join(data, 'agent-messages'), { recursive: true })
+  now = NOW
+  logged = []
+  open = []
+  waits = []
+  printed = (['log', 'warn', 'error'] as const).map((level) => vi.spyOn(console, level).mockImplementation((...args) => { logged.push(args.join(' ')) }))
+})
+afterEach(async () => {
+  for (const own of open) await own.close()
+  closeSqliteHandles()
+  for (const one of printed) one.mockRestore()
+  rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  // No path, no id, no name and no word of a conversation in any line, whatever went wrong.
+  expect(logged.filter((line) => /shed|door|agent-[a-z]\b|talk-|computer-|listen-whose|invite-|[\\/]/.test(line.replace('[chief] ', '')))).toEqual([])
+})
+
+const parts: OwnParts = { after: (ms, act) => { const one = { ms, act, isOver: false }; waits.push(one); return () => { one.isOver = true } } }
+/** Has the time come for all that waits for [ms]. */
+const come = (ms: number): void => { for (const one of waits.filter((other) => other.ms === ms && !other.isOver)) { one.isOver = true; one.act() } }
+const waitingFor = (ms: number): number => waits.filter((one) => one.ms === ms && !one.isOver).length
+
+function agents(first: Conversation[]): Source & { set(all: Conversation[]): void } {
+  let all = first, tell = (): void => {}
+  return { list: async () => all, follow(changed) { tell = changed; return () => { tell = () => {} } }, set(next) { all = next; tell() } }
+}
+function start(source: Source): { own: Own; news: OwnNews[] } {
+  const own = openOwn({ folder, data, machine: 'computer-1', source, stores: openStores, log: (line) => { logged.push(line) }, now: () => now, forgotten: () => undefined }, parts), news: OwnNews[] = []
+  open.push(own)
+  own.follow((one) => news.push(one))
+  return { own, news }
+}
+const eventsOf = (agent = 'agent-a'): string => join(folder, 'events', 'computer-1', `${agent}.jsonl`)
+const kept = (agent?: string): KeptLine[] => { try { return readFileSync(eventsOf(agent), 'utf8').split('\n').filter(Boolean).map((line) => parseLine(line)!) } catch { return [] } }
+/** Who wrote each: the person, another agent, or a program. */
+const whose = (agent?: string): string[] => kept(agent).map(({ from, program }) => (program ? `${from}, a program` : from))
+const words = (all: ReadonlyArray<{ text: string }>): string[] => all.map(({ text }) => text)
+const until = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: 15_000, interval: 10 })
+const iso = (at: number): string => new Date(at).toISOString()
+
+let uuid = 0
+const line = (type: string, message: unknown, at: number, more: Record<string, unknown> = {}): string => `${JSON.stringify({ type, uuid: `u${++uuid}`, timestamp: iso(at), ...more, ...(message ? { message } : {}) })}\n`
+const typed = (text: string, at = NOW - HOUR, more?: Record<string, unknown>): string => line('user', { role: 'user', content: text }, at, more)
+const says = (text: string, at = NOW - HOUR): string => line('assistant', { role: 'assistant', content: [{ type: 'text', text }] }, at)
+const calls = (name: string, input: unknown, at = NOW - HOUR, id = 'c1'): string => line('assistant', { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] }, at)
+const results = (content: string, at = NOW - HOUR, id = 'c1'): string => line('user', { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] }, at)
+const asks = (at: number, id = 'q1'): string => calls('AskUserQuestion', { questions: [{ question: 'Which colour?', options: [{ label: 'Red' }, { label: 'Blue' }] }] }, at, id)
+const answers = (at: number, answer = 'Red', id = 'q1'): string => results(`User has answered your questions: "Which colour?"="${answer}". Go on.`, at, id)
+const queued = (kind: string, at = NOW - HOUR): string => line('attachment', null, at, { attachment: { type: 'queued_command', commandMode: 'prompt', prompt: 'Paint the door too', origin: { kind } } })
+const file = (name: string, ...lines: string[]): string => { const path = join(work, `${name}.jsonl`); writeFileSync(path, lines.join('')); return path }
+const talk = (path: string, agent = 'agent-a', session = 'talk-1'): Conversation => ({ agent, engine: 'claude', session, path })
+/** What the daemon has in a file of its own. */
+const has = (name: string, value: unknown): void => writeFileSync(join(data, name), typeof value === 'string' ? value : JSON.stringify(value))
+
+const reply = (text: string, at: number, agentId = 'agent-a', tabId = 'replied'): unknown => ({ message: { id: `m${++uuid}`, tabId, text, at, to: [{ machineId: 'computer-1', agentId, name: 'Shed' }] }, statuses: [] })
+const keys = (at: number, agentId = 'agent-a'): unknown => ({ message: { id: `m${++uuid}`, tabId: 'tab-1', text: '', keys: ['Down', 'Enter'], at, to: [{ machineId: 'computer-1', agentId, name: 'Shed' }] }, statuses: [] })
+const messages = (...history: unknown[]): void => has('agent-messages/state.json', { history, local: [] })
+const invited = (more: Record<string, unknown> = {}): unknown => ({ id: 'invite-1', agentId: 'agent-a', permission: 'write', tab: null, ...more })
+const held = (...spans: Array<[at: number, until: number | null]>): unknown => ({ version: 1, invitations: { 'invite-1': { spans: spans.map(([at, end]) => ({ at, until: end, end: end === null ? null : 'released' })), endedAt: null } } })
+
+describe('1. what the engine marks itself', () => {
+  it.each<[string, Record<string, unknown>]>([
+    ['one it gives itself, as a loop does', { isMeta: true, promptSource: 'system' }],
+    ['one of another origin', { promptSource: 'typed', origin: { kind: 'task-notification' } }],
+    ...['sdk-cli', 'sdk-ts', 'sdk-py', 'mcp'].map((entrypoint): [string, Record<string, unknown>] => [`a script's, by ${entrypoint}`, { promptSource: 'sdk', entrypoint }]),
+  ])('is a program\'s: %s', async (_, marks) => {
+    const { own } = start(agents([talk(file('shed', typed('Paint the shed', undefined, marks)))]))
+    await own.settled()
+    expect(whose()).toEqual(['other, a program'])
+  })
+
+  it.each<[string, string]>([
+    ['one that was typed', typed('Paint the shed', undefined, { promptSource: 'typed', origin: { kind: 'human' }, entrypoint: 'cli' })],
+    ['one typed in an app that runs it', typed('Paint the shed', undefined, { promptSource: 'sdk', entrypoint: 'claude-vscode' })],
+    ['one with no mark', typed('Paint the shed')],
+    ['one that says a mark in its words', typed('Why is "promptSource":"system" there, and {"origin":{"kind":"task-notification"}}?', undefined, { promptSource: 'typed' })],
+    ['one that waited in the box', queued('human')],
+  ])('is the person\'s: %s', async (_, one) => {
+    const { own } = start(agents([talk(file('shed', one))]))
+    await own.settled()
+    expect(whose()).toEqual(['person'])
+  })
+
+  it('has one that waited, and is another\'s, not there at all', async () => {
+    const { own } = start(agents([talk(file('shed', says('Looking.'), queued('task-notification')))]))
+    await own.settled()
+    expect(whose()).toEqual(['agent'])
+  })
+
+  it('is a program\'s in OpenClaw\'s rows, whose person it names too', async () => {
+    const app = new Openclaw(work), [session] = app.sessions
+    now = APP_NOW
+    app.open()
+    try {
+      app.message(session, { role: 'user', content: 'Paint the shed', provenance: { kind: 'external_user' } })
+      app.message(session, { role: 'user', content: 'Look at the door', provenance: { kind: 'internal_system', sourceTool: 'cron' } })
+      app.says(session, 'Looking.')
+      start(agents([{ agent: 'agent-a', engine: app.engine, session, store: app.path }]))
+      await until(() => expect(whose()).toEqual(['person', 'other, a program', 'agent']))
+    } finally { app.close() }
+  })
+})
+
+it('2. all that is typed into a harness a program owns is the program\'s, and into no other', async () => {
+  has('program-harnesses.json', { v: 1, harnesses: { 'agent-a': { agentId: 'agent-a', tokenHash: 'a'.repeat(64), name: 'shed', engine: 'claude', createdAt: 1, startedAt: 1, inputs: [] } } })
+  const { own } = start(agents(['agent-a', 'agent-b'].map((agent) => talk(file(agent, typed('Paint the shed'), asks(NOW - 59 * MINUTE), answers(NOW - 58 * MINUTE)), agent, `talk-${agent}`))))
+  await own.settled()
+  expect(whose()).toEqual(['other, a program', 'agent', 'other, a program'])
+  expect(whose('agent-b')).toEqual(['person', 'agent', 'person'])
+})
+
+describe('3. what a schedule asks', () => {
+  const SET = calls('CronCreate', { cron: '0 9 * * *', prompt: 'Look  at the\nshed' }, NOW - 50 * MINUTE)
+
+  it('is the schedule\'s from when it was set, and other words are the person\'s', async () => {
+    const path = file('shed', typed('Look at the shed', NOW - 55 * MINUTE), SET), { own } = start(agents([talk(path)]))
+    await own.settled()
+    appendFileSync(path, typed('Look at the shed', NOW - 40 * MINUTE) + typed('Look at the door', NOW - 30 * MINUTE))
+    await until(() => expect(whose()).toEqual(['person', 'other, a program', 'person']))
+  })
+
+  it('is, also after a restart, with nothing of its words kept', async () => {
+    const long = `${LONG} `.repeat(40), path = file('shed', SET, calls('CronCreate', { prompt: long }, NOW - 49 * MINUTE, 'c2'), says('Set.', NOW - 48 * MINUTE)), source = agents([talk(path)])
+    const { own } = start(source)
+    await own.settled()
+    await own.close()
+    expect(readFileSync(join(folder, 'own.json'), 'utf8')).not.toMatch(/shed|door/)
+    appendFileSync(path, typed('Look at the shed', NOW - 40 * MINUTE) + typed(long, NOW - 30 * MINUTE) + typed('Look at the door', NOW - 20 * MINUTE))
+    await start(source).own.settled()
+    expect(whose()).toEqual(['agent', 'other, a program', 'other, a program', 'person'])
+  })
+
+  it('is on disk before any later word, and is read again where nothing was said since', async () => {
+    const path = file('shed', says('Looking.', NOW - 55 * MINUTE)), source = agents([talk(path)]), { own, news } = start(source)
+    await own.settled()
+    appendFileSync(path, SET)
+    await until(() => expect(news.some(({ hasCalled }) => hasCalled)).toBe(true))
+    await own.close()
+    appendFileSync(path, typed('Look at the shed', NOW - 40 * MINUTE))
+    await start(source).own.settled()
+    expect(whose()).toEqual(['agent', 'other, a program'])
+  })
+
+  it('is known of the last 50 an agent set', async () => {
+    const all = Array.from({ length: 51 }, (_, i) => calls('CronCreate', { prompt: `Look at door ${i}` }, NOW - 50 * MINUTE + i, `c${i}`)), path = file('shed', ...all), { own } = start(agents([talk(path)]))
+    await own.settled()
+    appendFileSync(path, typed('Look at door 0', NOW - 40 * MINUTE) + typed('Look at door 1', NOW - 39 * MINUTE))
+    await until(() => expect(whose()).toEqual(['person', 'other, a program']))
+  })
+})
+
+describe('4. what `harness reply` typed', () => {
+  it('is the program\'s that sent it', async () => {
+    messages(reply('Paint  the shed', NOW - 61 * MINUTE))
+    has('agent-messages/file-messages.json', { history: [reply('Paint the door', NOW - 61 * MINUTE)], local: [] })
+    const { own } = start(agents([talk(file('shed', typed('Paint the shed'), typed('Paint the door'), typed('Paint the wall')))]))
+    await own.settled()
+    expect(whose()).toEqual(['other, a program', 'other, a program', 'person'])
+  })
+
+  it.each<[string, () => void]>([
+    ['to another agent', () => messages(reply('Paint the shed', NOW - 61 * MINUTE, 'agent-b'))],
+    ['in a tab, by an agent, whose words have its name over them', () => messages(reply('Paint the shed', NOW - 61 * MINUTE, 'agent-a', 'tab-1'))],
+    ['sent only after', () => messages(reply('Paint the shed', NOW - 30 * MINUTE))],
+    ['sent longer before than it could wait', () => messages(reply('Paint the shed', NOW - 8 * DAY))],
+    ['in a file that is broken', () => has('agent-messages/state.json', '{"history":[{"message":{"tabId":"replied"')],
+    ['in no file', () => {}],
+  ])('is not one %s', async (_, put) => {
+    put()
+    const { own } = start(agents([talk(file('shed', typed('Paint the shed')))]))
+    await own.settled()
+    expect(whose()).toEqual(['person'])
+  })
+
+  it('is looked for in the file as it is then', async () => {
+    messages(reply('Paint the wall', NOW - 61 * MINUTE))
+    const path = file('shed', typed('Paint the shed')), { own } = start(agents([talk(path)]))
+    await own.settled()
+    messages(reply('Paint the shed', NOW - 41 * MINUTE))
+    appendFileSync(path, typed('Paint the shed', NOW - 40 * MINUTE))
+    await until(() => expect(whose()).toEqual(['person', 'other, a program']))
+  })
+})
+
+describe('5. what comes again and again', () => {
+  /** Three that begin alike, each written before the next comes. */
+  const three = async (texts: string[], source?: Source): Promise<{ path: string; news: OwnNews[]; own: Own }> => {
+    const path = file('shed', says('Looking.', NOW - 6 * HOUR)), { own, news } = start(source ?? agents([talk(path)]))
+    await own.settled()
+    for (const [i, text] of texts.entries()) {
+      appendFileSync(path, typed(text, NOW - (5 - i * (1 + i / 2)) * HOUR))
+      await until(() => expect(kept()).toHaveLength(i + 2))
+    }
+    return { path, news, own }
+  }
+
+  it('is a program\'s from the third on, which tells of the two before, and nothing is written twice', async () => {
+    const { path, news } = await three([`${LONG} One.`, `${LONG} Two.`, `${LONG} Three.`])
+    expect(whose()).toEqual(['agent', 'other, a program', 'other, a program', 'other, a program'])
+    const [, one, two, last] = kept()
+    expect(last.b).toEqual([two.n, one.n].sort((a, b) => a - b))
+    expect(news.at(-1)).toMatchObject({ tookBack: last.b, messages: [{ n: last.n }] })
+    expect(news.at(-1)!.messages[0]).not.toHaveProperty('b')
+    appendFileSync(path, typed(`${LONG} Four.`, NOW - MINUTE))
+    await until(() => expect(kept()).toHaveLength(5))
+    expect(kept().at(-1)!.b).toEqual([one.n, two.n, last.n])
+    // All of them were right already.
+    expect(news.at(-1)).not.toHaveProperty('tookBack')
+  })
+
+  it('is known by how it begins, however long it is and little of it is kept', async () => {
+    const long = `${LONG} `.repeat(40)
+    await three([`${long}One.`, `${long}Two.`, `${long}Three.`])
+    expect(long.length).toBeGreaterThan(5_000)
+    expect(whose()).toEqual(['agent', 'other, a program', 'other, a program', 'other, a program'])
+    expect(kept().slice(1).every(({ text, cut }) => text.length <= 202 && cut)).toBe(true)
+  })
+
+  it('is a program\'s where all three come at once', async () => {
+    const { own } = start(agents([talk(file('shed', ...[5, 3, 1].map((hours) => typed(LONG, NOW - hours * HOUR))))]))
+    await own.settled()
+    expect(whose()).toEqual(['other, a program', 'other, a program', 'other, a program'])
+  })
+
+  it.each<[string, string[]]>([
+    ['the same words typed twice', [LONG, LONG]],
+    ['short words, as often as they are typed', ['Go on, please', 'Go on, please', 'Go on, please']],
+    ['what Chief gave for them', Array.from({ length: 3 }, () => `${LONG}\n\nThis is for you, Docs. I said it aloud to Chief.`)],
+  ])('is the person\'s: %s', async (_, texts) => {
+    await three(texts)
+    expect(whose()).toEqual(['agent', ...texts.map(() => 'person')])
+  })
+
+  it('is tried again where the ones before can\'t be put right, and each is told once', async () => {
+    const held = vi.spyOn(Kept.prototype, 'takeBack').mockImplementationOnce(() => { throw Object.assign(new Error('held'), { code: 'EBUSY' }) })
+    try {
+      const { news } = await three([`${LONG} One.`, `${LONG} Two.`, `${LONG} Three.`])
+      expect(whose()).toEqual(['agent', 'person', 'person', 'other, a program'])
+      come(1_000)
+      expect(whose()).toEqual(['agent', 'other, a program', 'other, a program', 'other, a program'])
+      expect(news.flatMap((one) => one.messages).map(({ n }) => n)).toEqual(kept().map(({ n }) => n))
+      expect(news.flatMap(({ tookBack }) => tookBack ?? [])).toEqual(kept().at(-1)!.b)
+    } finally { held.mockRestore() }
+  })
+
+  /** As it is where it ended between writing the line that tells of the ones before and putting those right. */
+  const cutBetween = (): void => {
+    const lines = kept().map((one, i) => ((i === 1 || i === 2) ? { ...one, from: 'person', program: undefined, text: `${LONG} ${i}.`, cut: undefined } : one))
+    writeFileSync(eventsOf(), lines.map((one) => `${JSON.stringify(one)}\n`).join(''))
+  }
+  it('is put right after a crash between the two, at the next start', async () => {
+    const { own, path } = await three([`${LONG} 1.`, `${LONG} 2.`, `${LONG} 3.`])
+    await own.close()
+    cutBetween()
+    expect(whose().slice(1, 3)).toEqual(['person', 'person'])
+    const { news, own: next } = start(agents([talk(path)]))
+    await next.settled()
+    expect(whose()).toEqual(['agent', 'other, a program', 'other, a program', 'other, a program'])
+    expect(news.flatMap(({ tookBack }) => tookBack ?? [])).toEqual(kept().slice(1, 3).map(({ n }) => n))
+  })
+  it('is put right by the next that comes, where more was said since', async () => {
+    const { own, path } = await three([`${LONG} 1.`, `${LONG} 2.`, `${LONG} 3.`])
+    appendFileSync(path, says('Wet.', NOW - 30 * MINUTE))
+    await until(() => expect(kept()).toHaveLength(5))
+    await own.close()
+    cutBetween()
+    await start(agents([talk(path)])).own.settled()
+    appendFileSync(path, typed(`${LONG} 4.`, NOW - MINUTE))
+    await until(() => expect(whose()).toEqual(['agent', 'other, a program', 'other, a program', 'other, a program', 'agent', 'other, a program']))
+  })
+})
+
+describe('6. what a guest may have typed', () => {
+  const shed = (): string => file('shed', typed('Paint the shed', NOW - 60 * MINUTE), typed('Paint the door', NOW - 30 * MINUTE), asks(NOW - 29 * MINUTE), answers(NOW - 28 * MINUTE))
+  const read = async (): Promise<string[]> => { const { own } = start(agents([talk(shed())])); await own.settled(); return whose() }
+
+  it('is the guest\'s while they had control, and some seconds around it', async () => {
+    has('harness-shares.json', [invited()])
+    has('harness-share-control.json', held([NOW - 28 * MINUTE + 1_500, null], [NOW - 40 * MINUTE, NOW - 30 * MINUTE - 1_500]))
+    expect(await read()).toEqual(['person', 'other, a program', 'agent', 'other, a program'])
+  })
+
+  it('is, where it can\'t be told who had control', async () => {
+    has('harness-shares.json', [invited()])
+    has('harness-share-control.json', '{"version":1,"invit')
+    expect(await read()).toEqual(['other, a program', 'other, a program', 'agent', 'other, a program'])
+  })
+  it('is, where it can\'t be told whom it is shared with', async () => {
+    has('harness-shares.json', '[{"id":')
+    expect(await read()).toEqual(['other, a program', 'other, a program', 'agent', 'other, a program'])
+  })
+  it('is, of a line that tells no time', async () => {
+    has('harness-shares.json', [invited()])
+    has('harness-share-control.json', held([NOW - 9 * HOUR, NOW - 8 * HOUR]))
+    const path = file('shed', step('Paint the shed', 'user')), { own } = start(agents([{ ...talk(path), engine: 'cursor' }]))
+    await own.settled()
+    expect(whose()).toEqual(['other, a program'])
+  })
+
+  it.each<[string, () => void]>([
+    ['nobody was invited', () => {}],
+    ['nobody ever had control', () => has('harness-shares.json', [invited()])],
+    ['a guest had it at another time', () => { has('harness-shares.json', [invited()]); has('harness-share-control.json', held([NOW - 9 * HOUR, NOW - 8 * HOUR])) }],
+    ['a guest had it of another agent', () => { has('harness-shares.json', [invited({ agentId: 'agent-b' })]); has('harness-share-control.json', held([NOW - 9 * HOUR, null])) }],
+  ])('is the person\'s where %s', async (_, put) => {
+    put()
+    expect(await read()).toEqual(['person', 'person', 'agent', 'person'])
+  })
+})
+
+describe('7. an answer another agent pressed', () => {
+  /** A question that stands, asked 5 s ago. */
+  const asked = async (): Promise<{ path: string; source: ReturnType<typeof agents>; own: Own; news: OwnNews[] }> => {
+    const path = file('shed', asks(NOW - 5_000)), source = agents([talk(path)]), { own, news } = start(source)
+    await own.settled()
+    expect(whose()).toEqual(['agent'])
+    return { path, source, own, news }
+  }
+
+  it('is that agent\'s, and no program\'s, at once where the keys are written down already', async () => {
+    const { path } = await asked()
+    messages(keys(NOW - 1_000))
+    appendFileSync(path, answers(NOW - 500) + says('Red it is.', NOW - 400))
+    await until(() => expect(whose()).toEqual(['agent', 'other', 'agent']))
+    expect(kept()[1].text).toBe('Red')
+    expect(waitingFor(1_000)).toBe(0)
+  })
+
+  it('is waited for 1 s, with all that is said after it, and what was said before is written at once', async () => {
+    const { path, own } = await asked()
+    appendFileSync(path, says('While you think.', NOW - 600) + answers(NOW - 500) + says('Red it is.', NOW - 400))
+    await until(() => expect(waitingFor(1_000)).toBe(1))
+    expect(words(kept()).slice(1)).toEqual(['While you think.'])
+    expect(own.standing('agent-a')?.asked).toBeDefined()
+    messages(keys(NOW - 1_000))
+    come(1_000)
+    expect(whose()).toEqual(['agent', 'agent', 'other', 'agent'])
+    expect(own.standing('agent-a')).toBeUndefined()
+  })
+
+  it('waits no longer once its keys are found, and what its agent stands at is told with it', async () => {
+    const { path, own, news } = await asked()
+    appendFileSync(path, answers(NOW - 500))
+    await until(() => expect(waitingFor(1_000)).toBe(1))
+    messages(keys(NOW - 1_000))
+    appendFileSync(path, says('Red it is.', NOW - 400))
+    await until(() => expect(whose()).toEqual(['agent', 'other', 'agent']))
+    expect(waitingFor(1_000)).toBe(0)
+    expect(own.standing('agent-a')).toBeUndefined()
+    expect(news.at(-1)).not.toHaveProperty('standing')
+  })
+
+  it('is put right 10 s after, by a line that says so', async () => {
+    const { path, news } = await asked()
+    appendFileSync(path, answers(NOW - 500) + says('Red it is.', NOW - 400))
+    await until(() => expect(waitingFor(1_000)).toBe(1))
+    come(1_000)
+    expect(whose()).toEqual(['agent', 'person', 'agent'])
+    messages(keys(NOW - 1_000))
+    come(10_000)
+    expect(whose()).toEqual(['agent', 'other', 'agent', 'other, a program'])
+    const [, answer, , last] = kept()
+    expect(last).toMatchObject({ text: '[another agent pressed that answer]', b: [answer.n] })
+    expect(answer.text).toBe('Red')
+    expect(news.at(-1)).toMatchObject({ tookBack: [answer.n], messages: [{ n: last.n }] })
+  })
+
+  it('is the person\'s where no keys were pressed, or only long before the question, or into another agent', async () => {
+    messages(keys(NOW - HOUR), keys(NOW - 1_000, 'agent-b'))
+    const { path } = await asked()
+    appendFileSync(path, answers(NOW - 500))
+    await until(() => expect(waitingFor(1_000)).toBe(1))
+    come(1_000)
+    come(10_000)
+    expect(whose()).toEqual(['agent', 'person'])
+  })
+
+  it('is known by when its question was asked, also with a restart between and other words after it', async () => {
+    const { path, source, own } = await asked()
+    await own.close()
+    messages(keys(NOW - 4_000))
+    now = NOW + MINUTE
+    appendFileSync(path, says('While you think.', NOW + 30_000) + answers(NOW + 5_000))
+    await start(source).own.settled()
+    expect(whose()).toEqual(['agent', 'agent', 'other'])
+  })
+
+  it('holds nobody up: neither the other agents nor the end, after which it is read again', async () => {
+    const { path, source, own } = await asked(), other = file('door', says('one'))
+    source.set([talk(path), talk(other, 'agent-b', 'talk-2')])
+    await own.settled()
+    appendFileSync(path, answers(NOW - 500) + says('Red it is.', NOW - 400))
+    await until(() => expect(waitingFor(1_000)).toBe(1))
+    appendFileSync(other, says('two'))
+    await until(() => expect(words(kept('agent-b'))).toEqual(['one', 'two']))
+    await own.close()
+    expect(waitingFor(1_000)).toBe(0)
+    messages(keys(NOW - 1_000))
+    now = NOW + MINUTE
+    await start(source).own.settled()
+    expect(whose()).toEqual(['agent', 'other', 'agent'])
+    expect(words(kept())).toHaveLength(3)
+  })
+
+  it('is written when its agent goes, and is not once that is forgotten', async () => {
+    const { path, source, own } = await asked()
+    appendFileSync(path, answers(NOW - 500))
+    await until(() => expect(waitingFor(1_000)).toBe(1))
+    source.set([])
+    await until(() => expect(whose()).toEqual(['agent', 'person']))
+    messages(keys(NOW - 1_000))
+    own.forget('agent-a')
+    expect(waitingFor(10_000)).toBe(0)
+    come(10_000)
+    expect(kept()).toEqual([])
+  })
+})
+
+/** A step of Cursor's, whose lines tell no time. */
+function step(text: string, role: 'user' | 'assistant' = 'assistant'): string {
+  return `${JSON.stringify({ role, message: { content: [{ type: 'text', text: role === 'user' ? `<timestamp>now</timestamp>\n<user_query>\n${text}\n</user_query>` : text }] } })}\n`
+}
+
+describe('how much is kept of what is not the person\'s', () => {
+  const HEADER = '[m1234567 from Docs · Claude Code · Desk]', LETTER = `${LONG}\n`.repeat(40).trim(), NOTICE = `Context handoff: you are taking over this project from Docs.\n${LETTER}`
+
+  it('is of another agent\'s its sender and how it begins, and of a program\'s one line', async () => {
+    const { own } = start(agents([talk(file('shed', typed(`${HEADER}\n${LETTER}`), typed(NOTICE), typed(`${HEADER}\nIt is dry.`), typed(LETTER)))]))
+    await own.settled()
+    const [letter, notice, short, theirs] = kept()
+    expect(letter.text.startsWith(`${HEADER}\n${LONG}\n`)).toBe(true)
+    expect(letter).toMatchObject({ from: 'other', cut: true })
+    expect(letter.text.length).toBeLessThanOrEqual(HEADER.length + 1 + 502)
+    // Whole words of it, and that there is more.
+    expect(`${HEADER}\n${LETTER}`.startsWith(letter.text.slice(0, -2))).toBe(true)
+    expect(letter.text).toMatch(/\w …$/)
+    expect(notice).toMatchObject({ from: 'other', program: true, cut: true })
+    expect(notice.text).toMatch(/^Context handoff: you are taking over this project from Docs\. Look at the shed[^\n]{80,140} …$/)
+    expect(short.text).toBe(`${HEADER}\nIt is dry.`)
+    expect(short.cut).toBeUndefined()
+    expect(theirs).toMatchObject({ from: 'person', text: LETTER })
+  })
+
+  it('has the sender and the words of a message that came with the note on its tab', async () => {
+    const note = `[Harness] Agent Messages are on in your account. Teammates in "Garden":\n${'  Docs  Claude Code · Desk\n'.repeat(40)}`
+    const { own } = start(agents([talk(file('shed', typed(`${note}\n${HEADER}\nIt is dry.`)))]))
+    await own.settled()
+    expect(kept()[0]).toMatchObject({ from: 'other', text: `${HEADER}\nIt is dry.`, cut: true })
+  })
+
+  it('has none of it written twice where its file is another, or it is copied into another', async () => {
+    const all = [typed(`${HEADER}\n${LETTER}`, NOW - 50 * MINUTE), typed(NOTICE, NOW - 40 * MINUTE), ...[30, 20, 10].map((minutes) => typed(LETTER, NOW - minutes * MINUTE))]
+    const path = file('shed', ...all), source = agents([talk(path)]), first = start(source)
+    await first.own.settled()
+    expect(whose()).toEqual(['other', 'other, a program', 'other, a program', 'other, a program', 'other, a program'])
+    writeFileSync(join(work, 'new'), [...all, says('Dry.', NOW - MINUTE)].join(''))
+    renameSync(join(work, 'new'), path)
+    await until(() => expect(words(kept()).at(-1)).toBe('Dry.'))
+    expect(kept()).toHaveLength(6)
+    await first.own.close()
+    const copy = file('copy', ...all, says('Dry.', NOW - MINUTE), says('And on.', NOW - 1_000))
+    await start(agents([talk(copy, 'agent-a', 'talk-2')])).own.settled()
+    expect(words(kept()).slice(-2)).toEqual(['Dry.', 'And on.'])
+    expect(kept()).toHaveLength(7)
+  })
+
+  it('has none of it written twice in Cursor\'s, where an early line is another', async () => {
+    const path = file('shed', step('Paint the shed', 'user')), cursor: Conversation = { ...talk(path), engine: 'cursor' }, { own } = start(agents([cursor]))
+    await own.settled()
+    const all = [`${HEADER}\n${LETTER}`, NOTICE].map((text) => step(text, 'user'))
+    appendFileSync(path, all.join(''))
+    await until(() => expect(whose()).toEqual(['person', 'other', 'other, a program']))
+    writeFileSync(join(work, 'new'), [step('Paint the shed', 'user'), step('Looking.'), ...all, step('Dry.')].join(''))
+    renameSync(join(work, 'new'), path)
+    await until(() => expect(words(kept()).at(-1)).toBe('Dry.'))
+    expect(whose().filter((one) => one !== 'agent')).toEqual(['person', 'other', 'other, a program'])
+  })
+})
+
+describe('of a store', () => {
+  let app: Opencode, session: string
+  beforeEach(() => { now = APP_NOW; app = new Opencode(work); app.open(); [session] = app.sessions })
+  afterEach(() => { app.close() })
+  const source = (): Source => agents([{ agent: 'agent-a', engine: app.engine, session, store: app.path }])
+
+  it('3. what a schedule asks is the schedule\'s, also after a restart', async () => {
+    const first = start(source()), when = APP_NOW - 30 * MINUTE, input = { prompt: 'Look at the shed' }, message = app.message(session, 'assistant', when)
+    app.part(message, session, when, { type: 'tool', tool: 'schedule_create', callID: 'c1', state: { status: 'completed', input, output: 'ok', time: { start: when, end: when } } })
+    app.over(message, session, when)
+    app.says(session, 'Set.', when + 1_000)
+    await until(() => expect(whose()).toEqual(['agent']))
+    await first.own.close()
+    app.person(session, 'Look at the shed', when + MINUTE)
+    app.person(session, 'Look at the door', when + 2 * MINUTE)
+    app.says(session, 'Looking.', when + 3 * MINUTE)
+    start(source())
+    await until(() => expect(whose()).toEqual(['agent', 'other, a program', 'person', 'agent']))
+  })
+
+  it('4. what `harness reply` typed is the program\'s', async () => {
+    messages(reply('Paint the shed', APP_NOW - 31 * MINUTE))
+    start(source())
+    app.person(session, 'Paint the shed', APP_NOW - 30 * MINUTE)
+    app.person(session, 'Paint the door', APP_NOW - 29 * MINUTE)
+    app.says(session, 'Looking.', APP_NOW - 28 * MINUTE)
+    await until(() => expect(whose()).toEqual(['other, a program', 'person', 'agent']))
+  })
+
+  it('5. what comes a third time is a program\'s, with the two before', async () => {
+    start(source())
+    for (const [i, hours] of [5, 3, 1].entries()) {
+      app.person(session, `${LONG} ${i}.`, APP_NOW - hours * HOUR)
+      app.says(session, 'Looking.', APP_NOW - hours * HOUR + MINUTE)
+      await until(() => expect(kept()).toHaveLength((i + 1) * 2))
+      if (i === 1) expect(whose()).toEqual(['person', 'agent', 'person', 'agent'])
+    }
+    expect(whose()).toEqual(['other, a program', 'agent', 'other, a program', 'agent', 'other, a program', 'agent'])
+  })
+
+  it('7. an answer another agent pressed is that agent\'s', async () => {
+    messages(keys(APP_NOW - 29 * MINUTE))
+    start(source())
+    app.asks(session, 'call_1', 'Which colour?', ['Red', 'Blue'], APP_NOW - 30 * MINUTE)
+    await until(() => expect(whose()).toEqual(['agent']))
+    app.answers(session, 'call_1', 'Which colour?', 'Red', APP_NOW - 28 * MINUTE)
+    await until(() => expect(whose()).toEqual(['agent', 'other']))
+  })
+})

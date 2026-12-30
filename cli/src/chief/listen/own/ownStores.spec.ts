@@ -31,7 +31,7 @@ afterEach(async () => {
 
 function start(into = folder): { own: Own; told: ChiefMessage[] } {
   const own = openOwn({
-    folder: into, machine: 'computer-1', stores: openStores, log: (line) => { logged.push(line) }, now: () => NOW, forgotten: () => undefined,
+    folder: into, data: join(work, 'data'), machine: 'computer-1', stores: openStores, log: (line) => { logged.push(line) }, now: () => NOW, forgotten: () => undefined,
     source: { list: async () => [{ agent: 'agent-a', engine: app.engine, session: app.sessions[0], store: app.path }], follow: () => () => {} },
   }), told: ChiefMessage[] = []
   open.push(own)
