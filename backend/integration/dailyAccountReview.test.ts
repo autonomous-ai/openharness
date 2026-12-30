@@ -127,7 +127,7 @@ it('leaves out an account with sharing off, not started or deleted, also a delet
 })
 
 it.each([['voice_lang_en', 'voice_lang_fr', 'voice_lang_vi'], ['voice_failed_no_turn', 'voice_failed_refused', 'voice_failed_no_speech'],
-  ['voice_short', 'voice_middle', 'voice_long'], ['answered_none', 'answered_dial_under_30s', 'answered_elsewhere_under_30s']])('lets nobody take %s and %s from their sum to get at %s', async (most, less, few) => {
+  ['voice_short', 'voice_middle', 'voice_long'], ['disconnected_link', 'disconnected_power', 'disconnected_crash'], ['answered_none', 'answered_dial_under_30s', 'answered_elsewhere_under_30s']])('lets nobody take %s and %s from their sum to get at %s', async (most, less, few) => {
   const people = await many(10)
   for (const who of people) { await dial(who, 9, 1); await row(who, 1, { [most]: 9, [less]: 2 }) }
   await row(people[0]!, 2, { [few]: 20 })
@@ -136,6 +136,38 @@ it.each([['voice_lang_en', 'voice_lang_fr', 'voice_lang_vi'], ['voice_failed_no_
   expect(line(counts, most)).toMatchObject({ total: { day: 90, d7: 90, d28: 90 } })
   // The smallest beside it goes too, its accounts stay. On the last day there was nothing to hide.
   expect(line(counts, less)).toEqual({ name: less, accounts: { day: 10, d7: 10, d28: 10 }, total: { day: 20, d7: 'hidden', d28: 'hidden' } })
+})
+
+it('says how many disconnects have no cause known, an older CLI\'s among them', async () => {
+  for (const who of await many(6)) {
+    await dial(who, 9, 1)
+    await row(who, 1, { disconnects: 9, disconnected_crash: 1, disconnected_sleep: 1, disconnected_power: 1, disconnected_restart: 1, disconnected_link: 2 })
+    await row(who, 2, { disconnects: 4 }) // an older CLI's: it names no cause
+  }
+  for (const who of await many(5)) { await dial(who, 9, 1); await row(who, 1, { disconnects: 1, disconnected_link: 1 }) }
+  const { counts } = (await section()).outsideTeam
+  expect(counts.map(({ name }) => name)).toEqual(['disconnects', 'disconnected_crash', 'disconnected_sleep', 'disconnected_power', 'disconnected_restart',
+    'disconnected_link', 'disconnected_not_known'])
+  expect(line(counts, 'disconnects')).toMatchObject({ total: { day: 59, d7: 83, d28: 83 } })
+  expect(line(counts, 'disconnected_link')).toMatchObject({ accounts: { day: 11 }, total: { day: 17, d7: 17, d28: 17 } })
+  // Accounts whose every disconnect has its cause are not among these.
+  expect(line(counts, 'disconnected_not_known')).toEqual({ name: 'disconnected_not_known', accounts: { day: 6, d7: 6, d28: 6 }, total: { day: 18, d7: 42, d28: 42 } })
+})
+
+it('never lets causes past an account\'s disconnects take from another\'s unknown ones', async () => {
+  const people = await many(6)
+  for (const who of people) { await dial(who, 9, 1); await row(who, 1, { disconnects: 2 }) }
+  for (const who of await many(5)) { await dial(who, 9, 1); await row(who, 1, { disconnects: 1, disconnected_link: 5 }) }
+  expect(line((await section()).outsideTeam.counts, 'disconnected_not_known')).toMatchObject({ accounts: { day: 6 }, total: { day: 12 } })
+})
+
+it('lets nobody take the causes from the disconnects to get at the few with none known', async () => {
+  const people = await many(10)
+  for (const who of people) { await dial(who, 9, 1); await row(who, 1, { disconnects: 11, disconnected_link: 9, disconnected_power: 2 }) }
+  await row(people[0]!, 2, { disconnects: 20 })
+  const { counts } = (await section()).outsideTeam
+  expect(['disconnects', 'disconnected_link', 'disconnected_power', 'disconnected_not_known'].map(name => line(counts, name))).toMatchObject([
+    { total: { day: 110, d7: 130 } }, { total: { day: 90, d7: 90 } }, { total: { day: 20, d7: 'hidden' } }, { total: { d7: '<5' } }])
 })
 
 // A length is counted for each message sent, so the three add up to delivered, queued and no_turn.
