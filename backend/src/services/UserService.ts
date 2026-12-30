@@ -287,7 +287,7 @@ export const userService = {
     await prisma.user.delete({ where: { id } })
     await deleteGoneAccountUsage(id)
     // Not waited for: a server that is not there takes seconds to say so.
-    if (user.decideServer) void forgetDecide(id, user.decideServer)
+    void forgetDecide(id)
     await signInsChanged(id)
   },
 }

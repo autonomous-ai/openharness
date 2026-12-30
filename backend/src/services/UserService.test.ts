@@ -365,12 +365,7 @@ describe('a change to what a sign-in answers ends every pod\'s remembered sign-i
     await userService.remove('u1')
     expect(signInsChanged).toHaveBeenCalledWith('u1')
     after(remove)
-    expect(forgetDecide).not.toHaveBeenCalled()
-  })
-
-  it('what was learned of how they decide goes with the account, from the server that it is on', async () => {
-    findUnique.mockResolvedValue(row({ decideServer: 'gpu-1' }))
-    await userService.remove('u1')
-    expect(forgetDecide).toHaveBeenCalledWith('u1', 'gpu-1')
+    // What was learned of how they decide goes with it.
+    expect(forgetDecide).toHaveBeenCalledWith('u1')
   })
 })

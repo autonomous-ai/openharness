@@ -1,6 +1,7 @@
 import 'dotenv/config'
 import { z } from 'zod'
 import { parseDaemonsSwitch } from '../lib/daemonsSwitch.js'
+import { decideServers } from '../lib/decideKeys.js'
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
@@ -277,7 +278,11 @@ const envSchema = z.object({
   // The GPU servers that learn how people decide (lib/decideServer.ts), as `name=key` parted by commas: the key is the public half of the one that the server
   // signs with, SPKI in base64, and the other half is on that server alone. One more server is one more entry, and one that is taken out is nobody's: its
   // people are learned again on another. Empty, nobody has a decision model of their own.
-  CHIEF_DECIDE_SERVERS: z.string().regex(/^([a-z0-9-]{1,32}=[A-Za-z0-9+/]+={0,2}(,(?=.)|$))*$/).default('gpu-1=MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE48QP9e54S8SzDdzXXa8GNZ9CFEyTabEt5QzUpYHXSoqo8LXTK0ofx3UUImwwoHpcVN5TLr0LvCWTWXh1VeU3jg=='),
+  CHIEF_DECIDE_SERVERS: z.string().default('gpu-1=MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE48QP9e54S8SzDdzXXa8GNZ9CFEyTabEt5QzUpYHXSoqo8LXTK0ofx3UUImwwoHpcVN5TLr0LvCWTWXh1VeU3jg==').transform((text, ctx) => {
+    const servers = decideServers(text)
+    if (!servers) ctx.addIssue({ code: 'custom', message: 'name=public key, P-256, SPKI in base64, and more of them behind commas' })
+    return servers ?? z.NEVER
+  }),
 
   // Where the Swarm stored its files, read only by the removal of its data (lib/db/swarmDataRemoval.ts), and gone with it: the
   // attachments bucket and its chat folder, the base64 of the service account JSON key that writes to it (empty: application

@@ -9,8 +9,9 @@
  * it reaches. What a person's Chief asks is told to every pod over Redis, and the one where such a request waits answers it with that. The answer comes
  * back in a request of its own, over whichever pod, to the one that asked.
  *
- * NOTHING IS LOST ON THE WAY. A request for work may end in the moment that work comes. So work is told again, under the same id, until it is
- * answered, and a server does what has one id once.
+ * NOTHING IS LOST ON THE WAY. Work is given to one of the requests that wait, and the others wait on for what comes next. Where none waits it is told
+ * again soon; and since one may end in the moment that it is given work, that is told again as well, some seconds later, under the same id, until it is
+ * answered. A server does what has one id once. Is whoever asked gone, or answered, nothing of it is told or held any more.
  *
  * WHO IT IS is proven by a signature over each request: the private half of its key is on that server alone. A person is an id there that says nothing of
  * them, made of their account's.
@@ -18,26 +19,28 @@
  * WHAT IS NOT KEPT. What goes through is somebody's own words, packed by their Chief: it is not unpacked here, nor logged, measured or stored. Redis
  * passes it on and holds none of it.
  */
-import { createHash, createPublicKey, randomUUID, verify, type KeyObject } from 'node:crypto'
+import { createHash, randomUUID, verify } from 'node:crypto'
 import { z } from 'zod'
 import { env } from '../config/env.js'
 import { logger } from '../utils/logger.js'
 import { publishDecideAnswer, publishDecideWork, pub, subscribeDecideAnswer, subscribeDecideWork } from './bus.js'
 import { prisma } from './prisma.js'
 
-/** One thing that is asked of a server. [body]: as it came, in base64. */
-const workSchema = z.object({ id: z.uuid(), person: z.string(), what: z.enum(['state', 'calls', 'pick', 'forget']), body: z.string().optional() })
+/** One thing that is asked of a server. [body]: as it came, in base64. [nth]: how often it was told before. */
+const workSchema = z.object({ id: z.uuid(), nth: z.number().int(), person: z.string(), what: z.enum(['state', 'calls', 'pick', 'forget']), body: z.string().optional() })
 export type Work = z.infer<typeof workSchema>
-/** What it says: the status and the JSON that the person's Chief is given. */
-export const answerSchema = z.object({ status: z.number().int().min(200).max(599), said: z.record(z.string(), z.unknown()) })
+/** What it says: the status and the JSON that the person's Chief is given. These, and no other: a 401 would have their computer renew its sign-in. */
+export const answerSchema = z.object({ status: z.literal([200, 202, 400, 404, 409, 503, 507]), said: z.record(z.string(), z.unknown()) })
 export type Answer = z.infer<typeof answerSchema>
 /** 'none': no such server asks for work now. 'late': it gave no answer in time. 'gone': whoever asked left. */
 export type NoAnswer = 'none' | 'late' | 'gone'
 
 /** So long a request for work waits for some: under what any proxy on the way allows a silence. */
 export const WORK_WAIT_MS = 25_000
-/** Work is told again after so long, then twice as long, and so on. */
-const AGAIN_MS = 400
+/** Work that no request waited for is told again after so long, then twice as long, and so on; and what one took and has not answered after [LOST_MS]. */
+const AGAIN_MS = 400, LOST_MS = 3_000
+/** So long it is known which request took it. */
+const TAKEN_MS = 60_000
 /** No request for work waited anywhere for so long: that server is not there. */
 const NONE_MS = 3_000
 /** Who is there asks at least every [WORK_WAIT_MS]. */
@@ -49,23 +52,10 @@ const FORGET_MS = 10_000
 /** The account as the servers know it: always the same, and nobody can tell from it whose it is. */
 export const personOf = (userId: string): string => createHash('sha256').update(`chief-decide ${userId}`).digest('hex').slice(0, 32)
 
-let known: { text: string; keys: Map<string, KeyObject> } | undefined
-/** The servers of the list, each with its key. */
-function servers(): Map<string, KeyObject> {
-  const text = env.CHIEF_DECIDE_SERVERS
-  if (known?.text !== text) {
-    known = { text, keys: new Map(text.split(',').filter(Boolean).map((one) => {
-      const at = one.indexOf('=')
-      return [one.slice(0, at), createPublicKey({ key: Buffer.from(one.slice(at + 1), 'base64'), format: 'der', type: 'spki' })]
-    })) }
-  }
-  return known.keys
-}
-
 const heardKey = (server: string): string => `chief-decide:heard:${server}`
 /** When each was last heard of, and for how many more people it has room: none of those that are gone. */
 async function heardOf(): Promise<Map<string, { at: number; room: number }>> {
-  const names = [...servers().keys()]
+  const names = [...env.CHIEF_DECIDE_SERVERS.keys()]
   if (!names.length) return new Map()
   const said = await pub.mget(names.map(heardKey))
   return new Map(names.flatMap((name, place) => {
@@ -90,34 +80,45 @@ export async function roomiest(now = Date.now()): Promise<string | undefined> {
 }
 
 /** What [server] answers to [asked]. */
-export async function askDecide(server: string, asked: Omit<Work, 'id'>, waitMs: number, signal?: AbortSignal): Promise<Answer | NoAnswer> {
+export async function askDecide(server: string, asked: Omit<Work, 'id' | 'nth'>, waitMs: number, signal?: AbortSignal): Promise<Answer | NoAnswer> {
   const id = randomUUID()
   let over!: (how: Answer | NoAnswer) => void
   const answer = new Promise<Answer | NoAnswer>((resolve) => { over = resolve })
-  let isTaken = false, again: NodeJS.Timeout | undefined
+  let isTaken = false, isOver = false, again: NodeJS.Timeout | undefined
   const left = (): void => over('gone')
   const letGo = await subscribeDecideAnswer(id, (said) => { over(answerSchema.safeParse(said).data ?? 'late') })
   const late = setTimeout(() => over('late'), waitMs), none = setTimeout(() => { if (!isTaken) over('none') }, NONE_MS)
   signal?.addEventListener('abort', left, { once: true })
-  const tell = async (afterMs: number): Promise<void> => {
-    if (await publishDecideWork(server, { id, ...asked }) > 0) isTaken = true
-    again = setTimeout(() => { void tell(2 * afterMs) }, afterMs)
+  const tell = async (nth: number, afterMs: number): Promise<void> => {
+    const isThere = await publishDecideWork(server, { ...asked, id, nth }) > 0
+    // It may have ended while it was told: what is set from here on nobody would clear, and their words were told for ever.
+    if (isOver) return
+    isTaken ||= isThere
+    again = setTimeout(() => { void tell(nth + 1, 2 * afterMs) }, isThere ? Math.max(afterMs, LOST_MS) : afterMs)
   }
   try {
     if (signal?.aborted) return 'gone'
-    void tell(AGAIN_MS)
+    void tell(0, AGAIN_MS)
     return await answer
   } finally {
+    isOver = true
     for (const timer of [late, none, again]) clearTimeout(timer)
     signal?.removeEventListener('abort', left)
     letGo()
   }
 }
 
-/** An account is gone, and so is what [server] learned of it. One that is not there now forgets by itself whom it does not hear of for sixty days. */
-export async function forgetDecide(userId: string, server: string): Promise<void> {
-  const answer = await askDecide(server, { person: personOf(userId), what: 'forget' }, FORGET_MS).catch((): NoAnswer => 'none')
-  if (typeof answer === 'string' || answer.status !== 200) logger.error('chief decide: what was learned of a deleted account is there for up to sixty days', undefined, { server })
+/** What was learned of them goes, from every server that was heard of within a day: they may have been on another one before. Whether it is gone: one that
+ *  is away now is asked again by whoever asked, or forgets by itself whom it does not hear of for sixty days. */
+export async function forgetDecide(userId: string): Promise<boolean> {
+  const servers = await heardOf().then((all) => [...all.keys()], () => undefined)
+  if (!servers) logger.error('chief decide: nobody was asked to forget somebody, as Redis did not say who is there')
+  const all = await Promise.all((servers ?? []).map(async (server) => {
+    const answer = await askDecide(server, { person: personOf(userId), what: 'forget' }, FORGET_MS).catch((): NoAnswer => 'none'), isGone = typeof answer !== 'string' && answer.status === 200
+    if (!isGone) logger.error('chief decide: a server did not forget somebody', undefined, { server })
+    return isGone
+  }))
+  return !!servers && all.every(Boolean)
 }
 
 /** What is asked of [server] next, as soon as there is something, or nothing after [waitMs]. It has [room] for so many more people. */
@@ -125,11 +126,15 @@ export async function nextWork(server: string, room: number, signal: AbortSignal
   const some: Work[] = []
   let over!: () => void
   const came = new Promise<void>((resolve) => { over = resolve })
-  const letGo = await subscribeDecideWork(server, (one) => {
-    const work = workSchema.safeParse(one).data
-    if (work) some.push(work)
-    if (work) over()
-  })
+  /** One of the requests that wait has it, on whichever pod: with all of them at it, what came next found none that waited. */
+  const take = async (told: unknown): Promise<void> => {
+    const work = workSchema.safeParse(told).data
+    if (!work || await pub.set(`chief-decide:taken:${work.id}:${work.nth}`, '1', 'PX', TAKEN_MS, 'NX').catch(() => null) !== 'OK') return
+    some.push(work)
+    over()
+  }
+  const taking: Array<Promise<void>> = []
+  const letGo = await subscribeDecideWork(server, (told) => { taking.push(take(told)) })
   const late = setTimeout(over, waitMs)
   signal.addEventListener('abort', over, { once: true })
   try {
@@ -137,12 +142,14 @@ export async function nextWork(server: string, room: number, signal: AbortSignal
     await pub.set(heardKey(server), `${Date.now()} ${room}`, 'PX', GONE_MS)
     if (signal.aborted) over()
     await came
-    return some
   } finally {
     clearTimeout(late)
     signal.removeEventListener('abort', over)
     letGo()
   }
+  // What it took in its last moment is its own, and no other has it.
+  await Promise.all(taking)
+  return some
 }
 
 export const answered = (id: string, answer: Answer): Promise<number> => publishDecideAnswer(id, answer)
@@ -154,7 +161,7 @@ const GOOD_MS = 60_000
 
 /** The server that signed [signed], over [path], now and for the first time. */
 export async function signedBy(signed: unknown, path: string, now = Date.now()): Promise<string | undefined> {
-  const [, server, at, once, signature] = (typeof signed === 'string' && SIGNED.exec(signed)) || [], key = server && servers().get(server)
+  const [, server, at, once, signature] = (typeof signed === 'string' && SIGNED.exec(signed)) || [], key = server && env.CHIEF_DECIDE_SERVERS.get(server)
   if (!key || !signature || Math.abs(now - Number(at)) > GOOD_MS) return undefined
   if (!verify('sha256', Buffer.from(`chief-decide ${server} ${at} ${once} ${path}`), key, Buffer.from(signature, 'base64'))) return undefined
   return await pub.set(`chief-decide:once:${once}`, '1', 'PX', 2 * GOOD_MS + 1_000, 'NX') === 'OK' ? server : undefined

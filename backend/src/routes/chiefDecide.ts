@@ -4,6 +4,7 @@
  *   GET  /api/chief/decide/state      a sign-in → where their model stands
  *   PUT  /api/chief/decide/calls      a sign-in, what they decided → it learns from that
  *   POST /api/chief/decide/pick       a sign-in, a question → how likely each option is to be their answer
+ *   DELETE /api/chief/decide/forget   a sign-in → nothing is known of them any more
  *
  *   POST /api/chief/decide/work       a GPU server, for what is asked of it next
  *   POST /api/chief/decide/work/:id   a GPU server, with an answer
@@ -13,7 +14,7 @@
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { answered, answerSchema, askDecide, nextWork, personOf, roomiest, serverOf, settle, signedBy, type Answer } from '../lib/decideServer.js'
+import { answered, answerSchema, askDecide, forgetDecide, nextWork, personOf, roomiest, serverOf, settle, signedBy, type Answer } from '../lib/decideServer.js'
 import { GZIP_JSON_TYPE } from '../lib/gzipJson.js'
 import { metrics } from '../lib/metrics.js'
 import { createRateLimiter } from '../lib/rateLimit.js'
@@ -22,15 +23,19 @@ import { logger } from '../utils/logger.js'
 import { sendError, sendSuccess } from '../utils/response.js'
 
 const HOUR_MS = 60 * 60_000
-type Asked = 'state' | 'calls' | 'pick'
+type Asked = 'state' | 'calls' | 'pick' | 'forget'
+const NOTHING: Answer = { status: 200, said: { ready: false, learning: false } }
 /**
- * How each is asked, how long it is waited for, how often one account may, and what it hears that no server knows: only its calls find it one. Chief gives
- * up a pick after 5 s; one person's 2,439 calls are 0.9 MB packed, and they are sent once a night. A question has all its options in a few thousand letters.
+ * How each is asked, how long it is waited for, how often one account may, how many of one account ([mine]) and of all on this pod ([all]) may be on their way
+ * at once, and what it hears that no server knows: only its calls find it one. Chief gives up a pick after 5 s; one person's 2,439 calls are 0.9 MB packed,
+ * and they are sent once a night. A question has all its options in a few thousand letters. What is on its way is held here, and goes over Redis, so four
+ * people's calls at once are enough: whoever comes then tries again after ten minutes.
  */
-const ASKS: Record<Asked, { method: 'GET' | 'PUT' | 'POST'; most: number; waitMs: number; perHour: number; unknown?: Answer }> = {
-  state: { method: 'GET', most: 0, waitMs: 10_000, perHour: 600, unknown: { status: 200, said: { ready: false, learning: false } } },
-  calls: { method: 'PUT', most: 3 * 1024 * 1024, waitMs: 30_000, perHour: 12 },
-  pick: { method: 'POST', most: 256 * 1024, waitMs: 8_000, perHour: 1_200, unknown: { status: 409, said: { error: 'no model is used for them' } } },
+const ASKS: Record<Asked, { method: 'GET' | 'PUT' | 'POST' | 'DELETE'; most: number; waitMs: number; perHour: number; mine: number; all: number; unknown?: Answer }> = {
+  state: { method: 'GET', most: 0, waitMs: 10_000, perHour: 600, mine: 4, all: 1_000, unknown: NOTHING },
+  calls: { method: 'PUT', most: 3 * 1024 * 1024, waitMs: 30_000, perHour: 12, mine: 1, all: 4 },
+  pick: { method: 'POST', most: 256 * 1024, waitMs: 8_000, perHour: 1_200, mine: 8, all: 100, unknown: { status: 409, said: { error: 'no model is used for them' } } },
+  forget: { method: 'DELETE', most: 0, waitMs: 10_000, perHour: 12, mine: 1, all: 100, unknown: NOTHING },
 }
 const ANSWER_MAX_BYTES = 64 * 1024
 const workBody = z.object({ room: z.number().int().min(0).max(1_000_000) })
@@ -43,21 +48,46 @@ function whileThere(reply: FastifyReply): AbortSignal {
   return left.signal
 }
 
+/** How many are on their way now, by [key]. */
+const onTheWay = new Map<string, number>()
+const enters = (key: string, most: number): boolean => {
+  const now = onTheWay.get(key) ?? 0
+  if (now < most) onTheWay.set(key, now + 1)
+  return now < most
+}
+const leaves = (key: string): void => {
+  const now = onTheWay.get(key)! - 1
+  if (now) onTheWay.set(key, now)
+  else onTheWay.delete(key)
+}
+
 export async function chiefDecideRoutes(app: FastifyInstance): Promise<void> {
   // As it came: this server passes it on and does not look into it.
   app.addContentTypeParser(GZIP_JSON_TYPE, { parseAs: 'buffer' }, (_req, body, done) => { done(null, body) })
 
-  for (const [what, { method, most, waitMs, perHour, unknown }] of Object.entries(ASKS) as Array<[Asked, typeof ASKS[Asked]]>) {
+  for (const [what, { method, most, waitMs, perHour, mine, all, unknown }] of Object.entries(ASKS) as Array<[Asked, typeof ASKS[Asked]]>) {
     const asksAnHour = createRateLimiter(`chief-decide-${what}`, HOUR_MS, perHour)
     app.route({
       method, url: `/api/chief/decide/${what}`, ...(most && { bodyLimit: most }),
+      /** Before its body is read: what is too much costs no more than its first line. */
+      async onRequest(req, reply) {
+        const userId = req.user!.sub, theirs = `${what} ${userId}`
+        if (!await asksAnHour.allows(userId) || !enters(theirs, mine)) return sendError(reply, 'Too many requests. Try again later.', 'RATE_LIMITED', 429)
+        const isIn = enters(what, all), over = (): void => { leaves(theirs); if (isIn) leaves(what) }, left = whileThere(reply)
+        if (left.aborted) over()
+        else left.addEventListener('abort', over, { once: true })
+        if (!isIn) {
+          logger.error('chief decide: too many at once on this pod', undefined, { what })
+          return sendError(reply, 'Too many people at once. Try again later.', 'DECIDE_UNAVAILABLE', 503)
+        }
+      },
       async handler(req, reply) {
         const userId = req.user!.sub, began = performance.now(), body = req.body as unknown
         if (most && !Buffer.isBuffer(body)) return sendError(reply, 'This takes a packed body', 'PACKED_BODY_REQUIRED', 400)
-        if (!await asksAnHour.allows(userId)) return sendError(reply, 'Too many requests. Try again later.', 'RATE_LIMITED', 429)
-        const theirs = await serverOf(userId), server = theirs ?? (unknown ? undefined : await roomiest())
-        const answer = server ? await askDecide(server, { person: personOf(userId), what, ...(most && { body: (body as Buffer).toString('base64') }) }, waitMs, whileThere(reply)) : unknown ?? 'none'
-        const ms = Math.round(performance.now() - began), outcome = typeof answer === 'string' ? answer : !server ? 'unknown' : answer.status < 300 ? 'ok' : 'refused'
+        const theirs = what === 'forget' ? undefined : await serverOf(userId), server = theirs ?? (unknown ? undefined : await roomiest())
+        const answer = what === 'forget' && !await forgetDecide(userId) ? 'none'
+          : server ? await askDecide(server, { person: personOf(userId), what, ...(most && { body: (body as Buffer).toString('base64') }) }, waitMs, whileThere(reply)) : unknown ?? 'none'
+        const ms = Math.round(performance.now() - began), outcome = typeof answer === 'string' ? answer : !server && what !== 'forget' ? 'unknown' : answer.status < 300 ? 'ok' : 'refused'
         if (!theirs && server && outcome === 'ok') await settle(userId, server)
         metrics.decide(what, outcome, ms)
         if (typeof answer === 'string') {

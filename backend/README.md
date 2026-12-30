@@ -207,15 +207,16 @@ A person's model is on one of them, the one with the most room as their first de
 (`User.decideServer`).
 
 - **One more server:** run `setup.sh` and then `service.sh <name>` on it (the Harness Pro's `training/`), put the line that prints
-  behind the others and release. New people go there.
+  behind the others and release. New people go there. A list with an entry that cannot be read keeps the new pods from starting.
 - **One fewer:** take it out of the list. Its people are asked for their decisions again within a day, and learned on another.
 - **No room, or none there:** `chief_decide_room` tells for how many more people each has room. With none left, somebody new is
   answered with 503 and an error is logged; everybody else goes on.
 
 What goes through is somebody's own words, packed by their Chief. It is not unpacked, stored, logged or measured here: Redis passes
-it on and holds none of it. The GPU server keeps what it learned, under an id that says nothing of the person, and deletes the
-decisions once it has learned from them. Deleting an account deletes what was learned of it, and a server forgets by itself whom it
-has not heard of for sixty days.
+it on and holds none of it, and nothing of it is told again once whoever sent it is answered or gone. Four people's decisions at once
+are on their way through one pod, and no more. The GPU server keeps what it learned, under an id that says nothing of the person, and
+deletes the decisions once it has learned from them. Deleting an account, or their Chief as it is told to forget, deletes what was
+learned of it on every server that was there within a day. A server forgets by itself whom it has not heard of for sixty days.
 
 ### Product usage with an account-wide privacy control
 

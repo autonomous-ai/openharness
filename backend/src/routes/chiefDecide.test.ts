@@ -5,7 +5,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { generateKeyPairSync, randomUUID, sign, type KeyObject } from 'node:crypto'
-import type { AddressInfo } from 'node:net'
+import { connect, type AddressInfo } from 'node:net'
 import { gunzipSync, gzipSync } from 'node:zlib'
 
 const fakes = vi.hoisted(() => {
@@ -51,7 +51,8 @@ vi.mock('../lib/prisma.js', () => ({ prisma: { user: {
 } } }))
 
 import { env } from '../config/env.js'
-import { forgetDecide, nextWork, personOf, roomiest, type Work } from '../lib/decideServer.js'
+import { decideServers } from '../lib/decideKeys.js'
+import { askDecide, forgetDecide, nextWork, personOf, roomiest, type Work } from '../lib/decideServer.js'
 import { registerJsonBodyParser } from '../lib/jsonBodyParser.js'
 import { metrics } from '../lib/metrics.js'
 import { useSharedRateCounter } from '../lib/rateLimit.js'
@@ -64,7 +65,8 @@ const WORDS = 'WORDSZQ7', SAID = 'SAIDZQ7'
 const real = env.CHIEF_DECIDE_SERVERS
 const pair = () => generateKeyPairSync('ec', { namedCurve: 'P-256' })
 const keys: Record<string, ReturnType<typeof pair>> = { 'gpu-1': pair(), 'gpu-2': pair() }
-const listed = (...names: string[]): string => names.map((name) => `${name}=${keys[name]!.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')}`).join(',')
+const entry = (name: string, { publicKey }: { publicKey: KeyObject }): string => `${name}=${publicKey.export({ format: 'der', type: 'spki' }).toString('base64')}`
+const listed = (...names: string[]): ReadonlyMap<string, KeyObject> => decideServers(names.map((name) => entry(name, keys[name]!)).join(','))!
 const packed = (what: object): Buffer => gzipSync(JSON.stringify(what))
 
 let pods: Array<{ app: FastifyInstance; url: string }>
@@ -77,7 +79,7 @@ async function pod(): Promise<{ app: FastifyInstance; url: string }> {
   app.setErrorHandler(errorHandler)
   registerJsonBodyParser(app)
   registerAuthMiddleware(app, async (token) => {
-    if (!/^kim$|^noa$/.test(token)) throw new SsoAuthError('no', 'INVALID_TOKEN')
+    if (!/^(kim|noa|lee|max|ann)$/.test(token)) throw new SsoAuthError('no', 'INVALID_TOKEN')
     return { sub: `account-${token}`, email: `${token}@example.com`, role: 'user', autonomousEnv: 'prod' }
   })
   await app.register(chiefDecideRoutes)
@@ -106,6 +108,15 @@ const says = async (id: string, status: number, said: object, on = 0, as = 'gpu-
 }
 const asks = (what: string, { who = 'kim', on = 0, method = 'GET', body, signal }: { who?: string; on?: number; method?: string; body?: Buffer | string; signal?: AbortSignal } = {}): Promise<Response> =>
   fetch(`${pods[on]!.url}/api/chief/decide/${what}`, { method, signal, headers: { authorization: `Bearer ${who}`, ...(body && { 'content-type': 'application/gzip' }) }, ...(body && { body: new Uint8Array(Buffer.from(body as Buffer)) }) })
+/** The status of a request that says how long its body is and has sent none of it yet. */
+const begins = (what: string, method: string, size: number, who = 'kim'): Promise<number> => new Promise((done, fail) => {
+  const to = connect(Number(new URL(pods[0]!.url).port), '127.0.0.1', () => {
+    to.write(`${method} /api/chief/decide/${what} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer ${who}\r\ncontent-type: application/gzip\r\ncontent-length: ${size}\r\n\r\n`)
+  })
+  to.once('data', (head) => { done(Number(/^HTTP\/1\.1 (\d+)/.exec(head.toString())?.[1])); to.destroy() })
+  to.once('error', fail)
+  to.setTimeout(3_000, () => { fail(new Error('no answer before its body came')); to.destroy() })
+})
 const waits = async (what: () => boolean): Promise<void> => { await vi.waitFor(() => { expect(what()).toBe(true) }, { timeout: 2_000, interval: 5 }) }
 
 beforeAll(async () => { pods = [await pod(), await pod()] })
@@ -151,7 +162,7 @@ describe('what a person\'s Chief asks', () => {
       const work = takes(), asked = asks('state?person=account-noa', { who })
       const [one] = await work
       people.push(one!.person)
-      expect(one).toEqual({ id: one!.id, what: 'state', person: one!.person })
+      expect(one).toEqual({ id: one!.id, nth: one!.nth, what: 'state', person: one!.person })
       await says(one!.id, 200, { ready: false })
       await asked
     }
@@ -180,6 +191,34 @@ describe('what a person\'s Chief asks', () => {
     expect(one!.id).toBe(lost[0]!.id)
     await says(one!.id, 200, { ready: true })
     expect((await asked).status).toBe(200)
+  })
+
+  it('is given to one of the requests that wait, over all pods, and the others wait on for what comes next', async () => {
+    const all = await Promise.all([isThere('gpu-1'), isThere('gpu-1', 9, 1), isThere('gpu-1')]), given: Work[] = []
+    let requests = 0
+    for (const { work } of all) void work.then((some) => { requests++; given.push(...some) }, () => {})
+    const asked = [asks('state'), asks('state', { who: 'noa' })]
+    await waits(() => given.length === 2)
+    expect([new Set(given.map((one) => one.id)).size, requests]).toEqual([2, 2])
+    for (const one of given) await says(one.id, 200, { ready: true })
+    expect((await Promise.all(asked)).map((answer) => answer.status)).toEqual([200, 200])
+  })
+
+  it('is told no more once it is over, however slow Redis is with the last time', async () => {
+    const left = new AbortController()
+    let told = 0, goesOn = (): void => {}
+    const slow = vi.spyOn(fakes, 'publishDecideWork').mockImplementation(async () => { told++; await new Promise<void>((done) => { goesOn = done }); return 0 })
+    const asked = askDecide('gpu-1', { person: personOf('account-kim'), what: 'calls', body: WORDS }, 30_000, left.signal)
+    await waits(() => told === 1)
+    left.abort()
+    expect(await asked).toBe('gone')
+    vi.useFakeTimers()
+    try {
+      goesOn()
+      await vi.advanceTimersByTimeAsync(60_000)
+    } finally { vi.useRealTimers() }
+    expect(told).toBe(1)
+    slow.mockRestore()
   })
 
   it('has the status that the server gave it, and a refusal is logged without a word of it', async () => {
@@ -211,9 +250,36 @@ describe('what a person\'s Chief asks', () => {
   it('has to be packed, and has a size', async () => {
     const plain = await fetch(`${pods[0]!.url}/api/chief/decide/pick`, { method: 'POST', headers: { authorization: 'Bearer kim', 'content-type': 'application/json' }, body: '{}' })
     expect(plain.status).toBe(400)
-    expect((await asks('pick', { method: 'POST', body: Buffer.alloc(256 * 1024 + 1) })).status).toBe(413)
-    expect((await asks('calls', { method: 'PUT', body: Buffer.alloc(3 * 1024 * 1024 + 1) })).status).toBe(413)
+    // Refused by the size that it says it has, before a byte of it comes.
+    for (const [what, method, most] of [['pick', 'POST', 256 * 1024], ['calls', 'PUT', 3 * 1024 * 1024]] as const) expect(await begins(what, method, most + 1)).toBe(413)
     expect(fakes.told).toEqual([])
+  })
+
+  it('is one at a time where it is their calls, and what is too much is refused before it is read', async () => {
+    const work = takes(), first = asks('calls', { method: 'PUT', body: packed({ calls: WORDS }) }), [one] = await work
+    expect(await begins('calls', 'PUT', 3 * 1024 * 1024)).toBe(429)
+    await says(one!.id, 202, { learning: true })
+    expect((await first).status).toBe(202)
+    // Its place is free again, also where one was refused or left.
+    const again = takes(), next = asks('calls', { method: 'PUT', body: packed({}) })
+    await says((await again)[0]!.id, 202, { learning: true })
+    expect((await next).status).toBe(202)
+  })
+
+  it('has no place where so many people\'s calls are on their way already, which is logged', async () => {
+    const people = ['kim', 'noa', 'lee', 'max']
+    for (const who of people) lives(who, 'gpu-1')
+    const left = new AbortController(), four = people.map((who) => asks('calls', { who, method: 'PUT', body: packed({ calls: WORDS }), signal: left.signal }).catch(() => 'left'))
+    await waits(() => new Set(fakes.told).size > 0 && fakes.listens.size === 4)
+    lives('ann', 'gpu-1')
+    expect((await asks('calls', { who: 'ann', method: 'PUT', body: packed({ calls: WORDS }) })).status).toBe(503)
+    expect(written.join('\n')).toMatch(/too many at once/)
+    left.abort()
+    await Promise.all(four)
+    await waits(() => fakes.listens.size === 0)
+    const work = takes(), asked = asks('calls', { who: 'ann', method: 'PUT', body: packed({}) })
+    await says((await work)[0]!.id, 202, { learning: true })
+    expect((await asked).status).toBe(202)
   })
 
   it('may be asked so often and no more, by each account', async () => {
@@ -285,14 +351,27 @@ describe('a person\'s model', () => {
     await expect(full.work).rejects.toThrow()
   })
 
-  it('goes with their account, and where its server is not there that is logged', async () => {
-    const { work } = await isThere('gpu-1'), forgotten = forgetDecide('account-kim', 'gpu-1'), [one] = await work
-    expect(one).toEqual({ id: one!.id, what: 'forget', person: personOf('account-kim') })
-    await says(one!.id, 200, {})
-    await forgotten
+  it('is gone from every server once their Chief says so, or their account is deleted; and where one did not say that it is, that is known', async () => {
+    const both = async (): Promise<void> => {
+      await Promise.all((['gpu-1', 'gpu-2'] as const).map(async (as) => {
+        const { work } = await isThere(as), [one] = await work
+        expect(one).toEqual({ id: one!.id, nth: one!.nth, what: 'forget', person: personOf('account-kim') })
+        await says(one!.id, 200, { ready: false, learning: false }, 0, as)
+      }))
+    }
+    const forgets = both(), answer = await asks('forget', { method: 'DELETE' })
+    await forgets
+    expect([answer.status, await answer.json()]).toEqual([200, { ready: false, learning: false }])
+    expect(await metrics.registry.metrics()).toMatch(/chief_decide_seconds_count\{what="forget",outcome="ok"\}/)
+    const again = both()
+    expect(await forgetDecide('account-kim')).toBe(true)
+    await again
     expect(written).toEqual([])
-    await forgetDecide('account-kim', 'gpu-2')
-    expect(written.join('\n')).toMatch(/up to sixty days/)
+    // One is away: their Chief asks again.
+    const { work } = await isThere('gpu-1'), asked = asks('forget', { method: 'DELETE' }), [one] = await work
+    await says(one!.id, 200, { ready: false, learning: false })
+    expect((await asked).status).toBe(503)
+    expect(written.join('\n')).toMatch(/did not forget somebody.*gpu-2/)
   })
 })
 
@@ -317,13 +396,20 @@ describe('a server', () => {
     expect(await comes(once)).toBe(401)
   })
 
-  it('is let in only where the list has it, with a key that can be read', async () => {
-    for (const list of ['', listed('gpu-2')]) {
+  it('is let in only where the list has it', async () => {
+    for (const list of [listed(), listed('gpu-2')]) {
       env.CHIEF_DECIDE_SERVERS = list
       expect(await comes(signed(WORK))).toBe(401)
     }
-    env.CHIEF_DECIDE_SERVERS = 'gpu-1=bm8ga2V5'
-    expect(await comes(signed(WORK))).toBe(503)
+  })
+
+  it('has a key that can be read, and a list with another one is known before anybody asks anything', () => {
+    const good = entry('gpu-1', keys['gpu-1']!), rsa = generateKeyPairSync('rsa', { modulusLength: 2048 }), other = generateKeyPairSync('ec', { namedCurve: 'secp256k1' })
+    for (const wrong of ['gpu-1', 'gpu-1=bm8ga2V5', good.slice(0, -8), `${good},${good}`, `${good} ,`, entry('GPU', keys['gpu-1']!), entry('gpu-1', rsa), entry('gpu-1', other), `${good},gpu-2=x`]) {
+      expect(decideServers(wrong), wrong.slice(0, 20)).toBeUndefined()
+    }
+    expect([...decideServers(`${good},${entry('gpu-2', keys['gpu-2']!)}`)!.keys()]).toEqual(['gpu-1', 'gpu-2'])
+    expect(decideServers('')!.size).toBe(0)
   })
 
   it('says for how many more people it has room, which is measured, and one that was not heard of for a minute gets nobody new', async () => {
@@ -345,13 +431,11 @@ describe('a server', () => {
 
   it('answers with a status and an object, and with nothing else', async () => {
     const path = `${WORK}/${randomUUID()}`
-    for (const body of ['{"status":99,"said":{}}', '{"status":200,"said":"words"}', '{"said":{}}', '[]']) {
+    // A 401 would have their computer renew its sign-in each time.
+    for (const body of ['{"status":401,"said":{}}', '{"status":500,"said":{}}', '{"status":99,"said":{}}', '{"status":200,"said":"words"}', '{"said":{}}', '[]']) {
       expect((await fetch(`${pods[0]!.url}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...signed(path) }, body })).status).toBe(400)
     }
   })
 
-  it('is one, where nothing else is said', () => {
-    const [, name, key] = /^([^=]+)=([^,]+)$/.exec(real)!
-    expect([name, Buffer.from(key!, 'base64').length]).toEqual(['gpu-1', 91])
-  })
+  it('is one, where nothing else is said', () => { expect([...real.keys()]).toEqual(['gpu-1']) })
 })
