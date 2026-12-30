@@ -372,6 +372,48 @@ it('an answer, or an order, before a wish for quiet still goes, and nothing come
   expect(devices.sends).toMatchObject([{ agentId: d!.agent }])
   expect(devices.clips.at(-1)).toMatchObject({ ends: true, quiet: expect.any(String) })
 })
+// "Quiet for an hour." was all they heard, whatever they had asked in the same breath (2026-12-31).
+describe('what they ask beside a wish for quiet is answered', () => {
+  const EIGHT = '<say>[calm] Eight came in. Shall I ask for the names?</say>'
+  it.each(['How many boats came in? Whisper.', 'whisper, how many boats came in?', 'How many boats came in? quiet', 'Mấy chuyến vào rồi? Im lặng.'])('"%s": one bare word is no wish, and the talk goes on', async (words) => {
+    mind = () => (words.startsWith('M') ? '<say>[calm] Có tám chuyến rồi.</say>' : EIGHT)
+    talk.line({ touch: 'talk' })
+    expect(await say(words)).toMatch(/^(?:Eight came in\.|Có tám chuyến rồi\.)/)
+    expect(devices.clips.at(-1)).not.toHaveProperty('ends')
+    expect(devices.clips.at(-1)).not.toHaveProperty('quiet')
+    expect(asked.at(-1)).toContain(words)
+  })
+  it.each(['How many boats came in? Be quiet for an hour.', 'Please stay quiet for the next hour, I have a client here. How many boats came in?'])('"%s": it is answered, and then it is quiet', async (words) => {
+    mind = () => EIGHT
+    talk.line({ touch: 'talk' })
+    expect(await say(words)).toBe('Eight came in. Quiet for an hour.')
+    expect(devices.clips.at(-1)).toMatchObject({ ends: true, quiet: expect.any(String) })
+    expect(asked.at(-1)).not.toMatch(/They said: "[^"]*quiet/)
+    talk.line({ pro: true, quiet: true }); talk.line({ over: 'end' })
+    const clips = devices.clips.length
+    waits('Button edges'); talk.changed(); await pass(50 * 60_000)
+    expect(devices.clips).toHaveLength(clips)
+  })
+  it('nothing private is said for that', async () => {
+    mind = () => '<say>[calm] The payment firm charged you twice in December.</say>'
+    talk.line({ touch: 'talk' })
+    expect(await say('What did the payment firm say? I have a client here.')).toBe("I'll keep that private while I'm quiet. Quiet for an hour.")
+    expect(devices.clips.at(-1)).toMatchObject({ ends: true, quiet: expect.any(String) })
+  })
+  it('where the model has no answer it is quiet all the same', async () => {
+    mind = () => Promise.reject(new SessionFailed('timeout', true))
+    talk.line({ touch: 'talk' })
+    void say('How many boats came in? Be quiet for an hour.'); await pass(60_000)
+    expect(last()).toMatch(/Quiet for an hour\.$/)
+    expect(devices.clips.at(-1)).toMatchObject({ ends: true, quiet: expect.any(String) })
+  })
+  it('where it takes long they hear that, and then both', async () => {
+    mind = async () => { await new Promise((done) => { setTimeout(done, 6_000) }); return EIGHT }
+    talk.line({ touch: 'talk' })
+    void say('How many boats came in? Be quiet for an hour.'); await pass(20_000)
+    expect(last()).toMatch(/Eight came in\. Quiet for an hour\.$/)
+  })
+})
 describe('with somebody there, nothing but what became of their word and the quiet is said', () => {
   const PRIVATE = '<say>[calm] The payment firm charged you twice in December. Shall I have Mail check the whole year?</say>'
   const ends = (said: string): void => {
@@ -450,12 +492,12 @@ describe('with somebody there, nothing but what became of their word and the qui
     expect(said).toMatch(/(?:Quiet for an hour|Im lặng trong một tiếng)\.$/)
     if (devices.sends.length === from && !devices.dropped.length) expect(said).toMatch(/isn't done yet|chưa làm/)
   })
-  it('a question of money that they tap is on the screen, whatever its name', async () => {
+  it('a question of money that they tap is offered, whatever its name', async () => {
     const d = waits('Salary of Anna', { question: 'Raise it to 4,500?', options: ['Yes', 'No'], spoken: 'Raise the salary of Anna to 4,500?', topic: 'Salary of Anna', isPrivate: true })
     talk.line({ pro: true, quiet: true }); await pass(50)
     talk.line({ touch: 'next', decision: d.id }); await pass(50)
     expect(devices.felt.join(' ')).not.toMatch(/4,500|salary/i)
-    expect(devices.felt.at(-1)).toContain('on screen')
+    expect(devices.felt.at(-1)).toMatch(/Want to hear it\?|Nghe luôn nhé\?/)
   })
   it.each(['I have a client here.', "I'm with the client."])('"%s" chooses no way that is called so', async (words) => {
     const d = waits('First', { question: 'Which page goes first, for the client or the team?', options: ['The client page', 'The team page'], spoken: 'Which page goes first, for the client or the team?', yes: undefined, no: undefined })
@@ -466,11 +508,11 @@ describe('with somebody there, nothing but what became of their word and the qui
   it.each([
     ['Anna', 'Raise it to 4,500?', 'The salary of Anna is due. Raise it to 4,500?'], ['Miller', 'Send them 900 today?', 'The invoice of Miller is open. Send them 900 today?'],
     ['Letter', 'Send them the 4,500?', 'The letter is ready. Send them the 4,500?'], ['Phone prices', 'Put them at forty nine from today?', 'Put them at forty nine from today?'],
-  ])('a sum in "%s" that they tap is on the screen alone', async (topic, question, spoken) => {
+  ])('a sum in "%s" that they tap is only offered', async (topic, question, spoken) => {
     const d = waits(topic, { question, options: ['Yes', 'No'], spoken, topic, isPrivate: true })
     talk.line({ pro: true, quiet: true }); await pass(50)
     talk.line({ touch: 'next', decision: d.id }); await pass(50)
-    expect(devices.felt.at(-1)).toContain('on screen')
+    expect(devices.felt.at(-1)).toMatch(/Want to hear it\?|Nghe luôn nhé\?/)
     expect(devices.felt.join(' ')).not.toMatch(/4,500|900|forty nine/)
   })
   it.each(["Never mind, that's fine. I have a client here.", 'Never mind, thanks. I have a client here.', 'Đừng gửi nữa, cảm ơn. Có khách rồi.'])('"%s" leaves nothing undone', async (words) => {
@@ -853,7 +895,7 @@ describe.each([['Please stay quiet for the next hour. I have a client here.', 'e
     expect(await say(tongue === 'vi' ? 'Tất cả.' : 'All of them.')).toMatch(/\?$/)
     expect(await say(tongue === 'vi' ? 'Có.' : 'Yes.')).toMatch(/\?$/)
   })
-  it('a tap with no word brings nothing, and to one thing they ask that alone is answered, what is private on the screen', async () => {
+  it('a tap with no word brings nothing, and to one thing they ask that alone is answered, what is private is offered', async () => {
     waits('Page order'); reader.write(agents[3]!, 'agent', 'The payment firm charged you twice in December: 480 dollars.')
     const clips = await begins()
     talk.line({ touch: 'talk' }); talk.line({ touch: 'talk' }); await pass(20_000)

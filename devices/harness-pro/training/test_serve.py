@@ -207,6 +207,8 @@ class Asked(Serving):
         self.person(KIM)
         self.may_end.clear()
         self.teach(KIM)
+        # Else what comes next takes its place before it has begun.
+        self.until(lambda: self.nights)
         self.assertEqual((self.state(KIM)["learning"], self.pick(KIM)[0]), (True, 200))
         self.teach(KIM, calls(5))
         self.assertTrue(self.state(KIM)["learning"])

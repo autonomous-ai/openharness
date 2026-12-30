@@ -17,7 +17,9 @@ begins with Advice; who has come to trust it goes to Auto.
 | **Ask** | every decision | the question alone | as the question says |
 
 - One mode for the person, on every computer and Pro of theirs, from the moment it is changed. By voice as well: "go to auto", "just ask me", "give me
-  your advice", "which mode are you in?", in both languages, by code.
+  your advice", "which mode are you in?", in both languages, by code. Where others are about, anybody can say that: it is changed once the judge of whose
+  words they are says that they were to Chief. With no verdict nothing changes and Chief asks, "Switch to Auto?", and a yes counts as every yes does:
+  by itself at home, with the name among others ("Yes, Chief."). A tap on the Pro changes it at once, and to tell which mode it is nobody is asked.
 - **Advice** is one short sentence behind the question, never before it, and its reason only where there is one of a few words. Where the pick is not
   there yet, the question goes without. "Why?" has the reason, as today.
 - Where the advice is the question's "no", it is said as what is done ("I'd keep it."), and as the answer goes they hear which one went ("Keeping it.").
