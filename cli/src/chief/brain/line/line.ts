@@ -244,6 +244,8 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     trace({ kind: 'heard', title: `For somebody else in the room: ${words}`, in: words, code: [`it goes to nobody: its words ${signed(odds)}, the voice ${signed(near)}, what else was heard here ${signed(lean)}`, 'said once more, it goes'] })
     return false
   }
+  /** Words that an agent did not have yet as they went, or nobody knew: what came of them is told under this id. */
+  const underway = new Map<string, string>()
   /** Two sentences to one agent reach it in the order they were said in: the second waits for whose the first was. */
   const turns = new Map<string, Promise<unknown>>()
   /** What they said goes to that agent as it is. */
@@ -272,6 +274,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       const { text: spoken, options } = agent.question, one = understood({ options, spoken }, bareWords(words))
       if (typeof one === 'object' && one.sure) answer = await send(options[one.option]!)
     }
+    if (answer.id) underway.set(answer.id, to)
     if (answer.ok) {
       trace({ id: step, title: `${nameOf(to)} has it: ${words}` })
       // Its answer may have come before that: what they had not heard yet is what was there as they spoke.
@@ -283,6 +286,8 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         outside.add(to)
         if (await say(to, OWN.outside[tongueWith(to)], { answers: id })) return
       }
+      // It lies behind a draft, or its turn has to end first. No tile says "Sent" for that.
+      if (answer.held && (!on || on.to === to || noted === to) && await say(to, OWN.waits[tongueWith(to)], { answers: id, isNote: noted === to })) return
       await devices.end(true, id)
       // Or it could not yet, as they were still being answered.
       const more = next
@@ -378,6 +383,17 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         const to = line.heard.to ?? noted
         if (to === undefined) return false
         going(goes(line.heard, to))
+        return true
+      }
+      if ('sent' in line) {
+        const { id, ok, reason } = line.sent, to = underway.get(id)
+        if (to === undefined) return false
+        underway.delete(id)
+        if (ok) return true
+        asked.delete(to)
+        news.lost(to, whyNot({ reason }, tongueWith(to)))
+        const item = news.of(to)
+        if (item) going(offer(to, item))
         return true
       }
       if ('nothing' in line) {

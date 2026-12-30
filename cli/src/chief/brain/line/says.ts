@@ -53,8 +53,9 @@ export async function saysOf({ text, asked, failure, tongue, isSoon }: { text: s
 }
 
 /** What it says of itself, by code. */
-export const OWN: Record<'working' | 'offline' | 'resting' | 'outside' | 'permission' | 'keyboard' | 'screen' | 'failed' | 'prompt' | 'full' | 'unknown' | 'nothing', Record<Tongue, string>> = {
+export const OWN: Record<'working' | 'waits' | 'offline' | 'resting' | 'outside' | 'permission' | 'keyboard' | 'screen' | 'failed' | 'prompt' | 'full' | 'unknown' | 'nothing', Record<Tongue, string>> = {
   working: { en: "I'm still at it.", vi: 'Vẫn đang làm.' },
+  waits: { en: 'That waits until my prompt is free.', vi: 'Lời đó chờ ô nhập trống rồi mới vào.' },
   offline: { en: "That did not reach me. I'm offline.", vi: 'Lời đó chưa tới. Đang tắt rồi.' },
   resting: { en: "I'm offline right now.", vi: 'Đang tắt rồi.' },
   outside: { en: "I'm in another app, and I answer there.", vi: 'Đang ở app khác, trả lời ở bên đó nhé.' },
@@ -69,7 +70,7 @@ export const OWN: Record<'working' | 'offline' | 'resting' | 'outside' | 'permis
 }
 /** Why its words did not arrive (cable/chiefSend.ts `REASONS`), as it says it itself. */
 export function whyNot({ reason = '', unknown }: { reason?: string; unknown?: true }, tongue: Tongue): string {
-  if (unknown) return OWN.unknown[tongue]
+  if (unknown || /may have arrived/i.test(reason)) return OWN.unknown[tongue]
   if (/permission/i.test(reason)) return OWN.permission[tongue]
   if (/at the keyboard/i.test(reason)) return OWN.keyboard[tongue]
   if (/on its screen/i.test(reason)) return OWN.screen[tongue]

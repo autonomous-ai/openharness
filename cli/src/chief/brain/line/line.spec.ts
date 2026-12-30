@@ -42,6 +42,43 @@ describe('what they say', () => {
     expect(devices.sends).toEqual([{ agentId: site.id, text: 'Um, tell Docs that the page is, like, fine. Ship it?' }])
     expect([devices.ends, devices.missed, devices.clips, asked]).toEqual([1, 0, [], []])
   })
+  describe('that waits behind a draft in its prompt, or for the end of its turn', () => {
+    beforeEach(() => { devices.taking = async () => ({ ok: true, held: true, id: 'h1' }) })
+    it('is told of, as no tile says "Sent" for that', async () => {
+      await press(site)
+      await says(site, 'Ship it tonight.')
+      expect(devices.sends).toHaveLength(1)
+      expect(devices.clips).toMatchObject([{ text: 'That waits until my prompt is free.', to: site.id, answers: 'v1' }])
+      // Where that cannot be said, they are listened to again.
+      devices.takes = () => false
+      await says(site, 'And the menu.')
+      expect(devices.ends).toBe(1)
+    })
+    it('and never gets there: it says that too, where they are on its line, else its tile is green for it', async () => {
+      await press(site)
+      await says(site, 'Ship it tonight.')
+      await heard()
+      expect(await take({ sent: { id: 'h1', agentId: site.id, ok: false, reason: 'It is not running.' } })).toBe(true)
+      expect(devices.clips.map((clip) => clip.text)).toEqual(['That waits until my prompt is free.', "That did not reach me. I'm offline."])
+      await heard()
+      await says(site, 'Once more, then.')
+      await take({ over: 'silence' })
+      await pass(61_000)
+      await take({ sent: { id: 'h1', agentId: site.id, ok: false } })
+      expect(devices.green.at(-1)).toEqual([site.id])
+      await take({ touch: 'next', to: site.id })
+      expect(last()!.text).toBe('That did not reach me. Say it once more?')
+    })
+    it('and does get there: nothing more is said; and what Chief itself had sent is Chief\'s', async () => {
+      await press(site)
+      await says(site, 'Ship it tonight.')
+      await heard()
+      expect(await take({ sent: { id: 'h1', agentId: site.id, ok: true } })).toBe(true)
+      expect([devices.clips.length, devices.green.flat()]).toEqual([1, []])
+      expect(await take({ sent: { id: 'h1', agentId: site.id, ok: true } })).toBe(false)
+      expect(await take({ sent: { id: 'h9', agentId: site.id, ok: false } })).toBe(false)
+    })
+  })
   it('goes to the one it was recorded for, whatever is pressed meanwhile', async () => {
     await press(site)
     await press(docs)
