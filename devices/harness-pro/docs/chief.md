@@ -38,7 +38,7 @@ and they are one Chief to the person ([One Chief, every computer](#one-chief-eve
 
 ## Three minds, one set of notes
 
-The owner's design (2026-12-30): "three different brains", which "work on the same shared data".
+The owner's design (2026-12-30): three minds that work on one shared set of notes.
 
 | Mind | What it does | What it is given | When | Model |
 |---|---|---|---|---|
@@ -144,8 +144,8 @@ The owner's words, 2026-12-29.
 
 **One talk**, begun by either side the same way:
 
-**The tap on the light**, in the owner's words (2026-12-30): "1 tap to wake it up", "20s renewable", "1 tap while it's listening to
-send it", "1 tap again to put it to idle".
+**The tap on the light** (owner, 2026-12-30): one wakes it, for twenty seconds that each turn begins anew; one as it listens sends what they
+said; one more puts it to rest.
 
 1. A tap wakes it: it listens.
 2. They talk. Once they are through it answers, and listens again. Every turn, theirs or Chief's, begins its 20 s anew.
@@ -175,17 +175,21 @@ send it", "1 tap again to put it to idle".
   and what is not half as loud is somebody else. The words end it too, where somebody beside them is as loud
   (`chief.heard`), and none for 4 s after one is an end, should their stream hang.
 - How long they are waited for as they stop, their words tell: no one length of silence does for all. A second cut them off in the middle
-  of what they were saying, and half a question was answered (the owner, 2026-12-30: "it keeps cutting me off"). As they pause the
+  of what they were saying, and half a question was answered (2026-12-30). As they pause the
   model that holds the talk reads from what they have said, and what Chief said before it, how likely it is that they are through, 0 to 1
-  (`brain/through.ts`, measured by `brain/testing/throughScore.ts`; keys are masked long before). It is over 1.05 s after their
-  last sound where that is 1, 4.05 s where it is 0, between the two by how likely it is, and 2.55 s while nobody knows. A hum as they
-  think begins it anew, more words are read anew, and a tap ends it at once. What Chief began to think at the pause stands meanwhile.
+  (`brain/through.ts`, measured by `brain/testing/throughScore.ts`; keys are masked long before). Under 0.5 they are in the middle, and no
+  clock cuts them off: it is read again as they have been silent for 1.5, 3, 5, 8 and 12 s, and is told so. At 0.5 or more it is over once Chief has what comes next, as nothing is
+  won by shutting the microphone sooner: no sooner than 1.95 s after their last sound and no later than 3 s, but 1.05 s after a plain yes, no or option to a question of Chief's. With no
+  reading at all it is over after 2.55 s, 5 s after one that is overdue, and after 14 s whatever was read. More words are read anew, and a tap ends it at once.
+  What Chief began to think at the pause stands meanwhile.
+- **Others farther off end nothing and hold nothing open.** The pause begins as the near voice stops: one at least half as loud as theirs. Words that are made out while only farther ones are
+  heard (`VoiceLevel.isNear`) are an aside: the pause goes on, and Chief is asked whether it was the same person, more softly (`aside`). Theirs join what they said; others' are in nothing
+  that Chief or an agent gets. With no answer in 0.7 s they are theirs where the sentence was not over, and else not.
 - Two Pros, one talk: a tap on the other's light, or on a row there, takes it over, and it goes on from where it stood,
   whichever computers they are on ([One Chief, every computer](#one-chief-every-computer)).
 
 **Chief begins**, on the Pro they touched or stood at last and on no other. That it comes to them, so that nobody goes from
-agent to agent to see what waits, is what it is there for (the owner, 2026-12-29: "proactively reaching out is gonna be the
-biggest feature"). `brain/opening.ts`:
+agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `brain/opening.ts`:
 
 - To someone new, two seconds after the Pro is there, Chief says “Hi, I'm Chief. I read your conversations with agents in Harness.”
   Only when Listen reads conversations in other apps too (`Reader.readsOutside`) does it add “and in other apps.”
@@ -909,8 +913,8 @@ Chief to devices:
 - **What may be sent** (`brain/deliver.ts`, held by `sends.spec.ts` and the review's own specs beside it). Of "can you ask Docs to close
   the page" Docs gets "Close the page.", and under it what they said, whole. A choice or an order
   that one who heard nothing of the talk can carry out. Whom an order is for is read by the talk's model and by nothing else: it holds
-  the talk, and people call an agent by its work, by "him" or by half a name that was misheard. No code picks one by a name (the owner,
-  2026-12-30: "the model should detect who to send to"). What code holds back is what no reading makes good: words that are not theirs or say
+  the talk, and people call an agent by its work, by "him" or by half a name that was misheard. No code picks one by a name (owner,
+  2026-12-30). What code holds back is what no reading makes good: words that are not theirs or say
   nothing to do ("Site", a "yes" to something else), the same twice, one that does not run. More than two are said back with how many, and words that
   the recognizer doubts first of all. A doubt, a question, how something looks, and words nobody can follow are
   never sent, whatever the model calls. Where it had tried to send something, nothing that it states after

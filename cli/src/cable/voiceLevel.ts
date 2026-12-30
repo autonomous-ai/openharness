@@ -10,6 +10,8 @@ const SECOND_FRAMES = 50, STEP_FRAMES = 10, LOUD_FRAMES = 10
 /** How long somebody spoke is counted in frames that stand well over the room, and are no quieter beside the voice than its own soft
  *  words are: others in an office are both. A click is shorter than three. */
 const SPOKEN_OVER_ROOM = 3, SPOKEN_OF_VOICE = 0.3, SPOKEN_FRAMES = 3
+/** As the Pro has it too (docs/live-talk.md). */
+const NEAR_OF_VOICE = 0.5
 /** Two syllables of one word are no further apart. */
 const GAP_FRAMES = 8
 /** A word has sounded for as long before it is made out: what began later is the next one, which nobody has made out. */
@@ -121,6 +123,9 @@ export class VoiceLevel {
 
   /** For how many ms somebody spoke, from [fromMs] on, and behind the word that was made out as the sound was at [wordMs]. */
   spokenFrom(fromMs: number, wordMs?: number): number { return this.over(this.spokenBar(), fromMs, wordMs) }
+
+  /** Whether any of it from [fromMs] on was at least half as loud as the loudest voice in it: whoever speaks to the Pro is near it, and others in the room are not. */
+  isNear(fromMs: number): boolean { return this.over(NEAR_OF_VOICE * this.loudest(), fromMs) > 0 }
 
   /** The most ms that somebody may have spoken in it: all that stands over the room, be it ever so low, and all that is loud beside its loudest. A voice below 300 has
    *  nothing of the one, and one in a loud room, or with no quiet around it, nothing of the other: of true sentences 95 % and 60 % were taken for nothing (2026-12-30). */

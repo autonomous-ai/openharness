@@ -190,7 +190,9 @@ export type ChiefLine =
    *  are done. Nothing is sent, decided or kept on it. A `heard` under the same id: it was all, and what was begun stands.
    *  `speaking` again, or a `heard` under another id: it was not, and what was begun is dropped. [unsure], [loud]: as in `heard`,
    *  whose own hold. [to]: they say it on the line of that agent, and it goes there once it is over (docs/live-talk.md). */
-  | { perhaps: { id: string; text: string; unsure?: string[]; loud?: number; to?: string } }
+  | { perhaps: { id: string; text: string; /** How long they had been silent by then. */ silentMs?: number; /** Their twenty seconds are over, and this voice alone holds the talk: whether it is the room's is asked now (`room`). */ late?: true; unsure?: string[]; loud?: number; to?: string } }
+  /** Behind what `perhaps` [id] told somebody farther off is heard to say [text], or they do themselves, more softly: is it the same person going on? (`Devices.aside`) */
+  | { aside: { id: string; n: number; text: string; to?: string } }
   /** [ms]: from the end of their words to the words read. [unsure]: words of [text] that the recognizer itself doubts. What
    *  rests on one is asked back, not sent. [loud]: how loud the voice in the recording was, in dB of full scale, to a tenth: who sits
    *  at the Pro is louder than the room, most of the time. [tooMany]: the recognizer gave too many words for the speech.
@@ -267,6 +269,10 @@ export interface ChiefClip {
  *  [cover]: what stands there in place of the topic while others may see it, until they tap it. */
 export interface ChiefRow { id: string; topic: string; agent: string; since?: number; urgent?: string; options?: string[]; pick?: string; cover?: string }
 
+/** What Chief tells of words behind which they paused, each part as it is known: how likely it is, from 0 to 1, that they are through, again as their silence grows; that it has
+ *  what comes next, and that they were a plain answer to its question; that they were for somebody else in the room, where that was asked (`late`). */
+export interface ChiefRead { chance?: number; ready?: true; plain?: true; room?: true; /** Whether that `aside` was theirs. */ aside?: { n: number; isTheirs: boolean } }
+
 /** The devices process, as the brain uses it. */
 export interface Devices {
   /** DECISIONS as it is now, whole, the most pressing first, and the mode that stands over it. */
@@ -275,10 +281,16 @@ export interface Devices {
   news(ids: readonly string[]): Promise<void>
   /** False: no Pro, asleep, quiet or already speaking; and of what adds to a clip, that the clip is over. */
   say(clip: ChiefClip): Promise<boolean>
-  /** How likely it is, from 0 to 1, that they were through with what `perhaps` [id] told: so long the microphone waits for the rest. Untold it counts as 0.5. */
+  /** How likely it is, from 0 to 1, that they were through with what `perhaps` [id] told, again as their silence grows: under 0.5 the microphone waits for the rest. */
   through(id: string, chance: number): Promise<void>
+  /** On the light: Chief has what comes next to that, for which the microphone stays open. [isPlain]: it was a yes, a no or an option to a question of Chief's. */
+  ready(id: string, isPlain?: true): Promise<void>
+  /** A `late` one was for somebody else in the room: it is over at once, and the talk with it. */
+  room(id: string): Promise<void>
+  /** Whether the `aside` [n] was theirs, and goes with what they said. Untold for 0.7 s it does where they were in the middle of something, and else not. */
+  aside(id: string, n: number, isTheirs: boolean): Promise<void>
   /** Nothing is said to what was heard, and Chief listens on. [renews]: it was for Chief, so for 20 s anew; else for what is left
-   *  of them. */
+   *  of them, which ran on meanwhile. */
   end(renews?: true, answers?: string): Promise<void>
   /** Another app took the computer's microphone: the talk that is on is over on every Pro, cut in the middle of a word. */
   over(): Promise<void>

@@ -68,7 +68,7 @@ import { NOTICE_TAKE_MS } from '../cable/noticePosts.js'
 import { isAbout } from '../cable/chiefSend.js'
 import { isLevel } from '../cable/chiefVolume.js'
 import type { PastPage } from '../chief/decide/collect.js'
-import { MODES, type About, type ChiefClip, type ChiefLine, type ChiefRow, type Mode } from '../chief/types.js'
+import { type ChiefRead, MODES, type About, type ChiefClip, type ChiefLine, type ChiefRow, type Mode } from '../chief/types.js'
 import { addressOf, isKey, isModel, MINDS, type Chosen, type Mind } from '../chief/shared/ownModel.js'
 
 /** Connections at once for messages, beside every stream the handlers may hold open (`streamsAtMost`). Each type's rate
@@ -1221,8 +1221,8 @@ export interface ChiefActs {
   list(rows: ChiefRow[], mode?: Mode): void
   /** False: no Pro to say it now. Of what begins a talk that is known once it sounds. */
   say(clip: ChiefClip): boolean | Promise<boolean>
-  /** How likely it is, from 0 to 1, that they were through with what `perhaps` [id] told. */
-  through(id: string, chance: number): void
+  /** What Chief knows of what `perhaps` [id] told. */
+  through(id: string, read: ChiefRead): void
   /** [renews]: what was heard was for Chief, and is not answered. [answers]: the note that was. */
   end(renews: boolean, answers?: string): void
   /** The talk that is on is over, on every Pro. */
@@ -1306,9 +1306,11 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews
     chiefThrough: {
       maxBytes: 256,
       perSecond,
-      handle: ({ id, chance }) => {
-        if (typeof id !== 'string' || id === '' || typeof chance !== 'number' || !(chance >= 0 && chance <= 1)) return REFUSED
-        chief.through(id, chance)
+      handle: ({ id, chance, ready, plain, room, aside, isTheirs }) => {
+        if (typeof id !== 'string' || id === '' || (chance !== undefined && !(typeof chance === 'number' && chance >= 0 && chance <= 1))
+          || [ready, plain, room].some((one) => one !== undefined && one !== true) || (chance === undefined && !ready && !room && aside === undefined)
+          || (aside === undefined ? isTheirs !== undefined : !Number.isInteger(aside) || typeof isTheirs !== 'boolean')) return REFUSED
+        chief.through(id, { ...(chance !== undefined && { chance }), ...(ready === true && { ready }), ...(plain === true && { plain }), ...(room === true && { room }), ...(typeof aside === 'number' && { aside: { n: aside, isTheirs: isTheirs === true } }) })
       },
     },
     chiefEnd: {

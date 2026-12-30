@@ -60,7 +60,7 @@ export interface LineOptions {
   book: Book
   reader: Reader
   decisions: Pick<Decisions, 'all'>
-  devices: Pick<Devices, 'say' | 'send' | 'end' | 'news' | 'through' | 'over'>
+  devices: Pick<Devices, 'say' | 'send' | 'end' | 'news' | 'through' | 'room' | 'over'>
   /** The model of the talk. */
   access: LookAccess
   voices: readonly string[]
@@ -499,7 +499,10 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         const { id, text, to } = line.perhaps, said = withoutMachines(text.trim()), last = lastSaid.get(to)
         if (!said) return true
         pause.at(id, { said, isOnLine: true, talk: { past: [], ...(last !== undefined && { before: { text: last, ago: 0 } }) } })
-        if (!pressed.has(to)) void oddsOf(to, said)
+        if (!pressed.has(to)) void oddsOf(to, said).then((odds) => {
+          // Their time is over: a colleague at the desk holds the line no longer than to here. With nothing read it goes on.
+          if (line.perhaps.late && odds !== undefined && !isForAgent(said, odds, nearer(line.perhaps.loud, louds))) return devices.room(id)
+        }).catch(() => {})
         return true
       }
       if (on && 'speaking' in line && line.speaking) begins(on.to)
