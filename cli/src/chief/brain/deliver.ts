@@ -9,7 +9,7 @@ import { givesTo, ideaText, saysToIdea } from './initiative.js'
 import { goesAhead } from './choice.js'
 import type { Decisions } from './decisions.js'
 import { endsUnasked } from './ending.js'
-import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, beforeDoubt, chooses, clauses, content, doubts, endsAsking, forbidden, isAbout, isBare, isNo, isPlainYes, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, ordersIt, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysThere, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
+import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, beforeDoubt, chooses, clauses, content, doubts, endsAsking, forbidden, isAbout, isBare, isHalf, isNo, isPlainYes, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, ordersIt, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysThere, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
@@ -446,6 +446,12 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       if (asked && !said.turn.isOffered && endsAsking(said.turn.heard) && plain(words) === plain(said.turn.heard) && (exact !== undefined || isYesOrNo(unasked(words)) || optionOf(d.options.map(bareOption), words) !== undefined) && (picked === null || said.turn.put?.option !== picked)) {
         said.turn.onUnclear?.(d, picked ?? undefined)
         return no(`"${said.turn.heard}" ends as a question does, so it may be no answer. Nothing was sent. ${back}`)
+      }
+      // "Put it", cut off before its "up": the model was sure of it, and it went (2026-12-30).
+      const half = asked && !said.turn.isOffered ? d.options.findIndex((option, index) => said.turn.put?.option !== index && isHalf(option, said.turn.heard)) : -1
+      if (half >= 0) {
+        said.turn.onUnclear?.(d, half)
+        return no(`"${said.turn.heard}" is half of "${d.options[half]}": they may not have ended. Nothing was sent. ${back}`)
       }
       // By code it is none, and by the model neither: "tell me more" was a "Yes, tell them" to one of them too.
       if (!said.turn.isOffered && exact === undefined && wantsForMe(words, d.options) && (picked !== null || asksOfChief(words))) {

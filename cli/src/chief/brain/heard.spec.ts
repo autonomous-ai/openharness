@@ -511,3 +511,19 @@ it('"why not" by itself asks nothing, and with something behind it does', () => 
   for (const words of ['Why not?', 'Why not!', 'why not', 'Sure, why not?', 'Why not then?', 'Why not, open it.', 'Why not? Tonight.', 'Yes, why not tonight?', 'Sao không?', 'Sao không em?', 'Ừ, sao không.', 'Sao không, mở đi.', 'Open it, why not.', 'I know why not to open it.']) expect(asksWhyNot(words), words).toBe(false)
   for (const words of ['Why not tonight?', 'why not tonight', 'So why not open it?', 'I see. Why not tonight?', 'Sao không làm tối nay?', 'sao chưa mở', 'Vậy sao mình không mở tối nay?']) expect(asksWhyNot(words), words).toBe(true)
 })
+
+// "Put it", cut off by a pause, sent "Yes, put it up" (the net, 2026-12-30).
+describe('half an option is said back, and a short whole one is it', () => {
+  const of = (...options: string[]) => ({ options, spoken: options.length === 2 ? `${options[0]}, or ${options[1]!.toLowerCase()}?` : 'Which one?' })
+  const page = { options: ['Yes, put it up', 'No, leave it off'], spoken: 'The page is ready. Put it up?', yes: 0, no: 1 }
+  it.each([
+    [page, 'Put it', 0], [page, 'put', 0], [page, 'Yes, put it', 0], [page, 'Put it.', 0], [of('Turn it down', 'Leave it on'), 'Turn it', 0], [of('Move it to Friday', 'Keep it on Monday'), 'Move it to', 0], [of('Move it to Friday', 'Keep it on Monday'), 'Move it', 0], [of('Make it blue', 'Leave it green'), 'make it', 0],
+    [of('Keep the old picture', 'Use the new picture', 'Take both'), 'Keep the', 0], [of('Keep the old picture', 'Use the new picture', 'Take both'), 'keep the old', 0], [of('Put it on the shelf', 'Leave it here'), 'Put it on', 0], [of('Đưa nó lên', 'Để đó'), 'Đưa nó', 0], [of('Đổi sang xanh', 'Giữ nguyên'), 'Đổi sang', 0],
+  ] as const)('%o: "%s" is said back', (d, words, option) => { expect(understood(d as never, words)).toEqual({ option, sure: false }) })
+  it.each([
+    [page, 'Put it up', 0], [page, 'Leave it', 1], [page, 'Leave it off', 1], [of('Hold it until Monday', 'Send it now'), 'Hold it', 0], [of('Hold it', 'Send it now'), 'Hold it', 0], [of('Hold it', 'Send it now'), 'Send it', 1], [of('Dark blue', 'Light green'), 'Blue', 0], [of('Dark blue', 'Light green'), 'Dark', 0],
+    [of('Open the beta tonight', 'Keep it closed'), 'Open the beta', 0], [of('Open the beta to everyone', 'Keep it closed'), 'Open the beta', 0], [of('Turn it on tonight', 'Leave it'), 'Turn it on', 0], [of('Keep the old picture', 'Use the new picture', 'Take both'), 'both', 2], [of('Move it to Friday', 'Keep it on Monday'), 'Friday', 0],
+    [of('Put it up tonight', 'Leave it'), 'Put it up', 0], [of('Đưa nó lên tối nay', 'Để đó'), 'Đưa nó lên', 0],
+  ] as const)('%o: "%s" is it', (d, words, option) => { expect(understood(d as never, words)).toMatchObject({ option, sure: true }) })
+  it('and after it was said back, the half of it is a yes to that', () => { expect(understood(page, 'Put it', { option: 0, how: 'back' })).toMatchObject({ option: 0, sure: true }) })
+})

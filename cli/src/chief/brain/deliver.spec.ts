@@ -301,3 +301,11 @@ describe('why not something is a question of theirs, however sure the model is o
   ])('"%s" is not sent', async (words) => { for (const option of ['Yes, open it', 'No, keep it closed', undefined]) expect(await decide(words, option), option).toBe(false) })
   it.each(['Why not, open it.', 'Why not! Open it tonight.', 'Yes, why not, open it.', 'Sure, why not.', 'Ừ, sao không, mở đi.'])('and "%s" goes', async (words) => { expect(await decide(words, 'Yes, open it')).toBe(true) })
 })
+
+it('half an option is no answer, however sure the model is of it', async () => {
+  const d = decisions.add({ kind: 'ship', agent: site.id, message: reader.write(site, 'agent', 'Put it up?').n, question: 'Put it up?', options: ['Yes, put it up', 'No, leave it off'], facts: [], spoken: 'The page is ready. Put it up?', pick: 0, yes: 0, no: 1, why: 'Ready.' })
+  const back: Array<number | undefined> = []
+  for (const option of ['Yes, put it up', undefined]) expect(await delivery.decide(turn('Put it', { table: d.id, onUnclear: (_, option) => { back.push(option) } }), { decision: d.id, ...(option && { option }), words: 'Put it', clear: true })).toMatchObject({ ok: false })
+  expect([devices.sends, back]).toEqual([[], [0, 0]])
+  expect(await delivery.decide(turn('Put it up', { table: d.id }), { decision: d.id, option: 'Yes, put it up', words: 'Put it up', clear: true })).toMatchObject({ ok: true })
+})

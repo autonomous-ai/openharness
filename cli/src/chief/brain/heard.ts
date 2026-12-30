@@ -226,6 +226,16 @@ function fitting(options: string[], clause: string, but?: number): number | unde
 
 /** What a no most likely means, of "this, or that?": the second. */
 const skips_ = (options: string[], offered: ReturnType<typeof offers>): number | undefined => (offered.second === undefined ? undefined : fitting(options, offered.second))
+/** What cannot end a choice: "put it", "keep the", "move it to". "Leave it" and "hold it" can. */
+const CUT = /(?:^| )(?:put|turn|switch|take|set|bring|pull|push|roll|make|give|move|change|đưa|đặt|treo|chuyển|đổi|dời|cho)(?: (?:it|that|this|them|these|those|nó|cái này|cái đó|sang))?$|(?:^| )(?:the|a|an|my|our|your|and|or|to|for|with|from|of|into|sang|vào|và|hoặc|của|với)$/u
+const THE_LAST = /(?:^| )(?:the|my|our|your) \p{L}+$/u, OPENS_ONE = /(?:^| )(?:on|in|off|at|by|under|over)$/u
+/** [words] are how [option] begins, and stop in the middle of it, as a pause cuts it: "put it" of "put it up", "keep the old" of "keep the old picture". */
+export function isHalf(option: string, words: string): boolean {
+  const all = plain(option.replace(/^(?:yes|no|có|không)(?=\W)/iu, '')), said = plain(words).replace(/^(?:(?:yes|yeah|ok|okay|ừ|please) )+(?=\S)/u, '')
+  if (!said || !all.startsWith(`${said} `)) return false
+  const next = all.slice(said.length + 1).split(' ')[0]!
+  return CUT.test(said) || (OPENS_ONE.test(said) && /^(?:the|a|an|my|our|your)$/u.test(next)) || (THE_LAST.test(said) && !COMMON.has(next) && !TIME.test(next))
+}
 /** "Do it", where a yes says only that. */
 const DOES = whole(`(?:(?:${YES}|alright|all right|fine|great|right|then|rồi|thì) )*(?:(?:please |let s )?do (?:it|that|so)|go ahead|go for it|(?:cứ )?làm (?:đi|luôn|vậy|thế|như vậy|như thế|cái đó))(?: (?:then|please|now|đi|nhé|luôn|nha))*`)
 /** "Do it", "yes, go ahead": more than a yes to whatever was asked last. */
@@ -306,7 +316,7 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
   if (nth >= 0 && nth < options.length && inOrder) return { option: nth, sure: true }
   // "Drop it", "keep it in": all that these words say is in one option alone.
   const named = got(words) || words, one = !HAS_NO.test(plain(words)) && !tellsOf(words) && plain(named).split(' ').length <= 5 ? inOne(named, options) : undefined
-  return one === undefined ? undefined : { option: one, sure: true }
+  return one === undefined ? undefined : { option: one, sure: put?.option === one || !isHalf(options[one]!, words) }
 }
 
 /** The words that carry a meaning, whole. */
