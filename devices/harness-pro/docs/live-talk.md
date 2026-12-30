@@ -100,7 +100,7 @@ under the glass. A key is a figure and a name, and nothing else (jony and steve 
 
 A name breaks after a space, a hyphen, a dot, a slash or an underscore, where the longer of its two rows is as short as can be; a break that is at no space counts as 20 px more, so
 "checkout-flow / redesign" wins over "checkout- / flow redesign". What two rows do not hold ends with the last whole word, and nothing is left hanging there. A single word that is wider than a
-row ends with its last whole letter.
+row breaks before a capital that follows a small letter, and else ends with its last whole letter.
 
 The keys and their plate are pictures (`firmware/assets/live`, path-traced, with the panel's own grain in them), and the figures are cut from the firmware's pets on a computer
 (`scripts/live_figures.c`), the marks from the logos in `.github/assets/engines`. `scripts/gen_live_art.py` packs all of it into 463 KB of the image. The Pro unpacks it into 4.5 MB of PSRAM while the light draws its first

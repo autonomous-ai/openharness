@@ -454,6 +454,7 @@ static void a_long_name_has_two_rows(void)
         {"checkout-flow redesign", "checkout-flow", "redesign"}, {"payments-integration", "payments-", "integration"}, {"Weekly report for finance", "Weekly report", "for finance"},
         {"Investigate the flaky payment", "Investigate the", "flaky payment"}, {"Shop monitor requests", "Shop monitor", "requests"}, {"docs_of_the_whole_api/v2", "docs_of_the_", "whole_api/v2"},
         {"mobile-release-candidate-build-forty-two", "mobile-release-", "candidate"}, {"Internationalisationsgesetz of all", "Internationalisa", "of all"},
+        {"CheckoutFlowRedesign", "Checkout", "FlowRedesign"}, {"DiskCleanup", "DiskCleanup", ""}, {"PriceList-CheckoutFlowTests", "PriceList-", "CheckoutFlowT"},
         {"Thi\xe1\xba\xbft k\xe1\xba\xbf l\xe1\xba\xa1i trang ch\xe1\xbb\xa7", "Thi\xe1\xba\xbft k\xe1\xba\xbf l\xe1\xba\xa1i", "trang ch\xe1\xbb\xa7"}, {"l\xe2\x80\x99\xc3\xa9t\xc3\xa9 indien et plus", "l\xe2\x80\x99\xc3\xa9t\xc3\xa9 indien", "et plus"}};
     const char *row[2];
     for (size_t i = 0; i < sizeof NAMES2 / sizeof NAMES2[0]; i++) {

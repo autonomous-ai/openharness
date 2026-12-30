@@ -77,6 +77,7 @@ enum { INK = 0xEFEFEF, OTHER_INK = 0xACACAC, CHOSEN_INK = 0xF6F6F6, GLASS = 0x15
 enum { ROW = 188 };   // what a row of a key takes: 186, and the empty point that the letters have on each side
 
 static bool breaks(const char *n, size_t i) { return n[i] && strchr(" -./_", n[i - 1]) && !strchr(" -./_", n[i]); }   // a row may begin at i
+static bool capital(const char *n, size_t i) { return n[i - 1] >= 'a' && n[i - 1] <= 'z' && n[i] >= 'A' && n[i] <= 'Z'; }   // … and where nothing else breaks it, here
 static void piece(char *to, const char *from, size_t n)   // without the spaces around it
 {
     for (; n && *from == ' '; n--) from++;
@@ -121,8 +122,10 @@ static void rows_of(const char *name, char row[2][CABLE_NAME_MAX])
     row[1][0] = 0;
     piece(row[0], name, all);
     if (wide(row[0]) <= ROW) return;
+    bool one = true;   // word
+    for (size_t i = 1; i < all; i++) one &= !breaks(name, i);
     for (size_t i = 1; i < all; i++) {
-        if (!breaks(name, i)) continue;
+        if (!(one ? capital(name, i) : breaks(name, i))) continue;
         piece(a, name, i);
         piece(b, name + i, all - i);
         const int up = wide(a), low = wide(b), cost = (up > low ? up : low) + (name[i - 1] == ' ' ? 0 : NO_SPACE);
