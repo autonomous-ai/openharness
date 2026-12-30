@@ -83,7 +83,7 @@ under the glass. A key is a figure and a name, and nothing else (jony and steve 
 | A key's place, all of it the finger's | 232 x 210, the first with its corner at 12, 78. They meet with no gap |
 | The middle of a key's face | 116 from the left of its place, 95 from its top. What follows is from there |
 | The figure | its feet at +12, 64 to 84 high by engine, so that all are of one size to the eye |
-| The name | Inter semibold 24, white, its rows 186 wide at most, baselines at +43 and +69 |
+| The name | Inter semibold 24, white, its rows 176 wide at most, baselines at +43 and +69 |
 | The ring | its middle at -2, .36 of the large one: 127 x 119 at its widest |
 | The apps | Inter semibold 25, from x 30, baseline 47, 38 apart. The chosen one white, the others 42 % of it |
 
