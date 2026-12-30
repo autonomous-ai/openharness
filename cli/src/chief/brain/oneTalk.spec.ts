@@ -1826,6 +1826,25 @@ describe('Chief begins', () => {
       await pass(10_000)
       expect(devices.clips).toHaveLength(1)
     })
+    // Asked first, Chief told of it, and a minute and a half later it was "Docs is done." all the same (2026-12-31).
+    it.each([
+      ['What did I miss?', 'The poster is ready, and so are the 24 prices.', undefined],
+      ['What did I miss?', 'The 24 prices are in the list now.', 'Welcome back. Docs is done.'],
+      ['How is Docs doing?', 'Docs has the poster ready.', 'Welcome back. Site is done.'],
+      ['What did I miss?', 'It was a quiet morning.', 'Welcome back. Docs and Site are done.'],
+    ])('nor tells again what they have just heard as they asked: "%s" "%s"', async (asks, answer, then) => {
+      const wentAt = gone()
+      reader.write(agents[0]!, 'person', 'Go on with the price list.', { state: 'working' })
+      reader.write(agents[0]!, 'agent', 'All 24 prices are in the list now.', { state: 'idle' })
+      finished(agents[1]!)
+      await back(wentAt)
+      mind = () => `<say>[calm] ${answer}</say>`
+      expect(await say(asks)).toContain(answer)
+      talk.line({ over: 'silence' })
+      const before = devices.clips.length
+      await pass(20 * 60_000)
+      expect(devices.clips.slice(before).map(({ text }) => text.replace('Site and Docs', 'Docs and Site').replace(/^(?!Welcome back\. )/, 'Welcome back. '))).toEqual(then ? [then] : [])
+    })
     it('nor speaks over who speaks up meanwhile', async () => {
       const wentAt = gone()
       judgesMs = 2_800
