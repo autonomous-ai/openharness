@@ -3,12 +3,13 @@
 // a Chief that says what a test has him say. Every other test plays one of the two ends by docs/chief.md.
 //
 // Each word they say carries its number in the sound itself, so what the microphone sent is what the recognizer makes out, word by word.
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcessByStdio } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import type { Readable, Writable } from 'node:stream'
 import { vi } from 'vitest'
 import { WebSocketServer, type WebSocket as ServerSocket } from 'ws'
 
@@ -58,11 +59,12 @@ function crowd(): Int16Array {
   return Int16Array.from(out, (v) => v / rms * 1_190)
 }
 
-/** The firmware, one command and one answer a line. */
+/** The firmware, one command and one answer a line. [start]: how often it has started before, as no recording gets a number twice. */
 class Firmware {
-  private readonly proc = spawn(process.env.PRO_SIM!, [], { stdio: ['pipe', 'pipe', 'inherit'] })
+  private readonly proc: ChildProcessByStdio<Writable, Readable, null>
   private readonly waits: Array<(answer: Answer) => void> = []
-  constructor() {
+  constructor(start: number) {
+    this.proc = spawn(process.env.PRO_SIM!, [`random=${(start + 1) * 0x1000}`], { stdio: ['pipe', 'pipe', 'inherit'] })
     createInterface({ input: this.proc.stdout }).on('line', (line) => this.waits.shift()?.(JSON.parse(line) as Answer))
     this.proc.on('exit', (code) => { for (const wait of this.waits.splice(0)) wait({ tx: [], fault: `exit ${code}` }) })
   }
@@ -87,7 +89,8 @@ function numbersIn(pcm: Buffer): Array<{ word: number; blocks: number; last: num
 
 export class World {
   readonly r: () => number
-  private pro = new Firmware()
+  private starts = 0
+  private pro = new Firmware(this.starts)
   private zero = 0   // when this Pro started, on the world's clock
   t = 0
   screen: Screen = { dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', lit: '', hits: [] }
@@ -301,7 +304,7 @@ export class World {
     this.note('= the Pro starts again')
     if (this.isPlugged) this.plug(false)
     this.pro.stop()
-    this.pro = new Firmware()
+    this.pro = new Firmware(++this.starts)
     this.zero = this.t
     this.finger = []
     this.screen = { ...this.screen, dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', lit: '' }

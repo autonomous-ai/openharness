@@ -423,7 +423,8 @@ void power_report(void) {}   // the sim has no AXP2101 to report, nor a supply t
 void power_read_supply(void) {}
 esp_err_t esp_task_wdt_add(void *task) { (void)task; return ESP_OK; }
 esp_err_t esp_task_wdt_reset(void) { return ESP_OK; }
-uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }   // a counter: the same run every time
+static uint32_t g_random = 0x1000;
+uint32_t esp_random(void) { return g_random++; }   // a counter: the same run every time
 const esp_app_desc_t *esp_app_get_description(void) { static const esp_app_desc_t d = {.version = "0.0.0"}; return &d; }
 const board_t *board(void) { static const board_t b = {.name = "harness-pro", .touch = TOUCH_GT911}; return &b; }
 bool device_mac_str(char *out, size_t cap) { snprintf(out, cap, "02:00:00:00:00:01"); return true; }
@@ -920,15 +921,17 @@ static void command(const cJSON *c)
 
 void app_main(void);
 
-// pro_sim [dark] [greet=<base64>]: dark: the side button is held from the start. greet: a computer is on the cable and
-// answers the Pro's first hello with these bytes.
+// pro_sim [dark] [greet=<base64>] [random=<n>]: dark: the side button is held from the start. greet: a computer is on the cable and
+// answers the Pro's first hello with these bytes. random: where esp_random counts from, for a Pro that has started again: its
+// recordings are numbered by it, and a real one never gives a number twice.
 int main(int argc, char **argv)
 {
     __sanitizer_set_death_callback(on_sanitizer_death);
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "dark")) g_boot_dark = true;
         else if (!strncmp(argv[i], "greet=", 6)) g_greeting = argv[i] + 6;
-        else fail("pro_sim [dark] [greet=<base64>]");
+        else if (!strncmp(argv[i], "random=", 7)) g_random = (uint32_t)strtoul(argv[i] + 7, NULL, 0);
+        else fail("pro_sim [dark] [greet=<base64>] [random=<n>]");
     }
     g_host = g_greeting != NULL;
     g_booting = true;
