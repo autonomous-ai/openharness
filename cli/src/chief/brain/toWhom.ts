@@ -92,12 +92,17 @@ export function openRoom(now: () => number): Room {
     heard(odds) { theirs.push({ at: now(), of: 1 / (1 + Math.exp(odds)) }) },
     heardChief() { chiefAt = now() },
     others(words) {
-      said = [...within(DESKS_MS), { at: now(), words }].slice(-20)
+      const kept = [...within(DESKS_MS), { at: now(), words }].slice(-20)
+      // Who is no longer kept was somebody else for good: a room that was of many by them stays so.
+      if (kept.length <= said.length) manyBefore = Math.max(manyBefore, manyAt)
+      said = kept
       if (areMany()) manyAt = now()
     },
     theirs(are) {
-      said = said.filter(({ words }) => !are(words))
-      if (!areMany()) manyAt = manyBefore
+      const left = said.filter(({ words }) => !are(words)), isLess = left.length < said.length
+      said = left
+      // A bare "Yes." went to an agent the next morning, as they had said something twice (2026-12-31).
+      if (isLess && !areMany()) manyAt = manyBefore
     },
     wasOfMany(at) { manyBefore = Math.max(manyBefore, at); manyAt = Math.max(manyAt, at) },
     said: () => isOfMany() ? within(TOLD_MS).slice(-TOLD).map(({ words }) => words) : [],

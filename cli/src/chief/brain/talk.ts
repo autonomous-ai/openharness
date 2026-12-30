@@ -114,7 +114,7 @@ const FAR = -1.5
  *  Chief did. On 24 made-up half days (2026-12-31) half of the person's own got through, and four a day of others'. */
 const BETWEEN = 1.5
 /** What they say to stop or change what has just gone: it never waits for the judge to be sure. */
-const STOPS = /^(?:(?:oh|please|ê|à|ơ) )*(?:no|not|don t|do not|never|cancel|stop|wait|hold on|undo|take (?:it|that) back|forget|hủy|huỷ|đừng|dừng|khoan|thôi|không|rút lại)(?= |$)/
+const STOPS = /^(?:(?:oh|please|actually|sorry|wait|ok|okay|ê|à|ơ|thật ra|xin lỗi) )*(?:no|not|don t|do not|never|cancel|stop|wait|hold on|undo|scratch|(?:i )?(?:have |ve )?changed my mind|take (?:it|that) back|forget|hủy|huỷ|đừng|dừng|khoan|thôi|bỏ|không|rút lại|đổi ý)(?= |$)/
 /** Before the name of whom they call. */
 const CALLS = /^(?:hey|hi|hello|ok|okay|and|ê|này|nè|alo) /
 /** What another Chief says beside this one, word for word: in an office with more Pros than one it is the room's, whatever was asked. */

@@ -136,6 +136,16 @@ describe('where others are about', () => {
     odds = 0.6
     expect(await say(words)).not.toBe('')
   })
+  it('the next morning too, after an answer that they had to say again, a bare yes sends nothing', async () => {
+    clock += 14 * 3_600_000; await ask(POSTER); odds = -1
+    for (let n = 0; n < 2; n++) await say('On Friday.')
+    talk.line({ over: 'silence' }); await ask('The label is ready. Print it?'); odds = -4
+    expect([await say('Yes.'), sent()]).toEqual([CUE, []])
+  })
+  it.each(['Actually, cancel that.', 'Sorry, cancel that.', 'Scratch that.', 'I changed my mind.', 'Bỏ đi.'])('"%s" stops what just went, too', async (words) => {
+    await say('Tell Shop to print the poster.'); odds = 0.6
+    expect(await say(words)).not.toBe('')
+  })
   it.each([['Print it now.', 'Print it now'], ['Wait with it, please.', 'Wait with it']])('"%s", an answer to what was just asked, goes', async (words, goes) => {
     odds = 0.6; await ask(POSTER); await say(words)
     expect(sent()).toEqual([expect.stringContaining(goes)])
