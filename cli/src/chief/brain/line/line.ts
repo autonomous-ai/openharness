@@ -9,7 +9,8 @@ import { randomInt } from 'node:crypto'
 import { errorKind } from '../../../lib/log.js'
 import { redact } from '../../listen/redact.js'
 import type { Book, Line as Written } from '../../shared/book.js'
-import type { ChiefChange, ChiefLine, Devices, Log, Reader, Trace } from '../../types.js'
+import { aboutOf, askedDigest } from '../../shared/saw.js'
+import type { ChiefAgent, ChiefChange, ChiefLine, Devices, Log, Reader, Trace } from '../../types.js'
 import { isOpen } from '../check.js'
 import type { Decisions } from '../decisions.js'
 import { bareWords } from '../lead.js'
@@ -205,6 +206,9 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     else await stands(to, mine)
   }
 
+  /** What stood on an agent's screen as they began to speak to it. Their words answer that, and nothing that opened since: they had not heard of it. */
+  const stood = new Map<string, { question: ChiefAgent['question']; at: number }>()
+  const begins = (to: string): void => void stood.set(to, { question: reader.agent(to)?.question, at: now() })
   /** Words that an agent did not have yet as they went, or nobody knew: what came of them is told under this id. */
   const underway = new Map<string, string>()
   /** What they said goes to that agent as it is. What it does not get, or not yet, is news of it. */
@@ -214,7 +218,14 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     touchedAt = now()
     spoken.set(to, tongueOf(words, tongueWith(to)))
     const agent = reader.agent(to), its = tongueWith(to), step = trace({ kind: 'sent', title: `To ${nameOf(to)}, from LIVE: ${words}`, in: words, agent: to, code: ['word for word, as if typed: no model has seen it'] })
-    const send = (said: string): ReturnType<Devices['send']> => devices.send({ agentId: to, text: said, ...(agent?.machine && { machine: agent.machine }) }).catch((error: unknown) => ({ ok: false, reason: errorKind(error) }))
+    const { question, at: until } = stood.get(to) ?? { question: agent?.question, at: undefined }, isAnswer = question !== undefined && !wantsLeave({ question })
+    const send = async (said: string, option?: string): ReturnType<Devices['send']> => {
+      try {
+        // An answer says which question it is to: its computer takes it for that one alone (cable/chiefAnswer.ts).
+        const about = isAnswer ? { ...await aboutOf(reader, agent, { screen: { id: question.id, words: askedDigest(question.text, question.options) }, until }), ...(option !== undefined && { option }) } : undefined
+        return await devices.send({ agentId: to, text: said, ...(agent?.machine && { machine: agent.machine }), ...(about && { about }) })
+      } catch (error) { return { ok: false, reason: errorKind(error) } }
+    }
     told.set(to, { at: now(), words, ...(isNote && { isNote }) })
     news.lost(to)
     asked.set(to, { n: agent?.last ?? 0 })
@@ -222,9 +233,9 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     keep({ heard: words, said: '', to })
     let answer = await send(words)
     // It takes one of its own answers alone: "the blue one" is "Blue", where code is sure of it.
-    if (!answer.ok && !answer.unknown && agent?.question && !wantsLeave(agent)) {
-      const { text: spoken, options } = agent.question, one = understood({ options, spoken }, bareWords(words))
-      if (typeof one === 'object' && one.sure) { news.called(to, options[one.option]!, iso(now())); answer = await send(options[one.option]!) }
+    if (!answer.ok && !answer.unknown && !answer.over && isAnswer) {
+      const { text: spoken, options } = question, one = understood({ options, spoken }, bareWords(words))
+      if (typeof one === 'object' && one.sure) { news.called(to, options[one.option]!, iso(now())); answer = await send(options[one.option]!, options[one.option]) }
     }
     if (answer.id) underway.set(answer.id, to)
     /** What it says of these words itself. */
@@ -312,6 +323,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         const { to } = line
         screen = 'live'
         touchedAt = now()
+        begins(to)
         const mine = opens(to)
         look()
         if (line.touch === 'next') going(tells(to, mine))
@@ -369,6 +381,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         closes()
         return true
       }
+      if (on && 'speaking' in line && line.speaking) begins(on.to)
       // They speak on a line: Chief thinks nothing about it.
       return on !== undefined && ('speaking' in line || 'perhaps' in line)
     },

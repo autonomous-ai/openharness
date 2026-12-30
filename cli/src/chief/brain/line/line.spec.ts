@@ -1,6 +1,7 @@
 /** LIVE as a desk phone (devices/harness-pro/docs/live-talk.md): what goes to whom, what is spoken when, and which tiles are green. Made-up work only. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../../shared/book.js'
+import { askedDigest } from '../../shared/saw.js'
 import type { ChiefAgent, ChiefClip, ChiefLine, Decision } from '../../types.js'
 import { FakeDevices, FakeReader, folder } from '../testing/fakes.js'
 import { openLine, type Line, type LineOptions } from './line.js'
@@ -432,6 +433,47 @@ describe('what it needs of them', () => {
     await says(site, 'Whatever Tom likes.')
     expect(green()).toEqual([site.id])
     expect(await hear(site)).toBe('Which colour? Dark blue, or Light green?')
+  })
+  // Every one of these was refused with "It waits for an answer on its screen" once an answer went to the question it was given to alone (2026-12-30).
+  it('their words say which question they answer: the one that stood on its screen as they began to speak', async () => {
+    calls(site, 'Paint the door.')
+    await asks(site, 'Which colour?', ['Dark blue', 'Light green'])
+    await hear(site)
+    await press(site)
+    await says(site, 'The blue one.')
+    const { id, text, options } = reader.agent(site.id)!.question!
+    expect(devices.abouts).toEqual([{ conversation: expect.any(String), screen: { id, words: askedDigest(text, options) }, read: expect.any(Array) }])
+    // One that opens while they talk they have not heard, and their words are none to it: then it takes none.
+    reader.change(docs, { state: 'working' })
+    await press(docs)
+    await asks(docs, 'Which font?', ['Round', 'Plain'])
+    await says(docs, 'Make it round.')
+    expect(devices.abouts.at(-1)).toBeUndefined()
+    // Nor is it an answer to leave that it wants: that is given at the computer.
+    const mill = reader.add('Mill')
+    reader.change(mill, { state: 'asking', question: { id: 'p1', text: 'Bash command: touch opened', options: ['Yes', 'No'], isLeave: true } })
+    await press(mill)
+    await says(mill, 'Yes.')
+    expect(devices.abouts.at(-1)).toBeUndefined()
+  })
+  it.each([['has another question by then', 'changed', 'That did not reach me. I ask something else now.'], ['waits for none any more', 'closed', 'That did not reach me. I wait for that answer no more.'], ['was given one at the computer', 'answered', 'I have an answer to that already.']] as const)('and one that %s says so', async (_, over, told) => {
+    calls(site, 'Paint the door.')
+    await asks(site, 'Which colour?', ['Dark blue', 'Light green'])
+    await hear(site)
+    devices.taking = async () => ({ ok: false, over })
+    await press(site)
+    await says(site, 'Dark blue.')
+    expect(await hear(site)).toBe(told)
+  })
+  it('and where that is one of its own answers by what code is sure of, it is that one', async () => {
+    calls(site, 'Paint the door.')
+    await asks(site, 'Which colour?', ['Dark blue', 'Light green'])
+    await hear(site)
+    devices.taking = async ({ text }) => (text === 'Dark blue' ? { ok: true } : { ok: false, reason: 'It takes only one of its own answers on its screen: Dark blue, Light green.' })
+    await press(site)
+    await says(site, 'The blue one.')
+    expect(devices.sends.map((one) => one.text)).toEqual(['The blue one.', 'Dark blue'])
+    expect(devices.abouts.map((one) => one?.screen?.id)).toEqual(['q1', 'q1'])
   })
   it('one that they have heard is known, also as it is read once more from its screen; asked again after it went on, it is news', async () => {
     calls(site, 'Paint the door.')

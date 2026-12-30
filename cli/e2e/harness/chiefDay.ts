@@ -52,7 +52,7 @@ export class ChiefDay {
   /** An agent asks something only the person can answer, and the light shows it. */
   readonly asks = async (agent: string, words: string, open: typeof BETA, waiting = 1): Promise<void> => {
     this.story.brings.push({ when: words, open })
-    await this.world.says(agent, words)
+    await this.world.goesOn(agent, words)
     await this.world.pro.light(waiting)
   }
   /** They want to hear what waits. */

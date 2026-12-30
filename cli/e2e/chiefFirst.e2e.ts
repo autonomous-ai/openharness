@@ -35,7 +35,7 @@ it.skipIf(!REAL_CLAUDE)(`the first hour of somebody new, whose ${AGENTS} agents 
       world.later((ago - hours) * HOUR)
       ago = hours
       const those = all.filter((one) => one.hours === hours)
-      for (let i = 0; i < those.length; i += 3) await Promise.all(those.slice(i, i + 3).map((one) => world.says(one.id, one.asks ? `The ${one.thing} is ready. Should I print it?` : `The ${one.thing} is printed.`, one.desk)))
+      for (let i = 0; i < those.length; i += 3) await Promise.all(those.slice(i, i + 3).map((one) => world.goesOn(one.id, one.asks ? `The ${one.thing} is ready. Should I print it?` : `The ${one.thing} is printed.`, one.desk)))
     }
     world.later(ago * HOUR)
     const asked = all.filter((one) => one.asks), old = asked.filter((one) => one.hours > 24)
