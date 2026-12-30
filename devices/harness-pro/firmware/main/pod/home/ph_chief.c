@@ -56,7 +56,7 @@ void ph_chief_agent(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t 
     ph_title(s,a->name,75);
     const bool direct=!strcmp(c->direct,a->id);
     if (direct && c->recording && !c->sending) {
-        ph_note_light(s,360,365,1,now,f->mic_level);
+        ph_note_light(s,360,365,now,f->mic_level);
     } else {
         ph_room_pet(s,m,a,ph_room_scene(m,a),360,464,now,0);
         const pod_state_t state=pod_model_eff(m,a);

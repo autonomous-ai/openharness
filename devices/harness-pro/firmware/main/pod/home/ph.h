@@ -7,7 +7,7 @@ typedef enum { PH_LIGHT_IDLE, PH_LIGHT_LISTEN, PH_LIGHT_HUSH, PH_LIGHT_THINK, PH
 typedef enum { PH_BLUE, PH_DIM, PH_ORANGE, PH_EMBER, PH_VIOLET, PH_SILVER, PH_GREEN, PH_OFF } ph_colour_t;   // DIM: the blue at rest; EMBER: the orange as their time runs out
 // rest: its colour at rest. energy, 0..100: how loud who speaks is. open, 0..100: how much of their time to speak is left.
 void ph_light(ht_scene_t *, uint32_t now, ph_colour_t rest, ph_motion_t, int energy, int open);
-void ph_note_light(ht_scene_t *, int x, int y, int columns, uint32_t now, int energy);
+void ph_note_light(ht_scene_t *, int x, int y, uint32_t now, int energy);
 void ph_sent_light(ht_scene_t *, uint32_t now, uint32_t age);
 void ph_off_light(ht_scene_t *, uint32_t now, uint32_t age);
 int ph_no(uint32_t age);

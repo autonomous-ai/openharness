@@ -401,6 +401,7 @@ static void a_note_is_its_tiles(void)
         pod_hit_t was = {0};
         for (int i = 0; i < F.hit_count; i++) if (!strcmp(F.hits[i].id, "a0")) was = F.hits[i];
         CHECK(was.w);
+        const ht_scene_t rest = S;
         for (int step = 0; step < 3; step++) {
             C->recording = step < 2; C->sending = step == 1; C->sent_until = step == 2 ? NOW + 900 : 0;
             F.mic_level = step ? 0 : 100;
@@ -410,6 +411,8 @@ static void a_note_is_its_tiles(void)
             for (int i = 0; i < F.hit_count; i++) if (!strcmp(F.hits[i].id, "a0")) h = &F.hits[i];
             CHECK(h && h->x == was.x && h->y == was.y && h->w == was.w && h->h == was.h && h->action == POD_A_FOLLOW);
             CHECK(ground_of(h) == ht_rgb(step == 2 ? 0x12332A : 0x0D2C3A));
+            CHECK(S.count == rest.count);   // its pet stays with it
+            for (int i = 0; i < S.count; i++) CHECK(S.runs[i].pro_kind == K_TEXT || S.runs[i].w == rest.runs[i].w);
         }
     }
 }

@@ -2039,16 +2039,15 @@ def tiles():
     return [tuple(h[k] for k in ("x", "y", "w", "h")) for h in sim.screen()["hits"] if h["action"] == "follow"]
 
 
-def ring(size):   # the light of an open microphone, by the size it has in a 3 x 3, 2 x 2 or 1 x 1 grid
-    return any(r["w"] == size and r["h"] == size for r in sim.screen()["runs"])
+def ring():   # the light of an open microphone, in a closer look
+    return any(r["w"] == 400 and r["h"] == 400 for r in sim.screen()["runs"])
 
 
-def crop(h, w=216, height=144):
+def ground(h):   # a tile's own, near its corner
     path = os.path.join(out, "tile.png")
     sim.cmd({"png": path})
     with Image.open(path) as pic:
-        data = pic.convert("RGB").crop((h["x"], h["y"], h["x"] + w, h["y"] + height)).tobytes()
-    return [data[i:i + 3] for i in range(0, len(data), 3)]
+        return pic.convert("RGB").getpixel((h["x"] + 20, h["y"] + 20))
 
 
 def home(what): check(page() == "chief" and light() == "rests" and not mic(), what)
@@ -2070,15 +2069,13 @@ for i, key in enumerate(["w9", "w4"]):
     h = sim.hit("follow", key)
     sim.tap(base, h)
     sim.cmd({"at": base + 200})
-    check(sent("voice.begin")[-1]["agentId"] == key and keys() == order and ring(156), "a tap opens the microphone for that agent, in place")
-    before = crop(h)
-    check(sum(r > b + 45 and r > 150 for r, g, b in before) > 3000, "the tile is the light, orange: they speak")
+    check(sent("voice.begin")[-1]["agentId"] == key and keys() == order and not ring(), "a tap opens the microphone for that agent, in place")
+    check(ground(h)[2] > 40 > ground(h)[0], "the tile is blue: it listens")
     check("migration 03" in texts(sim.screen()) and "Listening" in texts(sim.screen()) and not {"Cancel", "×", "↑"} & set(texts(sim.screen())), "its name stays, with no button")
     capture("21-note")
     sound(base + 210, base + 900, 2700)
-    check(sum(a != b for a, b in zip(before, crop(h))) > 800, "the ring moves with the voice")
     sound(base + 900, base + 2120, 0)
-    check(count("voice.end") == i and ring(156), "a pause never sends a note")
+    check(count("voice.end") == i and "Listening" in texts(sim.screen()), "a pause never sends a note")
     sim.tap(base + 2130, h)
     sim.cmd({"at": base + 2300})
     check(count("voice.end") == i + 1 and "Sending" in texts(sim.screen()), "the second tap sends it, once")
@@ -2350,7 +2347,7 @@ resize(3210, 2)
 h = sim.hit("follow", keys()[0])
 sim.tap(3510, h)
 wait(3700, 24900)
-check(mic() and ring(216), "a note stays open through any silence")
+check(mic() and "Listening" in texts(sim.screen()), "a note stays open through any silence")
 sound(25000, 25500, 2700)
 sound(25500, 27800, 0)
 check(mic() and not count("voice.end") and not count("voice.abort"), "and through any pause")
@@ -2398,7 +2395,7 @@ check(sim.hit("follow", "w9") and not {"Wait?", "Checkout migration 04"} & set(t
 capture("26-look")
 press(6100, 360, 349)
 sim.cmd({"at": 6330})
-check(mic() and ring(400), "a tap talks to it")
+check(mic() and ring(), "a tap talks to it")
 stroke_up(6530, start=694)
 check(not mic() and page() == "agent", "a stroke up discards the note")
 slide(7000, True)

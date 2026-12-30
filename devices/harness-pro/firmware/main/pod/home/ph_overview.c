@@ -163,9 +163,7 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
                      pod_model_turn_failed(m, a) ? "Failed" : ph_has_recap(a) ? "Done" : "Ready");
         }
         ht_pro_rect_aa(s, x, y, w, h, 26, C(fill));
-        if (listening) {
-            ph_note_light(s, cx, cy, cols, now_ms, f->mic_level);
-        } else if (pod_pet_for(a->engine)) {
+        if (pod_pet_for(a->engine)) {
             const int size = !strcmp(a->engine, "claude") ? side * 2 : side;
             pod_pet_draw_flat(s, cx - size / 2, cy - size / 2, size, a->engine, request ? POD_SCENE_ASK : ph_card_scene(m, a), now_ms, 0, fill, 8);
         } else {
