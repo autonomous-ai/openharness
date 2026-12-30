@@ -215,7 +215,7 @@ export interface TalkOptions {
   aside?: (asked: HeardThere, signal: AbortSignal) => Promise<number | undefined>
   /** Those of its sentences that are so by what it was told (borne.ts). Left out, none is taken for so. */
   bears?: (asked: Stated, signal: AbortSignal) => Promise<string[]>
-  /** Those of its sentences to an order that nothing was sent of which do not sound as if it went (claims.ts). Left out, each may. */
+  /** Those of its sentences that have nobody think that something went, where nothing did (claims.ts). Left out, all are. */
   claims?: (asked: Claimed, signal: AbortSignal) => Promise<string[]>
   /** How Chief goes about what waits for them (decide/mode.ts). Left out, with the question alone. */
   modes?: Pick<Modes, 'get' | 'set'>

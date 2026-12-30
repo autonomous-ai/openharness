@@ -1,7 +1,6 @@
 /**
  * What Chief may say aloud, and in which language. Whether an agent took the person's words is said here, from what the
- * delivery answered; a sentence of the model's that says so is taken out (it once said "I'm sending PM the go-ahead" with
- * no tool to send with).
+ * delivery answered; a sentence of the model's that has them think so is taken out (claims.ts).
  */
 import type { ChiefState, Decision, Over } from '../types.js'
 import { FEELINGS } from './feeling.js'
@@ -149,68 +148,6 @@ export function few(text: string, most: typeof FEW, said = ''): string {
   return [...kept, asks].filter(Boolean).join(' ')
 }
 
-const TELLS = '(?:sen[dt]|told|tell|pass(?:ed)?|let|relay(?:ed)?|forward(?:ed)?|notif(?:y|ied)|inform(?:ed)?|deliver(?:ed)?|messaged?|instruct(?:ed)?|record(?:ed)?|answer(?:ed)?|repl(?:y|ied)|asked|g[ai]ven?|approved?|put)'
-const TELLING = '(?:sending|telling|passing|letting|relaying|forwarding|notifying|informing|delivering|messaging|instructing|recording|answering|replying|asking|giving|approving)'
-const DONE = '(?:sent|told|passed (?:on|along)|delivered|relayed|forwarded|notified|informed|on (?:its|the|their) way|recorded|noted|taken care of|handled|approved|confirmed)'
-const WORD = '(?:message|answer|order|decision|word|call|go-ahead|request|instruction|reply)s?'
-const LEAD = '^(?:(?:ok(?:ay)?|oke|sure|got it|right|alright|great|perfect|yes|yep|fine|understood|will do|dạ|vâng|rồi|được|được rồi|có)[,.!; –-]+)*'
-const ME = '(?:(?:em|tôi|mình|chief|tớ) )?'
-const GUI = '(?:gửi|báo|nhắn|chuyển|truyền|thông báo|nói với|bảo|trả lời|nói lại)'
-const claim = (pattern: string): RegExp => new RegExp(LEAD + pattern, 'iu')
-/** "I'm sending it", "I'll tell Site", "On it": no model ever sends, so this is never so. "I told you" is not one of them. */
-const WILL = [
-  claim(`(?:i|we)(?:['’]m|['’]re| am| are) (?:just |now |also |already )*${TELLING}\\b(?! (?:you|me|because)\\b)`),
-  claim(`(?:i|we)(?:['’]ll| will| can| am going to|['’]m going to) (?:just |now |also |go ahead and )*(?:${TELLS}|do|make|start|stop|open|close|publish|deploy|merge|delete|cancel|pause|run|fix|have)\\b(?! (?:you|me)\\b)`),
-  claim(`${TELLING} (?:it|that|this|them|your|the)\\b(?! (?:is|was|would|could|means|needs)\\b)`),
-  claim('(?:will do|on it|consider it done)\\b'),
-  // The same after a clause: "Cleaner is deleting them, so I'll tell it to stop."
-  new RegExp(`(?:[,;:] |\\b(?:so|and|then|now) )(?:i|we)(?:['’]ll| will| am going to|['’]m going to) (?:just |now |also |go ahead and )*${TELLS}\\b(?! (?:you|me)\\b)`, 'iu'),
-  new RegExp(`(?:, |(?:^|[^\\p{L}])(?:nên|và|rồi) )(?:em|tôi|mình) (?:sẽ|đang) ${GUI}`, 'iu'),
-  claim(`${ME}(?:đang|sẽ) ${GUI}`), claim(`để (?:em|tôi|mình|chief|tớ) ${GUI}`),
-]
-/** "Sent.", "I told Site", "Site has your answer": so only when code says it, or when they ask about what was sent before. */
-const DID = [
-  claim(`(?:i|we)(?:['’]ve| have)? (?:just |now |already |also |gone ahead and )*${TELLS}\\b(?! (?:you|me)\\b)`),
-  claim(`${DONE}\\b(?! (?:you|me)\\b)`), claim('(?:all )?done(?: and dusted)?[.! ]*$'), claim('done, (?:they|it|he|she|\\p{L}+) (?:has|have|got|is with) '), claim('xong,? (?:bên đó|nó|\\p{L}+) (?:đã )?nhận'),
-  claim(`(?:it|that|this|they|both|(?:your|the|my) ${WORD})(?:['’]s|['’]ve| is| are| has| have)(?: now| just| been| being| already| all)* ${DONE}\\b(?! (?:you|me)\\b)`),
-  claim(`(?:your|the) ${WORD} (?:went|goes|is going|has gone|got) (?:out |over |through )?to\\b`),
-  /^\p{Lu}[\p{L}\p{N} '’-]{0,40}? (?:(?:now|already|just) )?(?:has|have|got|knows?)(?: (?:now|already|just))? (?:(?:been (?:told|notified|informed|given)|received (?:it|your|the))\b|(?:your|the) (?:message|answer|order|decision|word|call|go-ahead|request|instruction|reply)\b)/u,
-  claim(`${ME}(?:đã|vừa|mới|vừa mới) ${GUI}`), claim(`${GUI} (?:rồi|xong|đi rồi)`), claim('(?:đã )?xong(?: rồi)?[.! ]*$'),
-]
-/** "I won't send that", "Nothing was sent", "I'll hold it", "để đó": what did not go is the delivery's to know too, whatever they asked. */
-const NOT_SENT = [
-  claim(`(?:i|we)(?:['’]ll not| won['’]t| will not| didn['’]t| did not| haven['’]t| have not|['’]ve not| never|['’]m not| am not| are not)(?: be| been| yet| even| actually)* (?:${TELLS}|${TELLING})\\b(?! (?:you|me)\\b)`),
-  claim("(?:nothing|none of (?:it|that)|no (?:message|order|answer))(?:['’]s| is| was| has| will)(?: been| be| yet)* (?:sent|passed (?:on|along)|delivered|relayed|forwarded)\\b"), claim('nothing (?:sent|went (?:out|to))\\b'),
-  claim(`(?:it|that|this|(?:your|the|my) ${WORD})(?:['’]s not| is not| isn['’]t| was not| wasn['’]t| has not| hasn['’]t| won['’]t| will not)(?: been| be| yet)* (?:sent|passed (?:on|along)|delivered|relayed|forwarded)\\b`),
-  claim("(?:i|we)(?:['’]ll| will|['’]m|['’]ve| have| am)? (?:just |now )?(?:hold|holding|held|keep|keeping|kept) (?:it|that|this|off|back|on to|onto|your)\\b"),
-  claim(`${ME}(?:chưa|sẽ không|không|chẳng) (?:hề |có )?${GUI}`), claim(`${ME}(?:sẽ )?để (?:đó|yên|lại đó)`),
-]
-/** Said on its own after an order or an answer: that it is done, when an agent was only told. A bare "Okay." says so too. */
-const ACTED = [
-  /^(?:ok(?:ay)?|oke|sure(?: thing)?|got it|al?l? ?right|great|perfect|understood|fine|of course|very well|vâng|dạ|rồi|được|được rồi|ừ|oke luôn)[.! ]*$/iu,
-  claim('(?:all set|approved|confirmed|noted|copy that|scheduled|cancell?ed|started|stopped|paused|opened|closed|published|deployed|merged|deleted|launched|updated|fixed)\\b'),
-  /^\p{Lu}[\p{L}\p{N} '’-]{0,40}? (?:is|are) (?:now |already )?(?:on it|at it|doing (?:it|that)|(?:starting|opening|stopping|closing|publishing|deploying|merging|deleting|sending|running) (?:it|that|them))\b/u,
-  claim('(?:now )?\\p{L}+ing (?:it|that|this|them|those|both|everything)\\b(?! (?:is|was|would|could|means|needs)\\b)'),
-  claim(`(?:it|that|this|(?:the|your) \\p{L}+)(?:['’]s| is| are)(?: now| all)* (?:approved|confirmed|scheduled|cancell?ed|started|stopped|paused|opened|published|deployed|merged|deleted|launched)\\b`),
-  claim(`${ME}(?:đã|vừa|đang|sẽ) (?:duyệt|dừng|mở|đóng|xoá|xóa|huỷ|hủy|đăng|bật|tắt|hoãn|dời|lưu|ghi nhận|triển khai|xử lý|làm|cho)\\b`), claim('(?:mở|dừng|đóng|xoá|xóa|đăng|làm|duyệt|hoãn)(?: \\p{L}+){0,2} (?:luôn|ngay|liền)\\b'),
-]
-
-/** After an order of theirs: what the agent will do now, as if it had been told ("Docs will use the three pictures only"). */
-const PROMISED = [
-  claim("(?:\\p{Lu}[\\p{L}\\p{N} '’-]{0,40}?|(?:it|they|both|the \\p{L}+))(?:['’]ll| will| is going to| are going to| can now| should now)(?: now| then| just| only)* \\p{L}"), claim("(?:\\p{Lu}[\\p{L}\\p{N} '’-]{0,40}?|nó|bên đó) sẽ \\p{L}"),
-]
-/**
- * [text] without the sentences that say something was sent or done for them, and whether there were any. `acting`: they gave an
- * order or an answer in this turn. `ordered`: it looks like an order, and nothing went. `sentBefore`: they ask, and something was
- * sent of late, so "I told Site at ten" may be so.
- */
-export function withoutClaims(text: string, { acting = false, ordered = false, sentBefore = false }: { acting?: boolean; ordered?: boolean; sentBefore?: boolean } = {}): { text: string; claimed: boolean; /** One of them says that it is done already, and no more that it will be. */ isDone: boolean; out: string[] } {
-  const no = [...WILL, ...NOT_SENT, ...(sentBefore ? [] : DID), ...(acting ? ACTED : []), ...(ordered ? PROMISED : [])]
-  const all = sentences(text)
-  const out = all.filter((one) => !one.endsWith('?') && no.some((claimed) => claimed.test(one)))
-  const isDone = !sentBefore && out.some((one) => DID.some((claimed) => claimed.test(one)))
-  return { text: all.filter((one) => !out.includes(one)).join(' '), claimed: out.length > 0, isDone, out }
-}
 /** Only what [text] asks them. */
 export const questionsIn = (text: string): string => sentences(text).filter((one) => one.endsWith('?')).join(' ')
 

@@ -14,7 +14,7 @@ import { openNotes, type Notes } from './notes.js'
 import { orderBeside } from './room.js'
 import type { AskOptions, Calls, Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, readsSent } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk
 let site: ChiefAgent, docs: ChiefAgent
@@ -22,6 +22,8 @@ let site: ChiefAgent, docs: ChiefAgent
 let tries: (options?: AskOptions) => Promise<void>
 let asked: number
 let claims: string
+/** What sounds as if something went, beside what always does. */
+let sounds: (one: string) => boolean
 /** Those of its sentences that are borne out by what it was told, and what was asked of that. */
 let borne: (one: string) => boolean, judged: Stated[]
 
@@ -38,10 +40,11 @@ beforeEach(async () => {
   tries = async () => {}
   asked = 0
   claims = 'Tell me more.'
+  sounds = () => false
   borne = () => false
   judged = []
   const session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (_, options) => { asked++; await tries(options); return { text: `<say>${claims}</say>`, tokens: 1 } }), close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, bears: async (asked) => { judged.push(asked); return asked.sentences.filter(borne) } })
+  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, bears: async (asked) => { judged.push(asked); return asked.sentences.filter(borne) }, claims: readsSent((one) => sounds(one)) })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 
@@ -470,6 +473,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
 
   it('and where only a model could tell, what sounds as if it was done is not said', async () => {
     claims = 'Docs will use the three pictures only.'
+    sounds = (one) => one === claims
     expect(await say('for the docs page, use the three pictures from Friday')).toBe(`I didn't send "for the docs page, use the three pictures from Friday". Could you say the whole message again?`)
     expect(devices.sends).toEqual([])
     expect(asked).toBe(2)
@@ -548,10 +552,12 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     await tap()
     for (const claim of ['Docs will add the one-screen overview before the first command.', 'Site is going to open it tonight.', "It'll go up tonight.", 'The guide will use topics.', 'Site can now go on with it.', 'Docs sẽ dùng chủ đề.']) for (const words of ['topics for the guide', 'topics, like last time', 'the overview thing from Friday']) {
       claims = claim
+      sounds = (one) => one === claims
       expect(await say(words), `${words}: ${claim}`).not.toMatch(/will|going to|'ll|can now|sẽ/)
     }
     expect(devices.sends).toEqual([])
     // To who asks what comes next it is news.
+    sounds = () => false
     claims = 'Docs will add the payments page on Thursday.'
     expect(await say('what comes next in Docs')).toBe('Docs will add the payments page on Thursday.')
   })

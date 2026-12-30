@@ -13,7 +13,7 @@ import type { Session } from './session.js'
 import { tellSaid } from './speech.js'
 import { tellsUndone, undoneIn } from './undone.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, obeys, readsHalf } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, readsHalf, readsSent } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, bakery: ChiefAgent, menu: Decision, voices: number
 /** What the model does with their words, and says; and what it was asked. */
@@ -30,7 +30,7 @@ beforeEach(async () => {
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
   const session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { const heard = /They said: "([^]*?)"\s*$/m.exec(text)?.[1] ?? text; asked.push(heard); return { text: await mind(heard), tokens: 1 } }), close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, through: readsHalf(new Set(HEADS)) })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, through: readsHalf(new Set(HEADS)), claims: readsSent((one) => one === 'I see.') })
   menu = decisions.add({
     kind: 'ship', agent: bakery.id, message: reader.write(bakery, 'agent', 'The new menu has four small fixes. Should I print it for the guests tomorrow at eight?').n, question: 'Print the new menu for the guests tomorrow at eight?',
     options: ['Yes, print it tomorrow at eight', 'No, wait with it'], facts: ['Both proofs were read.'], spoken: 'The new menu has four small fixes. Print it for the guests tomorrow at eight?', pick: 0, why: 'The old one has two wrong prices.', topic: 'New menu', yes: 0, no: 1,

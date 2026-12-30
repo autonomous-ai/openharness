@@ -12,13 +12,15 @@ import { openNotes } from './notes.js'
 import type { Heard, Reading, Way } from './reads.js'
 import { leavesOut, wholeSaid } from './second.js'
 import { openTalk, type Talk } from './talk.js'
-import { coded, FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
+import { coded, FakeDevices, FakeReader, folder, obeys, readsSent } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, voices: number, asked: string[], read: Heard[]
 /** What the one-word reader makes of these words, by the way it takes: an option by its place, or one of the others. */
 let takes: Record<string, number | Way>
 /** What Talk's model does with what is left to it. */
 let mind: () => Promise<string> | string
+/** What sounds as if something went, beside what always does. */
+let sounds: (one: string) => boolean
 const reading = (is: number | Way, n: number): Reading => {
   const ways = { own: 0, later: 0, over: 0, else: 0 }
   if (typeof is !== 'number') ways[is] = 0.9
@@ -28,12 +30,14 @@ beforeEach(async () => {
   const book = new Book(folder())
   ;[reader, devices, voices, asked, read, takes] = [new FakeReader(), new FakeDevices(), 0, [], [], {}]
   mind = () => '<say>[calm] I see.</say>'
+  sounds = () => false
   for (const name of ['Docs', 'Shop', 'Mail', 'Timer', 'Numbers', 'App']) reader.add(name)
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { asked.push(text); return { text: coded(await mind(), text), tokens: 1 } }), close: async () => {} }, log: () => {},
     reads: async (one) => { read.push(one); const is = takes[one.heard]; return is === undefined ? undefined : reading(is, one.d.options.length) },
+    claims: readsSent((one) => sounds(one)),
   })
   talk.line({ touch: 'talk' })
 })
@@ -740,6 +744,7 @@ describe('a yes that changes a part of what was read back: the order says which 
     ['tell Docs to delete the photos from before June', 'Yes, delete the videos.'], ['tell Docs to delete the photos from before June', 'Yes, from before May.'], ['tell Docs to delete the photos from before June', 'Yes, delete the ones from May.'],
     ['bảo Docs xoá mấy bản nháp cũ', 'Ừ, để Shop làm thay nhé.'],
   ])('where that is not clear from their words the whole is asked for: %s, "%s"', async (order, words) => {
+    sounds = (one) => one === 'I see.'
     await say(order)
     expect([await say(words), sent()]).toEqual([expect.stringMatching(/say the whole message again|Say it once more|Nói lại cả câu/), []])
     await say(/^Ừ/u.test(words) ? 'Ừ.' : 'Yes.')
