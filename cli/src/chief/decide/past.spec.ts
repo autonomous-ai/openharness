@@ -13,7 +13,7 @@ const typed = (n: number, more: Partial<PastAnswer> = {}): PastAnswer => ({ agen
 const numbers = (from: number, to: number): number[] => Array.from({ length: from - to + 1 }, (_, i) => from - i)
 
 let folder: string, shelf: PastAnswer[], isOff: Set<string>, asked: Array<{ machine: string; before?: string }>
-let kept: Decision[], tookBack: string[], logs: string[], steps: Array<Partial<Step>>, told: number
+let kept: Decision[], own: Decision[], tookBack: string[], logs: string[], steps: Array<Partial<Step>>, told: number
 let pace: 'usual' | 'slow' | 'silent' | undefined, forgot: { w: string } | undefined
 /** What the reading gives for each, what is under way, and how many at once at most. */
 let reads: (answer: PastAnswer) => Decision | None | Error, seen: number[], under: Array<{ n: number; go(): void }>, most: number, isHeld: boolean
@@ -23,7 +23,7 @@ const numberOf = ({ agent }: Pick<PastAnswer, 'agent'>): number => Number(agent.
 
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), 'chief-past-'))
-  shelf = numbers(40, 1).map((n) => typed(n)); isOff = new Set(); asked = []; kept = []; tookBack = []; logs = []; steps = []; told = 0; pace = 'usual'; forgot = undefined
+  shelf = numbers(40, 1).map((n) => typed(n)); isOff = new Set(); asked = []; kept = []; own = []; tookBack = []; logs = []; steps = []; told = 0; pace = 'usual'; forgot = undefined
   reads = decided; seen = []; under = []; most = 0; isHeld = false; past = undefined
 })
 afterEach(async () => { await past?.close(); rmSync(folder, { recursive: true, force: true }) })
@@ -31,7 +31,7 @@ afterEach(async () => { await past?.close(); rmSync(folder, { recursive: true, f
 function open(): void {
   past = openPast({
     book: { folder, get forgot() { return forgot as never } }, access: {} as LookAccess, log: (line) => logs.push(line), trace: ((step) => { steps.push(step); return 's' }) as Trace, pace: () => pace, told: () => { told++ },
-    decisions: { past: () => kept, bringIn: (d) => { kept.push(d) }, takeBack: (id) => { tookBack.push(id); kept = kept.filter((d) => d.id !== id) } },
+    decisions: { all: () => own, past: () => kept, bringIn: (d) => { kept.push(d) }, takeBack: (id) => { tookBack.push(id); kept = kept.filter((d) => d.id !== id) } },
     reader: {
       machines: () => ['desk', 'laptop'].map((id) => ({ id, name: id, reachable: !isOff.has(id) })),
       past: async (machine, { before, limit }) => {
@@ -87,6 +87,12 @@ describe('Chief looks back', () => {
     expect(kept).toHaveLength(ENOUGH)
     expect(found().filter((n) => n > 3 * PAGE - 150)).toHaveLength(150 + ENOUGH - 3 * PAGE + 150)
     expect(asked.filter(({ machine }) => machine === 'desk')).toHaveLength(1)
+  })
+  it('from the first that it saw itself: what they decided since is known', async () => {
+    own = [{ ...decided(typed(30)), id: 'd1-aaa' }, { ...decided(typed(35)), id: 'd2-aaa' }]
+    open()
+    await isDone()
+    expect(seen).toEqual(numbers(29, 1))
   })
   it('at so many at most, whatever it found in them', async () => {
     writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS, began: new Date().toISOString(), looked: LOOKED_MOST - 3, machines: {} }))

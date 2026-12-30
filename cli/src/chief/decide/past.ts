@@ -52,7 +52,7 @@ interface Shelf { id: string; answers: PastAnswer[]; before?: string; more: bool
 export function openPast({ book, reader, decisions, access, log, trace, pace, told, read = readOne, now = Date.now, againMs = AGAIN_MS, slowMs = SLOW_MS }: {
   book: Pick<Book, 'folder' | 'forgot'>
   reader: Pick<Reader, 'machines' | 'past'>
-  decisions: Pick<Decisions, 'past' | 'bringIn' | 'takeBack'>
+  decisions: Pick<Decisions, 'all' | 'past' | 'bringIn' | 'takeBack'>
   access: LookAccess
   log: Log
   trace: Trace
@@ -105,7 +105,9 @@ export function openPast({ book, reader, decisions, access, log, trace, pace, to
       return [`${at.slice(0, 16)} ${mine}`, ...(said ? [`${flat(said).slice(-300)} ${mine}`] : [])]
     }
     const seen = new Set(decisions.past().flatMap(({ words = '', called = '' }) => marks({ words, at: called }))), have = new Set(decisions.past().map(({ id }) => id))
-    const shelves: Shelf[] = ids.map((id) => ({ id, answers: [], before: is.machines[id], more: true }))
+    // What they decided since Chief is there it saw itself.
+    const own = decisions.all()[0]?.t
+    const shelves: Shelf[] = ids.map((id) => ({ id, answers: [], before: is.machines[id] ?? own, more: true }))
     for (;;) {
       await Promise.all(shelves.map(async (shelf) => {
         while (!shelf.answers.length && shelf.more) {

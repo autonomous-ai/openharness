@@ -16,7 +16,7 @@ const PATHS = { word: '/v1/chat/completions', written: '/v1/messages' }
 let server: Server, access: LookAccess, asked: Array<{ name: string; text: string; thinks: boolean }>
 /** What it answers to each prompt, the next first; the last one stays. */
 let words: Record<string, Word[]>, written: Record<string, Array<object | string | number>>
-const NAMES = ['past-who', 'past-settles', 'past-ask', 'past-which', 'past-so', 'past-again', 'think-proposes']
+const NAMES = ['past-who', 'past-settles', 'past-ask', 'past-which', 'past-so', 'think-proposes']
 beforeEach(async () => {
   asked = []
   words = { 'past-who': [{ person: 0.9, program: 0.1 }], 'past-settles': [{ decides: 0.8, other: 0.2 }], 'past-which': [{ A: 0.95, B: 0.03, 0: 0.02 }], 'past-so': [{ yes: 0.97, no: 0.03 }], 'think-proposes': [{ B: 0.9, A: 0.1 }] }
@@ -74,33 +74,15 @@ describe('what they typed', () => {
     expect(asked).toEqual([])
   })
 
-  describe('where one word is not sure what they took', () => {
-    const unsure = (): void => { words['past-which'] = [{ A: 0.5, B: 0.45, 0: 0.05 }] }
-    it('is read twice with thought, the options in opposite orders, and what both say counts', async () => {
-      unsure()
-      // Paint it blue is A as they stand, and C the other way round.
-      written['past-again'] = [{ option: 'A', sure: 90 }, { option: 'c', sure: 85 }]
-      expect(await reads()).toMatchObject({ call: 0, read: expect.closeTo(0.97, 2) })
-      expect(names()).toEqual(['past-who', 'past-settles', 'past-ask', 'past-which', 'past-again', 'past-again', 'past-so', 'think-proposes'])
-      expect(asked.filter(({ name }) => name === 'past-again').map(({ text, thinks }) => [thinks, text.match(/^[A-C]\. .*$/gm)])).toEqual([[true, ['A. Paint it blue', 'B. Paint it white', 'C. Wait with it']], [true, ['A. Wait with it', 'B. Paint it white', 'C. Paint it blue']]])
-    })
-    it.each([
-      ['they differ', [{ option: 'A', sure: 90 }, { option: 'A', sure: 90 }]], ['it is none of them', [{ option: 'none', sure: 95 }]], ['it is not sure of it', [{ option: 'A', sure: 40 }]],
-      ['one cannot be read', [{ option: 'A', sure: 90 }, 'Blue, I think.']], ['it names one that is not there', [{ option: 'F', sure: 90 }]],
-    ])('is none where %s', async (_, thoughts) => {
-      unsure()
-      written['past-again'] = thoughts
-      expect(await reads()).toBe('not sure what it takes')
-    })
-    it('and also where it is sure, but their words do not say so', async () => {
-      words['past-so'] = [{ yes: 0.4, no: 0.6 }, { yes: 0.88, no: 0.12 }]
-      written['past-again'] = [{ option: 'B', sure: 90 }, { option: 'B', sure: 90 }]
-      expect(await reads()).toMatchObject({ call: 1, read: expect.closeTo(0.88, 2) })
-      words['past-so'] = [{ yes: 0.4, no: 0.6 }]
-      expect(await reads()).toBe('not sure what it takes')
-    })
+  it.each([
+    ['one word is not sure which', () => { words['past-which'] = [{ A: 0.5, B: 0.45, 0: 0.05 }] }, 4],
+    ['their words do not say so', () => { words['past-so'] = [{ yes: 0.6, no: 0.4 }] }, 5],
+  ])('is none where %s, and it is not thought about', async (_, make, count) => {
+    make()
+    expect(await reads()).toBe('not sure what it takes')
+    expect(asked).toHaveLength(count)
+    expect(asked.some(({ thinks }) => thinks)).toBe(false)
   })
-
   it('is told what the writer of the options took for the agent\'s own, and thinks where the word says another', async () => {
     words['think-proposes'] = [{ C: 0.9, B: 0.1 }]
     written['think-proposes'] = ['B', 'B']

@@ -57,12 +57,13 @@ what they answer each day  --------------------------------------> guessed befor
    in every account's folder: what an agent ended with, what the person then wrote themselves, and what they chose on an agent's own form. Whatever a
    program, a schedule or another agent wrote is left out. Keys and logins go at reading, before anything is kept or sent (`listen/redact.ts`).
 2. **Read** (`decide/read.ts`). One word of the model for each of: did the person write that, does it settle something. Where it does: the question and
-   its options, written from what stood there before they answered; then which option that was, and whether their words really say so, read twice where
-   it is unsure; then which one the agent itself proposed. On 16,125 answers of one person that made 2,439 decisions.
+   its options, written from what stood there before they answered; then which option that was, and whether their words really say so, left out where
+   it is not sure; then which one the agent itself proposed. On 16,125 answers of one person that made 2,439 decisions.
    Each keeps how sure the last word was (`read`, 0 to 1; 1 for a form): where it was at least 0.95 a model of theirs had 85 in 100 right, and below 0.8
    it had 57, so what is held against the unsure ones says little.
 3. **When.** It begins with Chief, by itself, the newest first over all their computers (`decide/past.ts`), and stops at 1,000 decisions or 10,000
-   answers. Four at once while nobody talks and the model is as quick as ever, none while it is slow. A restart goes on where it was, and so does another
+   answers. It begins where Chief's own record of them does, as it saw what they decided since. Claude Code deletes a session after 30 days, so of
+   somebody new there is a month of it, and all of Codex. Four at once while nobody talks and the model is as quick as ever, none while it is slow. A restart goes on where it was, and so does another
    computer that takes the thinking over. A computer that is off is waited for, a week at most.
 4. **Train** (`decide/trainer.ts` says when, `training/` does it). First with 300 decisions, or with 100 where there are no more to be had; again with
    half as many more; then every night, at three, with 20 new ones or more. The newest two fifths judge it: used where it had more of them right than

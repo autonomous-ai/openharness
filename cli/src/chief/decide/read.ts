@@ -5,8 +5,8 @@
  * What is wrong here teaches both something wrong, so each step may end it. First two single words, whether it is theirs at all and whether it settles
  * anything: with most it ends there. Then the question is written by one who is not shown the answer: the pick would learn from it what it can never
  * know in time. Then one word says which option their answer takes, and another, asked on its own, whether it really says that. Where they are not sure
- * it is read twice more, with thought and the options in opposite orders, and counts where both say the same. A form of the agent's needs none of this:
- * its question, its options and what they took are written down there.
+ * it is left: two thoughts about each of these took more than half of the model's time, and found one decision in four, the less sure ones (2026-12-30).
+ * A form of the agent's needs none of this: its question, its options and what they took are written down there.
  *
  * Of 16,125 answers that one person had typed it made 2,439 decisions. Where the last word was sure, a model of theirs had 85 in 100 right of those it had
  * never seen; where it was not, 57: so that is kept with each (`Decision.read`).
@@ -24,10 +24,7 @@ import { clip, laid, letterOf } from './recall.js'
 export const PASS = 2
 /** From how sure on a word counts. */
 const THEIRS = 0.5, SETTLES = 0.5, WHICH = 0.7, SAYS_SO = 0.8
-/** Of a hundred, for one that thought about it. */
-const THOUGHT_SURE = 60
 const WORD_MS = 20_000, WRITTEN_MS = 90_000
-const THINKING = 1_500
 const OPTIONS = 5, FACTS = 5, OF_A_FORM = 8
 const WORDS_CHARS = 300, FACT_CHARS = 200
 
@@ -65,38 +62,23 @@ async function ofWords({ said, words, began, project }: PastAnswer, access: Look
   if (!said || /^[!/<]/.test(words)) return 'nothing of an agent before it'
   /** Its one word, how sure of each. It takes no place in the line, so it waits by itself while they talk. */
   const word = async (name: string, told: string, among: string[]): Promise<number[]> => { await free(signal); return chancesOf({ system: prompt(name), text: told, access, words: among, timeoutMs: WORD_MS, signal }) }
-  const writes = async (name: string, told: string, thinking: number, room: number): Promise<Record<string, unknown> | undefined> =>
-    jsonIn((await reason({ system: prompt(name), text: told, access, thinking, maxTokens: thinking + room, timeoutMs: WRITTEN_MS, signal, last: true })).text)
   /** So much of the end of the agent's message, and of the beginning of theirs. */
   const both = (ofSaid: number, ofWords: number, between = ''): string => `The agent wrote:\n${quoted(said.slice(-ofSaid))}\n\n${between}The owner answered:\n${quoted(words.slice(0, ofWords))}`
-  const before = began ? `Before, they had written:\n${quoted(began.slice(-300))}\n\n` : ''
 
   if ((await word('past-who', `The message:\n${quoted(words)}`, ['person', 'program']))[0]! < THEIRS) return 'not theirs'
   if ((await word('past-settles', both(1_800, 600), ['decides', 'other']))[0]! < SETTLES) return 'settles nothing'
 
-  const asked = await writes('past-ask', `${project ? `Project: ${project}\n\n` : ''}${before}The agent wrote:\n${quoted(said.slice(-2_500))}`, 0, 600)
+  const wrote = `${project ? `Project: ${project}\n\n` : ''}${began ? `Before, they had written:\n${quoted(began.slice(-300))}\n\n` : ''}The agent wrote:\n${quoted(said.slice(-2_500))}`
+  const asked = jsonIn((await reason({ system: prompt('past-ask'), text: wrote, access, thinking: 0, maxTokens: 600, timeoutMs: WRITTEN_MS, signal, last: true })).text)
   const question = text(asked?.question), options = texts(asked?.options)
   if (!question || options.length < 2 || options.length > OPTIONS || new Set(options).size < options.length) return 'leaves nothing to decide'
-  const put = (among: string[]): string => `The question: ${question}\nOptions:\n${laid(among)}\n\n`
 
-  const isSo = async (option: number): Promise<number> =>
-    (await word('past-so', `${both(2_000, 900)}\n\nPut down as\nthe question: ${question}\ndecided: ${options[option]}\nand not: ${options.filter((_, i) => i !== option).join(' / ')}`, ['yes', 'no']))[0]!
-  /** With thought: the option it says, by its place in [options]. */
-  const again = async (order: number[]): Promise<number | undefined> => {
-    const told = await writes('past-again', before + both(2_300, 1_200, put(order.map((option) => options[option]!))), THINKING, 500), named = text(told?.option).toUpperCase()
-    return named !== 'NONE' && typeof told?.sure === 'number' && told.sure >= THOUGHT_SURE ? order[named.charCodeAt(0) - 65] : undefined
-  }
-
-  const each = await word('past-which', both(900, words.length, put(options)), [...options.map((_, i) => letterOf(i).toLowerCase()), '0'])
-  let call: number | undefined = each.indexOf(Math.max(...each))
+  const each = await word('past-which', both(900, words.length, `The question: ${question}\nOptions:\n${laid(options)}\n\n`), [...options.map((_, i) => letterOf(i).toLowerCase()), '0'])
+  const call = each.indexOf(Math.max(...each))
   if (call === options.length) return 'takes none of the options'
-  let read = each[call]! >= WHICH ? await isSo(call) : 0
-  if (read < SAYS_SO) {
-    const order = options.map((_, option) => option), first = await again(order)
-    call = first !== undefined && first === await again([...order].reverse()) ? first : undefined
-    read = call === undefined ? 0 : await isSo(call)
-    if (call === undefined || read < SAYS_SO) return 'not sure what it takes'
-  }
+  if (each[call]! < WHICH) return 'not sure what it takes'
+  const [read = 0] = await word('past-so', `${both(2_000, 900)}\n\nPut down as\nthe question: ${question}\ndecided: ${options[call]}\nand not: ${options.filter((_, i) => i !== call).join(' / ')}`, ['yes', 'no'])
+  if (read < SAYS_SO) return 'not sure what it takes'
   const mark = typeof asked?.agent === 'number' && options[asked.agent] !== undefined ? asked.agent : undefined
   await free(signal)
   const proposed = await proposes({ said, question, options, mark }, access, signal)
