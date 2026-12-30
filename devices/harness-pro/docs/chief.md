@@ -888,6 +888,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `book.json`: this folder's letters, and what is forgotten ([Forgetting](#forgetting)) | with the folder, and as the person says so | under 1 KB | kept: it says what is never taken back |
 | `share.json`: how far a Chief on another computer has thought | as that says so | 50 bytes | replaced |
 | `own-model.json`: the person's own model of each mind, its address, name and key, and which computer set it last ([Your own model](#your-own-model)) | as they set it, at any computer of theirs | under 2 KB | until they set it again; it stays through forget |
+| `own-model-state.json`: how each mind's own model did at its last call on this computer, `down` or `key` ([Your own model](#your-own-model)) | as that changes, and emptied as Chief starts | under 100 bytes | replaced |
 | `run.lock`: whose the folder is, for as long as Chief runs; `book.lock`: one write at a time | by whoever has it | 200 bytes | as it is let go |
 | `claude/`: the three minds' own files | by Claude Code | 100 MB | 7 days |
 
@@ -1205,21 +1206,32 @@ format, the model's name there, and its key (`shared/ownModel.ts`).
 - **Kept** in `own-model.json` in Chief's folder of the account, 0600, written whole and renamed into place. On Windows, where
   mode bits mean nothing, it is the person's profile whose ACL lets only them, SYSTEM and administrators read it, as for every
   private state file. No keychain, on any system: its dialogs are a nuisance. The key is in no line of the book, no log, no
-  trace and no argument. Claude Code gets it from `harness __chief-key <mind>`, Chief's own process from memory.
+  trace and no argument. Claude Code gets it from `harness __chief-key <mind> <tag>`, Chief's own process from memory.
 - **Set once for every computer of theirs.** It goes in Chief's exchange (One Chief, every computer), end-to-end encrypted to
   each of the account's computers alone, in a field of its own beside the book's lines. Each mind has a version: a count, and
   the computer that set it. The higher one stands everywhere, and between equal counts the higher computer id. Set back to ours,
   it is kept as such, so that it goes back everywhere. A computer that is off gets it when it is back. A computer taken out of
   the account is asked nothing more. A Chief older than the field neither gives nor takes it, and what is here stays as it is.
   Where it changes, Chief starts again on it.
-- **A new address asks for the key again.** A key is kept with its address, and never goes to another.
+- **A new address asks for the key again.** A key is kept with its address, and never goes to another. Until Chief starts again on
+  a new one its sessions still ask the old address: a key is given only for the address it was set with, and the helper names the
+  address it asks by a tag (16 hex of its sha256), so a key set since for another gives none there.
 - **Its address** is https, or plain http only to this computer itself. No request of any mind follows a redirect, so a key
   never goes on to another host.
 - **Where it fails,** that mind stops and nothing goes to ours in its place. Talk says it is their own model that does not
-  answer. Only a model of Harness's own falls back to Harness's other one.
-- **What stays on ours whatever is chosen:** whether words were for Chief, whether a yes is a yes, and which option their words
-  propose. Each is given the question, its options and what was just said, nothing else, and needs the model's odds. Hearing and
-  the voice too: they go through the Harness server on the sign-in, or a tester's key file, and read nothing of this setting.
+  answer, once; after that as any model that does not answer. Only a model of Harness's own falls back to Harness's other one.
+- **How it does** at its last call on this computer is kept in `own-model-state.json`: not answering (`down`: no answer in time,
+  unreachable, or an error of the server) or its key refused (`key`: 401, 403). `harness chief model` and Harness Device's Chief
+  models show it beside the mind, and that a key has not come to this computer yet (`waiting`). A call to their model tells
+  nothing of ours: whether our server takes our key is watched by our own calls alone (`brain/reach.ts`).
+- **Their model's one-word checks:** whether a project's notes bear out a sentence, whether the notes bear out what Talk is about to
+  answer, and Think's pick with the person's past calls beside it are asked of the mind's model as one word in text, with no
+  thinking first. Anything but that word is the safe side: not borne, not said, no pick; options that come out even are no pick.
+  Measured on made-up sets with deepseek-flash (2026-12-30, `brain/testing/measureTheirs.ts`): as good as ours or better.
+- **What stays on ours whatever is chosen:** whether words were for Chief, whether a yes is a yes, which option their words
+  propose, and whether an order can be taken back. Each is given the question, its options and what was just said, or the order,
+  nothing else, and needs the model's odds. Hearing and the voice too: they go through the Harness server on the sign-in, or a
+  tester's key file, and read nothing of this setting.
 
 ## Heard right
 

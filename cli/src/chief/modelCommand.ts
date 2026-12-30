@@ -12,7 +12,7 @@
 import { env } from '../config/env.js'
 import { askDevices } from '../devices/listenerClient.js'
 import { chiefFolder } from './folder.js'
-import { addressOf, chosenOf, isKey, isModel, MINDS, readOwn, type Chosen, type Mind, type OwnModels } from './shared/ownModel.js'
+import { addressOf, chosenOf, isKey, isModel, MINDS, readOwn, readOwnState, type Chosen, type Mind, type OwnModels, type OwnState } from './shared/ownModel.js'
 
 /** What a test came to, as the window words it. */
 export type Tested = 'passed' | 'https' | 'unreachable' | 'key' | 'model' | 'format'
@@ -56,7 +56,7 @@ export async function runModelCommand(args: string[], given: Partial<ModelComman
   const folder = deps.folder()
   if (!folder) { out(JSON.stringify({ error: 'signed out' })); return 1 }
   const models = readOwn(folder)
-  if (!verb) { out(JSON.stringify(shown(models))); return 0 }
+  if (!verb) { out(JSON.stringify(shown(models, readOwnState(folder)))); return 0 }
   if (!mind || args.length !== 2 || !['test', 'set', 'clear'].includes(verb)) { out(MODEL_USAGE); return 2 }
   if (verb === 'clear') return saved(deps, await deps.ask({ type: 'chiefOwnModel', mind, gone: true }))
   const chosen = await read(deps, models, mind)
@@ -68,12 +68,15 @@ export async function runModelCommand(args: string[], given: Partial<ModelComman
   return saved(deps, sent, { test })
 }
 
-/** Each mind as the window shows it: no key, only whether one is here. */
-type Shown = { own: false } | { own: true; url: string; model: string; key: boolean }
-function shown(models: OwnModels): Record<Mind, Shown> {
+/** Each mind as the window shows it: no key, only whether one is here; and how it does on this computer, where it does not answer, or its
+ *  key has not come here yet ('waiting': no new key is asked for then). */
+type Shown = { own: false } | { own: true; url: string; model: string; key: boolean; state?: OwnState | 'waiting' }
+function shown(models: OwnModels, states: Partial<Record<Mind, OwnState>>): Record<Mind, Shown> {
   const each = (mind: Mind): Shown => {
     const chosen = chosenOf(models, mind)
-    return chosen ? { own: true, url: chosen.url, model: chosen.model, key: chosen.key !== undefined } : { own: false }
+    if (!chosen) return { own: false }
+    const state = chosen.key === undefined ? 'waiting' : states[mind]
+    return { own: true, url: chosen.url, model: chosen.model, key: chosen.key !== undefined, ...(state && { state }) }
   }
   return { talk: each('talk'), ideas: each('ideas'), think: each('think') }
 }
