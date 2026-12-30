@@ -646,6 +646,15 @@ describe('a line with an agent', () => {
     expect(desk.say(clip({ id: 24 }))).toBe(true)
   })
 
+  it('a night that the computer slept through is one: they touched LIVE in the evening, and he says good morning', () => {
+    const { desk, pro } = lineOf()
+    pro.pro.here()
+    expect(desk.say(clip({ id: 25 }))).toBe(false)
+    // Its timers, and the clock that they go by, stood still.
+    vi.setSystemTime(Date.now() + 9 * 60 * 60_000)
+    expect(desk.say(clip({ id: 26 }))).toBe(true)
+  })
+
   it('that it shows LIVE as it is greeted is no touch: Chief says good morning to a Pro that was left there', async () => {
     const all = deskOf(), pro = all.plug()
     pro.port.lines = true

@@ -39,14 +39,10 @@ nobody meant. Code never turns their meaning round. Nothing goes because the mod
 1. **An order behind a question, with no mark between them, can be lost.** "How many pages are there print it" and "is it tested open it" are answered, and nothing
    is done: about one in six of such sentences, English and Vietnamese. With any mark between them none is lost. `wantsAnswer` and `RUNS_ON` in `heard.ts`: a plain
    question is asked of the model with no tool. I would give it the tools wherever a verb of doing stands behind the question.
-2. **A tap on a row says all of it.** They have just read the topic, and hear up to 20 words before they can answer. `words()` in `talk/says.ts`, called by `bring` from
-   `touched` in `talk.ts`. I would say the question alone (`questionOf` in `sound.ts`, eight words at most by `stiff`), with the topic before it where it names
-   nothing ("The new price page: put it up tonight?"), and what stood before it on "tell me more". Never `question` in place of `spoken`: a yes may mean the opposite
-   of it. An idea stays whole, nobody can guess it. Tried on the last day: thirty lines, but 41 spec files and 17 stories put a question by a tap and wait for all of
-   it, and in the first three files 15 specs were red. That is the work, so it is not in.
-3. **A yes and a time, to a colleague, right after Chief has asked**, counts as the answer where nobody else was heard lately ("Yes, in five
-   minutes."): by words it cannot be told from theirs to Chief, only by the voice or the room. Where the question names a time and theirs is
-   another ("Yes, tomorrow at ten." to "open it tonight?"), it is said back first (`strays` in `talk/byCode.ts`).
+2. **Mended: a tap on a row said all of it.** It says the question alone now (`tappedSaid` in `sound.ts`, eight words at most as `stiff` holds every
+   question), with the topic before it where it names nothing, and what stood before it on "tell me more" (`talk/byCode.ts`). An idea stays whole.
+3. **Mended in part: a yes and a time.** Where the question names a time and their yes names another, it is said back first (`strays` in
+   `talk/byCode.ts`).
 4. **A no in unknown words closes an idea** when the model reads it as one ("No, the map first."). Nobody is told anything, and the idea is gone. `ideaGoes` in
    `deliver.ts`. I would ask back, as for a yes.
 5. **"Yes, in spring", "yes, sounds good but wait"** to an idea get "Do it, yes?". Nothing goes, but it is clumsy: `saysOfIdea` in `initiative.ts` knows weeks and months,

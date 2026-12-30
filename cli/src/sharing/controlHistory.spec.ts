@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { ControlHistoryStore } from './controlHistory.js'
+import { controlHolds, ControlHistoryStore } from './controlHistory.js'
 
 // Pass-through, each call that could write a file recorded, and a read or a rename of one path made to fail: what a
 // save does to its target, and what the store does when the disk refuses it.
@@ -191,6 +191,49 @@ describe('the control history', () => {
     expect(existsSync(`${f.path}.unreadable`)).toBe(false)
     expect(warn).toHaveBeenCalledWith(
       '[state] harness-share-control.json could not be read (EIO); left as it is, read again next time.')
+  })
+
+  // Chief learns from what the person typed, and leaves out what a guest may have (chief/decide/collect.ts): Share may be at the file meanwhile.
+  it('is read by another process as it stands, an open hold too, and that writes and moves nothing', () => {
+    const f = fixture()
+    expect(controlHolds(f.path)).toEqual([])
+    f.store.began('ana'); f.at(T + 1000); f.store.ended('ana', 'released')
+    f.store.began('ken')
+    const before = readFileSync(f.path, 'utf8')
+    fsCalls.length = 0
+    expect(controlHolds(f.path)).toEqual([{ at: T, until: T + 1000, end: 'released' }, { at: T + 1000, until: null, end: null }])
+    expect([fsCalls, readFileSync(f.path, 'utf8')]).toEqual([[], before])
+    f.at(T + 5000); f.store.ended('ken', 'released')
+    expect(controlHolds(f.path)!.at(-1)).toEqual({ at: T + 1000, until: T + 5000, end: 'released' })
+  })
+
+  it('has dropped the oldest of a full list, so to it any time before those may have been a hold', () => {
+    const f = fixture(), from = T + 5 * DAY
+    const spans = Array.from({ length: 100 }, (_, i) => ({ at: from - i * 2000, until: from - i * 2000 + 1000, end: 'released' })), oldest = spans.at(-1)!
+    const holds = (count: number) => {
+      f.store.began('ken')
+      writeFileSync(f.path, JSON.stringify({ version: 1, invitations: { ken: { spans: spans.slice(-count), endedAt: null } } }))
+      return controlHolds(f.path)!.slice(-2)
+    }
+    expect(holds(99)).toEqual(spans.slice(-2))
+    // As far back as a guest could be given control at all.
+    expect(holds(100)).toEqual([oldest, { at: Date.UTC(2026, 11, 10), until: oldest.at, end: null }])
+  })
+
+  it('is null to it where it cannot be read, and for 30 days after Share put such a file aside', () => {
+    const f = fixture(), warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    f.store.began('ken')
+    refuse.read = f.path
+    expect(controlHolds(f.path, T)).toBeNull()
+    refuse.read = null
+    writeFileSync(f.path, '{')
+    expect(controlHolds(f.path, T)).toBeNull()
+    expect([existsSync(`${f.path}.unreadable`), warn.mock.calls]).toEqual([false, []])
+    // Share begins, puts it aside and has none of what was in it.
+    f.open().began('ana')
+    utimesSync(`${f.path}.unreadable`, new Date(T), new Date(T))
+    expect(controlHolds(f.path, T + 30 * DAY - 1)).toBeNull()
+    expect(controlHolds(f.path, T + 30 * DAY)).toEqual([{ at: T, until: null, end: null }])
   })
 
   it('keeps recording when the file cannot be written', () => {
