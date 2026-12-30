@@ -61,13 +61,17 @@ class FakePro {
   isLoud = false
   /** How loud that is in it so far. */
   loud: number | undefined
+  /** The agents whose pane came up, and whom its microphone was to open for last. */
+  readonly focused: string[] = []
+  opensFor: string | undefined
   readonly port: ChiefPort = {
     mac: 'pro-1',
     words: () => this.words,
     speaks: () => this.isLoud,
     loud: () => this.loud,
+    focus: (agentId) => { this.focused.push(agentId) },
     asleep: false,
-    listens: () => { this.opens++ },
+    listens: (to) => { this.opens++; this.opensFor = to },
     over: () => { this.overs++ },
     lang: () => this.lang,
     talking: () => this.talks,
@@ -449,6 +453,209 @@ describe('what Chief shows', () => {
     desk.sent()
     desk.sent('d1')
     expect(pro.frames).toEqual([{ t: 'chief.sent' }, { t: 'chief.sent', id: 'd1' }])
+  })
+})
+
+// LIVE is a desk phone (devices/harness-pro/docs/live-talk.md): each tile a line to that agent.
+describe('a line with an agent', () => {
+  const lineOf = () => {
+    const all = deskOf()
+    const pro = all.plug()
+    pro.port.lines = true
+    pro.control('screen', { screen: 'live' })
+    all.lines.length = 0
+    /** They press the tile of [to] and say [text], which is made out by now. */
+    const says = (text: string, to = 'site'): void => {
+      pro.pro.begun(to)
+      const talk = pro.pro.current
+      pro.thinking = true
+      pro.pro.recorded(true)
+      pro.pro.heard(text, 300, undefined, [], false, undefined, talk, to)
+    }
+    return { ...all, pro, says }
+  }
+  const its = (over: Partial<ChiefClip> = {}): ChiefClip => clip({ text: 'The page is there.', to: 'site', voice: 'AEW6JTgnyoPaoB9zlK3S', ...over })
+
+  it('is told to a Pro that knows lines, with whose tiles are green, and to no other', async () => {
+    const { desk, plug } = deskOf()
+    const [old, pro] = [plug(), plug()]
+    pro.port.lines = true
+    for (const one of [old, pro]) await one.pro.ready()
+    expect(pro.sentOf('chief.ready')).toEqual([{ t: 'chief.ready', lines: true }])
+    // None is green any more, whatever the Pro still shows.
+    expect(pro.sentOf('chief.news')).toEqual([{ t: 'chief.news', ids: [] }])
+    desk.news(['site', 'docs'])
+    await settled()
+    expect(pro.frames.at(-1)).toEqual({ t: 'chief.news', ids: ['site', 'docs'] })
+    expect(old.sentOf('chief.ready')).toEqual([{ t: 'chief.ready' }])
+    expect(old.sentOf('chief.news')).toEqual([])
+    desk.news([])
+    await settled()
+    expect(pro.frames.at(-1)).toEqual({ t: 'chief.news', ids: [] })
+  })
+
+  it('is picked up by a press: its pane comes up, what they say is for it, word for word and once, and its tile says that it has them', async () => {
+    const { desk, lines, pro, says } = lineOf()
+    pro.control('talk', { to: 'site' })
+    expect(pro.focused).toEqual(['site'])
+    says('Make it blue.')
+    expect(lines).toEqual([{ touch: 'talk', to: 'site' }, { speaking: true }, { heard: { id: expect.any(String), text: 'Make it blue.', ms: 300, to: 'site' } }])
+    desk.sent(undefined, 'site')
+    desk.end(true, (lines.at(-1) as { heard: { id: string } }).heard.id)
+    await settled()
+    expect(pro.frames.slice(-2)).toEqual([{ t: 'chief.sent', to: 'site' }, { t: 'chief.end', renews: true }])
+  })
+
+  it('nobody guesses at what they say in a pause, and only two seconds without a word end it', async () => {
+    const { lines, pro } = lineOf()
+    pro.control('talk', { to: 'site' })
+    pro.pro.begun('site')
+    pro.talks = 'chief'
+    const words = (listenedMs: number): void => { pro.words = { text: 'Make it blue', behindMs: 0, listenedMs, isFinal: true, unsure: [] }; pro.pro.listened() }
+    words(1_000)
+    pro.control('pause')
+    words(2_900)
+    expect(pro.sentOf('chief.heard')).toEqual([{ t: 'chief.heard' }])
+    words(3_100)
+    expect(pro.sentOf('chief.heard')).toEqual([{ t: 'chief.heard' }, { t: 'chief.heard', over: true }])
+    expect(lines.filter((line) => 'perhaps' in line)).toEqual([])
+  })
+
+  it('a green tile thinks until its agent has said what is new, in its own voice, and then listens for it', async () => {
+    const { deps, desk, lines, pro } = lineOf(), as: Array<string | undefined> = []
+    vi.mocked(deps.voice).mockImplementation(async () => ({ speak: (text, signal, voice) => { as.push(voice); return voiceOf().speak(text, signal) } }))
+    pro.control('next', { decision: undefined, to: 'site' })
+    expect(lines).toEqual([{ touch: 'next', to: 'site' }])
+    expect(pro.focused).toEqual(['site'])
+    expect(desk.say(its({ id: 8 }))).toBe(true)
+    await settled()
+    expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 8, answer: true, to: 'site', ends: false }])
+    expect(as).toEqual(['AEW6JTgnyoPaoB9zlK3S'])
+    expect(pro.opensFor).toBe('site')
+    expect(lines.slice(1)).toEqual([{ speaks: expect.objectContaining({ id: 8 }) }, { said: { id: 8, ok: true } }])
+  })
+  it('and listens after ten seconds with nothing to say', async () => {
+    const { pro } = lineOf()
+    pro.control('next', { decision: undefined, to: 'site' })
+    await pass(9_900)
+    expect(pro.sentOf('chief.end')).toEqual([])
+    await pass(200)
+    expect(pro.sentOf('chief.end')).toEqual([{ t: 'chief.end' }])
+  })
+
+  it('what they said to one goes to it though they have pressed another meanwhile, and touches nothing of that one', async () => {
+    const { desk, lines, pro } = lineOf()
+    pro.control('talk', { to: 'site' })
+    pro.pro.begun('site')
+    const first = pro.pro.current
+    pro.pro.recorded(true)
+    pro.control('next', { decision: undefined, to: 'docs' })
+    pro.plays = false
+    expect(desk.say(its({ id: 9, to: 'docs' }))).toBe(true)
+    await settled()
+    pro.pro.heard('Make it blue.', 900, undefined, [], false, undefined, first, 'site')
+    pro.pro.heard('', 900, undefined, [], false, undefined, first, 'site')
+    expect(lines.filter((line) => 'heard' in line)).toEqual([{ heard: { id: expect.any(String), text: 'Make it blue.', ms: 900, to: 'site' } }])
+    expect(lines.filter((line) => 'over' in line)).toEqual([{ over: 'tap' }])
+    expect(pro.pro.says).toBe(9)
+    // Also where they are on no line any more.
+    pro.say({ t: 'chief.played', id: 9, ok: true })
+    pro.control('over', { by: 'silence' })
+    pro.pro.heard('And bigger.', 900, undefined, [], false, undefined, first, 'site')
+    expect(lines.at(-1)).toEqual({ heard: { id: expect.any(String), text: 'And bigger.', ms: 900, to: 'site' } })
+    expect(pro.pro.talks).toBe(false)
+  })
+
+  it('that they pressed and said nothing on is told so with whose it is', async () => {
+    const { lines, pro } = lineOf()
+    pro.control('talk', { to: 'site' })
+    pro.control('nothing', { to: 'site' })
+    pro.control('nothing', { to: 'site' })
+    expect(lines).toEqual([{ touch: 'talk', to: 'site' }, { nothing: true, to: 'site' }])
+  })
+
+  it('has nobody on it but its agent, and an agent speaks up by itself on LIVE alone', async () => {
+    const { desk, pro } = lineOf()
+    // Nobody is on a line, and they are on LIVE: its answer opens it again.
+    expect(desk.say(its({ id: 11 }))).toBe(true)
+    await settled()
+    expect(pro.pro.line).toBe('site')
+    expect(desk.say(its({ id: 12, to: 'docs' }))).toBe(false)
+    expect(desk.say(clip({ id: 13 }))).toBe(false)
+    expect(desk.say(its({ id: 14 }))).toBe(true)
+    await settled()
+    pro.control('over', { by: 'silence' })
+    pro.control('screen', { screen: 'light' })
+    expect(desk.say(its({ id: 15 }))).toBe(false)
+    pro.control('talk')
+    expect(desk.say(its({ id: 16 }))).toBe(false)
+  })
+
+  it('Chief begins nothing while they are on LIVE and at it, and does once they were not for ten minutes', async () => {
+    const { desk, pro } = lineOf()
+    pro.pro.here()
+    expect(desk.say(clip({ id: 21 }))).toBe(false)
+    await pass(9 * 60_000)
+    pro.pro.here()
+    await pass(9 * 60_000)
+    expect(desk.say(clip({ id: 22 }))).toBe(false)
+    await pass(61_000)
+    expect(desk.say(clip({ id: 23 }))).toBe(true)
+    await settled()
+    pro.control('over', { by: 'silence' })
+    pro.control('screen', { screen: 'decisions' })
+    expect(desk.say(clip({ id: 24 }))).toBe(true)
+  })
+
+  it('that it shows LIVE as it is greeted is no touch: Chief says good morning to a Pro that was left there', async () => {
+    const all = deskOf(), pro = all.plug()
+    pro.port.lines = true
+    pro.control('screen', { screen: 'live' })
+    expect(all.deps.here).not.toHaveBeenCalled()
+    await pro.pro.ready()
+    pro.control('screen', { screen: 'live' })
+    expect(all.deps.here).not.toHaveBeenCalled()
+    expect(all.desk.say(clip({ id: 31 }))).toBe(true)
+    await settled()
+    pro.control('over', { by: 'silence' })
+    // They went there themselves.
+    pro.control('screen', { screen: 'light' })
+    pro.control('screen', { screen: 'live' })
+    expect(all.deps.here).toHaveBeenCalledTimes(2)
+    expect(all.desk.say(clip({ id: 32 }))).toBe(false)
+  })
+
+  it('three minutes of speech are one recording, and nothing ends the line in it', async () => {
+    const { lines, pro } = lineOf()
+    pro.control('talk', { to: 'site' })
+    pro.pro.begun('site')
+    pro.talks = 'chief'
+    for (let second = 1; second <= 200; second++) {
+      pro.words = { text: 'word '.repeat(second), behindMs: 0, listenedMs: second * 1_000, isFinal: false, unsure: [] }
+      pro.pro.listened()
+      await pass(1_000)
+    }
+    expect(pro.pro.line).toBe('site')
+    expect(pro.sentOf('chief.over')).toEqual([])
+    expect(pro.sentOf('chief.heard').some(({ over }) => over)).toBe(false)
+    expect(lines.filter((line) => 'over' in line)).toEqual([])
+  })
+
+  it('tells which screen they are on, and takes nothing that is no agent and no screen', () => {
+    const { lines, pro } = lineOf()
+    for (const screen of ['live', 'light', 'decisions', 'phone', 7, undefined]) pro.control('screen', { screen })
+    for (const to of ['', 7, null, 'a'.repeat(48)]) pro.control('talk', { to })
+    expect(lines).toEqual([{ screen: 'live' }, { screen: 'light' }, { screen: 'decisions' }])
+    expect(pro.pro.talks).toBe(false)
+  })
+
+  it('a note that an agent took is told of a Pro that knows no lines, and of no other', () => {
+    const { lines, pro } = lineOf()
+    pro.pro.noted('site', 'Make it blue.')
+    expect(lines).toEqual([])
+    pro.port.lines = undefined
+    pro.pro.noted('site', 'Make it blue.')
+    expect(lines).toEqual([{ note: { to: 'site', text: 'Make it blue.' } }])
   })
 })
 

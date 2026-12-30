@@ -4,6 +4,7 @@
  * while the next is still thought of. No sentence is begun that would not end within the clip.
  */
 import type { VoiceAccess } from '../chief/types.js'
+import { gainOf } from '../chief/voices.js'
 import { Loud } from './chiefLoud.js'
 
 /** 16 s of 16 kHz mono PCM16. */
@@ -41,14 +42,14 @@ export class Speech {
   private left = 0
   private turn: Promise<void> = Promise.resolve()
 
-  /** [grew] is told each time there is more, and at the end. */
-  constructor(private readonly voice: VoiceAccess, private readonly signal: AbortSignal, private readonly grew: () => void) {}
+  /** [grew] is told each time there is more, and at the end. [as]: in that voice, and not in Chief's (chief/voices.ts). */
+  constructor(private readonly voice: VoiceAccess, private readonly signal: AbortSignal, private readonly grew: () => void, private readonly as?: string) {}
 
   /** [text] follows, whole sentences. [isLast]: nothing comes after it. */
   say(text: string, isLast: boolean): void {
     const fits = this.fitting(text)
     if (fits) {
-      const takes = lettersIn(fits) * LETTER_BYTES, sound = new Piece(this.voice, fits, this.signal)
+      const takes = lettersIn(fits) * LETTER_BYTES, sound = new Piece(this.voice, fits, this.signal, this.as)
       this.promised += takes
       this.turn = this.turn.then(async () => {
         this.promised -= takes
@@ -77,7 +78,7 @@ export class Speech {
   }
 
   private async speak(piece: Piece): Promise<void> {
-    const loud = new Loud()
+    const loud = new Loud(gainOf(this.as))
     for await (const pcm of piece.sound()) this.add(loud.push(this.began === undefined ? this.fromFirstSound(pcm) : pcm))
     this.add(loud.end())
   }
@@ -112,18 +113,18 @@ class Piece {
   private stall: NodeJS.Timeout | undefined
   private wake = (): void => {}
 
-  constructor(voice: VoiceAccess, text: string, stopped: AbortSignal) {
+  constructor(voice: VoiceAccess, text: string, stopped: AbortSignal, as: string | undefined) {
     const signal = AbortSignal.any([stopped, this.over.signal])
     // Stopped, it is over whatever the voice does.
     const stop = new Promise<never>((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true }))
-    Promise.race([this.gather(voice, text, signal), stop]).catch((error: unknown) => { this.fault = error }).finally(() => {
+    Promise.race([this.gather(voice, text, signal, as), stop]).catch((error: unknown) => { this.fault = error }).finally(() => {
       clearTimeout(this.stall)
       this.isOver = true
       this.wake()
     })
   }
 
-  private async gather(voice: VoiceAccess, text: string, signal: AbortSignal): Promise<void> {
+  private async gather(voice: VoiceAccess, text: string, signal: AbortSignal, as: string | undefined): Promise<void> {
     const heard = (): void => {
       clearTimeout(this.stall)
       this.stall = setTimeout(() => this.stop(new Error('the voice stopped')), STALL_MS)
@@ -131,7 +132,7 @@ class Piece {
     /** Half a sample, whose other half comes with the next. */
     let odd = Buffer.alloc(0)
     heard()
-    for await (const chunk of voice.speak(text, signal)) {
+    for await (const chunk of voice.speak(text, signal, as)) {
       signal.throwIfAborted()
       heard()
       const all = odd.length > 0 ? Buffer.concat([odd, chunk]) : chunk

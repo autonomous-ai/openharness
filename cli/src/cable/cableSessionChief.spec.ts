@@ -376,6 +376,64 @@ describe('what the person says to Chief', () => {
   })
 })
 
+// LIVE is a desk phone for agents (devices/harness-pro/docs/live-talk.md).
+describe('a recording on an agent\'s line', () => {
+  const LINES = { ...PRO, lines: 'v1' }
+
+  it('a Pro that knows lines is told that this computer does too, and any other is told of none', async () => {
+    const [old, pro] = [await plugged(), await plugged()]
+    await old.greet()
+    await pro.greet(LINES)
+    expect(old.port.of('chief.ready')).toEqual([{ t: 'chief.ready' }])
+    expect(old.port.of('chief.news')).toEqual([])
+    expect(pro.port.of('chief.ready')).toEqual([{ t: 'chief.ready', lines: true }])
+    expect(pro.port.of('chief.news')).toEqual([{ t: 'chief.news', ids: [] }])
+  })
+
+  it('is told with whom it was said to, and goes nowhere by itself; its pane comes up as the line is picked up', async () => {
+    const voiceTerms = vi.fn(() => ['roof'])
+    const { port, host, greet, note, lines, transcribe } = await plugged({ voiceTerms })
+    await greet(LINES)
+    port.say({ t: 'chief.control', op: 'talk', to: 'a1' })
+    expect(host.focus).toHaveBeenCalledExactlyOnceWith('a1')
+    note(undefined, { to: 'a1' })
+    await vi.waitFor(() => expect(lines.at(-1)).toEqual({ heard: expect.objectContaining({ text: WORDS, to: 'a1' }) }))
+    expect(lines.slice(0, -1)).toEqual([{ touch: 'talk', to: 'a1' }, { speaking: true }])
+    expect(host.focus).toHaveBeenCalledOnce()
+    // As likely as in a note to that agent, and one word may be all of it.
+    expect(voiceTerms).toHaveBeenCalledWith('a1')
+    expect(transcribe.mock.calls[0]![4]).toMatchObject({ terms: ['roof'] })
+    for (const never of ['sendTurn', 'route', 'routeInWindow', 'spoke', 'voiceRefusal'] as const) expect(host[never], never).not.toHaveBeenCalled()
+  })
+
+  it('is that agent\'s though they are with another by the time its words are made out', async () => {
+    const answers: Array<(said: Transcription) => void> = []
+    const { port, greet, note, lines } = await plugged({ transcribe: () => new Promise((resolve) => { answers.push(resolve) }) })
+    await greet(LINES)
+    note(undefined, { to: 'a1' })
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    port.say({ t: 'chief.control', op: 'talk', to: 'b2' })
+    note(undefined, { to: 'b2', uploadId: 'u2' })
+    await vi.waitFor(() => expect(answers).toHaveLength(2))
+    answers[0]!(says('Make it blue.'))
+    answers[1]!(says('Print it.'))
+    await vi.waitFor(() => expect(lines.flatMap((line) => 'heard' in line ? [[line.heard.to, line.heard.text]] : [])).toEqual([['a1', 'Make it blue.'], ['b2', 'Print it.']]))
+  })
+
+  it('a note to an agent is told to Chief too where the Pro knows no lines, once that agent has it', async () => {
+    const [old, pro] = [await plugged(), await plugged()]
+    await old.greet()
+    await pro.greet(LINES)
+    for (const one of [old, pro]) {
+      one.note(undefined, { agentId: 'a1' })
+      await vi.waitFor(() => expect(one.host.sendTurn).toHaveBeenCalledOnce())
+      await settle()
+    }
+    expect(old.lines).toEqual([{ note: { to: 'a1', text: WORDS } }])
+    expect(pro.lines).toEqual([])
+  })
+})
+
 describe('the words a note is likely to hold', () => {
   it('go with it, to Chief or to an agent, and the ones doubted come back to Chief', async () => {
     const voiceTerms = vi.fn((to?: string) => to === '@chief' ? ['Phone prices'] : ['desk plants'])

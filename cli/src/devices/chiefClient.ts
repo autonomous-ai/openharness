@@ -54,18 +54,21 @@ function lineOf(text: string): ChiefLine | null {
   let value: unknown
   try { value = JSON.parse(text) } catch { return null }
   if (!object(value)) return null
-  const { pro, quiet, seen, locked, speaking, perhaps, heard, speaks, touch, decision, mode, nothing, over, sent, said, thinks, from, shared, taken, talks, out, back } = value
+  const { pro, quiet, seen, locked, speaking, perhaps, heard, speaks, touch, decision, mode, to, screen, note, nothing, over, sent, said, thinks, from, shared, taken, talks, out, back } = value
   if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
   if (typeof speaking === 'boolean') return { speaking }
   if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...doubted(perhaps), ...loudness(perhaps) } }
-  if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text, ...(typeof heard.ms === 'number' && { ms: heard.ms }), ...doubted(heard), ...loudness(heard) } }
+  if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text, ...(typeof heard.ms === 'number' && { ms: heard.ms }), ...doubted(heard), ...loudness(heard), ...(typeof heard.to === 'string' && { to: heard.to }) } }
   if (object(speaks) && typeof speaks.id === 'number' && typeof speaks.voice === 'number' && typeof speaks.began === 'number') return { speaks: { id: speaks.id, voice: speaks.voice, began: speaks.began } }
   if (seen === true) return { seen }
   if (typeof locked === 'boolean') return { locked }
+  if ((touch === 'talk' || touch === 'next') && typeof to === 'string') return { touch, to }
   if (touch === 'talk' || touch === 'stop' || touch === 'shut') return { touch }
   if (touch === 'next' && typeof decision === 'string') return { touch, decision }
   if (MODES.includes(mode as Mode)) return { mode: mode as Mode }
-  if (nothing === true) return { nothing }
+  if (nothing === true) return { nothing, ...(typeof to === 'string' && { to }) }
+  if (screen === 'light' || screen === 'live' || screen === 'decisions') return { screen }
+  if (object(note) && typeof note.to === 'string' && typeof note.text === 'string') return { note: { to: note.to, text: note.text } }
   if (over === 'silence' || over === 'tap' || over === 'end' || over === 'lost' || over === 'elsewhere') return { over }
   if (object(sent) && typeof sent.id === 'string' && typeof sent.agentId === 'string' && typeof sent.ok === 'boolean') {
     return { sent: { id: sent.id, agentId: sent.agentId, ok: sent.ok, ...(typeof sent.reason === 'string' && { reason: sent.reason }) } }
@@ -179,11 +182,11 @@ export function createChiefClient(dataDir: string, deps: {
       const answer = await ask(dataDir, { type: 'chiefPast', machine, limit, ...(before !== undefined && { before }) }, { timeoutMs: PAST_WAIT_MS, maxBytes: PAST_BYTES })
       return object(answer) && Array.isArray(answer.answers) ? { answers: answer.answers as PastAnswer[], more: answer.more === true } : null
     },
-    async say({ id, text, answers, about, ends, more }) {
+    async say({ id, text, answers, about, to, voice, ends, more }) {
       const adds = saying.has(id)
       // Before it is asked: a clip that fails at once is told on the stream before this answer is read.
       saying.add(id)
-      const taken = await tell(dataDir, { type: 'chiefSay', id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(ends && { ends }), ...(more && { more }) },
+      const taken = await tell(dataDir, { type: 'chiefSay', id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(to !== undefined && { to }), ...(voice !== undefined && { voice }), ...(ends && { ends }), ...(more && { more }) },
         { timeoutMs: answers === undefined ? SAY_WAIT_MS : undefined })
       // What came of one that was taken is told, whatever becomes of what adds to it.
       if (!taken && !adds) saying.delete(id)
