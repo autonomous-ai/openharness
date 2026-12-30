@@ -230,7 +230,7 @@ labels, documentation, accessibility text, shortcuts, and tests together.
 Product claims must describe the tested configuration. In particular, say local
 models work out of the box only after the drivers, inference runtime, model
 provisioning, and agent connection have been verified for that configuration.
-See the [OS coverage](../os/README.md) for current evidence and limitations.
+See the [OS coverage](https://github.com/autonomous-ai/openharness/blob/archive/harness-os/os/README.md) for the last evidence and limitations.
 
 The hardware context lives in [Autonomous Computer](https://github.com/autonomous-ai/autonomous-computer),
 the [Harness device guide](../devices/harness-device/firmware/README.md), and
