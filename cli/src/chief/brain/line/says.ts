@@ -55,10 +55,11 @@ export async function saysOf({ text, asked, failure, tongue, isSoon }: { text: s
 }
 
 /** What it says of itself, by code. */
-export const OWN: Record<'working' | 'offline' | 'resting' | 'permission' | 'keyboard' | 'screen' | 'failed' | 'prompt' | 'full' | 'unknown' | 'nothing', Record<Tongue, string>> = {
+export const OWN: Record<'working' | 'offline' | 'resting' | 'outside' | 'permission' | 'keyboard' | 'screen' | 'failed' | 'prompt' | 'full' | 'unknown' | 'nothing', Record<Tongue, string>> = {
   working: { en: "I'm still at it.", vi: 'Vẫn đang làm.' },
   offline: { en: "That did not reach me. I'm offline.", vi: 'Lời đó chưa tới. Đang tắt rồi.' },
   resting: { en: "I'm offline right now.", vi: 'Đang tắt rồi.' },
+  outside: { en: "I'm in another app, and I answer there.", vi: 'Đang ở app khác, trả lời ở bên đó nhé.' },
   permission: { en: 'I need your permission first. That waits at the computer.', vi: 'Cần cho phép trước đã, ngay trên máy.' },
   keyboard: { en: 'What I ask on my screen is answered at the computer.', vi: 'Câu hỏi trên màn hình thì trả lời ngay trên máy nhé.' },
   failed: { en: 'I stopped on a failure.', vi: 'Bị lỗi nên dừng lại rồi.' },

@@ -34,6 +34,9 @@ An agent with a question on its screen gets them as its answer; where that takes
 is never answered by voice: the agent says that it waits at the computer. An agent that does not get them says so: "That did not reach me. I'm offline.", or its tile
 turns green for that, where they are with another by then.
 
+A tile may be an agent outside Harness, as Claude Code in another terminal or a thread of the ChatGPT app. It has their words, but what it writes is never read here: it says once "I'm in
+another app, and I answer there.", and its tile is never green.
+
 ## What is news, and what is spoken
 
 - News: a message of the agent's that they have not heard, and that is for them. Its turn is over and they had begun it, or it was the first thing it wrote after

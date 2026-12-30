@@ -655,6 +655,36 @@ it('of a Pro that knows no lines: the answer to a note is told with its name, an
   expect(line.takes({ heard: { id: 'n3', text: 'what is new?' } })).toBe(false)
 })
 
+describe('an agent outside Harness, which runs in another app and is never read here', () => {
+  const app = 'a-thread-elsewhere', there = "I'm in another app, and I answer there."
+  const tells = async (text: string): Promise<void> => { await take({ heard: { id: `v${++notes}`, text, to: app } }) }
+  it('has their words, and says once where it answers', async () => {
+    await take({ touch: 'talk', to: app })
+    await tells('How is the poem?')
+    expect(devices.sends).toEqual([{ agentId: app, text: 'How is the poem?' }])
+    expect(devices.clips).toMatchObject([{ to: app, text: there, answers: 'v1' }])
+    await heard()
+    await tells('Make it shorter.')
+    await take({ over: 'silence' })
+    await take({ touch: 'talk', to: app })
+    await tells('Shorter still.')
+    expect([devices.sends.length, devices.clips.length, devices.ends]).toEqual([3, 1, 2])
+  })
+  it('is not said to be offline where they press it and say nothing', async () => {
+    await take({ touch: 'talk', to: app })
+    await take({ nothing: true, to: app })
+    expect(devices.clips.map((clip) => clip.text)).toEqual([there])
+    await tells('How is the poem?')
+    expect(devices.clips).toHaveLength(1)
+  })
+  it('and nothing of it is heard on another line: they are with the next one by then', async () => {
+    await take({ touch: 'talk', to: app })
+    devices.taking = async () => { await take({ over: 'tap' }); await press(docs); return { ok: true } }
+    await tells('How is the poem?')
+    expect(devices.clips).toEqual([])
+  })
+})
+
 describe('what a message sounds like', () => {
   it.each(['Let me look at the tests first.', "I'll check the oven page.", 'Okay, let me read the plan.', "I'm looking into it.", 'Looking at the menu now…', 'On it.', 'Got it! Let me start by reading the recipe.', 'First, let me see what is there.', 'Để em xem.', 'Đang kiểm tra.', "I'll go through the list and then run it."])('nothing yet: %s', (text) => expect(saysNothingYet(text)).toBe(true))
   it.each(["I'll wait for your word.", "I'll leave it as it is, then.", 'I will print it tomorrow at nine.', 'Done.', 'It works.', 'Let me know which one you want.', 'The door is blue.', 'I checked it: all is well.', 'Looking good: all three are there.', 'Let me look first. The door is broken, by the way.', 'Xong rồi.', 'Which one?'])('something: %s', (text) => expect(saysNothingYet(text)).toBe(false))
