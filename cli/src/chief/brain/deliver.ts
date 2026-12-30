@@ -339,11 +339,15 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     turn.onSent?.(words)
     return { ok: true, sent: [sent] }
   }
+  const saysNoTo = (d: Decision, turn: Turn, words: string): boolean => isNoToIt(words, `${d.question} ${d.spoken} ${turn.before ?? ''}`, d.options[leaving(d) ?? -1])
+  const isNoLasting = (d: Decision): boolean => d.no !== undefined && lastingIn(d, d.no, ours()) !== undefined
   /** Whether that answer would have something done that cannot be taken back. A no does not, nor what is neither to an idea. */
   const isLasting = (turn: Turn, d: Decision, picked: number | null, first: string, to?: string): boolean => {
     if (isIdea(d)) return (to !== undefined || picked === (d.yes ?? 0) || (picked === null && !beginsNo(first))) && lastingOfIdea(d, ours()) !== undefined
     // The end of a whole project was read back to them already (ending.ts).
     if (picked === null && turn.isOffered && endingIn(first)) return false
+    // "No, don't delete them." names what would be deleted, and is nothing but a no: read back, the next yes would have turned it round.
+    if (picked === null && saysNoTo(d, turn, first)) return isNoLasting(d)
     // "No, on Monday" is a yes to it for another day, and "no, just page one" to a part of it.
     if (picked === null && beginsNo(first) && !saysWhen(afterYes(first)) && !/^(?:just|only|the|this|that one|chỉ)(?= )/u.test(plain(afterYes(first)))) return lastingOf(first, ours()) !== undefined
     return (lastingOf(picked === null ? first : '', ours()) ?? lastingIn(d, picked ?? d.yes, ours())) !== undefined
@@ -358,7 +362,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     // A plain yes to what was read back sends that, and nothing else, be it ever so harmless.
     const needsSecond = !same && !isOver && (isLasting(turn, d, picked, first, to) || (turn.second?.key.startsWith(`${d.id}|`) === true && isPlainly(turn)))
     // A no, a wait and an option that leaves it as it is change nothing that would have to be taken back.
-    const isLeft = picked === null ? beginsNo(first) && isResting(first) : isResting(d.options[picked]!) || (picked === d.no && isYesOrNo(d.options[picked]!)), isIdeasNo = isIdea(d) && to === undefined && picked !== (d.yes ?? 0)
+    const isLeft = picked === null ? (beginsNo(first) && isResting(first)) || (saysNoTo(d, turn, first) && !isNoLasting(d)) : isResting(d.options[picked]!) || (picked === d.no && isYesOrNo(d.options[picked]!)), isIdeasNo = isIdea(d) && to === undefined && picked !== (d.yes ?? 0)
     if (needsSecond || (lasts && !same && !isOver && !isLeft && !isIdeasNo)) {
       const agents = isIdea(d) ? [to ?? turn.put?.to ?? (picked === null ? turn.second?.agents[0] : undefined) ?? d.agent] : its, beside = afterYes(first), isYesAlone = picked === null && beside !== first && hasAll(`${d.question} ${d.spoken}`, beside)
       const what = picked === null ? (isYesAlone && d.yes !== undefined ? d.options[d.yes]! : first) : d.options[picked]!
@@ -388,17 +392,15 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // All of it, with what led up to it (lead.ts).
       const said = asSaid({ heard, whole: turn.whole })
       if (isIdea(d)) return await ideaGoes(turn, d, picked, { said, words, why, same, isOver, to: to ?? (needsSecond && picked === null ? turn.second?.agents[0] : undefined) })
-      // "No, don't delete them." was taken for the no it is: its agent hears it as they said it.
-      const aloud = turn.whole !== undefined && isNo(heard) && isNoToIt(turn.whole, `${d.question} ${turn.before ?? ''}`) ? turn.whole : said
       const sent = await Promise.all(sides.map(async ({ agent, message }) => {
         const question = await onScreen(d, { agent, message }), isThere = question?.options.some((one) => plain(one) === plain(first))
-        return send(turn, agent, same?.find((one) => one.agent === agent)?.text ?? answerText(d, first, picked === null ? heard : aloud), { decision: d.id, ...(!asked && { name: true as const }), ...(question && { question: { id: question.id, text: question.text, ...(alone && isThere && { option: first }) } }) })
+        return send(turn, agent, same?.find((one) => one.agent === agent)?.text ?? answerText(d, first, picked === null ? heard : said), { decision: d.id, ...(!asked && { name: true as const }), ...(question && { question: { id: question.id, text: question.text, ...(alone && isThere && { option: first }) } }) })
       }))
       const reason = why ? theirWords(turn.heard, why) : undefined
       // "Yes, but not on Friday" goes in their own words, and is the yes all the same to who counts what they chose.
       const led = picked === null && asked && !turn.question ? [/^[^,.;!?…]+/u.exec(heard)?.[0] ?? '', /^\s*(\p{L}+)(?=[\s,.!–-])/u.exec(heard)?.[1] ?? ''] : []
       const call = picked ?? led.flatMap((words, at) => { const choice = words && (at === 0 || isYesOrNo(words)) ? understood(d, words, turn.put, turn.before, turn.isBack) : undefined; return typeof choice === 'object' && choice.sure ? [choice.option] : [] })[0] ?? null
-      decisions.called(d.id, { call, words: aloud, ...(reason && { reason }), sent: sent.map(({ name: _, text: __, decision: ___, id: ____, ...one }) => one) })
+      decisions.called(d.id, { call, words: said, ...(reason && { reason }), sent: sent.map(({ name: _, text: __, decision: ___, id: ____, ...one }) => one) })
       turn.onSent?.(words)
       return { ok: true, sent }
     } finally { release() }

@@ -31,7 +31,7 @@ import { asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, order, orderForOne, sinceSaid, whetherDone } from '../plain.js'
 import { MOST_LETTERS, awaySaid, anotherSaid, sentences, arrivedSaid, asksThemAgain, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whichSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
-import { hasAll, insteadSaid, isNoToIt, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitToIdea, namesSaid, saysWhole } from '../second.js'
+import { hasAll, insteadSaid, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitToIdea, namesSaid, saysWhole } from '../second.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
 import { takenFor } from '../unlike.js'
@@ -447,13 +447,6 @@ export function openByCode(talk: Talking): ByCode {
     // "Yes, not a problem.", and "Yes, but not today." to "Stop, but not today?": a plain yes.
     const manners = heard.replace(NO_LIMIT, ' ').replace(/[\s,.!…–-]+$/u, ''), endsSo = plain(asksIt || turn.before).replace(/ (?:nhé|đúng không|không)$/u, '')
     const isSaidBack = Boolean(itsLimit?.said) && ` ${plain(turn.before)} `.includes(` ${plain(itsLimit!.said)} `), isToThat = isSaidBack && (wasBack || turn.second !== undefined) && ` ${endsSo}`.endsWith(` ${plain(itsLimit!.said)}`)
-    // A no to what is before them is a no, however they say it.
-    if (!isGarbled && !turn.isWhose && !isNo(heard) && asksIt && isNoToIt(heard, `${asked?.question ?? ''} ${turn.before}`, asked && !stands.offer && !stands.crowd ? asked.options[leaving(asked) ?? -1] : undefined)) {
-      turn.whole ??= heard
-      turn.code.push('they say no to it, in more words: that is a no')
-      Object.assign(turn, { heard: tongueOf(heard, talk.tongue) === 'vi' ? 'Không' : 'No' }, talk.looksLike('no', asked, undefined))
-      return await byCode(turn)
-    }
     if (!isGarbled && !turn.isWhose && !/\?\s*$/u.test(heard) && (isToThat || (manners !== heard.replace(/[\s,.!…–-]+$/u, '') && isYes(manners) && isYesOrNo(manners)))) {
       turn.whole ??= heard
       const yes = tongueOf(heard, talk.tongue) === 'vi' ? 'ừ' : 'yes'
