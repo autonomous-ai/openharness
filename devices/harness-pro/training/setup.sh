@@ -34,5 +34,5 @@ fi
 home/bin/uv sync --frozen --no-dev
 home/venv/bin/python -m unittest
 # The model this computer trains, by its revision; and that the card can work with it.
-HF_HUB_OFFLINE=0 home/venv/bin/python model.py
+home/venv/bin/python model.py
 rm -r home/tmp

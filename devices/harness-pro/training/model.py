@@ -5,14 +5,16 @@
 
 import copy
 import os
+import subprocess
+import sys
 from pathlib import Path
 from string import ascii_uppercase
 
 HERE = Path(__file__).parent
 # Before anything of Hugging Face's is loaded: the models are beside this file, and nothing that reads a person's decisions
-# goes out to the network. Only setup.sh and sweep.py set it otherwise, to fetch them.
+# goes out to the network, whatever the environment says: `fetch` does, in a process of its own.
 os.environ.setdefault("HF_HOME", str(HERE / "home" / "models"))
-os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 # On a card Transformers would fetch a compiled kernel at the first step, whichever is newest: all else here is pinned.
 os.environ["USE_HUB_KERNELS"] = "NO"
@@ -22,7 +24,6 @@ os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
 os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 
 import torch
-from huggingface_hub import snapshot_download
 from peft import PeftModel
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
@@ -93,9 +94,16 @@ IN_4_BITS = "+4bit"
 BASE = TWENTY_SEVEN if room() > 120 else NINE if room() > 23 else FOUR
 
 
+FETCH = """
+import sys
+from huggingface_hub import snapshot_download
+snapshot_download(sys.argv[1], revision=sys.argv[2], allow_patterns=["*.json", "*.jinja", "*.txt", "*.safetensors"])
+"""
+
+
 def fetch(base):
-    name, revision = base.removesuffix(IN_4_BITS).split("@")
-    snapshot_download(name, revision=revision, allow_patterns=["*.json", "*.jinja", "*.txt", "*.safetensors"])
+    """In a process that loads nothing else: bitsandbytes fetches a kernel too where it is let out, whichever is newest (2026-12-30)."""
+    subprocess.run([sys.executable, "-c", FETCH, *base.removesuffix(IN_4_BITS).split("@")], env={**os.environ, "HF_HUB_OFFLINE": "0"}, check=True)
 
 
 def load(base, adapter=None):

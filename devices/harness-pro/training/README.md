@@ -36,8 +36,8 @@ One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asi
    numbers to `runs.jsonl`, also how it did on the calls that they made after they heard Chief's pick (`seen`),
    and on those where they went against what the agent proposed (`against`). None of their words are in either. The same decisions again are "nothing new".
 
-One night at a time on a card, two hours and a minute more for every 40 calls at most, one adapter a person. First comes who never had one, then whose last one is longest
-ago: nobody has more of the cards than others, however often they send. One that is cut off by a restart is begun again, once.
+One night at a time on a card, two hours and a minute more for every 40 calls at most, one adapter a person. First comes who never
+had one, then whose last one is longest ago: nobody has more of the cards than others, however often they send. One that is cut off by a restart is begun again, once.
 
 ## When Chief asks
 
@@ -49,7 +49,12 @@ them](../docs/decision-model.md#where-it-learns-any-number-of-gpu-servers)). A q
 options, all at once, and answered in 0.3 s (a 4090 at the other end of the tunnel). The first after a new adapter takes
 longer than the 5 s Chief gives it, and recalling's pick stands for that one. What waited 5 s for the card is read for nobody. Nothing asked is kept or logged. Asked so, by
 Chief's own code (`cli/src/chief/decide/own.ts`), it chose as in the test before on 177 of 178 calls: all but that first one,
-which a start now asks itself.
+which a start now asks itself. One question at a time for each person, 26 orders at most, 12,000 letters in one and 60,000 in all.
+
+Whose Chief has not asked for thirty days is forgotten, and who has no model 14 days after anything in their folder last changed.
+
+What goes between Chief and here goes through Harness's server. Where that changes it is released first, then these files on every GPU
+server (`systemctl restart chief-decide`), then the computers: each may then send what the next one takes.
 
 ## What the model is asked
 
