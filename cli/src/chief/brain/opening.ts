@@ -172,7 +172,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   }
   /** What became of it since it came up. */
   const raised = (id: string): Raised | undefined => {
-    const was = begun().raised.get(id)
+    const was = toldOf(id)
     return was && was.at >= came.get(id)! ? was : undefined
   }
   const warning = (id: string): number => {
@@ -203,6 +203,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     const was = raised(id), end = deadline(id)
     if (promised(id) && (end === undefined || end > now())) return reminder(id)!
     if (end !== undefined) {
+      if (was?.due === Infinity) return end <= now() ? Infinity : warning(id)
       // A missed opening or a return never repeats a deadline. A time they asked for still stands.
       if (end <= now() || (was && (!was.isTheirs || was.due >= end))) return Infinity
       if (was) return was.due
