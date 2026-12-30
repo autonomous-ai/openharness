@@ -512,9 +512,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.isAmong = room.isOfMany
   talk.mayBeHeard = room.isOfMany
   talk.isPrivate = d => privateRow(d, reader.agents())
-  const privacy = openPrivacy(() => reader.agents(), ordinary)
+  const privacy = openPrivacy(() => reader.agents(), ordinary, () => talk.mayBeHeard() ? decisions.rows() : [])
   talk.covered = d => talk.mayBeHeard() && privacy.covered(d)
-  const checkPrivacy = () => { if (talk.mayBeHeard()) privacy.refresh(decisions.rows()) }
+
   /** Somebody else is here. What Chief has just said, heard back by its own microphone, is nobody. */
   const notesOther = (heard: string): void => {
     if (heard.trim().split(/\s+/).length < 3 || !isWordForWord(heard, (talk.before?.text ?? '').replace(/\[[^\]]*\]\s*/g, ''))) room.others(heard)
@@ -874,6 +874,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if ((!talk.mayBeHeard() && !isQuiet) || turn.forRoom || turn.signal.aborted) return false
     const words = plain(turn.whole ?? turn.heard)
     const read = /^(?:read it to me|read it aloud|đọc đi|đọc cho nghe)$/u.test(words)
+    if (!isQuiet && asksWhatWaits(turn.heard)) privacy.refresh(true)
     const covered = talk.decisions.rows().filter(isQuiet ? talk.isPrivate : talk.covered), isOffered = turn.before.endsWith('?')
     if (!covered.length && !turn.stands.reads?.length) return false
     // A tap offers the words. The first yes reads them, and only a later answer can go to the agent.
@@ -1091,7 +1092,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.voice = openVoice({ devices: talk.devices, trace: talk.trace, feelings: talk.feelings })
 
   talk.readOn()
-  checkPrivacy()
+  privacy.refresh()
   readTheirs()
   // Harness started again in between: that broke it as well.
   if (talk.before) talk.breaks()
@@ -1518,12 +1519,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     mayBeHeard: talk.mayBeHeard,
     covered: talk.covered,
     talking: () => talk.talking?.step,
-    changed() { checkPrivacy(); talk.opening.changed() },
+    changed() { privacy.refresh(); talk.opening.changed() },
     model: talk.model,
     isNew: talk.isNew,
     meets: talk.meets,
     tongues: () => [...new Set(talk.past.filter((one) => one.heard).map((one) => tongueOf(one.heard)))],
-    shared() { talk.unheard = [...talk.unheard, ...talk.readOn()].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-EXCHANGES); checkPrivacy() },
+    shared() { talk.unheard = [...talk.unheard, ...talk.readOn()].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-EXCHANGES); privacy.refresh() },
     fresh: tellAnew,
     async close() {
       talk.closed = true
