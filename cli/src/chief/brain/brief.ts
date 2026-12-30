@@ -99,6 +99,8 @@ export interface Stands {
     /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true }
   /** It asked the decision's options back. */
   isBack?: boolean
+  /** The same question a second time, as they had answered it in words that only the second reader knew (talk/standing.ts). */
+  isAgain?: true
   /** The decision it offered to put off. */
   later?: string
   /** An order for many, that goes with their yes. */
