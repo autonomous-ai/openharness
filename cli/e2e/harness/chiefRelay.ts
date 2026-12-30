@@ -102,6 +102,9 @@ export class ChiefRelay {
   recalls?: (options: string[]) => string
   /** The one word it says to what Chief asks with [system], as reading an old answer does (decide/read.ts). Left out, or undefined: as below. */
   says?: (system: string, told: string) => string | undefined
+  /** How likely it is a small thing, that can be made the other way tomorrow, where Chief asks the model for that one word before it takes one alone
+   *  (decide/final.ts). Without it the server has no such question, and Chief takes nothing. */
+  frees?: (question: string) => number | { status: number }
   /** The words it was asked that of. */
   readonly judged: string[] = []
   /** Every request is refused, as with a key that is good no more. */
@@ -161,6 +164,7 @@ export class ChiefRelay {
     if (path.endsWith('/chat/completions') && this.whom && body.includes('Heard now: ')) return this.judge(body, res)
     if (path.endsWith('/chat/completions') && this.reads && body.includes('The ways to answer it:')) return this.read(body, res)
     if (path.endsWith('/chat/completions') && this.bears && body.includes('The sentence: ')) return this.bear(body, res)
+    if (path.endsWith('/chat/completions') && this.frees && body.includes('Write one word: free or ask.')) return this.free(body, res)
     if (path.endsWith('/chat/completions') && this.proposes && body.includes('The end of what the agent wrote:')) return this.propose(body, res)
     if (path.endsWith('/chat/completions') && this.recalls && body.includes('What they chose before:')) return this.recall(body, res)
     if (!path.endsWith('/messages')) { res.writeHead(404).end('{}'); return }
@@ -212,6 +216,10 @@ export class ChiefRelay {
   private bear(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
     this.word(['yes', 'no'], this.bears!(/The sentence: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? ''), res)
+  }
+  private free(body: string, res: ServerResponse): void {
+    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
+    this.word(['free', 'ask'], this.frees!(messages.at(-1)!.content), res)
   }
   private propose(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }

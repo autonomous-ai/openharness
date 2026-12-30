@@ -161,6 +161,8 @@ export interface Delivery {
   handOver(turn: Turn, decision: string): Promise<Delivered>
   /** An idea of Chief's own, and they give it to [agent]: that is their yes, and that one gets it. */
   entrust(turn: Turn, decision: string, agent: string): Promise<Delivered>
+  /** One that Chief took for them goes another way: as [option], or as their own words. It is their answer from then on. */
+  change(turn: Turn, decision: string, more: { option?: number; words?: string }): Promise<Delivered>
   /** They let go of what they were asked: its agent has one line that it is not needed. */
   letGo(turn: Turn, decision: string): Promise<Delivered>
   /** What the model says they chose, held to what they said. */
@@ -185,11 +187,11 @@ const MOST_OF_ALL = 100
  * as the person heard it, and all they said, whatever part of that the model took ("only for the US" had lost its "not Europe
  * yet"; "okay do that" told it nothing). [first] is the option, or their own words when those say it.
  */
-export function answerText(d: Pick<Decision, 'spoken'> & { options?: string[] }, first: string, heard: string, advice?: string): string {
+export function answerText(d: Pick<Decision, 'spoken'> & { options?: string[]; how?: Decision['how'] }, first: string, heard: string, advice?: string): string {
   const isAll = plain(first) === plain(heard), all = heard.trim()
   // In their own words it is all they said, to its last full stop.
   // A yes, or "until Friday", is to what Chief said it would do: whoever reads them has to know that.
-  return `${isAll && all.startsWith(first) && !d.options?.includes(first) ? all : first}\n\nThat is my answer to "${d.spoken}"${advice ? ` Chief had added: "${advice}"` : ''}${isAll ? '' : ` What I said aloud to Chief: "${heard}"`}`
+  return `${isAll && all.startsWith(first) && !d.options?.includes(first) ? all : first}\n\nThat is my answer to "${d.spoken}"${d.how === 'auto' ? ' It stands over what Chief gave you for me.' : ''}${advice ? ` Chief had added: "${advice}"` : ''}${isAll ? '' : ` What I said aloud to Chief: "${heard}"`}`
 }
 
 /** All they said for it, over two breaths. */
@@ -356,6 +358,11 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       const d = decisions.get(decision)
       if (turn.signal.aborted || !d || !isOpen(d) || !isIdea(d)) return no('It is not open any more. Nothing was sent.')
       return give(turn, d, d.yes ?? 0, { first: turn.heard, heard: turn.heard, words: turn.heard, to: agent })
+    },
+    async change(turn, decision, { option, words = turn.heard }) {
+      const d = decisions.get(decision)
+      if (turn.signal.aborted || !d || d.how !== 'auto' || (option !== undefined && d.options[option] === undefined)) return no('It is not one that you took. Nothing was sent.')
+      return give(turn, d, option ?? null, { first: option === undefined ? words : d.options[option]!, heard: turn.heard, words: turn.heard })
     },
     async letGo(turn, decision) {
       const d = decisions.get(decision)
@@ -604,5 +611,5 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
     if (!given.ok && turn) turn.isRefused = true
     return given
   }
-  return { again, choose: delivery.choose, handOver: delivery.handOver, entrust: delivery.entrust, letGo: delivery.letGo, decide: (turn, input) => marked(turn, delivery.decide(turn, input)), tell: (turn, input) => marked(turn, delivery.tell(turn, input)) }
+  return { again, choose: delivery.choose, handOver: delivery.handOver, entrust: delivery.entrust, letGo: delivery.letGo, change: delivery.change, decide: (turn, input) => marked(turn, delivery.decide(turn, input)), tell: (turn, input) => marked(turn, delivery.tell(turn, input)) }
 }

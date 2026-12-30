@@ -796,12 +796,51 @@ describe('a decision', () => {
     expect(await desk.share.take('d3-aaa')).toBe(true)
   })
 
+  describe('that Chief answers for them, in Auto', () => {
+    const mode = async (computer: Computer, to: string): Promise<void> => { computer.chief!.write('settings', { mode: to }); computer.share.wrote(); await pass(SOON_MS) }
+
+    it('goes where every other Chief says that nobody answers it there', async () => {
+      const { desk, laptop } = await two()
+      await mode(desk, 'auto')
+      expect(await desk.share.take('d1-aaa', true)).toBe(true)
+      await laptop.share.take('d2-aaa')
+      expect(await desk.share.take('d2-aaa', true)).toBe(false)
+    })
+    it('waits for a computer that gives no answer: they may be answering it there', async () => {
+      const { desk } = await two()
+      cut.add('desklaptop')
+      const taking = desk.share.take('d1-aaa', true)
+      await vi.advanceTimersByTimeAsync(TAKE_MS)
+      expect(await taking).toBe(false)
+      cut.clear()
+      expect(await desk.share.take('d1-aaa', true)).toBe(true)
+    })
+    it('not while they talk with Chief there', async () => {
+      const { desk, laptop } = await two()
+      await laptop.touch(true)
+      expect(await desk.share.take('d1-aaa', true)).toBe(false)
+      expect(await desk.share.take('d1-aaa')).toBe(true)
+    })
+    it('not where they went to another mode there a moment ago, which is not known here yet', async () => {
+      const { desk, laptop } = await two()
+      await mode(desk, 'auto')
+      laptop.chief!.write('settings', { mode: 'ask' })
+      expect(await desk.share.take('d1-aaa', true)).toBe(false)
+      expect(await desk.share.take('d1-aaa')).toBe(true)
+      // And the other way round what stands there is the older word.
+      await mode(laptop, 'ask')
+      desk.chief!.write('settings', { mode: 'auto' })
+      expect(await desk.share.take('d3-aaa', true)).toBe(true)
+    })
+  })
+
   it('asks nobody where there is no other Chief at work', async () => {
     const desk = new Computer('desk')
     new Computer('mini')
     await desk.plug()
     sent = []
     expect(await desk.share.take('d1-aaa')).toBe(true)
+    expect(await desk.share.take('d2-aaa', true)).toBe(true)
     expect(sent).toEqual([])
   })
 })

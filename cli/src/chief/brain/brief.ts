@@ -74,6 +74,11 @@ export interface Stands {
   asks?: string
   /** What Chief would do of that, as it said behind the question: it stands as long as the question does. */
   advice?: Advice
+  /** It has just told them of these, which it took for them (decide/auto.ts), and of these it has not. */
+  took?: string[]
+  tookLeft?: string[]
+  /** One of them that they may want another way: it goes so with their yes. */
+  redo?: { id: string; option?: number }
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
   offer?: { agent: string; words: string; decision?: string; /** What they had said beside it. */ besides?: string; /** What Chief had said that it would do, as they said them. */ advice?: string; /** What is before them comes once more after it. */ goesOn?: true }
   /** It asked the decision's options back. */

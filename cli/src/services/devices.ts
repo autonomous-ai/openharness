@@ -5512,7 +5512,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       send: chiefSend,
       wrote: (to) => chiefSharing.wrote(to),
       model: (out) => chief.isOut('model', out),
-      take: (id) => chiefSharing.take(id),
+      take: (id, forThem) => chiefSharing.take(id, forThem),
       past: (machine, ask) => chiefSharing.past(machine, ask),
       forget: () => {
         part.call('chief', () => chiefHeld.forget())

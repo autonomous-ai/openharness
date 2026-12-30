@@ -1227,8 +1227,8 @@ export interface ChiefActs {
   wrote(to?: string): void
   /** Its model is refused, or answers again. */
   model(out: boolean): void
-  /** Whether the person's words for a decision may go from here, or they answered it at another computer. */
-  take(id: string): Promise<boolean>
+  /** Whether the person's words for a decision may go from here, or they answered it at another computer. [forThem]: Chief's own, in Auto. */
+  take(id: string, forThem?: true): Promise<boolean>
   /** What they answered in old sessions on that computer, before a time or up to now. Null: it does not answer now, or still reads. */
   past(machine: string, ask: { before?: string; limit: number }): Promise<PastPage | null>
   forget(): Promise<{ ok: true; later: string[] } | { ok: false }>
@@ -1312,7 +1312,7 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay'
       },
     },
     chiefModel: { maxBytes: 64, perSecond, handle: ({ out }) => typeof out === 'boolean' ? chief.model(out) : REFUSED },
-    chiefTake: { maxBytes: 128, perSecond, handle: ({ id }) => isDecisionId(id) ? chief.take(id).then((ok) => ({ ok })) : REFUSED },
+    chiefTake: { maxBytes: 128, perSecond, handle: ({ id, forThem }) => isDecisionId(id) && (forThem === undefined || forThem === true) ? chief.take(id, forThem).then((ok) => ({ ok })) : REFUSED },
     chiefPast: {
       maxBytes: 512,
       perSecond,
