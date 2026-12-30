@@ -42,7 +42,7 @@ describe('an answer that was held as Harness started again', () => {
     relay = await ChiefRelay.start()
     relay.serves(fleet.a.daemon.env.HOME!)
     await Promise.all([open('here'), open('there')])
-    pro = await ChiefPro.open()
+    pro = await ChiefPro.open({ backend: fleet.backend })
     writeFileSync(dials, JSON.stringify([{ serial: 'E2E-PRO', path: pro.path }]))
     pro.dial.keepGreeting()
     await pro.dial.next((m) => m.t === 'agents.end', 60_000, 'its greeting')

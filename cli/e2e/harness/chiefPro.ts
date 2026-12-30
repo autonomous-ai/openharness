@@ -20,6 +20,7 @@ import { createHash } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { heardClip } from '../../src/cable/__fixtures__/heardClip.js'
 import { raised } from '../../src/cable/voiceGain.js'
+import { lettersOf } from '../../src/cable/voiceLevel.js'
 import { CableType } from '../../src/cable/cableFrame.js'
 import { until } from './daemon.js'
 import { SETTINGS } from './desk.js'
@@ -69,6 +70,9 @@ const EARLY_MS = 10_000
 /** The most rows of DECISIONS a frame has, the most there are, and what a row holds, in bytes. */
 const ROWS = { pick: 40, page: 12, most: 49, id: 24, words: 48 }
 
+/** What they say, as the fake backend's speech to text has it: a part for each time they begin, with ` … ` between them. A voice takes its time for that, and more words than it can
+ *  have said are nobody's. */
+export interface Mouth { readonly speech: string | null }
 export interface Heard {
   id: number
   text: string
@@ -153,7 +157,7 @@ export class ChiefPro {
   /** The talk that is on waits for a word until then, and the microphone that is open in it. */
   private until = 0
   private silence?: NodeJS.Timeout
-  private mic: { uploadId: string; isHeard: boolean; room: NodeJS.Timeout; lead?: NodeJS.Timeout } | null = null
+  private mic: { uploadId: string; isHeard: boolean; room: NodeJS.Timeout; lead?: NodeJS.Timeout; /** How often they began to speak into it. */ goes: number } | null = null
   /** The pages of a list that is still coming, and one that waits for a finger to lift. */
   private pages: Row[] = []
   private next: Row[] | null = null
@@ -201,16 +205,16 @@ export class ChiefPro {
   dial!: FakeDial
 
   /** [greeting]: what it says of itself, which an update changes. */
-  private constructor(private readonly mac: string, private readonly greeting: Record<string, string>) {}
+  private constructor(private readonly mac: string, private readonly greeting: Record<string, string>, private readonly backend: Mouth) {}
 
   /** `chief: null` is a Pro of before Chief. `fw`: the release it runs, and so it takes updates. */
   /** `lines: null`: one from before a tile was a line, and `v1` from when the microphone opened there by itself. */
-  static async open(options: { mac?: string; chief?: string | null; lines?: null | 'v1'; fw?: string } = {}): Promise<ChiefPro> {
+  static async open(options: { backend: Mouth; mac?: string; chief?: string | null; lines?: null | 'v1'; fw?: string }): Promise<ChiefPro> {
     const { chief, lines, ...board } = PRO
     const pro = new ChiefPro(options.mac ?? 'e2:e0:00:00:00:0c', {
       ...board, ...(options.chief === null ? {} : { chief: options.chief ?? chief, ...(options.lines !== null && { lines: options.lines ?? lines }) }),
       ...(options.fw ? { fw: options.fw, hw: 'harness-pro', ota: 'v1' } : {}),
-    })
+    }, options.backend)
     await pro.plugIn()
     return pro
   }
@@ -503,7 +507,7 @@ export class ChiefPro {
     this.hasWords = false
     this.opened.push(Date.now())
     this.dial.send({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId, ...(this.line && { to: this.line }) })
-    this.mic = { uploadId, isHeard: false, room: setInterval(() => this.dial.audio(Buffer.alloc(200 * 32)), 200) }
+    this.mic = { uploadId, isHeard: false, goes: 0, room: setInterval(() => this.dial.audio(Buffer.alloc(200 * 32)), 200) }
     this.forgets(ms)
   }
   /** So long with no word, and it is shut. */
@@ -578,6 +582,11 @@ export class ChiefPro {
     waits(PAUSED_MS)
     return uploadId
   }
+  /** Their voice, from where they begin until they stop: 0.4 s, and as much again for each twenty letters behind the first thirty. */
+  private voice(): Buffer[] {
+    const letters = lettersOf((this.backend.speech ?? '').split(' … ')[this.mic!.goes++] ?? '')
+    return Array.from({ length: Math.max(1, Math.ceil((letters - 10) / 20)) }).flatMap(() => heardClip())
+  }
   /** The recording in which they have said it, and which is about to end. */
   private pausing: unknown = null
   get isPausing(): boolean { return this.mic !== null && this.mic === this.pausing }
@@ -602,7 +611,7 @@ export class ChiefPro {
           return uploadId
         }
       }
-      for (const frame of heardClip()) this.dial.audio(frame)
+      for (const frame of this.voice()) this.dial.audio(frame)
       if (isTold) this.dial.send({ t: 'chief.control', op: 'resume', id: 0 })
       last = Date.now()
     }
@@ -622,7 +631,7 @@ export class ChiefPro {
       clearTimeout(this.silence)
       // Chief was about to speak: the person comes first.
       if (this.clip && !this.clip.began) this.drop()
-      for (const frame of heardClip()) this.dial.audio(gain === 1 ? frame : raised(frame, gain))
+      for (const frame of this.voice()) this.dial.audio(gain === 1 ? frame : raised(frame, gain))
       if (isLoud) mic.room = setInterval(() => this.dial.audio(Buffer.alloc(200 * 32)), 200)
       if (this.line) this.forgets(FORGOTTEN_MS)
       return mic.uploadId
