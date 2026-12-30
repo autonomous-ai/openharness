@@ -72,7 +72,8 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
     world.pro.hangUp()
     const since = world.pro.heard.length
     await sleep(8_000)
-    world.later(90_000)
+    // Chief had begun that talk, and begins the next one no sooner than ten minutes later.
+    world.later(11 * 60_000)
     world.pro.swipe('light')
     expect((await world.pro.says(since, 60_000, 'Chief to tell what came of it')).text).toBe('timer is done: the reminders come within two seconds now.')
     world.pro.hangUp()
