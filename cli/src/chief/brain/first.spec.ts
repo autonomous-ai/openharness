@@ -75,6 +75,74 @@ describe('Chief says who it is, once', () => {
     expect(await say('the first one')).toBe('The phone prices are ready. Take them?')
     expect(await say('yes')).toMatch(/Sent|is there|have your/)
   })
+  it.each(['clock', 'soon', 'done'] as const)('names a %s warning even when nobody answered the introduction', async (how) => {
+    await pass(25_000)
+    expect(last()).toBe(`${INTRO} Nothing needs you right now.`)
+    talk.line({ over: 'silence' })
+    await pass(11 * 60_000)
+    const shop = agents[2]!, against = 'Keep the new prices private until I approve the list.'
+    const did = 'I published the new prices.'
+    const due = new Date(Date.now() + 47 * 60_000)
+    const message = reader.write(shop, 'agent', how === 'done' ? did : 'I will publish the new prices.', { state: 'working' })
+    const d = decisions.add({
+      agent: shop.id, message: message.n, kind: 'ship', topic: 'New prices',
+      question: 'Publish the prices?', spoken: 'Publish the prices?', options: ['Yes', 'No'], facts: [], pick: 1, why: 'Wait for approval.',
+      warning: { against, ...(how === 'done' && { did }) }, ...(how === 'clock' && { due: due.toISOString() }),
+    })
+    await pass(how === 'clock' ? 32 * 60_000 + 100 : 21_000)
+    expect(last()).toContain('Shop')
+    expect(last()).toContain(against)
+    if (how === 'clock') expect(last()).toContain(due.toTimeString().slice(0, 5))
+    if (how === 'done') expect(last()).toContain(did)
+    expect(devices.clips.at(-1)?.about).toBe(d.id)
+    talk.line({ over: 'silence' })
+    await pass(16 * 60_000)
+    expect(devices.clips.filter((clip) => clip.about === d.id)).toHaveLength(1)
+    expect(devices.sends).toEqual([])
+  })
+
+  it.each(['planned', 'done'])('says a %s warning as its first words and never introduces itself over it later', async (kind) => {
+    const shop = agents[2]!, against = 'Keep them switched off until I have seen them.'
+    const plan = 'I will switch the gift cards on at 11:45.'
+    const did = 'I switched the gift cards on.'
+    const d = decisions.add({
+      agent: shop.id, message: reader.write(shop, 'agent', kind === 'done' ? did : plan, { state: 'working' }).n,
+      kind: 'ship', topic: 'Gift cards live', question: 'Switch them on?', spoken: 'Switch gift cards on?', options: ['Yes', 'No'],
+      facts: [], pick: 1, why: 'Wait for review.', warning: { against, ...(kind === 'done' ? { did } : { plan }) },
+      ...(kind === 'planned' && { due: new Date(2026, 11, 30, 11, 45).toISOString() }),
+    })
+    await pass(25_000)
+    expect(devices.clips.at(-1)?.about).toBe(d.id)
+    talk.line({ over: 'silence' })
+    await talk.close()
+    await start()
+    await pass(22 * 60_000)
+    waits('Disk space', 1)
+    await pass(2 * 60_000 + 100)
+    expect(last()).toMatch(/disk space/i)
+    expect(devices.clips.map(({ text }) => text).join(' ')).not.toContain(INTRO)
+    expect(devices.clips.filter(({ about }) => about === d.id)).toHaveLength(1)
+  })
+
+  it('names the warning first when another agent needs an answer at the same time', async () => {
+    vi.setSystemTime(new Date(2026, 11, 30, 10, 47))
+    await pass(25_000)
+    talk.line({ over: 'silence' })
+    await pass(11 * 60_000)
+    const shop = agents[2]!, against = 'Keep them switched off until I have seen them.'
+    const d = decisions.add({
+      agent: shop.id, message: reader.write(shop, 'agent', 'I will switch gift cards on at 11:45.', { state: 'working' }).n,
+      kind: 'ship', topic: 'Gift cards live', question: 'Switch them on?', spoken: 'Switch gift cards on?', options: ['Yes', 'No'],
+      facts: [], pick: 1, why: 'Wait for review.', warning: { against, plan: 'I will switch gift cards on at 11:45.' }, due: new Date(2026, 11, 30, 11, 45).toISOString(),
+    })
+    waits('Disk space', 1)
+    await pass(21_000)
+    expect(last()).toContain('Should I tell Shop to wait?')
+    expect(last()).toContain('11:45')
+    expect(last()).toContain(against)
+    expect(devices.clips.at(-1)?.about).toBe(d.id)
+  })
+
   it('one thing without its name', async () => {
     waits('Phone prices')
     await pass(21_000)

@@ -46,7 +46,9 @@ export function openStandsOn(talk: Talking): StandsOn {
     all.sort((a, b) => (a.t < b.t ? -1 : 1))
     // What was said on a line of LIVE was to an agent, and by it. What they heard there is told.
     for (const one of all) if (one.to) for (const id of one.told ?? []) talk.raise(id, Date.parse(one.t)); else heed(one)
-    const lines = all.filter((one) => !one.landed && !one.to && !one.lost), news = lines.filter((one) => !one.over)
+    // Dropped at another computer, an order may wait at this one.
+    for (const id of all.flatMap(({ unwanted }) => unwanted ?? [])) if (talk.underWay.has(id)) void talk.devices.drop(id).then((isOff) => { if (isOff) talk.forgo(id) }).catch(() => {})
+    const lines = all.filter((one) => !one.landed && !one.to && !one.lost && !one.unwanted), news = lines.filter((one) => !one.over)
     talk.past = [...talk.past, ...news].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-PAST)
     if (!talk.talking) talk.tongue = usualTongue(talk.past, talk.tongue)
     const newest = lines.length ? lines.reduce((a, b) => (a.w > b.w ? a : b)) : undefined
@@ -77,9 +79,10 @@ export function openStandsOn(talk: Talking): StandsOn {
     talk.reports.line(one)
     if (one.wished) talk.ideas?.wish?.(at)
     for (const to of one.sent ?? []) if (to.id) talk.underWay.set(to.id, to)
+    for (const id of one.unwanted ?? []) { const to = talk.underWay.get(id); if (to) { to.unwanted = true; to.ok = false; delete to.held; delete to.asks } }
     if (one.landed) {
       const to = talk.underWay.get(one.landed.id)
-      if (to) { to.ok = one.landed.ok; delete to.held }
+      if (to) { to.ok = one.landed.ok; delete to.held; delete to.asks; delete to.unwanted }
       talk.underWay.delete(one.landed.id)
     }
     if (one.began) {

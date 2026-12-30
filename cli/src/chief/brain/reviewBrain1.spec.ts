@@ -21,14 +21,10 @@ const turn = (heard: string, more: Partial<Turn> = {}): Turn => ({ heard, before
 const ask = (more: Partial<Decision> = {}): Decision => decisions.add({ kind: 'fix', agent: site.id, message: reader.write(site, 'agent', 'Shall I open the beta?').n, question: 'Open the beta?', options: ['Open the beta tonight', 'Keep it closed'], facts: [], spoken: 'The beta is ready. Open the beta tonight?', pick: 0, yes: 0, no: 1, why: 'w', ...more })
 const firsts = () => devices.sends.map((s) => s.text.split('\n')[0])
 
-it('E: named agent stopped, order goes to another', async () => {
+it('E: named agent stopped: nothing is sent, and they are told', async () => {
   reader.change(site, { state: 'stopped' })
-  await delivery.tell(turn('tell Site to stop the export'), { agents: ['Docs'], message: 'Stop the export.', words: 'tell Site to stop the export' })
-  expect(devices.sends).toEqual([])
-})
-it('E2: same, with docs just spoken of', async () => {
-  reader.add('Lamps'); reader.change(site, { state: 'stopped' })
-  await delivery.tell(turn('tell Site to stop the export', { about: [docs.id] }), { agents: ['Docs'], message: 'Stop the export.', words: 'tell Site to stop the export' })
+  const said = turn('tell Site to stop the export')
+  expect(await delivery.tell(said, { agents: ['Site'], message: 'Stop the export.', words: 'tell Site to stop the export' })).toMatchObject({ ok: true, sent: [{ agent: site.id, ok: false, resting: true }] })
   expect(devices.sends).toEqual([])
 })
 it.each([["don't tell Docs to deploy", 'tell Docs to deploy'], ['tell Docs not to deploy', 'tell Docs not to deploy'], ['tell Docs to never deploy', 'deploy'], ['bảo Docs đừng deploy', 'bảo Docs đừng deploy']])('G: negation lost in tell: %s', async (heard, words) => {

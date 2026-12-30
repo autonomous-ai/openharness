@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -80,8 +80,25 @@ it('keeps no address it cannot use', () => {
   }
 })
 
+it('turns Chief\'s log of its steps on by being run, and off ends that here and at every computer of theirs', async () => {
+  const steps = join(made.folder, 'steps'), nobody = { computers: async () => [], open: async () => { throw new Error('none') } }
+  rmSync(steps, { recursive: true })
+  const running = run([], { found: nobody })
+  await vi.waitFor(() => expect(said[0]).toMatch(/http:\S+/))
+  expect(existsSync(steps)).toBe(true)
+  over.abort()
+  await running
+  expect(await run(['off'], { found: nobody })).toBe(0)
+  expect([existsSync(steps), said.at(-1)]).toEqual([false, 'Chief keeps no log of its steps any more, here and on your computers that are on. What there was is deleted.'])
+  const away = { computers: async () => [{ id: 's', name: 'Studio' }], open: async () => { throw new Error('away') } }
+  expect(await run(['off'], { found: away })).toBe(1)
+  expect(wrong.at(-1)).toBe('Deleted here. Studio did not answer: say it again once it is on.')
+  expect(await run(['off'], { found: { ...nobody, computers: async () => { throw new Error('no daemon') } } })).toBe(1)
+  expect(wrong.at(-1)).toMatch(/^Deleted here\. Your other computers could not be asked: /)
+})
+
 it('refuses what it does not know', async () => {
-  expect([await run(['--all']), await run(['--json'])]).toEqual([2, 2])
+  expect([await run(['--all']), await run(['--json']), await run(['off', 'now'])]).toEqual([2, 2, 2])
   expect(await run([], { folder: () => null })).toBe(1)
   expect(wrong.at(-1)).toContain('harness login')
 })

@@ -151,10 +151,10 @@ describe('Chief\'s stream', () => {
 
 function acts() {
   const did = {
-    list: vi.fn(), say: vi.fn(() => true), through: vi.fn(), end: vi.fn(), keys: vi.fn(), news: vi.fn(),
+    list: vi.fn(), say: vi.fn(() => true), through: vi.fn(), end: vi.fn(), over: vi.fn(), keys: vi.fn(), news: vi.fn(),
     send: vi.fn<ChiefActs['send']>(async () => ({ ok: true, held: false })),
     volume: vi.fn<ChiefActs['volume']>((level) => level ?? 8),
-    wrote: vi.fn(), model: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'),
+    wrote: vi.fn(), model: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'), drop: vi.fn<ChiefActs['drop']>(async (id) => (id === 'w3' ? undefined : id === 'w1')),
     past: vi.fn<ChiefActs['past']>(async (machine) => (machine === 'm1' ? { answers: [], more: true } : null)),
     forget: vi.fn<ChiefActs['forget']>(async () => ({ ok: true, later: ['Laptop'] })),
     own: vi.fn<ChiefActs['own']>(async () => {}),
@@ -241,8 +241,10 @@ describe('Chief\'s messages', () => {
     for (const message of [{}, { renews: true }]) expect(handle(handlers.chiefEnd, { type: 'chiefEnd', ...message })).toBeUndefined()
     expect(handle(handlers.chiefEnd, { type: 'chiefEnd', renews: true, answers: 'v1' })).toBeUndefined()
     expect(did.end.mock.calls).toEqual([[false, undefined], [true, undefined], [true, 'v1']])
-    for (const bad of [{ renews: 'yes' }, { renews: false }, { answers: '' }, { answers: 7 }]) expect(handle(handlers.chiefEnd, { type: 'chiefEnd', ...bad })).toBe(REFUSED)
-    expect(did.end).toHaveBeenCalledTimes(3)
+    expect(handle(handlers.chiefEnd, { type: 'chiefEnd', over: true })).toBeUndefined()
+    expect(did.over).toHaveBeenCalledTimes(1)
+    for (const bad of [{ renews: 'yes' }, { renews: false }, { answers: '' }, { answers: 7 }, { over: false }, { over: 'lost' }, { over: true, renews: true }]) expect(handle(handlers.chiefEnd, { type: 'chiefEnd', ...bad })).toBe(REFUSED)
+    expect([did.end.mock.calls.length, did.over.mock.calls.length]).toEqual([3, 1])
     expect(Buffer.byteLength(JSON.stringify({ type: 'chiefEnd', renews: true, answers: 'v'.repeat(64) }))).toBeLessThanOrEqual(handlers.chiefEnd.maxBytes)
   })
 
@@ -324,6 +326,12 @@ describe('Chief\'s messages', () => {
     expect(await handle(handlers.chiefTake, { type: 'chiefTake', id: 'd1-aaa', forThem: true })).toEqual({ ok: true })
     expect(did.take).toHaveBeenLastCalledWith('d1-aaa', true)
     expect(handle(handlers.chiefTake, { type: 'chiefTake', id: 'd1-aaa', forThem: 1 })).toBe(REFUSED)
+  })
+
+  it('an order that waits is dropped by its id, and says whether it still waited, where that is known', async () => {
+    const { handlers } = acts()
+    expect(await Promise.all(['w1', 'w2', 'w3'].map((id) => handle(handlers.chiefDrop, { type: 'chiefDrop', id })))).toEqual([{ ok: true }, { ok: false }, {}])
+    for (const id of ['', 7, 'w'.repeat(65)]) expect(handle(handlers.chiefDrop, { type: 'chiefDrop', id })).toBe(REFUSED)
   })
 
   it('forget is answered once it is done, with who could not be told yet', async () => {

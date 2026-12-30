@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, utimesSync, w
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { openSession, SessionFailed, type Session, type SessionOptions } from './session.js'
+import { type Calls, openSession, SessionFailed, type Session, type SessionOptions } from './session.js'
 import { strays } from './speech.js'
 import { folder } from './testing/fakes.js'
 
@@ -175,6 +175,18 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect((await session.ask('args')).text).not.toContain('tools-token')
     expect((await session.ask('env CHIEF_TOOLS_TOKEN')).text).toBe('tools-token')
     expect(statSync(join(dir, 'claude', 'talk')).mode & 0o777).toBe(0o700)
+  })
+
+  // The first runs while the next is still written: of an order for two agents they heard "Sent to Site!" (2026-12-30).
+  it('tells of all that it calls in one message, as that grows and once it is whole', async () => {
+    open()
+    const messages: Calls[] = [], reply = session.ask('calls Site Docs', { onCalls: (calls) => { messages.push(calls) } })
+    await vi.waitFor(() => { expect(messages[0]?.all).toEqual([{ name: 'tell', input: { agents: ['Site'] } }]) })
+    await messages[0]!.whole
+    expect(messages[0]!.all.map(({ input }) => input)).toEqual([{ agents: ['Site'] }, { agents: ['Docs'] }])
+    expect((await reply).text).toBe('Both have it.')
+    await messages[1]!.whole
+    expect(messages.slice(1).map(({ all }) => all)).toEqual([[]])
   })
 
   it('tells words that stand beside a tool call from those that follow its answer', async () => {

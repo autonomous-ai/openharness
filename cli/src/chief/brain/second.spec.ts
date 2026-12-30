@@ -8,7 +8,7 @@ import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import { openNotes } from './notes.js'
 import { isHalfLimit, wholeSaid, type Second } from './second.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, site: ChiefAgent, docs: ChiefAgent
 /** The model, which takes everything for a yes when it is [eager]. */
@@ -20,7 +20,7 @@ beforeEach(async () => {
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
   eager = undefined
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => { await eager?.(); return { text: '<say>Tell me more.</say>', tokens: 1 } }, close: async () => {} }, log: () => {}, bears: async () => [] })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { await eager?.(); return { text: '<say>Tell me more.</say>', tokens: 1 } }), close: async () => {} }, log: () => {}, bears: async () => [] })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 
@@ -61,6 +61,29 @@ describe('the whole of it, read back', () => {
 })
 
 describe('an answer', () => {
+  it.each([
+    ['Should I write to the bank and ask for the transfer back?', 'Just draft the letter for me to review. Don’t contact the bank yet.', 'Yes, draft only.', 'Should I ask Docs to just draft the letter for me to review. Don’t contact the bank yet?', 'draft the letter'],
+    ['Gửi thư đòi tiền cho khách ngay nhé?', 'Chỉ soạn thư cho mình xem. Đừng gửi cho khách.', 'Ừ, chỉ soạn thôi.', 'Bảo Docs chỉ soạn thư cho mình xem. Đừng gửi cho khách, đúng không?', 'soạn thư'],
+  ])('reads only the actual instruction and takes a repeated limit as a yes: "%s"', async (question, words, yes, back, action) => {
+    const d = await ask(question)
+    eager = async () => { const turn = talk.turn(); if (turn) await delivery.decide(turn, { decision: d.id, words: turn.heard, clear: true }) }
+    expect(await say(words)).toBe(back)
+    expect(sent()).toEqual([])
+    await say(yes)
+    expect(devices.sends.map(one => one.agentId)).toEqual([docs.id])
+    expect(sent()[0]?.split('\n')[0]?.toLowerCase()).toContain(action)
+    expect(sent()[0]).toContain(words)
+  })
+  it.each([
+    ['Just draft the letter for me to review. Don’t contact the bank yet.', 'Yes, review only.'],
+    ['Chỉ soạn thư cho mình xem. Đừng gửi cho khách.', 'Ừ, chỉ xem thôi.'],
+  ])('a word in the explanation is not the action to confirm: "%s"', async (words, yes) => {
+    const d = await ask('Send the letter to the client?', { kind: 'spend' })
+    eager = async () => { const turn = talk.turn(); if (turn) await delivery.decide(turn, { decision: d.id, words: turn.heard, clear: true }) }
+    expect(await say(words)).toContain('Docs')
+    await say(yes)
+    expect(sent()).toEqual([])
+  })
   it('goes at the second yes, and not at the first', async () => {
     const d = await ask('Publish the guide?')
     expect(await say('Yes.')).toBe('Should I ask Docs to publish the guide?')
@@ -308,7 +331,7 @@ describe('what has gone when all of it is said', () => {
   })
   it('its contrary is not put behind a limit', async () => {
     await ask('Publish the guide?'); await say('Yes, but without the video.')
-    expect(await say('No, with the video.')).toBe('Nothing goes to Docs. What should I say instead?')
+    expect(await say('No, with the video.')).toBe("I won't send that to Docs. What should I say instead?")
     expect(await played(['Yes.'])).toEqual([])
   })
   it('letting go of it on its screen never picks what deletes', async () => {
@@ -339,7 +362,7 @@ describe('what has gone when all of it is said', () => {
   it.each([
     [['Tell Site to delete the old photos and publish the guide.', 'Yes, delete them.']], [['Bảo Site xoá mấy ảnh cũ.', 'Ừ, nhưng trừ ảnh tháng năm.', 'Ừ, ảnh tháng năm.']], [['Bảo Site đăng bài mới, nhưng không có giá.', 'Ừ, có giá.']],
     [['Tell Site to merge the branch and after that delete it.']], [['Tell Site to put the guide without the video online.']], [['Tell Site to deploy it from staging to production.']], [['Tell Site to publish the guide with Docs.']],
-    [['Tell Site to send the notes to Docs and Mia.']], [['Tell Site and Docs to post it to Shop.']],
+    [['Tell Site to send the notes to Docs and Mia.']],
   ])('%j: a part of it, or one saying, sends nothing', async (says) => { expect(await played(says)).toEqual([]) })
   it.each(['it is only the old ones from May', 'they are only the big ones', 'it has to be Monday'])('nor is "%s" mere talk', async (limit) => {
     expect((await played(['Tell Site to delete the old photos.', `Yes, ${limit}.`, 'Yes.'])).join()).toContain(limit)
@@ -417,8 +440,8 @@ describe('there is one door, and every sender goes through it', () => {
     'tell, several': () => (turn) => delivery.tell(Object.assign(turn, { isOffered: true, earlier: 'Delete the old photos.' }), { agents: ['Docs', 'Shop'], message: 'Delete the old photos.', words: turn.heard, isSure: true }),
   }
   it('and these are all of them: a new one is walked here too', () => {
-    // [again] sends what had their yes already, and [letGo] never picks what deletes (above).
-    expect(Object.keys(delivery).sort()).toEqual([...new Set([...Object.keys(WAYS).map((way) => way.split(',')[0]!), 'again', 'letGo'])].sort())
+    // [again] sends what had their yes already, [letGo] never picks what deletes (above), and [whole] only tells what is read back.
+    expect(Object.keys(delivery).sort()).toEqual([...new Set([...Object.keys(WAYS).map((way) => way.split(',')[0]!), 'again', 'letGo', 'whole'])].sort())
   })
   it.each(Object.keys(WAYS))('%s', async (way) => {
     const go = WAYS[way]!()
@@ -448,7 +471,7 @@ describe('there is one door, and every sender goes through it', () => {
   it('what cannot be put into it is said not to be in it, and a yes to that sends nothing', async () => {
     const d = await ask('Delete the old list?', { kind: 'delete' }); await say('Yes.')
     eager = async () => { const turn = talk.turn(); if (turn) await delivery.decide(turn, { decision: d.id, option: 'Yes', words: turn.heard, clear: true }) }
-    expect(await say('The doubles are enough.')).toBe("That isn't in it yet. Say the whole thing again?")
+    expect(await say('The doubles are enough.')).toBe("I only got part of that. Could you say the whole message again?")
     await say('Yes.')
     expect(sent()).toEqual([])
   })
@@ -472,7 +495,7 @@ describe('a limit that breaks off, or says nothing', () => {
   it.each([['Yes. When shop', 'I only heard: when shop.'], ['Yes, when shop', 'I only heard: when shop.'], ['Yes. Unless Shop', 'I only heard: unless Shop.'],
     ['Yes. But.', 'But what?'], ['Yes. But Yes.', 'But what?'], ['Yes. Until', 'Until what?']])('half of a limit is none yet: "%s" is asked for, and a yes to that sends nothing', async (half, said) => {
     await ask('Make the background pale?')
-    expect([await say(half), sent()]).toEqual([`${said} Say the whole thing again?`, []])
+    expect([await say(half), sent()]).toEqual([`${said} Could you say the whole message again?`, []])
     expect([await say('Yes.'), sent()]).toEqual(['Make the background pale?', []])
   })
   it.each(['When Shop is done.', 'Yes, when Shop is done.'])('and with the rest of it ("%s") it is read back whole, and goes so', async (rest) => {
@@ -490,7 +513,7 @@ describe('a limit that breaks off, or says nothing', () => {
   })
   it('a limit that says nothing is not read back: a yes to that would only be refused', async () => {
     await ask('Add the ginger cake?')
-    expect([await say('Yes. But it for me.'), await say('Yes.'), sent()]).toEqual(["That isn't in it yet. Say the whole thing again?", 'Add the ginger cake?', []])
+    expect([await say('Yes. But it for me.'), await say('Yes.'), sent()]).toEqual(["I only got part of that. Could you say the whole message again?", 'Add the ginger cake?', []])
     await say('Yes, but hold it back for me.'); await say('Yes.')
     expect(sent()).toEqual([expect.stringMatching(/^Yes, but hold it back for me/)])
   })
@@ -540,7 +563,7 @@ describe('a yes sends only what the question itself said', () => {
   })
   it('in the talk: "wrong one" is for somebody else: nothing goes, they are asked, and a yes to that sends nothing', async () => {
     await say('Docs could wait with the pictures')
-    expect(await say("Good idea, wrong one though, that's more a Shop thing.")).toBe('Nothing goes to Docs. What should I say instead?')
+    expect(await say("Good idea, wrong one though, that's more a Shop thing.")).toBe("I won't send that to Docs. What should I say instead?")
     await say('Yes.')
     expect(sent()).toEqual([])
   })

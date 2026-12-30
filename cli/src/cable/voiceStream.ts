@@ -283,8 +283,7 @@ export class VoiceStream implements VoiceRecording {
   }
 
   spokenFrom(fromMs: number, wordMs?: number): number { return this.heardIn.spokenFrom(fromMs, wordMs) }
-
-  soundedMs(): number { return this.heardIn.soundedMs() }
+  mayHaveSpoken(): number { return this.heardIn.mayHaveSpoken() }
 
   private soundMs(): number { return this.bytes / 2 / this.rate * 1_000 }
 

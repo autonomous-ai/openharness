@@ -49,7 +49,8 @@ const DECLINES = whole([
   '(?:no )?(?:please )?(?:don t|do not)(?: do (?:it|that|this))?', '(?:that s |it s )?(?:not a|no|low|not a high) priority', '(?:no )?(?:i|we) (?:have |ve )?(?:already )?(?:asked|told|talked to|spoke to|gave it to) \\p{L}+(?: (?:about (?:it|that)|yesterday|today|already|this morning|last week))*', '(?:anh|tôi|mình|chị) (?:đã )?(?:nói|bảo|nhắn|hỏi|giao)(?: (?:cho|với))? \\p{L}+ rồi', '(?:no )?not (?:interested|needed|necessary|worth it|a good idea|for us|important)', '(?:no )?(?:bad idea|no need|never ?mind|forget (?:it|that|about it)|drop (?:it|that)|skip (?:it|that)|leave (?:it|that)(?: be| alone| as it is)?|pass|i d rather not|rather not|let it be|don t bother)', '(?:no )?i (?:don t|do not) (?:want|need|like) (?:it|that|this)', '(?:no )?(?:we|i) (?:don t|do not) need (?:it|that|this)',
   '(?:cái đó|cái này|việc đó|việc này|vụ đó|vụ này) (?:có rồi|làm rồi|xong rồi|không cần|khỏi|không quan trọng)', '(?:có|làm|xong|sửa) rồi', '(?:có |đang có )?(?:người|ai đó|\\p{L}+) (?:đang )?làm (?:rồi|cái đó rồi)', '(?:không|chưa) (?:cần|đáng|quan trọng|hay lắm|thích|ổn)(?: (?:đâu|lắm|thiết))*', 'thôi(?: (?:khỏi|bỏ|không cần|bỏ qua))?', 'khỏi(?: cần)?', 'bỏ (?:đi|qua)', 'kệ(?: đi| nó)?', 'để (?:đó|nguyên)', 'quên đi', 'dở', 'đừng(?: làm(?: (?:cái đó|việc đó|nữa))?)?',
 ])
-const declines = (words: string): boolean => DECLINES.test(plain(words))
+export const dropsForNow = (words: string): boolean => /^(?:(?:let s |lets |just )?drop (?:that|this|the) idea for now|(?:mình )?tạm (?:bỏ|gác) ý (?:kiến |tưởng )?(?:đó|này)(?: đi| nhé)?)$/u.test(plain(words))
+const declines = (words: string): boolean => DECLINES.test(plain(words)) || dropsForNow(words)
 /** They want it, in other words than a yes. */
 const TAKES_IT = whole(['(?:let s |lets )?(?:give it a (?:try|go|shot)|try (?:it|that)(?: out)?|make it (?:so|happen)|get (?:it|that|them) (?:done|going|started)|get (?:on|to) it)', '(?:that s |it s |is )?worth (?:a try|it|doing)', 'why not', '(?:that|it) would (?:be (?:so |really |very )?(?:great|nice|good|lovely|perfect|helpful|awesome|wonderful)|help(?: a lot)?)', '(?:i d|i would) (?:love|like) (?:that|it)', '(?:that )?sounds like a plan', 'be my guest', 'go right ahead', '(?:được|ok|okay) (?:đó|đấy)(?: làm)?', '(?:thử|làm thử|triển|triển khai|chạy|quất|chơi|tiến hành|bắt đầu)(?: (?:đi|xem|luôn|thử|nhé))*', '(?:cho|để) (?:nó )?(?:làm|chạy)(?: (?:đi|luôn|thử))*'], true)
 const takesIt = (words: string): boolean => TAKES_IT.test(plain(words))
@@ -174,6 +175,7 @@ export const ideaOpening = (topic: string, { times, isBack, tongue }: { times: n
 /** Before its own words, where they were not told yet that it is one. [isAfter]: something else was spoken of. */
 export const ideaLead = (isAfter: boolean, tongue: Tongue): string => (tongue === 'vi' ? (isAfter ? '[cheerful] Mà Chief có một ý.' : '[cheerful] Chief có một ý.') : isAfter ? '[cheerful] And I had an idea.' : '[cheerful] I had an idea.')
 export const IDEA_SAID = {
+  dropped: { en: 'We can leave it for now.', vi: 'Tạm gác ý đó nhé.' },
   /** Asked for one, what thinks them up begins at once where none is ready. */
   none: { en: "[calm] Nothing good enough yet. Let me think, I'll come to you when I have one.", vi: '[calm] Chưa có ý nào đủ hay. Để Chief nghĩ, có là báo ngay.' },
   /** Who has it, or who asked for it. */

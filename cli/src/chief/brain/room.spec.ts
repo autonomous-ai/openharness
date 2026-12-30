@@ -93,7 +93,7 @@ describe('what it goes by', () => {
   })
   it('gives its reason', () => {
     expect(forWhom('there is a chance of rain today', QUIET).why).toBe('it speaks of the weather, and names nothing of theirs')
-    expect(forWhom('tell Porch to stop', QUIET).why).toBe('it is an order for an agent of theirs')
+    expect(forWhom('tell Porch to stop', QUIET).why).toBe('it names an agent of theirs')
     expect(forWhom('can you open it', QUIET).why).toBe('nothing in it tells')
   })
 })

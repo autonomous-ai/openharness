@@ -1,0 +1,540 @@
+/**
+ * What this computer's agents say, read from their own conversations as they grow, and written down (kept.ts): each message
+ * with its number and how far its conversation was read, in one line. So after a crash at any byte it goes on from the last
+ * line there is: no message is lost, and none is there twice.
+ */
+import { createHash, randomBytes } from 'node:crypto'
+import { statSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import type { AgentEngine } from '../../../engines/types.js'
+import { errorKind } from '../../../lib/log.js'
+import { atomicWriteJson, jsonObject, pauseSync, requireState } from '../../../lib/secureState.js'
+import type { ChiefMessage, Log } from '../../types.js'
+import type { Said, Standing } from '../history.js'
+import { isFileName, Kept, KEPT_BYTES, shared, type KeptLine, type Reached } from '../kept.js'
+import { BACK_MAX, Files, type FileNews, type FilePlace, type FilesDeps } from './files.js'
+import { historyOf, Lines, timeOf } from './lines.js'
+import type { OpenStores, Place, StoreNews } from './types.js'
+
+/** An agent's conversation: in a file of its own, or in a store with others. */
+export interface Conversation { agent: string; engine: string; session: string; path?: string; store?: string }
+
+/** Whose conversations are read. Harness's own agents come first in the list: of two with one conversation the first is it. */
+export interface Source {
+  list(): Promise<Conversation[]>
+  /** Calls [changed] when the list may be another, until the returned function is called. */
+  follow(changed: () => void): () => void
+}
+
+/** News of an agent. `standing`: what it stands at now. `hasCalled`: a command of it ran. */
+export interface OwnNews { agent: string; messages: ChiefMessage[]; standing?: Standing; hasCalled?: true }
+
+export interface Own {
+  follow(told: (news: OwnNews) => void): () => void
+  standing(agent: string): Standing | undefined
+  /** Takes its words. What it said until now is not written once this returns, read already or not. */
+  forget(agent: string): void
+  /** Resolves once all that the source has is read to its end. */
+  settled(): Promise<void>
+  close(): Promise<void>
+}
+
+export interface OwnOptions {
+  folder: string
+  machine: string
+  source: Source
+  stores: OpenStores
+  log: Log
+  now(): number
+  /** When the person last had everything forgotten, by the clock of the computer they said it at: what was said by then is
+   *  read with, and neither written nor told. Asked once: whoever forgets ends this, clears the folder and opens it anew. */
+  forgotten(): string | undefined
+}
+/** Swapped in tests. */
+export interface OwnParts extends Pick<FilesDeps, 'watcher' | 'every'> { after?(ms: number, act: () => void): () => void }
+
+/** How long one conversation's first reading may hold up the next one's: a drive that does not answer holds up its own alone. */
+const FIRST_MS = 20_000
+/** When it is tried again after words could not be written: a full disk, or Chief's folder gone. Doubled each time. */
+const AGAIN_MS = 1_000
+const AGAIN_MAX_MS = 60_000
+/** How often, and after how long each time, `own.json` is read again when that fails: a scanner on Windows may hold it. */
+const TRIES = 10
+const TRY_MS = 100
+/** What a conversation's first reading goes back, as Files has it. */
+const DAY_MS = 86_400_000
+/** The times of what was kept before a place was kept with it are up to some seconds off. */
+const OFF_MS = 60_000
+/** How often what is too old is taken out of this computer's words; and they may take half of what all may, as the other
+ *  computers' may, which the devices' process takes out (shared/words.ts). */
+const PRUNE_MS = 6 * 3_600_000
+const ITS_BYTES = KEPT_BYTES / 2
+/** How many numbers are given for one write of `own.json`. */
+const AHEAD = 1_000
+/** Of how many agents whose words were forgotten, and of how many conversations, it is known. */
+const FORGOTTEN_MAX = 1_000
+const TALKS_MAX = 2_000
+
+/** How far a conversation was read, and when that was said. */
+interface Since { to?: Reached; at: string }
+/** `own.json`. [run]: the letters that name the count, others whenever a number could come out lower than one given before.
+ *  [n]: no number above it was given. [reached]: of agents whose words were forgotten, and when that was. [talks]: which
+ *  agents had a conversation, the last one last: another goes on where it was. [forgot]: when the person had everything
+ *  forgotten ([mark], as it was told), and until when that counts by this computer's clock: a mark from one that is ahead
+ *  counts until it was first met here, or all that is said until then would be lost. */
+interface Saved { forgot?: { mark: string; until: string }; run: string; n: number; reached: Record<string, Since | undefined>; talks: Record<string, string[] | undefined> }
+const isRecord = (value: unknown): boolean => typeof value === 'object' && value !== null
+const isSaved = (value: Partial<Saved>): value is Saved => typeof value.run === 'string' && Number.isSafeInteger(value.n) && isRecord(value.reached) && isRecord(value.talks)
+
+type Line = Omit<KeptLine, 'n'>
+
+interface Reading extends Conversation {
+  key: string
+  /** The name of its conversation in what is written. */
+  talk: string
+  lines?: Lines
+  /** How far it was read, whether it said anything there or not. */
+  reached?: Reached
+  /** When the last line read was written; empty before any told it. */
+  at: string
+  /** Where it goes on: what comes before is only read with, never written again. */
+  resume?: Reached
+  /** What of it was written before, when some of it is read again: by its words, when each was said. */
+  written?: Map<string, string[]>
+  /** The same of what was kept before a place was: how often each is there, as its time is not the line's own. */
+  unplaced?: Map<string, number>
+  /** Its file is another since, or was written anew: up to this byte only what was said after [at] is new. */
+  anew?: { to: number; at: string }
+  /** Cursor's words, whose lines tell no time and come again whenever an earlier one is another, by the byte of their line. */
+  words?: Array<{ at: number; key: string }>
+  /** Cursor's file is read from its start: what waits is cut to what is new, and written once all is read. */
+  isUncut: boolean
+  /** Some of it was written before. */
+  isMet: boolean
+  /** While above 0, what there was before is still being read: what it stands at is not known. */
+  catchingUp: number
+  /** While above 0, what there was before its words were forgotten is still being read: of lines that tell no time. */
+  passingOver: number
+  waiting: Line[]
+  standing?: Standing
+  hasCalled: boolean
+  isDue: boolean
+}
+/** Words that could not be written yet: [from] is the last number given before theirs. */
+interface Debt { one: Reading; lines: Line[]; from: number }
+
+const afterMs = (ms: number, act: () => void): (() => void) => {
+  const timer = setTimeout(act, ms)
+  timer.unref()
+  return () => clearTimeout(timer)
+}
+const wordsKey = (from: string, text: string): string => createHash('sha256').update(`${from}\n${text}`).digest('base64')
+/** Not the engine's name nor the conversation's id: a search goes through the whole line (kept.ts `Reached`). */
+const talkOf = ({ engine, session }: Conversation): string => createHash('sha256').update(`${engine}\n${session}`).digest('hex').slice(0, 16)
+/** Whether its lines tell no time, ever. Of another engine's, one that tells none is of the time of the one before it:
+ *  Amp's plugin writes it where a turn starts and ends. */
+const isTimeless = ({ engine }: Conversation): boolean => engine === 'cursor'
+/** Whether its conversation began after [time]. By the folder of its own that Cursor makes for it: its file is another at
+ *  every step, and so tells nothing. What is not there yet is to begin. */
+function isNewSince({ path, session }: Conversation, time: string): boolean {
+  const folder = dirname(path!)
+  if (basename(folder) !== session) return false
+  const made = statSync(folder, { throwIfNoEntry: false })?.birthtimeMs
+  return made === undefined || made > Date.parse(time)
+}
+/** What `own.json` holds; null when there is none, or none that is whole. Throws when it cannot be read: another count could
+ *  give numbers again that this one gave. */
+function savedIn(file: string): Partial<Saved> | null {
+  for (let tries = 1; ; tries++) {
+    try { return requireState(file, jsonObject, 'cache') as Partial<Saved> | null } catch (error) { if (tries === TRIES) throw error }
+    pauseSync(TRY_MS)
+  }
+}
+const isAt = (place: Place): place is FilePlace => 'at' in place
+const isSame = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
+
+export function openOwn({ folder, machine, source, stores: openStores, log, now, forgotten }: OwnOptions, { after = afterMs, ...parts }: OwnParts = {}): Own {
+  const said = new Set<string>()
+  const sayOnce = (line: string): void => { if (!said.has(line)) { said.add(line); log(line) } }
+  const kept = new Kept(folder), stateFile = join(folder, 'own.json'), before = savedIn(stateFile)
+  const saved: Saved = before && isSaved(before) ? before : { run: randomBytes(8).toString('hex'), n: 0, reached: {}, talks: {} }
+  /** The last number given, one count for all agents here. From the clock's seconds: above every number of the time when each
+   *  agent had its own, so no decision points at another message. The highest there is counts too, for a clock set back. */
+  let count = Math.max(kept.highest((error) => sayOnce(`[chief] listen: an agent's words could not be read · ${errorKind(error)}`)), saved.n, Math.floor(now() / 1000))
+  const readings = new Map<string, Reading>(), byKey = new Map<string, Reading>(), followers = new Set<(news: OwnNews) => void>()
+  /** What its followers know each agent to stand at. */
+  const toldOf = new Map<string, Standing>()
+  /** One an agent at most: it is read on once these are written. */
+  const debts = new Map<string, Debt>()
+  const failures = new Map<string, { times: number; stop: () => void }>()
+  let keys = 0, isClosed = false, isAsked = false, work = Promise.resolve(), pruning = Promise.resolve(), stopPruning = (): void => {}
+
+  /** The time so many ms before now. */
+  const timeBefore = (ms: number): string => new Date(now() - ms).toISOString()
+  const unread = ({ engine }: Conversation, error: unknown): void => sayOnce(`[chief] listen: a conversation of ${engine} could not be read · ${errorKind(error)}`)
+  /** What comes from a file or a store must not throw there: the one that reads it would take that for its own failure. */
+  const safely = (one: Reading, act: () => void): void => {
+    try { act() } catch (error) { sayOnce(`[chief] listen: a conversation of ${one.engine} was not understood · ${errorKind(error)}`) }
+  }
+  /** On disk before any number of it is given: after a crash or a power cut the count goes on above them all, also above
+   *  those that only another computer has by then. [more]: how many are given at once. */
+  const save = (more = 0): void => {
+    const n = count + more + AHEAD
+    atomicWriteJson(stateFile, { ...saved, n } satisfies Saved, 'cache', { durable: true })
+    saved.n = n
+  }
+  const mark = forgotten()
+  if (mark !== undefined && mark !== saved.forgot?.mark) {
+    saved.forgot = { mark, until: new Date(Math.min(Date.parse(mark), now())).toISOString() }
+    save()
+  }
+  const tell = (one: Reading, messages: KeptLine[]): void => {
+    // What it stands at is not known before all is read: until then it is what it was.
+    const standing = one.catchingUp ? toldOf.get(one.agent) : one.standing, { hasCalled } = one
+    if (!messages.length && !hasCalled && isSame(standing, toldOf.get(one.agent))) return
+    if (standing) toldOf.set(one.agent, standing)
+    else toldOf.delete(one.agent)
+    one.hasCalled = false
+    const news: OwnNews = { agent: one.agent, messages: messages.map(shared), ...(standing ? { standing } : {}), ...(hasCalled ? { hasCalled } : {}) }
+    for (const told of [...followers]) try { told(news) } catch (error) { log(`[chief] listen: news was not taken · ${errorKind(error)}`) }
+  }
+
+  /** Tries [act] again for [agent] later: later each time, by its own failures alone. */
+  const again = (agent: string, act: () => void): void => {
+    const times = failures.get(agent)?.times ?? 0
+    failures.get(agent)?.stop()
+    failures.set(agent, { times: times + 1, stop: after(Math.min(AGAIN_MAX_MS, AGAIN_MS * 2 ** times), act) })
+  }
+  const recovered = (agent: string): void => { failures.get(agent)?.stop(); failures.delete(agent) }
+
+  /** Until when what [agent] said is forgotten, with everything or by itself; empty when it never was. */
+  const forgottenUntil = (agent: string): string => [saved.forgot?.until ?? '', saved.reached[agent]?.at ?? ''].sort()[1]
+  /** Whether what was said [at] is forgotten. [hasTime]: its line tells it. One that does not is of before as long as what
+   *  there was then is still being read. */
+  const isForgotten = (one: Reading, at: string, hasTime = true): boolean =>
+    at <= forgottenUntil(one.agent) || (!hasTime && one.passingOver > 0)
+  /** Keeps how far the conversation of an agent was read whose words are forgotten until [at]. */
+  const pass = (agent: string, to: Reached | undefined, at: string): void => {
+    saved.reached = Object.fromEntries([...Object.entries(saved.reached).filter(([id]) => id !== agent), [agent, { ...(to ? { to } : {}), at }]].slice(-FORGOTTEN_MAX))
+    save()
+  }
+  /** Whether this was written before, where some is read again: by when it was said, if its line tells. */
+  const wasWritten = (one: Reading, key: string, at: string | null): boolean => {
+    const times = one.written?.get(key), i = !times ? -1 : at === null ? times.length - 1 : times.lastIndexOf(at)
+    if (i >= 0) { times!.splice(i, 1); return true }
+    const left = one.unplaced?.get(key) ?? 0
+    if (left) one.unplaced!.set(key, left - 1)
+    return left > 0
+  }
+  /** Adds to `written` what there is on disk of [agents], said at [since] or after. Newest first, and so are the times of each. */
+  const readWritten = (one: Reading, agents: Iterable<string>, isIts: (line: KeptLine) => boolean, since = ''): void => {
+    const written = one.written ??= new Map<string, string[]>()
+    for (const agent of agents) kept.findAll(machine, agent, (line) => {
+      if (!isIts(line)) return false
+      const key = wordsKey(line.from, line.text)
+      if (line.p) written.set(key, [...written.get(key) ?? [], line.at])
+      else (one.unplaced ??= new Map<string, number>()).set(key, (one.unplaced.get(key) ?? 0) + 1)
+      return false
+    }, '', Infinity, since)
+  }
+
+  const wait = (one: Reading, { from, text, cut, program, update }: Said, at: string, p: Reached): void => {
+    // In this order: a search takes a line's time and author from its start, and `update` from its end (search.ts).
+    one.waiting.push({ at, from, text, ...(cut ? { cut } : {}), ...(program ? { program } : {}), p, ...(update ? { update } : {}) })
+  }
+  /** What one read of the disk gave is written at once: the lines of it all come before anything else runs. */
+  const due = (one: Reading, standing: Standing | undefined): void => {
+    one.standing = standing
+    if (one.isDue) return
+    one.isDue = true
+    queueMicrotask(() => { one.isDue = false; if (byKey.get(one.key) === one) flush(one) })
+  }
+  const flush = (one: Reading): void => {
+    if (one.isUncut) return
+    // They may have been forgotten since they were read.
+    const lines = one.waiting.splice(0).filter(({ at }) => !isForgotten(one, at))
+    const debt: Debt = { one, lines, from: count }
+    try { write(debt) } catch (error) { owe(debt, error); letGo(one) }
+  }
+  /** Writes [debt]'s lines and tells them. Throws with those left in it that are not on disk. */
+  const write = (debt: Debt): void => {
+    const { one, lines } = debt
+    let messages: KeptLine[] = []
+    if (lines.length) {
+      if (count + lines.length > saved.n) save(lines.length)
+      debt.from = count
+      // Some of them may be on disk whole if this fails: their numbers are given.
+      count += lines.length
+      messages = kept.append(machine, one.agent, lines, debt.from)
+    }
+    debt.lines = []
+    tell(one, messages)
+  }
+  /** Keeps what could not be written until it can, also when the agent is gone by then. It is not read on meanwhile, so no
+   *  more is kept than one read of its file gave. */
+  const owe = (debt: Debt, error: unknown): void => {
+    sayOnce(`[chief] listen: words were not written, and are tried again · ${errorKind(error)}`)
+    debts.set(debt.one.agent, debt)
+    if (!isClosed) again(debt.one.agent, () => pay(debt))
+  }
+  const pay = (debt: Debt): void => {
+    const { one } = debt
+    try {
+      const isOnDisk = Math.max(0, Math.min(debt.lines.length, kept.last(machine, one.agent) - debt.from))
+      const there = debt.lines.splice(0, isOnDisk).map((line, i): KeptLine => ({ n: debt.from + 1 + i, ...line }))
+      debt.from += isOnDisk
+      if (there.length) tell(one, there)
+      debt.lines = debt.lines.filter(({ at }) => !isForgotten(one, at))
+      write(debt)
+    } catch (error) { owe(debt, error); return }
+    debts.delete(one.agent)
+    recovered(one.agent)
+    refresh()
+  }
+
+  const files = new Files({
+    ...parts, log, now,
+    told: (news) => { const one = byKey.get(news.key); if (one) safely(one, () => fromFile(one, news)) },
+    anew: (key, size) => { const one = byKey.get(key); if (one) safely(one, () => anew(one, size)) },
+  })
+  const stores = openStores({ log, now, told: (news) => { const one = byKey.get(news.key); if (one) safely(one, () => fromStore(one, news)) } })
+
+  const fromFile = (one: Reading, { line, place, changedAt, isOld }: FileNews): void => {
+    const lines = one.lines!, { since } = lines, words = lines.read(line, place.at), time = timeOf(one.engine, line)
+    // Where no line ever tells one, when its file was last written.
+    const own = time !== null ? new Date(time).toISOString() : isTimeless(one) ? null : one.at || null, at = own ?? new Date(changedAt).toISOString()
+    const { resume } = one, goesOnAt = resume && isAt(resume.w) ? resume.w.at : -1
+    if (one.words?.length && one.words.at(-1)!.at >= place.at) {
+      const first = one.words.findIndex((word) => word.at >= place.at), written = one.written ??= new Map<string, string[]>()
+      for (const { key } of one.words.splice(first)) written.set(key, [...written.get(key) ?? [], ''])
+    }
+    if (one.anew && place.at >= one.anew.to) one.anew = undefined
+    // With no time before it either, it is of a turn that began before all that is read.
+    const isBefore = own === null ? !isTimeless(one) : one.anew !== undefined && own < one.anew.at
+    const isPast = isOld === true || place.at < goesOnAt || isBefore || isForgotten(one, at, own !== null)
+    const k = since !== undefined && since < place.at && place.at - since <= BACK_MAX ? { k: since } : {}
+    words.forEach((word, i) => {
+      const key = wordsKey(word.from, word.text), isThere = wasWritten(one, key, one.words ? null : at)
+      one.words?.push({ at: place.at, key })
+      // All before the last of its words that were written is of before, and with none of them all before the last prompt.
+      if (one.isUncut && (isThere || (word.from === 'person' && !one.isMet))) { one.waiting = []; one.isMet ||= isThere }
+      if (isPast || isThere || (place.at === goesOnAt && i < resume!.i)) return
+      wait(one, word, at, { s: one.talk, w: place, i: i + 1, ...k })
+    })
+    if (place.at >= goesOnAt && !isOld) one.resume = undefined
+    if (!one.resume) one.reached = { s: one.talk, w: place, i: words.length, ...k }
+    if (own !== null || isTimeless(one)) one.at = at
+    one.hasCalled ||= lines.hasCalled && !isPast
+    due(one, lines.standing)
+  }
+  /** Its file is another, or was written anew, and is read from its start. */
+  const anew = (one: Reading, size: number): void => {
+    one.resume = undefined
+    one.lines = new Lines(one.engine, now, one.session)
+    one.written = undefined
+    if (one.words) {
+      one.words = []
+      one.isUncut = true
+      one.isMet = false
+      readWritten(one, agentsOf(one), ({ p }) => p?.s === one.talk)
+    } else {
+      one.anew = { to: size, at: one.anew?.at ?? (one.at || timeBefore(DAY_MS)) }
+      one.at = ''
+      readWritten(one, agentsOf(one), ({ p }) => p?.s === one.talk, one.anew.at)
+    }
+    void readUp(one, files.caughtUp(one.key)).catch((error: unknown) => unread(one, error))
+  }
+
+  const fromStore = (one: Reading, { rows, standing }: StoreNews): void => {
+    for (const { said, at, place, hasCalled } of rows) {
+      const { resume } = one, isBrokenOff = resume !== undefined && isSame(resume.w, place), isPast = isForgotten(one, at)
+      said.forEach((word, i) => {
+        if (isPast || (isBrokenOff && i < resume.i) || wasWritten(one, wordsKey(word.from, word.text), at)) return
+        wait(one, word, at, { s: one.talk, w: place, i: i + 1, ...(i < said.length - 1 ? { m: true } : {}) })
+      })
+      if (isBrokenOff) one.resume = undefined
+      one.reached = { s: one.talk, w: place, i: said.length }
+      one.at = at
+      one.hasCalled ||= hasCalled === true && !isPast
+    }
+    // All that there was came at once.
+    one.unplaced = undefined
+    due(one, standing)
+  }
+
+  /** Reads [one] up to where its conversation is now, and only then has what it stands at told. */
+  const readUp = async (one: Reading, reading: Promise<void>): Promise<void> => {
+    one.catchingUp++
+    try { await reading } finally {
+      one.catchingUp--
+      if (byKey.get(one.key) === one && !one.catchingUp) { one.isUncut = false; flush(one) }
+    }
+  }
+  /** The same where its lines tell no time and what is there by now is forgotten. How far that is, is kept at once: after a
+   *  restart nothing else would tell it from what is written next. */
+  const passOver = async (one: Reading, reading: Promise<void>): Promise<void> => {
+    one.passingOver++
+    try { await readUp(one, reading) } finally { one.passingOver-- }
+    if (byKey.get(one.key) === one && one.reached) pass(one.agent, one.reached, forgottenUntil(one.agent))
+  }
+  const agentsOf = (one: Reading): Set<string> => new Set([...saved.talks[one.talk] ?? [], one.agent])
+  /** How far [one]'s conversation was read, whichever agent had it then. [but]: by what came before that row. */
+  const reachedBy = (one: Reading, but?: Place): Since | undefined => {
+    const all: Since[] = []
+    for (const agent of agentsOf(one)) {
+      // Has a line whose writing broke off taken off first: one that lacks only its end would be taken for written here, and
+      // go with the next that is.
+      kept.last(machine, agent)
+      const last = kept.find(machine, agent, ({ p }) => p?.s === one.talk && !(but && isSame(p.w, but)), one.talk), its = saved.reached[agent]
+      if (last) all.push({ to: last.p, at: last.at })
+      if (its?.to?.s === one.talk) all.push(its)
+    }
+    return all.reduce<Since | undefined>((latest, since) => (!latest || since.at > latest.at ? since : latest), undefined)
+  }
+  const begin = async (one: Reading): Promise<void> => {
+    const since = reachedBy(one), resume = since?.to
+    one.reached = resume
+    one.at = since?.at ?? ''
+    if (!resume) {
+      // Of a conversation that is new to it, some may be of one it had before, copied: with its times. And with no place kept
+      // of any yet, some was written down before places were.
+      const isFirst = !kept.find(machine, one.agent, ({ p }) => p !== undefined)
+      readWritten(one, [one.agent], ({ p }) => (p ? !isTimeless(one) : isFirst), timeBefore(DAY_MS + OFF_MS))
+    }
+    if (one.path !== undefined) {
+      one.lines = new Lines(one.engine, now, one.session)
+      const w = resume && isAt(resume.w) ? resume.w : undefined
+      one.resume = w && resume
+      const until = forgottenUntil(one.agent), isAfter = isTimeless(one) && !w && until >= timeBefore(DAY_MS)
+      if (isTimeless(one)) {
+        one.words = []
+        one.isUncut = !w
+        // One that began after all was forgotten is new from its first word on.
+        one.isMet = isAfter && isNewSince(one, until)
+      }
+      const reading = files.follow({ key: one.key, engine: one.engine as AgentEngine, path: one.path, ...(w ? { place: { f: w.f, at: resume!.k ?? w.at } } : {}) })
+      await (isAfter && !one.isMet ? passOver(one, reading) : readUp(one, reading))
+      one.unplaced = undefined
+      return
+    }
+    // A row of which only some was written is read again: from where the one before it ended.
+    const from = resume?.m ? reachedBy(one, resume.w)?.to : resume
+    one.resume = resume?.m && resume
+    stores.follow({ key: one.key, engine: one.engine, store: one.store!, session: one.session, ...(from && !isAt(from.w) ? { place: from.w } : {}) })
+  }
+
+  const letGo = (one: Reading): void => {
+    if (byKey.get(one.key) !== one) return
+    byKey.delete(one.key)
+    if (readings.get(one.agent) === one) readings.delete(one.agent)
+    if (one.path !== undefined) files.leave(one.key)
+    else stores.leave(one.key)
+  }
+  /** It has another conversation, or is gone: what it stood at is over. */
+  const leave = (one: Reading): void => {
+    flush(one)
+    letGo(one)
+    one.standing = undefined
+    one.catchingUp = 0
+    tell(one, [])
+  }
+
+  /** Whose conversations there are now: those that went are left, with their words, and new ones begun, one after another. */
+  const look = async (): Promise<void> => {
+    isAsked = false
+    const wanted = new Map<string, Conversation>(), known = new Set<string>(), byPath = new Map<string, string>()
+    const listed = await source.list()
+    recovered('')
+    for (const one of listed) {
+      const talk = talkOf(one)
+      if (known.has(talk) || wanted.has(one.agent) || !isFileName(one.agent) || !one.session || !(one.path ? historyOf(one.engine) : one.store)) continue
+      known.add(talk)
+      // One file is read for one agent, the last that says it is its: the one before it has it again when that one goes.
+      const other = one.path && byPath.get(one.path)
+      if (other) wanted.delete(other)
+      if (one.path) byPath.set(one.path, one.agent)
+      wanted.set(one.agent, one)
+    }
+    if (isClosed) return
+    for (const one of [...readings.values()]) {
+      const to = wanted.get(one.agent)
+      if (to?.session !== one.session || to.engine !== one.engine || to.path !== one.path || to.store !== one.store) leave(one)
+    }
+    remember([...wanted.values()])
+    for (const { agent, engine, session, path, store } of wanted.values()) {
+      if (readings.has(agent) || debts.has(agent)) continue
+      const one: Reading = { agent, engine, session, ...(path ? { path } : { store }), key: `k${++keys}`, talk: talkOf({ agent, engine, session }), at: '', isUncut: false, isMet: false, catchingUp: 0, passingOver: 0, waiting: [], hasCalled: false, isDue: false }
+      readings.set(agent, one)
+      byKey.set(one.key, one)
+      let end = (): void => {}
+      try {
+        await Promise.race([begin(one), new Promise<void>((done) => { end = after(FIRST_MS, done) })])
+        if (!debts.has(agent)) recovered(agent)
+      } catch (error) {
+        unread(one, error)
+        letGo(one)
+        if (!isClosed) again(agent, refresh)
+      } finally { end() }
+      if (isClosed) return
+    }
+  }
+  /** Keeps who has which conversation: on disk before the first word that is written. */
+  const remember = (all: Conversation[]): void => {
+    const changed = all.map((one) => [talkOf(one), one.agent] as const).filter(([talk, agent]) => saved.talks[talk]?.at(-1) !== agent)
+    if (!changed.length) return
+    const talks = new Map(Object.entries(saved.talks))
+    for (const [talk, agent] of changed) { const had = (talks.get(talk) ?? []).filter((one) => one !== agent); talks.delete(talk); talks.set(talk, [...had, agent]) }
+    saved.talks = Object.fromEntries([...talks].slice(-TALKS_MAX))
+    // Has the next number wait for a write.
+    saved.n = 0
+  }
+  const refresh = (): void => {
+    if (isAsked || isClosed) return
+    isAsked = true
+    work = work.then(look).catch((error: unknown) => {
+      sayOnce(`[chief] listen: the agents were not listed · ${errorKind(error)}`)
+      // By no agent's name: it is of all of them.
+      if (!isClosed) again('', refresh)
+    })
+  }
+  const unfollow = source.follow(refresh)
+  refresh()
+  const prune = (): void => {
+    stopPruning = after(PRUNE_MS, prune)
+    pruning = pruning.then(() => kept.prune(now(), ITS_BYTES, machine)).catch((error: unknown) => sayOnce(`[chief] listen: old words were not taken out · ${errorKind(error)}`))
+  }
+  prune()
+
+  return {
+    follow(told) { followers.add(told); return () => { followers.delete(told) } },
+    standing: (agent) => { const one = readings.get(agent); return one?.catchingUp ? toldOf.get(agent) : one?.standing },
+    forget(agent) {
+      const one = readings.get(agent) ?? debts.get(agent)?.one
+      const to = one ? one.reached : kept.find(machine, agent, ({ p }) => p !== undefined)?.p ?? saved.reached[agent]?.to
+      if (one) one.waiting = []
+      if (debts.delete(agent)) { recovered(agent); refresh() }
+      // Before the words go: the highest number may be among them.
+      pass(agent, to, timeBefore(0))
+      kept.forget(machine, agent)
+      const read = readings.get(agent)
+      if (read && isTimeless(read)) void passOver(read, files.caughtUp(read.key)).catch((error: unknown) => unread(read, error))
+    },
+    async settled() {
+      for (let seen: Promise<void> | undefined; seen !== work;) { seen = work; await seen }
+      // What the last read gave is written in the turn after.
+      await Promise.resolve()
+    },
+    async close() {
+      if (isClosed) return
+      isClosed = true
+      unfollow()
+      stopPruning()
+      for (const one of [...readings.values()]) { flush(one); letGo(one) }
+      // Once more, and then they are read again at the next start.
+      for (const debt of [...debts.values()]) pay(debt)
+      for (const agent of [...failures.keys()]) recovered(agent)
+      followers.clear()
+      await Promise.all([files.close(), stores.close(), pruning])
+    },
+  }
+}

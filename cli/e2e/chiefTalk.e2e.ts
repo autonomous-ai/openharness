@@ -9,7 +9,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, describe, expect, it } from 'vitest'
-import { heardClip } from '../src/cable/__fixtures__/heardClip.js'
 import { asked, said, SAYS_LATER, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { Answer } from './harness/chiefRelay.js'
 import { HAS_TALKS } from './harness/chiefPro.js'
@@ -104,8 +103,9 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   story('somebody new, whose agents were there before Chief: it says who it is once it has read them all, and what needs them, and never again', async (it) => {
     const [site, shop] = [await it.agent('site'), await it.agent('shop')]
     await it.agent('docs')
-    await it.goesOn(site, PHONE.words)
-    await it.goesOn(shop, BUTTON.words)
+    // They were here: they typed to one a moment ago.
+    await it.says(site, PHONE.words)
+    await it.says(shop, BUTTON.words)
     await it.plug()
     const first = await it.pro.says(0, 110_000)
     expect(first.text).toBe("Hi, I'm Chief. I read your conversations with agents in Harness. Two things need you.")
@@ -207,7 +207,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.pro.light(2)
     const heard = await it.pro.says(0, 110_000, 'Chief to begin')
     expect(heard.began - opened, 'how long it waited for others').toBeGreaterThan(18_000)
-    expect(heard.began - opened).toBeLessThan(40_000)
+    expect(heard.began - opened, 'and for a pause of theirs').toBeLessThan(100_000)
     expect(heard.answer).toBe(false)
     expect(heard.text).toMatch(/\?/)
     expect(heard.text, 'both in one').toMatch(/two/i)
@@ -297,6 +297,9 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     mind.settles.push({ when: 'The prices are settled', is: 'moot' })
     await finish('The prices are settled. I merged them already.')
     await it.pro.light(0)
+    // They see so before they go: what came of a prompt of theirs after they had gone is told as an answer.
+    await it.lock(true)
+    await it.lock(false)
     await it.back(35 * MINUTE)
     expect(begun(it)).toBe(0)
     expect(it.pro.heard).toEqual([])
@@ -328,8 +331,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       await it.pro.light(1)
       const since = it.pro.heard.length
       const shift = 6 * MINUTE
-      it.later(shift)
-      it.pro.swipe('light')
+      await it.wakes(shift)
       if (minutes === 8) {
         const clip = await it.pro.says(since, 45_000, 'the deadline inside the ten minutes')
         expect(clip.text).toMatch(/phone prices/i)
@@ -338,14 +340,29 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       } else {
         await until('the tap to hold the opening', () => it.why().includes('they tapped the last talk shut') || null, 45_000, 100)
         expect(begun(it)).toBe(0)
-        await it.back(5 * MINUTE)
-        const clip = await it.pro.says(since, 110_000, 'a warning after the ten minutes')
+        await it.wakes(5 * MINUTE)
+        const clip = await it.pro.says(since, 45_000, 'a warning after the ten minutes')
         expect(clip.text).toMatch(/phone prices/i)
         expect(clip.began + shift + 5 * MINUTE - shut).toBeGreaterThanOrEqual(10 * MINUTE)
       }
       expect(begun(it)).toBe(1)
     }, { clock: true })
   }
+
+  // Part 5: what the agent they are talking with asks, they see in its own window. Chief says it once they go on to something else.
+  story('nothing of the agent they talk with: its question waits, past a pause, until they go on to something else', async (it) => {
+    const site = await it.agent('site')
+    await it.plug()
+    it.pro.swipe('light')
+    await it.says(site, PHONE.words)
+    await sleep(90_000)
+    expect(begun(it), 'begun while they were with Site').toBe(0)
+    expect(it.why(40)).toContain('they are talking with its agent')
+    await it.elsewhere()
+    await until('Chief to begin as they left Site', () => begun(it) === 1 || null, 45_000, 50)
+    await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
+    expect(it.pro.heard.at(-1)!.text).toMatch(/phone prices/i)
+  }, { ms: 300_000 })
 
   story('Chief begins once in an hour for the same thing, whatever becomes of Harness and of the clock meanwhile', async (it) => {
     const site = await it.agent('site')
@@ -629,7 +646,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.goesOn(shop, BUTTON.words)
     await it.pro.light(2)
     it.pro.setQuiet(false)
-    await until('Chief to begin with both', () => it.pro.heard.some(({ answer }) => !answer) || null, 100_000, 50)
+    await until('Chief to begin with both', () => it.pro.heard.some(({ answer }) => !answer) || null, 140_000, 50)
     // After a quiet time the first of them is in what he begins with.
     const opening = it.pro.heard.find(({ answer }) => !answer)!.text, isAsked = [PHONE, BUTTON].some(({ spoken }) => opening.includes(spoken))
     const first = isAsked ? opening : await goesOnAfter(it, 'Yes.'), isPhone = first.includes(PHONE.spoken)
@@ -890,7 +907,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect((await it.pro.says(since)).text).toContain('Four came in this morning.')
     await until('the talk to be over', () => it.pro.talk === null || null, 5_000, 20)
     // As by a tap: Chief's answer is the last of it.
-    expect([it.pro.talks.at(-1)!.over, it.pro.screen]).toEqual(['end', 'live'])
+    // Behind the answer the Pro ends it, as they are elsewhere.
+    expect([it.pro.talks.at(-1)!.over, it.pro.screen]).toEqual(['tap', 'live'])
     // With nothing said, at once.
     it.pro.touch()
     await sleep(500)

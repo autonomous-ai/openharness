@@ -191,8 +191,9 @@ export type ChiefLine =
   | { perhaps: { id: string; text: string; unsure?: string[]; loud?: number; to?: string } }
   /** [ms]: from the end of their words to the words read. [unsure]: words of [text] that the recognizer itself doubts. What
    *  rests on one is asked back, not sent. [loud]: how loud the voice in the recording was, in dB of full scale, to a tenth: who sits
-   *  at the Pro is louder than the room, most of the time. */
-  | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number; /** An agent on LIVE it was said to, and not to Chief (docs/live-talk.md). */ to?: string } }
+   *  at the Pro is louder than the room, most of the time. [tooMany]: the recognizer gave too many words for the speech.
+   *  The words are discarded. Only the request to repeat may follow. */
+  | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number; /** An agent on LIVE it was said to, and not to Chief (docs/live-talk.md). */ to?: string; tooMany?: true } }
   /** `talk`: a light was tapped. They lead and the microphone is open, so Chief says nothing. `stop`: Chief was cut off, and
    *  listens. `shut`: they tapped as they spoke, which sends what they have said: before the `heard` of it, or after that where a pause
    *  had ended it a moment before. */
@@ -276,15 +277,20 @@ export interface Devices {
   /** Nothing is said to what was heard, and Chief listens on. [renews]: it was for Chief, so for 20 s anew; else for what is left
    *  of them. */
   end(renews?: true, answers?: string): Promise<void>
+  /** Another app took the computer's microphone: the talk that is on is over on every Pro, cut in the middle of a word. */
+  over(): Promise<void>
   /** How loud Chief is on the Pro they spoke to, 1 to 10: sets [level], which is kept and holds from the next clip on, or only
    *  tells. The level that holds now; undefined with no Pro. */
   volume(level?: number): Promise<number | undefined>
   /** What really happened to words sent to an agent. `held`: it takes them when its turn ends. [machine]: where it is, for one
    *  on another computer just after a start. [decision]: the one they answered, whose row turns green with the light.
    *  `unknown`: nobody knows whether they arrived. [id]: they are not there yet, or nobody knows; a `sent` line under it
-   *  tells their end. [about]: the question they answer; [over]: it was not open any more, and nothing was typed. [rests]: only while that agent rests and nobody
-   *  types to it, and refused else: held for later, Chief's own answer would come behind theirs. */
-  send(to: { agentId: string; text: string; machine?: string; decision?: string; about?: About; rests?: true }): Promise<{ ok: boolean; held?: boolean; unknown?: true; id?: string; over?: Over; reason?: string }>
+   *  tells their end. [about]: the question they answer; [over]: it was not open any more, and nothing was typed. Without it
+   *  they are an order. Of one `asks`: that agent asks something on its screen, and gets it by itself once that is answered or gone.
+   *  [rests]: only while that agent rests and nobody types to it, and refused else: held for later, Chief's own answer would come behind theirs. */
+  send(to: { agentId: string; text: string; machine?: string; decision?: string; about?: About; rests?: true }): Promise<{ ok: boolean; held?: boolean; asks?: true; unknown?: true; id?: string; over?: Over; reason?: string }>
+  /** They want an order that waits so no more. False: it went already, or is going. Undefined: nobody knows. */
+  drop(id: string): Promise<boolean | undefined>
   /** Words for that decision are about to go: it leaves the light of the other Pros. False when they answered it at one of those. [forThem]: they are Chief's own, in the
    *  mode Auto. Then also false where another computer at which Chief is at work gives no answer, knows of another mode since, or has them in a talk. */
   take(id: string, forThem?: true): Promise<boolean>
@@ -378,7 +384,7 @@ export interface Decision {
   /** What comes of it once they choose [option], which cannot be taken back, as its agent told it (brain/comes.ts). */
   comes?: { option: number; said: string }
   /** An instruction this plan would break. Only an agent's own report of the act makes it news instead of a choice. */
-  warning?: { against: string; did?: string }
+  warning?: { against: string; did?: string; plan?: string; action?: string; instruction?: string }
   /** When the agent says it will act, ISO. A warning can come even while the agent works on. */
   due?: string
   /** Which of [options] the agent itself proposes, -1 where it proposes none of them (decide/proposes.ts). Left out where nobody asked that. */

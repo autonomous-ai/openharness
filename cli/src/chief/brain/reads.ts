@@ -47,6 +47,8 @@ export function isSame(reading: Reading, goes: number | 'own' | 'over'): boolean
   if (goes === 'over') return most === 'over' && ways.over >= SAME
   return most === goes && options[goes]! >= SAME
 }
+/** They gave an idea of Chief's own to an agent they named: a wish of their own by this reading, or the yes ([yes]) to it. Both are that. */
+export const isGiven = ({ options, ways }: Reading, yes: number): boolean => (options[yes] ?? 0) + ways.own >= SAME
 /** For whoever watches: what it read, and how sure it was. */
 export const readingSaid = (reading: Reading, options: string[]): string => {
   const most = mostly(reading), [what, chance] = typeof most === 'number' ? [`"${options[most]}"`, reading.options[most]!] : [{ own: 'something of their own that they want done', later: 'that they want time for it', over: 'that it is not needed any more', else: 'none of the ways to answer it' }[most], reading.ways[most]]
