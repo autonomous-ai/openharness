@@ -125,6 +125,24 @@ describe('in the talk', () => {
     await say(heard)
     expect(judged).toEqual([])
   })
+  // "The planner says the total is wrong" was met with "The planner checks the total now.", and nobody had been sent anything.
+  it('told something of an agent, it says nothing that sounds as if that one was at it now: it is asked again', async () => {
+    verdict = async () => false
+    says = ['Got it, Otter counts them again now.', 'Shall Otter count them again?']
+    expect(await say('Otter says the count is off.')).toBe('Shall Otter count them again?')
+    expect(devices.sends).toEqual([])
+  })
+  it('and where it says that again they hear that Chief has heard them, and no more', async () => {
+    verdict = async () => false
+    says = ['Got it, Otter counts them again now.']
+    expect(await say('Otter says the count is off.')).toMatch(/^(?:Okay|Noted)\.$/)
+  })
+  it('what claims nothing is said as it is, and nobody is asked twice', async () => {
+    verdict = async () => false
+    says = ['Then the count is off by one.']
+    expect(await say('Otter says the count is off.')).toBe('Then the count is off by one.')
+    expect(asks).toBe(1)
+  })
   // "One of the agents should sweep" is on no list of orders: "Which one?" "Otter." had it read back once more, and "Otter can't" was no answer to anything.
   it.each([['Otter.', 'Otter'], ['Ribbon, please.', 'Ribbon']])('an order found so is still open as they answer "Which one?" with "%s": it goes at once', async (answer, to) => {
     says = ['Which one should sweep the yard?']

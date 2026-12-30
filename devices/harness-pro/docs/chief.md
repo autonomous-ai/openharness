@@ -932,12 +932,14 @@ Chief to devices:
   heard of an order that nobody got. So a one-word question is asked while the model answers: whether an order for an agent is in it. Only a sentence that states something waits for
   that, 0.3 s at most, and only where no tool was called; a question, a yes or a no and words for Chief itself ask nobody. Where there is one, the model is asked once more, with its
   tools, and of what it says then only what does not sound as if it went is heard (`claims.ts`). Where nobody could say, an agent's name in their words is taken for an order.
+  What they only tell of an agent ("Lamp says the total is wrong") is met with nothing that sounds as if that one was at it now.
   What the model would send of words that this reader finds no order in, or could not say of, is read back first: "Mực says the total is wrong" tells of Mực.
 - **A name to "Which one?" is the one they pick, or one they rule out** (`brain/picks.ts`). The name alone picks it. Where they say more, a one-word question tells: "Docs is busy" rules Docs
   out, and Docs gets nothing. Of two it is the other then, of more they are asked among the rest, and where nobody could say, the one they named is read back. The order they
   answer to stays open also where only the model found it to be one, and a name alone is never half a sentence there.
 - **A question beside an order** ("How many tests are red? And tell Lamp to go on.") is answered once the order went, also where the model looked it up in the same breath. Where nobody
-  has said it, "Shall I ask Lamp?" is of that question alone: a yes sends it, and never the order again.
+  has said it, "Shall I ask Lamp?" is of that question alone: a yes sends it, and never the order again. Where the order is read back
+  first, the question is answered behind their yes.
 - **An order that the model asks back about** ("Which one, web in shop or web in bakery?") is the model's to finish: it has their next words with the order that
   stood before them, and calls `tell` with both. Code reads of those words only whether they ask something of their own (`asksOwn` in `brain/plain.ts`): "How is the
   bakery?", "Tell me about the bakery", "And the bakery?". That is answered, the order goes to nobody, and no "yes" after it sends it.
