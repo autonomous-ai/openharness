@@ -135,6 +135,8 @@ export interface Answering extends Turn {
   isEcho?: true
   /** It tells how loud they are: nobody else can have said it, or it came from as near as they mostly are. */
   isMeasure?: boolean
+  /** Others are about, and that was more likely one of them, or nobody can be sure that it was not: counted where Chief speaks to it (talk.ts `counts`). */
+  isOthers?: 'other' | 'unsure'
   /** The first they said after a touch of theirs, whatever that was: who touches the Pro stands at it. */
   isAfterTouch?: true
   /** Nobody can be sure that it was theirs at all: what it would send is asked first. */
