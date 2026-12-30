@@ -154,7 +154,8 @@ its people have the pick by past calls until it is back. Is it gone for longer, 
 Chief sends all calls again, and another server learns them. Nothing has to be moved, as all it learns from is on their own computers.
 
 **More GPUs, for more people.** One card more in a machine that serves already: `systemctl restart chief-decide` there, and that is all. The first card
-answers, and each of the others learns for one person at a time: first who never had a night, then whose last one is longest ago. One machine more:
+answers, and each of the others learns for one person at a time: first who never had a night, then whose last one is longest ago. One machine more, with two cards
+of 24 GB or one of 48:
 
 1. On it, as root, `training/setup.sh`, then `training/service.sh gpu-2`. That makes its key, has it run from now on and after each start, and prints one line.
 2. That line goes behind the others in `CHIEF_DECIDE_SERVERS`, and the backend is released. New people go to it, as it has the most room.
@@ -206,7 +207,7 @@ What passes the Harness server, the calls and the questions, is in its memory an
 3. **Read cost.** A pick is one request: some 3 KB up packed, 1 KB down, 0.3 s. The state is under 1 KB, asked at a start, each night, and every ten minutes while it
    learns. The calls go once a night, and by day each time there are half as many more: 110 KB packed for 1.8 MB of one person's file, 906 KB for 5 MB. Each person's
    night begins at a minute of its own between three and four.
-4. **Scale.** 2,439 calls take one card 28 minutes, so it learns some 40 such nights in its twenty hours, and most people have fewer. A night has two hours and a minute more for every 40 calls, 12 hours for 25,000. At ten times the people there are
+4. **Scale.** 2,439 calls take one card 28 minutes, so it learns some 40 such nights in its twenty hours, and most people have fewer. A night has two hours and a minute more for every 40 calls, eight hours at most. At ten times the people there are
    ten times the cards: no two servers share anything, and none knows of another. `chief_decide_room` warns first, then `chief_decide_seconds{outcome="late"}`.
 5. **Compatibility.** No release has any of it. A computer that is older asks nothing. A backend that is older answers 404, and the pick by past calls stands.
    The new field is optional, and `UserService.toPublic` leaves it out.
@@ -220,4 +221,4 @@ What passes the Harness server, the calls and the questions, is in its memory an
    what is read of it and how long the card is at it are bounded, a folder that is damaged is passed over, and a night that is cut off is begun again
    once. `chief_decide_seconds` counts each way it can fail, a person who finds no server is an error in the log, and their Chief tries again after ten
    minutes, then after twice as long each time, two hours at most.
-10. **Platforms.** On their computers it is the same on all. A GPU server is Linux with NVIDIA cards.
+10. **Platforms.** On their computers it is the same on all. A GPU server is Linux with two NVIDIA cards of 24 GB, or one of 48.

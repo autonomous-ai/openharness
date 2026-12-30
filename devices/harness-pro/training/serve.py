@@ -58,6 +58,8 @@ LINES = 4
 PATIENCE = 40
 # Where there is no line it is tried again after a second, then after twice as long each time.
 LATEST = 60
+# In GB, of a card that answers and learns.
+FOR_BOTH = 40
 # So many orders of one question are read at once.
 AT_ONCE = 12
 # As text: seven years of the most that anybody we know decides, some 25,000 calls, or a question with 26 options.
@@ -271,9 +273,17 @@ def warm(people, read):
 
 
 def cards():
-    """The cards of this machine, by their numbers."""
-    listed = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True).stdout if shutil.which("nvidia-smi") else ""
-    return [str(number) for number in range(listed.count("\n"))]
+    """The cards of this machine, by their numbers, with the GB that each has, or None where that is not said."""
+    asks = ["nvidia-smi", "--query-gpu=index,memory.total", "--format=csv,noheader,nounits"]
+    listed = subprocess.run(asks, capture_output=True, text=True).stdout if shutil.which("nvidia-smi") else ""
+    return [(number, round(int(size) / 1024) if size.isdecimal() else None) for number, size in re.findall(r"^(\d+), (\S+)", listed, re.M)]
+
+
+def learning_on(cards):
+    """All but the first, which answers. One alone does both, and has the model twice while it learns, 18 GB each time: with less than so much each night would fail."""
+    if len(cards) == 1 and cards[0][1] is not None and cards[0][1] < FOR_BOTH:
+        raise SystemExit(f"one card of {cards[0][1]} GB cannot answer and learn: two of 24, or one of 48")
+    return [number for number, _ in cards[1:] or cards] or [None]
 
 
 def night(folder, zone, lines, card, knew=None, base=None):
@@ -562,7 +572,7 @@ def main():
     parser.add_argument("--backend", default=BACKEND)
     given = parser.parse_args()
     os.umask(0o077)
-    here, learning = HERE / "servers" / given.name, cards()[1:] or cards() or [None]
+    here, learning = HERE / "servers" / given.name, learning_on(cards())
     (here / "people").mkdir(exist_ok=True)
     people = People(here / "people", len(learning))
     # Before the card is read in, which takes a minute: it is their words.

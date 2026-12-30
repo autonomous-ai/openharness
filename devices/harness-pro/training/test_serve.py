@@ -11,6 +11,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -802,6 +803,31 @@ class OnTheCard(unittest.TestCase):
                 self.assertEqual(self.read(one, [ASKED]), one)
             self.assertEqual({*self.loaded[0].peft_config}, {"kim", "max"})
             self.assertEqual(self.read(lee, [ASKED]), lee)
+
+
+class Cards(unittest.TestCase):
+    """What nvidia-smi says there is, in MiB."""
+
+    def starts(self, listed):
+        """The whole of serve.py on a machine with these cards, as far as it comes without a model: what it says, and whether it looked for its key's folder."""
+        with tempfile.TemporaryDirectory() as folder:
+            for script in Path(serve.__file__).parent.glob("*.py"):
+                shutil.copy(script, folder)
+            smi = Path(folder, "nvidia-smi")
+            smi.write_text(f"#!/bin/sh\nprintf '{listed}'\n")
+            smi.chmod(0o755)
+            done = subprocess.run([sys.executable, "-W", "ignore", Path(folder, "serve.py"), "gpu-9"], capture_output=True, text=True, env={**os.environ, "PATH": f"{folder}:{os.environ['PATH']}"}, timeout=60)
+            return done.returncode, done.stdout + done.stderr
+
+    def test_one_card_that_has_no_room_to_answer_and_learn_does_not_start_and_says_why(self):
+        """The model would be there twice, and each night fail: no memory left."""
+        for listed, size in (("0, 24564\\n", 24), ("0, 16376\\n", 16)):
+            self.assertEqual(self.starts(listed), (1, f"one card of {size} GB cannot answer and learn: two of 24, or one of 48\n"))
+
+    def test_one_large_card_does_both_and_of_more_the_first_answers(self):
+        for listed, learning in (("0, 24564\n1, 24564\n", ["1"]), ("0, 24564\n1, 24564\n2, 24564\n", ["1", "2"]), ("0, 49140\n", ["0"]), ("0, 40960\n", ["0"]), ("0, [N/A]\n", ["0"]), ("", [None]), ("No devices were found\n", [None])):
+            with mock.patch.object(serve.shutil, "which", lambda _: "nvidia-smi"), mock.patch.object(serve.subprocess, "run", lambda *_, **__: mock.Mock(stdout=listed)):
+                self.assertEqual(serve.learning_on(serve.cards()), learning)
 
 
 class Lines(Serving):

@@ -43,7 +43,8 @@ had one, then whose last one is longest ago: nobody has more of the cards than o
 ## When Chief asks
 
 `serve.py` keeps the base on the first card and answers for each person with their adapter, as long as their last night says that
-trained is used. Each further card learns from the calls that people send, for one person at a time, and with one card alone that one does both.
+trained is used. Each further card learns from the calls that people send, for one person at a time. That takes
+two cards of 24 GB, or one of 48 that does both: one alone with less than 40 does not start, and says so.
 The calls are gone from there once it has learned. It listens to nobody: it asks the Harness server for its work, by a key of its
 own, and knows a person by an id alone ([how, and how there can be more of
 them](../docs/decision-model.md#where-it-learns-any-number-of-gpu-servers)). A question is asked once for each order of its
