@@ -11,7 +11,7 @@ import { OTHERS_LETTERS } from './outward.js'
 import { stamp } from './page.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, takenIn } from './testing/fakes.js'
 import { LEAVE } from '../listen/computer.js'
 
 const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now\.)/
@@ -716,6 +716,7 @@ describe('Chief begins', () => {
       const at = stamp(Date.now())
       notes.writePage(`## Billing\n> Card payments fail on phones, and nobody knows why. (${at})\n- Stuck: card payments fail on phones (${at})\n\n## Shop\n> The new menu page is live, and photos come next. (${at})\n- The menu page is live (${at})\n`)
       const d = waits('Phone prices')
+      notes.writePage(notes.page(), takenIn(reader, notes.page()))
       await pass(20_100)
       expect((await say(words)).slice(0, answer.length), words).toBe(answer)
       talk.line({ over: 'silence' })
@@ -728,6 +729,7 @@ describe('Chief begins', () => {
     const at = stamp(Date.now())
     notes.writePage(`## Billing\n> Card payments fail on phones, and nobody knows why. (${at})\n- Stuck: card payments fail on phones (${at})\n\n## Shop\n> The new menu page is live, and photos come next. (${at})\n- The menu page is live (${at})\n\n## Garden\n> The plant list is in order again. (${at})\n- The list is in order (${at})\n`)
     const phone = waits('Phone prices', { spoken: 'Both sellers have sent their prices, and want to know by noon. Take the lower one?' })
+    notes.writePage(notes.page(), takenIn(reader, notes.page()))
     await pass(20_100)
     expect(await say('how is everything going')).toBe('One thing waits for you. Billing: card payments fail on phones, and nobody knows why. Shop: the new menu page is live. Garden: the plant list is in order again.')
     expect(await say('okay')).toBe(phone.spoken)

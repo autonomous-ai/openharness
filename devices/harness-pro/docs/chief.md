@@ -540,7 +540,14 @@ Chief to devices:
   night." News of an hour or more says how old it is. After it "and the shop?" gets all that is said of the shop aloud, and how
   much waits for them there. "Is anything broken?" gets the projects in which something is stuck or failed, what is stuck now
   first, three at most, or that Chief knows of nothing. Where the page has no words in their language, or they ask more than that,
-  the model answers.
+  the model answers. Code answers from the page only where nothing of what they ask about is newer than the page
+  (`brain/fresh.ts`): no agent of it, or of all where they ask of all, wrote, or was written to by them, past the page's mark,
+  and the agents of the project they name are known. Otherwise the model answers, with the page and what came after it: of
+  eight agents at most, those that failed or ask first, the newest three messages each, as a model of others is given them
+  (outward.ts), and the newer counts where they differ; the rest are named as not looked at yet. The page lags Think by a round,
+  and Think writes nothing while they talk: of 36 questions asked 5 s, a minute and five minutes after an agent failed or mended,
+  19 were answered wrong from the page, and none so (`testing/freshReplay.spec.ts`, 30 Dec). A computer it does not hear from is
+  named: what is there is as it last was.
 - **What is said of a project aloud** (`brain/passing.ts`). The page's lines are in the agents' words, which the person has never
   read: "row 6 red, bar 1". So above them stands the one thing that matters most to them now, in ten words or so, and up to two
   sentences more for when they ask for this one. They begin with `>` and `>>`, in English, and in Vietnamese once they speak that with

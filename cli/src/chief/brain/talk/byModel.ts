@@ -1,7 +1,7 @@
 /** What only the model can answer, held to what was done: nothing of it is said that code did not see happen. */
 import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
-import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Talked } from '../brief.js'
+import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Since, type Talked } from '../brief.js'
 import { alike, isIdea } from '../check.js'
 import { answersIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, isAnswer, isForChief, isOrder, isQuestion, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, within, wrongTongue } from '../heard.js'
 import { asSaid } from '../lead.js'
@@ -49,6 +49,9 @@ export interface ByModel {
   /** What the model answers, held to what was done. [early]: nobody hears it before it is known that it answers them. */
   byModel(turn: Answering, early?: Unheard): Promise<void>
 }
+
+/** Of each agent with news since the page, its newest messages: they ask how it stands, not for its whole day. */
+const SINCE_MESSAGES = 3
 
 export function openByModel(talk: Talking): ByModel {
   /** One turn of the model for [turn]: what of it is meant to be heard, and the rest for whoever watches. */
@@ -149,7 +152,13 @@ export function openByModel(talk: Talking): ByModel {
       && !(asked && shares(heard.replace(/\b(?:now|today|tonight|tomorrow)\b/giu, ' '), `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')} ${asked.topic ?? ''}`)) && OF_THE_DAY.test(plain(heard)) && !(asked && OF_IT.test(plain(heard)))
     const isOfWork = !isChat || DID_YOU.test(plain(heard))
     const written = isStated || (strict && !isFirst) || !isOfWork || background || isWhy || asksPicture(heard) || asksStuck(heard) ? [] : await beside(talk.reader, heard, { nameOf: (agent) => talk.nameOf(agent.id), now: talk.now() })
-    const talked = (): Talked => ({ asked: talk.onTable(), past: talk.past, unheard: talk.unheard, unsaid: talk.unsaid, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil, written })
+    // What the page has not taken in of what they ask how it stands: the newest messages of those agents (part 6).
+    const fresh = talk.freshOf(heard)
+    const since: Since | undefined = fresh?.news.length || fresh?.unread.length ? {
+      news: await Promise.all(fresh.news.map(async (agent) => ({ agent, messages: await talk.reader.read(agent.id, { limit: SINCE_MESSAGES }) }))),
+      unread: fresh.unread.map((agent) => talk.nameOf(agent.id)),
+    } : undefined
+    const talked = (): Talked => ({ asked: talk.onTable(), past: talk.past, unheard: talk.unheard, unsaid: talk.unsaid, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil, written, since })
     // They went on meanwhile: the session is told nothing that it would take for said.
     if (signal.aborted || early?.signal.aborted) throw new SessionFailed('cancelled', true)
     const told = talk.brief.compose(turn, talked())

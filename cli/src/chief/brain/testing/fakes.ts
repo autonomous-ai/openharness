@@ -3,7 +3,10 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { searchIn, type Found, type SearchOptions } from '../../listen/search.js'
+import type { PageMarks } from '../../shared/book.js'
 import type { ChiefAccount, ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, ChiefRow, Devices, Reader } from '../../types.js'
+import { plain } from '../heard.js'
+import { sectionsOf } from '../page.js'
 
 /** Chief's folder on one computer: what is opened there is `d1-aaa`, `d2-aaa` and on. */
 export const folder = (letters = 'aaaaaaaa'): string => {
@@ -150,3 +153,7 @@ export class FakeDevices implements Devices {
   }
   private wake(): void { for (const done of this.waiting.splice(0)) done() }
 }
+
+/** Marks of a page that took in all [reader] has, each project on it of no agent: where nothing is newer than the page (fresh.ts). */
+export const takenIn = (reader: Reader, page: string): PageMarks =>
+  ({ read: Object.fromEntries(reader.agents().map((one) => [one.id, one.last])), of: Object.fromEntries(sectionsOf(page, Date.now()).map((one) => [plain(one.project), []])) })
