@@ -21,6 +21,7 @@ import { remindsOf } from '../when.js'
 import { asksFirst, inWords, stuckSaid, wantsTopic } from '../picking.js'
 import { othersNamed } from '../other.js'
 import { SessionFailed, type Run } from '../session.js'
+import { limitsIt } from '../second.js'
 import { questionOf } from '../sound.js'
 import { aloud, asksMeaning, askSaid, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer, withoutClaims } from '../speech.js'
 import { speaksOfIt } from '../could.js'
@@ -120,6 +121,8 @@ export function openByModel(talk: Talking): ByModel {
         if (isIdea(d)) return await talk.askOptions(turn, d)
         const whole = option !== leaving(d) ? talk.askWhole(turn, d) : undefined
         if (whole) return await whole
+        // The option says nothing of what they said beside it: the model's own question does, or theirs is said back (askOwn).
+        if (option !== undefined && d.id === asked?.id && option !== leaving(d) && limitsIt(heard)) { turn.unclear = option; return }
         const more = option !== undefined ? await talk.delivery.whole(turn, { decision: d.id, option }) : undefined
         if (more) return await talk.askSecond(turn, more)
         if (option !== undefined && tongueOf(d.options[option]) === talk.tongue && bareOption(d.options[option]).length <= BACK_LETTERS) return void talk.finish(turn, heardSaid(d.options[option], talk.tongue), { put: { option, how: 'back' }, heardBySession: true })
@@ -500,6 +503,8 @@ export function openByModel(talk: Talking): ByModel {
     }
     // It speaks as if that were done, or only puts the question again, and nothing went: what the second reader takes for their answer is said back.
     if (asked && !turn.spoken && !did() && (reply.text || acting) && !told.view && !isAsking(heard) && !doubts(heard) && talk.isAt(turn, asked) !== undefined && !turn.stands.offer && !turn.stands.crowd) {
+      const own = (acting || turn.unclear !== undefined) && !isIdea(asked) && !asked.how ? talk.askOwn(turn, asked, reply.text) : undefined
+      if (own) return await own
       const read = await turn.reading?.(asked), is = read && mostly(read)
       if (typeof is === 'number' && isSame(read!, is)) {
         code.push(`a second reader takes their words for "${asked.options[is]}", and nothing went: that is said back`)

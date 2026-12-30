@@ -36,6 +36,20 @@ export function yesTo(question: string, asked: string | undefined, tongue: Tongu
   const whole = own ?? question
   return takesYes(whole) && whole.length <= MOST ? whole : undefined
 }
+const LEADS: Record<Tongue, RegExp> = { en: /^(?:(?:so|okay|ok|then)[, ]+)*(?:(?:do |did )?you mean[,: ]+)?/iu, vi: /^(?:(?:vậy|thế|tức) (?:là )?)?(?:ý (?:bạn|anh|chị|em) là[,: ]+)?/iu }
+const TAGS: Record<Tongue, RegExp> = {
+  en: /[\s,;—–-]*(?:,? (?:yes|right|okay|ok|correct|is that right))?$/iu,
+  vi: /[\s,;—–-]*(?:(?:đúng ý (?:chưa|không|chứ)|đúng (?:không|chưa)|phải không|được không|được chứ|vậy nhé|vậy nha|nhé|nha|nhỉ|hả|à)[\s,]*)*$/iu,
+}
+/** Such a question says nothing that could go as it is: "Should it be once a day?" */
+const HAS_TO_TURN = /^(?:do|does|did|should|shall|is|are|was|were|would|could|can|will|may|has|have (?:you|they|we)|(?:có|liệu) .* không$)(?= |$)/u
+/** What Chief asks them back, as what a yes to it sends: "save it every five minutes, not every one" of "Save it every five minutes, not every one, yes?".
+ *  Undefined: no yes answers it, or it cannot be said as it stands. */
+export function asTold(question: string, tongue: Tongue): string | undefined {
+  if (!takesYes(question) || question.length > MOST) return undefined
+  const its = question.replace(/[\s?]+$/u, '').replace(LEADS[tongue], '').replace(TAGS[tongue], '').trim()
+  return HAS_TO_TURN.test(plain(its)) || plain(its).split(' ').length < 2 ? undefined : `${its.charAt(0).toUpperCase()}${its.slice(1)}`
+}
 /** The answer as it goes to that agent, and how it is read back before that: with its question whole where that asks for nothing to be done. */
 export const yesWords = (words: string, tongue: Tongue): string => {
   const isVi = tongue === 'vi'

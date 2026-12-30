@@ -105,7 +105,7 @@ describe('where others are about', () => {
     expect(sent()).toEqual([expect.stringMatching(new RegExp(limit, 'i'))])
   })
   it.each(['Ừ, nhưng để thứ Hai.', 'Ừ, nhưng bảo Shop để đến thứ Hai.', 'Ừ Shop, mà chỉ in một tấm thôi.', 'Được, chiều mai nha.', 'Ừ, mai nha.'])('"%s" too', async (heard) => {
-    await ask('Xong tấm áp phích rồi. In luôn nhé?', VI)
+    await ask('Xong tấm áp phích rồi. In luôn nhé?', { ...VI, topic: 'Áp phích' })
     const said = await say(heard), limit = heard.replace(/^\p{L}+(?: Shop)?, |(?: nha)?\.$/gu, '')
     expect([said, sent()]).toEqual([expect.stringContaining(limit), []])
     await say('Ừ, Shop.')
@@ -136,7 +136,7 @@ describe('where others are about', () => {
   })
   it('the question says whose it is', async () => {
     await ask('The poster is ready. Print it?')
-    expect(devices.clips.at(-1)!.text).toBe('Shop asks: Print it?')
+    expect(devices.clips.at(-1)!.text).toBe('Shop asks: The poster is ready. Print it?')
     talk.line({ over: 'silence' }); await ask('Print it for Shop?')
     expect(devices.clips.at(-1)!.text).toBe('Print it for Shop?')
   })
@@ -206,7 +206,7 @@ describe('where others are about', () => {
   })
   it('and a yes, as a no was, is no yes to the question', async () => {
     await ask('The poster is ready. Print it?'); await say('No.')
-    expect([await say('Yes, Shop.'), sent()]).toEqual(['Shop asks: Print it?', []])
+    expect([await say('Yes, Shop.'), sent()]).toEqual(['Shop asks: The poster is ready. Print it?', []])
     await say('Yes, Shop.')
     expect(sent()).toEqual(['Print it now'])
   })
