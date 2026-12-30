@@ -210,12 +210,12 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     return was ? was.due : came.get(id)! + GATHER_MS
   }
   const hold = (ids: string[]): Hold | undefined => {
-    const { pro, quiet, locked, there, isHere, isTalking, endedAt, notYet } = around(), before = begun(), at = now()
+    const { pro, quiet, locked, there, isTalking, endedAt, notYet } = around(), before = begun(), at = now()
     if (!pro) return { why: 'no Pro is there' }
     if (quiet) return { why: 'the Pro is set quiet' }
     if (locked) return { why: 'the computer is locked' }
-    // A plan needs a chance to answer. A confirmed act is news and can reach an idle, unlocked desk.
-    if ((!there && !ids.some(promised)) || (!isHere && ids.some((id) => isWarning(id) && !isNews(id)))) return { why: 'they are away' }
+    // A warning has its own clock. An idle, unlocked desk can still hear it, as it can a reminder.
+    if (!there && !ids.some((id) => promised(id) || isWarning(id))) return { why: 'they are away' }
     if (isTalking) return { why: 'they are talking' }
     if (notYet !== undefined) return { why: 'they have never spoken with Chief: it says who it is first, and what it found once it has read their agents', until: notYet }
     if (at < endedAt + AFTER_MS && !ids.some((id) => promised(id) || (isWarning(id) && deadline(id) === undefined) || warning(id) <= at)) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
