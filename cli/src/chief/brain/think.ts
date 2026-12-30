@@ -829,7 +829,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       // A report of something already done cannot be approved. Keep it with the other outcomes.
       const d = decisions.add({
         agent: agent.id, message: l.message, kind: a.kind, question: a.did!, options: [], pick: 0, why: a.why, facts: [],
-        topic: a.topic, spoken: a.did!, warning, brought: ask.by,
+        topic: a.topic, spoken: a.did!, warning, brought: ask.by, isPrivate: a.isPrivate !== false,
         ...(l.about && { saw: sawOf(l.about, agent.conversation) }),
       })
       trace({ kind: 'decision', title: `${it.name} did what they asked it not to do`, agent: agent.id, decision: d.id, ...from(l.step) })

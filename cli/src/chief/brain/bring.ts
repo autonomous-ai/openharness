@@ -124,6 +124,7 @@ export function wordings({ name, answers: looks, numbers, theirs, tongue, screen
     const takes = Object.fromEntries(Object.entries(isItsOwn ? yesAndNo(a, spoken, a.options) : {}).map(([word, index]) => [word, at(index)] as const).filter(([, index]) => index >= 0))
     return {
       by, kind: a.kind, question: a.question || a.asks || spoken, options, spoken, pick: Math.max(0, at(a.pick)), ...takes,
+      isPrivate: would.some((look) => look.isPrivate !== false),
       // Another look that would take the same way has a reason for it as good.
       why: reasonOf([a, ...best.filter((b) => b !== a && alike(b.options[b.pick] ?? '', a.options[a.pick] ?? '') >= SAME)].map((b) => b.pick_why), 'pick', tongue ?? tongueOf(spoken)),
       because: reasonOf([a, ...best.filter((b) => b !== a)].map((b) => b.why), a.need, tongue ?? tongueOf(spoken)),

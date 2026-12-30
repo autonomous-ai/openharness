@@ -396,6 +396,22 @@ describe('a Pro that greets a Harness that has just started', () => {
 })
 
 describe('what Chief shows', () => {
+  it.each(['end', 'timeout'])('a covered topic opens only here and is covered again at %s', async (how) => {
+    const { desk, plug } = deskOf()
+    const one = plug(), other = plug()
+    const covered = { id: 'd1', topic: 'Refund 340 to Mary', agent: 'Shop', cover: 'Check the screen' }
+    const topic = (pro: FakePro) => (pro.sentOf('chief.list').at(-1)?.items as ChiefRow[])[0].topic
+    desk.list([covered])
+    await settled()
+    expect([topic(one), topic(other)]).toEqual([covered.cover, covered.cover])
+    one.control('next')
+    await settled()
+    expect([topic(one), topic(other)]).toEqual([covered.topic, covered.cover])
+    if (how === 'end') one.control('over', { by: 'end' })
+    else await pass(60_000)
+    await settled()
+    expect([topic(one), topic(other)]).toEqual([covered.cover, covered.cover])
+  })
   it('the decisions and Live\'s order go to every Pro, within what one holds, and as a frame does', async () => {
     const { desk, plug } = deskOf()
     const pros = [plug(), plug()]

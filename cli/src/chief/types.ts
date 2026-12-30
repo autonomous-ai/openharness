@@ -172,7 +172,7 @@ export type OpenReader = (options: { folder: string; log: Log }) => Promise<Read
 
 /** A line of the devices' stream `chief`. */
 export type ChiefLine =
-  | { pro: boolean; quiet: boolean }
+  | { pro: boolean; quiet: boolean; pros?: string[] }
   /** They touched a Pro, in any way, or were at another of their computers: once in 30 s at most. */
   | { seen: true }
   /** They went to that agent in a window of this computer's. For the count alone (opened.ts): the brain is told nothing of it. */
@@ -247,7 +247,7 @@ export interface ChiefClip {
 /** A row of DECISIONS. [topic]: two to four words. It is cut to what a row holds. [since]: when it opened, in seconds since 1970:
  *  the row says how long ago that is. [urgent]: the time that makes it so, as the row says it: "by 18:00". [options]: their own words, without a yes or
  *  no before them, so that the person is heard right when they say one: no Pro shows them. */
-export interface ChiefRow { id: string; topic: string; agent: string; since?: number; urgent?: string; options?: string[] }
+export interface ChiefRow { id: string; topic: string; agent: string; since?: number; urgent?: string; options?: string[]; cover?: string }
 
 /** The devices process, as the brain uses it. */
 export interface Devices {
@@ -344,6 +344,8 @@ export interface Decision {
   question: string
   options: string[]
   facts: string[]
+  /** Whether the look found private details. An older or uncertain look may have no answer. */
+  isPrivate?: boolean
   /** What Chief says to bring it: who or what, the one thing that matters, the question, in five seconds (brain/sound.ts).
    *  Ready before it is asked, and never its own pick. */
   spoken: string
