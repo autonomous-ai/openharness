@@ -17,7 +17,7 @@ beforeEach(async () => {
 afterEach(() => { stop.abort(); decisions.stop() })
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const later = <T>(ms: number, value: T): Promise<T> => new Promise((done) => setTimeout(done, ms, value))
-const never: Asking = { say: () => later(0, { text: '', ms: 1 }), about: () => later(0, { text: '', ms: 1 }) } as unknown as Asking
+const never: Asking = { say: () => later(0, { text: '', ms: 1 }), about: () => later(0, { text: '', ms: 1 }), comes: () => later(0, { text: '', ms: 1 }) } as unknown as Asking
 
 /** The look picked blue. What each of the others says; undefined: there is none, null: it was asked and gave none. */
 const picks = async ({ proposed, own, recalled, answersAt, ownIn = 5 }: { proposed?: number | null; own?: OwnPick | null; recalled?: Better | null; answersAt?: number; ownIn?: number }): Promise<{ d: Decision; code: string[]; title?: string; told: Array<number | undefined> }> => {
@@ -117,8 +117,8 @@ it('and nothing where the agent did not tell it, or the question can be taken ba
   expect([blue.d.comes, blue.asked]).toEqual([undefined, []])
 })
 it('in another tongue than its agent wrote a look has to bear it out as well', async () => {
-  const out = '{"from": "anyone can read it", "comes": "Ai cũng đọc được."}'
+  const out = '{"from": "anyone can read it", "comes": "Lúc đó ai cũng đọc được."}'
   const sure = await comes(out, { tongue: 'vi' })
-  expect([sure.d.comes?.said, sure.looks]).toEqual(['Ai cũng đọc được.', [expect.stringMatching(/anyone can read it[^]*The sentence: "Ai cũng đọc được\."$/)]])
+  expect([sure.d.comes?.said, sure.looks]).toEqual(['Lúc đó ai cũng đọc được.', [expect.stringMatching(/anyone can read it[^]*The sentence: "Lúc đó ai cũng đọc được\."$/)]])
   expect((await comes(out, { tongue: 'vi', borne: 1 })).d).not.toHaveProperty('comes')
 })

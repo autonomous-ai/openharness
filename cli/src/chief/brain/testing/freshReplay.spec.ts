@@ -90,7 +90,7 @@ beforeEach(async () => {
       by: 'stand-in',
       look: async (_, options) => { const only = options.only ?? [1, 2, 3]; only.forEach((n) => options.onAnswer?.(no, n)); return { answers: only.map(() => no), failed: [], runs: [] } },
       check: async () => ({ text: '{"same": "", "settled": null, "why": "nothing"}', ms: 1 }), still: async () => ({ text: '{"is": "open"}', ms: 1 }),
-      say: async () => ({ text: '', ms: 1 }), about: async () => ({ text: '', ms: 1 }), unlike: async () => ({ text: '{"new": "something"}', ms: 1 }),
+      say: async () => ({ text: '', ms: 1 }), about: async () => ({ text: '', ms: 1 }), comes: async () => ({ text: '', ms: 1 }), unlike: async () => ({ text: '{"new": "something"}', ms: 1 }),
       passing: async () => ({ text: '', ms: 1 }), borne: async () => 6, nears: async () => ({ text: '', ms: 1 }), ends: async () => ({ text: '', ms: 1 }), idea: async () => ({ text: '', ms: 1 }),
     },
   } as Parameters<typeof openThink>[0])

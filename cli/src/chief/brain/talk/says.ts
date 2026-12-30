@@ -97,7 +97,8 @@ export function openSays(talk: Talking): Says {
       asking.set(clip.step, { clip, laid, ...(kept && { kept: kept.one, was: kept.was }) })
     }
     talk.stayOn()
-    talk.before = words.keeps ? { ...words.keeps, at: talk.now() } : { ...standsOf(heardOf(words)), text: clip.text, at: talk.now(), step: clip.step }
+    const comes = words.second?.comes, text = comes && clip.text.endsWith(` ${comes}`) ? clip.text.slice(0, -comes.length - 1) : clip.text
+    talk.before = words.keeps ? { ...words.keeps, at: talk.now() } : { ...standsOf(heardOf(words)), text, at: talk.now(), step: clip.step }
     if (await taken) return clip.id
     // They never heard it: a "yes" that comes next is not about this, but to what they had heard before it.
     if (talk.before?.step === clip.step) {
@@ -265,14 +266,16 @@ export function openSays(talk: Talking): Says {
     const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && !put && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: offer && { ...offer, ...doubt }, ...(stands.which && { which: { ...stands.which, ...doubt } }), ...(talk.queue.length && { queue: talk.queue }) }))
     // They asked about an agent, and hear of it: what came of their order to it is no news any more, though its sentence is not there yet.
     const told = text.includes('?') ? gone : [...gone, ...namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)]
-    talk.keep({ ...exchange(turn, text), ms: talk.now() - turn.since, ...(view && { view: true }), ...(busy && { busy: talk.iso(busy) }), ...(told.length && { told }), stands: its }, heardBySession)
+    // What comes of it is said behind the question, and what they answer is that question.
+    const behind = text.endsWith('?') && stands.second?.comes ? ` ${stands.second.comes}` : ''
+    talk.keep({ ...exchange(turn, `${text}${behind}`), ms: talk.now() - turn.since, ...(view && { view: true }), ...(busy && { busy: talk.iso(busy) }), ...(told.length && { told }), stands: its }, heardBySession)
     // It was for Chief, and there is nothing to say to it: they are listened to anew.
     if (!text && !on) return await talk.listenOn(true)
     const more = { ...its, from: [turn.step], decision: brought?.id ?? turn.asked?.id, ...(ends && { ends }), ...(quiet !== undefined && { quiet: talk.iso(quiet) }) }
     // A clip that ran dry while the model wrote is over: what comes after it is said by itself.
     // The Pro did not take the first of it: all of it is said, and none of it counts as heard.
-    if (on && turn.taken && !await turn.taken) return void await speak({ text, answers: turn.id, ...more }, undefined, laid)
-    const clip = on?.isOver && rest ? await speak({ text: rest, ...more }, undefined, laid) : await speak({ text: on ? rest : text, answers: turn.id, ...more }, on, laid)
+    if (on && turn.taken && !await turn.taken) return void await speak({ text: `${text}${behind}`, answers: turn.id, ...more }, undefined, laid)
+    const clip = on?.isOver && rest ? await speak({ text: `${rest}${behind}`, ...more }, undefined, laid) : await speak({ text: `${on ? rest : text}${behind}`, answers: turn.id, ...more }, on, laid)
   }
   /** A few words by code before the answer, which goes on in the same clip. No microphone opens in between. */
   const early = (turn: Answering, text: string, why: string): void => {

@@ -1,15 +1,17 @@
 /**
  * What goes on behind a decision that is open already, so that its light waits for none of it: its words said better when no
- * look said them as a person would (sound.ts), what it is about, for when they ask (about.ts), and Chief's own pick, made with
+ * look said them as a person would (sound.ts), what it is about, for when they ask (about.ts), what comes of it where it cannot be taken back
+ * (comes.ts), and Chief's own pick, made with
  * what the person chose before (recall.ts).
  */
 import { errorKind } from '../../lib/log.js'
 import type { Decision, Log, Reader, Step, Trace } from '../types.js'
 import { aboutText, readAbout } from './about.js'
-import { invented, isOpen, unspeakable, yesAndNo } from './check.js'
+import { comesText, lastingOption, readComes } from './comes.js'
+import { invented, isIdea, isOpen, unspeakable, yesAndNo } from './check.js'
 import type { Decisions } from './decisions.js'
 import { shown } from './describe.js'
-import { ABOUT_PROMPT, SAY_PROMPT, type Asking } from './look.js'
+import { ABOUT_PROMPT, COMES_PROMPT, SAY_PROMPT, type Asking } from './look.js'
 import { stamp } from './page.js'
 import { failureOf } from './reason.js'
 import type { OwnPick } from './own.js'
@@ -19,6 +21,8 @@ import { readSaid, reasonOf, sayText, stiff, type Heard } from './sound.js'
 
 /** What its numbers are held to: so many messages of its agent's, up to the one it came from. */
 const NEAR = 80
+/** The log of the odds from which on a sentence in another tongue is borne out, as in passing.ts. */
+const SURE = 2
 /** Of that one, for the call that says it better. */
 const SAID_CHARS = 2_500
 
@@ -109,6 +113,23 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, trac
     end(`What ${d.id} is about is said by the model, should they ask`)
   }
 
+  /** What comes of it once they choose what cannot be taken back, for the question before their second yes. With none told that is asked without it. */
+  const tellComes = async (d: Decision, cause: string | undefined, { tongue = tongueOf(d.spoken) }: AsHeard): Promise<void> => {
+    const option = isIdea(d) ? undefined : lastingOption(d, reader.agents().map(({ name }) => name))
+    const at = option === undefined ? undefined : (await reader.read(d.agent, { before: d.message + 1, limit: 1 })).at(-1)
+    if (option === undefined || at?.n !== d.message || at.from !== 'agent') return
+    const told = { wrote: at.text, question: d.question, tongue }, text = comesText({ ...told, option: d.options[option]! }), began = Date.now()
+    const its = { kind: 'check' as const, agent: d.agent, decision: d.id, ...(cause && { from: [cause] }), in: text, prompt: COMES_PROMPT }, none = `Its agent does not say what comes of ${d.id}`
+    try {
+      const { text: out, ...run } = await ask.comes(text, signal), read = readComes(out, { ...told, now: Date.now() })
+      const isBorne = 'comes' in read && (!read.isOther || await ask.borne(`${text}\n\nThe sentence: "${read.comes}"`, signal) >= SURE)
+      const kept = isBorne && decisions.better(d.id, { comes: { option, said: read.comes } })
+      trace({ ...its, title: kept ? `What comes of ${d.id}: ${read.comes}` : none, ms: Date.now() - began, runs: [{ ...run, out }], code: [kept ? 'It is said with the question before their second yes.' : 'bad' in read ? `Not kept: ${read.bad}.` : isBorne ? 'It is over by now.' : 'Not kept: its agent\'s words do not bear it out for sure.'] })
+    } catch (error) {
+      if (!signal.aborted) trace({ ...its, title: none, ms: Date.now() - began, runs: [{ out: '', ms: Date.now() - began, failed: failureOf(error) }] })
+    }
+  }
+
   /** What the agent itself proposes, from the message that [d] came from. Undefined where that is not here, or nobody could say. */
   const itsProposal = async (d: Decision, until: AbortSignal): Promise<number | undefined> => {
     const at = proposes && (await reader.read(d.agent, { before: d.message + 1, limit: 1 })).at(-1)
@@ -177,6 +198,7 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, trac
     begin(d: Decision, cause?: string, heard: AsHeard = {}): void {
       meanwhile(sayBetter(d, cause, heard))
       meanwhile(tellAbout(d, cause, heard))
+      meanwhile(tellComes(d, cause, heard))
       meanwhile(pickBetter(d, cause))
     },
     /** What was open before Chief started, or before there was such a thing, has nothing written down of what it is about. */
