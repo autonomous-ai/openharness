@@ -12,7 +12,7 @@ import { asksIn, outward } from './outward.js'
 import { asksPast, followsPast } from './back.js'
 import { errorKind } from '../../lib/log.js'
 import type { Advised } from '../decide/advice.js'
-import type { ChiefAgent, ChiefMessage, Decision, Log, Reader } from '../types.js'
+import type { ChiefAgent, ChiefMessage, Decision, Log, Mode, Reader } from '../types.js'
 import { naming } from './beside.js'
 import { clash, type Plan } from './plans.js'
 import { isIdea } from './check.js'
@@ -22,6 +22,7 @@ import type { Turn } from './deliver.js'
 import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, doubts, isQuestion, leavesIt, plain, wantsMore, type Put, type Tongue, type Advice } from './heard.js'
 import { asSaid } from './lead.js'
 import { named, namesOf, type Name } from './names.js'
+import { mayName } from './saidWhom.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
 import { makeRoom, sectionsOf, stamp, type Left, type Section } from './page.js'
@@ -146,6 +147,8 @@ export interface Stands {
   again?: Again[]
   /** It asked whether this decision is still needed: a yes lets go of it. */
   leaves?: string
+  /** It asked whether to go to this one from now on, as nobody could tell that they had said so (decide/mode.ts). */
+  mode?: Mode
   /** It asked for their words once more, and they would not: what they had been asked before that is not before them any more, and a yes has it put again. */
   left?: string
   /** It asked for a minute, for these. */
@@ -469,6 +472,8 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       }
       if (isPast) text += 'They ask of days that are over, and the page has no more of those: call look_back once, with the words that matter and the days they mean. Say the day with what you tell, and nothing of it as if it were so now.\n'
       if (turn.means?.length) text += `By "${turn.means.length > 1 ? 'they' : 'it'}" they mean ${turn.means.map(nameOf).join(' and ')}: do not ask whether they do, and say the name.\n`
+      const maybe = mayName(reader.agents(), turn.heard)
+      if (maybe) text += `${maybe}\n`
       return { text: `${text}They said: "${asSaid(turn)}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, ${wantsMore(turn.heard) ? 'in up to four short sentences' : background ? 'in three short sentences' : isStatus ? 'in two short sentences' : 'in one short sentence'}, as <say>[feeling] …</say>.`, view: viewed.length > 0 }
     },
     sources(asked) {

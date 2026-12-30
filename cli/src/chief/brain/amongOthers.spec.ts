@@ -89,11 +89,11 @@ describe('where others are about', () => {
       odds = 4; expect(await say('Can you say that again?')).toMatch(/Print it\?/); odds = is
       expect([await say('Yes.'), await say('Yes.'), sent()]).toEqual([CUE, '', []])
     })
-    it.each([['Yes.', /read it to me/], ['Read it to me.', /^To confirm, say “yes, Shop\.”$/]])('"%s" to the invitation to hear a private one is heard, and nothing of it is said without the name', async (words, says) => {
+    it.each(['Yes.', 'Read it to me.'])('"%s" to the invitation to hear a private one is heard, and nothing of it is said without the name', async words => {
       await ask('The pay for Mina is ready. Raise it?', { isPrivate: true } as Partial<Decision>)
       odds = -5; await say('they moved the desk over there'); odds = is
       const from = devices.clips.length
-      expect(await say(words)).toMatch(says); await say('Read it to me.')
+      expect(await say(words)).toBe(CUE); await say('Read it to me.')
       expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).not.toMatch(/Mina|Raise/)
       await say('Yes, Shop.'); expect(devices.clips.at(-1)!.text).toMatch(/Raise it\?/)
     })

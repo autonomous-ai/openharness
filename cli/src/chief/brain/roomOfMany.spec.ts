@@ -211,7 +211,17 @@ describe('people beside the Pro', () => {
     expect(devices.sends).toEqual([])
     expect(readFileSync(join(at, 'talk.jsonl'), 'utf8')).not.toMatch(/desk|Thursday/)
   })
-  it.each([['after five days', 5, true], ['where nobody else was heard', 3, false]])('but it is none %s', async (_when, days, were) => {
+  // A long weekend away: four days were too few, and the first colleague's "Yes." of the fifth sent (2026-12-31).
+  it('on the fifth day a bare yes still sends nothing, and goes with the name', async () => {
+    await others(...CHAT); later(1_000); await again(5 * DAY)
+    await puts('poster')
+    await say('Yes.')
+    expect([devices.sends, talk.mayBeHeard()]).toEqual([[], true])
+    talk.line({ said: { id: devices.clips.at(-1)!.id!, ok: true } })
+    await say('Yes, Site.')
+    expect(devices.sends).toHaveLength(1)
+  })
+  it.each([['after eight days', 8, true], ['where nobody else was heard', 3, false]])('but it is none %s', async (_when, days, were) => {
     if (were) await others(...CHAT)
     later(1_000); await again(days * DAY)
     await say('what is next')

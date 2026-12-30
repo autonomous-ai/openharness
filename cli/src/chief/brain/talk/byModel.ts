@@ -148,10 +148,10 @@ export function openByModel(talk: Talking): ByModel {
         code.push('that ends a whole project, and nobody had put it to them: it is said back first, and nothing is sent')
         void talk.askEnding(turn, order, true)
       }
-      turn.onShaky = ({ agents, message, words }) => {
+      turn.onShaky = ({ agents, message, words, isOfWhom }) => {
         if (turn.spoken) return
         if (agents.length === 1 && talk.isTwice(turn, agents[0], message)) return false
-        code.push('one of these words may have been heard wrong: they are asked first, and nothing is sent')
+        code.push(isOfWhom ? 'they name an agent, and the order was for another: it is read back with the one they named, and nothing is sent' : 'one of these words may have been heard wrong: they are asked first, and nothing is sent')
         void talk.finish(turn, agents.length === 1 ? tellSaid(talk.nameOf(agents[0]), message, talk.tongue) : crowdSaid(agents.length, message, talk.tongue), { ...(agents.length === 1 ? { offer: { agent: agents[0], words: message } } : { crowd: { agents, message, words } }), heardBySession: true })
       }
       turn.onCrowd = (order) => {

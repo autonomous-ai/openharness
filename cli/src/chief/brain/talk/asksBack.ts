@@ -53,7 +53,7 @@ export interface AsksBack {
   askOptions(turn: Answering, d: Decision, isAll?: true): Promise<void>
   askSecond(turn: Answering, second: Second): Promise<void>
   /** Their yes or no named nobody, where others are about: what was asked stays before them, and the name is asked for, once (byName.ts). */
-  askName(turn: Answering, agents: string[], more?: { reads?: string[]; /** What they said beside their yes, whole. */ own?: { words: string; decision: string } }): Promise<void>
+  askName(turn: Answering, agents: string[], more?: { reads?: string[]; /** It is Chief's own question: the name is Chief's. */ isChiefs?: true; /** What they said beside their yes, whole. */ own?: { words: string; decision: string } }): Promise<void>
   askUnheard(turn: Answering, d: Decision, to?: string): Promise<boolean>
   /** It sounds solved: whether it is still needed. A yes lets go of it. */
   askNeeded(turn: Answering, d: Decision): Promise<void>
@@ -226,7 +226,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     if (talk.before && talk.before !== was) talk.before = { ...talk.before, ...stands, text }
     if (talk.before) cued = { said: talk.before.at, ...(talk.table && talk.table.id === stands.asks && { id: talk.table.id, at: talk.table.at }) }
   }
-  const askName = (turn: Answering, agents: string[], { reads, own }: { reads?: string[]; own?: { words: string; decision: string } } = {}): Promise<void> => {
+  const askName = (turn: Answering, agents: string[], { reads, isChiefs, own }: { reads?: string[]; isChiefs?: true; own?: { words: string; decision: string } } = {}): Promise<void> => {
     if (own) {
       const text = tellSaid(talk.whoHas(own.decision), own.words, talk.tongue)
       turn.code.push('others are about, and their yes has a limit: all of it is said back, and goes with the name')
@@ -235,7 +235,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     const word = isNo(yesOrNoIn(turn.heard) ?? '') ? 'no' as const : 'yes' as const
     if (isAskedForIt(turn)) return waitsForName(turn)
     turn.code.push('others are about, and they named nobody: nothing goes, and it is asked for with the name')
-    return askWithName(turn, nameCue(agents.map(talk.nameOf), talk.tongue, word === 'no'), turn.before, { ...turn.stands, byName: word, ...(reads && { reads }), ...(turn.asked && { asks: turn.asked.id }) })
+    return askWithName(turn, nameCue(isChiefs ? ['Chief'] : agents.map(talk.nameOf), talk.tongue, word === 'no'), turn.before, { ...turn.stands, byName: word, ...(reads && { reads }), ...(turn.asked && { asks: turn.asked.id }) })
   }
   /** What cannot be taken back, read back whole with whom it goes to. Their yes to that sends it. */
   const askSecond = (turn: Answering, { key: key_, agents, words: words_, decision, option: option_, to }: Second): Promise<void> => {
