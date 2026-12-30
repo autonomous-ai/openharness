@@ -47,6 +47,7 @@ static bool painted;
 static atomic_bool asleep, force_frame;
 // Panel IO belongs to the renderer, including brightness changes.
 static atomic_uint requested_brightness = 40;
+static atomic_bool dimmed;
 static atomic_uint last_activity;
 static int64_t input_us;
 static portMUX_TYPE stats_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -214,6 +215,7 @@ void display_unlock(void)
 bool display_is_asleep(void) { return atomic_load(&asleep); }
 void display_set_power_cb(void (*cb)(bool)) { power_cb = cb; }
 void display_bump_activity(void) { atomic_store(&last_activity, now_ms()); }
+uint32_t display_idle_ms(void) { return elapsed_since(&last_activity); }
 void display_sleep(void)
 {
     if (atomic_exchange(&asleep, true))
@@ -237,6 +239,10 @@ void display_set_brightness(uint8_t value)
     unsigned percent = ((unsigned)value * 100 + 127) / 255;
     atomic_store(&requested_brightness, percent < 8 ? 8 : percent);
     habitat_render_notify();
+}
+void display_dim(bool on)
+{
+    if (atomic_exchange(&dimmed, on) != on) habitat_render_notify();
 }
 static void wait_dma(void)
 {
@@ -371,6 +377,7 @@ static void render_task(void *arg)
 #endif
         display_unlock();
         unsigned brightness = atomic_load(&requested_brightness);
+        if (atomic_load(&dimmed) && brightness > DISPLAY_REST_PERCENT) brightness = DISPLAY_REST_PERCENT;
         if (brightness != applied_brightness) {
             render_progress(RENDER_POWER);
             ESP_ERROR_CHECK(esp_lcd_panel_co5300_set_brightness(panel, brightness));
@@ -400,14 +407,6 @@ static void render_task(void *arg)
         if (!on && fresh) {
             front ^= 1;
             painted = false;
-        }
-        if (on && elapsed_since(&last_activity) > 300000) {
-            display_lock();
-            // A touch may have refreshed activity while we waited for this
-            // lock. The stale pre-lock idle decision must not swallow it.
-            if (elapsed_since(&last_activity) > 300000)
-                display_sleep();
-            display_unlock();
         }
         render_progress(RENDER_HEALTH);
         heartbeat();

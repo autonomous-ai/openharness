@@ -95,6 +95,55 @@ describe('the end-to-end suite\'s dial', () => {
   })
 })
 
+describe('what a dial\'s log and the scan say of a disconnect (#6454)', () => {
+  it('tells how long the dial has been up and why it started, each dial apart, and never the line', async () => {
+    const f = fixture()
+    const heard: unknown[][] = []
+    f.host.onDialHeard = (...said) => { heard.push([f.fleet.dialNow(), ...said]) }
+    await f.start()
+    f.ports[0].raw(Buffer.from(encodeCableFrame(CableType.Log, Buffer.from('W (2321) boot: reset reason: PANIC'))))
+    f.ports[1].raw(Buffer.from(encodeCableFrame(CableType.Log, Buffer.from('I (5000) wifi: a private word'))))
+    f.ports[1].raw(Buffer.from(encodeCableFrame(CableType.Log, Buffer.from('no time on this line'))))
+    expect(heard).toEqual([['AA:01', { up: 2321, reset: 'crash' }], ['BB:02', { up: 5000 }]])
+    await f.fleet.stop()
+  })
+
+  it('takes a scan over 3 minutes late for the computer\'s sleep, and a slow one for none', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    const f = fixture({ intervalMs: 5 })
+    const slept: number[][] = []
+    f.host.onSlept = (from, to) => { slept.push([from, to]) }
+    f.fleet.start()
+    const scans = async () => { const n = f.options.discover.mock.calls.length; await vi.waitFor(() => expect(f.options.discover.mock.calls.length).toBeGreaterThan(n + 1)) }
+    await scans()
+    const from = Date.now()
+    vi.setSystemTime(from + 170_000); await scans()
+    expect(slept).toEqual([])
+    vi.setSystemTime(from + 170_000 + 3_600_000); await scans()
+    expect(slept).toHaveLength(1)
+    const [began, ended] = slept[0]!
+    expect(began).toBeGreaterThanOrEqual(from + 170_000)
+    expect(began).toBeLessThan(from + 171_000)
+    expect(ended).toBeGreaterThanOrEqual(from + 170_000 + 3_600_000)
+    expect(ended).toBeLessThan(from + 171_000 + 3_600_000)
+    await f.fleet.stop()
+  })
+  // Linux's timers stand still in a sleep: a dial may be back before the scan that is late.
+  it('tells the sleep before a line that comes ahead of the late scan', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    const f = fixture(), told: string[] = []
+    f.host.onSlept = () => { told.push('slept') }
+    f.host.onDialHeard = () => { told.push('heard') }
+    await f.start()
+    vi.setSystemTime(Date.now() + 3_600_000)
+    for (let i = 0; i < 2; i++) f.ports[0].raw(Buffer.from(encodeCableFrame(CableType.Log, Buffer.from('I (5000) max: alive'))))
+    expect(told).toEqual(['slept', 'heard', 'heard'])
+    await f.fleet.stop()
+  })
+})
+
 describe('the dial whose input is handled', () => {
   it('is named through what its host call waits on, each dial apart, and none outside a call', async () => {
     const f = fixture()
@@ -433,6 +482,24 @@ describe('the computer locked (#5553)', () => {
       await vi.waitFor(() => expect(said()).toEqual(['cable: lock sleep · dials=1', 'cable: unlock wake · dials=1', 'cable: unlock wake · greeted']))
       expect(glass()).toEqual([['sleep', 'wake', 'wake'], []])
     })
+  })
+
+  // The round dial (#6433) names no board and its frames carry no number, and it too greets as a keepalive after a reboot
+  // with its port open. One that then heard nothing would go dark after 5 minutes on an unlocked computer.
+  it.each([
+    { state: 'sleep', word: 'lock sleep' },
+    { state: 'wake', word: 'unlock wake' },
+  ] as const)('a round dial whose session starts again with its port open hears the last $state again', async ({ state, word }) => {
+    await twoDials(async ({ f, hello, glass, said }) => {
+      await f.fleet[state]()
+      const [round] = f.ports
+      const read = wire(round)
+      hello(round)
+      await vi.waitFor(() => expect(read).toContain('welcome'))
+      round.say({ t: 'machines.list' })
+      await vi.waitFor(() => expect(said()).toEqual([`cable: ${word} · dials=1`, `cable: ${word} · greeted`]))
+      expect(glass()).toEqual([[state, state], []])
+    }, { says: { board: undefined, hw: 'round', wake: 'v1', glass: 'v1' } })
   })
 
   // A keepalive comes every 15 s: a sleep at each would cut short the minute a touch wakes the glass while locked, and a

@@ -276,6 +276,11 @@ static void send_hello(void)
     // This dial shows the Needs you rows and answers them once the welcome lists `needs` (Diego, 2026-11-30). An older
     // daemon ignores the field and sends today's question frames and drawer rows.
     msg_string(&root, "needs", "v1");
+    // The glass follows the computer's lock (#6433): a bare `wake` and `sleep`, and `clock` for the resting screen. An
+    // older daemon ignores all three, and the dial keeps its 5-minute sleep.
+    msg_string(&root, "clock", "v1");
+    msg_string(&root, "wake", "v1");
+    msg_string(&root, "glass", "v1");
     msg_string(&root, "needsRows", "v1");   // holds HT_NEEDS_MAX rows, a list in several frames (#5826)
     // Which of the two dials this is (board.h) — informational, so a log or a bug report can say. A
     // daemon that predates the field ignores it.
@@ -942,6 +947,7 @@ static void session_up(const cJSON *p)
     s_shown = true;
     ui_set_connected(true);
     if (!was) {
+        ui_glass_session();
         // Route the log through the link only once a peer is listening. Unplugged — or plugged into a
         // machine with no daemon — the port stays an ordinary console and `idf.py monitor` behaves as it
         // always has. That is the only debugging instrument this single-port board has.
@@ -1377,6 +1383,23 @@ static void handle_pet_map(const cJSON *p)
     ui_pets_changed();
 }
 
+// `clock` {epochS, offsetMin, h24}: the computer's wall clock, taken whole or not at all, as on the Pro. h24 is checked
+// though the dial's clock is 24-hour, as the Pro's: a frame wrong anywhere is not believed. A drop names the first field.
+static void handle_clock(const cJSON *p)
+{
+    const cJSON *epoch = cJSON_GetObjectItemCaseSensitive(p, "epochS");
+    const cJSON *offset = cJSON_GetObjectItemCaseSensitive(p, "offsetMin");
+    const cJSON *h24 = cJSON_GetObjectItemCaseSensitive(p, "h24");
+    // Each range is checked before its cast: converting a double outside the integer's range is undefined.
+    const bool epoch_ok = cJSON_IsNumber(epoch) && epoch->valuedouble >= 0 && epoch->valuedouble <= UINT32_MAX &&
+                          epoch->valuedouble == (double)(uint32_t)epoch->valuedouble;
+    const bool offset_ok = cJSON_IsNumber(offset) && offset->valuedouble >= -720 && offset->valuedouble <= 840 &&
+                           offset->valuedouble == (double)(int)offset->valuedouble;
+    const char *bad = !epoch_ok ? "epochS" : !offset_ok ? "offsetMin" : !cJSON_IsBool(h24) ? "h24" : NULL;
+    if (bad) { ESP_LOGI(TAG, "clock dropped: %s", bad); return; }
+    ui_glass_clock((uint32_t)epoch->valuedouble, (int)offset->valuedouble);
+}
+
 static void handle_message(const cJSON *root)
 {
     const char *t = str_of(root, "t");
@@ -1386,6 +1409,9 @@ static void handle_message(const cJSON *root)
 
     if (strcmp(t, "welcome") == 0) { session_up(p); return; }
     if (strcmp(t, "ping") == 0) { send_json(msg("pong")); return; }
+    if (strcmp(t, "clock") == 0) { handle_clock(p); return; }
+    if (strcmp(t, "wake") == 0) { ui_glass_wake(); return; }
+    if (strcmp(t, "sleep") == 0) { ui_glass_sleep(); return; }
     if (strcmp(t, "agents.begin") == 0) { handle_agents_begin(); return; }
     if (strcmp(t, "agent") == 0) { handle_agent(p); return; }
     if (strcmp(t, "agents.end") == 0) { handle_agents_end(p); return; }

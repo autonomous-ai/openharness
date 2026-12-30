@@ -130,6 +130,7 @@ export async function dailyAccountReview(db: PrismaClient, now: Date) {
       'day is the last whole UTC day; d7 and d28 the 7 and 28 before today. A computer sends a few times a day, up to 14 days late, so the last days fill in.',
       'agents: an agent counts once a day, so its total is agent-days.',
       "turns: accounts by one computer's busiest day of the 28, and how many of them used a dial in the last 7.",
+      'disconnected_sleep: only a sleep of 3 minutes or more is seen; a shorter one is under another cause or not known.',
       'disconnected_link: the dial kept running; one on battery whose cable was pulled is here too.',
       'disconnected_not_known: no cause was read: the dial did not come back, dropped again first or could not say, or Harness restarted meanwhile. Every disconnect of a CLI from before the causes is in it.',
       'voice_lang: the language set on the dial, not the one spoken.',

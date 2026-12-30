@@ -623,6 +623,232 @@ describe('createDialUsage', () => {
     expect(count('dial_voice_failed_no_turn')).toBe(0)
   })
 
+  describe('words the core says the end of (#6372)', () => {
+    const sent = (over: object = {}) => ({ outcome: 'sent' as const, agentId: 'a', since: Date.now(), spoken: Date.now(), seconds: 1, ...over })
+    const ends = (added: string[]) => added.filter(m => /^dial_voice_(delivered|queued|failed_\w+)$/.test(m))
+    const lengths = (added: string[]) => added.filter(m => m === 'pro voice_short').length
+
+    it('another input\'s turn, started while the core still holds the words, is not theirs', () => {
+      const { usage, added } = rig()
+      usage.attached(true)
+      const hear = usage.wordsGiven('a')
+      usage.voiceEnded(sent())
+      vi.advanceTimersByTime(5_000)
+      usage.turnStarted('a', true)
+      vi.advanceTimersByTime(60_000)
+      expect(ends(added)).toEqual([])
+      hear('typed')
+      hear('started')
+      expect(ends(added)).toEqual(['dial_voice_delivered'])
+    })
+
+    it.each([['the core\'s word first', true], ['the turn\'s card first', false]])('one turn told twice is one delivery, its interrupt still counted: %s', (_order, coreFirst) => {
+      const { usage, added, count } = rig()
+      usage.attached(true)
+      const hear = usage.wordsGiven('a')
+      usage.voiceEnded(sent())
+      hear('typed')
+      if (coreFirst) { hear('started'); usage.turnStarted('a') } else { usage.turnStarted('a'); hear('started') }
+      expect(ends(added)).toEqual(['dial_voice_delivered'])
+      vi.advanceTimersByTime(3_000)
+      usage.turnAborted('a')
+      expect(count('dial_voice_interrupted_10s')).toBe(1)
+      // The next start is another turn's, and no voice's.
+      const since = Date.now()
+      usage.turnStarted('a')
+      usage.voiceEnded(sent({ since }))
+      expect(count('dial_voice_delivered')).toBe(2)
+    })
+
+    // A turn that starts as the core still writes: its card goes to the devices at once, and the core tells what became of the
+    // words once its write is over, not knowing where the turn's prompt reads otherwise than they do.
+    it.each(['started', 'unknown'] as const)('a turn whose card came before the core said the words were typed is theirs, once it says %s', (end) => {
+      const { usage, added, account, count } = rig()
+      usage.attached(true)
+      const hear = usage.wordsGiven('a')
+      usage.voiceEnded(sent())
+      vi.advanceTimersByTime(50)
+      usage.turnStarted('a')
+      vi.advanceTimersByTime(50)
+      hear('typed')
+      vi.advanceTimersByTime(50)
+      hear(end)
+      expect(ends(added)).toEqual(['dial_voice_delivered'])
+      expect(lengths(account.added)).toBe(1)
+      // No card of that turn is due any more: the next voice's is its own.
+      const next = usage.wordsGiven('a')
+      usage.voiceEnded(sent())
+      next('typed')
+      usage.turnStarted('a')
+      next('unknown')
+      vi.advanceTimersByTime(60_000)
+      expect(ends(added)).toEqual(['dial_voice_delivered', 'dial_voice_delivered'])
+      expect(count('dial_voice_failed_no_turn')).toBe(0)
+    })
+
+    it.each(['before', 'after'] as const)('held behind another input\'s turn, then started: counted once, and a voice handed over %s its own card keeps its own turn', (handed) => {
+      const { usage, added } = rig()
+      usage.attached(true)
+      const hear = usage.wordsGiven('a')
+      usage.voiceEnded(sent())
+      vi.advanceTimersByTime(50)
+      usage.turnStarted('a', true)
+      vi.advanceTimersByTime(50)
+      hear('typed')
+      hear('started')
+      const second = () => { const words = usage.wordsGiven('a'); usage.voiceEnded(sent()); return words }
+      let next = handed === 'before' ? second() : undefined
+      vi.advanceTimersByTime(50)
+      usage.turnStarted('a')
+      expect(ends(added)).toEqual(['dial_voice_delivered'])
+      vi.advanceTimersByTime(50)
+      next ??= second()
+      next('typed')
+      expect(ends(added)).toEqual(['dial_voice_delivered'])
+      usage.turnStarted('a')
+      next('started')
+      vi.advanceTimersByTime(60_000)
+      expect(ends(added)).toEqual(['dial_voice_delivered', 'dial_voice_delivered'])
+    })
+
+    it('what the core said before the send returned is the voice\'s', () => {
+      const { usage, added } = rig()
+      usage.attached(true)
+      const since = Date.now()
+      const hear = usage.wordsGiven('a')
+      vi.advanceTimersByTime(500)
+      hear('typed')
+      hear('started')
+      usage.turnStarted('a')
+      usage.voiceEnded(sent({ since }))
+      expect(ends(added)).toEqual(['dial_voice_delivered'])
+      vi.advanceTimersByTime(60_000)
+      expect(ends(added)).toEqual(['dial_voice_delivered'])
+    })
+
+    it('words sent before the voice, by a press, are not its own', () => {
+      const { usage, added } = rig()
+      usage.attached(true)
+      const press = usage.wordsGiven('a')
+      vi.advanceTimersByTime(1)
+      const hear = usage.wordsGiven('a')
+      usage.voiceEnded(sent())
+      press('refused')
+      expect(ends(added)).toEqual([])
+      hear('queued')
+      expect(ends(added)).toEqual(['dial_voice_queued'])
+    })
+
+    // Pi writes its first turn once it is answered, after the core gave the words up; a turn of a prompt read otherwise too.
+    it('a turn that starts within 10 s of the core not knowing is theirs; with none, no_turn', () => {
+      const { usage, added, working } = rig()
+      usage.attached(true)
+      let hear = usage.wordsGiven('a')
+      usage.voiceEnded(sent())
+      vi.advanceTimersByTime(7_800)
+      hear('unknown')
+      vi.advanceTimersByTime(9_999)
+      usage.turnStarted('a')
+      expect(ends(added)).toEqual(['dial_voice_delivered'])
+      vi.advanceTimersByTime(1)
+      // At work as they went, and still the core's word: it knows a turn they were typed into.
+      working.add('a')
+      hear = usage.wordsGiven('a')
+      usage.voiceEnded(sent())
+      hear('unknown')
+      vi.advanceTimersByTime(10_000)
+      expect(ends(added)).toEqual(['dial_voice_delivered', 'dial_voice_failed_no_turn'])
+    })
+
+    it('held behind the turn under way, they answer its notice\'s wait there and then, as any queued words', () => {
+      const { usage, added, working, prefixed } = rig()
+      usage.attached(true)
+      working.add('a')
+      usage.waitOpened('k', 'a', true)
+      usage.wordsGiven('a')
+      usage.voiceEnded(sent())
+      vi.advanceTimersByTime(60_000)
+      usage.waitEnded('k', 'answered')
+      vi.advanceTimersByTime(11_000)
+      expect(prefixed('dial_wait_')).toEqual(['dial_wait_dial_30s_to_2m'])
+      expect(ends(added)).toEqual([])
+    })
+
+    // The window delivers what it routes, up to a minute after the voice's send began, and gives the core nothing here.
+    it('a voice the window delivered takes no other press\'s words, and has its 10 s', () => {
+      const { usage, added } = rig()
+      usage.attached(true)
+      const since = Date.now()
+      vi.advanceTimersByTime(2_000)
+      const press = usage.wordsGiven('a')
+      vi.advanceTimersByTime(2_000)
+      usage.voiceEnded(sent({ since }))
+      press('refused')
+      expect(ends(added)).toEqual([])
+      usage.turnStarted('a')
+      expect(ends(added)).toEqual(['dial_voice_delivered'])
+    })
+
+    it('a 17th voice waiting ends the first, whatever the core says of it after', () => {
+      const { usage, added } = rig()
+      usage.attached(true)
+      const hears = Array.from({ length: 17 }, () => {
+        const hear = usage.wordsGiven('a')
+        usage.voiceEnded(sent())
+        return hear
+      })
+      expect(ends(added)).toEqual(['dial_voice_failed_no_turn'])
+      hears[0]('started')
+      expect(ends(added)).toEqual(['dial_voice_failed_no_turn'])
+      hears[16]('queued')
+      expect(ends(added)).toEqual(['dial_voice_failed_no_turn', 'dial_voice_queued'])
+    })
+
+    it('unanswered as the UTC day ends, they are counted once, as and when the core answers', () => {
+      const { usage, added } = rig()
+      usage.attached(true)
+      vi.advanceTimersByTime(DAY_MS - Date.now() % DAY_MS - 1_000)
+      const hear = usage.wordsGiven('a')
+      usage.voiceEnded(sent())
+      hear('typed')
+      vi.advanceTimersByTime(60_000)
+      expect(ends(added)).toEqual([])
+      hear('started')
+      hear('unknown')
+      vi.advanceTimersByTime(60_000)
+      expect(ends(added)).toEqual(['dial_voice_delivered'])
+    })
+
+    it('unanswered as the devices stop, they are counted as nothing, whatever comes after', () => {
+      const { usage, added } = rig()
+      usage.attached(true)
+      const hear = usage.wordsGiven('a')
+      usage.voiceEnded(sent())
+      usage.stop()
+      hear('refused')
+      vi.advanceTimersByTime(60_000)
+      expect(ends(added)).toEqual([])
+    })
+
+    // The daily review takes the lengths for the sum of delivered, queued and no_turn (backend dailyAccountReview.ts).
+    it('its length is counted with its end, and not of a refused one', () => {
+      const { usage, account } = rig()
+      usage.attached(true)
+      for (const [fate, lengthsNow] of [['refused', 0], ['queued', 1], ['started', 2]] as const) {
+        const hear = usage.wordsGiven('a')
+        usage.voiceEnded(sent())
+        hear(fate)
+        expect(lengths(account.added)).toBe(lengthsNow)
+        vi.advanceTimersByTime(1)
+      }
+      const hear = usage.wordsGiven('a')
+      usage.voiceEnded(sent())
+      hear('unknown')
+      vi.advanceTimersByTime(10_000)
+      expect(lengths(account.added)).toBe(3)
+    })
+  })
+
   it('refused to a held agent is held', () => {
     const { usage, count } = rig({ a: tmuxClaude, h: { ...orcaCodex, held: true } })
     usage.attached(true)

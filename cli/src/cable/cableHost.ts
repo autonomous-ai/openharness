@@ -27,6 +27,7 @@ import { env } from '../config/env.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import { AuthSessionError } from '../lib/authSession.js'
 import { DeviceLine } from './deviceLine.js'
+import type { DialHeard } from './dialHeard.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import { FleetRouter, when } from '../services/fleetRouter.js'
 import type { ForkResult, RuntimeChange } from '../core/api.js'
@@ -166,11 +167,11 @@ export interface CableHostWiring {
   elsewhere?: (agentId: string, rowId?: string) => string | undefined
   /** Who sent a notice, for an agent no list holds: `describe` asks it last, after the outside agents and the fleet. */
   noticeFrom?: (agentId: string) => { name: string; engine: string; machine: string } | undefined
-  /** A person's tap on an agent no list holds, which nothing here opens: the notice desk ends its card when its notice
-   *  found no list for it either (a router that has read none knows no machine of a listed agent), as the dial has no
-   *  face of that agent to ask on. `rowId` as in `tapped`. Never a question screen that came up by itself, nor a Pro's
-   *  swipe. */
-  tappedUnlisted?: (agentId: string, rowId?: string) => void
+  /** A person's tap on an agent no list holds, which nothing here opens: whether it was on a card whose notice found no
+   *  list for it either (a router that has read none knows no machine of a listed agent). The notice desk ends that card
+   *  but for a dial that [clears] its rows with a ✕. `rowId` as in `tapped`. Never a question screen that came up by
+   *  itself, nor a Pro's swipe. */
+  tappedUnlisted?: (agentId: string, rowId?: string, clears?: boolean) => boolean
   /** The questions only the devices ask (an agent's notice, a prompt it waits on), as drawer rows: the dial keeps a
    *  question as a row of the drawer that what is unread replaces whole. Nothing else is among them: a dial that says
    *  `needs` is given none, as it shows each in a row of its own. */
@@ -230,6 +231,9 @@ export interface CableHostWiring {
   scrolled?: (phase: 'down' | 'move' | 'up', dy: number, velocity: number) => void
   /** The dial came, went, or started taking an update — see CableSession's onDialStatus. */
   dialStatus?: (status: DialStatus) => void
+  /** For the counts of why a dial disconnected — see CableHost's onDialHeard and onSlept. */
+  dialHeard?: (heard: DialHeard) => void
+  slept?: (from: number, to: number) => void
   appFocus?: CableHost['appFocus']
   /** Offer a spoken task to the desktop window's palette. Omitted when there is no window plumbing. */
   routeInWindow?: (text: string, cmd?: string) => Promise<WindowRoute>
@@ -649,6 +653,10 @@ export class DaemonCableHost implements CableHost {
     this.dialStatusNow = status
     this.wiring.dialStatus?.(status)
   }
+
+  onDialHeard(heard: DialHeard): void { this.wiring.dialHeard?.(heard) }
+
+  onSlept(from: number, to: number): void { this.wiring.slept?.(from, to) }
 
   pets(): PetStore | null {
     return this.wiring.pets?.() ?? null
@@ -1436,7 +1444,7 @@ export class DaemonCableHost implements CableHost {
     return this.viaFleet((r) => r.machineOf(agentId))
   }
 
-  openAgent(agentId: string, reason?: OpenReason, rowId?: string, swipe?: boolean): void | Promise<void | 'superseded' | { ok: false; line: ToastLine }> {
+  openAgent(agentId: string, reason?: OpenReason, rowId?: string, swipe?: boolean, clears?: boolean): void | Promise<void | 'superseded' | { ok: false; line: ToastLine }> {
     // The last tap wins, whatever agent it is on: a tap still waiting for Desktop's window, or a rest's or a pick's open
     // still reading its client (brings), would open its agent over the app this one brings forward. A question screen
     // that came up by itself is no tap. A Pro's swipe opens a Harness agent as a tap does, but swiping past an agent is
@@ -1494,11 +1502,13 @@ export class DaemonCableHost implements CableHost {
       // Same rule as focus: an agent id without its machine is not routable, and guessing is how a
       // remote move used to land on a local agent.
       this.wiring.log(`cable: ignored open for unknown agent ${agentId}`)
-      if (counted) {
-        this.wiring.tappedUnlisted?.(agentId, rowId)
+      if (!counted) return
+      if (!this.wiring.tappedUnlisted?.(agentId, rowId, clears)) {
         this.openEnded(agentId, { outcome: 'failed', code: 'unknown_agent' })
+        return
       }
-      return
+      // Only the person can go to it. A dial that names no row is told nothing, as before.
+      return rowId === undefined ? undefined : Promise.resolve({ ok: false as const, line: { kind: 'open_in_its_app' as const } })
     }
     // With no window nothing could open a tap on one of this computer's agents: Desktop is started, and its window is
     // handed the tap once it comes. A question screen that came up by itself never starts it, nor does a Pro's swipe:

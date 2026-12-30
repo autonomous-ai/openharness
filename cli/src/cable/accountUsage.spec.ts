@@ -9,6 +9,7 @@ import {
 } from '../lib/dialUsageContract.js'
 import { readAccountChoice } from '../lib/accountUsageFile.js'
 import { createDialUsage } from './dialUsage.js'
+import { dialHeard } from './dialHeard.js'
 import { ACCOUNT_CHOICE_READ_MS, ACCOUNT_USAGE_WRITE_MS, AccountUsageFile, type AccountUsageDeps } from './accountUsage.js'
 
 // The real readers, their calls counted.
@@ -214,6 +215,174 @@ describe('AccountUsageFile', () => {
     vi.advanceTimersByTime(300_000)
     usage.dials([PRO]); usage.dials([{ ...PRO, attached: false }]); flush()
     expect(only().counts).toEqual({ connected: 1 })
+  })
+
+  describe('why it disconnected (#6454)', () => {
+    const SECOND = 1_000
+    const wait = (ms: number) => vi.setSystemTime(Date.now() + ms)
+    /** A dial connected, its lines as it logs them: it has been up for `up` ms when it is first heard. */
+    const desk = (over: Partial<AccountUsageDeps> = {}) => {
+      choose()
+      const made = open(over)
+      const says = (line: string) => made.usage.heard(ID, dialHeard(line)!)
+      const drop = () => made.usage.dials([{ ...PRO, attached: false }])
+      const back = () => made.usage.dials([PRO])
+      back(); says('I (600000) pro_cable: session up: A Mac')
+      /** What the day has beside `connected`. */
+      const counts = (day = TODAY) => { flush(); const { connected: _, ...rest } = only('m-a', day).counts; return rest }
+      return { ...made, says, drop, back, counts }
+    }
+    /** Its first two lines after it started again, 2.4 s after that. */
+    const started = (says: (line: string) => void, reason: string) => {
+      says('I (2320) pro_cable: session up: A Mac'); says(`W (2321) boot: reset reason: ${reason}`)
+    }
+
+    it.each([
+      ['PANIC', 'crash'], ['WATCHDOG', 'crash'], ['power-on', 'power'], ['BROWNOUT', 'power'], ['software (esp_restart)', 'restart'], ['usb', 'restart'],
+    ])('a dial back with %s counts %s, once', (reason, cause) => {
+      const { says, drop, back, counts } = desk()
+      drop(); wait(3 * SECOND); back(); started(says, reason)
+      wait(60 * SECOND); says('I (62364) ram: RAM tag=alive'); started(says, reason)
+      expect(counts()).toEqual({ disconnects: 1, [`disconnected_${cause}`]: 1 })
+    })
+
+    it('a dial that kept running lost its link', () => {
+      const { says, drop, back, counts } = desk()
+      wait(60 * SECOND); drop(); wait(2 * SECOND); back(); says('I (662000) pro_cable: session up: A Mac')
+      expect(counts()).toEqual({ disconnects: 1, disconnected_link: 1 })
+    })
+
+    // The port is closed 20 s after the dial fell silent: it may have started again well before that.
+    it('a dial that started again before its silent port closed did not keep running', () => {
+      const { says, drop, back, counts } = desk()
+      wait(30 * SECOND); drop(); wait(2 * SECOND); back()
+      says('I (20000) pro_cable: session up: A Mac'); says('W (20001) boot: reset reason: WATCHDOG')
+      expect(counts()).toEqual({ disconnects: 1, disconnected_crash: 1 })
+    })
+
+    it('a dial not heard before it went was running as it connected', () => {
+      choose()
+      const { usage } = open()
+      usage.dials([PRO]); wait(5 * SECOND); usage.dials([{ ...PRO, attached: false }]); wait(2 * SECOND); usage.dials([PRO])
+      usage.heard(ID, { up: 90_000 }); flush()
+      expect(only().counts).toEqual({ connected: 1, disconnects: 1, disconnected_link: 1 })
+    })
+
+    it.each([
+      ['as it went', 0, 3_600 * SECOND, 'sleep'], ['a few seconds after it went', 9 * SECOND, 3_600 * SECOND, 'sleep'],
+      ['a while after it went', 60 * SECOND, 3_600 * SECOND, 'power'],
+    ])('the computer slept %s', (_, before, asleep, cause) => {
+      const { usage, says, drop, back, counts } = desk()
+      drop(); wait(before); const from = Date.now(); wait(asleep); usage.slept(from, Date.now())
+      wait(3 * SECOND); back(); started(says, 'power-on')
+      expect(counts()).toEqual({ disconnects: 1, [`disconnected_${cause}`]: 1 })
+    })
+
+    it('a dial told gone only once the computer woke went with its sleep, though it kept running', () => {
+      const { usage, says, drop, back, counts } = desk()
+      const from = Date.now(); wait(3_600 * SECOND); usage.slept(from, Date.now())
+      wait(5 * SECOND); drop(); wait(2 * SECOND); back(); says(`I (${600_000 + 3_607_000}) pro_cable: session up: A Mac`)
+      expect(counts()).toEqual({ disconnects: 1, disconnected_sleep: 1 })
+    })
+
+    it('a crash is a crash also as the computer slept', () => {
+      const { usage, says, drop, back, counts } = desk()
+      drop(); const from = Date.now(); wait(3_600 * SECOND); usage.slept(from, Date.now()); back(); started(says, 'PANIC')
+      expect(counts()).toEqual({ disconnects: 1, disconnected_crash: 1 })
+    })
+
+    it('a dial that goes again before it says why leaves the first unknown', () => {
+      const { says, drop, back, counts } = desk()
+      drop(); wait(3 * SECOND); back(); drop(); wait(3 * SECOND); back(); started(says, 'power-on')
+      expect(counts()).toEqual({ disconnects: 2, disconnected_power: 1 })
+    })
+
+    it.each([
+      ['says nothing more', () => {}],
+      ['said why on another computer', (says: (line: string) => void) => says('I (2320) pro_cable: session up: A Mac')],
+      ['does not know itself', (says: (line: string) => void) => started(says, 'unknown')],
+    ])('a dial that %s has no cause counted', (_, line) => {
+      const { says, drop, back, counts } = desk()
+      drop(); wait(100 * SECOND); back(); line(says)
+      expect(counts()).toEqual({ disconnects: 1 })
+    })
+
+    // It restarted with its port open, which is no disconnect: its reason is not the older one's.
+    it.each([
+      ['had no reason to say', 'I (2320) pro_cable: session up: A Mac'], ['did not know its reason', 'W (2321) boot: reset reason: unknown'],
+      ['has been up so long that its time began again', 'I (90000) ram: RAM tag=alive'],
+    ])('a dial back that %s never gets a later restart\'s', (_, line) => {
+      const { says, drop, back, counts } = desk()
+      drop(); wait(100 * SECOND); back(); says(line)
+      wait(3_600 * SECOND); started(says, 'WATCHDOG'); started(says, 'software (esp_restart)')
+      expect(counts()).toEqual({ disconnects: 1 })
+    })
+
+    it('a clock set back meanwhile leaves the cause unknown', () => {
+      const { says, drop, back, counts } = desk()
+      wait(120 * SECOND); says('I (720000) ram: RAM tag=alive')
+      drop(); wait(-60 * SECOND); wait(5 * SECOND); back(); started(says, 'power-on')
+      expect(counts()).toEqual({ disconnects: 1 })
+    })
+
+    // Bytes from before the sleep still came at the wake, so the silence that closes the port is counted from there.
+    it('a port found silent 20 s after the computer woke went with its sleep', () => {
+      const { usage, says, drop, back, counts } = desk()
+      const from = Date.now(); wait(3_600 * SECOND); usage.slept(from, Date.now())
+      wait(21 * SECOND); drop(); wait(2 * SECOND); back(); started(says, 'power-on')
+      expect(counts()).toEqual({ disconnects: 1, disconnected_sleep: 1 })
+    })
+
+    it('two dials away at once each have their own cause', () => {
+      choose()
+      const { usage } = open()
+      const two = [PRO, { ...PRO, id: 'SERIAL-2', mac: '02:00:00:00:00:02', board: 'max' }]
+      usage.dials(two); for (const { id } of two) usage.heard(id, { up: 600_000 })
+      usage.dials([]); wait(3 * SECOND); usage.dials(two)
+      usage.heard('SERIAL-2', { up: 2_321, reset: 'crash' }); usage.heard(ID, { up: 603_000 }); flush()
+      expect(Object.fromEntries(Object.values(dialsOf()).map(({ board, counts }) => [board, counts]))).toEqual({
+        pro: { connected: 1, disconnects: 1, disconnected_link: 1 }, max: { connected: 1, disconnects: 1, disconnected_crash: 1 } })
+    })
+
+    it('sharing off forgets the disconnect too, though its counts come back', () => {
+      const { usage, says, drop, back } = desk()
+      flush(); const before = readFileSync(path(), 'utf8')
+      drop(); rmSync(path(ACCOUNT_USAGE_CHOICE_FILE)); wait(ACCOUNT_CHOICE_READ_MS); expect(usage.chosen()).toBe(false)
+      writeFileSync(path(), before); choose(); wait(ACCOUNT_CHOICE_READ_MS)
+      back(); started(says, 'power-on'); flush()
+      expect(only().counts).toEqual({ connected: 1 })
+    })
+
+    it('an update\'s restart leaves nothing to explain, nor does a dial\'s first start here', () => {
+      const { usage, says, back, counts, drop } = desk()
+      started(says, 'power-on')
+      usage.dials([{ ...PRO, updating: '0.1.63' }]); drop(); wait(4 * SECOND); back(); started(says, 'software (esp_restart)')
+      expect(counts()).toEqual({})
+    })
+
+    it('a dial back the next day counts on the day it went', () => {
+      const { says, drop, back, counts } = desk()
+      drop(); wait(DAY); back(); started(says, 'power-on')
+      expect(counts()).toEqual({ disconnects: 1, disconnected_power: 1 })
+      expect(counts('2026-12-29')).toEqual({})
+    })
+
+    it('another account signed in as it comes back is told nothing of it, nor is the first later', () => {
+      const { usage, who, says, drop, back, counts } = desk()
+      drop(); flush(); who.machineId = 'm-b'; choose('m-b'); wait(3 * SECOND); back(); started(says, 'power-on'); flush()
+      expect(only('m-b').counts).toEqual({ connected: 1 })
+      who.machineId = 'm-a'; choose('m-a'); usage.connected(); started(says, 'power-on')
+      expect(counts()).toEqual({ disconnects: 1 })
+    })
+
+    it('sharing turned off and on again meanwhile brings nothing back', () => {
+      const { usage, says, drop, back } = desk()
+      drop(); flush()
+      rmSync(path(ACCOUNT_USAGE_CHOICE_FILE)); wait(ACCOUNT_CHOICE_READ_MS); expect(usage.chosen()).toBe(false)
+      rmSync(path(), { force: true }); choose(); wait(ACCOUNT_CHOICE_READ_MS)
+      back(); started(says, 'power-on'); flush()
+      expect(only().counts).toEqual({ connected: 1 })
+    })
   })
 
   it('an agent shown again after another account\'s turn is counted once in each', () => {

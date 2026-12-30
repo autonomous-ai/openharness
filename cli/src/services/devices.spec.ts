@@ -135,7 +135,7 @@ const { SETTINGS_REFUSED, FAR_REFUSED } = vi.hoisted(() => ({
 
 const seen = vi.hoisted(() => ({
   host: null as unknown as CableHostWiring,
-  dial: null as unknown as { onDialStatus(status: unknown): void },
+  dial: null as unknown as { onDialStatus(status: unknown): void; onDialHeard(heard: unknown): void; onSlept(from: number, to: number): void },
   cable: null as unknown as { args: unknown[]; calls: Array<[string, unknown[]]>; setSettings: (id: string, patch: unknown) => Promise<{ ok: boolean; error?: string }> },
   bridges: {} as Record<string, { wiring: Record<string, (...args: unknown[]) => unknown>; calls: Array<[string, unknown[]]> }>,
   fleet: null as null | { deps: FleetDeps; events: ((event: FleetEvent) => void) | null; fail: boolean; calls: Array<[string, unknown[]]>; answers: Record<string, (...args: never[]) => unknown> },
@@ -27313,6 +27313,18 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect((await day(port)).system).toBe('other')
     })
 
+    it('counts why the dial disconnected, by its own log and the computer\'s sleep', async () => {
+      choose()
+      const { port, plug, unplug } = desk()
+      const says = (heard: object) => on(() => { seen.dial.onDialHeard(heard) })
+      plug(); await says({ up: 600_000 })
+      const away = async (ms: number) => { unplug(); vi.setSystemTime(Date.now() + ms); plug(); await says({ up: 2_321, reset: 'power' }) }
+      await away(3_000)
+      seen.dial.onSlept(Date.now() - 70_000, Date.now())
+      await away(3_000)
+      expect(Object.values((await day(port)).dials)[0].counts).toEqual({ connected: 1, disconnects: 2, disconnected_power: 1, disconnected_sleep: 1 })
+    })
+
     it('keeps the newest permissions alone: the oldest\'s answer is neither allowed nor denied', async () => {
       choose()
       const { port, plug } = desk()
@@ -27583,6 +27595,53 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     const counts = await counted(port)
     expect(counts).toMatchObject({ dial_voice_queued: 1, dial_voice_host_harness_queued: 1 })
     expect(counts.dial_voice_failed_no_turn).toBeUndefined()
+  })
+
+  // A window's list fills no row of the machine list, so the state comes from the agent's cards (#6372).
+  it('with a Harness window open since the devices started, a voice to an agent whose turn runs is queued too', async () => {
+    vi.useFakeTimers()
+    const { port } = start({ core: harnessAgent(), faults: ['fleet'] })
+    port.swarms({ active: 't1', swarms: [{ id: 't1', name: 'Tab', agentIds: ['h1'], panes: 1 }], tiles: [] })
+    await host().listAgentSnapshot()
+    seen.host.watching!(true)
+    port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'processing', text: 'Working' } })
+    seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since: Date.now(), spoken: Date.now() })
+    await vi.advanceTimersByTimeAsync(10_000)
+    const counts = await counted(port)
+    expect(counts).toMatchObject({ dial_voice_queued: 1 })
+    expect(counts.dial_voice_failed_no_turn).toBeUndefined()
+  })
+
+  /** What the core says of the words, and when its turn's card comes, each in ms after the send (#6372). */
+  type Told = Array<[at: number, state: TurnDelivery['state'] | 'card', reason?: string]>
+  it.each<[string, Told, Record<string, number>]>([
+    ['refused before a byte is typed', [[200, 'rejected', 'question_open']], { dial_voice_failed: 1, dial_voice_failed_refused: 1 }],
+    ['typed, their Enter withheld', [[300, 'rejected', 'enter_withheld']], { dial_voice_failed: 1, dial_voice_failed_refused: 1 }],
+    ['held 12 s, then typed, their turn started', [[0, 'queued'], [12_000, 'delivered'], [12_500, 'started'], [12_510, 'card']], { dial_voice_delivered: 1 }],
+    ['typed at once, their turn seen after 11 s', [[300, 'delivered'], [11_000, 'started'], [11_010, 'card']], { dial_voice_delivered: 1 }],
+    ['typed into a running turn', [[300, 'delivered'], [301, 'unknown', 'typed_mid_turn'], [5_000, 'card']], { dial_voice_queued: 1 }],
+    ['typed, no turn seen by the core or the devices', [[300, 'delivered'], [7_800, 'unknown', 'not_submitted']], { dial_voice_failed: 1, dial_voice_failed_no_turn: 1 }],
+  ])('plain words to a Harness agent are counted as the core says: %s', async (_what, told, expected) => {
+    vi.useFakeTimers()
+    let hear: (event: TurnDelivery) => void = () => {}
+    let id = ''
+    const agent = { agentId: 'h1', registeredAt: 1, engine: 'claude', active: true, runtimes: [{ backend: 'tmux', paneId: '%1' }] }
+    const { port } = start({ faults: ['fleet'], core: fakeCore({ dataDir,
+      agents: { advertised: vi.fn(() => [agent] as unknown as RegisteredSession[]), byAgent: vi.fn(() => agent as unknown as AgentView) },
+      turns: { onDelivery: vi.fn((listener: typeof hear) => { hear = listener; return () => {} }),
+        deliver: vi.fn((_agentId: string, _text: string, deliveryId: string) => { id = deliveryId }) } }) })
+    await attach(port)
+    const since = Date.now()
+    expect(host().sendTurn('h1', 'go on')).toEqual({ ok: true })
+    seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since, spoken: since })
+    for (const [at, state, reason] of told) {
+      await vi.advanceTimersByTimeAsync(since + at - Date.now())
+      if (state === 'card') port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+      else hear({ deliveryId: id, sessionId: 's', state, ...(reason && { reason }) })
+    }
+    await vi.advanceTimersByTimeAsync(20_000)
+    const ends = Object.entries(await counted(port)).filter(([name]) => /^dial_voice_(delivered|queued|failed|held)/.test(name))
+    expect(Object.fromEntries(ends)).toEqual(expected)
   })
 
   it('a voice to an outside agent is delivered by its turn-start hook', async () => {
@@ -34971,6 +35030,8 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
   const idOn = (dial: Dial, side: Side, n: number) => rowsOn(dial).find(({ agentId }) => agentId === shellOf(side, n))?.id
   /** How often that dial was told to ring that row, or any. */
   const ringsOn = (dial: Dial, id?: string) => needsFrames(dial).flat().filter((item) => item.ring && (id === undefined || item.id === id)).length
+  /** The words that dial toasted. */
+  const toasts = (dial: Dial) => dial.heard.filter(({ t }) => t === 'toast').map(({ text }) => text)
   /** What is on its way lands, and the dials' next look. */
   const settle = () => vi.advanceTimersByTimeAsync(1_000)
   const said = (side: Side, start: string) => side.logs.filter((line) => line.startsWith(start))
@@ -35095,6 +35156,8 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       }
       const placed = new Set<string>()
       side.fleet.answers.machineOf = ((agentId: string) => {
+        // An id minted here or a caller's own is on no list, as the router says of one it never listed.
+        if (!/^[ab]\d0{6}-/.test(agentId)) return ''
         const on = agentId.startsWith('a') ? A : B
         return !unplaced || on === side.machineId || placed.has(agentId) ? on : ''
       }) as never
@@ -37715,6 +37778,75 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       expect(host.describe(agentId)).toMatchObject({ machine: 'Studio', engine: 'claude' })
       await settle()
       expect(rowsOn(p.pro)).toHaveLength(1)
+    })
+
+    // #6459: the round dial opens a pane row by its agent's question, whose "on desktop" names no row.
+    it('a tap with no row on another computer\'s row says where it is, each time, and is no failed open', async () => {
+      const p = await pair({ unplaced: true })
+      stopTurn(p.b)
+      await settle()
+      const { agentId } = onlyRow(p.round)
+      for (const times of [1, 2]) {
+        p.round.say({ t: 'agent.open', agentId })
+        await settle()
+        expect(toasts(p.round)).toEqual(Array(times).fill('On Studio'))
+      }
+      expect(rowsOn(p.round)).toHaveLength(1)
+      expect(await countsOf(p.a, 'dial_open_')).toEqual({})
+    })
+
+    // An agent the fleet placed on its computer opens in the window by its own id, row or not.
+    it('a tap with no row on a placed agent of another computer opens it, though a row of it is up', async () => {
+      const p = await pair()
+      p.b.listener.quota({ engine: 'claude', sessionId: `s-${B}-1`, kind: 'weekly' })
+      await settle()
+      expect(onlyRow(p.round).agentId).toBe(agentOf(p.b, 1))
+      p.round.say({ t: 'agent.open', agentId: agentOf(p.b, 1) })
+      await settle()
+      expect(toasts(p.round)).toEqual([])
+      expect(await countsOf(p.a, 'dial_open_failed')).toEqual({ dial_open_failed: 1, dial_open_failed_desktop_no_window: 1 })
+    })
+
+    // #6459: a caller no list holds, by an engine it names or by none.
+    describe.each<[string, Record<string, unknown>]>([
+      ['that names its engine', { engine: 'codex', sessionId: 't-9', folder: 'api' }],
+      ['that names none', { folder: 'api' }],
+    ])('a tap on a card of a caller no list holds, %s', (_, caller) => {
+      const asked = async () => {
+        const p = await pair()
+        for (const text of ['Waiting · Merge it?', 'Waiting · Deploy it?']) {
+          await p.a.listener.notice({ text, ...caller } as never)
+          await settle()
+        }
+        expect(rowsOn(p.round)).toHaveLength(2)
+        return p
+      }
+
+      it('keeps it on the Pro, whose ✕ ends it, and says to open its app', async () => {
+        const p = await asked()
+        const [{ id, agentId }] = rowsOn(p.pro)
+        for (const times of [1, 2]) {
+          p.pro.say({ t: 'agent.open', agentId, id })
+          await settle()
+          expect(toasts(p.pro)).toEqual(Array(times).fill('Open it in its app.'))
+        }
+        expect(rowsOn(p.pro)).toHaveLength(2)
+        p.pro.say({ t: 'needs.ignore', id })
+        await settle()
+        expect(rowsOn(p.pro)).toHaveLength(1)
+        // Counted as itself: never a failed open, never Tim's.
+        expect(await countsOf(p.a, 'dial_open_')).toEqual({ dial_open_installation_days: 1, dial_open_unlisted: 2 })
+      })
+
+      it('says so on the round dial too, which has no ✕: that card alone goes', async () => {
+        const p = await asked()
+        const [{ id, agentId }, other] = rowsOn(p.round)
+        p.round.say({ t: 'agent.open', agentId, id })
+        await settle()
+        expect(toasts(p.round)).toEqual(['Open it in its app.'])
+        expect(rowsOn(p.round).map((row) => row.id)).toEqual([other.id])
+        expect(await countsOf(p.a, 'dial_open_')).toEqual({ dial_open_installation_days: 1, dial_open_unlisted: 1 })
+      })
     })
 
     it('✕ clears the row on both computers, counted where it was pressed', async () => {
