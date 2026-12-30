@@ -233,7 +233,8 @@ describe.skipIf(!REAL_CLAUDE)('Auto', () => {
     expect(auto.given(barn), 'in Advice').toEqual([])
     await goesTo('auto')
     await until('its answer to be there', () => auto.given(barn)[0] ?? null, 40_000, 20)
-    expect(auto.given(barn)).toEqual([forThem('Put it left', spokenOf(ladder))])
+    // Chief may say that it came behind one that they settled in the story before.
+    expect(auto.given(barn).map((text) => text.replace('This came after the one you settled. ', ''))).toEqual([forThem('Put it left', spokenOf(ladder))])
     await goesTo('ask')
     await sleep(1_500)
     await auto.asks(barn, bucket)
