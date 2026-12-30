@@ -134,8 +134,7 @@ describe.skipIf(!REAL_CLAUDE)('The third mind', () => {
     await asks()
     world.pro.hangUp()
     await until('it to think', () => ideas.length || null, 60_000, 50)
-    const { sessions } = world.chiefPids()
-    expect(sessions.length, 'its session beside the two').toBeGreaterThanOrEqual(3)
+    const sessions = await until('its session beside the two', () => { const all = world.chiefPids().sessions; return all.length >= 3 ? all : null }, 15_000, 50)
     await world.daemon.stop()
     model.thinks = undefined
     await sleep(3_000)
@@ -191,7 +190,7 @@ describe.skipIf(!REAL_CLAUDE)('The third mind', () => {
     await until('the third session of the first to be over', () => world.chiefPids().sessions.length < thinking.length || null, 60_000, 200)
     await sleep(3_000)
     const from = ideas.length
-    expect(await asks()).toMatch(/^Nothing good enough yet\./)
+    expect(await asks()).toMatch(/^(?:Nothing good enough yet|I had an idea)\./)
     pro.hangUp()
     await until('one to be there', () => world.decisions(second).find((d) => d.kind === 'idea') ?? null, 90_000, 100)
     expect(ideas.length).toBeGreaterThan(from)

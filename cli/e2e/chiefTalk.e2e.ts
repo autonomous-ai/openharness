@@ -381,9 +381,10 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.reconnect()
     await it.pro.light(1, 60_000)
     await again('begun again after a restart', 60_000)
-    it.later(-40 * MINUTE)
+    // Less than ten minutes, as it is set right again too: for longer they would have been away.
+    it.later(-9 * MINUTE)
     await again('begun again with the clock set back')
-    it.later(40 * MINUTE)
+    it.later(9 * MINUTE)
     // Forty minutes in which they are there all the time: who comes back after ten minutes away may hear it again.
     for (let n = 0; n < 8; n++) await it.back(5 * MINUTE)
     await again('begun again after forty minutes')

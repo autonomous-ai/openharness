@@ -165,6 +165,8 @@ export class RealPro {
     for (const _ of now.split(/\s+/)) { this.voice.push({ from: at, to: at + 260 }); at += 320 }
     await sleep(at - 60 - Date.now())
   }
+  /** They stop in the middle of a word. */
+  stops(): void { this.voice = [] }
 
   // ── its clock, which is this computer's ───────────────────────────────────────────────────────────────────────
 
