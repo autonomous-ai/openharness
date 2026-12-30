@@ -40,7 +40,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
   /** They are on its line: a press where they are not. A green one says first what is new. How long it took from that press on. */
   const picksUp = async (agent: string): Promise<number> => {
     const from = Date.now()
-    if (!isOn(agent)) press(agent)
+    // On its line already, and it speaks: a press would hang up.
+    if (!isOn(agent) && pro.screen.line !== agent) press(agent)
     await until('its microphone to be open on that line', () => isOn(agent) || null, 30_000, 5)
     return Date.now() - from
   }

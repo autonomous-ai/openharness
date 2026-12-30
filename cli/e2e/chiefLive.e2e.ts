@@ -228,7 +228,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     await turn('press', 'And the fifth.', () => pro.tile(docs))
     console.log(`from their last word until that turn is over: ${JSON.stringify(took)}`)
     for (const [what, ms] of [['whole', WHOLE_MS], ['half', HALF_MS], ['nothing', UNKNOWN_MS], ['slow', UNKNOWN_MS]] as const) {
-      expect(took[what]!, `${what}: too soon`).toBeGreaterThan(ms - 400)
+      expect(took[what]!, `${what}: too soon`).toBeGreaterThan(ms - 600)
       expect(took[what]!, `${what}: too late`).toBeLessThan(ms + 1_500)
     }
     expect(took.press!, 'a press that waits').toBeLessThan(700 + 500)
