@@ -880,7 +880,7 @@ Chief to devices:
   what it had asked with nothing else in it) is answered. What a colleague may say too ("how is it going", "no, she told me", a word
   that sounds like a name) is answered at home, as is what they add in a few words right after "Sent to Van!", and asked about in a full
   office. For all else the model that holds the talk is asked first, for one word, "chief" or "room", and how sure it is of it:
-  0.4 s. Three things go with that: what code saw in the words; how loud the voice was against how loud theirs mostly is (`loud` of
+  0.4 s. It is told what their agents are called, the forty that they wrote to last. Three things go with that: what code saw in the words; how loud the voice was against how loud theirs mostly is (`loud` of
   the exchanges that surely were theirs at this desk: with an agent of theirs by its name, the first after a touch, or from as near as theirs
   mostly come; a number and no sound), from their first sentence on and in full from the fifth; and what else was heard within ten minutes, so that at home all that may
   be for Chief is, and in a full office little. The model may be wrong: who says the same again is heard at home, and who stopped

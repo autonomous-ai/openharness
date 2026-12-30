@@ -8,6 +8,7 @@
  * 45 and 3 (whomCases.ts has the made-up ones).
  */
 import { redact } from '../listen/redact.js'
+import type { ChiefAgent } from '../types.js'
 import { content } from './heard.js'
 import type { LookAccess } from './reason.js'
 import { oddsOf } from './reason.js'
@@ -21,7 +22,15 @@ export interface Overheard {
   before?: { text: string; ago: number }
   /** What other people in the room said in the last minute, the newest last. "Why is that?", to a colleague, was one to Chief without it. */
   room?: readonly string[]
+  /** What their agents are called ([calledOf]). Nobody had told the judge that there are any: with others about it held 112 of 290 true orders, and with this 14
+   *  (orderCases.ts, 2026-12-31). */
+  agents?: readonly string[]
 }
+
+const CALLED = 40
+/** The names of those they are likely to speak of: whom they wrote to last first. */
+export const calledOf = (agents: ReadonlyArray<Pick<ChiefAgent, 'name' | 'personAt' | 'state'>>): string[] =>
+  [...new Set(agents.filter(({ state }) => state !== 'gone').sort((a, b) => b.personAt.localeCompare(a.personAt)).map(({ name }) => name))].slice(0, CALLED)
 
 /** Nobody waits longer for a word: they get an answer then, or none, as code thinks. */
 const WHOM_MS = 2_500
@@ -39,7 +48,8 @@ export async function toWhom(asked: Overheard, access: LookAccess, signal: Abort
   const lines = past.slice(-PAST - 1).flatMap((one, i, all) => [one.heard && `They: ${one.heard}`, one.said && !(isLast && i === all.length - 1) && `Chief: ${one.said}`]).filter(Boolean)
   const last = before && `Chief spoke last, ${Math.round(before.ago / 1000)} seconds ago: "${before.text}"\n${before.text.trim().endsWith('?') ? 'It asked them that, and waits for an answer.' : 'It asked them nothing.'}`
   const others = asked.room?.length ? `\nOther people in the room said in the last minute:\n${asked.room.map((one) => `Somebody: ${one}`).join('\n')}\n${TWO_TALKS}` : ''
-  const text = [lines.length ? `Before:\n${lines.join('\n')}` : '', last, others, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
+  const called = asked.agents?.length ? `Their agents: ${asked.agents.join(', ')}.\n` : ''
+  const text = [called, lines.length ? `Before:\n${lines.join('\n')}` : '', last, others, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
   return await oddsOf({ system: prompt('whom'), text: redact(text), access, of: 'chief', against: 'room', timeoutMs: WHOM_MS, signal }).then((odds) => odds - EVEN, () => undefined)
 }
 
