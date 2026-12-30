@@ -19,7 +19,7 @@ import { EXCHANGES, openBrief, took, type Exchange, type Stands } from './brief.
 import { halts } from './change.js'
 import { isBreach, isIdea, isOpen } from './check.js'
 import { ideaOpening } from './initiative.js'
-import { HEARS_THAT, namesTopic, takeByName } from './byName.js'
+import { hasAsked, HEARS_THAT, namesTopic, takeByName } from './byName.js'
 import { newCode } from './offerMark.js'
 import { isBareYes, type Again, type Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
@@ -30,6 +30,7 @@ import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn, yourComputer } from './names.js'
 import { asksOwn, leavesWhom, whomAsked } from './plain.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
+import { asksToHear } from './wayOfYes.js'
 import { asksOfItself, isWait, hasNoTime, isBusy, isNear, newsAndSaid, openingSaid, openOpening, quietOverSaid, restMs, wantsIt } from './opening.js'
 import { reportQuestion, warningSaid } from './talk/warning.js'
 import { wantsTopic } from './picking.js'
@@ -506,6 +507,16 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const notesOther = (heard: string): void => {
     if (heard.trim().split(/\s+/).length < 3 || !isWordForWord(heard, (talk.before?.text ?? '').replace(/\[[^\]]*\]\s*/g, ''))) room.others(heard)
   }
+  /** An answer to what Chief has just asked, by which nothing goes and nothing is dropped: it is heard with no verdict too. To Chief's own "Got a
+   *  minute?" that is any; to an agent's question, and to "want to hear it?", a bare one hears how to confirm it, once. To all else that stands before
+   *  them a bare one would do something: "No." had dropped the order that was read back. */
+  const sendsNothing = (turn: Answering): boolean => {
+    const { opens, reads, ...stands } = turn.stands, isBare = isYesOrNo(turn.heard), isNo_ = isNo(yesOrNoIn(turn.heard) ?? '')
+    if (opens) return isBare || turn.isSure === true || turn.isLikely === true
+    if (reads) return asksToHear(plain(turn.heard)) || (isBare && !isNo_)
+    return isBare && turn.needsName === true && turn.asked !== undefined && questionsIn(turn.before) !== ''
+      && Object.entries(stands).every(([its, is]) => is === undefined || its === 'asks' || (its === 'byName' && !isNo_))
+  }
   const isForUs = async (turn: Answering): Promise<boolean> => {
     if (turn.isByName || turn.isNamedLate) return true
     if (turn.isEcho) return false
@@ -526,7 +537,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isNamed = turn.isNamed === true || callsChief(turn.heard, turn.whole) || /^(?:\S+ )?chief$/.test(plain(turn.heard))
     // Where others are about Chief speaks to who calls it or says an agent's name, to an answer to what it has asked, and to "Cancel that." right after it
     // sent something. All else there has to be surely theirs: "Then I am in.", to a colleague, had been answered fifty times a day (2026-12-31).
-    const isAsked = turn.before.endsWith('?') || turn.stands.byName !== undefined || turn.stands.reads !== undefined, isToSent = (saidHere().at(-1)?.sent?.length ?? 0) > 0 && STOPS.test(plain(turn.heard))
+    const isAsked = hasAsked(turn.before, turn.stands), isToSent = (saidHere().at(-1)?.sent?.length ?? 0) > 0 && STOPS.test(plain(turn.heard))
     const names = isMany ? mentioned(talk.reader.agents(), turn.heard).filter(({ score }) => score >= NAMED) : []
     // "Docs, stop the tests." calls it; "Right, shop, and the curtains in white." may not.
     const all = turn.whole ?? turn.heard, head = /[,:]/.test(all) ? plain(all.split(/[,:]/)[0]!).replace(CALLS, '') : ''
@@ -581,10 +592,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       && ![turn.before, turn.asked?.question, ...turn.asked?.options ?? []].some((words) => words && shares(turn.heard, words))
     // What code knows how to answer is asked of a colleague as well: "What is next?" In a room of many the judge tells of all but a yes or a no to
     // Chief's question that nobody else has spoken before.
-    const isToJudge = isMany && (!isTold || (isAsked && turn.isUncalled && !takesUp && !(turn.isOurs && isQuestion(turn.heard)))) && (room.said().length > 0 || !(isYesOrNo(turn.heard) && turn.before.endsWith('?')))
+    const isToJudge = isMany && (!isTold || (isAsked && turn.isUncalled && !takesUp && !(turn.isOurs && isQuestion(turn.heard)))) && (room.said().length > 0 || !(isYesOrNo(turn.heard) && isAsked))
     if (isToJudge && turn.isSure) turn.isLikely = true
     // "I deleted it, Mum, the photo's gone" was put into Chief's question, and a yes to that sent it (2026-12-30).
-    const isToAnother = !isNamed && turn.before.endsWith('?') && callsSomebody(turn.heard, talk.reader.agents())
+    const isToAnother = !isNamed && (turn.before.endsWith('?') || (isMany && isAsked)) && callsSomebody(turn.heard, talk.reader.agents())
     if (!isToJudge && !isToAnother && turn.isSure && !isToThem && !(isAcross && (turn.isHome || turn.isFresh) && !turn.isNamed)) { doubtsWhose(); return true }
     // Who is on the phone asks three times whether they are heard.
     const wasPassed = !isToThem && isSaidAgain(turn.heard), isAsWas = (one: string): boolean => isSame(turn.heard, one) || isWordForWord(turn.heard, one)
@@ -610,9 +621,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // No verdict in time, which is every third on a bad evening: in the middle of a talk they get an answer, as silence says that Chief is gone.
     // Between talks, while others talk, silence for what code can't tell either. In a room of many nothing goes on it.
     if (odds === undefined) {
-      // A bare yes or no to an agent's question hears how to confirm it, once, and that sends nothing. To anything else that stands before them, an
-      // order read back or which one of several, it would do something: "No." had dropped the order.
-      if (isMany && turn.needsName && isYesOrNo(turn.heard) && turn.asked && turn.before.endsWith('?') && Object.entries(turn.stands).every(([its, is]) => its === 'asks' || is === undefined) && !isToAnother && !isAcross) return true
+      if (isMany && !isToThem && !isToAnother && !isAcross && sendsNothing(turn)) return true
       if (turn.needsName || (turn.isUncalled && (!isTold || isAsked) && !wasPassed)) return isRooms()
       const isAnybodys = room.said().length > 0 && !isTold && !wasPassed && !turn.isSure
       if (isAnybodys && !here.length) return isRooms()

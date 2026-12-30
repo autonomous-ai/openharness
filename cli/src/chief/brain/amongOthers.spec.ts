@@ -82,6 +82,22 @@ describe('where others are about', () => {
     await ask(POSTER); odds = undefined
     expect([await say('Then I am in.'), sent()]).toEqual(['', []])
   })
+  // Chief has asked, also where its words end in no question mark (hasAsked in byName.ts, 2026-12-31).
+  describe.each([['the judge not sure', 0.01], ['no verdict', undefined]] as const)('Chief has asked something, %s', (_how, is) => {
+    it('asked anew, it has its cue again', async () => {
+      await ask(POSTER); expect(await say('Yes.')).toBe(CUE)
+      odds = 4; expect(await say('Can you say that again?')).toMatch(/Print it\?/); odds = is
+      expect([await say('Yes.'), await say('Yes.'), sent()]).toEqual([CUE, '', []])
+    })
+    it.each([['Yes.', /read it to me/], ['Read it to me.', /^To confirm, say “yes, Shop\.”$/]])('"%s" to the invitation to hear a private one is heard, and nothing of it is said without the name', async (words, says) => {
+      await ask('The pay for Mina is ready. Raise it?', { isPrivate: true } as Partial<Decision>)
+      odds = -5; await say('they moved the desk over there'); odds = is
+      const from = devices.clips.length
+      expect(await say(words)).toMatch(says); await say('Read it to me.')
+      expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).not.toMatch(/Mina|Raise/)
+      await say('Yes, Shop.'); expect(devices.clips.at(-1)!.text).toMatch(/Raise it\?/)
+    })
+  })
   it('nor does a no with no verdict drop an order of theirs that is read back', async () => {
     await ask(POSTER); await say('On Friday.'); const before = sent().length
     const asked = devices.clips.at(-1)!.text; expect(asked).toMatch(/^Shall I tell Shop/)

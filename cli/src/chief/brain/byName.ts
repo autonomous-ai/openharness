@@ -4,10 +4,12 @@
  * colleagues, with the real judge: 36 of others' words went to an agent without this, and none with it (2026-12-30). At home a yes is a yes.
  */
 import type { ChiefAgent, Decision } from '../types.js'
+import type { Stands } from './brief.js'
 import { afterYes, beginsNo, content, isGladYes, isHum, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, tongueOf, wantsAsked, type Tongue } from './heard.js'
 import { agrees_ } from './letgo.js'
 import { handles, mentioned, NAMED } from './names.js'
 import { namesSaid } from './second.js'
+import { questionsIn } from './speech.js'
 import { asksToHear, isWayOfYes, WAY_WORDS } from './wayOfYes.js'
 
 /** The name is for the question it was said to: after 8 s of nothing it is asked for, but where it was already: only what is private is asked for again. It takes them a second to say. */
@@ -16,6 +18,11 @@ const NAME_MS = 9_000
 const ECHO_MS = 400
 /** More than so many are called all of them. */
 const EACH = 2
+
+/** Chief has asked something in what stands before them, also where it went on after its question: "Got a minute? It's about Poster 10.", or how to
+ *  confirm it. The one place that says so where others are about. */
+export const hasAsked = (before: string, stands: Pick<Stands, 'opens' | 'byName' | 'reads'>): boolean =>
+  questionsIn(before) !== '' || [stands.opens, stands.byName, stands.reads].some((one) => one !== undefined)
 
 export const isBareAnswer = (said: string): boolean => isYesOrNo(said) || agrees_(said) || isGladYes(said) || wantsAsked(said) || isHum(said)
 /** Nothing that they say beside their yes or no is of what they were asked: "Yes, it is.", "No, mum.". "Yes, print it." is an answer in words of its own. */
