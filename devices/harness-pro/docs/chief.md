@@ -231,13 +231,15 @@ terminal to see.
   nine of their twenty seconds to a step above its rest, and takes that one as the microphone shuts: an open one never looks like one
   that is shut. A white light runs round it: Chief thinks. Green is for "Sent" alone. That something waits never shows here.
 - A hold of the light sets Chief quiet, and a hold of any of their Pros ends that, on every Pro of theirs and at every computer
-  (`quiet.jsonl`, [One Chief, every computer](#one-chief-every-computer)). Nothing is said of it. What any Pro says is cut at once,
-  in the middle of a word (`chief.over`), and a talk that is on ends. Quiet wins over every timer: deadlines, reminders, greetings
-  and ideas wait. Whoever taps is answered as ever. "Be quiet" is the same for ten minutes ("Noted.", then quiet), and never shortens
-  a quiet that stands: one held, or one said for longer. A computer that started or woke begins nothing until it has heard the others,
-  ten seconds at most, or they touch a Pro there. As quiet ends, once, what still needs them, in one sentence: "Two things still need
-  your attention." and leave to run a command by its own sentence, then the first question itself (`quietOverSaid`). A Pro shows only
-  what was done at it, until a frame tells every Pro: whether Chief is quiet is the record's, never what a Pro shows.
+  (`quiet.jsonl`, [One Chief, every computer](#one-chief-every-computer)). Nothing is said of it. What any Pro says is cut at
+  once, in the middle of a word (`chief.over`), and a talk that is on ends. Quiet wins over every timer: deadlines, reminders,
+  greetings and ideas wait. Whoever taps is answered as ever. "Be quiet" is the same for ten minutes ("Noted.", then quiet), and
+  never shortens a quiet that stands: one held, or one said for longer. A computer that started or woke begins nothing until it
+  has heard the others, ten seconds at most, or they touch a Pro there. As quiet ends, once, what still needs them, in one
+  sentence: "Two things still need your attention." and leave to run a command by its own sentence, then the first question
+  itself (`quietOverSaid`). It is asked: their yes to it is sent, and the others come after it. One who never had Chief's hello
+  hears the hello instead, never "still". A Pro shows only what was done at it, until a frame tells every Pro: whether Chief is
+  quiet is the record's, never what a Pro shows.
 - All talk is on the light. A tap on a row of DECISIONS brings it, and so does Chief who begins; once the talk is over the
   glass goes back to the screen it came from, as that was.
 - Chief's microphone is open on the light and nowhere else, so the two screens beside it need no sign of it. Who swipes

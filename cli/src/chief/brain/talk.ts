@@ -690,15 +690,20 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const by = needs.length ? deadline(needs[0].id) : undefined
       const leaveText = leaves.length ? leavesSaid(leaves) : '', also = told.length ? newsAndSaid(leaveText, needs, { isBack, tongue: talk.tongue }).length + 1 : 0
       const [bright] = ideas.length === every.length ? talk.ideaRows().filter(({ id }) => id === all[0]) : []
-      const text = again?.text ?? (back?.isQuiet && !told.length && (needs.length || leaves.length) ? quietOverSaid({ asks: needs.length, first: needs[0] && talk.decisions.get(needs[0].id)?.spoken, leave: leaveText, leaves: leaves.length, tongue: talk.tongue }) : bright && !back?.finished ? ideaOpening(bright.topic, { times: talk.begun.times, isBack, tongue: tongueOf(talk.decisions.get(bright.id)?.spoken ?? bright.topic, talk.tongue) }) : told.length || leaves.length ? newsAndSaid([told.length ? reportSaid(told, handles(talk.reader.agents()), talk.tongue, MOST_LETTERS - also) : '', leaveText].filter(Boolean).join(' '), needs, { isBack, tongue: talk.tongue }) : openingSaid(needs, { isBack, isAgain: isAgain(ids), finished: back?.finished, times: talk.begun.times, tongue: talk.tongue, by, now: n }))
+      // As quiet ends, its sentence asks the first question itself: what they say to it is to that question.
+      const isQuietOver = !again && back?.isQuiet === true && !told.length && (needs.length > 0 || leaves.length > 0)
+      const first = isQuietOver && needs[0] ? talk.decisions.get(needs[0].id)?.spoken : undefined
+      const text = again?.text ?? (isQuietOver ? quietOverSaid({ asks: needs.length, first, leave: leaveText, leaves: leaves.length, tongue: talk.tongue }) : bright && !back?.finished ? ideaOpening(bright.topic, { times: talk.begun.times, isBack, tongue: tongueOf(talk.decisions.get(bright.id)?.spoken ?? bright.topic, talk.tongue) }) : told.length || leaves.length ? newsAndSaid([told.length ? reportSaid(told, handles(talk.reader.agents()), talk.tongue, MOST_LETTERS - also) : '', leaveText].filter(Boolean).join(' '), needs, { isBack, tongue: talk.tongue }) : openingSaid(needs, { isBack, isAgain: isAgain(ids), finished: back?.finished, times: talk.begun.times, tongue: talk.tongue, by, now: n }))
       const from = [...told.map(({ step }) => step), ...ids.map((id) => talk.about(id))].filter((one) => one !== undefined)
       const { clip, taken } = talk.voice.say({ text, from, decision: asks.length === 1 ? talk.decisions.get(asks[0])?.id : undefined })
       // One that was not taken has said nothing: what they were asked before still stands.
       if (!await taken) return undefined
       talkBegins('chief', again ? 'words of theirs never reached their agent' : leaves.length && !told.length && !asks.length ? `${leaves.length === 1 ? 'an agent waits' : `${leaves.length} agents wait`} for leave to run a command` : told.length ? `${told.length === 1 ? 'an order' : `${told.length} orders`} of theirs ${told.length === 1 ? 'has' : 'have'} ended${asks.length ? ', and something needs them' : ''}` : back ? 'they came back, and something waits for them' : `${ids.length === 1 ? 'a decision' : `${ids.length} decisions`} ${isAgain(ids) ? 'still waited' : 'opened'}`, from)
       talk.write({ id: clip.step, talk: talk.talking!.step })
-      const its: Stands = again?.stands ?? ((told.length || leaves.length) && !asks.length ? { tells: true } : { opens: asks })
+      const its: Stands = again?.stands ?? (first ? { asks: needs[0]!.id } : (told.length || leaves.length) && !asks.length ? { tells: true } : { opens: asks })
       if (its.asks) talk.table = { id: its.asks, at: talk.now() }
+      // The others of that sentence come after it by themselves, as after a yes to "Got a minute?".
+      if (first) talk.queue = asks.filter((id) => id !== needs[0]!.id)
       for (const id of gone) talk.lost.delete(id)
       talk.before = { ...its, text: clip.text, at: talk.now(), step: clip.step }
       talk.keep({ t: iso(talk.now()), heard: '', said: clip.text, stands: its, began: ids }, false)

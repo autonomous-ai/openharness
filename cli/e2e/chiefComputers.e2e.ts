@@ -174,7 +174,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
   })
 
   // A hold cuts what Chief says on every Pro of theirs at once, in the middle of a word, and nothing is said of it.
-  story('a hold for quiet at one computer cuts what Chief says at the other at once, and neither begins anything while quiet', async (world, second) => {
+  story('a hold for quiet at one computer cuts what Chief says at the other in the middle of a word, and neither begins anything while quiet', async (world, second) => {
     const { desk, pro } = world, other = await world.anotherPro()
     const site = await world.agent('site', desk)
     await world.plug({ desk: second, pro: other })
@@ -182,14 +182,17 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await world.plug()
     await pro.light(0, 60_000)
     other.swipe('live')
-    const since = other.heard.length
     await world.says(site, BETA, desk)
-    await other.says(since, 90_000, 'Chief to begin a talk')
-    const at = Date.now()
+    // Held in the middle of what Chief says there, a clip that has not come to its end.
+    await until('Chief to speak at the other computer', () => other.isSpeaking || null, 90_000, 10)
+    await new Promise((done) => setTimeout(done, 300))
+    expect(other.isSpeaking, 'still speaking as they hold').toBe(true)
+    const overs = other.dial.messages.filter(({ t }) => t === 'chief.over').length, at = Date.now()
     pro.holdLight()
     await until('silence at the other computer', () => other.isSpeaking || other.talk ? null : true, 10_000, 10)
     const ms = Date.now() - at
-    console.log(`quiet: from the hold to silence at the other computer, ${ms} ms`)
+    console.log(`quiet: from the hold to a voice cut at the other computer, ${ms} ms`)
+    expect(other.dial.messages.filter(({ t }) => t === 'chief.over').length, 'what it said was cut').toBe(overs + 1)
     const heard = [pro.heard.length, other.heard.length]
     await world.says(site, GUIDE, desk)
     await new Promise((done) => setTimeout(done, 60_000))

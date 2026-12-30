@@ -510,6 +510,19 @@ describe('Chief begins', () => {
     expect(last()).toMatch(/phone prices/i)
   })
 
+  it('as quiet ends: what still needs them in one sentence that asks the first, and a yes to it is sent there', async () => {
+    talk.line({ pro: true, quiet: true })
+    const phone = waits('Phone prices'), button = waits('Button edges')
+    await pass(20 * 60_000)
+    expect(devices.clips).toEqual([])
+    talk.line({ pro: true, quiet: false })
+    await pass(2_000)
+    expect(last()).toBe(`Two things still need your attention. ${phone.spoken}`)
+    expect(await say('yes')).toMatch(new RegExp(`${WENT.source} ${button.spoken.replace(/[.?]/g, '\\$&')}$`))
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual([phone.agent])
+    expect(asked).toEqual([])
+  })
+
   it('as they come back to something new, once', async () => {
     talk.line({ locked: true })
     const phone = waits('Phone prices')

@@ -86,7 +86,7 @@ describe.skipIf(!REAL_CLAUDE)('Somebody new to Chief', () => {
     expect(await says('How is it going?')).not.toBe('')
   })
 
-  story('holds the light: Chief is quiet with no word, what comes up waits, and as the next hold ends it one sentence brings it', async (it, note, says) => {
+  story('holds the light: Chief is quiet with no word, what comes up waits, and as the next hold ends it the hello they never had brings it', async (it, note, says) => {
     const site = await it.agent('site')
     await it.plug()
     /** Nothing is said to it, and no microphone opens. */
@@ -106,7 +106,9 @@ describe.skipIf(!REAL_CLAUDE)('Somebody new to Chief', () => {
     it.pro.holdLight()
     const brought = await it.pro.says(since, 30_000, 'what still needs them')
     note(`as quiet ends, ${((brought.began - again) / 1_000).toFixed(1)} s later: “${brought.text}”`)
-    expect(brought.text).toMatch(/^One thing still needs your attention\. .*poster/i)
+    // They never had Chief's hello: it comes now and brings the poster, and says nothing "still" needs them.
+    expect(brought.text).toMatch(/^(?:Hi|Hey|Hello)\b.*poster/i)
+    expect(brought.text).not.toMatch(/\bstill needs?\b/i)
     // Held in the middle of that talk, which it cuts. Whoever asks something is answered all the same.
     await hold()
     expect(await says('Hello?')).not.toBe('')
