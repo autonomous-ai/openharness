@@ -47,7 +47,7 @@ export interface NewsOf {
 
 export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'agents' | 'agent' | 'read'>; decisions: () => Decision[]; now: () => number }): NewsOf {
   /** Whom they called, and what they said to it since they last typed to it, and when that was. Of whom of those they know that it waits for their leave. */
-  const calls = new Map<string, { words: string[]; at: string; typedAt: string }>(), knowsLeave = new Set<string>(), latest = new Map<string, ChiefMessage>(), notices = new Map<string, ChiefMessage>(), upTo = new Map<string, Heard>(), theirs = new Map<string, ChiefMessage>(), undelivered = new Map<string, New>(), screens = new Map<string, { asks?: string; at: string }>()
+  const calls = new Map<string, { words: string[]; at: string; typedAt: string | undefined }>(), knowsLeave = new Set<string>(), latest = new Map<string, ChiefMessage>(), notices = new Map<string, ChiefMessage>(), upTo = new Map<string, Heard>(), theirs = new Map<string, ChiefMessage>(), undelivered = new Map<string, New>(), screens = new Map<string, { asks?: string; at: string }>()
   const put = (id: string, message: ChiefMessage): void => { if (message.from === 'harness') notices.set(id, message); if (message.from === 'agent' && message.text.trim() && message.n > (latest.get(id)?.n ?? 0)) latest.set(id, message) }
   const isFresh = (at: string): boolean => now() - Date.parse(at) < NEWS_MS
   const hasHeard = (id: string, message: Pick<ChiefMessage, 'at' | 'text'>): boolean => { const until = upTo.get(id); return until !== undefined && (until.at >= message.at || (until.text !== undefined && isSaw(message, until as Saw))) }
@@ -111,7 +111,7 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
     of: (id) => of(id),
     // One of another app is no agent that the reader knows, and has something for them where it has their words.
     green: () => { const waits = waiting(); return [...new Set([...undelivered.keys(), ...reader.agents().map(({ id }) => id)])].flatMap((id) => of(id, waits) ?? []).sort((a, b) => Number(b.asks ?? false) - Number(a.asks ?? false) || (a.at > b.at ? -1 : 1)).slice(0, MOST).map(({ agent }) => agent) },
-    called(id, words, at) { const was = calls.get(id); if (at > (was?.at ?? '')) { calls.set(id, { words: [...(was?.words ?? []), words].slice(-CALLS), at, typedAt: was?.typedAt ?? reader.agent(id)?.personAt ?? '' }); knowsLeave.delete(id) } },
+    called(id, words, at) { const was = calls.get(id); if (at > (was?.at ?? '')) { calls.set(id, { words: [...(was?.words ?? []), words].slice(-CALLS), at, typedAt: was?.typedAt ?? reader.agent(id)?.personAt }); knowsLeave.delete(id) } },
     last: (id) => latest.get(id),
     heard(id, until) {
       const agent = reader.agent(id), its = theirs.get(id)

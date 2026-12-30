@@ -591,6 +591,20 @@ describe('what is news', () => {
     await writesTo(docs, 'The shed too.')
     expect(devices.green.at(-1)).toEqual([])
   })
+  it('nor is what one of another computer asks, which is known only a moment after Chief is back', async () => {
+    calls(docs, 'Paint it.')
+    const { n, at } = reader.write(docs, 'agent', 'Blue, or red?')
+    open = [{ id: 'd1-aaa', agent: docs.id, message: n, t: at, saw: { at, text: 'x' }, options: ['Blue', 'Red'], spoken: 'Blue, or red?' } as Decision]
+    await line.close()
+    await pass(2_000)
+    has(docs, 'Do the gate first.')
+    const agent = reader.agent.bind(reader), one = vi.spyOn(reader, 'agent').mockImplementation((id) => (id === docs.id ? undefined : agent(id))), all = vi.spyOn(reader, 'agents').mockReturnValue([site])
+    devices.green.length = 0; start(); await pass()
+    one.mockRestore(); all.mockRestore()
+    reader.change(docs, {})
+    await pass()
+    expect(green()).toEqual([])
+  })
   it('what came of it while Chief was not there rings as he is back', async () => {
     calls(docs, 'Paint it.')
     await line.close()
