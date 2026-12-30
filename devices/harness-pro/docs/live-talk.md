@@ -27,8 +27,8 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 What they said, and nothing else: no model writes a word of it, and nobody asks "shall I send it". Words the recognizer was not sure of go as they are.
 
 The first words after a press are theirs. Later ones, in the 20 s, may be a colleague's: one word of the model (`prompts/line-whom.md`), and how loud their own first
-words were, say whose, and in doubt they are theirs. Never doubted are a yes, a no or one of the ways to what the agent has just asked, and the same words said again
-within 20 s. What is nobody's goes nowhere.
+words were, say whose, and in doubt they are theirs. That holds as well for what was being recorded as they pressed another tile. Never doubted are a yes, a no or one
+of the ways to what the agent has just asked, the same said again within 20 s, and what they sent with a press on the tile. What is nobody's goes nowhere.
 
 An agent with a question on its screen gets them as its answer; where that takes one of its own answers alone, "the blue one" is that one, by code. A permission prompt
 is never answered by voice: the agent says that it waits at the computer. An agent that does not get them says so: "That did not reach me. I'm offline.", or its tile

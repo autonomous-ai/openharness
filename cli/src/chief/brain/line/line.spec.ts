@@ -123,6 +123,55 @@ describe('what they say', () => {
       await says(site, 'Leave the door for now.')
       expect(sent()).toEqual(['How is the door?', 'And the handle?', 'Leave the door for now.'])
     })
+    it.each<[string, () => Promise<unknown>]>([
+      ['press the next tile', async () => { await take({ over: 'tap' }); await press(docs) }],
+      ['press the next one, which is green', async () => { await take({ over: 'tap' }); await take({ touch: 'next', to: docs.id }) }],
+      ['go to the light', () => take({ screen: 'light' })],
+      ['have said nothing for a while', () => take({ over: 'silence' })],
+    ])('also where they %s while somebody else is heard', async (_, leave) => {
+      await press(site)
+      await says(site, 'How is the door?')
+      await leave()
+      odds = -5
+      await says(site, 'Shall we get some lunch?')
+      expect(sent()).toEqual(['How is the door?'])
+      odds = 3
+      await says(site, 'And the handle?')
+      expect(devices.sends.slice(1)).toEqual([{ agentId: site.id, text: 'And the handle?' }])
+    })
+    it('nor is a yes to what it had just asked, though they press the next tile with it', async () => {
+      await press(site)
+      await says(site, 'How is it?')
+      has(site, 'How is it?')
+      await writesTo(site, 'Shall I print it?')
+      await heard()
+      odds = -5
+      await take({ over: 'tap' })
+      await press(docs)
+      await says(site, 'Yes.')
+      expect(sent()).toEqual(['How is it?', 'Yes.'])
+    })
+    it('but the first of a line are theirs, though they press the next tile in the middle of them', async () => {
+      odds = -5
+      await press(site)
+      await take({ over: 'tap' })
+      await press(docs)
+      await says(site, 'Shall we paint it?')
+      expect(sent()).toEqual(['Shall we paint it?'])
+    })
+    it.each([['before', true], ['after', false]])('and a press on the tile that listens sends them: it comes %s they are read', async (_, isBefore) => {
+      let tells: (is: number) => void = () => {}
+      start({ whom: () => new Promise((done) => { tells = done }) })
+      await take({ screen: 'live' })
+      await press(site)
+      await says(site, 'How is the door?')
+      if (isBefore) { await take({ touch: 'shut' }); await take({ over: 'tap' }) }
+      await says(site, 'Leave the handle.')
+      if (!isBefore) { await take({ touch: 'shut' }); await take({ over: 'tap' }) }
+      tells(-5)
+      await pass()
+      expect(sent()).toEqual(['How is the door?', 'Leave the handle.'])
+    })
     it('and go in the order they were said in, however long the model takes with the first', async () => {
       const waits: Array<(is: number) => void> = []
       await line.close()

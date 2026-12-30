@@ -76,6 +76,8 @@ export interface Line {
   close(): Promise<void>
 }
 
+/** A line that they are on. [hasSpoken]: since they pressed, so that what comes next may be the room's. */
+interface OnLine { to: string; hasSpoken: boolean; press: number; last?: { text: string; at: number } }
 /** What they said last to an agent here. */
 interface Told { at: number; words: string; isNote?: true }
 /** It is to be answered. [n]: the agent's newest message then. [p]: theirs, once it stands there. [first]: the first of its that answers them. */
@@ -84,8 +86,9 @@ interface Asked { n: number; p?: number; first?: number }
 export function openLine({ book, reader, decisions, devices, access, voices: all, tongue, whom, isTalking = () => false, wrote = () => {}, trace, log, now = Date.now }: LineOptions): Line {
   const news = openNews({ reader, decisions: decisions.all, now }), voices = openVoices(book, all), room = openRoom(now), stop = new AbortController()
   let screen: 'light' | 'live' | 'decisions' | undefined
-  /** The line they are on. [hasSpoken]: since they pressed, so that what comes next may be the room's. */
-  let on: { to: string; hasSpoken: boolean; press: number; last?: { text: string; at: number } } | undefined
+  let on: OnLine | undefined
+  /** Each line as they left it: what they said there may be read only then. */
+  const left = new Map<string, OnLine>()
   /** When each of them was last heard to speak. */
   const spokeAt = new Map<string, number>()
   let press = 0, touchedAt = -Infinity, cutAt = -Infinity, number = randomInt(2_000_000_000), said_ = 0, green = '', isOver = false
@@ -144,11 +147,13 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   const soon = (): void => { looks ??= setTimeout(() => { looks = undefined; look() }, SOON_MS) }
   const opens = (to: string): number => {
     hold ??= holdLooks()
+    if (on) left.set(on.to, on)
     on = { to, hasSpoken: false, press: ++press }
     next = undefined
     return press
   }
   const closes = (): void => {
+    if (on) left.set(on.to, on)
     on = next = undefined
     hold?.()
     hold = undefined
@@ -206,8 +211,8 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   }
 
   /** A yes, a no or one of its ways, to what [to] has just asked them: nobody else in the room says that. */
-  const answersIt = (to: string, words: string): boolean => {
-    const last = on?.to === to ? on.last?.text : undefined, asks = last?.split(/(?<=[.!?…])\s+/).at(-1)
+  const answersIt = ({ to, last: said }: OnLine, words: string): boolean => {
+    const last = said?.text, asks = last?.split(/(?<=[.!?…])\s+/).at(-1)
     if (!last || !asks?.endsWith('?')) return false
     const { first, second } = offers(last), options = reader.agent(to)?.question?.options ?? (second === undefined ? [] : [first, second]), one = options.length > 1 ? understood({ options, spoken: last }, bareWords(words)) : undefined
     return isYesOrNo(words) || (typeof one === 'object' && one.sure)
@@ -217,16 +222,18 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   /** What was taken for the room's a moment ago: said again, it is theirs. */
   let held: Array<{ to: string; words: string; at: number }> = []
   /** Whether [words] were for [to], and not somebody else's here. The first after a press are, and tell how loud they are from there. */
-  const isTheirs = async (words: string, to: string, loud: number | undefined, its: typeof on): Promise<boolean> => {
+  const isTheirs = async (words: string, to: string, loud: number | undefined, its: OnLine | undefined): Promise<boolean> => {
     if (!its?.hasSpoken) {
       if (its && loud !== undefined) louds = [...louds, loud].slice(-LOUDS)
       return true
     }
     held = held.filter(({ at }) => now() - at < HELD_MS)
-    if (!whom || answersIt(to, words) || held.some((one) => one.to === to && alike(one.words, words) >= SAME)) return true
+    if (!whom || answersIt(its, words) || held.some((one) => one.to === to && alike(one.words, words) >= SAME)) return true
     const odds = await whom({ heard: words, past: [], ...(its.last && { before: { text: its.last.text, ago: now() - its.last.at } }) }, stop.signal)
     if (odds === undefined) return true
     const near = nearer(loud, louds), lean = Math.max(0, room.lean()), signed = (is: number): string => `${is < 0 ? '' : '+'}${is.toFixed(1)}`
+    // A press on the tile sent them, while the model looked at them.
+    if (!its.hasSpoken) return true
     room.heard(odds)
     if (odds + near + lean >= 0) return true
     held.push({ to, words, at: now() })
@@ -237,8 +244,8 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   const turns = new Map<string, Promise<unknown>>()
   /** What they said goes to that agent as it is. */
   const goes = async ({ id, text, loud }: { id: string; text: string; loud?: number }, to: string): Promise<void> => {
-    // The press that these were said after: another may come while the model looks at them.
-    const words = text.trim(), its = on?.to === to ? on : undefined
+    // The line that these were said on: they may have left it by now, or pressed again while the model looks at them.
+    const words = text.trim(), its = on?.to === to ? on : left.get(to)
     if (!words) return await devices.end(undefined, id)
     const mine = (turns.get(to) ?? Promise.resolve()).then(() => isTheirs(words, to, loud, its))
     turns.set(to, mine.catch(() => {}))
@@ -387,8 +394,9 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         noted = undefined
         if (!on || 'decision' in line) return false
         touchedAt = cutAt = now()
-        // It speaks, and they stop it: what they say then is theirs, as after a press.
+        // It speaks, and they stop it: what they say then is theirs, as after a press. Or it listens, and that sends what they are saying.
         if (line.touch === 'stop') on = { ...on, hasSpoken: false }
+        else if (line.touch === 'shut') on.hasSpoken = false
         return true
       }
       if ('over' in line) {
