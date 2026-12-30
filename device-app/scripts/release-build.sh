@@ -7,11 +7,10 @@
 #   fixed names the manifest and the website use: on macOS the dmg and the update archive, signed and notarized, with
 #   the archive's update signature. On Windows the installer alone, signing nothing by itself: sign-windows passes
 #   Tauri's sign command as CONFIG_JSON, which only the bundle reads (the app never does), so compile does not take
-#   it. On Linux the AppImage alone: Tauri's AppImage bundler downloads and runs linuxdeploy and its plugins unpinned,
-#   so it never runs with the updater key.
+#   it. On Linux the AppImage alone.
 # - `release-build.sh sign-update VERSION OUT_DIR`, on Windows and Linux, writes the update signature of each installer
-#   or AppImage in OUT_DIR, with only the Tauri CLI running: on Windows once Authenticode signed the installer, so the
-#   signature covers the bytes that ship.
+#   or AppImage in OUT_DIR: on Windows with the Tauri CLI, once Authenticode signed the installer, so the signature
+#   covers the bytes that ship; on Linux with minisign alone, whatever the host's arch.
 #
 # The target is universal-apple-darwin on macOS and the host's on Linux. On Windows DEVICE_TARGET names it,
 # x86_64-pc-windows-msvc or aarch64-pc-windows-msvc: both are built on one x64 runner.
@@ -60,9 +59,27 @@ if [[ "$step" == sign-update ]]; then
     *) die "sign-update is for Windows and Linux: on macOS bundle writes the update signature" ;;
   esac
   [[ ${#updates[@]} -gt 0 ]] || die "OUT_DIR holds no $kind"
+  # The version goes in the signature's trusted comment, which the app requires (requireSignedVersion).
+  if [[ "$os" == windows ]]; then
+    for update in "${updates[@]}"; do
+      cargo tauri signer sign --app-version "$version" "$update"
+    done
+    exit 0
+  fi
+  [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" && -n "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD+set}" ]] ||
+    die "sign-update needs the updater key and its password"
+  # As desktop/scripts/sign-desktop-linux.sh signs Desktop's: the key, minisign's own file in base64, is a 0600 file
+  # removed on exit, the password goes in on stdin, and nothing this starts finds either in its environment.
+  key="$TAURI_SIGNING_PRIVATE_KEY" password="$TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
+  unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  (umask 077 && printf '%s' "$key" | base64 --decode >"$work/secret.key")
   for update in "${updates[@]}"; do
-    # The version goes in the signature's trusted comment, which the app requires (requireSignedVersion).
-    cargo tauri signer sign --app-version "$version" "$update"
+    # The fields Tauri writes, in its order, then the signature's text in base64 on one line.
+    printf -v comment 'timestamp:%s\tfile:%s\tversion:%s' "$(date +%s)" "$(basename "$update")" "$version"
+    printf '%s\n' "$password" | minisign -S -s "$work/secret.key" -m "$update" -x "$work/minisig" -t "$comment"
+    base64 <"$work/minisig" | tr -d '\n' >"$update.sig"
   done
   exit 0
 fi

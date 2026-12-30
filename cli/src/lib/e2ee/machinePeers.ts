@@ -80,7 +80,7 @@ function writeAll(peers: Map<string, MachinePeer>): void {
 function readFormer(): Map<string, FormerKey> {
   const former = new Map<string, FormerKey>()
   for (const f of (requireState(FORMER_FILE, jsonArray) ?? []) as Array<Partial<FormerKey & { machineId: string }> | null>) {
-    if (typeof f?.machineId === 'string' && typeof f.pub === 'string') former.set(f.machineId, { pub: f.pub, letGo: f.letGo === true, ...(f.byPerson === true ? { byPerson: true as const } : {}) })
+    if (typeof f?.machineId === 'string' && typeof f.pub === 'string') former.set(f.machineId, { pub: f.pub, letGo: f.letGo === true, ...(f.byPerson === true ? { byPerson: true as const } : {}), ...(typeof f.linkedAt === 'number' ? { linkedAt: f.linkedAt } : {}) })
   }
   return former
 }
@@ -146,7 +146,8 @@ export class MachinePeerStore {
     if (!keys.takes(machineId, pub, fromLog)) return false
     if (keys.pinned.get(machineId) === pub) return true
     const was = keys.former.get(machineId)
-    if (!this.gone().has(machineId)) this.set({ machineId, pub, label, linkedAt: at, ...(was?.pub === pub && was.byPerson ? { byPerson: true as const } : {}) })
+    // The person's link stays as old as it is: `at` is another device's word.
+    if (!this.gone().has(machineId)) this.set({ machineId, pub, label, ...(was?.pub === pub && was.byPerson ? { linkedAt: was.linkedAt ?? at, byPerson: true as const } : { linkedAt: at }) })
     else if (was?.pub !== pub || was.letGo) this.remember(machineId, { pub, letGo: false })
     return true
   }
@@ -160,7 +161,7 @@ export class MachinePeerStore {
   unlink(machineId: string): boolean {
     const held = readForChange().get(machineId)
     if (!held) return false
-    return held.shared ? this.unpin(machineId) : this.letGo(machineId, { pub: held.pub, letGo: false, ...(held.byPerson ? { byPerson: true as const } : {}) })
+    return held.shared ? this.unpin(machineId) : this.letGo(machineId, { pub: held.pub, letGo: false, ...(held.byPerson ? { byPerson: true as const, linkedAt: held.linkedAt } : {}) })
   }
 
   /** `machineId`'s key went, as `former` says. False when it was not pinned. The key is written first: cut in between, the

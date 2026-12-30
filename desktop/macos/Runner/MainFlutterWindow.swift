@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import WebKit
 
 /// Channel the app menu talks to Dart over.
 ///
@@ -25,6 +26,13 @@ private let kFontsChannel = "harness/fonts"
 /// stall then comes back on it as `stall` for the count.
 private let kStallLogChannel = "harness/stall_log"
 
+/// Channel for which page has the keyboard. AppKit tells Dart `pageKeyboard` `{x, y, width, height}` (the page's frame
+/// in Flutter's view, logical points from the top left) when a press gives a page the keyboard, and only then; Dart
+/// asks `focusPage` with the same keys when its focus comes back to that page's pane, and hears whether it took it; and
+/// `releasePage` when its focus leaves for a pane with no text input, which gives the keys back to Flutter's view
+/// (with `true`, for its ask: only if the page its last focusPage gave them to has them).
+private let kPageKeyboardChannel = "harness/page_keyboard"
+
 class MainFlutterWindow: NSWindow, InstantResizing {
   /// True only while the opening maximise runs (task #3559). AppKit's zoom
   /// animates the resize on the main thread, ~400-500 ms before the first
@@ -36,12 +44,241 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     resizesInstantly ? 0 : super.animationResizeTime(newFrame)
   }
 
+  /// A press on a web view (a viewer, a web pane, the Browser) gives it the keyboard. AppKit leaves
+  /// it with Flutter's text input, which a terminal or box holds, and every letter typed on the page
+  /// went there instead (#6414). A press anywhere else is Flutter's; a click into a terminal or box
+  /// takes the keyboard back through Flutter's own show.
+  override func sendEvent(_ event: NSEvent) {
+    // A sequence's next stroke, a plain letter too, comes here and not to performKeyEquivalent. A release whose
+    // press the keymap took is not the page's either.
+    if event.type == .keyDown, pageKeyRoute(event, ahead: true) == .keymap { return }
+    if event.type == .keyUp, Self.pageHolds(firstResponder),
+       keymapMenu?.releasesPageKey(event.keyCode) == true {
+      return
+    }
+    if Self.isPress(event.type), let webView = Self.webView(at: event.locationInWindow, in: contentView) {
+      // A press on a page, the one that has the keys too: a release for an earlier ask is not this page's.
+      askedPage = nil
+      if !Self.holds(webView, firstResponder) { give(webView, pressed: true) }
+    }
+    super.sendEvent(event)
+  }
+
+  /// Before the page and the menu bar (Hide ⌘H, Minimize ⌘M): a chord the person bound runs its command. Then,
+  /// with a page holding the keys, the app menu's own items (Quit, Hide Others), which a page that swallows its keys
+  /// would take; every other key the page sees first.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    switch pageKeyRoute(event, ahead: true) {
+    case .keymap: return true
+    case .onward: if menuBar()?.items.first?.submenu?.performKeyEquivalent(with: event) == true { return true }
+    default: break
+    }
+    return super.performKeyEquivalent(with: event)
+  }
+
+  /// The menu bar. Once Dart sends the keymap it is the one that keeps it and runs its commands.
+  var menuBar: () -> NSMenu? = { NSApp.mainMenu }
+  var keymapMenu: HarnessKeymapMenu? { menuBar() as? HarnessKeymapMenu }
+
+  /// Where a key goes while a page has the keyboard: asked [ahead] of the page, and again if the page leaves it.
+  func pageKeyRoute(_ event: NSEvent, ahead: Bool) -> PageKeyRoute {
+    guard let page = HarnessKeymapMenu.page(holding: firstResponder) else { return .flutter }
+    if keymapMenu?.takesPageKey(event, page: page, ahead: ahead) == true { return .keymap }
+    return ahead ? .onward : PageKeyRoute.left(event)
+  }
+
+  /// The page Dart's last focusPage gave the keyboard to, for a release of that ask. Weak: a closed page goes.
+  private weak var askedPage: WKWebView?
+
+  /// The page a press or Dart's focusPage is giving the keyboard to, only while that move runs.
+  private var pageGrant: WKWebView?
+
+  /// Whether that move is a press's: only a press is told to Dart. focusPage's grant is answered by its reply; told
+  /// as well, Dart took it for a press and put the frame back on a page its focus had left while it asked (a held pane
+  /// key's next move), and the releasePage it sent for that move gave the keys to Flutter's view: letters to nobody.
+  private var grantIsPress = false
+
+  /// Flutter's own classes: its view, which the engine hands the keyboard to at its text input's clearClient and
+  /// hide, and that text input, an NSTextView, which takes it at show.
+  var flutterBundle = Bundle(for: FlutterViewController.self)
+
+  func isFlutters(_ object: AnyObject) -> Bool { Bundle(for: type(of: object)) == flutterBundle }
+
+  /// Tells Dart which page took the keyboard, so it focuses that page's pane.
+  var pageKeyboardReporter: (([String: Double]) -> Void)?
+
+  @discardableResult
+  private func give(_ webView: WKWebView, pressed: Bool) -> Bool {
+    pageGrant = webView
+    grantIsPress = pressed
+    defer {
+      pageGrant = nil
+      grantIsPress = false
+    }
+    return makeFirstResponder(webView)
+  }
+
+  /// Only Harness gives a page the keyboard. WebKit asks for it whenever a page's own script focuses (focus(),
+  /// autofocus, a page loaded), and the letters meant for a terminal went to the page. Flutter's engine takes it
+  /// back to its view whenever Dart lets its text input go, which a press on the page itself makes Dart do; the
+  /// page keeps it then. Flutter's text input takes it back at show: a click into a terminal or box.
+  override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+    let holder = HarnessKeymapMenu.page(holding: firstResponder)
+    if let page = HarnessKeymapMenu.page(holding: responder) {
+      // Inside the page that has the keyboard already, WebKit moves it as it likes.
+      guard page === pageGrant || page === holder else { return false }
+      guard super.makeFirstResponder(responder) else { return false }
+      if page !== holder {
+        leftPage(holder)
+        if grantIsPress, let frame = pageFrame(page) {
+          pageKeyboardReporter?(["x": frame.minX, "y": frame.minY, "width": frame.width, "height": frame.height])
+        }
+      }
+      return true
+    }
+    if holder != nil, let responder, isFlutters(responder),
+       !(responder is NSTextView) {
+      return false
+    }
+    guard super.makeFirstResponder(responder) else { return false }
+    leftPage(holder)
+    return true
+  }
+
+  /// The keys left [holder]: a sequence begun there ends, as Flutter's keymap ends one when its focus moves, and
+  /// the keys it holds are forgotten. Else a lone stroke back on the page finished it, and a release that went
+  /// elsewhere left the page's own next one eaten.
+  private func leftPage(_ holder: WKWebView?) {
+    if holder != nil { keymapMenu?.suspendPageKeys() }
+  }
+
+  override func resignKey() {
+    super.resignKey()
+    keymapMenu?.suspendPageKeys()
+  }
+
+  /// Dart's focusPage: its focus came back to a page's pane (a menu or a dialog closed), so that page takes the
+  /// keyboard again. [rect] names the page as pageKeyboard does. The page must be the one a press at its centre
+  /// would reach: one in another tab is hidden, one under a zoomed pane or another page is covered.
+  func focusPage(_ rect: NSRect) -> Bool {
+    // A refused ask asks for no page: its release frees none.
+    askedPage = nil
+    guard let content = contentView else { return false }
+    let centre = NSPoint(x: rect.midX, y: rect.midY)
+    // Of the pages at the centre, the one whose frame is nearest the rectangle Dart sent.
+    let named = Self.pages(in: content).compactMap { page -> (page: WKWebView, distance: CGFloat)? in
+      guard !page.isHiddenOrHasHiddenAncestor, let frame = pageFrame(page), frame.contains(centre) else { return nil }
+      return (page, abs(frame.minX - rect.minX) + abs(frame.minY - rect.minY)
+        + abs(frame.width - rect.width) + abs(frame.height - rect.height))
+    }.min { $0.distance < $1.distance }?.page
+    let local = NSPoint(x: centre.x, y: content.isFlipped ? centre.y : content.bounds.height - centre.y)
+    guard let page = named, Self.webView(at: content.convert(local, to: nil), in: content) === page else { return false }
+    guard Self.holds(page, firstResponder) || give(page, pressed: false) else { return false }
+    askedPage = page
+    return true
+  }
+
+  /// Dart's releasePage: its focus left the page's pane for one with no text input (a Finder tile, a menu of
+  /// buttons, the pane closed, another tab), where no show takes the keys back, so they go to Flutter's view as
+  /// the engine itself puts them. Past the window's own rule, which keeps a page's keys from Flutter's view.
+  /// [asked]: Dart's focus left a page whose ask was in flight, so only the page focusPage last gave the keys to
+  /// lets go, wherever a re-lay moved it since; another that has them since (a press) keeps them. Calls are handled
+  /// in the order Dart sends them, so a later ask for another page comes after this release.
+  @discardableResult
+  func releasePage(asked: Bool = false) -> Bool {
+    guard let holder = HarnessKeymapMenu.page(holding: firstResponder) else { return false }
+    if asked, holder !== askedPage { return false }
+    guard let view = flutterView(), super.makeFirstResponder(view) else { return false }
+    leftPage(holder)
+    return true
+  }
+
+  /// Flutter's view: the first of Flutter's own views, nearest the window's content, that takes the keys and is no
+  /// text input or page. The wrapper the engine lays around it takes none.
+  private func flutterView() -> NSView? {
+    var level = contentView.map { [$0] } ?? []
+    while !level.isEmpty {
+      if let view = level.first(where: {
+        isFlutters($0) && $0.acceptsFirstResponder && !($0 is NSTextView || $0 is WKWebView)
+      }) {
+        return view
+      }
+      level = level.flatMap { $0 is WKWebView ? [] : $0.subviews }
+    }
+    return nil
+  }
+
+  /// focusPage's argument: `{x, y, width, height}` in logical points, the size not empty.
+  static func pageRect(_ arguments: Any?) -> NSRect? {
+    guard let map = arguments as? [String: Any] else { return nil }
+    let values = ["x", "y", "width", "height"].compactMap { (map[$0] as? NSNumber)?.doubleValue }
+    guard values.count == 4, values.allSatisfy(\.isFinite), values[2] > 0, values[3] > 0 else { return nil }
+    return NSRect(x: values[0], y: values[1], width: values[2], height: values[3])
+  }
+
+  /// Every web view laid in [view], pages not looked into.
+  private static func pages(in view: NSView) -> [WKWebView] {
+    view.subviews.flatMap { sub -> [WKWebView] in
+      if let page = sub as? WKWebView { return [page] }
+      return pages(in: sub)
+    }
+  }
+
+  /// [page]'s frame in Flutter's view, in its logical points from the top left, as Dart lays its panes.
+  func pageFrame(_ page: WKWebView) -> NSRect? {
+    guard let content = contentView else { return nil }
+    var frame = content.convert(page.bounds, from: page)
+    if !content.isFlipped { frame.origin.y = content.bounds.height - frame.maxY }
+    return frame
+  }
+
+  static func isPress(_ type: NSEvent.EventType) -> Bool {
+    switch type {
+    case .leftMouseDown, .rightMouseDown, .otherMouseDown: return true
+    default: return false
+    }
+  }
+
+  /// The web view under [point] (window coordinates), if the press lands on one.
+  ///
+  /// Asks each view laid in the window, top first. desktop_drop lays a bare view over the whole of
+  /// Flutter's for drags, and every press hit-tests to it; it is passed over. Flutter's own view
+  /// answers with the web view, or with itself where Flutter draws over the page (a menu, a dialog).
+  static func webView(at point: NSPoint, in content: NSView?) -> WKWebView? {
+    guard let content else { return nil }
+    let local = content.convert(point, from: nil)
+    for laid in content.subviews.reversed() {
+      guard let hit = laid.hitTest(local) else { continue }
+      if hit === laid && laid.subviews.isEmpty { continue }
+      var view: NSView? = hit
+      while let current = view {
+        if let webView = current as? WKWebView { return webView }
+        view = current.superview
+      }
+      return nil
+    }
+    return nil
+  }
+
+  /// Whether [responder] is [webView] or inside it: the keyboard is the page's already.
+  static func holds(_ webView: WKWebView, _ responder: NSResponder?) -> Bool {
+    guard let view = responder as? NSView else { return false }
+    return view === webView || view.isDescendant(of: webView)
+  }
+
+  /// Whether [responder] is a web view or inside one: a page has the keyboard.
+  static func pageHolds(_ responder: NSResponder?) -> Bool {
+    HarnessKeymapMenu.page(holding: responder) != nil
+  }
+
   private var swarmTitlebar: SwarmTitlebar?
   private var menuChannel: FlutterMethodChannel?
   private var clipboardImageChannel: FlutterMethodChannel?
   private var fontsChannel: FlutterMethodChannel?
   private var stallLogChannel: FlutterMethodChannel?
+  private var pageKeyboardChannel: FlutterMethodChannel?
   private var notifications: HarnessNotifications?
+  private var postedKeys: Any?
 
   override func awakeFromNib() {
     // Before the engine exists, so a move never interrupts the first-run setup.
@@ -49,7 +286,7 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     // Before the engine exists: its first frame already draws from the
     // back-buffer cache this patches (flutter/flutter#185394).
     SurfaceCacheGuard.install()
-    let flutterViewController = FlutterViewController()
+    let flutterViewController = HarnessFlutterViewController()
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
@@ -68,6 +305,7 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     installClipboardImageChannel(messenger: flutterViewController.engine.binaryMessenger)
     installFontsChannel(messenger: flutterViewController.engine.binaryMessenger)
     installStallLogChannel(messenger: flutterViewController.engine.binaryMessenger)
+    installPageKeyboardChannel(messenger: flutterViewController.engine.binaryMessenger)
     notifications = HarnessNotifications(messenger: flutterViewController.engine.binaryMessenger)
 
     // Flutter's own theme does not reach AppKit — every native surface (the
@@ -85,6 +323,9 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     takeOverEditItem("copy:", with: #selector(copyFromMenuBar(_:)))
     takeOverEditItem("paste:", with: #selector(pasteFromMenuBar(_:)))
     HarnessAppMenu.arrange()
+    if postedKeys == nil {
+      postedKeys = PostedKeys.watch(self) { [weak self] in self?.keyboardInFlutter == true }
+    }
 
     super.awakeFromNib()
   }
@@ -135,8 +376,10 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   }
 
   @objc private func copyFromMenuBar(_ sender: Any?) {
-    guard NSApp.keyWindow === self, let channel = menuChannel else {
-      MenuBarEdit.send(from: sender)
+    // A page or a native field with the keyboard copies its own selection, not the terminal's that keeps Flutter's
+    // focus.
+    guard let channel = editChannel else {
+      MenuBarEdit.send(to: isKeyWindow ? firstResponder : nil, from: sender)
       return
     }
     channel.invokeMethod("copy", arguments: nil) { answer in
@@ -149,13 +392,22 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   /// Flutter's input view is an NSTextView. Its paste: reads the clipboard
   /// on main, bypassing the pane and the Flutter field's clipboard reader.
   @objc private func pasteFromMenuBar(_ sender: Any?) {
-    guard NSApp.keyWindow === self, let channel = menuChannel,
-          let responder = firstResponder,
-          Bundle(for: type(of: responder)) == Bundle(for: FlutterViewController.self) else {
-      MenuBarEdit.send(from: sender, action: "paste:")
+    guard let channel = editChannel else {
+      MenuBarEdit.send(to: isKeyWindow ? firstResponder : nil, from: sender, action: "paste:")
       return
     }
     channel.invokeMethod("paste", arguments: nil)
+  }
+
+  /// Dart's, for an Edit item: only in the front window with the keyboard in Flutter.
+  private var editChannel: FlutterMethodChannel? {
+    isKeyWindow && keyboardInFlutter ? menuChannel : nil
+  }
+
+  /// Whether what has the keyboard is Flutter's (its view or its text input), not a web page or a native field.
+  var keyboardInFlutter: Bool {
+    guard let responder = firstResponder, !Self.pageHolds(responder) else { return false }
+    return isFlutters(responder)
   }
 
   /// Puts Check for Updates… in the application menu; [HarnessAppMenu.arrange]
@@ -430,6 +682,30 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     stallLogChannel = channel
   }
 
+  private func installPageKeyboardChannel(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: kPageKeyboardChannel, binaryMessenger: messenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      switch call.method {
+      case "focusPage":
+        guard let rect = MainFlutterWindow.pageRect(call.arguments) else {
+          result(FlutterError(code: "INVALID_ARGUMENT", message: "expected {x, y, width, height}", details: nil))
+          return
+        }
+        result(self?.focusPage(rect) ?? false)
+      case "releasePage":
+        guard call.arguments == nil || call.arguments is Bool else {
+          result(FlutterError(code: "INVALID_ARGUMENT", message: "expected true or none", details: nil))
+          return
+        }
+        result(self?.releasePage(asked: call.arguments as? Bool == true) ?? false)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    pageKeyboardReporter = { channel.invokeMethod("pageKeyboard", arguments: $0) }
+    pageKeyboardChannel = channel
+  }
+
   /// Every installed family as `{family, mono}`, hidden system families (a leading `.`) left out.
   ///
   /// CoreText, not `NSFontManager`: this runs off the main thread so a large font catalog never
@@ -528,6 +804,57 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   }
 }
 
+/// Where a key goes while a page holds the keyboard.
+enum PageKeyRoute: Equatable {
+  /// To Flutter, as every key goes while Flutter's own input has the keyboard.
+  case flutter
+  /// Taken by the person's keymap: its command ran, or it was a sequence's stroke.
+  case keymap
+  /// On to the page, which sees it before anything else does.
+  case onward
+  /// To the page, as the Edit menu's item would send it; those items have no key of their own.
+  case page(Selector)
+  /// To the menu bar: its items (Undo, Full Screen, Emoji) act on the page or the window.
+  case menu
+  /// Nowhere: Flutter would hand it to the terminal or box that still has its focus (#6414).
+  case drop
+
+  private static let editKeys: [String: Selector] = [
+    "c": #selector(NSText.copy(_:)), "x": #selector(NSText.cut(_:)),
+    "v": #selector(NSText.paste(_:)), "a": #selector(NSText.selectAll(_:)),
+  ]
+
+  /// A key the page left and the keymap did not take. None goes to Flutter: Flutter would type it into the
+  /// terminal.
+  static func left(_ event: NSEvent) -> PageKeyRoute {
+    let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
+    guard mods.contains(.command) else { return .drop }
+    // The letter the layout gives with Cmd, as the menu reads it: "v" on a Russian layout too.
+    let key = event.characters(byApplyingModifiers: .command)?.lowercased() ?? ""
+    if mods == .command, let edit = editKeys[key] { return .page(edit) }
+    return .menu
+  }
+}
+
+/// Keys a page leaves unhandled reach here: up the responder chain, and as key equivalents
+/// through Flutter's text input, which stays in the window (#6414).
+final class HarnessFlutterViewController: FlutterViewController {
+  override func keyDown(with event: NSEvent) {
+    guard let window = view.window as? MainFlutterWindow else { return super.keyDown(with: event) }
+    switch window.pageKeyRoute(event, ahead: false) {
+    case .flutter:
+      super.keyDown(with: event)
+    case .page(let action):
+      // To the page that holds this window's keys, whichever window is in front.
+      _ = window.firstResponder?.tryToPerform(action, with: self)
+    case .menu:
+      _ = window.menuBar()?.performKeyEquivalent(with: event)
+    case .keymap, .onward, .drop:
+      break
+    }
+  }
+}
+
 /// The app menu, named Tim, in the order people act on it: what they came to do
 /// first, then keeping it current, and About — which holds nothing to act on —
 /// last of those; then the system's own rows.
@@ -580,6 +907,46 @@ enum HarnessAppMenu {
       if menu.numberOfItems > 0 { menu.addItem(.separator()) }
       for item in group { menu.addItem(item) }
     }
+  }
+}
+
+/// A ⌘ key another app posts, made whole for Flutter.
+///
+/// Dictation tools, clipboard managers and text expanders paste by posting ⌘V with the Command flag alone. A typed one
+/// also says which Command key is down, and Flutter reads only that: it took the posted V for a V without Command, and
+/// nothing pasted (flutter/flutter#184571). With the left key named, it is a typed ⌘V to every pane and field.
+enum PostedKeys {
+  /// Each modifier's flag, the bits that name its two keys, and the left one's (NX_DEVICE…KEYMASK in IOKit).
+  private static let modifiers: [(flag: NSEvent.ModifierFlags, keys: UInt, left: UInt)] = [
+    (.command, 0x18, 0x8), (.shift, 0x6, 0x2), (.option, 0x60, 0x20), (.control, 0x2001, 0x1),
+  ]
+
+  /// [event], with a key named for each modifier that names none, so a posted ⇧⌘V is not taken for ⌘V. Only with
+  /// Command: posted text has none, and arrives as it is.
+  static func completed(_ event: NSEvent) -> NSEvent {
+    guard event.type == .keyDown, event.modifierFlags.contains(.command) else { return event }
+    let flags = event.modifierFlags.rawValue
+    let named = modifiers.reduce(flags) { all, modifier in
+      event.modifierFlags.contains(modifier.flag) && flags & modifier.keys == 0 ? all | modifier.left : all
+    }
+    guard named != flags else { return event }
+    return NSEvent.keyEvent(
+      with: .keyDown, location: event.locationInWindow, modifierFlags: .init(rawValue: named),
+      timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil,
+      characters: event.characters ?? "", charactersIgnoringModifiers: event.charactersIgnoringModifiers ?? "",
+      isARepeat: event.isARepeat, keyCode: event.keyCode) ?? event
+  }
+
+  /// Completes the keys that reach Flutter in [window]. A web page and a native field read a posted key right as it
+  /// is, so theirs are left alone.
+  static func watch(_ window: NSWindow, inFlutter: @escaping () -> Bool) -> Any? {
+    NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak window] event in
+      window.map { forWindow($0, event, inFlutter: inFlutter()) } ?? event
+    }
+  }
+
+  static func forWindow(_ window: NSWindow, _ event: NSEvent, inFlutter: Bool) -> NSEvent {
+    inFlutter && (event.window ?? NSApp.keyWindow) === window ? completed(event) : event
   }
 }
 

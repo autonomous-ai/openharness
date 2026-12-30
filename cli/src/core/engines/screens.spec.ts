@@ -57,6 +57,13 @@ describe('core screen evidence', () => {
     expect(plain).toEqual({ question: null, dialog: null })
     expect('queued' in plain).toBe(false)
   })
+  it('gives the question watcher the level the screen says was chosen', async () => {
+    const t = setup()
+    for (const chose of ['high', null]) {
+      t.remote.mockResolvedValueOnce({ ...t.answer, chose })
+      expect(await t.screen.question(t.row, capture)).toEqual({ question: null, dialog: null, chose })
+    }
+  })
   // A command on a screen is one source: the engine's own record of what waits is the other (#6072).
   it('asks which commands wait only for a command not known whole, and has the reader read again with them', async () => {
     const t = setup(), waiting = vi.fn(async (): Promise<string[] | null> => ['git status'])

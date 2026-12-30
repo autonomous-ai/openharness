@@ -211,6 +211,10 @@ class AgentAccountState {
   int get hashCode => _all.hashCode;
 }
 
+/// What an agent's computer says it runs on: the [id] of an account, or null for none of them. [leaves]: on none, it can
+/// be switched to any all the same, its conversation with it; an older Harness, which doesn't say, refuses that (#6416).
+typedef AgentOn = ({String? id, bool leaves});
+
 /// What a person can answer about an agent's account. [go]: switch it. [wait]: at its limit, in Claude Code's own menu as
 /// well. [dismiss]: the line alone goes. [cancel]: not the switch that waits, or the line of one that was not made is read.
 /// [now]: the switch that waits stops the agent's turn and is made at once. [dismissLeft]: the commands a Now left are read.

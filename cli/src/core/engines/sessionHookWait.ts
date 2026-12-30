@@ -156,6 +156,23 @@ export function createSessionHookWait(bounds: Partial<SessionHookWaitBounds> = {
       waitingBytes += hook.bytes
       return true
     },
+    /** Marks [key]'s hook that runs now as busy until the returned release, so its session's later hooks wait behind it
+     *  in order: a hook that runs at once is neither waiting nor draining, so a later hook would run beside it and could
+     *  finish first. Inside a drain or another busy hook, or after close, the release does nothing. */
+    busy(key: string): () => void {
+      const session = sessions.get(key) ?? { admissions: new Map(), waiting: [], draining: false }
+      if (closed || session.draining) return () => {}
+      session.draining = true
+      sessions.set(key, session)
+      let released = false
+      return () => {
+        if (released) return
+        released = true
+        session.draining = false
+        if (session.waiting.length) void drain(key)
+        else prune(key, session)
+      }
+    },
     /** Drops every admission, waiting hook and timer; runs nothing. Afterwards `hold` is false and tickets do nothing. */
     close(): void {
       closed = true

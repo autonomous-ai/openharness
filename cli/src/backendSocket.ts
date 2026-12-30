@@ -1,6 +1,7 @@
 import type { MessageReceipt, StopSource } from './lib/sessionInput.js'
 import { isLocalOnly, withoutUpdate } from './lib/cardUpdate.js'
 import { slimForRelay } from './lib/slimForRelay.js'
+import { keptModel } from './lib/runtimeProfileWire.js'
 import type { PurgeAgentService } from './lib/purgeAgentService.js'
 import { MESSAGES_REQUESTS, SHARE_REQUESTS, type Asker, type LocalWindows, type WindowSurface, type BackendNotice, type GatewayEvents, type GatewayPort, type ModelsPort, type RemoteClient, type RemoteRole, type RemoteTransport, type TabFrame } from './core/api.js'
 import { ServiceUnavailableError } from './core/serviceHost.js'
@@ -367,9 +368,8 @@ export class BackendSocket {
     callback: (payload: Record<string, unknown>, connId: string) => Promise<Record<string, unknown>>
   } | null = null
   tokenUsageProvider: ((session: RegisteredSession) => AgentTokenUsage | null) | null = null
-  runtimeProfileProvider: ((session: RegisteredSession) => string | null) | null = null
-  /** The model's version and level, as its frame carries them beside `selectedModel`. */
-  modelNamesProvider: ((session: RegisteredSession) => { modelId?: string; modelEffort?: string }) | null = null
+  /** The model an agent's frame shows, with its version and level beside it. */
+  runtimeProfileProvider: ((session: RegisteredSession) => { selectedModel: string | null; modelId?: string; modelEffort?: string }) | null = null
   /** The engine's own workspace, when its tools do not run in the pane's folder (OpenClaw's). */
   workspaceProvider: ((session: RegisteredSession) => string | null) | null = null
   /** Backend-resolved machine id, persisted by the SSO login preflight. */
@@ -1537,7 +1537,8 @@ export class BackendSocket {
 
   /** A stopped agent's frame: no pane, no terminal, nothing to fork. */
   async toStoppedProject(s: RegisteredSession): Promise<AgentFrame> {
-    const frame = await agentFrame(s, { selectedModel: s.model, terminalAvailable: false, parts: this.framePartsProvider?.(s),
+    const { selectedModel, ...modelNames } = keptModel(s) ?? { selectedModel: s.model }
+    const frame = await agentFrame(s, { selectedModel, modelNames, terminalAvailable: false, parts: this.framePartsProvider?.(s),
       tokenUsage: this.tokenUsageProvider?.(s) ?? null, gridAnnotation: this.gridAnnotation })
     return {
       ...frame,
@@ -1551,10 +1552,11 @@ export class BackendSocket {
 
   /** Map a registered tmux session onto the web's Project shape (tabs in ProjectTabs). */
   toProject(s: RegisteredSession): Promise<AgentFrame> {
+    const { selectedModel, ...modelNames } = this.runtimeProfileProvider?.(s) ?? { selectedModel: null }
     return agentFrame(s, {
       tokenUsage: this.tokenUsageProvider?.(s) ?? null,
-      selectedModel: this.runtimeProfileProvider?.(s) ?? null,
-      modelNames: this.modelNamesProvider?.(s),
+      selectedModel,
+      modelNames,
       workspace: this.workspaceProvider?.(s) ?? null,
       terminalAvailable: registry.terminalAvailable(s.agentId),
       parts: this.framePartsProvider?.(s),

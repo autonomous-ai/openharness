@@ -85,7 +85,7 @@ jobs:
       - &checkout
         name: Check out
         id: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         continue-on-error: true
       - &checkout-cut
@@ -110,7 +110,7 @@ jobs:
       - &checkout-again
         name: Check out again
         if: steps.checkout.outcome == 'failure'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
       # The shells the tests launch through, and the real backend its specs run against.
       - uses: ./.github/actions/cli-e2e-setup
@@ -133,7 +133,7 @@ jobs:
           --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/result-${{ matrix.shard }}.json"
       - name: Preserve inventory and test results
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cli-e2e-shard-${{ matrix.shard }}
           path: |
@@ -146,7 +146,7 @@ jobs:
       # log and its fake engines' hook log, by file and test.
       - name: Preserve the failing tests' daemon logs
         if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cli-e2e-daemon-logs-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-daemon-logs/
@@ -176,7 +176,7 @@ jobs:
       - *checkout
       - *checkout-cut
       - *checkout-again
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
           cache: npm
@@ -225,7 +225,7 @@ jobs:
           if (files.length === 0 || runs.some((run) => run.numFailedTests > 0) || passedNone.length > 0) process.exit(1)'
       - name: Preserve the test results
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cli-e2e-macos
           path: ${{ runner.temp }}/e2e-macos/
@@ -234,7 +234,7 @@ jobs:
           retention-days: 7
       - name: Preserve the failing tests' daemon logs
         if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cli-e2e-daemon-logs-macos
           path: ${{ runner.temp }}/e2e-daemon-logs/
@@ -254,7 +254,7 @@ jobs:
     steps:
       - name: Check out
         id: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         continue-on-error: true
         with: &summary-tree
@@ -265,10 +265,10 @@ jobs:
       - *checkout-cut
       - name: Check out again
         if: steps.checkout.outcome == 'failure'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         with: *summary-tree
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: cli-e2e-shard-*
           path: ${{ runner.temp }}/cli-e2e-shards
@@ -280,7 +280,7 @@ jobs:
           python3 -I scripts/verify-cli-test-shards.py "$RUNNER_TEMP/cli-e2e-shards" --suite e2e
           --root "$GITHUB_WORKSPACE/cli" --shards 16 --tests-result "$E2E_TEST_RESULT"
           --output "$RUNNER_TEMP/cli-e2e-summary.json" --hints "$GITHUB_WORKSPACE/cli/ci-e2e-durations.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cli-e2e-summary
           path: ${{ runner.temp }}/cli-e2e-summary.json
@@ -332,7 +332,7 @@ jobs:
           if (r.numTotalTests === 0 || r.numPassedTests !== r.numTotalTests) process.exit(1)'
       - name: Preserve the result
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cli-e2e-agent-browser-podman
           path: ${{ runner.temp }}/agent-browser-podman.json
@@ -340,7 +340,7 @@ jobs:
           retention-days: 7
       - name: Preserve the failing cases' daemon logs
         if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cli-e2e-daemon-logs-agent-browser-podman
           path: ${{ runner.temp }}/e2e-daemon-logs/

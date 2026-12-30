@@ -21,7 +21,7 @@ import type { AppSwarms } from '../cable/cableSession.js'
 import type { RecentTurn } from '../cable/cableHost.js'
 import type { UnreadNotification } from '../lib/notificationRead.js'
 import { validUsage } from '../lib/agentUsageWire.js'
-import { AGENT_ACTIONS_OFF, DAEMON_UNKNOWN, emptyPorts, resolveAgent, TERMINALS_OFF, type CoreApi, type CorePorts, type DeviceWindowFrame, type DevicesPort, type ForkResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
+import { AGENT_ACTIONS_OFF, DAEMON_UNKNOWN, emptyPorts, resolveAgent, TERMINALS_OFF, type CoreApi, type CorePorts, type DeviceWindowFrame, type DevicesPort, type ForkResult, type RuntimeChange, type ServiceRequests, type WindowFocus } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { RuntimeModelOption } from '../lib/runtimeProfile.js'
 import { accountLink } from './accountLink.js'
@@ -165,7 +165,10 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
       sync: () => {},
       runtimeModels: async (agentId) => ((await ask('models', { agentId })).models ?? []) as RuntimeModelOption[],
       runtimeProfile: (session) => (session as Viewed).runtimeProfile ?? null,
-      setRuntime: (agentId, model, effort) => tell('setRuntime', { agentId, model, effort }),
+      setRuntime: async (agentId, model, effort) => {
+        const { requestId: _id, ...result } = await ask('setRuntime', { agentId, model, effort })
+        return result as unknown as RuntimeChange
+      },
       fork: async (agentId) => {
         const { requestId: _id, ...result } = await ask('fork', { agentId })
         return result as unknown as ForkResult

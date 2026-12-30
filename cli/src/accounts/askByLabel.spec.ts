@@ -356,7 +356,7 @@ describe('what an agent is told when it stays', () => {
     ['two_panes', 'Still on Personal: this conversation is open in another pane. Go on.'],
     ['busy', 'Still on Personal: the switch to Account 3 did not go through. Go on.'],
     ['asks', 'Still on Personal: a choice was open in this terminal. Go on.'],
-    ['history_apart', 'Still on Personal: Account 3 keeps its history on another disk. Go on.'],
+    ['history_apart', 'Still on Personal: Account 3 keeps its own history. Go on.'],
     ['not_ready', "Still on Personal: the switch to Account 3 couldn't be made just now. Go on."],
     ['paused', 'Still on Personal: Account 3 is paused. Go on.'],
     // Told only of one back where it was (switcher.ts): Codex refused another account's conversation (#5900).
@@ -365,6 +365,12 @@ describe('what an agent is told when it stays', () => {
     ['draft', null], ['unsure', null], ['stopped', null], ['home_unknown', null],
   ])('for %s: %s', (why, line) => {
     expect(stillOn(A, C, why)).toBe(line)
+  })
+
+  // Its folder is on no list (#6416).
+  it('names nothing for one that is on none of the accounts', () => {
+    expect(stillOn(undefined, C, 'signed_out')).toBe('Not switched: Account 3 is signed out. Go on.')
+    expect(stillOn(undefined, C, 'draft')).toBeNull()
   })
 
   it('names no email, nor an account that is gone', () => {

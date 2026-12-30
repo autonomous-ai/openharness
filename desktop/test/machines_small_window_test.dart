@@ -35,8 +35,8 @@ void main() {
       'removed',
       LinkAsk.removed,
       false,
-      'M2 was removed from your account. Remove it here, then sign in to Harness on it again.',
-      'M2 was removed from your account. Remove it here, then sign in to Harness on it again.',
+      'M2 was removed from your account. Sign in to Harness on it again, or remove it here.',
+      'M2 was removed from your account. Sign in to Harness on it again, or remove it here.',
       'Remove',
     ),
     (

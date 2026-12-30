@@ -2,6 +2,7 @@
 import type { PaneView, PersonDialog, QuestionRow, QueuedReading, ScreenReading } from '../facets/screen.js'
 import type { QueuedKey } from '../facets/questionControl.js'
 import { record } from './protocol.js'
+import { RUNTIME_EFFORTS } from '../kit/runtime.js'
 import { QUEUED_KEYS } from './questionControlProtocol.js'
 import { BEFORE_CONVERSATION, REFUSES_CONVERSATION } from '../kit/screen.js'
 
@@ -113,7 +114,7 @@ function queuedReading(value: unknown): value is QueuedReading | undefined {
 
 /** Malformed or oversized evidence cannot make a screen writable. */
 export function screenReading(value: unknown): value is ScreenReading {
-  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'limitWait', 'activity', 'busy', 'stoppedGoal', 'dialog', 'beforeConversation', 'refusesConversation', 'queued', 'waiting', 'background', 'commandRunning', 'turn']) && record(value.pane)
+  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'limitWait', 'activity', 'busy', 'stoppedGoal', 'dialog', 'beforeConversation', 'refusesConversation', 'queued', 'waiting', 'background', 'commandRunning', 'turn', 'chose']) && record(value.pane)
     && fields(value.pane, ['idle', 'plan', 'dialog', 'draft'])
     && ['idle', 'plan', 'dialog', 'draft'].every(key => typeof (value.pane as Record<string, unknown>)[key] === 'boolean')
     && typeof value.busy === 'boolean' && typeof value.stoppedGoal === 'boolean'
@@ -135,6 +136,7 @@ export function screenReading(value: unknown): value is ScreenReading {
     && (value.refusesConversation === undefined
       || (value.refusesConversation === true && REFUSES_CONVERSATION.has(value.dialog as PersonDialog)))
     && queuedReading(value.queued)
+    && (value.chose === undefined || value.chose === null || RUNTIME_EFFORTS.has(value.chose as string))
     && (value.waiting === undefined || value.waiting === true)
     && (value.background === undefined || (Number.isInteger(value.background) && (value.background as number) > 0 && (value.background as number) < 1000))
     && (value.commandRunning === undefined || value.commandRunning === true)

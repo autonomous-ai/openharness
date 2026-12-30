@@ -342,6 +342,7 @@ class DeviceLogRow {
     this.waits = false,
     this.otherKey = false,
     this.heldBy,
+    this.heldByKnown = false,
     this.unconfirmed = false,
     this.confirmed,
   });
@@ -365,6 +366,9 @@ class DeviceLogRow {
   /// The name of the device not known here that took its last key out, while it [waits]; null when it
   /// has none or it cannot be told.
   final String? heldBy;
+
+  /// While it [waits]: who took its last key out is known here by now, the person having looked at it since.
+  final bool heldByKnown;
 
   /// Its removal was asked for here and nobody answered: it may be made yet ([ViewerDeviceLog.remove]).
   final bool unconfirmed;
@@ -2781,23 +2785,45 @@ class ViewerDeviceLog {
   /// deviceLogSyncer.ts `takers` tells it: the one of the two its removal names that is new here, or left
   /// before anyone looked. One known here then is never named, gone since or not, nor is a name such a
   /// one has too.
-  Future<Map<String, String>> _heldBy(_File file, String selfPub) async {
+  ///
+  /// `known`: that removal, and any since of a key named for the computer, names only devices on the list that are
+  /// known here ([_knownHere]), or the key itself as who told. In what the first read brought in, only what was
+  /// trusted before is known, until the person has seen that list.
+  Future<Map<String, ({String? name, bool known})>> _heldBy(
+    _File file,
+    String selfPub,
+  ) async {
     final state = file.state;
     if (state == null || file.waiting.isEmpty) return const {};
     final machines = await keys.machineKeys();
     final fresh = {...file.pending, for (final d in file.departed) d.pub};
-    final known = {
+    final knownNames = {
       for (final m in state.active.values)
         if (!fresh.contains(m.pub)) seenName(m.label).toLowerCase(),
     };
     final removals = devLogHistory(
       file.recent,
       selfPub: selfPub,
+      joinedSeq: file.joinedSeq,
       pending: file.pending,
       active: state.active,
       loose: file.looseRemoved,
     ).where((r) => r.op == 'removed').toList();
-    final names = <String, String>{};
+    final marks = _marksOf(file), removedHere = await _removedHere(machines);
+    bool byKnown(DevLogHistoryRow r) {
+      final known = _knownHere(
+        selfPub: selfPub,
+        marks: marks,
+        removedHere: removedHere,
+        first: !file.baselineSeen && !r.afterJoin,
+      );
+      return [
+        r.by?.pub,
+        if (r.toldBy case final told? when told.pub != r.pub) told.pub,
+      ].every((pub) => state.active.containsKey(pub) && known(pub!));
+    }
+
+    final takers = <String, ({String? name, bool known})>{};
     for (final pub in file.waiting) {
       final machineId = state.active[pub]!.machineId;
       final last = machines.former[machineId]?.pub;
@@ -2807,10 +2833,19 @@ class ViewerDeviceLog {
         if (gone?.toldBy case final by?) (pub: by.pub, label: by.label),
       ].where((by) => fresh.contains(by.pub)).firstOrNull;
       final name = seenName(by?.label ?? '');
-      if (name.isNotEmpty && !known.contains(name.toLowerCase()))
-        names[machineId] = name;
+      takers[machineId] = (
+        name: name.isNotEmpty && !knownNames.contains(name.toLowerCase())
+            ? name
+            : null,
+        known:
+            gone != null &&
+            byKnown(gone) &&
+            removals
+                .where((r) => r.machineId == machineId && r.seq > gone.seq)
+                .every(byKnown),
+      );
     }
-    return names;
+    return takers;
   }
 
   /// The account's devices as this app's log has them.
@@ -2835,7 +2870,12 @@ class ViewerDeviceLog {
             waits:
                 file.waiting.contains(m.pub) && !file.suspended.contains(m.pub),
             otherKey: file.otherKey.contains(m.pub),
-            heldBy: file.waiting.contains(m.pub) ? heldBy[m.machineId] : null,
+            heldBy: file.waiting.contains(m.pub)
+                ? heldBy[m.machineId]?.name
+                : null,
+            heldByKnown:
+                file.waiting.contains(m.pub) &&
+                (heldBy[m.machineId]?.known ?? false),
             unconfirmed: _unconfirmed(m.pub, file.state),
             confirmed: file.confirmed[m.pub],
           ),

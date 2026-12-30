@@ -30,6 +30,13 @@ pub mod harness_home;
 pub mod install;
 pub mod instance;
 pub mod keepalive;
+pub mod lock;
+#[cfg(target_os = "linux")]
+pub mod lock_linux;
+#[cfg(target_os = "macos")]
+pub mod lock_macos;
+#[cfg(any(windows, test))]
+pub mod lock_windows;
 pub mod log;
 pub mod loginitem;
 #[cfg(any(target_os = "linux", all(test, unix)))]

@@ -18,6 +18,7 @@ import 'package:harness_mobile/phone/media_preview_page.dart';
 import 'package:harness_mobile/phone/terminal_file_send.dart';
 import 'package:harness_mobile/phone/welcome/onboarding_copy.dart';
 import 'package:harness_mobile/shared/theme/app_space.dart';
+import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
@@ -36,6 +37,24 @@ import 'chat_fixture.dart'
 
 const _words = 'Fix the button';
 const _refused = 'Claude Code is asking for permission. Answer it first.';
+const _answerFirst = "Answer the agent's question first.";
+
+/// [phone]'s agent `a` asks; the returned call answers it.
+VoidCallback _asks(AttachPhone phone) {
+  final blocked = phone.app.stateOf('m')!.blockedAgents;
+  blocked['a'] = PendingQuestion(
+    machineId: 'm',
+    agentId: 'a',
+    requestId: 'q',
+    answerKey: 'q',
+    prompt: 'Proceed?',
+    options: const [],
+    multi: false,
+    since: DateTime.now(),
+  );
+  return () => blocked.remove('a');
+}
+
 const _fileNotSent = 'a.md. Not sent, try again';
 
 typedef _Step = Future<void> Function(AttachPhone phone);
@@ -1079,10 +1098,6 @@ void main() {
             phone.hears('turn_started', {'userMessage': '[Image #1] look'}),
       ),
       (
-        'the agent has a new engine',
-        (phone) async => phone.app.sentMessages.engineGone('m', 'a'),
-      ),
-      (
         'Enter was pressed in the terminal',
         (phone) async => phone.session().terminal.keyInput(TerminalKey.enter),
       ),
@@ -1116,6 +1131,354 @@ void main() {
         await phone.close();
       });
     }
+
+    testWidgets('a restart told twice, by its row that says starting and then '
+        'by its answer, never keeps one pasted into the new engine between: '
+        'it may be there, and the person decides', (tester) async {
+      final phone = await open(tester);
+      await phone.putThere('a.png');
+      await tester.pump(const Duration(seconds: 1));
+      final asked = phone.app.syncClock();
+      phone.app.sentMessages.engineGone('m', 'a');
+      await tester.pump();
+      await phone.pickPicture('b.png');
+      await tester.pump(const Duration(seconds: 1));
+      await phone.begins(2);
+      await phone.accepts();
+      await phone.pastes();
+      await tester.pump(const Duration(seconds: 1));
+      phone.app.sentMessages.engineGone('m', 'a', asked: asked);
+      await tester.pump();
+      expect(phone.shown, [there, unknown]);
+      await phone.close();
+    });
+
+    // A restart or a switch asked on this phone, a stopped agent, a row that says starting, or another conversation:
+    // what the old prompt had is in no prompt now (#6162).
+    for (final (what, act) in <(String, _Step)>[
+      (
+        'the agent has a new engine',
+        (phone) async => phone.app.sentMessages.engineGone('m', 'a'),
+      ),
+      (
+        'the agent is in another conversation',
+        (phone) async =>
+            phone.app.sentMessages.inSession('m', 'a', 'session-a2'),
+      ),
+    ]) {
+      for (final isPicture in [true, false]) {
+        final one = isPicture ? 'picture' : 'file';
+        Future<AttachPhone> put(WidgetTester tester) async {
+          final phone = await open(tester);
+          if (isPicture) {
+            await phone.putThere();
+          } else {
+            await phone.pickFile('a.md');
+            await tester.pump(const Duration(seconds: 1));
+            await phone.begins(1);
+            await phone.accepts();
+            await phone.pastes();
+          }
+          await tester.pump(const Duration(seconds: 1));
+          await phone.type(_words);
+          await act(phone);
+          await tester.pump();
+          return phone;
+        }
+
+        testWidgets('$what: the $one stays in the box, and goes in again '
+            'before the words at Send, which shows the wait', (tester) async {
+          final phone = await put(tester);
+          final was = phone.shown;
+          expect(was, hasLength(1));
+          expect(phone.uploads, hasLength(1));
+          await phone.tapSend();
+          await phone.begins(2);
+          expect(phone.messages, isEmpty, reason: 'never without the $one');
+          expect(phone.sendTurns, findsOneWidget);
+          expect(phone.boxText, _words);
+          await phone.accepts();
+          await phone.pastes();
+          await tester.pump(const Duration(seconds: 2));
+          await tester.pump();
+          expect(phone.sentTexts, [_words]);
+          expect(phone.shown, isEmpty);
+          await phone.close();
+        });
+
+        testWidgets('$what: the $one that does not go in again sends nothing, '
+            'and all stays in the box', (tester) async {
+          final phone = await put(tester);
+          await phone.tapSend();
+          await phone.begins(2);
+          await phone.refuses();
+          await tester.pump(const Duration(seconds: 2));
+          await tester.pump();
+          expect(phone.messages, isEmpty);
+          expect(phone.sendTurns, findsNothing);
+          expect(phone.boxText, _words);
+          expect(phone.shown, [isPicture ? notSent : _fileNotSent]);
+          await phone.close();
+        });
+      }
+
+      testWidgets('$what while Send waits for another: the press is taken '
+          'back, and the next Send takes both', (tester) async {
+        final phone = await open(tester);
+        await phone.putThere('a.png');
+        await tester.pump(const Duration(seconds: 1));
+        await phone.pickPicture('b.png');
+        await tester.pump(const Duration(seconds: 1));
+        await phone.begins(2);
+        await phone.type(_words);
+        await phone.tapSend();
+        await act(phone);
+        await tester.pump();
+        expect(phone.sendTurns, findsNothing);
+        await phone.accepts();
+        await phone.pastes();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(phone.messages, isEmpty, reason: 'never without a.png');
+        expect(phone.boxText, _words);
+        expect(phone.shown, [there, there]);
+        await phone.tapSend();
+        await phone.begins(3);
+        await phone.accepts();
+        await phone.pastes();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(phone.sentTexts, [_words]);
+        await phone.close();
+      });
+
+      testWidgets('$what: one kept is drawn as one there, and its cross takes '
+          'it off, as it is in no prompt', (tester) async {
+        final phone = await open(tester);
+        await phone.putThere();
+        await tester.pump(const Duration(seconds: 1));
+        await act(phone);
+        await tester.pump();
+        final faces = find.descendant(
+          of: phone.item(there),
+          matching: find.byType(Opacity),
+        );
+        expect(tester.widget<Opacity>(faces.first).opacity, 1);
+        await tester.tap(phone.remove);
+        await tester.pump();
+        expect(phone.shown, isEmpty);
+        await phone.type(_words);
+        await phone.tapSend();
+        await tester.pump(const Duration(seconds: 1));
+        expect(phone.sentTexts, [_words]);
+        expect(phone.uploads, hasLength(1));
+        await phone.close();
+      });
+
+      testWidgets('$what: the cross of one kept is on its corner', (
+        tester,
+      ) async {
+        final phone = await open(tester);
+        await phone.putThere();
+        await tester.pump(const Duration(seconds: 1));
+        await act(phone);
+        await tester.pump();
+        _expectOnCorner(tester, phone.item(there));
+        await phone.close();
+      });
+
+      testWidgets('$what: a tap on one kept opens it, and leaves it in the '
+          'box', (tester) async {
+        final phone = await open(tester);
+        await phone.putThere();
+        await tester.pump(const Duration(seconds: 1));
+        await act(phone);
+        await tester.pump();
+        await tester.tap(phone.item(there));
+        await frames(tester);
+        expect(phone.shown, [there]);
+        expect(find.byType(MediaPreviewPage), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('tty-back')));
+        await frames(tester);
+        await frames(tester);
+        await phone.close();
+      });
+
+      testWidgets('$what, and the agent asks: nothing goes into its question, '
+          'and all stays in the box until it is answered', (tester) async {
+        final phone = await open(tester);
+        await phone.putThere();
+        await tester.pump(const Duration(seconds: 1));
+        await phone.type(_words);
+        await act(phone);
+        final answered = _asks(phone);
+        await phone.tapSend();
+        await phone.beginsNoMoreThan(1);
+        expect(phone.messages, isEmpty);
+        expect(phone.boxText, _words);
+        expect(phone.shown, [there]);
+        expect(find.text(_answerFirst), findsOneWidget);
+
+        answered();
+        // The person swipes the words away from over the Send.
+        ScaffoldMessenger.of(tester.element(find.byType(ChatComposer)))
+            .hideCurrentSnackBar();
+        await frames(tester);
+        await phone.tapSend();
+        await phone.begins(2);
+        await phone.accepts();
+        await phone.pastes();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(phone.sentTexts, [_words]);
+        await phone.close();
+      });
+
+      testWidgets('$what: one nobody can say of is never put in twice: it '
+          'stays failed for the person to decide', (tester) async {
+        final phone = await open(tester);
+        await phone.putUnknown();
+        await tester.pump(const Duration(seconds: 1));
+        await phone.type(_words);
+        await act(phone);
+        await tester.pump();
+        expect(phone.shown, [unknown]);
+        await phone.tapSend();
+        await phone.beginsNoMoreThan(1);
+        await phone.close();
+      });
+
+      testWidgets('$what: one its message took before is never put in '
+          'twice', (tester) async {
+        final phone = await open(tester);
+        await phone.putThere();
+        await tester.pump(const Duration(seconds: 1));
+        await phone.type(_words);
+        await phone.tapSend();
+        await tester.pump(const Duration(seconds: 1));
+        expect(phone.sentTexts, [_words]);
+        await act(phone);
+        await tester.pump();
+        expect(phone.shown, isEmpty);
+        await phone.type('And the footer');
+        await phone.tapSend();
+        await phone.beginsNoMoreThan(1);
+        expect(phone.sentTexts, [_words, 'And the footer']);
+        await phone.close();
+      });
+
+      testWidgets(
+        '$what: one somebody else\'s line may have taken from the old '
+        'prompt is never put in twice',
+        (tester) async {
+          final phone = await open(tester);
+          await phone.putThere();
+          await tester.pump(const Duration(seconds: 1));
+          await phone.type(_words);
+          await act(phone);
+          await phone.hears('turn_started', {'userMessage': '[Image #1] look'});
+          await tester.pump();
+          expect(phone.shown, [unknown]);
+          await phone.tapSend();
+          await phone.beginsNoMoreThan(1);
+          await phone.close();
+        },
+      );
+    }
+
+    // A picture never goes in while the agent is asking (#6162): it is kept, and goes at the next Send.
+    for (final isPicture in [true, false]) {
+      final one = isPicture ? 'picture' : 'file';
+      testWidgets('a $one picked while the agent asks is kept in the box, and '
+          'goes in at the next Send once it is answered', (tester) async {
+        final phone = await open(tester);
+        final answered = _asks(phone);
+        await (isPicture ? phone.pickPicture() : phone.pickFile('a.md'));
+        await phone.beginsNoMoreThan(0);
+        expect(phone.shown, hasLength(1));
+        expect(phone.remove, findsOneWidget);
+        await phone.type(_words);
+        await phone.tapSend();
+        await phone.beginsNoMoreThan(0);
+        expect(phone.messages, isEmpty);
+        answered();
+        ScaffoldMessenger.of(tester.element(find.byType(ChatComposer)))
+            .hideCurrentSnackBar();
+        await frames(tester);
+        await phone.tapSend();
+        await phone.begins(1);
+        await phone.accepts();
+        await phone.pastes();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(phone.sentTexts, [_words]);
+        await phone.close();
+      });
+    }
+
+    testWidgets('a Send refused while the agent asks closes the keyboard, so '
+        'its question shows on the smallest phone; words and picture stay, and '
+        'a Send that goes keeps it open', (tester) async {
+      final phone = await open(tester, size: smallestPhone);
+      await phone.putThere();
+      await tester.pump(const Duration(seconds: 1));
+      await phone.type(_words);
+      phone.app.sentMessages.engineGone('m', 'a');
+      await tester.pump();
+      final answered = _asks(phone);
+      final box = find.descendant(
+        of: find.byType(ChatComposer),
+        matching: find.byType(EditableText),
+      );
+      bool typing() => tester.widget<EditableText>(box).focusNode.hasFocus;
+      expect(typing(), isTrue);
+      await phone.tapSend();
+      await frames(tester);
+      expect(typing(), isFalse);
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(phone.boxText, _words);
+      expect(phone.shown, [there]);
+
+      answered();
+      ScaffoldMessenger.of(tester.element(find.byType(ChatComposer)))
+          .hideCurrentSnackBar();
+      await frames(tester);
+      await tester.tap(box);
+      await frames(tester);
+      expect(typing(), isTrue);
+      await phone.tapSend();
+      await phone.begins(2);
+      expect(typing(), isTrue);
+      await phone.accepts();
+      await phone.pastes();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(phone.sentTexts, [_words]);
+      expect(typing(), isTrue);
+      await phone.close();
+    });
+
+    testWidgets('a second try while the agent asks keeps it in the box, and it '
+        'goes in at the next Send', (tester) async {
+      final phone = await open(tester);
+      await phone.putNotSent();
+      await tester.pump(const Duration(seconds: 1));
+      final answered = _asks(phone);
+      await tester.tap(phone.tryAgain);
+      await tester.pump();
+      await phone.beginsNoMoreThan(1);
+      expect(phone.shown, [there]);
+      answered();
+      await phone.type(_words);
+      await phone.tapSend();
+      await phone.begins(2);
+      await phone.accepts();
+      await phone.pastes();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(phone.sentTexts, [_words]);
+      await phone.close();
+    });
 
     testWidgets('the cross of one that failed before does not take it back: '
         'that one was not going with the words', (tester) async {
@@ -1550,9 +1913,8 @@ void main() {
       await phone.close();
     });
 
-    testWidgets('a new conversation has nothing of what was pasted before', (
-      tester,
-    ) async {
+    testWidgets('a new conversation has nothing of what was pasted before, '
+        'which the box keeps to go in again at Send', (tester) async {
       final phone = await open(tester);
       await phone.putThere('one.png');
       await phone.hears('agent_synced', {
@@ -1566,7 +1928,8 @@ void main() {
       await phone.hears('agent_synced', {
         'agent': agentJson('a', sessionId: 'session-new'),
       });
-      expect(phone.shown, [notSent]);
+      expect(phone.shown, [there, notSent]);
+      expect(phone.app.sentMessages.attachments('m', 'a').inPrompt, isEmpty);
       await phone.close();
     });
 
@@ -1859,6 +2222,23 @@ void main() {
       await phone.tapSend();
       expect(phone.sentTexts, ['Read it']);
       expect(phone.shown, isEmpty);
+      await phone.close();
+    });
+
+    testWidgets('stands apart in the prompt from what comes after it: another '
+        'file, and the words', (tester) async {
+      final phone = await open(tester);
+      for (final (i, name) in ['notes.txt', 'more.txt'].indexed) {
+        await phone.pickFile(name);
+        await phone.begins(i + 1);
+        await phone.accepts();
+        await phone.pastes();
+        await tester.pump(const Duration(seconds: 1));
+      }
+      await phone.type('look');
+      await phone.tapSend();
+      expect(phone.sentTexts, ['look']);
+      expect(phone.prompt, '/drops/notes.txt /drops/more.txt look');
       await phone.close();
     });
 

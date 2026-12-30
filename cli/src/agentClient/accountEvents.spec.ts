@@ -1159,7 +1159,7 @@ describe('how an event is said', () => {
     ['while it worked', not({ why: 'busy' }), 'not switched: it was busy, still on Personal'],
     ['on a full disk', not({ why: 'disk' }), 'not switched: not enough disk space, still on Personal'],
     ['with another copy there', not({ why: 'other_copy' }), 'not switched: Work already has another copy of this conversation, still on Personal'],
-    ['with its history on another disk', not({ why: 'history_apart' }), 'not switched: Work keeps its history on another disk, still on Personal'],
+    ['with its own history there', not({ why: 'history_apart' }), 'not switched: Work keeps its own history, still on Personal'],
     ['as it asks the person', not({ why: 'asks' }), 'not switched: it waits on a choice in its terminal, still on Personal'],
     ['when something could not be read just now', not({ why: 'not_ready' }), "not switched: it couldn't be switched just now, still on Personal"],
     ['on an account no one lists', not({ why: 'home_unknown' }), "not switched: Harness can't tell which account it is on, still on Personal"],

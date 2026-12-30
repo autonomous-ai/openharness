@@ -59,6 +59,10 @@ mkdir -p -m 700 "$XDG_RUNTIME_DIR"
 ( openbox --startup "touch /tmp/openbox-ready" >> /tmp/openbox.log 2>&1 & )
 for _ in $(seq 1 50); do [ -e /tmp/openbox-ready ] && break; sleep 0.1; done
 
+# The letters the daemon sends as keys go on keycodes of their own before Chrome reads the keymap; after openbox, as an
+# X server may reset its keymap once its last client goes. Bounded, and the browser starts whatever it does.
+timeout 10 node --input-type=module -e "import { loadLetters } from '/opt/harness-browser/keymap.mjs'; loadLetters()" >> /tmp/keymap.log 2>&1
+
 # Never headless and never the automation switch: navigator.webdriver stays false. The browser's own sandbox cannot run in an
 # unprivileged container; WebGL through SwiftShader, since a browser without WebGL looks automated. Every request goes
 # through the relay: `<-loopback>` takes away Chrome's own direct path to loopback, and WebRTC sends no UDP around it.

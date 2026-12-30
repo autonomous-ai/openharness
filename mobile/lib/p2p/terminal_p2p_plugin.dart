@@ -9,6 +9,7 @@ import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/ws/terminal_transport_plugin.dart';
 
 import 'link_probe.dart';
+import 'sent_frames.dart';
 import 'terminal_p2p_link.dart';
 import 'terminal_p2p_policy.dart';
 
@@ -169,11 +170,14 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
   DateTime? _relayHeardAt;
 
   late final _probe = LinkProbe(
-    send: () => _link?.send(terminalP2pProbe),
+    send: _askWhatArrived,
     onUnanswered: () => unawaited(_askPolicy(always: true)),
     onQuiet: _quietLink,
     now: _now,
   );
+
+  /// What the live link may not have brought over yet, for its move ([_promoteShadow]).
+  late final _sent = SentFrames(now: _now);
 
   bool _disposed = false;
 
@@ -343,6 +347,7 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
     _policyAsk?.complete();
     _policyAsk = null;
     _probe.stop();
+    _sent.clear();
     _sweep.cancel();
     final shadow = _upgradeShadow;
     final orphan = _upgradeOrphan;
@@ -657,8 +662,29 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
   }
 
   void _received(TerminalP2pLink link, Object data) {
-    if (link == _link) _probe.heard();
+    if (link == _link) {
+      _probe.heard();
+      if (data == terminalP2pProbe) _sent.answered();
+    }
     if (data != terminalP2pProbe) _handleP2pData(data);
+  }
+
+  /// A probe on the live link: its echo says that all sent before it arrived.
+  void _askWhatArrived() {
+    final link = _link;
+    if (link != null && link.answersProbe && link.send(terminalP2pProbe)) {
+      _sent.probed();
+    }
+  }
+
+  /// [sealed] went out on the live link for [streamId]. Kept only where a probe can say that it arrived: for an
+  /// older machine everything of the last seconds would go again, in the way of the next key.
+  void _noteSent(String streamId, Object sealed) {
+    if (!(_link?.answersProbe ?? false)) return;
+    // It left the channel while this waited for room: see [SentFrames.forget].
+    if (streamId.isNotEmpty && !_p2pStreams.contains(streamId)) return;
+    _sent.add(streamId, sealed);
+    if (_sent.probeDue) _askWhatArrived();
   }
 
   void _sendSignal(String type, Map<String, dynamic> payload) {
@@ -951,6 +977,7 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
         streamId.isNotEmpty &&
         !_migrating.containsKey(streamId) &&
         _p2pStreams.remove(streamId)) {
+      _sent.forget(streamId);
       _forgetFloor(streamId);
       _watchLink();
       await _dispatchLinkMode(streamId, 'relay');
@@ -1022,6 +1049,7 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
           _p2pStreams.add(streamId);
           _watchLink();
         }
+        _noteSent(streamId, sealedJson);
         _probe.asked();
       } else if (streamId.isNotEmpty) {
         _migrating.remove(streamId);
@@ -1033,6 +1061,7 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
         (_p2pStreams.contains(streamId) ||
             (type == 'terminal_open' && openViaPlugin));
     if (useP2p && _link?.send(sealedJson) == true) {
+      _noteSent(streamId, sealedJson);
       // The terminal's own heartbeat has no answer to wait for.
       if (type != 'terminal_alive' && type != 'terminal_ack') _probe.asked();
       if (closing != null) {
@@ -1069,13 +1098,19 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
       }
       return false;
     }
-    final link = _link;
+    var link = _link;
     if (link == null) return false;
     // A burst of large frames (a chunked upload) can push the send buffer over the
     // ceiling well before the network drained it — one bounded chance to clear
     // before this reads a busy channel as a dead one.
     final startedAt = _now();
-    final sent = await link.sendWithBackpressureRetry(sealedFrame);
+    var sent = await link.sendWithBackpressureRetry(sealedFrame);
+    // The link was moved while this waited for room: what the old one took may never arrive, and what it
+    // refused says nothing of the new one.
+    while (!_disposed && _link != null && _link != link) {
+      link = _link!;
+      sent = await link.sendWithBackpressureRetry(sealedFrame);
+    }
     final waited = _now().difference(startedAt);
     if (waited.inMilliseconds >= 50) {
       _log(
@@ -1083,6 +1118,7 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
       );
     }
     if (sent) {
+      _noteSent(header.streamId, sealedFrame);
       _probe.asked();
       return true;
     }
@@ -1117,6 +1153,7 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
     _upgradeWaitResolve = null;
     final link = _link;
     _link = null;
+    _sent.clear();
     _linkTurn = null;
     final streamIds = List.of(_p2pStreams);
     _p2pStreams.clear();
@@ -1366,6 +1403,7 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
       },
     );
     _upgradeShadow = shadow;
+    if (_sent.unasked) _askWhatArrived();
     shadow.start();
     unawaited(_runUpgradeAttempt(shadow, policy.turn, why));
   }
@@ -1427,6 +1465,7 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
       return;
     }
     final streamIds = List.of(_p2pStreams);
+    if (_sent.unasked) _askWhatArrived();
     if (streamIds.isNotEmpty) {
       // Phase 1 — drain barrier over the OLD (still-primary, still live) connection.
       final drained = await _waitForUpgradeMilestone(() {
@@ -1459,9 +1498,22 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
     }
     // Phase 2 — the cutover. [_p2pStreams] is untouched: every stream in it was p2p
     // and stays p2p; only the link behind them changes.
+    final (:again, :leftOut) = _sent.take();
     _link = shadow;
     _linkTurn = turn;
     _upgradeShadow = null;
+    // First what the old link may not have brought over, sealed as it was: the machine drops by its number what
+    // did arrive.
+    var sentAgain = 0;
+    for (final (:streamId, :data) in again) {
+      if (!shadow.send(data)) break;
+      sentAgain++;
+      _noteSent(streamId, data);
+    }
+    final lost = leftOut + again.length - sentAgain;
+    if (again.isNotEmpty || lost > 0) {
+      _log('moved · sent again $sentAgain, left out $lost');
+    }
     _probe.stop();
     _watchLink();
     final acked = await _waitForUpgradeMilestone(() {

@@ -21,6 +21,7 @@ for (const route of ['/os', '/os/', '/os/index.html']) {
   assert.match(scripts[0][1], /\bdefer\b/);
   assert.equal(scripts[0][2].trim(), '', 'No inline app runtime');
   assert.match(html, /class="install" href="https:\/\/harness\.autonomous\.ai\/os\/latest"/);
+  assert.match(html, /class="source" href="https:\/\/github\.com\/autonomous-ai\/openharness\/tree\/archive\/harness-os\/os"/);
   assert.match(html, /<base href="\/os\/">/);
 }
 

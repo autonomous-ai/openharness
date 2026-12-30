@@ -1092,6 +1092,37 @@ void main() {
       expect(machine.waitingRow, isNull);
     });
 
+    test('held back by a new device: It\'s mine on that one says so and opens nothing, its scanned code does', () async {
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      final app = await withMachine()
+        ..trustSettleRound = const Duration(milliseconds: 20);
+      await backend.add(box3, 'viewer', '', 'Phone');
+      await backend.removeBy(b64e(box2.pub), box3);
+      final again = await E2eeIdentity.fromSeed(List.filled(32, 4));
+      await backend.add(again, 'machine', _mid2, 'box2');
+      await app.deviceLog!.refresh();
+      app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+      final machine = app.stateOf(_mid2)!;
+      await until(() => machine.waitingRow != null);
+      expect(machine.waitingRow!.heldByKnown, isFalse);
+
+      app.dismissNewDevice(b64e(box3.pub));
+      await until(() => machine.waitingRow?.heldByKnown ?? false);
+      expect(machine.waitingRow!.heldByKnown, isTrue);
+      expect(machine.linkAsk, LinkAsk.setUpAgain);
+      expect(machine.needsLink, isTrue);
+
+      // What a scan leaves on the phone: the key the computer proved.
+      await keysOf(app).pin(_mid2, again.pub, label: 'box2');
+      expect(await app.connectWithCode(_mid2, 'K7QM4XPT'), isNull);
+      expect(machine.needsLink, isFalse);
+      await app.deviceLog!.refresh();
+      final row = (await app.deviceListing()).members.firstWhere(
+        (r) => r.member.pub == b64e(again.pub),
+      );
+      expect(row.waits, isFalse);
+    });
+
     test(
       'linked with another key than the list\'s, and refused: held back',
       () async {
@@ -1850,7 +1881,7 @@ void main() {
     });
 
     group('a removal nobody answered for:', () {
-      const asked = 'Asked to remove box2. Not confirmed yet.';
+      const asked = 'Asked to remove this key. Not confirmed yet.';
       const waits = 'Removal not confirmed yet';
 
       /// box2's page in Your devices, its Remove pressed, and nobody answering for it.
@@ -1896,11 +1927,13 @@ void main() {
             Tty.of(tester.element(line)).yellow,
           );
           expect(find.textContaining('Try again'), findsNothing);
-          expect(find.text('Remove this device'), findsOneWidget);
+          expect(find.text('Remove this key'), findsOneWidget);
 
           Navigator.of(tester.element(line)).pop();
           await turn(tester);
           expect(rowWaits(), findsOneWidget);
+          // Its row and page in Computers say so too.
+          expect(app.machineRemovalAsked(_mid2), isTrue);
           // Opened again, it still says so.
           await tap(tester, rowOf(box2));
           expect(line, findsOneWidget);
@@ -1934,7 +1967,10 @@ void main() {
         (tester) async {
           final (app, lines, _) = await withAgents(tester, chat: false);
           backend.silent = (taken: false);
-          expect(await during(tester, () => app.deleteMachine(_mid2)), asked);
+          expect(
+            await during(tester, () => app.deleteMachine(_mid2)),
+            'Asked to remove box2. Not confirmed yet.',
+          );
           await turn(tester);
           expect(lines[_mid2]!.ended, 1);
           expect(find.text(removed), findsNothing);

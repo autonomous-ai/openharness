@@ -88,10 +88,11 @@ function writeMacClipboard(pngPath: string): Promise<OsClipboardImageResult> {
   })
 }
 
-/** Running inside Windows Subsystem for Linux: WSL sets `WSL_DISTRO_NAME` for every process it
- *  starts, and its kernels name themselves `…-microsoft-standard-WSL2` for one that was not. */
+/** Running inside Windows Subsystem for Linux: WSL sets `WSL_DISTRO_NAME` and `WSL_INTEROP` for the processes it
+ *  starts; either may be missing where a process was started some other way, and WSL's own kernels name themselves
+ *  `…-microsoft-standard-WSL2`. */
 export function isWsl(env: NodeJS.ProcessEnv = process.env, kernel: string = release()): boolean {
-  return !!env.WSL_DISTRO_NAME || /microsoft/i.test(kernel)
+  return !!env.WSL_DISTRO_NAME || !!env.WSL_INTEROP || /microsoft/i.test(kernel)
 }
 
 /** Linux: which clipboard tool applies depends on the ACTIVE session, not the distro, so this is

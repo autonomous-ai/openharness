@@ -6,7 +6,7 @@
  * artifact it names, a Mac's build from source from its own build of them.
  *
  * Version is baked in via esbuild `define(__ADAPTER_VERSION__)`, sourced from `ADAPTER_VERSION`
- * (set by scripts/upload-cli.sh) else package.json — so the running binary's version EXACTLY
+ * (set by scripts/bundle-cli.sh) else package.json — so the running binary's version EXACTLY
  * equals the published manifest version (the self-updater compares them).
  *
  * ws's optional native helpers resolve to a module that throws, so ws takes its JavaScript path; the banner's
@@ -111,6 +111,7 @@ const options = {
     __BROWSER_CHALLENGE__: JSON.stringify(readFileSync('assets/browser/challenge.mjs', 'utf8')),
     __BROWSER_PROXY_RELAY__: JSON.stringify(readFileSync('assets/browser/proxy-relay.mjs', 'utf8')),
     __BROWSER_DEVICE_INJECT__: JSON.stringify(readFileSync('assets/browser/device-inject.mjs', 'utf8')),
+    __BROWSER_KEYMAP__: JSON.stringify(readFileSync('assets/browser/keymap.mjs', 'utf8')),
     // Claude Code's status line script (src/engines/kit/statusLine.ts), which a launch writes into the data folder.
     __STATUS_LINE_SCRIPT__: JSON.stringify(readFileSync('hook/statusline.mjs', 'utf8')),
     // Harness's VS Code extension (src/devices/vscodeExtension.ts), at this CLI's version: the two ship together.

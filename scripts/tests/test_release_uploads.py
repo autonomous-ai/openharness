@@ -186,43 +186,57 @@ class ConcurrentWriterCase:
 class CliUploadTests(ConcurrentWriterCase, FakeStore, unittest.TestCase):
     KEY = "cli"
 
-    """cli/scripts/upload-cli.sh --no-build over a fake dist/: its checks are the bundle's own, stood in for here."""
+    """cli/scripts/upload-cli.sh over a fake dist/, as bundle-cli.sh leaves it."""
 
     def setUp(self):
         super().setUp()
         self.copy("cli/scripts/upload-cli.sh", "cli/scripts/cli-entry.mjs", "cli/scripts/lib/gcs.sh",
                   "cli/scripts/lib/runtimeManifest.mjs", "scripts/gcs_put_once.py", "scripts/gcs_manifest.py")
-        for check in ("test-core-harness-upgrade.mjs", "check-lean-bundle.mjs", "check-inbox-bundle.mjs"):
-            (self.tree / "cli/scripts" / check).write_text("")
-        (self.tree / "cli/package.json").write_text('{"version": "1.2.2"}')
-        self.tool("curl", "import sys\nsys.exit(22)\n")
         self.build("")
 
     def build(self, mark):
         dist = self.tree / "cli/dist"
         dist.mkdir(parents=True, exist_ok=True)
-        (dist / "cli.js").write_text(f"#!/usr/bin/env node\nconsole.log('1.2.3')\n// {mark}\n")
+        # It ends any run that starts it: an upload never does.
+        (dist / "cli.js").write_text(f"#!/usr/bin/env node\nprocess.exit(9)\n// {mark}\n")
         (dist / "notify.mjs").write_text("// notify\n")
         (dist / "inbox.mjs").write_text("// inbox\n")
 
     def upload(self, **env):
-        return subprocess.run(["bash", str(self.tree / "cli/scripts/upload-cli.sh"), "--no-build", "1.2.3"],
-                              env=dict(self.env, **env), capture_output=True, text=True, timeout=60)
+        return self.command("1.2.3", **env)
+
+    def command(self, *args, **env):
+        return subprocess.run(["bash", str(self.tree / "cli/scripts/upload-cli.sh"), *args],
+                              env=dict(self.env, **{"METADATA_PATH": self.MANIFEST, **env}), capture_output=True,
+                              text=True, timeout=60)
 
     FILES = ("harness/cli/1.2.3/cli.js", "harness/cli/1.2.3/notify.mjs", "harness/cli/1.2.3/inbox.mjs")
     MANIFEST = "harness/cli/metadata.json"
 
-    # On a Mac a bundle with no artifact named makes its own native helpers (build-bundle.mjs); a release never does (#6319).
-    def test_its_bundle_step_requires_the_releases_own_native_helpers(self):
-        self.tool("npm", "import os, sys\n"
-                         "print('required:', os.environ.get('HARNESS_REQUIRE_PROCESS_IMAGES'), file=sys.stderr)\nsys.exit(1)\n")
-        for given in ({}, {"HARNESS_REQUIRE_PROCESS_IMAGES": "0"}):
-            with self.subTest(given=given):
-                result = subprocess.run(["bash", str(self.tree / "cli/scripts/upload-cli.sh"), "1.2.3"],
-                                        env=dict(self.env, **given), capture_output=True, text=True, timeout=60)
-                self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn("required: 1\n", result.stderr)
-                self.assertFalse(any(self.stored(path).exists() for path in (*self.FILES, self.MANIFEST)))
+    def test_it_takes_one_plain_version_and_nothing_else(self):
+        for args in ((), ("1.2",), ("1.2.3-dev.1",), ("--no-build", "1.2.3"), ("1.2.3", "1.2.4")):
+            with self.subTest(args=args):
+                result = self.command(*args)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("usage: ", result.stderr)
+                self.assertFalse((self.store / "bucket").exists())
+
+    # Left out by mistake, a dry run would write the manifest every daemon reads.
+    def test_it_takes_no_manifest_for_granted(self):
+        result = self.upload(METADATA_PATH="")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("METADATA_PATH", result.stderr)
+        self.assertFalse((self.store / "bucket").exists())
+
+    def test_a_file_the_bundle_lacks_stops_before_any_upload(self):
+        for name in ("cli.js", "notify.mjs", "inbox.mjs"):
+            with self.subTest(name=name):
+                self.build("")
+                (self.tree / "cli/dist" / name).unlink()
+                result = self.upload()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"error: cli/dist/{name} is missing", result.stderr)
+                self.assertFalse((self.store / "bucket").exists())
 
     def test_nothing_there_uploads_each_file_and_writes_the_manifest_beside_the_other_keys(self):
         self.stored(self.MANIFEST).parent.mkdir(parents=True)
@@ -284,6 +298,65 @@ class CliUploadTests(ConcurrentWriterCase, FakeStore, unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn(f"gs://fixture-bucket/{self.MANIFEST}#1 is not a JSON object", result.stderr)
         self.assertEqual(self.stored(self.MANIFEST).read_text(), '{"desktop-macos": ')
+
+
+class CliBundleTests(FakeStore, unittest.TestCase):
+    """cli/scripts/bundle-cli.sh over a fake npm; its checks of the bundle are stood in for here."""
+
+    CHECKS = ("test-core-harness-upgrade.mjs", "check-lean-bundle.mjs", "check-inbox-bundle.mjs")
+
+    def setUp(self):
+        super().setUp()
+        self.copy("cli/scripts/bundle-cli.sh")
+        for check in self.CHECKS:
+            self.check_says(check, 0)
+        self.tool("npm", "import os, sys\nfrom pathlib import Path\n"
+                         "print('required:', os.environ.get('HARNESS_REQUIRE_PROCESS_IMAGES'), sys.argv[1:])\n"
+                         "dist = Path('dist'); dist.mkdir(exist_ok=True)\n"
+                         "said = os.environ.get('SAYS', os.environ['ADAPTER_VERSION'])\n"
+                         "first = os.environ.get('FIRST', '#!/usr/bin/env node')\n"
+                         "(dist / 'cli.js').write_text(f'{first}\\nconsole.log(\"{said}\")\\n')\n"
+                         "(dist / 'notify.mjs').write_text('// notify')\n"
+                         "if 'NO_INBOX' not in os.environ: (dist / 'inbox.mjs').write_text('// inbox')\n")
+
+    def check_says(self, check, status):
+        (self.tree / "cli/scripts" / check).write_text(f"console.log('ran {check}'); process.exit({status})\n")
+
+    def bundle(self, *args, **env):
+        shutil.rmtree(self.tree / "cli/dist", ignore_errors=True)
+        return subprocess.run(["bash", str(self.tree / "cli/scripts/bundle-cli.sh"), *(args or ("1.2.3",))],
+                              env=dict(self.env, **env), capture_output=True, text=True, timeout=60)
+
+    # On a Mac a bundle with no artifact named makes its own native helpers (build-bundle.mjs); a release never does (#6319).
+    def test_it_bundles_with_the_releases_own_native_helpers_and_runs_every_check(self):
+        for given in ({}, {"HARNESS_REQUIRE_PROCESS_IMAGES": "0"}):
+            with self.subTest(given=given):
+                result = self.bundle(**given)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("required: 1 ['run', 'bundle']\n", result.stdout)
+                for check in self.CHECKS:
+                    self.assertIn(f"ran {check}\n", result.stdout)
+
+    def test_a_bundle_that_fails_a_check_fails_it(self):
+        for why, given, says in (("another version", {"SAYS": "1.2.2"}, "reports '1.2.2', not 1.2.3"),
+                                 ("no shebang", {"FIRST": "// none"}, "lost its shebang"),
+                                 ("a file missing", {"NO_INBOX": "1"}, "inbox.mjs is missing")):
+            with self.subTest(why=why):
+                result = self.bundle(**given)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(says, result.stderr)
+        for check in self.CHECKS:
+            with self.subTest(check=check):
+                self.check_says(check, 1)
+                self.assertNotEqual(self.bundle().returncode, 0)
+                self.check_says(check, 0)
+
+    def test_it_takes_one_plain_version(self):
+        for args in (("1.2",), ("--no-build",), ("1.2.3", "1.2.4")):
+            with self.subTest(args=args):
+                result = self.bundle(*args)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertFalse((self.tree / "cli/dist").exists())
 
 
 class WindowsStagingTests(ConcurrentWriterCase, FakeStore, unittest.TestCase):

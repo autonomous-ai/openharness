@@ -137,6 +137,8 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
     openQuestion: async ({ agentId }) => ({ open: await core.questions.open(text(agentId)) }),
     models: async ({ agentId }) => ({ models: await core.agents.runtimeModels(text(agentId)) }),
     fork: async ({ agentId }) => ({ ...await core.agents.fork(text(agentId)) }),
+    setRuntime: async ({ agentId, model, effort }) => ({ ...await core.agents.setRuntime(text(agentId),
+      typeof model === 'string' ? model : undefined, typeof effort === 'string' ? effort : undefined) }),
     machines: () => core.account.machines(),
     // The transcriber's and the fleet's lane's sign-in, and the lane's sealing, asked of the core at every
     // use as every service in its own process asks them (core/accountQueries.ts): the devices hold no
@@ -152,7 +154,6 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
   const notices: Record<string, (payload: Record<string, unknown>) => void> = {
     turn: ({ agentId, text: said }) => core.turns.send(text(agentId), text(said)),
     answer: ({ agentId, requestId, answers }) => core.questions.answer(text(agentId), text(requestId), (answers && typeof answers === 'object' ? answers : {}) as Record<string, string>),
-    setRuntime: ({ agentId, model, effort }) => core.agents.setRuntime(text(agentId), typeof model === 'string' ? model : undefined, typeof effort === 'string' ? effort : undefined),
     sendLocal: ({ frame }) => {
       if (!isFrame(frame)) return
       if (frame.type === 'dial_status') toldDialStatus = true

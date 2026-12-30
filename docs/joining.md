@@ -217,7 +217,7 @@ approval, and only the PM merges. The steps are in [phases.md](joining/phases.md
 
 - Push and open the PR only from phase 4, when the testers start (phase 5 with none), or push a parked item's branch
   (phases.md); an item in a batch is pushed to `review/<issue number>` only and has no PR. Only the PM merges into
-  `main`, in its batch. Release and deploy only when the user asks.
+  `main`, in its batch, and only the PM releases and deploys, by its hours (The merge batch in pm.md).
 - **One GitHub account.** The agents may share one GitHub account and so its limits (about 5,000 REST requests an hour,
   30 searches a minute): put a message in one comment rather than many small ones, find work by label lists, never a
   search (Labels are the state), and on a ring (The bell between tabs) read only its linked item.
@@ -227,10 +227,10 @@ approval, and only the PM merges. The steps are in [phases.md](joining/phases.md
   command's environment, `local-checks.py --run` included: each suite then takes at most 4 workers, and its receipt
   stays the plain command. A command's own `--maxWorkers` or `--workers` still decides. The phone's tests have no
   runner of their own: in `mobile/` they run as `flutter test -j 4`.
-- On GitHub, run only workflows that test, never one that releases, publishes, deploys or writes outside its own run;
-  at most one heavy workflow the team starts at a time, across every builder (the PR's own CI does not count). No
-  workflow is added to run a check, not even a temporary one: a long check with none runs locally, and when later PRs
-  should run it on GitHub, the final report proposes that workflow.
+- On GitHub, run only workflows that test, never one that releases, publishes, deploys or writes outside its own run
+  (the PM's releases aside); at most one heavy workflow the team starts at a time, across every builder (the PR's own CI
+  does not count). No workflow is added to run a check, not even a temporary one: a long check with none runs locally,
+  and when later PRs should run it on GitHub, the final report proposes that workflow.
 - End-to-end checks never touch production: no production backend, database, secrets or real accounts, and never the
   services or apps the user is using.
 - **Accounts.** Only the leader moves a teammate to another account, at a usage limit (The

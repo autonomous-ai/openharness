@@ -69,6 +69,7 @@ class PhoneSearchCatalogCache {
     machine.machine,
     machine.nodeOnline,
     machine.needsLink,
+    machine.linkAsk,
     machine.connectionStatus,
     machine.agentLoadStatus,
     // The list's identity, not its contents: `_replaceAgents` hands over a

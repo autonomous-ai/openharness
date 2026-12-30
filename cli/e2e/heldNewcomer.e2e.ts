@@ -82,10 +82,14 @@ console.log('fixture-ready'); setInterval(() => {}, 1000);
   const live = c.next((f: Frame) => f.type === 'turn_started' && f.agentId === agentId && f.payload?.userMessage === 'one' && !f.replay, 20_000, 'a live line')
   appendFileSync(file, userLine('one'))
   await live
+  // The engine is halfway through writing its next record when the person cancels: where the Cancel falls cannot be
+  // read, and the row is held until a new reading.
+  appendFileSync(file, '{"type":"message"')
   c.send('cancel', { agentId })
   // Nothing answers a Cancel; a request sent after it on the same socket is answered once it is taken.
   await deskRow(c, agentId)
-  await sessionStart()
+  // The words the row keeps are its recovery's, said once when they are first taken.
+  await until('the hold to be taken by its recovery', () => /\[transcripts\] commandcode row held: /.test(d.log()) || null, 30_000, 100)
   const words: string = await until('the row to be held', async () => {
     const held = (await deskRow(c, agentId))?.identityHold
     return typeof held === 'string' && HELD.test(held) ? held : null

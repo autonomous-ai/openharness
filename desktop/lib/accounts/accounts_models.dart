@@ -144,6 +144,10 @@ class AgentAccountState {
   bool get isOffer =>
       show == AgentAccountShow.choice || show == AgentAccountShow.none;
 
+  /// Whether a switch waits or is being made.
+  bool get isUnderWay =>
+      show == AgentAccountShow.waiting || show == AgentAccountShow.moving;
+
   /// Which limit an offer is about: whose, and when it ends.
   (String?, DateTime?) get limit => (from, resetsAt);
 
@@ -207,6 +211,10 @@ class AgentAccountState {
   @override
   int get hashCode => _all.hashCode;
 }
+
+/// What an agent's computer says it runs on: the [id] of an account, or null for none of them. [leaves]: on none, it can
+/// be switched to any all the same, its conversation with it; an older Harness, which doesn't say, refuses that (#6416).
+typedef AgentOn = ({String? id, bool leaves});
 
 /// What a person can answer about an agent's account. [go]: switch it. [wait]: at its limit, in Claude Code's own menu as
 /// well. [dismiss]: the line alone goes. [cancel]: not the switch that waits, or the line of one that was not made is read.

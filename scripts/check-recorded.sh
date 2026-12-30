@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Check that a release job's files are the ones an earlier job recorded, before it signs or uploads them.
+# Check that a release job's files are the ones an earlier job recorded, before it signs, bundles or uploads them.
 #
-# Usage: bash scripts/check-recorded.sh <job> <signed|uploaded> <folder> <file>...
-#   <job> recorded them; signed or uploaded is what the caller does next, for the refusal to name. Each file is a path
+# Usage: bash scripts/check-recorded.sh <job> <signed|bundled|uploaded> <folder> <file>...
+#   <job> recorded them; signed, bundled or uploaded is what the caller does next, for the refusal to name. Each file is a path
 #   under folder.
 # Environment: RECORDED, `<file>=<sha256>` of each, in that order with one space between. A dot follows each character of
 # a sum: GitHub may drop an output.

@@ -79,61 +79,61 @@ The first Windows and Linux release:
 | Job | Runs on | Does |
 |---|---|---|
 | `version` | ubuntu | Checks the version, the run's ref, and that the run's commit is on `main`; with `publish=true`, that the tag is annotated and its message (the notes) is not empty. |
-| `build` | macos-15 | Compiles, then bundles, signs, notarizes and checks; keeps the three files and their sha256 and size as a run artifact for 7 days. |
+| `tauri-cli-macos` | macos-15 | Installs the Tauri CLI `sign-macos` runs, with no app code checked out; no secret, no identity. |
+| `build-macos` | macos-15 | Compiles the universal `harness-device`; no secret, no identity. |
+| `sign-macos` | macos-15 | Bundles that program with that Tauri CLI, signs and notarizes the app and the dmg, writes the update signature and records the sums; keeps the three files for 7 days. Compiles and installs nothing. |
+| `check-macos` | macos-15 | Checks the files `sign-macos` recorded; hands nothing on. What it refuses is never published. |
 | `tauri-cli-windows` | windows, with `all` | Installs the Tauri CLI `sign-windows` runs, with no app code checked out; no secret, no identity. |
 | `build-windows` | windows, x64 and arm64, with `all` | Compiles `harness-device.exe` for its arch; no secret, no identity. |
 | `sign-windows` | windows, with `all` | Signs both exes, then bundles each installer with that Tauri CLI, whose sign command (`scripts/windows-sign.ps1`) signs the plugin DLLs, the uninstaller and the installer; then writes their update signatures and records their sums; keeps them for 7 days. Compiles and installs nothing. |
-| `check-windows` | windows, with `all` | Checks the installers `sign-windows` made; hands nothing on. |
-| `build-linux` | ubuntu-22.04 x64 and ubuntu-22.04-arm, with `all` | Compiles, bundles the AppImage, then signs it as an update in a step of its own, checks it; keeps it for 7 days. |
-| `publish` | ubuntu, only with `publish=true` | Checks that each artifact brings only its own files, with the sums its build recorded, uploads to GCS, writes the manifest, verifies the public downloads. With `all` it waits for every build, and uploads the one-line Linux installer after the version checks, before the manifest. |
+| `check-windows` | windows, with `all` | Checks the installers `sign-windows` recorded; hands nothing on. What it refuses is never published. |
+| `build-linux` | ubuntu-22.04 x64 and ubuntu-22.04-arm, with `all` | Compiles and bundles its arch's AppImage; no secret, no identity. |
+| `sign-linux` | ubuntu, with `all` | Writes the update signature of both AppImages with the pinned minisign, checks them and records their sums; keeps them for 7 days. |
+| `publish` | ubuntu, only with `publish=true` | Checks that each artifact brings only its own files, with the sums its signing job recorded, uploads to GCS, writes the manifest, verifies the public downloads. With `all` it waits for every platform, and uploads the one-line Linux installer after the version checks, before the manifest. |
 
 - **Every run's commit is on `main`.** With `publish=true` the run's ref must be `refs/tags/v<version>_device`; without
   it, `refs/heads/main`. Only `main` may be prepared: the repository is public, so anyone can download a run's
   artifact, and a signed, notarized build of unreviewed branch code must not exist.
-- **The build's code runs before any secret exists.** `Compile` runs the crates' build scripts and the UI's npm
-  packages before the keychain or any secret exists, and refuses a signing secret in its environment; `Bundle and
-  sign`, which holds them, runs only the Tauri CLI. Both steps share one runner, so this stops a build script that
-  reads or prints its environment, not one that leaves something behind for the later step to run. On Linux the
-  bundle holds no secret either, as Tauri's AppImage bundler downloads and runs linuxdeploy and its plugins unpinned:
-  `Sign the update`, after it, holds the updater key and runs only the Tauri CLI's signer, on the same runner: the same
-  limit holds.
+- **Each platform is compiled in one job and signed in another.** `build-macos`, `build-windows` and `build-linux` run
+  the crates' build scripts, the UI's npm packages and, on Linux, the tools Tauri's AppImage bundler downloads; they hold
+  no secret, and `Compile` refuses a signing secret in its environment. `sign-macos` and `sign-windows` run only the
+  Tauri CLI, from `tauri-cli-macos` and `tauri-cli-windows`, which check out no app code; `sign-linux` runs only the
+  minisign `release-setup.sh` pins.
 - **Windows signs in order** (`sign-windows`): the app's exe with Authenticode through Azure Artifact Signing
   ([Windows code signing](../docs/windows-code-signing.md)), always, since Smart App Control blocks an unsigned
   program; then NSIS packs it, with `--no-binary-patching`, so Tauri writes nothing into the signed exe and it keeps
   its signature. Inside the bundle Tauri's sign command (`scripts/windows-sign.ps1`) signs NSIS's five plugin DLLs,
   and beside them `LangDLL.dll`, which only the uninstaller carries and Tauri does not sign; then the uninstaller
   makensis writes and the installer, and the script refuses any other file. Then the update
-  signature, last, over the bytes that ship. This job runs no build code: the Tauri CLI comes from
-  `tauri-cli-windows`, which checks out no app code, so a crate's build script or an npm package cannot replace the
-  program that runs beside the signing identity and the updater key. The sums `publish` checks are recorded here too,
-  as the files are made.
-- **Each job takes only the files the job before it recorded.** The sha256 of the Tauri CLI, of each unsigned exe and of
-  each part's sums (macOS, Windows, each Linux) travel as job outputs, which only the job that made them can set:
-  `sign-windows` runs the CLI and signs the exes, and `publish` takes a part, only when they match. When one is missing,
-  the job says which job owed it and what to re-run.
+  signature, last, over the bytes that ship. The sums `publish` checks are recorded here too, as the files are made.
+- **Each job takes only the files the job before it recorded.** The sha256 of each Tauri CLI, of each unsigned program
+  and AppImage and of each part's sums (macOS, Windows, each Linux) travel as job outputs, which only the job that made
+  them can set: a signing job runs the CLI and signs a file, a check job checks a part, and `publish` takes it, only when
+  they match. When one is missing or differs, the job says which job owed it; `Re-run all jobs` makes them again.
 - **Each AppImage builds on its own arch**, on the oldest Ubuntu the desktop app supports: an AppImage carries the
   libraries of the machine that bundled it.
 - **Two notarizations.** Tauri notarizes and staples the app; it signs the dmg but does not notarize it, so the
   workflow submits the dmg itself (`notarytool submit --wait`) and staples it.
-- **Checks before anything leaves `build`** (`scripts/release-check.sh --notarized`): the three files; the app is
-  universal (`lipo`) and at the release version; `codesign --verify --deep --strict`; the update archive's signature
+- **Checks before anything is published** (`scripts/release-check.sh`). On macOS (`--notarized`): the three files; the
+  app is universal (`lipo`) and at the release version; `codesign --verify --deep --strict`; the update archive's signature
   against the public key (`minisign`), and its trusted comment's `version:X.Y.Z`, which the app requires
   (`requireSignedVersion`); the dmg holds the app and an `Applications` link; `spctl` and `stapler validate` accept
   the app and the dmg. On Windows (`--signed`): each installer's update signature and its version, its Authenticode
   signature, and the `harness-device.exe` it packs (read out with 7-Zip): its Authenticode signature, kept through
   NSIS, and its version; then the `uninstall.exe` it packs and every DLL in the installer and in that uninstaller,
   each Valid, with at least one DLL in each. This is the uninstaller's gate, since makensis ignores a failed
-  signature there. On Linux: the AppImage's arch, its static runtime, and its update signature and version.
+  signature there. On Linux, for each AppImage: its arch, its static runtime, and its update signature and version.
   Each prints `ok: <check>`, or `FAILED: <check>` and stops.
 - **Nothing reaches GCS without `publish`.** Only it and `sign-windows` hold `id-token: write`, and only `publish`
   authenticates to GCP; that `sign-windows`'s token (subject `…:environment:release`) gets no GCS credential is GCP's
-  workload identity provider's condition to hold. `build` has no GCS credential.
+  workload identity provider's condition to hold.
   `publish` uploads the files to `gs://s3-autonomous-upgrade-3/harness/device/<version>/` with no-clobber and a
   year-long cache, writes `metadata.json` only over the generation it read (`no-cache`), then reads the manifest back
   and downloads each file it names from the CDN, comparing it with the build's.
 
 The scripts the jobs run: `scripts/release-setup.sh` (the runner's tools), `scripts/release-build.sh` (`compile`, then
 `bundle` under the fixed names above; on Windows, after Authenticode, and on Linux `sign-update`),
+`scripts/check-recorded.sh` at the repository's root (`sign-linux`'s AppImages are the recorded ones),
 `scripts/windows-sign.ps1` (Tauri's sign command in `sign-windows`), `scripts/release-check.sh` and
 `scripts/device-manifest.py`.
 

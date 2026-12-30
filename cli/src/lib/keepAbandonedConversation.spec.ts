@@ -30,8 +30,10 @@ describe('keeping a conversation the daemon left for a new one', () => {
   it('keeps it as a stopped harness of its own, without the live process, and tells the windows', () => {
     // The agent's own record, which follows it into the new conversation: it is not the one kept.
     store.save(left())
-    createKeepAbandonedConversation({ stoppedAgents: store, publishStoppedAgent: publish })(left())
+    const shownModel = { selectedModel: 'runtime-v1:agent-1:codex:gpt-6-sol@high', modelId: 'gpt-6-sol' }
+    createKeepAbandonedConversation({ stoppedAgents: store, publishStoppedAgent: publish })(left({ shownModel }))
     const kept = store.list().find((saved) => saved.agentId !== 'agent-1')!
+    expect(kept.shownModel).toEqual({ ...shownModel, selectedModel: `runtime-v1:${kept.agentId}:codex:gpt-6-sol@high` })
     expect(kept).toMatchObject({ sessionId: 'session-0', engine: 'codex', transcriptPath: '/work/rollout.jsonl', processIdentity: null, active: false })
     expect(publish).toHaveBeenCalledWith(expect.objectContaining({ agentId: kept.agentId, sessionId: 'session-0' }))
     expect(console.log).toHaveBeenCalledWith(`[agent] agent-1 kept the conversation it left, session-, as stopped harness ${kept.agentId.slice(0, 8)}`)

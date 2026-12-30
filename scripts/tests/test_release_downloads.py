@@ -10,7 +10,7 @@ from test_desktop_release_workflow import header, jobs, needed, steps
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github/workflows"
-# By its commit: a tag can be moved, and these jobs sign and publish what they fetch.
+# One version, because landed() below decides folders as this one does.
 DOWNLOAD = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2"
 # Every workflow that signs in to the bucket.
 RELEASES = sorted(path for path in WORKFLOWS.glob("*.y*ml") if "google-github-actions/auth@" in path.read_text())
@@ -18,6 +18,12 @@ VALUES = {"needs.version.outputs.version": "1.2.3", "inputs.tmux_version": "3.7c
           "github.run_attempt": "1"}
 # Where each job finds each artifact it fetches, and how its later steps name what is in there.
 LANDS = {
+    ("release-desktop.yml", "sign-macos"): (
+        {"desktop-macos-unsigned": "desktop/build/macos-unsigned"},
+        ["build-macos signed build/macos-unsigned Harness.app.tar"]),
+    ("release-desktop.yml", "upload-macos"): (
+        {"desktop-macos-signed": "desktop/build/macos-variants"},
+        ['"$PWD/desktop/build/macos-variants/${pair%%:*}/tim/Tim-macos-$VERSION.$kind"']),
     ("release-desktop.yml", "sign-linux"): (
         {"desktop-linux-x64": "linux-release", "desktop-linux-arm64": "linux-release"},
         ['sign-desktop-linux.sh "$VERSION" linux-release']),
@@ -33,6 +39,13 @@ LANDS = {
         {"desktop-windows-x64": "windows-release", "desktop-windows-arm64": "windows-release",
          "kept-windows-installer": "windows-release"},
         ['upload-desktop-windows.sh "$VERSION" windows-release']),
+    ("release-device.yml", "sign-macos"): (
+        {"tauri-cli-macos": "tauri", "device-macos-unsigned": "unsigned"},
+        ["tauri/cargo-tauri", 'mv unsigned/harness-device "$release/"']),
+    ("release-device.yml", "check-macos"): ({"harness-device-1.2.3": "out"}, ['release-check.sh out "$VERSION"']),
+    ("release-device.yml", "sign-linux"): (
+        {"device-linux-x64-unsigned": "unsigned", "device-linux-arm64-unsigned": "unsigned"},
+        ["check-recorded.sh build-linux signed unsigned Harness-Device-linux-x64.AppImage"]),
     ("release-device.yml", "sign-windows"): (
         {"device-windows-x64-unsigned": "unsigned/device-windows-x64-unsigned",
          "device-windows-arm64-unsigned": "unsigned/device-windows-arm64-unsigned", "tauri-cli-windows": "tauri"},
@@ -44,7 +57,8 @@ LANDS = {
          "harness-device-1.2.3-linux-x64": "parts/harness-device-1.2.3-linux-x64",
          "harness-device-1.2.3-linux-arm64": "parts/harness-device-1.2.3-linux-arm64"},
         ['folder="parts/harness-device-$VERSION"', 'folder+="-$part"']),
-    ("release.yml", "publish"): ({"process-images": ".process-images"}, []),
+    ("release.yml", "build-cli"): ({"process-images": ".process-images"}, []),
+    ("release.yml", "publish"): ({"cli-bundle": "cli/dist"}, ["check-recorded.sh build-cli uploaded cli/dist cli.js"]),
     ("release.yml", "pty-sign"): (
         {"harness-pty-windows-x64": ".pty/harness-pty-windows-x64",
          "harness-pty-windows-arm64": ".pty/harness-pty-windows-arm64"},
@@ -187,8 +201,8 @@ class ReleaseDownloadTests(unittest.TestCase):
                 for text in reads:
                     self.assertIn(text, later)
         # The one job that reads its folder from the job's own environment.
-        self.assertIn("      HARNESS_PROCESS_IMAGES_ARTIFACT: ${{ github.workspace }}/.process-images/process-images.json\n",
-                      header(jobs((WORKFLOWS / "release.yml").read_text())["publish"]))
+        self.assertIn("      HARNESS_PROCESS_IMAGES_ARTIFACT: ${{ github.workspace }}/.process-images/process-images.json",
+                      header(jobs((WORKFLOWS / "release.yml").read_text())["build-cli"]).splitlines())
 
     def test_a_macos_only_harness_device_release_finds_its_one_artifact_in_the_same_folder(self):
         self.assertEqual(landed(WORKFLOWS / "release-device.yml", "publish", "macos"),

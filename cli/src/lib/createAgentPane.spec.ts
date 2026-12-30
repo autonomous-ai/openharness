@@ -105,7 +105,7 @@ describe('createAndRegisterPane', () => {
   it('starts a Windows engine in its workspace with its hand-off, and an explicit folder still wins', async () => {
     const { registry } = await loadRegistryModule()
     registry.load()
-    const tmuxBackend = fakeTmux([succeeded('%1'), succeeded('%2'), succeeded('%3')])
+    const tmuxBackend = fakeTmux([succeeded('%1'), succeeded('%2'), succeeded('%3'), succeeded('%4')])
     const afterExit = { command: ['pwsh.exe', '-NoLogo'], env: { HARNESS_ENGINE_COMMAND: 'claude' } }
     await createAndRegisterPane({ tmuxBackend, registry, engine: 'claude', cwd: 'C:\\work', sessionLabel: 'harness-claude-1', argv: () => ['claude.exe'],
       paneLaunch: { cwd: 'C:\\work', afterExit, clearInherited: ['ANTHROPIC_API_KEY'] } })
@@ -113,6 +113,10 @@ describe('createAndRegisterPane', () => {
     await createAndRegisterPane({ tmuxBackend, registry, engine: 'claude', cwd: '/w', spawnCwd: '/elsewhere', sessionLabel: 'harness-claude-2', argv: () => ['claude'],
       paneLaunch: { cwd: '/w' } })
     expect(tmuxBackend.create).toHaveBeenLastCalledWith({ label: 'harness-claude-2', cwd: '/elsewhere', command: ['claude'] })
+    // The pane's PATH holds grid's folder and Harness's Node: the launch's own, another spelling of one name, gave way by chance.
+    await createAndRegisterPane({ tmuxBackend, registry, engine: 'claude', cwd: '/w', sessionLabel: 'harness-claude-4', argv: () => ['claude'],
+      paneLaunch: { env: { Path: 'C:\\node', K: 'pane' } }, env: { PATH: 'C:\\tools', K: 'launch' } })
+    expect(tmuxBackend.create).toHaveBeenLastCalledWith(expect.objectContaining({ env: { Path: 'C:\\node', K: 'launch' } }))
     await createAndRegisterPane({ tmuxBackend, registry, engine: 'claude', cwd: '/w', sessionLabel: 'harness-claude-3', argv: () => ['claude'], paneLaunch: {} })
     expect(tmuxBackend.create).toHaveBeenLastCalledWith({ label: 'harness-claude-3', cwd: homedir(), command: ['claude'] })
   })

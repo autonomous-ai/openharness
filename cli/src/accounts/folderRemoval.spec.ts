@@ -186,6 +186,16 @@ describe('removeFolder', () => {
     })
   })
 
+  // What a Codex wrote as its folder moved, and could not move then (#6416). As a link, on Windows, it goes as any other.
+  it('Codex keeps a conversation folder that was set aside as it moved', async () => {
+    const codex = join(root, 'codex-profiles', '1')
+    put(join(codex, 'sessions.harness-aside', '2026', 'rollout-a.jsonl'), '{"a":1}\n')
+    linkFolder(join(sd, 'projects'), join(codex, 'archived_sessions.harness-aside'))
+    put(join(codex, 'auth.json'), '{}\n')
+    expect(await removeFolder('codex', codex)).toEqual({ unlinked: 1, kept: 1 })
+    expect(tree(codex)).toEqual({ 'sessions.harness-aside/2026/rollout-a.jsonl': '{"a":1}\n' })
+  })
+
   it('keeps each file it is given and the folders that hold it, counted, and deletes the rest', async () => {
     const before = systemDefault()
     linkFolder(join(sd, 'projects'), join(home, 'projects'))

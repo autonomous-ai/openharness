@@ -61,10 +61,6 @@ export interface CableFleetOptions {
   eye?: EyeDock
 }
 
-/** A lock or unlock that repeats the glass's last state within this long is dropped: a Desktop that says it twice sends
- *  each Pro one. A change of state always goes, so an unlock, lock and unlock in a moment send wake, sleep, wake and the
- *  person back at the computer never finds the glass dark. */
-const GLASS_COALESCE_MS = 5_000
 /** Faults within a minute that drop one dial; a hostile stream drops it at once. */
 const FAULTS_TO_DROP = 5
 /** How long a dropped dial's port is left alone before it is looked at again: from here, doubling to the
@@ -159,13 +155,10 @@ export class CableFleet {
   /** What the host's attach started for the first dial, which every dial attached beside it waits for too: two dials back
    *  from one hub greet a moment apart, and the second's list lacked those rows until a tick's push. */
   private attachReads: void | Promise<void> = undefined
-  /** The glass's last state sent to the dials, and when, by Date.now(): the wall clock, as everywhere in cable/, since
-   *  performance.now() stops while the computer sleeps, which is when an unlock comes. A clock set back makes it seem
-   *  ahead, which sends at once (as serial.ts's rescan does) rather than drop each repeat until the clock passes it.
-   *  A glass dial whose session starts is sent it again (the session's replayGlass): a reboot lit its glass, and a link
-   *  lost and back may have missed a lock or an unlock. Held in memory only: a devices process that restarts starts with
-   *  none, and the Desktop posts the state to it again (#5553 PR 3). */
-  private glass: { state?: 'wake' | 'sleep'; at: number } = { at: -Infinity }
+  /** The glass's last state sent to the dials. A glass dial whose session starts is sent it again (the session's
+   *  replayGlass): a reboot lit its glass, and a link lost and back may have missed a lock or an unlock. Held in memory
+   *  only: a devices process that restarts starts with none, and the Desktop and Harness Device each tell it again. */
+  private glass?: 'wake' | 'sleep'
 
   constructor(private readonly Session: SessionConstructor, private readonly host: CableHost,
               private readonly logs: string, private readonly Log: typeof DialLog,
@@ -404,7 +397,7 @@ export class CableFleet {
         get: (target, key) => {
           if (key === 'onDialAttached') return attached
           if (key === 'onDialGone') return gone
-          if (key === 'glassState') return () => this.glass.state
+          if (key === 'glassState') return () => this.glass
           // Counts, untagged: the proxied log would name the dial by its chip's MAC.
           if (key === 'glassReplayed') return (state: 'wake' | 'sleep') => this.host.log(`cable: ${glassLine(state, 'greeted')}`)
           if (key === 'isKnownPro') return () => this.knownP4(port) === 'pro'
@@ -642,13 +635,13 @@ export class CableFleet {
   wake(): Promise<void> { return this.turnGlass('wake') }
   /** The computer locked: each dial that says `glass` turns its glass off. */
   sleep(): Promise<void> { return this.turnGlass('sleep') }
-  /** Sends `state` to every dial unless it repeats the last within GLASS_COALESCE_MS. The line counts the dials it
-   *  reached and names none. */
+  /** Sends `state` to every dial unless it is the one they hold: the Desktop and Harness Device may each tell it, and
+   *  again after a restart, and a second `wake` would light a glass the person turned off with the button (#6434). A
+   *  change always goes, so an unlock, lock and unlock in a moment never leave the glass dark. The line counts the dials
+   *  it reached and names none. */
   private async turnGlass(state: 'wake' | 'sleep'): Promise<void> {
-    const now = Date.now()
-    const since = now - this.glass.at
-    if (state === this.glass.state && since >= 0 && since < GLASS_COALESCE_MS) return
-    this.glass = { state, at: now }
+    if (state === this.glass) return
+    this.glass = state
     const reached = (await this.each(state)).filter((sent) => sent === true).length
     this.host.log(`cable: ${glassLine(state, `dials=${reached}`)}`)
   }

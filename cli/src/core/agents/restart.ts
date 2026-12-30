@@ -26,7 +26,7 @@ import type { HeldRestart } from './heldLaunches.js'
 import { folderNotAnswering, workspaceMissing } from '../../lib/workspaceCheck.js'
 import type { createLaunchHelpers } from './launch.js'
 import type { RestartAgent } from './launches.js'
-import { homeRefusal, inItsHome, type createHomeRestart } from './restartHome.js'
+import { homeFrom, homeRefusal, inItsHome, type createHomeRestart } from './restartHome.js'
 import type { PaneSwap } from './swap.js'
 import { moveHeldLine } from '../../lib/hostMove/moveAgent.js'
 import { guardHold, legacyNativeHold } from '../../lib/restoreAgents.js'
@@ -374,7 +374,7 @@ export function createAgentRestarter({
       const relaunched: PaneLaunch = { launchArgs, grid: launchedGrid(built.overrides.gridLaunchRecord?.override),
         ...(built.overrides.gridLaunchRecord ? { gridLaunchRecord: built.overrides.gridLaunchRecord } : {}),
         // And the home it comes back in.
-        ...(source !== session ? { home: { home: source.claudeHome!, transcriptPath: source.transcriptPath!, resumeOnly: session.resumeOnly === true } } : {}) }
+        ...homeFrom(session, source) }
       const before = structuredClone(target)
       const outcome = await restartAgent(
         { engine, sessionId: session.sessionId, ...(session.resumeOnly ? { resumeOnly: true as const } : {}) },
@@ -430,7 +430,7 @@ export function createAgentRestarter({
         launchedGrid(built.overrides.gridLaunchRecord?.override), place, current,
         { launchArgs, ...(built.overrides.gridLaunchRecord ? { gridLaunchRecord: built.overrides.gridLaunchRecord } : {}),
           // And the row learns the home it came back in.
-          ...(source !== session ? { home: { home: source.claudeHome!, transcriptPath: source.transcriptPath!, resumeOnly: session.resumeOnly === true } } : {}) }, operation)
+          ...homeFrom(session, source) }, operation)
       if (typeof refreshed === 'string') return changed
       attach(refreshed)
       // A grid's name is one the person can choose, short enough to be guessed from a hash: the log says only that it is one.

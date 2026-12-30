@@ -31,7 +31,7 @@ const MAX_ROWS = 120
 const INPUT_CHUNK_BYTES = 2 * 1024
 const CONTROL_COMMAND_TIMEOUT_MS = 3_000
 /** The longest a control client keeps every other one and every paste waiting while it attaches, on a
- *  tmux before 3.7 (tmuxControlGate.ts), and an open waits for it: tmux answers an attach in milliseconds, and
+ *  tmux before 3.8 (tmuxControlGate.ts), and an open waits for it: tmux answers an attach in milliseconds, and
  *  the stream of one that has not in this long is closed. */
 const ATTACH_HOLD_MAX_MS = CONTROL_COMMAND_TIMEOUT_MS
 /** How long a going control client gets to exit after `detach-client`, and after a SIGKILL (END_WAIT_MS lies between). */
@@ -627,6 +627,12 @@ export class TmuxControlStream implements TerminalStreamHandle<TmuxRuntimeRef> {
     for (const stream of TmuxControlStream.live) if (stream.runtime.paneId === paneId) stream.sink.onRespawn?.()
   }
 
+  /** This process's own terminals, as tmux would name them to `OUTPUT_HOLD_ASKS` (nativePaneHold.ts), for a tmux that did not
+   *  answer in time: `$1` stands for the sessions that show [paneId]. A client on a pipe is named by its process. */
+  static own(paneId: string): string {
+    return [`${paneId} $1`, ...[...TmuxControlStream.live].map((stream) => `1 $${stream.runtime.paneId === paneId ? 1 : 0} client-${stream.child.pid}`)].join('\n')
+  }
+
   readonly runtime: TmuxRuntimeRef
   private readonly child: ChildProcessWithoutNullStreams
   private lineBuffer = Buffer.alloc(0)
@@ -716,8 +722,8 @@ export class TmuxControlStream implements TerminalStreamHandle<TmuxRuntimeRef> {
     // the flag was a usage error, the client exited at once, and no terminal opened on 3.1 or older.
     // Nothing is lost there: a control client that never sets its own size counts for none (`resize`).
     const flags = features.clientFlags ? ['-f', 'ignore-size'] : []
-    // On a tmux before 3.7, nothing tmux tells every control client may happen while this one attaches:
-    // it crashed the server, and every agent with it (tmuxControlGate.ts).
+    // On a tmux before 3.7 nothing tmux tells every control client may happen while this one attaches, nor before 3.8 a
+    // pane be replaced: either ended the server, and every agent with it (tmuxControlGate.ts).
     const leave = await enterTmuxRoom('attach', features)
     // An attach starts a server where tmux says that none runs, which it says of one that lives too (tmux.ts `tmuxCall`).
     // Before 3.2 it cannot be told not to: the server answered the read above.

@@ -179,11 +179,12 @@ may lack symbolicated stacks until the matching symbols are supplied.
 | `1.0.18 (107)` | 2026-12-26 | TestFlight, group Dev: uploaded at 14:31Z, valid and in testing from 14:33Z (21:33 VN). The chat's model chip and the Model sheet name the model's version and effort as the Desktop does, "Opus 5.6 · High", never Auto; the engine's word stays where the model doesn't say it, and a change shows at once with the chat open (#6271, needs CLI 0.7.99); an old account reading says its reset, never its age, and a Limited card says the week's figure and reset (#6267); a card's answer is taken when its choices changed meanwhile under the same card; the phone reads a dialog's answers only where all of them are drawn (#6258). Built from `main` at `de22fbd267` |
 | `1.0.18 (108)` | 2026-12-27 | TestFlight, group Dev: uploaded at 17:52Z, valid and in testing from 17:54Z (00:54 VN, 27 Dec). Nothing shows over the app about the account's devices: Your devices and its History say it, each History row naming who removed the device (#6276, #6280); an open phone menu never moves its rows (#6277); an answer goes only to the dialog it was given to. Built from `main` at `156e0ec31a` |
 | `1.0.18 (109)` | 2026-12-28 | TestFlight, group Dev: uploaded at 01:17Z (08:17 VN), valid. Usage is one Accounts row in Settings, and every way into Accounts opens at its computer and account, its sheet showing the limits first (#6278); History also names the device that told of a removal (#6280); a computer's page says that it was set up again, taken out of the account or one too many for its list, and an open page of a computer taken out closes (#6282, #6283, #6284); what the phone types into an agent's box is told apart from what a person types there (#6217, #6252, needs CLI 0.8.2); a voice take that fails to send is tried again by itself (#6297); Export logs under About in Settings (#6301). Built from `main` at `8882b3ddd2` |
-| `1.0.18 (110)` | — | TestFlight, group Dev. A voice stream lost while you speak opens again from the last confirmed word (#6299, needs backend 1.5.41); removing a device nobody has answered for yet says "Not confirmed yet", not that it failed, until the list settles it (#6322, needs CLI 0.8.3); the phone and the computer keep the same list by the same rules; Unlock's words are whole at the largest text on a narrow phone |
-| `1.0.18 (111)` | — | TestFlight, group Dev. Account is in the menu of your own Claude Code and Codex agents from its first opening, with one account too, and its value fills in when it comes (#6347); the unlock page's password hint reads whole at the largest text |
+| `1.0.18 (110)` | 2026-12-28 | TestFlight, group Dev: uploaded at 02:43Z (09:43 VN), valid. A voice stream lost while you speak opens again from the last confirmed word (#6299, needs backend 1.5.41); removing a device nobody has answered for yet says "Not confirmed yet", not that it failed, until the list settles it (#6322, needs CLI 0.8.3); the phone and the computer keep the same list by the same rules; Unlock's words are whole at the largest text on a narrow phone. Built from `main` at `d9900d806b` |
+| `1.0.18 (111)` | 2026-12-28 | TestFlight, group Dev: uploaded at 04:58Z (11:58 VN), valid. Account is in the menu of your own Claude Code and Codex agents from its first opening, with one account too, and its value fills in when it comes (#6347); the unlock page's password hint reads whole at the largest text. Built from `main` at `a3279fcf5d` |
+| `1.0.18 (112)` | — | TestFlight, group Dev. No password of another computer is asked for: its page says why it can't be opened and what to do, and taking one off the account is one question (#6350, needs CLI 0.8.5); a picture or file the agent's new conversation lacks stays in the box and goes in again at the next Send, and none goes in while the agent asks (#6162); a key typed just as the link to a computer is renewed is no longer lost (#6191); a file's path stands apart from the words sent with it; in Your devices, Remove takes that key alone, and the computer stays; a computer that needs a new sign-in names the one step that opens it, where there is one |
 
-`pubspec.yaml` is at `1.0.18+111`, the build after 110: **bump the `+N` past 111 once 111 is uploaded.**
-Do not upload 109 or anything below it again; 90 was used outside this record. Check App Store Connect
+`pubspec.yaml` is at `1.0.18+112`, the build after 111: **bump the `+N` past 112 once 112 is uploaded.**
+Do not upload 111 or anything below it again; 90 was used outside this record. Check App Store Connect
 before uploading if another release has happened meanwhile.
 
 ### Why the app is iPhone-only
@@ -248,21 +249,29 @@ terminal,tmux,ssh,claude,codex,cursor,coding,agent,developer,remote,shell,devops
 
 ## App Privacy
 
-Answer these from what the code actually does, not from habit. Swarm remote notifications have
-been removed: the app no longer registers APNs or FCM tokens and Android no longer bundles the
-Firebase Messaging SDK. The app posts no notifications of its own either (#6195). Analytics go to Autonomous's own
-`event_tracking` endpoint (`lib/analytics/`), and crash records are written to a local `errors.log`
-and never leave the device (`lib/core/crash_log.dart`).
+Answer these from what the code actually does, not from habit. The table is what App Store Connect says. A change that
+makes the app or its backend collect something new changes both.
 
 | Data type | Collected | Linked to the user | Purpose |
 | --- | --- | --- | --- |
-| Contact Info ▸ Email Address | Yes | Yes | App Functionality, Analytics |
-| Identifiers ▸ User ID | Yes | Yes | App Functionality, Analytics |
-| Identifiers ▸ Device ID | Yes | Yes | App Functionality: the device public key identifies an authorized app in the account device log (`lib/viewer/device_log_sync.dart`) |
-| User Content ▸ Audio Data | Yes | Yes | App Functionality: what is said into the mic is turned into the message for the agent |
-| Usage Data ▸ Other Usage Data | Yes | Yes | App Functionality: seconds of voice used each day, by account, for the daily voice limit, kept 35 days |
+| Contact Info ▸ Name | Yes | Yes | App Functionality: from the Google or Apple sign-in |
+| Contact Info ▸ Email Address | Yes | Yes | App Functionality |
+| Location ▸ Coarse Location | Yes | Yes | Analytics: the country, from the network (`backend/src/lib/clientGeo.ts`) |
+| User Content ▸ Audio Data | Yes | Yes | App Functionality: what is said into the mic is turned into the message for the agent; no sound is kept |
+| User Content ▸ Other User Content | Yes | Yes | App Functionality: the names of tabs, agents and computers |
+| Identifiers ▸ User ID | Yes | Yes | App Functionality |
+| Identifiers ▸ Device ID | Yes | Yes | App Functionality: the phone's public key and name identify an authorized app in the account device log (`lib/viewer/device_log_sync.dart`) |
 | Usage Data ▸ Product Interaction | Yes | Yes | Analytics |
-| Diagnostics | No | — | crash log stays on device |
+| Usage Data ▸ Other Usage Data | Yes | Yes | App Functionality: seconds of voice used each day, by account, for the daily voice limit, kept 35 days |
+| Diagnostics ▸ Other Diagnostic Data | Yes | No | Analytics: counts of failures, totals only |
+
+**Not collected:** Precise Location, Photos or Videos, Emails or Text Messages, Contacts, Purchases, Browsing or Search
+History, Crash Data, Advertising Data. Crash records stay on the phone, in `errors.log` and the app's log
+(`lib/core/crash_log.dart`); they leave it only in a file the person shares with Settings ▸ About ▸ Export logs.
+
+**Usage counts.** The phone sends fixed counters to Autonomous's backend (`lib/measurement/`, `/api/product-usage/`),
+under Settings ▸ Privacy ▸ Share product usage data, which a person can turn off. See what's shared, there, lists them
+(`lib/phone/privacy_shared_fields.dart`). The app registers no push token and posts no notifications of its own.
 
 **Voice.** Only a take the person records with the mic is sent, as audio, over TLS with the account's sign-in, to
 Autonomous's backend, which passes it to a speech service and hands back the words. There are two: Deepgram, and
@@ -279,9 +288,9 @@ words then go to the person's own computer as any message does. The phone sends 
 **Tracking: No.** Nothing here follows a person across other companies' apps or goes to a data
 broker, so the app needs no App Tracking Transparency prompt.
 
-Terminal contents are deliberately outside all of this: `Analytics.track`'s contract forbids message
-text, prompts, terminal output, file contents and absolute paths, and the session bytes themselves
-are end-to-end encrypted.
+Terminal contents are deliberately outside all of this. `ProductMeasurement` takes fixed counters only, never message
+text, prompts, terminal output, file contents or paths. Terminal text, messages to agents, pictures and files go end to
+end encrypted to the person's own computer.
 
 ## App Review notes — the part that gets 1.0 rejected
 
@@ -456,10 +465,11 @@ team's password manager.**
      machine paired to it online, for the same reason as [App Review notes](#app-review-notes--the-part-that-gets-10-rejected).
    - *Ads*: no. *Content rating*: fill the questionnaire (a utility, no user-generated content shown
      to others). *Target audience*: 18+.
-   - *Data safety*: the [App Privacy](#app-privacy) table above, restated — email address and user ID
-     (app functionality, analytics), app interactions (analytics), device or other IDs (the device
-     public key: app functionality); all encrypted in transit; no data shared with third parties;
-     crash logs stay on the device.
+   - *Data safety*: the [App Privacy](#app-privacy) table above, restated — name, email address and user ID (app
+     functionality), approximate location (the country: analytics), app interactions (analytics), other user-generated
+     content (the names of tabs, agents and computers: app functionality), device or other IDs (the phone's public key
+     and name: app functionality), diagnostics (counts of failures: analytics); all encrypted in transit; no data shared
+     with third parties; crash records stay on the phone.
      Plus Audio ▸ Voice or sound recordings (app functionality), processed ephemerally: the backend
      stores neither the audio nor its words (**Voice**, under the table). Pictures and files sent to an
      agent are not collected: they go end to end to the user's own machine, where we cannot read them.
@@ -500,3 +510,4 @@ account (Autonomous Inc.) is exempt — check which kind the account is before p
 | `79` (1.0.12) | 2026-11-03 | Built, same code as iOS 1.0.12 (79), from `e8620dbe`; to be uploaded by hand |
 | `86` (1.0.12) | 2026-11-11 | Production, uploaded outside this record (seen in Play Console on 2026-11-20) |
 | `89` (1.0.12) | 2026-11-20 | Production, sent for review. Same code as iOS 1.0.12 (89). Play warned that `ACCESS_WIFI_STATE` made `android.hardware.wifi` required; ignored for 89, declared optional from 90 on |
+| `111` (1.0.18) | 2026-12-29 | Production, all users. Same code as iOS 1.0.18 (111), a3279fcf5d |

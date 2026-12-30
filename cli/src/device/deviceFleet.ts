@@ -26,6 +26,8 @@ const STOP_ANSWER_MS = 30_000
 
 /** Consecutive failed round trips before a machine's E2EE session is thrown away — see `rpc()`. */
 const RESET_AFTER_FAILURES = 2
+/** How long a model change may take there, as the phone gives it: sooner given up, it is said to have failed and takes. */
+const CHANGE_WAIT_MS = 45_000
 
 /**
  * Requests that only read, asked once more when their machine's session went before the answer came. The
@@ -215,17 +217,17 @@ export class DeviceFleet implements MachineFleet {
    * Every RPC goes through here so `reachable()` reads a fact rather than a guess. It rethrows
    * untouched — this is a witness, not a handler.
    */
-  private async rpc(machineId: string, type: string, payload: Record<string, unknown>, again = false): Promise<Record<string, unknown>> {
+  private async rpc(machineId: string, type: string, payload: Record<string, unknown>, options: { again?: true; timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
     const heard = this.answers.get(machineId) ?? 0
     try {
-      const res = await this.opts.link.rpc(type, payload, machineId)
+      const res = await this.opts.link.rpc(type, payload, machineId, { timeoutMs: options.timeoutMs })
       this.health.set(machineId, { ok: true, at: Date.now() })
       this.misses.delete(machineId)
       return res
     } catch (err) {
       // Its session went before the answer came (the far daemon restarted): a read is asked once more, on
       // the new session, and is no miss — nothing about the machine is known yet.
-      if (!again && (err as Error).message === SESSION_GONE && READS.has(type)) return this.rpc(machineId, type, payload, true)
+      if (!options.again && (err as Error).message === SESSION_GONE && READS.has(type)) return this.rpc(machineId, type, payload, { again: true })
       // The machine answered something of its own while this was out (a late reply to an earlier request, or this
       // one's error): it is up, and slow or refusing, not gone. No miss, and its session stays.
       if ((this.answers.get(machineId) ?? 0) !== heard) throw err
@@ -312,12 +314,9 @@ export class DeviceFleet implements MachineFleet {
       expectedQuestions: answer.questions, selectedLabels: answer.selections } })
   }
 
-  updateAgent(machineId: string, agentId: string, model?: string, effort?: string): void {
-    if (!model) return
+  async updateAgent(machineId: string, agentId: string, engine: string, model: string, effort?: string): Promise<void> {
     // The far end owns what the profile means; this only reassembles the opaque string it round-trips.
-    const selectedModel = `runtime-v1:${agentId}:claude:${model}@${effort || 'auto'}`
-    void this.rpc(machineId, 'agent_update', { agentId, selectedModel })
-      .catch((err) => this.opts.log(`device: agent_update failed (${errorKind(err)})`))
+    await this.rpc(machineId, 'agent_update', { agentId, selectedModel: `runtime-v1:${agentId}:${engine}:${model}@${effort || 'auto'}` }, { timeoutMs: CHANGE_WAIT_MS })
   }
 
   async forkAgent(machineId: string, agentId: string): Promise<string> {

@@ -120,6 +120,9 @@ class AttachPhone {
   /// What was typed in the terminals.
   final keys = <String>[];
 
+  /// What stands in `a`'s prompt, one after another: a file's path, what the app pastes, a message's words.
+  String prompt = '';
+
   /// Whether the line takes a message.
   bool takesMessages = true;
 
@@ -162,12 +165,21 @@ class AttachPhone {
       agentId: id,
       agentName: id,
       engineId: 'claude',
-      send: (type, payload) async =>
-          (type != 'message' || takesMessages) &&
-          await conn.sendTerminalFrame(type, payload),
+      send: (type, payload) async {
+        if (type == 'message') {
+          if (!takesMessages) return false;
+          if (id == 'a') prompt += payload['content'] as String;
+        }
+        return conn.sendTerminalFrame(type, payload);
+      },
       sendBinary: (frame) async {
         if (frame.kind == TerminalBinaryKind.input) {
           keys.add(utf8.decode(frame.bytes));
+        }
+        if (id == 'a' &&
+            (frame.kind == TerminalBinaryKind.appPaste ||
+                frame.kind == TerminalBinaryKind.paste)) {
+          prompt += utf8.decode(frame.bytes);
         }
         return true;
       },
@@ -323,11 +335,14 @@ class AttachPhone {
       _says('terminal_chunked_upload_begin_result', {'accepted': false});
 
   /// The computer pressed the paste key.
-  Future<void> pastes() => _says(
-    uploads.last['uploadKind'] == 'image'
-        ? 'terminal_paste_image_result'
-        : 'terminal_paste_file_result',
-  );
+  Future<void> pastes() {
+    final upload = uploads.last;
+    if (upload['uploadKind'] == 'image') {
+      return _says('terminal_paste_image_result');
+    }
+    prompt += '/drops/${upload['filename']}';
+    return _says('terminal_paste_file_result');
+  }
 
   /// The computer answers with an error, once all of it had left the phone.
   Future<void> fails() =>

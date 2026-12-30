@@ -17,9 +17,8 @@ import { errorKind } from '../lib/log.js'
 import { LAUNCH_READ_MS } from '../lib/questionController.js'
 import { within } from '../lib/pathContainment.js'
 import { answered, leadsTo } from './answered.js'
-import { accountOf } from './choices.js'
-import { keptApart } from './claudeHistory.js'
-import { switchable } from './codexHistory.js'
+import { accountOf, homeOf } from './choices.js'
+import { keepsOwnHistory, switchable } from './ownHistory.js'
 import { copySession, orNothing, type SessionFiles } from './copy.js'
 import type { CoreDoor, Look, Restarted } from './coreDoor.js'
 import { tailOf } from './files.js'
@@ -66,7 +65,7 @@ export interface SwitchDeps {
   background(row: AgentView): Promise<Background | null>
   /** What an agent that asked for itself is told when it stays on [from], as it was not switched to [to] for that reason.
    *  Null: nothing. [to] undefined: it is gone. */
-  stays(from: Account, to: Account | undefined, why: SwitchWhy): string | null
+  stays(from: Account | undefined, to: Account | undefined, why: SwitchWhy): string | null
   /** Whether the automatic setting is on, as the account says now. Never rejects. */
   automatic(): Promise<boolean>
   /** The accounts whose login no longer works here changed (#6030): what is offered is to be made again. */
@@ -221,7 +220,7 @@ type Expired = Pick<SwitchRecord, 'agentId' | 'engine' | 'by' | 'stop' | 'from' 
 /** The two accounts of a switch, and what a session launches with. */
 interface Way { from: Account; to: Account; launch: NodeJS.ProcessEnv }
 /** An account as a copy of a conversation knows it: its engine and its folder, null for System default's. */
-type Place = Pick<Account, 'engine' | 'home'>
+type Place = Pick<Account, 'engine' | 'home' | 'made'>
 /** After a restart: the account the agent runs on. Null: none, when its engine is `gone`, else it can't be told yet. */
 interface Landed { on: Account | null; gone: boolean }
 
@@ -255,6 +254,8 @@ type Whose = Parameters<typeof nextAccount>[0]
 interface Want { row: AgentView; stop: Stop | null; to: Account | null; by: SwitchBy; mayEnd?: number; named?: boolean; self?: boolean; now?: boolean }
 
 export function createSwitcher(deps: SwitchDeps): {
+  /** Whether the agent of [row], which is on none of the accounts, can be switched to one all the same. Null: not known now. */
+  leaves(row: AgentView): Promise<boolean | null>
   /** Whether [to], picked by name, can take the agent now. Null: yes. `until`: when its limit ends. Changes nothing. */
   check(row: AgentView, to: Account, mayEnd: number, by: SwitchBy): Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>
   /** The conversation of a stopped agent's [row], from [from] into [to], as a switch finds it there: the one file, by the
@@ -575,9 +576,9 @@ export function createSwitcher(deps: SwitchDeps): {
 
   /** The account the agent is on is told first: its record names it. */
   async function begin(job: Job): Promise<void> {
-    const { engine, to } = job.record
+    const { to, named } = job.record
     await store.look()
-    const from = await placeOf(store.list(engine), job.row, await deps.env())
+    const from = await leftOf(job.row, await deps.env(), named)
     if (typeof from === 'string') throw refused(job, from)
     job.record.from = from.id
     await save(job, 'waiting', { to: to || from.id })
@@ -589,9 +590,9 @@ export function createSwitcher(deps: SwitchDeps): {
     await isIdle(job)
     const launch = await deps.env()
     await store.look()
-    const from = await placeOf(store.list(engine), job.row, launch)
+    const from = await leftOf(job.row, launch, job.record.named)
     if (typeof from === 'string') throw refused(job, from)
-    const to = await destination(job, from)
+    const to = await destination(job, from, launch)
     job.gone.signal.throwIfAborted()
     job.to = to.id
     job.goes = true
@@ -657,7 +658,8 @@ export function createSwitcher(deps: SwitchDeps): {
     job.spoke = said
     const launch = await deps.env()
     await store.look()
-    const [from, to] = [record.from, record.to].map((id) => store.list(engine).find((account) => account.id === id))
+    const accounts = store.list(engine), to = accounts.find(({ id }) => id === record.to)
+    const from = record.from ? accounts.find(({ id }) => id === record.from) : nowhere(engine)
     if (step === 'waiting' || step === 'copying') {
       // It was told already that it stays. One that goes on from a login that no longer works has no stop of its own to be asked
       // for anew by (#6030).
@@ -669,7 +671,7 @@ export function createSwitcher(deps: SwitchDeps): {
     if (!from || !to) throw refused(job, 'unsure')
     const way = { from, to, launch }, settled = async (): Promise<Landed> => {
       const there = await rowOf(agentId)
-      return { on: await settledOn(there, [from, to], launch), gone: !there }
+      return { on: await settledOn(there, [to, from], launch), gone: !there }
     }
     let end = await settled(), path: string | undefined
     // It was being sent back.
@@ -699,6 +701,27 @@ export function createSwitcher(deps: SwitchDeps): {
       return 'not_ready' as const
     })
   }
+  /** Whether an agent on none of the accounts can be taken off its folder all the same: that was System default as it started,
+   *  and is on no list since (#6416). Its conversation is System default's file too, by the file itself, and its folder the one
+   *  the core takes it from: the one its row names, and where a Claude Code's names none, the one its conversation is in. */
+  async function canLeave(row: AgentView, launch: NodeJS.ProcessEnv): Promise<boolean> {
+    const { engine, transcriptPath } = row, at = homeOf(row), its = (engine === 'codex' ? row.codexHome : row.claudeHome) ?? null
+    if (!transcriptPath || !at || engine === 'codex' && its === null) return false
+    if (its !== null && !await isSameFile(its, at)) return false
+    const left = nowhere(engine as AccountEngine), { transcript } = await filesOf(row, left, left, launch)
+    return isSameFile(transcript.to, transcript.from)
+  }
+  /** What such an agent leaves. It is no account: no id, no login, nothing of it set up. Back is
+   *  the folder its row names, else System default, as the core launches it. */
+  const nowhere = (engine: AccountEngine): Account => ({ id: '', engine, home: null, name: null, made: false, key: null, number: null })
+
+  /** Where a switch takes the agent of [row] from. Off a folder on no list only by an account that was [named] for it. */
+  async function leftOf(row: AgentView, launch: NodeJS.ProcessEnv, named: boolean): Promise<Account | 'home_unknown' | 'not_ready'> {
+    const engine = row.engine as AccountEngine, on = await placeOf(store.list(engine), row, launch)
+    if (on !== 'home_unknown' || !named) return on
+    return canLeave(row, launch).then((can) => can ? nowhere(engine) : on, () => 'not_ready' as const)
+  }
+
   /** The same, null where it is none or can't be told. */
   const whichOf = async (accounts: readonly Account[], row: AgentView, launch: NodeJS.ProcessEnv): Promise<Account | null> => {
     const account = await placeOf(accounts, row, launch)
@@ -715,7 +738,11 @@ export function createSwitcher(deps: SwitchDeps): {
   }
 
   const isOpenElsewhere = (row: AgentView, { from, to, launch }: Way): Promise<boolean> =>
-    deps.openElsewhere(row, [folderOf(from, launch), folderOf(to, launch)])
+    deps.openElsewhere(row, [from.id ? folderOf(from, launch) : homeOf(row)!, folderOf(to, launch)])
+
+  /** Whether one of [places] keeps its own history, so that no switch between them takes a conversation along. */
+  const isApart = async (places: readonly Place[], launch: NodeJS.ProcessEnv): Promise<boolean> =>
+    (await Promise.all(places.map((place) => keepsOwnHistory(place, defaultFolder(place.engine, launch))))).some(Boolean)
 
   /** Copies the conversation as it is now. `path`: where its transcript is there. It is there already, as every account's
    *  history is System default's (#5844, #5900): the copy finds the same file and writes nothing. One whose history is apart
@@ -723,11 +750,9 @@ export function createSwitcher(deps: SwitchDeps): {
   async function copy(row: AgentView, { from, to, launch }: { from: Place; to: Place; launch: NodeJS.ProcessEnv }) {
     const files = await filesOf(row, from, to, launch)
     if (!await isSameFile(files.transcript.to, files.transcript.from)) {
-      // Its history is its own: for good, as on another disk than System default's, or until a later try links it. A Codex
+      // Its history is its own: for good, as in a folder the person linked or on another disk, or until a later try links it. A Codex
       // one waits for its folder's conversations to move, while no agent runs there.
-      const source = defaultFolder(row.engine as AccountEngine, launch)
-      const apart = row.engine === 'claude'
-        && (await Promise.all([from, to].map((account) => keptApart(folderOf(account, launch), source)))).some(Boolean)
+      const apart = await isApart([from, to], launch)
       log(`[accounts] ${row.engine} switch · history ${apart ? 'apart' : 'not linked yet'}`)
       return { ok: false, why: apart ? 'history_apart' : 'not_ready' } as const
     }
@@ -754,8 +779,8 @@ export function createSwitcher(deps: SwitchDeps): {
     }
     if (answer?.ran === 'new') return { on: into, gone: false }
     if (answer?.ran === 'old') return { on: into === to ? from : to, gone: false }
-    if (answer) return { on: await settledOn(await rowOf(row.agentId), [from, to], launch), gone: true }
-    return { on: await lands(job, [from, to], launch), gone: false }
+    if (answer) return { on: await settledOn(await rowOf(row.agentId), [to, from], launch), gone: true }
+    return { on: await lands(job, [to, from], launch), gone: false }
   }
 
   /** A row whose engine was started, and has not named itself to it yet. */
@@ -785,14 +810,31 @@ export function createSwitcher(deps: SwitchDeps): {
     }
   }
 
-  /** The one of [accounts] the agent of [row] runs on, once its launch is over. */
-  const settledOn = async (row: AgentView | null, accounts: readonly Account[], launch: NodeJS.ProcessEnv): Promise<Account | null> =>
-    row && (!row.launch || row.launch.state === 'ready' && !row.launch.home) ? whichOf(accounts, row, launch) : null
+  /** The one of [accounts] the agent of [row] runs on, once its launch is over. The one that is no account ([nowhere]): also
+   *  while it is in a folder on no list, as the core has it back where its row names that (#6416). */
+  const settledOn = async (row: AgentView | null, accounts: readonly Account[], launch: NodeJS.ProcessEnv): Promise<Account | null> => {
+    if (!row || row.launch && (row.launch.state !== 'ready' || row.launch.home)) return null
+    const on = await whichOf(accounts, row, launch), none = accounts.find(({ id }) => !id)
+    if (on || !none) return on
+    const at = await leftOf(row, launch, true)
+    return typeof at !== 'string' && !at.id ? none : null
+  }
+
+  /** Whether an agent that is [on] that account is back where [way] took it from. From a folder on no list that can be System
+   *  default (#6416): then it is named from here on. */
+  async function isWhereItWas(job: Job, way: Way, on: Account | null): Promise<boolean> {
+    if (on !== way.from) return false
+    if (!job.record.from) {
+      const row = await rowOf(job.record.agentId)
+      job.record.from = (row && await whichOf(store.list(way.from.engine), row, way.launch))?.id ?? ''
+    }
+    return true
+  }
 
   /** The core is done. The agent has to be on the account it goes to, in the copy at [path], where that is known. */
   async function landed(job: Job, way: Way, { on, gone }: Landed, path?: string): Promise<Over> {
     const { agentId, by, stop, at } = job.record
-    if (on === way.from) {
+    if (await isWhereItWas(job, way, on)) {
       if (job.record.engine === 'codex') wentBack(job, 'launch')
       throw refused(job, 'went_back')
     }
@@ -847,7 +889,7 @@ export function createSwitcher(deps: SwitchDeps): {
     wentBack(job, reason)
     const { on, gone } = await sendBack(job, row, way, path)
     const ends = (why: SwitchWhy, more: Partial<AccountState> = {}): Over => new Over('went_back', shown(job, 'refused', { why, ...more }))
-    if (on === way.from) {
+    if (await isWhereItWas(job, way, on)) {
       const { look } = await started(job.record.agentId)
       if (look && CODEX_REFUSALS.get(look.dialog as 'open_elsewhere') === 'active_writer') return ends('two_panes')
       // Another account's conversation is the lab's refusal, not a start that failed: it is back where it was (#5982's review).
@@ -866,7 +908,7 @@ export function createSwitcher(deps: SwitchDeps): {
   /** The engine is in another conversation than the one at [path]: the agent goes back to that one. */
   async function strayed(job: Job, row: AgentView, way: Way, path: string): Promise<Over> {
     const { on, gone } = await sendBack(job, row, way, path)
-    return on || gone ? refused(job, on === way.from ? 'went_back' : on ? 'unsure' : 'stopped') : unknown(job)
+    return on || gone ? refused(job, await isWhereItWas(job, way, on) ? 'went_back' : on ? 'unsure' : 'stopped') : unknown(job)
   }
 
   /** One that stood at its limit, that asked for itself, whose turn a Now stopped (#5926), or whose turn a login refused (#6030)
@@ -987,7 +1029,8 @@ export function createSwitcher(deps: SwitchDeps): {
   async function tellStays(job: Job, state: AccountState | null): Promise<void> {
     const { agentId, engine, from, to, inputId, step, at } = job.record, accounts = store.list(engine)
     const on = accounts.find(({ id }) => id === from)
-    if (state?.show !== 'refused' || !on || job.spoke || now() - at >= WAIT_MS) return
+    // Its account is gone. One that was on none has none to be told of (#6416).
+    if (state?.show !== 'refused' || from && !on || job.spoke || now() - at >= WAIT_MS) return
     // Refused by its lab there, it stays there unless it was sent back (#5900).
     if (state.why === 'lab_refused' && !state.back) return
     const text = deps.stays(on, accounts.find(({ id }) => id === to), state.why!)
@@ -1014,8 +1057,8 @@ export function createSwitcher(deps: SwitchDeps): {
     const { agentId, engine, transcriptPath, model } = row
     const lines = await tailOf(transcriptPath!), { state, by, tried } = was
     if (states.get(agentId) !== was) return
-    if (engine === 'claude' && isLoginExpired(lines, was.since) && state.from && state.to) {
-      const { from, to, stop = null } = state
+    if (engine === 'claude' && isLoginExpired(lines, was.since) && state.to) {
+      const { from = '', to, stop = null } = state
       return expired({ agentId, engine, by, stop, from, to, self: false, ...(tried ? { tried } : {}) }, row)
     }
     const isLabs = engine === 'claude' ? isOrganizations(lines) : !stopIn('codex', agentId, lines, model) && codexError(lines) !== 'server_overloaded'
@@ -1031,7 +1074,7 @@ export function createSwitcher(deps: SwitchDeps): {
   async function expired(ended: Expired, row: AgentView): Promise<void> {
     const { agentId, engine, by, stop, from, to, self } = ended
     const isThere = store.list(engine).some(({ id }) => id === to)
-    const tried = [...new Set([...ended.tried ?? [], from, to])]
+    const tried = [...new Set([...ended.tried ?? [], ...from ? [from] : [], to])]
     let next: SwitchRecord | null = null
     if (isThere && by !== 'tap' && tried.length < TRIED_MAX && await deps.automatic()) {
       // As the switch it goes on with chooses: one that finds none would only say so.
@@ -1057,7 +1100,7 @@ export function createSwitcher(deps: SwitchDeps): {
     if (kept) deps.marked()
     if (jobs.has(agentId)) return
     if (kept && next) return enqueue(take(row, next, 'moving', {}).job)
-    show({ agentId, by, ...ended.tried ? { tried: ended.tried } : {} }, { show: 'refused', why: 'login_expired', ...stop === null ? {} : { stop }, from, to })
+    show({ agentId, by, ...ended.tried ? { tried: ended.tried } : {} }, { show: 'refused', why: 'login_expired', ...stop === null ? {} : { stop }, ...from ? { from } : {}, to })
   }
 
   /** The account [id]'s login works here again (#6030). Where it was marked, the mark goes, the rows that wait for it clear,
@@ -1330,6 +1373,7 @@ export function createSwitcher(deps: SwitchDeps): {
    *  folder is gone. Where it says nobody is signed in, null: the agent has no login of its own to leave, so a switch goes where
    *  it is sent, and a refusal would ask for a restart or a sign-in that changes nothing (#6005). */
   async function loginOf(account: Account): Promise<{ key: string | null } | { why: 'home_unknown' | 'not_ready' }> {
+    if (!account.id) return { key: null }
     const identity = await who(account)
     if (identity.state === 'in') return { key: identity.key }
     if (account.key) return { key: account.key }
@@ -1344,7 +1388,7 @@ export function createSwitcher(deps: SwitchDeps): {
 
   /** Where the agent goes: the one that was picked by name, or the next one, which for a tap has to be the one it named. Its last
    *  turn may have ended at the limit since it was asked for. */
-  async function destination(job: Job, from: Account): Promise<Account> {
+  async function destination(job: Job, from: Account, launch: NodeJS.ProcessEnv): Promise<Account> {
     const { engine } = from, login = await loginOf(from)
     if ('why' in login) throw refused(job, login.why)
     const { key } = login
@@ -1363,9 +1407,16 @@ export function createSwitcher(deps: SwitchDeps): {
       if (no) throw refused(job, no.why, no.until === undefined ? {} : { resetsAt: no.until })
       return store.list(engine).find(({ id }) => id === job.record.to)!
     }
+    const { by, to } = job.record
+    const offered = by === 'tap' ? store.list(engine).find(({ id }) => id === to) : undefined
+    // Neither is a choice again: no try takes a conversation there, or from here (#6416).
+    if (offered && await isApart([from, offered], launch)) {
+      log(`[accounts] ${engine} switch · history apart`)
+      throw refused(job, 'history_apart')
+    }
+    if (await isApart([from], launch)) throw new Over('no_account', null)
     const { next, spent } = await choose(engine, whose, job.record.tried)
     await cool(spent)
-    const { by, to } = job.record
     // Work that reached an account it was not meant for can't be taken back. So the row has its choice again, as it is by now.
     // Where that still offers the same one, which only didn't answer just now, the row says that nothing was switched.
     if (by === 'tap' && next.to?.id !== to) {
@@ -1389,8 +1440,8 @@ export function createSwitcher(deps: SwitchDeps): {
    *  1%, or signed out. `spent`: the limits those readings show. None that is being added: its folder may still be taken away.
    *  Nor one [tried] names, as the stop has been on it (#6030). */
   async function choose(engine: AccountEngine, from: Whose, tried: readonly string[] = []): Promise<{ next: ReturnType<typeof nextAccount>; spent: Cooldown[] }> {
-    // A Codex account whose conversations are not System default's yet would not have the agent's (#5900).
-    const ready = await switchable(store.list(engine).filter(({ id, adding }) => !adding && !deps.leaving(id) && !tried.includes(id)).map((account) => ({ account })))
+    // One whose conversations are not System default's would not have the agent's (#5900, #6416).
+    const ready = await switchable(store.list(engine).filter(({ id, adding }) => !adding && !deps.leaving(id) && !tried.includes(id)).map((account) => ({ account })), { home, env: deps.env })
     const candidates = await Promise.all(ready.map(({ account }) => account).map(async (account): Promise<Candidate> => {
       const identity = await who(account)
       return { account, identity, windows: identity.state === 'in' ? await deps.reading(engine, identity.key) : null }
@@ -1446,6 +1497,7 @@ export function createSwitcher(deps: SwitchDeps): {
   }
 
   return {
+    leaves: async (row) => canLeave(row, await deps.env()).catch(() => null),
     async check(row, to, mayEnd, by) {
       try {
         const { state, commands } = await door.look(row)
@@ -1454,13 +1506,15 @@ export function createSwitcher(deps: SwitchDeps): {
         if (commands > mayEnd) return { why: 'commands', commands }
         if (isOpenTwice(row, await live())) return { why: 'two_panes' }
         await store.look()
-        const launch = await deps.env(), from = await placeOf(store.list(to.engine), row, launch)
+        const launch = await deps.env(), from = await leftOf(row, launch, true)
         if (typeof from === 'string') return { why: from }
         const login = await loginOf(from)
         if ('why' in login) return login
         const { key } = login
         if (await isOpenElsewhere(row, { from, to, launch })) return { why: 'two_panes' }
-        return (await fits(to.id, { key, model: modelOf(row, await lastTurn(row)) }, to.engine, isBack(row.agentId, to.id), by)).no
+        const { no } = await fits(to.id, { key, model: modelOf(row, await lastTurn(row)) }, to.engine, isBack(row.agentId, to.id), by)
+        // Before a turn is stopped for it.
+        return no ?? (await isApart([from, to], launch) ? { why: 'history_apart' } : null)
       } catch (error) {
         log(`[accounts] ${to.engine} switch not checked · ${errorKind(error)}`)
         return { why: 'not_ready' }

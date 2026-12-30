@@ -21,6 +21,8 @@ import 'package:flutter/semantics.dart'
 import 'package:xterm/xterm.dart' show Terminal, TerminalKey, TerminalStyle;
 
 import 'package:harness_mobile/accounts/account_choice_card.dart';
+import 'package:harness_mobile/accounts/account_lines.dart'
+    show kAccountUnknown;
 import 'package:harness_mobile/accounts/accounts_controller.dart'
     show AccountsStatus;
 import 'package:harness_mobile/accounts/agent_account_line.dart';
@@ -1503,7 +1505,6 @@ class _TerminalPageState extends State<TerminalPage>
     machineId: widget.machineId,
     agentId: widget.agentId,
     onUseCodex: (agent) => unawaited(_changeAgent(agent)),
-    onRestart: (agent) => unawaited(_restart(agent)),
   );
 
   /// The line above the mic, highest first: a two-second message (`✓ 1 yes`, or an error in red),
@@ -2464,10 +2465,26 @@ class _TerminalPageState extends State<TerminalPage>
   /// are a draft.
   void _takeSendBack() => _attachments.takeBack(this);
 
+  static const _answerFirst = "Answer the agent's question first.";
+
   /// A message from Chat UI's composer: the same `message` the mic's words go as, on a terminal this
   /// phone takes back first if another has it.
   Future<bool> _sendChat(String text) async {
     final engine = _engine, acts = _acts;
+    // What the agent's last prompt had and its new one lacks goes in again first (#6162), never into a question: its
+    // paste key would land in the dialog, so all of it stays in the box until the question is answered.
+    if (_attachments.kept.isNotEmpty && _asked) {
+      _reports()(_answerFirst);
+      // The keyboard goes, so that the question's card has its room: on the smallest phones it is a strip under it.
+      _messageBox.unfocus();
+      return false;
+    }
+    for (final item in _attachments.kept) {
+      _attachments.again(
+        item,
+        _intoPrompt(item.what, item.path, item.name, _reports()),
+      );
+    }
     // The words never go without a picture that is still on its way (#6162), nor into what came up meanwhile.
     if (_attachments.busy &&
         (!await _attachments.there(this) || _chatBlocked)) {
@@ -2692,17 +2709,23 @@ class _TerminalPageState extends State<TerminalPage>
     );
   }
 
+  bool get _asked =>
+      widget.notifier.questionFor(widget.machineId, widget.agentId) != null;
+
   /// Puts what was picked into the agent's prompt, once it is called. A terminal another app holds is taken back for it
   /// now, by the person's own pick or second try. The turn of one that waited only waits for the terminal, as after a
   /// short break. In a chat that only watches its terminal ([AppNotifier.watchingChat]) nothing is taken at the pick: the
   /// paste takes the terminal for itself alone ([_withTerminal]), and only from the page in front, as the key bar's
   /// picture does (#6210); one whose turn comes with its page away is not sent.
-  Future<UploadEnd> Function() _intoPrompt(
+  /// Null while the agent asks: a picture never goes in then, its paste key would land in the question. It is kept, and
+  /// goes in at the next Send (#6162).
+  Future<UploadEnd> Function()? _intoPrompt(
     Attached what,
     String path,
     String name,
     void Function(String message) report,
   ) {
+    if (_asked) return null;
     final TerminalPage(:notifier, :machineId, :agentId) = widget;
     if (mounted &&
         widget.isActive &&
@@ -2725,7 +2748,11 @@ class _TerminalPageState extends State<TerminalPage>
       onTerminal: (paste) async {
         if (notifier.watchingChat(machineId, agentId)) {
           if (!mounted || !widget.isActive) return null;
-          return _withTerminal('attach', (session) => pasteOn(session, paste));
+          return _withTerminal(
+            'attach',
+            (session) => pasteOn(session, paste),
+            settle: what == Attached.file ? _spaceGoesIn : null,
+          );
         }
         final session = await _takingInput(
           () => notifier.paneOfAgent(machineId, agentId)?.session,
@@ -2835,6 +2862,10 @@ class _TerminalPageState extends State<TerminalPage>
       }) ??
       false;
 
+  /// How long the space after a file's path ([TerminalSession.attachFile]) has to go in: the computer pastes it with
+  /// two short commands and says nothing of it, and a let-go of the terminal meanwhile would drop it.
+  static const _spaceGoesIn = Duration(milliseconds: 500);
+
   /// [press] on [session]'s keys, then a wait for the agent to draw again, at most 1.5 s. Until then what was pressed may
   /// still be on its way out, and a let-go of the terminal ([_withTerminal]) would drop it.
   Future<void> _pressedAndDrawn(
@@ -2859,11 +2890,13 @@ class _TerminalPageState extends State<TerminalPage>
   /// terminal ([AppNotifier.watchingChat]) that is a take for [action] alone: it lets go after, however [action] ends,
   /// done, failed, thrown or with the page gone meanwhile, so whoever works at the computer gets its keys and its size
   /// back (#6210). Rows that overlap share the take, let go once the last of them ends ([AppNotifier.rowStarted]),
-  /// whichever page started them. Null where the terminal can't be had.
+  /// whichever page started them. Null where the terminal can't be had. [settle]: how long the take lasts after
+  /// [action], for what the computer gives no answer to.
   Future<T?> _withTerminal<T>(
     String why,
-    Future<T> Function(TerminalSession session) action,
-  ) async {
+    Future<T> Function(TerminalSession session) action, {
+    Duration? settle,
+  }) async {
     // Read now: the page may be gone by the time the take ends.
     final notifier = widget.notifier,
         machineId = widget.machineId,
@@ -2872,7 +2905,9 @@ class _TerminalPageState extends State<TerminalPage>
     try {
       final session = await _sessionForInput(why: why);
       if (session == null) return null;
-      return await action(session);
+      final done = await action(session);
+      if (settle != null) await Future<void>.delayed(settle);
+      return done;
     } finally {
       if (notifier.rowEnded(machineId, agentId) &&
           notifier.watchingChat(machineId, agentId)) {
@@ -3933,10 +3968,11 @@ class _TerminalPageState extends State<TerminalPage>
   Future<T?> _afterPicker<T>(
     String why,
     TerminalSession session,
-    Future<T> Function(TerminalSession session) paste,
-  ) async {
+    Future<T> Function(TerminalSession session) paste, {
+    Duration? settle,
+  }) async {
     if (widget.notifier.watchingChat(widget.machineId, widget.agentId)) {
-      return _withTerminal(why, paste);
+      return _withTerminal(why, paste, settle: settle);
     }
     return session.acceptsInput ? paste(session) : null;
   }
@@ -3989,7 +4025,12 @@ class _TerminalPageState extends State<TerminalPage>
               session,
             ),
         report: _reports(),
-        onTerminal: (paste) => _afterPicker<bool?>('file', session, paste),
+        onTerminal: (paste) => _afterPicker<UploadEnd?>(
+          'file',
+          session,
+          paste,
+          settle: _spaceGoesIn,
+        ),
       );
     } finally {
       _picking = false;
@@ -5249,16 +5290,19 @@ class _TerminalPageState extends State<TerminalPage>
           label: 'Account',
           value: account.line(DateTime.now()),
           chevron: true,
-          // Its accounts, where it can go on with another, as this menu read them (#5897); else all of them: with one
-          // account, where its computer doesn't say they switch (#5982), or hasn't said which it runs on.
+          // Its accounts, where it can go on with another, as this menu read them (#5897), also from none of them (#6416);
+          // else all of them: with one account, where its computer doesn't say they switch (#5982), or hasn't said which it
+          // runs on.
           onTap: () {
             final engine = account.engine;
-            if (account.hasChoice &&
-                account.line(DateTime.now()) != null &&
-                widget.notifier.accounts.switchesAgents(
-                  widget.machineId,
-                  engine,
-                )) {
+            final switches = widget.notifier.accounts.switchesAgents(
+              widget.machineId,
+              engine,
+            );
+            if (switches &&
+                (account.leaves ||
+                    account.hasChoice &&
+                        account.line(DateTime.now()) != null)) {
               accountHandedOn = true;
               unawaited(
                 showAgentAccounts(
@@ -5271,6 +5315,11 @@ class _TerminalPageState extends State<TerminalPage>
                 ),
               );
             } else {
+              if (switches && account.isUnknown) {
+                ScaffoldMessenger.maybeOf(
+                  context,
+                )?.showSnackBar(const SnackBar(content: Text(kAccountUnknown)));
+              }
               Navigator.of(context).push(
                 phoneRoute(
                   (_) => AccountsPage(

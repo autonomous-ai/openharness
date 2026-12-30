@@ -46,7 +46,7 @@ export interface DiscoveryDeps {
   attach: (session: RegisteredSession) => void
   /** The new committed agent took the previous agent's pane. */
   taken: (from: string, to: RegisteredSession) => void
-  forgetSession: (id: string, opts?: { force?: boolean; agentId?: string; captured?: RegisteredSession; keepViews?: boolean }) => Promise<void>
+  forgetSession: (id: string, opts?: { force?: boolean; agentId?: string; captured?: RegisteredSession; keepViews?: boolean; authority?: RegistryAuthority }) => Promise<void>
   announceSession: (session: RegisteredSession) => void
   bindObservedAgent: (observed: DiscoveredTerminalAgent) => Promise<PassAnswer>
   /** Whether a bind pass over the row's process may read or bind anything (bind.ts `due`). */
@@ -70,6 +70,9 @@ export interface DiscoveryDeps {
   /** Whether restore did not get to this agent this boot (it did not run, or could not look at its row):
    *  its missing pane is then one never rebuilt, not one closed. */
   restoreDegraded: (agentId: string) => boolean
+  /** Whether the core is stopping. The computer may be going down, its terminal server with it: an agent whose pane is
+   *  gone is neither saved nor removed for that, and the next core looks again (#6415). */
+  stopping: () => boolean
   /** The backend that holds a row's pane, asked whether an unconfirmed start's pane is still starting. */
   terminals: Pick<TerminalBackendCoordinator, 'backendFor'>
 }
@@ -77,7 +80,7 @@ export interface DiscoveryDeps {
 export function createDiscoveryHandlers({
   registry, attach, taken, forgetSession, announceSession, bindObservedAgent, bindDue, syncRecapPool, attachSession,
   invalidateTerminalControl, input, deviceInput, questionWatcher, stopHeartbeat, retainExitedSession,
-  stoppedAgents, send, sendCommander, publishStoppedAgent, restoreDegraded, terminals, current: operationCurrent,
+  stoppedAgents, send, sendCommander, publishStoppedAgent, restoreDegraded, stopping, terminals, current: operationCurrent,
 }: DiscoveryDeps) {
   const observedAuthority = (observed: DiscoveredTerminalAgent, selected?: RegisteredSession) => {
     const proof = structuredClone(observed)
@@ -510,6 +513,9 @@ export function createDiscoveryHandlers({
     // process exited), and that pane was closed, with nothing to Open. Retired as before.
     const serverGone = (second || reason === TERMINAL_SERVER_GONE) && !isTerminalEngine(agent.engine)
     const engine = serverGone ? (await checkPidRuntime(agent)).state : null
+    if (stopping()) return
+    // Told to stop before the removal is written, it is refused, and the pass with it, as by a registry already closed.
+    const authority = { current: () => !stopping() }
     // An engine that may still run: one still exiting reads as running, so the agent stays as it is, dormant in its tab,
     // and the next pass, which comes soon, looks once more. One still running then runs on: a server whose socket was
     // removed reads as none while its engines run on, and an Open would start a second one. Retired as before.
@@ -522,7 +528,7 @@ export function createDiscoveryHandlers({
     if (engine === 'gone') {
       console.log(second ? `[discovery] ${sid(agent.agentId)} saved at a second look · ${TERMINAL_SERVER_GONE}`
         : `[discovery] ${sid(agent.agentId)} saved · ${reason}`)
-      await forgetSession(agent.agentId, { force: true, captured: structuredClone(agent), keepViews: true })
+      await forgetSession(agent.agentId, { force: true, captured: structuredClone(agent), keepViews: true, authority })
       let saved: RegisteredSession | null = null
       try { saved = stoppedAgents.get(agent.agentId) } catch { /* unreadable: its views close, below */ }
       if (saved) {
@@ -539,7 +545,7 @@ export function createDiscoveryHandlers({
       return
     }
     console.log(`[discovery] ${sid(agent.agentId)} removed · ${reason}`)
-    await forgetSession(agent.agentId, { force: true, captured: structuredClone(agent) })
+    await forgetSession(agent.agentId, { force: true, captured: structuredClone(agent), authority })
   }
   const onTerminalAvailability = (agent: RegisteredSession, available: boolean): void => {
     const changed = registry.terminalAvailable(agent.agentId) !== available

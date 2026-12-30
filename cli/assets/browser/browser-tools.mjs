@@ -1,10 +1,11 @@
 // The agent's browser tools: a line server (one JSON-RPC message per line, no MCP handshake) that runs inside the
 // browser's container as `node /opt/harness-browser/browser-tools.mjs`, started by the daemon's `podman exec -i`. It
-// answers `tools/call`, one per command the agent runs, and `window`, which sizes Chrome's window to the person's
-// panel. It drives the Chrome the person also sees, over CDP, with public playwright-core API only.
+// answers `tools/call`, one per command the agent runs, `window`, which sizes Chrome's window to the person's panel,
+// and `text`, which inserts the person's committed text where they type. It drives the Chrome the person also sees,
+// over CDP, with public playwright-core API only.
 import { createInterface } from 'node:readline'
 import { chromium } from 'playwright-core'
-import { answer, connectWithRetry, navigable, roleSnapshot, windowWithin, withTimeout } from './browser-tools-lib.mjs'
+import { answer, connectWithRetry, keptSessions, texts, navigable, roleSnapshot, typeWithin, windowWithin, withTimeout } from './browser-tools-lib.mjs'
 import { CHALLENGE_ELEMENTS, detectChallenge, frameKind, withChallenge } from './challenge.mjs'
 import { humanInput, modeOf } from './human-input.mjs'
 
@@ -14,15 +15,21 @@ const TOOL_MS = 20_000
 const NAVIGATE_MS = 60_000
 const WAIT_MAX_MS = 30_000
 const CHALLENGE_MS = 3_000
+// A person's text is sent to Chrome within this or refused, so a refusal reaches the daemon while it still waits and
+// its keys go in order; it never sends keys without one (toolServers.ts).
+const TEXT_MS = 500
 const STALE = 'Element not found; take a new snapshot'
 // The tools after which the page may be asking for a person.
 const CHECKED = new Set(['browser_navigate', 'browser_click', 'browser_type', 'browser_snapshot'])
 
 let browser = null
 let current = null
+// Each tab's one CDP session, for the connection's pages: a new connection has new pages, and starts anew.
+let sessionOf = null
 // Refs of the last snapshot, per page: a ref from another tab or an older snapshot is never resolved against this one.
 const refsOf = new WeakMap()
 const sleep = ms => new Promise(done => setTimeout(done, ms))
+const inserting = texts()
 const human = humanInput(Math.random, sleep)
 
 async function connect(timeout) {
@@ -30,11 +37,15 @@ async function connect(timeout) {
   // Chrome restarted or the socket dropped: the next call connects again.
   connected.on('disconnected', () => { if (browser === connected) { browser = null; current = null } })
   browser = connected
+  sessionOf = keptSessions(p => p.context().newCDPSession(p))
   return connected
 }
 
+/** The one connection, or the one attempt at it that every caller shares. */
+const connected = () => browser ?? connectWithRetry(connect, sleep)
+
 async function page() {
-  const context = (browser ?? await connectWithRetry(connect, sleep)).contexts()[0]
+  const context = (await connected()).contexts()[0]
   if (current && !current.isClosed()) return current
   current = context.pages().at(-1) ?? await withTimeout(context.newPage(), TOOL_MS, 'Opening a tab')
   return current
@@ -164,12 +175,30 @@ async function call({ name, arguments: args = {}, _harness }) {
   }
 }
 
-/** Chrome's window takes the panel's size, through a CDP session of its own that ends with the call. */
+/** Chrome's window takes the panel's size, through the tab's kept CDP session. */
 async function window({ width, height }) {
   return windowWithin(async () => {
+    // Read once connected: the cache is the connection's (connect). A window waits as long as its call may.
     const p = await page()
-    return p.context().newCDPSession(p)
+    return sessionOf(p, TOOL_MS)
   }, { width, height }, TOOL_MS)
+}
+
+/**
+ * The person's committed text, on the tab in front, never the agent's current one: beside any running call, and no
+ * event of the agent's. `x`, `y`: where they last pressed; `tabbed`: a Tab came since; `findOpen`: the find box is
+ * open; `previous`: the press before, if any. `id` is its line's, which a `cancel` names once the daemon gave it up.
+ * The answer is 'typed', 'refused' or 'unknown', never an error, so no line holds the text.
+ */
+async function typeText({ text: value, x, y, tabbed, findOpen, previous }, id) {
+  if (typeof value !== 'string' || !value || !Number.isInteger(x) || !Number.isInteger(y)) return 'refused'
+  if (previous !== undefined && !(Number.isInteger(previous?.x) && Number.isInteger(previous?.y))) return 'refused'
+  return inserting.type(id, cancelled => typeWithin({
+    targets: async () => (await fetch(`${CDP}/json/list`, { signal: AbortSignal.timeout(TEXT_MS) })).json(),
+    pages: async () => (await connected()).contexts().flatMap(context => context.pages()),
+    open: p => sessionOf(p),
+    cancelled,
+  }, value, { x, y, tabbed: tabbed === true, findOpen: findOpen === true, previous: previous && { x: previous.x, y: previous.y } }, TEXT_MS))
 }
 
 const send = message => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
@@ -182,7 +211,7 @@ createInterface({ input: process.stdin })
     if (message.id === undefined) return
     let result
     try {
-      result = await answer(message, { call, window })
+      result = await answer(message, { call, window, text: typeText, cancel: ({ id }) => inserting.cancel(id) })
     } catch (error) {
       // Only `window` throws (a call answers its failure as isError): the daemon reads an error as the window not set.
       return send({ id: message.id, error: { code: -32000, message: error instanceof Error ? error.message.split('\n')[0] : String(error) } })

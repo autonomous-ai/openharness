@@ -34,8 +34,13 @@ function inspectPiPane(capture: string): PaneInspection {
   const footer = parsePiFooterProfile(text) !== null || PI_FOOTER_BUDGET.test(text)
   const rules: number[] = []
   lines.forEach((line, index) => { if (/^\s*─{8,}\s*$/.test(line)) rules.push(index) })
-  const dialog = /Thinking Level|Select reasoning depth|Type to search|Enter to select|Only showing models from/i
-    .test(lines.join('\n'))
+  const picker = /Thinking Level|Select reasoning depth|Type to search|Enter to select|Only showing models from/i
+  // An open picker is drawn between the composer's two rules, the footer still below (pi 1.12), or, in
+  // older captures, with neither rule on screen: the `rules.length < 2` return below. So with the box on
+  // screen only what starts at its opening rule is the current interaction. The words above it are an
+  // earlier picker or an agent's own output, and read there they held an idle pane busy for good. The
+  // generic reader scopes DIALOG_UI the same way (kit/pane.ts `currentPaneUi`).
+  const dialog = rules.length < 2 ? picker.test(text) : picker.test(lines.slice(rules[rules.length - 2]).join('\n'))
   if (rules.length < 2) return { idle: false, plan: false, dialog, draft: false }
   const band = lines.slice(rules[rules.length - 2] + 1, rules[rules.length - 1]).join('').trim()
   const draft = band.length > 0

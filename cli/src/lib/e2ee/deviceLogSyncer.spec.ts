@@ -95,7 +95,7 @@ class FakeBackend {
 /** `signIn`: the sign-in's epoch (one starting ADOPTED_SIGN_IN is adopted), made at `signInAt` (the
  *  clock's 5_000 by default — just now). */
 function setup(opts: {
-  known?: string[]; signedOut?: boolean; tombstoned?: string[]; tellers?: Record<string, string>; blocked?: string[]; store?: DeviceLogStore; backend?: FakeBackend; signIn?: () => string | null; signInAt?: number | null
+  known?: string[]; signedOut?: boolean; tombstoned?: string[]; toldAgain?: string[]; noRoom?: boolean; tellers?: Record<string, string>; blocked?: string[]; store?: DeviceLogStore; backend?: FakeBackend; signIn?: () => string | null; signInAt?: number | null
   isTrusted?: (pub: string) => boolean; signInAcct?: () => string | null; switchAccount?: (from: string, to: string) => void
   now?: () => number; seen?: () => Promise<DeviceKeysSeen | null>; log?: (line: string) => void
   /** Machine ids and the keys pinned for them. */
@@ -112,12 +112,14 @@ function setup(opts: {
   const calls = {
     adopt: vi.fn(), drop: vi.fn(), announce: vi.fn(), signedOut: vi.fn(), changed: vi.fn(),
     removed: vi.fn(), conflict: vi.fn(), suspend: vi.fn(), resume: vi.fn(),
-    replaceKey: vi.fn((_pub: string) => opts.replaces !== false),
+    replaceKey: vi.fn((_pub: string) => opts.replaces !== false), takeBack: vi.fn(),
   }
   const ownKeys = opts.ownKeys ?? new OwnKeysStore(join(mkdtempSync(join(tmpdir(), 'own-keys-')), 'own-keys.json'))
   /** What this machine trusts "now": tests push into it to play a roster that outran the log. */
   const trusted: string[] = [...(opts.known ?? [])]
   const tombstoned = new Set(opts.tombstoned ?? [])
+  /** Of those, the ones another device has a newer entry of. */
+  const toldAgain = new Set(opts.toldAgain ?? [])
   const blocked = [...(opts.blocked ?? [])]
   /** The machines' keys here, as the pins keep them (machinePeers.ts). */
   const pins = opts.pins ?? new Map<string, string>()
@@ -146,11 +148,14 @@ function setup(opts: {
     machineKeys, letGo,
     drop: (pub, teller) => {
       tombstoned.add(pub)
+      toldAgain.delete(pub)
       for (const [id, held] of pins) if (held === pub) letGo(new Map([[id, { pub, letGo: false }]]))
       calls.drop(...(teller !== null ? [pub, teller] : [pub]))
     },
     trustedNow: () => [...trusted],
     tombstoned: (pub) => tombstoned.has(pub),
+    toldAgain: () => new Set(toldAgain),
+    takeBack: (m) => { calls.takeBack(m.pub); return opts.noRoom !== true && toldAgain.delete(m.pub) && tombstoned.delete(m.pub) },
     teller: (pub) => opts.tellers?.[pub],
     askGroup: opts.askGroup ?? (async () => {}),
     blocked: (pub) => blocked.includes(pub),
@@ -167,7 +172,7 @@ function setup(opts: {
     now: opts.now ?? (() => 5_000),
     sleep: opts.sleep ?? (async () => {}),
   })
-  return { backend, store, ownKeys, syncer, calls, trusted, tombstoned, blocked, pins, former, byPerson }
+  return { backend, store, ownKeys, syncer, calls, trusted, tombstoned, toldAgain, blocked, pins, former, byPerson }
 }
 
 describe('DeviceLogSyncer', () => {
@@ -2877,7 +2882,7 @@ describe('DeviceLogSyncer — "It\'s mine", once for the account', () => {
         store: new DeviceLogStore(join(mkdtempSync(join(tmpdir(), 'devlog-')), 'devlog.json')),
         identity: () => box2, signIn: () => null, self: () => ({ machineId: MID2, label: 'box2' }),
         fetch: backend.fetch, append: backend.append, fetchAcks: backend.fetchAcks, postAck: backend.postAck,
-        adopt: () => {}, drop: () => {}, trustedNow: () => [], tombstoned: () => false, machineKeys: () => new MachineKeys(new Map(), new Map()), letGo: () => {}, askGroup: async () => {}, teller: () => undefined, blocked: () => false,
+        adopt: () => {}, drop: () => {}, trustedNow: () => [], tombstoned: () => false, toldAgain: () => new Set(), takeBack: () => false, machineKeys: () => new MachineKeys(new Map(), new Map()), letGo: () => {}, askGroup: async () => {}, teller: () => undefined, blocked: () => false,
         announce: () => {}, signedOut: () => {}, ownKeys: new OwnKeysStore(join(mkdtempSync(join(tmpdir(), 'own-keys-')), 'own-keys.json')), replaceKey: () => false, now: () => 6_000, sleep: async () => {},
       })
       // box2 read the log before phone joined: phone is new there too.
@@ -3066,8 +3071,34 @@ describe('DeviceLogSyncer: a removal another device told', () => {
     const t = setup({ store: first.store, backend: first.backend, tombstoned: [phone.pub], tellers })
     const take = t.backend.append.getMockImplementation()!
     t.backend.append.mockImplementationOnce(async (e) => { tellers[phone.pub] = evil.pub; t.backend.add(key(8), 'viewer', '', 'other'); return take(e) })
-    expect(await t.syncer.remove(phone.pub, undefined, 'asItWas')).toEqual({ ok: true })
+    expect(await t.syncer.remove(phone.pub, undefined, true)).toEqual({ ok: true })
     expect(removals(t)).toEqual([expect.objectContaining({ pub: phone.pub, label: told(evil) })])
+  })
+
+  it.each([
+    ['linked again', (t: Awaited<ReturnType<typeof joined>>) => { t.tombstoned.delete(phone.pub) }],
+    ['told of again', (t: Awaited<ReturnType<typeof joined>>) => { t.toldAgain.add(phone.pub) }],
+  ])('a removal is not made a second time after a lost race once its device is %s', async (_, meanwhile) => {
+    const t = await joined()
+    t.backend.append.mockImplementationOnce(async () => { meanwhile(t); return { error: 'STALE_HEAD' } })
+    expect(await t.syncer.remove(phone.pub)).toEqual({ ok: false, error: 'UNAVAILABLE' })
+    expect(t.calls.drop).toHaveBeenCalledOnce()
+    expect(removals(t)).toEqual([])
+  })
+
+  it('a removal the group could not keep is still tried again after a lost race: its device is blocked here', async () => {
+    const t = await joined()
+    const take = t.backend.append.getMockImplementation()!
+    t.backend.append.mockImplementationOnce(async (e) => { t.tombstoned.delete(phone.pub); t.blocked.push(phone.pub); t.backend.add(key(8), 'viewer', '', 'other'); return take(e) })
+    expect(await t.syncer.remove(phone.pub)).toEqual({ ok: true })
+  })
+
+  it.each([[evil.pub], [undefined]])('a removal the group has already keeps its time as it is signed: told by %s', async (teller) => {
+    const first = await joined()
+    const t = setup({ store: first.store, backend: first.backend, tombstoned: [phone.pub] })
+    expect(await t.syncer.remove(phone.pub, teller)).toEqual({ ok: true })
+    expect(t.calls.drop.mock.calls.filter(([pub, word]) => pub === phone.pub && word === teller)).toEqual([])
+    expect(removals(t)).toHaveLength(1)
   })
 
   it('keeps the teller through an append that lost the race', async () => {
@@ -3321,14 +3352,15 @@ describe('DeviceLogSyncer: a removal the backend did not take', () => {
     expect(asked(t.backend)).toEqual([])
   })
 
-  it('keeps the removal as old as it was, until the list gains something', async () => {
+  it('keeps the removal as old as it was, also when the list gains something', async () => {
     const t = await kept()
     await t.syncer.register()
     expect(asked(t.backend)).toEqual([phone.pub])
     expect(t.calls.drop).not.toHaveBeenCalled()
     t.backend.add(key(9), 'viewer', '', 'tablet')
     await t.syncer.refresh()
-    await vi.waitFor(() => expect(t.calls.drop).toHaveBeenCalledWith(phone.pub))
+    await vi.waitFor(() => expect(asked(t.backend)).toEqual([phone.pub, phone.pub]))
+    expect(t.calls.drop).not.toHaveBeenCalled()
   })
 
   it('leaves a device linked again on another computer, which the group tells first', async () => {
@@ -3336,6 +3368,167 @@ describe('DeviceLogSyncer: a removal the backend did not take', () => {
     t.link.answer = () => undefined
     await t.syncer.register()
     expect(asked(t.backend)).toEqual([])
+  })
+
+  describe('told of again by another device', () => {
+    const again = async (opts: Parameters<typeof setup>[0] = {}) => {
+      const t = await kept([phone.pub], opts)
+      t.syncer.dismiss({}) // looked at long ago
+      expect(row(t)).toMatchObject({ pending: false })
+      t.toldAgain.add(phone.pub)
+      t.syncer.showToldAgain()
+      return t
+    }
+    const row = (t: Kept) => t.syncer.list().members.find((m) => m.pub === phone.pub)
+
+    it('is new here, said once, and not asked of the list until the person answers', async () => {
+      const t = await again()
+      expect(row(t)).toMatchObject({ pending: true })
+      expect(t.calls.announce.mock.calls.map(([m]) => m.pub)).toEqual([phone.pub])
+      for (let i = 0; i < 3; i++) { t.syncer.showToldAgain(); await t.syncer.register() }
+      // The daemon started after.
+      const later = setup({ store: t.store, backend: t.backend, tombstoned: [phone.pub], toldAgain: [phone.pub] })
+      await later.syncer.register()
+      expect(row(later as Kept)).toMatchObject({ pending: true })
+      expect([...t.calls.announce.mock.calls, ...later.calls.announce.mock.calls]).toHaveLength(1)
+      expect(asked(t.backend)).toEqual([])
+      expect(later.trusted).not.toContain(phone.pub)
+      expect(later.calls.adopt.mock.calls.flatMap(([m]) => (m as Array<{ pub: string }>).map((x) => x.pub))).not.toContain(phone.pub)
+      expect(await later.syncer.trustFromLog(phone.pub)).toBe('tombstoned')
+    })
+
+    it('while the list is asked for it, is asked no further', async () => {
+      const t = await kept([phone.pub], { sleep: async () => { t.toldAgain.add(phone.pub) } })
+      t.link.answer = () => ({ error: 'STALE_HEAD' })
+      await t.syncer.register()
+      expect(asked(t.backend)).toEqual([phone.pub])
+    })
+
+    it.each<[string, Parameters<DeviceLogSyncer['dismiss']>[0]]>([
+      ['“Got it” for all', {}], ['“Got it” on it', { pubs: [phone.pub] }], ['the list of what was there', { baseline: true }], ['“It’s mine” on another', { pubs: [other.pub], confirm: true }],
+    ])('is not answered by %s', async (_name, answer) => {
+      const t = await again()
+      await t.syncer.dismiss(answer)
+      expect(t.calls.takeBack).not.toHaveBeenCalled()
+      expect(row(t)).toMatchObject({ pending: true })
+    })
+
+    it('is told to no other device as the person’s when it can’t be back here', async () => {
+      const t = await again({ acks: true, noRoom: true })
+      expect(await t.syncer.dismiss({ pub: phone.pub, confirm: true })).toBe(false)
+      expect(t.backend.acks).toEqual([])
+      expect(row(t)).toMatchObject({ pending: true })
+      expect([t.syncer.stillOut(phone.pub), t.syncer.stillOut(other.pub)]).toEqual([true, false])
+    })
+
+    it('unpaired by the person too, is asked no further: it was linked again elsewhere', async () => {
+      const t = await kept([phone.pub], { blocked: [phone.pub] })
+      t.syncer.dismiss({})
+      t.toldAgain.add(phone.pub)
+      await t.syncer.register()
+      expect(asked(t.backend)).toEqual([])
+      expect(row(t)).toMatchObject({ pending: false })
+    })
+
+    it('nor by “It’s mine” on another device, said before or after', async () => {
+      const t = await again({ acks: true })
+      t.backend.acks.push(t.backend.ack(box2, phone.pub))
+      await t.syncer.refresh()
+      expect(row(t)).toMatchObject({ pending: true })
+      expect(row(t)?.confirmed).toBeUndefined()
+      // Confirmed when it was new the first time.
+      const u = await kept([phone.pub])
+      u.syncer.dismiss({})
+      u.store.update((f) => ({ ...f, confirmed: { [phone.pub]: { by: box2.pub, label: 'box2', at: 1 }, [other.pub]: { by: box2.pub, label: 'box2', at: 1 } } }))
+      u.toldAgain.add(phone.pub)
+      u.syncer.showToldAgain()
+      expect(row(u)?.confirmed).toBeUndefined()
+      expect(u.syncer.list().members.find((m) => m.pub === other.pub)?.confirmed).toMatchObject({ by: box2.pub })
+    })
+
+    it.each<[string, Parameters<DeviceLogSyncer['dismiss']>[0]]>([
+      ['the Desktop', { pubs: [phone.pub], confirm: true }], ['the terminal', { pub: phone.pub, confirm: true }],
+    ])('is back by one “It’s mine” in %s, and new no more', async (_name, answer) => {
+      const t = await again()
+      await t.syncer.dismiss(answer)
+      expect(t.calls.takeBack.mock.calls).toEqual([[phone.pub]])
+      expect(row(t)).toMatchObject({ pending: false })
+      await t.syncer.register()
+      expect(asked(t.backend)).toEqual([])
+      expect(row(t)).toMatchObject({ pending: false })
+    })
+
+    it('is asked of the list again by Remove; the word told once more shows it, without a second notice', async () => {
+      const t = await again()
+      expect(await t.syncer.remove(phone.pub)).toEqual({ ok: false, error: 'UNCONFIRMED' })
+      await t.syncer.register()
+      expect(asked(t.backend)).toEqual([phone.pub, phone.pub])
+      t.toldAgain.add(phone.pub)
+      t.syncer.showToldAgain()
+      await t.syncer.register()
+      expect(asked(t.backend)).toHaveLength(2)
+      expect(row(t)).toMatchObject({ pending: true })
+      expect(t.calls.announce).toHaveBeenCalledOnce()
+      t.link.answer = () => undefined
+      expect(await t.syncer.remove(phone.pub)).toEqual({ ok: true })
+      expect(row(t)).toBeUndefined()
+    })
+
+    it('lets no key in by its word, and vouches for none', async () => {
+      const t = await kept([box2.pub], { acks: true })
+      t.toldAgain.add(box2.pub)
+      t.syncer.showToldAgain()
+      const next = key(70)
+      t.backend.add(next, 'viewer', '', 'next')
+      await t.syncer.refresh()
+      t.backend.acks.push(t.backend.ack(box2, next.pub))
+      await t.syncer.refresh()
+      expect(t.syncer.list().members.find((m) => m.pub === next.pub)).toMatchObject({ pending: true })
+      expect(t.syncer.sealsFor()).not.toContain(box2.pub)
+    })
+
+    it('and unpaired by the person here, stays as that left it', async () => {
+      const t = await kept([phone.pub])
+      t.syncer.dismiss({})
+      t.blocked.push(phone.pub)
+      t.toldAgain.add(phone.pub)
+      t.syncer.showToldAgain()
+      expect(row(t)).toMatchObject({ pending: false })
+      expect(t.calls.announce).not.toHaveBeenCalled()
+    })
+
+    it('one the list has let go is on no list, and nothing is said', async () => {
+      const t = await kept([phone.pub])
+      t.link.answer = () => undefined
+      await t.syncer.register()
+      t.calls.changed.mockClear()
+      t.toldAgain.add(phone.pub)
+      t.syncer.showToldAgain()
+      expect(row(t)).toBeUndefined()
+      expect(t.calls.announce).not.toHaveBeenCalled()
+      expect(t.calls.changed).not.toHaveBeenCalled()
+    })
+  })
+
+  it('a key that left is new when a review brings it back, though it was known as this machine joined', async () => {
+    const t = setup({ known: [phone.pub] })
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.register()
+    expect(t.store.read().preLog).toContain(phone.pub)
+    t.backend.removeBy(phone.pub, box2)
+    await t.syncer.refresh()
+    expect(t.store.read().preLog).not.toContain(phone.pub)
+  })
+
+  it('names no key until the list was read to its end once', async () => {
+    const t = setup()
+    expect(t.syncer.named()).toBeNull()
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    expect(t.syncer.named()).toEqual([box2.pub])
+    t.store.update((f) => ({ ...f, joining: true }))
+    expect(t.syncer.named()).toBeNull()
   })
 
   it('asks the group only when a removal is kept', async () => {
@@ -3359,17 +3552,17 @@ describe('DeviceLogSyncer: a removal the backend did not take', () => {
     expect(t.calls.drop).not.toHaveBeenCalled()
   })
 
-  it('is stamped anew, with the ones behind it, when the list gains something between two tries', async () => {
-    const t = await kept([phone.pub, other.pub])
-    const stamped: string[][] = []
-    t.link.answer = () => {
-      stamped.push(t.calls.drop.mock.calls.map(([pub]) => pub))
-      if (stamped.length > 1) return null
-      t.backend.add(key(9), 'viewer', '', 'tablet')
-      return { error: 'STALE_HEAD' }
-    }
+  it('asks the group first, also as the list gains something: one told of again while another is asked waits for the person', async () => {
+    const heard: string[] = []
+    const t: Kept = await kept([phone.pub, other.pub], { askGroup: async () => { heard.push('group') } })
+    t.link.answer = (e) => { heard.push(e.pub); t.toldAgain.add(other.pub); return undefined }
+    t.backend.add(key(9), 'viewer', '', 'tablet')
+    await t.syncer.refresh()
+    await vi.waitFor(() => expect(heard).toEqual(['group', phone.pub]))
     await t.syncer.register()
-    expect(stamped).toEqual([[], [phone.pub, other.pub]])
+    expect(asked(t.backend)).toEqual([phone.pub])
+    expect(t.calls.drop).not.toHaveBeenCalledWith(other.pub, expect.anything())
+    expect(t.syncer.list().pending).toContain(other.pub)
   })
 
   it('is asked once when a check begins while another still goes', async () => {

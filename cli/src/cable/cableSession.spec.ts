@@ -178,7 +178,7 @@ function makeHost(over: Partial<CableHost> = {}) {
     focus: vi.fn(),
     openAgent: vi.fn(),
     forkAgent: async (id) => ({ ok: true as const, agentId: `${id}-fork` }),
-    updateAgent: vi.fn(),
+    updateAgent: vi.fn(async () => ({ ok: true as const })),
     listModels: async () => ['runtime-v1:s1:claude:opus@high', 'runtime-v1:s1:claude:sonnet@low'],
     recentSummaries: async () => [],
     transcribe: async () => transcription('fix the login screen'),
@@ -3449,6 +3449,36 @@ describe('cable session', () => {
     // a2's name has 21 characters: cut to 11 and "…" (#5364).
     await vi.waitFor(() => expect(port.sent.find((m) => m.t === 'toast')).toMatchObject({ text: 'Fork after Device firm…\'s turn.' }))
     await session.stop()
+  })
+
+  // #6412: a refused change was a line in the daemon's log, and the dial showed nothing.
+  it.each([
+    [undefined, []],
+    ['BUSY', ['Not changed: Fix login s… is busy.']],
+    ['CONFIRM_TIMEOUT', ['Could not change it.']],
+    ['words of another computer', ['Could not change it.']],
+  ])('a model change on the dial shows a toast only when refused (%s)', async (error, lines) => {
+    const log = vi.fn()
+    const updateAgent = vi.fn(async () => error ? { ok: false as const, error } : { ok: true as const })
+    const { session, port } = await connect(makeHost({ updateAgent, log }))
+    try {
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+      await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+      port.say({ t: 'agent.update', agentId: 'a1', model: 'opus', effort: 'high' })
+      await vi.waitFor(() => expect(updateAgent).toHaveBeenCalledWith('a1', 'opus', 'high'))
+      await vi.waitFor(() => expect(port.sent.filter((m) => m.t === 'toast').map((m) => m.text)).toEqual(lines))
+      expect(log.mock.calls.flat().join('\n')).not.toContain('words of another computer')
+    } finally { await session.stop() }
+  })
+
+  it('a model change whose way to the agent broke is said too', async () => {
+    const { session, port } = await connect(makeHost({ updateAgent: async () => { throw new Error('not connected to the core') } }))
+    try {
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+      await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+      port.say({ t: 'agent.update', agentId: 'a1', model: 'opus' })
+      await vi.waitFor(() => expect(port.sent.filter((m) => m.t === 'toast').map((m) => m.text)).toEqual(['Could not change it.']))
+    } finally { await session.stop() }
   })
 
   describe('the Fork toast shows only known lines (#5352)', () => {

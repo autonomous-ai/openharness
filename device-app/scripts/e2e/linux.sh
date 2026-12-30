@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End to end on Linux: a debug build's AppImage against the fake CLI (src-tauri/tests/fake-harness), a fake tray host
-# (sni-watcher.py), X11, headless sway and a scripted Hyprland (hypr-fake.py).
+# (sni-watcher.py), a fake screen saver (screen-saver.py), X11, headless sway and a scripted Hyprland (hypr-fake.py).
 #
 #   bash device-app/scripts/e2e/linux.sh <AppImage>
 #   bash device-app/scripts/e2e/linux.sh --update OUT   update-pair.sh's 0.0.1 becomes 0.0.2 from 127.0.0.1:8765
@@ -194,6 +194,13 @@ watcher_owned() {
     org.freedesktop.DBus.NameHasOwner string:org.kde.StatusNotifierWatcher | grep -q 'boolean true'
 }
 
+# A desktop's screen saver named $1, at $2 with interface $3, on or off as $4 says.
+start_saver() {
+  env -i "${base[@]}" "$python" "$here/screen-saver.py" "$@" >>"$work/saver.out" 2>&1 &
+  saver_pid=$!
+  pids+=("$saver_pid")
+}
+
 stop_watcher() {
   kill "$watcher_pid"
   waits eval '! watcher_owned' || fail "the fake tray host lets its name go"
@@ -297,6 +304,10 @@ brought() {
   "$@"
   waits told_since "$since" "$name"
 }
+
+# What the watch was told of the computer's lock, on one line.
+locks() { grep '^{"locked":' "$fake/stdin.log" 2>/dev/null | tr '\n' ' ' || true; }
+locks_are() { [[ "$(locks)" == "$1" ]]; }
 
 MENU="menu: Plug in your device | Sign in… | Start at login ✓ | Export logs | About | Quit"
 MENU_OFF="${MENU/ ✓/}"
@@ -535,6 +546,18 @@ gone "$app_pid" && fail "the first launch keeps running"
 [[ "$(tray_items)" -eq 1 ]] || fail "a second launch adds no tray icon"
 ok "a second launch exits with instance: already running, and the first keeps its one tray icon"
 
+# No desktop here: a lock nobody tells of is never told as unlocked. Then a saver that starts after the app, as at login.
+locks_are "" || fail "with no screen saver on the bus, the watch is told nothing of the lock"
+start_saver org.kde.screensaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver off
+waits locks_are '{"locked":false} ' || fail "a screen saver that starts after the app: the watch is told unlocked"
+kill -USR1 "$saver_pid"
+waits locks_are '{"locked":false} {"locked":true} ' || fail "the watch is told the lock"
+kill -USR1 "$saver_pid"
+waits locks_are '{"locked":false} {"locked":true} {"locked":false} ' || fail "the watch is told the unlock"
+run_log | grep -q '^lock' && fail "nothing of the lock is logged"
+kill "$saver_pid"
+ok "the watch is told nothing of the lock with no screen saver, then its state, a lock and an unlock"
+
 logged "tray: no host" && fail "with a tray host, the log has no tray: no host"
 ok "with a tray host, the log has no tray: no host"
 stop_app
@@ -544,7 +567,16 @@ stop_app
 stop_watcher
 cp "$entry" "$work/entry.before"
 stamp >"$work/app-list.before"
+start_saver org.xfce.ScreenSaver /org/xfce/ScreenSaver org.xfce.ScreenSaver on
+saver_owned() {
+  dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus \
+    org.freedesktop.DBus.NameHasOwner string:org.xfce.ScreenSaver | grep -q 'boolean true'
+}
+waits saver_owned || fail "the fake screen saver takes its name"
 launch XDG_SESSION_TYPE=wayland
+waits locks_are '{"locked":true} ' || fail "an app that starts while the computer is locked tells the watch so"
+kill "$saver_pid"
+ok "an app that starts while the computer is locked tells the watch so"
 waits logged "$MENU_OFF" || fail "Wayland: the menu reads as on X11, Start at login still off"
 logged "$MENU" && fail "a second run turns Start at login on again"
 waits logged "tray: no host" || fail "with no tray host, the log has tray: no host"

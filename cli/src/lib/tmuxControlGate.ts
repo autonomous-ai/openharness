@@ -18,11 +18,16 @@
  * and what this daemon does that notifies (a control client going, a session made or killed or renamed,
  * a paste) runs in the `notify` room. Each room holds any number; the two never overlap. What tmux does
  * on its own (an engine exiting ends its session) and a person's own tmux clients cannot be held here.
+ *
+ * Before 3.8 a pane's replace goes in the `notify` room too, and an attach waits for it: a replace holds the control
+ * clients that are attached (nativePaneHold.ts `outputHold`), and one that attached meanwhile would not be.
  */
 
 import { tmuxFeatures, type TmuxFeatures } from './tmuxVersion.js'
 
 export type TmuxGateRoom = 'attach' | 'notify'
+/** What goes through the gate: each in the room of its name, a pane's `replace` in `notify`. */
+export type TmuxGateWork = TmuxGateRoom | 'replace'
 
 interface Waiter {
   room: TmuxGateRoom
@@ -70,22 +75,23 @@ export class TwoRoomGate {
 /** The one gate for this process: every control client and every notifying command of this daemon. */
 export const tmuxControlGate = new TwoRoomGate()
 
-/** Whether this tmux needs the gate: before 3.7 (see above). An unknown version is new, as everywhere. */
-export function needsControlGate(features: TmuxFeatures): boolean {
-  return !features.controlNotifyGuard
+/** Whether [work] needs the gate on this tmux: a notification before 3.7, a replace and an attach before 3.8 (see above).
+ *  An unknown version is new, as everywhere. */
+export function needsControlGate(features: TmuxFeatures, work: TmuxGateWork = 'notify'): boolean {
+  return !(work === 'notify' ? features.controlNotifyGuard : features.controlReplaceGuard)
 }
 
 const OPEN_DOOR = (): void => {}
 
-/** Enter [room] on a tmux that needs it; on one that does not, the way out of a room never entered. */
-export async function enterTmuxRoom(room: TmuxGateRoom, features?: TmuxFeatures): Promise<() => void> {
-  if (!needsControlGate(features ?? await tmuxFeatures())) return OPEN_DOOR
-  return tmuxControlGate.enter(room)
+/** Enter [work]'s room on a tmux that needs it; on one that does not, the way out of a room never entered. */
+export async function enterTmuxRoom(work: TmuxGateWork, features?: TmuxFeatures): Promise<() => void> {
+  if (!needsControlGate(features ?? await tmuxFeatures(), work)) return OPEN_DOOR
+  return tmuxControlGate.enter(work === 'attach' ? work : 'notify')
 }
 
-/** Run [work] in [room] (see `enterTmuxRoom`), leaving it however [work] ends. */
-export async function inTmuxRoom<T>(room: TmuxGateRoom, work: () => Promise<T>, features?: TmuxFeatures): Promise<T> {
-  const leave = await enterTmuxRoom(room, features)
+/** Run [work] in [kind]'s room (see `enterTmuxRoom`), leaving it however [work] ends. */
+export async function inTmuxRoom<T>(kind: TmuxGateWork, work: () => Promise<T>, features?: TmuxFeatures): Promise<T> {
+  const leave = await enterTmuxRoom(kind, features)
   try {
     return await work()
   } finally {

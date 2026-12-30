@@ -6,8 +6,8 @@ import { DEVLOG_MAX_ACTIVE, type DevLogEntry, type DevLogMember } from './device
 
 /** The key a computer had here when its pin went. `letGo`: the log took it out by a device known here, by the computer
  *  itself or by this one, so the next key the log names for it is taken as any new computer's. `byPerson`: the person had
- *  linked it. */
-export interface FormerKey { pub: string; letGo: boolean; byPerson?: true }
+ *  linked it, `linkedAt` when. */
+export interface FormerKey { pub: string; letGo: boolean; byPerson?: true; linkedAt?: number }
 
 /** From this many former keys on, one let go is forgotten for another. One held to never is, so no unknown computer comes
  *  in by another's word while there are that many: it may be one that was known. */

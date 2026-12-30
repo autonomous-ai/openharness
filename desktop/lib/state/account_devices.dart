@@ -252,7 +252,8 @@ const notConnected = 'Not connected';
 /// The words for the computer [name], which can't be opened for [ask], or whose [device] on the account's
 /// list waits. [here] is this computer's name; [review] and [tooMany] are about this one's own place on
 /// the list. A reason nobody knows here says the least, and so does any of a computer [shared] with this
-/// account: only its owner can mend it.
+/// account: only its owner can mend it. [onKeyPage]: said on its key's own page, where **Remove** takes
+/// that key alone.
 LinkWords linkWords(
   String name,
   LinkAsk? ask, {
@@ -261,6 +262,7 @@ LinkWords linkWords(
   bool shared = false,
   bool review = false,
   bool tooMany = false,
+  bool onKeyPage = false,
 }) {
   name = _computerName(name);
   here = _plainName(here) ?? 'this computer';
@@ -275,11 +277,18 @@ LinkWords linkWords(
       final by? => '$by, a device you haven’t confirmed',
       null => 'a device you haven’t confirmed',
     };
+    // Of one another key holds the place of, that key alone may go. One taken out is held back with its next key
+    // too, unless it comes back as a new computer.
+    final todo = switch (device?.otherKey == true) {
+      _ when !onKeyPage => 'remove $name and sign in on it again.',
+      true => 'remove that key.',
+      false => 'remove $name in Machines and sign in on it again.',
+    };
     final why = device?.otherKey == true
         ? 'Another key holds $name’s place on your account.'
         : 'Its access was removed by $by.';
     return LinkWords(
-      '$why Check your devices, then remove $name and sign in on it again.',
+      '$why Check your devices, then $todo',
       title: '$name needs a new sign-in',
       steps: const [LinkStep.devices, LinkStep.remove],
     );
@@ -288,7 +297,7 @@ LinkWords linkWords(
   if (!shared && ask == LinkAsk.removed && device == null) {
     final removed = '$name was removed from your account.';
     return LinkWords(
-      '$removed Remove it here, then sign in to Harness on it again.',
+      '$removed Sign in to Harness on it again, or remove it here.',
       state: 'Removed',
       line: removed,
       steps: const [LinkStep.remove],
@@ -337,13 +346,18 @@ LinkWords linkWords(
   );
 }
 
-/// The question before a key goes that is not the one trusted for its computer here ([AccountDevice.otherKey]).
-/// Which of the two the computer uses is not known here.
-({String title, String text}) removeKeyQuestion(String name) {
+/// The question before a computer's key goes alone. Whether the computer still uses it is not known here: one
+/// set up again has another. [inMachines]: Machines has the computer, and removes it whole.
+({String title, String text}) removeKeyQuestion(
+  String name, {
+  bool inMachines = false,
+}) {
   name = _computerName(name);
   return (
     title: 'Remove this key?',
-    text: 'Only this key goes. If $name still uses it, $name is signed out.',
+    text:
+        'Only this key goes. If $name still uses it, $name is signed out.'
+        '${inMachines ? ' To remove the whole computer, use Machines.' : ''}',
   );
 }
 

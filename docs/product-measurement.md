@@ -143,9 +143,14 @@ nobody and go on unchanged. Beside them, while an account shares product usage, 
   and whether the computer had it before these counts began.
 
 A row holds the computer's system, Harness version, agents by engine and app, and turns as a range; and for each dial
-its made-up id, model, firmware and its day's counts: connected, used, disconnects, voice messages by outcome, length
-and language, rings and how soon they were answered, button presses, and taps that opened an agent or failed to. The
-voice language is the one set on the dial, not one heard in the words.
+its made-up id, model, firmware and its day's counts: connected, used, disconnects and their causes, voice messages by
+outcome, length and language, rings and how soon they were answered, button presses, and taps that opened an agent or
+failed to. The voice language is the one set on the dial, not one heard in the words.
+
+A disconnect's cause is worked out on the computer once the dial is back, from what the dial logs as it starts and
+whether the computer slept: it crashed, the computer slept, it lost power, it restarted for another reason, or it kept
+running and only the link was lost. Only the cause is counted, never a line of that log or the time. A disconnect with
+none of these, or of an older CLI, has no known cause.
 
 A dial's id is made up on the computer, never its serial or MAC address. Whoever has access to the database can read
 them; there is no command of its own for one account. Turning
@@ -272,6 +277,8 @@ The gateway's process counts the pictures a phone sends with a message (#6162), 
 - `paste_drops_refused_full`: a picture's upload refused, before any bytes, because the kept files are full.
 - `paste_drops_kept_<png|jpeg|file>`: a picture kept, by its kind.
 - `paste_drops_message_gone`: a message whose kept pictures were gone, refused and not passed on.
+- `paste_drops_refused_unusable`: a picture's or file's upload refused, before any bytes, because the kept files' folder
+  can't be used (linked, someone else's, unreadable); the gateway's log names the error's kind.
 
 The finer reason a message ended goes only in the gateway's log line, never in a count. Each is a name and a day's
 total, with no picture, file name, path, words, account or id, and goes by the same report as the counts above.

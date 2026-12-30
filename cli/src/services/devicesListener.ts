@@ -1,8 +1,9 @@
 /**
  * The devices' own local listener: the one way a local tool tells the devices process something, so the core never
  * hears it (cli/AGENTS.md, Protect the core, rule 7). `harness hardware watch` tells it the app in front, the selected
- * tab (`tab`), the thread the ChatGPT app shows (`thread`), the Notifications setting (`notify`) and whether Harness
- * Device wrote a person's words to a tab (`wrote`), the harness-device mod the session the Claude app shows (`attach`),
+ * tab (`tab`), the thread the ChatGPT app shows (`thread`), that the computer locked or unlocked (below), the
+ * Notifications setting (`notify`) and whether Harness Device wrote a person's words to a tab (`wrote`), the
+ * harness-device mod the session the Claude app shows (`attach`),
  * `harness device notify` an agent's one line for the dial (`notice`), its open cards (`noticeList`) and the close of
  * one or all of them (`noticeDone`), an agent's Stop hook whether its answer asks the person something (`nudge`),
  * answered with whether it gets a second look and the open cards to remind it of, the harness-device plugin's Stop and
@@ -10,8 +11,8 @@
  * agent's limit changed (`limits`), and `harness eye` an agent's
  * look or listen, a stream keyed by the command's own id that waits its turn in the Eye's line and ends with its answer,
  * the file's path or why there is none (`eyeAsk`), and its line on the Eye's screen (`eyeShow`), both answered by the
- * Eye's module (cable/eye/eye.ts); the Desktop that the computer unlocked (`unlock`), which wakes a Pro's glass, or
- * locked (`lock`), which turns it off; Chief's process what it wrote for the person's other computers (`chiefWrote`), that
+ * Eye's module (cable/eye/eye.ts); the Desktop, as the watch does, that the computer unlocked (`unlock`), which wakes a
+ * Pro's glass, or locked (`lock`), which turns it off; Chief's process what it wrote for the person's other computers (`chiefWrote`), that
  * an answer is about to go (`chiefTake`), what a Harness Pro shows, says and sends for it (`chiefList`,
  * `chiefSay`, `chiefEnd`, `chiefKeys`, `chiefVolume`, `chiefSend`), and holds the stream it hears the person on (`chief`); and `harness
  * chief forget` that all Chief keeps is to be deleted (`chiefForget`), answered once it is;
@@ -717,22 +718,22 @@ export function limitsHandler(changed: () => void): ListenerHandler {
   return bareHandler(LIMITS_MAX_BYTES, LIMITS_PER_SECOND, changed)
 }
 
-/** One a second on a connection: the Desktop sends one at each unlock, and the fleet sends a Pro the same state once in
- *  5 s however often it comes. */
+/** One a second on a connection: the Desktop and `harness hardware watch` each send one at each unlock, and the fleet
+ *  drops a repeat of the state it holds. */
 export const UNLOCK_PER_SECOND = 1
 /** Its message, `{"type":"unlock"}`, is 17 bytes: room for no more than a key's name. */
 export const UNLOCK_MAX_BYTES = 32
-/** The lock's limits are the unlock's: the Desktop sends one at each lock. Its message, `{"type":"lock"}`, is 15 bytes. */
+/** The lock's limits are the unlock's: one at each lock. Its message, `{"type":"lock"}`, is 15 bytes. */
 export const LOCK_PER_SECOND = UNLOCK_PER_SECOND
 export const LOCK_MAX_BYTES = UNLOCK_MAX_BYTES
 
-/** The computer unlocked, from the Desktop: its bare message alone, any other key refused, handed on. It keeps nothing
- *  and logs nothing. */
+/** The computer unlocked, from the Desktop or `harness hardware watch`: its bare message alone, any other key
+ *  refused, handed on. It keeps nothing and logs nothing. */
 export function unlockHandler(unlock: () => void): ListenerHandler {
   return bareHandler(UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND, unlock)
 }
 
-/** The computer locked, from the Desktop: as the unlock, its bare message alone, handed on, nothing kept or logged. */
+/** The computer locked, from the same two: as the unlock, its bare message alone, handed on, nothing kept or logged. */
 export function lockHandler(lock: () => void): ListenerHandler {
   return bareHandler(LOCK_MAX_BYTES, LOCK_PER_SECOND, lock)
 }

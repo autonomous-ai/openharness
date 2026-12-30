@@ -13,6 +13,7 @@ import { matchesLaunchReceipt, RegistryOwnershipChanged, type registry, type Reg
 import { RuntimeProfileControlError, type RuntimeProfileErrorCode } from '../../lib/runtimeControl.js'
 import { pickedLaunchModel } from '../../lib/launchModel.js'
 import { parseRuntimeProfile } from '../../lib/runtimeProfileWire.js'
+import type { RuntimeChange } from '../api.js'
 
 /** An `agent_update {opened: true}` for an agent opened less than this long ago is answered but not
  *  stamped or broadcast: a person flicking between two tabs, or two apps opening the same agent at
@@ -31,6 +32,25 @@ export interface AgentUpdateDeps {
   toProject: (s: RegisteredSession) => Promise<AgentFrame>
   /** Every window, through the web audience (`send`), and the device (`sendCommander`). */
   clients: Pick<BackendSocket, 'send' | 'sendCommander'>
+}
+
+/**
+ * A dial's model and effort for one agent (`CoreApi.agents.setRuntime`), by the window's own `agent_update`. Under the
+ * agent's id, which every choice a picker is offered carries: under its session's, none of them matched (#6412).
+ * [model] is as the dial was offered it, in the profile's own escapes.
+ */
+export async function changeRuntime({ resolve, update }: {
+  resolve(id: string): RegisteredSession | null | undefined
+  update: ((payload: Record<string, unknown>, reply: (result: Record<string, unknown>) => void) => Promise<void>) | null
+}, id: string, model?: string, effort?: string): Promise<RuntimeChange> {
+  if (!model) return { ok: false, error: 'INVALID_RUNTIME_PROFILE' }
+  if (!update) return { ok: false, error: 'UNSUPPORTED' }
+  const session = resolve(id)
+  if (!session) return { ok: false, error: 'AGENT_NOT_FOUND' }
+  const { agentId, engine } = session
+  let refusal: unknown
+  await update({ agentId, selectedModel: `runtime-v1:${agentId}:${engine}:${model}@${effort || 'auto'}` }, ({ error }) => { refusal = error })
+  return typeof refusal === 'string' ? { ok: false, error: refusal } : { ok: true }
 }
 
 export function createAgentUpdate({

@@ -295,10 +295,10 @@ asks for it too.
 
 **`wake: "v1"` and `glass: "v1"`: the computer unlocked and locked** (#5553). The daemon sends `{t:"wake"}` and
 `{t:"sleep"}` only to a device whose hello says both `wake: "v1"` and `glass: "v1"`: `wake` when the person is back at
-the computer, `sleep` when it locks; a repeat of the last of the two within 5 s is dropped. A development build
+the computer, `sleep` when it locks; a repeat of the last of the two is dropped, however long after. A development build
 (`x.y.z-dev`) sends no `sleep`: it is tried on a Pro all day, also with nobody there (anh Dee, 2026-12-29). At each
 session start (a greeting, or a session started again with its port open) the daemon sends that device the computer's
-last word, `sleep` or `wake`; the 5 s repeat filter does not apply to that replay. In a session only: before the welcome
+last word, `sleep` or `wake`; the repeat filter does not apply to that replay. In a session only: before the welcome
 either is counted as an unknown frame. Neither beeps.
 
 - `wake`: a dark glass lights, on the screen it had; a lit one stays as it is, with no count.
@@ -314,8 +314,10 @@ the locked minute, never because nobody touched it.
   the Pro notices, or from another computer) forgets the lock; the daemon's replay of its last word says `sleep` again
   when it has heard the computer lock since it started.
 - The Desktop on macOS and Windows tells the devices each lock and unlock (`desktop/lib/devices/devices_lock.dart`),
-  and the state again when a devices process starts listening; on Linux it tells neither. With no Desktop running, or
-  on Linux, nothing sends `sleep`, so the glass stays lit. A Pro whose hello has no
+  and the state again when a devices process starts listening; on Linux it tells neither. Harness Device tells them the
+  same through `harness hardware watch` (`device-app/src-tauri/src/lock.rs`), on Linux too where the desktop's screen
+  saver says it on the session bus (KDE, GNOME, Cinnamon, MATE, Xfce). With neither app running, or on another Linux
+  desktop, nothing sends `sleep`, so the glass stays lit. A Pro whose hello has no
   `glass` keeps its own idle sleep.
 
 The Pro counts its wakes on the RAM line as `wakes=…,unlock:N`, and on the glass line after it what darkened the glass and
@@ -449,7 +451,7 @@ The USB-Serial/JTAG path of the Pro or the Max loses bytes host to device, each 
 (`ping`, `turn.done`, `focus`, `question.close`...) can vanish whole and nothing notices. Three layers catch it:
 
 - **Count below the driver.** The firmware carries a copy of ESP-IDF 5.5.4's `esp_driver_usb_serial_jtag`
-  (`firmware/components/`) with two atomic counters; the `alive` heartbeat prints `isr_rx` (bytes the ISR pulled from
+  (`firmware/components/`) with two atomic counters, and sends that no longer read the receive FIFO (#5191); the `alive` heartbeat prints `isr_rx` (bytes the ISR pulled from
   the hardware FIFO) and `ring_drop` (ring-buffer pushes that failed). If `isr_rx` is short of what the daemon wrote,
   the loss is on the wire; if `ring_drop` moves, the reader is too slow.
 - **Partial frames.** A frame that stops arriving mid-way (its tail lost) is dropped after 300 ms of silence, counted as

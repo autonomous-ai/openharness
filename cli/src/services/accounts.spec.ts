@@ -431,6 +431,18 @@ describe('the list', () => {
     expect(await list(started())).not.toHaveProperty('sameAsDefault')
   })
 
+  // Two folders with one login are two accounts (#6416): each row shows its own agents, and Move all's count is the same.
+  it('shows each agent under the account it runs in, also where two have one login', async () => {
+    await link('work'); await link('again')
+    people = { 'claude default': signedIn(X), work: signedIn(X), again: signedIn(X) }
+    const on = (agentId: string, name: string): AgentView => {
+      const its = name === 'default' ? ofHome('.claude') : folder(name)
+      return { agentId, engine: 'claude', active: true, claudeHome: name === 'default' ? null : its, transcriptPath: join(its, 'projects', 'p', `${agentId}.jsonl`) } as AgentView
+    }
+    const service = started({ rows: async () => [on('a', 'default'), on('b', 'again'), on('c', 'work'), on('d', 'again')] })
+    expect(rows(await list(service), 'agents')).toEqual([[['a']], [['c']], [['b', 'd']]])
+  })
+
   it("says until when an account is at its limit, and not for one model's week alone", async () => {
     await link('work')
     people = { 'claude default': signedIn(W), work: signedIn(X) }
@@ -662,6 +674,14 @@ describe('where new agents start', () => {
       expect((await list(service)).newAgents).toBe(idOf('work'))
     })
 
+    it('on: a linked folder with its own history takes new agents, which have no conversation to bring (#6416)', async () => {
+      const service = await two(true), own = join(places(), 'spare', 'projects')
+      rmSync(own, { recursive: true, force: true })
+      mkdirSync(own)
+      await service.ask('accounts_sync', { at: now, cooldowns: [limit(X)] }, AWAY)
+      expect(claude(await start(service))).toMatchObject({ newAgents: idOf('spare') })
+    })
+
     it('on: new agents start on the next unpaused account when the one in use is at its limit (#5904)', async () => {
       await link('work'); await link('spare'); await link('third')
       people = { work: signedIn(X), spare: signedIn(Y), third: signedIn(W) }
@@ -749,8 +769,33 @@ describe('the account an agent is on', () => {
 
   it('is null in the folder of none of them, and for an engine that has no accounts', async () => {
     await link('work'); folder('.claude')
-    for (const claudeHome of [folder('stranger'), join(places(), 'gone')]) expect(await account(agent({ claudeHome }))).toEqual({ agentId: 'a1', account: null })
+    for (const claudeHome of [folder('stranger'), join(places(), 'gone')]) expect(await account(agent({ claudeHome }))).toEqual({ agentId: 'a1', account: null, leaves: false })
     expect(await account(agent({ engine: 'opencode' }))).toEqual({ agentId: 'a1', account: null })
+  })
+
+  // Harness started with CLAUDE_CONFIG_DIR set, then without it (#6416): no account, and the apps offer a switch off it.
+  it('is null in a folder that was System default, and says that it can be left where its conversation is System default\'s too', async () => {
+    await link('work')
+    const file = join('projects', '-work-app', 'one.jsonl'), old = folder('old')
+    mkdirSync(dirname(join(folder('.claude'), file)), { recursive: true })
+    writeFileSync(join(home, '.claude', file), '')
+    symlinkSync(join(home, '.claude', 'projects'), join(old, 'projects'), 'junction')
+    for (const claudeHome of [null, old]) {
+      expect(await account(agent({ claudeHome, transcriptPath: join(old, file) }))).toEqual({ agentId: 'a1', account: null, leaves: true })
+    }
+  })
+
+  it('can\'t be told while System default doesn\'t answer for the conversation of one in a folder on no list', async () => {
+    await link('work')
+    const old = folder('old'), file = join('projects', '-work-app', 'one.jsonl'), its = join(folder('.claude'), 'projects')
+    mkdirSync(dirname(join(home, '.claude', file)), { recursive: true })
+    writeFileSync(join(home, '.claude', file), '')
+    symlinkSync(its, join(old, 'projects'), 'junction')
+    const service = started({ rows: async () => [agent({ claudeHome: old, transcriptPath: join(old, file) })] })
+    await isUp(service)
+    silentDisk.path = its
+    try { expect(await on(service)).toEqual({ error: 'NOT_ANSWERING' }) } finally { await answers() }
+    expect(await on(service)).toEqual({ agentId: 'a1', account: null, leaves: true })
   })
 
   it('of no such agent is not found, and an id that is no text is no request', async () => {

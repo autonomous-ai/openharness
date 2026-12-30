@@ -203,7 +203,7 @@ describe('model-control authority', () => {
     await started.promise
     if (reason === 'timeout') await vi.advanceTimersByTimeAsync(MODEL_CONTROL_WAIT_MS + 1)
     if (reason === 'disconnect') s.controls.disconnected(s.service)
-    if (reason === 'rebind') s.session().processIdentity = { pid: 999, startTime: 'new' } as any
+    if (reason === 'rebind') s.session().processIdentity = { pid: 999, executable: 'claude', startMarker: 'new' }
     if (reason === 'completed') await outcome
     expect(permitted()).toBe(false)
     done.resolve()

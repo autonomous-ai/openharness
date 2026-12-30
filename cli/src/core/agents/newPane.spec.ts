@@ -63,6 +63,7 @@ function setup(over: Partial<PaneWatcherDeps> = {}) {
     retainExitedSession: vi.fn(async () => ({ state: 'confirmed' as const, entry: null })),
     terminals: { backendFor: vi.fn(() => backend) },
     holdRoute: vi.fn(() => vi.fn()),
+    stopping: () => false,
     ...over,
   }
   return { deps, rows, watch: createPaneWatcher(deps) }
@@ -497,6 +498,34 @@ describe('watching a new pane', () => {
     vi.mocked(deps.announceSession).mockClear()
     await watch('claude', pending, spawned, ['claude'], undefined)
     expect(deps.announceSession).not.toHaveBeenCalled()
+  })
+
+  // The computer may be going down: its panes and engines end with it (#6415).
+  it.each(['dead', 'exited', 'exited, being written'] as const)('ends no start for a pane lost as the core stops: %s', async (pane) => {
+    let stopping = false
+    const { deps, rows, watch } = setup({ stopping: () => stopping, captureTerminal: vi.fn(async () => { stopping = pane === 'exited'; return '' }) })
+    if (pane === 'dead') vi.mocked(commandAvailableInInteractiveShell).mockImplementationOnce(async () => { stopping = true; return true })
+    vi.mocked(deps.registry.confirmEngineExit).mockImplementationOnce(async (_id, _as, authority) => {
+      expect(authority?.current?.()).toBe(true)
+      stopping = true
+      expect(authority?.current?.()).toBe(false)
+      return { state: 'not-published' }
+    })
+    paneState.mockResolvedValue((pane === 'dead' ? { dead: true, engineExit: null } : { dead: false, engineExit: 1 }) as never)
+    await watch('claude', pending, spawned, ['claude'], undefined)
+    expect(stopping).toBe(true)
+    expect(deps.registry.setLaunch).not.toHaveBeenCalled()
+    expect(deps.registry.confirmEngineExit).toHaveBeenCalledTimes(pane === 'exited, being written' ? 1 : 0)
+    expect(deps.announceSession).not.toHaveBeenCalled()
+    expect(rows.get('a1')?.launch).toEqual(pending.launch)
+  })
+
+  it('still confirms an engine that is up as the core stops, and hands its pane back', async () => {
+    const { deps, watch } = setup({ stopping: () => true })
+    vi.mocked(resolvePaneEngineProcess).mockResolvedValueOnce(identity as never)
+    await watch('claude', pending, spawned, ['claude'], undefined)
+    expect(deps.registry.confirmLaunch).toHaveBeenCalledTimes(1)
+    expect(releaseHold).toHaveBeenCalledTimes(1)
   })
 
   it("a pane that exits before ready logs its output's line count, never a line of it", async () => {

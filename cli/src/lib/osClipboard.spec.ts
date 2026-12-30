@@ -69,6 +69,10 @@ describe('isWsl', () => {
     expect(isWsl({}, '5.15.167.4-microsoft-standard-WSL2')).toBe(true)
   })
 
+  it('knows WSL by its interop socket, for a daemon started without the distro name on a kernel of its own', () => {
+    expect(isWsl({ WSL_INTEROP: '/run/WSL/1_interop' }, '6.6.0-custom')).toBe(true)
+  })
+
   it('leaves a plain Linux machine alone', () => {
     expect(isWsl({}, '6.8.0-45-generic')).toBe(false)
   })

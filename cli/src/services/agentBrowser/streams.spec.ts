@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BROWSER_PACING_BYTES_PER_SECOND, BrowserStreamManager, type StreamAsker } from './streams.js'
+import type { TextAt } from './rfbShaper.js'
 import { sealTerminalBinary } from '../../lib/e2ee/terminalSeal.js'
 import { BROWSER_CHUNK_BYTES, encodeTerminalPlain, TerminalBinaryKind, type TerminalBinaryClear } from '../../lib/terminalBinary.js'
 
@@ -51,11 +52,14 @@ function harness(opts: { pauseBytes?: number; resumeBytes?: number; ignoresTerm?
   const binary: Array<{ connId: string; frame: TerminalBinaryClear }> = []
   const measures: string[] = []
   let binaryOk = true
+  /** What the service was asked to type, and by which agent's tool server; each answered as the spec says. */
+  const typeText = vi.fn((_agentId: string, _text: string, _at: TextAt, _given: AbortSignal) => Promise.resolve<'typed' | 'refused'>('typed'))
   const manager = new BrowserStreamManager({
     exec: (agentId) => agentId === 'a1' || agentId === 'a2' ? { spawn: () => spawn(agentId) } : agentId === 'starting' ? { error: 'NOT_READY' } : { error: 'NO_BROWSER' },
     sendTarget: (connId, type, payload) => { frames.push({ connId, type, payload }); return true },
     sendBinaryTarget: (connId, frame) => { binary.push({ connId, frame }); return binaryOk },
     measure: (metric) => { measures.push(metric) },
+    typeText,
     pacing: { bytesPerSecond: 512 * KiB },
     window: { pauseBytes: opts.pauseBytes ?? 256 * KiB, resumeBytes: opts.resumeBytes ?? 128 * KiB },
     chunkBytes: 32 * KiB,
@@ -70,7 +74,7 @@ function harness(opts: { pauseBytes?: number; resumeBytes?: number; ignoresTerm?
   }
   const closes = () => frames.filter(frame => frame.type === 'agent_browser_close').map(frame => [frame.connId, frame.payload.streamId, frame.payload.reason])
   const sentBytes = (streamId: string) => binary.filter(sent => sent.frame.streamId === streamId).reduce((sum, sent) => sum + sent.frame.bytes.length, 0)
-  return { manager, children, spawn, frames, binary, measures, open, closes, sentBytes, failBinary: () => { binaryOk = false } }
+  return { manager, children, spawn, frames, binary, measures, typeText, open, closes, sentBytes, failBinary: () => { binaryOk = false } }
 }
 
 const bytes = (length: number, fill = 7) => Buffer.alloc(length, fill)
@@ -125,6 +129,112 @@ describe('opening a browser stream', () => {
     h.open('guest')
     h.manager.close('local:w', { streamId })
     expect(h.measures).toEqual(['agent_browser_stream_opened', 'agent_browser_stream_closed_closed'])
+  })
+})
+
+describe('the text a viewer commits (#6424)', () => {
+  const version = new TextEncoder().encode('RFB 003.008\n')
+  const handshake = Uint8Array.of(...version, 1, 1)
+  const textMessage = (text: string) => { const b = Buffer.from(text); return Uint8Array.of(200, 0, b.length >> 8, b.length & 255, ...b) }
+
+  it('the open answer says the stream takes text', () => {
+    const h = harness()
+    const streamId = h.open('mac-2')
+    expect(h.frames.find(frame => frame.type === 'agent_browser_open_result')!.payload).toEqual({ requestId: 'r-1', streamId, text: true })
+  })
+
+  it('a text from a stream\'s viewer is typed by that stream\'s agent, and never reaches Xvnc', async () => {
+    const h = harness()
+    h.open('local:w', 'a1')
+    const streamId = h.open('local:w', 'a2')
+    h.manager.input(streamId, handshake)
+    // The person pressed in the page at (500, 400), then committed the text.
+    const press = Uint8Array.of(5, 1, 1, 244, 1, 144, 5, 0, 1, 244, 1, 144)
+    h.manager.input(streamId, press)
+    h.manager.input(streamId, textMessage('你好'))
+    // With the signal the shaper aborts when it gives the text up, so the tool server is told to drop it.
+    expect(h.typeText.mock.calls).toEqual([['a2', '你好', { x: 500, y: 400, tabbed: false }, expect.any(AbortSignal)]])
+    await new Promise(done => setImmediate(done))
+    expect(Buffer.from(h.children[1].written()).equals(Buffer.from([...handshake, ...press]))).toBe(true)
+    expect(h.children[0].written()).toHaveLength(0)
+  })
+
+  // A viewer may send faster than Xvnc reads: what waits for the exec's input is bounded, as the screen's credit is.
+  it('a viewer whose bytes Xvnc does not take, 1 MiB of them, closes the stream with a line that says so', () => {
+    const h = harness()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const streamId = h.open('local:w')
+    h.manager.input(streamId, handshake)
+    h.children[0].stdin.pause()
+    const cut = (n: number) => Buffer.concat([Uint8Array.of(6, 0, 0, 0, 0, (n >> 16) & 255, (n >> 8) & 255, n & 255), Buffer.alloc(n, 0x61)])
+    for (let n = 0; n < 4; n++) h.manager.input(streamId, cut(250 * KiB))
+    expect(h.closes()).toEqual([])
+    h.manager.input(streamId, cut(250 * KiB))
+    expect(h.closes()).toEqual([['local:w', streamId, 'backlog']])
+    expect(warn.mock.calls.flat().join(' ')).toContain(`stream ${streamId.slice(0, 8)} closed: Xvnc did not take the viewer's input`)
+    warn.mockRestore()
+  })
+
+  // The input that crosses the bound may be one of a run the shaper sends in one go (a text's keys): the stream has
+  // ended at the first, and the rest are not written to an exec whose input it closed.
+  it('keys still coming from the shaper after Xvnc\'s input closed its stream are not written', () => {
+    const h = harness()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const streamId = h.open('local:w')
+    h.manager.input(streamId, handshake)
+    const stdin = h.children[0].stdin
+    stdin.pause()
+    const cut = (n: number) => Buffer.concat([Uint8Array.of(6, 0, 0, 0, 0, (n >> 16) & 255, (n >> 8) & 255, n & 255), Buffer.alloc(n, 0x61)])
+    for (let n = 0; n < 4; n++) h.manager.input(streamId, cut(250 * KiB))
+    // Filled to 1 MiB exactly: one more byte is past it.
+    h.manager.input(streamId, cut(1024 * KiB - stdin.writableLength - 8))
+    expect(stdin.writableLength).toBe(1024 * KiB)
+    expect(h.closes()).toEqual([])
+    const write = vi.spyOn(stdin, 'write')
+    // No press yet: the text goes as keys, a press and a release for each of its three letters.
+    h.manager.input(streamId, textMessage('abc'))
+    expect(h.closes()).toEqual([['local:w', streamId, 'backlog']])
+    expect(write).toHaveBeenCalledTimes(1)
+    warn.mockRestore()
+  })
+
+  it('text comes in only on the stream\'s own input: the manager has no other way in', () => {
+    expect(Object.getOwnPropertyNames(BrowserStreamManager.prototype).filter(name => !name.startsWith('constructor')).sort()).toEqual([
+      'ack', 'close', 'closeAgent', 'closeAll', 'closeConnection', 'end', 'heard', 'input', 'of', 'open', 'output', 'pace',
+      'paced', 'refused', 'route', 'routeLost', 'send', 'transportError', 'watchStall',
+    ])
+  })
+
+  it('a text message it cannot read closes the stream with a line that holds neither text nor length', () => {
+    const h = harness()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const streamId = h.open('local:w')
+    h.manager.input(streamId, handshake)
+    h.manager.input(streamId, Uint8Array.of(200, 0, 0, 3, 0x61, 0xff, 0x62))
+    expect(h.closes()).toEqual([['local:w', streamId, 'closed']])
+    const said = warn.mock.calls.flat().join(' ')
+    expect(said).toContain(`stream ${streamId.slice(0, 8)} closed: RFB text message is not UTF-8`)
+    expect(said.replace(streamId.slice(0, 8), '').replace('UTF-8', '')).not.toMatch(/\d/)
+    expect(h.typeText).not.toHaveBeenCalled()
+  })
+
+  // The shaper hands on views of the viewer's frame (#6424): one left waiting in Xvnc's pipe would keep the whole frame.
+  it('what goes to Xvnc while its pipe already waits is a copy, not a view of the viewer\'s frame', () => {
+    const h = harness()
+    const streamId = h.open('local:w')
+    const stdin = h.children[0]!.stdin
+    const writes: Uint8Array[] = []
+    const write = stdin.write.bind(stdin)
+    stdin.write = ((chunk: Uint8Array) => { writes.push(chunk); return write(chunk) }) as typeof stdin.write
+    const key = [4, 1, 0, 0, 0, 0, 0, 0x61]
+    const frame = Uint8Array.of(...handshake, ...key)
+    h.manager.input(streamId, frame)
+    expect(writes.map(chunk => chunk.buffer === frame.buffer)).toEqual([true, true])
+    stdin.cork()
+    const waiting = Uint8Array.of(...key, ...key)
+    h.manager.input(streamId, waiting)
+    expect(writes.slice(2).map(chunk => chunk.buffer === waiting.buffer)).toEqual([true, false])
+    expect(writes.slice(2).map(chunk => [...chunk])).toEqual([key, key])
   })
 })
 
@@ -277,6 +387,7 @@ describe('the bytes of a browser stream', () => {
     const children: FakeChild[] = []
     const manager = new BrowserStreamManager({
       exec: () => ({ spawn }),
+      typeText: () => Promise.resolve('refused'),
       sendTarget: (connId, type, payload) => {
         // Each viewer answers the server's banner, as noVNC does.
         if (type === 'agent_browser_open_result') queueMicrotask(() => manager.input(payload.streamId as string, new TextEncoder().encode('RFB 003.008\n')))

@@ -212,6 +212,16 @@ describe('the core\'s start-up order (core/main.ts)', () => {
     expect(shutdown.lastIndexOf('leave()')).toBeGreaterThan(shutdown.indexOf('registry.flush({ exiting: true })'))
   })
 
+  // The computer may be going down with it: nobody is saved as stopped from its first moment (#6415).
+  it('says the core is stopping before anything else a stop does, to all that save an ended agent', () => {
+    const source = code(SOURCE)
+    const shutdown = source.slice(source.indexOf('const shutdown ='), source.indexOf('daemonBoot.stopHere = (why)'))
+    expect(shutdown).toMatch(/^const shutdown = async \(signal: string\): Promise<void> => \{\s+stopping = true\n/)
+    for (const call of ['createDiscoveryHandlers({', 'createRetainExitedSession({', 'createPaneWatcher({']) {
+      expect(callArgument(source, `= ${call}`).body, call).toContain('stopping: () => stopping,')
+    }
+  })
+
   // A Terminal's messages wait outside the agents' controller (core/input.ts): the step is the one that answers both.
   it('answers every message that waits before it closes anything, at a stop and at an update', () => {
     const source = code(SOURCE)
@@ -334,7 +344,7 @@ describe('the core\'s request gate (core/main.ts)', () => {
     // `publishStoppedAgent` reads these while restoring agents and in the first reconcile, and those
     // frames go out whether or not requests are open.
     const restore = at('await restoreAgents({')
-    for (const provider of ['activityFrameProvider', 'runtimeProfileProvider', 'modelNamesProvider', 'framePartsProvider']) {
+    for (const provider of ['activityFrameProvider', 'runtimeProfileProvider', 'framePartsProvider']) {
       expect(at(`backend.${provider} =`), `backend.${provider} must be bound before restoreAgents`).toBeLessThan(restore)
     }
   })

@@ -9651,9 +9651,13 @@ class AppNotifier extends ChangeNotifier {
 
   /// The one rule of every page about a computer (Machines, a tile and its Details, History): why
   /// [machineId] can't be opened, and what to do ([LinkWords.steps]). [device] is its key on the account's
-  /// list, as the page has read it; a tile reads none. Null when it can be opened, is this computer, or is
-  /// only off.
-  LinkWords? whyNotOpened(String machineId, {required AccountDevice? device}) {
+  /// list, as the page has read it; a tile reads none. [onKeyPage]: the page is that key's own. Null when
+  /// it can be opened, is this computer, or is only off.
+  LinkWords? whyNotOpened(
+    String machineId, {
+    required AccountDevice? device,
+    bool onKeyPage = false,
+  }) {
     final machine = machineStates[machineId];
     final waits = device != null && waitsForLink(device);
     if (machine == null) {
@@ -9668,7 +9672,7 @@ class AppNotifier extends ChangeNotifier {
                     machine.nodeOnline != false ||
                     deviceListNeedsReview ||
                     deviceListTooMany)
-        ? linkWordsOf(machine, device: device)
+        ? linkWordsOf(machine, device: device, onKeyPage: onKeyPage)
         : null;
   }
 
@@ -9682,17 +9686,21 @@ class AppNotifier extends ChangeNotifier {
 
   /// Why [machine] can't be opened, and what to do. [device] is its row on the account's list, where a
   /// page has read that ([whyNotOpened]).
-  LinkWords linkWordsOf(MachineState machine, {AccountDevice? device}) =>
-      linkWords(
-        machine.machine.displayName,
-        machine.linkAsk,
-        // One removed from here may still be on a list read before.
-        device: machine.removedHere ? null : device,
-        here: localMachineState?.machine.displayName ?? 'this computer',
-        shared: machine.machine.isSharedMachine,
-        review: deviceListNeedsReview,
-        tooMany: deviceListTooMany,
-      );
+  LinkWords linkWordsOf(
+    MachineState machine, {
+    AccountDevice? device,
+    bool onKeyPage = false,
+  }) => linkWords(
+    machine.machine.displayName,
+    machine.linkAsk,
+    onKeyPage: onKeyPage,
+    // One removed from here may still be on a list read before.
+    device: machine.removedHere ? null : device,
+    here: localMachineState?.machine.displayName ?? 'this computer',
+    shared: machine.machine.isSharedMachine,
+    review: deviceListNeedsReview,
+    tooMany: deviceListTooMany,
+  );
 
   // -- a viewer refused for want of trust ([_onLocalFailure]) --------------------------------------
 
@@ -11876,11 +11884,16 @@ class AppNotifier extends ChangeNotifier {
   /// What [removeDevice] answers when it was asked for and nobody said it is done: it may be yet.
   static const removalUnconfirmed = 'UNCONFIRMED';
 
+  /// Whether [error], of [removeDevice], leaves the removal standing: the daemon keeps one the backend refuses too,
+  /// and asks for it again.
+  static bool removalStands(String? error) =>
+      error == removalUnconfirmed || error == 'REFUSED';
+
   /// The devices whose removal is not confirmed yet, by key, and the list's head as first read since:
   /// null until then.
   var _removalsAsked = <String, DevLogHead?>{};
 
-  /// The computers among them, by machine id: a list that has lost the key can't say whose it was.
+  /// The computers removed whole among them, by machine id: a list that has lost the key can't say whose it was.
   var computersAsked = <String, String>{};
 
   /// How many removals of each key wait for their answer.
@@ -11902,8 +11915,15 @@ class AppNotifier extends ChangeNotifier {
     return since == null || since == list.head;
   }
 
-  /// Take [pub] out of the account on every device, the key of [machineId] when it is a computer's. Null
-  /// when done, else why not.
+  /// The removals of [pubs] wait still, though the list went on: by the person's other removals.
+  void removalsStillAsked(Iterable<String> pubs) {
+    for (final pub in pubs) {
+      _removalsAsked[pub] = null;
+    }
+  }
+
+  /// Take [pub] out of the account on every device, the key of [machineId] when that computer is removed
+  /// whole. Null when done, else why not.
   Future<String?> removeDevice(String pub, {String machineId = ''}) async {
     // This account's, also when the answer comes after a sign-out.
     final asked = _removalsAsked, computers = computersAsked;
@@ -11931,7 +11951,7 @@ class AppNotifier extends ChangeNotifier {
       } else {
         _removalsUnderWay[pub] = left;
       }
-      if (error == removalUnconfirmed) {
+      if (removalStands(error)) {
         asked[pub] = null;
       } else {
         // One that asked nobody says nothing of an earlier one.
@@ -14573,6 +14593,9 @@ class AppNotifier extends ChangeNotifier {
         !activeSwarm.panes.contains(source)) {
       return 'This monitor is no longer active.';
     }
+    // Ask assistant and Open are the Monitor's own actions, its buttons the person pressed, so they move pane focus
+    // as the Monitor's page asks (#6414 keeps them). Only the Monitor's page, on its own origin, reaches here
+    // (WebPanePanel's HarnessHost channel); no other page's message moves a pane.
     if (action['action'] == 'assistant') {
       final terminal = activeSwarm.panes
           .where(

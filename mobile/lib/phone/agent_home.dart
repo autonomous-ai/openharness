@@ -12,6 +12,7 @@ import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/core/permission_modes.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/viewer/device_log_sync.dart' show LinkAsk;
 import 'package:harness_mobile/state/desk_sync.dart' show DeskPaneRef;
 import 'package:harness_mobile/widgets/engine_identity.dart';
 
@@ -775,7 +776,9 @@ class _AgentHomeState extends State<AgentHome>
     if (machines.any(
       (machine) => switch (phoneMachineStatusOf(machine)) {
         PhoneMachineStatus.connecting => true,
-        PhoneMachineStatus.needsPassword => notifier.deviceTrustSettling,
+        // One whose key was removed is an answer.
+        PhoneMachineStatus.needsPassword =>
+          notifier.deviceTrustSettling && machine.linkAsk != LinkAsk.removed,
         PhoneMachineStatus.ready || PhoneMachineStatus.offline => false,
       },
     )) {
@@ -1459,7 +1462,9 @@ class _AgentHomeState extends State<AgentHome>
             PhoneMachineStatus.ready || PhoneMachineStatus.connecting => false,
             // A phone just signed in has every machine locked until the device key log vouches for
             // it, a few seconds later — see [AppNotifier.deviceTrustSettling].
-            PhoneMachineStatus.needsPassword => !notifier.deviceTrustSettling,
+            PhoneMachineStatus.needsPassword =>
+              !notifier.deviceTrustSettling ||
+                  machine.linkAsk == LinkAsk.removed,
             PhoneMachineStatus.offline => phoneMachineAway(machine),
           },
         );

@@ -1,7 +1,9 @@
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { MAX_WAITING, runLimitMs, ToolServers, WINDOW_MS, type ToolChild } from './toolServers.js'
+import { RfbShaper } from './rfbShaper.js'
+import { CANCEL_MS, MAX_WAITING, runLimitMs, TEXT_MS, ToolServers, WINDOW_MS, type ToolChild } from './toolServers.js'
 
 type Line = { jsonrpc: string; id: number; method: string; params: Record<string, unknown> }
 type FakeChild = EventEmitter & {
@@ -436,5 +438,408 @@ describe('ToolServers', () => {
     expect(servers.end('a2', 'STOPPED')).toBe(0)
     for (const child of children) child.emit('exit')
     expect(log).not.toHaveBeenCalled()
+  })
+
+  describe('typeText (#6424)', () => {
+    /** Where the person last pressed, and whether a Tab came since (rfbShaper.ts). */
+    const AT = { x: 500, y: 400, tabbed: false }
+
+    /** The agent's tool server started and answered once, a window, as before it takes a text; its lines forgotten. */
+    async function answered(h: ReturnType<typeof harness>, agentId = 'a1'): Promise<FakeChild> {
+      const sized = h.servers.window(agentId, 800, 600)
+      await settle()
+      const child = h.children.at(-1)!
+      await reply(child, child.lines.at(-1)!.id, { result: { width: 800, height: 600 } })
+      await sized
+      child.lines.length = 0
+      return child
+    }
+
+    // One just started, or started again after it went, may read its line seconds later, after the keys the person
+    // typed next went (an Enter before the text): until it answers once, a text goes as keys at once.
+    // So it answers once without waiting for a window or a command, it is asked one line every image answers at once
+    // and that does nothing: a method none knows (browser-tools-lib.mjs `answer`), whose -32601 is its answer.
+    it('a tool server that has not answered yet refuses at once, is asked one line that does nothing, never the text; again after it went', async () => {
+      const h = harness()
+      const first = track(h.servers.typeText('a1', '你', AT))
+      await settle()
+      expect(first.value).toBe('refused')
+      expect(h.spawn).toHaveBeenCalledTimes(1)
+      const child = h.children[0]!
+      expect(child.lines).toEqual([{ jsonrpc: '2.0', id: expect.any(Number), method: 'ping', params: {} }])
+      // Another text before it answers: refused, and no second line.
+      const meanwhile = track(h.servers.typeText('a1', '你', AT))
+      await settle()
+      expect(meanwhile.value).toBe('refused')
+      expect(child.lines.map(line => line.method)).toEqual(['ping'])
+      await reply(child, child.lines[0]!.id, { error: { code: -32601, message: 'Unknown method ping' } })
+      const typed = h.servers.typeText('a1', '你', AT)
+      await settle()
+      expect(child.lines.map(line => line.method)).toEqual(['ping', 'text'])
+      await reply(child, child.lines[1]!.id, { result: 'typed' })
+      await expect(typed).resolves.toBe('typed')
+
+      // Killed or crashed after answering, and started again by a window not answered yet: the same.
+      child.emit('exit')
+      await settle()
+      void h.servers.window('a1', 800, 600)
+      await settle()
+      const again = track(h.servers.typeText('a1', '你', AT))
+      await settle()
+      expect(again.value).toBe('refused')
+      expect(h.spawn).toHaveBeenCalledTimes(2)
+      const restarted = h.children[1]!
+      expect(restarted.lines.map(line => line.method)).toEqual(['window', 'ping'])
+      await reply(restarted, restarted.lines[1]!.id, { error: { code: -32601, message: 'Unknown method ping' } })
+      void h.servers.typeText('a1', '你', AT)
+      await settle()
+      expect(restarted.lines.map(line => line.method)).toEqual(['window', 'ping', 'text'])
+      expect(h.spawn).toHaveBeenCalledTimes(2)
+    })
+
+    it('is written at once beside a running call and a full queue, never as a tools/call, and answers typed', async () => {
+      const h = harness()
+      const { servers } = h
+      const child = await answered(h)
+      track(servers.call('a1', 'browser_navigate', { url: 'example.com' }, 'normal'))
+      for (let n = 0; n < MAX_WAITING; n++) track(servers.call('a1', 'browser_tabs', {}, 'normal'))
+      await settle()
+      const typed = servers.typeText('a1', 'chào', AT)
+      await settle()
+      expect(child.lines[1]).toEqual({ jsonrpc: '2.0', id: expect.any(Number), method: 'text', params: { text: 'chào', x: 500, y: 400, tabbed: false } })
+      await reply(child, child.lines[1]!.id, { result: 'typed' })
+      await expect(typed).resolves.toBe('typed')
+      // The queue never moved for it.
+      expect(child.lines).toHaveLength(2)
+    })
+
+    // Refused means the text was not inserted, so the shaper may send it as keys. A tool server that goes, or says
+    // nothing in time, may have inserted it: that is unknown, and the keys never follow.
+    it('is refused on a refusal, an error, or a tool server that cannot start; unknown on any other answer or one that goes first', async () => {
+      const h = harness()
+      const { servers, start } = h
+      const child = await answered(h)
+      const refused = servers.typeText('a1', 'ạ', AT)
+      await settle()
+      await reply(child, child.lines[0]!.id, { result: 'refused' })
+      await expect(refused).resolves.toBe('refused')
+      const unknown = servers.typeText('a1', 'ạ', AT)
+      await reply(child, child.lines[1]!.id, { error: { code: -32601, message: 'Unknown method text' } })
+      await expect(unknown).resolves.toBe('refused')
+      const odd = servers.typeText('a1', 'ạ', AT)
+      await reply(child, child.lines[2]!.id, { result: { typed: true } })
+      await expect(odd).resolves.toBe('unknown')
+      const ended = servers.typeText('a1', 'ạ', AT)
+      await settle()
+      servers.end('a1', 'ENDED')
+      await expect(ended).resolves.toBe('unknown')
+      start.fails = true
+      await expect(servers.typeText('a2', 'ạ', AT)).resolves.toBe('refused')
+    })
+
+    // Only an image from before `text` existed answers an error before any insert: its unknown method is refused, and
+    // the shaper sends keys. Any other error, or a tool server cut off after the line was written, may follow an
+    // insert: unknown, and the text is never typed again.
+    it('the old image\'s unknown method is refused, so the text goes as keys', async () => {
+      const h = harness()
+      const child = await answered(h)
+      const old = h.servers.typeText('a1', 'ạ', AT)
+      await settle()
+      await reply(child, child.lines[0]!.id, { error: { code: -32601, message: 'Unknown method text' } })
+      await expect(old).resolves.toBe('refused')
+    })
+
+    it('any other error, or an exit after the text was written, is unknown, never keys', async () => {
+      const h = harness()
+      const { servers } = h
+      const child = await answered(h)
+      const failed = servers.typeText('a1', 'ạ', AT)
+      await settle()
+      await reply(child, child.lines[0]!.id, { error: { code: -32000, message: 'Target closed' } })
+      await expect(failed).resolves.toBe('unknown')
+      const bare = servers.typeText('a1', 'ạ', AT)
+      await reply(child, child.lines[1]!.id, { error: {} })
+      await expect(bare).resolves.toBe('unknown')
+      const exited = servers.typeText('a1', 'ạ', AT)
+      await settle()
+      expect(child.lines).toHaveLength(3)
+      child.emit('exit')
+      await expect(exited).resolves.toBe('unknown')
+    })
+
+    // Two texts of one agent never race in its tab: the later one goes as keys after the first, in the shaper's order.
+    it('one at a time per agent: another while one is unanswered is refused at once, with nothing written', async () => {
+      const h = harness()
+      const { servers } = h
+      const child = await answered(h)
+      const other = await answered(h, 'a2')
+      const first = track(servers.typeText('a1', '你', AT))
+      await settle()
+      const second = track(servers.typeText('a1', '好', AT))
+      await settle()
+      expect(second.value).toBe('refused')
+      expect(child.lines).toHaveLength(1)
+      // Another agent's text is its own.
+      void servers.typeText('a2', '好', AT)
+      await settle()
+      expect(other.lines).toHaveLength(1)
+      await reply(child, child.lines[0]!.id, { result: 'typed' })
+      expect(first.value).toBe('typed')
+      // Answered, or given up on at TEXT_MS, the next is written.
+      const third = track(servers.typeText('a1', '好', AT))
+      await settle()
+      expect(child.lines).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(TEXT_MS)
+      await reply(child, child.lines[2]!.id, { result: true })
+      expect(third.value).toBe('unknown')
+      void servers.typeText('a1', '好', AT)
+      await settle()
+      expect(child.lines.map(line => line.method)).toEqual(['text', 'text', 'cancel', 'text'])
+    })
+
+    // Each text would start another `podman exec`; one that could not start once is not tried for every key the person types.
+    it('after a tool server that exits without ever answering, texts are refused for 5 s, starting none', async () => {
+      const { servers, children, spawn } = harness()
+      const first = track(servers.typeText('a1', 'ạ', AT))
+      await settle()
+      children[0]!.emit('exit')
+      await settle()
+      expect(first.value).toBe('refused')
+      const resting = track(servers.typeText('a1', 'ạ', AT))
+      await settle()
+      expect(resting.value).toBe('refused')
+      expect(spawn).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(5_000)
+      void servers.typeText('a1', 'ạ', AT)
+      await settle()
+      expect(spawn).toHaveBeenCalledTimes(2)
+    })
+
+    // A busy tool server may read the text after the daemon gave up on it, behind keys already sent: the cancel follows
+    // the text in its input, so the tool server inserts nothing (browser-tools-lib.mjs typeWithin).
+    // Answered only once the cancel is: the tool server takes it before anything it awaits, so no insert of the text
+    // can start after that answer. Until then no next text is written.
+    it('a text given up on, by the shaper or past TEXT_MS, is cancelled by its id right after it, and answered once the cancel is; an answered one is not', async () => {
+      const h = harness()
+      const child = await answered(h)
+      const giveUp = new AbortController()
+      const given = track(h.servers.typeText('a1', '你', AT, giveUp.signal))
+      await settle()
+      giveUp.abort()
+      await settle()
+      expect(child.lines.map(line => [line.method, line.params])).toEqual([
+        ['text', { text: '你', ...AT }], ['cancel', { id: child.lines[0]!.id }],
+      ])
+      expect(given.value).toBeUndefined()
+      const meanwhile = track(h.servers.typeText('a1', '好', AT))
+      await settle()
+      expect(meanwhile.value).toBe('refused')
+      expect(child.lines).toHaveLength(2)
+      await reply(child, child.lines[1]!.id, { result: true })
+      expect(given.value).toBe('unknown')
+      // The text's own answer, late, is nobody's.
+      await reply(child, child.lines[0]!.id, { result: 'typed' })
+      expect(given.value).toBe('unknown')
+
+      const silent = track(h.servers.typeText('a1', '好', AT, new AbortController().signal))
+      await vi.advanceTimersByTimeAsync(TEXT_MS)
+      expect(child.lines.slice(2).map(line => [line.method, line.params])).toEqual([
+        ['text', { text: '好', ...AT }], ['cancel', { id: child.lines[2]!.id }],
+      ])
+      expect(silent.value).toBeUndefined()
+      // An image from before `cancel` answers it as an unknown method: an answer all the same.
+      await reply(child, child.lines[3]!.id, { error: { code: -32601, message: 'Unknown method cancel' } })
+      expect(silent.value).toBe('unknown')
+      expect(child.kill).not.toHaveBeenCalled()
+
+      const done = new AbortController()
+      const typed = h.servers.typeText('a1', '吗', AT, done.signal)
+      await settle()
+      await reply(child, child.lines[4]!.id, { result: 'typed' })
+      await expect(typed).resolves.toBe('typed')
+      done.abort()
+      await settle()
+      expect(child.lines).toHaveLength(5)
+    })
+
+    // A tool server that answers neither the text nor its cancel may still insert it: it is ended, as one that hangs on
+    // a command is, before the keys behind the text go.
+    it('a cancel not answered in 1.5 s ends the tool server, and the text is unknown; the next text starts another', async () => {
+      expect(TEXT_MS).toBe(1_500)
+      const h = harness()
+      const child = await answered(h)
+      const running = track(h.servers.call('a1', 'browser_snapshot', {}, 'normal'))
+      const silent = track(h.servers.typeText('a1', 'ạ', AT))
+      await settle()
+      await vi.advanceTimersByTimeAsync(TEXT_MS - 1)
+      expect(child.lines.map(line => line.method)).toEqual(['tools/call', 'text'])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(child.lines.map(line => line.method)).toEqual(['tools/call', 'text', 'cancel'])
+      await vi.advanceTimersByTimeAsync(1_499)
+      expect(silent.value).toBeUndefined()
+      expect(child.kill).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(child.kill).toHaveBeenCalled()
+      expect(child.stdin.writableEnded).toBe(true)
+      expect(silent.value).toBe('unknown')
+      // A failed call, not an end the agent reads as a Browser still starting, after which it might click again.
+      expect(running.value).toEqual({ error: 'TOOL_FAILED' })
+      expect(h.log).toHaveBeenCalledWith('agent browser a1: its tool server did not answer a cancel in time; it is started again')
+      // Its late answers are nobody's; the next text starts another tool server, refused until it answers.
+      await reply(child, child.lines[1]!.id, { result: 'typed' })
+      const next = track(h.servers.typeText('a1', 'ạ', AT))
+      await settle()
+      expect(next.value).toBe('refused')
+      expect(h.spawn).toHaveBeenCalledTimes(2)
+    })
+
+    // The tool server answers a cancel once its text settled, which its own TEXT_MS bounds, and INSERT_MS past it for
+    // an insert already out: ended sooner, it would be ended for a text it is still at.
+    it('waits 1.5 s for a cancel\'s answer, past the 900 ms the tool server gives a text and its insert', () => {
+      const tools = readFileSync(new URL('../../../assets/browser/browser-tools.mjs', import.meta.url), 'utf8')
+      const lib = readFileSync(new URL('../../../assets/browser/browser-tools-lib.mjs', import.meta.url), 'utf8')
+      const own = Number(/^const TEXT_MS = ([\d_]+)$/m.exec(tools)?.[1]) + Number(/^const INSERT_MS = ([\d_]+)$/m.exec(lib)?.[1])
+      expect(own).toBe(900)
+      expect(CANCEL_MS).toBe(1_500)
+      expect(CANCEL_MS).toBeGreaterThan(own)
+    })
+
+    // Its looks take at most 200 ms each (browser-tools-lib.mjs): its refusal reaches the shaper well inside its wait,
+    // so the keys go then, not after the shaper gave up and sent none.
+    it('the tool server bounds a text at 500 ms of its own, a third of the daemon\'s wait', () => {
+      const tools = readFileSync(new URL('../../../assets/browser/browser-tools.mjs', import.meta.url), 'utf8')
+      expect(/^const TEXT_MS = ([\d_]+)$/m.exec(tools)?.[1]).toBe('500')
+      expect(TEXT_MS).toBe(1_500)
+    })
+
+    // A tool server that stopped reading never gets more text than this to hold.
+    it('is refused, with nothing written, while 1 MiB already waits for the tool server to read it', async () => {
+      const h = harness()
+      const { servers } = h
+      const child = await answered(h)
+      const first = servers.typeText('a1', 'ạ', AT)
+      await settle()
+      await reply(child, child.lines[0]!.id, { result: 'typed' })
+      await first
+      child.stdin.pause()
+      child.stdin.write(Buffer.alloc(1024 * 1024 + 1, 0x20))
+      const before = child.stdin.writableLength
+      const second = track(servers.typeText('a1', 'ạ', AT))
+      await settle()
+      expect(second.value).toBe('refused')
+      expect(child.stdin.writableLength).toBe(before)
+    })
+
+    it('logs nothing of the text', async () => {
+      const said = [vi.spyOn(console, 'log'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error'), vi.spyOn(process.stderr, 'write')]
+      const h = harness()
+      const { servers, log, start } = h
+      const child = await answered(h)
+      const typed = servers.typeText('a1', 'bí mật', AT)
+      await settle()
+      await reply(child, child.lines[0]!.id, { result: 'refused' })
+      await typed
+      const silent = servers.typeText('a1', 'bí mật', AT)
+      await vi.advanceTimersByTimeAsync(TEXT_MS + 1_500)
+      await silent
+      start.fails = true
+      await servers.typeText('a2', 'bí mật', AT)
+      for (const spy of said) expect(spy).not.toHaveBeenCalled()
+      expect(log.mock.calls.flat().join(' ')).not.toMatch(/bí|mật|\b6\b/)
+    })
+
+    // Ended here with a text it has not answered, the tool server may still be at it: its cancel goes first, so one
+    // that reads its input to the end inserts nothing.
+    it('ended, by end() or past a call\'s limit, with a text pending, the tool server reads the text\'s cancel first', async () => {
+      const h = harness()
+      const child = await answered(h)
+      const stopped = track(h.servers.typeText('a1', 'ạ', AT))
+      await settle()
+      h.servers.end('a1', 'STOPPED')
+      await settle()
+      expect(child.lines.map(line => [line.method, line.params])).toEqual([['text', expect.anything()], ['cancel', { id: child.lines[0]!.id }]])
+      expect(child.stdin.writableEnded).toBe(true)
+      expect(stopped.value).toBe('unknown')
+
+      const timed = harness()
+      const hung = await answered(timed)
+      const running = track(timed.servers.call('a1', 'browser_snapshot', {}, 'normal'))
+      await settle()
+      await vi.advanceTimersByTimeAsync(runLimitMs('browser_snapshot') - 100)
+      const pending = track(timed.servers.typeText('a1', 'ạ', AT))
+      await vi.advanceTimersByTimeAsync(100)
+      expect(running.value).toEqual({ error: 'TOOL_TIMEOUT' })
+      expect(hung.kill).toHaveBeenCalled()
+      expect(hung.lines.map(line => line.method)).toEqual(['tools/call', 'text', 'cancel'])
+      expect(hung.lines[2]!.params).toEqual({ id: hung.lines[1]!.id })
+      expect(pending.value).toBe('unknown')
+
+      // Answered, or already cancelled, a text gets no cancel of its own at the end.
+      const done = harness()
+      const quiet = await answered(done)
+      const typed = done.servers.typeText('a1', 'ạ', AT)
+      await settle()
+      await reply(quiet, quiet.lines[0]!.id, { result: 'typed' })
+      await typed
+      void done.servers.typeText('a1', 'ạ', AT)
+      await vi.advanceTimersByTimeAsync(TEXT_MS)
+      done.servers.end('a1', 'STOPPED')
+      await settle()
+      expect(quiet.lines.map(line => line.method)).toEqual(['text', 'text', 'cancel'])
+    })
+
+    /**
+     * A person who types on while a text is given up has every later key, in order (#6424): the stream's shaper holds
+     * them until the tool server answers the text's cancel, after which no insert of it can start
+     * (browser-tools-lib.mjs typeWithin), or until the tool server is ended.
+     */
+    describe('with the person typing on', () => {
+      const keyEvent = (down: 0 | 1, sym: number) => [4, down, 0, 0, sym >> 24 & 255, sym >> 16 & 255, sym >> 8 & 255, sym & 255]
+      const tap = (sym: number) => [...keyEvent(1, sym), ...keyEvent(0, sym)]
+      const press = (x: number, y: number) => [5, 1, x >> 8, x & 255, y >> 8, y & 255]
+      const lift = (x: number, y: number) => [5, 0, x >> 8, x & 255, y >> 8, y & 255]
+      const committed = [...Buffer.from('你')]
+      // Typed after the text: letters, Enter, a press and lift, more letters.
+      const meanwhile = [tap(0x61), tap(0xff0d), press(500, 600), lift(500, 600), tap(0x62)]
+
+      async function typing() {
+        const h = harness()
+        const child = await answered(h)
+        const shaper = new RfbShaper({ quality: 3, compression: 6, fps: 5 })
+        const xvnc: number[][] = []
+        shaper.onOutput((bytes) => { xvnc.push([...bytes]) })
+        shaper.onText((text, at, given) => h.servers.typeText('a1', text, at, given))
+        shaper.push(Uint8Array.of(...Buffer.from('RFB 003.008\n'), 1, 1, ...press(500, 400), ...lift(500, 400)))
+        xvnc.length = 0
+        shaper.push(Uint8Array.of(200, 0, 0, committed.length, ...committed))
+        await settle()
+        expect(child.lines.map(line => line.method)).toEqual(['text'])
+        await vi.advanceTimersByTimeAsync(TEXT_MS)
+        expect(child.lines.map(line => [line.method, line.params])).toEqual([['text', expect.anything()], ['cancel', { id: child.lines[0]!.id }]])
+        for (const message of meanwhile) shaper.push(Uint8Array.from(message.flat()))
+        return { h, child, xvnc }
+      }
+
+      it('a cancel answered late: nothing is inserted, and every key typed meanwhile reaches Xvnc after, in order', async () => {
+        const { child, xvnc } = await typing()
+        await vi.advanceTimersByTimeAsync(1_499)
+        expect(xvnc).toEqual([])
+        await reply(child, child.lines[1]!.id, { result: true })
+        expect(xvnc.flat()).toEqual(meanwhile.flat())
+        expect(child.kill).not.toHaveBeenCalled()
+        // No insert can start once the cancel is answered: the text's own late answer is nobody's, and sends nothing.
+        await reply(child, child.lines[0]!.id, { result: 'typed' })
+        expect(xvnc.flat()).toEqual(meanwhile.flat())
+      })
+
+      it('a cancel never answered: the tool server is ended at 1.5 s, then every key typed meanwhile reaches Xvnc, in order', async () => {
+        const { child, xvnc } = await typing()
+        await vi.advanceTimersByTimeAsync(1_499)
+        expect(xvnc).toEqual([])
+        await vi.advanceTimersByTimeAsync(1)
+        expect(child.kill).toHaveBeenCalled()
+        expect(xvnc.flat()).toEqual(meanwhile.flat())
+      })
+    })
   })
 })

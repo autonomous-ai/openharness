@@ -45,6 +45,7 @@ import type { GridAssignment } from './gridAssignment.js'
 import { parseGridLaunchOverride, type GridLaunchOverride, type GridLaunchRecord, type GridWebSearchStatus } from './gridLaunchWire.js'
 import { parseScmLaunchRecord, type ScmLaunchRecord } from '../scm/types.js'
 import { storedLaunchModel, type LaunchModel } from './launchModel.js'
+import { storedShownModel, type ShownModel } from './runtimeProfileWire.js'
 import { commandcodeTranscriptPath } from '../engines/commandcode/contract.js'
 import { agyTranscriptPath } from '../engines/agy/contract.js'
 import { copilotTranscriptPath } from '../engines/copilot/contract.js'
@@ -81,8 +82,9 @@ export interface LaunchPublicationInput {
   subscriptionModel?: string | null
   runtimes?: readonly TerminalRuntimeRef[]
   primaryRuntimeKey?: string
-  /** The home this publication settles, with the path and `resumeOnly` as they are from then on. */
-  home?: HomeFacts & { resumeOnly: boolean }
+  /** The home this publication settles, with the path and `resumeOnly` as they are from then on. No path: it starts
+   *  with no conversation, and the row keeps the one its engine has told of since. */
+  home?: { home: string | null; transcriptPath: string | null; resumeOnly: boolean }
 }
 
 export type LaunchPublication = { state: 'not-published' } | { state: 'confirmed'; entry: RegisteredSession | null }
@@ -255,6 +257,8 @@ export interface RegisteredSession {
    * 11-05). Absent for a session launched with none.
    */
   launchModel?: LaunchModel
+  /** What it was last shown running (lib/runtimeProfileWire.ts); absent until its engine said. */
+  shownModel?: ShownModel
   /**
    * Extra command-line words an owner asked for on this agent (`agent_restart`'s `launchArgs`, lib/launchArgs.ts),
    * appended to every relaunch so they hold across a restart, a reboot and a daemon update until cleared. Never an
@@ -802,11 +806,12 @@ export function strictPersistedRow(raw: unknown): RegisteredSession | null {
   // `forkedFrom` is out too, so an invalid one is dropped rather than spread back in as-is.
   // `swarmSkill` is a Swarm role a build before the Swarm was deleted (2026-11-14) saved: dropped, and gone from the file at
   // its next write. Remove it from here on or after 2027-01-14.
-  const { identityHold: _identityHold, evidenceRevision: _revision, interpretationHold: _interpretation, admissionHold: _admission, lastOpenedAt: rawOpenedAt, closePlan: rawClosePlan, forkedFrom: rawForkedFrom, scmLaunch: rawScmLaunch, launchModel: rawLaunchModel, externalResume: _externalResume, startedBy: rawStartedBy, parentAgentId: rawParentAgentId, launchArgs: rawLaunchArgs, browser: rawBrowser, quietTitle: rawQuietTitle, firstTask: _firstTask, firstTaskTyped: _firstTaskTyped, wordsInBox: rawWordsInBox, creationId: rawCreationId, openclawLocal: rawOpenclawLocal, earlierSessionIds: rawEarlierSessionIds, hermesHomeDerived: _hermesHomeDerived, swarmSkill: _retiredSwarmSkill, awaitsEngine: _awaits, ...rest } = row as Partial<RegisteredSession> & { swarmSkill?: unknown }
+  const { identityHold: _identityHold, evidenceRevision: _revision, interpretationHold: _interpretation, admissionHold: _admission, lastOpenedAt: rawOpenedAt, closePlan: rawClosePlan, forkedFrom: rawForkedFrom, scmLaunch: rawScmLaunch, launchModel: rawLaunchModel, shownModel: rawShownModel, externalResume: _externalResume, startedBy: rawStartedBy, parentAgentId: rawParentAgentId, launchArgs: rawLaunchArgs, browser: rawBrowser, quietTitle: rawQuietTitle, firstTask: _firstTask, firstTaskTyped: _firstTaskTyped, wordsInBox: rawWordsInBox, creationId: rawCreationId, openclawLocal: rawOpenclawLocal, earlierSessionIds: rawEarlierSessionIds, hermesHomeDerived: _hermesHomeDerived, swarmSkill: _retiredSwarmSkill, awaitsEngine: _awaits, ...rest } = row as Partial<RegisteredSession> & { swarmSkill?: unknown }
   const lastOpenedAt = normalizedOpenedAt(rawOpenedAt)
   // Out of the spread for the same reason: a half-formed record is dropped, never relaunched with.
   const scmLaunch = parseScmLaunchRecord(rawScmLaunch)
   const launchModel = storedLaunchModel(rawLaunchModel)
+  const shownModel = storedShownModel(rawShownModel, row.agentId, row.engine as string)
   const launchArgs = storedLaunchArgs(rawLaunchArgs)
   const openclawLocal = storedOpenclawLocal(rawOpenclawLocal)
   const earlierSessionIds = earlierSessionKeys(rawEarlierSessionIds)
@@ -822,6 +827,7 @@ export function strictPersistedRow(raw: unknown): RegisteredSession | null {
     ...storedHermesHomeDerived(row),
     ...(scmLaunch ? { scmLaunch } : {}),
     ...(launchModel ? { launchModel } : {}),
+    ...(shownModel ? { shownModel } : {}),
     ...(launchArgs ? { launchArgs } : {}),
     ...(rawBrowser === true ? { browser: true as const } : {}),
     ...(typeof rawQuietTitle === 'string' && rawQuietTitle ? { quietTitle: rawQuietTitle } : {}),
@@ -1302,7 +1308,7 @@ function withPaneLaunch(candidate: RegisteredSession, row: RegisteredSession, la
   if (launch.home) {
     const { home, transcriptPath, resumeOnly } = launch.home
     // Settled there already: its conversation and path are the ones its engine announced.
-    if (!isIn(row, home)) candidate.transcriptPath = transcriptPath
+    if (transcriptPath !== null && !isIn(row, home)) candidate.transcriptPath = transcriptPath
     candidate[homeField(candidate.engine)] = home
     if (resumeOnly) candidate.resumeOnly = true
     else delete candidate.resumeOnly
@@ -1712,6 +1718,7 @@ class Registry {
           ...(typeof raw.quietTitle === 'string' && raw.quietTitle ? { quietTitle: raw.quietTitle } : {}),
           ...(engine === 'terminal' && parentAgentIdOf(raw.previousAgentId) ? { previousAgentId: raw.previousAgentId as string } : {}),
           ...(storedLaunchModel((raw as { launchModel?: unknown }).launchModel) ? { launchModel: storedLaunchModel((raw as { launchModel?: unknown }).launchModel) } : {}),
+          ...(storedShownModel(raw.shownModel, agentId, engine) ? { shownModel: storedShownModel(raw.shownModel, agentId, engine) } : {}),
           // ⚠️ Rehydrated EXPLICITLY, like every field above it. A row is rebuilt from this list on
           // load, so a field added to the type and the setter but not to this list is written to
           // disk and then silently dropped by the next load — which is exactly what happened, and
@@ -2265,7 +2272,7 @@ class Registry {
           const receipt = await this.persist(deadline, true, false, undefined,
             { agentId, candidate, verify: () => {
               verify()
-              if (requested.home) verifyInHome(this.byAgent(agentId)!, { home: requested.home.home, transcriptPath: transcriptPath! })
+              if (requested.home?.transcriptPath) verifyInHome(this.byAgent(agentId)!, { home: requested.home.home, transcriptPath: transcriptPath! })
             }, refresh: authority.refresh, allowTransaction: true })
           const committed = this.committedOwner(agentId, receipt)
           return { state: 'confirmed' as const,
@@ -2614,6 +2621,7 @@ class Registry {
         // And the model it launches with, for the same reason: a hook bind that forgot it reopened an agent on its
         // engine's own default (task #3395).
         ...(existing?.launchModel ? { launchModel: existing.launchModel } : {}),
+        ...(existing?.shownModel ? { shownModel: existing.shownModel } : {}),
         // And the owner's extra launch flags: a hook bind that forgot them would drop them at the first relaunch.
         ...(existing?.launchArgs ? { launchArgs: existing.launchArgs } : {}),
         // And its browser: dropped at the first hook, the agent's browser would stop with its next start.
@@ -3301,8 +3309,8 @@ class Registry {
     return true
   }
 
-  /** Stores a `cliVersion` written on its row by the engine's profile reader (core/engines/runtimeProfiles.ts). */
-  saveVersion(): void { void this.save() }
+  /** Stores a `cliVersion` or a `shownModel` written on its row by the engine's profile reader (core/engines/runtimeProfiles.ts). */
+  saveProfile(): void { void this.save() }
 
   /** Put a row back in the folder its transcript belongs to (cwdRepair.ts). Any engine, any value:
    *  the caller has already proved the new folder from the transcript. */

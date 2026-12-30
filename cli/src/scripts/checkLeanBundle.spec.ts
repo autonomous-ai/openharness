@@ -9,8 +9,8 @@ const { leanBlock } = await import('../../scripts/lib/leanBlock.mjs' as string) 
   leanBlock: (files: Record<string, string>, options: { quality: number }) => string
 }
 
-// check-lean-bundle.mjs runs before a release is uploaded (upload-cli.sh, publish-cli-staging.sh), with or without
-// --no-build. These run it on a fake cli.js whose lean bundle passes its load checks: src/leanEntry.spec.ts runs it on a
+// check-lean-bundle.mjs runs before a release is uploaded (bundle-cli.sh; publish-cli-staging.sh, with or
+// without --no-build). These run it on a fake cli.js whose lean bundle passes its load checks: src/leanEntry.spec.ts runs it on a
 // real build.
 const script = join(process.cwd(), 'scripts', 'check-lean-bundle.mjs')
 const dirs: string[] = []
@@ -61,16 +61,14 @@ describe('check-lean-bundle.mjs', () => {
     expect(run.stderr).toContain("its lean file serviceProcess-AB12.mjs does not start with this checkout's guarded require")
   })
 
-  it('is run by both upload scripts on the cli.js they upload, with or without --no-build, before anything is uploaded', () => {
-    for (const [name, call, upload] of [
-      ['upload-cli.sh', 'node "$ADAPTER_DIR/scripts/check-lean-bundle.mjs" "$CLI"', 'python3 -I "$PUT_ONCE"'],
-      ['publish-cli-staging.sh', 'node "$ROOT/scripts/check-lean-bundle.mjs" "$CLI"', 'python3 -I "$ROOT/../scripts/gcs_put_once.py"'],
-    ]) {
-      const source = readFileSync(join(process.cwd(), 'scripts', name), 'utf8')
-      const at = source.indexOf(call)
-      // After the build step's `fi`: the existence check of the files it uploads follows it.
-      expect(at, name).toBeGreaterThan(source.indexOf('[ -f "$CLI" ]'))
-      expect(at, name).toBeLessThan(source.indexOf(upload))
-    }
+  it('is run on the cli.js a release bundles, and by staging before anything is uploaded, with or without --no-build', () => {
+    const read = (name: string) => readFileSync(join(process.cwd(), 'scripts', name), 'utf8')
+    const bundle = read('bundle-cli.sh')
+    expect(bundle.indexOf('node scripts/check-lean-bundle.mjs dist/cli.js')).toBeGreaterThan(bundle.indexOf('npm run bundle'))
+    const staging = read('publish-cli-staging.sh')
+    const at = staging.indexOf('node "$ROOT/scripts/check-lean-bundle.mjs" "$CLI"')
+    // After the build step's `fi`: the existence check of the files it uploads follows it.
+    expect(at).toBeGreaterThan(staging.indexOf('[ -f "$CLI" ]'))
+    expect(at).toBeLessThan(staging.indexOf('python3 -I "$ROOT/../scripts/gcs_put_once.py"'))
   })
 })

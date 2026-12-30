@@ -16,8 +16,7 @@ name: Release
 # Shape borrowed from autonomous-harness-desktop's release.yml, minus the parts that do not apply:
 #
 #   * SAME bucket, SAME preflight, SAME "the tag is the version" rule, SAME annotated-tag release
-#     notes, SAME `metadata_path` dry run. NOT the same credential: this one authenticates with
-#     workload identity federation instead of a long-lived service-account key (see below).
+#     notes, SAME `metadata_path` dry run.
 #   * NO scratch-manifest merge. The desktop fans out to three build jobs that each own a manifest
 #     key, so it points each at its own scratch file and merges once at the end. The CLI is ONE
 #     platform-independent bundle under ONE key, published by ONE job — the race the desktop
@@ -27,13 +26,11 @@ name: Release
 #     pinned digest and the manifest's whole-bundle digest are checked before that helper
 #     is executed.
 #
-# cli/scripts/upload-cli.sh is used EXACTLY as it is, with no flag this file invented: GCS_BUCKET,
-# METADATA_PATH and OTA_KEY are env overrides it already supports. The script is the production
-# release path, and this workflow is its only caller: there is no `make` target that runs it from a
-# laptop, so every published CLI version has the tag that names it.
+# cli/scripts/bundle-cli.sh makes the bundle (build-cli) and cli/scripts/upload-cli.sh publishes it (publish). This
+# workflow is their only caller: there is no `make` target that runs them from a laptop, so every published CLI version
+# has the tag that names it.
 #
-# The TAG is the version. CI never auto-bumps: left to itself the script reads the current version
-# out of the remote manifest and adds one, so what publishes would depend on when the job ran.
+# The TAG is the version. CI never auto-bumps.
 #
 # Dry run first: Actions -> Release -> Run workflow, with metadata_path = harness/cli/
 # metadata-test.json. No daemon polls that file, so nothing self-updates. Note that the ARTIFACTS
@@ -54,7 +51,7 @@ on:
         description: 'Version to publish (X.Y.Z)'
         required: true
       metadata_path:
-        description: 'Manifest to write. Leave as-is for a real release; metadata-test.json for a dry run.'
+        description: 'Manifest to write. Leave as-is for a real release; harness/cli/metadata-test.json for a dry run.'
         required: false
         default: harness/cli/metadata.json
       promote_pty:
@@ -66,13 +63,12 @@ on:
         type: boolean
         default: false
 
+# A job that signs in asks for `id-token: write` itself: it mints the OIDC token its sign-in step exchanges for a
+# short-lived credential. It is a capability, not a secret: for GCP, what it can reach is decided entirely by the pool's
+# attribute-condition and the service account's IAM bindings, both set by autonomous-ai/github-templates:
+# scripts/setup-gcp-wif.sh (runbook: WORKLOAD-IDENTITY.md).
 permissions:
   contents: read
-  # Mints the OIDC token the auth steps exchange for a short-lived GCP credential. It is a
-  # capability, not a secret: what it can reach is decided entirely by the pool's
-  # attribute-condition and the service account's IAM bindings, both set by
-  # autonomous-ai/github-templates: scripts/setup-gcp-wif.sh (runbook: WORKLOAD-IDENTITY.md).
-  id-token: write
 
 concurrency:
   # Two releases overlapping would interleave their manifest writes, and the loser's version would
@@ -96,7 +92,7 @@ jobs:
       metadata_path: ${{ steps.resolve.outputs.metadata_path }}
       staging_prefix: ${{ steps.resolve.outputs.staging_prefix }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
 
@@ -107,6 +103,7 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_METADATA_PATH: ${{ inputs.metadata_path }}
+          PROMOTE_PTY: ${{ inputs.promote_pty }}
         run: |
           set -euo pipefail
           # A tag push names the ref "vX.Y.Z_cli"; workflow_dispatch's input.version is already
@@ -119,6 +116,16 @@ jobs:
             exit 1
           fi
           meta="${INPUT_METADATA_PATH:-harness/cli/metadata.json}"
+          if [[ ! "$meta" =~ ^harness/cli/[A-Za-z0-9._-]+\.json$ ]]; then
+            echo '::error::metadata_path must be harness/cli/<name>.json'
+            exit 1
+          fi
+          # The two jobs of a promotion run for the production manifest only: with another, none would, and the run
+          # would end green.
+          if [[ "$PROMOTE_PTY" == true && "$meta" != harness/cli/metadata.json ]]; then
+            echo '::error::promote_pty takes no other metadata_path: leave it as it is'
+            exit 1
+          fi
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           echo "metadata_path=$meta" >> "$GITHUB_OUTPUT"
           # Where the Windows bits go (sub-project B): a real release's staging, or a dry run's own. A dry run's
@@ -131,8 +138,11 @@ jobs:
   # Runs beside `version`, so it is free in wall clock.
   preflight:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      # GCP auth, WITHOUT a long-lived key wherever possible.
+      # GCP auth, WITHOUT a long-lived key.
       #
       # A service-account JSON key is a bearer credential with no expiry: it is only as safe as every
       # place it has ever been copied to — a laptop, a password manager, a paste into chat, a CI log
@@ -144,11 +154,11 @@ jobs:
       # 2026-09-17. If this step fails, fix the provider or the service account's binding — do not
       # reintroduce a key.
       - name: Authenticate to GCP (workload identity federation)
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
       - name: Verify GCS write access
         run: |
           set -euo pipefail
@@ -171,17 +181,17 @@ jobs:
     outputs:
       recorded: ${{ steps.record.outputs.recorded }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build and verify universal process probe and /dev watch helper
         run: python3 cli/scripts/build-process-images.py --output "$RUNNER_TEMP/process-images.json"
-      # publish takes only this file. A dot after each character: GitHub may drop an output.
+      # build-cli takes only this file. A dot after each character: GitHub may drop an output.
       - name: Record the file
         id: record
         run: |
           set -euo pipefail
           sum="$(shasum -a 256 <"$RUNNER_TEMP/process-images.json" | cut -d' ' -f1 | sed 's/./&./g')"
           echo "recorded=process-images.json=$sum" >>"$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: process-images
           path: ${{ runner.temp }}/process-images.json
@@ -190,28 +200,47 @@ jobs:
 
   # No vitest gate here. The full suite (ci.yml) runs on demand — but NOTE that ci.yml has no
   # `push` trigger and main also takes direct pushes, so a tagged commit has NOT necessarily been
-  # through it. What stands between a tag and the fleet is exactly what `publish` runs itself:
-  # `npm run typecheck` below (esbuild only strips types, it never checks them) and upload-cli.sh's own
+  # through it. What stands between a tag and the fleet is exactly what `typecheck` and `build-cli` run:
+  # `npm run typecheck` (esbuild only strips types, it never checks them) and bundle-cli.sh's own
   # bundle/version checks. The vitest run was dropped on 2026-09-11 after v0.2.16_cli was held up
   # by a slow test on a cold runner rather than by a bug; typecheck stays because it is
   # the one thing cheap enough to keep in front of a publish that every daemon installs within a
   # minute and that cannot be undone.
-  publish:
-    needs: [version, preflight, process-images]
+  typecheck:
+    needs: version
+    if: ${{ !inputs.promote_pty }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      # Every package from the registry, checked against the lockfile: a release restores no cache.
+      - run: npm ci
+        working-directory: cli
+      - run: npm run typecheck
+        working-directory: cli
+
+  # Bundles the CLI, checks it and records its three files: publish takes only those.
+  build-cli:
+    needs: [version, process-images]
     # promote_pty alone re-points the terminal host at bytes a release already published: there is nothing to build,
     # and the bucket refuses to republish an existing version's files.
     if: ${{ !inputs.promote_pty }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      recorded: ${{ steps.record.outputs.recorded }}
     env:
-      # The script's own env override. For a real release this IS harness/cli/metadata.json; for a
-      # dry run it is the scratch manifest nothing polls.
-      METADATA_PATH: ${{ needs.version.outputs.metadata_path }}
       VERSION: ${{ needs.version.outputs.version }}
       HARNESS_PROCESS_IMAGES_ARTIFACT: ${{ github.workspace }}/.process-images/process-images.json
-      HARNESS_REQUIRE_PROCESS_IMAGES: '1'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -222,55 +251,97 @@ jobs:
         env:
           RECORDED: ${{ needs.process-images.outputs.recorded }}
         run: |
-          bash scripts/check-recorded.sh process-images uploaded .process-images process-images.json
+          bash scripts/check-recorded.sh process-images bundled .process-images process-images.json
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # THE runtime pin, the root .node-version: the managed Node the shipped CLI actually executes on.
           # test_node_pin.py holds each copy of it (ci.yml's CLI_NODE_VERSION and the rest) to it.
           node-version-file: .node-version
-          cache: npm
-          cache-dependency-path: cli/package-lock.json
 
       - run: npm ci
         working-directory: cli
 
-      # Typecheck only — see the note above `publish` for why this one check stays and vitest does
-      # not. Before auth on purpose: a type error should fail the release without ever touching GCP.
-      - run: npm run typecheck
-        working-directory: cli
+      # It bakes ADAPTER_VERSION="$VERSION" in, and ends here if `node dist/cli.js version` does not read back that
+      # exact string.
+      - name: Bundle the CLI and check it
+        run: bash cli/scripts/bundle-cli.sh "$VERSION"
 
-      # Same two-step auth as `preflight` above, and the same cutover note applies: delete the key
-      # fallback once a release has gone green on federation.
+      # A dot after each character: GitHub may drop an output.
+      - name: Record the bundle
+        id: record
+        run: |
+          set -euo pipefail
+          recorded=
+          for name in cli.js notify.mjs inbox.mjs; do
+            sum="$(sha256sum <"cli/dist/$name" | cut -d' ' -f1 | sed 's/./&./g')"
+            recorded+=" $name=$sum"
+          done
+          echo "recorded=${recorded# }" >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cli-bundle
+          path: |
+            cli/dist/cli.js
+            cli/dist/notify.mjs
+            cli/dist/inbox.mjs
+          if-no-files-found: error
+          retention-days: 1
+
+  # Uploads the files build-cli recorded, and compares what is served with them. It builds nothing.
+  publish:
+    needs: [version, preflight, build-cli, typecheck]
+    if: ${{ !inputs.promote_pty }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      # The manifest upload-cli.sh writes. For a real release this IS harness/cli/metadata.json; for a
+      # dry run it is the scratch manifest nothing polls.
+      METADATA_PATH: ${{ needs.version.outputs.metadata_path }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+
       - name: Authenticate to GCP (workload identity federation)
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
 
-      # From the repo root, the way `make upload-cli` calls it. The script bundles with
-      # ADAPTER_VERSION="$VERSION" baked in, refuses to upload if `node dist/cli.js version` does
-      # not read back that exact string, uploads cli.js + notify.mjs + inbox.mjs to harness/cli/$VERSION/, then
-      # merges the `cli` key into $METADATA_PATH.
-      #
-      # Expect `>> could not read remote metadata` on a dry run: METADATA_PATH points at a file that
-      # does not exist yet, and that line is only the auto-bump's input. The version that publishes
-      # is the one passed here.
-      - name: Bundle and publish the CLI
+      # Last before the upload, so nothing runs between the check and it.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-bundle
+          path: cli/dist
+
+      - name: Check the files are the ones build-cli recorded
+        env:
+          RECORDED: ${{ needs.build-cli.outputs.recorded }}
+        run: |
+          bash scripts/check-recorded.sh build-cli uploaded cli/dist cli.js notify.mjs inbox.mjs
+
+      # Uploads the three files to harness/cli/$VERSION/, then merges the `cli` key into $METADATA_PATH.
+      - name: Publish the CLI
         run: bash cli/scripts/upload-cli.sh "$VERSION"
 
-      # Do exactly what a daemon does one minute from now, and fail the release if it does not work.
-      #
-      # upload-cli.sh already checks the bundle before uploading; this checks the PUBLISHED result —
-      # manifest actually served, URLs actually reachable, sha256 actually matching the bytes GCS
-      # hands out, and the downloaded cli.js actually able to print its own version. Those are
-      # different failures (a half-written manifest, a botched Cache-Control, an object that landed
-      # in the wrong bucket) and none of them are visible from the upload side.
+      # Read what a daemon reads one minute from now, and fail the release if it is not what build-cli made: the
+      # manifest actually served, URLs actually reachable, and the bytes GCS hands out the ones recorded, which said
+      # their own version there. A half-written manifest, a botched Cache-Control, an object that landed in the wrong
+      # bucket: none of them are visible from the upload side.
       #
       # selfUpdate.ts refuses a digest mismatch, so the fleet is safe either way. What it does NOT
       # do is tell anyone: every daemon simply keeps the version it has and the release looks green.
-      - name: Verify the published release the way a daemon would
+      - name: Verify the published release against the bundle
+        env:
+          RECORDED: ${{ needs.build-cli.outputs.recorded }}
         run: |
           set -euo pipefail
           # Built here from $GCS_BUCKET and $METADATA_PATH, both already in this job's environment,
@@ -281,18 +352,12 @@ jobs:
           curl -fsSL "https://storage.googleapis.com/${GCS_BUCKET}/${METADATA_PATH}" -o manifest.json
           echo "::group::manifest"; cat manifest.json; echo "::endgroup::"
 
-          # The layout install.sh writes next to the downloaded bundle, and it is load-bearing: the
-          # bundle is ESM, and node decides that from the nearest package.json. Without this file it
-          # would parse a 2MB ES module as CommonJS. (Node 22 would probably rescue it by sniffing
-          # the syntax; a verification step must not depend on probably.)
-          mkdir -p verify && printf '{"type":"module"}\n' > verify/package.json
-
           # The single quotes are the point: this is JavaScript, and its `${...}` template literals
           # must reach node unexpanded by the shell.
           # shellcheck disable=SC2016
           node -e '
             const fs = require("node:fs"), crypto = require("node:crypto")
-            const { execFileSync } = require("node:child_process")
+            const recorded = new Map(process.env.RECORDED.split(" ").map((entry) => entry.split("=")))
 
             const main = async () => {
               const want = process.env.VERSION
@@ -301,6 +366,8 @@ jobs:
               if (entry.version !== want) throw new Error(`manifest says ${entry.version}, expected ${want}`)
 
               for (const [key, file] of [["cli", "cli.js"], ["notify", "notify.mjs"], ["inbox", "inbox.mjs"]]) {
+                const made = (recorded.get(file) || "").replaceAll(".", "")
+                if (!made) throw new Error(`build-cli handed on no sha256 of ${file}`)
                 const ref = entry[key]
                 if (!ref || !ref.url || !ref.sha256) throw new Error(`${key}: manifest entry has no url/sha256`)
                 const res = await fetch(ref.url, { cache: "no-store" })
@@ -309,16 +376,9 @@ jobs:
                 const got = crypto.createHash("sha256").update(buf).digest("hex")
                 if (got !== String(ref.sha256).toLowerCase()) throw new Error(`${key}: sha256 ${got} != manifest ${ref.sha256}`)
                 if (buf.length !== ref.size) throw new Error(`${key}: ${buf.length} bytes != manifest ${ref.size}`)
-                fs.writeFileSync(`verify/${file}`, buf)
+                if (got !== made) throw new Error(`${file}: not the file build-cli recorded`)
                 console.log(`  ${file}: ${buf.length} bytes, sha256 ok`)
               }
-
-              // The bytes a daemon would install, asked their own version. This is the one check
-              // that proves the manifest and the object describe the SAME build — every check above
-              // would still pass if a correct manifest pointed at a correctly-hashed wrong file.
-              const said = execFileSync(process.execPath, ["verify/cli.js", "version"], { encoding: "utf8" }).trim()
-              if (said !== want) throw new Error(`downloaded cli.js reports ${said}, expected ${want}`)
-              console.log(`  verify/cli.js reports ${said}`)
             }
 
             main().catch(err => { console.error(`::error::${err.message}`); process.exit(1) })
@@ -366,10 +426,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     environment: release
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       signed: ${{ steps.record.outputs.signed }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
             /.github/actions/windows-signing/
@@ -413,13 +476,13 @@ jobs:
             recorded+=" $name=$(sha256sum <".pty/$name" | cut -d' ' -f1 | sed 's/./&./g')"
           done
           echo "signed=${recorded# }" >>"$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: harness-pty-windows-x64
           path: .pty/harness-pty-windows-x64/
           if-no-files-found: error
           overwrite: true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: harness-pty-windows-arm64
           path: .pty/harness-pty-windows-arm64/
@@ -432,13 +495,16 @@ jobs:
     if: ${{ !cancelled() && needs.publish.result == 'success' && needs.pty-build.result == 'success' && (needs.pty-sign.result == 'success' || (needs.pty-sign.result == 'skipped' && vars.WINDOWS_SIGNING != 'required')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
       STAGING_PREFIX: ${{ needs.version.outputs.staging_prefix }}
       CLI_METADATA_PATH: ${{ needs.version.outputs.metadata_path }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -453,11 +519,11 @@ jobs:
         run: |
           bash scripts/check-recorded.sh "$MAKER" uploaded .pty harness-pty-windows-{x64,arm64}/{harness-pty.exe,harness-launch.exe,harness.exe,conpty.dll,OpenConsole.exe,harness-serial.exe}
       - name: Authenticate to GCP (workload identity federation)
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
       - name: Publish the pty payload to staging
         # The zips under the staging prefix as well: production names these same objects (promote-pty-payload.sh),
         # and a dry run's go under harness/staging-dry-run, never a real version's immutable harness/pty/<version>/.
@@ -538,10 +604,12 @@ jobs:
       needs.version.outputs.metadata_path == 'harness/cli/metadata.json'
     runs-on: windows-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
     outputs:
       signed_zips: ${{ steps.check.outputs.signed_zips }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
             /cli/scripts/install.ps1
@@ -565,24 +633,29 @@ jobs:
       needs.version.outputs.metadata_path == 'harness/cli/metadata.json'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
       PTY_SIGNED_ZIPS: ${{ needs.pty-signatures.outputs.signed_zips }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
       - name: Authenticate to GCP (workload identity federation)
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
       - name: Promote the pty payload
+        env:
+          ALLOW_DOWNGRADE: ${{ inputs.promote_pty_allow_downgrade }}
         run: |
           set -euo pipefail
-          if [ "${{ inputs.promote_pty_allow_downgrade }}" = true ]; then
+          if [ "$ALLOW_DOWNGRADE" = true ]; then
             bash cli/scripts/promote-pty-payload.sh --allow-downgrade "$VERSION"
           else
             bash cli/scripts/promote-pty-payload.sh "$VERSION"
@@ -642,9 +715,9 @@ jobs:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # narrower than the workflow default only here, where a release is created
+      contents: write   # only here, where a release is created
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -706,6 +779,6 @@ jobs:
 
       # Pinned to a commit, not a tag: this step runs with `contents: write` and a moving tag on a
       # third-party action means whoever can move it can run code against that token.
-      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           body_path: RELEASE_NOTES.md

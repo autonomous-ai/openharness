@@ -35,7 +35,7 @@ BUILT = {
 }
 # Loads on a branch only some jobs take, which a reading of the text cannot tell: (script, what it loads) -> those jobs.
 BRANCHES = {
-    # Only its full setup on Linux; sign-linux and check-windows run `minisign`, tauri-cli-windows `tauri-cli`.
+    # Only its full setup on Linux; the sign-linux and check jobs run `minisign`, the tauri-cli ones `tauri-cli`.
     ("device-app/scripts/release-setup.sh", "scripts/apt-install.sh"): {"release-device.yml:build-linux"},
     # Only `publish` uploads the installer; the build jobs run `ref` and `sums`.
     ("device-app/scripts/device-manifest.py", "website/scripts/device-install.sh"): {"release-device.yml:publish"},
@@ -274,11 +274,13 @@ class SparseCheckoutTests(unittest.TestCase):
     def test_the_walk_reaches_what_the_macos_publish_loads(self):
         # The walk itself is checked: a pattern that stopped resolving would find nothing missing.
         listed = sparse_jobs()
-        for job in ("release-desktop.yml:build-macos", "desktop-internal-build.yml:build-macos"):
+        signing = {".github/actions/macos-signing/action.yml"}
+        for job, beside in (("release-desktop.yml:sign-macos", signing), ("release-desktop.yml:upload-macos", set()),
+                            ("desktop-internal-build.yml:build-macos", signing)):
             with self.subTest(job=job):
                 self.assertLessEqual({"desktop/scripts/build-macos-variants.py", "desktop/scripts/upload-desktop.sh",
-                                      "scripts/gcs_manifest.py", "scripts/gcs_put_once.py", "cli/scripts/lib/gcs.sh",
-                                      ".github/actions/macos-signing/action.yml"}, set(job_loads(job, listed[job][1])))
+                                      "scripts/gcs_manifest.py", "scripts/gcs_put_once.py", "cli/scripts/lib/gcs.sh"} | beside,
+                                     set(job_loads(job, listed[job][1])))
 
     def test_each_entry_of_the_tables_is_still_live(self):
         for path, loaded in BUILT.items():

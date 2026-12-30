@@ -110,7 +110,7 @@ it.each(['inline', 'worker'] as const)('a version read %s is in the saved regist
   expect(saved()).toBeNull()
   // As core/main.ts composes it.
   const profiles = createRuntimeProfiles({ local: new RuntimeProfileState(() => claudeRuntime, id => registry.resolve(id)),
-    handles: () => where === 'worker', resolve: id => registry.resolve(id), saveVersion: () => registry.saveVersion(),
+    handles: () => where === 'worker', resolve: id => registry.resolve(id), saveProfile: () => registry.saveProfile(),
     transport: { read: async (_engine, context) => ({ state: context.state, cliVersion: '2.1.300', control: null, selectedModel: null,
       supportsControl: true }), connected: () => {}, disconnected: () => {} } } as RuntimeProfilesDeps)
   if (where === 'worker') await profiles.ingestPane(row, 'a pane')

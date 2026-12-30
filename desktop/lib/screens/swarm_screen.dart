@@ -878,7 +878,11 @@ class _SwarmScreenState extends State<SwarmScreen> {
     _tabStripRequest = app.tabStripFocusRequest;
     _tabStripFocus.addListener(_tabStripFocusChanged);
     app.addListener(_followTabStripFocus);
+    _stopPageKeyboard = PageKeyboard.listen(app);
   }
+
+  /// Ends [PageKeyboard.listen] for this window.
+  late final VoidCallback _stopPageKeyboard;
 
   @override
   void didChangeDependencies() {
@@ -927,6 +931,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
 
   @override
   void dispose() {
+    _stopPageKeyboard();
     _devicesHarness.dispose();
     _harnessMonitor.dispose();
     _sharedTabsWatch?.dispose();
@@ -1239,11 +1244,10 @@ class _SwarmScreenState extends State<SwarmScreen> {
       _closeSearch();
     }
     _commands[id]?.call();
-    // A command that moved the keyboard (a pane, a tab) has it now: Linux hands on the keys
-    // typed right behind its key before Flutter's microtask would move the focus, and a Return
-    // among them sent the old pane's line (#6298). Windows hands on a key only once the last is
-    // typed.
-    if (defaultTargetPlatform != TargetPlatform.windows) {
+    // A command that moved the keyboard (a pane, a tab) has it now on macOS, which keeps letters
+    // on their way by the click's time. On Linux, opening the new input at once typed letters
+    // still on their way into the new pane, so the focus moves at Flutter's microtask (#6298).
+    if (defaultTargetPlatform == TargetPlatform.macOS) {
       FocusManager.instance.applyFocusChangesIfNeeded();
     }
   }
@@ -1831,7 +1835,11 @@ class _SwarmScreenState extends State<SwarmScreen> {
       _tabStripFocus.requestFocus();
       return true;
     }
-    return app.focusedPane?.session?.focusInput() == true;
+    // A page's pane too: its page takes the keyboard back as it is focused
+    // (#6414), where the tab's shell left it with nowhere to type.
+    final pane = app.focusedPane;
+    return pane?.session?.focusInput() == true ||
+        pane?.focusViewerInput?.call() == true;
   }
 
   void _restoreEmptyFocus() {
@@ -4593,6 +4601,8 @@ class _SwarmScreenState extends State<SwarmScreen> {
       // The tab is full and the window has said so; the result is still there.
       return;
     }
+    // A pane chosen in the picker is pointed at, as with a pane focus key.
+    if (opened) PageKeyboard.pointedAt(app);
     if (!opened && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -7469,6 +7479,12 @@ class _SwarmScreenState extends State<SwarmScreen> {
     }
   }
 
+  /// A pane focus command: the keys follow the frame onto a page.
+  void _pointPane(VoidCallback move) {
+    move();
+    PageKeyboard.pointedAt(app);
+  }
+
   // Keyboard actions and search commands execute the same callbacks.
   late final Map<ShortcutAction, VoidCallback> _actionHandlers = {
     ShortcutAction.newSwarm: _newTab,
@@ -7478,10 +7494,14 @@ class _SwarmScreenState extends State<SwarmScreen> {
     ShortcutAction.nextSwarm: () => app.stepSwarm(1),
     ShortcutAction.previousSwarm: () => app.stepSwarm(-1),
     ShortcutAction.showSettings: _settings,
-    ShortcutAction.focusPaneLeft: () => app.focusPaneHorizontally(-1),
-    ShortcutAction.focusPaneRight: () => app.focusPaneHorizontally(1),
-    ShortcutAction.focusPaneAbove: () => app.focusPaneVertically(-1),
-    ShortcutAction.focusPaneBelow: () => app.focusPaneVertically(1),
+    ShortcutAction.focusPaneLeft: () =>
+        _pointPane(() => app.focusPaneHorizontally(-1)),
+    ShortcutAction.focusPaneRight: () =>
+        _pointPane(() => app.focusPaneHorizontally(1)),
+    ShortcutAction.focusPaneAbove: () =>
+        _pointPane(() => app.focusPaneVertically(-1)),
+    ShortcutAction.focusPaneBelow: () =>
+        _pointPane(() => app.focusPaneVertically(1)),
     ShortcutAction.movePaneLeft: () => app.movePaneDirection(dx: -1, dy: 0),
     ShortcutAction.movePaneRight: () => app.movePaneDirection(dx: 1, dy: 0),
     ShortcutAction.movePaneUp: () => app.movePaneDirection(dx: 0, dy: -1),
@@ -7495,7 +7515,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
         app.focusedPane?.session?.find(TerminalFindAction.next),
     ShortcutAction.findPrevious: () =>
         app.focusedPane?.session?.find(TerminalFindAction.previous),
-    ShortcutAction.lastPane: app.focusLastPane,
+    ShortcutAction.lastPane: () => _pointPane(app.focusLastPane),
     ShortcutAction.zoomPane: app.toggleZoomPane,
     ShortcutAction.showAttention: _notifications,
     ShortcutAction.addAgent: _addAgent,
@@ -7544,7 +7564,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     for (var i = 1; i <= kTabDigitCount; i++)
       'swarm.select_$i': () => app.selectSwarmByIndex(i - 1),
     for (var i = 1; i <= 9; i++)
-      'pane.focus_$i': () => app.focusPaneByIndex(i - 1),
+      'pane.focus_$i': () => _pointPane(() => app.focusPaneByIndex(i - 1)),
     'navigation.commands': _showSearchCommands,
     'agent_messages.show': () => _showAgentMessages(app.activeSwarmId),
     'agent_messages.activity': _toggleTabActivity,

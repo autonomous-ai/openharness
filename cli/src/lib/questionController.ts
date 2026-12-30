@@ -13,7 +13,7 @@ import { stripAnsi } from '../engines/kit/pane.js'
 import { lettersMark, requestMark } from '../engines/kit/requestMark.js'
 import { errorKind, sid } from './log.js'
 import { DIALOG_LINES } from './dialogLines.js'
-import { sameProcessIdentity } from './terminalRuntime.js'
+import { processIdentityKey, sameProcessIdentity } from './terminalRuntime.js'
 function multiSubmitKey(engine: AgentEngine): string { return engine === 'devin' ? 'Enter' : 'Tab' }
 const STEP_MS = 350          // let the TUI repaint between keystrokes
 const TEXT_MS = 250
@@ -2912,10 +2912,11 @@ function dropSkipped(state: Queued, view: NonNullable<QueuedReading['view']>, dr
 }
 
 /** Snapshot scalar values before awaiting I/O: registry records can change in
- * place when an engine exits, moves, or is replaced in the same pane. */
+ * place when an engine exits, moves, or is replaced in the same pane. The process by its key: the start
+ * `ps` tells moves by a second with the clock, and an answer under way stopped half given (#6417). */
 function questionCaptureGeneration(session: RegisteredSession | undefined): string {
   return session ? JSON.stringify([session.agentId, session.sessionId, session.engine, session.active,
-    session.tmuxPane, session.primaryRuntimeKey, session.runtimes, session.processIdentity]) : ''
+    session.tmuxPane, session.primaryRuntimeKey, session.runtimes, session.processIdentity && processIdentityKey(session.engine, session.processIdentity)]) : ''
 }
 
 /**

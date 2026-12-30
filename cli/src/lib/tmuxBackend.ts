@@ -1,5 +1,5 @@
 import { execFile, type ExecFileException } from 'node:child_process'
-import { paneStartFormat } from './nativePaneHold.js'
+import { OUTPUT_HOLD_ASKS, outputHold, paneStartFormat } from './nativePaneHold.js'
 import { endHeldOutput, patientDeadline, patientExec, type ExecDone } from './patientExec.js'
 import type { TerminalBackend, TerminalBackendPrepared } from './terminalBackend.js'
 import type { AgentEngine } from '../engines/types.js'
@@ -65,6 +65,7 @@ import {
   tmuxSupportsSessionEnv,
   tmuxTooOldForEnv,
   tmuxTooOldForSessionEnv,
+  tmuxVersion,
   type TmuxFeatures,
 } from './tmuxVersion.js'
 
@@ -214,11 +215,12 @@ const SCRIPT_ON_STDIN = ['source-file', '-'] as const
  * which only its own account can read, and touches no disk, so a crash leaves nothing behind. `source-file -` is
  * tmux 3.1. The deadline is patientExec's, for the same held-loop reason; tmux answers exactly as on argv: a
  * failing command stops the rest of the list, with its message on stderr. [starts]: a server too, where none runs.
+ * [before] and [after]: lines of their own around the list, which run whatever fails in it.
  */
-function runScript(args: readonly string[], timeout: number, starts: boolean, answered: ExecDone): void {
-  tmuxCall((done) => sendScript(args, timeout, starts, done), args, timeout, answered)
+function runScript(args: readonly string[], timeout: number, starts: boolean, answered: ExecDone, [before, after] = ['', '']): void {
+  tmuxCall((done) => sendScript(before + tmuxScript(args) + after, timeout, starts, done), args, timeout, answered)
 }
-function sendScript(args: readonly string[], timeout: number, starts: boolean, done: ExecDone): void {
+function sendScript(script: string, timeout: number, starts: boolean, done: ExecDone): void {
   let finished = false
   let cancel = (): void => {}
   // A child this kills for its deadline is reported `killed`, which `create` reads as a timeout.
@@ -229,7 +231,7 @@ function sendScript(args: readonly string[], timeout: number, starts: boolean, d
   })
   // A tmux that cannot be started (ENOENT) closes its stdin; the error is the callback's to report, not a throw.
   child.stdin?.on('error', () => {})
-  child.stdin?.end(tmuxScript(args))
+  child.stdin?.end(script)
   if (!finished) cancel = patientDeadline(timeout, () => {
     // Not SIGTERM, on which a tmux client exits 0 (patientExec.ts).
     child.kill('SIGKILL')
@@ -475,29 +477,41 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     if (request.current?.() === false) return terminalActionNotStarted('The harness changed before pane dispatch')
     try { const prepared = request.onDispatch?.(); if (prepared) await prepared }
     catch (error) { return terminalActionNotStarted(error instanceof Error ? error.message : 'Pane dispatch could not be committed') }
-    const result = await new Promise<{ error: NodeJS.ErrnoException | null; stdout: string; stderr: string } | null>((resolve) => {
-      if (request.current?.() === false) { resolve(null); return }
-      const done: ExecDone = (error, stdout, stderr) => resolve({ error: error as NodeJS.ErrnoException | null, stdout: stdout.trim(), stderr })
-      // On stdin, as `create` with variables: a tmux client takes no command over 16 KB, and a quote is five characters of
-      // this one. A tmux before 3.1 has only its command line, which no variable goes on (`respawnRefusal`).
-      if (features.respawnEnv) runScript(command, 5_000, false, done)
-      else run('tmux', command, { timeout: 5_000 }, done)
-    })
+    type Answer = { error: NodeJS.ErrnoException | null; stdout: string; stderr: string }
+    const heard = (resolve: (answer: Answer) => void): ExecDone => (error, stdout, stderr) =>
+      resolve({ error: error as NodeJS.ErrnoException | null, stdout: stdout.trim(), stderr })
+    // No terminal of ours attaches between the ask and the replace: it would not be held (`outputHold`).
+    const result = await inTmuxRoom('replace', async () => {
+      const asked = await new Promise<Answer>((resolve) => run('tmux', OUTPUT_HOLD_ASKS, { timeout: 2_000 }, heard(resolve)))
+      // Not answered, the replace goes all the same: the engine it replaces has ended, and what is held against is rare.
+      // Our own terminals are held then, which need no asking; a control client of the person's is not.
+      const version = asked.error && await tmuxVersion()
+      const answer = version ? `tmux ${version.major}.${version.minor}\n${TmuxControlStream.own(runtime.paneId)}` : asked.stdout
+      return new Promise<Answer | null>((resolve) => {
+        if (request.current?.() === false) { resolve(null); return }
+        // On stdin, as `create` with variables: a tmux client takes no command over 16 KB, and a quote is five characters of
+        // this one. A tmux before 3.1 has only its command line, which no variable goes on (`respawnRefusal`).
+        if (features.respawnEnv) runScript(command, 5_000, false, heard(resolve), outputHold(answer, runtime.paneId))
+        else run('tmux', command, { timeout: 5_000 }, heard(resolve))
+      })
+    }, features)
     if (!result) return terminalActionNotStarted('The harness changed before pane dispatch')
     if (result.error?.code === 'ENOENT') return terminalActionNotStarted('tmux is unavailable')
+    // tmux cleared the pane and told its control clients nothing, so a window and a phone kept the old screen and the
+    // new agent drew over it (#5842): every stream open on the pane takes a keyframe. Here, where every respawn of a
+    // tmux pane the daemon makes goes (a restart, an account switch, a retarget, a restore, a move), whether or not it
+    // then started, and a refused one too, as the hold drops what was on its way. One respawn is not the daemon's: a native
+    // launch whose guard fails replaces itself, inside tmux, with the held shell (nativePaneHold.ts). It is left: the respawn
+    // that ends the hold, into the engine, comes through here.
+    TmuxControlStream.respawned(runtime.paneId)
     // Said by the last of the list, which tmux stops at the first that fails, on a line of its own.
     const ran = /^ran (.*)$/m.exec(result.stdout)
-    const detail = result.stderr.trim().split('\n')[0]?.slice(0, 200) || (result.error?.message ?? 'tmux did not say that it ran').slice(0, 200)
+    // A terminal client that went after the ask is said by its own lines, and is no word on the respawn.
+    const detail = result.stderr.replace(/^can't find client.*$/gm, '').trim().split('\n')[0]?.slice(0, 200) || (result.error?.message ?? 'tmux did not say that it ran').slice(0, 200)
     // Another pane, on this server or the next, or none: gone with its server, or as the first of the list finds.
     if (!ran && (refusedBy(result.stdout) || isNoTmuxServerError(result.stderr) || /^(?:no such (?:pane|window)|can't find pane)/.test(detail))) return terminalActionNotStarted(PANE_CHANGED)
     // The client sent nothing.
     if (!ran && detail.startsWith('command too long')) return terminalActionNotStarted(`tmux could not respawn the pane: ${detail}`)
-    // tmux cleared the pane and told its control clients nothing, so a window and a phone kept the old screen and the
-    // new agent drew over it (#5842): every stream open on the pane takes a keyframe. Here, where every respawn of a
-    // tmux pane the daemon makes goes (a restart, an account switch, a retarget, a restore, a move), whether or not it
-    // then started. One respawn is not the daemon's: a native launch whose guard fails replaces itself, inside tmux, with
-    // the held shell (nativePaneHold.ts). It is left: the respawn that ends the hold, into the engine, comes through here.
-    TmuxControlStream.respawned(runtime.paneId)
     if (ran) return { state: 'succeeded', dispatch: 'executed', server: tmuxServerIn(ran[1]!) }
     // `-k` means the old process may already be gone even though the new one never started, so this
     // cannot be reported as "nothing happened".
