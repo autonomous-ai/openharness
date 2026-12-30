@@ -364,6 +364,9 @@ export interface Turns {
   isHushed(turn: Answering): boolean
   /** Others work here too, also where none of them speaks now: no word sends anything, and a tap is the yes (tap.spec.ts). */
   isPlace(): boolean
+  /** A new Pro or a place where others may hear. The tap rule itself is unchanged. */
+  mayBeHeard(): boolean
+  covered(d: Decision): boolean
   /** So a talk here had it that ended [at]: others work beside this desk. */
   wasOfMany(at: number): void
   looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'isOfRoom' | 'isHome' | 'forRoom' | 'isDoubt' | 'isCall' | 'isChiefs' | 'mayBeCall'>

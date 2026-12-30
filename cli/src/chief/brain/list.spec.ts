@@ -28,6 +28,15 @@ it.each([
   }
 })
 
+it('a private topic has a cover only where others can hear it', () => {
+  const secret = decision('first', 'idle', at(10), { topic: 'Refund 340 to Mary', isPrivate: true })
+  const ordinary = decision('second', 'idle', at(10), { topic: 'Button colour', isPrivate: false })
+  const [one, two] = rowsOf([secret, ordinary], reader, NOW, true)
+  expect(one).toMatchObject({ cover: 'Check the screen.', topic: secret.topic })
+  expect(two).not.toHaveProperty('cover')
+  expect(rowsOf([secret], reader, NOW)[0]).not.toHaveProperty('cover')
+})
+
 it('marks a conditional plan without a conflict, but leaves a question with a deadline alone', () => {
   const timed = decision('first', 'working', at(10), { topic: 'Menu published', due: at(11, 45), isPlan: true })
   const plain = decision('second', 'working', at(10), { topic: 'Menu prices', due: at(11, 45) })
