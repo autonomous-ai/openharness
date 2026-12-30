@@ -186,6 +186,13 @@ describe('people beside the Pro', () => {
     await say('what is next')
     expect(overheard).toHaveLength(1)
   })
+  it('nor does a Chief forget it that stopped in the middle of the talk: a bare yes sends nothing', async () => {
+    await others(...CHAT); await puts('label')
+    await again(14 * 3_600_000)
+    await puts('poster'); odds = -4; await say('Yes.')
+    expect(devices.sends).toEqual([])
+    expect(readFileSync(join(at, 'talk.jsonl'), 'utf8')).not.toMatch(/desk|Thursday/)
+  })
   it.each([['after eight days', 8, true], ['where nobody else was heard', 3, false]])('but it is none %s', async (_when, days, were) => {
     if (were) await others(...CHAT)
     later(1_000); await again(days * DAY)

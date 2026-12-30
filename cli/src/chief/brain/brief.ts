@@ -83,7 +83,7 @@ export interface Exchange {
   /** The talk ended here: nothing it asked is before them any more, on no computer. No exchange of its own; [table] is the
    *  decision it had asked last. */
   over?: true
-  /** And others spoke in it, beside this computer's Pro: that they did, and no word of theirs. */
+  /** Others spoke in this talk, beside this computer's Pro: that they did, and no word of theirs. */
   many?: true
   /** The line to them broke here: what stood before them is put once more before a bare yes is to it. */
   lost?: true

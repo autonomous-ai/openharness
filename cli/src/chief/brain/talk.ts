@@ -241,12 +241,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (how === 'lost' && (talk.before || talk.table)) {
       if (talk.before) talk.breaks()
       else talk.forget({ id: talk.table!.id, at: talk.table!.at })
-      try { talk.lastAt = talk.book.write('talk', { t: iso(talk.now()), heard: '', said: '', lost: true }, talk.lastAt).w } catch (error) { talk.log(`talk: that its line broke was not kept: ${errorKind(error)}`) }
+      try { talk.lastAt = talk.book.write('talk', { t: iso(talk.now()), heard: '', said: '', lost: true, ...talk.withOthers() }, talk.lastAt).w } catch (error) { talk.log(`talk: that its line broke was not kept: ${errorKind(error)}`) }
     }
     if (!goesOn && (talk.before || talk.table)) {
       const d = talk.onTable()
       talk.forget(d && { id: d.id, at: talk.now() })
-      try { talk.lastAt = talk.book.write('talk', { t: iso(talk.now()), heard: '', said: '', over: true, ...(how === 'touch' && { by: 'tap' }), ...(talk.talking && room.isOfMany() && room.saidSince(talk.talking.at) && { many: true }), ...(d && { table: d.id }) }, talk.lastAt).w } catch (error) { talk.log(`talk: its end was not kept: ${errorKind(error)}`) }
+      try { talk.lastAt = talk.book.write('talk', { t: iso(talk.now()), heard: '', said: '', over: true, ...(how === 'touch' && { by: 'tap' }), ...talk.withOthers(), ...(d && { table: d.id }) }, talk.lastAt).w } catch (error) { talk.log(`talk: its end was not kept: ${errorKind(error)}`) }
     }
     if (talk.talking) talk.write({ id: talk.talking.step, ended: talk.talking.isLater && how === 'goodbye' ? 'later' : how === 'elsewhere' ? 'lost' : how, ms: talk.now() - talk.talking.at, ...(code.length && { code }) })
     talk.talking = undefined
@@ -494,6 +494,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.passesOver = (turn) => { passed = { heard: turn.heard, at: talk.now(), isMaybe: true } }
   talk.isCrowded = () => room.lean() <= 0
   talk.wasOfMany = room.wasOfMany
+  talk.withOthers = () => talk.talking && room.isOfMany() && room.saidSince(talk.talking.at) ? { many: true } : {}
   /** Where a yes counts with the agent's name (byName.ts): `() => false` here turns that off, and nothing else. */
   talk.isAmong = room.isOfMany
   talk.mayBeHeard = room.isOfMany
