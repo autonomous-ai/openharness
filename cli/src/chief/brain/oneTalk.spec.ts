@@ -1843,6 +1843,19 @@ describe('the talk', () => {
       expect(devices.clips).toHaveLength(before)
     })
 
+    it('says when it will ask again even when all they said was "remind me"', async () => {
+      const d = await askMail(at(10, 34, 22))
+      expect(await say('Remind me.')).toMatch(/today at 12:34|in two hours/i)
+      expect(decisions.get(d.id)?.how).toBe('later')
+    })
+
+    it('asks for a time if there is no deadline to count from', async () => {
+      const d = await askMail(at(16, 27, 42))
+      expect(await say('Remind me ten minutes before the deadline.')).toBe('What time should I remind you?')
+      expect(decisions.get(d.id)?.how).toBeUndefined()
+      expect(devices.sends).toEqual([])
+    })
+
     it('asks at two and knows what it promised ten minutes later', async () => {
       const d = await askMail(at(10, 34, 22))
       await until(at(10, 34, 26))

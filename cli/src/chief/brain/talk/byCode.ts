@@ -37,7 +37,7 @@ import { questionOf } from '../sound.js'
 import { takenFor } from '../unlike.js'
 import { loudness, setLoudness, type Loudness } from '../volume.js'
 import { drops, hasTime, holdsBack, passedOn, proposes } from '../words.js'
-import { asksLater, laterAt, putsOff, thenSaid, timeIn } from '../when.js'
+import { asksLater, beforeDeadline, laterAt, putsOff, reminderClock, thenSaid, timeIn } from '../when.js'
 import { whoseWork } from '../whose.js'
 import { BACK_LETTERS, TABLE_MS, type Talking, type Answering } from './talking.js'
 
@@ -406,6 +406,36 @@ export function openByCode(talk: Talking): ByCode {
     if (!turn.isGuess && !turn.isWhose && (!turn.forRoom || turn.isDoubt) && !turn.spoken && !turn.signal.aborted) {
       const words = turn.whole ?? heard
       const { tongue } = talk
+      if (!isShaky(words, turn.unsure)) {
+        const said = plain(words), now = talk.now()
+        const past = /^(?:weren t|were|were not) you going to (?:ask|remind) me\b|^(?:lúc|hồi) .+ (?:định|hẹn) (?:hỏi|nhắc)/u.test(said)
+        const aboutTime = /^(?:what time|when) (?:will|are) you (?:going to )?(?:ask|remind) me\b|^(?:mấy giờ|khi nào) (?:sẽ )?(?:nhắc|hỏi lại)/u.test(said)
+        if (past || aboutTime) {
+          const reminders = talk.decisions.all().filter((d) => d.until && (d.how === 'later' || (d.brought === 'them' && !d.how)))
+          const d = reminders.length === 1 ? reminders[0] : reminders.find((one) => one.id === asked?.id)
+          if (d?.until) {
+            const at = Date.parse(d.until), clock = reminderClock(at), topic = inWords(d.topic ?? d.question, tongue)
+            const text = tongue === 'vi' ? `${at <= now ? 'Đã hẹn' : 'Sẽ'} nhắc về ${topic} lúc ${clock}.`
+              : `${at <= now ? 'I promised to ask' : 'I’ll ask'} about ${topic} at ${clock}.`
+            return did('they ask about the reminder on record', () => talk.finish(turn, text))
+          }
+        }
+        const remind = /^(?:(?:don t|do not) send anything )?(?:just )?(?:remind me|nhắc(?: lại)?(?: tôi| anh| chị| mình)?)(?= |$)/u.test(said)
+        if (remind && !isQuestion(words)) {
+          const choices = talk.decisions.open().filter((one) => !!one.due)
+          const d = asked ?? (choices.length === 1 ? choices[0] : undefined)
+          const relative = /\bbefore (?:the )?deadline\b|trước hạn/u.test(said)
+          const at = beforeDeadline(words, d?.due, now)
+          if (relative && at === undefined) {
+            return did('the time before the deadline is unclear', () => talk.finish(turn, tongue === 'vi' ? 'Nhắc lúc mấy giờ?' : 'What time should I remind you?'))
+          }
+          if (d && at !== undefined) {
+            talk.decisions.close(d.id, 'later', { until: talk.iso(at) }, 'they asked for a reminder before the deadline')
+            const clock = reminderClock(at)
+            return did('they name how long before the deadline to ask again', () => talk.finish(turn, tongue === 'vi' ? `Sẽ nhắc lại lúc ${clock}.` : `I’ll remind you at ${clock}.`))
+          }
+        }
+      }
       if (previous && 'said' in previous && previous.said === turn.before && !isShaky(words, turn.unsure) &&
           /^(?:(?:no|không) )?(?:i was (?:just )?(?:joking|kidding)|just kidding|that was a joke|(?:anh |em |tôi |mình )?(?:chỉ )?(?:đùa|nói đùa|nói chơi)(?: thôi)?)$/u.test(plain(words))) {
         const number = talk.notes.rules().indexOf(previous.words) + 1
@@ -1040,7 +1070,8 @@ export function openByCode(talk: Talking): ByCode {
       const at = laterAt(heard, talk.now(), LATER_MS, turn.stands.later !== undefined)
       if (at !== undefined && !isOption) {
         talk.decisions.close(asked.id, 'later', { until: talk.iso(at) }, 'they said when')
-        return offThen(turn, whenIn(heard, talk.now()) === undefined ? SAID.later[talk.tongue] : thenSaid(at, talk.now(), talk.tongue), { goesOn: true }, 'they want it brought again then', did)
+        const asksToRemind = /^(?:remind me|nhắc)(?= |$)/u.test(plain(heard))
+        return offThen(turn, !asksToRemind && whenIn(heard, talk.now()) === undefined ? SAID.later[talk.tongue] : thenSaid(at, talk.now(), talk.tongue), { goesOn: true }, 'they want it brought again then', did)
       }
       if (asked.sent && isRetry(heard)) {
         const again = await talk.delivery.decide(turn, { decision: asked.id, words: heard })
