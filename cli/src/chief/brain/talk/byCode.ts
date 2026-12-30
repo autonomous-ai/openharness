@@ -31,7 +31,7 @@ import { asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { nextOf, orderAndNext } from '../oneEach.js'
 import { asksOwn, asksReady, order, orderForOne, sinceSaid, whetherDone, saysWhom, asksNews } from '../plain.js'
 import { besideYes } from '../room.js'
-import { anotherSaid, arrivedSaid, asksHalf, asksThemAgain, asksWhole, awaySaid, bareOption, canceledSaid, crowdSaid, decidedSaid, glanceSaid, halfHeard, isBehind, isUntold, knowsSaid, MOST_LETTERS, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, sentences, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichAgainSaid, whichSaid, whySaid } from '../speech.js'
+import { anotherSaid, arrivedSaid, asksHalf, asksThemAgain, asksWhole, awaySaid, bareOption, canceledSaid, crowdSaid, decidedSaid, glanceSaid, halfHeard, isBehind, isUntold, knowsSaid, MOST_LETTERS, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, sentences, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichAgainSaid, whichSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
@@ -402,7 +402,7 @@ export function openByCode(talk: Talking): ByCode {
   /** Their orders that wait, and those of them that they spoke of just now: said in the last exchange, or asked about in it. None where something of another is before them. */
   const waitingNow = ({ asked, stands, before, unnamed }: Answering): { waiting: Array<[string, NonNullable<Exchange['sent']>[number]]>; now: string[]; isOther: boolean } => {
     const waiting = [...talk.underWay].filter(([, one]) => one.asks), isOther = Boolean(stands.offer || stands.crowd || stands.which || stands.whom || stands.again || unnamed)
-    const now = waiting.filter(([id, { agent }]) => talk.past.at(-1)?.sent?.some((one) => one.id === id) || [true, false].some((isBrought) => before.includes(waitsSaid([talk.nameOf(agent)], talk.tongue, isBrought))))
+    const now = waiting.filter(([id, { agent }]) => talk.past.at(-1)?.sent?.some((one) => one.id === id) || saysWaits(before, talk.nameOf(agent)))
     return { waiting, now: !isOther && now.some(([, one]) => asked === undefined || asked.agent === one.agent) ? now.map(([id]) => id) : [], isOther }
   }
   /** Those that [heard] takes back. By the agent's name, or as their message, at any time; else only those of just now: "Don't send it." is of what is before
@@ -447,7 +447,7 @@ export function openByCode(talk: Talking): ByCode {
     // Of what was told to several, the others have it.
     const has = [...all.filter(({ isOff }) => isOff === false).map(({ who }) => who), ...talk.past.flatMap(({ sent = [] }) => (sent.some(({ id }) => id !== undefined && ids.includes(id)) ? sent.filter((one) => one.ok && !one.held && !(one.id !== undefined && ids.includes(one.id))).map((one) => talk.nameOf(one.agent)) : []))]
     const said = [
-      off.length ? canceledSaid(isRest ? [] : off.filter(({ agent }) => talk.reader.agent(agent)?.state === 'asking').map(({ who }) => who), talk.tongue) : '', has.length ? arrivedSaid({ who: [...new Set(has)], how: 'has' }, talk.tongue) : '',
+      off.length ? canceledSaid(isRest ? [] : off.filter(({ agent }) => talk.reader.agent(agent)?.state === 'asking').map(({ who }) => who), talk.tongue, isRest ? [...new Set(off.map(({ who }) => who))] : []) : '', has.length ? arrivedSaid({ who: [...new Set(has)], how: 'has' }, talk.tongue) : '',
       lost.length ? arrivedSaid({ who: lost.map(({ who }) => who), how: 'unknown' }, talk.tongue) : '',
     ].filter(Boolean).join(' ')
     // They may speak on before they hear it: then it comes first in the next answer of this talk.
@@ -1507,7 +1507,7 @@ export function openByCode(talk: Talking): ByCode {
     // In a new talk too: only what it asked is over with the one before.
     const saidLast = talk.before?.text ?? talk.past.at(-1)?.said
     // That an order waits is said again only while it does.
-    const said_ = saidLast && waitsYet(saidLast, [...talk.underWay.values()].filter(({ asks }) => asks).map(({ agent }) => talk.nameOf(agent)), talk.tongue)
+    const said_ = saidLast && waitsYet(saidLast, [...talk.underWay.values()].filter(({ asks }) => asks).map(({ agent }) => talk.nameOf(agent)), talk.tongue, turn.unsent ?? talk.talking?.canceled)
     // "Later." "I'll remind you." "What was it?" is of what was put off.
     const theirLast = asksWhatItWas(heard) && !said_?.includes('?') ? talk.past.findLast((one) => one.heard !== '') : undefined
     const putOff = theirLast && talk.decisions.all().findLast((d) => d.how === 'later' && isOpen(d) && Date.parse(d.called ?? d.t) >= Date.parse(theirLast.t))

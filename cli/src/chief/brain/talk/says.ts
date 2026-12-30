@@ -170,9 +170,9 @@ export function openSays(talk: Talking): Says {
   /** What they were not told of yet. */
   const outcome = (turn: Answering, isBrought = false): string => {
     const names = handles(talk.reader.agents()), told = turn.sent.slice(turn.told)
-    const became = told.length ? outcomeSaid(told.map((one) => ({ ...one, who: names.get(one.agent) ?? 'it' })), talk.tongue, talk.way++, isBrought)
+    const first = turn.unsent ?? talk.talking?.canceled, became = told.length ? outcomeSaid(told.map((one) => ({ ...one, who: names.get(one.agent) ?? 'it' })), talk.tongue, talk.way++, isBrought, first)
       // An idea they want none of: nobody was told, and they hear no more of it.
-      : turn.declined ? (dropsForNow(turn.heard) ? IDEA_SAID.dropped : SAID.leave)[talk.tongue] : '', first = turn.unsent ?? talk.talking?.canceled
+      : turn.declined ? (dropsForNow(turn.heard) ? IDEA_SAID.dropped : SAID.leave)[talk.tongue] : ''
     // Told once in a turn; it is off the talk once a clip with it is taken.
     if (first) turn.unsent = ''
     return [first, became].filter(Boolean).join(' ')

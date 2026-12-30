@@ -839,7 +839,8 @@ Chief to devices:
   of its own is found out as if it were not there; then what the model wrote is said, and what it still writes. Else it is stopped, and the
   model's next turn begins with "Nobody heard what you wrote to …", as its question stands in the conversation all the same.
 - **An order for an agent that asks something on its screen waits** until that is over. "I'll pass your message to Docs once this question closes.", and the
-  question comes right after it, so their next word answers that. "Never mind." right after that drops the order and leaves the question: "I've canceled your message.
+  question comes right after it, so their next word answers that. Where it does not: "Docs has a question open. I'll pass your message along when it closes."
+  "Never mind." right after that drops the order and leaves the question: "I've canceled your message.
   Docs still needs an answer." So does "Don't send that to Docs." later on. A no, or one of the options, is for the question. Where the order waits at
   another computer they hear that nobody knows, and it is dropped there once that computer reads of it.
 - **What was held for a busy agent and never got there** is told once, "Your answer to Docs did not arrive. Send it again?",

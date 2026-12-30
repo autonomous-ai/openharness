@@ -169,7 +169,7 @@ describe('an answer says what it is to, and its agent\'s computer holds it to th
 
   it('one that nobody knows of is said to be that, with no word of sending it again', () => {
     expect(outcomeSaid([{ who: 'Shop', ok: false, unknown: true, decision: 'd1' }], 'en')).toBe('[concerned] I can\'t tell if Shop got your answer.')
-    expect(outcomeSaid([{ who: 'Shop', ok: false, unknown: true }], 'en')).toBe('[concerned] I can\'t tell if Shop got it.')
+    expect(outcomeSaid([{ who: 'Shop', ok: false, unknown: true }], 'en')).toBe('[concerned] I can\'t tell if Shop got your message.')
   })
 })
 

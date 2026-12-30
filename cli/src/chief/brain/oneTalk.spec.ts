@@ -2098,8 +2098,8 @@ describe('an order for an agent that asks something on its screen', () => {
   })
   it('and where the question is not read yet, that it stands on its screen', async () => {
     await asks(false)
-    expect(await say('tell Docs to stop until tomorrow')).toBe("I'll pass your message to Docs once the question on its screen closes.")
-    expect(await say('did Docs get it')).toBe("I'll pass your message to Docs once the question on its screen closes.")
+    expect(await say('tell Docs to stop until tomorrow')).toBe("Docs has a question open. I'll pass your message along when it closes.")
+    expect(await say('did Docs get it')).toBe("Docs has a question open. I'll pass your message along when it closes.")
     docs = reader.agent(docs.id)!
     reader.change(docs, { state: 'working', question: undefined })
     talk.line({ sent: { id: 'w1', agentId: docs.id, ok: true } }); await pass(50)
@@ -2185,7 +2185,7 @@ describe('an order for an agent that asks something on its screen', () => {
     const { taking } = devices
     devices.taking = async (to) => (to.agentId === docs.id ? taking(to) : { ok: true })
     await say('tell Docs to stop until tomorrow')
-    expect(await say(words)).toMatch(/^I've canceled your message\. \S/)
+    expect(await say(words)).toMatch(/^I've canceled the message to Docs\. \S/)
     expect([devices.dropped, devices.sends.slice(1).map(({ agentId }) => agentId)]).toEqual([['w1'], [agents[0]!.id]])
   })
   it.each(['Never mind, okay.', "Never mind, that's fine.", 'Never mind. Okay.', "Don't send it, okay.", "Don't tell Docs, okay.", 'Take it back, sure.', 'Cancel that, yes.', 'Đừng nhắn Docs, được rồi.', 'Hủy đi, ok.'])('goes nowhere after "%s", which is no yes to the question', async (words) => {
@@ -2198,14 +2198,14 @@ describe('an order for an agent that asks something on its screen', () => {
     await asks()
     await say('tell Docs to stop until tomorrow')
     const said = await say(words)
-    expect(said).toMatch(/^I've canceled your message\./)
+    expect(said).toMatch(/^I've canceled the message to Docs\./)
     expect([said.match(/canceled/g)!.length, /pass your message/.test(said)]).toEqual([1, false])
   })
   it('is said to wait no more once it is dropped, whatever was said in between, and what waits on is', async () => {
     await asks()
     await say('tell Docs to stop until tomorrow')
     await say('did Docs get it?')
-    expect(await say('Never mind, say that again.')).toBe("I've canceled your message.")
+    expect(await say('Never mind, say that again.')).toMatch(/^I've canceled the message to (?:Docs|Site)\.(?= I've|$)/)
     talk.line({ over: 'silence' }); await pass(50)
     devices.waiting_.clear()
     let n = 10
@@ -2213,8 +2213,8 @@ describe('an order for an agent that asks something on its screen', () => {
     talk.line({ touch: 'talk' }); await pass(50)
     await say('tell Site and Docs to stop until tomorrow')
     if (!devices.waiting_.size) await say('yes')
-    expect(await say("Don't tell Docs, say that again.")).toBe("I've canceled your message. I'll pass your message to Site once the question on its screen closes.")
-    expect(await say('Never mind, say that again.')).toBe("I've canceled your message.")
+    expect(await say("Don't tell Docs, say that again.")).toBe("I've canceled the message to Docs. I'll pass your message to Site when its question closes.")
+    expect(await say('Never mind, say that again.')).toMatch(/^I've canceled the message to (?:Docs|Site)\.(?= I've|$)/)
   })
   it('is said to be there, not waiting, where it went before they want that said again', async () => {
     await asks()
@@ -2230,7 +2230,7 @@ describe('an order for an agent that asks something on its screen', () => {
     await say(words)
     await pass(8_000)
     devices.takes = () => true
-    expect(await say('How is Site?')).toMatch(/^I've canceled your message\./)
+    expect(await say('How is Site?')).toMatch(/^I've canceled (?:your message|the message to Docs)\./)
     expect(await say('How is Site?')).not.toContain('canceled')
   })
   it('is said to go nowhere with the next answer, where they spoke on before they heard it', async () => {
@@ -2243,7 +2243,7 @@ describe('an order for an agent that asks something on its screen', () => {
     known(true); await pass(50)
     expect([last(), await say('did Site get it')].join(' ').match(/I've canceled your message\./g)).toHaveLength(1)
   })
-  it.each([['Never mind, no.', /^I've canceled your message\. \S/, ['No']], ['Never mind. Delete them.', /^I've canceled your message\. Shall I tell Docs: delete them\?$/, []], ['Forget it, keep them.', /^I've canceled your message\. \S/, []]] as const)('goes nowhere, and what they say behind that is heard as if said alone: "%s"', async (words, told, sent) => {
+  it.each([['Never mind, no.', /^I've canceled the message to Docs\. \S/, ['No']], ['Never mind. Delete them.', /^I've canceled the message to Docs\. Shall I tell Docs: delete them\?$/, []], ['Forget it, keep them.', /^I've canceled the message to Docs\. \S/, []]] as const)('goes nowhere, and what they say behind that is heard as if said alone: "%s"', async (words, told, sent) => {
     await asks()
     await say('tell Docs to stop until tomorrow')
     expect(await say(words)).toMatch(told)
@@ -2252,14 +2252,14 @@ describe('an order for an agent that asks something on its screen', () => {
   it.each(['Cancel that, tell Docs to keep the logo.', "Don't send that. Tell Docs to keep the logo."])('gives way to the next one for the same agent: "%s"', async (words) => {
     await asks()
     await say('tell Docs to stop until tomorrow')
-    expect(await say(words)).toMatch(/^I've canceled your message\. I'll pass your message to Docs/)
+    expect(await say(words)).toMatch(/^I've canceled the message to Docs\. I'll pass your message to Docs/)
     expect([devices.dropped, devices.sends.map(({ text }) => /logo/.test(text))]).toEqual([['w1'], [false, true]])
   })
   it('is said to be there or not known where it is taken back in the same breath as the next', async () => {
     await asks()
     await say('tell Docs to stop until tomorrow')
     devices.isAway = true
-    expect(await say("Don't tell Docs, tell Site to stop until tomorrow.")).toMatch(/^I can't tell if Docs got it\./)
+    expect(await say("Don't tell Docs, tell Site to stop until tomorrow.")).toMatch(/^I can't tell if Docs got your message\./)
   })
   it.each(["Don't message Docs.", "Don't ask Docs.", "Don't ask Docs about it.", "Hold on, don't tell Docs.", 'Khỏi nhắn Docs.', 'Thôi khỏi nhắn Docs nữa.', 'Đừng bảo Docs nữa.', 'Đừng nói với Docs.'])('goes nowhere after "%s", as they are told', async (words) => {
     await asks()
@@ -2270,7 +2270,7 @@ describe('an order for an agent that asks something on its screen', () => {
   it('is never said to go nowhere while it waits on', async () => {
     await asks()
     await say('tell Docs to stop until tomorrow')
-    expect(await say("Don't tell Docs about the price.")).toContain("I'll pass your message to Docs")
+    expect(await say("Don't tell Docs about the price.")).toContain("Docs has a question open. I'll pass your message along")
     expect(devices.waiting_.size).toBe(1)
   })
   it.each(["Don't send it.", 'Cancel it.', 'Take it back.', 'Never mind.', "Don't tell them."])('goes nowhere after "%s", right after they asked about it', async (words) => {
@@ -2301,8 +2301,8 @@ describe('an order for an agent that asks something on its screen', () => {
     await asks()
     await say('tell Docs to stop until tomorrow')
     devices.isAway = true
-    expect(await say('Never mind.')).toBe("I can't tell if Docs got it.")
-    expect(await say('did Docs get it')).toBe("I can't tell if Docs got it.")
+    expect(await say('Never mind.')).toBe("I can't tell if Docs got your message.")
+    expect(await say('did Docs get it')).toBe("I can't tell if Docs got your message.")
     // It never went, and nobody asks whether to send it again.
     const clips = devices.clips.length
     talk.line({ sent: { id: 'w1', agentId: docs.id, ok: false } }); await pass(50)
@@ -2318,13 +2318,13 @@ describe('an order for an agent that asks something on its screen', () => {
     expect(await say('Never mind.')).toBe('Docs has it.')
     await say('tell Docs to stop until tomorrow')
     devices.isAway = true
-    expect(await say('Never mind.')).toBe("I can't tell if Docs got it.")
+    expect(await say('Never mind.')).toBe("I can't tell if Docs got your message.")
   })
   it('of an idea of Chief\'s own waits so too', async () => {
     await asks(false)
     decisions.add({ kind: 'idea', agent: docs.id, message: 0, question: 'Have Docs sort the photos?', options: ['Yes, do it', 'No, leave it'], order: 'Sort the photos.', facts: [], spoken: 'Shall I have Docs sort the photos?', pick: 0, yes: 0, no: 1, why: 'x' })
     talk.line({ touch: 'next', decision: decisions.open().find((d) => d.kind === 'idea')!.id }); await pass(50)
-    expect(await say('yes')).toContain("I'll pass your message to Docs once the question on its screen closes.")
+    expect(await say('yes')).toContain("Docs has a question open. I'll pass your message along when it closes.")
     expect([devices.sends.map(({ agentId }) => agentId), devices.abouts]).toEqual([[docs.id], [undefined]])
   })
 })
