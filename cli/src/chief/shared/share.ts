@@ -39,6 +39,10 @@ export const RETRY_MOST_MS = 60_000
 export const FIRST_MS = 10_000
 /** A decision is held for the computer that answers it for this long, unless its line says sooner what became of it. */
 export const TAKEN_MS = 2 * 60_000
+/** Chief's own answer, in Auto, waits so long for each other computer. */
+export const TAKE_MS = 700
+/** [isAsking]: Chief's own, in Auto, which only asks yet: it holds up none of their own words. */
+interface Taken { by: string; w: string; at: number; isAsking?: true }
 /** A word of where they are is told again with the next exchange. */
 const MOVE_MS = 3_000
 const ASK_MS = 15_000
@@ -206,7 +210,7 @@ export class Share {
   private isElsewhere: boolean | undefined
   /** A Pro is plugged in here or at another computer, or none is, as Chief was told since it is there. */
   private isPlugged: boolean | undefined
-  private readonly taken = new Map<string, { by: string; w: string; at: number }>()
+  private readonly taken = new Map<string, Taken>()
   private readonly timers = new Map<'soon' | 'here' | 'again' | 'prune' | 'first' | 'gone' | 'quiet', NodeJS.Timeout>()
   /** When this computer was last seen awake, and when old talk was last taken out (ms). */
   private tickedAt = 0
@@ -418,12 +422,16 @@ export class Share {
 
   /** The newest word on each Pro's loudness. */
   private readonly volumes = new Map<string, { w: string; on: string; level: number }>()
+  /** And on the mode (decide/mode.ts), which is one for the person. */
+  private mode: { w: string; on: string; is: string } | undefined
   /** The newest word on the log of Chief's steps (watch/store.ts), and that it is about to be done here. */
   private steps: { w: string; on: string; is: boolean; isToDo?: boolean } | undefined
   private setTo(line: Line): void {
     if (typeof line.steps === 'boolean') return this.setSteps(line, line.steps)
-    const { on, w, pro, volume: level } = line as Line & { pro: string; volume: number }, had = this.volumes.get(pro)
-    if (had && (had.w > w || (had.w === w && had.on > on))) return
+    const { on, w, pro, volume: level, mode } = line as Line & { pro: string; volume: number; mode?: string }, had = this.volumes.get(pro)
+    if (mode !== undefined && !(this.mode && (this.mode.w > w || (this.mode.w === w && this.mode.on > on)))) this.mode = { w, on, is: mode }
+    // The mode is a setting too, and none of a Pro's.
+    if (level === undefined || (had && (had.w > w || (had.w === w && had.on > on)))) return
     this.volumes.set(pro, { w, on, level })
     if (had?.level !== level) this.deps.volume?.(pro, level)
   }
@@ -647,8 +655,9 @@ export class Share {
       return { ok: true }
     }
     if (take !== undefined) {
-      const { id, w } = object(take)
-      return typeof id === 'string' && id.length <= 40 && isTime(w) && isLetters(me) ? { ok: this.giveUp(id, w, me) } : { error: 'BAD_REQUEST' }
+      const { id, w, mode } = object(take)
+      if (!(typeof id === 'string' && id.length <= 40 && isTime(w) && isLetters(me) && (mode === undefined || mode === '' || isTime(mode)))) return { error: 'BAD_REQUEST' }
+      return { ok: (mode === undefined || this.leavesIt(mode)) && this.giveUp(id, w, me, mode !== undefined) }
     }
     const said = saidIn(payload)
     if (!said) return { error: 'BAD_REQUEST' }
@@ -863,27 +872,42 @@ export class Share {
   // ── Once ──────────────────────────────────────────────────────────────────────────────────────────
 
   /** The person's words for a decision are about to go: it leaves the light of every other Pro. False when they answered it at another
-   *  computer. That its agent gets an answer once, its own computer sees to (cable/chiefAnswer.ts): nobody is waited for here. */
-  async take(id: string): Promise<boolean> {
+   *  computer. That its agent gets an answer once, its own computer sees to (cable/chiefAnswer.ts): nobody is waited for here. [forThem]: it is Chief that
+   *  answers it, in Auto (decide/auto.ts). That waits for every computer, and one that is silent stops it: they may be answering it there. */
+  async take(id: string, forThem = false): Promise<boolean> {
     const me = this.book()?.me
     if (!me) return true
+    // What they said elsewhere is known then. Before the hold: a line of this decision's own lets go of one, and what was picked for it was written a moment ago.
+    if (forThem) this.book()?.readOn()
     for (const [one, { at }] of this.taken) if (this.now() - at >= TAKEN_MS) this.taken.delete(one)
     const held = this.taken.get(id)
-    if (this.said.has(id) || (held && held.by !== me)) return false
-    const w = new Date(this.now()).toISOString()
-    this.taken.set(id, { by: me, w, at: this.now() })
-    for (const peer of this.others()) void this.deps.ask(peer.id, { chief: { me, take: { id, w } } }, ASK_MS).catch(() => {})
-    return true
+    if (this.said.has(id) || (held && held.by !== me && (forThem || !held.isAsking))) return false
+    const mine: Taken = { by: me, w: new Date(this.now()).toISOString(), at: this.now(), ...(forThem && { isAsking: true }) }
+    this.taken.set(id, mine)
+    const asks = { me, take: { id, w: mine.w, ...(forThem && { mode: this.mode?.w ?? '' }) } }
+    const answers = Promise.all(this.others().map((peer) => this.deps.ask(peer.id, { chief: asks }, forThem ? TAKE_MS : ASK_MS).then(({ ok }) => ok === true, () => false)))
+    if (!forThem) return true
+    const isFree = !(await answers).includes(false)
+    if (this.taken.get(id) !== mine) return false
+    if (!isFree) this.taken.delete(id)
+    delete mine.isAsking
+    return isFree
   }
 
-  /** Another computer answers it. False when this one does. */
-  private giveUp(id: string, w: string, by: string): boolean {
+  /** Chief may answer for them at another computer: not while they talk with it here, nor where they went out of Auto after [w], the last that was known there. */
+  private leavesIt(w: string): boolean {
+    this.book()?.readOn()
+    return !this.here.talk && !(this.mode && this.mode.is !== 'auto' && this.mode.w > w)
+  }
+
+  /** Another computer answers it. False when this one does. Their own words go before Chief's, which only asks yet. */
+  private giveUp(id: string, w: string, by: string, forThem: boolean): boolean {
     // Answered here, and the other has not had the line: what was taken is forgotten in minutes, and by a restart.
     this.book()?.readOn()
     if (this.said.has(id)) return false
     const held = this.taken.get(id)
-    if (held && held.by !== by && this.now() - held.at < TAKEN_MS && (held.by === this.book()?.me || held.w < w)) return false
-    this.taken.set(id, { by, w, at: this.now() })
+    if (held && held.by !== by && this.now() - held.at < TAKEN_MS && (forThem || !held.isAsking) && (held.by === this.book()?.me || held.w < w)) return false
+    this.taken.set(id, { by, w, at: this.now(), ...(forThem && { isAsking: true }) })
     this.deps.tell({ taken: id })
     return true
   }

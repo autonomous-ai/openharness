@@ -1,6 +1,6 @@
 /** What only the model can answer is asked of it at once: as they pause for half a second, when that may be all they say, and beside the question whose
  *  words they are. Nothing is said or done on it before all else is known. */
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
@@ -13,7 +13,7 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, dir: string, site: ChiefAgent
 let steps: Map<string, Step>, asked: string[], stopped: number
 /** The model writes when it is let to, a sentence and all of it. */
-let write: (words: string) => void, begin: (words: string) => void
+let write: (words: string) => void, begin: (words: string) => void, calls: () => void
 /** How sure the model is that they spoke to Chief: told when it is let to. Nobody is asked while there is none. */
 let whose: ((odds: number) => void) | undefined, judged: string[], isJudged: boolean
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
@@ -37,8 +37,9 @@ beforeEach(async () => {
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices, trace })
   const session: Session = {
-    ask: (text, { signal, onText } = { timeoutMs: 1 }) => new Promise((done, failed) => {
+    ask: (text, { signal, onText, onCalls } = { timeoutMs: 1 }) => new Promise((done, failed) => {
       asked.push(text)
+      calls = () => onCalls?.({ all: [{ name: 'tell', input: {} }], whole: Promise.resolve(), begun: 0 })
       begin = (words) => onText?.(`<say>${words}`, false)
       write = (words) => done({ text: `<say>${words}</say>`, tokens: 1, run: { out: `<say>${words}</say>`, ms: 1 } })
       signal?.addEventListener('abort', () => { stopped++; failed(new SessionFailed('cancelled', true)) })
@@ -105,9 +106,8 @@ it('what they were asked is still what they were asked when they go on', async (
 
 it('"yes" at a pause is nothing yet: it may go on "but not in Europe"', async () => {
   await tap(beta())
-  for (const words of ['yes', 'okay do that', 'tell Docs to wait', 'later', 'the docs one, use topics', "that's all"]) talk.line({ perhaps: { id: words, text: words } })
-  await settle()
-  expect([asked, devices.sends, decisions.open().length]).toEqual([[], [], 1])
+  for (const words of ['yes', 'okay do that', 'tell Docs to wait', 'later', 'the docs one, use topics', "that's all"]) { talk.line({ perhaps: { id: words, text: words } }); await settle() }
+  expect([devices.clips.length, devices.sends, decisions.open().length]).toEqual([1, [], 1])
   talk.line({ heard: { id: 'v1', text: 'yes, but not in Europe' } })
   await settle()
   expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^yes, but not in Europe\n/) }])
@@ -122,15 +122,21 @@ it('and a model that wants to send on it is refused', async () => {
   expect(devices.sends).toEqual([])
 })
 
-it('what wants a tool is not begun at a pause: it is asked once they are done', async () => {
+it('what wants a tool is thought about from the pause on, and done once it was all they said', async () => {
   const d = beta()
   await tap(d)
   talk.line({ perhaps: { id: 'v1', text: 'could you keep it closed' } })
   await settle()
-  expect([asked, talk.turn()]).toEqual([[], undefined])
-  talk.line({ heard: { id: 'v1', text: 'could you keep it closed' } })
-  await settle()
   expect(asked).toHaveLength(1)
+  expect(await delivery.decide(talk.turn(), { decision: d.id, option: 'Keep it closed', words: 'keep it closed' })).toMatchObject({ ok: false })
+  const { mayAct } = talk.turn()!
+  let may: boolean | undefined
+  void mayAct!.then((is) => { may = is })
+  await settle()
+  expect(may).toBeUndefined()
+  talk.line({ heard: { id: 'v1', text: 'Could you keep it closed?' } })
+  await settle()
+  expect([asked.length, may]).toEqual([1, true])
   expect(await delivery.decide(talk.turn(), { decision: d.id, option: 'Keep it closed', words: 'keep it closed' })).toMatchObject({ ok: true })
 })
 
@@ -235,4 +241,72 @@ it('what was somebody else\'s has no answer, and the model is told so before it 
   talk.line({ heard: { id: 'v3', text: 'how is Site', ms: 200 } })
   await settle()
   expect(asked.at(-1)).not.toContain('Nobody heard what you wrote to "and how many')
+})
+
+/** The microphone stays open until Chief has what comes next, as on a phone (2026-12-30). */
+describe('it says when it has what comes next', () => {
+  const pauses = async (id: string, text: string, more = {}): Promise<void> => { talk.line({ perhaps: { id, text, ...more } }); await settle() }
+  it.each<[string, () => void]>([['its first sentence', () => begin('Site is live. It')], ['a tool it calls', () => calls()], ['all of it, though it says nothing', () => write('')]])('with %s, once', async (_, comes) => {
+    await pauses('v1', 'Tell Docs to use the short title')
+    begin('Site is')
+    expect([asked.length, devices.readies]).toEqual([1, []])
+    comes()
+    comes()
+    await settle()
+    expect([devices.readies, devices.sends, devices.clips]).toEqual([[['v1', false]], [], []])
+  })
+  it.each(['yes', 'Yes, open it.', 'no', 'keep it closed'])('at once with "%s" to its question, which need not wait', async (words) => {
+    await tap(beta())
+    await pauses('v1', words)
+    expect([asked, devices.readies]).toEqual([[], [['v1', true]]])
+  })
+  it.each(['what waits?', 'thanks', 'uh'])('at once where code has the answer, or nobody needs one: "%s"', async (words) => {
+    await pauses('v1', words)
+    expect([asked, devices.readies]).toEqual([[], [['v1', false]]])
+  })
+  it('never for what they went on from', async () => {
+    await pauses('v1', 'Tell Docs to use the short title')
+    const { mayAct } = talk.turn()!
+    talk.line({ speaking: true })
+    begin('Docs has it. It')
+    await settle()
+    expect([devices.readies, stopped, await mayAct]).toEqual([[], 1, false])
+    await pauses('v2', 'Tell Docs to use the short title, and the blue one')
+    calls()
+    expect([asked.length, devices.readies]).toEqual([2, [['v2', false]]])
+  })
+  it('what was thought of a question that was answered meanwhile at another computer is thought about anew', async () => {
+    const d = beta()
+    await tap(d)
+    await pauses('v1', 'could you keep it closed')
+    const { mayAct } = talk.turn()!
+    decisions.close(d.id, 'typed', { words: 'Yes, open it' })
+    talk.line({ heard: { id: 'v1', text: 'could you keep it closed', ms: 100 } })
+    await settle()
+    expect([await mayAct, devices.sends]).toEqual([false, []])
+  })
+  it('several sentences are one turn, and the model answers all of it', async () => {
+    for (const text of ['Tell Docs to use the short title', 'Tell Docs to use the short title. Make it bold']) { await pauses(text, text); talk.line({ speaking: true }) }
+    await pauses('v3', 'Tell Docs to use the short title. Make it bold. And keep the date')
+    talk.line({ heard: { id: 'v3', text: 'Tell Docs to use the short title. Make it bold. And keep the date.', ms: 100 } })
+    await settle()
+    expect([asked.length, stopped, asked.at(-1)]).toEqual([3, 2, expect.stringContaining('They said: "Tell Docs to use the short title. Make it bold. And keep the date')])
+  })
+  it('late in the talk it tells that words are the room\'s, and nothing where they may be theirs', async () => {
+    await news()
+    await pauses('v1', OPEN)
+    whose!(-12)
+    await settle()
+    expect(devices.rooms).toEqual([])
+    talk.line({ speaking: true })
+    await pauses('v2', `${OPEN} then`, { late: true })
+    whose!(4)
+    await settle()
+    expect(devices.rooms).toEqual([])
+    talk.line({ speaking: true })
+    await pauses('v3', `${OPEN} or yesterday`, { late: true })
+    whose!(-12)
+    await settle()
+    expect(devices.rooms).toEqual(['v3'])
+  })
 })

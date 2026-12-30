@@ -41,6 +41,19 @@ describe('VoiceLevel', () => {
 
 // They thought for some seconds before a short "Yes.". By the whole of the recording it was as loud as the room had been until then, and Chief took it for
 // somebody across the office (2026-12-30).
+describe('VoiceLevel near', () => {
+  const tone = (rms: number, ms: number): Buffer => { const pcm = Buffer.alloc(32 * ms); for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(i % 2 ? rms : -rms, i * 2); return pcm }
+  it('a colleague is near until they speak themselves, and far from then on, in the part that was the colleague\'s', () => {
+    const level = new VoiceLevel(16_000)
+    level.add(tone(900, 1_000))
+    expect(level.isNear(0, 1_000)).toBe(true)
+    level.add(tone(4_000, 1_000))
+    expect([level.isNear(0, 1_000), level.isNear(0, 1_200), level.isNear(0)]).toEqual([false, true, true])
+    level.add(tone(900, 1_000))
+    expect([level.isNear(2_000), level.isNear(1_700)]).toEqual([false, true])
+  })
+})
+
 describe('VoiceLevel loud', () => {
   /** What is heard for [ms] as loud as [rms], one after the other. */
   const loud = (...parts: Array<[ms: number, rms: number]>): number => {
@@ -238,6 +251,36 @@ describe('VoiceLevel speech', () => {
     // Over the bar's 300, under the gate's mean of 600.
     for (const fan of [500, 700]) expect(speech(unspoken(ms, fan)), `a fan of ${fan}`).toBe(false)
   })
+})
+
+/** A voice by syllables of an eighth of a second, each fading into the next, for [ms] at [rms], over a room at [room], with [quiet] ms of that before and after. */
+function speaks(ms: number, rms: number, room: number, quiet = 400): Buffer {
+  const samples = 16 * (ms + 2 * quiet), clip = Buffer.alloc(samples * 2)
+  for (let i = 0; i < samples; i++) {
+    const at = i / 16 - quiet, syllable = at < 0 || at >= ms ? 0 : 1.9 * Math.sin(Math.PI * (at % 125) / 125) ** 2
+    clip.writeInt16LE(Math.round((syllable * rms * Math.sin(i * 0.12) + room * Math.sin(i * 0.31)) * Math.SQRT2), 2 * i)
+  }
+  return clip
+}
+
+// "The words of a voice as low as 300 reach him whole", on the wire, had come as nothing: what is counted for it is not how long somebody spoke up, but whether there
+// was a sound that the words may stand in (2026-12-30).
+describe('the sound that words may stand in', () => {
+  const sounded = (clip: Buffer) => { const level = new VoiceLevel(16_000); level.add(clip); return level.mayHaveSpoken() }
+  const SENTENCE = 'Tell the planner that I moved the meeting to Friday.'
+  it.each<[string, number, number, number?]>([
+    ['a low voice in a quiet room', 120, 20], ['one below what counts as speaking up', 280, 60], ['a voice in a loud office', 900, 400], ['one as loud as others there', 1_300, 1_000],
+    // They tap, speak at once and tap to send: no part of it is the room.
+    ['a recording that is their words from end to end', 1_800, 20, 0], ['and that in an office', 1_800, 500, 0],
+  ])('is there for %s: nothing of it is dropped', (_name, rms, room, quiet) => {
+    expect(isTooMany(SENTENCE, sounded(speaks(3_000, rms, room, quiet)))).toBe(false)
+  })
+  it.each([20, 100, 270])('is not there in a room at %i with nobody in it, whatever the recognizer writes', (room) => {
+    expect(sounded(speaks(0, 0, room, 2_000))).toBe(0)
+    expect(isTooMany(SENTENCE, sounded(speaks(0, 0, room, 2_000)))).toBe(true)
+  })
+  it('and a bang holds no sentence', () => { expect(isTooMany(SENTENCE, sounded(speaks(125, 4_000, 60, 1_500)))).toBe(true) })
+  it('of a room that is as loud as a voice nothing is known, so nothing is dropped for it', () => { expect(isTooMany(SENTENCE, sounded(speaks(0, 0, 420, 2_000)))).toBe(false) })
 })
 
 describe('more words than the loud speech can hold', () => {

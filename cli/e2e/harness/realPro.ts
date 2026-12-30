@@ -5,6 +5,7 @@
  *
  * `PRO_SIM`, or `sim`, names the program. Another version of the firmware is another program: with a `version` it takes an image over the
  * cable, and starts again with the one of [images] by that version, as after an update.
+ * `PRO_SENDS`: what the last of a recording takes to go out, in ms, as on the board.
  */
 import { spawn, type ChildProcessByStdio, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -18,11 +19,14 @@ import { fileURLToPath } from 'node:url'
 import { CableDecoder, CableType } from '../../src/cable/cableFrame.js'
 import { wordsIn } from './chiefRelay.js'
 import type { ChiefWorld } from './chiefWorld.js'
+import { Talkers, type Room, type Spoken } from './room.js'
 
 export interface Glass {
   dark: boolean; mic: boolean; talk: boolean; light: 'listens' | 'thinks' | 'speaks' | 'rests'; page: string; note: string; lit: string; volume: number
   hits: Array<{ action: string; x: number; y: number; w: number; h: number; id: string }>
   rows: Array<{ id: string; y: number; green: boolean }>
+  /** The agent whose line of Live they are on, '' none, and the green tiles. */
+  line: string; news: string[]
 }
 /** A clip of Chief's on this Pro. [began]: when the light first spoke it, 0 never. [ended], [ok]: when the Pro said what came of it, and whether it was heard whole. */
 export interface Clip { id: number; text: string; began: number; ended: number; ok: boolean }
@@ -31,6 +35,9 @@ type Message = { t: string; [key: string]: unknown }
 
 const here = dirname(fileURLToPath(import.meta.url))
 const BLOCK_MS = 10, BLOCK = 320
+/** How loud they speak. */
+const LEVEL = 4_000
+const LATE_MS = 150
 /** No more of a recording in one frame of the cable than it holds, however late this computer is. */
 const STEP_MOST_MS = 100
 const DULL = /^(ping|pong|hello|welcome|log|ack|chief\.ack|stats|clock|agents?|agents\..*|apps|usage|swarms?|settings.*|needs.*|notif.*|unread|counts|machines?|machines\..*|models)$/
@@ -39,7 +46,9 @@ export class RealPro {
   readonly heard: Clip[] = []
   readonly frames: Array<{ at: number; from: 'pro' | 'computer'; m: Message }> = []
   readonly log: string[] = []
-  screen: Glass = { dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', lit: '', volume: 0, hits: [], rows: [] }
+  /** When its sound came late, and by how much: this computer stood still, and what is measured then says nothing. */
+  readonly late: Array<{ at: number; ms: number }> = []
+  screen: Glass = { dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', lit: '', volume: 0, hits: [], rows: [], line: '', news: [] }
   private readonly from = Date.now()
   private zero = Date.now()   // when this start of its firmware was
   private t = 0
@@ -50,7 +59,9 @@ export class RealPro {
   private rx: Buffer[] = []
   private finger: Array<[down: number, x: number, y: number, at: number]> = []
   private button: 'press' | undefined
-  private voice: Array<{ from: number; to: number }> = []
+  private voice: Spoken[] = []
+  /** Who else is heard there, and what sounds on and on. */
+  private room: { of: Room; talkers: Talkers; voice: Spoken[] } | undefined
   private clips = new Map<number, { clip: Clip; pcm: Buffer }>()
   /** The computer sleeps: the port is there and has its power, and nobody drives it. */
   isStill = false
@@ -82,7 +93,7 @@ export class RealPro {
 
   /** Its firmware starts, and knows nothing of before. */
   private start(): void {
-    this.proc = spawn(this.sim, [`random=${++this.starts * 0x1000}`, ...(this.version ? [`version=${this.version}`] : []), ...(this.isNew ? ['updated'] : [])], { stdio: ['pipe', 'pipe', 'inherit'] })
+    this.proc = spawn(this.sim, [`random=${++this.starts * 0x1000}`, ...(process.env.PRO_SENDS ? [`sends=${process.env.PRO_SENDS}`] : []), ...(this.version ? [`version=${this.version}`] : []), ...(this.isNew ? ['updated'] : [])], { stdio: ['pipe', 'pipe', 'inherit'] })
     this.isNew = false
     // What was asked of the one before is that one's to answer.
     const waits: Array<(answer: Answer) => void> = this.waits = []
@@ -154,14 +165,21 @@ export class RealPro {
     this.touch(1, from, 330, 0); this.touch(1, 360, 330, 80); this.touch(0, end, 330, 160)
   }
   side(): void { this.note('> the side button'); this.button = 'press' }
-  /** They say [words] into whatever microphone is open. Over with the last word. */
-  async says(words: string): Promise<void> {
+  /** They say [words] into whatever microphone is open. Over with the last word. [part]: only that one of what stands between " … ", each a go of its own, as long as it takes. [softer]: its last few words, at that part of their loudness. */
+  async says(words: string, part?: number, softer?: { last: number; to: number }): Promise<void> {
     this.world.backend.speech = words
-    this.note(`> they say "${words}"`)
+    const now = part === undefined ? words : words.split(' … ')[part]!
+    this.note(`> they say "${now}"`)
     let at = Date.now() + 40
-    for (const _ of words.split(/\s+/)) { this.voice.push({ from: at, to: at + 260 }); at += 320 }
+    // Each word carries its number in the sound itself, and the recognizer hears just those that a recording has (fakeBackend.ts).
+    const all = now.split(/\s+/)
+    for (const [i, word] of all.entries()) { this.voice.push({ from: at, to: at + 260, word: this.world.backend.numbered.push(word) - 1, level: softer && i >= all.length - softer.last ? LEVEL * softer.to : LEVEL }); at += 320 }
     await sleep(at - 60 - Date.now())
   }
+  /** From now on that is heard beside them, or nothing. */
+  sounds(of?: Room): void { this.room = of && { of, talkers: new Talkers(of, Date.now(), (word) => this.world.backend.numbered.push(word) - 1), voice: [] } }
+  /** They stop in the middle of a word. */
+  stops(): void { this.voice = [] }
 
   // ── its clock, which is this computer's ───────────────────────────────────────────────────────────────────────
 
@@ -170,17 +188,24 @@ export class RealPro {
   }
   private sound(at: number, ms: number): string {
     const pcm = Buffer.alloc(ms / BLOCK_MS * BLOCK)
+    if (this.room) this.room.voice.push(...this.room.talkers.until(at + ms))
     for (let i = 0; i < pcm.length / 2; i++) {
-      const now = at + i / 16, isVoice = this.voice.some(({ from, to }) => from <= now && now < to)
-      pcm.writeInt16LE(isVoice ? (i % 40 < 20 ? -4_000 : 4_000) : i * 7 % 5 * 8 - 16, i * 2)
+      const now = at + i / 16, isNow = ({ from, to }: Spoken): boolean => from <= now && now < to, own = this.voice.find(isNow), others = this.room?.voice.filter(isNow) ?? []
+      // The recognizer makes out who is loudest; the ear hears all of it.
+      const said = [...(own ? [own] : []), ...others].sort((a, b) => b.level - a.level)[0], k = i % (BLOCK / 2)
+      const sum = i * 7 % 5 * 8 - 16 + (own ? (i % 40 < 20 ? -own.level : own.level) : 0) + others.reduce((all, { level }, n) => all + level * Math.sin(6.2832 * (150 + 60 * n) * i / 16_000 + n), 0) + (this.room?.of.noise?.(Math.round(now * 16)) ?? 0)
+      const v = Math.max(-32_000, Math.min(32_000, Math.round(sum)))
+      pcm.writeInt16LE(k < 16 ? (v & ~1) | (said?.word ?? 0) >> k & 1 : v, i * 2)
     }
     this.voice = this.voice.filter(({ to }) => to > at)
+    if (this.room) this.room.voice = this.room.voice.filter(({ to }) => to > at)
     return pcm.toString('base64')
   }
   private async runs(): Promise<void> {
     while (!this.isClosed) {
       const { proc, zero } = this, due = Math.floor((Date.now() - zero) / BLOCK_MS) * BLOCK_MS, ms = Math.min(STEP_MOST_MS, due - this.t)
       if (ms <= 0) { await sleep(Math.max(1, zero + this.t + BLOCK_MS - Date.now())); continue }
+      if (due - this.t > LATE_MS) this.late.push({ at: Date.now(), ms: due - this.t })
       const at = this.t += ms
       const points = this.finger.filter(([, , , when]) => when <= zero + at)
       this.finger = this.finger.filter(([, , , when]) => when > zero + at)
@@ -209,11 +234,14 @@ export class RealPro {
     }
   }
 
+  /** Whatever was begun to be said on this Pro, also what still sounds, oldest first. */
+  voices(): Clip[] { return [...this.heard, ...[...this.clips.values()].map(({ clip }) => clip)] }
+
   // ── what is seen and heard ────────────────────────────────────────────────────────────────────────────────────
 
   note(line: string): void { this.log.push(`${((Date.now() - this.from) / 1_000).toFixed(2).padStart(7)} ${line}`) }
   private sees(now: Glass): void {
-    const was = this.screen, tell = (s: Glass): string => [s.page, s.light, s.mic && (s.note ? `note to ${s.note}` : 'mic'), s.talk && 'talk', s.lit && `lit ${s.lit}`, s.dark && 'dark'].filter(Boolean).join(' ')
+    const was = this.screen, tell = (s: Glass): string => [s.page, s.light, s.mic && (s.note ? `note to ${s.note}` : 'mic'), s.talk && 'talk', s.line && `line ${s.line}`, s.news?.length && `${s.news.length} green`, s.lit && `lit ${s.lit}`, s.dark && 'dark'].filter(Boolean).join(' ')
     this.screen = now
     if (now.light === 'speaks' && !now.dark) {
       const last = [...this.clips.values()].at(-1)?.clip

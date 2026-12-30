@@ -15,10 +15,9 @@ typedef enum {
     POD_A_NONE,
     POD_A_CHIEF,        // Chief's light
     POD_A_DECISION,     // the hit's id: a decision's row
+    POD_A_MODE,         // what Chief does with the decisions: on from the hit's arg, a dec_mode_t
     POD_A_FOLLOW,       // the hit's id: an agent's tile, or its closer look
-    POD_A_OPEN_TAB,     // the names over Live: the hit's id the tab, "" for everyone
-    POD_A_PICK_APP,     // the same, the hit's id an app
-    POD_A_LAYOUT,       // the size of Live's tiles
+    POD_A_PICK_APP,     // the line over Live: the hit's id the app, "" for everyone
     // The Max's card (pod_card_act).
     POD_A_TALK,         // its Reply, sent
     POD_A_NEED_ASIDE,   // its cross: sets the page aside
@@ -29,14 +28,15 @@ typedef enum {
     POD_A_NEED_SEND,    // the menu row's Send: needs.pick of the choice picked
 } pod_action_t;
 
-typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,
+typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_NEXT, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,
                POD_FX_CHIEF,     // chief.control: row holds the op, agent the decision or by what a talk is over
+               POD_FX_LINE,      // the same of a line of Live: agent holds whom it is with
                POD_FX_APP_PICK,  // app.pick: agent holds the app id
                POD_FX_CLARIFY,   // clarify: agent and row name the card
                POD_FX_NEEDS_IGNORE,  // needs.ignore: row names the row; agent is empty, the send names none
                POD_FX_NEEDS_PICK,    // needs.pick: row names the row, agent holds the choice's key (ht_need_keys)
 } pod_effect_t;
-// row: AGENT_OPEN's row id, VOICE_BEGIN's replyId, CHIEF's op, CLARIFY's, NEEDS_IGNORE's and NEEDS_PICK's row; else empty.
+// row: AGENT_OPEN's row id, VOICE_BEGIN's replyId, or "@chief" on a line to that agent, CHIEF's and LINE's op, CLARIFY's, NEEDS_IGNORE's and NEEDS_PICK's row; else empty.
 typedef struct { pod_effect_t fx; char agent[ID_MAX]; char row[16]; } pod_out_t;
 
 // The Needs you card screen, drawn over what is under it. The Max's feed holds it; the Pro has none.

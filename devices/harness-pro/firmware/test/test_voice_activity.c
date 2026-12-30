@@ -20,6 +20,7 @@ static double desk_crowd(int t)   // of rms 1: seven people at once, each at a p
 }
 
 static int checks;
+static bool near_them(const voice_activity_t *v, unsigned near) { return voice_activity_near(v, near) < 500; }
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d (room %d, voice %d): %s\n", __LINE__, room_rms, voice_rms, #c); abort(); } checks++; } while (0)
 static int room_rms, voice_rms, crowd_rms;
 static unsigned learnt;
@@ -168,6 +169,47 @@ int main(void)
     CHECK(voice_activity_since(&V) >= 200 && voice_activity_since(&V) <= since + 200);
     for (int i = 0; i < 60; i++) (void)block(false);
     CHECK(voice_activity_since(&V) == 500);
+    // Whose voice it is on an open line, by how loud their own first words were: somebody at a quarter of that is no voice of theirs however long they talk, and
+    // their own is one within a fifth of a second, and its end is known at once.
+    static const int ROOMS[] = {60, 250}, NEAR[] = {900, 2600, 7000};
+    for (int r = 0; r < 2; r++) for (int n = 0; n < 3; n++) {
+        room_rms = ROOMS[r]; voice_rms = NEAR[n]; learnt = 0;
+        start();
+        for (int i = 0; i < 150; i++) (void)block(false);
+        for (int i = 0; i < 100; i++) (void)block(true);
+        voice_activity_word(&V);
+        const unsigned near = V.theirs;
+        CHECK(near && near_them(&V, near));
+        stop();
+        start();                                 // the next recording: it knows nothing by itself
+        CHECK(!near_them(&V, near));
+        voice_rms = NEAR[n] / 4;
+        for (int i = 0; i < 1000; i++) {
+            (void)block(true);
+            CHECK(!near_them(&V, near));
+        }
+        voice_rms = NEAR[n];
+        int since = 0, after = 0;
+        while (!near_them(&V, near)) { (void)block(true); CHECK(++since < 30); }
+        for (int i = 0; i < 100; i++) (void)block(true);
+        while (near_them(&V, near)) { (void)block(false); CHECK(++after < 60); }
+        CHECK(after >= 45);
+    }
+    // Others go on behind their last word, and their words are made out one after the other. That teaches it nothing about how loud they are: no far voice becomes a near one by it.
+    room_rms = 100; voice_rms = 3000; learnt = 0;
+    start();
+    for (int i = 0; i < 300; i++) { (void)block(true); if (i % 40 == 39) voice_activity_word(&V); }
+    const unsigned they = V.theirs;
+    voice_rms = 900;
+    for (int i = 0; i < 1000; i++) {
+        (void)block(true);
+        if (i % 30 == 29) voice_activity_word(&V);
+        if (i > 200) CHECK(V.theirs * 4 >= they * 3 && voice_activity_near(&V, V.theirs) == 500);
+    }
+    // Somebody who gets a little lower is still they, and is known as that.
+    voice_rms = 2100;
+    for (int i = 0; i < 400; i++) { (void)block(true); if (i % 30 == 29) voice_activity_word(&V); }
+    CHECK(V.theirs < they * 9 / 10 && V.theirs * 2 > they && voice_activity_near(&V, V.theirs) < 500);
     printf("test_voice_activity: %d checks passed\n", checks);
     return 0;
 }

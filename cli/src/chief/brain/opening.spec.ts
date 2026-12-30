@@ -77,6 +77,17 @@ describe('Chief begins a talk', () => {
     expect(said).toHaveLength(1)
   })
 
+  it.each([['as they come back', true], ['as it opens', false]])('once they are off LIVE, which nothing tells of: %s, and the welcome is kept for then', async (_, isBack) => {
+    around.onLive = true
+    opens('a')
+    if (isBack) opening.back(0)
+    await pass(5 * MINUTE)
+    expect(said).toEqual([])
+    around.onLive = false
+    await pass(3_000)
+    expect(said).toEqual([{ ids: ['a'], ...(isBack && { back: { finished: 0 } }) }])
+  })
+
   it('again for what still waits, after an hour, then two, then four, and not when it is settled', async () => {
     opens('a')
     await pass(20_100)

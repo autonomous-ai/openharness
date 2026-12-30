@@ -61,7 +61,7 @@ describe.skipIf(!REAL_CLAUDE)('What was heard', () => {
     failure()
     const { pro } = world, topic = `shelf ${++n}`
     story.brings.push({ when: `The ${topic} is up`, open: { kind: 'other', topic: `Shelf ${n}`, question: `Paint the ${topic}?`, options: ['Yes, paint it', 'No, leave it'], spoken: `The ${topic} is up. Paint it?` } })
-    await world.says(ids.get('porter')!, `The ${topic} is up. Should I paint it?`)
+    await world.goesOn(ids.get('porter')!, `The ${topic} is up. Should I paint it?`)
     await until('it to wait', () => pro.rows.some((row) => row.topic === `Shelf ${n}`) || null, 30_000, 20)
     const before = given(), since = pro.heard.length
     pro.pick(pro.rows.find((row) => row.topic === `Shelf ${n}`)!.id)
@@ -79,6 +79,25 @@ describe.skipIf(!REAL_CLAUDE)('What was heard', () => {
     expect((await says('Yes.')).heard).toMatch(SAYS_SENT)
     await until('it to have that', () => given().length > before.length || null, 15_000, 50)
     expect(given().at(-1)).toBe('porter: Yes, paint it')
+  }, 90_000)
+
+  // Half of a limit is never read back and sent: a yes would be to nobody knows what.
+  it('a limit that they broke off is asked for: "Yes, but", and a yes to that sends nothing', async () => {
+    failure()
+    const { pro } = world, topic = `shelf ${++n}`
+    story.brings.push({ when: `The ${topic} is up`, open: { kind: 'other', topic: `Shelf ${n}`, question: `Paint the ${topic}?`, options: ['Yes, paint it', 'No, leave it'], spoken: `The ${topic} is up. Paint it?` } })
+    await world.goesOn(ids.get('porter')!, `The ${topic} is up. Should I paint it?`)
+    await until('it to wait', () => pro.rows.some((row) => row.topic === `Shelf ${n}`) || null, 30_000, 20)
+    const before = given(), since = pro.heard.length
+    pro.pick(pro.rows.find((row) => row.topic === `Shelf ${n}`)!.id)
+    await pro.says(since)
+    expect((await says('Yes, but')).heard).toMatch(/but what\?/i)
+    await says('Yes.')
+    expect(given(), 'sent on half of it').toEqual(before)
+    const { heard } = await says('Yes, but only the door.')
+    if (!SAYS_SENT.test(heard)) await says('Yes.')
+    await until('it to have that', () => given().length > before.length || null, 15_000, 50)
+    expect(given().at(-1)).toMatch(/^porter: Yes, .*only the door/)
   }, 90_000)
 
   it('has broken no word of the contract', () => { expect(world.pro.broken).toEqual([]) })

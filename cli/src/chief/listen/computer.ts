@@ -13,13 +13,12 @@ import { CLOUD_AGENTS, isCloudAgent } from '../../lib/cloudAgents.js'
 import { DIALOG_LINES } from '../../lib/dialogLines.js'
 import { errorKind } from '../../lib/log.js'
 import { engineName, header, type Message } from '../../messages/model.js'
-import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Log, PastAnswer } from '../types.js'
+import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Log } from '../types.js'
 import { accountsIn, type AccountThere } from './accounts.js'
 import { beginningOf, comesByItself, wordOf } from './again.js'
 import { spread, Turns, type Turn } from './dates.js'
 import { keptText, questionIn, saidIn, saidInTurn, SCHEDULED, type Asked, type Said, type Standing } from './history.js'
 import { isFileName, KEPT_DAYS, shared, type Kept, type KeptLine } from './kept.js'
-import { answersIn } from './past.js'
 import { afterSigns, CONTEXT, holds, newAfter, signs, type Mark } from './position.js'
 import type { Slots } from './slots.js'
 
@@ -1197,32 +1196,6 @@ export class Computer {
     }
     f.isDated = true
     this.deps.moved()
-  }
-
-  /** What the person answered its agents with in that time, the newest first (past.ts). Null while it is out of reach. */
-  async answered({ since, until }: { since: string; until: string }, isWanted: (said: string) => boolean): Promise<PastAnswer[] | null> {
-    const { line } = this
-    if (!line) return null
-    try {
-      const reply = await line.request('agents_list', { includeStopped: true }, this.deps.pace.answer), { roster } = this.deps
-      const listed = (Array.isArray(reply.agents) ? reply.agents as Frame[] : []).filter((frame) => isAgent(frame) && isFileName(frame.id) && frame.sessionId && frame.location !== 'cloud' && string(frame.updatedAt) >= since)
-      // Only of those it is known of whose they are. This is done once: what is left out now is not looked for later.
-      const unsure = await this.findGuests(line, listed)
-      const frames = listed.filter((frame) => !unsure.has(frame.id) && !this.isAnothers(frame) && !(this.isHere && (!roster.knows(frame.id) || roster.isProgram(frame.id))))
-      const replies = new Set((await this.messages({ tabId: 'replied', limit: 50 })).map((row) => oneLine(string(row.text))))
-      const time = { since: Date.parse(since), until: Date.parse(until), isWanted, isReply: (words: string) => replies.has(words) }
-      const found: PastAnswer[] = []
-      for (const { id, sessionId } of frames) {
-        const answers = await answersIn(new Turns({ request: this.ask }, string(sessionId)), time)
-        // Nothing is learnt from what a guest may have typed.
-        const notTheirs = await this.notTheirsAt(id, answers.map(({ at }) => Date.parse(at)))
-        for (const [i, one] of answers.entries()) if (!notTheirs[i]) found.push({ agent: id, machine: this.id, ...one })
-      }
-      return found.sort((a, b) => b.at.localeCompare(a.at))
-    } catch (error) {
-      if (isDead(error)) return null
-      throw error
-    }
   }
 
   /** Reads what [agentId] wrote since, when it is at work: asked for now, not at its turn's end. */

@@ -13,6 +13,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import type { ChiefTrainer } from './chiefTrainer.js'
 
 export interface ModelTool { name: string; input_schema?: Record<string, unknown> }
 export interface ModelRequest {
@@ -80,6 +81,8 @@ export class ChiefRelay {
   /** How DeepSeek fails, where it does: it refuses, never answers, answers and then says nothing, or breaks off before its first word; or does either of
    *  these two once it has said so much. */
   elsewhere?: { status: number } | 'hangs' | 'is silent' | 'breaks' | { says: string; then: 'is silent' | 'breaks' }
+  /** The server that teaches a model of the person's own, at `/own`: without it the relay has no such path. */
+  trainer?: ChiefTrainer
   /** So often it was asked, however it took that. */
   elsewhereAsked = 0
   /** A model, or a server between, that calls its tools also where the request says that it has none to choose (brain/door.ts). */
@@ -87,7 +90,7 @@ export class ChiefRelay {
   /** What the second reader takes words for that answer a question (brain/reads.ts): an option by its number from 1, or one of its words. Left
    *  out, or undefined: it says nothing, and what goes is what one reader says. */
   reads?: (heard: string) => string | undefined
-  /** Whom words are for, where Chief asks the model for that one word first (brain/toWhom.ts): how likely it is Chief, 0 to 1. Without it
+  /** Whom words are for, where Chief asks the model for that one word first (brain/toWhom.ts): how likely it is not the room, 0 to 1. Without it
    *  the server has no such question, as before. */
   whom?: (heard: string) => number | { status: number } | { hang: true }
   /** How long that word takes. */
@@ -95,21 +98,31 @@ export class ChiefRelay {
   /** Whether the notes of a project bear out what is to be said of it, where Chief asks the model for that one word (brain/passing.ts): how
    *  likely it is a yes, 0 to 1. Without it the server has no such question, as before. */
   bears?: (sentence: string) => number | { status: number }
-  /** Which option the agent itself proposes, by its letter, where Chief asks the model for that one word (brain/proposes.ts). Without it the
+  /** Which option the agent itself proposes, by its letter, where Chief asks the model for that one word (decide/proposes.ts). Without it the
    *  server has no such question, as before. */
   proposes?: (question: string) => string
   /** Which of the options the person would choose, by what they chose before, where Chief asks the model for its letter once for each order of
-   *  them (brain/recall.ts). Without it the server has no such question, as before. */
+   *  them (decide/recall.ts). Without it the server has no such question, as before. */
   recalls?: (options: string[]) => string
+  /** The one word it says to what Chief asks with [system], as reading an old answer does (decide/read.ts). Left out, or undefined: as below. */
+  says?: (system: string, told: string) => string | undefined
+  /** How likely it is a small thing, that can be made the other way tomorrow, where Chief asks the model for that one word before it takes one alone
+   *  (decide/final.ts). Without it the server has no such question, and Chief takes nothing. */
+  frees?: (question: string) => number | { status: number }
   /** Whether what an agent is about to be told can never be taken back, where Chief asks the model for that one word (brain/effect.ts). It asks that of every
    *  order whose words do not say it, and one that gets no answer is read back first: so every story has one, and undefined is that the server has none. */
   lasts: (told: string) => boolean | undefined = (told) => /(?<!\p{L})(?:delet|xoá|xóa)/iu.test(told)
+  /** How likely it is that they were through with what they had said until a pause (brain/through.ts), and how long that takes to tell. Unset: they were. */
+  throughs: (said: string, /** Seconds. */ silent: number) => number | { through: number; telling: number } | { status: number } = () => 1
+  throughMs = 0
   /** The words it was asked that of. */
   readonly judged: string[] = []
   /** Every request is refused, as with a key that is good no more. */
   isKeyRefused = false
   /** How long the model takes in a conversation: to its first word, and for each few letters from there on. */
   pace = { firstMs: 0, lettersMs: 0 }
+  /** Whose voice said what: each agent has its own on LIVE. */
+  readonly voiced: Array<{ voice: string; text: string }> = []
   /** When it had written the last of an answer, ms since the epoch. */
   wroteAt = 0
   /** The voice: how long it takes, whether it works, and how many letters it says in a second. */
@@ -148,15 +161,23 @@ export class ChiefRelay {
     for await (const chunk of req) chunks.push(chunk as Buffer)
     const body = Buffer.concat(chunks).toString('utf8')
     this.sent.push(`${req.method} ${req.url}\n${JSON.stringify(req.headers)}\n${body}`)
-    const keys = [req.headers['x-api-key'], req.headers['xi-api-key'], req.headers.authorization?.replace(/^Bearer /, '')].filter((key) => key)
+    const path = req.url!.split('?')[0]!, isOwn = path.startsWith('/own/')
+    // To the training server their own key goes too, made of this one: whose model it is.
+    const keys = [req.headers['x-api-key'], req.headers['xi-api-key'], ...(isOwn ? [] : [req.headers.authorization?.replace(/^Bearer /, '')])].filter((key) => key)
     for (const key of keys) this.keys.add(String(key))
-    const path = req.url!.split('?')[0]
     if (this.isKeyRefused || !keys.length) { res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })); return }
-    if (path.includes('/text-to-speech/')) return this.speak(body, res)
+    if (isOwn && this.trainer) return this.trainer.answer(req, res, path.slice('/own'.length), body)
+    if (path.includes('/text-to-speech/')) return this.speak(body, res, /\/text-to-speech\/([^/]+)/.exec(path)![1]!)
     if (path.endsWith('/count_tokens')) { res.end('{"input_tokens":100}'); return }
+    if (path.endsWith('/chat/completions') && this.says) {
+      const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, word = this.says(messages[0]!.content, messages.at(-1)!.content)
+      if (word !== undefined) return this.word([word, word === '0' ? 'a' : '0'], 0.95, res)
+    }
+    if (path.endsWith('/chat/completions') && body.includes('The person, since they began: ')) return this.through(body, res)
     if (path.endsWith('/chat/completions') && this.whom && body.includes('Heard now: ')) return this.judge(body, res)
     if (path.endsWith('/chat/completions') && this.reads && body.includes('The ways to answer it:')) return this.read(body, res)
     if (path.endsWith('/chat/completions') && this.bears && body.includes('The sentence: ')) return this.bear(body, res)
+    if (path.endsWith('/chat/completions') && this.frees && body.includes('Write one word: free or ask.')) return this.free(body, res)
     if (path.endsWith('/chat/completions') && this.proposes && body.includes('The end of what the agent wrote:')) return this.propose(body, res)
     if (path.endsWith('/chat/completions') && this.recalls && body.includes('What they chose before:')) return this.recall(body, res)
     if (path.endsWith('/chat/completions') && TOLD.test(body)) return this.weigh(body, res)
@@ -206,15 +227,31 @@ export class ChiefRelay {
   }
   private judge(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, heard = /Heard now: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? ''
+    // In a talk they are for Chief, on a line of LIVE for the agent that they pressed.
+    const either = [/\bagent or room\b/.test(messages[0]!.content) ? 'agent' : 'chief', 'room'] as const
     this.judged.push(heard)
     const is = this.whom!(heard)
     if (typeof is === 'object' && 'hang' in is) return
-    if (this.whomMs) return void setTimeout(() => this.word(['chief', 'room'], is, res), this.whomMs)
-    this.word(['chief', 'room'], is, res)
+    if (this.whomMs) return void setTimeout(() => this.word(either, is, res), this.whomMs)
+    this.word(either, is, res)
   }
   private bear(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
     this.word(['yes', 'no'], this.bears!(/The sentence: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? ''), res)
+  }
+  private free(body: string, res: ServerResponse): void {
+    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
+    this.word(['free', 'ask'], this.frees!(messages.at(-1)!.content), res)
+  }
+  /** Whether they are through with what they said until a pause (brain/through.ts). */
+  private through(body: string, res: ServerResponse): void {
+    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, said = /The person, since they began: "([^]*)"\s*(?:They have been silent for [^"]*)?$/.exec(messages.at(-1)!.content)?.[1] ?? ''
+    const silent = Number(/They have been silent for ([\d.]+) seconds/.exec(messages.at(-1)!.content)?.[1] ?? 0.5)
+    setTimeout(() => {
+      const is = this.throughs(said, silent)
+      if (typeof is === 'object' && 'telling' in is) this.words({ through: is.through, telling: is.telling, on: 1 - is.through - is.telling }, res)
+      else this.word(['through', 'on'], is, res)
+    }, this.throughMs)
   }
   private propose(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
@@ -234,7 +271,12 @@ export class ChiefRelay {
   /** One word of the model's, the first of [either] with the likelihood [is]. */
   private word(either: readonly [string, string], is: number | { status: number }, res: ServerResponse): void {
     if (typeof is === 'object') { res.writeHead(is.status, { 'content-type': 'application/json' }).end('{}'); return }
-    const top = ([[either[0], is], [either[1], 1 - is]] as const).map(([token, of]) => ({ token, logprob: Math.log(Math.max(Number(of), 1e-6)) })).sort((a, b) => b.logprob - a.logprob)
+    this.words({ [either[0]]: is, [either[1]]: 1 - is }, res)
+  }
+
+  /** One of these words, and how likely each was. */
+  private words(chances: Record<string, number>, res: ServerResponse): void {
+    const top = Object.entries(chances).map(([token, of]) => ({ token, logprob: Math.log(Math.max(of, 1e-6)) })).sort((a, b) => b.logprob - a.logprob)
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: top[0]!.token }, logprobs: { content: [{ ...top[0], top_logprobs: top }] } }] }))
   }
 
@@ -266,10 +308,11 @@ export class ChiefRelay {
     res.end()
   }
 
-  private async speak(body: string, res: ServerResponse): Promise<void> {
+  private async speak(body: string, res: ServerResponse, voice: string): Promise<void> {
     const text = String((JSON.parse(body) as { text?: unknown }).text ?? '')
     // A feeling in brackets is played, and not said.
     this.spoken.push(text)
+    this.voiced.push({ voice, text: text.replace(/\[[^\]]*\]\s*/g, '') })
     if (this.voice.delayMs) await new Promise((done) => setTimeout(done, this.voice.delayMs))
     if (this.voice.status !== 200) { res.writeHead(this.voice.status).end(); return }
     res.writeHead(200, { 'content-type': 'audio/pcm' }).end(soundOf(text.replace(/\[[^\]]*\]\s*/g, ''), this.voice.letters))

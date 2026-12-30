@@ -75,17 +75,20 @@ static unsigned code(const ht_pro_font_t *f, uint32_t cp)
     if (cp >= 0x2010 && cp <= 0x2015) cp = '-';
     return cp >= f->first && cp <= f->last ? cp : '?';
 }
+// How far glyph i takes the next one, in sixteenths of a point, and where a glyph lies that is that far on.
+static int step(const ht_pro_font_t *f, unsigned i) { return f->glyphs[i].advance * 16 + (f->fine ? f->fine[i] : 0); }
+static int whole(int sixteenths) { return (sixteenths + 8) >> 4; }
 /* Glyph advances position the next glyph; atlas ink may extend beyond them.
  * Keep that last overhang inside both fit decisions and damage bounds. */
 static int visible_width(const ht_pro_font_t *f, const char *text)
 {
     int advance = 0, extent = 0;
     while (*text && *text != '\n') {
-        const ht_pro_glyph_t *g = &f->glyphs[code(f, ht_utf8_next(&text)) - f->first];
-        extent = max_(extent, advance + g->width);
-        advance += g->advance;
+        const unsigned i = code(f, ht_utf8_next(&text)) - f->first;
+        extent = max_(extent, whole(advance) + f->glyphs[i].width);
+        advance += step(f, i);
     }
-    return max_(advance, extent);
+    return max_(whole(advance), extent);
 }
 int ht_pro_width(const ht_pro_font_t *f, const char *text)
 {
@@ -117,11 +120,11 @@ bool ht_pro_text(ht_scene_t *s, int x, int y, int width, const ht_pro_font_t *fo
     int used = 0, advance = 0, extent = 0;
     while (*p && *p != '\n') {
         const char *next = p;
-        const ht_pro_glyph_t *g = &font->glyphs[code(font, ht_utf8_next(&next)) - font->first];
-        int n = (int)(next - p), next_extent = max_(extent, advance + g->width);
-        if (max_(next_extent, advance + g->advance) > width || used + n >= HT_TEXT_BYTES) break;
+        const unsigned i = code(font, ht_utf8_next(&next)) - font->first;
+        int n = (int)(next - p), next_extent = max_(extent, whole(advance) + font->glyphs[i].width);
+        if (max_(next_extent, whole(advance + step(font, i))) > width || used + n >= HT_TEXT_BYTES) break;
         memcpy(r->text + used, p, (size_t)n); used += n;
-        advance += g->advance; extent = next_extent; p = next;
+        advance += step(font, i); extent = next_extent; p = next;
     }
     r->text[used] = 0;
     if ((*p && *p != '\n') || (!*p && !complete)) {
@@ -247,6 +250,10 @@ bool ht_pro_image(ht_scene_t *s, int x, int y, const ht_pro_bitmap_t *bitmap)
     r->bitmap = *bitmap;
     return true;
 }
+bool ht_pro_hides(const ht_run_t *r, ht_rect_t clip)
+{
+    return r->pro_kind == PRO_IMAGE && !r->bitmap.alpha && !r->radius && r->x <= clip.x && r->y <= clip.y && r->x + r->w >= clip.x + clip.w && r->y + r->pro_height >= clip.y + clip.h;
+}
 void ht_pro_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 {
     int x0 = max_(clip.x,r->x), x1 = min_(clip.x+clip.w,r->x+r->w);
@@ -284,9 +291,10 @@ void ht_pro_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
         }
     } else if (r->pro_kind == PRO_TEXT) {
         const ht_pro_font_t *f=r->pro_font;
-        const char *p=r->text; int gx=r->x;
-        while (*p && gx < x1) {
-            const ht_pro_glyph_t *g=&f->glyphs[code(f,ht_utf8_next(&p))-f->first];
+        const char *p=r->text; int at=0;
+        for (int gx=r->x; *p && gx < x1; gx=r->x+whole(at)) {
+            const unsigned i=code(f,ht_utf8_next(&p))-f->first;
+            const ht_pro_glyph_t *g=&f->glyphs[i];
             int left=max_(x0,gx), right=min_(x1,gx+g->width);
             if (right > left) for(int y=y0;y<y1;y++) {
                 int row=y-r->y;
@@ -294,7 +302,7 @@ void ht_pro_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
                 glyph_span(out+(y-clip.y)*clip.w+left-clip.x, f->alpha+g->offset,
                            (size_t)row*g->width+left-gx, right-left, r->fg);
             }
-            gx+=g->advance;
+            at+=step(f,i);
         }
     }
     else if (r->pro_kind >= POD_KIND_BASE) pod_draw_raster(r, clip, out);

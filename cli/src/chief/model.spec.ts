@@ -17,6 +17,7 @@ import { readsAs } from './brain/reads.js'
 import { toWhom } from './brain/toWhom.js'
 import { addressTag, keyHelper, modelAccess, NoKey, printModelKey, VoiceFailed, voiceAccess, type AccessToken } from './model.js'
 import type { OwnModels } from './shared/ownModel.js'
+import { VOICES } from './voices.js'
 
 interface Asked { path: string; headers: IncomingMessage['headers']; body: any }
 type Reply = (res: ServerResponse, asked: Asked) => unknown
@@ -90,7 +91,7 @@ describe('with a key file', () => {
     const access = (await modelAccess(log))!
     expect(access).toEqual({
       baseUrl: `${relay.url}/root/qwen`, model: 'qwen/qwen4-35b-a3b', keyHelper: keyHelper(), key: expect.any(Function), own: expect.any(Function),
-      minds: { talk: { baseUrl: `${relay.url}/root/deepseek/anthropic`, model: 'deepseek-flash', isOurs: true }, ideas: { baseUrl: `${relay.url}/root/deepseek/anthropic`, model: 'deepseek-v4-pro', isOurs: true } },
+      minds: { talk: { baseUrl: `${relay.url}/root/deepseek/anthropic`, model: 'deepseek-flash', isOurs: true }, word: { baseUrl: `${relay.url}/root/deepseek`, model: 'deepseek-flash' }, ideas: { baseUrl: `${relay.url}/root/deepseek/anthropic`, model: 'deepseek-v4-pro', isOurs: true } },
     })
     expect(await access.key()).toBe('Pump_abc')
     expect(await printed()).toEqual({ code: 0, out: 'Pump_abc\n', err: '' })
@@ -99,29 +100,29 @@ describe('with a key file', () => {
     expect(lines).toEqual([])
   })
 
-  it('says where the model of the person\'s own is, as the file has it just then, with a key of its own', async () => {
+  it('says where the model of the person\'s own is: at the relay, and nothing of whose it is, as others may have the same key', async () => {
     keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))
     const access = (await modelAccess(log))!
-    expect(access.own!()).toBeUndefined()
-    // Trained last night, and there from now on.
-    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own: { url: 'https://own.example/kim/', key: 'Kim_1' } }))
-    expect(access.own!()).toEqual({ url: 'https://own.example/kim', key: 'Kim_1' })
+    expect(access.own!()).toEqual({ url: `${relay.url}/own`, pass: 'Pump_abc' })
+    // Somewhere else for now: the relay's key stays with the relay.
+    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own: { url: 'https://own.example/kim/' } }))
+    expect(access.own!()).toEqual({ url: 'https://own.example/kim' })
     rmSync(KEY_FILE)
     expect(access.own!()).toBeUndefined()
     expect(lines).toEqual([])
   })
 
-  it.each([['in the clear', { url: 'http://own.example', key: 'Kim_1' }], ['with no key', { url: 'https://own.example' }], ['with one that is no header', { url: 'https://own.example', key: 'Kim 1' }], ['that is no address', 'https://own.example'], ['that is nothing', null]])('does without one %s, says so once, and has all the rest', async (_what, own) => {
-    const right = { url: 'https://own.example', key: 'Kim_1' }
+  it.each([['in the clear', { url: 'http://own.example' }], ['with no address', {}], ['that is no address', 'https://own.example'], ['that is nothing', null]])('does without one %s, says so once, and has all the rest', async (_what, own) => {
+    const right = { url: 'https://own.example' }
     keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own: right }))
     const access = (await modelAccess(log))!
-    expect(access.own!()).toEqual(right)
+    expect(access.own!()).toMatchObject(right)
     keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own }))
     expect([access.own!(), access.own!(), await access.key()]).toEqual([undefined, undefined, 'Pump_abc'])
-    expect(lines).toEqual(['[chief] no model of their own: "own" in ~/.config/harness/pro-relay.key must be {"key":"…","url":"https://…"}'])
+    expect(lines).toEqual(['[chief] no model of their own: "own" in ~/.config/harness/pro-relay.key must be {"url":"https://…"}'])
     // Put right, and wrong again: that is new.
     keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own: right }))
-    expect(access.own!()).toEqual(right)
+    expect(access.own!()).toMatchObject(right)
     keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own }))
     access.own!()
     expect(lines).toHaveLength(2)
@@ -249,7 +250,7 @@ describe('with the sign-in', () => {
       ['/api/chief/token', 'Bearer access-1'], ...Array.from({ length: 3 }, () => ['/api/chief/v1/chat/completions', 'Bearer hnc_1'])])
     // As the server asks it, which takes nothing but the words from here (backend/src/lib/chiefRelay.ts `ONE_WORD`).
     for (const { body } of backend.asked.slice(1)) {
-      expect(body).toEqual({ model: 'the-model', max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: 12, chat_template_kwargs: { enable_thinking: false },
+      expect(body).toEqual({ model: 'the-model', max_tokens: 1, temperature: 1, logprobs: true, top_logprobs: 12, chat_template_kwargs: { enable_thinking: false }, thinking: { type: 'disabled' },
         messages: [{ role: 'system', content: expect.any(String) }, { role: 'user', content: expect.any(String) }] })
     }
     expect(relay.asked).toEqual([])
@@ -382,6 +383,9 @@ describe('the voice', () => {
       path: '/elevenlabs/text-to-speech/bIHbv24MWmeRgasZH58o/stream?output_format=pcm_16000&enable_logging=false', headers: { 'xi-api-key': 'Pump_abc' },
       body: { text: '[happy] Đúng. Yes.', model_id: 'eleven_v4_turbo', voice_settings: { speed: 1.04 } },
     })
+    // An agent on LIVE has a voice of its own (voices.ts).
+    await all((await voice()).speak('Yes.', never, VOICES[0]!.id))
+    expect(relay.asked[1]!.path).toBe(`/elevenlabs/text-to-speech/${VOICES[0]!.id}/stream?output_format=pcm_16000&enable_logging=false`)
   })
 
   it('is the Harness server\'s with the sign-in it is handed, renewed when refused', async () => {

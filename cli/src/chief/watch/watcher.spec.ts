@@ -130,12 +130,12 @@ describe('how it stands', () => {
 
   it('says how far Chief looked back, only while it runs and is not done', async () => {
     const past = (is: object) => writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: 1, since: now(), machines: {}, ...is }))
-    past({ looked: 40, of: 200 })
+    past({ looked: 40 })
     // Chief was killed in the middle: it does not look back for ever.
     expect(stands(await watcher())).not.toHaveProperty('back')
     tellRunning(folder, { since: now(), doing: 'ready' })
-    expect(stands(await watcher()).back).toEqual({ looked: 40, of: 200 })
-    for (const is of [{ looked: 40, of: 200, isOver: true }, { looked: 200, of: 200 }, { looked: 4 }, { looked: '<b>4</b>', of: 200 }, { looked: 1.5, of: 200 }, { looked: -1, of: 200 }]) {
+    expect(stands(await watcher()).back).toEqual({ looked: 40 })
+    for (const is of [{ looked: 40, isOver: true }, {}, { looked: '<b>4</b>' }, { looked: 1.5 }, { looked: -1 }]) {
       past(is)
       expect(stands(await watcher())).not.toHaveProperty('back')
     }

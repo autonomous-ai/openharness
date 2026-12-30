@@ -4,21 +4,30 @@ import { join } from 'node:path'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile } from '../../lib/secureState.js'
 import { VERSION } from '../../version.js'
-import type { ChiefList, OpenBrain, Trace } from '../types.js'
+import { Book } from '../shared/book.js'
+import type { ChiefList, OpenBrain, OwnAccess, Trace } from '../types.js'
 import { isIdea, isOpen } from './check.js'
 import { openDecisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { IDEAS_THINKS, openIdeas, type IdeaMind } from './ideas.js'
+import { VOICES } from '../voices.js'
+import { openLine, type Line } from './line/line.js'
 import { isUrgent, rowsOf } from './list.js'
 import { asking } from './look.js'
 import { handles } from './names.js'
 import { openNotes } from './notes.js'
-import { openPast, type Past } from './past.js'
+import { pickedIn } from '../decide/advice.js'
+import { openAuto, type Auto } from '../decide/auto.js'
+import { isSmall } from '../decide/final.js'
+import { openOwnKey } from '../decide/key.js'
+import { openMode } from '../decide/mode.js'
+import { openPast, type Past } from '../decide/past.js'
+import { openTrainer, type Trainer } from '../decide/trainer.js'
 import { openReach } from './reach.js'
 import { prompt } from './prompts.js'
-import { pickBeside } from './recall.js'
-import { ownPick } from './own.js'
-import { proposes } from './proposes.js'
+import { pickBeside } from '../decide/recall.js'
+import { ownPick } from '../decide/own.js'
+import { proposes } from '../decide/proposes.js'
 import { holdLooks, LookFailed, reason, untilFree, whenAsked } from './reason.js'
 import { REPORT_TOKENS, SENTENCE_MS } from './report.js'
 import { ASKED_TOKENS, READS_MS } from './askedFor.js'
@@ -28,6 +37,9 @@ import { chained, decisionStep, untraced } from './steps.js'
 import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { readsAs } from './reads.js'
 import { bears } from './borne.js'
+import { unclaimed } from './claims.js'
+import { through } from './through.js'
+import { whose } from './line/whose.js'
 import { toWhom } from './toWhom.js'
 import { lastsBy } from './effect.js'
 import { openThink, THINKS, type Think } from './think.js'
@@ -57,23 +69,29 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let telling: NodeJS.Timeout | undefined
   book.wrote = () => { telling ??= setTimeout(() => { telling = undefined; devices.wrote(to) }, WROTE_MS) }
 
+  /** DECISIONS on the Pro is looked at again: from when there is one. */
+  let show = (): void => {}
+  let auto: Auto | undefined, line: Line | undefined
   const decisions = await openDecisions({
-    book, reader, model: model.model, log, thinks: false,
+    book, reader, model: model.model, log, thinks: false, weighs: (d) => auto?.weighs(d) ?? 0,
     changed(now, before, why) {
       const step = decisionStep(now, before, (id) => handles(reader.agents()).get(id) ?? 'an agent that is gone', why)
       const from = last(now.id)
       if (step) trace({ kind: 'decision', ...step, agent: now.agent, decision: now.id, ...(from && { from: [from] }) })
+      // What Chief would choose is there seconds after the question is, and then it is on its row.
+      if (now.pick !== before?.pick || now.by !== before.by || now.beside !== before.beside) { show(); auto?.look(now.id) }
     },
   })
   // What a guest may have typed is asked of Share only where a decision waits (listen/computer.ts `settleGuests`). An idea of
   // Chief's own waits on nobody's words.
   reader.waitsOn((agent) => decisions.all().some((d) => isOpen(d) && !isIdea(d) && (d.agent === agent || !!d.also?.some((side) => side.agent === agent))))
-  const notes = await openNotes({ book, log })
+  const notes = await openNotes({ book, log }), modes = openMode(book), ownKey = openOwnKey(book)
+  const theirs = (): OwnAccess | undefined => { const at = model.own?.(); return at && { ...at, key: ownKey() } }
   let talk: Talk | undefined
   /** What is sent and kept in a talk is part of it. */
   const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
-  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy(model) })
-  let think: { think: Think; session: Session; past: Past; ideas: IdeaMind } | undefined
+  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy({ ...model, ...model.minds?.word }) })
+  let think: { think: Think; session: Session; past: Past; trainer: Trainer; ideas: IdeaMind } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
   let wished: number | undefined
   const reach = openReach({
@@ -117,16 +135,17 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       if (!on) {
         const was = think
         think = undefined
-        await Promise.all([was?.think.close(), was?.session.close(), was?.past.close(), was?.ideas.close()])
+        await Promise.all([was?.think.close(), was?.session.close(), was?.past.close(), was?.trainer.close(), was?.ideas.close()])
         return
       }
       const own = openSession({ name: 'think', system: prompt('think'), tools: tools.access('think'), model: thinkDoor.model, folder, log, onFresh: () => think?.think.fresh(), thinks: THINKS, waits: untilFree, trace, took: (is) => { if (!isTheirs('think')) took(is) } })
+      const past = openPast({ book, reader, decisions, access: accessFor('think'), checks: model, log, trace, pace: write.pace, told: () => think?.trainer.look() })
       think = {
         session: own,
         think: openThink({
           folder, reader, decisions, notes, session: own, ask: asking(accessFor('think')), log, trace, from,
           recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], accessFor('think'), { signal }),
-          own: (d, signal) => { const theirs = model.own?.(); return theirs && ownPick(d, theirs, { signal }) },
+          own: (d, signal) => { const access = theirs(); return access && ownPick(d, access, { signal }) },
           proposes: (asked, signal) => proposes(asked, model, signal),
           tongues: () => talk?.tongues() ?? [],
           toldChief: openToldChief({ book, folder }),
@@ -135,7 +154,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
             book.wrote?.()
           },
         }),
-        past: openPast({ book, reader, decisions, access: accessFor('think'), checks: model, log, trace, pace: write.pace }),
+        past,
+        trainer: openTrainer({ book, decisions, past, own: theirs, log, trace }),
         // The third mind: a Claude Code of its own for each round, on a smarter model where there is one. It waits for nobody, and nobody for it.
         ideas: openIdeas({
           folder, reader, decisions, notes, ask: asking(accessFor('ideas')), log, trace, wished, tongues: () => talk?.tongues() ?? [], isPlugged: () => isPlugged,
@@ -148,7 +168,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const alone = setTimeout(() => thinks(true), ALONE_MS)
 
   talk = openTalk({
-    book, reader, decisions, notes, delivery, devices, session, log, trace, about: last,
+    book, reader, decisions, notes, delivery, devices, session, log, trace, modes, about: last,
     // No agent asked for an idea of Chief's own, so nothing that is said to one answers it: it is held against what was written by itself (ideas.ts).
     still: (id, ms) => { const d = decisions.get(id); return (d && isIdea(d) ? undefined : think?.think.stillWaits(id, ms)) ?? Promise.resolve(true) },
     ideas: {
@@ -163,25 +183,44 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     isTheirs: model.minds?.talk?.isTheirs === true,
     isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()),
     behind: () => think?.think.behind() ?? { agents: 0, starting: isMine !== false },
+    ordinary: asking(accessFor('think')).ordinary,
     report: (asked) => reason({ ...asked, ...REPORT_TOKENS, access: accessFor('talk'), timeoutMs: SENTENCE_MS, first: true }),
     standing: (asked) => reason({ ...asked, ...ASKED_TOKENS, access: accessFor('talk'), timeoutMs: READS_MS, first: true }),
     isOut: reach.isOut,
     checkOut: reach.check,
     whom: (asked, signal) => toWhom(asked, model, signal),
+    through: (asked, signal) => through(asked, { ...model, ...model.minds?.word }, signal),
+    aside: (asked, signal) => whose(asked, { ...model, ...model.minds?.word }, signal),
     reads: (asked, signal) => readsAs(asked, model, signal),
     bears: (asked, signal) => bears(asked, accessFor('talk'), signal),
+    claims: (asked, signal) => unclaimed(asked, { ...model, ...model.minds?.word }, signal),
     tryNow: () => { void reach.tryNow() },
     isMicHeld: () => isMicHeld(),
     watchMic: (told) => watchMic(told, { log }),
+    ended: () => auto?.look(),
+    onLive: () => line?.isBusy() === true,
+    heardThere: (agent, message) => line?.hasHeard(agent, message) === true,
+  })
+  // LIVE is no part of the talk: they are on the line with an agent themselves. It reads the files for itself, and what it writes is told of as Chief's own is.
+  const lines = new Book(folder)
+  lines.wrote = () => book.wrote?.()
+  line = openLine({
+    book: lines, reader, decisions, devices, access: door.model, voices: VOICES.map(({ id }) => id), log, trace,
+    tongue: () => talk!.tongues().at(-1) ?? 'en', isTalking: () => talk!.talking() !== undefined, watchMic: (told) => watchMic(told, { log }), wrote: () => talk!.shared(),
+    through: (asked, signal) => through(asked, { ...model, ...model.minds?.word }, signal), whose: (asked, signal) => whose(asked, { ...model, ...model.minds?.word }, signal),
   })
   talk.meets()
-  let shown: string | undefined
-  /** DECISIONS on the Pro, sent again when a row came, went or moved; and with why each stands there, for whoever watches. */
-  const show = (): void => {
-    const all = rowsOf(decisions.rows(), reader, Date.now(), talk?.mayBeHeard() ?? true), rows = all.map(({ why: _, ...row }) => ({ ...row, options: decisions.get(row.id)?.options.map(bareOption) })), now = JSON.stringify(rows)
+  let shown: string | undefined, picking: NodeJS.Timeout | undefined
+  /** Sent again when a row came, went or moved, or Chief's choice for one or the mode is another; and with why each stands there, for whoever watches. */
+  show = () => {
+    const mode = modes.get(), open = decisions.open(), all = rowsOf(decisions.rows(), reader, Date.now(), mode, talk.mayBeHeard(), talk.covered), rows = all.map(({ why: _, ...row }) => ({ ...row, options: decisions.get(row.id)?.options.map(bareOption) })), now = `${mode} ${JSON.stringify(rows)}`
+    // The look's pick is Chief's after a while, with nobody writing anything.
+    const soon = Math.min(...open.map((d) => pickedIn(d, Date.now())).filter((ms) => ms > 0))
+    clearTimeout(picking)
+    if (Number.isFinite(soon) && !isOver) picking = setTimeout(show, soon)
     if (now === shown) return
     shown = now
-    void devices.list(rows)
+    void devices.list(rows, mode)
     try {
       atomicWriteFile(join(folder, 'list.json'), JSON.stringify({ at: new Date().toISOString(), rows: all.map(({ id, topic, agent, why }) => ({ id, topic, agent, why })) } satisfies ChiefList), 'cache')
     } catch (error) { log(`the list was not written for who watches (${errorKind(error)})`) }
@@ -191,33 +230,46 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const giveWay = (is: boolean): void => {
     given?.()
     given = is ? holdLooks() : undefined
+    if (!is) auto?.look()
   }
-  const unfollow = decisions.follow(() => { show(); talk!.changed() })
-  const looking = setInterval(show, LIST_MS)
+  auto = openAuto({
+    reader, decisions, devices, modes, log, trace,
+    isHere: () => isMine === true && think !== undefined, isTalking: () => talk!.talking() !== undefined || given !== undefined || line!.isBusy(),
+    still: (id, ms) => think?.think.stillWaits(id, ms) ?? Promise.resolve(false),
+    small: async (d) => isSmall(d, (await reader.read(d.agent, { before: d.message + 1, limit: 1 })).find(({ n }) => n === d.message), model, new AbortController().signal),
+  })
+  const unfollow = decisions.follow(() => { show(); talk!.changed(); line!.look() }), unfollowMode = modes.follow(() => { show(); auto!.look() })
+  // What was put off waits on a timer, and none counts the time that this Mac slept.
+  const looking = setInterval(() => { show(); auto!.look(); talk!.changed() }, LIST_MS)
   show()
   if (isUnsaid) void reach.tryNow()
 
   return {
-    line(line) {
-      if ('thinks' in line) thinks(line.thinks, line.from)
-      else if ('shared' in line) for (const part of [decisions, notes, talk!, think?.think]) part?.shared()
-      else if ('taken' in line) decisions.taken(line.taken)
-      else if ('talks' in line) giveWay(line.talks)
-      else if ('plugged' in line) {
-        isPlugged = line.plugged
+    line(told) {
+      if ('thinks' in told) thinks(told.thinks, told.from)
+      else if ('shared' in told) { for (const part of [modes, decisions, notes, talk!, think?.think]) part?.shared(); line!.shared(); show() }
+      // As they tapped it at the Pro: nothing is said to it.
+      else if ('mode' in told) modes.set(told.mode)
+      else if ('taken' in told) decisions.taken(told.taken)
+      else if ('talks' in told) giveWay(told.talks)
+      else if ('plugged' in told) {
+        isPlugged = told.plugged
         // What they had asked for, or is due, waited for it.
         if (isPlugged) think?.ideas.look()
       }
-      else talk!.line(line)
+      else if (!line!.takes(told)) talk!.line(told)
     },
     async close() {
       unfollow()
+      unfollowMode()
       isOver = true
       thinks(false)
       giveWay(false)
       clearInterval(looking)
+      clearTimeout(picking)
       untold()
       reach.close()
+      await Promise.all([auto!.close(), line!.close()])
       decisions.stop()
       await Promise.all([talk!.close(), turning, session.close()])
       clearTimeout(telling)

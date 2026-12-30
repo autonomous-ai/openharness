@@ -14,14 +14,23 @@
 // A hit names what it opens: arg is the index at draw time, id the agent or tab (empty for the buttons). The list can reorder
 // before the tap lands, so the glue resolves the id, not the index.
 typedef struct { int16_t x, y, w, h; pod_action_t action; int16_t arg; char id[ID_MAX]; } pod_hit_t;
+// A key of Live over time. Its green and its light come and go; let go, it rises from `up` on.
+typedef struct { bool on, moves; uint32_t at; } pod_turn_t;
+typedef struct { char id[ID_MAX]; pod_turn_t green, light; bool held, rises; uint32_t in, up; } pod_live_key_t;
 typedef struct { ht_scene_t *scene; pod_hit_t hits[32]; uint8_t hit_count;
-                 int filters_max;    // horizontal travel of the team names, in pixels
+                 int apps_max;       // how far the line of the apps runs on past the glass, in pixels
                  int speech_level;   // 0..100 from the current speaker block
                  int mic_level;   // 0..100, how loud they speak over the room (pro_rec_loudness)
+                 // Live's keys: the one under the finger, "" none, and each that is on the glass, or half on it under a stroke. What moves there: a key
+                 // that changes and the light on one, the lamp of a green one, a figure at work.
+                 char finger[ID_MAX];
+                 bool strokes;   // the touch goes on as a stroke or a swipe: the key it began on was not pressed
+                 pod_live_key_t keys[12];
+                 bool moves, blinks, works;
                } pod_out_frame_t;
 
-// Layout, in px on the 720 x 720 glass. POD_TRANSPORT_Y: the notice pill sits above it.
-enum { POD_W = 720, POD_TRANSPORT_Y = 594 };
+// Layout, in px on the 720 x 720 glass. POD_NOTICE_Y: the top of the notice, between two rows of Live's keys, where it hides no name and no figure.
+enum { POD_W = 720, POD_NOTICE_Y = 463 };
 
 // ---- shared helpers (pod_shared.c) ------------------------------------------------------------------------
 bool pod_hit_add(pod_out_frame_t *, int x, int y, int w, int h, pod_action_t action, int arg);

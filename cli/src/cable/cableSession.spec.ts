@@ -2958,6 +2958,19 @@ describe('cable session', () => {
 
     it("a Max's voice goes to the agent it names", () => named({ board: 'max', swarms: 'members-v1' }))
 
+    // The tap on its tile that begins the note (LIVE, on a Pro with Chief): the window went on showing whatever stood there.
+    it('the agent they touch comes up in the window too, as the note to it begins', async () => {
+      const { host, say } = await board({ ...PRO, needs: 'v1' })
+      await say('a1')
+      expect(vi.mocked(host.focus).mock.calls).toEqual([['a1']])
+    })
+
+    it("a round dial's voice moves no window: it goes to the one in front", async () => {
+      const { host, say } = await board({})
+      await say('a1')
+      expect(host.focus).not.toHaveBeenCalled()
+    })
+
     it("a Pro's voice to an agent outside its ring goes to that agent", async () => {
       const { host, say } = await board({ ...PRO, needs: 'v1' })
       // An agent the registry knows, on no tile of the ring.
@@ -15373,6 +15386,83 @@ describe('the app filter', () => {
           expect(session.focusRecorded()).toBe('g3')
         } finally { await session.stop() }
       })
+    })
+  })
+
+  // The line at the top of LIVE filters what the Pro holds: it holds everybody, and no tap there asks the computer for anything.
+  describe('a Pro that holds every agent of every app (appFilter "all")', () => {
+    const LINE = [{ id: 'harness', name: 'Tim', count: 2, waiting: 0, working: 0 }, { id: 'codex', name: 'Codex', count: 1, waiting: 0, working: 0 }]
+    const TIMS = [{ id: 'a1', machineId: 'm1', name: 'One', engine: 'claude', status: 'idle' as const, lastActivityAt: null }]
+    const ROWS = [...TIMS, { id: 'c1', machineId: 'm1', name: 'Notes', engine: 'codex', status: 'working' as const, lastActivityAt: null, app: 'codex', caps: 'sv' }]
+    const greeted = async (hello: Record<string, unknown> = {}, all = ROWS) => {
+      const now = { who: 'a1,a2,c1' }, asked: unknown[] = [], paged: unknown[] = [], pickApp = vi.fn((): AppPick => 'switched')
+      const host = makeHost({
+        listAgentSnapshot: async (opts) => { asked.push(opts); return { agents: AGENTS, tab: 't1', total: 2, ...(opts?.everyApp && { apps: { shown: '', apps: LINE, who: now.who } }) } },
+        playerLibrary: async (opts) => { paged.push(opts); return opts?.everyApp || all !== ROWS ? all : TIMS },
+        pickApp,
+      })
+      const { session, port } = await connect(host)
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...PRO, appFilter: 'all', ...hello })
+      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+      return { session, port, now, asked, paged, pickApp, of: (t: string) => port.sent.filter((m) => m.t === t) }
+    }
+
+    it('is sent the line whole, and everybody through its library, each with the app and what may be asked of it there', async () => {
+      const { session, asked, paged, of } = await greeted()
+      try {
+        expect(of('apps')).toEqual([{ t: 'apps', shown: '', apps: LINE }])
+        expect((of('player.library').at(-1)!.rows as unknown[])).toEqual([
+          { id: 'a1', machineId: 'm1', name: 'One', engine: 'claude', status: 'idle', ageSeconds: -1 },
+          { id: 'c1', machineId: 'm1', name: 'Notes', engine: 'codex', status: 'working', ageSeconds: -1, app: 'codex', caps: 'sv' }])
+        for (const opts of [...asked, ...paged]) expect(opts).toEqual({ everyApp: true })
+        expect(of('welcome')[0]!.features).not.toContain('apps.switch')
+      } finally { await session.stop() }
+    })
+
+    it('is sent twelve of them a page, and one from before it six', async () => {
+      const many = Array.from({ length: 30 }, (_, i) => ({ ...TIMS[0]!, id: `a${i}` }))
+      for (const [appFilter, size] of [['all', 12], ['v1', 6]] as const) {
+        const { session, port, of } = await greeted({ appFilter }, many)
+        try {
+          for (const [request, offset] of [[1, 0], [2, 12], [3, 99]] as const) {
+            port.say({ t: 'player.library.get', offset, request })
+            await vi.waitFor(() => expect(of('player.library').at(-1)).toMatchObject({ request }))
+            const { rows, total, offset: at } = of('player.library').at(-1)! as unknown as { rows: Array<{ id: string }>; total: number; offset: number }
+            expect([total, at, rows.map(({ id }) => id)]).toEqual([30, Math.min(offset, 30 - size), many.slice(Math.min(offset, 30 - size)).slice(0, size).map(({ id }) => id)])
+          }
+        } finally { await session.stop() }
+      }
+    })
+
+    it('hears of the line again as somebody comes or goes, also where the counts stay, and of nothing where nobody does', async () => {
+      const { session, now, of } = await greeted()
+      try {
+        await session.syncAgents()
+        expect(of('apps')).toHaveLength(1)
+        now.who = 'a1,a2,c9'
+        await session.syncAgents()
+        expect(of('apps')).toEqual([{ t: 'apps', shown: '', apps: LINE }, { t: 'apps', shown: '', apps: LINE }])
+      } finally { await session.stop() }
+    })
+
+    it('turns no app on the computer, and none of its reads does: neither a tap that says so nor its lists', async () => {
+      const { session, port, pickApp } = await greeted()
+      try {
+        port.say({ t: 'app.pick', app: 'codex' })
+        await settle()
+        expect(pickApp).not.toHaveBeenCalled()
+        expect(session.wantsApps).toBe(false)
+      } finally { await session.stop() }
+    })
+
+    it('one from before it asks and is served as ever', async () => {
+      const { session, asked, paged, of } = await greeted({ appFilter: 'v1' })
+      try {
+        for (const opts of asked) expect(opts).toEqual({ apps: true, withHarness: true })
+        for (const opts of paged) expect(opts).toBeUndefined()
+        expect(of('apps')).toEqual([])
+        expect((of('player.library').at(-1)!.rows as object[]).some((row) => 'app' in row)).toBe(false)
+      } finally { await session.stop() }
     })
   })
 

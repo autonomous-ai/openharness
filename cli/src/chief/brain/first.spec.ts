@@ -611,10 +611,14 @@ it.each(['em làm được gì?', 'Chief là ai vậy?', 'em giúp được gì?
 const HOW = 'Ask me what needs you or how your agents are doing. To pause me, say "be quiet."'
 const OFF = 'Say "be quiet" and I\'ll stay quiet for ten minutes.'
 const HEARS = 'I listen while the light is bright, including twenty seconds after I speak.'
+const SEND = 'Just stop talking, and I answer.'
 const LIGHT = "I can't change my light. It's bright while one of us talks, and dim while I rest."
 it.each([
   ['Can you hear me?', 'I can hear you.'], ['are you still there?', 'Loud and clear.'], ['em nghe rõ không?', 'Nghe rõ.'],
   ['how does this work?', HOW], ['How do I use this?', HOW], ['What do I do with this?', HOW], ['how do I use you', HOW], ['how do I talk to you?', HOW], ['how does this thing work?', HOW],
+  // What a tap does was not clear to them (2026-12-30).
+  ['What does a tap do?', HOW], ['what happens when I tap the light?', HOW], ['how do I stop you?', OFF], ['How do I interrupt you?', OFF], ['làm sao cho em dừng?', 'Nói "im lặng" thì Chief sẽ im trong mười phút.'],
+  ['How do I send?', SEND], ['how do I send what I said?', SEND], ['Do I have to tap again?', SEND], ['do I need to tap the light to send it?', SEND], ['How do you know I am done?', SEND], ['when do you answer?', SEND], ['nói xong có cần chạm nữa không?', 'Cứ ngừng nói là Chief trả lời.'], ['làm sao gửi?', 'Cứ ngừng nói là Chief trả lời.'],
   ['How do I turn you off?', OFF], ['how can I mute you?', OFF], ['can I turn you off?', OFF], ['how do I make you stop talking?', OFF], ['how do I shut this thing up?', OFF], ['how do I turn this off?', OFF],
   ['Make your light blue, please.', LIGHT], ['can you change your color?', LIGHT], ['Turn your light off', LIGHT], ['could you make your light a bit brighter', LIGHT], ['đổi màu đèn của em đi', 'Đèn này Chief không đổi được. Sáng là đang nói chuyện, mờ là đang nghỉ.'],
   ['Are you always listening?', HEARS], ['do you listen to me all the time?', HEARS], ['are you recording me?', HEARS], ['do you hear everything?', HEARS], ['when do you listen?', HEARS],
@@ -624,10 +628,10 @@ it.each([
   await say(/[ăâđêôơưàảãáạèẻẽéẹìỉĩíịòỏõóọùủũúụỳỷỹýỵắặấầậềếệốồộớờợứừự]/u.test(words) ? 'Site sao rồi' : 'how is Site')
   expect(await say(words)).toBe(text)
 })
-it.each(['make the light blue', 'tell Site to make its light blue', 'make your answers shorter', 'how do I turn the shop off?', 'can you turn the lamp off?', 'how does the shop work?', 'are you listening to Docs?', 'is Site recording it?', 'how do I use the new menu?'])('and "%s" asks of something else', async (words) => {
+it.each(['make the light blue', 'tell Site to make its light blue', 'make your answers shorter', 'how do I turn the shop off?', 'can you turn the lamp off?', 'how does the shop work?', 'are you listening to Docs?', 'is Site recording it?', 'how do I use the new menu?', 'How do I send it?', 'how do I send the letter?', 'when does Site answer?', 'how do I stop Site?', 'làm sao gửi thư?'])('and "%s" asks of something else', async (words) => {
   talk.line({ touch: 'talk' })
   const text = await say(words)
-  for (const own of [HOW, OFF, HEARS, LIGHT]) expect(text).not.toBe(own)
+  for (const own of [HOW, OFF, SEND, HEARS, LIGHT]) expect(text).not.toBe(own)
 })
 it.each(['what can Site do?', 'who are you talking about?', 'what are you talking about?', 'how does the shop work?', 'what do you think?', 'can you help Docs?'])('and "%s" asks something else', async (words) => {
   talk.line({ touch: 'talk' })
@@ -776,7 +780,7 @@ describe('how fast it is, whose voice it has, and what is new on the Pro', () =>
     // What it has just said of its own has the word as well.
     expect(await say('Which voice is that?')).toBe(VOICE)
   })
-  it('is so: the voice that both ways ask for is Will', () => { expect(VOICE_ID).toContain('/bIHbv24MWmeRgasZH58o/') })
+  it('is so: the voice that both ways ask for is Will', () => { expect(VOICE_ID).toContain('"bIHbv24MWmeRgasZH58o"') })
   it.each([
     'How fast is the shop?', 'How fast does the page answer?', 'How long does the build take?', 'Why is Site so slow?', 'Why are you?', 'Why are you so sure?', 'Em mất bao lâu?', 'Why did it take so long?', 'How long will it take?', 'How fast can you get it done?', 'How fast can Site answer?', 'Which voice does the film have?', 'Which voice did Docs pick?', 'Can we use another voice?', 'tell Site to change its voice', 'Is the voice ready?',
     "What's new on the Pro page?", "What's new with our Pro?", 'What changed in our Pro?', "What's new in my shop?", 'What is my Pro?', 'Tell me about my Pro.', 'What did my Pro cost?', 'Site trả lời nhanh không?', 'Sao Site chậm vậy?', 'Giọng của phim là giọng ai?',

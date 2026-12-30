@@ -10,7 +10,7 @@ import { promisify } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { ChiefPro } from './harness/chiefPro.js'
-import { ChiefWorld, REAL_CLAUDE, type Desk } from './harness/chiefWorld.js'
+import { asTapped, ChiefWorld, REAL_CLAUDE, type Desk } from './harness/chiefWorld.js'
 import { sourcesCli, until } from './harness/daemon.js'
 
 const BETA = 'The beta is ready. Should I open it tonight?', GUIDE = 'The guide is written. Should I publish it now?'
@@ -63,16 +63,16 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     const { desk, pro } = world
     const [site, docs] = [await world.agent('site', desk), await world.agent('docs', second)]
     await world.plug()
-    await world.says(site, BETA, desk)
+    await world.goesOn(site, BETA, desk)
     await pro.light(1, 90_000)
     expect(await tapped(pro)).toBe('The beta is ready. Open it to the testers tonight?')
-    await heard(world, 'Yes')
+    await world.decides('Yes')
     await world.given(site, 'Yes', desk)
     await pro.light(0)
     await heard(world, `From now on ${RULE}.`)
     await until('the rule to be kept', () => holds(world, desk, RULE) || null, 20_000, 50)
     // One that waits as they leave.
-    await world.says(docs, GUIDE, second)
+    await world.goesOn(docs, GUIDE, second)
     await pro.light(1, 90_000)
     const had = stand(world, desk)
     expect(had).toHaveLength(2)
@@ -93,10 +93,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     expect(told).toContain('Open the beta to the testers tonight?')
     // They had asked for more than what that is: a bare yes has it put to them again.
     expect(await heard(world, 'Yes')).toBe('The guide is written. Publish it now?')
-    // What is public cannot be taken back: the whole of it is read back, and their next yes is to that.
-    expect(await heard(world, 'Yes')).toBe('Should I ask docs to publish the guide now?')
-    expect(times(world, docs, second, 'Yes')).toBe(0)
-    world.tell('Yes')
+    await world.decides('Yes')
     await world.given(docs, 'Yes', second)
     await pro.light(0)
 
@@ -115,10 +112,10 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     const [site, docs] = [await world.agent('site', desk), await world.agent('docs', second)]
     await Promise.all([world.plug(), world.plug({ desk: second, pro: other })])
     const rows = (one: ChiefPro) => one.rows.map(({ topic, agent }) => `${topic} · ${agent}`)
-    await world.says(site, BETA, desk)
+    await world.goesOn(site, BETA, desk)
     await pro.light(1, 90_000)
     await other.light(1, 1_000)
-    await world.says(docs, GUIDE, second)
+    await world.goesOn(docs, GUIDE, second)
     await pro.light(2, 90_000)
     await other.light(2, 1_000)
     expect(rows(other)).toEqual(rows(pro))
@@ -146,7 +143,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     // Back at the first they tap that one, and put it off.
     const since = pro.heard.length
     pro.pick(pro.rows[0]!.id)
-    expect((await pro.says(since)).text).toBe('Guide: Publish it now?')
+    expect((await pro.says(since)).text).toMatch(asTapped('The guide is written. Publish it now?'))
     await until('the other to let the talk go', () => other.talk ? null : other.talks.at(-1)!.over, 5_000, 5)
     await heard(world, 'Later')
     await Promise.all([pro.light(0, 2_000), other.light(0, 2_000)])
@@ -165,10 +162,10 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await other.light(0, 60_000)
     await world.plug()
     await pro.light(0, 60_000)
-    other.swipe('live')
+    other.swipe('decisions')
     const since = other.heard.length
-    await world.says(site, BETA, desk)
-    expect((await other.says(since, 90_000, 'Chief to begin a talk')).answer).toBe(false)
+    await world.goesOn(site, BETA, desk)
+    expect((await other.says(since, 130_000, 'Chief to begin a talk')).answer).toBe(false)
     expect([pro.waiting, other.waiting]).toEqual([1, 1])
     // They say nothing, so it is over by itself, and what it was about stays in both lists.
     await until('the talk to be over', () => other.talk ? null : other.talks.at(-1)!.over, 60_000, 100)
@@ -184,11 +181,12 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await other.light(0, 60_000)
     await world.plug()
     await pro.light(0, 60_000)
-    other.swipe('live')
+    // They sit there. On LIVE they would lead, and Chief begin nothing.
+    other.swipe('decisions')
     // Held in the middle of what Chief says there: that Pro's speaker keeps the clip on until it is cut.
     other.hold = true
-    await world.says(site, BETA, desk)
-    await until('Chief to speak at the other computer', () => other.isSpeaking || null, 90_000, 10)
+    await world.goesOn(site, BETA, desk)
+    await until('Chief to speak at the other computer', () => other.isSpeaking || null, 130_000, 10)
     await new Promise((done) => setTimeout(done, 300))
     expect(other.isSpeaking, 'still speaking as they hold').toBe(true)
     const overs = other.dial.messages.filter(({ t }) => t === 'chief.over').length, at = Date.now()
@@ -199,7 +197,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     expect(other.dial.messages.filter(({ t }) => t === 'chief.over').length, 'what it said was cut').toBe(overs + 1)
     other.hold = false
     const heard = [pro.heard.length, other.heard.length]
-    await world.says(site, GUIDE, desk)
+    await world.goesOn(site, GUIDE, desk)
     await new Promise((done) => setTimeout(done, 60_000))
     expect([pro.heard.length, other.heard.length]).toEqual(heard)
     expect(ms).toBeLessThan(2_000)
@@ -217,7 +215,8 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     expect(await heard(world, 'Tell Shop to use the new photo.')).toMatch(SAYS_SENT)
     await world.given(shop, 'use the new photo', desk)
     // They tap that talk shut, and go to the other computer.
-    pro.hangUp()
+    pro.tapsShut()
+    other.swipe('decisions')
     const told = () => [pro, other].map((one) => one.heard.filter(({ answer }) => !answer).map(({ text }) => text))
     /** So much later by the clock, which moves no timer: they unlock the computer they sit at, and Chief looks whether it may begin. */
     const later = async (ms: number) => {
@@ -230,6 +229,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     other.swipe('live')
     // Nothing is lost for one who looks: the agent's tile has its words on both.
     await until('its words to be on both', () => [pro, other].every((one) => one.dial.messages.some((m) => m.t === 'summary' && m.agentId === shop && String(m.text).trim())) || null, 30_000, 100)
+    other.swipe('light')
     await until('Chief there to have the news', () => world.why(40, second).includes('they tapped the last talk shut') || null, 60_000, 250)
     for (const minutes of [5, 4]) await later(minutes * 60_000)
     expect(told(), 'nine minutes after they tapped it shut').toEqual([[], []])
@@ -249,10 +249,10 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     const [site, docs] = [await world.agent('site', desk), await world.agent('docs', second)]
     await second.daemon.stop()
     await world.plug()
-    await world.says(site, BETA, desk)
+    await world.goesOn(site, BETA, desk)
     await pro.light(1, 90_000)
     await tapped(pro)
-    await heard(world, 'Yes')
+    await world.decides('Yes')
     await world.given(site, 'Yes', desk)
     await pro.light(0)
     await heard(world, `From now on ${RULE}.`)
@@ -265,7 +265,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await world.plug({ desk: second })
     await pro.light(0, 60_000)
     expect(await heard(world, 'What needs me?')).toMatch(/^Nothing/)
-    await world.says(docs, GUIDE, second)
+    await world.goesOn(docs, GUIDE, second)
     await pro.light(1, 90_000)
     expect(await tapped(pro)).toBe('The guide is written. Publish it now?')
     expect(world.relay.of('look').filter(({ text }) => text.includes(GUIDE)).some(({ text }) => text.includes(RULE)), 'a look here that knows their rule').toBe(true)

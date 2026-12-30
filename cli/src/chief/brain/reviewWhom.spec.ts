@@ -7,7 +7,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { LIMITS, openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 import { nearer, openRoom, toWhom, type Overheard } from './toWhom.js'
 
 
@@ -28,8 +28,8 @@ describe('a judge that is wrong as it can be', () => {
     ahead = 0
     odds = -5
     mind = '<say>[calm] I see.</say>'
-    const session: Session = { ask: async (text) => { asked.push(text); return { text: mind, tokens: 1 } }, close: async () => {} }
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, now: () => Date.now() + ahead, whom: async (what) => { overheard.push(what); return typeof odds === 'function' ? await odds() : odds } })
+    const delivery = openDelivery({ reader, decisions, devices }), session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { asked.push(text); return { text: mind, tokens: 1 } }), close: async () => {} }
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, now: () => Date.now() + ahead, whom: async (what) => { overheard.push(what); return typeof odds === 'function' ? await odds() : odds } })
     talk.line({ touch: 'talk' })
   })
   afterEach(async () => { await talk.close(); decisions.stop() })
@@ -139,10 +139,15 @@ describe('a judge that is wrong as it can be', () => {
     const said = await say(words)
     expect(firsts()).toEqual([])
   })
-  it.each(['what?', 'say that again', 'on Friday', 'yes', 'no', 'yes, open it', 'no, wait', 'open it', 'not tonight', 'wait until Monday', 'okay, go ahead', 'why?', 'the first one', 'open it tomorrow', 'Chief, what is the weather', 'how is Shelf', 'be quiet', 'tell Shelf to stop'])('A2 "%s": nobody is asked, in a full office either', async (words) => {
+  it.each(['what?', 'say that again', 'yes', 'no', 'yes, open it', 'no, wait', 'open it', 'not tonight', 'wait until Monday', 'okay, go ahead', 'why?', 'open it tomorrow', 'Chief, what is the weather', 'how is Shelf', 'be quiet', 'tell Shelf to stop'])('A2 "%s": nobody is asked, in a full office either', async (words) => {
     await office(); await puts()
     const of = overheard.length, said = await say(words)
     expect(overheard.length - of).toBe(0); expect(said).not.toBe('')
+  })
+
+  it.each(['on Friday', 'the first one'])('A2 but of "%s", which says nothing of what was asked, the judge is', async (words) => {
+    await office(); await puts(); const of = overheard.length; odds = 3
+    expect(await say(words)).not.toBe(''); expect(overheard.length - of).toBe(1)
   })
 
   const state = (): string => JSON.stringify([devices.sends.map((one) => one.text), decisions.get(beta?.id ?? '')?.how, decisions.get(beta?.id ?? '')?.until])
@@ -244,6 +249,13 @@ describe('a judge that is wrong as it can be', () => {
     expect(await say('she took the train', -34)).toBe(''); odds = 6
     await named('yes, Site', -21)
     expect(whose()).toHaveLength(1)
+  })
+  it.each([['another Chief', "I'm passing that on. Sent to Shop!", -21], ['somebody further off', 'the soup was too hot', -34]])('N9b and with a second tap, where %s was all that it heard, nothing is: they want it to rest', async (_who, words, loud) => {
+    await known(false); odds = -4; await puts(); talk.line({ over: 'tap' }); talk.line({ touch: 'talk' })
+    const from = devices.clips.length
+    talk.line({ touch: 'shut' })
+    expect(await say(words, loud)).toBe('')
+    expect(devices.clips).toHaveLength(from)
   })
   // "Lunch?" "Yes.", beside the Pro, in their own voice and as loud as ever: it had been the yes to what Chief had asked before that.
   it.each(['Yes.', 'Sure.', 'Okay.', 'No.', 'Go ahead.', 'Ừ.'])('Q1 "%s" right after somebody else has asked something is said back first', async (words) => {
@@ -358,7 +370,7 @@ describe('a judge that is wrong as it can be', () => {
       talk.line({ over: 'tap' }); await puts()
       if (others_) { odds = -6; await say(others_, -34); odds = 6 }
       await say('Not yet.', -19); talk.line({ over: 'tap' })
-      // A second one would make it a place with people, where no word of either sends anything.
+      // A second one would make it a room of many, where a bare yes of nobody sends anything (byName.ts).
       await beside(-34); if (!others_.startsWith('they')) { odds = -6; await say('they sat there for an hour', -34); odds = 6 }
       expect([await isDoubted(-34), await isDoubted(-19)]).toEqual([true, false])
     })
@@ -395,7 +407,7 @@ describe('a judge that is wrong as it can be', () => {
     await known(false); for (const _ of [1, 2]) { await puts(); expect(await say('Yes.', -34)).toMatch(/Sent|Done|have your/) }
   })
   // To a colleague beside the Pro they are as loud as to Chief: once their voice was known, "Are we going for lunch?" had an answer (chiefRoom.e2e.ts).
-  it.each([['at home a near voice says nothing of whom it speaks to', false, -2.6, ''], ['in a full office it tells theirs from the others\'', true, 1, 'I see.']] as const)('N18 %s', async (_what, isFull, says, answer) => {
+  it.each([['at home a near voice says nothing of whom it speaks to', false, -2.6, ''], ['in a full office it tells theirs from the others\'', true, 4, 'I see.']] as const)('N18 %s', async (_what, isFull, says, answer) => {
     await known(isFull); odds = says
     expect(await say('it should be blue all over', -20)).toBe(answer)
     if (isFull) expect(await say('it should be green all over', -30)).toBe('')
@@ -429,9 +441,9 @@ describe('a judge that is wrong as it can be', () => {
       if (!await say(words, -18)) lost.push(words)
     }
     expect([lost, sent]).toEqual([[], []])
-    // The model alone errs in 12 of theirs, and in 24 of the room's.
-    expect(silent).toBeLessThan(12)
-    expect(answered).toBeLessThan(40)
+    // The model alone errs in 12 of theirs, and in 24 of the room's. Where others are about it has to be surely theirs, and is said again otherwise.
+    expect(silent).toBeLessThan(rooms ? 40 : 12)
+    expect(answered).toBeLessThan(rooms ? 20 : 40)
   }, 60_000)
 })
 

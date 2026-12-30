@@ -97,7 +97,7 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
       expect((await it.pro.says(before)).text).toContain('Four came in this morning.')
     }
     expect(byItself(it), 'said into the talk').toEqual([])
-    it.pro.hangUp()
+    it.pro.tapsShut()
     await it.daemon.stop()
     await it.daemon.start()
     await it.reconnect()

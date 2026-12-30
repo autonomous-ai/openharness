@@ -51,8 +51,9 @@ static struct {
     char agent[ID_MAX], lang[CFG_VLANG_MAX], upload[24], cancel_id[24], reply[24];   // reply "": none
 } REC;
 bool pro_rec_init(void) { return true; }
-bool pro_rec_start(const char *agent, const char *lang, const char *upload, const char *reply)
+bool pro_rec_start(const char *agent, const char *lang, const char *upload, const char *reply, const char *to)
 {
+    CHECK(!to);   // the Max has no lines
     CHECK(depth == 0);
     if (REC.refuse || REC.active) return false;
     REC.starts++;
@@ -65,6 +66,7 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     snprintf(REC.reply, sizeof REC.reply, "%s", reply ? reply : "");
     return true;
 }
+bool pro_rec_next(const char *upload) { (void)upload; return false; }   // a line of the Pro's Live: Talk has none
 void pro_rec_stop(void) { CHECK(depth == 0); REC.stops++; REC.recording = false; }
 void pro_rec_abort(bool quiet)
 {
@@ -115,7 +117,7 @@ static max_talk_do_t page_tap(const pod_agent_t *a)
     const max_talk_do_t todo = max_talk_start(&T, a, pro_voice_open(), now);
     unlock();
     if (todo == MAX_TALK_DO_BEGIN) {
-        pro_voice_begin(a->id, NULL, NULL);
+        pro_voice_begin(a->id, NULL, NULL, NULL);
         if (AFTER_BEGIN) AFTER_BEGIN();
         lock();
         max_talk_begun(&T, pro_voice_open(), now);
@@ -293,7 +295,7 @@ static void refused(void)
 static void still_sending(void)
 {
     fresh();
-    pro_voice_begin("a2", NULL, NULL);
+    pro_voice_begin("a2", NULL, NULL, NULL);
     REC.mic_tried = true;
     pro_voice_end(true);
     CHECK(pro_voice_waiting() && REC.stops == 1);
@@ -451,7 +453,7 @@ static void close_then_late_result(void)
 static void orphan(void)
 {
     fresh();
-    pro_voice_begin("a1", NULL, NULL);
+    pro_voice_begin("a1", NULL, NULL, NULL);
     CHECK(pro_voice_open() && REC.starts == 1);
     now += 100;
     step();
@@ -560,7 +562,7 @@ static void end_gate(void)
 // it reads the voice, and a start opens the voice before it reads the hold, so one of the two always sees the other.
 static void feed_begin(const char *agent, const char *reply)
 {
-    pro_voice_begin(agent, reply[0] ? reply : NULL, NULL);
+    pro_voice_begin(agent, reply[0] ? reply : NULL, NULL, NULL);
     if (AFTER_BEGIN) AFTER_BEGIN();
     lock();
     const bool held = F.update.held;

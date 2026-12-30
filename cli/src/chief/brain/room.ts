@@ -11,7 +11,7 @@ import { saysThere, afterYes, asksBackground, asksBeside, asksDecided, asksOptio
 import { EXACT, mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
 import { OF_ITSELF_SAID } from './opening.js'
-import { order } from './plain.js'
+import { whomTold } from './other.js'
 import { ORDERS, sentences } from './speech.js'
 
 /** What the talk stands on, as far as it tells whom words are for. */
@@ -93,13 +93,13 @@ function personNamed(name: string, agents: ChiefAgent[]): boolean {
   return !NO_PERSON.has(name.toLowerCase()) && name !== 'Chief' && !isYesOrNo(name) && !mentioned(agents, `tell ${name}`).some(({ score }) => score >= SURE)
 }
 
-/** An order and a second address in one breath. The ear often writes no commas.
- *  Keep the order as spoken, including a name *inside* it ("ask Docs to call Mia"). */
+/** What they want told to an agent, and words to somebody else, in one breath: the first alone. The ear often writes no commas.
+ *  It stays as spoken, with a name *inside* it ("ask Docs to call Mia"). Whose words these are is told here, and not whom an order is for. */
 export function orderBeside(heard: string, agents: ChiefAgent[]): string | undefined {
-  const said = heard.normalize('NFC').trim()
+  const said = heard.normalize('NFC').trim(), isTold = (own: string): boolean => whomTold(own.replace(/^chief[ ,]+/iu, ''), agents).length > 0
   // A fresh address to Chief is a boundary even when the first name sounds like an agent's.
   const before = /^(?:[Hh]ey )?(\p{Lu}\p{Ll}+)[ ,]+.+?\s+(?:and |then |còn |rồi )?([Cc]hief[ ,]+.+)$/u.exec(said)
-  if (before && before[1] !== 'Chief' && !ORDERS.test(before[1]!) && order(before[2]!, agents)) return before[2]
+  if (before && before[1] !== 'Chief' && !ORDERS.test(before[1]!) && isTold(before[2]!)) return before[2]
   for (const match of said.matchAll(/(?:^|[,.!?;]\s*| )(?:(and|then|but|còn|rồi|và)\s+)?(\p{Lu}\p{Ll}+)(?=,|\s)/giu)) {
     const name = match[2]!
     if (!match.index || !/^\p{Lu}/u.test(name) || ORDERS.test(name) || !personNamed(name, agents)) continue
@@ -111,7 +111,7 @@ export function orderBeside(heard: string, agents: ChiefAgent[]): string | undef
     if (!called && !(match[1] || /[,.!?;]/u.test(match[0]))) continue
     if (!called && !ORDERS.test(rest) && !/^(?:come|pass|bring|get|grab|look|listen|đi|đưa|cầm|lấy|ra|về|mở|đóng)(?= |$)/u.test(rest)) continue
     const own = said.slice(0, match.index).trimEnd()
-    if (order(own, agents)) return own
+    if (isTold(own)) return own
   }
   return undefined
 }
@@ -130,7 +130,6 @@ export function forWhom(heard: string, { agents, waits, asked, before = '', isNe
   const against = signs.reduce((sum, { weight }) => sum + weight, 0)
 
   if (NAMES_CHIEF.test(said)) return chief('it names Chief')
-  if (order(heard, agents)) return chief('it is an order for an agent of theirs')
   // What they were just asked is answered: by a yes or a no, by a choice, in a few words, or with what it asked for.
   if (before.trim().endsWith('?')) {
     if (isYesOrNo(heard) || isHum(heard)) return chief('it answers what they were just asked')
@@ -165,7 +164,7 @@ const CHIEFS = new Map([...[...STANDBY.en, ...STANDBY.vi].map((one) => one.repla
 const MOST_WORDS = Math.max(24, ...[...CHIEFS.keys()].map((one) => one.split(' ').length))
 /** What it says as their word goes, which nobody else says: what came of it follows in the same breath. */
 const GOES = new Set([...GOT.en, ...GOT.vi].map((one) => plain(one.replace(/\[\w+\] ?/g, ''))))
-/** What it says of whoever took their word (speech.ts WENT_TO), to its full stop: with none to be heard, what follows may be theirs. */
+/** What it says of whoever took their word, or would (speech.ts WENT_TO), to its full stop: with none to be heard, what follows may be theirs. */
 const TOOK = [/^(?:Sent to|Done, it is with) (.+)[.!]$/iu, /^Gửi cho (.+) rồi nhé[.!]$/iu, /^It is with (.+) now[.!]$/iu, /^(.+) (?:nhận được rồi|có rồi nhé)[.!]$/iu]
 /** "Sent to me", "sent to the printer": with nothing of Chief's before it, that is a person's. */
 const NO_NAME = /^(?:the|a|an|my|your|our|his|their|me|you|us|him|her|them|it|this|that|these|those|everyone|cái|con|anh|em|chị|tôi|mình|nó|họ|mọi người)(?: |$)/iu
@@ -203,12 +202,38 @@ export function withoutChiefs(heard: string, hasOne = false): string | undefined
 /** All of it is another Chief's. */
 export const isChiefs = (heard: string, hasOne = false): boolean => withoutChiefs(heard, hasOne) === ''
 
+/** What a lamp, a speaker or a phone says that took a voice here for its own person's and has no answer. No person says these to Chief or to an agent. */
+const MACHINE = new RegExp(`^(?:(?:oh|hello|hi|hey|sorry|xin lỗi) )*(?:${[
+  'i (?:couldn t|could not) answer that(?: could you ask me again)?$', 'here s what i found(?: on the (?:web|internet))?$', 'how can i help(?: you)?(?: today)?$', 'i m not sure how to help(?: you)? with that$',
+].join('|')})`, 'u')
+/** And these only as an apology: "I can't reach the internet on this laptop" is a person's. */
+const SORRY_MACHINE = new RegExp(`^(?:sorry|xin lỗi) (?:${[
+  'i (?:can t|couldn t) (?:reach|connect to) the (?:internet|network|server)(?: right)?(?: now)?$', 'i m having trouble (?:thinking|connecting|answering|understanding)(?: (?:right|just))?(?: now)?$',
+  'i m (?:(?:going to be|running|thinking|a (?:bit|little)) )+slow(?:er|ly)?(?: (?:right|just))?(?: now)?$', '(?:giờ )?mình (?:không kết nối được internet|đang (?:nghĩ )?hơi chậm|vừa gặp trục trặc)',
+].join('|')})`, 'u')
+/** So it goes on, and so may a person who was not heard: only behind one of those it is the machine. */
+const MACHINE_GOES_ON = /^(?:(?:please )?(?:(?:could|can) you )?(?:ask me|try)(?: that)? again|give me a (?:moment|minute|second)$|i ll be back soon$|(?:mình )?sẽ quay lại sớm|đợi mình một chút|bạn hỏi lại mình|lát nữa hỏi lại mình)/u
+const SORRY = /^(?:(?:oh|i m) )?(?:sorry|xin lỗi)$/u, HELLO = /^(?:hello|hi|hey)(?: there)?$/u
+/** [heard] without that, before it or after it: '' where that is all there is. */
+export function withoutMachines(heard: string): string {
+  const all = sentences(heard), said = all.map(plain), its = said.map((one, i) => {
+    const whole = i && SORRY.test(said[i - 1]!) ? `sorry ${one}` : one
+    return MACHINE.test(whole) || SORRY_MACHINE.test(whole)
+  })
+  if (!its.includes(true)) return heard
+  // "Sorry." or "Hello!" in front of it, and what stands behind it, to a word that was cut off.
+  said.forEach((one, i) => {
+    if (its[i - 1] && (MACHINE_GOES_ON.test(one) || (i === all.length - 1 && !/[.!?…]$/u.test(all[i]!) && one.split(' ').length <= 2))) its[i] = true
+  })
+  return all.filter((_, i) => !its[i] && !(its[i + 1] && (SORRY.test(said[i]!) || HELLO.test(said[i]!)))).join(' ')
+}
+
 /** So many words, in another language than they talk to Chief in, and none about anything of theirs, are a call beside the Pro. One word of a
  *  call is in what one of a hundred agents wrote last: that is no sign. */
 const CALL = 16
 export function isCall(heard: string, { agents, waits, asked, isNear }: Stood): boolean {
   const said = plain(heard)
-  return said.split(' ').length >= CALL && !isNear && !NAMES_CHIEF.test(said) && !order(heard, agents) && !mentioned(agents, heard).some(({ score }) => score >= NAMED) && !waits.some(({ topic }) => shares(heard, topic))
+  return said.split(' ').length >= CALL && !isNear && !NAMES_CHIEF.test(said) && !mentioned(agents, heard).some(({ score }) => score >= NAMED) && !waits.some(({ topic }) => shares(heard, topic))
     && !(asked && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`))
 }
 

@@ -38,7 +38,7 @@ import { MAX_PACKS, type PetStore } from './pets/store.js'
 import type { PetDialState } from './pets/sync.js'
 import { SerialLink, findDialPort, serialPortName } from './serial.js'
 import { PortAccessError } from './portAccess.js'
-import { PLAYER_PAGE_SIZE, playerPage, type PlayerSession } from './playerLibrary.js'
+import { EVERY_APP_PAGE_SIZE, PLAYER_PAGE_SIZE, playerPage, type PlayerSession } from './playerLibrary.js'
 import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry.js'
 import { CHIEF, isLetter, type ChiefDesk, type ChiefPro } from './chiefPro.js'
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
@@ -284,6 +284,7 @@ const VOICE_LOST_SAY_MS = 1_000
 /** A Pro sends its sound the whole time it records Chief's words, and holds a second of it at most before it gives the recording up: this
  *  long with none, and the recording is over there. Its voice.end was lost on the cable, where the Pro's frames are not acknowledged. */
 const CHIEF_SILENT_MS = 2_000
+const LOOK_LATE_MS = 200
 /** How long an update waits for a draft to be sent or discarded, from its last recording: time to read it. */
 const DRAFT_WAIT_MS = 10 * 60_000
 /** The longest a recording's answer takes: its transcript (VOICE_RETRY_BY_MS), the window's choice of an agent
@@ -621,8 +622,9 @@ export interface CableHost {
   /** Pane rows and workspace identity from the same desktop announcement; with no window, `view: 'machine'` when the
    *  rows are this computer's agents instead. Asked with `apps` (a dial that says `appFilter`), the machine view is the
    *  shown app's ring and `apps` the list the dial picks from, the same for a Harness Pro as for a round dial (#4862).
-   *  `withHarness` puts a Harness row first among the tab's apps, counting the window's agents (#5087). */
-  listAgentSnapshot?(opts?: { apps?: boolean; withHarness?: boolean }): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }>
+   *  `withHarness` puts a Harness row first among the tab's apps, counting the window's agents (#5087). `everyApp`: the
+   *  rows as for a dial without an app filter, and `apps` what a Pro filters by itself, Tim and all others. */
+  listAgentSnapshot?(opts?: { apps?: boolean; withHarness?: boolean; everyApp?: boolean }): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }>
   /** The dial picked an app, or a tapped notice turns it to its agent's app (`notice`). `ignored` on a window's tab;
    *  `tabs` when Harness was picked on an app's ring, and the dials hold the window's tab again. */
   pickApp?(app: string, cause?: 'pick' | 'notice'): AppPick
@@ -642,7 +644,7 @@ export interface CableHost {
   /** `activityText` plus the timer and the assistant's latest paragraph. Preferred when present. */
   activitySnapshot?(agentId: string): Promise<ActivitySnapshot | null>
   /** Every session the library can page through, in the order to show them. Absent: no library. */
-  playerLibrary?(): Promise<PlayerSession[]>
+  playerLibrary?(opts?: { everyApp?: boolean }): Promise<PlayerSession[]>
   /** Async for an agent outside Harness, whose source answers only once the words are delivered or refused. [tell] is the
    *  dial told later what came of words held for a busy agent. */
   sendTurn(agentId: string, text: string, what?: SendKind, tell?: DeviceTell): void | SendOutcome | Promise<void | SendOutcome>
@@ -1029,7 +1031,7 @@ type VoiceTurn = { agentId?: string; cmd?: string; lang: string; /** The dial na
   search?: { command?: SelectionCommand; pin: Promise<SelectionResult> };
   form?: { command?: FormCommand; pin: Promise<FormResult> };
   /** To Chief: its words go to Chief's process alone, never to an agent, the router, a window or a count. */
-  chief?: true; /** And the talk it was begun in. */ talk?: object | null;
+  chief?: true; /** Or said on LIVE to this agent, whose line it is: through Chief's process as well. */ line?: string; /** And the talk it was begun in. */ talk?: object | null;
   /** The pause that they are in: who told of it, the Pro, or this computer as no word came for a while, and from where on nobody should speak in it. */
   pause?: { by: 'pause' | 'over'; fromMs: number }
   /** How far the transcriber had listened as it made out the last word of it so far. */
@@ -1041,7 +1043,7 @@ const CHIEF_RATE = 16_000
 
 /** A note to Chief from its end until Chief has its words. [before]: the one said before it, whose words go first. [known]: what
  *  Chief has of it already (chiefPro.ts `ended`). [isLate]: the microphone opened before its words were known. */
-interface ChiefNote { uploadId: string; /** The talk it was recorded in. */ talk: object | null; over: Promise<void>; before?: ChiefNote; known?: string; isDropped?: true; isLate?: true }
+interface ChiefNote { uploadId: string; /** The talk it was recorded in. */ talk: object | null; /** The agent on whose line it was. */ to?: string; over: Promise<void>; before?: ChiefNote; known?: string; isDropped?: true; isLate?: true }
 
 const otherVoice = (turn: VoiceTurn) => !!(turn.draft || turn.question || turn.form || turn.search || turn.chief)
 
@@ -1126,6 +1128,9 @@ export class CableSession {
   /** `appFilter: 'v1'` (the round dial, spec 2026-11-14-dial-app-filter): with no window, or a window and the app in
    *  front, it holds one app's ring, is sent `apps` and picks with `app.pick`. Any other device gets the single ring. */
   private appFilter = false
+  /** `appFilter: 'all'` (the Harness Pro, live-talk.md): it holds every agent of every app, by its library, and filters
+   *  them itself. Nothing it does turns the app the other dials show. */
+  private everyApp = false
   /** `questionTier: 'v1'` (the round dial): it files a `question` sent with `tier: 'list'` as a silent row. A question it
    *  was told and no longer holds goes back on it that way, since a ring at every change of the window's list was a beep
    *  for nothing new (2026-11-18); a round dial that does not say it would beep, so it is sent nothing (giveQuestion). */
@@ -1257,7 +1262,7 @@ export class CableSession {
   }
 
   private resetCapabilities(): void {
-    this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
+    this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = this.everyApp = false
     this.questionTier = this.questionLong = this.appCards = this.needs = this.picks = this.ages = this.rows20 = this.clockOn = this.wakeOn = this.glassOn = false
     this.asksOn = false
     this.endChief()
@@ -1424,18 +1429,18 @@ export class CableSession {
     else if (by === 'pause' || !turn.pause) turn.pause = { by, fromMs: turn.bytes / 2 / turn.rate * 1_000 - HUSH_MS }
   }
 
-  /** What is asked of a transcriber for a recording to [to]. */
-  private recordingTo(to: string | undefined, lang: string, rate: number): { rate: number; lang: string; terms: string[]; transcribe: SegmentTranscriber; short: boolean } {
+  /** What is asked of a transcriber for a recording to [to]. [isTalk]: in a talk with Chief, or on an agent's line, where one word may be all. */
+  private recordingTo(to: string | undefined, lang: string, rate: number, isTalk = to === CHIEF): { rate: number; lang: string; terms: string[]; transcribe: SegmentTranscriber; short: boolean } {
     const terms = this.host.voiceTerms?.(to) ?? []
-    return { rate, lang, terms, short: to === CHIEF,
+    return { rate, lang, terms, short: isTalk,
       transcribe: (pcm, signal, options) => this.host.transcribe(pcm, rate, lang, signal, terms.length > 0 ? { ...options, terms } : options) }
   }
 
   /** One that listens while they speak, where the backend has it. */
-  private streamTo(to: string | undefined, lang: string, rate: number): VoiceStream | undefined {
+  private streamTo(to: string | undefined, lang: string, rate: number, isTalk = to === CHIEF): VoiceStream | undefined {
     const dial = this.host.voiceStreamDial?.(lang, rate)
-    return dial && new VoiceStream({ ...this.recordingTo(to, lang, rate), dial, timer: realTimer, againByMs: VOICE_RETRY_BY_MS,
-      ...(to === CHIEF && { more: () => this.chief?.listened() }), log: (line) => this.log(line) })
+    return dial && new VoiceStream({ ...this.recordingTo(to, lang, rate, isTalk), dial, timer: realTimer, againByMs: VOICE_RETRY_BY_MS,
+      ...(isTalk && { more: () => this.chief?.listened() }), log: (line) => this.log(line) })
   }
 
   /** The next recording to Chief has its stream open before its microphone is. */
@@ -1571,6 +1576,8 @@ export class CableSession {
    *  which `voice.end` clears at once, so an abort, a new recording or the port closing still stops what is in flight. */
   private voiceSegments?: VoiceRecording
   private voiceUploadId = ''
+  /** The last recording to Chief, or on a line of LIVE, that is over. */
+  private chiefEnded?: string
   /** The last frame a voice was answered with, and when, by performance.now(): a resync sends it once more (resync).
    *  Cleared by the next voice.begin, so it never answers a newer voice. */
   private voiceAnswer?: { frame: Message; at: number }
@@ -2161,6 +2168,7 @@ export class CableSession {
         this.statsTurn = str('stats') === 'turn-v1'
         this.playerCapable = str('player') === 'library-v1'
         this.appFilter = str('appFilter') === 'v1'
+        this.everyApp = str('appFilter') === 'all'
         this.questionTier = str('questionTier') === 'v1'
         this.questionLong = str('questionLong') === 'v1'
         this.appCards = str('appCards') === 'v1'
@@ -2844,8 +2852,15 @@ export class CableSession {
         await this.ask(msg)
         return
       case 'voice.begin': {
-        this.chief?.here()
         const toChief = this.chief !== undefined && str('agentId') === CHIEF
+        // On LIVE it is for the agent whose tile they pressed, whatever they press meanwhile (devices/harness-pro/docs/live-talk.md).
+        const line = toChief ? str('to') : undefined
+        this.chief?.here(line)
+        // There the next recording begins as the last one ends: where that end was lost on the wire, this tells it. What they had said was gone else.
+        if (line !== undefined && this.voice?.line === line && str('uploadId') !== this.voiceUploadId) {
+          this.chief!.recorded(undefined)
+          this.finishVoice().catch((error: unknown) => this.fault(error))
+        }
         // In a talk Chief listens on by itself, right behind a note to an agent whose words are still being made out: each such
         // note was lost. One that is over goes on; one that is not is ended by it, as by any press.
         if (toChief && !this.voice && this.voiceRefusal?.generation !== this.voiceGeneration) this.voiceSegments = undefined
@@ -2860,6 +2875,7 @@ export class CableSession {
           this.voiceCarryId = str('carryId')
         }
         this.voiceUploadId = str('uploadId') ?? ''
+        this.chiefEnded = undefined
         // Presence, even malformed, selects this purpose. It can never fall back
         // to task routing or an agent's terminal.
         const formVoice = 'formId' in msg || 'formRevision' in msg
@@ -2932,13 +2948,18 @@ export class CableSession {
         }
         // A round dial mirrors the window and can still name the previous pane while a focus frame is in flight, or
         // after the devices process restarted: its ordinary dictation belongs to the window's selection at capture
-        // start. A Pro or Max names the agent on its own screen (a Talk pick, an agent's room), which the window need not
-        // focus, so its words go to that agent (#4962). Quoted text, carried text, questions, cards and edits already
-        // have their own pinned targets. On an app's ring the host names no selection: the words go to the agent on the
-        // dial's face, as with no window.
+        // start. A Pro or Max names the agent on its own screen (a tile of LIVE, an agent's room), which the window need not
+        // focus, so its words go to that agent (#4962), and the window goes to it as at a turn of the round dial. Quoted
+        // text, carried text, questions, cards and edits already have their own pinned targets. On an app's ring the host
+        // names no selection: the words go to the agent on the dial's face, as with no window.
         const plain = str('agentId') && !reply && !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('selectionId' in msg)
         const focused = plain && !this.swarmMembers ? this.host.appFocus?.(this.asItself) : undefined
         const agentId = toChief ? undefined : reply?.pin.agentId ?? focused?.agentId ?? str('agentId')
+        if (plain && this.swarmMembers && agentId) {
+          this.desiredFocus = agentId
+          this.appFocusUnsent = false
+          this.host.focus(agentId)
+        }
         // Words for an agent's terminal that the dial cannot type into (an agent outside Harness, or a Claude Code
         // session whose plugin or mod is not there yet): no audio is kept and nothing goes to the transcriber. A form,
         // a search, a draft or a question is not its terminal.
@@ -2970,7 +2991,7 @@ export class CableSession {
           question,
           draft,
           search,
-          ...(toChief && { chief: true as const }),
+          ...(toChief && { chief: true as const, ...(line !== undefined && { line }) }),
           ...(!formVoice && !carryVoice && !questionVoice && !draftVoice && !searchVoice && str('selectionId') ? {
             selectionId: str('selectionId'),
             selection: (str('agentId') && this.host.selectPassage
@@ -2993,12 +3014,12 @@ export class CableSession {
           // either way it is sent the final text alone (#5804, #5916).
           const streams = !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice &&
             !('selectionId' in msg) && !('cmd' in msg)
-          const to = toChief ? CHIEF : agentId
-          this.voiceSegments = (toChief ? this.ahead.take(`${lang} ${rate}`) : undefined) ??
-            (streams ? this.streamTo(to, lang, rate) : undefined) ?? new VoiceSegments({ ...this.recordingTo(to, lang, rate), timer: realTimer })
+          const to = toChief ? line ?? CHIEF : agentId
+          this.voiceSegments = (toChief && line === undefined ? this.ahead.take(`${lang} ${rate}`) : undefined) ??
+            (streams ? this.streamTo(to, lang, rate, toChief) : undefined) ?? new VoiceSegments({ ...this.recordingTo(to, lang, rate, toChief), timer: realTimer })
         }
         if (toChief) {
-          this.chief!.begun()
+          this.chief!.begun(line)
           this.voice.talk = this.chief!.current
           this.watchChiefSound(this.voice)
         }
@@ -3010,7 +3031,8 @@ export class CableSession {
         this.abortRecording()
         return
       case 'voice.end':
-        if (str('uploadId') && str('uploadId') !== this.voiceUploadId) return
+        // One to Chief is over once: here already, where its sound had stopped and this came late.
+        if (str('uploadId') && (str('uploadId') !== this.voiceUploadId || str('uploadId') === this.chiefEnded)) return
         if (this.voice?.chief) this.chief!.recorded(typeof msg.heard === 'boolean' ? msg.heard : undefined)
         await this.finishVoice(msg.review === true)
         return
@@ -3167,7 +3189,14 @@ export class CableSession {
         return words.isFinal && isCutShort(words.text, this.voiceSegments!) ? { ...words, isFinal: false } : words
       },
       speaks: (wordMs) => this.voiceSegments?.speaks?.(wordMs) ?? false,
+      isNear: (fromMs, toMs) => this.voiceSegments?.isNear?.(fromMs, toMs) ?? true,
       loud: () => this.voiceSegments && loudnessOf(this.voiceSegments.level().loud),
+      lines: msg.lines === 'v3',
+      focus: (agentId) => {
+        this.desiredFocus = agentId
+        this.appFocusUnsent = false
+        this.host.focus(agentId)
+      },
       asleep: this.glassOn && this.host.glassState?.() === 'sleep',
       updates: this.host.firmwareFor !== undefined,
       listens: () => this.openAhead(),
@@ -3795,16 +3824,20 @@ export class CableSession {
   /** Chief's recording [turn] ends here as its voice.end would, once no sound came for CHIEF_SILENT_MS: one timer a recording, not one a
    *  frame of sound. */
   private watchChiefSound(turn: VoiceTurn): void {
+    // A computer that stood still for as long has their sound in the port, unread: only time in which it ran counts, so a look that comes late looks once more (2026-12-30: "How").
+    let due = 0, since = 0
+    const look = (ms: number): void => { due = performance.now() + ms; setTimeout(check, ms).unref() }
     const check = (): void => {
       if (this.voice !== turn) return
-      const quiet = performance.now() - Math.max(this.voiceOpenedAt, this.voiceHeardAt)
-      if (quiet < CHIEF_SILENT_MS) return void setTimeout(check, CHIEF_SILENT_MS - quiet).unref()
+      if (performance.now() - due > LOOK_LATE_MS) since = performance.now()
+      const quiet = performance.now() - Math.max(this.voiceOpenedAt, this.voiceHeardAt, since)
+      if (quiet < CHIEF_SILENT_MS) return look(CHIEF_SILENT_MS - quiet)
       this.log('cable: Chief\'s recording ended here · no sound for 2 s, its voice.end lost')
       this.chief?.recorded(undefined)
       // A throw out of a timer would end the whole devices process.
       this.finishVoice().catch((error: unknown) => this.fault(error))
     }
-    setTimeout(check, CHIEF_SILENT_MS).unref()
+    look(CHIEF_SILENT_MS)
   }
 
   /** A recording whose voice.end never came ends here, its one end said: a newer recording, an abort, a cancelled
@@ -3831,7 +3864,8 @@ export class CableSession {
     if (turn?.chief) {
       // Its own from here on.
       this.voiceSegments = undefined
-      note = this.chiefNote = { uploadId: this.voiceUploadId, talk: turn.talk ?? null, over: new Promise((resolve) => { isOver = resolve }), before }
+      this.chiefEnded = this.voiceUploadId
+      note = this.chiefNote = { uploadId: this.voiceUploadId, talk: turn.talk ?? null, ...(turn.line !== undefined && { to: turn.line }), over: new Promise((resolve) => { isOver = resolve }), before }
     }
     const isAgents = turn !== null && !note
     if (isAgents) this.agentNotes++
@@ -3889,6 +3923,7 @@ export class CableSession {
       if (isNewest()) this.voiceAnswer = { frame, at: performance.now() }
       return this.send(frame)
     }
+    const theirs = note && chief?.theirs(true)
     /** A note to Chief is over on the Pro with no word of it on the glass, and what it says goes to Chief, in the order it was
      *  said: '' when nothing was made out of it, whatever the reason. [unsure]: the words of it that are doubted. */
     const toChief = async (words: string, unsure?: string[], tooMany = false): Promise<boolean> => {
@@ -3896,7 +3931,7 @@ export class CableSession {
       clearTimeout(opens)
       await note?.before?.over
       const sent = note?.isLate || await isOver()
-      if (current()) chief?.heard(words, ms, note?.known, unsure, note?.isLate, segments && loudnessOf(segments.level().loud), note?.talk, tooMany)
+      if (current()) chief?.heard(theirs?.(words) ?? words, ms, note?.known, unsure, note?.isLate, segments && loudnessOf(segments.level().loud), note?.talk, note?.to, tooMany)
       return sent
     }
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
@@ -3914,7 +3949,8 @@ export class CableSession {
     this.voice = null
     /** [words] are not all of it, by how long they spoke. */
     const isShort = (words: string | undefined) => !!words && !!segments && isCutShort(words, segments)
-    const isMadeUp = (words: string | undefined) => !!words && !!segments && isTooMany(words, segments.mayHaveSpoken())
+    /** Nor can so little sound have said so much: the recognizer made it up. What is said to an agent on LIVE goes to it as it was made out. */
+    const isMadeUp = (words: string | undefined) => !!words && !!segments && note?.to === undefined && isTooMany(words, segments.mayHaveSpoken())
     /** They spoke on in the pause for which it was ended. */
     const isCutOff = () => turn?.pause !== undefined && (segments?.spokenFrom(turn.pause.fromMs, turn.wordMs) ?? 0) > CUT_OFF_MS
     // Words that are known already are told now, but behind those of a note before it, and not where they are not all.
@@ -3980,12 +4016,13 @@ export class CableSession {
         `tail=${Math.round(performance.now() - arrived)}ms`)
     })
     // The one before it may be looked for still: unless it was opened after too, its words are answered next.
-    if (note && (!note.before || note.before.isLate) && isWordless && (isVoice || segments.level().heard)) opens = setTimeout(openEarly, NO_WORD_MS)
+    // Not on an agent's line, where only a press opens it.
+    if (note && note.to === undefined && (!note.before || note.before.isLate) && isWordless && (isVoice || segments.level().heard)) opens = setTimeout(openEarly, NO_WORD_MS)
     // One line per turn, numbers only: whether an empty transcript was silence on the dial or words the
     // transcriber missed, and for which agent (OPENHARNES-18); and whether it went to transcription at all, as a short
     // recording with no speech in it does not (voiceSegments.ts). No audio and no text. The level is read once the
     // words are in: a stream that failed after the end reads today's path's (voiceStream.ts).
-    const logTurn = (level: RecordingLevel, transcript: string) => this.log(`cable: voice turn agent=${turn.chief ? CHIEF : turn.agentId ?? 'none'} ` +
+    const logTurn = (level: RecordingLevel, transcript: string) => this.log(`cable: voice turn agent=${turn.line ?? (turn.chief ? CHIEF : turn.agentId ?? 'none')} ` +
       `cmd=${turn.cmd || 'none'} lang=${turn.lang} sr=${turn.rate} peak=${level.peak} rms=${level.rms} ` +
       `clip=${level.clip} heard=${level.heard ? 1 : 0} speech=${level.speech ? 1 : 0} ` +
       `voice=${level.voice} floor=${level.floor} ${turn.chief ? `loud=${level.loud} spoken=${level.spoken} after=${segments.spokenAfter?.() ?? 0} ended=${turn.pause?.by ?? 'else'} cut=${isCutOff() ? 1 : 0} ` : ''}gain=${level.gain} ` +
@@ -4247,6 +4284,7 @@ export class CableSession {
     }
     decide({ outcome: 'sent', agentId, since, spoken, ...(turn.reply && { card: true }), ...heardOf(turn) })
     if (!turn.reply) this.spoke(agentId)
+    if (turn.agentId && !turn.reply && !turn.cmd && !carried && !selection) this.chief?.noted(agentId, transcript)
     if (carried) {
       this.passageCarry.clear(carried.id)
       this.voiceCarryId = undefined
@@ -4378,17 +4416,17 @@ export class CableSession {
   async syncPlayerLibrary(force = false): Promise<void> {
     return this.listQueued('player.library', force, async (forced) => {
       if (!this.playerCapable || !this.host.playerLibrary) return
-      const offset = this.playerOffset, request = this.playerRequest
-      const sessions = (await this.host.playerLibrary()).map((row) => {
+      const offset = this.playerOffset, request = this.playerRequest, size = this.everyApp ? EVERY_APP_PAGE_SIZE : PLAYER_PAGE_SIZE
+      const sessions = (await this.host.playerLibrary(this.everyApp ? { everyApp: true } : undefined)).map((row) => {
         const live = this.liveTurns.get(row.id)
         return live ? { ...row, status: live } : row
       })
       // The device has asked for another page while this one was being read; its reply is the one that counts.
       if (request !== this.playerRequest || this.listsWait()) return
-      const page = playerPage(sessions, offset)
+      const page = playerPage(sessions, offset, undefined, size)
       const machines = new Set(sessions.map((row) => row.machineId)).size
       // The age advances on the device, so an unchanged page is refreshed at most every 10 s.
-      const key = JSON.stringify([page.offset, page.total, machines, sessions.slice(page.offset, page.offset + PLAYER_PAGE_SIZE)])
+      const key = JSON.stringify([page.offset, page.total, machines, sessions.slice(page.offset, page.offset + size)])
       if (!forced && key === this.playerLibraryKey && Date.now() - this.playerLibraryAt < 10_000) return
       if (await this.send({ t: 'player.library', request, ...page, machines })) {
         this.playerOffset = page.offset
@@ -4403,7 +4441,7 @@ export class CableSession {
    *  tab's apps (#5087): the Max's Apps page draws that row as its first card, the Harness card on the window's tab
    *  (`pod_apps_cards`); the Pro's Pets build their Harness card from the tabs and skip the row. */
   private async agentSnapshot() {
-    const opts = this.appCards ? { ...this.asItself, withHarness: true } : this.asItself
+    const opts = this.everyApp ? { everyApp: true } : this.appCards ? { ...this.asItself, withHarness: true } : this.asItself
     return this.host.listAgentSnapshot ? await this.host.listAgentSnapshot(opts) : {
       agents: await this.host.listAgents(), tab: this.host.activeSwarm(this.asItself), total: this.host.agentTotal(),
     }
@@ -4451,7 +4489,7 @@ export class CableSession {
     // that says appCards is sent `working` and pushed on its change: any other dial's frames and their cadence stay byte
     // for byte as they were (PM 2026-11-20).
     const cards = this.appCards
-    const appsKey = apps ? `${apps.shown}|${apps.apps.map((a) => `${a.id}:${a.count}:${a.waiting}${cards ? `:${a.working}` : ''}`).join('|')}` : ''
+    const appsKey = apps ? `${apps.shown}|${apps.who ?? ''}|${apps.apps.map((a) => `${a.id}:${a.count}:${a.waiting}${cards ? `:${a.working}` : ''}`).join('|')}` : ''
     const sendRing = ring && (force || key !== this.lastAgentsKey)
     const sendApps = apps !== undefined && (force || appsKey !== this.lastAppsKey)
     if (!sendRing && !sendApps) return

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
-import { openDelivery } from './deliver.js'
+import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
@@ -15,9 +15,9 @@ import type { Overheard } from './toWhom.js'
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR
 describe('people beside the Pro', () => {
   let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent, clock: number, voices: number, at: string, said: string
-  let odds: number | undefined, overheard: Overheard[]
+  let odds: number | undefined, overheard: Overheard[], delivery: Delivery, acts: (() => Promise<unknown>) | undefined
   beforeEach(async () => {
-    clock = Date.now(); voices = 0; odds = 4; overheard = []; said = '[calm] I see.'
+    clock = Date.now(); voices = 0; odds = 4; overheard = []; said = '[calm] I see.'; acts = undefined
     at = folder()
     reader = new FakeReader(now); devices = new FakeDevices(); site = reader.add('Site')
     decisions = await openDecisions({ book: new Book(at, now), reader, model: 'm', log: () => {}, now })
@@ -29,8 +29,9 @@ describe('people beside the Pro', () => {
   const now = (): number => clock
   const opens = async (): Promise<void> => {
     const book = new Book(at, now)
-    const session: Session = { ask: async () => ({ text: said && `<say>${said}</say>`, tokens: 1 }), close: async () => {} }
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, now, whom: async (what) => { overheard.push(what); return odds } })
+    const session: Session = { ask: async () => { await acts?.(); return { text: said && `<say>${said}</say>`, tokens: 1 } }, close: async () => {} }
+    delivery = openDelivery({ reader, decisions, devices })
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, now, whom: async (what) => { overheard.push(what); return odds } })
   }
   /** Chief ends, and starts so much later. */
   const again = async (ms: number): Promise<void> => { await talk.close(); clock += ms; await opens(); talk.line({ touch: 'talk' }); await say('how is Site'); overheard = [] }
@@ -73,12 +74,15 @@ describe('people beside the Pro', () => {
     it('and what was asked before it is asked again: their order is not lost', async () => {
       for (const place of ['garden', 'bakery']) reader.add('web', { id: `web-${place}`, folder: `/work/${place}` })
       await others(...CHAT)
+      said = '[curious] Which one, the garden or the bakery?'
       const which = await say('tell web to stop')
       expect(which).toMatch(/^Which one, /)
       odds = undefined
       expect(await say('Can you hear me?', -21)).toBe(`I can hear you. ${which}`)
       odds = 4
-      expect(await say('the bakery')).toBe('Sent to web in bakery!')
+      acts = () => delivery.tell(talk.turn(), { agents: ['web-bakery'], message: 'Stop.', words: 'tell web to stop' })
+      await say('the bakery')
+      expect(devices.sends.map(({ agentId, text }) => [agentId, text.split('\n')[0]])).toEqual([['web-bakery', 'Stop.']])
     })
     it.each(['Can you hear me?', 'Nghe không?', 'Can you hear the music?'])('"%s" that the judge gives to the room is not', async (words) => {
       await others(...CHAT); odds = -5
@@ -111,9 +115,9 @@ describe('people beside the Pro', () => {
     await others(...CHAT); odds = -5
     expect(await say(words, -26)).toBe('')
   })
-  it.each(['how was the soup', 'write it down'])('"%s", and no verdict in the middle of a talk while others are about: an answer, and nothing goes', async (words) => {
+  it.each(['how was the soup', 'write it down'])('"%s", and no verdict in the middle of a talk while others are about: silence, and nothing goes', async (words) => {
     await others(...CHAT); odds = undefined
-    expect(await say(words, -26)).not.toBe('')
+    expect(await say(words, -26)).toBe('')
     expect(devices.sends).toEqual([])
   })
   it.each([['forget it', 'Yes.'], ["That's done already.", 'Yes.'], ['forget it', 'Right.'], ['xong rồi', 'Ừ.']])('"%s", and a "%s" to what is asked then closes it, and is no yes to the idea', async (words, yes) => {
@@ -134,13 +138,15 @@ describe('people beside the Pro', () => {
   it.each(['It is done.', 'never mind', 'forget it', 'xong rồi'])('"%s", and no verdict: it may be a colleague\'s, and closes no idea of Chief\'s', async (words) => {
     await others(...CHAT); const row = await puts('poster'); Object.assign(row, { kind: 'idea', order: 'Print the poster.' })
     await others('are you coming'); odds = undefined
-    expect(await say(words, -21)).not.toBe('')
+    await say(words, -21)
     expect([devices.sends, decisions.open().map(({ id }) => id)]).toEqual([[], [row.id]])
   })
   // With the agent's name it goes (byName.ts).
   it('nor does a yes with no name go without a verdict', async () => {
     await others(...CHAT); await puts('poster'); await others('are you coming'); odds = undefined
-    for (const words of ['Yes.', 'Yes, tomorrow at ten.']) await say(words, -21)
+    expect(await say('Yes.', -21)).toBe('To confirm, say “yes, Site.”')
+    talk.line({ said: { id: devices.clips.at(-1)!.id!, ok: true } })
+    await say('Yes, tomorrow at ten.', -21)
     expect(devices.sends).toEqual([])
     await say('Yes, Site.', -21)
     expect(devices.sends).toHaveLength(1)
@@ -159,6 +165,18 @@ describe('people beside the Pro', () => {
     odds = -5; await say(words, -21)
     expect(devices.sends).toEqual([])
   })
+  // "Docs, or site?" "Docs." was asked a second time in a loud office: "Shall I tell docs: wait until Friday?" (chiefLoud.e2e.ts, 2026-12-30).
+  it.each([['', true], [', but not once somebody else has spoken in between', false]])('their answer to whom an order of theirs is for sends it: that was asked already%s', async (_, goes) => {
+    const docs = reader.add('Docs')
+    await others(...CHAT)
+    said = '[curious] Docs, or Site?'
+    expect(await say('Tell the one with the logo to wait until Friday.')).toBe('Docs, or Site?')
+    if (!goes) await others('who does the numbers')
+    said = ''
+    acts = async () => await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Wait until Friday.', words: 'Docs.' })
+    await say('Docs.')
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual(goes ? [docs.id] : [])
+  })
   it('nor is a yes with no name that comes after somebody else has spoken in between', async () => {
     await others(...CHAT); await puts('poster'); await say('Yes.'); await others('did you find it')
     await say('Yes.')
@@ -173,7 +191,7 @@ describe('people beside the Pro', () => {
     await others(...CHAT); talk.line({ touch: 'talk' }); odds = -6
     expect(await say('the small one, please')).not.toBe('')
   })
-  it.each([['Yes.', "I'm not sure which part you mean. What should I pass on?"], ['Yeah, go ahead.', "I'm not sure which part you mean. What should I pass on?"], ['Ừ, làm đi.', 'Chưa rõ là đồng ý phần nào. Cần nhắn lại thế nào?'], ['Okay.', '']])('"%s" to “Say it once more?” hears once what is needed instead, but for who is about to say it, and nothing goes', async (words, answer) => {
+  it.each([['Yes.', "A yes won't do here. What exactly shall I pass on?"], ['Yeah, go ahead.', "A yes won't do here. What exactly shall I pass on?"], ['Ừ, làm đi.', 'Chỉ ừ thì chưa đủ. Cần chuyển nguyên câu nào?'], ['Okay.', '']])('"%s" to “Say it once more?” hears once what is needed instead, but for who is about to say it, and nothing goes', async (words, answer) => {
     await others(...CHAT); await puts('poster'); said = "[calm] I've sent it to Site."; expect(await say('put the long ladder behind the blue shed')).toMatch(/say the whole message again\?$/)
     expect(await say(words)).toBe(answer)
     expect(await say(words)).toBe('')
@@ -185,6 +203,23 @@ describe('people beside the Pro', () => {
     await again(3 * DAY)
     await say('what is next')
     expect(overheard).toHaveLength(1)
+  })
+  it('nor does a Chief forget it that stopped in the middle of the talk: a bare yes sends nothing', async () => {
+    await others(...CHAT); await puts('label')
+    await again(14 * 3_600_000)
+    await puts('poster'); odds = -4; await say('Yes.')
+    expect(devices.sends).toEqual([])
+    expect(readFileSync(join(at, 'talk.jsonl'), 'utf8')).not.toMatch(/desk|Thursday/)
+  })
+  // A long weekend away: four days were too few, and the first colleague's "Yes." of the fifth sent (2026-12-31).
+  it('on the fifth day a bare yes still sends nothing, and goes with the name', async () => {
+    await others(...CHAT); later(1_000); await again(5 * DAY)
+    await puts('poster')
+    await say('Yes.')
+    expect([devices.sends, talk.mayBeHeard()]).toEqual([[], true])
+    talk.line({ said: { id: devices.clips.at(-1)!.id!, ok: true } })
+    await say('Yes, Site.')
+    expect(devices.sends).toHaveLength(1)
   })
   it.each([['after eight days', 8, true], ['where nobody else was heard', 3, false]])('but it is none %s', async (_when, days, were) => {
     if (were) await others(...CHAT)

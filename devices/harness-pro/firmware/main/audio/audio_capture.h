@@ -29,6 +29,8 @@ void audio_beep_init(void);
 
 // The notification beep: three short ~2 kHz tones. Never blocks, safe from any task; silent while a recording is open.
 void audio_beep(void);
+// One soft tone in its place, for a tile of Live that turns green.
+void audio_chime(void);
 
 // Chief's words, mono at 16 kHz, in a buffer the caller keeps until audio_speaking() clears. They may still be coming as they
 // play: `count` samples are there, and are they all? Each call of audio_speak_more says how many there are now. Run dry, the
@@ -38,8 +40,12 @@ void audio_beep(void);
 bool audio_speak(const int16_t *samples, uint32_t count, bool whole);
 void audio_speak_more(uint32_t count, bool whole);
 // How loud the next clips play, 0 to 100 (60 until told, and over 60 is taken as 60: audio_capture.c says why): the computer
-// sets it, and the chime keeps its own.
+// sets it, and the chime keeps its own. On a weak port neither is louder than it bears (speech_power.h).
 void audio_speech_volume(unsigned percent);
+// Not in the first seconds after a start, until the supply stands still. A chime is not heard before that; a clip waits.
+bool audio_speech_ready(void);
+// The supply at rest in mV, the volume that is safe by it (60: all there is; 0: none), and whether a clip took the power before this start. False: not known yet.
+bool audio_supply(unsigned *mv, unsigned *volume, bool *took_power);
 bool audio_speaking(void);
 // After audio_speaking() clears, true only if the last accepted clip finished. Chimes leave it alone.
 bool audio_played(void);
@@ -47,6 +53,10 @@ bool audio_played(void);
 bool audio_speech_waits(void);
 unsigned audio_speech_level(void);   // 0..100, from the latest speaker block, no audio retained
 void audio_silence(void);
+
+// The amplifier, both codecs and I2S off, whatever left them on: first thing at a start, and last before a restart on purpose, which resets the
+// CPUs alone (sys/start_box.h). How the codecs were found, for the log.
+const char *audio_quiet(void);
 
 // A beep is playing, from the speaker's open to its close: the Pro's supply read keeps off the I2C bus meanwhile (#5474).
 bool audio_beep_active(void);

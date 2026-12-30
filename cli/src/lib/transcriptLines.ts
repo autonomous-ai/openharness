@@ -4,7 +4,6 @@
  * which re-exports it, so the adoption readers that only stream lines load none of the engines' normalizers that
  * file holds for search.
  */
-import type { FileHandle } from 'node:fs/promises'
 import { openTranscript } from '../engines/kit/transcriptOpen.js'
 
 /** How much of a line is read before deciding whether to skip it. */
@@ -19,6 +18,11 @@ export interface LineVisit {
   offset: number
 }
 
+/** Where the bytes come from in place of the file itself: the caller's own, which paces or unpacks them, and closes it. */
+export interface LineSource {
+  read(buffer: Buffer, offset: number, length: number, position: number): Promise<{ bytesRead: number }>
+}
+
 /**
  * Calls `visit` for every complete line from `start`, and resolves with the offset just past the last
  * complete line. A final line without its newline is left for the next pass: the engine may still be
@@ -28,9 +32,9 @@ export async function forEachLine(
   path: string,
   start: number,
   visit: (line: LineVisit) => void | Promise<void>,
-  options: { skip?: ((head: string) => boolean) | null; shouldStop?: () => boolean; handle?: FileHandle; end?: number } = {},
+  options: { skip?: ((head: string) => boolean) | null; shouldStop?: () => boolean; handle?: LineSource; end?: number } = {},
 ): Promise<{ end: number }> {
-  const handle = options.handle ?? await openTranscript(path)
+  const own = options.handle ? null : await openTranscript(path), handle = options.handle ?? own!
   try {
     const buffer = Buffer.allocUnsafe(CHUNK_BYTES)
     let position = start
@@ -56,16 +60,17 @@ export async function forEachLine(
             parts = []
             length = 0
           } else {
-            parts.push(Buffer.from(piece))
-            length += piece.length
-            if (!decided && options.skip && (length >= HEAD_BYTES || stop < bytesRead)) {
+            // Before the line is copied: most of a transcript's bytes are in long ones that are dropped.
+            if (!decided && options.skip && (length + piece.length >= HEAD_BYTES || stop < bytesRead)) {
               decided = true
-              const head = Buffer.concat(parts, length).subarray(0, HEAD_BYTES).toString('utf8')
-              if (options.skip(head)) {
-                dropping = true
-                parts = []
-                length = 0
-              }
+              dropping = options.skip(Buffer.concat([...parts, piece.subarray(0, HEAD_BYTES)]).toString('utf8', 0, HEAD_BYTES))
+            }
+            if (dropping) {
+              parts = []
+              length = 0
+            } else {
+              parts.push(Buffer.from(piece))
+              length += piece.length
             }
           }
         }
@@ -85,6 +90,6 @@ export async function forEachLine(
       position += bytesRead
     }
   } finally {
-    if (!options.handle) await handle.close()
+    await own?.close()
   }
 }

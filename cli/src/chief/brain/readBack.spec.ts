@@ -7,7 +7,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { openWaits } from './waits.js'
-import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
+import { obeys, FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
 const MINUTE = 60_000
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, docs: ChiefAgent, clock: number, voices: number, odds: number | undefined
@@ -20,7 +20,7 @@ beforeEach(async () => {
   ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
   const delivery = openDelivery({ reader, decisions, devices })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async (text) => ({ text: written(reply, text), tokens: 1 }), close: async () => {} }, log: () => {}, trace: ({ id }) => id ?? `s${++steps}`, now, whom: async () => odds })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => ({ text: written(reply, text), tokens: 1 })), close: async () => {} }, log: () => {}, trace: ({ id }) => id ?? `s${++steps}`, now, whom: async () => odds })
   reply = 'I see.'
   tap()
   for (let n = 0; n < 6; n++) await say('how is Docs')
@@ -184,6 +184,11 @@ describe('what is not for aloud, where it is quiet and others are about', () => 
   it('and what they did not say is not: a yes to it sends nothing', async () => {
     await ask('Pay the 900 dollars to Anna?', { isPrivate: true })
     await say('Yes.'); await say('she is back on Thursday')
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['Đọc đi, Docs.', 'Read it, Docs.', 'Yes, Docs.'])('reads it on "%s" even in quiet, without answering it', async words => {
+    await ask('Pay the 900 dollars to Anna?', { isPrivate: true })
+    expect(await say(words)).toContain('900 dollars to Anna')
     expect(devices.sends).toEqual([])
   })
   it('and once they wanted it read out, it goes as anything does: read back, and then their yes with the name', async () => {

@@ -1,9 +1,8 @@
 # Chief's training
 
-What Chief's pick is made with, for one person: by their past calls beside the question from the first day (recalling, which
-needs no server), and by a model of their own once that is right more often. The model learns from
-[their decisions](../docs/chief.md#learning), those they made with Chief and those from before: a LoRA adapter for each person
-on an open Qwen, made with Hugging Face TRL and PEFT. In no Harness build.
+How a model of each person's own learns what they decide, and answers for them ([what it is for](../docs/decision-model.md)): a LoRA adapter for
+each person on an open Qwen, made with Hugging Face TRL and PEFT. In no Harness build. Chief sends each person's calls by itself
+(`cli/src/chief/decide/trainer.ts`), so nobody runs a night by hand.
 
 **Up to a few hundred calls nothing was ever better than recalling. With more than a thousand a model of their own is**
 ([on one person's calls](#with-many-calls)).
@@ -11,16 +10,12 @@ on an open Qwen, made with Hugging Face TRL and PEFT. In no Harness build.
 ```sh
 ./setup.sh                                          # once: all it installs is in home/
 home/venv/bin/python sweep.py quick                 # does it all work here
-home/venv/bin/python nightly.py people/kim --zone Asia/Tokyo < decisions.jsonl
-home/venv/bin/python serve.py                       # answers Chief, for each person with their own
+home/venv/bin/python serve.py                       # takes each person's calls, learns from them, and answers with their own model
 home/venv/bin/python score.py decisions.jsonl       # how often Chief's own pick is their call; needs no card
 home/venv/bin/python dataset.py decisions.jsonl     # how many there are, and how they divide
 ```
 
-From the person's own computer, `./night.sh root@server:/path/to/training` does a night there: their decisions go over ssh,
-the line comes back and is kept in `night.log` beside them, and the decisions are removed there, also when it fails, is
-stopped or is killed.
-
+One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asia/Tokyo < decisions.jsonl`.
 `--zone` is where the person lives: a habit of a Friday is one of their Fridays, and the log's times are UTC.
 
 ## A night
@@ -33,26 +28,26 @@ stopped or is killed.
    for the held-out calls: that one, and recalling: Chief's own pick where it was made with past calls beside it, else the
    untrained model with the same. Beside them stands what needs no model: what the agent proposes, always the first, the most
    common.
-4. Training is used only where it had more of those calls right than recalling, by the paired test (p 0.05 or less), and
-   more than each of the others: recalling needs no server, and knows a call the moment it is made. What is used is then
-   trained the same way once more, on all their calls: the newest say most of what they are like now.
-5. It prints one line, "recalled 20, trained 26 of the same 40 calls (6 to 0, p 0.03): trained is used", and writes its
+4. Training is used where it had more of those calls right than recalling, and more than each of the others. What is used is
+   then trained the same way once more, on all their calls: the newest say most of what they are like now.
+5. It finds from how sure on Chief may decide alone, on those of the held-out calls that it could ever take: its answer is what
+   the agent proposes, nothing in it is final, and the reading of it is sure (`read` 0.95 or more). From the surest down, as
+   far as nine in ten were right, over 50 at least; else there is no such bar.
+6. It prints one line, "recalled 20, trained 26 of the same 40 calls (6 to 0, p 0.03): trained is used", and writes its
    numbers to `runs.jsonl`. None of their words are in either. The same decisions again are "nothing new".
-
-A gain of 3 in 100, which is what a model of their own had with many calls, that test sees 4 times in 5 with 1,000 calls
-held out, and every other time with 500: so two fifths, and not one.
 
 One night at a time on a computer, five hours at most, one adapter a person.
 
 ## When Chief asks
 
 `serve.py` keeps the base on a card and answers for each person with their adapter, as long as their last night says that
-trained is used. It knows them by their key alone, `people/<theirs>/key`, which it makes. It listens on its own computer only;
-a tester's computer reaches it through ssh, `ssh -N -L 51840:127.0.0.1:51840 server`, with `"own": {"key": "…", "url":
-"http://127.0.0.1:51840"}` in their [key file](../docs/chief.md#trying-it). A question is asked once for each order of its
+trained is used. The calls they send are learned from on the second card where there is one, one person after the other, and
+are gone from there once it has ended. It knows a person by their key alone, and a new key makes a new person, 100 at most:
+it listens on its own computer only (`--address`), and belongs behind a server that lets nobody in but Chief
+([what is said over HTTP](../docs/decision-model.md#the-card-over-http)). A question is asked once for each order of its
 options, all at once, and answered in 0.3 s (a 4090 at the other end of the tunnel). The first after a new adapter takes
 longer than the 5 s Chief gives it, and recalling's pick stands for that one. Nothing asked is kept or logged. Asked so, by
-Chief's own code (`cli/src/chief/brain/own.ts`), it chose as in the test before on 177 of 178 calls: all but that first one,
+Chief's own code (`cli/src/chief/decide/own.ts`), it chose as in the test before on 177 of 178 calls: all but that first one,
 which a start now asks itself.
 
 ## What the model is asked
@@ -114,7 +109,7 @@ right of 600; asked alone 308) recalling is ahead at every size:
 | Trained on them | 301 | 284 | 327 | 323 | 332 |
 
 Nothing has to be trained up to there, and 35 to 70 past calls give most of what more would. So recalling is what Chief does
-from the first day, and wherever a person's own model does not answer (`cli/src/chief/brain/recall.ts`; `test_recall.py` and
+from the first day, and wherever a person's own model does not answer (`cli/src/chief/decide/recall.ts`; `test_recall.py` and
 `recall.spec.ts` hold the two to the same words). `recall.py` measures it: Chief's own model on the relay, or with `--here`
 this computer's.
 

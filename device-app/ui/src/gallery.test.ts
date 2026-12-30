@@ -1,8 +1,10 @@
+/// <reference types="vite/client" />
 import { describe, expect, it } from 'vitest'
 
 import { CHIEF_STATES, draw, STATES } from './gallery'
 import { drawChief } from './chief'
 import { render } from './screens'
+import styles from './styles.css?raw'
 
 // Every screen with every phase the contract's screen table lists.
 const CONTRACT_PAIRS = [
@@ -56,6 +58,7 @@ describe('gallery', () => {
     expect(CHIEF_STATES.map(({ name }) => name)).toEqual([
       'Chief models · all Harness',
       'Chief models · own, key saved',
+      'Chief models · two own',
       'Chief models · test passed',
       "Chief models · can't reach",
       'Chief models · key rejected',
@@ -94,5 +97,28 @@ describe('gallery', () => {
     }
     // Every made-up key stays out of the markup.
     expect(root.innerHTML).not.toContain('sk-made-up')
+  })
+
+  // jsdom lays nothing out, so this holds the rule: with two tasks on Your own the window's column shrank its parts, and
+  // both intro lines were 0 high under a rule through the heading (Windows, 2026-12-31).
+  it('Chief models scrolls where it is taller than the window: no part of it shrinks', () => {
+    const style = document.createElement('style')
+    style.textContent = styles
+    const root = document.createElement('div')
+    document.head.append(style)
+    document.body.append(root)
+    try {
+      draw(root)
+      const screens = [...root.querySelectorAll<HTMLElement>('.screen.chief')]
+      expect(screens).toHaveLength(2 * CHIEF_STATES.length)
+      for (const screen of screens) {
+        expect(getComputedStyle(screen).overflowY).toBe('auto')
+        expect(screen.children.length).toBeGreaterThan(1)
+        for (const part of screen.children) expect(getComputedStyle(part).flexShrink, part.className).toBe('0')
+      }
+    } finally {
+      style.remove()
+      root.remove()
+    }
   })
 })

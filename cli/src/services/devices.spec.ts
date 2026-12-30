@@ -1,5 +1,6 @@
 // The devices (services/devices.ts): what the core tells them reaches the dial and the window bridges, what
 // they say reaches the core through its API alone, and the fleet failing costs the dial nothing.
+import { BLOCKED } from '../chief/blocked.js'
 import { askedDigest } from '../chief/shared/saw.js'
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
@@ -1417,7 +1418,7 @@ describe('Chief at the devices', () => {
     const { port, requests } = start({ core, listen: listener.listen, faults: over.faults, peers: { get: (machineId) => ({ machineId, pub: 'pub', label: machineId, linkedAt: 1 }) }, ...(!over.faults && { chief: { start: began, voice: over.voice ?? (async () => null), standby: 'standby' in over ? over.standby : [], ...(over.line && { line: over.line }) } }) })
     const [{ handlers }] = listener.given
     const desk = seen.host.chief!, frames: Array<Record<string, unknown>> = [], lines: unknown[] = []
-    const pro = desk.connect({ mac: 'pro-1', send: async (frame) => { frames.push(frame); return true }, sound: async () => {}, talking: () => undefined, words: () => undefined, speaks: () => false, loud: () => undefined, asleep: false, listens: () => {}, over: () => {}, lang: () => over.lang ?? 'en', log: () => {} })
+    const pro = desk.connect({ mac: 'pro-1', focus: () => {}, send: async (frame) => { frames.push(frame); return true }, sound: async () => {}, talking: () => undefined, words: () => undefined, speaks: () => false, isNear: () => true, loud: () => undefined, asleep: false, listens: () => {}, over: () => {}, lang: () => over.lang ?? 'en', log: () => {} })
     const ended = new AbortController()
     const open = () => {
       let run = (): void => {}
@@ -1475,14 +1476,14 @@ describe('Chief at the devices', () => {
     first()
     expect(began).toHaveBeenCalledTimes(starts)
     // A Pro starts no second one, and says that it is here.
-    seen.host.chief!.connect({ mac: 'pro-1', send: async () => true, sound: async () => {}, talking: () => undefined, words: () => undefined, speaks: () => false, loud: () => undefined, asleep: false, listens: () => {}, over: () => {}, lang: () => 'en', log: () => {} })
+    seen.host.chief!.connect({ mac: 'pro-1', focus: () => {}, send: async () => true, sound: async () => {}, talking: () => undefined, words: () => undefined, speaks: () => false, isNear: () => true, loud: () => undefined, asleep: false, listens: () => {}, over: () => {}, lang: () => 'en', log: () => {} })
     expect(began).toHaveBeenCalledOnce()
     await eventually(() => expect(Date.now() - statSync(kept).mtimeMs).toBeLessThan(60_000))
   })
 
   it('shows, says and asks through its messages', async () => {
     const line = daemon()
-    const { core, of, open, pro, tell } = begin({ line })
+    const { core, desk, of, open, pro, tell } = begin({ line })
     vi.mocked(core.account.machines).mockResolvedValue({ status: 200, body: { success: true, data: { machines: ['m2', 'm3'].map((machineId) => (
       { machineId, computerId: machineId, name: machineId, status: machineId === 'm2' ? 'running' : 'stopped' })) } } })
     await seen.fleet!.deps.machines.refresh()
@@ -1495,12 +1496,17 @@ describe('Chief at the devices', () => {
     expect(line.mock.calls).toEqual([['machine-1']])
     // Taken, though this computer has no voice for it.
     expect(tell('chiefSay', { id: 7, text: 'The phone prices.' })).toEqual({ ok: true })
+    const through = vi.spyOn(desk, 'through')
+    expect(tell('chiefThrough', { id: 'v1', chance: 0.25 })).toBeUndefined()
+    expect(through.mock.calls).toEqual([['v1', { chance: 0.25 }]])
     pro.heard('Thanks.')
     tell('chiefEnd', { renews: true })
     await eventually(() => expect(of('chief.end').at(-1)).toEqual({ t: 'chief.end', renews: true }))
     // What is shared between their computers: chief/shared.
     expect(tell('chiefWrote')).toBeUndefined()
     expect(await tell('chiefTake', { id: 'd1' })).toEqual({ ok: true })
+    // What they answered in old sessions: chief/decide.
+    expect(await tell('chiefPast', { machine: core.machine.id(), limit: 5 })).toEqual({ answers: [], more: false })
     expect(await tell('chiefForget')).toMatchObject({ ok: expect.any(Boolean) })
   })
 
@@ -1595,7 +1601,7 @@ describe('Chief at the devices', () => {
     asks('q2', { questions: [{ ...TEA, key: 'Coffee?', q: 'Coffee?' }] })
     expect(await tell('chiefSend', YES)).toEqual({ ok: false, over: 'changed', reason: 'It asks something else now.' })
     asks('q3', { permission: true })
-    expect(await tell('chiefSend', YES)).toEqual({ ok: false, reason: "It needs permission to run a command. That can't be approved by voice." })
+    expect(await tell('chiefSend', YES)).toEqual({ ok: false, reason: BLOCKED.permission.reason })
     asks('q1')
     expect(await tell('chiefSend', YES)).toEqual({ ok: true, held: false })
     expect(line).toHaveBeenCalledWith('machine-1')
@@ -1758,7 +1764,7 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
     start({ listen: listener.listen })
     expect(listener.listen).toHaveBeenCalledTimes(1)
     const [{ handlers, log }] = listener.given
-    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'limits', 'quota', 'unlock', 'lock', 'chief', 'chiefList', 'chiefSay', 'chiefEnd', 'chiefKeys', 'chiefVolume', 'chiefSend', 'chiefWrote', 'chiefModel', 'chiefTake', 'chiefDrop', 'chiefForget', 'chiefOwnModel', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
+    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'limits', 'quota', 'unlock', 'lock', 'chief', 'chiefList', 'chiefSay', 'chiefThrough', 'chiefEnd', 'chiefKeys', 'chiefNews', 'chiefVolume', 'chiefSend', 'chiefWrote', 'chiefModel', 'chiefTake', 'chiefPast', 'chiefDrop', 'chiefForget', 'chiefOwnModel', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
     // The eye module's own (cable/eye/eye.ts): one stream more than its line holds, so the module refuses the 6th itself.
     expect(handlers.eyeAsk).toMatchObject({ maxBytes: 1024, perSecond: 2, keyed: { limit: EYE_ASK_STREAMS } })
     expect(EYE_ASK_STREAMS).toBe(6)

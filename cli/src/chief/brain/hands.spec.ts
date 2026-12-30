@@ -13,13 +13,15 @@ import type { Session } from './session.js'
 import { tellSaid } from './speech.js'
 import { tellsUndone, undoneIn } from './undone.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, readsHalf } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, bakery: ChiefAgent, menu: Decision, voices: number
 /** What the model does with their words, and says; and what it was asked. */
 let mind: (heard: string) => string | Promise<string>
 let asked: string[]
 
+/** At a pause these read as the beginning of something. */
+const HEADS = ['But.', 'But', 'and', 'So.', 'Um, but', 'because', 'Nhưng mà', 'vì']
 beforeEach(async () => {
   const book = new Book(folder())
   ;[reader, devices, voices, asked] = [new FakeReader(), new FakeDevices(), 0, []]
@@ -27,8 +29,8 @@ beforeEach(async () => {
   ;[bakery] = ['Bakery', 'Garden'].map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
-  const session: Session = { ask: async (text) => { const heard = /They said: "([^]*?)"\s*$/m.exec(text)?.[1] ?? text; asked.push(heard); return { text: await mind(heard), tokens: 1 } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {} })
+  const session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { const heard = /They said: "([^]*?)"\s*$/m.exec(text)?.[1] ?? text; asked.push(heard); return { text: await mind(heard), tokens: 1 } }), close: async () => {} }
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, through: readsHalf(new Set(HEADS)) })
   menu = decisions.add({
     kind: 'ship', agent: bakery.id, message: reader.write(bakery, 'agent', 'The new menu has four small fixes. Should I print it for the guests tomorrow at eight?').n, question: 'Print the new menu for the guests tomorrow at eight?',
     options: ['Yes, print it tomorrow at eight', 'No, wait with it'], facts: ['Both proofs were read.'], spoken: 'The new menu has four small fixes. Print it for the guests tomorrow at eight?', pick: 0, why: 'The old one has two wrong prices.', topic: 'New menu', yes: 0, no: 1,
@@ -68,6 +70,7 @@ describe('goes to the agent that asks at once, in their words', () => {
 it.each([
   "I'll ask Mia", 'let me ask Mia first', 'I need to talk to Mia first', "I'll check with Mia tonight", 'should I ask Mia?', "don't ask Mia", "that's not Mia's call", 'maybe Mia should decide', "I'll leave it", 'leave it to me', "that's my call", "it's up to me", 'Mia called me', 'ask Mia how her day was',
   'Leave it to cool.', 'leave it to dry', 'leave it to rest', 'talk to mum', 'Ask Tom if he wants a coffee.', 'Let Tom take the car.', "That's Mia's turn to drive.", 'Whatever Tom wants for lunch.', 'I want Tom to see this video.',
+  'If you say so.', 'If they say so, fine.', 'As you say so.',
   'talk to Garden', 'speak with Garden', 'nói chuyện với Garden', 'hỏi Garden đi',
   'I talked to Mia', 'Mia says hello', 'who is Mia?', 'để anh hỏi Mia đã', 'Mia is on the phone', 'tell Garden to ask Mia', 'ask Garden to water the roses',
 ])('and none of these does: "%s"', async (words) => {
@@ -102,8 +105,10 @@ it.each(['leave it to Bakery', 'Bakery decides that', 'let Bakery decide', "it's
   await say(words)
   expect(sends()).toEqual([`Bakery: ${words}`])
 })
-it.each(['But.', 'But', 'and', 'So.', 'Um, but', 'because', 'Nhưng mà', 'vì'])('and the head of a sentence gets nothing, and the microphone stays open: "%s"', async (words) => {
+it.each(HEADS)('and the head of a sentence gets nothing, and the microphone stays open: "%s"', async (words) => {
   const ends = devices.ends
+  talk.line({ perhaps: { id: `v${voices + 1}`, text: words } })
+  await new Promise((done) => setImmediate(done))
   expect(await say(words)).toBe('')
   expect([sends(), asked, devices.ends - ends]).toEqual([[], [], 1])
   // What comes next is theirs.

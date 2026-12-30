@@ -43,6 +43,19 @@ describe('the person\'s words as a prompt', () => {
     expect(await words(over).say()).toEqual(want)
   })
 
+  it('of Chief\'s own go to a pane that is told so, and to nobody who cannot say that he rests', async () => {
+    const say = (over: Partial<ChiefWordsDeps>) => { const { deps } = words(over); return { deps, became: createChiefWords(deps)({ id: 's1', ...TO, rests: true }) } }
+    const pane = say({ pane: vi.fn(async () => ({ end: 'reached' as const })) })
+    expect(await pane.became).toEqual({ ok: true, held: false })
+    expect(pane.deps.pane).toHaveBeenCalledWith('a1', TO.text, true)
+    for (const reason of ['not_resting', 'cancelled']) expect(await say({ pane: async () => ({ end: 'refused', reason }) }).became).toEqual({ ok: false, reason: REASONS.busy })
+    const app = say({ outside: vi.fn(() => ({ ok: false as const, message: REASONS.busy })) })
+    expect(await app.became).toEqual({ ok: false, reason: REASONS.busy })
+    expect(app.deps.outside).toHaveBeenCalledWith('a1', TO.text, expect.any(Function), true)
+    const cloud = say({})
+    expect(await cloud.became).toEqual({ ok: false, reason: REASONS.busy })
+    expect(cloud.deps.elsewhere).not.toHaveBeenCalled()
+  })
   it('go one way alone, and an app tells what came of those it held under the send\'s id', async () => {
     const pane = words({ pane: vi.fn(async () => ({ end: 'reached' as const })) })
     await pane.say()

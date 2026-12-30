@@ -158,15 +158,15 @@ describe('an agent is found', () => {
     expect(mentioned(two, 'how is the site planner').map((one) => one.agent.name)).toEqual(['Site planner'])
     expect(mentioned(two, 'how is site').map((one) => one.agent.name)).toEqual(['Site'])
   })
-  // Nobody says the middle of it, and a transcriber hears "the ramp OSPM": three others called "ramp" were asked about (2026-12-30).
+  // Nobody says the middle of it, and a transcriber hears "the gate USTV": three others called "gate" were asked about (2026-12-30).
   it('by the first and the last word of a long one, before those called by the first alone', () => {
-    const some = ['rampOS // First Builder // PM', 'ramp', 'ramp', 'Menu', 'Menu photos for the shop'].map((name, i) => agent(name, { folder: `~/work/yard${i}` }))
-    for (const text of ['can you ask the ramp OSPM to look', 'tell rampOS PM to wait', 'ask ramp OS PM about it']) {
+    const some = ['gateUS // Night Shift // TV', 'gate', 'gate', 'Menu', 'Menu photos for the shop'].map((name, i) => agent(name, { folder: `~/work/yard${i}` }))
+    for (const text of ['can you ask the gate USTV to look', 'tell gateUS TV to wait', 'ask gate US TV about it']) {
       const { one, either } = named(some, text)
-      expect([one.map(({ agent }) => agent.name), either], text).toEqual([['rampOS // First Builder // PM'], []])
+      expect([one.map(({ agent }) => agent.name), either], text).toEqual([['gateUS // Night Shift // TV'], []])
     }
-    const both = ['rampOS First Builder PM', 'rampOS Second Builder PM'].map((name) => agent(name))
-    expect(named(both, 'tell rampOS PM to wait').either.map((group) => group.length)).toEqual([2])
+    const both = ['gateUS Night Shift TV', 'gateUS Day Shift TV'].map((name) => agent(name))
+    expect(named(both, 'tell gateUS TV to wait').either.map((group) => group.length)).toEqual([2])
   })
 })
 

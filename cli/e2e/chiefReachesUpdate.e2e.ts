@@ -14,8 +14,9 @@ import { sha } from './harness/release.js'
 
 const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
 const secs = (ms: number): string => (ms / 1_000).toFixed(1)
-const { PRO_SIM_OLD, PRO_SIM_NEW, PRO_IMAGE } = process.env
-const OLD = '0.1.6418', NEW = '0.1.6426'
+/** The firmware they have and the one that comes, each a program of its own (pro_sim.sh) and a version: `PRO_VERSIONS=0.1.6437-0.1.6441`. */
+const { PRO_SIM_OLD, PRO_SIM_NEW, PRO_IMAGE, PRO_VERSIONS = '0.1.6418-0.1.6426' } = process.env
+const [OLD, NEW] = PRO_VERSIONS.split('-') as [string, string]
 
 describe.skipIf(!REAL_CLAUDE || !PRO_SIM_OLD || !PRO_SIM_NEW || !PRO_IMAGE)('Chief reaches out as the Pro is plugged in', () => {
   it('(2) three things waiting, the image first', async () => {
@@ -87,5 +88,43 @@ describe.skipIf(!REAL_CLAUDE || !PRO_SIM_OLD || !PRO_SIM_NEW || !PRO_IMAGE)('Chi
       console.log(`TABLE (2)\n${facts.map((line) => `  - ${line}`).join('\n')}\n`)
       await pro?.close(); await world?.close(); server.close()
     }
+  }, 420_000)
+
+  it('(3) the cable is out in the middle of the image, twice: it goes over from the start, and the old one works until then', async () => {
+    const image = readFileSync(PRO_IMAGE!)
+    let world: ChiefWorld | undefined, pro: RealPro | undefined
+    onTestFailed(() => { console.log(`${pro?.log.slice(-60).join('\n')}\n---- daemon\n${world?.log.split('\n').filter((line) => /firmware|cable: (dial|open|closed)/i.test(line)).slice(-20).join('\n')}`) })
+    const server = createServer((request, response) => {
+      if (request.url!.startsWith('/app.bin')) response.end(image)
+      else response.end(JSON.stringify({ 'harness-pro': { version: NEW, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/app.bin?${NEW}`, sha256: sha(image), size: image.length } }))
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    try {
+      const w = world = await ChiefWorld.start({ before: (daemon) => { Object.assign(daemon.env, { CABLE_FW_DISABLE: 'false', CABLE_FW_MANIFEST_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/firmware.json` }) } })
+      w.relay.mind = new StoryMind().mind
+      const docs = await w.agent('docs'), p = pro = await RealPro.open(w, { sim: PRO_SIM_OLD, version: OLD, images: { [NEW]: PRO_SIM_NEW! } })
+      for (const share of [0.3, 0.8]) {
+        const at = Date.now()
+        await p.plug()
+        const chunks = (): number => p.frames.filter((f) => f.at >= at && /^fw\.(?:ack|progress)$/.test(f.m.t)).length
+        await until('the image to be on its way', () => (p.screen.page === 'ota' || chunks() > 0) || null, 60_000, 5)
+        await wait(share * 1_500)
+        expect(p.version, 'over already').toBe(OLD)
+        await p.unplug()
+        await wait(1_500)
+      }
+      await p.plug()
+      await until('the light on the new image', () => (p.version === NEW && p.screen.page === 'chief') || null, 120_000, 20)
+      await wait(1_500)
+      p.swipe('left')
+      await until('LIVE', () => p.screen.page === 'live' || null, 10_000, 20)
+      await wait(700)
+      p.tapOn('follow', docs)
+      await until('its microphone', () => p.screen.mic || null, 10_000, 10)
+      await p.says('Is all of it there?')
+      // Harness from before the open line takes it as a note, which a second press sends.
+      if (p.screen.note) { await wait(300); p.tapOn('follow', docs) }
+      expect(await w.given(docs, 'Is all of it there', w.desk, 20_000)).toContain('Is all of it there')
+    } finally { await pro?.close(); await world?.close(); server.close() }
   }, 420_000)
 })

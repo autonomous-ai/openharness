@@ -25,7 +25,7 @@ export const withoutOffers = (text: string): string => until(text, (one) => one.
 
 export const newCode = (): string => randomBytes(4).toString('hex')
 /** The last line of a request. */
-export const codeLine = (code: string): string => `The code of an offer in this talk: ${code}`
+export const codeLine = (code: string): string => `What they said to tell or ask one of their agents goes with tell. Where two agents fit, ask which; where it is for a person, tell nobody. Only what they did not think of themselves is an offer, and its code is ${code}`
 /** What is kept or shown of a run: no code, wherever it stands. */
 export const withoutCode = (text: string, code: string): string => text.replaceAll(new RegExp(code, 'giu'), '…')
 

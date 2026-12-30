@@ -4,7 +4,7 @@
  * decisions, a clip, nothing to say, Live's order, and words for an agent. Chief's process alone uses it, and nothing here
  * throws: with no devices there is no Pro, a clip is not taken, and words are not sent.
  */
-import type { ChiefClip, ChiefLine, ChiefRow, Devices, Over } from '../chief/types.js'
+import { MODES, type ChiefClip, type ChiefLine, type ChiefRow, type Devices, type Mode, type Over, type PastAnswer, type Reader } from '../chief/types.js'
 import { askDevices, streamDevices, tellDevices } from './listenerClient.js'
 
 /** A stream that ends or does not open is opened again 1 s later, the wait doubling to 30 s while it does not open, as the
@@ -20,6 +20,9 @@ const isOver = (value: unknown): value is Over => value === 'changed' || value =
 export const SAY_WAIT_MS = 15_000
 /** The person is waiting for their words to go, and nothing is waited for there. */
 export const TAKE_WAIT_MS = 1_000
+/** Past the devices' own bound on a page of old answers (services/devicesListener.ts CHIEF_PAST_MS), and what one may come to. */
+export const PAST_WAIT_MS = 85_000
+export const PAST_BYTES = 8 * 1024 * 1024
 /** The agents a Pro holds (services/devicesListener.ts CHIEF_KEYS_MAX): the devices refuse a longer list. */
 export const KEYS_MAX = 100
 /** The choice that goes beside an answer (cable/chiefQuestion.ts OPTION_MAX). */
@@ -39,6 +42,7 @@ export interface ChiefClient extends Devices {
   openChief(onLine: (line: ChiefLine) => void): { close(): void }
   /** Live's order: the agents the person wrote to, the last first, KEYS_MAX at most. */
   keys(ids: readonly string[]): Promise<void>
+  past: NonNullable<Reader['past']>
 }
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -52,18 +56,23 @@ function lineOf(text: string): ChiefLine | null {
   let value: unknown
   try { value = JSON.parse(text) } catch { return null }
   if (!object(value)) return null
-  const { pro, quiet, seen, opened, locked, speaking, perhaps, heard, speaks, touch, decision, nothing, over, sent, said, thinks, from, plugged, shared, taken, talks, out, back } = value
+  const { pro, quiet, seen, opened, locked, speaking, perhaps, aside, heard, speaks, touch, decision, mode, to, screen, note, nothing, over, sent, said, thinks, from, plugged, shared, taken, talks, out, back } = value
   if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
   if (typeof speaking === 'boolean') return { speaking }
-  if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...doubted(perhaps), ...loudness(perhaps) } }
-  if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text, ...(typeof heard.ms === 'number' && { ms: heard.ms }), ...doubted(heard), ...loudness(heard), ...(heard.text === '' && heard.tooMany === true && { tooMany: true as const }) } }
+  if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...(typeof perhaps.silentMs === 'number' && { silentMs: perhaps.silentMs }), ...(perhaps.late === true && { late: true }), ...doubted(perhaps), ...loudness(perhaps), ...(typeof perhaps.to === 'string' && { to: perhaps.to }) } }
+  if (object(aside) && typeof aside.id === 'string' && typeof aside.n === 'number' && typeof aside.text === 'string') return { aside: { id: aside.id, n: aside.n, text: aside.text, ...(typeof aside.to === 'string' && { to: aside.to }), ...(aside.isBefore === true && { isBefore: true }) } }
+  if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text, ...(typeof heard.ms === 'number' && { ms: heard.ms }), ...doubted(heard), ...loudness(heard), ...(typeof heard.to === 'string' && { to: heard.to }), ...(heard.text === '' && heard.tooMany === true && { tooMany: true as const }) } }
   if (object(speaks) && typeof speaks.id === 'number' && typeof speaks.voice === 'number' && typeof speaks.began === 'number') return { speaks: { id: speaks.id, voice: speaks.voice, began: speaks.began } }
   if (seen === true) return { seen }
   if (typeof opened === 'string') return { opened }
   if (typeof locked === 'boolean') return { locked }
+  if ((touch === 'talk' || touch === 'next') && typeof to === 'string') return { touch, to }
   if (touch === 'talk' || touch === 'stop' || touch === 'shut') return { touch }
   if (touch === 'next' && typeof decision === 'string') return { touch, decision }
+  if (MODES.includes(mode as Mode)) return { mode: mode as Mode }
   if (nothing === true) return { nothing }
+  if (screen === 'light' || screen === 'live' || screen === 'decisions') return { screen }
+  if (object(note) && typeof note.to === 'string' && typeof note.text === 'string') return { note: { to: note.to, text: note.text } }
   if (over === 'silence' || over === 'tap' || over === 'end' || over === 'lost' || over === 'elsewhere') return { over }
   if (object(sent) && typeof sent.id === 'string' && typeof sent.agentId === 'string' && typeof sent.ok === 'boolean') {
     return { sent: { id: sent.id, agentId: sent.agentId, ok: sent.ok, ...(typeof sent.reason === 'string' && { reason: sent.reason }) } }
@@ -103,8 +112,9 @@ export function createChiefClient(dataDir: string, deps: {
     const again = (): Promise<void> => line = line.then(async () => { if (now) await tell(dataDir, message(now.value)) })
     return { again, say: (value: T): Promise<void> => { now = { value }; return again() } }
   }
-  const listShown = shown((rows: readonly ChiefRow[]) => ({ type: 'chiefList', rows }))
+  const listShown = shown(({ rows, mode }: { rows: readonly ChiefRow[]; mode?: Mode }) => ({ type: 'chiefList', rows, ...(mode && { mode }) }))
   const keysShown = shown((ids: readonly string[]) => ({ type: 'chiefKeys', ids }))
+  const newsShown = shown((ids: readonly string[]) => ({ type: 'chiefNews', ids }))
   const wroteShown = shown((to: string | undefined) => ({ type: 'chiefWrote', ...(to !== undefined && { to }) }))
   const modelShown = shown((out: boolean) => ({ type: 'chiefModel', out }))
   /** Clips the devices have, whose `said` has not come. */
@@ -135,6 +145,7 @@ export function createChiefClient(dataDir: string, deps: {
             if (!told) {
               void listShown.again()
               void keysShown.again()
+              void newsShown.again()
               void wroteShown.again()
               void modelShown.again()
             }
@@ -161,25 +172,35 @@ export function createChiefClient(dataDir: string, deps: {
       }
     },
     // One option too long or too many would cost the whole list.
-    list: (rows) => listShown.say(rows.slice(0, ROWS_MAX).map((row) => row.options
-      ? { ...row, options: row.options.filter((option) => option.trim()).slice(0, OPTIONS_MAX).map((option) => option.slice(0, OPTION_MAX)) } : row)),
+    list: (rows, mode) => listShown.say({ rows: rows.slice(0, ROWS_MAX).map((row) => row.options
+      ? { ...row, options: row.options.filter((option) => option.trim()).slice(0, OPTIONS_MAX).map((option) => option.slice(0, OPTION_MAX)) } : row), mode }),
     keys: (ids) => keysShown.say(ids.slice(0, KEYS_MAX)),
+    news: (ids) => newsShown.say(ids.slice(0, KEYS_MAX)),
     wrote: (to) => { void wroteShown.say(to) },
     model: (out) => { void modelShown.say(out) },
-    async take(id) {
-      const answer = await ask(dataDir, { type: 'chiefTake', id }, { timeoutMs: TAKE_WAIT_MS })
-      return !(object(answer) && answer.ok === false)
+    async take(id, forThem) {
+      const answer = await ask(dataDir, { type: 'chiefTake', id, ...(forThem && { forThem }) }, { timeoutMs: TAKE_WAIT_MS }), ok = object(answer) ? answer.ok : undefined
+      // Theirs go when no word comes, and Chief's own do not.
+      return forThem ? ok === true : ok !== false
     },
-    async say({ id, text, answers, about, ends, more, quiet }) {
+    async past(machine, { before, limit }) {
+      const answer = await ask(dataDir, { type: 'chiefPast', machine, limit, ...(before !== undefined && { before }) }, { timeoutMs: PAST_WAIT_MS, maxBytes: PAST_BYTES })
+      return object(answer) && Array.isArray(answer.answers) ? { answers: answer.answers as PastAnswer[], more: answer.more === true } : null
+    },
+    async say({ id, text, answers, about, to, voice, ends, more, quiet }) {
       const adds = saying.has(id)
       // Before it is asked: a clip that fails at once is told on the stream before this answer is read.
       saying.add(id)
-      const taken = await tell(dataDir, { type: 'chiefSay', id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }) },
+      const taken = await tell(dataDir, { type: 'chiefSay', id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(to !== undefined && { to }), ...(voice !== undefined && { voice }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }) },
         { timeoutMs: answers === undefined ? SAY_WAIT_MS : undefined })
       // What came of one that was taken is told, whatever becomes of what adds to it.
       if (!taken && !adds) saying.delete(id)
       return taken
     },
+    async through(id, chance) { await tell(dataDir, { type: 'chiefThrough', id, chance }) },
+    async ready(id, isPlain) { await tell(dataDir, { type: 'chiefThrough', id, ready: true, ...(isPlain && { plain: true }) }) },
+    async aside(id, n, isTheirs) { await tell(dataDir, { type: 'chiefThrough', id, aside: n, isTheirs }) },
+    async room(id) { await tell(dataDir, { type: 'chiefThrough', id, room: true }) },
     async end(renews, answers) {
       await tell(dataDir, { type: 'chiefEnd', ...(renews && { renews }), ...(answers !== undefined && { answers }) })
     },
@@ -192,11 +213,11 @@ export function createChiefClient(dataDir: string, deps: {
       const answer = await ask(dataDir, { type: 'chiefDrop', id })
       return object(answer) && typeof answer.ok === 'boolean' ? answer.ok : undefined
     },
-    async send({ agentId, text, machine, decision, about }) {
+    async send({ agentId, text, machine, decision, about, rests }) {
       // A choice that is cut is none: then all they said goes.
       const { option, ...its } = about ?? {}, of = about && { ...its, ...(option !== undefined && option.length <= CHOICE_MAX && { option }) }
       let why: string | undefined
-      const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(of && { about: of }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
+      const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(of && { about: of }), ...(rests && { rests }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
       if (!object(answer)) return { ok: false, reason: unsent(answer, why), ...(why?.startsWith('timeout') && { unknown: true }) }
       const followed = typeof answer.id === 'string' && { id: answer.id }
       if (answer.ok === true) return { ok: true, held: answer.held === true, ...(answer.asks === true && { asks: true }), ...followed }

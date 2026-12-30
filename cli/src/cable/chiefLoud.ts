@@ -51,15 +51,17 @@ const FILTERS: readonly Filter[] = [
   turned(300), turned(600),
 ]
 
-/** One stretch of the voice, made loud as it comes. */
+/** One stretch of a voice, made loud as it comes. [its]: what brings another voice than Chief's to the loudness of his (chief/voices.ts). */
 export class Loud {
   private readonly past = FILTERS.map((): [number, number] => [0, 0])
   private readonly ridden = new Ride()
   private readonly held = new Peaks()
 
+  constructor(private readonly its = 1) {}
+
   /** [pcm] follows. What of the voice is loud by now: PCM16, as many samples as came in all, once `end` has given the rest. */
   push(pcm: Buffer): Buffer {
-    const voice = Float32Array.from({ length: pcm.length >> 1 }, (_, i) => pcm.readInt16LE(i * 2) / 32_768)
+    const voice = Float32Array.from({ length: pcm.length >> 1 }, (_, i) => this.its * pcm.readInt16LE(i * 2) / 32_768)
     FILTERS.forEach((each, i) => pass(voice, each, this.past[i]!))
     return pcmOf(this.held.push(this.ridden.push(voice)))
   }
@@ -71,8 +73,8 @@ export class Loud {
 }
 
 /** All of [pcm] at once. */
-export function loud(pcm: Buffer): Buffer {
-  const voice = new Loud()
+export function loud(pcm: Buffer, its = 1): Buffer {
+  const voice = new Loud(its)
   return Buffer.concat([voice.push(pcm), voice.end()])
 }
 

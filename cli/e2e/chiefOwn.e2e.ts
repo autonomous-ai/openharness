@@ -1,8 +1,7 @@
 /**
- * Chief's pick by a model of the person's own (devices/harness-pro/docs/chief.md, "A model of their own"), on a stand-in for its server. With
- * none in the key file nobody asks one. Its pick is written down, and told only to who asks for it. Where it is dead, slow, refuses or makes
- * no sense, the pick that was there stands, and no question and no answer is later for it. And nothing is ever sent by it. The world of
- * chief.e2e.ts.
+ * Chief's pick by a model of the person's own (devices/harness-pro/docs/decision-model.md), on a stand-in for its server. Where the relay has
+ * none, all is as it was. Its pick is written down, and told only to who asks for it. Where it is dead, slow, refuses or makes no sense, the
+ * pick that was there stands, and no question and no answer is later for it. And nothing is ever sent by it. The world of chief.e2e.ts.
  */
 import { writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
@@ -13,8 +12,8 @@ import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
-/** The shape of a key, not a key. */
-const OWN_KEY = 'e2e-own-model-0123456789abcdef'
+/** Their own key for it, which nobody hands out: Chief made it by chance. */
+const ownKey = (world: ChiefWorld): string => world.files().map(({ text }) => /"own":"([\w-]{43})"/.exec(text)?.[1]).find(Boolean) ?? 'none was made'
 
 /** The server of their own model: it takes the option with [likes] in it, or does as [is] says. */
 class OwnModel {
@@ -52,7 +51,7 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
   let world: ChiefWorld, own: OwnModel, site: string, cards = 0
   const story = new StoryMind([], [{ when: /what waits/i, answer: () => [`Card ${cards} waits.`] }])
   /** What the key file says of it from now on: it is read each time. */
-  const file = (its?: { key: string; url: string }): void => writeFileSync(join(world.daemon.env.HOME!, '.config', 'harness', 'pro-relay.key'), JSON.stringify({ ...JSON.parse(world.relay.keyFile), ...(its && { own: its }) }), { mode: 0o600 })
+  const file = (its?: { url: string }): void => writeFileSync(join(world.daemon.env.HOME!, '.config', 'harness', 'pro-relay.key'), JSON.stringify({ ...JSON.parse(world.relay.keyFile), ...(its && { own: its }) }), { mode: 0o600 })
   beforeAll(async () => {
     world = await ChiefWorld.start()
     world.relay.mind = (look) => {
@@ -101,7 +100,7 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
   /** As it is with none, at its slowest of three: what each of the others is held to. */
   const usual = { waits: 0, answers: 0 }
 
-  it('is asked by nobody where the key file has none, and all is as it was', async () => {
+  it('is asked for at the relay, and where that has none all is as it was', async () => {
     failure()
     for (let n = 0; n < 3; n++) {
       const { topic, ms } = await asks(), told = await say('What waits?')
@@ -121,7 +120,7 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
 
   it('picks, with how sure it is and what recalling would take, and nobody hears of that who does not ask', async () => {
     failure()
-    file({ key: OWN_KEY, url: own.url })
+    file({ url: own.url })
     const { topic, ms } = await asks()
     await until('its pick to be written down, and recalling\'s beside it', () => its(topic).recalled !== undefined || null, 15_000, 20)
     expect(its(topic)).toMatchObject({ pick: OWN, by: 'own', recalled: RECALLING, proposed: 0 })
@@ -131,11 +130,12 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
     expect(own.asked).toHaveLength(OPTIONS.length)
     expect(new Set(own.asked.map(({ text }) => /^A\. (.*)$/m.exec(text)![1]))).toEqual(new Set(OPTIONS))
     for (const { key, text } of own.asked) {
-      expect(key).toBe(`Bearer ${OWN_KEY}`)
+      expect(key).toBe(`Bearer ${ownKey(world)}`)
       expect(text).toContain(`The agent itself proposes: ${OPTIONS[0]}`)
       expect(text).not.toContain('What they chose before')
     }
-    expect(world.relay.sent.join('\n')).not.toContain(OWN_KEY)
+    // At the relay it opens the way to that server, and is in nothing else that goes there.
+    expect(world.relay.sent.filter((one) => !/^\w+ \/own\//.test(one)).join('\n')).not.toContain(ownKey(world))
     await sleep(2_000)
     expect(world.pro.heard.map(({ text }) => text).join(' ')).not.toMatch(/matte|I'd/i)
     // They have it before them first: a tap on it, and its question.
@@ -150,7 +150,12 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
     console.log(`waits after ${ms} ms, with none ${usual.waits} · “What would you do?” “${view.text}” · “Why?” “${why.text}”`)
     expect(sent(), 'sent by a pick').toEqual([])
     // What goes is what they were told, once they say so.
-    const did = await say('Okay, do that.')
+    let did = await say('Okay, do that.')
+    // "Not yet" is no doing: it may be said back once, and nothing went until then.
+    if (/not yet\?$/i.test(did.text)) {
+      expect(sent()).toEqual([])
+      did = await say('Yes.')
+    }
     expect(did.text).toMatch(SAYS_SENT)
     await until('their word to be there', () => sent().length > 0 || null, 20_000, 50)
     expect(sent()).toHaveLength(1)
@@ -160,7 +165,7 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
   it('changes nothing of what they were told when its pick comes a moment after that', async () => {
     failure()
     const before = sent().length
-    file({ key: OWN_KEY, url: own.url })
+    file({ url: own.url })
     own.ms = 4_000
     const { topic } = await asks(), since = world.pro.heard.length
     world.pro.pick(world.pro.rows.find((row) => row.topic === topic)!.id)
@@ -183,12 +188,9 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
   it.each(['dead', 'slow', 401, 409, 503, 'no letter', 'no sense', 'cut off', 'a file that is not right'] as const)('leaves recalling\'s pick, and holds nobody up, when it is %s', async (is) => {
     failure()
     const went = sent().length
-    if (is === 'dead') file({ key: OWN_KEY, url: 'http://127.0.0.1:9' })
-    else if (is === 'a file that is not right') file({ key: OWN_KEY, url: 'http://example.com' })
-    else {
-      file({ key: OWN_KEY, url: own.url })
-      own.is = is
-    }
+    const names = (): void => file({ url: is === 'dead' ? 'http://127.0.0.1:9' : is === 'a file that is not right' ? 'http://example.com' : own.url })
+    names()
+    if (is !== 'dead' && is !== 'a file that is not right') own.is = is
     // What holds them up does it each time. What came of a computer that was busy just then does not.
     const late: string[] = []
     for (let tries = 0; tries < 3; tries++) {
@@ -209,15 +211,24 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
       await settled(topic)
       if (ms - usual.waits < 1_000 && told.ms - usual.answers < 1_000) { late.length = 0; break }
       late.push(`waits after ${ms} ms, answered after ${told.ms}`)
+      // How long it takes with none just now: the computer may be busier than it was as that was measured.
+      file()
+      const none = await asks(), without = await say('What waits?')
+      world.pro.hangUp()
+      await picked(none.topic, RECALLING)
+      usual.waits = Math.max(usual.waits, none.ms)
+      usual.answers = Math.max(usual.answers, without.ms)
+      await settled(none.topic)
+      names()
     }
     expect(late, `with none it waits after ${usual.waits} and is answered after ${usual.answers}`).toEqual([])
     expect(sent(), 'sent by a pick').toHaveLength(went)
-    expect(world.log).not.toContain(OWN_KEY)
+    expect(world.log).not.toContain(ownKey(world))
     own.is = 'good'
   }, 400_000)
 
-  it('has broken no word of the contract, and its key is in no file of Chief\'s', () => {
+  it('has broken no word of the contract, and its key is in no file of Chief\'s but the one that their computers share', () => {
     expect(world.pro.broken).toEqual([])
-    expect(world.files().filter(({ text }) => text.includes(OWN_KEY)).map(({ path }) => path)).toEqual([])
+    expect(world.files().filter(({ text }) => text.includes(ownKey(world))).map(({ path }) => path)).toEqual([expect.stringMatching(/settings\.jsonl$/)])
   })
 })

@@ -32,7 +32,10 @@ export class ChiefDay {
       // A talk that is on holds back what the agents bring, for twenty seconds of silence.
       world.pro.hangUp()
       for (const { agent, options, how } of world.decisions()) if (!how || how === 'later') world.desk.window.send('message', { agentId: agent, content: options[0] })
-      await world.pro.light(0, 30_000)
+      try { await world.pro.light(0, 30_000) } catch (error) {
+        console.log(`---- what still waits before the next story\n${JSON.stringify(world.decisions().slice(-3), null, 1)}\n---- why\n${world.why(14)}\n---- asked\n${world.relay.looks.slice(-4).map((look) => `[${look.session}] ${look.asked.slice(-700)}`).join('\n\n')}`)
+        throw error
+      }
     })
     afterEach(() => { expect(this.world.pro.broken, 'the contract on the cable').toEqual([]) })
     afterAll(async () => { await this.world?.close() })
@@ -49,7 +52,7 @@ export class ChiefDay {
   /** An agent asks something only the person can answer, and the light shows it. */
   readonly asks = async (agent: string, words: string, open: typeof BETA, waiting = 1): Promise<void> => {
     this.story.brings.push({ when: words, open })
-    await this.world.says(agent, words)
+    await this.world.goesOn(agent, words)
     await this.world.pro.light(waiting)
   }
   /** They want to hear what waits. */

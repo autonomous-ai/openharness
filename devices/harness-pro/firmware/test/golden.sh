@@ -39,9 +39,13 @@ cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -I"$disp" -I"$fw/main
 screens=(chief chief:listen chief:listen:low chief:listen:loud chief:listen:late chief:listen:late:talks chief:think chief:speak chief:speak:low chief:quiet chief:sent off off:no waiting
  decisions decisions:none decisions:1 decisions:3 decisions:6 decisions:49 decisions:long decisions:viet decisions:lit decisions:green decisions:drag decisions:down decisions:end
  decisions:off
- live live:2 live:1 live:note live:2:note live:1:note live:sending live:sent live:needs live:2:needs live:hundred
- live:team live:team:needs live:empty
- look:fw look:cli look:be look:web look:desk look:docs look:cur look:kilo look:be:offline look:desk:long look:fw:needs look:fw:note look:fw:sending look:fw:sent
+ decisions:6:advice:pick decisions:6:auto:pick decisions:6:ask:pick decisions:lit:advice:pick decisions:green:auto:pick decisions:long:advice:pick decisions:viet:auto:pick decisions:none:auto
+ decisions:off:auto:pick
+ live live:note live:sending live:needs live:hundred live:app live:app:needs live:alone live:empty live:offline live:names live:marks
+ live:news live:hundred:news live:line:listen live:line:listen:low live:line:listen:loud live:line:think live:line:waits live:line:speak live:line:listen:names live:finger live:news:finger live:line:listen:finger
+ live:still live:still:news live:still:line:waits live:still:line:speak live:names:news live:marks:news live:offline:news live:hundred:line:listen
+ look:fw look:cli look:be look:web look:desk look:docs look:cur look:kilo look:be:offline look:desk:long look:fw:needs look:fw:note look:fw:sending
+ look:fw:line:listen look:fw:line:think look:fw:line:speak
  ota:0 ota:62 ota:100 ota:restart)
 python3 - "$out/pod_render" "${screens[@]}" > "$out/now.txt" <<'EOF'
 import concurrent.futures, hashlib, os, subprocess, sys

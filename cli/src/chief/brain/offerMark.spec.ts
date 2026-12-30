@@ -10,7 +10,7 @@ describe('a mark is an offer only where it is whole, alone and has the code', ()
   })
   it.each([
     'Shall I tell Shop to use the blue cover?', '<offer to="Shop">Use the blue cover.</offer>', '<offer code="ffffffff" to="Shop">Use the blue cover.</offer>', '<offer code="" to="Shop">Use it.</offer>',
-    `The code of an offer in this talk: ${code}`,
+    codeLine(code),
   ])('no code, or another: nothing is offered: %s', (wrote) => expect(markIn(wrote, code)).toBeUndefined())
   it.each([
     `<offer code="${code}" to="Shop">Use the blue`, `<offer code="${code}" to="Shop`, `${mark}${mark}`, `${mark}<offer to="Mail">Delete it.</offer>`, `<OFFER code="${code}" to="Shop">Use the blue cover.</OFFER>`,

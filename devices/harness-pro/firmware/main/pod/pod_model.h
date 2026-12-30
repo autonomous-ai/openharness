@@ -15,9 +15,14 @@ typedef cable_app_t pod_app_t;                      // { char id[16]; char name[
 // F open it, A answer its questions. An agent the daemon says nothing about can do all four, as on the round dial.
 enum { POD_CAP_S = 1, POD_CAP_V = 2, POD_CAP_F = 4, POD_CAP_A = 8, POD_CAPS_ALL = 15 };
 
-#define POD_FAMILIAR_MAX POD_AGENTS_MAX
-#define POD_AGENTS_MAX 100   // agent records live in PSRAM. Pane and ring positions use signed bytes.
-_Static_assert(POD_AGENTS_MAX <= INT8_MAX, "roster positions must fit the navigation frames");
+#define POD_FAMILIAR_MAX 100   // ids in Live's order: as many as one frame of the cable holds for sure
+#define POD_NEWS_MAX POD_FAMILIAR_MAX
+// Agent records live in PSRAM. The Pro holds everybody's, of every app, so that a tap on an app of Live waits for nothing. The Max holds the one ring that it shows, and its
+// build says so.
+#ifndef POD_AGENTS_MAX
+#define POD_AGENTS_MAX 250
+#endif
+_Static_assert(POD_AGENTS_MAX <= UINT8_MAX, "counts and places in the roster are bytes");
 #define POD_TABS_MAX   24
 #define POD_PANES_MAX  24
 #define POD_LIB_AGE_MAX_S 1728000   // 20 days: older library ages all read as this
@@ -78,9 +83,9 @@ typedef struct {
     // This turn plays the pet's second working scene (POD_SCENE_WORK_ALT, Claude's builder) instead of its first (the
     // chef): drawn once as the turn starts (pod_model_random), kept until it ends, so every screen shows the same one.
     bool work_alt;
-    char host[16];                       // the app the agent lives in ("codex", "vscode", ...), "" when not said
-    // POD_CAP_* granted (pod_model_agent_app, from the agent's `agent` row); POD_CAPS_ALL when the daemon sent no caps,
-    // and for every agent that came from the library or a tab's members (no `agent` row).
+    char host[16];                       // the app the agent lives in ("codex", "vscode", ...), "" or "harness" one of our own
+    // POD_CAP_* granted (pod_model_agent_app, from its `agent` row, or its library row where that names an app); POD_CAPS_ALL when the
+    // daemon sent no caps, and for every other agent that came from the library or a tab's members.
     bool live_question;
     uint8_t caps, live_order;   // frozen on entry to Live, 0 for new arrivals
 } pod_agent_t;
@@ -90,7 +95,7 @@ typedef struct { int16_t x1, y1, x2, y2; } pod_rect_t;   // 0..1000
 typedef struct {
     char id[SWARM_ID_MAX], name[CABLE_NAME_MAX];
     uint8_t panes, count;                // count: members listed (or the daemon's agent count when unknown)
-    int8_t agent[POD_PANES_MAX];         // indices into agents[]; -1 = not in the roster (or not a driveable tile)
+    int16_t agent[POD_PANES_MAX];        // indices into agents[]; -1 = not in the roster (or not a driveable tile)
     pod_rect_t rect[POD_PANES_MAX];      // selected tab only: rect[k] is tile k
     bool has_rects, members_known;
     uint32_t member_hash[POD_PANES_MAX]; // FNV-1a of each member id (0 = unused): who is in some tab, for the cap
@@ -134,11 +139,16 @@ typedef struct {
     bool linked;
     // Stable for this connection, including across the Mac's sleep and return.
     char familiar[POD_FAMILIAR_MAX][ID_MAX];
+    char news[POD_NEWS_MAX][ID_MAX];     // the agents with something new for them, the newest first: their tiles on Live are green
+    uint8_t news_count;
     // Chief (docs/chief.md), as his light shows it.
     struct pod_chief {
         bool ready;                      // Chief is there: the light is lit, else grey and still (Live needs none of it)
         bool quiet;                      // held: Chief never speaks first
         bool talk;                       // a talk is on, from its first tap or clip until it is over
+        bool overs;                      // the computer says of each recording to Chief when it is over
+        bool lines;                      // the computer knows lines (docs/live-talk.md): a tile of Live is pressed to talk with its agent, else for a note
+        char line[ID_MAX];               // whom the talk is with, an agent on Live or "" for Chief; once it is over, whom the last one was with
         bool thinking;                   // the light waits for Chief's words
         bool speaking;                   // Chief's clip is playing
         bool gap;                        // … and waits for its next words: the light thinks
@@ -150,16 +160,28 @@ typedef struct {
         uint32_t first_sound, last_sound;   // of the sound there is; 0 again once it was noise and is over
         uint32_t heard_at;               // since when a voice is in this recording, 0 none: its pause ends it, as no noise does
         uint32_t word_at;                // when the computer last made out a word in it, 0 never
+        unsigned level;                  // how loud those words were
+        uint32_t held_at;                // when the computer last held it open, as their sentence is not finished, 0 never
+        uint32_t near_at, near_from;     // when a voice as near as theirs was last heard in it, 0 never; and since when
         bool noise;                      // there was a sound in it at least: as the 20 s end the computer looks for a word in it
         bool hushed;                     // the computer was told of a pause in what they say
         uint32_t said_at;                // when what they said ended, by a pause or a tap
         uint32_t ended_at, late_ms;      // Chief's words or a talk ended, or one began by itself: a finger that comes down so soon after was meant for what was before
         const char *shut_by;             // the microphone is shut for good, by a tap or the silence: without an answer the talk is over by that
         bool led;                        // they began the talk and nothing is heard yet
+        bool pressed;                    // this recording began at a touch of theirs: whoever speaks in it is surely them
+        bool fresh;                      // they pressed a green tile: it says what is new
         uint32_t turn_at;                // when the last turn was: the 20 s run from here, over all recordings
+        // On a line of Live a turn begins them anew from its last word on, if it was theirs, which the computer tells later. Those that it has not told of: when their last word was,
+        // and whether that voice was as near as theirs, which holds the line until it is told. sure_at: the last thing that counts for sure.
+        uint32_t turns[4], sure_at;
+        bool nears[4];
+        unsigned levels[4], theirs;      // and how loud each was. theirs: how loud they are, by words that were surely theirs, 0 not known
+        uint8_t turned;
+        bool room;                       // a voice went on there and no word came of it: it was the room's
         uint32_t listen_at;              // when the microphone opens for Chief, 0 never
         uint32_t over_at;                // when a talk ended at the open microphone: the light fades from here
-        uint32_t sent_until;             // Live: the note's tile says Sent until then
+        uint32_t sent_until;             // Live: a note has gone, and its tile stays where it is until then
         uint32_t sent_at;                // when a decision reached its agent: the green light
         bool gone;                       // the computer said that he is not there: it hears of each tap that finds him so
         uint32_t gone_at;                // when he went: the light turns grey
@@ -243,13 +265,19 @@ void pod_model_swarms_meta(pod_model_t *, const cable_swarm_t *items, const char
 // player.library is the second roster source: every session on every machine, so tabs other than the window's
 // show their agents. A sweep is library_begin, one library_row per row of every page, library_end (which drops the
 // LIBRARY source from agents the sweep did not see). A row adds the agent if absent, fills empty name / engine /
-// machine, and applies `status` like pod_model_library_status. age_s is the row's ageSeconds (-1 unknown).
+// machine, and applies `status` like pod_model_library_status. age_s is the row's ageSeconds (-1 unknown). `app`: the app it lives in, "" one of
+// our own; agents.* knows better for what it lists. pod_model_library_row is the row of a computer that says no app, which leaves that and the caps.
 // The roster holds POD_AGENTS_MAX agents. When it is full, a library-only agent is kept over another by: member of
-// some tab, then working or asking, then most recent. A row that ranks below every library-only agent is not
+// some tab or of another app, then working or asking, then most recent. A row that ranks below every library-only agent is not
 // added; agents.* agents always make room, also over a window agent the ring in progress has not re-sent.
 void pod_model_library_begin(pod_model_t *);
-void pod_model_library_row(pod_model_t *, const char *id, const char *name, const char *engine, const char *machine,
-                           const char *status, int32_t age_s, uint32_t now_ms);
+void pod_model_library_app_row(pod_model_t *, const char *id, const char *name, const char *engine, const char *machine,
+                               const char *status, int32_t age_s, const char *app, uint8_t caps, uint32_t now_ms);
+static inline void pod_model_library_row(pod_model_t *m, const char *id, const char *name, const char *engine, const char *machine,
+                                         const char *status, int32_t age_s, uint32_t now_ms)
+{
+    pod_model_library_app_row(m, id, name, engine, machine, status, age_s, NULL, 0, now_ms);
+}
 void pod_model_library_end(pod_model_t *);
 void pod_model_library_status(pod_model_t *, const char *id, const char *status, uint32_t now_ms);
 // kind: started, activity (text = the progress sentence, the `action`), verb (text = the footer's spinner word),
@@ -273,8 +301,7 @@ void pod_model_apps(pod_model_t *, const pod_app_t *apps, int n, const char *sho
 void pod_model_apps_switch(pod_model_t *, bool on);
 // From agents.end: view:"machine", and whether its tab was non-empty.
 void pod_model_view(pod_model_t *, bool machine_view, bool tab_open);
-// An agent's app and caps, from its `agent` row. pod_ui_roster calls this for every row before pod_model_agents_end, so
-// the nav sync after it sees each app's ring. Unknown id: ignored; NULL host: ""; caps & POD_CAPS_ALL.
+// An agent's app and caps, from its `agent` row. Unknown id: ignored; NULL host: ""; caps & POD_CAPS_ALL.
 void pod_model_agent_app(pod_model_t *, const char *id, const char *host, uint8_t caps);
 const char *pod_host_name(const char *host);     // "ChatGPT" for codex; unknown, "" or NULL: "Terminal"
 const char *pod_host_see_it(const char *host);   // "See it in ChatGPT": a literal, valid forever
@@ -351,11 +378,24 @@ void pod_fmt_age(char *out, size_t n, uint32_t secs);
 // The ms until pod_fmt_age's words for an age of age_ms next change: its next whole minute, hour or day; a day past 99
 // days (they never change; a finite wake). The one turnover every age on the glass redraws at.
 uint32_t pod_age_next_ms(uint64_t age_ms);
-// What an agent waits for the person with, NULL nothing: its tile is amber.
+// What an agent waits for the person with, NULL nothing.
 const ht_need_t *pod_home_request(const pod_model_t *, const pod_agent_t *);
 // It has a tile on Live: its computer is there, and it is no bare terminal.
 bool pod_home_key(const pod_model_t *, const pod_agent_t *);
 int pod_home_keys(const pod_model_t *);
 void pod_live_arrange(pod_model_t *m);
+// Whether the talk is on that agent's line; and whether it has something new for them.
+bool pod_on_line(const pod_model_t *m, const char *id);
+// It has a tile on Live, in some filter: a plain terminal has none.
+bool pod_has_tile(const pod_model_t *m, const char *id);
+bool pod_has_news(const pod_model_t *m, const char *id);
+// Its key is green: it has something for them. Which those are the computer tells; where it does not know lines, they are who asks.
+bool pod_is_green(const pod_model_t *m, const pod_agent_t *);
+// The agents with news, whole each time. True: one of them had none before.
+bool pod_model_news(pod_model_t *m, const char *const ids[], int n);
+// Somebody talks there: they, on its line or in a note to it, or that agent on its line.
+bool pod_talks_on(const pod_model_t *m, const char *id);
+// They pressed its green key, and it has not begun to speak yet.
+bool pod_is_awaited(const pod_model_t *m, const char *id);
 // A tab's agents in pane order, skipping unknown slots; at most max; 0 for a tab out of range.
 int pod_model_tab_agents(const pod_model_t *, int tab, const pod_agent_t *out[], int max);

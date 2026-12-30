@@ -36,13 +36,13 @@ export class VoiceWatch {
   async access(): Promise<VoiceAccess | null> {
     const voice = await this.deps.voice()
     if (!voice) this.goes('none on this computer')
-    return voice && { speak: (text, signal) => this.speak(voice, text, signal) }
+    return voice && { speak: (text, signal, its) => this.speak(voice, text, signal, its) }
   }
 
-  private async *speak(voice: VoiceAccess, text: string, signal: AbortSignal): AsyncGenerator<Buffer> {
+  private async *speak(voice: VoiceAccess, text: string, signal: AbortSignal, its?: string): AsyncGenerator<Buffer> {
     let hasBegun = false
     try {
-      for await (const part of voice.speak(text, signal)) {
+      for await (const part of voice.speak(text, signal, its)) {
         hasBegun = true
         yield part
       }
@@ -57,7 +57,7 @@ export class VoiceWatch {
       // Before it is given up: the light thinks still, and what it says next is said to that.
       if (hasBegun || signal.aborted || !await speaks) throw error
     }
-    yield* voice.speak(text, signal)
+    yield* voice.speak(text, signal, its)
   }
 
   /** Whether one plain word is spoken now. */

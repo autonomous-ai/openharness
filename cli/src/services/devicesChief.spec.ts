@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gzipSync } from 'node:zlib'
+import { gunzipSync, gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chiefFolder } from '../chief/folder.js'
 import { Book, none } from '../chief/shared/book.js'
@@ -30,11 +30,53 @@ function setup(over: Partial<ChiefSharingDeps> = {}, rows: ListedMachine[] = [ro
     machines: { list: () => ({ machines: rows, source }), find: (id) => rows.find((one) => one.machineId === id), refresh: vi.fn(async () => null) },
     linked: (id) => id !== 'theirs',
     ask: async (id, payload) => { asked.push([id, payload]); return { error: 'BAD_REQUEST' } },
-    tell: (line) => { told.push(line); return true }, without: (body) => body(), changed: vi.fn(), volume: vi.fn(), over: vi.fn(), quiet: vi.fn(), log: (line) => { logged.push(line) }, ...over,
+    tell: (line) => { told.push(line); return true }, without: (body) => body(), changed: vi.fn(), volume: vi.fn(), over: vi.fn(), quiet: vi.fn(), places: () => ({ claude: [], codex: [] }), log: (line) => { logged.push(line) }, ...over,
   })
   return { sharing, logged, asked, told }
 }
 const copy = () => { const at = chiefFolder('here', dataDir)!; mkdirSync(at, { recursive: true, mode: 0o700 }); return at }
+
+describe('what they answered in old sessions', () => {
+  const session = (words: string) => ['{"type":"assistant","timestamp":"2026-11-20T09:00:00.000Z","cwd":"/work/garden","message":{"role":"assistant","content":[{"type":"text","text":"Paint it red?"}]}}', JSON.stringify({ type: 'user', timestamp: '2026-11-20T09:01:00.000Z', cwd: '/work/garden', message: { role: 'user', content: words } }), ''].join('\n')
+  const lie = () => {
+    const projects = join(dataDir, 'projects')
+    mkdirSync(join(projects, 'garden'), { recursive: true })
+    writeFileSync(join(projects, 'garden', '0b1c2d3e-0000-4000-8000-000000000001.jsonl'), session('yes, red'))
+    return () => ({ claude: [projects], codex: [] })
+  }
+
+  it('is read here, asked of the computer it lies on, and told to one that asks, with none of the engine read for it', async () => {
+    const heard = vi.spyOn(Share.prototype, 'heard'), { sharing, asked } = setup({ places: lie() })
+    const one = { agent: '0b1c2d3e-0000-4000-8000-000000000001', machine: 'here', project: 'garden', at: '2026-11-20T09:01:00.000Z', said: 'Paint it red?', began: '', words: 'yes, red' }
+    expect(await sharing.past('here', { limit: 5 })).toEqual({ answers: [one], more: false })
+    const told = await sharing.heard('b', { past: { limit: 5 } })
+    expect(JSON.parse(gunzipSync(Buffer.from(told.gz as string, 'base64')).toString())).toEqual({ answers: [one], more: false })
+    expect(await sharing.past('b', { limit: 5, before: '2026-11-20T09:01:00.000Z' })).toBeNull()
+    expect(asked).toEqual([['b', { chief: { past: { limit: 5, before: '2026-11-20T09:01:00.000Z' } } }]])
+    expect(heard).not.toHaveBeenCalled()
+    sharing.stop()
+  })
+
+  it('waits while a talk is on here', async () => {
+    const collect = vi.spyOn(await import('../chief/decide/collect.js'), 'openCollect'), { sharing, logged } = setup({ places: lie() })
+    sharing.talks(true)
+    await sharing.past('b', { limit: 5 })
+    const { isTalking, log } = collect.mock.calls[0]![0]
+    expect(isTalking()).toBe(true)
+    sharing.talks(false)
+    expect(isTalking()).toBe(false)
+    log('past: a session cannot be read · EIO')
+    expect(logged).toEqual(['[chief] past: a session cannot be read · EIO'])
+    sharing.stop()
+  })
+
+  it('that cannot be read is said by its kind alone', async () => {
+    const { sharing, logged } = setup({ places: () => { throw Object.assign(new Error('SECRET'), { code: 'EIO' }) } })
+    expect(await sharing.past('here', { limit: 5 })).toBeNull()
+    expect(logged).toEqual(['[chief] past: not read · EIO'])
+    sharing.stop()
+  })
+})
 
 describe('its code', () => {
   it('is read for a Pro, for another computer\'s word, or for a copy that is here; never for a list or a line', async () => {

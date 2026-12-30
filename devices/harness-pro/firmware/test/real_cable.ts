@@ -17,6 +17,7 @@ import { CableDecoder, CableType } from '../../../../cli/src/cable/cableFrame.js
 import { CableSession, type CableHost, type CablePort } from '../../../../cli/src/cable/cableSession.js'
 import { ChiefDesk } from '../../../../cli/src/cable/chiefPro.js'
 import { DialLog } from '../../../../cli/src/cable/dialLog.js'
+import type { AppList } from '../../../../cli/src/cable/hosts/types.js'
 import type { ChiefLine, ChiefRow, VoiceAccess } from '../../../../cli/src/chief/types.js'
 
 export class Broken extends Error {}
@@ -24,7 +25,13 @@ export class Broken extends Error {}
 /** What the glass shows, as pro_sim tells it. */
 export interface Screen {
   dark: boolean; mic: boolean; talk: boolean; light: string; page: string; note: string; lit: string
+  /** The agent whose line of Live they are on. */
+  line: string
+  /** The green tiles. */
+  news: string[]
   hits: Array<{ action: string; x: number; y: number; w: number; h: number; id: string }>
+  /** What is drawn, in its order; words have a text. */
+  runs: Array<{ text?: string }>
 }
 interface Answer { tx: string[]; screen?: Screen; fault: unknown }
 
@@ -74,18 +81,20 @@ class Firmware {
   stop(): void { this.proc.stdin.end() }
 }
 
-/** What the recording [pcm] holds: each word's number, and in how many blocks it is. */
-function numbersIn(pcm: Buffer): Array<{ word: number; blocks: number; last: number }> {
-  const heard: Array<{ word: number; blocks: number; last: number }> = []
+/** What the recording [pcm] holds: each word's number, and in how many blocks it is. [heard]: what was in the [before] blocks before it. */
+function numbersIn(pcm: Buffer, before = 0, heard: Array<{ word: number; blocks: number; last: number }> = []): Array<{ word: number; blocks: number; last: number }> {
   for (let at = 0; at + BLOCK <= pcm.length; at += BLOCK) {
     let word = 0
     for (let i = 0; i < 16; i++) word |= (pcm.readInt16LE(at + i * 2) & 1) << i
     if (!word) continue
     const same = heard.find((one) => one.word === word)
-    if (same) { same.blocks++; same.last = at / BLOCK } else heard.push({ word, blocks: 1, last: at / BLOCK })
+    const last = before + at / BLOCK
+    if (same) { same.blocks++; same.last = last } else heard.push({ word, blocks: 1, last })
   }
   return heard
 }
+
+const OURS = ['a1', 'a2', 'a3'].map((id) => ({ id, name: `agent ${id}`, engine: 'claude' }))
 
 export class World {
   readonly r: () => number
@@ -93,7 +102,7 @@ export class World {
   private pro = new Firmware(this.starts)
   private zero = 0   // when this Pro started, on the world's clock
   t = 0
-  screen: Screen = { dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', lit: '', hits: [] }
+  screen: Screen = { dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', line: '', lit: '', news: [], hits: [], runs: [] }
   readonly log: string[] = []
   readonly counts: Record<string, number> = {}
   private todo: Array<{ at: number; n: number; go: () => void }> = []
@@ -112,6 +121,8 @@ export class World {
   /** Harness runs, and Chief's process in it. */
   isUp = false
   isThere = true
+  /** Frames of the computer's that are damaged on their way, by what they say. */
+  damages: (frame: string) => boolean = () => false
   /** Damaged bytes: since when one is not made up for. */
   private hurtAt = -Infinity
   mayHurt = false
@@ -124,12 +135,16 @@ export class World {
   /** Clips that were taken, and not told yet what came of them. */
   readonly taken = new Set<number>()
   readonly atAgents: Array<{ agentId: string; text: string }> = []
+  /** Agents in other apps of the computer than Tim, beside its own three. */
+  others: Array<{ id: string; app: string }> = []
+  /** The agents whose pane came up on the computer. */
+  readonly focused: string[] = []
 
   // The person
   private finger: Array<[down: number, x: number, y: number, at: number]> = []
   button: 'press' | undefined
   private voice: Array<{ from: number; to: number; word: number; level: number }> = []
-  /** Every word they ever said, by its number, and into whose microphone: the light's, an agent's, nobody's, or more than one. */
+  /** Every word they ever said, by its number, and into whose microphone: the light's, that of an agent's line, nobody's, or more than one. */
   readonly words: string[] = ['']
   readonly into: Array<string | undefined> = [undefined]
   /** How loud they speak. The Pro's own ear misses a low voice. */
@@ -137,6 +152,12 @@ export class World {
   private readonly office: Int16Array | undefined
   /** How long the recognizer takes for the last of their words. It says nothing before that where it is set. */
   slowMs: number | undefined
+  /** How likely Chief's model takes it to be that they were through, by what they had said at their pause, and how long it reads. As a rule they were. */
+  reads: (text: string) => number | undefined = () => 1
+  readMs = 300
+  /** And how long after their pause Chief has what comes next. */
+  readyMs = 900
+  private pausedIn: string | undefined
   private busy = 0   // recognizers, and a Chief, that are at it
 
   constructor(seed: number, private readonly kind: { isLossy?: boolean; isLoud?: boolean } = {}) {
@@ -170,6 +191,19 @@ export class World {
         this.lines.push(line)
         this.note(`    Chief hears ${JSON.stringify(line).slice(0, 170)}`)
         if ('said' in line) this.taken.delete(line.said.id)
+        if ('perhaps' in line) {
+          const { id, text, silentMs } = line.perhaps, { desk } = this
+          // As Chief does: read as they pause, again as their silence grows for as long as it is the half of something, and at some time it has what comes next.
+          this.pausedIn = id
+          const from = this.t - (silentMs ?? 450), reads = ([at, ...more]: number[]): void => this.later(Math.max(0, from + at! - this.t) + this.readMs, () => {
+            const chance = this.reads(text)
+            if (this.pausedIn !== id || chance === undefined) return
+            desk.through(id, { chance })
+            if (chance < 0.5 && more.length) reads(more)
+          })
+          reads([500, 1_500, 3_000, 5_000, 8_000, 12_000])
+          this.later(this.readyMs, () => { if (this.pausedIn === id) desk.through(id, { ready: true }) })
+        }
         this.hears(line)
         return true
       } },
@@ -211,7 +245,7 @@ export class World {
     this.isLocked = is
     void (is ? this.session.sleep() : this.session.wake())
   }
-  say(id: number, text: string, more: { answers?: string; about?: string; ends?: true; more?: true } = {}): boolean {
+  say(id: number, text: string, more: { answers?: string; about?: string; to?: string; ends?: true; more?: true } = {}): boolean {
     const isTaken = this.desk.say({ id, text, ...more })
     if (isTaken) this.taken.add(id)
     this.note(`    Chief says ${id} ${JSON.stringify(more)}: ${isTaken ? 'taken' : 'refused'}`)
@@ -225,13 +259,24 @@ export class World {
       await new Promise((resolve) => setTimeout(resolve, this.is(0.04) ? 900 : this.int(20, 160)))
     }
   }
+  /** Somebody in another app comes or goes. */
+  has(...others: Array<{ id: string; app: string }>): void { this.others = others; void this.session.syncAgents() }
+  /** The line over LIVE: Tim, and an app for each of the others; none where he is alone. */
+  private line(): AppList {
+    const of = new Map([['harness', 3]])
+    for (const { app } of this.others) of.set(app, (of.get(app) ?? 0) + 1)
+    return { shown: '', who: this.others.map(({ id }) => id).join(), apps: of.size < 2 ? [] : [...of].map(([id, count]) => ({ id, name: id === 'harness' ? 'Tim' : id, count, waiting: 0, working: 0 })) }
+  }
   private host(): CableHost {
     const nothing = (): void => {}
     return {
       localMachine: () => ({ id: 'm1', name: 'Mac' }), listMachines: async () => ({ machines: [], source: 'backend' as const }), selectedMachine: () => 'm1', selectMachine: async () => ({ ok: true as const }),
       listSwarms: () => ({ selected: '', swarms: [], tiles: [] }), selectSwarm: nothing, listUnread: () => [], appName: () => 'harness', voiceLang: () => 'en', agentTotal: () => 3, activeSwarm: () => '',
-      listAgents: async () => ['a1', 'a2', 'a3'].map((id) => ({ id, name: `agent ${id}`, engine: 'claude' })), describe: () => undefined, stopTurn: nothing, scrolled: nothing, answer: nothing,
-      focus: nothing, openAgent: nothing, updateAgent: nothing, listModels: async () => [], recentSummaries: async () => [], forkAgent: async () => ({ ok: false as const, error: 'no' }), route: nothing,
+      listAgents: async () => OURS,
+      listAgentSnapshot: async () => ({ agents: OURS, tab: 't1', total: OURS.length, apps: this.line() }),
+      playerLibrary: async () => [...OURS, ...this.others.map(({ id, app }) => ({ id, name: `agent ${id}`, engine: 'codex', app, caps: 'sv' }))].map((one) => ({ ...one, machineId: 'm1', status: 'idle' as const, lastActivityAt: null })),
+      describe: () => undefined, stopTurn: nothing, scrolled: nothing, answer: nothing,
+      focus: (agentId: string) => { this.focused.push(agentId) }, openAgent: nothing, updateAgent: nothing, listModels: async () => [], recentSummaries: async () => [], forkAgent: async () => ({ ok: false as const, error: 'no' }), route: nothing,
       routeInWindow: nothing, appFocus: nothing, voiceEnded: nothing, spoke: nothing, voiceRefusal: nothing, isKnownPro: () => true, glassState: () => this.isLocked ? 'sleep' : 'wake', chief: this.desk,
       onFault: (error: unknown) => { this.note(`  FAULT ${String(error)}`); throw error }, log: (line: string) => { this.note(`  log ${line.slice(0, 170)}`) },
       sendTurn: (agentId: string, text: string) => { this.note(`    agent ${agentId} gets "${text}"`); this.atAgents.push({ agentId, text }) },
@@ -247,24 +292,41 @@ export class World {
     const words = heard.filter(({ blocks, word }) => blocks >= 12 && word < this.words.length).map(({ word }) => this.words[word])
     return words.length ? `${words.join(' ')}.` : ''
   }
-  /** The recognizer: words as they are said, about once a second, and all of them once the recording is over. */
+  /** The recognizer: words as they are said, about once a second, those before a third of a second of silence for good, and all of them once the recording is over. */
   private recognizes(socket: ServerSocket): void {
-    let pcm: Buffer = Buffer.alloc(0), told = 0, isOver = false
+    let rest: Buffer = Buffer.alloc(0), end = 0, told = 0, isOver = false, closing = -1
+    const heard: ReturnType<typeof numbersIn> = []
     const send = (frame: Record<string, unknown>): void => { if (socket.readyState === 1) socket.send(JSON.stringify(frame)) }
+    const tells = (final: boolean, at = end, until = heard.length): void => {
+      if (isOver || this.slowMs || socket.readyState !== 1) return
+      const text = this.sentence(heard.slice(told, until)).replace(/\.$/, '')
+      // As the backend: of a stretch with no word in it nothing is told.
+      if (text) send({ type: 'partial', text, final, start: 0, end: at / 100 })
+      if (final) told = until
+    }
     const tick = (): void => {
       if (isOver || this.slowMs || socket.readyState !== 1) return
-      const heard = numbersIn(pcm), isPause = heard.length > told && pcm.length / BLOCK - heard.at(-1)!.last > 60
-      send({ type: 'partial', text: this.sentence(heard.slice(told)).replace(/\.$/, ''), final: isPause, start: 0, end: pcm.length / BLOCK / 100 })
-      if (isPause) told = heard.length
+      tells(false)
       this.later(this.int(700, 1_200), tick)
     }
     this.later(this.int(60, 300), () => send({ type: 'ready' }))
     this.later(900, tick)
     socket.on('message', (data: Buffer, isBinary: boolean) => {
-      if (isBinary) { pcm = Buffer.concat([pcm, data]); return }
+      if (isBinary) {
+        rest = Buffer.concat([rest, data])
+        numbersIn(rest, end, heard)
+        const blocks = Math.floor(rest.length / BLOCK), words = heard.length
+        end += blocks
+        rest = rest.subarray(blocks * BLOCK)
+        if (words <= told || words === closing || end - heard[words - 1]!.last <= 30) return
+        const at = end
+        closing = words
+        this.later(this.int(150, 300), () => tells(true, at, words))
+        return
+      }
       if ((JSON.parse(data.toString()) as { type: string }).type !== 'finalize') return
       isOver = true
-      this.works(this.slowMs ?? this.int(120, 600), () => send({ type: 'done', text: this.sentence(numbersIn(pcm)) }))
+      this.works(this.slowMs ?? this.int(120, 600), () => send({ type: 'done', text: this.sentence(heard) }))
     })
   }
 
@@ -280,8 +342,12 @@ export class World {
       path: '/dev/real-cable',
       get isOpen() { return isOpen && world.isPlugged },
       write: (bytes) => new Promise((done) => {
-        decoder.feed(bytes, (frame) => this.tells('  computer', frame.type, frame.payload))
-        this.out.push({ bytes: this.hurts(Buffer.from(bytes), 'the Pro'), done })
+        const sent = this.hurts(Buffer.from(bytes), 'the Pro')
+        decoder.feed(bytes, (frame) => {
+          this.tells('  computer', frame.type, frame.payload)
+          if (frame.type === CableType.Json && this.damages(Buffer.from(frame.payload).toString('utf8'))) { this.note('! damaged on its way'); sent[sent.length - 1]! ^= 0x5a }
+        })
+        this.out.push({ bytes: sent, done })
       }),
       close: async (why = 'closed') => {
         if (!isOpen) return
@@ -311,7 +377,7 @@ export class World {
     this.pro = new Firmware(++this.starts)
     this.zero = this.t
     this.finger = []
-    this.screen = { ...this.screen, dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', lit: '' }
+    this.screen = { ...this.screen, dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', line: '', lit: '' }
     this.later(this.int(300, 900), () => this.plug(true))
   }
   private hurts(bytes: Buffer, way: string): Buffer {
@@ -334,6 +400,11 @@ export class World {
     const [from, to] = isLeft ? [610, 110] : [110, 610]
     this.touch(1, from, 330, 0); this.touch(1, 360, 330, 80); this.touch(0, to, 330, 160)
   }
+  /** Up over the glass from where they are, in a fifth of a second. */
+  stroke(x: number, y: number): void {
+    this.note(`> they stroke up from ${x}, ${y}`)
+    this.touch(1, x, y, 0); this.touch(1, x, Math.max(0, y - 90), 80); this.touch(0, x, Math.max(0, y - 220), 180)
+  }
   /** What can be touched, by what it does. */
   of(action: string): Array<{ x: number; y: number; id: string }> {
     return this.screen.hits.filter((hit) => hit.action === action).map(({ x, y, w, h, id }) => ({ x: x + (w >> 1), y: y + (h >> 1), id }))
@@ -353,11 +424,17 @@ export class World {
     this.note(`> they say ${text}, at ${this.level}`)
     return { ms: at - this.t, text }
   }
+  /** A voice with no word in it, theirs as they think or somebody else's beside them, once that is quiet again. */
+  hum(ms: number, level = this.level): number {
+    this.note(`> somebody hums for ${ms} ms, at ${level}`)
+    this.voice.push({ from: this.t, to: this.t + ms, word: 0, level })
+    return ms
+  }
   get isSpeaking(): boolean { return this.voice.some(({ to }) => to > this.t) }
   private sound(): Buffer {
     const block = Buffer.alloc(BLOCK), now = this.voice.find(({ from, to }) => from <= this.t && this.t < to)
     if (now) {
-      const whose = this.screen.mic ? this.screen.note || 'Chief' : 'nobody', was = this.into[now.word]
+      const whose = this.screen.mic ? this.screen.line || 'Chief' : 'nobody', was = this.into[now.word]
       this.into[now.word] = was === undefined || was === whose ? whose : 'more than one'
     }
     for (let i = 0; i < BLOCK / 2; i++) {
@@ -415,7 +492,7 @@ export class World {
     this.agree()
   }
   private sees(now: Screen): void {
-    const was = this.screen, tell = (s: Screen): string => [s.page, s.light, s.mic && 'mic', s.talk && 'talk', s.dark && 'dark'].filter(Boolean).join(' ')
+    const was = this.screen, tell = (s: Screen): string => [s.page, s.light, s.mic && 'mic', s.talk && 'talk', s.line, s.dark && 'dark'].filter(Boolean).join(' ')
     this.screen = now
     if (tell(was) !== tell(now)) this.note(`      Pro shows ${tell(now)}`)
   }

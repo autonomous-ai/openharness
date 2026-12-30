@@ -476,7 +476,7 @@ describe('PaneDelivery.sendTold', () => {
 
   it('a deliver that throws is the caller\'s, and tells nothing', () => {
     const t = told()
-    const pane = new PaneDelivery({ turns: { deliver: () => { throw new Error('core gone') }, onDelivery: () => () => {} },
+    const pane = new PaneDelivery({ turns: { cancelDelivery: () => false, deliver: () => { throw new Error('core gone') }, onDelivery: () => () => {} },
       uuid: () => 'u', after: () => () => {}, log: () => {} })
     expect(() => pane.sendTold('h', 'hello', 'docs', t.tell)).toThrow('core gone')
     expect(t.lines).toStrictEqual([])
@@ -802,6 +802,45 @@ describe('deliver, for Chief', () => {
     r.tell(id, 'started')
     expect(await answered(became)).toStrictEqual({ end: 'reached', reason: undefined })
     expect(r.timers.size).toBe(0)
+  })
+
+  // The person began to type their answer as Chief came to give one: theirs went first, and Chief's came right behind it.
+  describe('that may not wait', () => {
+    const now = (state: Parameters<PaneDelivery['deliver']>[2]) => { const r = rig(); return { r, became: r.pane.deliver('h', 'Ship it.', state, true) } }
+
+    it.each(['working', 'draft', 'waits', 'stopped', undefined] as const)('is not even handed over while its screen says %s', async (is) => {
+      const { r, became } = now(async () => is)
+      expect(await became).toStrictEqual({ end: 'refused', reason: 'not_resting' })
+      expect(r.delivered).toStrictEqual([])
+    })
+    it('nor while nobody can say', async () => {
+      const { r, became } = now(async () => { throw new Error('gone') })
+      expect(await became).toMatchObject({ end: 'refused' })
+      expect(r.delivered).toStrictEqual([])
+    })
+    it('is taken back as soon as the core holds it for a draft or a turn that began meanwhile', async () => {
+      let is: 'rests' | 'draft' = 'rests'
+      const { r, became } = now(async () => is)
+      await vi.waitFor(() => expect(r.delivered).toHaveLength(1))
+      is = 'draft'
+      r.queue(r.id(1))
+      r.to(1)
+      await vi.waitFor(() => expect(r.cancels.map(([id]) => id)).toStrictEqual([r.id(1)]))
+      expect(await answered(became)).toBe(PENDING)
+      r.tell(r.id(1), 'rejected', 'cancelled')
+      expect(await became).toStrictEqual({ end: 'refused', reason: 'cancelled' })
+    })
+    it('goes where the agent rests on, and where it was typed before it could be taken back', async () => {
+      const { r, became } = now(async () => 'rests')
+      await vi.waitFor(() => expect(r.delivered).toHaveLength(1))
+      r.queue(r.id(1))
+      r.to(1)
+      expect(await answered(became)).toBe(PENDING)
+      expect(r.cancels).toStrictEqual([])
+      r.tell(r.id(1), 'delivered')
+      r.tell(r.id(1), 'started')
+      expect(await became).toMatchObject({ end: 'reached' })
+    })
   })
 
   it('typed, and no turn starts in some seconds: nobody knows', async () => {

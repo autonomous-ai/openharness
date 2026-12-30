@@ -157,14 +157,20 @@ export function factHolds(fact: string, message: Pick<ChiefMessage, 'text' | 'at
 
 /** What Chief would do itself, or have them do. */
 export const OWN_VIEW = /\bI(?:['’]d| would| recommend| suggest| think| prefer| vote)\b|\bmy (?:own )?(?:pick|choice|advice|view|recommendation)\b|\b(?:you|we) should\b/i
+/** What nobody says aloud: marks, a path or a file, a number only a computer needs. */
+export function unsayable(spoken: string): string | undefined {
+  if (/^\s*[-*•]\s|[`*|{}<>[\]]/.test(spoken)) return 'spoken is said aloud: plain sentences, no lists or marks.'
+  if (/https?:|\b[a-z]:\\|\b\w{2,}[\\/]\w{2,}|\w_\w|\b\w+\.(?:ts|tsx|js|py|c|h|md|json|dart|go|rs|sh|ya?ml)\b/i.test(spoken)) return 'spoken holds a path, a link, a branch or a file name. Say what it is in plain words.'
+  if (/#\d|\bd\d+\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{6,}\b|\b(?:PRs?|pull requests?|issues?|tickets?|commits?) (?:number )?\d+/i.test(spoken)) return 'spoken holds a number only a computer needs. Say what the thing is in plain words.'
+  return undefined
+}
 /** Why [spoken] cannot be said aloud to the person, or undefined when it can. */
 export function unspeakable(spoken: string): string | undefined {
   if (!spoken) return 'spoken is empty: it is what the person hears.'
   if (spoken.length > SPOKEN_CHARS) return `spoken is ${spoken.length} letters, at most ${SPOKEN_CHARS}: which work, the choice, and the one fact that decides it.`
   if (!spoken.includes('?')) return 'spoken must put the choice to the person as a question.'
-  if (/^\s*[-*•]\s|[`*|{}<>[\]]/.test(spoken)) return 'spoken is said aloud: plain sentences, no lists or marks.'
-  if (/https?:|\b[a-z]:\\|\b\w{2,}[\\/]\w{2,}|\w_\w|\b\w+\.(?:ts|tsx|js|py|c|h|md|json|dart|go|rs|sh|ya?ml)\b/i.test(spoken)) return 'spoken holds a path, a link, a branch or a file name. Say what it is in plain words.'
-  if (/#\d|\bd\d+\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{6,}\b|\b(?:PRs?|pull requests?|issues?|tickets?|commits?) (?:number )?\d+/i.test(spoken)) return 'spoken holds a number only a computer needs. Say what the thing is in plain words.'
+  const no = unsayable(spoken)
+  if (no) return no
   if (OWN_VIEW.test(spoken)) return 'spoken holds your own view. That goes in pick and why; the person hears only the choice.'
   return undefined
 }

@@ -112,7 +112,7 @@ describe.skipIf(process.platform !== 'darwin')('a tester installs Chief, and goe
     writeFileSync(join(daemon.root, 'local', 'harness'), `#!/bin/sh\nexec '${process.env.E2E_NODE_PATH}' '${cliDir()}/cli.js' "$@"\n`)
     chmodSync(join(daemon.root, 'local', 'harness'), 0o755)
 
-    pro = await ChiefPro.open({ chief: null, fw: RELEASED_FW })
+    pro = await ChiefPro.open({ backend, chief: null, fw: RELEASED_FW })
     writeFileSync(join(daemon.root, 'dials.json'), JSON.stringify([{ serial: 'E2E-PRO', path: pro.path }]))
     harness('start')
     pro.dial.keepGreeting()

@@ -53,6 +53,11 @@ export interface Decisions {
   /** The person's call, `how` said once an agent took it. With none that did it still waits, with the call and what went wrong on
    *  it. Those of its agents that did not take it, or were not sent it, go on waiting as one of their own. */
   called(id: string, call: Pick<Decision, 'call' | 'words' | 'reason' | 'sent'>): Decision | undefined
+  /** Chief is about to answer it for them. It is written down before the words go: whatever ends in the middle, no Chief sends them a second time. Undefined
+   *  where it is over by now. */
+  tries(id: string): Decision | undefined
+  /** Chief answered it for them, by the mode they chose (decide/auto.ts), and [sent] took it. It is no call of theirs: nothing learns from it, and no score counts it. */
+  took(id: string, call: number, sent: NonNullable<Decision['sent']>): Decision | undefined
   /** The answer that [agent] was to get when its turn ended never reached it: it waits again, as one of its own, with what they said. */
   lost(id: string, agent: string): Decision | undefined
   /** Whether [side] is no longer where it was when it asked [d]: it is gone, or somebody wrote to it since, or it wrote anything but the very same. */
@@ -74,7 +79,7 @@ export interface Decisions {
   join(id: string, side: Side, spoken: string): Decision | undefined
   /** It is said better, or picked better, a few seconds after it opened: never once it has an answer, and the words never while
    *  they have them in their ears. */
-  better(id: string, more: Partial<Pick<Decision, 'spoken' | 'yes' | 'no' | 'proposed' | 'pick' | 'why' | 'by' | 'sure' | 'recalled' | 'beside' | 'topic' | 'about' | 'comes' | 'brought'>>): Decision | undefined
+  better(id: string, more: Partial<Pick<Decision, 'spoken' | 'yes' | 'no' | 'proposed' | 'pick' | 'why' | 'by' | 'sure' | 'final' | 'enough' | 'recalled' | 'beside' | 'topic' | 'about' | 'comes' | 'brought'>>): Decision | undefined
   /** It was just put to the person: until they had time to answer, its words and its agents stay as they heard them. With none: that talk is over. */
   put(id?: string): void
   /** They hear it or answer it now: it is not to be changed or taken back under them. [isSaid]: it is about to be said to them once more, so that
@@ -144,7 +149,7 @@ const clean = (d: Decision, its?: ChiefAgent): Decision => {
 }
 
 /** `model` is written on each pick (`by`); `now` is the replay's, which runs at the time of its events. */
-export async function openDecisions({ book, reader, model, log, now = Date.now, thinks: isMine = true, changed }: {
+export async function openDecisions({ book, reader, model, log, now = Date.now, thinks: isMine = true, changed, weighs }: {
   book: Book
   reader: Reader
   model: string
@@ -154,6 +159,8 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   thinks?: boolean
   /** Told of each line as it is written: how the decision was before, and why, when it was the store's own doing. */
   changed?: (now: Decision, before: Decision | undefined, why?: string) => void
+  /** So many ms more Chief weighs whether to answer it itself (decide/auto.ts): it waits for nobody until then. */
+  weighs?: (d: Decision) => number
 }): Promise<Decisions> {
   const decisions = new Map<string, Decision>()
   const viewed = new Set<string>()
@@ -249,11 +256,15 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     return undefined
   }
 
+  /** Told again once the first of those that are weighed is not any more. */
+  let weighed: NodeJS.Timeout | undefined
   const rows = (): Decision[] => {
-    const all = [...decisions.values()].filter((d) => waits(d) || isBreach(d))
+    const all = [...decisions.values()].filter((d) => waits(d) || isBreach(d)), left = new Map(all.map((d) => [d, weighs?.(d) ?? 0])), next = Math.min(...[...left.values()].filter((ms) => ms > 0))
+    clearTimeout(weighed)
+    if (Number.isFinite(next) && !stopped) weighed = setTimeout(tell, next)
     const reports = [...decisions.values()].filter((d) => d.warning?.did)
     // A report replaces the same agent's plan, including while the two lines are arriving from another computer.
-    const visible = all.filter((d) => !sameBefore(d, all) && !(d.warning && !d.warning.did && reports.some((r) =>
+    const visible = all.filter((d) => !left.get(d) && !sameBefore(d, all) && !(d.warning && !d.warning.did && reports.some((r) =>
       r.agent === d.agent && r.message > d.message && r.warning?.against === d.warning?.against &&
       namesThing(d.warning?.plan ?? d.question, r.warning!.did!))))
     return inOrder(visible, (id) => reader.agent(id), now()).slice(0, MOST_OPEN)
@@ -293,8 +304,8 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     // The row returns, but the promised time is still needed when they ask what was due.
     for (const { how: _, called: __, ...d } of off) if (Date.parse(d.until ?? '') <= now() || !d.until) save({ ...d, brought: 'them' })
     const next = Math.min(...[...decisions.values()].filter((d) => d.how === 'later').map((d) => Date.parse(d.until!)))
-    // A clock that jumps, or a computer that slept: looked at again within the hour.
-    if (Number.isFinite(next)) back = setTimeout(bringBack, Math.min(Math.max(next - now(), 1_000), 60 * 60_000))
+    // No timer counts the time that a computer slept, and a clock may jump: they are looked at again within half a minute.
+    if (Number.isFinite(next)) back = setTimeout(bringBack, Math.min(Math.max(next - now(), 1_000), 30_000))
     tell()
   }
 
@@ -564,7 +575,8 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     },
     called(id, { call, words, reason, sent = [] }) {
       const d = decisions.get(id)
-      if (!d || !isOpen(d)) return undefined
+      // One that Chief took for them is theirs once their own answer to it arrived ("no, open it now"), and stays as it was where it did not.
+      if (!d || !(isOpen(d) || (d.how === 'auto' && sent.some((one) => one.ok)))) return undefined
       const { until: _, ...rest } = d
       const answer = { call: call ?? null, ...(words && { words }), ...(reason && { reason }) }
       const took = new Set(sent.filter((one) => one.ok).map((one) => one.agent))
@@ -588,6 +600,19 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       tell()
       return made
     },
+    tries(id) {
+      const d = decisions.get(id)
+      return d && isOpen(d) ? save({ ...d, tried: true }) : undefined
+    },
+    took(id, call, sent) {
+      const d = decisions.get(id)
+      if (!d || !isOpen(d)) return undefined
+      const { until: _, tried: __, ...rest } = d
+      const made = save({ ...rest, call, sent, how: 'auto', called: new Date(now()).toISOString() })
+      answering.delete(id)
+      tell()
+      return made
+    },
     lost(id, agent) {
       const d = decisions.get(id), side = d && sides(d).find((one) => one.agent === agent)
       if (!d || d.how !== 'said' || !side || d.words === undefined) return undefined
@@ -608,7 +633,8 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       // One that is undefined is gone: what was beside the question, once a model of their own picks.
       const all = Object.fromEntries(Object.entries({ ...d, ...rest }).filter(([, value]) => value !== undefined)) as unknown as Decision
       // Of several it is said by all their names, and was held against what each of them wrote.
-      if (spoken === undefined || busy(id) || d.also?.length) return save(all)
+      // Known to be theirs now, or taken in a moment: what is weighed is told of again.
+      if (spoken === undefined || busy(id) || d.also?.length) { const kept = save(all); if (weighs) tell(); return kept }
       // Which option a yes takes goes with the question it answers.
       const { yes: _, no: __, ...bare } = all
       return save({ ...bare, spoken, ...(yes !== undefined && { yes }), ...(no !== undefined && { no }) })
@@ -672,6 +698,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       stopped = true
       unfollow()
       clearTimeout(back)
+      clearTimeout(weighed)
       for (const timer of timers) clearTimeout(timer)
     },
   }

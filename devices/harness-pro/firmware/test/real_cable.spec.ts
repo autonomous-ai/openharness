@@ -11,7 +11,7 @@ const ROWS = Array.from({ length: 9 }, (_, i): ChiefRow => ({ id: `d${i + 7}-abc
 
 const shows = ({ screen }: World): string => [screen.light, screen.mic && 'mic', screen.talk && 'talk'].filter(Boolean).join(' ')
 const all = <T>(world: World, of: (line: ChiefLine) => T | undefined): T[] => world.lines.flatMap((line) => of(line) ?? [])
-const heard = (world: World): Array<{ id: string; text: string }> => all(world, (line) => 'heard' in line ? line.heard : undefined)
+const heard = (world: World): Array<{ id: string; text: string; to?: string }> => all(world, (line) => 'heard' in line ? line.heard : undefined)
 const overs = (world: World): string => all(world, (line) => 'over' in line ? line.over : undefined).join()
 
 function is(world: World, what: string, when: string): void { if (shows(world) !== what) throw new Broken(`${when} it ${shows(world)}, and should: ${what}`) }
@@ -47,13 +47,42 @@ async function played(seed: number, kind: ConstructorParameters<typeof World>[1]
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] })
   const world = new World(seed, kind)
   try { await run(world) } catch (error) {
-    console.log(`${error instanceof Error ? error.message : String(error)}, at ${(world.t / 1000).toFixed(2)}\n${world.log.slice(-70).join('\n')}`)
+    console.log(`${error instanceof Error ? error.message : String(error)}, at ${(world.t / 1000).toFixed(2)}\n${world.log.slice(-Number(env.LINES ?? 70)).join('\n')}`)
     throw error
   } finally {
     world.stop()
     vi.useRealTimers()
   }
 }
+
+// ── what Chief does with the decisions ────────────────────────────────────────────────────────────────────────────
+
+flow('the mode and the picks: a tap goes to the next, by its name, the list follows, and in Ask no pick is left', async (world) => {
+  const [video, price] = ROWS as [ChiefRow, ChiefRow], picked = [{ ...video, pick: 'The new one' }, price]
+  const glass = (): string[] => world.screen.runs.flatMap(({ text }) => text ?? [])
+  const has = (when: string, ...words: string[]): void => { for (const word of words) if (!glass().includes(word)) throw new Broken(`${when} the glass has no "${word}": ${glass().join(' | ')}`) }
+  const went = (): string => all(world, (line) => 'mode' in line ? line.mode : undefined).join()
+  world.desk.list(picked, 'advice')
+  world.swipe(false)
+  await world.run(800)
+  has('at first', 'Decisions', 'Advice', video.topic, video.agent, 'The new one', price.topic)
+  world.tap(690, 20, 80)
+  await world.run(300)
+  has('after a tap', 'Auto', 'The new one')
+  world.desk.list([...picked, ROWS[2]!], 'advice')   // it was on its way
+  await world.run(400)
+  has('with an older list', 'Auto', ROWS[2]!.topic)
+  world.desk.list(picked, 'auto')
+  await world.run(400)
+  world.tap(690, 20, 80)
+  await world.run(300)
+  has('after another', 'Ask', video.agent)
+  if (glass().includes('The new one')) throw new Broken('a pick in Ask')
+  if (went() !== 'auto,ask') throw new Broken(`Chief heard of ${went()}`)
+  world.desk.list([video, price], 'ask')
+  await world.run(400)
+  has('with his list', 'Ask', video.topic)
+})
 
 // ── a tap ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -223,7 +252,7 @@ flow('a hold sets it quiet with no word, a tap works there, and a hold brings hi
   await until(world, SPEAKS, 1_500, 'not quiet any more')
 })
 
-for (const what of ['his goodbye', 'what he says']) flow(`${what} is cut by a note to an agent: the note goes to that one alone, and no talk is left`, async (world) => {
+for (const what of ['his goodbye', 'what he says']) flow(`${what} is cut by the line to an agent: what they say there is for that one alone, and no talk is left`, async (world) => {
   say(world, 1, 'A sentence of some length which they cut in its middle.', what === 'his goodbye' ? { ends: true } : {})
   await until(world, SPEAKS, 2_800, 'he speaks')
   world.swipe(true); await world.run(500)
@@ -231,9 +260,11 @@ for (const what of ['his goodbye', 'what he says']) flow(`${what} is cut by a no
   world.tap(tile.x, tile.y); await world.run(900)
   const { ms, text } = world.speak(4)
   await world.run(ms + 300)
-  world.tap(tile.x, tile.y); await world.run(4_000)
-  if (JSON.stringify(world.atAgents) !== JSON.stringify([{ agentId: tile.id, text: `${text}.` }]) || heard(world).length) throw new Broken(`agents got ${JSON.stringify(world.atAgents)}, Chief ${JSON.stringify(heard(world))}`)
-  if (world.screen.talk || world.screen.mic || world.computer!.talks) throw new Broken(`after the note it ${shows(world)}, and the computer ${world.computer!.talks ? 'has' : 'has no'} talk`)
+  world.tap(tile.x, tile.y); await world.run(2_500)
+  const [note, more] = heard(world)
+  if (note?.to !== tile.id || note.text !== `${text}.` || more || world.atAgents.length) throw new Broken(`Chief heard ${JSON.stringify(heard(world))}, agents got ${JSON.stringify(world.atAgents)}`)
+  world.desk.sent('s1', tile.id); world.desk.end(true, note.id); await world.run(600)
+  if (world.screen.talk || world.screen.mic || world.computer!.talks) throw new Broken(`after their words it ${shows(world)}, and the computer ${world.computer!.talks ? 'has' : 'has no'} talk`)
 })
 
 // ── what breaks a talk ────────────────────────────────────────────────────────────────────────────────────────────
@@ -286,13 +317,195 @@ for (const what of ['a tap ends the talk', 'a hold sets it quiet', 'his voice is
   if (world.computer!.talks) throw new Broken('the computer has a talk on')
 })
 
+// ── how long they are waited for ──────────────────────────────────────────────────────────────────────────────────
+
+/** They say a sentence, with a [rest] of so many ms before its last three words. How long after its last word the microphone shut, and what Chief had of it. */
+async function thinks(world: World, rest?: number): Promise<{ ms: number; got: string[]; text: string }> {
+  const had = heard(world).length, first = world.speak(4)
+  await world.run(first.ms)
+  let { text } = first
+  if (rest !== undefined) {
+    await world.run(rest)
+    const then = world.speak(3)
+    text += ` ${then.text}`
+    await world.run(then.ms)
+  }
+  const at = world.t - 60, isOpen = (): boolean => world.screen.mic
+  while (isOpen() && world.t - at < 16_000) await world.run(10)
+  const ms = world.t - at
+  for (const from = world.t; world.t - from < 1_500 && heard(world).length === had;) await world.run(10)
+  return { ms, text, got: heard(world).slice(had).map((one) => one.text.replace(/\.$/, '')) }
+}
+/** Their model takes them to be through with a whole sentence, which has seven words here, and not with the half of one. */
+const knows = (world: World, count = 7): void => { world.reads = (text) => text.split(' ').length >= count ? 1 : 0 }
+/** One flow in a full office, where the Pro hears others all the time. */
+const loudly = (name: string, run: (world: World) => Promise<void>): void => { it(name, () => played(1, { isLoud: true }, async (world) => { world.plug(true); world.start(); await world.run(4_000); await run(world) })) }
+const wasOne = ({ got, text }: Awaited<ReturnType<typeof thinks>>): void => { if (got.join(' | ') !== text) throw new Broken(`they said "${text}", and Chief heard "${got.join(' | ')}"`) }
+const within = (ms: number, least: number, most: number): void => { if (ms < least || ms > most) throw new Broken(`its microphone shut ${ms} ms after their last word, and not within ${least} to ${most}`) }
+/** The computer holds no microphone that is shut, nor one that hears them. */
+function holdsNone(world: World): void {
+  const lines = world.log.flatMap((line) => { const [at, what] = [Number(line.slice(0, 8)), line.slice(9)]; return /"hold":true|"t":"voice\.(?:begin|end|abort)"/.test(what) ? [{ at, what }] : [] })
+  let isOpen = false, shutAt = 0
+  for (const { at, what } of lines) {
+    if (what.includes('voice.begin')) isOpen = true
+    else if (what.includes('voice.')) { isOpen = false; shutAt = at }
+    else if (!isOpen && at - shutAt > 0.05) throw new Broken(`held ${Math.round((at - shutAt) * 1_000)} ms after it was shut`)
+  }
+}
+
+flow('a whole sentence: its microphone is open until Chief has what comes next, and no less than two seconds', async (world) => {
+  await begins(world)
+  const one = await thinks(world)
+  wasOne(one); within(one.ms, 1_900, 2_200)
+})
+
+for (const rest of [700, 1_500, 2_000, 3_000, 3_600, 7_000, 11_500]) flow(`they stop for ${rest} ms in the middle of a sentence, to think: it is one all the same, and over two after its end`, async (world) => {
+  knows(world)
+  await begins(world)
+  const one = await thinks(world, rest)
+  wasOne(one); within(one.ms, 1_900, 2_200); holdsNone(world)
+})
+
+flow('they hum as they think, twice, and it takes them seven seconds: it is one sentence', async (world) => {
+  knows(world)
+  await begins(world)
+  const first = world.speak(4)
+  await world.run(first.ms + 1_600); await world.run(world.hum(400)); await world.run(2_400); await world.run(world.hum(300)); await world.run(2_300)
+  const one = await thinks(world)
+  wasOne({ ...one, text: `${first.text} ${one.text}` })
+})
+
+flow('they stop in the middle and say no more: they are waited for fourteen seconds, and what they had said is heard', async (world) => {
+  world.reads = () => 0
+  await begins(world)
+  const one = await thinks(world)
+  wasOne(one); within(one.ms, 13_900, 14_300); holdsNone(world)
+})
+
+for (const [what, chance, readMs] of [['never comes', undefined, 300], ['takes three seconds', 0, 3_000]] as const) flow(`a reading that ${what}: two and a half seconds, so two of thinking are no end`, async (world) => {
+  world.reads = (text) => text.split(' ').length >= 7 ? 1 : chance
+  world.readMs = readMs
+  await begins(world)
+  wasOne(await thinks(world, 2_000))
+  const alone = await (async () => { await until(world, THINKS, 3_000, 'after words'); world.desk.end(true, heard(world).at(-1)!.id); await until(world, LISTENS, 700, 'nothing to say to it'); world.reads = () => chance; return thinks(world) })()
+  wasOne(alone); within(alone.ms, 2_450, 2_800)
+})
+
+flow('a reading that is late for a whole sentence: over as soon as it is there', async (world) => {
+  world.readMs = 1_900
+  await begins(world)
+  const one = await thinks(world)
+  wasOne(one); within(one.ms, 2_200, 2_750)
+})
+
+flow('a reading that is wrong, sure of the half of a sentence: as it was before there was any', async (world) => {
+  await begins(world)
+  const one = await thinks(world, 2_000)
+  if (one.got.length > 1) throw new Broken(`Chief heard "${one.got.join(' | ')}"`)
+  within(one.ms, -2_000, 2_200)
+})
+
+flow('a tap while they are waited for: it is shut at once, what they said is heard, and nothing holds it open again', async (world) => {
+  world.reads = () => 0
+  await begins(world)
+  const { ms, text } = world.speak(4)
+  await world.run(ms + 1_800)
+  is(world, LISTENS, 'while they think')
+  world.tap()
+  await until(world, THINKS, 400, 'a tap')
+  await world.run(3_000)
+  if (heard(world).map((one) => one.text.replace(/\.$/, '')).join(' | ') !== text) throw new Broken(`Chief heard ${JSON.stringify(heard(world))}`)
+  holdsNone(world)
+})
+
+flow('every third of the frames that hold it open is damaged on its way: it stays open, and what they say after three seconds is still of that sentence', async (world) => {
+  let n = 0
+  world.damages = (frame) => frame.includes('"hold":true') && ++n % 3 === 0
+  knows(world)
+  await begins(world)
+  wasOne(await thinks(world, 3_000))
+  if (n < 9) throw new Broken(`held ${n} times`)
+})
+
+for (const rest of [undefined, 2_000, 3_000]) loudly(`in a full office ${rest ? `they stop for ${rest} ms in the middle of a sentence: it is one` : 'a whole sentence ends'}, and the Pro still knows whose voice is theirs`, async (world) => {
+  knows(world, rest ? 7 : 4)
+  await begins(world)
+  for (let i = 0; i < 3; i++) {
+    const one = await thinks(world, rest)
+    wasOne(one); within(one.ms, 1_800, 3_800)
+    await until(world, THINKS, 3_000, 'after words')
+    world.desk.end(true, heard(world).at(-1)!.id)
+    await until(world, LISTENS, 700, 'nothing to say to it'); await world.run(500)
+  }
+  holdsNone(world)
+})
+
+flow('somebody beside them talks on as they are done, as near as they, and nothing of it is made out: over within three seconds and a half', async (world) => {
+  await begins(world)
+  const { ms, text } = world.speak(4)
+  await world.run(ms)
+  world.hum(9_000)
+  const from = world.t
+  while (world.screen.mic && world.t - from < 9_000) await world.run(10)
+  within(world.t - from, 900, 3_600)
+  await world.run(1_500)
+  if (heard(world)[0]?.text.replace(/\.$/, '') !== text) throw new Broken(`Chief heard ${JSON.stringify(heard(world))}`)
+})
+
+flow('somebody beside them says something in their pause: it is in what Chief hears, and they are waited for from there', async (world) => {
+  knows(world, 9)
+  await begins(world)
+  const first = world.speak(4)
+  await world.run(first.ms + 1_500)
+  world.level = 3_000
+  const other = world.speak(2)
+  await world.run(other.ms + 2_500)
+  world.level = 4_000
+  const one = await thinks(world)
+  wasOne({ ...one, text: `${first.text} ${other.text} ${one.text}` })
+})
+
+it.each([['quiet', {}], ['full', { isLoud: true }]] as const)('thirty sentences by chance in an office that is %s: with as much thinking in them as three seconds and a half, none is cut in two', (office, kind) => played(SEED + 40, kind, async (world) => {
+  world.plug(true); world.start()
+  await world.run(4_000)
+  world.tap(); await until(world, LISTENS, 500, 'a tap'); await world.run(700)
+  const ends: number[] = [], cut: string[] = []
+  for (let i = 0; i < 30; i++) {
+    world.readMs = world.int(150, 700)
+    const had = heard(world).length, rests = Array.from({ length: world.int(0, 2) }, () => world.int(200, 3_500)), wants = 3 * (rests.length + 1)
+    world.reads = (text) => text.split(' ').length >= wants ? 0.9 + world.r() / 10 : world.r() / 10
+    let text = ''
+    for (const rest of [0, ...rests]) {
+      await world.run(rest)
+      const part = world.speak(3)
+      text += ` ${part.text}`
+      await world.run(part.ms)
+    }
+    const at = world.t - 60
+    for (; world.screen.mic && world.t - at < 9_000;) await world.run(10)
+    ends.push(world.t - at)
+    for (const from = world.t; heard(world).length === had && world.t - from < 3_000;) await world.run(10)
+    const got = heard(world).slice(had).map((one) => one.text.replace(/\.$/, '')).join(' | ')
+    if (got !== text.trim()) cut.push(`"${text.trim()}" rests ${rests.join()}: "${got}"`)
+    await until(world, THINKS, 3_000, 'after words')
+    world.desk.end(true, heard(world).at(-1)?.id)
+    await until(world, LISTENS, 700, 'nothing to say to it'); await world.run(world.int(200, 900))
+  }
+  ends.sort((a, b) => a - b)
+  console.log(`${office}: ${cut.length} of 30 cut, shut after ${ends[15]} ms in the middle, ${ends[26]} at the ninth of ten, ${ends.at(-1)} at most`)
+  holdsNone(world)
+  if (cut.length) throw new Broken(cut.join('\n'))
+}))
+
 // ── a day ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** A Chief by chance: it answers most of what it hears, now at once and now late, whole or in pieces. */
+/** A Chief by chance: it answers most of what it hears, now at once and now late, whole or in pieces. On Live an agent turns green, and says what it has for a press. */
 function chance(world: World): void {
   let id = 1_000, asked = 0
-  const says = (more: { answers?: string; about?: string }): void => {
-    const mine = ++id, isGoodbye = world.is(0.2)
+  // It reads their pauses well or badly, soon or late, and now and then not at all.
+  world.reads = () => { world.readMs = world.int(100, 2_500); return world.is(0.1) ? undefined : world.r() }
+  const says = (more: { answers?: string; about?: string; to?: string }): void => {
+    const mine = ++id, isGoodbye = !more.to && world.is(0.2)
     let left = world.is(0.35) ? world.int(1, 3) : 0
     const piece = (): void => {
       const isLast = left-- === 0, text = `${Array.from({ length: world.int(2, 14) }, () => 'word').join(' ')}.`
@@ -301,7 +514,7 @@ function chance(world: World): void {
     }
     piece()
   }
-  const answers = (more: { answers?: string; about?: string }): void => {
+  const answers = (more: { answers?: string; about?: string; to?: string }): void => {
     const mine = ++asked
     if (world.is(0.03)) return   // never
     world.works(world.is(0.15) ? world.int(3_000, 9_000) : world.int(150, 2_500), () => {
@@ -310,21 +523,31 @@ function chance(world: World): void {
     })
   }
   world.hears = (line) => {
-    if ('heard' in line) answers({ answers: line.heard.id })
+    if ('heard' in line && line.heard.to) {   // the agent has it, and answers on its line, or has something for them later. With the line over it is refused
+      const { id: answered, text, to } = line.heard
+      world.works(world.int(100, 1_500), () => { if (text) world.desk.sent(`s${++id}`, to); world.desk.end(text !== '', answered) })
+      if (world.is(0.7)) world.later(world.int(2_000, 30_000), () => { if (world.is(0.6)) says({ to }); green = [...green.filter((one) => one !== to), to]; world.desk.news(green) })
+    } else if ('heard' in line) answers({ answers: line.heard.id })
     else if ('perhaps' in line && world.is(0.6)) answers({ answers: line.perhaps.id })
-    else if ('touch' in line && line.touch === 'next') answers({ about: line.decision })
+    else if ('touch' in line && 'to' in line) { green = green.filter((one) => one !== line.to); if (line.touch === 'next') says({ to: line.to }); world.desk.news(green) }
+    else if ('touch' in line && line.touch === 'next' && 'decision' in line) answers({ about: line.decision })
     else if ('nothing' in line) { if (world.rows.length) answers({ about: world.rows[0]!.id }); else world.later(100, () => world.desk.end()) }
   }
   begin = () => { if (world.rows.length) says({ about: world.rows[0]!.id }) }
 }
 let begin = (): void => {}
+let green: string[] = []
+
+/** On every other day they are on Live for most of it, and go from line to line. */
+const AT_DESK = SEED % 2 === 1
 
 /** What they do next, and what happens to them. */
 function next(world: World): number {
-  const { screen: s } = world, what = world.r()
+  const { screen: s } = world
+  let what = world.r()
   if (!world.isPlugged || !world.isUp) return 500
   if (s.dark) { if (what < 0.1) world.tap(); return world.int(500, 3_000) }
-  const at = s.page === 'decisions' ? world.one(world.of('decision')) : s.page === 'live' ? world.one(world.of('follow').filter(({ id }) => !s.note || id === s.note)) : undefined
+  const at = s.page === 'decisions' ? world.one(world.of('decision')) : s.page === 'live' ? world.one(world.of('follow').filter(({ id }) => !s.line || id === s.line || world.is(0.3))) : undefined
   const twice = (x?: number, y?: number): void => { world.tap(x, y); if (world.is(0.25)) world.later(world.int(170, 690), () => world.tap(x, y)) }
   if (s.mic && !world.isSpeaking && what < 0.7) {
     world.level = world.is(0.7) ? 4_000 : world.one([900, 300, 150])!
@@ -332,11 +555,13 @@ function next(world: World): number {
     if (world.is(0.12)) world.later(world.int(100, ms), () => world.tap(at?.x, at?.y))
     return ms + world.int(200, 4_000)
   }
-  if (at && what < 0.6) { world.count(s.page === 'live' ? 'tiles' : 'rows'); if (s.page === 'live') world.tap(at.x, at.y); else twice(at.x, at.y); return world.int(1_200, 5_000) }
-  if (!world.isLight) { if (what < 0.7) world.button = 'press'; else world.swipe(s.page === 'decisions'); return world.int(400, 2_500) }
+  if (at && what < 0.6) { world.count(s.page === 'live' ? 'tiles' : 'rows'); twice(at.x, at.y); return world.int(1_200, 5_000) }
+  if (s.page === 'live' && what < 0.7) { green = ['a1', 'a2', 'a3'].filter(() => world.is(0.4)); world.desk.news(green); return world.int(300, 2_000) }
+  if (!world.isLight && (s.page !== 'live' || !AT_DESK || what > 0.97)) { if (what < 0.7) world.button = 'press'; else world.swipe(s.page === 'decisions'); return world.int(400, 2_500) }
+  if (s.page === 'live') what = 0.78 + what * 0.14   // only what happens to them
   if (what < 0.45) { world.count('taps'); twice() }
   else if (what < 0.5) { world.count('holds'); world.hold(world.int(1_260, 2_200)) }
-  else if (what < 0.62) world.swipe(world.is(0.5))
+  else if (what < 0.62) world.swipe(AT_DESK || world.is(0.5))
   else if (what < 0.7) begin()
   else if (what < 0.78) { world.rows = ROWS.filter(() => world.is(0.4)); world.desk.list(world.rows) }
   else if (what < 0.8) { world.count('locks'); world.lock(true); world.later(world.int(2_000, 20_000), () => world.lock(false)) }
@@ -363,7 +588,11 @@ async function rests(world: World): Promise<void> {
   world.tap(); if (world.is(0.5)) world.later(world.int(170, 690), () => world.tap())
   await until(world, LISTENS, 700, 'a tap on the resting light'); await world.run(900)
   world.level = 4_000
+  const { reads } = world
+  world.reads = () => 1
+  world.readMs = 300
   await says(world, 4)
+  world.reads = reads
 }
 
 it(`a day by chance, seed ${SEED}`, () => played(SEED, { isLossy: SEED % 3 === 0, isLoud: SEED % 4 === 1 }, async (world) => {
@@ -375,13 +604,13 @@ it(`a day by chance, seed ${SEED}`, () => played(SEED, { isLossy: SEED % 3 === 0
     for (const end = world.t + world.int(120_000, 200_000); world.t < end;) await world.run(next(world))
     await rests(world)
   }
-  // Whose words went where: what was said to the light is no agent's, and what was said to an agent is no one else's.
-  const atChief = all(world, (line) => 'heard' in line ? line.heard.text : 'perhaps' in line ? line.perhaps.text : undefined).join(' ').replaceAll('.', '').split(' ')
+  // Whose words went where: what was said to the light is no agent's, and what was said on a line is no one else's.
+  const saidTo = (to?: string): string[] => all(world, (line) => 'heard' in line ? (line.heard.to === to ? line.heard.text : undefined) : 'perhaps' in line && line.perhaps.to === to ? line.perhaps.text : undefined).join(' ').replaceAll('.', '').split(' ')
+  const at = new Map([undefined, 'a1', 'a2', 'a3'].map((to) => [to ?? 'Chief', saidTo(to)]))
   for (const [n, whose] of world.into.entries()) {
-    const word = world.words[n]!, got = world.atAgents.filter(({ text }) => text.replaceAll('.', '').split(' ').includes(word)).map(({ agentId }) => agentId)
-    if (whose === 'Chief' && got.length) throw new Broken(`${word} was said to Chief, and ${got.join()} has it`)
-    if (whose?.startsWith('a') && (atChief.includes(word) || got.some((id) => id !== whose))) throw new Broken(`${word} was said to ${whose}, and ${atChief.includes(word) ? 'Chief' : got.join()} has it`)
+    const word = world.words[n]!, got = [...at].filter(([, words]) => words.includes(word)).map(([who]) => who)
+    if (whose !== undefined && at.has(whose) && got.some((who) => who !== whose)) throw new Broken(`${word} was said to ${whose}, and ${got.join()} has it`)
   }
-  console.log(`seed ${SEED}: ${JSON.stringify(world.counts)}, ${heard(world).length} notes to Chief, ${world.atAgents.length} to agents; apart at most: ${[...world.apart].map(([what, [ms]]) => `${what} ${ms} ms`).join(', ') || 'never'}`)
+  console.log(`seed ${SEED}: ${JSON.stringify(world.counts)}, ${heard(world).filter(({ to }) => !to).length} notes to Chief, ${heard(world).filter(({ to }) => to).length} on lines; apart at most: ${[...world.apart].map(([what, [ms]]) => `${what} ${ms} ms`).join(', ') || 'never'}`)
   expect(heard(world).length).toBeGreaterThan(0)
 }))

@@ -20,7 +20,7 @@ esac
 
 check_key() {
     local file="$HOME/.config/harness/pro-relay.key"
-    [ -f "$file" ] && [ ! -L "$file" ] || { refuse "you have no ~/.config/harness/pro-relay.key: ask for one of your own, never use another tester's"; return; }
+    [ -f "$file" ] && [ ! -L "$file" ] || { refuse "you have no ~/.config/harness/pro-relay.key: whoever brought you in gives it to you"; return; }
     [ "$(stat -f '%Lp %u' "$file")" = "600 $(id -u)" ] || { refuse "others can read your key: chmod 600 ~/.config/harness/pro-relay.key"; return; }
     python3 -I -c '
 import json, sys

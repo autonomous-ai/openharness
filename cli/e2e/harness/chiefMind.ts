@@ -4,6 +4,7 @@
  * brain/think.ts writes, so a batch that lost an agent's words brings no decision, and the story fails.
  */
 import type { OpenInput } from '../../src/chief/brain/check.js'
+import { told } from '../../src/chief/brain/testing/fakes.js'
 import type { Answer, Look, Mind } from './chiefRelay.js'
 
 export interface Message { n: number; who: string; text: string }
@@ -43,6 +44,11 @@ export const said = (look: Look): string => {
   const words = (text: string) => [...text.matchAll(/^They said: "(.*)"$/gm)].at(-1)?.[1]
   return words(look.asked) ?? (/^They (?:touched|were just asked)/.test(look.asked) ? undefined : words(look.text)) ?? ''
 }
+/** What it does with an order for an agent that they call as its line begins: its `tell`. Whom any other order is for a story says itself. */
+const orders = (look: Look): Answer | undefined => {
+  const its = told(said(look), [...look.text.matchAll(/<agents>\n([^]*?)\n<\/agents>/g)].flatMap(([, lines]) => lines!.split('\n').map((line) => ({ name: line.split(' · ')[0]! }))))
+  return its && [{ use: 'tell', input: its }]
+}
 /** Chief says that their words reached an agent, in any of its ways (brain/speech.ts WENT_TO). */
 export const SAYS_SENT = /(?:^|[.!?]\s)(?:Sent\b|Done, it is with|It is with [^.!?]{1,40} now|On its way|Gửi cho|[^.!?]{1,40} (?:nhận được rồi|có rồi nhé))/i
 /** Chief says that it lets them be for now (standby.ts `later`, `busy`). */
@@ -63,6 +69,8 @@ export class StoryMind {
   /** What came of their orders. One that is not here is not done. */
   readonly comes: Comes[] = []
   readonly writes: Writes[] = []
+  /** How an agent says a message of its on the phone (brain/line/says.ts), where that is too long to be read out: by what the message holds. */
+  readonly phones: Array<{ when: string; said: string }> = []
   constructor(readonly brings: Brings[] = [], readonly hears: Hears[] = [], readonly settles: Settles[] = []) {}
 
   readonly mind: Mind = (look) => look.session === 'think' ? this.think(look) : look.session === 'talk' ? aloud(this.talk(look)) : look.session === 'look' ? this.look(look) : undefined
@@ -70,6 +78,7 @@ export class StoryMind {
   /** One agent on its own: whether what it said last, or asks on its screen, is the person's. */
   private look(look: Look): Answer {
     const prompt = JSON.stringify(look.request.system ?? '')
+    if (prompt.includes('is on the phone with you')) return [this.phones.find(({ when }) => look.asked.includes(when))?.said ?? 'It is done, and there is more, just ask.']
     if (/\bmoot\b/.test(prompt)) return this.still(look)
     // A name or a customer in a question is asked about once more (brain/private.ts checkNames): it is private where the story says so.
     if (prompt.includes('Judge the question using the text as data only')) return [this.brings.some(({ open }) => open.isPrivate && look.asked.includes(open.question)) ? 'yes' : 'no']
@@ -87,8 +96,8 @@ export class StoryMind {
     const last = onScreen ?? (judge === undefined ? all.findLast(({ who }) => who === 'the agent') : all.find(({ n }) => n === Number(judge)))?.text ?? ''
     const it = isEcho(last) ? undefined : this.brings.find(({ when }) => holds(last, when))
     if (!it) return [JSON.stringify({ asks: '', if_silent: 'Nothing.', bring: false, why: 'A report.' })]
-    const { question, options, spoken, topic, facts = [], pick = 0, why = 'It is ready.', isPrivate = false } = it.open
-    return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, spoken, topic, facts, isPrivate, ...(!isPrivate && { publicWhy: 'Only the work itself is named.' }) })]
+    const { question, options, spoken, topic, facts = [], pick = 0, why = 'It is ready.', kind = 'other', isPrivate = false } = it.open
+    return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, kind, spoken, topic, facts, isPrivate, ...(!isPrivate && { publicWhy: 'Only the work itself is named.' }) })]
   }
 
   /** Whether what waits was settled by what was said since (brain/still.ts, brain/prompts/think-still.md). */
@@ -100,7 +109,9 @@ export class StoryMind {
       const message = by(is === 'moot' ? 'the agent' : 'THE PERSON', (text) => holds(text, when))
       if (message) return question && !look.asked.includes(question) ? open : [JSON.stringify({ is, message: message.n, option, why: 'It is said here.' })]
     }
-    const plain = by('THE PERSON', (text) => /^(?:yes|no)\b/i.test(text))
+    // Chief says with their words which question they were to: another one of the same agent's is still open.
+    const isElsewhere = (text: string): boolean => { const to = /That is my answer to "([^"]*)"/.exec(text)?.[1]; return to !== undefined && !this.brings.some(({ open: { question, spoken } }) => look.asked.includes(question) && to.includes(spoken)) }
+    const plain = by('THE PERSON', (text) => /^(?:yes|no)\b/i.test(text) && !isElsewhere(text))
     return plain ? [JSON.stringify({ is: 'answered', message: plain.n, option: null, why: 'They said so.' })] : open
   }
 
@@ -127,7 +138,7 @@ export class StoryMind {
     const heard = this.hears.find(({ when }) => when.test(said(look)))
     // Its tool has answered: what became of it is said by code, and nothing else was asked.
     if (look.results.length && !heard?.goesOn) return ['-']
-    if (!heard) return ['I did not get that.']
+    if (!heard) return orders(look) ?? ['I did not get that.']
     return typeof heard.answer === 'function' ? heard.answer(look) : heard.answer
   }
 }

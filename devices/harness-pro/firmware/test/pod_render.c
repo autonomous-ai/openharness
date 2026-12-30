@@ -5,10 +5,12 @@
 //                                             in the twenty seconds, and a voice then
 //   off[:no]                                  the light with nobody there, and the small "no" a touch on it gets
 //   waiting                                   the computer is locked and its screen is asked to wake
-//   decisions[:off][:none|:1|:3|:6|:49][:long|:viet][:calm][:lit][:green][:down|:drag|:end]   the list, 20 rows if not said, one row slid to by
+//   decisions[:off][:none|:1|:3|:6|:49][:long|:viet][:calm][:lit][:green][:down|:drag|:end][:advice|:auto|:ask][:pick]   the list, 20 rows if not said, one row slid to by
 //                                             a finger
-//   live[:2|:1][:note|:sending|:sent][:needs][:hundred][:team][:empty]   every agent, in 3, 2 or 1 columns
-//   look:<id>[:note|:sending|:sent|:needs|:offline|:long]   one agent (fw ota be cli web desk docs vault site cur notes2 kilo)
+//   live[:note|:sending][:needs][:hundred][:app][:alone][:empty][:news][:finger][:names][:still][:offline][:marks]   every agent; :news, one has something new; :finger, on
+//                                             a key
+//   live|look:<id>…:line[:listen[:low|:loud]|:think|:waits|:speak]   they are on the line with one: they talk, their words are on their way, it is to say what is new, it speaks
+//   look:<id>[:note|:sending|:needs|:offline|:long]   one agent (fw ota be cli web desk docs vault site cur notes2 kilo)
 //   ota:<pct>|ota:restart                     the update
 //   time:<screen>                             prints how long that screen takes to draw instead
 // now_ms counts from the touch for :sent and :no, else it is the clock.
@@ -18,29 +20,25 @@
 #include <time.h>
 
 #include "pod/home/ph.h"
+#include "pod/pod_key.h"
 #include "pod/pod_view.h"
 #include "pro_canvas.h"
 
 #define T0 100000u
 
-typedef struct { const char *id, *name, *engine, *machine; } demo_agent_t;
+typedef struct { const char *id, *name, *engine, *machine, *app; } demo_agent_t;
 static const demo_agent_t AGENTS[] = {
-    {"fw", "firmware-pro", "claude", "MacBook Pro"}, {"ota", "dial-ota", "claude", "MacBook Pro"},
-    {"be", "backend", "codex", "Mac Studio"},        {"cli", "harness-cli", "codex", "MacBook Pro"},
-    {"web", "website", "muse", "Mac Studio"},        {"desk", "desktop", "claude", "Mac Studio"},
-    {"docs", "docs", "codex", "Mac Studio"},         {"vault", "obsidian-vault", "muse", "MacBook Pro"},
-    {"site", "landing", "codex", "Mac Studio"},      {"cur", "api-client", "cursor", "MacBook Pro"},
-    {"notes2", "reading-list", "muse", "MacBook Pro"},
-    {"kilo", "kilo-agent", "kilo", "Mac Studio"},
+    {"fw", "firmware-pro", "claude", "MacBook Pro", ""}, {"ota", "dial-ota", "claude", "MacBook Pro", ""},
+    {"be", "backend", "codex", "Mac Studio", ""},        {"cli", "harness-cli", "codex", "MacBook Pro", ""},
+    {"web", "website", "muse", "Mac Studio", ""},        {"desk", "desktop", "claude", "Mac Studio", "codex"},
+    {"docs", "docs", "codex", "Mac Studio", "codex"},    {"vault", "obsidian-vault", "muse", "MacBook Pro", "claude"},
+    {"site", "landing", "codex", "Mac Studio", "orca"},  {"cur", "api-client", "cursor", "MacBook Pro", "cursor"},
+    {"notes2", "reading-list", "muse", "MacBook Pro", "ghostty"},
+    {"kilo", "kilo-agent", "kilo", "Mac Studio", "warp"},
 };
-static const char *const T_FW[] = {"fw", "ota"}, *const T_BE[] = {"be", "cli", "web"},
-    *const T_DESK[] = {"desk", "docs", "vault", "site"}, *const T_NOTES[] = {"vault", "notes2", "kilo"},
-    *const T_WEB[] = {"web", "site", "cur"};
-static const char *const T_REPO[] = {"fw", "be", "web", "docs", "cur", "notes2"};   // six panes, laid out 3 x 2 by the window
-static const char *const *TAB_IDS[] = {T_FW, T_BE, T_DESK, T_NOTES, T_WEB, T_REPO};
-static const uint8_t TAB_N[] = {2, 3, 4, 3, 3, 6};
-static const char *const TAB_NAMES[] = {"Firmware", "Backend", "Desktop", "Notes", "Web", "Harness repo"};
-#define TABS 6
+static const pod_app_t APPS[] = {{"harness", "Harness", 5, 0, 0}, {"codex", "Codex", 2, 0, 0}, {"claude", "Claude", 1, 0, 0}, {"orca", "Orca", 1, 0, 0}, {"cursor", "Cursor", 1, 0, 0},
+    {"ghostty", "Ghostty", 1, 0, 0}, {"warp", "Warp", 1, 0, 0}};
+enum { APPS_N = sizeof APPS / sizeof APPS[0] };
 
 static pod_model_t M;
 static pod_nav_t N;
@@ -51,24 +49,12 @@ static void demo(void)
 {
     pod_model_reset(&M);
     pod_model_agents_begin(&M);
-    for (unsigned i = 0; i < sizeof AGENTS / sizeof AGENTS[0]; i++)
+    for (unsigned i = 0; i < sizeof AGENTS / sizeof AGENTS[0]; i++) {
         pod_model_agent(&M, AGENTS[i].id, AGENTS[i].name, AGENTS[i].engine, AGENTS[i].machine);
+        pod_model_agent_app(&M, AGENTS[i].id, AGENTS[i].app, POD_CAPS_ALL);
+    }
     pod_model_agents_end(&M);
-    cable_swarm_t sw[TABS];
-    for (int i = 0; i < TABS; i++) {
-        memset(&sw[i], 0, sizeof sw[i]);
-        snprintf(sw[i].id, SWARM_ID_MAX, "s%d", i);
-        snprintf(sw[i].name, CABLE_NAME_MAX, "%s", TAB_NAMES[i]);
-        sw[i].panes = TAB_N[i]; sw[i].agents = TAB_N[i];
-    }
-    cable_tile_t tiles[6];   // the selected tab, "Harness repo": 3 columns x 2 rows
-    memset(tiles, 0, sizeof tiles);
-    for (int k = 0; k < 6; k++) {
-        tiles[k].x1 = (int16_t)(k % 3 * 333); tiles[k].x2 = (int16_t)(k % 3 == 2 ? 1000 : (k % 3 + 1) * 333);
-        tiles[k].y1 = (int16_t)(k / 3 * 500); tiles[k].y2 = (int16_t)((k / 3 + 1) * 500);
-        snprintf(tiles[k].agent_id, sizeof tiles[k].agent_id, "%s", T_REPO[k]);
-    }
-    pod_model_swarms(&M, sw, TAB_IDS, TAB_N, TABS, "s5", tiles, 6);
+    pod_model_apps(&M, APPS, APPS_N, "");
     pod_model_link(&M, true);
     pod_model_turn(&M, "fw", "activity", "Editing touch_gt911.c \xe2\x80\x94 turning the touch the same way as the panel", 134, T0);
     pod_model_turn(&M, "ota", "activity", "Building with idf.py \xe2\x80\x94 1,204 of 1,530", 301, T0);
@@ -117,15 +103,28 @@ static bool has(const char *screen, const char *part)   // ":part", whole
     return false;
 }
 
-// A voice note to the agent, open, sent or taken.
+// A voice note to the agent, open or on its way.
 static void note(const char *screen, const char *id)
 {
     struct pod_chief *c = &M.chief;
-    if (!has(screen, ":note") && !has(screen, ":sending") && !has(screen, ":sent")) return;
-    c->recording = has(screen, ":note") || has(screen, ":sending");
     c->sending = has(screen, ":sending");
-    c->sent_until = has(screen, ":sent") ? UINT32_MAX : 0;
-    if (c->recording || c->sent_until) snprintf(c->direct, sizeof c->direct, "%s", id);
+    c->recording = c->sending || has(screen, ":note");
+    if (c->recording) snprintf(c->direct, sizeof c->direct, "%s", id);
+}
+
+// A line of Live: they talk with the agent itself.
+static void line(const char *screen, const char *id)
+{
+    struct pod_chief *c = &M.chief;
+    if (has(screen, ":line")) {
+        c->talk = true;
+        snprintf(c->line, sizeof c->line, "%s", id);
+    }
+    if (has(screen, ":waits")) c->fresh = c->thinking = true;
+    c->lines = !has(screen, ":needs") && !c->direct[0];   // a computer that knows lines tells which are green; with one that does not, who asks is
+    if (!has(screen, ":news")) return;
+    pod_model_turn(&M, "be", "done", NULL, 0, T0);
+    snprintf(M.news[M.news_count++], ID_MAX, "be");
 }
 
 // Rows as Chief names them: a topic of two to four words, and whose it is.
@@ -155,10 +154,14 @@ static void decisions(const char *screen)
         snprintf(d->topic, sizeof d->topic, "%s", vi ? VIET[i % 5].topic : big ? LONG[i % 5].topic : ROWS[i % 20].topic);
         snprintf(d->agent, sizeof d->agent, "%s", vi ? VIET[i % 5].agent : big ? LONG[i % 5].agent : ROWS[i % 20].agent);
         d->urgent = i == 0 && n > 1 && !has(screen, ":calm");
+        static const char *const PICKS[] = {"Open it now", "The new one", "The same price as in the US, tax on top", "", "On Monday"},
+          *const VPICKS[] = {"M\u1edf ngay b\u00e2y gi\u1edd", "Gi\u1eef nguy\u00ean gi\u00e1 nh\u01b0 \u1edf M\u1ef9, c\u1ed9ng th\u00eam thu\u1ebf", "K\u00fd", "", "\u0110\u1ec3 th\u1ee9 Hai"};
+        if (has(screen, ":pick")) snprintf(d->pick, sizeof d->pick, "%s", (vi ? VPICKS : PICKS)[i % 5]);
         d->since = EPOCH - AGES[i % 6];
     }
     l->rows = (uint8_t)n;
     l->known = true;
+    l->mode = has(screen, ":advice") ? DEC_MODE_ADVICE : has(screen, ":auto") ? DEC_MODE_AUTO : has(screen, ":ask") ? DEC_MODE_ASK : DEC_MODE_NONE;
     if (has(screen, ":lit")) snprintf(l->lit, sizeof l->lit, "d1");
     if (has(screen, ":green")) l->row[1].green_ms = 1;
     if (has(screen, ":down")) l->offset = 7 * DEC_PITCH;
@@ -203,7 +206,6 @@ static bool build(const char *screen, uint32_t *now, bool relative)
     if (!strncmp(screen, "live", 4)) {
         N.screen = POD_LIVE;
         does(screen);
-        N.live_cols = has(screen, ":2") ? 2 : has(screen, ":1") ? 1 : 3;
         for (int i = 12; has(screen, ":hundred") && i < 100; i++) {
             char id[16], name[48];
             snprintf(id, sizeof id, "rep-%d", i + 1);
@@ -211,10 +213,29 @@ static bool build(const char *screen, uint32_t *now, bool relative)
             pod_model_agent(&M, id, name, i % 3 ? "codex" : "claude", "Lab");
             pod_model_turn(&M, id, "started", NULL, 0, T0);
         }
-        if (has(screen, ":hundred")) N.live_y = 3 * pod_live_step(3) + 70;   // under a finger, between two rows
-        if (has(screen, ":team")) snprintf(N.team_id, sizeof N.team_id, "s2");
-        if (has(screen, ":empty")) { pod_model_agents_begin(&M); pod_model_agents_end(&M); pod_model_swarms(&M, NULL, NULL, NULL, 0, "", NULL, 0); }
+        if (has(screen, ":hundred")) N.live_y = 3 * POD_LIVE_STEP + 70;   // under a finger, between two rows
+        if (has(screen, ":finger")) snprintf(F.finger, sizeof F.finger, "%s", has(screen, ":news") ? "be" : has(screen, ":line") ? "ota" : "desk");
+        static const char *const NAMES[] = {"Weekly report for the shop", "mobile-release-candidate-build-forty-two", "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", "Thi\u1ebft k\u1ebf l\u1ea1i trang ch\u1ee7",
+                                            "a", "Shop monitor requests", "docs_of_the_api", "Internationalisation", "New price list for Europe"};
+        for (int i = 0; has(screen, ":names") && i < 9; i++) snprintf(M.agents[i].name, sizeof M.agents[i].name, "%s", NAMES[i]);
+        // The nine keys of the still that the owner approved on 2026-12-30.
+        static const struct { const char *name, *engine; bool works; } STILL[] = {
+            {"firmware-pro", "claude", true}, {"checkout-flow redesign", "codex", false}, {"backend", "codex", false}, {"Weekly report for finance", "codex", false}, {"website", "muse", false},
+            {"payments-integration", "claude", true}, {"docs", "codex", false}, {"Investigate the flaky payment", "muse", false}, {"landing", "claude", false}};
+        for (int i = 0; has(screen, ":still") && i < 9; i++) {
+            snprintf(M.agents[i].name, sizeof M.agents[i].name, "%s", STILL[i].name);
+            snprintf(M.agents[i].engine, sizeof M.agents[i].engine, "%s", STILL[i].engine);
+            pod_model_turn(&M, M.agents[i].id, STILL[i].works ? "started" : "done", NULL, 0, T0);
+        }
+        if (has(screen, ":offline")) pod_model_link(&M, false);
+        static const char *const MARKS[] = {"cursor", "opencode", "grok", "amp", "pi", "devin", "nobody-knows-it", "fo", "copilot"};
+        for (int i = 0; has(screen, ":marks") && i < 9; i++) snprintf(M.agents[i].engine, sizeof M.agents[i].engine, "%s", MARKS[i]);
+        if (has(screen, ":app")) snprintf(N.app, sizeof N.app, "codex");
+        if (has(screen, ":alone")) pod_model_apps(&M, NULL, 0, "");
+        if (has(screen, ":empty")) { pod_model_agents_begin(&M); pod_model_agents_end(&M); pod_model_apps(&M, NULL, 0, ""); }
         note(screen, "fw");
+        line(screen, "ota");
+        c->turn_at = *now - (has(screen, ":late") ? 17000 : 3000);
         return true;
     }
     if (!strncmp(screen, "look:", 5)) {
@@ -232,6 +253,8 @@ static bool build(const char *screen, uint32_t *now, bool relative)
             pod_model_recap(&M, id, "I went through the whole checkout flow and fixed the failing tests. The retry now waits for the "
                             "bank's answer, and the double charge is gone. I also added a test for a card that is declined twice.", false);
         note(screen, id);
+        line(screen, id);
+        c->turn_at = *now - (has(screen, ":late") ? 17000 : 3000);
         return true;
     }
     return false;
@@ -304,8 +327,8 @@ static void write_spec(const char *path, const char *screen)
         }
         fputc('}', f);
     }
-    static const char *const act[] = {[POD_A_NONE] = "NONE", [POD_A_CHIEF] = "CHIEF", [POD_A_DECISION] = "DECISION", [POD_A_FOLLOW] = "FOLLOW",
-                                       [POD_A_OPEN_TAB] = "OPEN_TAB", [POD_A_PICK_APP] = "PICK_APP", [POD_A_LAYOUT] = "LAYOUT"};
+    static const char *const act[] = {[POD_A_NONE] = "NONE", [POD_A_CHIEF] = "CHIEF", [POD_A_DECISION] = "DECISION", [POD_A_MODE] = "MODE", [POD_A_FOLLOW] = "FOLLOW",
+                                       [POD_A_PICK_APP] = "PICK_APP"};
     fprintf(f, "],\"hits\":[");
     for (int i = 0; i < F.hit_count; i++) {
         const pod_hit_t *h = &F.hits[i];
@@ -342,6 +365,7 @@ int main(int argc, char **argv)
     const char *screen = argv[1];
     const bool timing = !strncmp(screen, "time:", 5);
     if (timing) screen += 5;
+    pod_key_unpack();
     uint32_t now = argc > 3 ? (uint32_t)strtoul(argv[3], NULL, 10) : T0;
     demo();
     ht_scene_clear(&S, ht_rgb(0xffffffu));

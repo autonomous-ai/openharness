@@ -54,7 +54,7 @@ export const SHORT = {
   neither: { en: '[curious] What would you like instead?', vi: '[curious] Vậy muốn thế nào?' },
   unsent: { en: "[sorry] I didn't send that. Could you say the whole message again?", vi: '[sorry] Chưa gửi lời nhắn đó. Nói lại cả câu giúp nhé?' },
   /** To a bare yes after that: silence left them waiting (2026-12-30). Once, and it asks for all of it as that did. */
-  whole: { en: "[curious] I'm not sure which part you mean. What should I pass on?", vi: '[curious] Chưa rõ là đồng ý phần nào. Cần nhắn lại thế nào?' },
+  whole: { en: "[curious] A yes won't do here. What exactly shall I pass on?", vi: '[curious] Chỉ ừ thì chưa đủ. Cần chuyển nguyên câu nào?' },
   which: { en: "[sorry] I can't find that among your agents. Which one do you mean?", vi: '[sorry] Chưa thấy cái đó trong các agent. Ý là cái nào?' },
 } as const satisfies Record<string, Said>
 

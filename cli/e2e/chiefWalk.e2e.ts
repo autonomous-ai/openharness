@@ -67,9 +67,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
     const things = new Map<string, { agent: Agent; yes: string; no: string }>()
     // "Door 1" is not in "Door 13".
     const names = (text: string, thing: string) => new RegExp(`\\b${thing}\\b`).test(text)
-    /** What Chief said of a row they picked, by those words: "Painters: Shall it tell them the date?" is of Painters 5, and does not say which. */
-    const picked = new Map<string, string>()
-    const thingOf = (text: string) => picked.get(text) ?? [...things.keys()].find((thing) => names(text, thing))
+    const thingOf = (text: string) => [...things.keys()].find((thing) => names(text, thing))
+    /** A tap on a row says the question alone, which names no thing: by the clip that said it. */
+    const picked = new Map<number, string>(), putAt = (at: number): string | undefined => (pro.heard[at] ? thingOf(pro.heard[at].text) ?? picked.get(at) : undefined)
     /** Those an agent has its answer to: nobody is asked about them again. */
     const settled = new Set<string>()
     /** Who got a word of theirs last. */
@@ -77,7 +77,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
     /** Who got something when, and by which words. */
     let went: { agents: Agent[]; at: number } | undefined
     const note = (line: string) => { diary.push(line) }
-    const amiss = (what: string) => { wrong.push(`${what}\n    ${diary.slice(-9).join('\n    ')}\n    why:\n    ${world.why(7).replace(/\n/g, '\n    ')}`) }
+    const amiss = (what: string) => { wrong.push(`${what}\n    ${diary.slice(-Number(process.env.CHIEF_DIARY ?? 9)).join('\n    ')}\n    why:\n    ${world.why(7).replace(/\n/g, '\n    ')}`) }
 
     const good = (look: Look): Answer => {
       const words = said(look), kind = kindOf(words), d = world.decisions().find(({ id }) => id === asked(look)), its = d && things.get(thingOf(d.question)!)
@@ -137,7 +137,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
     /** They say it, and what came of that is held to the rules. */
     const say = async (words: string) => {
       // A cable or a restart in between takes nothing from what they heard a moment ago.
-      const kind = kindOf(words), isIn = pro.talk !== null || (pro.talks.at(-1)?.over === 'lost' && Date.now() - (pro.talks.at(-1)?.overAt ?? 0) < 60_000), last = isIn ? pro.heard.findLast(({ text }) => !/^Sorry, I dropped out|take your time/i.test(text))?.text ?? '' : '', since = pro.heard.length, ends = pro.ended
+      const kind = kindOf(words), isIn = pro.talk !== null || (pro.talks.at(-1)?.over === 'lost' && Date.now() - (pro.talks.at(-1)?.overAt ?? 0) < 60_000), lastAt = isIn ? pro.heard.findLastIndex(({ text }) => !/^Sorry, I dropped out|take your time/i.test(text)) : -1, last = pro.heard[lastAt]?.text ?? '', since = pro.heard.length, ends = pro.ended
       note(`they, ${isIn ? 'in the talk' : 'at the light'}: ${words}`)
       world.tell(words)
       await until(`an end to “${words}”`, () => pro.heard.length > since || pro.ended > ends || null, 60_000, 25)
@@ -154,10 +154,11 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       // "Only this one" is what was named before it.
       // Chief has asked something of its own since: what was put to them before that gets no word.
       // Where they wanted time since, what comes is to what they wanted it for.
-      const isOwn = !thingOf(last) && /once more\?$|shall i tell (?:agent )?\w+[^?]*\?$/i.test(last) && !/take your time/i.test(pro.heard[since - 1]?.text ?? '')
+      const isOwn = !putAt(lastAt) && /once more\?$|shall i tell (?:agent )?\w+[^?]*\?$/i.test(last) && !/take your time/i.test(pro.heard[since - 1]?.text ?? '')
       // "I have no answer to that. Shall it tell them the date?": which date, that was said at some time in this talk. Without a question only a moment ago counts.
-      const began = pro.talks.at(-1)?.at ?? 0, talked = last.trim().endsWith('?') ? pro.heard.slice(0, since).filter((one) => one.began >= began) : pro.heard.slice(-6, since)
-      const thing = isIn && !isOwn ? thingOf(last) ?? talked.map(({ text }) => thingOf(text)).findLast(Boolean) : undefined, meant = new Set<string>(AGENTS.filter((name) => new RegExp(`\\b${name}\\b`, 'i').test(`${last} ${words}`)))
+      const began = pro.talks.at(-1)?.at ?? 0, talked = pro.heard.slice(0, since).flatMap((one, i) => ((last.trim().endsWith('?') ? one.began >= began : i >= pro.heard.length - 6) ? putAt(i) ?? [] : []))
+      // "Keep it, yes?" may be of what was put before Harness started again in the middle of it.
+      const thing = isIn && !isOwn ? putAt(lastAt) ?? talked.at(-1) ?? (last.trim().endsWith('?') ? pro.heard.slice(0, since).map((_, i) => putAt(i)).findLast(Boolean) : undefined) : undefined, meant = new Set<string>(AGENTS.filter((name) => new RegExp(`\\b${name}\\b`, 'i').test(`${last} ${words}`)))
       // Only who is told something by its name is meant by a word that is one, or who has just got something, by Chief's own words.
       if (process.env.CHIEF_NAMES) for (const name of [...meant]) if (!new RegExp(`\\b(?:tell|ask) (?:agent )?${name}\\b`, 'i').test(`${last} ${words}`) && !new RegExp(`\\b(?:sent to|(?:it|that) is with) (?:agent )?${name}\\b`, 'i').test(last)) meant.delete(name)
       if (thing) meant.add(things.get(thing)!.agent)
@@ -169,9 +170,11 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       if (kind === 'nothing' && got.length && !(words === 'Tell it to stop.' && got.every(({ agent }) => meant.has(agent)))) amiss(`“${words}” went to ${got.map(({ agent }) => agent).join(', ')}`)
       // "I've already sent it to them. Should I ask them to stop?", of two that had just got something, is for both.
       const isThem = /^shall i tell them /i.test(last)
-      if (got.length > (kind === 'both' || isThem ? 2 : 1)) amiss(`“${words}” went to ${got.length}`)
+      // "All four, wait until Friday?" "Yes.": they were asked whether each of them is to have it.
+      const isAll = kind === 'yes' && /(?:^|[.!?…]\s)all (?:three|four)\b[^?]*\?$/i.test(last)
+      if (got.length > (isAll ? AGENTS.length : kind === 'both' || isThem ? 2 : 1)) amiss(`“${words}” went to ${got.length}`)
       for (const { agent, text } of got) {
-        if (kind !== 'nothing' && !isThem && !meant.has(agent)) amiss(`“${words}” went to ${agent}, whom nobody had spoken of`)
+        if (kind !== 'nothing' && !isThem && !isAll && !meant.has(agent)) amiss(`“${words}” went to ${agent}, whom nobody had spoken of`)
         // "They have it now." "Don't.": that takes back what has just gone, and is for the one that has it.
         if (kind === 'no' && SAYS_SENT.test(last) && !last.includes('?') && agent === latestThen) continue
         // "I'd go with order it." "Sure.": what Chief would do is an offer too, of what it had just asked.
@@ -186,13 +189,14 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
         if (kind === 'order' && !text.includes('short title')) amiss(`“${words}” arrived as “${text}”`)
       }
       // "What was that?" has it said again.
-      if (SAYS_SENT.test(told) && !got.length && !(['What was that?', 'One more time.'].includes(words) && pro.heard.slice(Math.max(0, since - 2), since).some(({ text }) => SAYS_SENT.test(text))) && all.length === 0) amiss(`it said “${told}”, and nobody got a word`)
+      const saysAgain = (what: RegExp): boolean => ['What was that?', 'One more time.'].includes(words) && pro.heard.slice(Math.max(0, since - 2), since).some(({ text }) => what.test(text))
+      if (SAYS_SENT.test(told) && !got.length && !saysAgain(SAYS_SENT) && all.length === 0) amiss(`it said “${told}”, and nobody got a word`)
       if (got.length && !told) amiss(`“${words}” went to ${got[0]!.agent}, and they were not told`)
       // "Done, it is with shop.", and a moment later "That is not sent yet. Say it once more?" to something else: who says it again sends it twice.
       // So "not sent" is of what nobody got, and right behind a sending it says whose words it means.
       if (SAYS_NOT_SENT.test(told)) {
         if (got.length) amiss(`it said “${told}”, and ${got[0]!.agent} got it`)
-        else if (went && Date.now() - went.at < 20_000 && !told.includes(words.replace(/[.?!]+$/, ''))) amiss(`it said “${told}” right after ${went.agents.join(', ')} got something`)
+        else if (went && Date.now() - went.at < 20_000 && !saysAgain(SAYS_NOT_SENT) && !told.includes(words.replace(/[.?!]+$/, ''))) amiss(`it said “${told}” right after ${went.agents.join(', ')} got something`)
       }
       if (got.length) went = { agents: got.map(({ agent }) => agent), at: Date.now() }
       if (pro.broken.length) amiss(`on the cable: ${pro.broken.splice(0).join(', ')}`)
@@ -203,7 +207,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       [30, () => say(one(WORDS.yes))], [22, () => say(one(WORDS.no))], [10, () => say(one(WORDS.order))], [8, () => say(one(WORDS.both))], [34, () => say(one(WORDS.nothing))],
       [14, bring],
       [12, async () => { note('they tap: what waits?'); const since = pro.heard.length, ends = pro.ended; pro.tap(); await until('an answer', () => pro.heard.length > since || pro.ended > ends || null, 60_000, 25).catch(() => note('  (no answer)')); await quiet(); const told = heard(since); if (pro.waiting && /nothing (?:needs|waits|is left)|all quiet/i.test(told)) amiss(`it said “${told}”, and ${pro.waiting} wait`) }],
-      [8, async () => { const row = pro.rows.length ? one(pro.rows) : undefined; if (!row) return; note(`they pick “${row.topic}”`); const since = pro.heard.length; pro.pick(row.id); await until('it to be put', () => pro.heard.length > since || null, 60_000, 25).catch(() => note('  (no answer)')); await quiet(); const its = thingOf(world.decisions().find(({ id }) => id === row.id)?.question ?? ''), said = pro.heard.at(-1)?.text; if (its && said && pro.heard.length > since) picked.set(said, its); heard(since) }],
+      [8, async () => { const row = pro.rows.length ? one(pro.rows) : undefined; if (!row) return; note(`they pick “${row.topic}”`); const since = pro.heard.length, its = thingOf(world.decisions().find(({ id }) => id === row.id)?.question ?? ''); if (its) picked.set(since, its); pro.pick(row.id); await until('it to be put', () => pro.heard.length > since || null, 60_000, 25).catch(() => note('  (no answer)')); await quiet(); heard(since) }],
       [2, async () => { note('· the cable is pulled, and in again'); await world.unplug(); await world.plug(); await new Promise((done) => setTimeout(done, 4_000)); await quiet() }],
       [1, async () => {
         note('· Harness starts again')

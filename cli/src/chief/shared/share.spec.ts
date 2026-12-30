@@ -10,7 +10,7 @@ import { openNotes } from '../brain/notes.js'
 import { stamp } from '../brain/page.js'
 import { Book, none, TALK_DAYS } from './book.js'
 import { chosenOf, OWN_FILE, readOwn } from './ownModel.js'
-import { AGAIN_MS, FIRST_MS, GONE_MS, HERE_MS, OVER_MS, PAGE_BYTES, RETRY_MOST_MS, Share, SOON_MS, TAKEN_MS } from './share.js'
+import { AGAIN_MS, FIRST_MS, GONE_MS, HERE_MS, OVER_MS, PAGE_BYTES, RETRY_MOST_MS, Share, SOON_MS, TAKE_MS, TAKEN_MS } from './share.js'
 
 const root = mkdtempSync(join(tmpdir(), 'chief-share-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -1025,12 +1025,72 @@ describe('a decision', () => {
     expect(await desk.share.take('d3-aaa')).toBe(true)
   })
 
+  describe('that Chief answers for them, in Auto', () => {
+    const mode = async (computer: Computer, to: string): Promise<void> => { computer.chief!.write('settings', { mode: to }); computer.share.wrote(); await pass(SOON_MS) }
+
+    it('goes where every other Chief says that nobody answers it there', async () => {
+      const { desk, laptop } = await two()
+      await mode(desk, 'auto')
+      expect(await desk.share.take('d1-aaa', true)).toBe(true)
+      await laptop.share.take('d2-aaa')
+      expect(await desk.share.take('d2-aaa', true)).toBe(false)
+    })
+    it.each([['alone', false], ['beside another', true]])('goes at the first try on a computer %s, though what was picked a moment ago is read only then', async (_, isBeside) => {
+      const desk = isBeside ? (await two()).desk : new Computer('desk')
+      if (!isBeside) await desk.plug()
+      await mode(desk, 'auto')
+      desk.chief!.write('decisions', { id: 'd1-aaa', t: '', agent: 'a', question: '', spoken: '', why: '', facts: [], options: [], pick: 0 })
+      expect(await desk.share.take('d1-aaa', true)).toBe(true)
+    })
+    it('waits for a computer that gives no answer: they may be answering it there', async () => {
+      const { desk } = await two()
+      cut.add('desklaptop')
+      const taking = desk.share.take('d1-aaa', true)
+      await vi.advanceTimersByTimeAsync(TAKE_MS)
+      expect(await taking).toBe(false)
+      cut.clear()
+      expect(await desk.share.take('d1-aaa', true)).toBe(true)
+    })
+    it('not while they talk with Chief there', async () => {
+      const { desk, laptop } = await two()
+      await laptop.touch(true)
+      expect(await desk.share.take('d1-aaa', true)).toBe(false)
+      expect(await desk.share.take('d1-aaa')).toBe(true)
+    })
+    it('and holds up none of their own words meanwhile, on any computer: those go, and it does not', async () => {
+      const { desk, laptop } = await two(), mini = new Computer('mini')
+      await mini.plug()
+      await mode(desk, 'auto')
+      // One is silent, so it still asks as they say it at the other.
+      cut.add('deskmini')
+      const taking = desk.share.take('d1-aaa', true)
+      await vi.advanceTimersByTimeAsync(10)
+      expect(await laptop.share.take('d1-aaa')).toBe(true)
+      await vi.advanceTimersByTimeAsync(10)
+      expect(desk.told).toContainEqual({ taken: 'd1-aaa' })
+      await vi.advanceTimersByTimeAsync(TAKE_MS)
+      expect(await taking).toBe(false)
+    })
+    it('not where they went to another mode there a moment ago, which is not known here yet', async () => {
+      const { desk, laptop } = await two()
+      await mode(desk, 'auto')
+      laptop.chief!.write('settings', { mode: 'ask' })
+      expect(await desk.share.take('d1-aaa', true)).toBe(false)
+      expect(await desk.share.take('d1-aaa')).toBe(true)
+      // And the other way round what stands there is the older word.
+      await mode(laptop, 'ask')
+      desk.chief!.write('settings', { mode: 'auto' })
+      expect(await desk.share.take('d3-aaa', true)).toBe(true)
+    })
+  })
+
   it('asks nobody where there is no other Chief at work', async () => {
     const desk = new Computer('desk')
     new Computer('mini')
     await desk.plug()
     sent = []
     expect(await desk.share.take('d1-aaa')).toBe(true)
+    expect(await desk.share.take('d2-aaa', true)).toBe(true)
     expect(sent).toEqual([])
   })
 })

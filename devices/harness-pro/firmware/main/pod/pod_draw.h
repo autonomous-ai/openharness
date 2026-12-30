@@ -3,7 +3,7 @@
 // Pro runs (ht_run_t.pro_kind >= POD_KIND_BASE) that ht_pro_raster hands to pod_draw_raster.
 #include "pod_types.h"
 
-enum { POD_KIND_BASE = 16, POD_CELL = 16, POD_ARC, POD_GRAD, POD_TRI, POD_VEIL, POD_FADE };
+enum { POD_KIND_BASE = 16, POD_CELL = 16, POD_ARC, POD_GRAD, POD_TRI, POD_VEIL, POD_FADE, POD_OWN };
 
 // A dial pet frame at (x, y). zoom is in eighths (8 = 1x, 16 = an exact 2x nearest-neighbour scale, 9..15 and 17..24 an area-resampled upscale, >24 clamps to 1x, 0 draws nothing); the frame pointer
 // and zoom live in the run so a new frame changes the picture's bytes.
@@ -24,6 +24,7 @@ unsigned pod_cell_bakes(void);
 unsigned pod_cell_bake_px(void);
 // A ring slice: centre, radius and band width in sixteenths of a px, mid +- half degrees anticlockwise from
 // 3 o'clock, anti-aliased across the band with hard ends. w16 == 0 adds an empty run that keeps its slot.
+void pod_arc_smooth(ht_scene_t *s);   // the arc just added ends without steps too
 bool pod_arc(ht_scene_t *s, int cx16, int cy16, int r16, int w16, int mid_deg, int half_deg, uint16_t ink);
 // A top-to-bottom gradient in a rect rounded like ht_pro_rect.
 bool pod_grad(ht_scene_t *s, int x, int y, int w, int h, int radius, uint16_t top, uint16_t bottom);
@@ -42,4 +43,7 @@ void pod_veil(ht_scene_t *s, int x, int y, int w, int h, int edge, bool inside_l
 // What is drawn in the rect, mixed toward `color` (native RGB565): wholly at its solid edge row (the top row when
 // solid_top, else the bottom row), not at all past the other, linear between. One run. The letter's fades.
 void pod_fade(ht_scene_t *s, int x, int y, int w, int h, bool solid_top, uint16_t color);
+// A run that draws itself, `of` being its bitmap.asset; without one it is empty and keeps the place of those after it. NULL if the scene is full.
+typedef struct { void (*raster)(const ht_run_t *, ht_rect_t clip, uint16_t *out); } pod_own_t;
+ht_run_t *pod_own(ht_scene_t *s, int x, int y, int w, int h, const pod_own_t *of);
 void pod_draw_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out);

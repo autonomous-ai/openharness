@@ -51,6 +51,7 @@ code = r'''
 #include "pro_display.h"
 #include "pro_frame.h"
 #include "home/ph.h"
+#include "pod/pod_key.h"
 #include "pod/pod_wake.h"
 #include "toast_lines.h"
 
@@ -122,6 +123,7 @@ static int RENDER_PASSES;   // the passes left; the wait after the last one leav
 static jmp_buf RENDER_OUT;
 BaseType_t xTaskCreatePinnedToCore(TaskFunction_t f, const char *n, uint32_t s, void *a, unsigned p, TaskHandle_t *o, int core) { (void)s; (void)a; (void)p; (void)o; (void)core; if (!strcmp(n, "pro_render")) RENDER_TASK = f; return pdPASS; }
 BaseType_t xTaskNotifyGive(TaskHandle_t t) { (void)t; return pdTRUE; }
+void vTaskDelete(TaskHandle_t t) { (void)t; }
 uint32_t ulTaskNotifyTake(BaseType_t c, TickType_t w) { (void)c; (void)w; if (RENDER_PASSES && --RENDER_PASSES == 0) longjmp(RENDER_OUT, 1); return 0; }
 void vTaskDelay(TickType_t t) { (void)t; }
 uint32_t uxTaskGetStackHighWaterMark(TaskHandle_t t) { (void)t; return 0; }
@@ -131,8 +133,6 @@ static const char *RENDER_PHASE;   // the render task's crumb, as last_words wou
 void last_words_phase(lw_task_t t, const char *p) { if (t == LW_RENDER) RENDER_PHASE = p; }
 size_t heap_caps_get_free_size(unsigned c) { (void)c; return 0; }
 size_t heap_caps_get_largest_free_block(unsigned c) { (void)c; return 0; }
-uint8_t config_load_columns(void) { return 3; }
-bool config_save_columns(uint8_t n) { return n>=1 && n<=3; }
 uint8_t config_load_brightness(void) { return 220; }
 static bool MUTED = false;   // the Sound setting the beep reads
 static int BEEPS, READS;
@@ -148,10 +148,13 @@ void audio_speech_volume(unsigned percent) { (void)percent; }
 bool audio_speaking(void) { return false; }
 bool audio_played(void) { return true; }
 bool audio_speech_waits(void) { return false; }
+static bool SETTLED = true;   // the supply stands still after the start
+bool audio_speech_ready(void) { return SETTLED; }
 unsigned audio_speech_level(void) { return 0; }
 bool audio_beep_active(void) { return false; }
 bool pro_rec_recording(void) { return pro_voice_open() && !pro_voice_waiting(); }
-bool pro_rec_active(void) { return false; }   // the voice before has always let go
+static bool REC_SENDS;   // the voice before has not let go yet
+bool pro_rec_active(void) { return REC_SENDS; }
 static char TOLD[128];   // what Chief was told, in order
 bool pro_cable_chief(const char *op, const char *what) {
     CHECK(LOCK_DEPTH == 0);
@@ -160,7 +163,16 @@ bool pro_cable_chief(const char *op, const char *what) {
     snprintf(TOLD + n, sizeof TOLD - n, "%s ", op);
     return true;
 }
+static char LINE_OP[16], LINE_TO[ID_MAX];   // the last thing said of a line of Live, and whose it is
+bool pro_cable_line(const char *op, const char *to) {
+    CHECK(LOCK_DEPTH == 0 && to[0]);
+    snprintf(LINE_OP, sizeof LINE_OP, "%s", op);
+    snprintf(LINE_TO, sizeof LINE_TO, "%s", to);
+    return true;
+}
 void audio_beep(void) { CHECK(LOCK_DEPTH == 0); BEEPS++; }
+static int CHIMES;
+void audio_chime(void) { CHECK(LOCK_DEPTH == 0); CHIMES++; }
 bool pro_cable_send_notif_read(const char *a, const char *t) { CHECK(LOCK_DEPTH == 0); READS++; snprintf(READ_AGENT, sizeof READ_AGENT, "%s", a); snprintf(READ_TOKEN, sizeof READ_TOKEN, "%s", t); return !UNSENT; }
 static bool WAS_UPDATED;   // fw_was_updated: this boot is the first of an update
 bool fw_was_updated(char *version, size_t cap) { if (WAS_UPDATED) snprintf(version, cap, "0.1.0"); return WAS_UPDATED; }
@@ -196,15 +208,14 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y) { (void)x; (void)y; return PRO
 bool pro_touch_wait(uint32_t timeout_ms) { (void)timeout_ms; return false; }
 
 static struct {   // what the last contact (or call) made the app send
-    int opens, begins, end_send, end_abort, lib_fail_next, picks;
+    int opens, begins, nexts, end_send, end_abort, lib_fail_next;
     bool abort_was_pending, open_swipe;
-    char open_id[ID_MAX], pick_app[CABLE_APP_ID_MAX];
+    char open_id[ID_MAX];
 } R;
-static struct { bool open, pending, waiting, hold_pending, refuse; int lost; char agent[ID_MAX], upload[24]; } V;
+static struct { bool open, pending, waiting, hold_pending, refuse; int lost; char agent[ID_MAX], to[ID_MAX], upload[24]; } V;
 static struct { int n, offset[64]; uint32_t request[64]; bool ok, supported; } LIB = {.ok = true, .supported = true};
 
 bool pro_cable_send_open(const char *id, const char *row, bool swipe) { CHECK(LOCK_DEPTH == 0); (void)row; R.opens++; R.open_swipe = swipe; snprintf(R.open_id, sizeof R.open_id, "%s", id); return !UNSENT; }
-bool pro_cable_send_app_pick(const char *app) { CHECK(LOCK_DEPTH == 0); R.picks++; snprintf(R.pick_app, sizeof R.pick_app, "%s", app); return !UNSENT; }
 bool pro_cable_request_library(int offset, uint32_t request) {
     CHECK(LOCK_DEPTH == 0);
     if (LIB.n < 64) { LIB.offset[LIB.n] = offset; LIB.request[LIB.n] = request; LIB.n++; }
@@ -218,8 +229,9 @@ void cable_link_sender_max_take(uint32_t max_us[CABLE_SENDERS]) { memset(max_us,
 uint32_t cable_link_send_max_take(void) { return 0; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
 static bool GATE_IN_BEGIN;   // the race: an offer's gate lands while a voice start is between its gate check and its begin
-void pro_voice_begin(const char *agent, const char *reply, const char *upload) {
+void pro_voice_begin(const char *agent, const char *reply, const char *upload, const char *to) {
     CHECK(LOCK_DEPTH == 0 && !reply);   // the Pro answers no card
+    snprintf(V.to, sizeof V.to, "%s", to);
     snprintf(V.upload, sizeof V.upload, "%s", upload ? upload : "");
     if (GATE_IN_BEGIN) (void)pro_app_begin_update_gate();
     R.begins++;
@@ -227,6 +239,14 @@ void pro_voice_begin(const char *agent, const char *reply, const char *upload) {
     V.open = true; V.pending = true; V.waiting = false;
     snprintf(V.agent, sizeof V.agent, "%s", agent);
 }
+bool pro_voice_next(const char *upload) {
+    CHECK(LOCK_DEPTH == 0);
+    if (!V.open || V.pending || V.waiting) return false;
+    snprintf(V.upload, sizeof V.upload, "%s", upload);
+    R.nexts++;
+    return true;
+}
+bool pro_rec_turns(void) { return false; }
 void pro_voice_end(bool send) {
     CHECK(LOCK_DEPTH == 0);
     if (send) { R.end_send++; V.waiting = true; }
@@ -248,6 +268,11 @@ static bool SPEAKS;
 bool pro_rec_speaking(void) { return SPEAKS; }
 bool pro_rec_voice(void) { return false; }
 void pro_rec_word(void) {}
+static unsigned LEVEL, LOUDEST;   // how loud the words in it were, and what is heard now
+unsigned pro_rec_level(void) { return LEVEL; }
+static unsigned BEHIND, PERSON;
+void pro_rec_person(unsigned level) { PERSON = level; }
+unsigned pro_rec_near(void) { return LOUDEST && LOUDEST * 2 >= PERSON && LOUDEST * 2 >= BEHIND * 3 ? 0 : 500; }
 unsigned pro_rec_since(void) { return 500; }
 unsigned pro_rec_loudness(void) { return 0; }
 
@@ -389,7 +414,7 @@ static void to_note(void) {   // a1's, recording
 }
 static void to_chief(void) {
     notif_setup();
-    CHECK(!pro_app_chief_ready());
+    CHECK(!pro_app_chief_ready(false, false));
     render();
     expect(tap_at(360, 360), POD_FX_VOICE_BEGIN, "@chief");
     CHECK(V.open && pod_ui_talking(&U) && !strcmp(pod_ui_screen_name(&U), "listen"));
@@ -413,8 +438,8 @@ static void feed_roster_of_tab(int tab) {   // agents.* is the window's tab
     if (tab == 0) pod_ui_roster(&U, r0, 2); else pod_ui_roster(&U, r1, 1);
 }
 static void library_of(int n) {   // the first n of the three, whatever tab the window shows
-    pod_library_row_t rows[] = {{"a1", "Alpha", "claude", "mac", "working", 5}, {"a2", "Bravo", "codex", "mac", "finished", 50},
-                                {"a3", "Charlie", "claude", "mac", "idle", 70}};
+    pod_library_row_t rows[] = {{"a1", "Alpha", "claude", "mac", "working", 5, NULL, 0}, {"a2", "Bravo", "codex", "mac", "finished", 50, NULL, 0},
+                                {"a3", "Charlie", "claude", "mac", "idle", 70, NULL, 0}};
     pod_ui_sweep_begin(&U, now);
     pod_ui_library_page(&U, rows, n, 0, n, now);
 }
@@ -524,7 +549,7 @@ static void sweep_schedule(void) {
     pod_ui_link(&U, true);
     CHECK(pod_ui_sweep_due(&U, 100));
     pod_ui_sweep_begin(&U, 100);
-    pod_library_row_t r[] = {{"a1", "A", "claude", "", "idle", 1}};
+    pod_library_row_t r[] = {{"a1", "A", "claude", "", "idle", 1, NULL, 0}};
     CHECK(pod_ui_library_page(&U, r, 1, 0, 1, 150) == -1);
     CHECK(!pod_ui_sweep_due(&U, 20000));                   // quiet until 30 s after the start
     CHECK(pod_ui_sweep_due(&U, 100 + POD_SWEEP_MS));
@@ -553,7 +578,7 @@ static void sweep_schedule(void) {
     CHECK(pod_ui_library_page(&U, r, 1, 0, 50, 910002) == -1 && !pod_ui_sweeping(&U));
 }
 
-enum { K_TEXT = 1, K_RECT = 2, K_RECT_AA = 4 };
+enum { K_TEXT = 1, K_RECT_AA = 4, K_RECT_RIM = 5 };
 #define STACK_BYTES 131072   // the smallest stack pthreads accept everywhere (glibc on arm64 refuses less)
 #define CABLE_STACK_BUDGET 3584   // of the device's 12 KB: kept at its old, tighter figure (the parser alone is ~7 KB of the rest)
 static void *idle_task(void *arg) { (void)arg; return NULL; }
@@ -584,10 +609,10 @@ static const pod_agent_t *agent(const char *id) { return pod_model_find(&U.model
 static pro_library_row_t LP0[6], LP1[2];
 static void library_pages(void) {
     static const pro_library_row_t p0[6] = {
-        {"a1", "Alpha", "claude", "Mac", "working", 4}, {"a2", "Bravo", "codex", "Mac", "idle", 90},
-        {"b1", "Delta", "gemini", "Box", "working", 3}, {"b2", "Echo", "codex", "Box", "question", 8},
-        {"c1", "Other", "claude", "Box", "idle", 500}, {"c2", "Other2", "claude", "Box", "idle", 600}};
-    static const pro_library_row_t p1[2] = {{"c3", "Other3", "claude", "Box", "idle", 700}, {"c4", "Other4", "claude", "Box", "idle", 800}};
+        {"a1", "Alpha", "claude", "Mac", "working", 4, NULL, 0}, {"a2", "Bravo", "codex", "Mac", "idle", 90, NULL, 0},
+        {"b1", "Delta", "gemini", "Box", "working", 3, NULL, 0}, {"b2", "Echo", "codex", "Box", "question", 8, NULL, 0},
+        {"c1", "Other", "claude", "Box", "idle", 500, NULL, 0}, {"c2", "Other2", "claude", "Box", "idle", 600, NULL, 0}};
+    static const pro_library_row_t p1[2] = {{"c3", "Other3", "claude", "Box", "idle", 700, NULL, 0}, {"c4", "Other4", "claude", "Box", "idle", 800, NULL, 0}};
     memcpy(LP0, p0, sizeof LP0);
     memcpy(LP1, p1, sizeof LP1);
 }
@@ -772,7 +797,7 @@ static void pro_app_test_relink_ends_lost_turn(void) {
     pro_app_turn("a2", "activity", "Reading", 754);
     pro_app_relink();
     pro_app_tick();
-    static const pro_library_row_t page[1] = {{"a2", "Bravo", "codex", "mac", "finished", 5}};
+    static const pro_library_row_t page[1] = {{"a2", "Bravo", "codex", "mac", "finished", 5, NULL, 0}};
     pro_app_library(page, 1, 0, 1);
     CHECK(!pod_ui_sweeping(&U) && agent("a2")->state == POD_DONE);
     pro_app_turn("a2", "verb", "Late...", -1);
@@ -790,12 +815,12 @@ static void pro_app_test_library_rows_and_the_turn(void) {
     pro_app_turn("a2", "started", "Thinking", 0);
     now = 9000;
     pro_app_turn("a2", "activity", "Reading", 7);
-    static const pro_library_row_t working[1] = {{"a2", "Bravo", "codex", "mac", "working", 1}};
+    static const pro_library_row_t working[1] = {{"a2", "Bravo", "codex", "mac", "working", 1, NULL, 0}};
     pro_app_library(working, 1, 0, 1);
     CHECK(!pod_ui_sweeping(&U) && agent("a2")->state == POD_WORKING);
     pro_app_turn("a2", "started", "Pondering", 0);
     CHECK(agent("a2")->since_ms == 2000 && agent("a2")->elapsed_s == 7 && !strcmp(agent("a2")->activity, "Reading"));
-    static const pro_library_row_t finished[1] = {{"a2", "Bravo", "codex", "mac", "finished", 1}};
+    static const pro_library_row_t finished[1] = {{"a2", "Bravo", "codex", "mac", "finished", 1, NULL, 0}};
     pro_app_library(finished, 1, 0, 1);
     pro_app_turn("a2", "activity", "Late", 9);
     CHECK(agent("a2")->state == POD_DONE && strcmp(agent("a2")->activity, "Late"));
@@ -817,7 +842,7 @@ static void pro_app_test_other_computer_mid_sweep(void) {
     pro_app_link(true, "box");                                // the other computer's welcome on the live link
     pro_app_tick();                                            // asked at once, not after the 1 s retry
     CHECK(pod_ui_sweeping(&U) && LIB.n == 3 && LIB.offset[2] == 0);
-    static const pro_library_row_t page[1] = {{"d1", "Foxtrot", "claude", "Box", "idle", 30}};
+    static const pro_library_row_t page[1] = {{"d1", "Foxtrot", "claude", "Box", "idle", 30, NULL, 0}};
     pro_app_library(page, 1, 0, 1);
     CHECK(!pod_ui_sweeping(&U) && agent("d1") != NULL);
     CHECK(agent("b1") == NULL && agent("b2") == NULL && agent("c1") == NULL && agent("c2") == NULL);
@@ -869,7 +894,7 @@ static void pro_app_test_voice_gate(void) {
     pro_app_question_close("a1", "r1");
     CHECK(pro_app_test_blocked("a1") == NULL);
     // Library-only agents are matched by the machine NAME the row carries.
-    pro_library_row_t lib[1] = {{"far", "Far", "claude", "Box", "idle", 5}};
+    pro_library_row_t lib[1] = {{"far", "Far", "claude", "Box", "idle", 5, NULL, 0}};
     pro_app_library(lib, 1, 0, 1);
     CHECK(!strcmp(pro_app_test_blocked("far"), "This computer is offline."));
     // The session ends: everything the daemon said is gone, including the machines.
@@ -941,7 +966,7 @@ static void agents_carry_app_and_view(void) {
     // A library-only agent never had an `agent` row: everything is allowed.
     now += 1000;
     pro_app_tick();
-    static const pro_library_row_t lib[1] = {{"far", "Stylist", "codex", "Box", "idle", 5}};
+    static const pro_library_row_t lib[1] = {{"far", "Stylist", "codex", "Box", "idle", 5, NULL, 0}};
     pro_app_library(lib, 1, 0, 1);
     CHECK(agent("far") && agent("far")->caps == POD_CAPS_ALL);
     CHECK(LOCK_DEPTH == 0);
@@ -970,7 +995,7 @@ static void voice_needs_the_v_cap(void) {
     CHECK(pro_app_test_blocked(NULL) == NULL);   // a start with no agent: the daemon routes it
     now += 1000;
     pro_app_tick();
-    static const pro_library_row_t lib[1] = {{"far", "Stylist", "codex", "Box", "idle", 5}};
+    static const pro_library_row_t lib[1] = {{"far", "Stylist", "codex", "Box", "idle", 5, NULL, 0}};
     pro_app_library(lib, 1, 0, 1);
     CHECK(agent("far") && pro_app_test_blocked("far") == NULL);   // no `agent` row: voice as today
     pro_app_link(false, NULL);
@@ -1198,7 +1223,7 @@ static void gate_reads_rows(void) {
     CHECK(pro_app_test_blocked("a1") && !strcmp(pro_app_test_blocked("a1"), "Answer its question first."));
     pro_app_question_close("a1", "r1");
     CHECK(pro_app_test_blocked("a1") == NULL);
-    pro_library_row_t lib[1] = {{"a2", "Bravo", "codex", "mac", "question", 5}};
+    pro_library_row_t lib[1] = {{"a2", "Bravo", "codex", "mac", "question", 5, NULL, 0}};
     pro_app_library(lib, 1, 0, 1);
     CHECK(pro_app_test_blocked("a2") == NULL);
 }
@@ -1355,8 +1380,9 @@ static void notice_shows_three_seconds(void) {
     pod_ui_notice(&U, "Still sending the last message", now);
     CHECK(pod_ui_take_changed(&U));
     render();
-    CHECK(S.count == base + 2 && S.runs[base].pro_kind == K_RECT);   // the pill and its line
-    CHECK(S.runs[base].y + 40 == POD_TRANSPORT_Y - 8 && abs(S.runs[base].x * 2 + S.runs[base].w - 720) <= 1);
+    CHECK(S.count == base + 2 && S.runs[base + 1].pro_kind == K_TEXT);   // the pill and its line
+    // Between two rows of keys: over the side of one and the top edge of the next, and over no name and no figure.
+    CHECK(S.runs[base].y == POD_NOTICE_Y && S.runs[base].pro_height == 40 && abs(S.runs[base].x * 2 + S.runs[base].w - 720) <= 1);
     now += 2900; render();
     CHECK(S.count == base + 2);
     now += 200; render();
@@ -1467,15 +1493,15 @@ static void library_fills_other_tabs(void) {
     CHECK(pod_ui_sweeping(&U) && !pod_ui_sweep_due(&U, now + 1000));
     // 8 sessions, two pages of 6 (the second is clamped to offset 2 by the daemon).
     pod_library_row_t p0[] = {
-        {"a1", "Alpha", "claude", "Mac", "working", 4}, {"a2", "Bravo", "codex", "Mac", "idle", 90},
-        {"b1", "Delta", "gemini", "Box", "working", 3}, {"b2", "Echo", "codex", "Box", "question", 8},
-        {"c1", "Other", "claude", "Box", "idle", 500}, {"c2", "Other2", "claude", "Box", "idle", 600}};
+        {"a1", "Alpha", "claude", "Mac", "working", 4, NULL, 0}, {"a2", "Bravo", "codex", "Mac", "idle", 90, NULL, 0},
+        {"b1", "Delta", "gemini", "Box", "working", 3, NULL, 0}, {"b2", "Echo", "codex", "Box", "question", 8, NULL, 0},
+        {"c1", "Other", "claude", "Box", "idle", 500, NULL, 0}, {"c2", "Other2", "claude", "Box", "idle", 600, NULL, 0}};
     int next = pod_ui_library_page(&U, p0, 6, 0, 8, now);
     CHECK(next == 6 && pod_ui_sweeping(&U));
     pod_library_row_t p1[] = {
-        {"b1", "Delta", "gemini", "Box", "working", 3}, {"b2", "Echo", "codex", "Box", "question", 8},
-        {"c1", "Other", "claude", "Box", "idle", 500}, {"c2", "Other2", "claude", "Box", "idle", 600},
-        {"c3", "Other3", "claude", "Box", "idle", 700}, {"c4", "Other4", "claude", "Box", "idle", 800}};
+        {"b1", "Delta", "gemini", "Box", "working", 3, NULL, 0}, {"b2", "Echo", "codex", "Box", "question", 8, NULL, 0},
+        {"c1", "Other", "claude", "Box", "idle", 500, NULL, 0}, {"c2", "Other2", "claude", "Box", "idle", 600, NULL, 0},
+        {"c3", "Other3", "claude", "Box", "idle", 700, NULL, 0}, {"c4", "Other4", "claude", "Box", "idle", 800, NULL, 0}};
     next = pod_ui_library_page(&U, p1, 6, 2, 8, now);
     CHECK(next == -1 && !pod_ui_sweeping(&U));
     // An agent already working at link time reads WORKING after the first page; tab B has its agents.
@@ -1602,25 +1628,34 @@ static const pod_hit_t *hit(pod_action_t a, int arg) {
         if (U.frame.hits[i].action == a && U.frame.hits[i].arg == arg) return &U.frame.hits[i];
     return NULL;
 }
-// A filter of another app: its agents on Live, and that app at the front on the computer. A link too busy to take it says so.
-static void a_filter_brings_its_app(void) {
+// An app in the line over Live: its agents, at once, also where the cable takes nothing, as nothing is asked of the computer. A list of the apps that comes begins a sweep of the library.
+static void an_app_shows_its_agents(void) {
     setup();
-    pro_app_apps(APP_ROWS, 3, "harness");
+    now = 1000;
+    pro_app_tick();
+    static const pro_library_row_t ROWS[] = {{"a1", "Alpha", "claude", "Mac", "working", 4, "", 0}, {"x1", "Launch notes", "codex", "Mac", "idle", 90, "codex", 0},
+                                             {"x2", "Release", "claude", "Mac", "idle", 95, "vscode", 0}, {"x3", "Prices", "codex", "Mac", "idle", 99, "codex", 0}};
+    pro_app_library(ROWS, 4, 0, 4);
+    CHECK(!pod_ui_sweeping(&U));
+    pro_app_apps(APP_ROWS, 3, "");
+    now += 50;
+    const int asked = LIB.n;
+    pro_app_tick();
+    CHECK(pod_ui_sweeping(&U) && LIB.n == asked + 1);
+    pro_app_library(ROWS, 4, 0, 4);
     render();
     to_live();
-    (void)drag(500, 40, 200, 40, 8);   // the names end before Chief's light: the last ones slide into sight
-    const pod_hit_t *h = NULL;
-    for (int i = 0; i < U.frame.hit_count; i++) if (!strcmp(U.frame.hits[i].id, "codex")) h = &U.frame.hits[i];
-    CHECK(h && h->action == POD_A_PICK_APP);
-    (void)tap_at(h->x + h->w / 2, h->y + h->h / 2);
-    CHECK(R.picks == 1 && !strcmp(R.pick_app, "codex") && U.nav.team_app && !strcmp(U.nav.team_id, "codex") && !U.notice_on);
-    h = NULL;
-    for (int i = 0; i < U.frame.hit_count; i++) if (!strcmp(U.frame.hits[i].id, "vscode")) h = &U.frame.hits[i];
-    CHECK(h && h->action == POD_A_PICK_APP);
+    static const char *const APPS[] = {"codex", "vscode", "harness", ""}, *const WHO[] = {"x1", "x2", "a1", "x3"}, *const NOT[] = {"x2", "x1", "x1", "far"};
     UNSENT = true;
-    (void)tap_at(h->x + h->w / 2, h->y + h->h / 2);
+    for (int k = 0; k < 4; k++) {
+        const pod_hit_t *h = NULL;
+        for (int i = 0; i < U.frame.hit_count; i++) if (U.frame.hits[i].action == POD_A_PICK_APP && !strcmp(U.frame.hits[i].id, APPS[k])) h = &U.frame.hits[i];
+        CHECK(h);
+        (void)tap_at(h->x + h->w / 2, h->y + h->h / 2);
+        CHECK(!strcmp(U.nav.app, APPS[k]) && !U.notice_on && tile(WHO[k]) && !tile(NOT[k]));
+    }
     UNSENT = false;
-    CHECK(R.picks == 1 && !strcmp(R.pick_app, "vscode") && not_sent());
+    CHECK(!R.opens);
 }
 
 // A question is an alert; a failed turn files a failed entry as an alert.
@@ -1659,7 +1694,7 @@ static void notify_question_entry_ends_with_question(void) {
     pro_app_turn("a3", "done", "", 0);
     pro_app_turn("a3", "started", "Working", 0);
     pro_app_summary("a3", "t", "Done.", NULL, false, POD_TIER_SILENT);
-    pro_library_row_t lib[1] = {{"a3", "Charlie", "claude", "mac", "idle", 5}};
+    pro_library_row_t lib[1] = {{"a3", "Charlie", "claude", "mac", "idle", 5, NULL, 0}};
     pro_app_library(lib, 1, 0, 1);
     const pod_unread_t *e = pod_model_unread_find(&U.model, "a3");
     CHECK(BEEPS == 1 && U.model.unread_count == 1 && e && e->ask && !strcmp(e->text, "Which branch?"));
@@ -1802,7 +1837,7 @@ static void toast_clips_a_name_it_cannot_draw(void) {
     const size_t n = strlen(words->text);
     CHECK(words->pro_kind == K_TEXT && n > 3 && !strcmp(words->text + n - 3, "...") &&
           !strncmp(words->text, "Queued for [U+1F600]", 20));
-    CHECK(pill->pro_kind == K_RECT && pill->x == 40 && pill->w == 640 && words->x == 60 && words->w <= 600);
+    CHECK(pill->pro_kind == K_RECT_RIM && pill->x == 40 && pill->w == 640 && words->x == 60 && words->w <= 600);
 }
 
 // Every line the daemon toasts (test/toast_lines.txt, each at its worst case, written by the CLI's toast test), its cut
@@ -2428,6 +2463,189 @@ static void the_cap_sends_chief_the_words(void) {
     CHECK(!pod_ui_talking(&U) && U.model.chief.thinking && V.open && !R.end_abort);
 }
 
+// As a line ends the sender still sends the last words: the computer hears of its end behind them, by the cable's reader, or not at all where they are on the next one by then.
+static void a_line_is_over_behind_its_last_words(void) {
+    bool ok;
+    const char *over;
+    for (int way = 0; way < 4; way++) {   // by a press, with the words gone or on their way; by the next tile; by the computer that went
+        notif_setup();
+        to_live();
+        (void)pro_app_chief_ready(true, false);
+        render();
+        expect(tap_tile("a1"), POD_FX_VOICE_BEGIN, "@chief");
+        CHECK(!strcmp(LINE_OP, "talk") && !strcmp(LINE_TO, "a1") && !strcmp(V.to, "a1") && U.model.chief.recording);
+        V.pending = false;
+        now += 2000;
+        pro_app_tick();
+        TOLD[0] = 0;
+        REC_SENDS = way > 0;
+        (void)tap_tile("a1");
+        CHECK(!U.model.chief.talk && !U.model.chief.recording && R.end_send == 1 && !R.end_abort);
+        CHECK(!strcmp(TOLD, way ? "last " : "last over "));
+        CHECK(!pro_app_chief_played(&ok, &over) && !over);
+        now += 1500;
+        if (way == 2) (void)tap_tile("a2");
+        if (way == 3) pro_app_chief_over();
+        REC_SENDS = false;
+        CHECK(!pro_app_chief_played(&ok, &over));
+        CHECK(way == 1 ? over && !strcmp(over, "tap") : !over);
+        CHECK(!pro_app_chief_played(&ok, &over) && !over);   // once
+    }
+}
+
+// A turn on a line goes, and they are heard on: no light thinks, and the next recording is there. Where the recorder cannot go on it is ended, and another begins behind it.
+static void a_turn_goes_and_the_line_goes_on(void) {
+    for (int full = 0; full < 2; full++) {
+        notif_setup();
+        to_live();
+        (void)pro_app_chief_ready(true, false);
+        render();
+        (void)tap_tile("a1");
+        V.pending = false;
+        char first[sizeof V.upload];
+        memcpy(first, V.upload, sizeof first);
+        now += 1000;
+        pro_app_chief_heard(false, false);
+        pro_app_tick();
+        CHECK(U.model.chief.word_at);
+        V.waiting = full;                       // its ten minutes are full: it has gone already
+        pro_app_chief_heard(true, false);
+        const struct pod_chief *c = &U.model.chief;
+        CHECK(c->talk && !c->thinking && !c->word_at && !c->heard_at && c->turned == 1 && c->recording == !full);
+        CHECK(full ? !R.nexts : R.nexts == 1 && strcmp(first, V.upload) && strlen(first) == strlen(V.upload) && !R.end_send);
+        if (!full) {                            // and what the computer tells of the new one is known as its own
+            (void)tap_tile("a1");
+            CHECK(V.waiting && !c->talk);
+            pro_app_voice_result(PRO_VOICE_OK, "", first);
+            CHECK(V.open);
+            char second[sizeof V.upload];
+            memcpy(second, V.upload, sizeof second);
+            pro_app_voice_result(PRO_VOICE_OK, "", second);
+            CHECK(!V.open);
+            continue;
+        }
+        now += 40;
+        pro_app_tick();                         // nobody waits for what becomes of those words
+        CHECK(c->recording && c->talk && V.open && !V.waiting && R.begins == 2 && !strcmp(V.to, "a1"));
+    }
+}
+
+// Its agent has something to say while the microphone of the line is open. Others in the room keep it from nothing, by how loud they are themselves, or, while that is not known, once no word
+// came of a voice for a second and a half. Into their own words it gets a no at the first byte; where none was made out after all, the next recording begins for it.
+static void an_agent_waits_for_them_alone(void) {
+    enum { NOBODY, OTHERS, THEY, A_WORD, NEW, ROOM, WAYS };   // NEW, ROOM: how loud they are is not known, and a voice has just begun, or went on for a while
+    static uint8_t pcm[4096];
+    bool ok;
+    const char *over;
+    for (int way = 0; way < WAYS; way++) {
+        notif_setup();
+        to_live();
+        (void)pro_app_chief_ready(true, false);
+        render();
+        struct pod_chief *c = &U.model.chief;
+        if (way < NEW) {   // they say something first, as loud as 1000
+            (void)tap_tile("a1");
+            V.pending = false;
+            now += 1000;
+            pro_app_chief_heard(false, false);
+            LEVEL = LOUDEST = 1000;
+            pro_app_tick();
+            CHECK(c->theirs == 1000);
+            pro_app_chief_heard(true, false);
+            CHECK(R.nexts == 1);
+        } else {
+            (void)tap_tile("a1");
+            V.pending = false;
+            c->pressed = false;   // it opened by itself, behind what the agent said
+        }
+        R.nexts = 0;
+        LEVEL = 0;
+        LOUDEST = way == NOBODY ? 0 : way == THEY || way == A_WORD ? 700 : 400;
+        now += 3000;
+        if (way) c->heard_at = now - (way == NEW ? 300 : 2500);
+        pro_app_tick();
+        if (way == A_WORD) pro_app_chief_heard(false, false);
+        const bool taken = way == NOBODY || way == OTHERS || way == ROOM;
+        pro_app_chief_say(5, false, "", false, "a1");
+        CHECK(pro_app_chief_audio(5, 0, 0, pcm, sizeof pcm) == (taken ? 4096 : -1));
+        if (taken) {
+            for (int k = 1; k < 4; k++) CHECK(pro_app_chief_audio(5, 4096 * k, 0, pcm, sizeof pcm) == 4096 * (k + 1));
+            CHECK(!pro_app_chief_played(&ok, &over) && !pro_app_chief_played(&ok, &over) && c->speaking && R.end_abort == 1 && !R.end_send);
+            continue;
+        }
+        CHECK(c->recording && !R.end_abort && !R.nexts);
+        pro_app_tick();
+        CHECK(!R.nexts);                       // as long as it may be their word
+        LOUDEST = way == NEW ? 400 : 0;        // it is over, or goes on without a word
+        now += 1600;
+        pro_app_tick();
+        CHECK(R.nexts == (way != A_WORD) && c->recording && !R.end_send);
+        if (way == A_WORD) continue;           // that turn ends as any
+        pro_app_chief_say(6, false, "", false, "a1");   // which the computer brings with the next recording
+        CHECK(pro_app_chief_audio(6, 0, 0, pcm, sizeof pcm) == 4096);
+        now += 3000;
+        pro_app_tick();
+        CHECK(R.nexts == 1);                   // once
+    }
+    LEVEL = LOUDEST = 0;
+}
+
+// The twenty seconds are over, on a line and on the light. Whatever the room does, a talk is over with them: only a voice as near as theirs holds it that began before that, until its pause is
+// over and it is known whose words those were.
+static void nothing_the_room_does_holds_a_talk(void) {
+    enum { SILENCE, FAR_WORDS, STEADY, NEAR_NO_WORD, NEAR, NEAR_THEN_ROOM, TOO_LATE, WAYS };
+    for (int line = 0; line < 2; line++) for (int way = 0; way < WAYS; way++) {
+        notif_setup();
+        (void)pro_app_chief_ready(true, true);
+        if (line) { to_live(); render(); (void)tap_tile("a1"); }
+        else { render(); (void)pro_app_touch(true, 360, 330); now += 80; (void)pro_app_touch(false, 360, 330); }
+        V.pending = false;
+        struct pod_chief *c = &U.model.chief;
+        CHECK(c->recording);
+        c->theirs = 1000;
+        c->pressed = c->led = false;
+        const uint32_t end = now + 20000;
+        now = end - 1000;
+        LOUDEST = way == SILENCE || way == TOO_LATE ? 0 : way == FAR_WORDS ? 400 : 900;
+        BEHIND = way == STEADY ? 800 : 0;
+        if (LOUDEST) c->heard_at = now;
+        for (int t = 0; t < 12000; t += 250) {
+            if (way == NEAR_THEN_ROOM && t >= 6000) LOUDEST = 400;
+            if (way == NEAR_THEN_ROOM && t >= 8000) break;
+            if (way == TOO_LATE && now > end) { LOUDEST = 900; if (!c->heard_at) c->heard_at = now; }
+            if (way != SILENCE && way != NEAR_NO_WORD) pro_app_chief_heard(false, false);
+            pro_app_tick();
+            const bool on = c->talk && !c->thinking && !R.nexts;
+            const bool held = way == NEAR || way == NEAR_THEN_ROOM || (way == NEAR_NO_WORD && now < end + 1300);
+            if (now < end) CHECK(on);
+            else if (now >= end + 1600 || way == NEAR || way == NEAR_THEN_ROOM) CHECK(on == held);
+            if (!held && now >= end + 1600) break;
+            now += 250;
+        }
+        if (way < NEAR || way == TOO_LATE) {   // over: what was said goes all the same, and on the light the computer still looks for a word of theirs
+            CHECK(line ? !c->talk : !c->talk || (c->thinking && c->shut_by));
+            LOUDEST = BEHIND = 0;
+            continue;
+        }
+        if (way == NEAR_THEN_ROOM) {           // the room's words go on without end, and their turn is over by their own pause
+            for (int t = 0; t < 2000; t += 250) { now += 250; pro_app_chief_heard(false, false); pro_app_tick(); }
+        } else pro_app_chief_heard(true, false);
+        LOUDEST = 0;
+        CHECK(line ? R.nexts == 1 && c->talk && c->recording : c->thinking && R.end_send == 1);
+        if (line) {                            // theirs: twenty more from their last word on. The room's: over at once, whatever is in the next one
+            pro_app_chief_heard(false, false);
+            pro_app_tick();
+            CHECK(c->talk);
+            pro_app_chief_end("a1", way == NEAR);
+            now += 250;
+            pro_app_chief_heard(false, false);
+            pro_app_tick();
+            CHECK(c->talk == (way == NEAR));
+        }
+        LOUDEST = BEHIND = 0;
+    }
+}
+
 // Chief ends while its light listens: nothing is left open, and the light is off.
 static void chief_ends_while_it_listens(void) {
     to_chief();
@@ -2447,9 +2665,9 @@ static void *cable_task(void *arg) {
     (void)arg;
     pro_app_tick();                                          // the sweep begins and asks for offset 0
     pro_library_row_t lib[6] = {
-        {"a1", "Alpha", "claude", "mac", "working", 5}, {"a2", "Bravo", "codex", "mac", "finished", 60},
-        {"a3", "Charlie", "claude", "mac", "question", 9}, {"a4", "Delta", "codex", "pc", "idle", -1},
-        {"a5", "Echo", "claude", "pc", "failed", 3}, {"a6", "Foxtrot", "claude", "pc", "paused", 70},
+        {"a1", "Alpha", "claude", "mac", "working", 5, NULL, 0}, {"a2", "Bravo", "codex", "mac", "finished", 60, NULL, 0},
+        {"a3", "Charlie", "claude", "mac", "question", 9, NULL, 0}, {"a4", "Delta", "codex", "pc", "idle", -1, NULL, 0},
+        {"a5", "Echo", "claude", "pc", "failed", 3, NULL, 0}, {"a6", "Foxtrot", "claude", "pc", "paused", 70, NULL, 0},
     };
     pro_app_library(lib, 6, 0, 6);
     pro_app_library(lib, 6, 0, 6);                           // rows outside a sweep
@@ -2496,8 +2714,9 @@ static void *cable_task(void *arg) {
     // Chief's frames, a clip that plays, and the end of Chief and of the link.
     static const char *order[POD_FAMILIAR_MAX];
     for (int n = 0; n < POD_FAMILIAR_MAX; n++) order[n] = CIDS[POD_AGENTS_MAX - 1 - n];
-    (void)pro_app_chief_ready();
+    (void)pro_app_chief_ready(true, false);
     pro_app_chief_keys(order, POD_FAMILIAR_MAX);
+    pro_app_chief_news(order, POD_NEWS_MAX);
     static uint8_t pcm[4096];
     bool ok;
     const char *over;
@@ -2505,13 +2724,15 @@ static void *cable_task(void *arg) {
     for (int at = 0; at < DEC_MAX; at += 12) {
         const int n = DEC_MAX - at < 12 ? DEC_MAX - at : 12;
         for (int i = 0; i < n; i++) { snprintf(page[i].id, sizeof page[i].id, "d%d", at + i); memset(page[i].topic, 'W', sizeof page[i].topic - 1); }
-        pro_app_chief_list(DEC_MAX, at, page, n);
+        pro_app_chief_list(DEC_MAX, at, page, n, "auto");
     }
-    pro_app_chief_say(1, false, "d7", false);
+    pro_app_chief_say(1, false, "d7", false, "");
     CHECK(pro_app_chief_audio(1, 0, sizeof pcm, pcm, sizeof pcm) == (int)sizeof pcm);
     (void)pro_app_chief_played(&ok, &over);
-    pro_app_chief_sent("d7");
-    pro_app_chief_end(true);
+    pro_app_chief_sent("d7", "");
+    pro_app_chief_sent("", CIDS[0]);
+    pro_app_chief_say(2, false, "", false, CIDS[0]);
+    pro_app_chief_end("", true);
     pro_app_chief_over();
     pro_app_chief_gone();
     pro_app_turn("a1", "done", "", 0);
@@ -2521,6 +2742,57 @@ static void *cable_task(void *arg) {
     pro_app_swarms(NULL, 0, NULL, NULL, NULL, 0);
     pro_app_link(false, NULL);
     return NULL;
+}
+
+// Where nothing moves on Live the Pro wakes once a second. While a voice comes in it looks after it at its usual pace, else one that comes slowly would begin a second late.
+static void a_slow_voice_on_a_still_live(void) {
+    setup();
+    to_live();
+    (void)pro_app_chief_ready(true, false);
+    pod_ui_turn(&U, "a1", "done", "", 0, now);   // nobody works
+    struct pod_chief *c = &U.model.chief;
+    c->talk = c->thinking = c->fresh = true;     // they pressed its green key, and it is to say what is new
+    c->thinks_from = now;
+    snprintf(c->line, sizeof c->line, "a1");
+    render();
+    now += 200;                                  // its green has come
+    pro_app_tick();
+    render();
+    CHECK(pro_app_next_wake_ms() == 1000);
+    static uint8_t pcm[4096];
+    pro_app_chief_say(1, true, "", true, "a1");
+    CHECK(pro_app_next_wake_ms() <= 66);
+    CHECK(pro_app_chief_audio(1, 0, 0, pcm, sizeof pcm) == 4096 && pro_app_chief_audio(1, 4096, 0, pcm, sizeof pcm) == 8192);
+    now += 60;
+    pro_app_tick();
+    render();
+    CHECK(!c->speaking && pro_app_next_wake_ms() <= 66);
+    now += 50;
+    pro_app_tick();
+    bool ok;
+    const char *over;
+    (void)pro_app_chief_played(&ok, &over);
+    CHECK(c->speaking && !strcmp(c->line, "a1"));
+}
+
+// A clip that is there in the first seconds after a start waits until the supply stands still, and is not lost by it.
+static void a_voice_waits_for_the_start(void) {
+    setup();
+    (void)pro_app_chief_ready(true, false);
+    static uint8_t pcm[4096];
+    bool ok = true;
+    const char *over;
+    SETTLED = false;
+    pro_app_chief_say(1, false, "", true, "");
+    CHECK(pro_app_chief_audio(1, 0, 4096, pcm, sizeof pcm) == 4096);
+    for (int i = 0; i < 30; i++) {
+        now += 100;
+        pro_app_tick();
+        CHECK(!pro_app_chief_played(&ok, &over) && !U.model.chief.speaking);
+    }
+    SETTLED = true;
+    (void)pro_app_chief_played(&ok, &over);
+    CHECK(U.model.chief.speaking);
 }
 
 static void small_cable_stack(void) {
@@ -2534,7 +2806,10 @@ static void small_cable_stack(void) {
 }
 
 int main(int argc, char **argv) {
+    pod_key_unpack();
     static const struct { const char *name; void (*run)(void); } tests[] = {
+        {"a_slow_voice_on_a_still_live", a_slow_voice_on_a_still_live},
+        {"a_voice_waits_for_the_start", a_voice_waits_for_the_start},
         {"live_wants_a_real_swipe", live_wants_a_real_swipe},
         {"a_tile_resolves_by_its_agent", a_tile_resolves_by_its_agent},
         {"notice_shows_three_seconds", notice_shows_three_seconds},
@@ -2542,7 +2817,7 @@ int main(int argc, char **argv) {
         {"the_computer_moves_nothing", the_computer_moves_nothing},
         {"a_look_closes_with_its_agent", a_look_closes_with_its_agent},
         {"harness_alone_is_no_filter", harness_alone_is_no_filter},
-        {"a_filter_brings_its_app", a_filter_brings_its_app},
+        {"an_app_shows_its_agents", an_app_shows_its_agents},
         {"library_fills_other_tabs", library_fills_other_tabs},
         {"activity_text_is_stable_through_the_real_cadence", activity_text_is_stable_through_the_real_cadence},
         {"pro_app_test_verb_activity_cadence", pro_app_test_verb_activity_cadence},
@@ -2587,6 +2862,10 @@ int main(int argc, char **argv) {
         {"words_chief_did_not_get", words_chief_did_not_get}, {"no_pause_after_the_end", no_pause_after_the_end},
         {"the_clock_runs_on", the_clock_runs_on}, {"the_cap_sends_chief_the_words", the_cap_sends_chief_the_words},
         {"chief_ends_while_it_listens", chief_ends_while_it_listens},
+        {"a_line_is_over_behind_its_last_words", a_line_is_over_behind_its_last_words},
+        {"a_turn_goes_and_the_line_goes_on", a_turn_goes_and_the_line_goes_on},
+        {"an_agent_waits_for_them_alone", an_agent_waits_for_them_alone},
+        {"nothing_the_room_does_holds_a_talk", nothing_the_room_does_holds_a_talk},
         {"small_cable_stack", small_cable_stack},
         
         

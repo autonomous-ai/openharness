@@ -27,7 +27,7 @@ import { handles, yourComputer } from './names.js'
 import type { Notes } from './notes.js'
 import { freshPage, projects, sectionsOf, sectionsOn, stamp, type Section } from './page.js'
 import { openPassing } from './passing.js'
-import { failureOf, underWay, untilFree, whenHeld } from './reason.js'
+import { failureOf, untilFree, whenHeld } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
 import { checkText, hadToCheck, openMemory, readCover, type Cover } from './unseen.js'
 import { tongueOf, type Tongue } from './heard.js'
@@ -1085,12 +1085,12 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     parts.push(`Open now, already brought to the person:\n${all.filter(isOpen).map((d) => `- ${d.id}, ${name(d)}: ${d.question}`).join('\n') || 'none'}`)
     const reports = all.filter((d) => isBreach(d) && reading.has(d.agent))
     if (reports.length) parts.push(`Reported acts awaiting a response. Use close_decision only if the same agent explicitly reports undoing that act in a later message. A new task or a promise is no reversal.\n${reports.map((d) => `- ${d.id}, ${name(d)}: ${flat(d.warning!.did!, 200)}`).join('\n')}`)
-    const decided = all.filter((d) => (d.how === 'said' || d.how === 'typed') && reading.has(d.agent) && d.outcome === undefined).slice(-12)
+    const decided = all.filter((d) => (d.how === 'said' || d.how === 'typed' || d.how === 'auto') && reading.has(d.agent) && d.outcome === undefined).slice(-12)
     if (decided.length) {
       parts.push(`Decided by the person, for the agents below; what came of it is not written down yet:\n${decided.map((d) => {
         const which = d.how === 'typed' && d.call === undefined && !asked.has(d.id)
         if (which) asked.add(d.id)
-        return `- ${d.id}, ${name(d)}: ${d.question} They said: "${flat(d.words || d.options[d.call ?? -1] || 'an answer at the keyboard', 200)}"${which ? `. Which was it, ${d.options.map((o, i) => `${i} ${o}`).join(', ')}? Tell close_decision its call, or nothing if it was none of them` : ''}`
+        return `- ${d.id}, ${name(d)}: ${d.question} ${d.how === 'auto' ? 'You answered it for them' : 'They said'}: "${flat(d.words || d.options[d.call ?? -1] || 'an answer at the keyboard', 200)}"${which ? `. Which was it, ${d.options.map((o, i) => `${i} ${o}`).join(', ')}? Tell close_decision its call, or nothing if it was none of them` : ''}`
       }).join('\n')}`)
     }
     return parts
@@ -1295,9 +1295,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     try { return await mine } finally { running = undefined }
   }
 
-  /** What is behind it waits from when it is due until it has thought (reason.ts). */
-  let due: (() => void) | undefined
-  const letGo = (): void => { due?.(); due = undefined }
+  /** When the next round is due, as its timer is set. */
   let timerAt = Infinity
   const schedule = () => {
     if (!timed || stop.signal.aborted || running) return
@@ -1310,13 +1308,11 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     if (timer && at >= timerAt) return
     if (timer) clearTimeout(timer)
     timerAt = at
-    if (!aloneWithGaps) due ??= underWay()
     timer = setTimeout(() => {
       timer = undefined
-      due ??= underWay()
       alone(once).catch((error: unknown) => {
         if (!stop.signal.aborted) log(`[chief] think: no answer (${error instanceof SessionFailed ? error.kind : errorKind(error)}), told again later`)
-      }).finally(() => { letGo(); schedule() })
+      }).finally(schedule)
     }, Math.max(0, at - now()))
   }
 
@@ -1373,7 +1369,6 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       clearInterval(again)
       clearInterval(hearing)
       clearTimeout(timer)
-      letGo()
       await Promise.all([running?.catch(() => {}), better.done(), passing?.done(), holds?.done(), waits.close(), ...[...looks.values()].map((l) => l.done)])
       book?.close()
     },

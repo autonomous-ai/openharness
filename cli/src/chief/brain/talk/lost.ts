@@ -1,7 +1,7 @@
 /** Words of theirs that were held for a busy agent and never got there: they are asked once whether those go again. */
 import { errorKind } from '../../../lib/log.js'
 import type { Exchange, Stands } from '../brief.js'
-import { toldTo, type Again, type Turn } from '../deliver.js'
+import type { Again, Turn } from '../deliver.js'
 import { plain } from '../heard.js'
 import type { Waits } from '../picking.js'
 import { hasMoney } from '../private.js'
@@ -57,9 +57,8 @@ export function openLost(talk: Talking): Lost {
     // They asked whether it got there, and were told: of the last one.
     const isLast = ![...since.values()].some((one) => one.agent === agent && one.at > since.get(id)!.at && one.at < Date.parse(t))
     if (isLast && (['en', 'vi'] as const).some((tongue) => told.includes(arrivedSaid({ who: [talk.nameOf(agent)], how: 'not' }, tongue)))) return true
-    // At another computer: the same order, read out of their words as it is where it is sent (deliver.ts).
-    const all = talk.reader.agents(), its = all.find((one) => one.id === agent)
-    if (its && sent?.length === 1 && sent[0]!.agent === agent && sent[0]!.ok && order(toldTo(its, heard, all) ?? '') === order(text)) return true
+    // At another computer: the same order, by the words that went.
+    if (sent?.some((one) => one.agent === agent && one.ok && order(one.went ?? '') === order(text))) return true
     // To another that never arrived, and was asked about just then.
     if (talk.past[i - 1]?.stands?.again) return false
     // "The logo is new. Don't tell Docs." is about the logo.

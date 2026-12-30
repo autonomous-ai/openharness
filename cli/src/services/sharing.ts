@@ -27,7 +27,7 @@ import { SHARE_REQUESTS } from '../core/api.js'
 import { b64d, b64e } from '../lib/e2ee/core.js'
 import type { Where } from '../agentClient/daemon.js'
 import { HarnessCollaborationStore } from '../sharing/collaboration.js'
-import { ControlHistoryStore } from '../sharing/controlHistory.js'
+import { CONTROL_HISTORY_FILE, ControlHistoryStore } from '../sharing/controlHistory.js'
 import { HarnessGrantStore } from '../sharing/grants.js'
 import { RosterStore } from '../messages/rosterStore.js'
 import { ConsentStore } from '../messages/consentStore.js'
@@ -86,7 +86,7 @@ export function startSharing(core: CoreApi, ports: CorePorts, options: SharingOp
     // says its port and machine once connected, after this starts.
     toolLink: (handlers) => ShareToolLink.open({ port: core.daemon.port, dataDir: core.dataDir, machineId: core.daemon.machineId() },
       handlers, options.connect),
-    history: new ControlHistoryStore(join(core.dataDir, 'harness-share-control.json')),
+    history: new ControlHistoryStore(join(core.dataDir, CONTROL_HISTORY_FILE)),
     measure: (name) => console.log(`[share] ${name}`),
     // Read as the file stands each time, never through a store that writes: a file being written, or one that cannot be
     // read, is null, which revokes nothing (sharing/owner.ts `deriveRosters`).

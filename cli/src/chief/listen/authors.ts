@@ -26,6 +26,8 @@ const AGENT = [
   /^Another \w+ session sent a message/,
   /^<(?:agent|cross-session|teammate)-message\b/,
   /^\[Subagent hand-back\]/,
+  // What Chief decided for the person, by the mode they chose (chief/decide/auto.ts): it answers its agent, and is no word of theirs.
+  /\n\nMy answer to "[^]{1,2000}", given for me by Chief\.\s*$/,
 ]
 /** A program's: an engine's notices and hooks, what Harness types for a button the person pressed (Change agent, the dial's
  *  Clarify and its two questions, an account that stays), and what it tells an agent itself (of its browser, of the

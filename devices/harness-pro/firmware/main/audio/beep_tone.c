@@ -35,3 +35,25 @@ void beep_tone_render(int16_t *out, size_t offset, size_t count)
 {
     for (size_t i = 0; i < count; i++) out[i] = sample_at(offset + i);
 }
+
+// One period of a 1 kHz sine: 16 samples, CHIME_AMP * sin(k * 22.5 degrees).
+#define CHIME_AMP (BEEP_AMP / 2)
+#define CHIME_SAMPLES MS(500)
+#define PART(n) ((CHIME_AMP * (n) + 5000) / 10000)
+static const int16_t k_chime[16] = {0, PART(3827), PART(7071), PART(9239), CHIME_AMP, PART(9239), PART(7071), PART(3827),
+                                    0, -PART(3827), -PART(7071), -PART(9239), -CHIME_AMP, -PART(9239), -PART(7071), -PART(3827)};
+
+size_t chime_tone_samples(void) { return LEAD_SAMPLES + CHIME_SAMPLES; }
+
+static int16_t chime_at(size_t n)
+{
+    if (n < LEAD_SAMPLES || n >= LEAD_SAMPLES + CHIME_SAMPLES) return 0;
+    const int64_t i = (int64_t)(n - LEAD_SAMPLES), left = CHIME_SAMPLES - 1 - i;
+    const int64_t in = i < RAMP_SAMPLES ? i : RAMP_SAMPLES;   // it swells, and falls as a bell does: fast at first
+    return (int16_t)(k_chime[i % 16] * in * left * left / ((int64_t)RAMP_SAMPLES * CHIME_SAMPLES * CHIME_SAMPLES));
+}
+
+void chime_tone_render(int16_t *out, size_t offset, size_t count)
+{
+    for (size_t i = 0; i < count; i++) out[i] = chime_at(offset + i);
+}

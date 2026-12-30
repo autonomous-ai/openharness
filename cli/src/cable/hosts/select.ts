@@ -112,6 +112,9 @@ export const pagesOf = (a: HostAgent): string[] => {
   return app === UNKNOWN_APP || app === a.nest ? [a.nest] : [app, a.nest]
 }
 
+/** The one app the person sees it in: the first of its pages. */
+export const appOf = (a: HostAgent): string => pagesOf(a)[0]!
+
 /**
  * One `DialRing` per app, for the dial that shows one app at a time. The apps keep the order they appeared in, so the
  * dial's list of apps holds still as the rings do. An app with no agents left loses its ring: back again, it starts a

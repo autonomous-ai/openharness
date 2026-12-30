@@ -4,8 +4,8 @@ import type { Decision, Step, Trace } from '../types.js'
 import { openBetter } from './better.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import type { Asking } from './look.js'
-import type { OwnPick } from './own.js'
-import type { Better } from './recall.js'
+import type { OwnPick } from '../decide/own.js'
+import type { Better } from '../decide/recall.js'
 import { FakeReader, folder } from './testing/fakes.js'
 
 const SAID = 'The fence is dry. I would paint it white, as the gate is. Shall I?'
@@ -56,6 +56,13 @@ it('their own model picks, and recalling has the why where it picks the same', a
   expect(d).not.toHaveProperty('beside')
   expect(title).toBe(`Chief would choose "White" for ${d.id}`)
   expect(code).toEqual(['The agent itself proposes "White".', 'Their own model would take "White", 83% sure.', 'With 16 of their own past calls beside the question Chief\'s model would take the same.', 'The look would have picked "Blue".', 'Why: The gate is white already. They hear it only when they ask.'])
+})
+it('says whether that was sure enough for Chief to take it alone', async () => {
+  const { d, code } = await picks({ own: { pick: 1, sure: 0.9, enough: true }, recalled: RECALLED(1) })
+  expect(d).toMatchObject({ pick: 1, by: 'own', enough: true })
+  expect(code[0]).toBe('Their own model would take "White", 90% sure: as sure as of those that it has nine in ten right of.')
+  expect((await picks({ own: { pick: 1, sure: 0.9 }, recalled: RECALLED(1) })).d).not.toHaveProperty('enough')
+  expect((await picks({ own: null, recalled: RECALLED(1) })).d).not.toHaveProperty('enough')
 })
 it('where nobody else picks the same there is no why, and the look has it where it did', async () => {
   const { d, code } = await picks({ own: { pick: 1, sure: 0.6 }, recalled: RECALLED(0) })

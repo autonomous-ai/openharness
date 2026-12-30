@@ -101,7 +101,8 @@ class HowItIsAsked(unittest.TestCase):
             return [[2.0 * (place == 0) + 0.5 * (place < len(order) and order[place] == question.call) for place in range(26)] for question, order in ways]
 
         with mock.patch.object(model, "chances", leaning):
-            self.assertEqual(model.answers(None, Words(), questions, "UTC"), [question.call for question in questions])
+            said = model.answers(None, Words(), questions, "UTC")
+            self.assertEqual([option for option, _ in said], [question.call for question in questions])
 
 
 class WithoutTheNetwork(unittest.TestCase):

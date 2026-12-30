@@ -22,8 +22,8 @@ function textsOf(file: string): string[] {
 }
 /** Still there, each until its own change is in. */
 const STILL: string[] = [
-  // What is private, where others hear it.
-  'private.ts: Đã hiện trên màn hình.',
+  // A form that is open on an agent's own screen, told on its line of LIVE: it can be answered nowhere else.
+  'says.ts: What I ask on my screen is answered at the computer.', 'says.ts: Câu hỏi trên màn hình thì trả lời ngay trên máy nhé.',
 ]
 
 describe('nothing that Chief says asks for a hand', () => {
@@ -35,7 +35,8 @@ describe('nothing that Chief says asks for a hand', () => {
     expect(STILL.filter((one) => !found.includes(one)), 'gone, so take it out here').toEqual([])
   })
   it('in what the models are told', () => {
-    const lines = filesOf(join(CHIEF, 'brain', 'prompts'), '.md').flatMap((file) => readFileSync(file, 'utf8').split('\n').flatMap((line) => sentences(line.replace(/^\s*(?:[-*#]+|\d+\.)\s*/, ''))).map((one) => `${basename(file)}: ${one}`))
+    // Whose words are on a line of LIVE is asked with one word for an answer: how a line begins is told there, and nobody hears any of it.
+    const lines = filesOf(join(CHIEF, 'brain', 'prompts'), '.md').filter((file) => basename(file) !== 'line-whom.md').flatMap((file) => readFileSync(file, 'utf8').split('\n').flatMap((line) => sentences(line.replace(/^\s*(?:[-*#]+|\d+\.)\s*/, ''))).map((one) => `${basename(file)}: ${one}`))
     expect(lines.length).toBeGreaterThan(200)
     // There Chief is told of the person: "They tap the light".
     expect(lines.filter((one) => asksForHands(one.replace(/^[\w-]+\.md: /, '')) || /\bthey (?:tap|swipe|hold|press|click|touch)\b|one swipe away|after a tap/iu.test(one))).toEqual([])

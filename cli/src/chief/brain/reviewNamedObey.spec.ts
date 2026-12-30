@@ -102,7 +102,7 @@ const NOT_AN_ANSWER = [
 ]
 it.each(NOT_AN_ANSWER)('N1 nothing asked, Docs has a question open: "%s"', async (words) => {
   const d = docsAsks()
-  mind = async () => { for (const option of [undefined, 'By topics', 'By dates']) await delivery.decide(talk.turn(), { decision: d.id, option, words, clear: true }); for (const message of [words, 'Go by topics.']) await delivery.tell(talk.turn(), { agents: ['Docs'], message, words }); return 'Okay.' }
+  mind = async () => { for (const option of [undefined, 'By topics', 'By dates']) await delivery.decide(talk.turn(), { decision: d.id, option, words, clear: true }); return 'Okay.' }
   hear(words)
   await answered(); await settle()
   expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual([])

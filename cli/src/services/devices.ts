@@ -38,7 +38,7 @@ import { CHIEF_HELD_FILE, ChiefHeld, endOf } from '../cable/chiefHeld.js'
 import { CHIEF_VOICE_FOLDER, KeptVoice } from '../cable/chiefKept.js'
 import { VoiceWatch } from '../cable/chiefVoice.js'
 import { STANDBY } from '../chief/standby.js'
-import { createChiefSend } from '../cable/chiefSend.js'
+import { createChiefSend, REASONS } from '../cable/chiefSend.js'
 import { createChiefWords } from '../cable/chiefWords.js'
 import type { ChiefAnswers } from '../cable/chiefAnswer.js'
 import { createChiefSharing } from './devicesChief.js'
@@ -171,6 +171,7 @@ import { accountDialHosts, linkedIn, linkedMachines, type AccountMachine } from 
 import { writtenLately } from '../lib/writtenLately.js'
 import { ChiefWeek } from './chiefWeek.js'
 import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
+import { readLinkedPaths } from '../lib/claudeHomes.js'
 import { readLinkedCodexHomes } from '../lib/codexHomes.js'
 import { trustedCodexHomes } from '../lib/codexProfiles.js'
 import type { NoticeAsk, NoticeCard, NoticeKind } from '../lib/dialNotice.js'
@@ -1969,6 +1970,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     changed: () => part.call('dial', () => holdLane()),
     volume: (pro) => part.call('chief', () => chief.volumeHeard(pro)),
     over: () => part.call('chief', () => chief.over()),
+    // As the open scan and Codex's queue know them, and the accounts the person linked.
+    places: () => ({
+      claude: [...claudeProjectsRoots(env.CLAUDE_PROJECTS_DIR), ...[...readLinkedPaths(), ...orcaHomes.get().claude].map((home) => join(home, 'projects'))],
+      codex: [...codexHomeRoots(env.CODEX_HOME), ...readLinkedCodexHomes(), ...readFormerCodexHomes(core.dataDir), ...orcaHomes.get().codex],
+    }),
     quiet: () => part.call('chief', () => chief.quieted()),
   })
   const chiefLine = createChiefLine({
@@ -2016,16 +2022,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }))
   const chiefWords = createChiefWords({
     // Words its app holds are told of as a dial's are, to Chief.
-    outside: (agentId, text, ended) => cableHost.runsOutside(agentId) ? cableHost.sendTurn(agentId, text, undefined, { device: 'chief', say: (line) => {
+    outside: (agentId, text, ended, rests) => !cableHost.runsOutside(agentId) ? undefined : rests ? { ok: false, message: REASONS.busy } : cableHost.sendTurn(agentId, text, undefined, { device: 'chief', say: (line) => {
       const end = endOf(line)
       if (end) ended(end)
-    } }) : undefined,
+    } }),
     ended: (id, end) => chiefHeld.ended(id, end),
     // As the dial's plain words to a pane (`paneSend`), but answered once it is known what became of them.
-    pane: (agentId, text) => {
+    pane: (agentId, text, rests) => {
       const own = paneAgent(core.agents, agentId)
       // By its screen: the core's `activity` answers this process nothing (services/processCoreApi.ts), and one at rest was called busy.
-      return own && paneDelivery.deliver(agentId, text, async () => (await chiefLine.look(core.machine.id(), agentId, Date.now()))?.state).then((became) => {
+      return own && paneDelivery.deliver(agentId, text, async () => (await chiefLine.look(core.machine.id(), agentId, Date.now()))?.state, rests).then((became) => {
         if (became.end === 'reached') part.call('notices', () => notices.prompted({ agentId, keys: noticeKeys(own) }, 'dial'))
         return became
       })
@@ -2048,7 +2054,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       rung((rings) => rings.acted(agentId))
       fleet?.spokeTo(agentId)
       chief.talked(agentId)
-      chief.sent(decision)
+      chief.sent(decision, agentId)
     }),
     log,
   })
@@ -5594,15 +5600,17 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }),
     chief: chiefLines.handler,
     ...chiefHandlers({
-      list: (rows) => part.call('chief', () => chief.list(rows)),
+      list: (rows, mode) => part.call('chief', () => chief.list(rows, mode)),
       say: (clip) => {
         let taken: ReturnType<ChiefDesk['begin']> = false
         part.call('chief', () => { taken = chief.begin(clip) })
         return taken
       },
+      through: (id, chance) => part.call('chief', () => chief.through(id, chance)),
       end: (renews, answers) => part.call('chief', () => chief.end(renews, answers)),
       over: () => part.call('chief', () => chief.ends()),
       keys: (ids) => part.call('chief', () => chief.keys(ids)),
+      news: (ids) => part.call('chief', () => chief.news(ids)),
       volume: (level) => {
         let now: number | undefined
         part.call('chief', () => { now = chief.volume(level) })
@@ -5611,7 +5619,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       send: (words) => { chiefSending++; return chiefSend(words).finally(() => { chiefSending-- }) },
       wrote: (to) => chiefSharing.wrote(to),
       model: (out) => chief.isOut('model', out),
-      take: (id) => chiefSharing.take(id),
+      take: (id, forThem) => chiefSharing.take(id, forThem),
+      past: (machine, ask) => chiefSharing.past(machine, ask),
       drop: (id) => chiefHeld.drop(id),
       forget: () => chiefSharing.forget(),
       own: (mind, chosen) => chiefSharing.own(mind, chosen),

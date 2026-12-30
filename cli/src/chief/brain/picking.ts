@@ -117,7 +117,7 @@ const WAITING = whole([
   `(?:(?:em|chief|cả đội|cả nhóm|tụi nó|mấy đứa|(?:các |mấy )?agent) )?(?:(?:đang|còn) )*cần (?:${YOU}) (?:(?:quyết định|quyết|duyệt|làm|trả lời) )?(?:gì|cái gì|việc gì)(?: (?:vậy|thế|không|nữa|bây giờ|hôm nay))*`,
 ].join('|'))
 const isWhatWaits = (said: string): boolean => shortOf(said) === 'needs' || WAITING.test(plain(said).replace(/(?<=^| )(\S+)(?: \1)+(?= |$)/gu, '$1').replace(/^(?:(?:hey|hi|ok|okay|chief|em ơi|chief ơi|so|well|um|uh) )+/u, '').replace(/(?: (?:please|chief|ạ|nhỉ|em|nhé))+$/u, ''))
-/** They ask what waits for them, once or in two ways: "What what do you need me? What does the team need me for?" (2026-12-30). */
+/** They ask what waits for them, once, or in two ways in one breath, with a word said twice (2026-12-30). */
 export const asksWhatWaits = (said: string): boolean => { const all = said.split(/(?<=[.!?…])\s+/u).filter((one) => plain(one) !== ''); return all.length > 0 && all.every(isWhatWaits) }
 
 // ── Naming ────────────────────────────────────────────────────────────────────────────────────────────

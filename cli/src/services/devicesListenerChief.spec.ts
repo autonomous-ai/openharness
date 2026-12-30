@@ -3,7 +3,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { request } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ChiefLine, ChiefRow } from '../chief/types.js'
+import { MODES, type ChiefLine, type ChiefRow } from '../chief/types.js'
 import { OPTION_MAX as CHOSEN_MAX } from '../cable/chiefQuestion.js'
 import { createChiefClient, CHOICE_MAX, KEYS_MAX, OPTION_MAX, OPTIONS_MAX, SAY_WAIT_MS, SEND_WAIT_MS } from '../devices/chiefClient.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
@@ -151,10 +151,11 @@ describe('Chief\'s stream', () => {
 
 function acts() {
   const did = {
-    list: vi.fn(), say: vi.fn(() => true), end: vi.fn(), over: vi.fn(), keys: vi.fn(),
+    list: vi.fn(), say: vi.fn(() => true), through: vi.fn(), end: vi.fn(), over: vi.fn(), keys: vi.fn(), news: vi.fn(),
     send: vi.fn<ChiefActs['send']>(async () => ({ ok: true, held: false })),
     volume: vi.fn<ChiefActs['volume']>((level) => level ?? 8),
     wrote: vi.fn(), model: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'), drop: vi.fn<ChiefActs['drop']>(async (id) => (id === 'w3' ? undefined : id === 'w1')),
+    past: vi.fn<ChiefActs['past']>(async (machine) => (machine === 'm1' ? { answers: [], more: true } : null)),
     forget: vi.fn<ChiefActs['forget']>(async () => ({ ok: true, later: ['Laptop'] })),
     own: vi.fn<ChiefActs['own']>(async () => {}),
   }
@@ -168,15 +169,22 @@ describe('Chief\'s messages', () => {
     const { did, handlers } = acts()
     const row: ChiefRow = { id: 'd142-k3f', topic: 'Phone prices', agent: 'button edge' }
     const longest = Array.from({ length: CHIEF_ROWS_MAX }, (_, i) => ({ id: `${i}`.padStart(24, 'd'), topic: '\u0001'.repeat(CHIEF_ROW_TEXT_MAX - 1) + 'x', agent: 'a'.repeat(CHIEF_ROW_TEXT_MAX), since: 2 ** 32 - 1, urgent: 'a'.repeat(CHIEF_ROW_TEXT_MAX),
-      options: Array.from({ length: CHIEF_OPTIONS_MAX }, () => '\u0001'.repeat(CHIEF_OPTION_MAX - 1) + 'x') }))
-    for (const rows of [[], [{ ...row, why: 'x' }, { ...row, since: 1_798_000_000, urgent: 'by 18:00' }], longest]) expect(handle(handlers.chiefList, { type: 'chiefList', rows })).toBeUndefined()
-    expect(did.list.mock.calls).toEqual([[[]], [[row, { ...row, since: 1_798_000_000, urgent: 'by 18:00' }]], [longest]])
-    expect(Buffer.byteLength(JSON.stringify({ type: 'chiefList', rows: longest }))).toBeLessThanOrEqual(handlers.chiefList.maxBytes)
+      options: Array.from({ length: CHIEF_OPTIONS_MAX }, () => '\u0001'.repeat(CHIEF_OPTION_MAX - 1) + 'x'), pick: '\u0001'.repeat(CHIEF_OPTION_MAX - 1) + 'x' }))
+    for (const rows of [[], [{ ...row, why: 'x' }, { ...row, since: 1_798_000_000, urgent: 'by 18:00', pick: 'Take them' }], longest]) expect(handle(handlers.chiefList, { type: 'chiefList', rows })).toBeUndefined()
+    expect(did.list.mock.calls).toEqual([[[], undefined], [[row, { ...row, since: 1_798_000_000, urgent: 'by 18:00', pick: 'Take them' }], undefined], [longest, undefined]])
+    expect(Buffer.byteLength(JSON.stringify({ type: 'chiefList', rows: longest, mode: 'advice' }))).toBeLessThanOrEqual(handlers.chiefList.maxBytes)
     for (const bad of [undefined, 7, [...longest, row], [null], [{ ...row, id: 'd'.repeat(25) }], [{ ...row, id: 'd 1' }], [{ ...row, topic: ' ' }], [{ ...row, topic: undefined }],
       [{ ...row, agent: 'a'.repeat(CHIEF_ROW_TEXT_MAX + 1) }], [{ ...row, urgent: true }], [{ ...row, since: '9m' }], [{ ...row, since: -1 }], [{ ...row, since: 1.5 }], [{ ...row, since: 2 ** 32 }],
       [{ ...row, options: 'Yes' }], [{ ...row, options: [' '] }], [{ ...row, options: [7] }], [{ ...row, options: ['a'.repeat(CHIEF_OPTION_MAX + 1)] }],
-      [{ ...row, options: Array.from({ length: CHIEF_OPTIONS_MAX + 1 }, () => 'x') }]]) expect(handle(handlers.chiefList, { type: 'chiefList', rows: bad })).toBe(REFUSED)
+      [{ ...row, options: Array.from({ length: CHIEF_OPTIONS_MAX + 1 }, () => 'x') }], [{ ...row, pick: ' ' }], [{ ...row, pick: 'a'.repeat(CHIEF_OPTION_MAX + 1) }]]) expect(handle(handlers.chiefList, { type: 'chiefList', rows: bad })).toBe(REFUSED)
     expect(did.list).toHaveBeenCalledTimes(3)
+  })
+
+  it('the mode stands over them, and is one of three', () => {
+    const { did, handlers } = acts()
+    for (const mode of MODES) expect(handle(handlers.chiefList, { type: 'chiefList', rows: [], mode })).toBeUndefined()
+    for (const mode of ['next', 'Auto', 1, null]) expect(handle(handlers.chiefList, { type: 'chiefList', rows: [], mode })).toBe(REFUSED)
+    expect(did.list.mock.calls).toEqual(MODES.map((mode) => [[], mode]))
   })
 
   const CLIP = { type: 'chiefSay', id: 7, text: 'Open it?' }
@@ -190,6 +198,9 @@ describe('Chief\'s messages', () => {
     expect(handle(handlers.chiefSay, { ...CLIP, text: '' })).toEqual({ ok: true })
     expect(did.say.mock.calls).toEqual([[{ id: 7, text: 'Open it?' }], [{ id: CHIEF_CLIP_ID_MAX, text: 'Open it?', answers: 'v1', about: 'd1', ends: true }],
       [{ id: 7, text: 'Open it?', more: true }], [{ id: 7, text: '' }]])
+    // An agent on its own line, in the voice it has.
+    expect(handle(handlers.chiefSay, { ...CLIP, to: 'a1', voice: 'AEW6JTgnyoPaoB9zlK3S' })).toEqual({ ok: true })
+    expect(did.say).toHaveBeenLastCalledWith({ id: 7, text: 'Open it?', to: 'a1', voice: 'AEW6JTgnyoPaoB9zlK3S' })
     did.say.mockReturnValue(false)
     expect(handle(handlers.chiefSay, CLIP)).toBe(NOT_NOW)
   })
@@ -206,11 +217,29 @@ describe('Chief\'s messages', () => {
     ['no id', { id: undefined }], ['an id of 0', { id: 0 }], ['half an id', { id: 1.5 }], ['an id in words', { id: '7' }],
     ['an id past what a Pro reads', { id: CHIEF_CLIP_ID_MAX + 1 }], ['no text', { text: undefined }], ['an empty text', { text: ' \n' }],
     ['a text too long', { text: 'a'.repeat(CHIEF_TEXT_MAX + 1) }], ['an empty answer', { answers: '' }], ['an answer that is no id', { answers: 7 }],
-    ['what it is about no id', { about: 'd 1' }], ['a word on its end that is no yes', { ends: false }], ['a word on more that is no yes', { more: false }],
+    ['what it is about no id', { about: 'd 1' }], ['nobody whose line it is', { to: '' }], ['a line no Pro can name', { to: 'a'.repeat(48) }],
+    ['a voice that is none', { voice: 'Sophie?' }], ['a voice that is no word', { voice: 7 }], ['a word on its end that is no yes', { ends: false }], ['a word on more that is no yes', { more: false }],
   ])('a clip with %s is refused', (_name, over) => {
     const { did, handlers } = acts()
     expect(handle(handlers.chiefSay, { ...CLIP, ...over })).toBe(REFUSED)
     expect(did.say).not.toHaveBeenCalled()
+  })
+
+  it('how likely it is that they were through is one of a recording, from 0 to 1', () => {
+    const { did, handlers } = acts()
+    for (const chance of [0, 0.25, 1]) expect(handle(handlers.chiefThrough, { type: 'chiefThrough', id: 'v1', chance, extra: 'x' })).toBeUndefined()
+    expect(did.through.mock.calls).toEqual([['v1', { chance: 0 }], ['v1', { chance: 0.25 }], ['v1', { chance: 1 }]])
+    for (const bad of [{ id: undefined }, { id: '' }, { id: 7 }, { chance: undefined }, { chance: '1' }, { chance: -0.1 }, { chance: 1.1 }, { chance: null }, { chance: NaN }]) {
+      expect(handle(handlers.chiefThrough, { type: 'chiefThrough', id: 'v1', chance: 0.5, ...bad })).toBe(REFUSED)
+    }
+    expect(did.through).toHaveBeenCalledTimes(3)
+    // Or that Chief has what comes next, or whose they were: each by itself.
+    for (const read of [{ ready: true }, { ready: true, plain: true }, { room: true }]) {
+      expect(handle(handlers.chiefThrough, { type: 'chiefThrough', id: 'v1', ...read })).toBeUndefined()
+      expect(did.through).toHaveBeenLastCalledWith('v1', read)
+    }
+    for (const bad of [{}, { plain: true }, { ready: false }, { room: 1 }]) expect(handle(handlers.chiefThrough, { type: 'chiefThrough', id: 'v1', ...bad })).toBe(REFUSED)
+    expect(Buffer.byteLength(JSON.stringify({ type: 'chiefThrough', id: 'v'.repeat(64), chance: 1 / 3 }))).toBeLessThanOrEqual(handlers.chiefThrough.maxBytes)
   })
 
   it('nothing to say says whether what was heard was for Chief', () => {
@@ -225,18 +254,18 @@ describe('Chief\'s messages', () => {
     expect(Buffer.byteLength(JSON.stringify({ type: 'chiefEnd', renews: true, answers: 'v'.repeat(64) }))).toBeLessThanOrEqual(handlers.chiefEnd.maxBytes)
   })
 
-  it('Live\'s order is a Pro\'s worth of ids, each once', () => {
+  it.each([['Live\'s order', 'chiefKeys', 'keys'], ['whose tiles are green', 'chiefNews', 'news']] as const)('%s is a Pro\'s worth of ids, each once', (_name, type, act) => {
     const { did, handlers } = acts()
     const ids = Array.from({ length: CHIEF_KEYS_MAX }, (_, i) => `${i}`.padStart(47, 'a'))
-    expect(handle(handlers.chiefKeys, { type: 'chiefKeys', ids })).toBeUndefined()
-    expect(handle(handlers.chiefKeys, { type: 'chiefKeys', ids: ['b', 'a', 'b'] })).toBeUndefined()
-    expect(handle(handlers.chiefKeys, { type: 'chiefKeys', ids: [] })).toBeUndefined()
-    expect(did.keys.mock.calls).toEqual([[ids], [['b', 'a']], [[]]])
+    expect(handle(handlers[type], { type, ids })).toBeUndefined()
+    expect(handle(handlers[type], { type, ids: ['b', 'a', 'b'] })).toBeUndefined()
+    expect(handle(handlers[type], { type, ids: [] })).toBeUndefined()
+    expect(did[act].mock.calls).toEqual([[ids], [['b', 'a']], [[]]])
     for (const bad of [undefined, 'a', [...ids, 'x'], [''], [7], ['a'.repeat(48)], ['a\n'], ['ờ'.repeat(16)]]) {
-      expect(handle(handlers.chiefKeys, { type: 'chiefKeys', ids: bad })).toBe(REFUSED)
+      expect(handle(handlers[type], { type, ids: bad })).toBe(REFUSED)
     }
-    expect(did.keys).toHaveBeenCalledTimes(3)
-    expect(Buffer.byteLength(JSON.stringify({ type: 'chiefKeys', ids }))).toBeLessThanOrEqual(CHIEF_KEYS_MAX_BYTES)
+    expect(did[act]).toHaveBeenCalledTimes(3)
+    expect(Buffer.byteLength(JSON.stringify({ type, ids }))).toBeLessThanOrEqual(CHIEF_KEYS_MAX_BYTES)
   })
 
   it('how loud it speaks is told, and set within what there is', () => {
@@ -252,7 +281,10 @@ describe('Chief\'s messages', () => {
     expect(await handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', extra: 1 })).toEqual({ ok: true, held: false })
     expect(await handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', machine: 'm2' })).toEqual({ ok: true, held: false })
     expect(did.send.mock.calls).toEqual([[{ agentId: 'a1', text: 'Ship it.' }], [{ agentId: 'a1', text: 'Ship it.', machine: 'm2' }]])
-    for (const bad of [{ machine: '' }, { machine: 7 }, { machine: null }, { machine: 'm'.repeat(129) }, { machine: 'm\n' }, { agentId: '' }, { agentId: 7 }, { agentId: 'a'.repeat(129) }, { agentId: 'a\u0007' }, { text: '' }, { text: '  ' }, { text: 'a'.repeat(CHIEF_TEXT_MAX + 1) }, { text: 7 }]) {
+    // Chief's own go only while that agent rests: that has to get to the one that types them.
+    await handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', rests: true })
+    expect(did.send.mock.calls.pop()).toEqual([{ agentId: 'a1', text: 'Ship it.', rests: true }])
+    for (const bad of [{ machine: '' }, { machine: 7 }, { machine: null }, { machine: 'm'.repeat(129) }, { machine: 'm\n' }, { agentId: '' }, { agentId: 7 }, { agentId: 'a'.repeat(129) }, { agentId: 'a\u0007' }, { text: '' }, { text: '  ' }, { text: 'a'.repeat(CHIEF_TEXT_MAX + 1) }, { text: 7 }, { rests: false }, { rests: 1 }]) {
       expect(handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', ...bad })).toBe(REFUSED)
     }
     expect(did.send).toHaveBeenCalledTimes(2)
@@ -281,11 +313,25 @@ describe('Chief\'s messages', () => {
     for (const out of [undefined, 1, 'yes']) expect(handle(handlers.chiefModel, { type: 'chiefModel', out })).toBe(REFUSED)
   })
 
+  it('a page of what they answered before is that computer\'s, and none while it has none to give', async () => {
+    const { did, handlers } = acts()
+    expect(await handle(handlers.chiefPast, { type: 'chiefPast', machine: 'm1', limit: 200 })).toEqual({ answers: [], more: true })
+    expect(await handle(handlers.chiefPast, { type: 'chiefPast', machine: 'm2', limit: 1, before: '2026-12-29T03:00:00.000Z' })).toBe(NOT_NOW)
+    expect(did.past.mock.calls).toEqual([['m1', { limit: 200 }], ['m2', { limit: 1, before: '2026-12-29T03:00:00.000Z' }]])
+    for (const bad of [{ limit: 5 }, { machine: '', limit: 5 }, { machine: 'm1' }, { machine: 'm1', limit: 0 }, { machine: 'm1', limit: 501 }, { machine: 'm1', limit: 1.5 }, { machine: 'm1', limit: 5, before: 'now' }, { machine: 'm1', limit: 5, before: 7 }]) {
+      expect(handle(handlers.chiefPast, { type: 'chiefPast', ...bad })).toBe(REFUSED)
+    }
+    expect(did.past).toHaveBeenCalledTimes(2)
+  })
+
   it('an answer about to go is told whether it may', async () => {
     const { did, handlers } = acts()
     expect([await handle(handlers.chiefTake, { type: 'chiefTake', id: 'd1-aaa' }), await handle(handlers.chiefTake, { type: 'chiefTake', id: 'd2-bbb' })]).toEqual([{ ok: true }, { ok: false }])
     for (const id of ['', '../x', 7, 'd'.repeat(41)]) expect(handle(handlers.chiefTake, { type: 'chiefTake', id })).toBe(REFUSED)
     expect(did.take).toHaveBeenCalledTimes(2)
+    expect(await handle(handlers.chiefTake, { type: 'chiefTake', id: 'd1-aaa', forThem: true })).toEqual({ ok: true })
+    expect(did.take).toHaveBeenLastCalledWith('d1-aaa', true)
+    expect(handle(handlers.chiefTake, { type: 'chiefTake', id: 'd1-aaa', forThem: 1 })).toBe(REFUSED)
   })
 
   it('an order that waits is dropped by its id, and says whether it still waited, where that is known', async () => {
@@ -319,7 +365,7 @@ describe('Chief\'s messages', () => {
 
   it('the longest message fits, and the client waits past the devices\' own bound', () => {
     // A control letter is six bytes once escaped.
-    const longest = { type: 'chiefSay', id: CHIEF_CLIP_ID_MAX, text: `a${'\u0001'.repeat(CHIEF_TEXT_MAX - 1)}`, answers: 'v'.repeat(64), about: 'd'.repeat(24), ends: true }
+    const longest = { type: 'chiefSay', id: CHIEF_CLIP_ID_MAX, text: `a${'\u0001'.repeat(CHIEF_TEXT_MAX - 1)}`, answers: 'v'.repeat(64), about: 'd'.repeat(24), to: 'a'.repeat(47), voice: 'v'.repeat(64), ends: true }
     expect(Buffer.byteLength(JSON.stringify(longest))).toBeLessThanOrEqual(CHIEF_TEXT_MAX_BYTES)
     const most = '\u0001'.repeat(CHOICE_MAX), word = 'a'.repeat(64)
     const furthest = { type: 'chiefSend', agentId: 'a'.repeat(128), text: longest.text, machine: 'm'.repeat(128), decision: 'd'.repeat(24), about: { conversation: 's'.repeat(256), asked: word, screen: { id: 'q'.repeat(256), words: word }, read: Array(16).fill(word), option: most } }
@@ -352,11 +398,11 @@ describe.skipIf(process.platform === 'win32')('Chief\'s process and the devices,
     chief.pro(AWAKE)
     const lines: ChiefLine[] = []
     const row: ChiefRow = { id: 'd1', topic: 'Phone prices', agent: 'button edge' }
-    await client.list([row])
+    await client.list([row], 'auto')
     const open = client.openChief((line) => lines.push(line))
     await vi.waitFor(() => expect(lines).toEqual([AWAKE]))
     // Said again as the stream opened.
-    await vi.waitFor(() => expect(did.list.mock.calls).toEqual([[[row]], [[row]]]))
+    await vi.waitFor(() => expect(did.list.mock.calls).toEqual([[[row], 'auto'], [[row], 'auto']]))
     const said: ChiefLine[] = [{ heard: { id: 'v1', text: 'Mở cho mọi người đi.' } }, { touch: 'next', decision: 'd1' }, { over: 'tap' }]
     for (const line of said) chief.tell(line)
     await vi.waitFor(() => expect(lines).toEqual([AWAKE, ...said]))

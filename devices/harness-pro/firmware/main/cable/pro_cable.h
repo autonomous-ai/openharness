@@ -36,6 +36,8 @@ bool pro_cable_needs_pick(const char *id, const char *key);
 bool pro_cable_send_app_pick(const char *app);
 // chief.control (chief.md). what: the decision of a `next`, by what an `over` is; "" or NULL for every other op.
 bool pro_cable_chief(const char *op, const char *what);
+// The same of a line (live-talk.md): `to`, the agent it is with. talk and next.
+bool pro_cable_line(const char *op, const char *to);
 // notif.read: this notification was read on the Pro. The daemon ignores one without a valid token, so a bad one is not sent (false).
 bool pro_cable_send_notif_read(const char *agent_id, const char *read_token);
 // player.library.get. `offset` 0..1000000. `request` is remembered: only the reply to the latest request is delivered.
@@ -44,10 +46,10 @@ bool pro_cable_request_library(int offset, uint32_t request);
 
 // Voice: begin sends voice.begin and remembers `upload_id` (<= 23 chars) to match the reply; pcm is a CABLE_TYPE_PCM
 // frame (16-bit mono); end finishes the recording (the reply arrives as pro_app_voice_result); abort/cancel discard it.
-// `reply_id` names the card a Reply answers (replyId), NULL or "" for other recordings. 16 B or more is refused.
+// `reply_id` names the card a Reply answers (replyId), NULL or "" for other recordings. 16 B or more is refused. `to`: the agent whose line it is on.
 // All five from the recorder's sender task alone, on its own path (cable_link_send_voice), in its order.
 bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_rate, const char *upload_id,
-                           const char *reply_id);
+                           const char *reply_id, const char *to);
 bool pro_cable_voice_pcm(const uint8_t *pcm, size_t len);
 bool pro_cable_voice_end(const char *upload_id, bool heard);   // heard: a voice was in it (pro_rec_voice)
 bool pro_cable_voice_abort(const char *upload_id, const char *why);   // why may be NULL

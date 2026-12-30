@@ -63,10 +63,11 @@ void pro_app_apps_switch(bool on);
 
 // ---- library ----
 // Same layout as pod_library_row_t (pod_glue.h). `machine` is the machine NAME ("" when the machine list does not
-// hold the id), `status` one of idle working question finished failed paused offline.
-typedef struct { const char *id, *name, *engine, *machine, *status; int32_t age_s; } pro_library_row_t;
+// hold the id), `status` one of idle working question finished failed paused offline. `app` as an agent row's `host`, "" for one of our
+// own, and `caps_off` as there.
+typedef struct { const char *id, *name, *engine, *machine, *status; int32_t age_s; const char *app; uint8_t caps_off; } pro_library_row_t;
 // One page of the player library, only for the latest request pro_cable_request_library made (an older reply is
-// dropped). A page the parser rejects is not delivered. count is 0..6.
+// dropped). A page the parser rejects is not delivered. count is 0..12.
 void pro_app_library(const pro_library_row_t *rows, int count, int offset, int total);
 
 // player.context. Parsed and delivered; pro_app ignores it for now (owner decision 4). Strings are "" when absent.
@@ -131,31 +132,37 @@ void pro_app_needs_text(const char *id, const char *text);
 void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message);
 
 // ---- Chief (chief.md, "On the cable") ----
-// chief.ready: Chief is there, and the light is lit. True when the Pro was set quiet, which the computer is told again.
-bool pro_app_chief_ready(void);
+// chief.ready: Chief is there, and the light is lit. True when the Pro was set quiet, which the computer is told again. lines: a tile of Live is
+// a line to its agent (live-talk.md), else it takes a note.
+// overs: the computer says of each recording to Chief when it is over, and the Pro waits longer before it does so itself.
+bool pro_app_chief_ready(bool lines, bool overs);
 // chief.gone: Chief ended while the session goes on. The light is dim and still until the next chief.ready.
 void pro_app_chief_gone(void);
 // chief.keys: Live's order, at most POD_FAMILIAR_MAX ids.
 void pro_app_chief_keys(const char *const ids[], int n);
-// chief.list: one page of DECISIONS, `at` its first row's place among `total`.
-void pro_app_chief_list(int total, int at, const decision_t *rows, int n);
+// chief.news: the agents with something new for them, whole each time, at most POD_NEWS_MAX. Their tiles are green.
+void pro_app_chief_news(const char *const ids[], int n);
+// chief.list: one page of DECISIONS, `at` its first row's place among `total`. `mode`: what Chief does with them, by its name; NULL none told.
+void pro_app_chief_list(int total, int at, const decision_t *rows, int n, const char *mode);
 // chief.say: whether the clip is taken shows in what its first bytes are answered. Once more under the same id: `ends`.
-void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends);
+// to: the agent that says it, on its line of Live and nowhere else; "" for Chief.
+void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends, const char *to);
 // The clip's bytes as they are made. `total` is 0 until the last, which may be none. The count held of it, which is where the
 // next ones start; -1: not taken, or over.
 int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint8_t *pcm, unsigned bytes);
 // At every tick of the cable's reader: starts a clip that has enough in hand, and gives the id of one that ended, once (0 none). *ok:
-// it reached its end.
+// it reached its end. *over: the talk is over by this, which goes behind that, or behind the end of the last recording on a line; else NULL.
 uint32_t pro_app_chief_played(bool *ok, const char **over);
-// chief.end: nothing is said to what he heard. renews: it was for him, and the 20 s begin anew.
-void pro_app_chief_end(bool renews);
+// chief.end: nothing is said to what he heard. renews: it was for him, and the 20 s begin anew. to: of their first turn on this agent's line that nothing was told of
+// yet, or where they pressed its green key that it has nothing new; "" the light's.
+void pro_app_chief_end(const char *to, bool renews);
 // The computer's clock, in seconds since 1970.
 void pro_app_wall(uint32_t epoch_s);
 // chief.heard: the computer made out a word, or one more, in the recording that is open. over: it listened on and there was no
-// more, so what they said is over, whatever hums in the room.
-void pro_app_chief_heard(bool over);
-// chief.sent: an agent took the person's words, for this decision ("" none).
-void pro_app_chief_sent(const char *decision);
+// more, so what they said is over, whatever hums in the room. hold: no word, but their sentence is not finished, and the pause begins anew.
+void pro_app_chief_heard(bool over, bool hold);
+// chief.sent: an agent took the person's words, for this decision ("" none), or on its own line, `to`.
+void pro_app_chief_sent(const char *decision, const char *to);
 // chief.over: the talk goes on at another Pro of theirs.
 void pro_app_chief_over(void);
 // chief.control volume: how loud Chief's words play from the next clip on, 0 to 100.

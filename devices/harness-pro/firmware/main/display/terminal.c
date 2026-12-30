@@ -278,7 +278,8 @@ void ht_damage(const ht_scene_t *a, const ht_scene_t *b, ht_damage_t *d)
 }
 void ht_raster(const ht_scene_t *s, ht_rect_t clip, uint16_t *out)
 {
-    for (size_t i = 0, n = (size_t)clip.w * clip.h; i < n; i++)
+    const bool hidden = s->count && ht_pro_hides(&s->runs[0], clip);
+    for (size_t i = 0, n = hidden ? 0 : (size_t)clip.w * clip.h; i < n; i++)
         out[i] = s->background;
     for (int i = 0; i < s->count; i++) {
         const ht_run_t *r = &s->runs[i];

@@ -11,6 +11,7 @@ import { content } from './heard.js'
 import type { LookAccess } from './reason.js'
 import { oddsOf } from './reason.js'
 import { prompt } from './prompts.js'
+import { questionsIn } from './speech.js'
 
 /** What was heard, and what of the talk was before it, the newest last. */
 export interface Overheard {
@@ -32,7 +33,7 @@ const TWO_TALKS = "So two talks go on side by side: theirs, and the one with Chi
 export async function toWhom(asked: Overheard, access: LookAccess, signal: AbortSignal): Promise<number | undefined> {
   const { before, past, heard } = asked, isLast = before !== undefined && past.at(-1)?.said === before.text
   const lines = past.slice(-PAST - 1).flatMap((one, i, all) => [one.heard && `They: ${one.heard}`, one.said && !(isLast && i === all.length - 1) && `Chief: ${one.said}`]).filter(Boolean)
-  const last = before && `Chief spoke last, ${Math.round(before.ago / 1000)} seconds ago: "${before.text}"\n${before.text.trim().endsWith('?') ? 'It asked them that, and waits for an answer.' : 'It asked them nothing.'}`
+  const last = before && `Chief spoke last, ${Math.round(before.ago / 1000)} seconds ago: "${before.text}"\n${questionsIn(before.text) ? 'It asked them that, and waits for an answer.' : 'It asked them nothing.'}`
   const others = asked.room?.length ? `\nOther people in the room said in the last minute:\n${asked.room.map((one) => `Somebody: ${one}`).join('\n')}\n${TWO_TALKS}` : ''
   const text = [lines.length ? `Before:\n${lines.join('\n')}` : '', last, others, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
   return await oddsOf({ system: prompt('whom'), text, access, of: 'chief', against: 'room', timeoutMs: WHOM_MS, signal }).catch(() => undefined)
@@ -47,8 +48,8 @@ const LEAST = -1.5
 const ROOM_MS = 10 * 60_000
 /** And that another Chief stands in it for a working day, as desks stay where they are. */
 const DESKS_MS = 8 * 60 * 60_000
-/** And that it is a place with people for a week, over a weekend and a day off: their first two sentences of a day were taken for the person's, and what they agreed on among
- *  themselves went (2026-12-30). */
+/** And that others work there for a week, over a long weekend too: their first two sentences of a day were taken for the person's, and what they agreed on among
+ *  themselves went (2026-12-30). A yes that needs the agent's name (byName.ts) and what is private (private.ts) both go by this. */
 const MANY_MS = 7 * 24 * 60 * 60_000
 /** What others said lately, as the judge is told it. */
 const TOLD_MS = 60_000, TOLD = 4
@@ -92,12 +93,17 @@ export function openRoom(now: () => number): Room {
     heard(odds) { theirs.push({ at: now(), of: 1 / (1 + Math.exp(odds)) }) },
     heardChief() { chiefAt = now() },
     others(words) {
-      said = [...within(DESKS_MS), { at: now(), words }].slice(-20)
+      const kept = [...within(DESKS_MS), { at: now(), words }].slice(-20)
+      // Who is no longer kept was somebody else for good: a room that was of many by them stays so.
+      if (kept.length <= said.length) manyBefore = Math.max(manyBefore, manyAt)
+      said = kept
       if (areMany()) manyAt = now()
     },
     theirs(are) {
-      said = said.filter(({ words }) => !are(words))
-      if (!areMany()) manyAt = manyBefore
+      const left = said.filter(({ words }) => !are(words)), isLess = left.length < said.length
+      said = left
+      // A bare "Yes." went to an agent the next morning, as they had said something twice (2026-12-31).
+      if (isLess && !areMany()) manyAt = manyBefore
     },
     wasOfMany(at) { manyBefore = Math.max(manyBefore, at); manyAt = Math.max(manyAt, at) },
     said: () => isOfMany() ? within(TOLD_MS).slice(-TOLD).map(({ words }) => words) : [],
@@ -110,6 +116,11 @@ export function openRoom(now: () => number): Room {
     hasChief,
   }
 }
+
+/** From this much of the judge's odds on, words where others are about are the person's to Chief. */
+export const SURELY = 2
+/** And from this much on Chief may ask back what they mean. */
+export const LIKELY = 1
 
 /** They are heard as loud as this many dB under what they mostly are, where the room's voices and theirs meet. */
 const FURTHER = 4

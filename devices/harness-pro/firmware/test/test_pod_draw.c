@@ -512,7 +512,7 @@ static void draw_test_rect_aa_stroke(void)
 // ---- Face-aware text: a code point is kept only if the face draws it (the face's extras table) ----
 #define FACES(X) \
     X(ht_pro_24) X(ht_pro_32) X(ht_pro_42) X(ht_pro_56) \
-    X(ph_sb_48) X(ph_sb_40) X(ph_sb_34) X(ph_sb_32) X(ph_sb_26) X(ph_sb_22) X(ph_rg_36) X(ph_rg_24) X(ph_mono_22)
+    X(ph_sb_48) X(ph_sb_40) X(ph_sb_34) X(ph_sb_32) X(ph_sb_26) X(ph_sb_25) X(ph_sb_24) X(ph_rg_36) X(ph_rg_24) X(ph_mono_22)
 typedef struct { const char *name; const ht_pro_font_t *face; } named_face_t;
 #define ENTRY(f) {#f, &f},
 static const named_face_t all_faces[] = { FACES(ENTRY) };
@@ -1111,8 +1111,65 @@ static void draw_test_patch_bakes_apart(void)
     pod_cell_bake_reset();
 }
 
+// A run may draw itself: it gets what of it is asked for. One without a raster is empty, and keeps the place of those after it.
+static int s_asked;
+static void stripes(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
+{
+    s_asked++;
+    for (int y = 0; y < clip.h; y++) for (int x = 0; x < clip.w; x++) {
+        const int at = clip.x + x - r->x;
+        if (at >= 0 && at < r->w && clip.y + y >= r->y && clip.y + y < r->y + r->pro_height) out[y * clip.w + x] = (uint16_t)(at & 1 ? 0xFFFF : r->fg);
+    }
+}
+static void a_run_draws_itself(void)
+{
+    static const pod_own_t STRIPES = {stripes};
+    static ht_scene_t s;
+    uint16_t px[64];
+    ht_scene_clear(&s, 0x1234);
+    assert(pod_own(&s, 0, 0, 0, 0, NULL));
+    ht_run_t *r = pod_own(&s, 10, 10, 20, 20, &STRIPES);
+    r->fg = 0x07E0;
+    ht_raster(&s, (ht_rect_t){6, 12, 8, 8}, px);
+    for (int i = 0; i < 64; i++) assert(px[i] == (i % 8 < 4 ? 0x1234 : i % 2 ? 0xFFFF : 0x07E0));
+    assert(s.count == 2 && s_asked == 1);
+    ht_raster(&s, (ht_rect_t){40, 12, 8, 8}, px);
+    assert(s_asked == 1);   // nothing of it is there
+    static ht_scene_t next;
+    next = s;
+    ht_damage_t d;
+    ht_damage(&s, &next, &d);
+    assert(!d.count);
+    next.runs[0] = (ht_run_t){.pro_kind = POD_OWN, .x = 100, .y = 100, .w = 6, .pro_height = 4, .bitmap = {.asset = &STRIPES}};
+    ht_damage(&s, &next, &d);
+    assert(d.count == 1 && d.pixels == 24);   // where the empty one was something is now, and nothing else is drawn for it
+    while (s.count < HT_RUNS) assert(pod_own(&s, 0, 0, 0, 0, NULL));
+    assert(!pod_own(&s, 0, 0, 0, 0, NULL));
+}
+
+// The ground is not laid where the first run hides it: a whole picture that lets nothing through.
+static void a_picture_needs_no_ground(void)
+{
+    static uint16_t ink[100];
+    static uint8_t half[100];
+    static ht_scene_t s;
+    ht_scene_clear(&s, 0x1234);
+    const ht_pro_bitmap_t whole = {.pixels = ink, .width = 10, .height = 10}, seen_through = {.pixels = ink, .alpha = half, .width = 10, .height = 10};
+    const ht_rect_t in = {12, 12, 4, 4}, out = {6, 12, 8, 4};
+    ht_pro_image(&s, 10, 10, &whole);
+    assert(ht_pro_hides(&s.runs[0], in) && !ht_pro_hides(&s.runs[0], out));
+    ht_pro_image_faded(&s, 10, 10, &whole, 200);
+    ht_pro_image(&s, 10, 10, &seen_through);
+    assert(!ht_pro_hides(&s.runs[1], in) && !ht_pro_hides(&s.runs[2], in));
+    uint16_t px[32];
+    ht_raster(&s, out, px);
+    for (int i = 0; i < 32; i++) assert(px[i] == (i % 8 < 4 ? 0x1234 : 0));
+}
+
 int main(void)
 {
+    a_run_draws_itself();
+    a_picture_needs_no_ground();
     draw_test_tall_frame();
     draw_test_corner_cover_fast_path();
     draw_test_rect_aa_stroke();
