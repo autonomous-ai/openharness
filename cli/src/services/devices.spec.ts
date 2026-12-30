@@ -332,7 +332,7 @@ const readers = vi.hoisted(() => ({
     // Each rollout's failed end is of one turn, as Codex names it on its task_complete.
     return failure === undefined ? null : { failure, turn: 'turn-1' }
   }),
-  apps: vi.fn(async (_pids: readonly number[], _rows?: readonly unknown[]) => new Map<number, string>()),
+  apps: vi.fn(async (..._args: Parameters<typeof import('../cable/hosts/scannedApp.js')['learnApps']>) => new Map<number, string>()),
   record: vi.fn(async (..._args: unknown[]): Promise<{ name?: string; hostSession?: string }> => ({})),
   processes: vi.fn(async (_exec?: unknown) => [] as Array<{ pid: number; ppid: number; tty?: string; executable: string }>),
   // What /bin/ps under psEnv prints (cable/hosts/tabs.ts runPs): nothing, never this machine's processes.
@@ -4594,7 +4594,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       expect(scanLine()[0]).toMatch(/ · 1 nested placed$/)
       expect(readers.processes).toHaveBeenCalledTimes(1)
       const [rows] = readers.processes.mock.results.map(({ value }) => value)
-      expect(readers.apps.mock.calls).toEqual([[[4242, 5242], await rows]])
+      expect(readers.apps.mock.calls.map(([pids, table]) => [pids, table])).toEqual([[[4242, 5242], await rows]])
       expect(readers.tty.mock.calls.map(([pid]) => pid).sort()).toEqual([3900, 4000, 4242])
       // The Ghostty session's tab is read as before.
       expect(tty.mock.calls).toEqual([[5242]])
@@ -14754,6 +14754,30 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             expect(stoppedLines()).toEqual([`[device] stopped · ${engine} · outside · rang`])
             expect(stops(await counted(port))).toEqual({ [`dial_stopped_${engine}_outside`]: 1 })
           })
+
+        // Off the list and still described, for its row: where it was, nothing says (#6463).
+        it('killed while its place was looked up, it is counted nowhere', async () => {
+          let land!: (apps: Map<number, string>) => void
+          readers.apps.mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
+          const add = vi.spyOn(DialUsageFile.prototype, 'add')
+          onTestFinished(() => { add.mockRestore() })
+          const { port } = devices()
+          const prompt = () => port.observed(hook('turn-start', { transcriptPath: transcript('claude'), hostHints: {} }))
+          readers.listProcesses.mockResolvedValue(table('claude'))
+          prompt()
+          // The dial shows it as it comes, a second before the look that finds it gone.
+          await vi.advanceTimersByTimeAsync(2 * TICK_MS - 1_000)
+          await plugged([NEEDS], async () => {
+            prompt()
+            readers.listProcesses.mockResolvedValue(table('claude', [4242]))
+            readers.ended.add(4242)
+            await vi.advanceTimersByTimeAsync(1_000)
+            await eventually(() => expect(rows()).toHaveLength(1))
+            land(new Map())
+            await vi.advanceTimersByTimeAsync(5_000)
+          })
+          expect(add.mock.calls.map(([name]) => name).filter((name) => /^dial_(?:hooked|other_app|host|engine)_/.test(name))).toEqual([])
+        })
 
         it('its shell gone at a later look closes the row as place', async () => {
           const { port } = devices()
@@ -27683,7 +27707,15 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     })
   })
 
+  /** The names counted from now on, as they are: an agent's place is counted once its lookups end. */
+  const adds = (): (() => string[]) => {
+    const add = vi.spyOn(DialUsageFile.prototype, 'add')
+    onTestFinished(() => { add.mockRestore() })
+    return () => add.mock.calls.map(([name]) => name)
+  }
+
   it('a hooked agent\'s first turn-start of the day counts where it is', async () => {
+    const added = adds()
     // A Harness agent that holds codex's sess-3: its row takes the outside copy's.
     const holds = [{ agentId: 'h1', registeredAt: 1, engine: 'codex', sessionId: 'sess-3' }] as RegisteredSession[]
     const { port } = start({ core: fakeCore({ dataDir, agents: { advertised: vi.fn(() => holds) } }), faults: ['fleet'] })
@@ -27698,6 +27730,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     port.observed(hook('turn-start', zed))
     // Shown under the Harness agent that holds its session: placed, on Harness's page.
     port.observed(hook('turn-start', { sessionId: 'sess-3', engine: 'codex' }))
+    await eventually(() => expect(added()).toEqual(expect.arrayContaining(['dial_hooked_claude_other', 'dial_hooked_codex_placed'])))
     expect(await counted(port)).toMatchObject({
       dial_hooked_claude_installation_days: 1, dial_hooked_claude_placed: 1, dial_hooked_claude_other: 1,
       dial_other_app_zed_installation_days: 1, dial_other_app_zed_agents: 1,
@@ -27705,9 +27738,104 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     })
   })
 
+  // Its hints name no app, so its parents are walked: counted at the prompt, it was `unknown` a moment before its page (#6463).
+  it('a hooked agent whose place is still looked up counts once it is known, once', async () => {
+    let land!: (apps: Map<number, string>) => void
+    readers.apps.mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
+    const added = adds()
+    const hooked = () => added().filter((name) => /^dial_(?:hooked|other_app)_/.test(name))
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    readers.apps.mockClear()
+    port.observed(hook('session-start', { hostHints: {} }))
+    port.observed(hook('turn-start', { hostHints: {} }))
+    port.observed(hook('turn-start', { hostHints: {} }))
+    expect(hooked()).toEqual([])
+    land(new Map([[readers.apps.mock.calls[0][0][0], 'vscode']]))
+    await eventually(() => expect(hooked()).toEqual(['dial_hooked_claude_installation_days', 'dial_hooked_claude_placed']))
+    await port.stop()
+    expect(hooked()).toHaveLength(2)
+  })
+
+  // Its host is the unknown terminal's, as its hints name none: the app its parents named is where it is (#6463).
+  it("an agent whose parents named its app counts under that app's host", async () => {
+    readers.apps.mockImplementationOnce(async (pids) => new Map([[pids[0], 'vscode']]))
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    port.observed(hook('session-start', { hostHints: {} }))
+    await new Promise((resolve) => { setImmediate(resolve) })
+    seen.host.openEnded!(ID, { outcome: 'ok' })
+    expect(await counted(port)).toMatchObject({ dial_open_host_vscode_ok: 1 })
+  })
+
+  it('a hooked agent whose parents name a product with no page counts as that product', async () => {
+    readers.apps.mockImplementationOnce(async (pids, _rows, _exec, _platform, _windows, others) => {
+      others?.set(pids[0], 'windsurf')
+      return new Map()
+    })
+    const added = adds()
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    port.observed(hook('turn-start', { hostHints: {} }))
+    await eventually(() => expect(added()).toContain('dial_other_app_windsurf_agents'))
+    expect(added()).not.toContain('dial_other_app_unknown_agents')
+    await port.stop()
+  })
+
+  it('a place that comes after the limit counts no second time', async () => {
+    let land!: (apps: Map<number, string>) => void
+    readers.apps.mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
+    const added = adds()
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    port.observed(hook('turn-start', { hostHints: {} }))
+    vi.advanceTimersByTime(5_000)
+    vi.useRealTimers()
+    land(new Map([[4242, 'vscode']]))
+    await new Promise((resolve) => { setImmediate(resolve) })
+    expect(added().filter((name) => name.startsWith('dial_hooked_'))).toEqual(['dial_hooked_claude_installation_days', 'dial_hooked_claude_other'])
+    await port.stop()
+  })
+
+  // A short run: off the list with its place still looked up, it was on no page and not on the Other one.
+  it('a hooked agent that left while its place was looked up is not counted as unknown', async () => {
+    let land!: (apps: Map<number, string>) => void
+    readers.apps.mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
+    const added = adds()
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    port.observed(hook('turn-start', { hostHints: {} }))
+    port.observed(hook('session-end', { hostHints: {} }))
+    readers.ended.add(4242)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect((await (seen.dial as unknown as DaemonCableHost).listAgentSnapshot()).agents.map(({ id }) => id)).not.toContain(ID)
+    land(new Map())
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(added().filter((name) => /^dial_(?:hooked|other_app)_/.test(name))).toEqual([])
+    vi.useRealTimers()
+    await port.stop()
+  })
+
+  it('a hooked agent whose place never comes counts at the limit, as unknown', async () => {
+    readers.apps.mockImplementationOnce(() => new Promise(() => {}))
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    port.observed(hook('turn-start', { hostHints: {} }))
+    vi.advanceTimersByTime(5_000)
+    vi.useRealTimers()
+    expect(await counted(port)).toMatchObject({ dial_hooked_claude_other: 1, dial_other_app_unknown_agents: 1 })
+  })
+
   // herdr strips the outer terminal's variables but its bundle id from its panes: Alacritty's names no page of its own,
   // and the agent is on herdr's page.
   it('a hooked agent in herdr in Alacritty counts as placed on herdr\'s page, not on the Other page', async () => {
+    const added = adds()
     madeBy('herdr')
     const { port } = start({ faults: ['fleet'], orca: { ...orca, platform: 'darwin' } })
     const inAlacritty = { hostHints: { HERDR_PANE_ID: 'w1:p2', __CFBundleIdentifier: 'org.alacritty' } }
@@ -27715,6 +27843,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     await eventually(() => expect(logs).toContain('[device] herdr client · not read · ttys'))
     await attach(port)
     port.observed(hook('turn-start', inAlacritty))
+    await eventually(() => expect(added()).toContain('dial_hooked_claude_installation_days'))
     const counts = await counted(port)
     expect(counts).toMatchObject({ dial_hooked_claude_installation_days: 1, dial_hooked_claude_placed: 1 })
     expect(Object.keys(counts).filter((name) => name === 'dial_hooked_claude_other' || name.startsWith('dial_other_app_'))).toEqual([])
