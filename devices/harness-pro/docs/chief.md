@@ -92,8 +92,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    as Chief can write to no person. Who wants time for it, or needs it no more, has not: it is put off, or its agent has one
    line that it is not needed. Once they are back to it in that talk ("I'm back.", "what was it?", or "okay" after a while), it
    is put to them again.
-11. What they ordered and nobody did is Chief's own open work, and no news of an agent's failure: they are asked once whether
-   that agent is told again (`brain/undone.ts`).
+11. What they ordered and nobody did is Chief's own open work, and no news of an agent's failure: that agent is told
+   again, once, and they hear so (`brain/undone.ts`). Of what cannot be taken back they are asked.
 12. An answer that rests on a word the recognizer itself doubts (`unsure`) is asked back in a few words, and not sent. A sure
    yes stays one ([Heard right](#heard-right)).
 13. What is for Chief never ends in silence. Where code is sure whose the words are, or the model that is asked says that they are
@@ -386,7 +386,7 @@ terminal to see.
   themselves, by a touch or by its name, is read out while it is quiet too, unless a look marked it private.
   "Be quiet" is the same for ten minutes ("Noted.", then quiet), and in any other words, or as they say that somebody is there with them, for their time, or an hour:
   "Quiet for an hour." An answer or an order in the same breath still goes, and they hear only what became of it, or "That isn't done
-  yet." where Chief would have had to ask first, and that. An answer that its agent refuses after that is told as the quiet ends:
+  yet." where Chief would have had to ask first, and that. An answer that its agent refuses after that, twice, is told as the quiet ends:
   "Your answer to Site did not arrive. Send it again?" Where that agent took something else of theirs since, typed or by Chief at any
   computer, it is not taken for granted: "'Use the short title' never reached Docs. Still send it?", one at a time, and where others may
   hear without the words. A warning held back comes before all else then. The quiet holds from their word on,
@@ -1020,8 +1020,8 @@ Chief to devices:
   "Never mind." right after that drops the order and leaves the question: "I canceled it before it reached Docs.
   Docs still needs an answer." So does "Don't send that to Docs." later on. A no, or one of the options, is for the question. Where the order waits at
   another computer they hear that nobody knows, and it is dropped there once that computer reads of it.
-- **What was held for a busy agent and never got there** is told once, "Your answer to Docs did not arrive. Send it again?",
-  and goes again word for word with their yes, never by itself.
+- **What never got to its agent** goes once more by itself, word for word, as soon as nobody speaks, and they hear nothing of it. Where
+  that does not arrive either they are told once, "Your answer to Docs did not arrive. Send it again?", and it goes with their yes.
 - **The way it is said** (`brain/feeling.ts`). Each answer begins with a feeling in brackets, one of nine, that the voice
   plays and does not read. It is taken off where words are made and put back only as they are spoken: what is kept,
   checked, counted or sent never has one. Bad news is never cheerful. "Sent" is said in a few ways, never the same twice.

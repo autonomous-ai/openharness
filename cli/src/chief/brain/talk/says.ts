@@ -36,6 +36,11 @@ const OKAY = /^((?:\[\w+\] )?)(?:okay|got it|all right|ừ|được|oke)[,.!] (?
 /** A send that is over by then is told as it is: only a longer one gets a word before. */
 const GOT_MS = 250
 
+/** What went, as an exchange keeps it. [isFact]: a fact that they had told Chief, whose words are kept with it. */
+export const sentOf = (sent: readonly Sent[], isFact = false): NonNullable<Exchange['sent']> => sent.map(({ agent, ok, unknown, held, asks, id, text: words, decision }) => ({
+  agent, ok, ...(unknown && { unknown }), ...(held && { held }), ...(asks && { asks }), ...(id && { id, text: words, ...(decision && { decision }) }), ...(isFact && ok && { text: words }), ...(words && { went: words.split('\n')[0]!.slice(0, 200) }),
+}))
+
 export interface Says {
   /** What was begun in this turn, and waits for its rest. */
   openClip(): Clip | undefined
@@ -237,7 +242,7 @@ export function openSays(talk: Talking): Says {
   const isDoubted = ({ heard, unsure, isWhose }: Answering): boolean => !isWhose && (isShaky(heard, unsure) || isAllDoubted(heard, unsure))
   const exchange = (turn: Answering, said: string): Exchange => ({
     t: talk.iso(turn.since), heard: turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...(isDoubted(turn) && { isDoubted: true }), ...(turn.isFound && { isOrder: true }),
-    ...(turn.sent.length && { sent: turn.sent.map(({ agent, ok, unknown, held, asks, id, text: words, decision }) => ({ agent, ok, ...(unknown && { unknown }), ...(held && { held }), ...(asks && { asks }), ...(id && { id, text: words, ...(decision && { decision }) }), ...(turn.currentFact && ok && { text: words }), ...(words && { went: words.split('\n')[0]!.slice(0, 200) }) })) }),
+    ...(turn.sent.length && { sent: sentOf(turn.sent, turn.currentFact !== undefined) }),
   })
 
   /** The decision that still waits for what [one] did not take: with others that did, it is one of its own now. */
@@ -515,6 +520,7 @@ export function openSays(talk: Talking): Says {
       // They were asked it a moment ago, and took it for answered: it rests no longer.
       if (was) talk.begun.raised.set(id, { ...was, due: talk.now() })
     }
+    if (all.length) talk.sendsLost()
     if (all.length) talk.opening.changed()
   }
   /** The clock of [turn], until it is answered. */

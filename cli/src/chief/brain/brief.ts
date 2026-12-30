@@ -96,6 +96,8 @@ export interface Exchange {
   over?: true
   /** Others spoke in this talk, beside this computer's Pro: that they did, and no word of theirs. */
   many?: true
+  /** Words of theirs that had not arrived went once more, by themselves: beside what they had said then, and no exchange of its own. */
+  again?: true
   /** The line to them broke here: what stood before them is put once more before a bare yes is to it. */
   lost?: true
   /** And they had tapped it shut. */

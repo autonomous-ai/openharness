@@ -256,6 +256,8 @@ export interface Delivery {
   whole(turn: Turn, what: { decision: string; option: number; to?: string } | { agents: string[]; words: string }): Promise<Second | undefined>
   /** What code understood them to choose of what they were just asked: the agent gets that option in full. */
   choose(turn: Turn, option: number): Promise<Delivered>
+  /** An order of theirs that [agent] had and did not do goes once more, as it was. Not where it cannot be taken back, or nobody can say so in time: they are asked. */
+  remind(turn: Turn, order: { agent: string; words: string }): Promise<Delivered>
   /** They hand it to somebody: that is their answer, in their own words (hands.ts). */
   handOver(turn: Turn, decision: string): Promise<Delivered>
   /** An idea of Chief's own, and they give it to [agent]: that is their yes, and that one gets it. */
@@ -714,7 +716,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   /** What its agent has written of it. */
   const near = async (d: Decision): Promise<string> => (await reader.read(d.agent, { before: d.message + 1, limit: 6 })).map((message) => message.text.slice(0, 2_000)).join(' ')
 
-  const delivery: Omit<Delivery, 'again'> = {
+  const delivery: Omit<Delivery, 'again' | 'remind'> = {
     async whole(turn, what) {
       const needs = async (going: Goes, isNamed = false) => (lasts ? await judgeAll(isNamed ? going.map((one) => ({ ...one, isNamed })) : going, turn.signal) : { says: isNamed })
       if ('agents' in what) {
@@ -1124,6 +1126,12 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     }
     return sent.length ? { ok: true, sent } : no('Nobody waits for that any more. Nothing was sent.')
   }
+  const remind: Delivery['remind'] = async (turn, { agent, words }) => await once(turn, `remind ${agent} ${plain(words)}`, async () => {
+    if (lastingOf(words, ours()) !== undefined || (lasts && await lasts({ chosen: words }, turn.signal) !== false)) return no('That cannot be taken back, so it does not go again by itself. Nothing was sent.')
+    if (turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
+    const sent = await send(turn, agent, words)
+    return sent.ok ? { ok: true, sent: [sent] } : no('It did not arrive.')
+  })
   /** Marks a turn whose way out was refused, and ends that after a few times. */
   const marked = async (turn: Turn | undefined, answer: () => Promise<Delivered>): Promise<Delivered> => {
     if (turn && (turn.refusals ?? 0) >= MOST_REFUSED) return no('Refused too often. Nothing was sent, and nothing will be now: call no tool. Ask them one short question.')
@@ -1131,5 +1139,5 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     if (!given.ok && turn) { turn.isRefused = true; turn.refusals = (turn.refusals ?? 0) + 1 }
     return given
   }
-  return { again, ahead: delivery.ahead, whole: delivery.whole, choose: delivery.choose, handOver: delivery.handOver, entrust: delivery.entrust, letGo: delivery.letGo, change: delivery.change, decide: (turn, input) => marked(turn, () => delivery.decide(turn && heeding(turn), input)), tell: (turn, input) => marked(turn, () => delivery.tell(turn && heeding(turn), input)) }
+  return { again, remind, ahead: delivery.ahead, whole: delivery.whole, choose: delivery.choose, handOver: delivery.handOver, entrust: delivery.entrust, letGo: delivery.letGo, change: delivery.change, decide: (turn, input) => marked(turn, () => delivery.decide(turn && heeding(turn), input)), tell: (turn, input) => marked(turn, () => delivery.tell(turn && heeding(turn), input)) }
 }

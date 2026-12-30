@@ -578,11 +578,17 @@ export function openByModel(talk: Talking): ByModel {
     // An agent that did not do what they had ordered: that is Chief's own open work, and no issue to report.
     const undone = did() || turn.spoken || !reply.text ? undefined : sentences(reply.text).map((one) => undoneIn(one, talk.ordered())).find(Boolean)
     if (undone) {
-      const key = `${undone.agent} ${plain(undone.words)}`, isAskedAlready = talk.reminded.has(key)
+      // Told once more, it stands in what went since: also after a new start.
+      const key = `${undone.agent} ${plain(undone.words)}`, isToldAlready = talk.reminded.has(key) || talk.ordered().filter(({ agent, words }) => `${agent} ${plain(words)}` === key).length > 1
       talk.reminded.add(key)
-      code.push(`it told them that ${undone.who} did not do what they had ordered: that is no news of an agent's${isAskedAlready ? ', and they were asked about it already' : ', so they are asked whether it is told again'}`)
+      const isTold = !isToldAlready && (await talk.delivery.remind(turn, undone)).ok
+      if (signal.aborted) return
+      const how = isTold ? 'told' : isToldAlready ? 'stands' : 'asks'
+      code.push(`it told them that ${undone.who} did not do what they had ordered: that is no news of an agent's${{ told: ', so it was told again', asks: ', and it does not go again by itself: they are asked', stands: ', and it was told again already' }[how]}`)
       const rest = few(sentences(reply.text).filter((one) => !one.endsWith('?') && !undoneIn(one, talk.ordered())).join(' '), { sentences: 1, letters: 90 }, turn.words)
-      return await talk.finish(turn, [rest, undoneSaid(undone, isAskedAlready, talk.tongue)].filter(Boolean).join(' '), { heardBySession: true, ...(isAskedAlready ? { tells: true } : { offer: { agent: undone.agent, words: undone.words } }) })
+      // That tells what became of it, and nothing is said of a sending beside it.
+      turn.told = turn.sent.length
+      return await talk.finish(turn, [rest, undoneSaid(undone, how, talk.tongue)].filter(Boolean).join(' '), { heardBySession: true, ...(how === 'asks' ? { offer: { agent: undone.agent, words: undone.words } } : { tells: true }) })
     }
     // It speaks as if that were done, or only puts the question again, and nothing went: what the second reader takes for their answer is said back.
     if (asked && !turn.spoken && !did() && (reply.text || acting) && !told.view && !isAsking(heard) && !doubts(heard) && talk.isAt(turn, asked) !== undefined && !turn.stands.offer && !turn.stands.crowd) {

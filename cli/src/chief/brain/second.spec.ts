@@ -468,8 +468,12 @@ describe('there is one door, and every sender goes through it', () => {
   }
   it('and these are all of them: a new one is walked here too', () => {
     // [again] sends what had their yes already, [letGo] never picks what deletes (above), [whole] only tells what is read back, and [ahead] asks
-    // what an order will wait for, and sends nothing (ahead.spec.ts).
-    expect(Object.keys(delivery).sort()).toEqual([...new Set([...Object.keys(WAYS).map((way) => way.split(',')[0]!), 'again', 'ahead', 'letGo', 'whole'])].sort())
+    // what an order will wait for, and sends nothing (ahead.spec.ts). [remind] sends nothing that needs a yes (below).
+    expect(Object.keys(delivery).sort()).toEqual([...new Set([...Object.keys(WAYS).map((way) => way.split(',')[0]!), 'again', 'ahead', 'letGo', 'whole', 'remind'])].sort())
+  })
+  it('what they had ordered goes once more by itself only where it can be taken back', async () => {
+    const order = { agent: docs.id, words: 'Delete the old photos.' }
+    expect([(await delivery.remind(turnOf('How is Docs?'), order)).ok, sent()]).toEqual([false, []])
   })
   it.each(Object.keys(WAYS))('%s', async (way) => {
     const go = WAYS[way]!()
