@@ -543,12 +543,28 @@ describe('otherProduct', () => {
     expect(otherProduct({ ZELLIJ: '0' })).toBe('unknown')
   })
 
-  // The hook names Windows Terminal on Windows (notify.mjs lookUpWindowsApp), where it was a hint-less agent before: its
-  // page, host and count stay the unknown app's.
-  it('an agent in Windows Terminal stays the unknown app, and counts as unknown', () => {
+  // The hook names Windows Terminal on Windows (notify.mjs lookUpWindowsApp): its page and host stay the unknown app's.
+  it('an agent in Windows Terminal stays the unknown app, and counts by its name', () => {
     const hints = { __CFBundleIdentifier: 'com.microsoft.WindowsTerminal' }
     expect([detectApp(hints), detectHost(hints)]).toEqual([UNKNOWN_APP, UNKNOWN_APP])
-    expect(otherProduct(hints)).toBe('unknown')
+    expect(otherProduct(hints)).toBe('windows_terminal')
+  })
+
+  // How it was started, where no product is named (#6463).
+  it.each([
+    ['program', { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }],
+    ['program', { CLAUDE_CODE_ENTRYPOINT: 'sdk-ts' }],
+    ['program', { CLAUDE_CODE_ENTRYPOINT: 'sdk-py', TERM_PROGRAM: 'zed', SSH_CONNECTION: '1' }],
+    ['vscode_fork', { CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' }],
+    ['vscode_fork', { CLAUDE_CODE_ENTRYPOINT: 'claude-vscode', __CFBundleIdentifier: 'com.example.editor', SSH_CONNECTION: '1' }],
+    ['windsurf', { CLAUDE_CODE_ENTRYPOINT: 'claude-vscode', __CFBundleIdentifier: 'com.exafunction.windsurf' }],
+    ['ssh', { SSH_CONNECTION: '1' }],
+    ['ssh', { SSH_CONNECTION: '1', CLAUDE_CODE_ENTRYPOINT: 'cli' }],
+    ['unlisted', { SSH_CONNECTION: '1', TERM_PROGRAM: 'someterm' }],
+    ['unknown', { CLAUDE_CODE_ENTRYPOINT: 'cli' }],
+    ['unknown', { CLAUDE_CODE_ENTRYPOINT: 'constructor' }],
+  ] as const)('%s: %j', (name, hints) => {
+    expect(otherProduct(hints)).toBe(name)
   })
 
   it("a hint naming an object's own key is unlisted: hint values are outside text", () => {

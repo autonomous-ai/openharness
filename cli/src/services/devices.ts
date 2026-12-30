@@ -538,6 +538,7 @@ function observedSource(
     log,
     actions,
     apps: (pids, rows, others) => learnApps(pids, rows, undefined, undefined, undefined, others),
+    ...(platform !== 'win32' && { terminal: (pid: number) => readTtyName(pid) }),
     ptyOwner: ptyOwnerOf,
     // Asked for Claude Code's sessions alone (observed.ts), and read only inside its own records folders.
     record: (owner) => readRecord(owner, { records: places.claude.records() }),
@@ -798,7 +799,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const who = cableHost.describe(agentId)
     if (!who) return undefined
     const row = registry.entries().find((e) => e.agent.id === agentId)?.agent
-    return { engine: who.engine, host: row ? agentPlace(row) : 'harness', page: row ? pagesOf(row)[0] : 'harness', held: observed?.heldOnly(agentId) ?? false }
+    return { engine: who.engine, host: row ? agentPlace(row) : 'harness', page: row ? pagesOf(row)[0] : 'harness', held: observed?.heldOnly(agentId) ?? false,
+      otherApp: observed?.otherApp(agentId) }
   }
   /** Whether a voice's words wait for the agent's turn to end: its row at work or waiting on the person, a Harness agent's
    *  by its cards, as a window open fills none of its rows (#6372), or another machine's turn running. Called only at a
