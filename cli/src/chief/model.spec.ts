@@ -90,7 +90,7 @@ describe('with a key file', () => {
     const access = (await modelAccess(log))!
     expect(access).toEqual({
       baseUrl: `${relay.url}/root/qwen`, model: 'qwen/qwen4-35b-a3b', keyHelper: keyHelper(), key: expect.any(Function), own: expect.any(Function),
-      minds: { talk: { baseUrl: `${relay.url}/root/deepseek/anthropic`, model: 'deepseek-flash', isOurs: true }, ideas: { baseUrl: `${relay.url}/root/deepseek/anthropic`, model: 'deepseek-v4-pro', isOurs: true } },
+      minds: { talk: { baseUrl: `${relay.url}/root/deepseek/anthropic`, model: 'deepseek-flash', isOurs: true }, word: { baseUrl: `${relay.url}/root/deepseek`, model: 'deepseek-flash' }, ideas: { baseUrl: `${relay.url}/root/deepseek/anthropic`, model: 'deepseek-v4-pro', isOurs: true } },
     })
     expect(await access.key()).toBe('Pump_abc')
     expect(await printed()).toEqual({ code: 0, out: 'Pump_abc\n', err: '' })
@@ -180,7 +180,7 @@ describe('with the sign-in', () => {
       ['/api/chief/token', 'Bearer access-1'], ...Array.from({ length: 3 }, () => ['/api/chief/v1/chat/completions', 'Bearer hnc_1'])])
     // As the server asks it, which takes nothing but the words from here (backend/src/lib/chiefRelay.ts `ONE_WORD`).
     for (const { body } of backend.asked.slice(1)) {
-      expect(body).toEqual({ model: 'the-model', max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: 12, chat_template_kwargs: { enable_thinking: false },
+      expect(body).toEqual({ model: 'the-model', max_tokens: 1, temperature: 1, logprobs: true, top_logprobs: 12, chat_template_kwargs: { enable_thinking: false }, thinking: { type: 'disabled' },
         messages: [{ role: 'system', content: expect.any(String) }, { role: 'user', content: expect.any(String) }] })
     }
     expect(relay.asked).toEqual([])

@@ -150,7 +150,7 @@ describe('Chief\'s stream', () => {
 
 function acts() {
   const did = {
-    list: vi.fn(), say: vi.fn(() => true), end: vi.fn(), keys: vi.fn(), news: vi.fn(),
+    list: vi.fn(), say: vi.fn(() => true), through: vi.fn(), end: vi.fn(), keys: vi.fn(), news: vi.fn(),
     send: vi.fn<ChiefActs['send']>(async () => ({ ok: true, held: false })),
     volume: vi.fn<ChiefActs['volume']>((level) => level ?? 8),
     wrote: vi.fn(), model: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'),
@@ -221,6 +221,17 @@ describe('Chief\'s messages', () => {
     const { did, handlers } = acts()
     expect(handle(handlers.chiefSay, { ...CLIP, ...over })).toBe(REFUSED)
     expect(did.say).not.toHaveBeenCalled()
+  })
+
+  it('how likely it is that they were through is one of a recording, from 0 to 1', () => {
+    const { did, handlers } = acts()
+    for (const chance of [0, 0.25, 1]) expect(handle(handlers.chiefThrough, { type: 'chiefThrough', id: 'v1', chance, extra: 'x' })).toBeUndefined()
+    expect(did.through.mock.calls).toEqual([['v1', 0], ['v1', 0.25], ['v1', 1]])
+    for (const bad of [{ id: undefined }, { id: '' }, { id: 7 }, { chance: undefined }, { chance: '1' }, { chance: -0.1 }, { chance: 1.1 }, { chance: null }, { chance: NaN }]) {
+      expect(handle(handlers.chiefThrough, { type: 'chiefThrough', id: 'v1', chance: 0.5, ...bad })).toBe(REFUSED)
+    }
+    expect(did.through).toHaveBeenCalledTimes(3)
+    expect(Buffer.byteLength(JSON.stringify({ type: 'chiefThrough', id: 'v'.repeat(64), chance: 1 / 3 }))).toBeLessThanOrEqual(handlers.chiefThrough.maxBytes)
   })
 
   it('nothing to say says whether what was heard was for Chief', () => {

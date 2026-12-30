@@ -1478,7 +1478,7 @@ describe('Chief at the devices', () => {
 
   it('shows, says and asks through its messages', async () => {
     const line = daemon()
-    const { core, of, open, pro, tell } = begin({ line })
+    const { core, desk, of, open, pro, tell } = begin({ line })
     vi.mocked(core.account.machines).mockResolvedValue({ status: 200, body: { success: true, data: { machines: ['m2', 'm3'].map((machineId) => (
       { machineId, computerId: machineId, name: machineId, status: machineId === 'm2' ? 'running' : 'stopped' })) } } })
     await seen.fleet!.deps.machines.refresh()
@@ -1491,6 +1491,9 @@ describe('Chief at the devices', () => {
     expect(line.mock.calls).toEqual([['m2']])
     // Taken, though this computer has no voice for it.
     expect(tell('chiefSay', { id: 7, text: 'The phone prices.' })).toEqual({ ok: true })
+    const through = vi.spyOn(desk, 'through')
+    expect(tell('chiefThrough', { id: 'v1', chance: 0.25 })).toBeUndefined()
+    expect(through.mock.calls).toEqual([['v1', 0.25]])
     pro.heard('Thanks.')
     tell('chiefEnd', { renews: true })
     await eventually(() => expect(of('chief.end').at(-1)).toEqual({ t: 'chief.end', renews: true }))
@@ -1735,7 +1738,7 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
     start({ listen: listener.listen })
     expect(listener.listen).toHaveBeenCalledTimes(1)
     const [{ handlers, log }] = listener.given
-    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'limits', 'quota', 'unlock', 'lock', 'chief', 'chiefList', 'chiefSay', 'chiefEnd', 'chiefKeys', 'chiefNews', 'chiefVolume', 'chiefSend', 'chiefWrote', 'chiefModel', 'chiefTake', 'chiefPast', 'chiefForget', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
+    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'limits', 'quota', 'unlock', 'lock', 'chief', 'chiefList', 'chiefSay', 'chiefThrough', 'chiefEnd', 'chiefKeys', 'chiefNews', 'chiefVolume', 'chiefSend', 'chiefWrote', 'chiefModel', 'chiefTake', 'chiefPast', 'chiefForget', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
     // The eye module's own (cable/eye/eye.ts): one stream more than its line holds, so the module refuses the 6th itself.
     expect(handlers.eyeAsk).toMatchObject({ maxBytes: 1024, perSecond: 2, keyed: { limit: EYE_ASK_STREAMS } })
     expect(EYE_ASK_STREAMS).toBe(6)

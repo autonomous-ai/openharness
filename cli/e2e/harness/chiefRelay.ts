@@ -112,6 +112,9 @@ export class ChiefRelay {
   /** Whether what an agent is about to be told can never be taken back, where Chief asks the model for that one word (brain/effect.ts). It asks that of every
    *  order whose words do not say it, and one that gets no answer is read back first: so every story has one, and undefined is that the server has none. */
   lasts: (told: string) => boolean | undefined = (told) => /(?<!\p{L})(?:delet|xoá|xóa)/iu.test(told)
+  /** How likely it is that they were through with what they had said until a pause (brain/through.ts), and how long that takes to tell. Unset: they were. */
+  throughs: (said: string) => number | { status: number } = () => 1
+  throughMs = 0
   /** The words it was asked that of. */
   readonly judged: string[] = []
   /** Every request is refused, as with a key that is good no more. */

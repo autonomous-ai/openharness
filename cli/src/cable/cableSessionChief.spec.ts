@@ -708,6 +708,9 @@ describe('a note to Chief that the Pro ended while they still spoke', () => {
       await all.sound(before)
       all.say({ type: 'partial', text: 'Yes.', final: true, start: 0, end: 0.4 })
       all.say({ type: 'partial', text: '', final: true, start: 0.4, end: before.length / 32_000 })
+      // Their model is sure that they were through.
+      const told = await vi.waitFor(() => all.lines.flatMap((line) => 'perhaps' in line ? [line.perhaps.id] : []).at(-1) ?? Promise.reject(new Error('nothing told')))
+      all.desk.through(told, 1)
       await vi.waitFor(() => expect(all.port.of('chief.heard').at(-1)).toEqual({ t: 'chief.heard', over: true }))
       all.port.say({ t: 'chief.control', op: 'resume' })
       all.port.pcm(then)

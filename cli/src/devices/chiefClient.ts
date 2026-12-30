@@ -194,6 +194,9 @@ export function createChiefClient(dataDir: string, deps: {
       if (!taken && !adds) saying.delete(id)
       return taken
     },
+    async through(id, chance) {
+      await tell(dataDir, { type: 'chiefThrough', id, chance })
+    },
     async end(renews, answers) {
       await tell(dataDir, { type: 'chiefEnd', ...(renews && { renews }), ...(answers !== undefined && { answers }) })
     },

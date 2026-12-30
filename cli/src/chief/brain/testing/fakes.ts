@@ -134,6 +134,9 @@ export class FakeDevices implements Devices {
     this.wake()
     return true
   }
+  /** How likely it was that they were through, by the pause it was read of. */
+  readonly read: Array<[id: string, chance: number]> = []
+  async through(id: string, chance: number): Promise<void> { this.read.push([id, chance]); this.wake() }
   /** The note that each silence ended. */
   ended: Array<string | undefined> = []
   async end(renews?: true, answers?: string): Promise<void> { this.ends++; this.ended.push(answers); if (!renews) this.missed++; this.wake() }

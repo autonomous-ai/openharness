@@ -267,6 +267,8 @@ export interface Devices {
   news(ids: readonly string[]): Promise<void>
   /** False: no Pro, asleep, quiet or already speaking; and of what adds to a clip, that the clip is over. */
   say(clip: ChiefClip): Promise<boolean>
+  /** How likely it is, from 0 to 1, that they were through with what `perhaps` [id] told: so long the microphone waits for the rest. Untold it counts as 0.5. */
+  through(id: string, chance: number): Promise<void>
   /** Nothing is said to what was heard, and Chief listens on. [renews]: it was for Chief, so for 20 s anew; else for what is left
    *  of them. */
   end(renews?: true, answers?: string): Promise<void>
@@ -425,9 +427,10 @@ export interface ModelAccess {
    */
   key(refused?: string): Promise<string>
   /** Another model for one of Chief's minds, with the same key: where it is, and its name there. It is paid for by the word, and what it is told
-   *  leaves for its maker. A mind that is left out runs on this one. [isOurs]: one Harness chose, through its own relay: only such a one
-   *  falls back to this one where it fails. One the person chose stops there instead, and nothing goes where they did not choose. */
-  minds?: Partial<Record<'talk' | 'ideas', Pick<ModelAccess, 'baseUrl' | 'model'> & { isOurs?: true }>>
+   *  leaves for its maker. `word`: the talk's own, where it tells one word and how sure it is of it. A mind that is left out runs on this one.
+   *  [isOurs]: one Harness chose, through its own relay: only such a one falls back to this one where it fails. One the person chose stops there
+   *  instead, and nothing goes where they did not choose. */
+  minds?: Partial<Record<'talk' | 'word' | 'ideas', Pick<ModelAccess, 'baseUrl' | 'model'> & { isOurs?: true }>>
   /** Where the model of the person's own is, asked each time it is needed: it may be there from today on, with no new start of Chief. */
   own?(): OwnPlace | undefined
 }
