@@ -131,7 +131,7 @@ const NTH = [
 ]
 const HAS_NTH = has('first|second|third|last|former|latter|đầu tiên|thứ nhất|thứ hai|thứ ba|cuối')
 const BEFORE = new RegExp(`^${led(['sounds', 'joins', 'calls', 'thinks'], 'let s go with|go with|i ll take|i pick|i choose|chọn|lấy')}`, 'u')
-const AFTER = /(?: (?:please|thanks|thank you|chief|then|nhé|nha|đi|ạ|luôn))+$/u
+const AFTER = /(?: (?:please|thanks|thank you|chief|then|nhé|nha|đi|ạ|luôn|em ơi|em))+$/u
 
 const only = (options: string[], is: (option: string) => boolean): number | undefined => {
   const found = options.flatMap((option, index) => (is(plain(option)) ? [index] : []))
@@ -878,7 +878,8 @@ export const asksAFact = (words: string): boolean => asksStraight(words) && (ASK
  *  they want, "yes, how about Friday?" another way to have it, and "yes, but when the tests pass" says when. */
 export function askedBehindYes(words: string): string | undefined {
   const [, first = '', then = ''] = /^\s*(.+?)(?:\s*[.,;!…–-]+\s*|\s+(?=(?:but|nhưng)\s))(?:(?:but|and|so|though|nhưng|mà|và)\s+)?(\S[^]*)$/iu.exec(words) ?? []
-  return isYes(first) && asksStraight(then) ? then : undefined
+  // "Yes, print it. How many pages are there?" is their yes, and something else.
+  return isYes(first) && asksStraight(then.split(/(?<=[.;!?…])\s+/u)[0]!) ? then : undefined
 }
 const THERE = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', 'yes', 'no'])}(?:i (?:can |do |did |still )*(?:hear|heard) (?:you|that|it|chief)(?: (?:fine|now|well|clearly|loud and clear|the first time|already|too))*|(?:i m|i am) (?:still |right |all )*(?:listening|here|there|ears|with you)(?: now)?|(?:(?:anh|chị|tôi|mình|em) )?(?:vẫn |đang )*nghe(?: (?:rồi|đây|nè|thấy|được|rõ|mà))+)$`, 'u')
 /** "Yes, I can hear you.": that is to Chief, and no yes to what it had asked. */
@@ -891,7 +892,7 @@ const BUILDERS = /\b(?:specs?|unit tests?|e2e|test suites?|branch(?:es)?|commits
 export const buildersWords = (text: string, heard: string): string[] => { const theirs = new Set(plain(heard).split(' ')); return [...new Set(text.match(BUILDERS) ?? [])].filter((word) => !plain(word).split(' ').some((one) => theirs.has(one))) }
 
 /** "Tell me about the shop", with or without "can you" before it. */
-const TELLS_ME = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:(?:can|could|will|would) you (?:(?:please|just|quickly|also) )*)?(?:(?:tell|give|show|read|explain)(?: (?:it|that|this))?(?: to)? (?:me|us)|explain|describe|summari[sz]e|compare|(?:kể|giải thích|tóm tắt|nói)(?: cho)? (?:tôi|anh|em|chị|mình) (?:nghe|biết|hiểu)|cho (?:tôi|anh|em|chị|mình) (?:biết|nghe))(?= |$)`, 'u')
+const TELLS_ME = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:(?:can|could|will|would) you (?:(?:please|just|quickly|also) )*)?(?:(?:tell|give|show|read|explain)(?: (?:it|that|this))?(?: to)? (?:me|us)|explain|describe|summari[sz]e|compare|(?:kể|giải thích|tóm tắt|nói)(?: cho)? (?:tôi|anh|em|chị|mình) (?:nghe|biết|hiểu)|(?:em )?cho (?:tôi|anh|em|chị|mình) (?:biết|nghe|(?:xem|coi)(?= .)))(?= |$)`, 'u')
 /** Something is to be done for it: now, or as soon as something else has happened. */
 const WANTS_DONE = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:can|could|will|would) you(?= |$)|(?:^| )(?:được|giúp)(?: (?:không|hông))?$`, 'u')
 const ONCE = /(?:^| )(?:(?:tell|let) (?:me|us) (?:know )?(?:when|once|if|whenever|as soon as)|(?:remind|wake|call|warn) (?:me|us)|(?:báo|nhắc|gọi) (?:tôi|anh|em|chị|mình)|khi nào \p{L}.* thì)(?= |$)/u
@@ -908,14 +909,16 @@ const asksThroughout = (text: string, isAsked: boolean): boolean => text.split(/
   const all = parted(sentence)
   // Behind a question the mark at its end is that question's: "is it tested, yes print it?"
   const asks = (one: string, at: number): boolean => wantsTold(at > 0 && wantsTold(all[0]!) ? one.replace(/^(?:and|or|but|so|then|và|hay|hoặc)\s+|[?\s]+$/giu, '') : one)
-  return all.every((one, at) => asks(one, at) || (BESIDE.test(`${plain(one)} `) && !(isAsked && (isYes(one) || isNo(one)))) || (!isAsked && at > 0 && A_THING.test(plain(one)))
+  return all.every((one, at) => asks(one, at) || (BESIDE.test(`${plain(one)} `) && !(isAsked && (isYes(one) || isNo(one) || shortOf(one) === 'nothing'))) || (!isAsked && at > 0 && A_THING.test(plain(one)))
     || (at < all.length - 1 && LEADS_IN.test(plain(one)) && wantsTold(all.at(-1)!)))
 })
+/** And where a transcriber sets no mark at all: "how many pages are there yes print it", "mấy trang vậy ừ in đi". "What did you tell Docs" is no order. */
+const RUNS_ON = /^\S+(?: \S+)+? (?:(?:yes|yeah|yep|ừ|được rồi|thôi|vậy thì) \S|(?:no|okay|ok) (?:wait|don t|do it|do that|go|keep|leave|print|send|đừng|làm|để)|then (?:tell|print|do|send|make|start|stop|open|go)(?= |$)|(?<!(?:you|i|we|they|he|she|to|did|who|could|can|would|should) )(?:tell|remind) \S|(?<!(?:ai|em|anh|chị|đã|chưa|có|nên|cần|phải|vừa|mới|được|docs|nó) )(?:bảo|nhắn|kêu|nhờ|nhắc|đừng|khoan) \S|(?!(?:ai|nào|giờ|mình|anh|em|nó|phải|cần|sẽ|đang|sắp|chưa|đã|về|ra|rồi|nghe) )\S+ (?:đi|luôn)$|(?:để sau|để mai|chốt|duyệt)$)/u
 /** They want to be told something, and nothing done: a question, or "tell me about the shop". [isAsked]: with a question before them, to which "what if we
  *  wait until Monday?" may be their answer. */
 export function wantsAnswer(text: string, isAsked = false): boolean {
   const said = plain(text)
-  if (ONCE.test(said) || (isAsked && proposes(said))) return false
+  if (ONCE.test(said) || (isAsked && proposes(said)) || (!/[.,;:!?…]\s*\S/u.test(text) && RUNS_ON.test(said))) return false
   return wantsTold(text) && ((isAsked && askedBehindYes(text) !== undefined) || asksThroughout(text, isAsked))
 }
 

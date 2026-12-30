@@ -2484,5 +2484,12 @@ describe('"cho anh hỏi" with a question before them', () => {
     await say('Cho anh hỏi vợ đã.')
     expect([asked, devices.sends, decisions.get(d!.id)!.how]).toEqual([[], [], 'later'])
   })
+  it.each(['Mấy trang vậy? Ừ em.', 'Mấy trang vậy? Không em.', 'Thôi. Mấy trang vậy?', 'Ừ, in đi. Mấy trang vậy?'])('"%s": the model that answers it has its tools, for what stands beside it', async (words) => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    const plain: unknown[] = []
+    mind = () => { plain.push(talk.turn()?.isPlain === true); return '<say>[calm] Hai trang.</say>' }
+    await say(words)
+    expect(plain[0]).toBe(false)
+  })
 })
 
