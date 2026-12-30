@@ -428,8 +428,7 @@ class Day:
         self.clip = None
         if c["to"] and m["ok"]:
             self.spoke[c["to"]["to"]] = self.t
-            self.fresh = [k for k in self.fresh if k != c["to"]["to"]]
-            self.at(R.randint(5, 900), lambda: self.chief and self.tell_news(self.fresh))
+            self.at(R.randint(5, 900), lambda: self.chief and self.tell_news([k for k in self.fresh if k != c["to"]["to"]]))
         self.is_told(c, m["ok"])
 
     def is_told(self, c, ok):   # what came of it. 32 bytes are a millisecond
@@ -777,7 +776,7 @@ class Day:
         self.rule(not self.talk and not self.screen()["talk"], "the side button does not end the talk")
         self.swipe(610, 110)
         self.run(self.t + 300)
-        tile = next((h for h in self.screen()["hits"] if h["action"] == "follow" and h["id"] not in self.fresh), None)
+        tile = next((h for h in self.screen()["hits"] if h["action"] == "follow" and h["id"] not in self.screen()["news"]), None)
         if tile and self.lines:
             self.tap(tile)
             self.run(self.t + 200)
