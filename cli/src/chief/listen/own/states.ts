@@ -10,7 +10,7 @@ import type { QuestionView } from '../../../engines/facets/screen.js'
 import { approves } from '../../../engines/kit/questionPane.js'
 import { CLOUD_AGENTS, isCloudAgent } from '../../../lib/cloudAgents.js'
 import { errorKind } from '../../../lib/log.js'
-import { engineName, header, LIMITS, type Message } from '../../../messages/model.js'
+import { engineName, header, type DeliveryStatus, type Message } from '../../../messages/model.js'
 import { rowIn, type AgentRow } from '../../shared/words.js'
 import type { ChiefState, Log } from '../../types.js'
 import { LEAVE } from '../computer.js'
@@ -26,8 +26,8 @@ const GUESTS_MOST = 1_000
 /** What an agent's row in a list weighs, and how much of lists the daemon is asked for a second. */
 const ROW_BYTES = 2_000
 const LIST_BYTES_A_SECOND = 20_000
-/** How old an answer of the messages service may be that serves a command that ran: of the many of a turn, not each asks.
- *  Its first ask is for so many of the newest, and each further one for four times as many. */
+/** How often the messages service is asked for commands that ran: of the many of a turn, not each asks. Its first ask is for
+ *  so many of the newest, and each further one for four times as many. */
 const HANDED_MS = 5_000
 const MESSAGES = 25
 /** What stands for a question whose words could not be had. */
@@ -54,7 +54,8 @@ export interface StatesPace {
   gone: number
   /** How long the daemon may take to answer, or a line to open. */
   answer: number
-  /** How long a state waits for the words before it: a drive that does not answer holds up no more than that. */
+  /** How long a state waits for the words before it: a drive, or a messages service, that does not answer holds up no more than
+   *  that. The service is asked again once `most` is over, and no state waits for it until then. */
   words: number
 }
 export const STATES_PACE: StatesPace = { soon: 50, ended: 3_000, how: 1_000, left: 60_000, list: 30_000, retry: 1_000, most: 60_000, gone: 60_000, answer: 20_000, words: 5_000 }
@@ -116,6 +117,8 @@ interface Followed {
   handed: Set<string>
   /** What is only on its screen, or holds it, and is with its words. */
   aside?: string
+  /** Since when it is held: unknown where it was as it was met. */
+  heldAt?: string
   /** Its words may still lack one of these. */
   isUnsaid: boolean
   row?: AgentRow
@@ -166,9 +169,10 @@ function askedIn(id: string, payload: Record<string, unknown> = {}): Screen {
 
 /** What the messages service gave agents at a call of theirs. [from], by the clock: it is all since then. [asked]: when it was, by `tick`. */
 interface Given { from: number; asked: number; rows: Message[] }
+const statusesOf = ({ statuses }: Message & { statuses?: unknown }): Array<Partial<DeliveryStatus>> => (Array.isArray(statuses) ? statuses : [])
 /** When [message] was given to [agent] at a call; one that was typed in is in its conversation. */
-const givenAt = ({ statuses }: Message & { statuses?: unknown }, agent?: string): number | undefined =>
-  (Array.isArray(statuses) ? statuses as Array<Record<string, unknown>> : []).flatMap(({ via, state, agentId, at }) => (via === 'hook' && state === 'delivered' && (agent === undefined || agentId === agent) ? Number(at) || [] : []))[0]
+const givenAt = (message: Message, agent?: string): number | undefined =>
+  statusesOf(message).flatMap(({ via, state, agentId, at }) => (via === 'hook' && state === 'delivered' && (agent === undefined || agentId === agent) ? Number(at) || [] : []))[0]
 
 export function openStates({ open, own, roster: openRoster, starterOf, ownFolder, log, now, pace = STATES_PACE }: StatesOptions): States {
   const followed = new Map<string, Followed>(), followers = new Set<(news: StatesNews) => void>(), said = new Set<string>()
@@ -179,12 +183,16 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
   let wanted: 'live' | 'whole' | null = null, isPressing = false, isLooking = false, listedAt = -Infinity
   let isMet = false
   const waiting: Array<() => void> = []
-  const timers = new Map<'open' | 'list' | 'later' | 'gone' | 'words', NodeJS.Timeout>(), openings = new Set<Wait>(), guests = new Set<string>()
+  const timers = new Map<'open' | 'list' | 'later' | 'gone' | 'words' | 'given', NodeJS.Timeout>(), openings = new Set<Wait>(), guests = new Set<string>()
   /** The words of the questions on screens: whether they are to be asked for, are asked for now and are again after that. */
   let isUnread = false, isAsking = false, isAskedAgain = false, unread = 0, wordsLine: Daemon | undefined
   let given: Promise<Given> = Promise.resolve({ from: Infinity, asked: -Infinity, rows: [] })
+  /** When the messages service was last asked, and until when it is not, by `tick`; and when the first was sent of those it had
+   *  that wait to be given. */
+  const UNASKED = new AgentClientError('UNAVAILABLE', 'It is not asked now.')
+  let givenAskedAt = -Infinity, silentTo = -Infinity, waitsSince = Infinity
 
-  const arm = (what: 'open' | 'list' | 'later' | 'gone' | 'words', ms: number, act: () => void): void => {
+  const arm = (what: 'open' | 'list' | 'later' | 'gone' | 'words' | 'given', ms: number, act: () => void): void => {
     clearTimeout(timers.get(what))
     if (!isClosed) timers.set(what, setTimeout(() => { timers.delete(what); act() }, ms))
   }
@@ -261,9 +269,12 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
   const unfollow = own.follow(({ agent, messages, hasCalled }) => {
     const one = followed.get(agent)
     if (!one) return
-    if (hasCalled) toAsk(one, one.askedAt, tick() - HANDED_MS)
+    if (hasCalled) {
+      toAsk(one, one.askedAt, tick())
+      askGiven()
+    }
     // One that settles is shown with what this said.
-    if (hasCalled || (one.isUnsaid && messages.length && !one.isSettling)) due(one)
+    if (one.isUnsaid && messages.length && !one.isSettling) due(one)
     else if (!one.isSettling) show(one)
   })
 
@@ -273,24 +284,45 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
   const toAsk = (one: Followed, from: number, after: number): void => {
     one.toAsk = { from: Math.min(from, one.toAsk?.from ?? Infinity), after: Math.max(after, one.toAsk?.after ?? -Infinity) }
   }
+  /** Has it asked for whoever needs it, once it may be again. */
+  const askGiven = (): void => {
+    const ms = Math.max(givenAskedAt + HANDED_MS, silentTo) - tick()
+    if (ms > 0) { if (!timers.has('given')) arm('given', ms, askGiven); return }
+    for (const one of followed.values()) if (one.toAsk) due(one)
+  }
   /** One ask at a time: what one agent needs is most often enough for the next. */
   const givenSince = (from: number, after: number): Promise<Given> => given = given.catch((): Given => ({ from: Infinity, asked: -Infinity, rows: [] })).then(async (known) => {
     if (known.from <= from && known.asked > after) return known
-    if (!line) throw new AgentClientError('DISCONNECTED', 'The line fell.')
-    for (let limit = MESSAGES; ; limit *= 4) {
-      const asked = tick(), { messages } = await line.request('agent_messages', { action: 'history', limit }, pace.answer)
-      if (!Array.isArray(messages)) throw new AgentClientError('NO_MESSAGES', 'no messages')
-      const rows = messages as Message[], oldest = rows.length < limit || limit >= LIMITS.history ? -Infinity : rows[0]!.at
-      if (oldest <= from) return { from: oldest, asked, rows: rows.filter((row) => typeof row.text === 'string' && givenAt(row) !== undefined) }
+    const its = line
+    if (!its || tick() < silentTo) throw UNASKED
+    try {
+      for (let limit = MESSAGES; ; limit *= 4) {
+        const asked = givenAskedAt = tick(), { messages } = await its.request('agent_messages', { action: 'history', limit }, pace.words)
+        if (!Array.isArray(messages)) throw new AgentClientError('NO_MESSAGES', 'no messages')
+        // They are listed by when they were sent. With fewer than were asked for there are no more.
+        const rows = messages as Message[], oldest = rows.length < limit ? -Infinity : rows[0]!.at
+        if (oldest > Math.min(from, waitsSince)) continue
+        waitsSince = Math.min(...rows.filter((row) => row.at > now() - DAY_MS && statusesOf(row).some(({ state, agentId }) => { const one = followed.get(agentId ?? ''); return state === 'queued' && one && stateIn(one.frame) !== 'stopped' })).map(({ at }) => at))
+        return { from: oldest, asked, rows: rows.filter((row) => typeof row.text === 'string' && givenAt(row) !== undefined) }
+      }
+    } catch (error) {
+      if (line === its) {
+        silentTo = tick() + pace.most
+        clearTimeout(timers.get('given'))
+        timers.delete('given')
+        askGiven()
+      }
+      throw error
     }
   })
   /** Gives what [one] was told at its calls, and what is on its screen or its row alone, on to its words. */
   const addRest = async (one: Followed): Promise<void> => {
     one.isUnsaid = true
-    const { toAsk: wanted } = one
+    // By when this began: what is forgotten meanwhile is of before.
+    const { toAsk: wanted } = one, at = iso(now()), isGone = (): boolean => isClosed || followed.get(one.id) !== one
     if (wanted) try {
       const { rows, asked } = await givenSince(wanted.from, wanted.after)
-      if (isClosed || followed.get(one.id) !== one) return
+      if (isGone()) return
       const its = rows.flatMap((row) => { const when = givenAt(row, one.id); return when !== undefined && when > one.metAt - DAY_MS ? [{ row, when }] : [] })
       const lines = its.filter(({ row }) => !one.handed.has(row.id)).sort((a, b) => a.when - b.when).flatMap(({ row, when }): Added[] => {
         const words = keptText(`${header(row)}\n${row.text}`)
@@ -300,15 +332,16 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
       one.handed = new Set(its.map(({ row }) => row.id))
       one.askedAt = now() - (tick() - asked)
       if (one.toAsk === wanted) one.toAsk = undefined
-    } catch (error) { if (!isClosed) sayOnce(`[chief] listen: what an agent was told at a call was not read · ${errorKind(error)}`) }
-    const { frame, screen } = one, held = namedStateOf(frame)
+    } catch (error) { if (!isClosed && error !== UNASKED) sayOnce(`[chief] listen: what an agent was told at a call was not read · ${errorKind(error)}`) }
+    if (isGone()) return
+    const { frame, screen, heldAt } = one, held = namedStateOf(frame)
     // Its words are still to come, or nobody can read them.
     if (screen && !screen.said) return
     const key = screen ? screen.id : held?.held ? held.sentence : undefined
     if (key !== undefined && key !== one.aside) {
       const isLeave = screen?.question?.isLeave && !screen.isLikeLeave
       // One that its conversation has is there already: a queued one has its answer there at once.
-      if (!screen || isLeave || !(screen.isQueued || own.standing(one.id)?.asked)) if (!own.add(one.id, [{ at: iso(now()), from: screen ? 'agent' : 'harness', text: screen ? screen.said! : key }])) return
+      if (!screen || isLeave || !(screen.isQueued || own.standing(one.id)?.asked)) if (!own.add(one.id, [{ at, from: screen ? 'agent' : 'harness', text: screen ? screen.said! : key, about: key, ...(!screen && heldAt ? { since: heldAt } : {}) }])) return
     }
     one.aside = key
     one.isUnsaid = one.toAsk !== undefined
@@ -456,7 +489,7 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
     }
     one.missingSince = undefined
     one.isKnown = false
-    const before = stateIn(one.frame)
+    const before = stateIn(one.frame), hold = namedStateOf(one.frame)
     // An event that came after the list was asked for knows better.
     if (one.heardAt <= from) {
       one.frame = frame
@@ -466,6 +499,8 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
       const { activity, lastTurn, background } = one.frame
       one.frame = { ...frame, activity, lastTurn, background }
     }
+    const held = namedStateOf(one.frame)
+    if (held?.held && held.sentence !== hold?.sentence) one.heldAt = iso(now())
     const isEnded = before === 'working' && stateIn(one.frame) !== 'working'
     // Its turn ended, and nothing told of that.
     if (isEnded) toAsk(one, one.endedAt, tick())
@@ -539,6 +574,7 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
       line = its
     } catch (error) { fell(error, line); return }
     wanted = 'whole'
+    silentTo = -Infinity
     // What came while there was none nobody told.
     for (const one of followed.values()) toAsk(one, one.endedAt, tick())
     await look(true)
@@ -547,7 +583,7 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
   const fell = (error: unknown, its: Daemon | null): void => {
     if (isClosed || its !== line && !watches.some((watch) => watch.line === its)) return
     closeLines()
-    for (const what of ['list', 'later', 'gone', 'words'] as const) { clearTimeout(timers.get(what)); timers.delete(what) }
+    for (const what of ['list', 'later', 'gone', 'words', 'given'] as const) { clearTimeout(timers.get(what)); timers.delete(what) }
     pushes(null)
     if (!failures) log(`[chief] listen: this computer's agents are out of reach · ${errorKind(error)}`)
     arm('open', Math.min(pace.most, pace.retry * 2 ** failures++), () => void start())

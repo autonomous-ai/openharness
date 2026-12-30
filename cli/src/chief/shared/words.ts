@@ -413,12 +413,13 @@ export class Words {
   /**
    * What [agent] said is to be kept no longer, or what any agent of [machine] said. How far that computer's words are had
    * stays, so none of it comes again. For an agent of this computer, deleted here, Listen takes its words out itself and is
-   * done with that by now, and every other computer is told to do the same.
+   * done with that by now, and every other computer is told to do the same. Rejects as long as it is not known whose Chief
+   * this is: nothing was done then.
    */
   async forgot(machine: string, agent?: string): Promise<void> {
     const isOwn = await this.alone(async () => {
       const store = this.store()
-      if (!store) return false
+      if (!store) throw new Error('NO_STORE')
       if (machine !== store.self) for (const one of agent === undefined ? store.kept.files().filter((file) => file.machine === machine).map((file) => file.agent) : [agent]) {
         this.clear(store, { machine, agent: one, until: iso(this.now()) }, () => { store.kept.forget(machine, one) })
       }

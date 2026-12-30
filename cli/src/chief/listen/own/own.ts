@@ -38,7 +38,11 @@ export type Stands = 'work' | 'rest' | 'untold'
 export interface OwnNews { agent: string; messages: ChiefMessage[]; standing?: OwnStanding; hasCalled?: true; tookBack?: number[] }
 
 /** Words that stand in no conversation of the agent's: what another told it at a call of its, or what is only on its screen. */
-export type Added = Omit<ChiefMessage, 'n' | 'update' | 'onScreen'>
+export interface Added extends Omit<ChiefMessage, 'n' | 'update' | 'onScreen'> {
+  /** What it stands for, where that is no message: the question or the hold, and since when that is, where it is known. */
+  about?: string
+  since?: string
+}
 
 export interface Own {
   follow(told: (news: OwnNews) => void): () => void
@@ -351,13 +355,15 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     if (reading) flush(reading)
     const one = readings.get(agent)
     if (isClosed || debts.has(agent) || one?.catchingUp || one?.stopHolding) return false
-    const there = new Set(lines.some(({ text }) => messageIn(text)) ? kept.findAll(machine, agent, ({ text }) => messageIn(text) !== undefined, ' from ', Infinity).map(({ text }) => messageIn(text)) : [])
-    const newest = kept.find(machine, agent, () => true)?.text
-    const waiting = lines.filter(({ at, text }) => {
-      const id = messageIn(text), isThere = id === undefined ? text === newest : there.has(id)
+    const idOf = ({ from, text }: Pick<KeptLine, 'from' | 'text'>): string | undefined => (from === 'other' ? messageIn(text) : undefined)
+    const there = new Set(lines.some(idOf) ? kept.findAll(machine, agent, (line) => idOf(line) !== undefined, ' from ', Infinity).map(idOf) : [])
+    const waiting = lines.flatMap(({ about, since, ...line }): Waiting[] => {
+      const id = idOf(line), of = about && promptDigest(about), o = of && (since ? `${of}@${since}` : of)
+      // One nobody knows the beginning of may be any of those there.
+      const isThere = o ? kept.find(machine, agent, (one) => one.o === o || (!since && one.o?.startsWith(`${o}@`) === true), of) !== null : there.has(id)
       if (id !== undefined) there.add(id)
-      return !isThere && at > forgottenUntil(agent)
-    }).map((line): Waiting => ({ line: { ...line, aside: true }, hasTime: true }))
+      return isThere || line.at <= forgottenUntil(agent) ? [] : [{ line: { ...line, aside: true, ...(o ? { o } : {}) }, hasTime: true }]
+    })
     if (waiting.length) put({ agent, one, waiting })
     return true
   }

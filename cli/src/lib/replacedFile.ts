@@ -1,7 +1,8 @@
 /** Follows a file that is never written in place: every write puts another there (lib/secureState.ts `atomicWriteFile`). */
 import { statSync, watch, type FSWatcher } from 'node:fs'
+import { basename, dirname } from 'node:path'
 
-/** How soon it is tried again where it cannot be watched: no such file yet, or no watches left. */
+/** How soon it is tried again where it cannot be watched: no such folder yet, or no watches left. */
 const UNWATCHED_MS = 10_000
 
 /** Calls [look] when [path] may be another file, once in [soon] ms at most, until the returned function is called. */
@@ -16,7 +17,9 @@ export function watchReplaced(path: string, soon: number, look: () => void): () 
     watcher = null
     const file = fileNow()
     try {
-      const armed = watch(path, { persistent: false }, () => lookIn(soon))
+      // With no such file its folder tells when it comes.
+      const armed = file ? watch(path, { persistent: false }, () => lookIn(soon))
+        : watch(dirname(path), { persistent: false }, (_, name) => { if (!name || name === basename(path)) lookIn(soon) })
       armed.on('error', () => lookIn(UNWATCHED_MS))
       watcher = armed
     } catch { lookIn(UNWATCHED_MS); return }

@@ -32,6 +32,9 @@ export interface Reached {
 export interface KeptLine extends ChiefMessage {
   /** Not in its agent's own history: read off its screen or its row, so its history is never matched against it. */
   aside?: true
+  /** Of such a one, a digest of the question or the hold it stands for, and since when that is, where it is known (own/own.ts
+   *  `add`): the same words may be asked anew. */
+  o?: string
   /** Before `update`, which a search looks for at a line's end (search.ts `IS_PASSING`). */
   p?: Reached
   /** Of an answer of just now that is the person's as far as is known: when its question was asked, in ms. It is looked at once
