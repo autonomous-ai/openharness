@@ -21,7 +21,12 @@ export const HOLD_MS = 10 * 60_000
 export interface DeviceTell {
   device: string
   say(line: ToastLine): void
+  /** The device's own id of the words, spoken ones' recording: the same however often they come. */
+  message?: string
 }
+
+/** The id a source's send takes last, where the words have one. */
+export const messageOf = (tell?: DeviceTell): [string?] => tell?.message ? [tell.message] : []
 
 export interface OutsideHoldsDeps {
   now(): number
@@ -143,7 +148,7 @@ export class OutsideHolds {
     const done = this.guard(() => this.deps.sending?.({ agent, source: hold.source }, hold.what ?? 'plain'))
     let sent: SendResult | 'threw'
     try {
-      sent = await hold.source.send!(agent, hold.text, hold.what)
+      sent = await hold.source.send!(agent, hold.text, hold.what, ...messageOf(hold.tell))
     } catch {
       // It may have reached the agent: never sent again.
       sent = 'threw'

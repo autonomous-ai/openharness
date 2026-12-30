@@ -2693,6 +2693,22 @@ describe('cable session', () => {
     } finally { await session.stop() }
   })
 
+  // One that types the words itself types a message once by it, come twice (cable/hosts/museConsole.ts).
+  it('gives spoken words the id of their recording', async () => {
+    const host = makeHost()
+    const { session, port } = await connect(host)
+    try {
+      for (const uploadId of ['0a1b', '0a1b', '2c3d']) {
+        port.say({ t: 'voice.begin', agentId: 'a1', uploadId })
+        for (const frame of heardClip()) port.pcm(frame)
+        const before = vi.mocked(host.sendTurn).mock.calls.length
+        port.say({ t: 'voice.end', uploadId })
+        await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledTimes(before + 1))
+      }
+      expect(vi.mocked(host.sendTurn).mock.calls.map(([, , , tell]) => tell?.message)).toEqual(['0a1b', '0a1b', '2c3d'])
+    } finally { await session.stop() }
+  })
+
   it('routes a voice turn that names no agent', async () => {
     const host = makeHost({ appFocus: () => ({ machineId: 'mac-local', agentId: 'a2' }) })
     const { session, port } = await connect(host)
@@ -12706,7 +12722,7 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
           platform: 'darwin',
           processes: async () => TABLE.map(({ pid, executable }) => ({ pid, ppid: 1, executable, args: executable })),
           alive: () => true,
-          openSessions: { owners: async () => new Map(), busy: async () => true },
+          openSessions: { owners: async () => new Map(), owner: async () => null, busy: async () => true },
           sessionRows: { find: async () => new Map() },
           lastAnswer: async () => undefined,
           fileStamp: async () => null,
@@ -12960,7 +12976,7 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
         platform: 'linux',
         processes: async () => [{ pid: 100, ppid: 1, executable: 'claude', args: 'claude', generation: 'g' }],
         alive: () => true,
-        openSessions: { owners: async () => new Map(), busy: async () => true },
+        openSessions: { owners: async () => new Map(), owner: async () => null, busy: async () => true },
         sessionRows: { find: async () => new Map() },
         lastAnswer: async () => undefined,
         fileStamp: async () => null,
