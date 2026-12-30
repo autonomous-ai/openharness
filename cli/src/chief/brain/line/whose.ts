@@ -27,8 +27,11 @@ export async function whose({ heard, last, before }: HeardThere, access: LookAcc
   return await oddsOf({ system: prompt('line-whom'), text: redact(text), access, of: 'agent', against: 'room', timeoutMs: WHOSE_MS, signal })
 }
 
-/** Under this it was for somebody else, one in eight. What they told an agent and it never got is worse than a colleague's sentence that it did get. */
+/** Under this it was for somebody else, one in eight. What they told an agent and it never got is worse than a colleague's sentence that it did get. With this of 49 made-up
+ *  sentences of theirs none was lost, and of 46 of the room's 5 to 7 went. */
 const LEAST = -2
+/** A voice so much farther off than theirs mostly is. Of 58 sentences of theirs from a real Pro 16 were under 0 and 6 under this, of the room's 12 of 25. */
+const FAR = -1
 /** Whether [words] go to the agent, by the model's [odds], even where it told nothing, and by how [near] the voice was against theirs (toWhom.ts `nearer`). A bare yes or no
- *  tells nothing of whom it is to, and is what is said most at the next table: from farther away than they are it goes to nobody. */
-export const isForAgent = (words: string, odds: number | undefined, near: number): boolean => !(isYesOrNo(words) && near < 0) && (odds ?? 0) + near >= LEAST
+ *  tells nothing of whom it is to, and is what is said most at the next table: from plainly farther away it goes to nobody. */
+export const isForAgent = (words: string, odds: number | undefined, near: number): boolean => !(isYesOrNo(words) && near < FAR) && (odds ?? 0) + near >= LEAST

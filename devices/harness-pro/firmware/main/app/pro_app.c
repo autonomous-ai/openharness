@@ -203,7 +203,7 @@ static void settle(void)
         } else if (s_fxq[i].fx == POD_FX_VOICE_NEXT) {   // the effect takes its id along: what comes after it may drop this one again
             memcpy(s_gone_upload, s_begin_upload, sizeof s_gone_upload);
             snprintf(s_begin_upload, sizeof s_begin_upload, "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
-            snprintf(s_fxq[i].row, sizeof s_fxq[i].row, "%s", s_begin_upload);
+            snprintf(s_fxq[i].agent, sizeof s_fxq[i].agent, "%s", s_begin_upload);   // .row is too short for one
         } else if (s_fxq[i].fx == POD_FX_VOICE_ABORT || (s_fxq[i].fx == POD_FX_VOICE_END && s_want.on && !strcmp(s_want.agent, CHIEF))) {
             s_want.on = false;   // one that has not begun, and nobody was heard: there is nothing to end
             s_begin_upload[0] = 0;
@@ -253,7 +253,7 @@ __attribute__((noinline)) static bool perform(const pod_out_t *o)
     case POD_FX_CHIEF: chief_control(o->row, o->agent, false); break;
     case POD_FX_LINE: chief_control(o->row, o->agent, true); break;
     case POD_FX_VOICE_BEGIN: voice_begin_step(); break;
-    case POD_FX_VOICE_NEXT: voice_next_effect(o->row); break;
+    case POD_FX_VOICE_NEXT: voice_next_effect(o->agent); break;
     case POD_FX_VOICE_END: voice_end_effect(); break;
     case POD_FX_VOICE_ABORT: voice_abort(); break;
     case POD_FX_APP_PICK: case POD_FX_CLARIFY: case POD_FX_NEEDS_IGNORE: case POD_FX_NEEDS_PICK:   // the Max's

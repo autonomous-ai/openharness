@@ -19,8 +19,8 @@ const CALLS = 10
 /** So many are read at once as it starts. */
 const LANES = 4
 
-/** Something an agent has for them. [of]: the question on its screen, else a message of its. */
-export interface New { agent: string; at: string; text: string; n: number; of: 'message' | 'screen'; /** It waits for their answer. */ asks?: true; /** It stopped on this. */ failure?: string }
+/** Something an agent has for them. [of]: the question on its screen, a message of its, or what it says itself of words that did not reach it. */
+export interface New { agent: string; at: string; text: string; n: number; of: 'message' | 'screen' | 'own'; /** It waits for their answer. */ asks?: true; /** It stopped on this. */ failure?: string }
 
 export type Heard = Pick<Saw, 'at'> & Partial<Saw>
 
@@ -40,8 +40,9 @@ export interface NewsOf {
   nowhere(agent: string): void
   /** The newest that [agent] has written, whoever it was for. */
   last(agent: string): ChiefMessage | undefined
-  /** They heard all of [agent]'s until then. With its words: at another computer of theirs, by the time that it has there. */
-  heard(agent: string, until: Heard): void
+  /** They heard all of [agent]'s until then. With its words: at another computer of theirs, by the time that it has there. What it said itself of words that did not reach it is
+   *  that alone: a question that they had not heard went as answered behind it, and what it wrote before was never told (2026-12-30). */
+  heard(agent: string, until: Heard & Partial<Pick<New, 'of'>>): void
   /** Their words did not reach it, and it could not say so: [text] is that. Without it that is over. */
   lost(agent: string, text?: string): void
   hasHeard(agent: string, message: Pick<ChiefMessage, 'at' | 'text'>): boolean
@@ -141,14 +142,15 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
     stands: (id) => { const call = calls.get(id); return call && call.stands === true },
     nowhere(id) { const call = calls.get(id); if (call) call.stands = true },
     last: (id) => latest.get(id),
-    heard(id, until) {
+    heard(id, { of: what, ...until }) {
       const agent = reader.agent(id), its = theirs.get(id)
+      if (what === 'own') { if (undelivered.get(id)?.at === until.at) undelivered.delete(id); return }
       if (agent?.state === 'asking' && !isForVoice(agent)) knowsLeave.add(id)
       if (until.at > (upTo.get(id)?.at ?? '')) upTo.set(id, until)
       if ((undelivered.get(id)?.at ?? '') <= until.at) undelivered.delete(id)
       if (its && hasHeard(id, its)) theirs.delete(id)
     },
-    lost(id, text) { if (text === undefined) undelivered.delete(id); else undelivered.set(id, { agent: id, at: new Date(now()).toISOString(), text, n: reader.agent(id)?.last ?? 0, of: 'message' }) },
+    lost(id, text) { if (text === undefined) undelivered.delete(id); else undelivered.set(id, { agent: id, at: new Date(now()).toISOString(), text, n: reader.agent(id)?.last ?? 0, of: 'own' }) },
     hasHeard,
     answers(id, message) { theirs.set(id, message) },
     change({ agent, messages, older }) {
