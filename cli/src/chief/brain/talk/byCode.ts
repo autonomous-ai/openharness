@@ -1165,6 +1165,7 @@ export function openByCode(talk: Talking): ByCode {
     const itself = asked && (asksBackground(heard) || asksWhatFor(heard)) ? undefined : asksOfItself(heard) ?? (asksWhatsNew(heard, asked !== undefined, lastSaid) ? 'new' : undefined)
     const itsWords = asked && [asked.question, asked.spoken, asked.topic ?? '', ...asked.options, ...asked.facts].join(' ')
     const ofItself = ((itself === 'near' || itself === 'kept') && !isOfTheTalk(heard, itsWords, turn.before)) || ((itself === 'voice' || itself === 'voices') && !isOfItsVoice(heard, itsWords, turn.before)) ? undefined : itself
+    if (ofItself === 'hearsMe' && (asked || turn.stands.opens || !talk.intro())) return did('they ask whether it hears them: it says so, and what was asked before is asked again', () => hearsThem(turn))
     const isTest = ofItself === 'hearsMe' || ofItself === 'there' || ofItself === 'test'
     if (ofItself && !(isTest && (turn.stands.opens || talk.intro())) && !(asked && (ofItself === 'test' || ofItself === 'this'))) return did('they ask of Chief itself: what it is, how to use it, when it listens, how fast it is, or what is new', () => { const { opens } = turn.stands; return talk.finish(turn, [ofItselfSaid(ofItself === 'kept' && talk.isElsewhere ? 'out' : ofItself, talk.tongue), opens && questionsIn(turn.before)].filter(Boolean).join(' '), { asks: asked?.id, ...(opens && { opens }) }) })
     const intro = (isGreeting(heard) || (isTest && !asked)) && !turn.stands.opens ? talk.intro() : undefined
@@ -1614,6 +1615,14 @@ export function openByCode(talk: Talking): ByCode {
   }
 
   /** As loud as they want it. What they were asked stays before them, and what they could not hear is said again. */
+  /** As with "Louder.", what stood before them stands: another at the next desk may have asked it, in the middle of their order. */
+  const hearsThem = async (turn: Answering): Promise<void> => {
+    if (turn.spoken || turn.signal.aborted) return
+    turn.spoken = true
+    const last = talk.recent(), text = sayable([ofItselfSaid('hearsMe', talk.tongue), questionsIn(last?.text ?? '')].filter(Boolean).join(' '))
+    talk.keep({ ...talk.exchange(turn, text), ms: talk.now() - turn.since }, false)
+    if (await talk.speak({ text, answers: turn.id, ...(last && { keeps: last }), from: [turn.step], decision: turn.asked?.id }) !== undefined) talk.hearsAt = talk.now()
+  }
   const turnUp = async (turn: Answering, wanted: Loudness): Promise<void> => {
     const last = talk.recent()
     const { said, clear, level } = await setLoudness(talk.devices, wanted, talk.tongue)

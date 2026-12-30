@@ -83,6 +83,7 @@ function all(tongue: 'en' | 'vi'): string[] {
  *  it. By itself it tells of no other Chief, until one was heard there (brain/room.ts). */
 export const ANYBODYS: readonly string[] = [
   "I'm passing that on.", "They'll have it in a second.", "I'll get that to them.", 'Let me look that up.', "I'll find that out.", "I'm seeing to it.", 'That was the last one.', 'That one has its answer.',
+  "I won't send anything.", 'Vậy không gửi gì cả.',
   "I couldn't make that out. Once more?", "I can't think right now. Ask me again in a minute.", "I can't think right now. I'll tell you once I'm back.", 'Sorry, I dropped out for a second. Go on.', "Take your time, I'm here.", "I'm here when you're ready.",
   'Để chuyển lời ngay.', 'Đang chuyển lời đây.', 'Để báo ngay cho.', 'Đang tìm giúp đây.', 'Đang kiểm tra giúp đây.', 'Rất sẵn lòng.', 'Ghi nhận rồi.', 'Việc đó có câu trả lời rồi.',
   'Chưa nghe ra câu đó. Nói lại giúp nhé?', 'Giờ chưa trả lời được. Một phút nữa hỏi lại nhé.', 'Giờ chưa trả lời được. Có lại là báo ngay nhé.', 'Mất kết nối rồi. Có lại là báo ngay nhé.', 'Xin lỗi, vừa mất kết nối một chút. Nói tiếp nhé.', 'Cứ từ từ nghĩ nhé, không vội.',

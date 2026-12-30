@@ -143,6 +143,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     underWay: new Map<string, NonNullable<Exchange['sent']>[number]>(),
     queue: [],
     unheard: [],
+    hearsAt: -Infinity,
     unsaid: [],
     feelings: openFeelings(),
     halfHeard: new Set<string>(),
@@ -371,7 +372,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const [first, ...more] = since, said = first ? [first.heard] : []
     for (const [index, one] of more.entries()) {
       // What said nothing plainly, and was asked once more, is no part of it. Nor is "Louder.", which is for Chief.
-      if (one.stands?.whom || one.stands?.which?.isAgain || loudness(one.heard)) continue
+      if (one.stands?.whom || one.stands?.which?.isAgain || loudness(one.heard) || asksOfItself(one.heard) === 'hearsMe') continue
       // Chief's "?" since is about that: "Want to see it?" "Yes." sent the "Stop." (2026-12-30).
       if (leavesIt(first!.heard, one.heard, since[index])) return undefined
       said.push(one.heard)
@@ -461,8 +462,6 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   let wasFar = false
   /** They have touched the Pro, and said nothing since. */
   let isTouched = false, touchedAt = 0
-  /** When "Can you hear me?" was answered last without a judge. */
-  let hearsAt = -Infinity
   /** The same thing said again, in the same words or nearly. */
   const isSame = (a: string, b: string): boolean => { const [few, many] = [content(a), content(b)].sort((x, y) => x.length - y.length) as [string[], string[]]; return few.length > 0 && few.length * 2 >= many.length && few.every((word) => many.includes(word)) }
   /** What they said in this talk. */
@@ -508,8 +507,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // Code itself is sure whose they are.
     // Silence to "Can you hear me?" says no. Nothing is sent by it, so no judge is waited for, once in a minute: a room says it as well.
     const isHearsMe = asksOfItself(turn.heard) === 'hearsMe'
-    if (!turn.isCall && isHearsMe && talk.now() - hearsAt >= HEARS_MS) {
-      hearsAt = talk.now()
+    if (!turn.isCall && isHearsMe && talk.now() - talk.hearsAt >= HEARS_MS) {
       turn.forRoom = turn.isDoubt = undefined
       turn.isMine = true
       turn.code.push('they ask whether it hears them: that is always answered, once in a minute')

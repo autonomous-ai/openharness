@@ -346,6 +346,8 @@ export interface State {
   guess?: { turn: Answering; tongue: Tongue }
   /** What the model was asked, and nobody heard its answer to: it is told so. */
   unsaid: string[]
+  /** When "Can you hear me?" was answered last. */
+  hearsAt: number
   readonly unfollow: () => void
 }
 

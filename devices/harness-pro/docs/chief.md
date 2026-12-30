@@ -867,6 +867,7 @@ Chief to devices:
   in the room nothing of this holds.
   That it is such a room outlasts a weekend and a restart: the end of a talk says so in this computer's `talk.jsonl` (`many`), with no word
   of theirs. `brain/testing/roomDay.ts` plays such days with the real model, and counts.
+  "Can you hear me?" alone waits for no judge there: code answers it, once in a minute, but for a call beside the Pro.
 - **Somebody else called by name** right after Chief's question, "I deleted it, Mum, the photo's gone" (`callsSomebody` in `brain/room.ts`): the
   model is asked whom that is for, also alone in the room and as the first words after a touch, and no sign that code sees in it counts
   against its verdict. Without one nothing is sent before a yes. The name of an agent of theirs, or Chief's, is no such call.

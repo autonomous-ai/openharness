@@ -58,7 +58,7 @@ describe('people beside the Pro', () => {
   }
 
   describe('"Can you hear me?" is always answered, whatever the judge says and whether it is there', () => {
-    it.each([['Can you hear me?', undefined], ['Can you hear me?', -5], ['Hello, can you hear me?', undefined], ['Do you hear me?', undefined], ['Nghe không?', undefined], ['Nghe rõ không?', -5]] as const)('"%s", the judge: %s', async (words, is) => {
+    it.each([['Can you hear me?', undefined], ['Can you hear me?', -5], ['Hello, can you hear me?', undefined], ['Do you hear me?', undefined], ['Nghe không?', undefined], ['Nghe rõ không?', -5], ['Can you still hear me?', undefined], ['Can you hear me okay?', undefined], ['Sorry, can you hear me?', undefined], ['Can you hear me? Hello?', undefined], ['Nghe được không?', undefined], ['Em nghe anh không?', undefined], ['Nghe không vậy?', undefined]] as const)('"%s", the judge: %s', async (words, is) => {
       await others(...CHAT)
       overheard = []; odds = is
       expect(await say(words, -40)).toMatch(/^(?:I can hear you|Nghe rõ)\.$/)
@@ -83,7 +83,18 @@ describe('people beside the Pro', () => {
       expect(await say('yes', -40)).not.toMatch(/sent/i)
       expect([devices.sends, decisions.open().map(({ id }) => id)]).toEqual([[], [row.id]])
     })
-    it.each(['Anna, can you hear me?', 'Can you hear the music?', 'Can you hear me over there, Tom?'])('"%s" is for the judge as ever', async (words) => {
+    it('and what was asked before it is asked again: their order is not lost', async () => {
+      for (const place of ['garden', 'bakery']) reader.add('web', { id: `web-${place}`, folder: `/work/${place}` })
+      await others(...CHAT)
+      const which = await say('tell web to stop')
+      expect(which).toMatch(/^Which one, /)
+      odds = -5
+      expect(await say('Can you hear me?', -21)).toBe(`I can hear you. ${which}`)
+      odds = 4
+      expect(await say('the bakery')).toMatch(/bakery.*stop/i)
+      expect(devices.sends).toEqual([])
+    })
+    it.each(['Nghe chưa?', 'Nghe rõ chưa?', 'Anna, can you hear me?', 'Can you hear the music?', 'Can you hear me over there, Tom?'])('"%s" is for the judge as ever', async (words) => {
       await others(...CHAT)
       odds = undefined
       expect(await say(words, -21)).toBe('')
