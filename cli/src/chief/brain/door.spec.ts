@@ -258,6 +258,26 @@ describe('between Talk and the model', () => {
     expect([accessOf(model, 'ideas'), accessOf(model, 'think')]).toEqual([model, model])
   })
 
+  // Harness Device shows it beside the mind; ours is watched by reach.ts, and a call of theirs tells nothing of ours (part 9).
+  it('tells how the person\'s own model does, a call at a time, and nothing of ours', async () => {
+    const at = (way: string): string => `http://127.0.0.1:${(model.address() as AddressInfo).port}${way}`, ours = { baseUrl: at('/ours'), model: 'our own', key: async () => 'k', keyHelper: 'x' }
+    let status = 200
+    answers = (request, response) => { if (request.url!.startsWith('/gone')) return void request.socket.destroy(); response.writeHead(status).end('{}') }
+    const heard: string[] = [], heardOf = (how: string): void => { heard.push(how) }
+    const theirs = (way: string) => ({ ...ours, minds: { think: { baseUrl: at(way), model: 'their think', keyHelper: 'y', key: async () => 'theirs', isTheirs: true as const } } })
+    const think = await openMindDoor(theirs('/theirs'), 'think', () => {}, heardOf)
+    for (status of [200, 401, 403, 500, 429, 404, 200]) await (await fetch(`${think.model.baseUrl}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) })).text()
+    expect(heard).toEqual(['took', 'key', 'key', 'down', 'down', 'down', 'took'])
+    const gone = await openMindDoor(theirs('/gone'), 'think', () => {}, heardOf)
+    expect((await fetch(`${gone.model.baseUrl}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) })).status).toBe(502)
+    expect(heard.at(-1)).toBe('down')
+    heard.length = 0
+    const ourThink = await openMindDoor({ ...ours, minds: { think: { baseUrl: at('/relay'), model: 'our other', isOurs: true } } }, 'think', () => {}, heardOf)
+    await (await fetch(`${ourThink.model.baseUrl}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) })).text()
+    expect(heard).toEqual([])
+    await Promise.all([think.close(), gone.close(), ourThink.close()])
+  })
+
   // Ideas is told what the person wrote over two days: the same mask as Talk's on the way out, and nobody answers in its place.
   it('is a door for Ideas too, to the model for the ideas, that lets no key through and falls back to nobody', async () => {
     const at = (way: string): string => `http://127.0.0.1:${(model.address() as AddressInfo).port}${way}`, ours = { baseUrl: at('/ours'), model: 'our own', key: async () => 'k', keyHelper: 'x' }
