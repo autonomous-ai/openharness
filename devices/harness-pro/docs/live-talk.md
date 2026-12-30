@@ -24,10 +24,15 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 
 ## What goes to an agent
 
-What they said, and nothing else: no model writes a word of it, and nobody asks "shall I send it". Words the recognizer was not sure of go as they are. The first
-words after a press are theirs. Later ones, in the 20 s, are held against the room as in a talk with Chief (`whom`), and what is nobody's goes nowhere. An agent with
-a question on its screen gets them as its answer. A permission prompt is never answered by voice: the agent says that it waits at the computer. An agent that does not
-get them says so: "That did not reach me. I'm offline."
+What they said, and nothing else: no model writes a word of it, and nobody asks "shall I send it". Words the recognizer was not sure of go as they are.
+
+The first words after a press are theirs. Later ones, in the 20 s, may be a colleague's: one word of the model (`prompts/line-whom.md`), and how loud their own first
+words were, say whose, and in doubt they are theirs. Never doubted are a yes, a no or one of the ways to what the agent has just asked, and the same words said again
+within 20 s. What is nobody's goes nowhere.
+
+An agent with a question on its screen gets them as its answer; where that takes one of its own answers alone, "the blue one" is that one, by code. A permission prompt
+is never answered by voice: the agent says that it waits at the computer. An agent that does not get them says so: "That did not reach me. I'm offline.", or its tile
+turns green for that, where they are with another by then.
 
 ## What is news, and what is spoken
 
@@ -37,7 +42,8 @@ get them says so: "That did not reach me. I'm offline."
   (`prompts/line-says.md`): in the first person, in the language they speak, what they asked first, then what it needs of them, as a question. Nothing that is not in the
   message. No path, no hash, no code; "eleven minutes". It is written as the message comes, so that a press is answered at once.
 - An agent that asks on its screen: the question, and the choices in few words. One that failed: that it did, and why, in one sentence.
-- What was heard here counts as told: Chief does not bring it again.
+- "Let me look first" is nothing yet: it is neither spoken nor green. What comes while an agent speaks on its line is next.
+- What was heard here counts as told: Chief does not bring it again. What Chief has put to them or told is no news here.
 
 ## On the cable
 
