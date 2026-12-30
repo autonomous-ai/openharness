@@ -71,6 +71,8 @@ import { askDecide, forgetDecide, nextWork, personOf, roomiest, type Work } from
 import { registerJsonBodyParser } from '../lib/jsonBodyParser.js'
 import { metrics } from '../lib/metrics.js'
 import { useSharedRateCounter } from '../lib/rateLimit.js'
+import { useSharedVoiceSlots } from '../lib/voiceSlots.js'
+import { FakeSlotStore } from '../lib/voiceSlots.test-support.js'
 import { SsoAuthError } from '../lib/ssoAuth.js'
 import { errorHandler } from '../middlewares/errorHandler.js'
 import { registerAuthMiddleware } from '../middlewares/authMiddleware.js'
@@ -303,6 +305,23 @@ describe('what a person\'s Chief asks', () => {
     const work = takes(), asked = asks('calls', { who: 'ann', method: 'PUT', body: packed({}) })
     await says((await work)[0]!.id, 202, { learning: true })
     expect((await asked).status).toBe(202)
+  })
+
+  it('has no place where two people\'s calls are on their way on other pods, and has one as soon as either of them is through', async () => {
+    const shared = new FakeSlotStore()
+    // What the first pod holds, another one wrote there: it counts none of it itself.
+    await shared.hold('chief-decide-calls', 'one', 2); await shared.hold('chief-decide-calls', 'two', 2)
+    useSharedVoiceSlots(shared)
+    try {
+      expect((await asks('calls', { method: 'PUT', body: packed({ calls: WORDS }) })).status).toBe(429)
+      expect(written.join('\n')).toMatch(/too many at once/)
+      await shared.drop('chief-decide-calls', 'one')
+      const work = takes(), asked = asks('calls', { method: 'PUT', body: packed({ calls: WORDS }) })
+      await says((await work)[0]!.id, 202, { learning: true })
+      expect((await asked).status).toBe(202)
+      // It gives back its own, and no other's.
+      await waits(() => shared.held('chief-decide-calls') === 1)
+    } finally { useSharedVoiceSlots(null) }
   })
 
   it('gives its place back however its connection ends: behind another on the same one, and where its body does not come', async () => {

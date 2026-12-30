@@ -18,6 +18,7 @@ import { answered, answerSchema, askDecide, forgetDecide, nextWork, personOf, ro
 import { GZIP_JSON_TYPE } from '../lib/gzipJson.js'
 import { metrics } from '../lib/metrics.js'
 import { createRateLimiter } from '../lib/rateLimit.js'
+import { takeSlot } from '../lib/voiceSlots.js'
 import { whenOver } from '../lib/whenOver.js'
 import { validateBody } from '../middlewares/validation.js'
 import { logger } from '../utils/logger.js'
@@ -27,16 +28,17 @@ const HOUR_MS = 60 * 60_000
 type Asked = 'state' | 'calls' | 'pick' | 'forget'
 const NOTHING: Answer = { status: 200, said: { ready: false, learning: false } }
 /**
- * How each is asked, how long it is waited for, how often one account may, how many of one account ([mine]) and of all on this pod ([all]) may be on their way
- * at once, and what it hears that no server knows: only its calls find it one. Chief gives up a pick after 5 s and asks for one after the other, and one card
- * answers everybody's. One person's 2,592 calls are 0.8 MB packed, and all of them count, so 8 MB is seven years of the most that anybody we know decides: it
- * is there against a Chief that is broken. A question has all its options in a few thousand letters. What is on its way is held here, and goes over Redis, so
- * two people's calls at once are enough: 8 MB are 11 in a message, across in 0.2 s (2026-12-30), and Redis cuts off a pod that has 32 MB still to read. Whoever
- * comes then hears 429 and sends them again within minutes (cli/src/chief/decide/trainer.ts).
+ * How each is asked, how long it is waited for, how often one account may, how many of one account ([mine]) and of all ([all]) on this pod, or on every pod
+ * together ([everywhere]), may be on their way at once, and what it hears that no server knows: only its calls find it one. Chief gives up a pick after 5 s
+ * and asks for one after the other, and one card answers everybody's. One person's 2,592 calls are 0.8 MB packed, and all of them count, so 8 MB is seven
+ * years of the most that anybody we know decides: it is there against a Chief that is broken. A question has all its options in a few thousand letters. What
+ * is on its way is held here, and goes over Redis, so two people's calls at once are enough, over all pods, as each hears what came to any: 8 MB are 11 in a
+ * message, across in 0.2 s (2026-12-30), and Redis cuts off a pod that has 32 MB still to read, with all else that is on that connection. Whoever comes then
+ * hears 429 and sends them again within minutes (cli/src/chief/decide/trainer.ts).
  */
-const ASKS: Record<Asked, { method: 'GET' | 'PUT' | 'POST' | 'DELETE'; most: number; waitMs: number; perHour: number; mine: number; all: number; unknown?: Answer }> = {
+const ASKS: Record<Asked, { method: 'GET' | 'PUT' | 'POST' | 'DELETE'; most: number; waitMs: number; perHour: number; mine: number; all: number; everywhere?: true; unknown?: Answer }> = {
   state: { method: 'GET', most: 0, waitMs: 10_000, perHour: 600, mine: 4, all: 1_000, unknown: NOTHING },
-  calls: { method: 'PUT', most: 8 * 1024 * 1024, waitMs: 30_000, perHour: 12, mine: 1, all: 2 },
+  calls: { method: 'PUT', most: 8 * 1024 * 1024, waitMs: 30_000, perHour: 12, mine: 1, all: 2, everywhere: true },
   pick: { method: 'POST', most: 256 * 1024, waitMs: 8_000, perHour: 300, mine: 2, all: 100, unknown: { status: 409, said: { error: 'no model is used for them' } } },
   forget: { method: 'DELETE', most: 0, waitMs: 10_000, perHour: 12, mine: 1, all: 100, unknown: NOTHING },
 }
@@ -69,7 +71,7 @@ export async function chiefDecideRoutes(app: FastifyInstance, { bodyMs = BODY_MS
   // As it came: this server passes it on and does not look into it.
   app.addContentTypeParser(GZIP_JSON_TYPE, { parseAs: 'buffer' }, (_req, body, done) => { done(null, body) })
 
-  for (const [what, { method, most, waitMs, perHour, mine, all, unknown }] of Object.entries(ASKS) as Array<[Asked, typeof ASKS[Asked]]>) {
+  for (const [what, { method, most, waitMs, perHour, mine, all, everywhere, unknown }] of Object.entries(ASKS) as Array<[Asked, typeof ASKS[Asked]]>) {
     const asksAnHour = createRateLimiter(`chief-decide-${what}`, HOUR_MS, perHour)
     app.route({
       method, url: `/api/chief/decide/${what}`, ...(most && { bodyLimit: most }),
@@ -77,11 +79,12 @@ export async function chiefDecideRoutes(app: FastifyInstance, { bodyMs = BODY_MS
       async onRequest(req, reply) {
         const userId = req.user!.sub, theirs = `${what} ${userId}`
         if (!await asksAnHour.allows(userId) || !enters(theirs, mine)) return sendError(reply, 'Too many requests. Try again later.', 'RATE_LIMITED', 429)
-        const isIn = enters(what, all), over = (): void => { leaves(theirs); if (isIn) leaves(what) }, left = whileThere(reply)
+        const release = everywhere ? await takeSlot(`chief-decide-${what}`, all) : enters(what, all) ? () => leaves(what) : null
+        const over = (): void => { leaves(theirs); release?.() }, left = whileThere(reply)
         if (left.aborted) over()
         else left.addEventListener('abort', over, { once: true })
-        if (!isIn) {
-          logger.error('chief decide: too many at once on this pod', undefined, { what })
+        if (!release) {
+          logger.error('chief decide: too many at once', undefined, { what })
           return sendError(reply, 'Too many people at once. Try again later.', 'RATE_LIMITED', 429)
         }
         if (!most) return

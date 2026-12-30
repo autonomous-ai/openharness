@@ -229,7 +229,7 @@ A person's model is on one of them, the one with the most room as their first de
 What goes through is somebody's own words, packed by their Chief, 8 MB at most. The live ingress takes that as it is
 (measured on 2026-12-30: a body of 8,000,000 bytes came whole). It is not unpacked, stored, logged or measured here:
 Redis passes it on and holds none of it, and nothing of it is told again once whoever sent it is answered or gone. Two people's
-decisions at once are on their way through one pod, and no more: whoever comes then hears 429 and sends them again within minutes; a body that has not come within 30 s ends its connection. One
+decisions at once are on their way, over all pods, and no more: whoever comes then hears 429 and sends them again within minutes; a body that has not come within 30 s ends its connection. One
 account may ask for 300 picks an hour, two at once.
 
 The GPU server keeps what it learned, under an id that says nothing of the person, and deletes the decisions once it has learned from
