@@ -195,6 +195,21 @@ int main(void)
         while (near_them(&V, near)) { (void)block(false); CHECK(++after < 60); }
         CHECK(after >= 45);
     }
+    // Others go on behind their last word, and their words are made out one after the other. That teaches it nothing about how loud they are: no far voice becomes a near one by it.
+    room_rms = 100; voice_rms = 3000; learnt = 0;
+    start();
+    for (int i = 0; i < 300; i++) { (void)block(true); if (i % 40 == 39) voice_activity_word(&V); }
+    const unsigned they = V.theirs;
+    voice_rms = 900;
+    for (int i = 0; i < 1000; i++) {
+        (void)block(true);
+        if (i % 30 == 29) voice_activity_word(&V);
+        if (i > 200) CHECK(V.theirs * 4 >= they * 3 && voice_activity_near(&V, V.theirs) == 500);
+    }
+    // Somebody who gets a little lower is still they, and is known as that.
+    voice_rms = 2100;
+    for (int i = 0; i < 400; i++) { (void)block(true); if (i % 30 == 29) voice_activity_word(&V); }
+    CHECK(V.theirs < they * 9 / 10 && V.theirs * 2 > they && voice_activity_near(&V, V.theirs) < 500);
     printf("test_voice_activity: %d checks passed\n", checks);
     return 0;
 }

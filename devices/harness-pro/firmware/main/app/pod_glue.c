@@ -520,6 +520,15 @@ void pod_ui_line_over(pod_ui_t *u, const char *by)
     pod_ui_talk_over(u, by);
 }
 
+void pod_ui_gives_way(pod_ui_t *u, uint32_t now_ms)
+{
+    struct pod_chief *c = &u->model.chief;
+    if (!hears_chief(c) || !on_line(c) || !c->word_at) { pod_ui_shut(u); return; }
+    goes(c, now_ms);
+    c->recording = false;
+    put(u, POD_FX_VOICE_END, "@chief", "");
+}
+
 void pod_ui_said(pod_ui_t *u, uint32_t now_ms)
 {
     struct pod_chief *c = &u->model.chief;

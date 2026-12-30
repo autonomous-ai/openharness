@@ -146,7 +146,10 @@ unsigned voice_activity_near(const voice_activity_t *state, unsigned person)
     return blocks * 10;
 }
 
-void voice_activity_word(voice_activity_t *state) { state->theirs = theirs(state); }
+void voice_activity_word(voice_activity_t *state)
+{
+    if (loudest(state) * 2 >= state->theirs) state->theirs = theirs(state);   // else it was somebody farther off, who tells nothing about them
+}
 
 unsigned voice_activity_since(const voice_activity_t *state)
 {
