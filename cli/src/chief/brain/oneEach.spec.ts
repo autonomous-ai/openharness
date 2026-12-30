@@ -23,7 +23,7 @@ beforeEach(async () => {
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   isLasting = false
   tries = async () => {}
-  delivery = openDelivery({ reader, decisions, devices, lasts: async () => (isLasting ? 5 : 0) })
+  delivery = openDelivery({ reader, decisions, devices, lasts: async () => isLasting })
   const session: Session = { ask: async () => { await tries(); return { text: '<say>[calm] I see.</say>', tokens: 1 } }, close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {} })
   talk.line({ touch: 'talk' })
@@ -53,6 +53,7 @@ describe('two orders in one breath', () => {
     ['tell Site to sort the letters and Docs to stamp the cards', ['Site: Sort the letters.', 'Docs: Stamp the cards.']],
     ['ask Site to wait, and Docs to start', ['Site: Wait.', 'Docs: Start.']],
     ['tell Site to stop, tell Docs to go on and tell Shop to wait', ['Site: Stop.', 'Docs: Go on.', 'Shop: Wait.']],
+    ['Site get the boxes Docs find the string', ['Site: Get the boxes.', 'Docs: Find the string.']], ['tell Site to get the boxes Docs find the string', ['Site: Get the boxes.', 'Docs: Find the string.']],
     ['nhờ Site lau bàn nhờ Docs quét nhà', ['Site: Lau bàn.', 'Docs: Quét nhà.']],
     ['nhắn Site lau bàn rồi nhắc Docs quét nhà', ['Site: Lau bàn.', 'Docs: Quét nhà.']],
     ['bảo Site dừng đi nhờ Docs quét nhà', ['Site: Dừng.', 'Docs: Quét nhà.']],
@@ -68,7 +69,7 @@ describe('two orders in one breath', () => {
 
   it.each([
     ['tell Site to tell Docs to stop', 'Site: Tell Docs to stop.'], ['nhờ Site qua bảo Docs quét nhà', 'Site: Qua bảo Docs quét nhà.'],
-    ['tell Site to call and ask nobody', 'Site: Call and ask nobody.'],
+    ['tell Site to call and ask nobody', 'Site: Call and ask nobody.'], ['tell Site to help Docs find the string', 'Site: Help Docs find the string.'],
   ])('"%s" is one order, for one of them', async (words, sent) => { expect(await all(words)).toEqual([sent]) })
 
   it('where nobody can tell whether it is two, all of it is said back, and goes nowhere before that', async () => {
@@ -110,7 +111,7 @@ describe('two orders in one breath', () => {
 describe('a clear order never ends in nothing', () => {
   it.each([
     ["don't tell Site tell Docs to stop the fan", 'Docs: Stop the fan.'], ["don't tell Site, tell Docs to stop the fan", 'Docs: Stop the fan.'], ['đừng nhắn Site nhắn Docs lau bàn', 'Docs: Lau bàn.'],
-    ['nhắc Site khoá cửa trước khi về', 'Site: Khoá cửa trước khi về.'], ['nhắc Docs lau bàn', 'Docs: Lau bàn.'],
+    ['nhắc Site khoá cửa trước khi về', 'Site: Khoá cửa trước khi về.'], ['nhắc Docs lau bàn', 'Docs: Lau bàn.'], ['em nhắn Docs lau bàn', 'Docs: Lau bàn.'],
     ['Site carry the box inside before noon', 'Site: Carry the box inside before noon.'], ['Docs please carry the box inside', 'Docs: Carry the box inside.'], ['Docs, put the box outside', 'Docs: Put the box outside.'],
     ['Site ơi lau cái bàn giúp anh', 'Site: Lau cái bàn.'], ['Site chờ anh gọi rồi mới lau bàn nhé', 'Site: Chờ anh gọi rồi mới lau bàn.'],
     ['không phải Docs mà Site mới là người lau bàn', 'Site: Lau bàn.'], ['not Docs but Site is the one to sweep the floor', 'Site: Sweep the floor.'],
@@ -127,7 +128,7 @@ describe('a clear order never ends in nothing', () => {
     ["Tell Site to keep those twelve private. No sharing or deleting. I'll check the lists myself.", "Site: keep those twelve private. No sharing or deleting. I'll check the lists myself"],
     ["Tell Docs to stop. I'll decide on the rest later.", "Docs: stop. I'll decide on the rest later"], ['Nhắn Docs dừng lại. Anh tự xem phần còn lại.', 'Docs: dừng lại. Anh tự xem phần còn lại'], ['Nhắn Site giữ riêng tư. Để anh xem đã.', 'Site: giữ riêng tư. Để anh xem đã'],
   ])('with a question before them, what they do themselves is no wish for time: "%s" reaches the agent whole, and the question stays', async (words, sent) => {
-    const { id } = decisions.add({ kind: 'choice', agent: reader.agents()[0]!.id, message: reader.write(reader.agents()[0]!, 'agent', 'Twelve lists have no date. Move them aside?').n, question: 'Move them aside?', options: ['Yes, move them aside', 'No, leave them'], detail: '', facts: [], spoken: 'Twelve lists have no date. Move them aside?', pick: 0, why: '', yes: 0, no: 1 })
+    const { id } = decisions.add({ kind: 'ship', agent: reader.agents()[0]!.id, message: reader.write(reader.agents()[0]!, 'agent', 'Twelve lists have no date. Move them aside?').n, question: 'Move them aside?', options: ['Yes, move them aside', 'No, leave them'], detail: '', facts: [], spoken: 'Twelve lists have no date. Move them aside?', pick: 0, why: '', yes: 0, no: 1 })
     talk.line({ touch: 'next', decision: id })
     await devices.until(() => devices.clips.length > 0)
     talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } })

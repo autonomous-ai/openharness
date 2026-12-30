@@ -1056,7 +1056,7 @@ export function openByCode(talk: Talking): ByCode {
     // the end of what Site had asked about.
     // "Sỏi lau bàn nhé": with its last word, which is no part of the order, it is one.
     const spoken = turn.whole !== undefined && plain(turn.whole).startsWith(plain(heard)) && turn.whole.length - heard.length < 12 ? turn.whole : undefined
-    const ordered = order(heard, talk.reader.agents(), turn.isNext) ?? (spoken && order(spoken, talk.reader.agents(), turn.isNext)), others = othersNamed(heard, asked, talk.reader.agents())
+    const ordered = order(heard, talk.reader.agents(), turn.isNext) ?? (spoken === undefined ? undefined : order(spoken, talk.reader.agents(), turn.isNext)), others = othersNamed(heard, asked, talk.reader.agents())
     const isForOther = asked !== undefined && (ordered?.agents ? !ordered.agents.includes(asked.agent) : others.length > 0 && others.every((one) => one.score >= NAMED && one.agent.id !== asked.agent) && ordersIt(heard, others.map((one) => one.heard)))
     if (asked && !isForOther) {
       const at = laterAt(heard, talk.now(), LATER_MS, turn.stands.later !== undefined)

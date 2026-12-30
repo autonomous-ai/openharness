@@ -6,6 +6,7 @@ import type { ChiefAgent } from '../types.js'
 import { plain } from './heard.js'
 import { mentioned, NAMED } from './names.js'
 import { headOf, isBesideOf, namesAt, order, saidFor } from './plain.js'
+import { DOES_EN } from './words.js'
 
 /** [either]: it may be one order for that agent, or two, and nobody can tell. */
 export type Apart = { first: string; besides: string } | { either: string; message: string }
@@ -23,9 +24,11 @@ const STANDS = /^(?:đang|đã|chưa|bị|vẫn|là|có|không)(?= |$)|(?:^| )(?
 
 /** [text] in two, where another agent is told something in it. */
 export function orderAndNext(text: string, agents: ChiefAgent[]): Apart | undefined {
-  const head = headOf(text), whom = head && namesAt(head.rest, agents)
-  if (!head || !whom?.rest) return undefined
-  const from = text.length - whom.rest.length
+  const head = headOf(text), whom = namesAt(head ? head.rest : text, agents)
+  if (!whom?.rest || (!head && !DOES_EN.has(plain(whom.rest).split(' ')[0]!))) return undefined
+  const from = text.length - whom.rest.length, by = nextByName(text, from, agents)
+  if (by !== undefined) return { first: text.slice(0, by).trimEnd(), besides: text.slice(by) }
+  if (!head) return undefined
   for (const { index, 0: all, groups } of text.matchAll(NEXT)) {
     if (index <= from) continue
     const first = text.slice(0, index).trimEnd(), next = text.slice(index + all.length).trim(), done = plain(first.slice(from)), last = done.split(' ').at(-1)!
@@ -40,6 +43,15 @@ export function orderAndNext(text: string, agents: ChiefAgent[]): Apart | undefi
     if (!isBesideOf(other.rest) && head.isEnglish) continue
     if (PARTS.test(groups.joint.trim()) || (!isNamed && (/^[,;]/u.test(groups.joint) || !WITH.test(done)))) return { first, besides: next }
     return whom.ids.length === 1 && !whom.isMaybe ? { either: whom.ids[0]!, message: whom.rest.replace(/^(?:please )?to /iu, '').replace(/[.!…\s]+$/u, '') } : undefined
+  }
+  return undefined
+}
+
+/** "Plum get the boxes Birch find the string": where another one's name stands with something to do right behind it, and not behind "help" or "let". */
+function nextByName(text: string, from: number, agents: ChiefAgent[]): number | undefined {
+  for (const { index } of text.matchAll(/(?<= )(?=\p{Lu})/gu)) {
+    const last = plain(text.slice(from, index)).split(' ').at(-1)!, its = index > from ? namesAt(text.slice(index), agents) : undefined
+    if (its?.rest && !its.isMaybe && DOES_EN.has(plain(its.rest).split(' ')[0]!) && !DOES_EN.has(last) && !RELAYS.has(last) && !/^(?:for|until|till|help|let|make|have|see|with|and)$/u.test(last)) return index
   }
   return undefined
 }

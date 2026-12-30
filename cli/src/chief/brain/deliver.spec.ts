@@ -35,7 +35,7 @@ describe('what an agent reads is what they said, as a person writes it', () => {
     const d = open(site, 'Where should the beta open: here only, or wider?', ['Here only', 'Wider'])
     expect(await goes(words, d)).toBe(words)
   })
-  const which = (): Decision => decisions.add({ kind: 'choice', agent: site.id, message: reader.write(site, 'agent', 'Which title: Fresh bread, or Warm rolls?').n, question: 'Go with "Fresh bread"?', options: ['Yes, "Fresh bread"', 'No, "Warm rolls"'], facts: [], spoken: 'The title is ready. Go with "Fresh bread"?', pick: 0, why: '', yes: 0, no: 1 })
+  const which = (): Decision => decisions.add({ kind: 'ship', agent: site.id, message: reader.write(site, 'agent', 'Which title: Fresh bread, or Warm rolls?').n, question: 'Go with "Fresh bread"?', options: ['Yes, "Fresh bread"', 'No, "Warm rolls"'], facts: [], spoken: 'The title is ready. Go with "Fresh bread"?', pick: 0, why: '', yes: 0, no: 1 })
   it('one of two that they name goes without the "No," of the question', async () => { expect(await goes('Warm rolls.', which(), 'No, "Warm rolls"')).toBe('"Warm rolls"') })
   it('and with it where they said no', async () => { expect(await goes('No.', which(), 'No, "Warm rolls"')).toBe('No, "Warm rolls"') })
 })

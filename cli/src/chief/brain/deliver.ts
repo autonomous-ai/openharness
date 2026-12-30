@@ -15,7 +15,7 @@ import { isChange } from './change.js'
 import { endingIn, endsUnasked } from './ending.js'
 import type { Going, Lasts } from './effect.js'
 import { isResting, lastingIn, lastingOf, lastingOfIdea } from './lasting.js'
-import { order as orderIn } from './plain.js'
+import { order as orderIn, withoutWhom } from './plain.js'
 import { hasAll, holdsLimit, isNoToIt, isYesAlone, leavesOut, stands, keyOf, type ReadBack, type Second } from './second.js'
 import { leadsWithYes } from './opening.js'
 import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, beforeDoubt, beginsNo, chooses, clauses, content, doubts, endsAsking, asSpoken, forbidden, isAbout, isAllDoubted, isBare, isHalf, isNo, isPlainYes, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, ordersIt, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysThere, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
@@ -282,7 +282,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     if (option !== undefined && (picked === d!.no || isResting(option))) return true
     // "Wait, not blue.", and "Shall I tell Docs: white instead?" says all of it.
     if (isChange(goes.words) && !holdsLimit(turn.last ?? '')) return true
-    if (turn.last !== undefined && leavesOut(turn.last, question, [...ours(), ...handles(reader.agents()).values()])) { turn.onAsked?.(undefined, d); return false }
+    if (turn.last !== undefined && leavesOut(withoutWhom(turn.last), question, [...ours(), ...handles(reader.agents()).values()])) { turn.onAsked?.(undefined, d); return false }
     const asks = questionsIn(question) || question
     if (d && option !== undefined) {
       // Its own question, or one that says no more than that, and does not turn it round. In another language no word of it can be looked for.
@@ -714,7 +714,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         // "Do you want Docs to go on with the video?", and yes: the order is what Chief had put to them.
         // A decision's own question is answered by decide.
         isAgreed = isPlainYes(heard) && (said.turn.table === undefined || said.turn.question !== undefined) && takesYes(before) && tellsWhat(input.message, named) && within(input.message, before)
-        if (!isOffered && !isAgreed && !ordersIt(heard, named) && !(earlier && ordersIt(earlier, named))) return no(`"${heard}" is no order that an agent could carry out. Nothing was sent. Answer it, or ask what they want done.`)
+        if (!isOffered && !isAgreed && !ordersIt(heard, named) && !orderIn(heard, reader.agents())?.agents && !(earlier && ordersIt(earlier, named))) return no(`"${heard}" is no order that an agent could carry out. Nothing was sent. Answer it, or ask what they want done.`)
         const whom = isOffered ? { ok: true as const, to } : whomFor(said.turn, to)
         if (!whom.ok) {
           if (whom.could) said.turn.onWhich?.(whom.could)

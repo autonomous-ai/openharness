@@ -123,6 +123,8 @@ const BESIDE_OF = /^(?:(?:not )?to|thì|cứ|hãy|đừng|khỏi) (?=\p{L})/iu
 export const isBesideOf = (rest: string): boolean => BESIDE_OF.test(rest)
 /** What is to be done, with no word before it that passes it on: "Docs, put it outside", "Docs ơi lau bàn giúp anh", "it is Docs that should wait". */
 const IS_THE_ONE = /^(?:(?:không phải|not) (?<not>.+?),? (?:mà|but) )?(?<who>.+?) (?:mới )?(?:là (?:người|đứa|con|bên)(?: phải| sẽ)?|is the one (?:to|(?:who|that) (?:should|has to|must|needs to))) (?<does>.+)$/iu
+/** "Not Docs, Site is the one to wait", without all that only says whom: "Site wait". */
+export const withoutWhom = (words: string): string => { const one = IS_THE_ONE.exec(words.trim())?.groups; return one ? `${one.who} ${one.does}` : words }
 const OI = /^ơi[, ]+/iu, ASKS_IT = /(?:^(?:hãy|cứ|đừng|nhớ|làm ơn) )|(?: (?:nhé|nha|nghe|đi|giúp|giùm|dùm|hộ)(?: (?:anh|em|chị|tôi|mình|với))*)$/iu
 /** "Docs work fine" says how they are. */
 const HOW_IT_IS = set('work look cost need rest'), STATES = /(?:^| )(?:yet|fine|well|great|now|already)$/u
