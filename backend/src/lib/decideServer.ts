@@ -57,15 +57,12 @@ export const personOf = (userId: string): string => createHash('sha256').update(
 const heardKey = (server: string): string => `chief-decide:heard:${server}`
 /** Whom it has still to forget. */
 const owedKey = (server: string): string => `chief-decide:owed:${server}`
-/** When each was last heard of, and for how many more people it has room: none of those that are gone. */
-async function heardOf(): Promise<Map<string, { at: number; room: number }>> {
+/** Those that were heard of and are not gone. */
+async function heardOf(): Promise<Set<string>> {
   const names = [...env.CHIEF_DECIDE_SERVERS.keys()]
-  if (!names.length) return new Map()
+  if (!names.length) return new Set()
   const said = await pub.mget(names.map(heardKey))
-  return new Map(names.flatMap((name, place) => {
-    const [at = 0, room = 0] = (said[place] ?? '').split(' ').map(Number)
-    return at ? [[name, { at, room }] as const] : []
-  }))
+  return new Set(names.filter((_, place) => said[place]))
 }
 
 /** The server that a person's model is on. Undefined where there is none, or that one is gone. */
@@ -77,10 +74,20 @@ export async function serverOf(userId: string): Promise<string | undefined> {
 export async function settle(userId: string, server: string): Promise<void> {
   await prisma.user.updateMany({ where: { id: userId }, data: { decideServer: server } })
 }
-/** The one with room for the most people, of those that are there now. */
+/** Of the servers [KEYS] that were heard of since [ARGV 1] the one with the most room, by its place, and one place less there. */
+const TAKE_ROOM_SCRIPT = `
+local best, most, heard = 0, 0, ''
+for place, key in ipairs(KEYS) do
+  local at, room = string.match(redis.call('GET', key) or '', '^(%d+) (%d+)$')
+  if at and tonumber(at) > tonumber(ARGV[1]) and tonumber(room) > most then best, most, heard = place, tonumber(room), at end
+end
+if best > 0 then redis.call('SET', KEYS[best], heard .. ' ' .. (most - 1), 'KEEPTTL') end
+return best`
+/** A place on the one with room for the most people, of those that are there now. It is taken in the same step: until that server next says how much room it has,
+ *  whoever came in the same second went to the same one, and waited there for four others' nights while the next server had none (2026-12-30). */
 export async function roomiest(now = Date.now()): Promise<string | undefined> {
-  const there = [...await heardOf()].filter(([, { at, room }]) => room > 0 && now - at < THERE_MS)
-  return there.sort(([, a], [, b]) => b.room - a.room)[0]?.[0]
+  const names = [...env.CHIEF_DECIDE_SERVERS.keys()]
+  return names.length ? names[await pub.eval(TAKE_ROOM_SCRIPT, names.length, ...names.map(heardKey), now - THERE_MS) as number - 1] : undefined
 }
 
 /** What [server] answers to [asked]. */

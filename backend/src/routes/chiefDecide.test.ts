@@ -37,6 +37,17 @@ const fakes = vi.hoisted(() => {
         if (state.down) throw new Error('redis down')
         return keys.map((key) => kept.get(key) ?? null)
       }),
+      // A place on the server with the most room (lib/decideServer.test.ts has the script itself, on a real Redis).
+      eval: vi.fn(async (_script: string, count: number, ...args: Array<string | number>) => {
+        if (state.down) throw new Error('redis down')
+        let best = 0, most = 0
+        args.slice(0, count).forEach((key, place) => {
+          const [at = 0, room = 0] = (kept.get(String(key)) ?? '').split(' ').map(Number)
+          if (at > Number(args[count]) && room > most) { best = place + 1; most = room }
+        })
+        if (best) kept.set(String(args[best - 1]), `${kept.get(String(args[best - 1]))!.split(' ')[0]} ${most - 1}`)
+        return best
+      }),
       sadd: vi.fn(async (key: string, member: string) => { sets.set(key, new Set([...sets.get(key) ?? [], member])) }),
       pexpire: vi.fn(async () => 1),
       spop: vi.fn(async (key: string, most: number) => {
