@@ -24,6 +24,8 @@
 #include "freertos/task.h"
 #include "hello_pace.h"
 #include "app/pro_voice.h"
+#include "audio/audio_capture.h"
+#include "audio/speech_power.h"
 #include "pod/pod_mem.h"
 #include "pod/pod_model.h"
 #include "pro_app_api.h"
@@ -1028,6 +1030,30 @@ static void handle_clarify_result(const cJSON *p)
     pro_app_clarify_result(id, request, cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "ok")), message);
 }
 
+#ifdef PRO_CHIEF
+// What the port gives, where that is less than a loud voice needs: once a session, again as it changes, and as it is enough again. Of a good port nothing is said.
+static unsigned s_supply_told = SPEECH_MOST;
+static bool s_took_told;
+static int64_t s_supply_at_us;
+static void tell_supply(int64_t now)
+{
+    unsigned mv, volume;
+    bool took;
+    if (!audio_supply(&mv, &volume, &took)) return;
+    const unsigned by = volume > s_supply_told ? volume - s_supply_told : s_supply_told - volume;
+    const bool news = by >= 5 || (by && volume == SPEECH_MOST) || (took && !s_took_told);
+    if (!news || (s_supply_at_us && now - s_supply_at_us < 10 * 1000000LL)) return;
+    cJSON *root = msg("supply");
+    msg_number(&root, "mv", mv);
+    msg_number(&root, "volume", volume);
+    if (root && took && !s_took_told) msg_check(&root, cJSON_AddBoolToObject(root, "tookPower", true) != NULL);
+    if (!send_json(root)) return;
+    s_supply_told = volume;
+    s_took_told |= took;
+    s_supply_at_us = now;
+}
+#endif
+
 // ── the player library ──────────────────────────────────────────────────────────────────────────────
 
 #define LIB_ROWS 12   // the most that a page holds
@@ -1162,6 +1188,9 @@ static void session_up(const cJSON *p)
     // cancellation for the old host may be sent to the new one.
     pro_app_needs_on(supports(CABLE_FEATURE_NEEDS), supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT));
     atomic_store(&s_session, true);
+#ifdef PRO_CHIEF
+    if (!was || moved) { s_supply_told = SPEECH_MOST; s_took_told = false; s_supply_at_us = 0; }
+#endif
     if (!was) {
         // Route the log through the link only once a peer is listening. Unplugged, the port stays an ordinary
         // console and `idf.py monitor` behaves as it always has.
@@ -1573,6 +1602,7 @@ void pro_cable_tick(void *ctx)
             if (!send_json(root)) ESP_LOGW(TAG, "chief.played %lu not sent", (unsigned long)id);
             if (over && !pro_cable_chief("over", over)) ESP_LOGW(TAG, "chief: over not sent");
         }
+        tell_supply(now);
     }
 #endif
     // No host is the link's own rule (HOST_GONE_MS): the self re-plug and a misread of the bus take the host away for less,

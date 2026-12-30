@@ -204,6 +204,7 @@ void audio_beep(void) { if (!audio_speaking()) atomic_store(&g_chime, true); }
 void audio_chime(void) { audio_beep(); }
 unsigned audio_speech_level(void) { return 40; }
 bool audio_speech_waits(void) { return rnd() % 8 == 0; }
+bool audio_speech_ready(void) { return rnd() % 8 != 0; }
 void audio_speak_more(uint32_t count, bool whole) { atomic_store(&g_have, count); atomic_store(&g_whole, whole); }
 bool audio_speak(const int16_t *samples, uint32_t count, bool whole)
 {

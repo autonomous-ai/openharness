@@ -7,6 +7,6 @@
 #define STACK_TOUCH 10240        // pro_touch: a tap runs Pod's gesture and (after the lock is released) a cable send
 #define STACK_CABLE_TX 3072       // cable_tx: writes the reader's queued replies (encode, write, a log line at most)
 #define STACK_CABLE_HELLO 4096
-#define STACK_BEEP 4096
+#define STACK_BEEP 6144         // the speaker: also what it keeps in flash of the port (speech_power.h)
 #define STACK_PTT 4096
 #define STACK_VOICE 5120         // voice_capture and voice_send

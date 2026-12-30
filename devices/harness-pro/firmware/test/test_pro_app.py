@@ -146,6 +146,8 @@ void audio_speech_volume(unsigned percent) { (void)percent; }
 bool audio_speaking(void) { return false; }
 bool audio_played(void) { return true; }
 bool audio_speech_waits(void) { return false; }
+static bool SETTLED = true;   // the supply stands still after the start
+bool audio_speech_ready(void) { return SETTLED; }
 unsigned audio_speech_level(void) { return 0; }
 bool audio_beep_active(void) { return false; }
 bool pro_rec_recording(void) { return pro_voice_open() && !pro_voice_waiting(); }
@@ -2571,6 +2573,26 @@ static void a_slow_voice_on_a_still_live(void) {
     CHECK(c->speaking && !strcmp(c->line, "a1"));
 }
 
+// A clip that is there in the first seconds after a start waits until the supply stands still, and is not lost by it.
+static void a_voice_waits_for_the_start(void) {
+    setup();
+    (void)pro_app_chief_ready(true);
+    static uint8_t pcm[4096];
+    bool ok = true;
+    const char *over;
+    SETTLED = false;
+    pro_app_chief_say(1, false, "", true, "");
+    CHECK(pro_app_chief_audio(1, 0, 4096, pcm, sizeof pcm) == 4096);
+    for (int i = 0; i < 30; i++) {
+        now += 100;
+        pro_app_tick();
+        CHECK(!pro_app_chief_played(&ok, &over) && !U.model.chief.speaking);
+    }
+    SETTLED = true;
+    (void)pro_app_chief_played(&ok, &over);
+    CHECK(U.model.chief.speaking);
+}
+
 static void small_cable_stack(void) {
     looked_a_while_at("a1");               // the feeds move a closer look
     size_t base = stack_used(idle_task);   // what the thread itself puts on it (TLS, start frames)
@@ -2584,6 +2606,7 @@ static void small_cable_stack(void) {
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } tests[] = {
         {"a_slow_voice_on_a_still_live", a_slow_voice_on_a_still_live},
+        {"a_voice_waits_for_the_start", a_voice_waits_for_the_start},
         {"live_wants_a_real_swipe", live_wants_a_real_swipe},
         {"a_tile_resolves_by_its_agent", a_tile_resolves_by_its_agent},
         {"notice_shows_three_seconds", notice_shows_three_seconds},

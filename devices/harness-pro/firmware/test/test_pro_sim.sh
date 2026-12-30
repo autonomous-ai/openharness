@@ -2807,6 +2807,20 @@ wait(115500, 121000)
 check(light() == "rests" and not talk() and overs()[-1] == "silence", "for a minute, and no more")
 ends("both at once")
 
+# A weak port (2026-12-30: 4.60 V in place of 4.80). In the first seconds after a start the supply sinks under all that comes on: a voice that is there waits until it stands still.
+boot("a weak port")
+sim.cmd({"at": 900, "settling": True, "supply": [4600, 44, True]})
+check(say(1000, 230, ms=600), "he has something at once")
+sim.cmd({"at": 3000})
+check(light() != "speaks" and not played() and not sent("supply"), "the start is not over: it waits, and is not lost")
+sim.cmd({"at": 3010, "settling": False})
+sim.cmd({"at": 3200})
+check(light() == "speaks", "then he says it")
+check([{k: v for k, v in m.items() if k != "seq"} for m in sent("supply")] == [dict(t="supply", mv=4600, volume=44, tookPower=True)], f"and the computer hears what the port gives, and why the Pro was gone: {sent('supply')}")
+sim.cmd({"at": 4200})
+check(played() == [(230, True)], "it was heard")
+ends("a weak port")
+
 # A talk he begins after a note: its key is seen to be as it was, then the light comes.
 boot("after-a-note", dict(t="agents.begin"), *agents, dict(t="agents.end", total=len(ids), tab="desk-1"), dict(t="chief.keys", ids=["w9"]))
 slide(900, True)

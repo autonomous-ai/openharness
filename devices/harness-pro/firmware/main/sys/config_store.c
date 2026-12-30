@@ -17,6 +17,7 @@ static const char *NS = "pair";
 static _Atomic uint8_t s_bright = 220;   // an explicit saved level still wins
 static _Atomic bool s_muted = true;      // starts quiet
 static char s_lang[CFG_VLANG_MAX] = "en";   // factory default: English (Settings › Voice flips it)
+static uint64_t s_speech;
 static SemaphoreHandle_t s_lock;
 static uint8_t s_bright_stored;          // the level NVS holds
 static bool s_bright_pending;            // s_bright is not yet in NVS
@@ -45,11 +46,13 @@ void config_store_init(void)
     ESP_ERROR_CHECK(err);
     if (!s_lock) s_lock = xSemaphoreCreateMutex();
     uint8_t bright = 220, muted = 1;
+    uint64_t speech = 0;
     char lang[CFG_VLANG_MAX] = "";
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READONLY, &h) == ESP_OK) {
         nvs_get_u8(h, "bright", &bright);   // each leaves its default if its key is absent
         nvs_get_u8(h, "muted", &muted);
+        nvs_get_u64(h, "speech", &speech);
         read_str(h, "vlang", lang, sizeof lang);
         nvs_close(h);
     }
@@ -58,6 +61,7 @@ void config_store_init(void)
     atomic_store(&s_muted, muted != 0);
     strncpy(s_lang, lang[0] ? lang : "en", sizeof s_lang - 1);
     s_lang[sizeof s_lang - 1] = '\0';
+    s_speech = speech;
     s_bright_stored = bright;
     s_bright_pending = s_bright_tried = false;
     unlock();
@@ -101,6 +105,20 @@ bool config_save_voicelang(const char *lang)
     }
     unlock();
     return ok;
+}
+
+uint64_t config_load_speech(void) { return s_speech; }   // the speaker's task alone reads and writes it
+
+void config_save_speech(uint64_t kept)
+{
+    if (kept == s_speech) return;
+    lock();
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) {
+        if (nvs_set_u64(h, "speech", kept) == ESP_OK && nvs_commit(h) == ESP_OK) s_speech = kept;
+        nvs_close(h);
+    }
+    unlock();
 }
 
 uint8_t config_load_brightness(void) { return atomic_load(&s_bright); }

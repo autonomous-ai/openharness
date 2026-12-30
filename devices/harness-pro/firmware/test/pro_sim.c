@@ -371,6 +371,10 @@ bool audio_speak(const int16_t *samples, uint32_t count, bool whole)
 void audio_silence(void) { if (!g_say.cut) g_say.cut = g_now_ms + !g_now_ms; }
 unsigned audio_speech_level(void) { return 0; }
 bool audio_speech_waits(void) { say_run(); return g_say.on && g_say.dry >= SPEECH_GAP_MS; }
+static struct { unsigned mv, volume; bool took; } g_supply;   // what the port gives; mv 0: not known
+static bool g_settling;   // the start is not over: the supply does not stand still yet
+bool audio_speech_ready(void) { return !g_settling; }
+bool audio_supply(unsigned *mv, unsigned *volume, bool *took_power) { *mv = g_supply.mv; *volume = g_supply.volume; *took_power = g_supply.took; return g_supply.mv && !g_settling; }
 static unsigned g_volume = 60;
 void audio_speech_volume(unsigned percent) { g_volume = percent > 60 ? 60 : percent; }   // audio_capture.c's most
 bool audio_beep_active(void) { return audio_speaking() || g_now_ms < g_chime_end; }
@@ -959,6 +963,14 @@ static void timed(const cJSON *c, const cJSON *at_item)
         if (!cJSON_IsBool(speaker)) fail("speaker is a bool");
         g_speaker = cJSON_IsTrue(speaker);
         if (!g_speaker) audio_silence();
+    }
+    const cJSON *settling = item(c, "settling"), *supply = item(c, "supply");
+    if (settling) g_settling = cJSON_IsTrue(settling);
+    if (supply) {   // [mV, the volume it bears, a clip took the power]
+        if (cJSON_GetArraySize(supply) != 3) fail("supply is [mv, volume, took]");
+        g_supply.mv = (unsigned)cJSON_GetArrayItem(supply, 0)->valueint;
+        g_supply.volume = (unsigned)cJSON_GetArrayItem(supply, 1)->valueint;
+        g_supply.took = cJSON_IsTrue(cJSON_GetArrayItem(supply, 2));
     }
     if (host) {
         if (!cJSON_IsBool(host)) fail("host is a bool");

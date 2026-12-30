@@ -602,8 +602,8 @@ uint32_t pro_app_chief_played(bool *ok, const char **over)
     pro_app_unlock();
     if (untold) return untold;
     const int seen = atomic_load(&s_clip_at);
-    // A clip that could begin waits for a chime to end, and for the clip before it to leave the speaker.
-    if (seen != CLIP_ENDED && !(seen == CLIP_READY && !audio_speaking() && !audio_beep_active())) return 0;
+    // A clip that could begin waits for a chime to end, for the clip before it to leave the speaker, and after a start until the supply stands still.
+    if (seen != CLIP_ENDED && !(seen == CLIP_READY && !audio_speaking() && !audio_beep_active() && audio_speech_ready())) return 0;
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
     uint32_t id = 0;
