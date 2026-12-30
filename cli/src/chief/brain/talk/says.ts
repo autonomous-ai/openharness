@@ -325,6 +325,7 @@ export function openSays(talk: Talking): Says {
     }
     if (turn.hush !== undefined) return await hushes(turn, [stands.offer, stands.crowd, stands.second, stands.again].some((one) => one !== undefined))
     const isQuiet = talk.isQuiet(), after = turn.quietAfter, bye = after === undefined ? '' : hushSaid(after, talk.now(), talk.tongue)
+    if (turn.speaksUp && isQuiet) quiet = talk.now()
     if (after !== undefined) {
       turn.isHushTold = ends = true
       busy = quiet = after

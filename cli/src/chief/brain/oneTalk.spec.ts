@@ -803,6 +803,60 @@ describe('with somebody there, nothing but what became of their word and the qui
     ends(await say('My mother in law came over and sits right by the desk.'))
   })
 })
+describe('what they asked for aloud they take back aloud', () => {
+  const HOUR = 3_600_000
+  /** They want quiet for an hour, and something begins to wait meanwhile. The devices set it so once that was said. */
+  const quiet = async (): Promise<Decision> => {
+    talk.line({ touch: 'talk' })
+    expect(await say('Please stay quiet for the next hour.')).toBe('Quiet for an hour.')
+    talk.line({ over: 'end' }); talk.line({ pro: true, quiet: true })
+    const d = waits('Page order')
+    talk.changed(); await pass(5 * 60_000)
+    asked = []
+    return d
+  }
+  /** As the model does by its tool. */
+  const frees = (text: string) => async (): Promise<string> => { expect(talk.turn()!.isPlain, 'it has its tools').toBeFalsy(); talk.turn()!.speaksUp = true; return `<say>[calm] ${text}</say>` }
+  it.each([['You can talk again.', 'Speaking up again.'], ['Okay, my call is over.', 'Good, back with you.'], ['Nói lại được rồi.', 'Nói lại đây.']])('“%s” ends the quiet with its answer, and what waited is brought up', async (words, answer) => {
+    const until = stamp(Date.now() + HOUR), d = await quiet()
+    mind = frees(answer)
+    talk.line({ touch: 'talk' })
+    expect(await say(words)).toBe(answer)
+    expect(asked.at(-1)).toContain(`You are quiet until ${until}, as they asked.`)
+    expect(Date.parse(devices.clips.at(-1)!.quiet!)).toBeLessThanOrEqual(Date.now())
+    const { length } = devices.clips
+    // The devices end it as that was said, at every computer.
+    talk.line({ pro: true, quiet: false }); talk.line({ over: 'silence' })
+    await pass(2 * 60_000)
+    expect(devices.clips[length]?.about).toBe(d.id)
+  })
+  it('is known at a computer where they did not ask for it', async () => {
+    const until = stamp(Date.now() + HOUR)
+    const other = new Book(folder()), here = new Book(dir), base = here.have()
+    other.write('talk', { t: new Date().toISOString(), heard: 'Be quiet for an hour.', said: 'Quiet for an hour.', busy: new Date(Date.now() + HOUR).toISOString(), hush: true })
+    here.take(other.after(base, 1e6).lines, base); talk.shared(); talk.line({ pro: true, quiet: true })
+    mind = frees('Speaking up again.')
+    talk.line({ touch: 'talk' })
+    await say('You can talk again.')
+    expect(asked.at(-1)).toContain(`You are quiet until ${until}, as they asked.`)
+    expect(devices.clips.at(-1)!.quiet).toBeDefined()
+  })
+  it('with no quiet on it is an answer and nothing else, and the model is told of none', async () => {
+    mind = frees('I can hear you.')
+    talk.line({ touch: 'talk' })
+    expect(await say('You can talk again.')).toBe('I can hear you.')
+    expect(asked.at(-1)).not.toContain('You are quiet')
+    expect(devices.clips.at(-1)).not.toHaveProperty('quiet')
+  })
+  it('“Tell Docs it can go on again.” goes to Docs, and it stays quiet', async () => {
+    const docs = reader.add('Docs')
+    await quiet()
+    talk.line({ touch: 'talk' })
+    await say('Tell Docs it can go on again.')
+    expect(devices.sends).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/go on again/i) }])
+    expect(devices.clips.at(-1)).not.toHaveProperty('quiet')
+  })
+})
 // "Nothing aloud till they open it again" (2026-12-30): asked for by voice or by a hold, and the four things that had to stand.
 describe.each([['Please stay quiet for the next hour. I have a client here.', 'en'], ['Giữ im lặng một tiếng nhé, đang có khách.', 'vi'], ['a hold of the light', 'en'], ['at another computer', 'en']] as const)('once it is quiet: %s', (words, tongue) => {
   const begins = async (): Promise<number> => {

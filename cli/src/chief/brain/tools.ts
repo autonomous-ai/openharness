@@ -362,11 +362,16 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     },
     {
       name: 'quiet',
-      description: 'They want you quiet, or say that somebody is with them who should not hear. Call it before anything else, and write nothing after it: they are told how long.',
+      description: 'They want you quiet, or say that somebody is with them who should not hear. Call it before anything else, and write nothing after it: they are told how long. minutes 0: they want you to speak up again, or are free again.',
       properties: { minutes: { type: 'integer', description: 'For how long, if they said. Left out: an hour.' } },
       required: [],
       async run(input) {
-        const turn = spokenTurn(), minutes = typeof input.minutes === 'number' && input.minutes > 0 ? Math.min(input.minutes, 24 * 60) : 60
+        const turn = spokenTurn()
+        if (input.minutes === 0) {
+          turn.speaksUp = true
+          return 'It is over. Say so in three or four words.'
+        }
+        const minutes = typeof input.minutes === 'number' && input.minutes > 0 ? Math.min(input.minutes, 24 * 60) : 60
         turn.hush ??= now() + minutes * 60_000
         return 'It is quiet from here on. Write nothing.'
       },

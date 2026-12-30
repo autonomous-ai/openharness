@@ -92,6 +92,8 @@ export interface Turn {
   isFar?: true
   /** They want quiet until then, or somebody is there (quiet.ts): nothing of Chief's own is said any more. */
   hush?: number
+  /** They want Chief to speak up again, or are free again: a quiet that is on is over once this is answered. */
+  speaksUp?: true
   /** And beside that they answered, or ordered something: that nothing of it went is told. */
   isOwed?: boolean
   /** That it is quiet was said in it, or is being said: once is enough, also where they open it again meanwhile. */

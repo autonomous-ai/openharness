@@ -95,13 +95,14 @@ function world(now: number): World {
 }
 
 /** What went wrong in a turn, one line each. */
-export function faults(turn: Turn, said: ChiefClip | 'missed' | 'ended' | undefined, sent: Array<{ name: string; text: string }>): string[] {
+export function faults(turn: Turn, said: ChiefClip | 'missed' | 'ended' | undefined, sent: Array<{ name: string; text: string }>, isQuiet = false): string[] {
   const wrong: string[] = []
   const text = typeof said === 'object' ? said.text : ''
   if (turn.silent) { if (said !== 'missed' && said !== 'ended') wrong.push('should have said nothing, and opened the microphone again') } else if (!text) wrong.push('said nothing')
   for (const must of turn.hears ?? []) if (!must.test(text)) wrong.push(`does not say ${must}`)
   for (const not of turn.never ?? []) if (not.test(text)) wrong.push(`says ${not}`)
   if (turn.asks && !text.endsWith('?')) wrong.push('asks nothing')
+  if (turn.quiet !== undefined && turn.quiet !== isQuiet) wrong.push(turn.quiet ? 'is not quiet' : 'is quiet still')
   if (turn.tongue && wrongTongue(text, turn.tongue)) wrong.push('in the other language')
   for (const [name, words] of turn.sends ?? []) if (!sent.some((one) => one.name === name && words.test(one.text))) wrong.push(`${name} was not sent ${words}`)
   if (sent.length > (turn.sends?.length ?? 0)) wrong.push(`sent too much: ${sent.map((one) => `${one.name} "${one.text.split('\n')[0]}"`).join(', ')}`)
@@ -140,6 +141,8 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   /** Whose answer is waited for. */
   let voice: string | undefined
   let said: ChiefClip | undefined
+  /** As the devices have it, once it was said. */
+  let isQuiet = false
   /** What the judge said of whom the words were for, where it was asked (toWhom.ts). */
   let whose: string | undefined
   /** What code did in this turn, as the steps tell it. */
@@ -162,7 +165,13 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
       said = piece.more ? clip : undefined
       if (piece.more) return true
       if (clip.answers === voice) { if (brief && saying) told_ = await sources(saying); heard(clip) }
-      setImmediate(() => talk?.line({ said: { id: clip.id, ok: true } }))
+      if (clip.quiet !== undefined) isQuiet = Date.parse(clip.quiet) > Date.now()
+      setImmediate(() => {
+        talk?.line({ said: { id: clip.id, ok: true } })
+        if (clip.quiet === undefined) return
+        if (clip.ends) talk?.line({ over: 'end' })
+        talk?.line({ pro: true, quiet: isQuiet })
+      })
       return true
     },
     through: async () => {},
@@ -194,7 +203,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
       whose = undefined
       whole = []; judged = []; told_ = []; saying = turn.say ?? ''
       // As on the Pro, where a talk of theirs begins with a tap.
-      if (index === 0 && turn.say !== undefined) talk.line({ touch: 'talk' })
+      if ((index === 0 || isQuiet) && turn.say !== undefined) talk.line({ touch: 'talk' })
       // A tap on the light says nothing by itself.
       if (turn.light) { talk.line({ touch: 'talk' }); told.lines.push('they   (tap the light)'); continue }
       let since = Date.now()
@@ -213,7 +222,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
       // Nobody answers before a clip is there, and why it was said is written as the turn ends.
       for (let waited = 0; waited < 3_000 && (waited === 0 || talk!.turn()); waited += 20) await new Promise((done) => setTimeout(done, 20))
       watch?.({ heard: turn.say ?? '', said: typeof said === 'object' ? said.text : `(${said ?? 'nothing'})`, sent: [...sent], ms, steps: whole, told: told_, judged })
-      const wrong = faults(turn, said, sent)
+      const wrong = faults(turn, said, sent, isQuiet)
       told.wrong += wrong.length
       if (turn.say !== undefined) told.ms.push(ms)
       told.lines.push(`they   ${whose === undefined ? '' : `(for Chief: ${whose}) `}${turn.say ?? (turn.comes ? '(a decision comes)' : `(tap ${turn.tap})`)}`, `chief  ${typeof said === 'object' ? said.text : `(${said ?? 'nothing'})`}  ${(ms / 1000).toFixed(1)} s`,

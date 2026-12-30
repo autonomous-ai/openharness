@@ -20,6 +20,12 @@ it('has every conversation run with the product\'s own Talk, and says what went 
   expect((await converse({ ...named('a rule'), turns: [{ say: 'hi' }] }, model, { session: scripted('Got it.'), pause: 0 })).lines).toContain('WRONG  no rule was kept')
 })
 
+it('knows whether Chief is to be quiet after it, and whether the model took that back', async () => {
+  const free = named('talk again')
+  expect((await converse(free, model, { session: scripted('Speaking up again.'), pause: 0 })).lines).toContain('WRONG  is quiet still')
+  expect((await converse(named('is Docs quiet'), model, { session: scripted('Docs waits for you: the old video, or pictures only.'), pause: 0 })).lines.join('\n')).not.toContain('WRONG')
+})
+
 it('has a decision come, and Chief begin with it', async () => {
   // Twenty seconds are gathered before it begins: one conversation is enough here, and the others go with the real model.
   const none = (): Session => ({ ask: async () => { throw new SessionFailed('model') }, close: async () => {} })
