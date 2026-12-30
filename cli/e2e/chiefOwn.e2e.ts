@@ -188,12 +188,9 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
   it.each(['dead', 'slow', 401, 409, 503, 'no letter', 'no sense', 'cut off', 'a file that is not right'] as const)('leaves recalling\'s pick, and holds nobody up, when it is %s', async (is) => {
     failure()
     const went = sent().length
-    if (is === 'dead') file({ url: 'http://127.0.0.1:9' })
-    else if (is === 'a file that is not right') file({ url: 'http://example.com' })
-    else {
-      file({ url: own.url })
-      own.is = is
-    }
+    const names = (): void => file({ url: is === 'dead' ? 'http://127.0.0.1:9' : is === 'a file that is not right' ? 'http://example.com' : own.url })
+    names()
+    if (is !== 'dead' && is !== 'a file that is not right') own.is = is
     // What holds them up does it each time. What came of a computer that was busy just then does not.
     const late: string[] = []
     for (let tries = 0; tries < 3; tries++) {
@@ -214,6 +211,15 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
       await settled(topic)
       if (ms - usual.waits < 1_000 && told.ms - usual.answers < 1_000) { late.length = 0; break }
       late.push(`waits after ${ms} ms, answered after ${told.ms}`)
+      // How long it takes with none just now: the computer may be busier than it was as that was measured.
+      file()
+      const none = await asks(), without = await say('What waits?')
+      world.pro.hangUp()
+      await picked(none.topic, RECALLING)
+      usual.waits = Math.max(usual.waits, none.ms)
+      usual.answers = Math.max(usual.answers, without.ms)
+      await settled(none.topic)
+      names()
     }
     expect(late, `with none it waits after ${usual.waits} and is answered after ${usual.answers}`).toEqual([])
     expect(sent(), 'sent by a pick').toHaveLength(went)
