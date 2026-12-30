@@ -72,8 +72,14 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     expect(world.allGiven(site)).toHaveLength(given)
 
     story.hears.push({ when: /but not on friday/i, answer: (look) => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }] })
+    // It cannot be taken back, so it is read back whole, with what they had added, and goes at their yes to that.
     since = world.pro.heard.length
     world.tell('Yes, but not on Friday.')
+    expect((await world.pro.says(since)).text).toMatch(/^Should I ask site to open .*not on Friday\?$/)
+    expect(world.allGiven(site), 'sent before they had heard it').toHaveLength(given)
+    await until('it to listen', () => world.pro.isListening || null, 10_000, 20)
+    since = world.pro.heard.length
+    world.tell('Yes.')
     const words = await world.given(site, 'not on Friday')
     expect(words).toMatch(/^Yes\b/)
     expect((await world.pro.says(since)).text).toMatch(SAYS_SENT)
@@ -120,7 +126,12 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     const since = world.pro.heard.length
     world.pro.tap()
     expect((await world.pro.says(since)).text).toContain('Renew it, or let it go?')
-    world.tell('Renew it')
+    // It costs, so it is read back whole and goes at their yes to that.
+    const given = world.allGiven(site).length
+    expect((await answered('Renew it')).text).toMatch(/^Should I ask site to renew the old domain\?$/)
+    expect(world.allGiven(site), 'sent before they had heard it').toHaveLength(given)
+    await until('it to listen', () => world.pro.isListening || null, 10_000, 20)
+    world.tell('Yes.')
     expect(await world.given(site, 'Renew it')).toMatch(/^Renew it/)
     await world.pro.light(0)
   })

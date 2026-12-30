@@ -456,7 +456,10 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     await until('it to have that', () => live.given(kiln).length || null, 45_000, 20)
     await sleep(3_000)
     expect(live.given(kiln)).toEqual(['Use the grey clay.'])
-    expect(await live.answers(kiln)).toMatch(/grey clay/)
+    // That they wait is known to be over a few seconds after they are there.
+    let text = await live.answers(kiln)
+    if (/waits until/.test(text)) text = await live.answers(kiln)
+    expect(text).toMatch(/grey clay/)
     expect(pro.heard.slice(since).every(({ to }) => to === kiln)).toBe(true)
   }, 120_000)
 
@@ -778,6 +781,8 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, over a restart, on two computers, and with 
       await world.plug()
       await live.lines()
       pro.setQuiet(true)
+      // Holding the light ends a talk, on every Pro of theirs: nobody presses a key in that very moment.
+      await sleep(1_000)
       pro.swipe('live')
       const since = pro.heard.length
       await live.says(heard, 'Is the roof on?')
