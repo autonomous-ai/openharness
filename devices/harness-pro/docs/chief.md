@@ -991,9 +991,10 @@ and fixed words only, which they may pass on. Three of them need the person:
 
 - **Every send to an agent**, beside what was heard and what Chief had said before it (`sends.ts`), read from `talk.jsonl`,
   where all of it is already: nothing is kept twice. Code marks one to look at where it may be wrong: a word of theirs may have
-  been misheard, it answers a question that was not before them, it has words they did not say or hear, others spoke in the
-  room, they took it back right after, or nobody knows whether it came. `harness chief counts sends` shows those, `all` the
-  week's, with their words and the agent's, on this computer alone; `right <id>` or `wrong <id>` keeps their word on it as a
+  been misheard, it answers a question that was not before them, it has words they did not say or hear, it has words of what
+  Chief had said (an agent's, perhaps, that Chief only quoted) and they said other or more than a yes, others spoke in the room, they took it back right after, or nobody knows whether it came. `harness chief counts sends` shows those, `all` the
+  week's, with their words and the agent's, on this computer alone, escaped so that nothing in them moves the cursor or turns the
+  order of letters; `right <id>` or `wrong <id>` keeps their word on it as a
   line of `marks.jsonl`. "Words sent to the wrong agent, or that they didn't say" is a number only once every send to look at
   is judged.
 - **They didn't have to check**: an agent they opened in a Harness window for two seconds or more, typed nothing in and answered
