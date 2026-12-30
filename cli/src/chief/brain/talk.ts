@@ -29,6 +29,7 @@ import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn } from './names.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
 import { isBusy, isNear, newsAndSaid, openingSaid, openOpening, restMs, wantsIt } from './opening.js'
+import { openPause } from './pause.js'
 import { wantsTopic } from './picking.js'
 import { holdLooks } from './reason.js'
 import { openReports, reportSaid, type Report } from './report.js'
@@ -38,7 +39,7 @@ import { aloud, asksWhole, MOST_LETTERS, questionsIn, SAID } from './speech.js'
 import { untraced } from './steps.js'
 import { openVoice } from './voice.js'
 import { wantsTime } from './time.js'
-import { nearer, openRoom } from './toWhom.js'
+import { nearer, openRoom, type Overheard } from './toWhom.js'
 import { loudness } from './volume.js'
 import { speaksOfIt } from './could.js'
 import { mostly, readingSaid, type Reading } from './reads.js'
@@ -119,9 +120,9 @@ const ORDER_MS = 2 * 60_000
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, reads, bears, ideas, isElsewhere = false, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} } }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, through = async () => undefined, reads, bears, ideas, isElsewhere = false, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} } }: TalkOptions): Talk {
   const talk = {
-    book, reader, decisions, notes, delivery, devices, session, report, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, whom, reads, bears, ideas, isElsewhere, tryNow, ended, onLive, heardThere, modes,
+    book, reader, decisions, notes, delivery, devices, session, report, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, whom, through, reads, bears, ideas, isElsewhere, tryNow, ended, onLive, heardThere, modes,
     endedAt: 0,
     past: [],
     tongue: 'en',
@@ -370,10 +371,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const isSame = (a: string, b: string): boolean => { const [few, many] = [content(a), content(b)].sort((x, y) => x.length - y.length) as [string[], string[]]; return few.length > 0 && few.length * 2 >= many.length && few.every((word) => many.includes(word)) }
   /** What they said in this talk. */
   const saidHere = (): Exchange[] => talk.past.filter((one) => Date.parse(one.t) >= (talk.talking?.at ?? 0))
-  talk.oddsOf = (turn) => {
-    const { before } = talk
-    return turn.odds ??= talk.whom({ heard: turn.whole ?? turn.heard, past: saidHere(), ...(before && { before: { text: before.full ?? before.text, ago: talk.now() - before.at } }) }, turn.signal)
-  }
+  /** What was said in it until now, and by Chief last. */
+  const saidBefore = (): Pick<Overheard, 'past' | 'before'> => { const { before } = talk; return { past: saidHere(), ...(before && { before: { text: before.full ?? before.text, ago: talk.now() - before.at } }) } }
+  talk.oddsOf = (turn) => turn.odds ??= talk.whom({ heard: turn.whole ?? turn.heard, ...saidBefore() }, turn.signal)
+  const pause = openPause(talk.through, talk.devices)
   talk.isCrowded = () => room.lean() <= 0
   const isForUs = async (turn: Answering): Promise<boolean> => {
     if ((callsChief(turn.heard, turn.whole) || /(?:^| )chief(?= |$)/.test(plain(turn.heard))) && turn.isSure && turn.forRoom === undefined && !turn.isCall) turn.isMine = true
@@ -683,6 +684,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   return {
     line(line) {
       if (talk.closed) return
+      if ('speaking' in line || 'heard' in line || 'over' in line) pause.over()
       if ('said' in line || 'speaks' in line) {
         if ('said' in line) {
           const last = talk.past.at(-1)
@@ -723,7 +725,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       } else if ('nothing' in line) {
         go(lead())
       } else if ('perhaps' in line) {
-        const said = withoutMachines(redact(line.perhaps.text.trim())), heard = bareWords(said, afterWhat())
+        const its = redact(line.perhaps.text.trim()), said = withoutMachines(its), heard = bareWords(said, afterWhat())
+        if (!talk.isOut()) pause.at(line.perhaps.id, { said: its, talk: saidBefore() })
         talk.drop()
         if (heard && withoutChiefs(said, room.hasChief()) === undefined) talk.guessAt(line.perhaps.id, heard, said === heard ? undefined : said)
       } else if ('heard' in line) {
@@ -831,6 +834,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     fresh: tellAnew,
     async close() {
       talk.closed = true
+      pause.over()
       cut()
       letGo()
       talk.unfollow()

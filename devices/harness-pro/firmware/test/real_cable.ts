@@ -80,15 +80,15 @@ class Firmware {
   stop(): void { this.proc.stdin.end() }
 }
 
-/** What the recording [pcm] holds: each word's number, and in how many blocks it is. */
-function numbersIn(pcm: Buffer): Array<{ word: number; blocks: number; last: number }> {
-  const heard: Array<{ word: number; blocks: number; last: number }> = []
+/** What the recording [pcm] holds: each word's number, and in how many blocks it is. [heard]: what was in the [before] blocks before it. */
+function numbersIn(pcm: Buffer, before = 0, heard: Array<{ word: number; blocks: number; last: number }> = []): Array<{ word: number; blocks: number; last: number }> {
   for (let at = 0; at + BLOCK <= pcm.length; at += BLOCK) {
     let word = 0
     for (let i = 0; i < 16; i++) word |= (pcm.readInt16LE(at + i * 2) & 1) << i
     if (!word) continue
     const same = heard.find((one) => one.word === word)
-    if (same) { same.blocks++; same.last = at / BLOCK } else heard.push({ word, blocks: 1, last: at / BLOCK })
+    const last = before + at / BLOCK
+    if (same) { same.blocks++; same.last = last } else heard.push({ word, blocks: 1, last })
   }
   return heard
 }
@@ -118,6 +118,8 @@ export class World {
   /** Harness runs, and Chief's process in it. */
   isUp = false
   isThere = true
+  /** Frames of the computer's that are damaged on their way, by what they say. */
+  damages: (frame: string) => boolean = () => false
   /** Damaged bytes: since when one is not made up for. */
   private hurtAt = -Infinity
   mayHurt = false
@@ -145,6 +147,9 @@ export class World {
   private readonly office: Int16Array | undefined
   /** How long the recognizer takes for the last of their words. It says nothing before that where it is set. */
   slowMs: number | undefined
+  /** How likely Chief's model takes it to be that they were through, by what they had said at their pause, and how long it reads. As a rule they were. */
+  reads: (text: string) => number | undefined = () => 1
+  readMs = 300
   private busy = 0   // recognizers, and a Chief, that are at it
 
   constructor(seed: number, private readonly kind: { isLossy?: boolean; isLoud?: boolean } = {}) {
@@ -176,6 +181,10 @@ export class World {
         this.lines.push(line)
         this.note(`    Chief hears ${JSON.stringify(line).slice(0, 170)}`)
         if ('said' in line) this.taken.delete(line.said.id)
+        if ('perhaps' in line) {
+          const { id, text } = line.perhaps, { desk } = this
+          this.later(this.readMs, () => { const chance = this.reads(text); if (chance !== undefined) desk.through(id, chance) })
+        }
         this.hears(line)
         return true
       } },
@@ -251,26 +260,41 @@ export class World {
     const words = heard.filter(({ blocks, word }) => blocks >= 12 && word < this.words.length).map(({ word }) => this.words[word])
     return words.length ? `${words.join(' ')}.` : ''
   }
-  /** The recognizer: words as they are said, about once a second, and all of them once the recording is over. */
+  /** The recognizer: words as they are said, about once a second, those before a third of a second of silence for good, and all of them once the recording is over. */
   private recognizes(socket: ServerSocket): void {
-    let pcm: Buffer = Buffer.alloc(0), told = 0, isOver = false
+    let rest: Buffer = Buffer.alloc(0), end = 0, told = 0, isOver = false, closing = -1
+    const heard: ReturnType<typeof numbersIn> = []
     const send = (frame: Record<string, unknown>): void => { if (socket.readyState === 1) socket.send(JSON.stringify(frame)) }
+    const tells = (final: boolean, at = end, until = heard.length): void => {
+      if (isOver || this.slowMs || socket.readyState !== 1) return
+      const text = this.sentence(heard.slice(told, until)).replace(/\.$/, '')
+      // As the backend: of a stretch with no word in it nothing is told.
+      if (text) send({ type: 'partial', text, final, start: 0, end: at / 100 })
+      if (final) told = until
+    }
     const tick = (): void => {
       if (isOver || this.slowMs || socket.readyState !== 1) return
-      const heard = numbersIn(pcm), isPause = heard.length > told && pcm.length / BLOCK - heard.at(-1)!.last > 60
-      const text = this.sentence(heard.slice(told)).replace(/\.$/, '')
-      // As the backend: of a stretch with no word in it nothing is told.
-      if (text) send({ type: 'partial', text, final: isPause, start: 0, end: pcm.length / BLOCK / 100 })
-      if (isPause) told = heard.length
+      tells(false)
       this.later(this.int(700, 1_200), tick)
     }
     this.later(this.int(60, 300), () => send({ type: 'ready' }))
     this.later(900, tick)
     socket.on('message', (data: Buffer, isBinary: boolean) => {
-      if (isBinary) { pcm = Buffer.concat([pcm, data]); return }
+      if (isBinary) {
+        rest = Buffer.concat([rest, data])
+        numbersIn(rest, end, heard)
+        const blocks = Math.floor(rest.length / BLOCK), words = heard.length
+        end += blocks
+        rest = rest.subarray(blocks * BLOCK)
+        if (words <= told || words === closing || end - heard[words - 1]!.last <= 30) return
+        const at = end
+        closing = words
+        this.later(this.int(150, 300), () => tells(true, at, words))
+        return
+      }
       if ((JSON.parse(data.toString()) as { type: string }).type !== 'finalize') return
       isOver = true
-      this.works(this.slowMs ?? this.int(120, 600), () => send({ type: 'done', text: this.sentence(numbersIn(pcm)) }))
+      this.works(this.slowMs ?? this.int(120, 600), () => send({ type: 'done', text: this.sentence(heard) }))
     })
   }
 
@@ -286,8 +310,12 @@ export class World {
       path: '/dev/real-cable',
       get isOpen() { return isOpen && world.isPlugged },
       write: (bytes) => new Promise((done) => {
-        decoder.feed(bytes, (frame) => this.tells('  computer', frame.type, frame.payload))
-        this.out.push({ bytes: this.hurts(Buffer.from(bytes), 'the Pro'), done })
+        const sent = this.hurts(Buffer.from(bytes), 'the Pro')
+        decoder.feed(bytes, (frame) => {
+          this.tells('  computer', frame.type, frame.payload)
+          if (frame.type === CableType.Json && this.damages(Buffer.from(frame.payload).toString('utf8'))) { this.note('! damaged on its way'); sent[sent.length - 1]! ^= 0x5a }
+        })
+        this.out.push({ bytes: sent, done })
       }),
       close: async (why = 'closed') => {
         if (!isOpen) return
@@ -363,6 +391,12 @@ export class World {
     const text = this.words.slice(first).join(' ')
     this.note(`> they say ${text}, at ${this.level}`)
     return { ms: at - this.t, text }
+  }
+  /** A voice with no word in it, theirs as they think or somebody else's beside them, once that is quiet again. */
+  hum(ms: number, level = this.level): number {
+    this.note(`> somebody hums for ${ms} ms, at ${level}`)
+    this.voice.push({ from: this.t, to: this.t + ms, word: 0, level })
+    return ms
   }
   get isSpeaking(): boolean { return this.voice.some(({ to }) => to > this.t) }
   private sound(): Buffer {

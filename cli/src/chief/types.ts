@@ -254,6 +254,8 @@ export interface Devices {
   news(ids: readonly string[]): Promise<void>
   /** False: no Pro, asleep, quiet or already speaking; and of what adds to a clip, that the clip is over. */
   say(clip: ChiefClip): Promise<boolean>
+  /** How likely it is, from 0 to 1, that they were through with what `perhaps` [id] told: so long the microphone waits for the rest. Untold it counts as 0.5. */
+  through(id: string, chance: number): Promise<void>
   /** Nothing is said to what was heard, and Chief listens on. [renews]: it was for Chief, so for 20 s anew; else for what is left
    *  of them. */
   end(renews?: true, answers?: string): Promise<void>

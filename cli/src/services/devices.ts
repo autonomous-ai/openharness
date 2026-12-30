@@ -5502,6 +5502,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         part.call('chief', () => { taken = chief.begin(clip) })
         return taken
       },
+      through: (id, chance) => part.call('chief', () => chief.through(id, chance)),
       end: (renews, answers) => part.call('chief', () => chief.end(renews, answers)),
       keys: (ids) => part.call('chief', () => chief.keys(ids)),
       news: (ids) => part.call('chief', () => chief.news(ids)),
