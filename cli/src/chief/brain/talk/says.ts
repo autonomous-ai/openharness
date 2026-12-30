@@ -10,7 +10,7 @@ import { shorter } from '../bring.js'
 import { isIdea, isOpen, unspeakable } from '../check.js'
 import { ideaBack, ideaLead } from '../initiative.js'
 import type { Again, Sent } from '../deliver.js'
-import { isAllDoubted, isShaky, plain, saysNot, shares, tongueOf } from '../heard.js'
+import { isAllDoubted, isQuestion, isShaky, plain, saysNot, shares, tongueOf } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { hushSaid, isPrivate, notAloud } from '../quiet.js'
 import { leftSaid, thoseSaid } from '../picking.js'
@@ -281,8 +281,8 @@ export function openSays(talk: Talking): Says {
     if (rest.length < all.length - 40) turn.code.push('cut to the sentences that fit in one clip')
     let text = [saidIn(turn), rest].filter(Boolean).join(' ')
     if (isQuiet) {
-      // Nor is anything offered behind it.
-      const only = isQuestion(turn.heard) && stands.asks === undefined && stands.second === undefined && !turn.asked ? withoutQuestions(text) : text
+      // Nor does the model offer anything behind it.
+      const only = heardBySession && isQuestion(turn.heard) && stands.asks === undefined && stands.second === undefined && !turn.asked ? withoutQuestions(text) : text
       if (only !== text) { text = only; stands = {} }
       if (isPrivate(text)) {
         turn.code.push(`it is quiet, and this is not for aloud: ${text}`)
