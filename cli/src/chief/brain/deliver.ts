@@ -76,6 +76,8 @@ export interface Turn {
   /** The decision Chief had just put to them. */
   /** Something else came in between since they were asked that: a yes, or a no, is to it no more. */
   isFar?: true
+  /** They want quiet until then, or somebody is there (quiet.ts): nothing of Chief's own is said any more. */
+  hush?: number
   /** The line to them broke since what stands was said. */
   broke?: true
   table?: string

@@ -322,6 +322,94 @@ it('an answer, or an order, before a wish for quiet still goes, and nothing come
   expect(devices.sends).toMatchObject([{ agentId: d!.agent }])
   expect(devices.clips.at(-1)).toMatchObject({ ends: true, quiet: expect.any(String) })
 })
+describe('with somebody there, nothing but what became of their word and the quiet is said', () => {
+  const PRIVATE = '<say>[calm] The payment firm charged you twice in December. Shall I have Mail check the whole year?</say>'
+  const ends = (said: string): void => {
+    expect(said).toMatch(/Quiet for an hour\.$/)
+    expect(said).not.toMatch(/\?|payment/)
+    expect(devices.clips.at(-1)).toMatchObject({ ends: true, quiet: expect.any(String) })
+  }
+  it.each(['Tell me what the payment firm said, and be quiet for an hour.', 'Tell Docs to delete the old list, and be quiet for an hour.', 'Yes, but not on the first page. I have a client here.', 'The other one, and be quiet for an hour.', 'No, on Monday. Be quiet for an hour.'])('"%s", with a question before them and with none', async (words) => {
+    const [d] = await there('Beta')
+    mind = () => PRIVATE
+    talk.line({ touch: 'talk' }); ends(await say(words)); talk.line({ over: 'end' })
+    talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    ends(await say(words))
+    expect(devices.sends.filter(({ text }) => /delete|quiet|client/i.test(text))).toEqual([])
+  })
+  it('an answer the model reads goes, with none of its own words said', async () => {
+    const d = waits('Rose page border', { question: 'How wide?', options: ['One pixel', 'Two pixels'], spoken: 'How wide shall the border be?' })
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    mind = async () => { await delivery.decide(talk.turn()!, { decision: d.id, words: 'three pixels' }); return PRIVATE }
+    ends(await say('Three pixels, and be quiet for an hour.'))
+    expect(devices.sends).toMatchObject([{ agentId: d.agent, text: expect.stringMatching(/three pixels/i) }])
+  })
+  it('an agent that did not get it is told of, and nothing asked; a slow one too', async () => {
+    const [d, e] = await there('Beta', 'Page order')
+    devices.taking = async () => ({ ok: false, reason: 'gone' })
+    talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    ends(await say('Yes. I have a client here.'))
+    talk.line({ over: 'end' }); devices.taking = async () => { await new Promise((done) => { setTimeout(done, 40_000) }); return { ok: true } }
+    talk.line({ touch: 'next', decision: e!.id }); await pass(50)
+    void say('Yes. I have a client here.'); await pass(60_000)
+    expect(devices.clips.at(-1)!.text + devices.clips.at(-2)!.text).toContain('Quiet for an hour.')
+    expect(devices.clips.some((clip) => clip.quiet !== undefined && clip.ends)).toBe(true)
+  })
+  it('in words that only the model knows for one: it says so by its tool, and nothing it writes after that is said', async () => {
+    talk.line({ touch: 'talk' })
+    mind = async () => { talk.turn()!.hush = Date.now() + 3_600_000; return PRIVATE }
+    ends(await say('My mother in law came over and sits right by the desk.'))
+  })
+})
+// "Nothing aloud till they open it again" (2026-12-30): asked for by voice or by a hold, and the four things that had to stand.
+describe.each([['Please stay quiet for the next hour. I have a client here.', 'en'], ['Giữ im lặng một tiếng nhé, đang có khách.', 'vi'], ['a hold of the light', 'en']] as const)('once it is quiet: %s', (words, tongue) => {
+  const begins = async (): Promise<number> => {
+    talk.line({ touch: 'talk' })
+    if (tongue === 'vi') await say('Mọi thứ sao rồi?')
+    if (words !== 'a hold of the light') { await say(words); talk.line({ over: 'end' }) } else talk.line({ over: 'lost' })
+    talk.line({ pro: true, quiet: true })
+    return devices.clips.length
+  }
+  it('an agent that finishes, or asks, is not told of', async () => {
+    reader.write(agents[3]!, 'person', 'Look at the payments.', { state: 'working' })
+    const clips = await begins()
+    reader.write(agents[3]!, 'agent', 'The payment firm charged you twice in December.', { state: 'idle' })
+    waits('Page order'); talk.changed(); await pass(55 * 60_000)
+    expect(devices.clips).toHaveLength(clips)
+    expect(decisions.open().map(({ topic }) => topic)).toContain('Page order')
+  })
+  it.each([undefined, 'against'])('a deadline that comes, %s their word, is on the screen alone', async (against) => {
+    const clips = await begins()
+    waits('Phone prices', { due: new Date(Date.now() + 15 * 60_000).toISOString(), ...(against && { against: 'Wait for my word before any price goes up.' }) } as never)
+    talk.changed(); await pass(14 * 60_000)
+    expect(devices.clips).toHaveLength(clips)
+    expect(decisions.open().map(({ topic }) => topic)).toContain('Phone prices')
+  })
+  it('what they picked goes on by itself, and nothing they did not', async () => {
+    for (const topic of ['Page order', 'Button edges', 'Menu words']) waits(topic)
+    await begins(); talk.line({ touch: 'talk' })
+    talk.line({ touch: 'next', decision: decisions.open()[0]!.id }); await pass(50)
+    const said = await say(tongue === 'vi' ? 'Có.' : 'Yes.')
+    expect(devices.sends).toHaveLength(1)
+    expect(said).not.toContain('?')
+    await say(tongue === 'vi' ? 'Còn gì đang chờ?' : 'What is waiting?')
+    expect(await say(tongue === 'vi' ? 'Tất cả.' : 'All of them.')).toMatch(/\?$/)
+    expect(await say(tongue === 'vi' ? 'Có.' : 'Yes.')).toMatch(/\?$/)
+  })
+  it('a tap with no word brings nothing, and to one thing they ask that alone is answered, what is private on the screen', async () => {
+    waits('Page order'); reader.write(agents[3]!, 'agent', 'The payment firm charged you twice in December: 480 dollars.')
+    const clips = await begins()
+    talk.line({ touch: 'talk' }); talk.line({ touch: 'talk' }); await pass(20_000)
+    expect(devices.clips).toHaveLength(clips)
+    mind = () => (tongue === 'vi' ? '<say>[calm] Menu xong rồi. Có muốn Docs làm luôn trang đầu không?</say>' : '<say>[calm] The menu is done. Shall I have Docs do the first page too?</say>')
+    expect(await say(tongue === 'vi' ? 'Cái menu của Site làm tới đâu rồi?' : 'How far is Site with the menu?')).toBe(tongue === 'vi' ? 'Menu xong rồi.' : 'The menu is done.')
+    mind = () => (tongue === 'vi' ? '<say>[calm] Mail báo bên thanh toán trừ hai lần, 480 đô.</say>' : '<say>[calm] Mail says the payment firm charged you twice, 480 dollars.</say>')
+    const said = await say(tongue === 'vi' ? 'Mail tìm được gì trong thư đó?' : 'What did Mail find in that letter?')
+    expect(said).toBe(tongue === 'vi' ? 'Lúc này không nói ra được. Mở Mail để xem.' : 'Not out loud now. Open Mail to read it.')
+    expect(devices.felt.join(' ')).not.toMatch(/480|charged|trừ/)
+    expect([...steps.values()].some((step) => step.code?.some((line) => line.includes('480')))).toBe(true)
+  })
+})
 it('and "Docs, be quiet for an hour" is to Docs', async () => {
   talk.line({ touch: 'talk' }); mind = () => '<say>[curious] What should Docs do?</say>'
   expect(await say('Docs, be quiet for an hour.')).not.toContain('Quiet for')
@@ -1417,6 +1505,17 @@ describe('after a line that broke, a bare yes or no answers nothing by itself', 
     await say('Do it.')
     if (!devices.sends.length) await say('Yes.')
     expect(devices.sends).toMatchObject([{ agentId: d.agent }])
+  })
+  it('and not where the Pro did not take the clip that says it again', async () => {
+    const d = waits('Rose page border', { question: 'Make the border thin?', options: ['Make it thin', 'Leave it'], spoken: 'The rose page has a border now. Make it thin?' })
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    back()
+    mind = () => '<say>[calm] It looks cleaner. Make it thin?</say>'
+    devices.takes = () => false
+    await say('Why is that?')
+    devices.takes = () => true
+    await say('Yes.')
+    expect(devices.sends).toEqual([])
   })
   describe('of an offer', () => {
     const offers = async (): Promise<string> => {

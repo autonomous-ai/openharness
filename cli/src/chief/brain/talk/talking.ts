@@ -150,8 +150,6 @@ export interface Answering extends Turn {
   whole?: string
   /** They have had enough after this: what they answer goes, and nothing comes after it. */
   isLast?: true
-  /** And want quiet until then (quiet.ts). */
-  hush?: number
   /** It failed once, and was asked again. */
   isAgain?: boolean
   /** A question that came with an order, and stands to be answered. */
@@ -169,7 +167,7 @@ export interface Answering extends Turn {
 /** What Chief said last. [was]: what it had said before that, while nobody knows yet whether the Pro takes this. */
 export interface Before extends Stands { text: string; at: number; step: string; was?: Before; /** The line to them broke since. */ broke?: true }
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
-export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; keeps?: Before }
+export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; quiet?: string; keeps?: Before }
 /** It put something of its own to them: a yes is to that, and not to the question before it. */
 export const putsOwn = ({ offer, crowd, which, again, leaves }: Stands = {}): boolean => [offer, crowd, which, again, leaves].some((one) => one !== undefined)
 /** What of a line stands for their next words. */

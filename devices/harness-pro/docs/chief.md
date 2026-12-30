@@ -262,7 +262,12 @@ terminal to see.
 - A hold of the light sets Chief quiet, and a hold of any of their Pros ends that, on every Pro of theirs and at every computer
   (`quiet.jsonl`, [One Chief, every computer](#one-chief-every-computer)). Nothing is said of it. What any Pro says is cut at
   once, in the middle of a word (`chief.over`), and a talk that is on ends. Quiet wins over every timer: deadlines, reminders,
-  greetings and ideas wait. Whoever taps is answered as ever. "Be quiet" is the same for ten minutes ("Noted.", then quiet), and
+  greetings and ideas wait. Who taps and says nothing hears nothing; who picks one or asks something is answered that
+  alone, with nothing of Chief's own behind it, and what is private is not said: "Not out loud now. Open Mail to read it." (`quiet.ts`,
+  by its words, money above all: it takes too much for private rather than too little). "Be quiet" is the same for ten minutes
+  ("Noted.", then quiet), and in any other words, or as they say that somebody is there with them, for their time, or an hour:
+  "Quiet for an hour." An answer or an order in the same breath still goes, and they hear only what became of it and that. What
+  code does not know for such a wish the model tells by its tool (`quiet`), and from then on nothing it writes is said. Quiet
   never shortens a quiet that stands: one held, or one said for longer. A computer that started or woke begins nothing until it
   has heard the others, ten seconds at most, or they touch a Pro there. As quiet ends, once, what still needs them, in one
   sentence: "Two things still need your attention." and leave to run a command by its own sentence, then the first question
@@ -821,7 +826,7 @@ What reasoning is worth, on 99 real moments labelled by hand (2026-12-29):
 | `read_agent`, `search` | yes | yes | yes |
 | `look_back` ([what left the page](#what-left-the-page)) | | yes | yes |
 | `write_page`, `open_decision`, `close_decision`, `set_outcome` | yes | | |
-| `decide` (records the call and sends it), `tell`, `later`, `remember` | | yes | |
+| `decide` (records the call and sends it), `tell`, `later`, `quiet`, `remember` | | yes | |
 
 All three run on a configuration folder of Chief's own, so the person's Claude Code settings, plugins and history are
 neither read nor changed. A session is replaced by a fresh one once it holds 150,000 tokens, Talk's at 10,000, as our server

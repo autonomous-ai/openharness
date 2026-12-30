@@ -653,7 +653,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (turn) talk.tongue = turn.tongueWas ?? talk.tongue
     await talk.findTongue()
     const open = talk.decisions.open(), intro = talk.intro()
-    if (!open.length && !intro) return false
+    // They set it quiet: what waits is on the screen, and said only where they ask for it.
+    if ((!open.length && !intro) || talk.pro?.quiet) return false
     if (turn) turn.spoken = true
     // Once: each sentence from the next desk had the same question put to them again (2026-12-30). What they say now is to that, or to somebody else.
     if (talk.talking) talk.talking.isFresh = false

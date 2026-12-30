@@ -21,3 +21,22 @@ it('says for how long, and nothing else', () => {
   expect(said(20)).toEqual(['Quiet for 20 minutes.', 'Im lặng trong 20 phút.'])
   expect(said(120)).toEqual(['Quiet for 2 hours.', 'Im lặng trong 2 tiếng.'])
 })
+
+// Read on 2026-12-30: said with somebody there, these went on to the model, or for the wrong time.
+it.each<[string, number]>([
+  ['Say nothing for an hour.', HOUR], ['The client can hear you.', HOUR], ['I have a client in front of me.', HOUR], ['Is it okay if you stay quiet for an hour?', HOUR], ['I have a visitor.', HOUR], ["Don't read anything out loud for an hour.", HOUR],
+  ['No reading aloud for the next hour.', HOUR], ['Somebody can hear us.', HOUR], ['I am in front of a client.', HOUR], ['A client is about to walk in.', HOUR], ['The clients have arrived.', HOUR], ['My client is here for an hour.', HOUR], ['Docs can wait, there is a client here.', HOUR],
+  ['Khách đang ngồi đây.', HOUR], ['Bên cạnh anh có người.', HOUR], ['Nói nhỏ thôi, có khách.', HOUR], ['Im một lát đi.', HOUR], ['Nhà đang có khách.', HOUR], ['Anh có khách.', HOUR], ['Đừng đọc to lên nhé.', HOUR], ['Suỵt, có người.', HOUR],
+  ['Be quiet for an hour and a half.', 90], ['Stay quiet for two and a half hours.', 150], ['My client is here for three hours.', 180], ['Im lặng một tiếng rưỡi.', 90], ['Im lặng tới 5 giờ chiều nhé.', 94], ['Be quiet for the rest of the day.', 514], ['Be quiet until I call you.', 514],
+])('"%s" is one too, for %d minutes', (heard, lasts) => { expect(minutes(heard)).toBe(lasts) })
+
+it.each<[string, string]>([
+  ['The boss has.', 'Did the client approve it, or the boss?'], ['No sound.', 'Should the page play a sound?'], ['The customers are in the shop.', 'Where are the customers in the photo?'], ['The team is in the office.', 'Who opens the page first?'], ['Stop talking when it fails.', 'Should the bot keep talking when it fails?'],
+  ["Don't say it until the price is final.", 'Should I announce the price now?'], ["No, don't say it until Friday.", 'Should I announce the price now?'], ['Không nói gì.', 'Khách trả lời gì?'], ['Silence.', 'Silence, or a short tune?'], ['The client is here.', 'Where does the arrow for the client go?'],
+  ['There are customers in the shop.', ''], ['Never interrupt me while I type.', ''], ['Keep quiet when the test passes.', ''], ['The customer came in.', ''], ['Mẹ đây.', ''], ['Con đang nghe.', ''],
+])('"%s" to "%s" is about their work', (heard, before) => { expect(quietWish(heard, now, before)).toBeUndefined() })
+
+it.each<[string, string]>([
+  ['Yes, but not on the first page. I have a client here.', 'Yes, but not on the first page.'], ['Tell Docs to add the logo, but not on the first page, and be quiet for an hour.', 'Tell Docs to add the logo, but not on the first page'], ['Three pixels, and be quiet for an hour.', 'Three pixels'],
+  ['Yes, and tell Docs to stop, there is a client here.', 'Yes, and tell Docs to stop'], ['Be quiet for an hour, I have a client here.', ''],
+])('"%s" says beside it: "%s", as they said it', (heard, rest) => { expect(quietWish(heard, now)!.rest).toBe(rest) })
