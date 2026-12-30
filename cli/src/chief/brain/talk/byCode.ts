@@ -311,13 +311,14 @@ export function openByCode(talk: Talking): ByCode {
       if (turn.put?.to !== undefined && says === 'no') return did('not that one: the idea itself is put again', () => talk.finish(turn, questionsIn(idea.spoken) || idea.spoken, { asks: idea.id }))
       const whom = given ?? (says === 'yes' && turn.put?.to !== undefined ? { agent: turn.put.to } : undefined)
       if (!whom && !says && !turn.put && likesIdea(heard) && !isYesOrNo(heard)) return did("Chief's own idea, and they like it, or leave it to Chief: it is said back once", () => talk.sayBack(turn, idea, { option: idea.yes ?? 0, sure: false }))
-      if (says === 'later') {
+      // "Just a moment" is for whatever stands before them (below), and "not yet" no moment.
+      if (says === 'later' && (!isWait(heard) || /(?:^| )yet(?= |$)/u.test(plain(heard)))) {
         const now = talk.now(), until = enoughUntil(heard, now), isNamed = whenIn(heard, now) !== undefined || until - now > 2 * 60 * 60_000
         talk.decisions.close(idea.id, 'later', { until: talk.iso(until) }, 'they want it another time')
         talk.table = undefined
         return did("Chief's own idea, and they want it another time: it is put off", () => talk.finish(turn, isNamed ? thenSaid(until, now, talk.tongue) : SAID.later[talk.tongue], { goesOn: true }))
       }
-      const gone = whom ? await talk.delivery.entrust(turn, idea.id, whom.agent) : says ? await talk.delivery.choose(turn, says === 'yes' ? idea.yes ?? 0 : idea.no ?? 1) : undefined
+      const gone = whom ? await talk.delivery.entrust(turn, idea.id, whom.agent) : says === 'yes' || says === 'no' ? await talk.delivery.choose(turn, says === 'yes' ? idea.yes ?? 0 : idea.no ?? 1) : undefined
       if (turn.asking) return await asks()
       if (gone?.ok) return sentThen(turn, whom ? `Chief's own idea, and they give it to ${talk.nameOf(whom.agent)}` : says === 'yes' ? "Chief's own idea, and they want it done" : "they want none of Chief's idea: it is closed, and nobody is told", turn.rest || undefined, did)
       if (gone?.elsewhere) return did('they have answered it at another computer: nothing is sent', () => talk.finish(turn, SAID.elsewhere[talk.tongue]))

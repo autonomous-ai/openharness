@@ -17,7 +17,7 @@ export interface Ideas {
   next(): Promise<Decision | undefined>
 }
 
-const whole = (some: string[], isYes = false): RegExp => new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', ...(isYes ? ['yes' as const] : [])])}(?:${some.join('|')})(?: (?:chief|then|now|today|please|thanks|thank you|really|nhé|nha|ạ|em|đi|vậy|hả|không))*$`, 'u')
+const whole = (some: string[], isYes = false): RegExp => new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', ...(isYes ? ['yes' as const] : [])])}(?:${some.join('|')})(?: (?:chief|then|now|today|please|thanks|thank you|really|nhé|nha|ạ|em|đi|vậy|hả|không|mà|đó))*$`, 'u')
 
 /** They ask for one: "any ideas?", "what should we do next?". */
 const ASKS_FOR = whole([
@@ -68,7 +68,7 @@ export function givesTo(words: string, agents: ChiefAgent[]): { agent: string; i
   const it = '(?:it|that|this|that one|this one)', cai = '(?:nó|cái đó|cái này|việc đó|việc này|vụ đó|vụ này)', head = led(['sounds', 'joins', 'calls', 'okays', 'yes', 'no', 'kind'], 'i d|i would|rather|better|maybe')
   const ways = new RegExp(`^${head}(?:${[
     `(?:give|hand|pass|assign|send|move) (?:${it} )?(?:over )?to (?:the )?x`, `(?:let|have|make|get|ask|tell) (?:the )?x (?:to )?(?:do|take|handle|look at|look into|fix|get on)(?: care of)? ${it}`, `(?:let|have) (?:the )?x`, `(?:the )?x (?:can|could|should|shall|will|would|is to) (?:do|take|handle|look at|look into|fix)(?: care of)? ${it}`, `(?:with |to |by |ask |take |use )?(?:the )?x instead`, `(?:the )?x (?:is|s|would be) (?:better|the better one|the right one)(?: (?:for|at) ${it})?`, `(?:that|this) (?:is |s |would be )(?:one |something |a job )?for x`, `only (?:the )?x`,
-    `(?:giao|đưa|chuyển|gửi)(?: ${cai})? (?:cho|qua|sang) x`, `(?:để|cho|nhờ|bảo|kêu|nói) x (?:làm|lo|xử lý)(?: ${cai})?`, `x (?:làm|lo|xử lý)(?: ${cai})?`, `x (?:thì hơn|hợp hơn|tốt hơn)`,
+    `(?:giao|đưa|chuyển)(?: ${cai})?(?: (?:cho|qua|sang))? x(?: (?:làm|lo|xử lý|giúp))*(?: ${cai})?`, `gửi(?: ${cai})? (?:cho|qua|sang) x`, `(?:để|cho|nhờ|bảo|kêu|nói) x (?:làm|lo|xử lý|giúp)(?: ${cai})?`, `x (?:làm|lo|xử lý)(?: ${cai})?`, `x (?:thì hơn|hợp hơn|tốt hơn)`,
   ].join('|')})(?: (?:instead|please|then|better|thay|đi|nhé|nha|luôn|giúp|vậy|em|ạ|thì hơn|cũng được|được|hợp hơn))*$`, 'u')
   const all = words.split(/[,.;!?…]+\s*/u).map((one) => plain(one).replace(named[0]!.heard, 'x')).filter(Boolean), at = all.findIndex((one) => ways.test(one))
   if (at < 0) return undefined

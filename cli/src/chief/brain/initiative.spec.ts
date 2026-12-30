@@ -83,7 +83,7 @@ describe('a yes', () => {
   })
   it.each([
     ['Give it to Docs instead.', 'Docs'], ['Let Docs do it.', 'Docs'], ['Yes, but let Shop do it.', 'Shop'], ['No, give it to Docs.', 'Docs'], ['Docs should do that.', 'Docs'], ['Hand it to Mail.', 'Mail'], ['Docs instead.', 'Docs'], ['Yes, have Timer do it.', 'Timer'],
-    ['Giao cho Docs đi.', 'Docs'], ['Để Docs làm.', 'Docs'], ['Ừ, nhờ Shop làm giúp.', 'Shop'], ['Bảo Docs làm đi em.', 'Docs'], ['Docs làm đi.', 'Docs'],
+    ['Giao Docs đi.', 'Docs'], ['Nhờ Docs giúp.', 'Docs'], ['Đưa cho Docs làm.', 'Docs'], ['Giao cho Docs đi.', 'Docs'], ['Để Docs làm.', 'Docs'], ['Ừ, nhờ Shop làm giúp.', 'Shop'], ['Bảo Docs làm đi em.', 'Docs'], ['Docs làm đi.', 'Docs'],
   ])('"%s" sends the job to %s, and to nobody else', async (words, whom) => {
     const d = idea(); await put(d)
     const said = await say(words)
@@ -119,7 +119,7 @@ describe('a yes', () => {
 describe('a no', () => {
   it.each([
     'No.', 'Nah.', 'No, leave it.', 'Leave it.', 'Never mind.', 'Drop it.', 'Forget it.', 'Skip it.', 'We have that already.', "Somebody is on it.", 'Not interested.', "I don't want that.", 'Bad idea.', 'No need.', "That's not worth it.", "It's done already.", 'No, too expensive.', "We don't need that.", 'Not needed.', "Don't.", "No, don't do it.", 'Just leave it.',
-    'Không.', 'Không em.', 'Thôi.', 'Thôi khỏi.', 'Khỏi.', 'Bỏ đi.', 'Không cần đâu.', 'Có rồi.', 'Cái đó có rồi.', 'Làm rồi.', 'Kệ đi.', 'Không đáng đâu.', 'Để đó.', 'Đừng.', 'Đừng làm em.', 'Not a priority.', 'I already asked Timer.', 'Anh nói Timer rồi.',
+    'Không.', 'Không em.', 'Thôi.', 'Thôi khỏi.', 'Khỏi.', 'Bỏ đi.', 'Không cần đâu.', 'Có rồi.', 'Cái đó có rồi.', 'Làm rồi.', 'Kệ đi.', 'Không đáng đâu.', 'Để đó.', 'Đừng.', 'Đừng làm em.', 'Not a priority.', 'I already asked Timer.', 'Anh nói Timer rồi.', 'Timer làm rồi mà.',
   ])('"%s" sends nothing to anybody, closes it as said, and gets one short thing', async (words) => {
     const d = idea(); await put(d)
     expect(await say(words)).toMatch(/^(?:I won't bring that one up again\.|Việc đó sẽ không nhắc nữa\.)$/)
@@ -204,6 +204,19 @@ describe('Chief brings it itself', () => {
     await come(); await come()
     expect(devices.clips).toHaveLength(n + 1)
     expect(decisions.open().map(({ id }) => id)).toEqual([d.id])
+  })
+  it.each(['Just a moment.', 'Hold on.', 'Yes, hold on.', 'Chờ chút.'])('"%s" is a moment and no other day: it waits, and comes again in some minutes', async (words) => {
+    const d = idea(); await put(d)
+    expect(await say(words)).toMatch(/^(?:I'm here when you're ready|Cứ thong thả)/)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], 'later'])
+    expect(Date.parse(decisions.get(d.id)!.until!) - Date.now()).toBeLessThan(6 * MINUTE)
+  })
+  it('in the language that it is in, whatever they spoke last', async () => {
+    idea({ spoken: 'Lời nhắc trễ tới hai mươi giây, mà chưa ai lo. Để Timer sửa nhé?', question: 'Để Timer sửa nhé?', topic: 'Lời nhắc', options: ['Ừ, làm đi', 'Không, để đó'] })
+    await pass(2 * MINUTE)
+    expect(last()).toMatch(/^R\S+ một phút không\? Chief có ý này về lời nhắc\.$/i)
+    expect(await say('Yes?')).toBe('Lời nhắc trễ tới hai mươi giây, mà chưa ai lo. Để Timer sửa nhé?')
+    expect(await say('Say that again?')).toMatch(/^(?:Mà )?Chief có một ý\. Lời nhắc trễ|^Lời nhắc trễ/)
   })
   it('where they put it off it comes back by itself, as others do', async () => {
     const d = idea(); await pass(2 * MINUTE)
