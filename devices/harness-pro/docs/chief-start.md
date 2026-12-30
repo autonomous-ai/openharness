@@ -11,8 +11,9 @@ began it: [the model of a person's own decisions](#the-decision-model-is-not-you
 ## In the first hour: have it on your own Pro
 
 1. You need a Harness Pro on your Mac's cable, Claude Code, npm, Apple's command line tools, a firmware image (`harness_pro.bin`, or
-   [build it](../README.md#build)) and **a relay key of your own** in `~/.config/harness/pro-relay.key`: `{"key":"…","url":"https://…"}`, then
-   `chmod 600`. Never use another tester's key, and never commit one: this repository is public.
+   [build it](../README.md#build)) and **a relay key** in `~/.config/harness/pro-relay.key`: `{"key":"…","url":"https://…"}`, then `chmod 600`.
+   Whoever brought you in gives it to you, and several of you may have the same. Never commit it: this repository is public. The model of your own
+   decisions has a key of its own, which your Chief makes by itself.
 2. `git clone https://github.com/autonomous-ai/openharness && cd openharness && git checkout dee/harness-pro-chief`
 3. `devices/harness-pro/scripts/chief-try.sh --firmware harness_pro.bin`. It says in a line what is missing before it changes anything. Your
    agents keep running. `devices/harness-pro/scripts/chief-leave.sh` puts the released versions back.

@@ -115,9 +115,10 @@ Each decision has one (`pick`), written down before the person answers, so that 
 
 ## The card, over HTTP
 
-`training/serve.py`. `Authorization: Bearer <their key>`: 32 bytes made from their relay key (`HMAC-SHA256(relay key, "chief own model")`, base64url), so
-each of their computers has the same and nobody types one. The first `PUT` with a new key makes that person. Its address is `<relay>/own`, with the
-relay key as `xi-api-key`, or `own.url` in the key file.
+`training/serve.py`. `Authorization: Bearer <their key>`: 32 bytes made by chance, once for each person (`decide/key.ts`), so that nobody types one. It is
+a line of `settings.jsonl`, which only their own computers share: each of them has the same, and of two that were made before two computers met the
+earlier one stands. The relay key says nothing of whose model it is, as several people may have the same. The first `PUT` with a new key makes that
+person. Its address is `<relay>/own`, with the relay key as `xi-api-key`, or `own.url` in the key file.
 
 | | |
 |---|---|
@@ -149,6 +150,7 @@ what stays is the adapter and numbers. Chief keeps nothing of its own about it: 
 | Record | Made | Size | Removed |
 |---|---|---|---|
 | `settings.jsonl`: a line `mode` each time it is changed; the newest stands, on every computer of theirs | as they change it | 60 bytes | kept |
+| `settings.jsonl`: a line `own`, the key to their own model; the earliest stands. It goes to their own computers alone, sealed as the rest of the file, and to the card's server | once | 100 bytes | kept: without it the model is nobody's, and learns anew |
 | `decisions.jsonl`: with those that were read out of old sessions, `imported`, 1,000 at most | once | 1.5 KB each | with the rest of it |
 | `past.json`: how far back each computer is read, and how many answers were | as it goes | 1 KB | kept: it says that it is done |
 | on the card, `people/<digest of their key>/`: the calls while it learns; the adapter, `runs.jsonl` | each night | 5 MB; 200 MB | the calls as the learning ends; an older adapter with the next |
