@@ -15,7 +15,7 @@ The devices process speaks with the Pro over USB. Frames, times and rules are in
 | The brain | `npx vitest run src/chief --shard=1/4 --maxWorkers=4` to `4/4`, side by side | 41 to 67 s each |
 | Talk and clips | `npx vitest run src/cable/chiefPro.spec.ts src/cable/cableSessionChief.spec.ts` | 26 s |
 | The session | `npx vitest run src/cable/cableSession.spec.ts`, one file | 138 s |
-| The Pro's real firmware on this code, 77 flows, 24 of them on LIVE | `devices/harness-pro/firmware/test/real_cable.sh 1 2` (minutes, seed) | 40 s |
+| The Pro's real firmware on this code, 85 flows, 32 of them on LIVE | `devices/harness-pro/firmware/test/real_cable.sh 1 2` (minutes, seed) | 40 s |
 | LIVE with that firmware, the real daemon and Chief's process | `PRO_SIM=… npx vitest run --config vitest.e2e.config.ts e2e/chiefLivePro.e2e.ts` in `cli` | 2 min |
 | A story, whole daemon and Chief process | `TMPDIR=/tmp npx vitest run --config vitest.e2e.config.ts e2e/<file> -t "<story>"` | 1.3 to 3.2 min |
 | The same with the real firmware | as above with `PRO_SIM=<out>/pro_sim`, built by `test/pro_sim.sh <firmware> <out>`: `chiefReaches*.e2e.ts` | 1.3 to 3.2 min |
