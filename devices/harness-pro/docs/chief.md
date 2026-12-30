@@ -597,12 +597,16 @@ Chief to devices:
 - **"Where was I?"** (`brain/whereWas.ts`), after Chief broke in. The talk line it begins with by itself keeps where their own last
   words to agents were, never the words: the newest within 8 hours, and a second agent's written to within 10 minutes of it. What
   Chief sent for them is not theirs; where it broke in twice with nothing of theirs between, the first time counts. Code answers,
-  with no model, in one breath: when it broke in, the agent and their words as all it says (masked, no code, 120 letters), how that
-  agent stands now, and that what it broke in with still waits. Of an agent at rest nobody knows from its state that it is done: it
-  waits for their answer where a question of its own is open, else its own word where it said it is done, else it has stopped for
-  now. Their words are theirs only while Listen still has them as theirs. Past 30 minutes it says how long they had written nothing. What
-  it doesn't know it says: nothing of theirs before it, words that are gone, a computer it does not hear from; "I haven't broken
-  in" only of the computers it hears from. Only what they write is known, not what they type or have in front of them.
+  with no model, in one breath, naming its source, their last message, never what they were doing: "Before I interrupted at
+  12:05, your last message was to Shop. "…"", how that agent stands now, "Before that, you wrote to Docs.", and "My earlier
+  question still needs an answer." Their words are masked, with no code, and get what the rest of the breath leaves (120 letters
+  at most). Of an agent at rest nobody knows from its state that it is done: "Shop has a question for you." where one is open,
+  "Shop has finished." only where its own last word says so, else it has stopped for now. In Vietnamese with no pronoun: "Lúc
+  Chief ngắt lời là 12 giờ 5 phút." Their words are theirs only while Listen still has them as theirs. Past 30 minutes it says how
+  long before it was. What it doesn't know it says: "I can only go by your messages to agents.", words that are gone, and "I
+  can't reach Mac 2 right now." as the last sentence; "I haven't interrupted you here in the last eight hours" only of the
+  computers it hears from. Times are the computer's own, "noon" at twelve. Only what they write is known, not what they type
+  or have in front of them.
 - **What is said of a project aloud** (`brain/passing.ts`). The page's lines are in the agents' words, which the person has never
   read: "row 6 red, bar 1". So above them stands the one thing that matters most to them now, in ten words or so, and up to two
   sentences more for when they ask for this one. They begin with `>` and `>>`, in English, and in Vietnamese once they speak that with

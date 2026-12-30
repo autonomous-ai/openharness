@@ -16,6 +16,7 @@ import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, takenIn } from './testing/fakes.js'
 import { LEAVE } from '../listen/computer.js'
+import { MOST_LETTERS } from './speech.js'
 
 const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)/
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, talk: Talk, dir: string
@@ -3570,8 +3571,8 @@ describe('where they were', () => {
     const from = asked.length
     // What is kept is where the words are: the talk has no words of theirs before Chief says them.
     expect(readFileSync(join(dir, 'talk.jsonl'), 'utf8')).not.toContain('refund')
-    expect(await say('where was I?')).toBe(`Before I broke in at 12:05, you were on Shop: "${REFUNDS}" Shop is still working on it.`)
-    expect(await say('mình đang làm gì vậy')).toBe(`Trước lúc xen vào (12 giờ 5), việc đang làm là Shop: "${REFUNDS}" Shop vẫn đang làm việc đó.`)
+    expect(await say('where was I?')).toBe(`Before I interrupted at 12:05, your last message was to Shop. "${REFUNDS}" Shop is still working.`)
+    expect(await say('mình đang làm gì vậy')).toBe(`Lúc Chief ngắt lời là 12 giờ 5 phút. Tin nhắn gần nhất trước đó gửi cho Shop là "${REFUNDS}" Shop vẫn đang làm.`)
     expect(asked).toHaveLength(from)
   })
 
@@ -3583,7 +3584,11 @@ describe('where they were', () => {
     await pass(60_000)
     await breaksIn('Beta', false)
     const said = await say('where was I'); await pass(5_000)
-    expect(said || last()).toBe(`Before I broke in at 12:05, you were on Shop: "${REFUNDS}" Shop stopped on a failure. Just before, Docs. And what I broke in with still waits.`)
+    // In one breath: their words are cut, never how it stands now.
+    expect(said || last()).toMatch(/^Before I interrupted at 12:05, your last message was to Shop\. "Fix the refund[^"]*" Shop stopped because of an error\. Before that, you wrote to Docs\. My earlier question still needs an answer\.$/)
+    const vi = await say('mình đang làm gì vậy')
+    expect(vi).toMatch(/^Lúc Chief ngắt lời là 12 giờ 5 phút\. Tin nhắn gần nhất trước đó gửi cho Shop là "Fix the[^"]*" Shop gặp lỗi nên đã dừng\. Trước đó là tin nhắn gửi cho Docs\. Câu Chief hỏi lúc nãy vẫn đang chờ trả lời\.$/)
+    for (const one of [said || last(), vi]) expect(one.length).toBeLessThanOrEqual(MOST_LETTERS)
   })
 
   it('is the first time it broke in where nothing of theirs came between, and says how long it had been', async () => {
@@ -3595,7 +3600,8 @@ describe('where they were', () => {
     talk.line({ over: 'silence' })
     await pass(61 * 60_000)
     await breaksIn('Cover')
-    expect(await say('where was I?')).toBe(`When I broke in at 12:40, you hadn't written to an agent for 40 minutes. The last was to Shop: "${REFUNDS}" Shop has stopped for now.`)
+    expect(await say('where was I?')).toBe(`When I interrupted at 12:40, your last message to an agent was 40 minutes earlier. You wrote to Shop, "${REFUNDS}" Shop has stopped for now.`)
+    expect(await say('mình đang làm gì vậy')).toBe(`Lúc Chief ngắt lời là 12 giờ 40 phút. Tin nhắn cuối cùng trước đó cách 40 phút, gửi cho Shop. "${REFUNDS}" Shop đang dừng.`)
   })
 
   // Nobody knows from its state that an agent at rest is done: a wrong "done" is what is never said.
@@ -3604,14 +3610,15 @@ describe('where they were', () => {
     reader.write(shop!, 'person', REFUNDS)
     await pass(60_000)
     await breaksIn('Beta')
-    expect(await say('where was I?')).toBe(`Before I broke in at 12:01, you were on Shop: "${REFUNDS}" Shop has stopped for now.`)
+    expect(await say('where was I?')).toBe(`Before I interrupted at 12:01, your last message was to Shop. "${REFUNDS}" Shop has stopped for now.`)
     reader.write(shop!, 'agent', 'The refund button is not done yet.')
     expect(await say('where was I?')).toMatch(/ Shop has stopped for now\.$/)
     reader.write(shop!, 'agent', 'The refund button works again: all done.')
-    expect(await say('where was I?')).toMatch(/ Shop last said: "The refund button works again: all done\."$/)
-    expect(await say('mình đang làm gì vậy')).toMatch(/ Shop nhắn lần cuối: "The refund button works again: all done\."$/)
+    expect(await say('where was I?')).toMatch(/ Shop has finished\.$/)
+    expect(await say('mình đang làm gì vậy')).toMatch(/ Shop đã làm xong\.$/)
     decisions.add({ kind: 'design', agent: shop!.id, message: reader.write(shop!, 'agent', 'Refund to the card or as credit?').n, question: 'Refund to the card or as credit?', options: ['To the card', 'As credit'], facts: [], spoken: 'Refund to the card or as credit?', pick: 0, why: '' })
-    expect(await say('where was I?')).toMatch(/ Shop waits for your answer\.$/)
+    expect(await say('where was I?')).toMatch(/ Shop has a question for you\.$/)
+    expect(await say('mình đang làm gì vậy')).toMatch(/ Shop có câu hỏi\.$/)
   })
 
   it('is not what turned out to be no words of theirs', async () => {
@@ -3621,23 +3628,26 @@ describe('where they were', () => {
     await breaksIn('Beta')
     // Listen found it was a program's after all.
     reader.said.get(shop!.id)!.find((one) => one.n === theirs.n)!.from = 'other'
-    expect(await say('where was I?')).toBe("I don't know: I only see what you write to your agents, and there's nothing from you before I broke in at 12:01.")
+    expect(await say('where was I?')).toBe("I can only go by your messages to agents. I can't see any from before I interrupted at 12:01.")
   })
 
   it('says what it does not know, and never guesses from what the agents did', async () => {
     const [, , shop] = agents
     reader.write(shop!, 'agent', 'The refunds are done.')
     await breaksIn('Beta')
-    expect(await say('where was I?')).toBe("I don't know: I only see what you write to your agents, and there's nothing from you before I broke in at 12:00.")
+    expect(await say('where was I?')).toBe("I can only go by your messages to agents. I can't see any from before I interrupted at noon.")
+    expect(await say('mình đang làm gì vậy')).toBe('Chief chỉ thấy những gì đã nhắn cho các agent. Trước lúc Chief ngắt lời vào 12 giờ trưa, không thấy tin nhắn nào.')
   })
 
   it('where it has not broken in, says so only of the computers it hears from', async () => {
     const [, , shop] = agents
     reader.write(shop!, 'person', REFUNDS)
     await pass(60_000)
-    expect(await say('where was I?')).toBe(`I haven't broken in in the last 8 hours. You last wrote to Shop at 12:00: "${REFUNDS}"`)
+    expect(await say('where was I?')).toBe(`I haven't interrupted you in the last eight hours. Your last message was to Shop at noon. "${REFUNDS}"`)
+    expect(await say('mình đang làm gì vậy')).toBe(`Tám tiếng qua Chief chưa ngắt lời lần nào. Tin nhắn gần nhất gửi cho Shop lúc 12 giờ trưa là "${REFUNDS}"`)
     reader.away = ['Mac 1']
-    expect(await say('where was I?')).toBe(`I haven't broken in here in the last 8 hours, and I can't reach Mac 1 now. You last wrote to Shop at 12:00: "${REFUNDS}"`)
+    expect(await say('where was I?')).toBe(`I haven't interrupted you here in the last eight hours. I can't reach Mac 1 right now. Your last message was to Shop at noon. "${REFUNDS}"`)
+    expect(await say('mình đang làm gì vậy')).toBe(`Tám tiếng qua Chief chưa ngắt lời lần nào trên máy này. Hiện chưa kết nối được với Mac 1. Tin nhắn gần nhất gửi cho Shop lúc 12 giờ trưa là "${REFUNDS}"`)
   })
 
   it('says their words as all it says: no key, no code', async () => {
@@ -3646,7 +3656,7 @@ describe('where they were', () => {
     await pass(60_000)
     await breaksIn('Beta')
     const said = await say('where was I?')
-    expect(said).toMatch(/^Before I broke in at 12:01, you were on Shop: "Use a key for the cart: some code"/)
+    expect(said).toMatch(/^Before I interrupted at 12:01, your last message was to Shop\. "Use a key for the cart: some code"/)
     expect(said).not.toContain(KEYS[1]![1].slice(-12))
   })
 
