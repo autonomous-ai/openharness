@@ -75,10 +75,14 @@ function psRead(pids: readonly number[], columns: string): { lines: string[]; fa
   if (pids.length === 0) return { lines: [], failed: false }
   // It exits 1 once none of them runs, saying nothing: what it printed is read whatever its status. C's dates, so every
   // read prints a start alike and Date reads it.
-  const listed = spawnSync('ps', ['-ww', '-o', columns, '-p', pids.join(',')],
-    { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, maxBuffer: 64 * 1024 * 1024, timeout: 10_000 })
-  const refused = listed.status !== 0 && String(listed.stderr ?? '').trim() !== ''
-  return { lines: String(listed.stdout ?? '').split('\n'), failed: listed.status === null || refused }
+  // Asked for two or more, macOS's ps goes through every pid there can be: 0.9 s of a core each time, and on a busy Mac up to these ten
+  // seconds, in which nothing else in the test's process went on (26.5.1, 2026-12-30). One takes it 5 ms: each is asked for by itself.
+  const all = (process.platform === 'darwin' ? pids.map(String) : [pids.join(',')]).map((some) => spawnSync('ps', ['-ww', '-o', columns, '-p', some],
+    { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, maxBuffer: 64 * 1024 * 1024, timeout: 10_000 }))
+  return {
+    lines: all.flatMap(({ stdout }) => String(stdout ?? '').split('\n')),
+    failed: all.some(({ status, stderr }) => status === null || (status !== 0 && String(stderr ?? '').trim() !== '')),
+  }
 }
 
 const psLines = (pids: readonly number[], columns: string): string[] => psRead(pids, columns).lines

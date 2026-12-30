@@ -16,11 +16,11 @@ const OTHERS = ['Did you see the match last night?', 'I will get us some coffee.
 const WANTED: Array<[string, string]> = [
   ['Docs needs the new logo by Friday.', 'docs'], ['The site still has the old price.', 'site'], ['That button on the site is too small.', 'site'], ['It would be good if docs had the numbers too.', 'docs'], ['The front page looks too dark.', 'site'], ['Trang site tối quá.', 'site'],
 ]
-const UNCLEAR = ['That one over there.', 'The other thing we had.', 'Like the last time.']
+const UNCLEAR = ['The other thing we had.', 'Like the last time.', 'Some more of that as well.']
 
 describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
   const story = new StoryMind(), ids = new Map<string, string>()
-  let world: ChiefWorld
+  let world: ChiefWorld, offered: { to: string; words: string } | undefined
   beforeAll(async () => {
     world = await ChiefWorld.start({ clock: true })
     world.relay.mind = story.mind
@@ -29,7 +29,14 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
     world.pro.setQuiet(true)
     world.relay.whom = (heard) => (OTHERS.includes(heard) ? 0.02 : 0.97)
     // What it can make nothing of it asks about, and what they want done it offers to pass on.
-    story.hears.push({ when: /./, answer: (look) => { const words = said(look), to = WANTED.find(([one]) => one === words)?.[1]; return [to ? `Shall I tell ${to} about that?` : 'Which one do you mean?'] } })
+    story.hears.push({ when: /./, answer: (look) => { const words = said(look), to = WANTED.find(([one]) => one === words)?.[1]; 
+      // It says what it would pass on: a yes to "shall I tell docs about that" sends nothing, as nobody has heard what.
+      if (to) { offered = { to, words }; return [`Shall I tell ${to}: ${words.replace(/\.$/, '')}?`] }
+      // Their yes to what it has just offered.
+      if (offered && /^yes/i.test(words)) { const { to: agent, words: message } = offered; offered = undefined; return [{ use: 'tell', input: { agents: [agent], message, words } }, 'All right.'] }
+      offered = undefined
+      return ['Which one do you mean?']
+    } })
   }, 200_000)
   afterAll(async () => { await world?.close() })
   const failure = () => onTestFailed(() => { console.log(`---- heard\n${world.pro.heard.slice(-8).map(({ text }) => text).join('\n')}\n---- why\n${world.why(9)}`) })
@@ -93,7 +100,7 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
   it('at home a talk goes on, however often it has to ask', async () => {
     failure()
     await isQuiet()
-    for (const words of [...UNCLEAR, UNCLEAR[0]!]) expect(await says(words), words).toBe('Which one do you mean?')
+    for (const words of UNCLEAR) expect(await says(words), words).toBe('Which one do you mean?')
     expect(world.pro.talk).not.toBeNull()
     // One sentence of the television makes no office of it.
     await says(OTHERS[3]!, false, 0.35)
