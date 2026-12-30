@@ -25,8 +25,8 @@ void pod_key_glow(ht_scene_t *s, int x, int y, bool below, unsigned much);
 // What the place at (x, y) shows that the plate does not: a key that is pressed, or `green`, 0 .. 255 of it. Two runs. Returns how many px its face is down.
 int pod_key(ht_scene_t *s, int x, int y, pod_key_depth_t depth, unsigned green, unsigned lamp);
 // The figure of an engine around the middle of a face. It moves while its agent works, and stands still else: that is all a key says of it. An engine without one has its mark, which nods
-// as it works; the last of them is for engines that nobody knows. much: 0 .. 255 of it. One run.
-void pod_key_figure(ht_scene_t *s, int cx, int cy, const char *engine, bool works, bool on_green, unsigned much, uint32_t now_ms);
+// as it works; the last of them is for engines that nobody knows. green: how much of that, 0 .. 255, its key shows. much: 0 .. 255 of the figure. One run.
+void pod_key_figure(ht_scene_t *s, int cx, int cy, const char *engine, bool works, unsigned green, unsigned much, uint32_t now_ms);
 // A picture of light, added to what is there at half its size: `much` of it, 0 .. 255. One run.
 void pod_key_light(ht_scene_t *s, int cx, int cy, const ht_pro_bitmap_t *picture, unsigned much);
 void pod_key_nothing(ht_scene_t *s);   // one empty run

@@ -886,7 +886,7 @@ class Day:
             self.speaks(900)
             self.run(self.t + 3000)
             self.rule(self.upload is not None and self.upload is not first and self.upload["line"] == tile["id"] and self.screen()["mic"] and self.talk, "after a plain pause their turn is not over, or the line is with it")
-            self.run(self.t + 18800)
+            self.run(self.t + 16400)   # twenty seconds from their last word
             self.rule(self.upload is not None and self.talk and self.screen()["mic"], "the line is over too soon")
             self.run(self.t + 3000)
             self.rule(self.upload is None and not self.talk and not self.screen()["talk"] and not self.screen()["mic"], "twenty seconds without a word, and the line is not over")

@@ -48,7 +48,8 @@ CONSOLE = [('ph_sb_48', 'Inter-SemiBold.ttf', 48),
 CONSOLE_CUT = {'ph_sb_48': '0123456789.-+_% abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\u2026',   # the Update ring's "%" and title
                'ph_bd_84': 'Harness0123456789'}
 # Live's letters are light in dark glass: a point that one covers by half sends half of its light, which is seen as 70 %
-# of it, and a letter is as far from the next as it is drawn, to the nearest point.
+# of it. They are made small by whole points (a softer filter leaves a ghost beside each stem, which that curve lifts into sight),
+# and their steps are kept to a sixteenth of a point, so that a name is as wide as it was drawn.
 IN_GLASS = ('ph_sb_25', 'ph_sb_24')
 CONSOLE_EXTRA = [0x2026, 0x2192, 0x2191, 0x2193, 0x2190, 0x21e2, 0x25b2, 0x25c6, 0x2713]
 # A card's text may hold the marks the round draws (cli/src/cable/roundGlyphs.ts): dashes, curly quotes, the bullet, the
@@ -110,15 +111,19 @@ def bake(font_path, size, sparse_chars=None, extras=(), crop=False, mark_font=No
     # advances would give the same face other widths, so text would wrap differently by where the firmware was built.
     f = ImageFont.truetype(str(font_path), size * 2, index=0, layout_engine=ImageFont.Layout.BASIC)
     mark = mark_font and ImageFont.truetype(str(mark_font), size * 2, index=0, layout_engine=ImageFont.Layout.BASIC)
+    true = in_glass and ImageFont.truetype(str(font_path), size * 16, index=0, layout_engine=ImageFont.Layout.BASIC)
     data = bytearray()
     glyphs = []
+    fine = []   # in_glass: what a glyph's advance lacks, in sixteenths
     masks = {}
     sparse = SPARSE.get(size) if sparse_chars is None else (sparse_chars or None)
     blank = 0  # length of the zero run at offset 0
     for cp in list(range(32, 256)) + VIETNAMESE + list(extras):
         g = mark if mark and cp in extras and not has_glyph(f, cp) else f   # an extra the face lacks, from mark_font
         ch = chr(cp) if cp < 127 or (160 <= cp and (cp not in extras or has_glyph(g, cp))) else '?'
-        advance = max(1, (round if in_glass else math.ceil)(g.getlength(ch) / 2))
+        wide = round(true.getlength(ch)) if in_glass else 0
+        advance = max(1, (wide + 8) // 16 if in_glass else math.ceil(g.getlength(ch) / 2))
+        fine.append(max(-128, min(127, wide - 16 * advance)))
         width = advance + 2
         im = Image.new('L', (width * 2, height * 2))
         baseline = size * 2
@@ -128,7 +133,7 @@ def bake(font_path, size, sparse_chars=None, extras=(), crop=False, mark_font=No
             assert bottom - top <= height * 2 - 2, 'U+%04X does not fit' % cp
             baseline = max(1 - top, min(baseline, height * 2 - bottom - 1))
         ImageDraw.Draw(im).text((2, baseline), ch, font=g, fill=255, anchor='ls')
-        im = im.resize((width, height), Image.Resampling.LANCZOS)
+        im = im.resize((width, height), Image.Resampling.BOX if in_glass else Image.Resampling.LANCZOS)
         a = [min(15, (v + 8) // 17) for v in (im.tobytes() if not in_glass else [round(255 * seen(v / 255)) for v in im.tobytes()])]
         top = rows = 0
         if crop:   # keep only the rows with ink (at least one): the cell is taller than most letters
@@ -157,10 +162,10 @@ def bake(font_path, size, sparse_chars=None, extras=(), crop=False, mark_font=No
     if blank:   # shift the real masks past the zero run; skipped glyphs point at its start
         glyphs = [(o + blank, w, a, tp, r) if o >= 0 else (0, w, a, 0, r) for o, w, a, tp, r in glyphs]
         data = bytes(blank) + data
-    return height, data, glyphs
+    return (height, data, glyphs, fine) if in_glass else (height, data, glyphs)
 
 
-def emit(source, name, height, data, glyphs, extras=()):
+def emit(source, name, height, data, glyphs, extras=(), fine=()):
     # Every field must fit its C type (ht_pro_glyph_t: uint32 offset, four uint8; ht_pro_font_t: uint16 height and glyph_count, uint8 extra_count).
     assert height <= 0xffff and len(glyphs) <= 0xffff and len(extras) <= 0xff, name
     for i, (offset, width, advance, top, rows) in enumerate(glyphs):
@@ -180,7 +185,10 @@ def emit(source, name, height, data, glyphs, extras=()):
         table = f'extras_{tag},{len(extras)}'
     else:
         table = '0,0'
-    source.append(f'const ht_pro_font_t {name}={{32,255,{height},{len(glyphs)},glyphs_{tag},alpha_{tag},{table}}};\n')
+    if fine:
+        assert len(fine) == len(glyphs), name
+        source.append(f'static const int8_t fine_{tag}[]={{' + ','.join(map(str, fine)) + '};\n')
+    source.append(f'const ht_pro_font_t {name}={{32,255,{height},{len(glyphs)},glyphs_{tag},alpha_{tag},{table},{f"fine_{tag}" if fine else 0}}};\n')
 
 
 def main():
@@ -208,7 +216,8 @@ def main():
             emit(source, f'ht_pro_{size}', height, data, glyphs)
         for name, ttf, size in CONSOLE:
             extras = CONSOLE_EXTRA + FACE_EXTRA.get(name, [])
-            emit(source, name, *bake(FONTS / ttf, size, sparse_chars=CONSOLE_CUT.get(name, ''), extras=extras, crop=True, in_glass=name in IN_GLASS), extras)
+            height, data, glyphs, *fine = bake(FONTS / ttf, size, sparse_chars=CONSOLE_CUT.get(name, ''), extras=extras, crop=True, in_glass=name in IN_GLASS)
+            emit(source, name, height, data, glyphs, extras, *fine)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(''.join(source))
 

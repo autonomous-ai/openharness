@@ -230,12 +230,12 @@ flow('a green tile with nothing new after all: the microphone opens, and they ta
   await says(world, 'a3')
 })
 
-flow('a press on the one that speaks stops it, and the microphone is open; what they say then is for it', async (world) => {
+flow('a press on the one that speaks hangs up: it stops, and no microphone opens; the next press picks up again', async (world) => {
   await live(world)
   await speaks(world, 1, 'a2'); await world.run(600)
-  press(world, 'a2'); await until(world, LISTENS, 700, 'a press as it speaks'); await world.run(300)
+  press(world, 'a2'); await until(world, RESTS, 700, 'a press as it speaks'); await staysShut(world, 3_000)
   same('what was heard of it', said(world), '1 cut')
-  await says(world, 'a2')
+  await picksUp(world, 'a2'); await says(world, 'a2')
   same('touches', touches(world), 'next a2,talk a2')
 })
 

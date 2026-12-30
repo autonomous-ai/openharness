@@ -16,6 +16,7 @@ struct ht_pro_font {
     // NULL/0 on a face without any. The face draws exactly these marks natively.
     const uint16_t *extras;
     uint8_t extra_count;
+    const int8_t *fine;   // what each glyph's advance lacks, in sixteenths of a point; NULL where it is whole
 };
 typedef struct ht_pro_font ht_pro_font_t;
 

@@ -10,7 +10,8 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
    that agent, word for word, as if typed. Nothing thinks there, and nothing says that it was sent.
 2. **The line stays open**, and so does the microphone, for twenty seconds that each turn begins anew, theirs or the agent's. What it answers meanwhile it says at once, in its own
    voice, and they go on: back and forth, as with anybody.
-3. **It ends by itself** once nobody has said a word for twenty seconds. Nothing has to be pressed. The agent goes on working, and what it has for them later is green.
+3. **It ends by itself** once nobody has said a word for twenty seconds, whatever noise the room makes. Nothing has to be pressed. The agent goes on working, and what it has for them
+   later is green.
 4. **Green is for them.** What an agent has for them that is on no line with them turns its key green, with one soft chime: it answers their call, waits for their decision, or did not
    get their words. That an agent is done with work that they did not give it here never is: with a hundred at work every tile would be green. On LIVE they drive; the rest Chief
    follows for them. Nobody speaks here but the one whose line is open.
@@ -18,9 +19,15 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 6. **Press another tile** and they are with that one. What they had said to the first goes, and it goes on working.
 7. Every agent has a voice of its own, and keeps it.
 
-- **A press on the tile whose line is open** sends what they have said, at once, and that was it: the line is over. With nothing said it is only over.
-- A press on it while it speaks: it stops, and the microphone is open. One that comes within 0.7 s of its last word was on its way for that: it shuts nothing, unless they have
-  said something since.
+- **It is a phone** (2026-12-30): a press on a key picks up, and a press on the key whose line is open hangs up,
+  always. What they were saying goes, at once. An agent that speaks stops, and that counts as heard; a green one that has not begun yet is still green. Who presses in the 0.4 s after a
+  line has ended by itself, or as it ends, meant to hang up: nothing begins.
+- **The twenty seconds** are real time, from the last word of the last turn that was surely theirs, or from the end of what an agent said. Nothing the room does holds a line beyond them: no
+  hum, no music, no words of people farther off, however many are made out. Only two things do: a clip of the agent that is on its way, and a voice as near as theirs that began before they
+  were over. That one is heard out, and the line waits until it is known whose words those were: theirs begin twenty new ones, else it is over at that moment, whatever has been said since.
+  On the light it is the same.
+- As near as theirs is a voice at least half as loud as their own words, and half as loud again as what never stops behind it. How loud those are the Pro knows from a recording that began with
+  their press, and from each turn that `renews`. Their pause, too, begins as the near voice stops: others who talk on undo it no more than a fan does.
 - A stroke up throws away what they are saying. A swipe to another screen ends the line; what they had said goes.
 - A call on the computer, or a dictation, that begins while a line is open ends it: what they say then is for that app. A line that they open beside a call goes on.
 - What an agent writes while they are saying something waits until that has gone. What it writes after the line is over is green right then.
@@ -48,7 +55,7 @@ what was surely theirs on the light. `brain/line/whose.ts`, measured by `brain/t
 ## How it looks
 
 A keypad: one dark plate, nine wells in it, and in each stands a key of black glass under one soft light from above and behind; more agents are a stroke further. Figure, name and ring lie
-under the glass. A key is a figure and a name, and nothing else (jony and steve drew it; the owner on 2026-12-30: "looks fantastic").
+under the glass. A key is a figure and a name, and nothing else (approved on 2026-12-30).
 
 - **Black**: nothing for them. **Green**, the same key in green glass with a lamp under its foot: it has something for them. Green keys call twice every two seconds, all at once, and are
   never quite dark. Nothing else on LIVE has a colour, nothing is amber, and no key throws its light on the next.
@@ -61,12 +68,11 @@ under the glass. A key is a figure and a name, and nothing else (jony and steve 
 - **The plate lies over the keys.** As they move they go in under its edges, above and below, which throw a soft shadow on them; at rest there is none. The light of a green key that is out of
   sight comes out under the edge on its side, in its column, and calls with the others.
 - **The key whose line is open** is up and black, and is the light's alone: the ring in its middle, with no name and no figure, for as long as the line is open. It moves with whoever
-  speaks, they or the agent, and never thinks. Neither the ring nor its glow reaches the key's edge. As the line ends it goes, and figure and name are back (the owner, 2026-12-30: "Let's
-  just remove the name and give the light the full cell.", and "just press and it stops that animation").
+  speaks, they or the agent, and never thinks. Neither the ring nor its glow reaches the key's edge. As the line ends it goes, and figure and name are back (2026-12-30).
 - **A green key that they pressed** blinks no more and stays lit until its voice begins. Then its green goes, and only then its ring comes: never is there both. With no voice within 10 s
   it is at rest, and green again where it still has something.
 - **Nothing on a key changes with the length of its name.** It has one row, or two, and ends without dots.
-- An agent whose computer is away has no key. While the Pro itself has no computer all of them are dim and still.
+- An agent whose computer is away has no key. While the Pro itself has no computer all of them are dim and still, and the line above them is as dim.
 - **At the top** stand All and then a word for each app they have agents in: Tim, and behind him the others in the order in which they got their first agent. A tap there shows the
   keys of that app alone, at once, and does nothing on the computer. All has every agent of Tim, on each of their computers, and those of other apps on the computer the Pro hangs on:
   what runs in other apps elsewhere this computer does not know. An app without an agent is not there, and with one app alone there is All and nothing else.
@@ -76,7 +82,7 @@ under the glass. A key is a figure and a name, and nothing else (jony and steve 
 | A key's place, all of it the finger's | 232 x 210, the first with its corner at 12, 78. They meet with no gap |
 | The middle of a key's face | 116 from the left of its place, 95 from its top. What follows is from there |
 | The figure | its feet at +12, 64 to 84 high by engine, so that all are of one size to the eye |
-| The name | Inter semibold 24, white, its rows 186 wide at most, baselines at +44 and +70 |
+| The name | Inter semibold 24, white, its rows 176 wide at most, baselines at +43 and +69 |
 | The ring | its middle at -2, .36 of the large one: 127 x 119 at its widest |
 | The apps | Inter semibold 25, from x 30, baseline 47, 38 apart. The chosen one white, the others 42 % of it |
 
@@ -93,7 +99,7 @@ under the glass. A key is a figure and a name, and nothing else (jony and steve 
 
 A name breaks after a space, a hyphen, a dot, a slash or an underscore, where the longer of its two rows is as short as can be; a break that is at no space counts as 20 px more, so
 "checkout-flow / redesign" wins over "checkout- / flow redesign". What two rows do not hold ends with the last whole word, and nothing is left hanging there. A single word that is wider than a
-row ends with its last whole letter.
+row breaks before a capital that follows a small letter, and else ends with its last whole letter.
 
 The keys and their plate are pictures (`firmware/assets/live`, path-traced, with the panel's own grain in them), and the figures are cut from the firmware's pets on a computer
 (`scripts/live_figures.c`), the marks from the logos in `.github/assets/engines`. `scripts/gen_live_art.py` packs all of it into 463 KB of the image. The Pro unpacks it into 4.5 MB of PSRAM while the light draws its first
@@ -136,13 +142,13 @@ A clip of the line's agent is taken as long as they are saying nothing, whatever
 | Frame | |
 |---|---|
 | hello of the Pro `lines:"v3"`, and `chief.ready {lines:true}` | Both know lines. Else a tap on a tile records a note, as before. |
-| `chief.control {op:"talk", to}` | A press on a tile that is not green, or that speaks. `voice.begin {agentId:"@chief", to}` comes with it. |
+| `chief.control {op:"talk", to}` | A press on a tile that is not green. `voice.begin {agentId:"@chief", to}` comes with it. |
 | `chief.control {op:"next", to}` | A press on a green one: it stays lit until its clip. After 10 s with none it is at rest again. |
 | `voice.begin {agentId:"@chief", to}` | One turn of theirs. Its words are for `to`, whatever is pressed meanwhile. |
 | `chief.heard {hold?, over?}` | As on the light. `over`: what they said goes now, and the line stays open. With neither the Pro ends the turn by itself after a pause of 2.5 s, where the light waits one: a computer that is slow with its `hold` cuts nobody off. |
-| `voice.end {heard}` | That turn is over, by a pause, by time, or as they press another tile. Never `voice.abort`: a low word that the Pro's own ear missed may still be made out, and goes. That one is for a stroke up, and for the empty recording that gives way to a clip. The twenty seconds begin anew here. |
-| `chief.end {to, renews?}` | One for each `voice.end` of the open line, in order, once it is known whose words they were. Without `renews` they were not theirs: what was left of the twenty seconds before that recording is left again. One whose `to` is not the open line means nothing. After a `next`: nothing is new after all, and the microphone opens. |
-| `chief.control {op:"last", by:"tap"}` | A press on the tile whose line is open, or a swipe away: `voice.end` comes with it, and `over` by `tap` right behind, without waiting for anything. |
+| `voice.end {heard}` | That turn is over, by a pause, by time, or as they press another tile. Never `voice.abort`: a low word that the Pro's own ear missed may still be made out, and goes. That one is for a stroke up, and for the empty recording that gives way to a clip. |
+| `chief.end {to, renews?}` | One for each `voice.end` of the open line, in order, once it is known whose words they were. Without `renews` they were not theirs: they have taken their share of the twenty seconds, and where those are over the line is, at that moment. One whose `to` is not the open line means nothing. After a `next`: nothing is new after all, and the microphone opens. |
+| `chief.control {op:"last", by:"tap"}` | A press on the tile whose line is open, or a swipe away, while they are heard: `voice.end` comes with it, and `over` by `tap` right behind, without waiting for anything. While its agent speaks: `chief.played {ok:false}`, and `over`. Before its first sound: `over` alone; what is still sent of that clip gets -1. |
 | `chief.control {op:"screen", screen:"live"\|"light"\|"decisions"}` | They went there. Also after each `chief.ready`. |
 | `chief.say {…, to}` | That agent speaks: after a `next`, or on its own line. Taken on LIVE alone and of an agent that has a tile, else refused (-1); and so it is while they say something: a word was made out, or a voice as near as theirs was heard within the last second or two. How near that is the Pro knows by how loud their own words were, after a press or in a turn that `renews`; until then any voice may be theirs for its first 1.5 s. A colleague, or an office that hums, keeps no agent from speaking. Where no word came of what it was refused for, the Pro begins the next recording by itself, and the clip is offered with that. |
 | `chief.news {ids}` | The green tiles, whole each time, nine at most, as many as one screen has: who asks them first, then the newest. The next one is among them once they have heard one. One that was not in the last list chimes, where they are on LIVE and nobody talks. The key whose line is open is in none until its `over`: how that looks is the Pro's own. With none told 1.5 s after a `chief.ready` none is green. |

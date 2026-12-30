@@ -73,10 +73,11 @@ static pod_key_depth_t depth(pod_live_key_t *k, bool finger, uint32_t now)
 
 // ---- its name ------------------------------------------------------------------------------------------------
 
-enum { INK = 0xEFEFEF, OTHER_INK = 0xA9A9A9, CHOSEN_INK = 0xF6F6F6, GLASS = 0x151617 };   // GLASS: a black key under its name
-enum { ROW = 186 };   // what a row of a key takes
+enum { INK = 0xEFEFEF, OTHER_INK = 0xACACAC, CHOSEN_INK = 0xF6F6F6, GLASS = 0x151617, PLATE = 0x242425 };   // GLASS: a black key under its name
+enum { ROW = 178 };   // what a row of a key takes, clear of the gleam on both sides of its face: 176, and the empty point that the letters have on each side
 
 static bool breaks(const char *n, size_t i) { return n[i] && strchr(" -./_", n[i - 1]) && !strchr(" -./_", n[i]); }   // a row may begin at i
+static bool capital(const char *n, size_t i) { return n[i - 1] >= 'a' && n[i - 1] <= 'z' && n[i] >= 'A' && n[i] <= 'Z'; }   // … and where nothing else breaks it, here
 static void piece(char *to, const char *from, size_t n)   // without the spaces around it
 {
     for (; n && *from == ' '; n--) from++;
@@ -121,8 +122,10 @@ static void rows_of(const char *name, char row[2][CABLE_NAME_MAX])
     row[1][0] = 0;
     piece(row[0], name, all);
     if (wide(row[0]) <= ROW) return;
+    bool one = true;   // word
+    for (size_t i = 1; i < all; i++) one &= !breaks(name, i);
     for (size_t i = 1; i < all; i++) {
-        if (!breaks(name, i)) continue;
+        if (!(one ? capital(name, i) : breaks(name, i))) continue;
         piece(a, name, i);
         piece(b, name + i, all - i);
         const int up = wide(a), low = wide(b), cost = (up > low ? up : low) + (name[i - 1] == ' ' ? 0 : NO_SPACE);
@@ -163,7 +166,7 @@ static pod_live_key_t *key_of(pod_out_frame_t *f, const char *id, bool green, bo
 // The place at (x, y) is this agent's. It takes as many runs whatever it shows, so that nothing else is drawn anew for it.
 static void key(pod_out_frame_t *f, const pod_model_t *m, const pod_agent_t *a, int x, int y, uint32_t now)
 {
-    enum { DIM = 96, FIRST = 44, SECOND = 70 };   // the baselines, from the middle of its face
+    enum { DIM = 96, FIRST = 43, SECOND = 69 };   // the baselines, from the middle of its face
     ht_scene_t *s = f->scene;
     const bool talks = pod_talks_on(m, a->id), awaited = pod_is_awaited(m, a->id);   // a green one that they pressed stays lit until its agent speaks
     const bool news = awaited || (!talks && pod_is_green(m, a)), works = m->linked && pod_model_eff(m, a) == POD_WORKING;
@@ -177,7 +180,7 @@ static void key(pod_out_frame_t *f, const pod_model_t *m, const pod_agent_t *a, 
     const bool lit = awaited || talks || down != POD_KEY_UP;
 
     const int cx = x + POD_KEY_W / 2, cy = y + POD_KEY_FACE + pod_key(s, x, y, down, green, lit ? POD_KEY_LAMPS - 1 : lamp(now));
-    pod_key_figure(s, cx, cy, a->engine, works, green > 127, (unsigned)(seen * (m->linked ? 255 : DIM) + .5f), now);
+    pod_key_figure(s, cx, cy, a->engine, works, green, (unsigned)(seen * (m->linked ? 255 : DIM) + .5f), now);
     char row[2][CABLE_NAME_MAX];
     rows_of(a->name, row);
     const unsigned ink = ph_mix(INK, GLASS, (unsigned)(seen * (m->linked ? 100 : 45) + .5f));
@@ -210,7 +213,8 @@ static void line(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m)
     for (int i = 0; i <= n; x += wide[i++] + APART) {
         const int left = x - ROOM, right = x + wide[i] + ROOM;
         if (right <= 0 || left >= POD_W) continue;
-        words(f->scene, x, 47, &ph_sb_25, 25, !strcmp(id[i], nav->app) ? CHOSEN_INK : OTHER_INK, name[i]);
+        const unsigned ink = !strcmp(id[i], nav->app) ? CHOSEN_INK : OTHER_INK;
+        words(f->scene, x, 47, &ph_sb_25, 25, m->linked ? ink : ph_mix(ink, PLATE, 45), name[i]);   // without a computer as dim as the names
         const int hidden = right > POD_W ? right - POD_W : left < 0 ? left : 0;   // a tap on it brings it into sight
         pod_hit_add_id(f, left < 0 ? 0 : left, 0, (right > POD_W ? POD_W : right) - (left < 0 ? 0 : left), POD_LIVE_TOP, POD_A_PICK_APP, hidden, id[i]);
     }

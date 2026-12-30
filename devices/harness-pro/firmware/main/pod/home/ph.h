@@ -11,6 +11,7 @@ void ph_light(ht_scene_t *, uint32_t now, ph_colour_t rest, ph_motion_t, int ene
 void ph_line_light(ht_scene_t *, int x, int y, unsigned on_key, uint32_t now, ph_motion_t, int energy);
 void ph_agent_light(pod_out_frame_t *, const pod_model_t *, int x, int y, unsigned on_key, uint32_t now);   // … of the agent that they talk with or record a note for
 void ph_sent_light(ht_scene_t *, uint32_t now, uint32_t age);
+void ph_light_back(ht_scene_t *s, uint32_t since);   // the light just drawn, on its way back after a Sent
 void ph_off_light(ht_scene_t *, uint32_t now, uint32_t age);
 int ph_no(uint32_t age);
 void ph_light_paint(void);   // render task only, after the scene releases the model lock
@@ -25,7 +26,7 @@ enum { PH_LIGHT_INK = 0x88E7FF, PH_NEWS = 0x3FCB86,
        PH_TINT_MUSE1 = 0xC2A684, PH_TINT_MUSE2 = 0x56442F, PH_TINT_OTHER1 = 0x55555C, PH_TINT_OTHER2 = 0x1D1D21,
        PH_TINT_KILO1 = 0x8F8A2A, PH_TINT_KILO2 = 0x2C2A0C };
 
-enum { CHIEF_SENT_HOLD_MS = 260, CHIEF_SENT_MS = 900, CHIEF_NO_MS = 420, CHIEF_FADE_MS = 500 };
+enum { CHIEF_SENT_HOLD_MS = 260, CHIEF_SENT_MS = 900, CHIEF_BACK_MS = 400, CHIEF_NO_MS = 420, CHIEF_FADE_MS = 500 };
 
 void ph_title(ht_scene_t *, const char *, int cy);
 bool ph_has_recap(const pod_agent_t *);

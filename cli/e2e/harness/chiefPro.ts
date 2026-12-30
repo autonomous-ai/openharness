@@ -51,8 +51,8 @@ const PAUSED_MS = Number(process.env.CHIEF_PAUSE ?? 0)
 const HUSH_MS = 450
 /** A green tile that was pressed is at rest again after so long with nothing said; and two taps on one so soon after each other are one. */
 const NEWS_MS = 10_000, TILE_TWICE_MS = 350
-/** A press on the open line's tile so soon after its agent's last word was on its way to stop that voice: it shuts nothing (POD_SPOKE_MS). */
-const SPOKE_MS = 700
+/** A line that ended by itself so soon before the finger came down: they meant to hang up, and it opens none. */
+const HUNG_UP_MS = 400
 /** What was on its way as a line began, or ended, comes so long after that. */
 const LINE_LATE_MS = 1_500
 /** The most green tiles there are. */
@@ -76,7 +76,7 @@ const ROWS = { pick: 40, page: 12, most: 49, id: 24, words: 48 }
 
 /** What they say, as the fake backend's speech to text has it: a part for each time they begin, with ` … ` between them. A voice takes its time for that, and more words than it can
  *  have said are nobody's. */
-export interface Mouth { readonly speech: string | null }
+export interface Mouth { readonly speech: string | null; textNumber(): number }
 export interface Heard {
   id: number
   text: string
@@ -315,10 +315,16 @@ export class ChiefPro {
     this.tiled = { agentId, at: now }
     this.seen()
     const isOn = this.line === agentId
-    if (isOn && this.isOpen && !this.mic!.isHeard && now - this.spokeAt < SPOKE_MS) return
-    if (isOn && this.isOpen) return this.closes()
-    // What it says now, or is about to say, they have heard enough of.
-    const isNew = this.news.includes(agentId) && !(isOn && (this.clip !== null || this.thinking === 'touch'))
+    // Like a phone: the one key picks up and hangs up, whatever it does. What they were saying goes; what it was saying they have heard enough of; and a green one that had not begun
+    // keeps its news.
+    if (isOn) {
+      if (this.isOpen) return this.closes()
+      if (this.clip?.began) this.dial.send({ t: 'chief.played', id: this.clip.id, ok: false })
+      return this.ends('tap')
+    }
+    const last = this.talks.at(-1)
+    if (last?.to === agentId && last.over === 'silence' && now - last.overAt! < HUNG_UP_MS) return
+    const isNew = this.news.includes(agentId)
     const tells = (): void => this.dial.send({ t: 'chief.control', op: isNew ? 'next' : 'talk', id: 0, to: agentId })
     // On the board the last of what they said to the one before may still be on its way as the press is told.
     const isBefore = this.isSlow && this.line !== null && this.mic !== null
@@ -337,7 +343,6 @@ export class ChiefPro {
   /** A press on another tile is told before the end of the recording on the line that was open. */
   isSlow = false
   /** When the speaker said its last word. */
-  private spokeAt = 0
   /** They press the tile of the open line, or leave LIVE: what they have said goes at once, and the line is over with that. Their own ear may have missed a low yes, so
    *  that with nothing said is for the computer to tell. */
   private closes(): void {
@@ -415,7 +420,7 @@ export class ChiefPro {
     this.isNoting = true
     const uploadId = `note-${++this.uploads}`
     this.dial.send({ t: 'voice.begin', agentId, lang: 'en', sr: 16_000, uploadId })
-    for (const frame of heardClip()) this.dial.audio(frame)
+    for (const frame of heardClip()) this.dial.audio(this.numbered(frame))
     return () => {
       this.isNoting = false
       this.dial.send({ t: 'voice.end', uploadId })
@@ -618,6 +623,12 @@ export class ChiefPro {
     waits(PAUSED_MS)
     return uploadId
   }
+  /** [frame] with the number of what they say in it (fakeBackend.ts). */
+  private numbered(frame: Buffer): Buffer {
+    const pcm = Buffer.from(frame), number = this.backend.textNumber()
+    for (let at = 0; at + 320 <= pcm.length; at += 320) for (let i = 0; i < 16; i++) pcm.writeInt16LE((pcm.readInt16LE(at + i * 2) & ~1) | number >> i & 1, at + i * 2)
+    return pcm
+  }
   /** Their voice, from where they begin until they stop: 0.4 s, and as much again for each twenty letters behind the first thirty. */
   private voice(): Buffer[] {
     const letters = lettersOf((this.backend.speech ?? '').split(' … ')[this.mic!.goes++] ?? '')
@@ -647,7 +658,7 @@ export class ChiefPro {
           return uploadId
         }
       }
-      for (const frame of this.voice()) this.dial.audio(frame)
+      for (const frame of this.voice()) this.dial.audio(this.numbered(frame))
       if (isTold) this.dial.send({ t: 'chief.control', op: 'resume', id: 0 })
       last = Date.now()
     }
@@ -667,14 +678,14 @@ export class ChiefPro {
       clearTimeout(this.silence)
       // Chief was about to speak: the person comes first.
       if (this.clip && !this.clip.began) this.drop()
-      for (const frame of this.voice()) this.dial.audio(gain === 1 ? frame : raised(frame, gain))
+      for (const frame of this.voice()) this.dial.audio(this.numbered(gain === 1 ? frame : raised(frame, gain)))
       if (isLoud) mic.room = setInterval(() => this.dial.audio(Buffer.alloc(200 * 32)), 200)
       return mic.uploadId
     }
     const uploadId = `chief-${++this.uploads}`
     this.recording = true
     this.dial.send({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId })
-    for (const frame of heardClip()) this.dial.audio(frame)
+    for (const frame of heardClip()) this.dial.audio(this.numbered(frame))
     return uploadId
   }
   /** The note ends. [last]: when their last word was. */
@@ -1019,7 +1030,6 @@ export class ChiefPro {
     this.hasSpoken = false
     this.heard.push({ id: clip.id, text: wordsIn(Buffer.concat(clip.parts)), ...(clip.to !== undefined && { to: clip.to }), answer, listen: clip.listen, bytes: clip.total, began: clip.began, still: Math.round(clip.still) })
     this.dial.send({ t: 'chief.played', id: clip.id, ok: true })
-    this.spokeAt = Date.now()
     if (!this.isTalker || !this.talk) return
     if (clip.listen) this.goesOn(TALK_MS)
     else this.ends('end')
