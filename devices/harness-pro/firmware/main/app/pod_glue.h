@@ -26,7 +26,7 @@ typedef enum { POD_LIGHT_RESTS, POD_LIGHT_LISTENS, POD_LIGHT_THINKS, POD_LIGHT_S
 
 enum { POD_SAW_MS = 400, POD_SPOKE_MS = 700 };   // from the eye to the finger on the glass; and from Chief's last word, as the light listens 0.3 s later
 enum { POD_TWICE_MS = 700, POD_TWICE_MODE_MS = 350 };   // two taps in quick succession are one; at the mode they read the word and tap on
-enum { POD_TILE_SENT_MS = 1800, POD_TILE_SEEN_MS = 1000 };   // a note's tile says Sent; and is seen to, before a talk begins
+enum { POD_TILE_SENT_MS = 1800, POD_TILE_SEEN_MS = 1000 };   // a note's tile shows that it is sent; and is seen to, before a talk begins
 
 typedef struct {
     pod_model_t model;
@@ -35,7 +35,7 @@ typedef struct {
     // Live's tiles as they stood before the last frame, and before they last changed places by themselves (`seen`, at `ms`).
     struct { pod_hit_t hits[32], seen[32]; int count, seen_count; uint32_t ms; } was;
     int tiles;                   // the last frame was Live's grid, with so many hits
-    bool moved;                  // the person moved it since: a stroke, another screen, size, tab or app
+    bool moved;                  // the person moved it since: a stroke, another screen, tab or app
     pod_out_t out[8];            // what the touches and the clock ask of the app (pod_ui_take_outs), in order
     uint8_t outs;
     bool cut;                    // Chief's clip is over: the app silences it, and refuses what is still to come of it
@@ -52,6 +52,7 @@ typedef struct {
     cable_tile_t sw_tiles[SWARM_TILES_MAX];
     int sw_n, sw_tile_n;
     uint32_t seen_revision;
+    uint32_t seen_talk;          // the same of what Live shows of a talk or a note (talk_of)
     uint32_t clock_stamp;
     bool dirty;                  // a change the model's revision does not show (the notice)
     // The one-line notice on Live (a refused start, say).

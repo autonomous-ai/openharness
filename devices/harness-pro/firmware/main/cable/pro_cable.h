@@ -36,7 +36,7 @@ bool pro_cable_needs_pick(const char *id, const char *key);
 bool pro_cable_send_app_pick(const char *app);
 // chief.control (chief.md). what: the decision of a `next`, by what an `over` is; "" or NULL for every other op.
 bool pro_cable_chief(const char *op, const char *what);
-// The same of a line (live-talk.md): `to`, the agent it is with. talk, next and nothing.
+// The same of a line (live-talk.md): `to`, the agent it is with. talk and next.
 bool pro_cable_line(const char *op, const char *to);
 // notif.read: this notification was read on the Pro. The daemon ignores one without a valid token, so a bad one is not sent (false).
 bool pro_cable_send_notif_read(const char *agent_id, const char *read_token);

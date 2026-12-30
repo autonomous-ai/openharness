@@ -3149,7 +3149,7 @@ static void hello_names_chief(void)
     const cJSON *chief_v = cJSON_GetObjectItemCaseSensitive(hello, "chief");
     CHECK(PRO ? cJSON_IsString(chief_v) && !strcmp(chief_v->valuestring, "v5") : !chief_v);
     const cJSON *lines = cJSON_GetObjectItemCaseSensitive(hello, "lines");   // a tile of Live is a line to its agent (live-talk.md)
-    CHECK(PRO ? cJSON_IsString(lines) && !strcmp(lines->valuestring, "v1") : !lines);
+    CHECK(PRO ? cJSON_IsString(lines) && !strcmp(lines->valuestring, "v2") : !lines);
     CHECK(!cJSON_GetObjectItemCaseSensitive(hello, "played"));
     cJSON_Delete(hello);
     end_session();
@@ -3348,9 +3348,9 @@ static void lines_out(void)
 {
     if (!PRO) return;
     chief_session();
-    CHECK(pro_cable_line("talk", "a1") && pro_cable_line("next", "a2") && pro_cable_line("nothing", "a1") && pro_cable_chief("screen", "live"));
-    CHECK(nsent == 4 && !strcmp(sent[0], "{\"t\":\"chief.control\",\"op\":\"talk\",\"to\":\"a1\"}") && !strcmp(sent[1], "{\"t\":\"chief.control\",\"op\":\"next\",\"to\":\"a2\"}") &&
-          !strcmp(sent[2], "{\"t\":\"chief.control\",\"op\":\"nothing\",\"to\":\"a1\"}") && !strcmp(sent[3], "{\"t\":\"chief.control\",\"op\":\"screen\",\"screen\":\"live\"}"));
+    CHECK(pro_cable_line("talk", "a1") && pro_cable_line("next", "a2") && pro_cable_chief("screen", "live"));
+    CHECK(nsent == 3 && !strcmp(sent[0], "{\"t\":\"chief.control\",\"op\":\"talk\",\"to\":\"a1\"}") && !strcmp(sent[1], "{\"t\":\"chief.control\",\"op\":\"next\",\"to\":\"a2\"}") &&
+          !strcmp(sent[2], "{\"t\":\"chief.control\",\"op\":\"screen\",\"screen\":\"live\"}"));
     reset();
     CHECK(pro_cable_voice_begin("@chief", "en", 16000, "up7", NULL, "a1") && strstr(sent[0], "\"agentId\":\"@chief\"") && strstr(sent[0], "\"to\":\"a1\""));
     CHECK(pro_cable_voice_begin("@chief", "en", 16000, "up8", NULL, "") && nsent == 2 && !strstr(sent[1], "\"to\""));

@@ -258,7 +258,9 @@ export class World {
     const tick = (): void => {
       if (isOver || this.slowMs || socket.readyState !== 1) return
       const heard = numbersIn(pcm), isPause = heard.length > told && pcm.length / BLOCK - heard.at(-1)!.last > 60
-      send({ type: 'partial', text: this.sentence(heard.slice(told)).replace(/\.$/, ''), final: isPause, start: 0, end: pcm.length / BLOCK / 100 })
+      const text = this.sentence(heard.slice(told)).replace(/\.$/, '')
+      // As the backend: of a stretch with no word in it nothing is told.
+      if (text) send({ type: 'partial', text, final: isPause, start: 0, end: pcm.length / BLOCK / 100 })
       if (isPause) told = heard.length
       this.later(this.int(700, 1_200), tick)
     }

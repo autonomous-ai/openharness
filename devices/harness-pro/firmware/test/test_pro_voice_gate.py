@@ -84,8 +84,6 @@ void last_words_phase(lw_task_t t, const char *p) { (void)t; (void)p; }
 void last_words_rx(uint32_t ms) { (void)ms; }
 size_t heap_caps_get_free_size(unsigned c) { (void)c; return 0; }
 size_t heap_caps_get_largest_free_block(unsigned c) { (void)c; return 0; }
-uint8_t config_load_columns(void) { return 3; }
-bool config_save_columns(uint8_t n) { return n>=1 && n<=3; }
 uint8_t config_load_brightness(void) { return 220; }
 bool config_load_muted(void) { return true; }
 bool pro_settings_muted(void) { return true; }
@@ -204,6 +202,7 @@ bool pro_rec_mic_tried(void) { return REC.mic_tried; }
 bool pro_rec_voice(void) { return REC.speaking; }
 bool pro_rec_speaking(void) { return REC.speaking; }
 void pro_rec_word(void) {}
+unsigned pro_rec_since(void) { return 500; }
 unsigned pro_rec_loudness(void) { return 0; }
 // The capture task opened the mic, and (later) the sender finished with the clip.
 static void mic_opens(void) { REC.mic_tried = true; }

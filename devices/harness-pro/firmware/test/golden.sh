@@ -41,10 +41,9 @@ screens=(chief chief:listen chief:listen:low chief:listen:loud chief:listen:late
  decisions:off
  decisions:6:advice:pick decisions:6:auto:pick decisions:6:ask:pick decisions:lit:advice:pick decisions:green:auto:pick decisions:long:advice:pick decisions:viet:auto:pick decisions:none:auto
  decisions:off:auto:pick
- live live:2 live:1 live:note live:2:note live:1:note live:sending live:sent live:needs live:2:needs live:hundred
- live:team live:team:needs live:empty
- live:news live:2:news live:1:news live:needs:news live:hundred:news live:told live:line:listen live:2:line:listen live:1:line:listen live:line:listen:late live:line:think:told
- live:2:line:think:told live:line:speak live:2:line:speak
+ live live:note live:sending live:sent live:needs live:hundred live:team live:team:needs live:empty live:offline live:names live:marks
+ live:news live:hundred:news live:told live:line:listen live:line:listen:low live:line:think live:line:think:told live:line:speak live:line:listen:names live:finger live:news:finger live:line:listen:finger
+ live:flat live:flat:news live:flat:line:listen:finger
  look:fw look:cli look:be look:web look:desk look:docs look:cur look:kilo look:be:offline look:desk:long look:fw:needs look:fw:note look:fw:sending look:fw:sent look:fw:told
  look:fw:line:listen look:fw:line:think:told look:fw:line:speak
  ota:0 ota:62 ota:100 ota:restart)

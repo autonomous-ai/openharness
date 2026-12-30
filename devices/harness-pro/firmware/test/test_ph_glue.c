@@ -1,4 +1,4 @@
-// Live under a finger, through pod_glue.c alone: the grid, the strip of names, the size of its tiles, a closer look, and what
+// Live under a finger, through pod_glue.c alone: the grid, the strip of names, a key that goes in, a closer look, and what
 // holds still meanwhile. And the roster at its cap, as the glue feeds it. No app, no cable and no clock but `now`: the talk
 // with Chief, DECISIONS and everything that is sent are test_pro_sim.sh's.
 #include <stdio.h>
@@ -7,6 +7,7 @@
 
 #include "app/pod_glue.h"
 #include "pod/pod_apps.h"
+#include "pod/pod_key.h"
 #include "pod/home/ph.h"
 
 static int checks;
@@ -94,7 +95,7 @@ static void live(int agents, int tabs)
 static void the_grid_stops_on_a_row(void)
 {
     live(20, 1);   // seven rows, three on the glass
-    const int row = pod_live_step(3), end = 4 * row;
+    const int row = POD_LIVE_STEP, end = 4 * row;
     (void)touch(true, 360, 600);
     (void)touch(true, 360, 500);
     CHECK(U.nav.live_y == 100);
@@ -125,7 +126,7 @@ static void a_name_filters_the_grid(void)
     CHECK(tap_on(POD_A_OPEN_TAB, "t1").fx == POD_FX_NONE && !strcmp(U.nav.team_id, "t1") && !U.nav.members_y);
     CHECK(pod_members(&U.nav, &U.model, NULL) == 20 && !strcmp(first_tile(), "a01"));
     (void)drag(360, 600, 360, 390);
-    CHECK(U.nav.members_y == pod_live_step(3) && U.nav.live_y == all);
+    CHECK(U.nav.members_y == POD_LIVE_STEP && U.nav.live_y == all);
     (void)tap_on(POD_A_OPEN_TAB, "");   // All
     CHECK(!U.nav.team_id[0] && U.nav.live_y == all && pod_members(&U.nav, &U.model, NULL) == 40);
     // Its tab is closed on the computer: everyone again.
@@ -162,21 +163,69 @@ static void the_names_slide(void)
     CHECK(on("off"));
 }
 
-// The size of the tiles goes 3, 2, 1 across and round again, and the row on top stays in sight.
-static void a_tile_size_keeps_its_place(void)
+// How far in the key of an agent is, as it is drawn; -1: it is not on the glass.
+static int depth(const char *id)
 {
-    live(30, 1);
-    (void)drag(360, 600, 360, 600 - 2 * 210);
-    CHECK(!strcmp(first_tile(), "a06"));
-    static const int cols[] = {2, 1, 3};
-    for (int i = 0; i < 3; i++) {
-        (void)tap_on(POD_A_LAYOUT, NULL);
-        CHECK(pod_live_cols(&U.nav) == cols[i] && !strcmp(first_tile(), "a06"));
-        CHECK(count(POD_A_FOLLOW) == cols[i] * cols[i]);
+    const pod_hit_t *h = hit(POD_A_FOLLOW, id);
+    pod_key_t k;
+    for (int i = 0; h && i < S.count; i++) {
+        const int x = S.runs[i].x + S.runs[i].w / 2, y = S.runs[i].y + S.runs[i].pro_height / 2;
+        if (x >= h->x && x < h->x + h->w && y >= h->y && y < h->y + h->h && pod_key_of(&S.runs[i], &k)) return k.in;
     }
-    (void)tap_on(POD_A_LAYOUT, NULL);   // one size for every name on the strip
-    (void)tap_on(POD_A_OPEN_TAB, "t0");
-    CHECK(pod_live_cols(&U.nav) == 2);
+    return -1;
+}
+static bool moves(bool down, int x, int y)   // whether the app is to draw at once
+{
+    bool changed;
+    now += 16;
+    pod_ui_touch(&U, down, x, y, now, &changed);
+    if (changed) render();
+    (void)asked();
+    return changed;
+}
+
+// The key under a finger goes in as it comes down, and that is drawn at once. A finger that goes on, to stroke or to swipe, lets it up again; so does one that is lost.
+static void a_key_goes_in_under_the_finger(void)
+{
+    enum { TAP, SIDEWAYS, STROKE, LOST, HELD, WAYS };
+    for (int way = 0; way < WAYS; way++) {
+        live(20, 1);
+        const pod_hit_t *h = hit(POD_A_FOLLOW, "a04");
+        const int x = h->x + 100, y = h->y + 100;
+        CHECK(depth("a04") == 0);
+        CHECK(moves(true, x, y) && depth("a04") == POD_KEY_DEEP && depth("a03") == 0);
+        CHECK(!moves(true, x + POD_TAP_SLOP - 4, y) && !moves(true, x, y));   // a finger is never quite still
+        if (way == TAP) CHECK(moves(false, x, y) && C->recording && depth("a04") >= POD_KEY_LINE);
+        if (way == SIDEWAYS) {
+            CHECK(moves(true, x - 40, y) && depth("a04") < POD_KEY_DEEP && pod_ui_wake_ms(&U, now) <= 33);
+            now += 100;
+            render();
+            CHECK(depth("a04") == 0 && !C->recording);
+            (void)moves(true, x, y);
+            CHECK(depth("a04") == 0);   // nor does it go in again as the finger comes back
+        }
+        if (way == STROKE) CHECK(moves(true, x, y - 60) && depth("a04") == -1 && U.nav.live_y == 60);
+        if (way == LOST) {
+            pod_ui_touch_cancel(&U);
+            CHECK(pod_ui_take_changed(&U));
+            now += 100;
+            render();
+            render();
+            CHECK(depth("a04") < POD_KEY_DEEP);
+            now += 100;
+            render();
+            CHECK(depth("a04") == 0);
+        }
+        if (way == HELD) {
+            now += 600;
+            CHECK(moves(false, x, y) && on("agent"));
+            (void)drag(200, 360, 500, 360);
+            CHECK(on("live") && depth("a04") == 0);
+        }
+    }
+    live(20, 1);   // on a name above them no key is pressed
+    CHECK(!moves(true, 100, 30));
+    for (int i = 0; i < 9; i++) CHECK(depth(IDS[i]) == 0);
 }
 
 // Whoever asks comes first, but not under a finger, while a note records, or before its "Sent" is over: a tile a person
@@ -208,22 +257,18 @@ static void tiles_hold_still_under_a_finger(void)
     CHECK(!strcmp(first_tile(), "a03"));
 }
 
-// Held, a tile opens a closer look; there a tap talks, a hold does nothing. A stroke up from the bottom leaves it, and so does a
-// swipe: to the left Live, to the right Chief.
+// Held, a tile opens a closer look; there a tap talks, a stroke up from the bottom or a swipe leaves, a hold does nothing.
 static void a_closer_look_and_out(void)
 {
     live(6, 1);
-    for (int way = 0; way < 3; way++) {
+    for (int way = 0; way < 2; way++) {
         const pod_hit_t *h = hit(POD_A_FOLLOW, "a02");
         CHECK(h && hold(h->x + 40, h->y + 40).fx == POD_FX_AGENT_OPEN && on("agent") && !C->recording);
         CHECK(hold(360, 360).fx == POD_FX_NONE && on("agent") && !C->recording);
         CHECK(drag(360, 500, 360, 380).fx == POD_FX_NONE && on("agent"));   // not from the bottom
-        if (way == 2) (void)drag(200, 360, 500, 360);
-        else if (way) (void)drag(500, 360, 200, 360);
+        if (way) (void)drag(200, 360, 500, 360);
         else (void)drag(360, 700, 360, 560);
-        CHECK(U.nav.screen == (way == 2 ? POD_LIGHT : POD_LIVE) && !U.nav.agent[0] && !C->recording);
-        if (way == 2) (void)drag(500, 360, 200, 360);
-        CHECK(on("live"));   // the grid, not the closer look they left
+        CHECK(on("live") && !C->recording);
     }
     const pod_hit_t *h = hit(POD_A_FOLLOW, "a02");
     (void)hold(h->x + 40, h->y + 40);
@@ -231,34 +276,6 @@ static void a_closer_look_and_out(void)
     CHECK(drag(360, 700, 360, 560).fx == POD_FX_VOICE_ABORT && !C->recording && on("agent"));   // the note goes first
     (void)drag(360, 700, 360, 560);
     CHECK(on("live"));
-}
-
-// The closer look opens under the finger, once it has rested there for half a second, and the lift after it is nothing more. A finger
-// that moves is a stroke, however long it takes.
-static void a_hold_opens_under_the_finger(void)
-{
-    live(6, 1);
-    const pod_hit_t *h = hit(POD_A_FOLLOW, "a02");
-    const int x = h->x + 40, y = h->y + 40;
-    pod_out_t o = touch(true, x, y);
-    for (int t = 0; t < 480; t += 16) { o = touch(true, x + t / 16 % 3, y); CHECK(o.fx == POD_FX_NONE && on("live")); }
-    for (int t = 0; t < 64 && o.fx == POD_FX_NONE; t += 16) o = touch(true, x, y);
-    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a02") && on("agent"));
-    render();
-    for (int t = 0; t < 1600; t += 16) CHECK(touch(true, x, y).fx == POD_FX_NONE && on("agent"));
-    CHECK(touch(false, x, y).fx == POD_FX_NONE && on("agent") && !C->recording);
-
-    live(6, 1);
-    h = hit(POD_A_FOLLOW, "a02");
-    (void)touch(true, h->x + 40, h->y + 40);
-    for (int t = 0; t < 900; t += 16) CHECK(touch(true, h->x + 40, h->y + 90).fx == POD_FX_NONE && on("live"));
-    CHECK(touch(false, h->x + 40, h->y + 90).fx == POD_FX_NONE && on("live"));
-
-    // While a note is open a slow press on its tile sends it, as a tap does.
-    live(6, 1);
-    CHECK(tap_on(POD_A_FOLLOW, "a02").fx == POD_FX_VOICE_BEGIN);
-    h = hit(POD_A_FOLLOW, "a02");
-    CHECK(hold(h->x + 40, h->y + 40).fx == POD_FX_VOICE_END && on("live"));
 }
 
 // On the grid a stroke up on the open note's tile discards it, never sends it; a tap beside it does nothing.
@@ -376,6 +393,51 @@ static void what_wakes_the_glass(void)
     C->ready = false;
     pod_ui_notice(&U, "Not sent", 5000);
     CHECK(pod_ui_wake_ms(&U, 7990) == 10 && pod_ui_wake_ms(&U, 9000) == 1);
+    // Live: nothing of it moves but what works, what is green and what is let go.
+    live(6, 1);
+    CHECK(pod_ui_wake_ms(&U, now) == 1000);
+    pod_ui_turn(&U, "a01", "started", "", 0, now);
+    render();
+    for (uint32_t t = now; t < now + 200; t++) { const uint32_t w = pod_ui_wake_ms(&U, t); CHECK(w >= 1 && w <= POD_PH_ANIM_MS); }
+    pod_ui_turn(&U, "a01", "done", "", 0, now);
+    render();
+    CHECK(pod_ui_wake_ms(&U, now) == 1000);
+    pod_ui_question(&U, "a02", "Which branch?");   // green, as this computer knows no lines
+    render();
+    int pictures = 0;
+    for (uint32_t t = 20000; t < 22000; pictures++) { now = t; render(); const uint32_t w = pod_ui_wake_ms(&U, t); CHECK(w >= 1 && w <= 1000); t += w; }
+    CHECK(pictures >= 14 && pictures <= 26);   // thirty a second while the lamp comes and goes, and none in between
+}
+
+// Live is not drawn again by itself where nothing moves. So whatever of a talk or a note changes, wherever that is done, asks for a picture, once.
+static void a_still_live_misses_nothing(void)
+{
+    live(6, 1);
+    pod_ui_question(&U, "a03", "Which branch?");
+    CHECK(pod_ui_take_changed(&U));
+    render();
+#define DRAWN(change) do { change; CHECK(pod_ui_take_changed(&U)); render(); CHECK(!pod_ui_take_changed(&U)); } while (0)
+    CHECK(!pod_ui_take_changed(&U));
+    C->ready = true;                 // it still knows no lines: who asks is green, as before
+    CHECK(!pod_ui_take_changed(&U));
+    DRAWN(C->lines = true);          // from here on the computer tells who is green
+    DRAWN(C->ready = false);
+    DRAWN(C->ready = true);
+    DRAWN(C->lines = false);
+    DRAWN((snprintf(C->direct, sizeof C->direct, "a01"), C->recording = true));
+    DRAWN(C->sending = true);
+    DRAWN(pod_ui_note_over(&U, true, now));
+    DRAWN(C->sent_until = 0);
+    DRAWN((C->ready = C->lines = C->talk = true, snprintf(C->line, sizeof C->line, "a02")));
+    DRAWN(C->line[2] = '4');
+    DRAWN(C->talk = false);
+    DRAWN((snprintf(C->told, sizeof C->told, "a02"), C->told_until = 5));
+    DRAWN(C->told_until = 0);
+    DRAWN(C->heard_by = 7);
+    DRAWN(C->heard_by = 0);
+#undef DRAWN
+    C->last_sound = C->said_at = C->turn_at = 77;   // what is not on the glass asks for none
+    CHECK(!pod_ui_take_changed(&U));
 }
 
 // ---- the roster at its cap ----------------------------------------------------------------------------------------------
@@ -481,19 +543,20 @@ static void full_roster_names_only_the_list_in_progress(void) {
 
 int main(void)
 {
+    while (pod_key_work()) {}
     the_grid_stops_on_a_row();
     a_name_filters_the_grid();
     the_names_slide();
-    a_tile_size_keeps_its_place();
+    a_key_goes_in_under_the_finger();
     tiles_hold_still_under_a_finger();
     a_closer_look_and_out();
-    a_hold_opens_under_the_finger();
     a_note_and_its_stroke();
     a_waiting_tile();
     a_tap_is_for_the_tile_they_saw();
     a_note_stays_in_sight();
     a_contact_is_its_pages();
     what_wakes_the_glass();
+    a_still_live_misses_nothing();
     roster_rows_carry_host_and_caps();
     full_roster_keeps_what_the_list_names();
     full_roster_keeps_the_list_order();

@@ -7,8 +7,8 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 ## What it is like
 
 1. **Press a tile, talk, press it again.** The microphone is open from the first press to the second, and at no other time. Nothing ends it in between: they may stop and
-   think. The tile is lit as the light is while they speak, and the agent's pane comes up on the computer. With the second press it goes to that agent, word for word, as if
-   typed, and the tile says "Sent".
+   think. The key stays in and has the light on it while they speak, and the agent's pane comes up on the computer. With the second press it goes to that agent, word for word,
+   as if typed: the key comes up, and the agent's figure sets to work.
 2. **It answers, in its own voice.** While they are still with that one its answer is spoken as soon as it is there, in one to three short sentences. To say something
    back they press.
 3. **Press another tile** and they are with that one. What they had said to the first goes, and it goes on working.
@@ -25,6 +25,21 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 - They are with an agent for a minute after their last word to it, on LIVE, while they press no other tile. Later, or from any other, its answer is green.
 - Whom the words are for is the tile they pressed, always. No name in them changes it, and no model decides it.
 - Chief begins nothing while they are on LIVE and touched it or spoke in the last ten minutes. What waits stays on DECISIONS.
+
+## How it looks
+
+Nine keys on a dark board, three by three, as on a switchboard; more agents are a stroke further. A key is a figure and a name, and nothing else.
+
+- **Black**: nothing for them. **Green**, lit from behind: it answers their call, or waits for their decision. Green keys blink twice every two seconds, all at once, and are never quite dark.
+  Nothing else on LIVE has a colour, and nothing is amber.
+- **The figure** works or stands still, as its agent does. It sets to work as soon as the agent has their words. An engine without a figure has its mark, which nods as it works.
+- **The key they are on** stays in, and has the ring of light alone, as large as it takes, for as long as somebody talks there, they or the agent. Then the figure is back.
+- A key goes in under a finger at once, and comes up in a tenth of a second. A finger that goes on, to stroke or to swipe, lets it up and has pressed nothing.
+- A long name has two rows and ends with the key, without dots.
+- An agent whose computer is away has no key. While the Pro itself has no computer all of them are dim and still.
+
+No picture of a key is in the firmware. Each is worked out from its shape, the light from above and the lamp behind it, once after a start, in slices between two pictures, and kept in
+5 MB of PSRAM with the figures (`main/pod/pod_key.c`). For those five seconds, and where there is no room for one, it is flat. LIVE is never half made.
 
 ## What goes to an agent
 
@@ -43,7 +58,7 @@ another app, and I answer there.", and its tile is never green.
 ## What is news, and what is spoken
 
 - News: what comes of their words of LIVE, the first thing the agent writes after them and what its turn ends with; and what waits for them, a question on its screen or an open decision, whoever
-  began that work. Not what comes of words that they typed: they are at the computer with that agent then, also where they had called it before. Of the last four hours, and
+  began that work. Not leave to do something, which is given at the computer alone: only an agent that they called says so, once. Not what comes of words that they typed: they are at the computer with that agent then, also where they had called it before. Of the last four hours, and
   until they heard it, here or from Chief. An agent that went on working after its question says the question, and not what it wrote of its work.
 - Of a message that is short and plain (up to 200 letters, no code, no list) its own words are spoken. Of any other a short version by the model of the talk
   (`prompts/line-says.md`): in the first person, in the language they speak, what they asked first, then what it needs of them, as a question. Nothing that is not in the
@@ -67,11 +82,11 @@ the microphone does not open by itself. `played`, a cut and `last` hold as there
 | `chief.control {op:"screen", screen:"live"\|"light"\|"decisions"}` | They went there. Also after each `chief.ready`. |
 | `chief.say {…, to}` | That agent speaks, and its tile is lit. Taken on LIVE alone and of an agent that has a tile, else refused (-1). |
 | `chief.news {ids}` | The green tiles, whole each time, nine at most, as many as one screen has: who asks them first, then the newest. The next one is among them once they have heard one. One that was not in the last list chimes, where they are on LIVE and no talk is on. With none told 1.5 s after a `chief.ready` none is green. |
-| `chief.sent {id, to}` | `to` has their words: "Sent" on its tile for 1.5 s. |
+| `chief.sent {id, to}` | `to` has their words: its figure works, for 1.5 s if its turn does not begin by then. |
 
 A press on another tile while a recording is under way ends that with `voice.end`; a talk with Chief is over (`over` by `tap`). The tile of the line is always on the glass: a grid that
-shows another page goes there. On LIVE green is news alone: "Sent" is in the light's blue, a working agent's clock is grey, and no other alert makes a sound there. Two quick
-taps on a tile are one.
+shows another page goes there. On LIVE green is news alone, and no other alert makes a sound there. To a computer that does not know lines, green is who asks. Two quick taps on a tile
+are one.
 
 Tiles stand still while they are on LIVE. As they come to it the green ones stand first, the newest news in front, then who asks, then the agents they talked to last. One that turns green outside
 the glass shows as a short green bar at the edge on its side.

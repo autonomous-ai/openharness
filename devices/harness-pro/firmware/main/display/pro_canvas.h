@@ -41,6 +41,8 @@ bool ht_pro_rect_aa(ht_scene_t *s, int x, int y, int w, int h, int radius, uint1
 bool ht_pro_rect_aa_stroke(ht_scene_t *s, int x, int y, int w, int h, int radius, uint16_t ink, uint16_t fill);
 bool ht_pro_image(ht_scene_t *s, int x, int y, const ht_pro_bitmap_t *bitmap);
 bool ht_pro_image_faded(ht_scene_t *s, int x, int y, const ht_pro_bitmap_t *bitmap, unsigned opacity);   // opacity 1..254 of 255
+// Whether the run hides all of the region: the ground need not be laid there.
+bool ht_pro_hides(const ht_run_t *r, ht_rect_t region);
 void ht_pro_raster(const ht_run_t *run, ht_rect_t clip, uint16_t *out);
 
 // Blend fg over bg by a/255 (RGB565).

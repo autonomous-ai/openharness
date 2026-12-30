@@ -9,7 +9,7 @@
 #include "pod/pod_view_shared.h"
 #include "pro_canvas.h"
 
-enum { LEFT = 24, WIDTH = 672, HEIGHT = DEC_PITCH - 12, PAD = 30, TOP = POD_LIVE_TOP, END = TOP + DEC_ROWS * DEC_PITCH };
+enum { LEFT = 24, WIDTH = 672, HEIGHT = DEC_PITCH - 12, PAD = 30, TOP = DEC_TOP, END = TOP + DEC_ROWS * DEC_PITCH };
 
 // Cut between two words where it does not fit, as the computer cuts it: the last one that has room, and what stands behind it no more.
 static void fit_words(char *out, size_t cap, const char *t, const ht_pro_font_t *face, int w)

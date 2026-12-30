@@ -144,7 +144,7 @@ typedef struct {
         bool talk;                       // a talk is on, from its first tap or clip until it is over
         bool lines;                      // the computer knows lines (docs/live-talk.md): a tile of Live is pressed to talk with its agent, else for a note
         char line[ID_MAX];               // whom the talk is with, an agent on Live or "" for Chief; once it is over, whom the last one was with
-        char told[ID_MAX];               // Live: the agent that has their words, and its tile says Sent until then
+        char told[ID_MAX];               // Live: the agent that has just got their words: its figure works until then, whatever its turn does
         uint32_t told_until;
         bool thinking;                   // the light waits for Chief's words
         bool speaking;                   // Chief's clip is playing
@@ -163,11 +163,12 @@ typedef struct {
         uint32_t ended_at, late_ms;      // Chief's words or a talk ended, or one began by itself: a finger that comes down so soon after was meant for what was before
         const char *shut_by;             // the microphone is shut for good, by a tap or the silence: without an answer the talk is over by that
         bool led;                        // they began the talk and nothing is heard yet
-        bool fresh;                      // they pressed a green tile: it says what is new, and the microphone opens only after that
+        bool fresh;                      // they pressed a green tile: it says what is new
+        uint32_t heard_by;               // the agent in `line` has just said it: its tile is not green until the computer had the time to say so
         uint32_t turn_at;                // when the last turn was: the 20 s run from here, over all recordings
         uint32_t listen_at;              // when the microphone opens for Chief, 0 never
         uint32_t over_at;                // when a talk ended at the open microphone: the light fades from here
-        uint32_t sent_until;             // Live: the note's tile says Sent until then
+        uint32_t sent_until;             // Live: the same of a note
         uint32_t sent_at;                // when a decision reached its agent: the green light
         bool gone;                       // the computer said that he is not there: it hears of each tap that finds him so
         uint32_t gone_at;                // when he went: the light turns grey
@@ -359,7 +360,7 @@ void pod_fmt_age(char *out, size_t n, uint32_t secs);
 // The ms until pod_fmt_age's words for an age of age_ms next change: its next whole minute, hour or day; a day past 99
 // days (they never change; a finite wake). The one turnover every age on the glass redraws at.
 uint32_t pod_age_next_ms(uint64_t age_ms);
-// What an agent waits for the person with, NULL nothing: its tile is amber.
+// What an agent waits for the person with, NULL nothing.
 const ht_need_t *pod_home_request(const pod_model_t *, const pod_agent_t *);
 // It has a tile on Live: its computer is there, and it is no bare terminal.
 bool pod_home_key(const pod_model_t *, const pod_agent_t *);
@@ -370,9 +371,11 @@ bool pod_on_line(const pod_model_t *m, const char *id);
 // It has a tile on Live, in some filter: a plain terminal has none.
 bool pod_has_tile(const pod_model_t *m, const char *id);
 bool pod_has_news(const pod_model_t *m, const char *id);
+// Its key is green: it has something for them. Which those are the computer tells; where it does not know lines, they are who asks.
+bool pod_is_green(const pod_model_t *m, const pod_agent_t *);
 // The agents with news, whole each time. True: one of them had none before.
 bool pod_model_news(pod_model_t *m, const char *const ids[], int n);
-// Its tile says Sent: of what they said on its line, or of a note.
+// It has just got their words, on its line or as a note: its figure sets to work.
 bool pod_told(const pod_model_t *m, const char *id);
 // A tab's agents in pane order, skipping unknown slots; at most max; 0 for a tab out of range.
 int pod_model_tab_agents(const pod_model_t *, int tab, const pod_agent_t *out[], int max);

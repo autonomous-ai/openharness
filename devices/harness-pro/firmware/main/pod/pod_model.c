@@ -1183,6 +1183,7 @@ bool pod_told(const pod_model_t *m, const char *id)
 
 bool pod_has_news(const pod_model_t *m, const char *id)
 {
+    if (m->chief.heard_by && !strcmp(m->chief.line, id)) return false;
     for (int i = 0; i < m->news_count; i++) if (!strcmp(m->news[i], id)) return true;
     return false;
 }
@@ -1207,6 +1208,11 @@ bool pod_model_news(pod_model_t *m, const char *const ids[], int n)
     m->news_count = (uint8_t)count;
     m->revision++;
     return fresh;
+}
+
+bool pod_is_green(const pod_model_t *m, const pod_agent_t *a)
+{
+    return m->chief.ready && m->chief.lines ? pod_has_news(m, a->id) : pod_home_request(m, a) || pod_model_eff(m, a) == POD_ASKING;
 }
 
 void pod_live_arrange(pod_model_t *m)

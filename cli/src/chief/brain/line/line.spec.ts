@@ -392,21 +392,36 @@ describe('a press', () => {
     await pass()
     expect(devices.clips).toEqual([])
   })
-  it('on the tile that speaks stops it, and what it said counts as heard; what the voice failed does not', async () => {
+  it.each([['the tile that speaks', () => docs], ['another', () => site]])('on %s stops it, and what it said counts as heard', async (_, pressed) => {
     calls(docs, 'Write it.')
     await writesTo(docs, 'It is written.')
     await take({ touch: 'next', to: docs.id })
     await pass(3_000)
+    // As the cable tells it: the clip first, then the talk that ends with it, and then the touch that did both.
     await take({ said: { id: last()!.id, ok: false } })
-    await take({ over: 'end' })
-    expect(devices.green.at(-1)).toEqual([docs.id])
-    await take({ touch: 'next', to: docs.id })
-    await pass(3_000)
     await take({ over: 'tap' })
-    await press(docs)
+    await take({ touch: 'talk', to: pressed().id })
+    await take({ over: 'silence' })
+    await pass(3_000)
+    expect(devices.green.at(-1)).toEqual([])
+  })
+  it('on a stroke or a press that ends it, too; what the voice failed, or the cable, is still news', async () => {
+    calls(docs, 'Write it.')
+    await writesTo(docs, 'It is written.')
+    for (const over of ['end', 'lost', 'elsewhere', 'silence'] as const) {
+      await take({ touch: 'next', to: docs.id })
+      await take({ said: { id: last()!.id, ok: false } })
+      await take({ over })
+      expect(devices.green.at(-1)).toEqual([docs.id])
+      // A touch after that ends nothing that spoke.
+      await take({ touch: 'talk', to: site.id })
+      await take({ over: 'tap' })
+      expect(devices.green.at(-1)).toEqual([docs.id])
+    }
+    await take({ touch: 'next', to: docs.id })
     await take({ said: { id: last()!.id, ok: false } })
-    await says(docs, 'Print it, then.')
-    expect([devices.green.at(-1), devices.sends.map((one) => one.text)]).toEqual([[], ['Print it, then.']])
+    await take({ over: 'tap' })
+    expect(devices.green.at(-1)).toEqual([])
   })
 })
 
@@ -461,11 +476,25 @@ describe('what it needs of them', () => {
     ['marked as one, whatever its words are', { text: 'Bash command: touch opened', options: ['Yes', 'No'], isLeave: true as const }],
     ['from a computer that does not mark it', { text: 'Approve Bash command: touch opened', options: ['Yes', 'No'] }],
   ])('and is known for that where it is %s', async (_, question) => {
-    has(site, 'Open the box.')
+    calls(site, 'Open the box.')
     reader.change(site, { state: 'asking', question: { id: 'p1', ...question } })
     await pass()
     await take({ touch: 'next', to: site.id })
     expect(devices.clips.map((clip) => clip.text)).toEqual(['I need your permission first. That waits at the computer.'])
+    await heard()
+    await take({ screen: 'light' })
+    // It wants leave for the next thing, and they know: no tile that nothing they do here ends.
+    reader.change(site, { state: 'working', question: undefined })
+    await pass(1_000)
+    reader.change(site, { state: 'asking', question: { ...question, id: 'p2' }, at: new Date().toISOString() })
+    await pass(5_000)
+    expect(devices.green.at(-1)).toEqual([])
+  })
+  it('and of one that they never called it is no news at all', async () => {
+    reader.change(site, { state: 'asking', question: { id: 'p1', text: 'Bash command: touch opened', options: ['Yes', 'No'], isLeave: true } })
+    reader.change(docs, { state: 'asking' })
+    await pass(10_000)
+    expect(devices.green.flat()).toEqual([])
   })
   it('and so it is where its screen says nothing that is read: with it they hear that at once, else its tile turns green', async () => {
     await press(site)

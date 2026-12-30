@@ -29,6 +29,7 @@
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
 #include "pod/pod_apps.h"
+#include "pod/pod_key.h"
 #include "pro_display.h"
 #include "pro_frame.h"
 #include "sys/config_store.h"
@@ -120,6 +121,7 @@ BaseType_t xTaskCreate(TaskFunction_t fn, const char *name, uint32_t stack, void
 
 // The hello task's sleep: its wake is recorded and the main thread runs until the clock reaches it. Any other
 // thread's sleep would wait for a turn that never comes.
+static bool g_cold;      // its first seconds are what is looked at: the keys are worked out as on the Pro
 static bool g_booting;   // app_main runs on the main thread: its sleeps are the board's time passing
 static void run_due(int64_t t, bool inclusive);
 
@@ -326,6 +328,7 @@ bool pro_rec_recording(void) { return g_rec.recording; }
 bool pro_rec_mic_tried(void) { return g_rec.mic_tried; }
 bool pro_rec_speaking(void) { return g_rec.speaking; }
 void pro_rec_word(void) { voice_activity_word(&g_rec.activity); }
+unsigned pro_rec_since(void) { return voice_activity_since(&g_rec.activity); }
 unsigned pro_rec_loudness(void) { return g_rec.activity.loudness; }
 bool audio_capture_init(void) { return true; }
 // Only the simulated clock advances the speaker: how much of the clip there is, how far it is, and for how long it has been
@@ -403,9 +406,6 @@ static void rec_pcm(const uint8_t *pcm, size_t n)
 static uint8_t g_brightness = 220;   // config_store.c's factory defaults
 static bool g_muted = true;
 static char g_voicelang[CFG_VLANG_MAX] = "en";
-static uint8_t g_columns=3;
-uint8_t config_load_columns(void) { return g_columns; }
-bool config_save_columns(uint8_t n) { g_columns=n; return true; }
 uint8_t config_load_brightness(void) { return g_brightness; }
 void config_save_brightness(uint8_t level) { g_brightness = level; }
 bool config_load_muted(void) { return g_muted; }
@@ -713,7 +713,7 @@ static void answer(void)
 
 static const char *const ACTION[] = {
     [POD_A_NONE] = "none", [POD_A_CHIEF] = "chief", [POD_A_DECISION] = "decision", [POD_A_MODE] = "mode", [POD_A_FOLLOW] = "follow",
-    [POD_A_OPEN_TAB] = "open_tab", [POD_A_PICK_APP] = "pick_app", [POD_A_LAYOUT] = "layout",
+    [POD_A_OPEN_TAB] = "open_tab", [POD_A_PICK_APP] = "pick_app",
 };
 #define NAME_OF(names, v) ((unsigned)(v) < sizeof names / sizeof names[0] && names[v] ? names[v] : "?")
 static const char *const STATE[] = {
@@ -723,6 +723,32 @@ static void put_action(pod_action_t a)
 {
     if ((unsigned)a < sizeof ACTION / sizeof ACTION[0] && ACTION[a]) fprintf(g_out, "\"%s\"", ACTION[a]);
     else fprintf(g_out, "\"action_%d\"", (int)a);   // a newer firmware's: the table above wants it
+}
+
+// Live's keys as they are drawn: each is a picture, and in front of it the light or a figure.
+static void put_keys(const pod_ui_t *u)
+{
+    static const char *const LOOK[] = {[POD_KEY_BLACK] = "black", [POD_KEY_GREEN] = "green", [POD_KEY_GLASS] = "glass"};
+    bool first = true;
+    fputs(",\"keys\":{", g_out);
+    for (int i = 0; i < g_scene.count; i++) {
+        const ht_run_t *r = &g_scene.runs[i];
+        const int x = r->x + r->w / 2, y = r->y + r->pro_height / 2;
+        pod_key_t k;
+        if (!pod_key_of(r, &k)) continue;
+        for (int h = 0; h < u->frame.hit_count; h++) {
+            const pod_hit_t *hit = &u->frame.hits[h];
+            if (hit->action != POD_A_FOLLOW || x < hit->x || x >= hit->x + hit->w || y < hit->y || y >= hit->y + hit->h) continue;
+            bool works = false;
+            const char *figure = i + 1 < g_scene.count ? pod_key_figure_of(&g_scene.runs[i + 1], &works) : NULL;
+            if (!first) fputc(',', g_out);
+            first = false;
+            put_str(hit->id, sizeof hit->id);
+            fprintf(g_out, ":{\"look\":\"%s\",\"lamp\":%d,\"in\":%d,\"figure\":%s,\"works\":%s,\"dim\":%s}", LOOK[k.look], k.lamp, k.in,
+                    figure ? "true" : "false", works ? "true" : "false", figure && g_scene.runs[i + 1].radius ? "true" : "false");
+        }
+    }
+    fputc('}', g_out);
 }
 
 static void put_screen(void)
@@ -744,7 +770,9 @@ static void put_screen(void)
         if (i) fputc(',', g_out);
         put_str(m->news[i], ID_MAX);
     }
-    fprintf(g_out, "],\"chimes\":%u,\"look\":", g_chimes);
+    fputc(']', g_out);
+    put_keys(u);
+    fprintf(g_out, ",\"chimes\":%u,\"look\":", g_chimes);
     put_str(u->nav.agent, sizeof u->nav.agent);
     fputs(",\"lit\":", g_out);
     put_str(m->decisions.lit, sizeof m->decisions.lit);
@@ -1000,11 +1028,13 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "random=", 7)) g_random = (uint32_t)strtoul(argv[i] + 7, NULL, 0);
         else if (!strncmp(argv[i], "version=", 8)) g_version = argv[i] + 8;
         else if (!strcmp(argv[i], "updated")) g_updated = true;
+        else if (!strcmp(argv[i], "cold")) g_cold = true;
         else fail("pro_sim [dark] [greet=<base64>] [random=<n>] [version=<x.y.z> [updated]]");
     }
     g_host = g_greeting != NULL;
     g_booting = true;
     app_main();
+    while (!g_cold && pod_key_work()) {}   // Live's keys, which the Pro works out between its pictures: here at once
     g_booting = false;
     if (g_greeting) run_due(g_now_ms + 10, true);   // the greeting is in before the first command
     g_zero_ms = g_now_ms;
