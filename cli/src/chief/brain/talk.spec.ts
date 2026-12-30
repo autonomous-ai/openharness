@@ -869,6 +869,8 @@ describe('a decision', () => {
     ['By the way, the old video was made for the fair.', 'Good to know, the fair is soon.', true],
     ['is the old video still needed?', 'Nobody has said yet.', false],
     ['Site did a fine job this week.', 'It did, the beta is nearly there.', false],
+    ['Site can have the old video for the fair.', 'Good to know.', false],
+    ['The old video was made for the fair, Docs did it well.', 'Good to know.', true],
   ])('has the words of an agent that works on what they tell it beside them: "%s"', async (words, answer, isBeside) => {
     reader.write(docs, 'agent', 'I am cutting the old video out of the start page now.')
     mind = () => answer
