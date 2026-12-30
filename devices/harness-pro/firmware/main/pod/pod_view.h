@@ -19,8 +19,8 @@ typedef struct { ht_scene_t *scene; pod_hit_t hits[32]; uint8_t hit_count;
                  int speech_level;   // 0..100 from the current speaker block
                  int mic_level;   // 0..100, how loud they speak over the room (pro_rec_loudness)
                  // Live's keys: the one under the finger, "" none; those that are held in, and those let go, which come up from `at` on, while
-                 // they are seen (one that comes back onto the glass has long come up). What moves there: a key that comes up, the lamp of a
-                 // green one, a figure at work.
+                 // they are seen (one that comes back onto the glass has long come up). What moves there: a key that comes up and the light on
+                 // one, the lamp of a green one, a figure at work.
                  char finger[ID_MAX];
                  struct { char id[ID_MAX]; uint8_t in; bool held, seen; uint32_t at; } keys[4];
                  bool moves, blinks, works;

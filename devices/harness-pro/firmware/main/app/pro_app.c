@@ -67,9 +67,7 @@ static const char *TAG = "pro";
 #define LINE_FORGOT_MS 60000u       // a line of Live is open from press to press: one they forgot shuts so long after the last word
 #define LINE_SETTLES_MS 3000u
 #define LINE_TOLD_MS 1500u          // from a chief.ready to the green tiles, where there are any
-#define LINE_SENT_MS 1500u          // its figure works, before its turn has begun
 #define LINE_NEWS_MS 10000u         // a green tile was pressed and its agent says nothing: it rests again
-#define LINE_HEARD_MS 1500u         // from an agent's last word to when the computer has taken the green away
 #define CHIEF_FIRST_WORD_MS 2500u   // from a voice to its first word made out: one that began at the very end has so long
 #define CHIEF_WORD_MS 500u          // from a word to when the computer has made it out
 #define CHIEF_NOISE_MS 300u         // and so is one that is over for as long
@@ -378,10 +376,6 @@ static void clip_end(bool played)
     pod_ui_spoke(&s_pod);
     atomic_store(&s_clip_at, CLIP_ENDED);
     if (!s_clip.cut && c->talk && !to_chief()) {   // an open microphone goes on as it is
-        if (on_line()) {
-            c->heard_by = ms() + LINE_HEARD_MS;
-            if (!c->heard_by) c->heard_by = 1;
-        }
         if (s_clip.ends || on_line()) {
             pod_ui_talk_over(&s_pod, NULL);
             s_over = "end";
@@ -500,7 +494,8 @@ void pro_app_chief_keys(const char *const ids[], int n)
     pro_app_unlock();
 }
 
-// The green tiles. One that was not among the last ones chimes, where they look at Live and no talk is on.
+// The green tiles. One that was not among the last ones chimes, where they look at Live and no talk is on. On a line it is over for them once their words
+// are on the way, or a green one is to speak.
 void pro_app_chief_news(const char *const ids[], int n)
 {
     pro_app_lock();
@@ -508,7 +503,7 @@ void pro_app_chief_news(const char *const ids[], int n)
     const bool on_live = s_pod.nav.screen == POD_LIVE, fresh = pod_model_news(&s_pod.model, ids, n);
     s_news_by = 0;
     if (on_live && settles() && !s_pod.down && !c->talk && !c->recording) pod_ui_live_enter(&s_pod);
-    if (fresh && on_live && !c->talk && !to_agent() && chief_awake()) s_chimeq = true;
+    if (fresh && on_live && (!c->talk || (on_line() && c->thinking)) && !to_agent() && chief_awake()) s_chimeq = true;
     change();
     leave();
 }
@@ -533,12 +528,11 @@ void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends, c
     const bool again = id == s_clip.id && at != CLIP_NONE;
     // What a touch asked for is said though he is gone or quiet, and under that very finger. One clip, and no talk.
     const bool line = to[0], asked = ends && !line && c->asked_at && ms() - c->asked_at < CHIEF_ASKED_MS;
-    // An agent speaks on its own line, and nobody else does while they are on it. Into their open microphone there it says nothing.
-    const bool theirs = !c->talk || !strcmp(c->line, to), there = !line || (c->lines && has_line(to));
-    // The words a thinking light waits for. Else he goes on in the talk, before they say anything, or begins one, which he
-    // never does over the person: not while they talk, record or touch, nor when they set him quiet. An agent only answers them.
-    const bool wanted = theirs && there && (c->thinking ? answer : !answer && !(line ? to_chief() : talking()) &&
-        (c->talk || (!c->recording && (asked || ((line || !c->quiet) && !s_pod.down && !pro_voice_open() && !begin_pending())))));
+    const bool theirs = !c->talk || !strcmp(c->line, to);   // while they are on a line nobody else speaks
+    // An agent speaks where they pressed its green key, and never else. Chief says the words a thinking light waits for, or goes on in the talk before they
+    // say anything, or begins one, which he never does over the person: not while they talk, record or touch, nor when they set him quiet.
+    const bool wanted = line ? answer && pod_is_awaited(&s_pod.model, to) && has_line(to) : theirs && (c->thinking ? answer : !answer && !talking() &&
+        (c->talk || (!c->recording && (asked || (!c->quiet && !s_pod.down && !pro_voice_open() && !begin_pending())))));
     const bool take = wanted && at != CLIP_READY && at != CLIP_PLAYING && (asked ? glass_awake() : chief_awake());
     if (again) {
         s_clip.ends = ends;   // known with its last sentence. A clip that is over stays over.
@@ -629,10 +623,12 @@ uint32_t pro_app_chief_played(bool *ok, const char **over)
                 return 0;
             }
         }
-        const bool line = s_clip.to[0], gone = line && !has_line(s_clip.to);   // they left Live before it began
+        const bool gone = s_clip.to[0] && !has_line(s_clip.to);   // they left Live before it began
         if (!s_clip.cut && !talking() && !gone && audio_speak(s_clip_pcm, s_clip.held / 2, s_clip.total != 0)) {
-            if (!c->talk) pod_ui_line_begins(&s_pod, s_clip.to);
-            if (!c->talk && !line) pod_ui_to_light(&s_pod, ms());
+            if (!c->talk) {   // Chief begins one
+                c->line[0] = 0;
+                pod_ui_to_light(&s_pod, ms());
+            }
             c->thinking = c->led = c->fresh = false;
             c->shut_by = NULL;
             c->early_at = 0;   // it is answered
@@ -704,16 +700,9 @@ void pro_app_chief_heard(bool over, bool hold)
 
 void pro_app_chief_sent(const char *decision, const char *to)
 {
+    if (to[0]) return;   // on a line of Live nothing says so: the figure works when its agent does
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
-    if (to[0]) {   // on a line: its tile says so, wherever they are by now
-        copy_cut(c->told, sizeof c->told, to);
-        c->told_until = ms() + LINE_SENT_MS;
-        if (!c->told_until) c->told_until = 1;
-        change();
-        pro_app_unlock();
-        return;
-    }
     decisions_green(&s_pod.model.decisions, decision, ms());
     // Never over the large light's open microphone: the green would hide it, and read as the words being said right now.
     if (chief_awake() && !(s_pod.nav.screen == POD_LIGHT && to_chief())) c->sent_at = stamp();
@@ -1746,14 +1735,6 @@ void pro_app_tick(void)
     if (s_news_by && (int32_t)(now - s_news_by) >= 0) {
         s_news_by = 0;
         news_none();
-        change();
-    }
-    if (chief->told_until && (int32_t)(now - chief->told_until) >= 0) {
-        chief->told_until = 0;
-        change();
-    }
-    if (chief->heard_by && (int32_t)(now - chief->heard_by) >= 0) {
-        chief->heard_by = 0;
         change();
     }
     // An answer that waits behind a note is there, however long the note.

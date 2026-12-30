@@ -389,12 +389,12 @@ static void busy_cable_says_why(void) {
     press();
     mic_opens();
     press();
-    CHECK(pro_voice_waiting() && note(true) && shows("Sending"));
+    CHECK(pro_voice_waiting() && note(true) && !shows("Sending"));   // nothing says that it is on its way
     press();
     CHECK(REC.starts == 1 && REC.stops == 1 && note(true) && !U.notice_on);
     now += POD_SENT_WAIT_MS; pro_app_tick(); render();
     press();
-    CHECK(REC.starts == 1 && REC.stops == 1 && note(true) && pro_voice_waiting() && shows("Sending"));
+    CHECK(REC.starts == 1 && REC.stops == 1 && note(true) && pro_voice_waiting());
     // The gate must also explain a send that became busy between DOWN and UP.
     situation(); to_agent(0);
     CHECK(pro_app_touch(true, 360, 400));
@@ -418,7 +418,7 @@ static void turn_start_ends_lost_result(void) {
     pro_app_turn("a1", "started", "", 0); // the turn begins; the result never comes
     CHECK(LOCK_DEPTH == 0 && !pro_voice_open() && !pro_voice_waiting());
     render();
-    CHECK(on("agent") && !U.model.chief.sending && !pod_ui_talking(&U) && !U.notice_on && shows("Sent"));
+    CHECK(on("agent") && !U.model.chief.sending && !pod_ui_talking(&U) && !U.notice_on && !shows("Sent"));
     CHECK(CAB.cancels == 0 && wire_is("begin end"));
     now += 70000; pro_app_tick(); render();
     CHECK(!U.notice_on && CAB.cancels == 0 && on("agent"));
@@ -486,14 +486,14 @@ static void send_and_result(void) {
     press(); mic_opens();
     CHECK(!pro_voice_start_pending());
     press();
-    CHECK(REC.stops == 1 && pro_voice_waiting() && pro_voice_open() && note(true) && shows("Sending"));
+    CHECK(REC.stops == 1 && pro_voice_waiting() && pro_voice_open() && note(true));
     sender_done();
     pro_app_voice_result(PRO_VOICE_OK, "a1", REC.upload);
     CHECK(!pro_voice_open() && !pro_voice_waiting() && CAB.cancels == 0 && wire_is("begin end"));
     const pod_agent_t *sent = pod_model_find(&U.model, "a1");
     CHECK(sent && !sent->sent && pod_model_eff(&U.model, sent) != POD_WORKING);
     pro_app_tick(); render();
-    CHECK(on("agent") && !pod_ui_talking(&U) && !U.model.chief.sending && shows("Sent") && !shows("Sending"));
+    CHECK(on("agent") && !pod_ui_talking(&U) && !U.model.chief.sending && !shows("Sent") && !shows("Sending"));
     pro_app_turn("a1", "started", "", 0);
     CHECK(on("agent") && pod_model_eff(&U.model, sent) == POD_WORKING);
     render();

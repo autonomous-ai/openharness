@@ -1,5 +1,5 @@
 // Live, a switchboard: nine keys, one for each agent, for everyone and for every filter (docs/live-talk.md). A key is a figure and a name. Black, it has nothing new; green and
-// blinking, it has; the one they are on is in, and has the light of who speaks. Dim are all of them while the Pro has no computer.
+// blinking, it has; the one on which somebody talks has the light alone. Dim are all of them while the Pro has no computer.
 #include <string.h>
 
 #include "pod/home/ph.h"
@@ -41,11 +41,11 @@ uint32_t ph_blink_ms(uint32_t now)
 
 // ---- a key ---------------------------------------------------------------------------------------------------
 
-// How far in it is: under the finger at once and all the way, while they are on its line a little less. Let go it comes up in a tenth of a second.
-static int key_in(pod_out_frame_t *f, const char *id, bool on, uint32_t now)
+// How far in it is: under the finger at once and all the way. Let go it comes up in a tenth of a second.
+static int key_in(pod_out_frame_t *f, const char *id, uint32_t now)
 {
     enum { RISES = 100, SLOTS = sizeof f->keys / sizeof f->keys[0] };
-    const int to = !strcmp(f->finger, id) ? POD_KEY_DEEP : on ? POD_KEY_LINE : 0;
+    const int to = !strcmp(f->finger, id) ? POD_KEY_DEEP : 0;
     int k = 0, spare = 0;
     while (k < SLOTS && strcmp(f->keys[k].id, id)) k++;
     if (k < SLOTS) f->keys[k].seen = true;
@@ -164,7 +164,6 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
 {
     enum { LEFT = 18, ACROSS = 228 };   // a key's place, all of which is the finger's: no gap between two
     ht_scene_t *s = f->scene;
-    const struct pod_chief *c = &m->chief;
     const pod_agent_t *list[POD_AGENTS_MAX];
     const int n = pod_members(nav, m, list), offset = nav->team_id[0] ? nav->members_y : nav->live_y, limit = pod_live_max(n);
     const int scroll = offset > limit ? limit : offset, partial = scroll % POD_LIVE_STEP, first = scroll / POD_LIVE_STEP * POD_LIVE_COLS;
@@ -174,17 +173,18 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
     for (int i = first; i < end && i < n; i++) {
         const pod_agent_t *a = list[i];
         const pod_state_t state = pod_model_eff(m, a);
-        const bool talks = pod_on_line(m, a->id) || (c->recording && !strcmp(a->id, c->direct));   // they or the agent, or a note
-        const bool green = !talks && pod_is_green(m, a), works = m->linked && (state == POD_WORKING || pod_told(m, a->id));
-        const pod_key_look_t look = talks ? POD_KEY_GLASS : green ? POD_KEY_GREEN : POD_KEY_BLACK;
+        const bool talks = pod_talks_on(m, a->id), awaited = pod_is_awaited(m, a->id);   // a green one that they pressed stays lit until its agent speaks
+        const bool green = awaited || (!talks && pod_is_green(m, a)), works = m->linked && state == POD_WORKING;
+        const pod_key_look_t look = green ? POD_KEY_GREEN : POD_KEY_BLACK;
         const int x = LEFT + ACROSS * ((i - first) % POD_LIVE_COLS), y = POD_LIVE_TOP - partial + POD_LIVE_STEP * ((i - first) / POD_LIVE_COLS), cx = x + ACROSS / 2;
-        const int cap = y + 10 + pod_key(s, cx - POD_KEY_W / 2, y + 10, look, lamp(now_ms), key_in(f, a->id, talks, now_ms));   // its top edge
+        const int cap = y + 10 + pod_key(s, cx - POD_KEY_W / 2, y + 10, look, awaited ? POD_KEY_LAMPS - 1 : lamp(now_ms), key_in(f, a->id, now_ms));   // its top edge
         if (talks) ph_agent_light(f, m, cx, cap + (POD_KEY_H - POD_KEY_DEEP) / 2, true, now_ms);   // the ring has the key to itself for as long as somebody talks there
         else {
             pod_key_figure(s, cx, cap + 64, a->engine, works, look, m->linked ? 255 : 96, now_ms);
             print(s, a->name, cx, cap + 142, m->linked ? INK : GONE_INK, green);
         }
-        f->blinks |= green;
+        f->moves |= talks;
+        f->blinks |= green && !awaited;
         f->works |= works && !talks;
         if (!partial) pod_hit_add_id(f, x, y, ACROSS, POD_LIVE_STEP, POD_A_FOLLOW, (int)(a - m->agents), a->id);
     }

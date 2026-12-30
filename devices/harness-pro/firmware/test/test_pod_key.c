@@ -15,7 +15,7 @@ static int checks;
 enum { X = 252, Y = 284, OUT = 24, W = POD_KEY_W + 2 * OUT, H = POD_KEY_H + 2 * OUT };   // a key, and what is seen of the board round it
 static ht_scene_t S;
 static uint16_t glass[W * H], other[W * H];
-static const pod_key_look_t LOOKS[] = {POD_KEY_BLACK, POD_KEY_GREEN, POD_KEY_GLASS};
+static const pod_key_look_t LOOKS[] = {POD_KEY_BLACK, POD_KEY_GREEN};
 static const char *const ENGINES[] = {"claude", "codex", "muse", "fo"}, *const MARKS[] = {"cursor", "grok", "nobody-knows-it", ""};
 
 static int red(uint16_t c) { return (c >> 11) * 255 / 31; }
@@ -53,7 +53,7 @@ static void it_is_all_there_or_not_at_all(void)
     for (bool more = true; more; slices++) {
         if (slices % 17 == 0) {
             board();
-            CHECK(pod_key(&S, X, Y, LOOKS[slices % 3], 9, slices % 12) >= 0 && pod_key_of(&S.runs[1], &k) == pod_key_ready());
+            CHECK(pod_key(&S, X, Y, LOOKS[slices % 2], 9, slices % 12) >= 0 && pod_key_of(&S.runs[1], &k) == pod_key_ready());
             for (int e = 0; e < 4; e++) {
                 int at = S.count;
                 pod_key_figure(&S, X + 102, Y + 64, ENGINES[e], false, POD_KEY_BLACK, 255, 1000);
@@ -99,14 +99,14 @@ static void nothing_shown_is_taken_back(void)
 
 static void a_key_is_as_deep_and_as_bright_as_it_is_told(void)
 {
-    static const int KEPT[] = {0, 3, 6, 9, 11};
+    static const int KEPT[] = {0, 4, 7, 11};
     pod_key_t k;
-    for (int l = 0; l < 3; l++) {
+    for (int l = 0; l < 2; l++) {
         for (int in = 0; in <= POD_KEY_DEEP; in++) {
             board();
             const int is = pod_key(&S, X, Y, LOOKS[l], 4, in);
-            int nearest = l == 2 ? 9 : 0;
-            for (int i = 0; i < 5; i++) if ((l < 2 || KEPT[i] >= 9) && abs(KEPT[i] - in) < abs(nearest - in)) nearest = KEPT[i];
+            int nearest = 0;
+            for (int i = 0; i < 4; i++) if (abs(KEPT[i] - in) < abs(nearest - in)) nearest = KEPT[i];
             CHECK(is == nearest && pod_key_of(&S.runs[1], &k) && k.look == LOOKS[l] && k.in == is);
             CHECK(k.lamp == (LOOKS[l] != POD_KEY_GREEN ? 0 : is ? POD_KEY_LAMPS - 1 : 4));   // one that is pressed lights up
         }
@@ -125,16 +125,12 @@ static void a_key_is_as_deep_and_as_bright_as_it_is_told(void)
         CHECK(is > was && is > mean(red) + 8 * 24 && is > mean(blue) + 8 * 12);
         was = is;
     }
-    board();
-    (void)pod_key(&S, X, Y, POD_KEY_GLASS, 0, 9);
-    see(glass);
-    for (int y = OUT + 50; y < OUT + 160; y++) for (int x = OUT + 8; x < W - OUT - 8; x++) CHECK(glass[y * W + x] == ht_rgb(0x03060B));   // the light's own ground: its picture has no edge there
 }
 
 // A key keeps its room: nothing of it is seen farther out, where the next one stands, and its glow has died away by there.
 static void it_stays_in_its_place(void)
 {
-    for (int l = 0; l < 3; l++) {
+    for (int l = 0; l < 2; l++) {
         for (int in = 0; in <= POD_KEY_DEEP; in += 11) {
             board();
             see(other);
@@ -222,7 +218,7 @@ static void short_of_room_none_is_left_out(void)
         CHECK(pod_key_ready() && pod_key_bytes() <= ROOMS[r]);
         board();
         see(bare);
-        for (int l = 0; l < 3; l++) for (int in = 0; in <= POD_KEY_DEEP; in++) for (unsigned lamp = 0; lamp < POD_KEY_LAMPS; lamp += 5) {
+        for (int l = 0; l < 2; l++) for (int in = 0; in <= POD_KEY_DEEP; in++) for (unsigned lamp = 0; lamp < POD_KEY_LAMPS; lamp += 5) {
             board();
             const int is = pod_key(&S, X, Y, LOOKS[l], lamp, in);
             CHECK(is >= 0 && is <= POD_KEY_DEEP && S.count >= 2);

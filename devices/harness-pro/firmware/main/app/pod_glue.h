@@ -216,8 +216,6 @@ bool pod_ui_return(pod_ui_t *, bool seen, uint32_t now_ms);
 void pod_ui_tell_screen(pod_ui_t *);
 // They come to Live, or back to it as the glass is lit again: its tiles take their places.
 void pod_ui_live_enter(pod_ui_t *);
-// An agent begins on its own line, to an answer or to what it has for them.
-void pod_ui_line_begins(pod_ui_t *, const char *agent_id);
 // A note to an agent has gone (`sent`) or came to nothing. A talk that waited for it goes on.
 void pod_ui_note_over(pod_ui_t *, bool sent, uint32_t now_ms);
 

@@ -195,7 +195,12 @@ static void a_key_goes_in_under_the_finger(void)
         CHECK(depth("a04") == 0);
         CHECK(moves(true, x, y) && depth("a04") == POD_KEY_DEEP && depth("a03") == 0);
         CHECK(!moves(true, x + POD_TAP_SLOP - 4, y) && !moves(true, x, y));   // a finger is never quite still
-        if (way == TAP) CHECK(moves(false, x, y) && C->recording && depth("a04") >= POD_KEY_LINE);
+        if (way == TAP) {   // let go it comes up, whatever the press begins
+            CHECK(moves(false, x, y) && C->recording && depth("a04") > 0);
+            now += 100;
+            render();
+            CHECK(depth("a04") == 0 && C->recording);
+        }
         if (way == SIDEWAYS) {
             CHECK(moves(true, x - 40, y) && depth("a04") < POD_KEY_DEEP && pod_ui_wake_ms(&U, now) <= 33);
             now += 100;
@@ -427,14 +432,14 @@ static void a_still_live_misses_nothing(void)
     DRAWN((snprintf(C->direct, sizeof C->direct, "a01"), C->recording = true));
     DRAWN(C->sending = true);
     DRAWN(pod_ui_note_over(&U, true, now));
-    DRAWN(C->sent_until = 0);
+    C->sent_until = 0;               // nothing on the glass says that it was sent
+    CHECK(!pod_ui_take_changed(&U));
     DRAWN((C->ready = C->lines = C->talk = true, snprintf(C->line, sizeof C->line, "a02")));
     DRAWN(C->line[2] = '4');
     DRAWN(C->talk = false);
-    DRAWN((snprintf(C->told, sizeof C->told, "a02"), C->told_until = 5));
-    DRAWN(C->told_until = 0);
-    DRAWN(C->heard_by = 7);
-    DRAWN(C->heard_by = 0);
+    DRAWN(C->talk = C->thinking = C->fresh = true);
+    DRAWN((C->thinking = C->fresh = false, C->speaking = true));
+    DRAWN((C->speaking = false, C->thinking = true));
 #undef DRAWN
     C->last_sound = C->said_at = C->turn_at = 77;   // what is not on the glass asks for none
     CHECK(!pod_ui_take_changed(&U));

@@ -323,8 +323,8 @@ void pod_ui_recap(pod_ui_t *u, const char *id, const char *recap, bool restore)
 static uint32_t talk_of(const pod_ui_t *u)
 {
     const struct pod_chief *c = &u->model.chief;
-    const char *const whom[] = {c->talk ? c->line : "", c->recording || c->sent_until ? c->direct : "", c->told_until ? c->told : "", c->heard_by ? c->line : ""};
-    uint32_t all = (uint32_t)(c->ready && c->lines) | (uint32_t)c->recording << 1 | (uint32_t)c->sending << 2;
+    const char *const whom[] = {c->talk ? c->line : "", c->recording ? c->direct : ""};
+    uint32_t all = (uint32_t)(c->ready && c->lines) | (uint32_t)c->recording << 1 | (uint32_t)c->sending << 2 | (uint32_t)c->speaking << 3 | (uint32_t)c->thinking << 4 | (uint32_t)c->fresh << 5;
     for (size_t i = 0; i < sizeof whom / sizeof whom[0]; i++) {
         for (const char *p = whom[i]; *p; p++) all = (all ^ (unsigned char)*p) * 16777619u;
         all = (all ^ 0x100u) * 16777619u;
@@ -570,8 +570,6 @@ static void line_press(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
     set_id(c->line, a->id);
     put(u, POD_FX_LINE, a->id, "next");
 }
-
-void pod_ui_line_begins(pod_ui_t *u, const char *agent_id) { set_id(u->model.chief.line, agent_id); }
 
 // They leave Live, or its tile: the line is closed. What they had said goes, and what the agent was saying stops.
 static void line_closes(pod_ui_t *u, uint32_t now)
@@ -1032,9 +1030,9 @@ static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
     enum { TALKS_MS = 33 };
     const bool shakes = c->refused_at && now_ms - c->refused_at < CHIEF_NO_MS, light = u->nav.screen == POD_LIGHT;
     const bool goes = (c->over_at && now_ms - c->over_at < CHIEF_FADE_MS) || (c->gone_at && now_ms - c->gone_at < CHIEF_FADE_MS);
-    const bool live = live_grid(u);   // it stands still, but for a line, a key that comes up and a figure at work; and the lamps have a clock of their own
-    const bool fast = live ? on_line(c) || u->frame.moves : u->nav.screen == POD_LIVE ? on_line(c) : light && ((c->talk && !c->line[0]) || goes || shakes || (c->sent_at && now_ms - c->sent_at < CHIEF_SENT_MS));
-    const bool rests = live ? !fast && !u->frame.works && !(c->recording && c->direct[0]) : light && !c->ready && !c->talk && !goes && !shakes;
+    const bool live = live_grid(u);   // it stands still, but for the light on a key, a key that comes up and a figure at work; and the lamps have a clock of their own
+    const bool fast = live ? u->frame.moves : u->nav.screen == POD_LIVE ? on_line(c) : light && ((c->talk && !c->line[0]) || goes || shakes || (c->sent_at && now_ms - c->sent_at < CHIEF_SENT_MS));
+    const bool rests = live ? !fast && !u->frame.works : light && !c->ready && !c->talk && !goes && !shakes;
     const uint32_t step = fast ? TALKS_MS : POD_PH_ANIM_MS;
     uint32_t edge = rests ? 1000 : step - now_ms % step;
     if (live && u->frame.blinks && ph_blink_ms(now_ms) < edge) edge = ph_blink_ms(now_ms);

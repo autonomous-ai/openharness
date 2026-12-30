@@ -86,7 +86,7 @@ key asked for. `over` comes after each, and the microphone does not open by itse
 | `chief.heard` | There are more words: the minute after which a forgotten microphone shuts begins anew. |
 | `chief.control {op:"screen", screen:"live"\|"light"\|"decisions"}` | They went there. Also after each `chief.ready`. |
 | `chief.say {…, to}` | That agent speaks. It comes after a `next` alone. Taken on LIVE alone and of an agent that has a tile, else refused (-1). |
-| `chief.news {ids}` | The green tiles, whole each time, nine at most, as many as one screen has: who asks them first, then the newest. The next one is among them once they have heard one. One that was not in the last list chimes, where they are on LIVE and no talk is on. The key they are on is in none from the press to its `over`: how that looks is the Pro's own. With none told 1.5 s after a `chief.ready` none is green. |
+| `chief.news {ids}` | The green tiles, whole each time, nine at most, as many as one screen has: who asks them first, then the newest. The next one is among them once they have heard one. One that was not in the last list chimes, where they are on LIVE and nobody talks: also while their words are on the way. The key they are on is in none from the press to its `over`: how that looks is the Pro's own. With none told 1.5 s after a `chief.ready` none is green. |
 | `chief.sent {id, to}` | `to` has their words. The key shows nothing of it. |
 
 A press on another tile while a recording is under way ends that with `voice.end`; a talk with Chief is over (`over` by `tap`). The tile of the line is always on the glass: a grid that

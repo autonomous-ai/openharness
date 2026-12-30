@@ -1175,15 +1175,16 @@ bool pod_has_tile(const pod_model_t *m, const char *id)
     return a && pod_home_key(m, a);
 }
 
-bool pod_told(const pod_model_t *m, const char *id)
+bool pod_talks_on(const pod_model_t *m, const char *id)
 {
     const struct pod_chief *c = &m->chief;
-    return (c->told_until && !strcmp(c->told, id)) || (c->sent_until && !strcmp(c->direct, id));
+    return (pod_on_line(m, id) && !c->thinking) || (c->recording && !c->sending && c->direct[0] && !strcmp(c->direct, id));
 }
+
+bool pod_is_awaited(const pod_model_t *m, const char *id) { return pod_on_line(m, id) && m->chief.fresh && m->chief.thinking; }
 
 bool pod_has_news(const pod_model_t *m, const char *id)
 {
-    if (m->chief.heard_by && !strcmp(m->chief.line, id)) return false;
     for (int i = 0; i < m->news_count; i++) if (!strcmp(m->news[i], id)) return true;
     return false;
 }

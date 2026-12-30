@@ -43,12 +43,11 @@ enum { ROOM = POD_KEY_ROOM, WIDE = POD_KEY_W + 2 * ROOM, HIGH = POD_KEY_H + 2 * 
 
 typedef struct { float r, g, b, through; } tone_t;   // through: how much of the board under it is seen
 #define TONE(rgb) {(float)((rgb) >> 16 & 255), (float)((rgb) >> 8 & 255), (float)((rgb) & 255), 0}
-static const tone_t WHITE = TONE(0xFFFFFF), BLACK = TONE(0), GLOW = TONE(0x2CF59A), BLUE = TONE(0x2FA8E6), NOTHING = {0, 0, 0, 1};
+static const tone_t WHITE = TONE(0xFFFFFF), BLACK = TONE(0), GLOW = TONE(0x2CF59A), NOTHING = {0, 0, 0, 1};
 // A cap from its top edge to its bottom: at 0, .14, .55 and 1 of its height.
-static const tone_t CAPS[3][4] = {
+static const tone_t CAPS[2][4] = {
     {TONE(0x4C5058), TONE(0x33363C), TONE(0x212327), TONE(0x191A1D)},
     {TONE(0x2B7D55), TONE(0x1C6040), TONE(0x124530), TONE(0x0B2E20)},
-    {{0, 4.05f, 8.23f, 0}, {0, 4.05f, 8.23f, 0}, {0, 4.05f, 8.23f, 0}, {0, 4.05f, 8.23f, 0}},   // the ground that the light is drawn on (ph_light.c NIGHT), without a grain
 };
 static const tone_t LIT[4] = {TONE(0x7BFFC0), TONE(0x3BEB9A), TONE(0x18C579), TONE(0x0A8F55)};   // a green one with its lamp full
 
@@ -90,21 +89,20 @@ static float outside(float px, float py, float x, float y, float w, float h, flo
 static void key_row(const pod_key_t *k, int y, uint16_t *px, uint8_t *alpha)
 {
     static const float DIM = 70 / 255.f;   // the lamp is never quite out: at any moment one glance finds the green ones
-    const bool glass = k->look == POD_KEY_GLASS, green = k->look == POD_KEY_GREEN;
-    const float lit = glass ? 1 : green ? DIM + (1 - DIM) * k->lamp / (POD_KEY_LAMPS - 1) : 0, in = k->in / (float)POD_KEY_DEEP;
+    const bool green = k->look == POD_KEY_GREEN;
+    const float lit = green ? DIM + (1 - DIM) * k->lamp / (POD_KEY_LAMPS - 1) : 0, in = k->in / (float)POD_KEY_DEEP;
     const float at = y + .5f - (ROOM + k->in), t = at / CAP;   // from the cap's top edge
     const float lamp_y = (at - CAP * .4f) / (CAP * .62f), sheen_y = at / (CAP * .5f);
-    const tone_t *glow = glass ? &BLUE : &GLOW;
     tone_t cap = tone_at(CAPS[k->look], t), wall = green ? (tone_t)TONE(0x0E5A3A) : (tone_t)TONE(0x1A1B1F), gap = TONE(0x050506);
     if (green) {
         const tone_t on = tone_at(LIT, t);
         mix(&cap, &on, lit);
         mix(&wall, &LIT[3], .8f * lit);
-    } else if (!glass) mix(&cap, &BLACK, .35f * in);
+    } else mix(&cap, &BLACK, .35f * in);
     tone_t bulb = cap;
     if (green) mix(&bulb, &WHITE, .42f * lit);
     mix(&wall, &BLACK, .35f + .55f * unit((at - CAP) / POD_KEY_DEEP));   // its side, which only the light above it reaches
-    if (lit > 0) mix(&gap, glow, (glass ? .22f : .4f) * lit);            // the lamp shines into the gap
+    if (green) mix(&gap, &GLOW, .4f * lit);                              // the lamp shines into the gap
     for (int x = 0; x < WIDE / 2; x++) {
         float up, round;
         const float off = outside(x + .5f, y + .5f, ROOM, ROOM, POD_KEY_W, POD_KEY_H, &round);
@@ -114,7 +112,7 @@ static void key_row(const pod_key_t *k, int y, uint16_t *px, uint8_t *alpha)
         } else if (off >= .5f) {
             const float edge = off - WELL, near = unit(1 - edge / (ROOM - WELL));
             if (edge > 0 && round < 0) mix(&c, &BLACK, .34f * -round * near * (1 - in));             // the shadow it throws
-            if (lit > 0 && edge > -1) mix(&c, glow, (glass ? .26f : .5f) * lit * near * near);
+            if (green && edge > -1) mix(&c, &GLOW, .5f * lit * near * near);
             if (edge > -.5f && edge < 2)                                                             // the board's own edge
                 mix(&c, round < 0 ? &WHITE : &BLACK, (round < 0 ? .2f * -round : .5f * round) * unit(edge + .5f) * unit(2 - edge));
             mix(&c, &gap, unit(.5f - edge));
@@ -126,19 +124,14 @@ static void key_row(const pod_key_t *k, int y, uint16_t *px, uint8_t *alpha)
                 const float far = side * side * 1.1f + lamp_y * lamp_y;
                 if (far < 1) mix(&c, &bulb, (1 - far) * (1 - far));
             }
-            if (!glass) {   // a cap is a little round: what is above it lies on it as a sheen
-                const float far = side * side * .8f + sheen_y * sheen_y;
-                if (far < 1) mix(&c, &WHITE, (green ? .16f : .1f) * (1 - far) * (1 - far) * (1 - .7f * in));
-            }
+            const float far = side * side * .8f + sheen_y * sheen_y;   // a cap is a little round: what is above it lies on it as a sheen
+            if (far < 1) mix(&c, &WHITE, (green ? .16f : .1f) * (1 - far) * (1 - far) * (1 - .7f * in));
             if (in > 0 && t < .2f) mix(&c, &BLACK, .75f * in * (1 - t / .2f));   // the board's edge throws its shadow on one that is in
             if (edge > -4) {   // its own edge: a line of light where it looks up, dark where it looks down
                 const float near = unit((edge + 3.6f) / 2.6f), line = unit((edge + 2.2f) / 1.2f);
-                if (glass) mix(&c, &BLUE, line * .5f);
-                else {
-                    if (up > 0) mix(&c, &WHITE, (near * .16f + line * .3f) * up * (1 - .85f * in));
-                    else { mix(&c, &BLACK, near * -up * .4f); mix(&c, &WHITE, line * -up * .13f); }
-                    mix(&c, &WHITE, line * (1 - fabsf(up)) * .08f);
-                }
+                if (up > 0) mix(&c, &WHITE, (near * .16f + line * .3f) * up * (1 - .85f * in));
+                else { mix(&c, &BLACK, near * -up * .4f); mix(&c, &WHITE, line * -up * .13f); }
+                mix(&c, &WHITE, line * (1 - fabsf(up)) * .08f);
             }
             if (edge > -.5f) {   // past it: below, its side; above, the gap that it went down in
                 tone_t under = at > CAP / 2 ? wall : (tone_t)TONE(0x020203);
@@ -158,9 +151,9 @@ static void key_row(const pod_key_t *k, int y, uint16_t *px, uint8_t *alpha)
 
 // ---- the keys that are kept ---------------------------------------------------------------------------------
 
-// Black at each depth; green at each step of its lamp, and in with the lamp full, as a finger is on it; glass where it is in.
-enum { DEPTHS = 5, KEYS = DEPTHS + POD_KEY_LAMPS + DEPTHS - 1 + 2 };
-static const uint8_t DEPTH[DEPTHS] = {0, 3, 6, POD_KEY_LINE, POD_KEY_DEEP};
+// Black at each depth; green at each step of its lamp, and in with the lamp full, as a finger is on it.
+enum { DEPTHS = 4, KEYS = DEPTHS + POD_KEY_LAMPS + DEPTHS - 1 };
+static const uint8_t DEPTH[DEPTHS] = {0, 4, 7, POD_KEY_DEEP};
 static pod_kept_t s_key[KEYS];
 static pod_solid_t s_solid[HIGH];   // the same for every look: it ends in the gap round the key
 static bool s_ready;
@@ -168,28 +161,25 @@ static bool s_ready;
 static int key_index(pod_key_look_t look, unsigned lamp, int depth)
 {
     if (look == POD_KEY_BLACK) return depth;
-    if (look == POD_KEY_GLASS) return KEYS - DEPTHS + depth;
     return DEPTHS + (depth ? POD_KEY_LAMPS + depth - 1 : lamp < POD_KEY_LAMPS ? (int)lamp : POD_KEY_LAMPS - 1);
 }
 static pod_key_t key_at(int i)
 {
     if (i < DEPTHS) return (pod_key_t){POD_KEY_BLACK, 0, DEPTH[i]};
-    if (i >= KEYS - 2) return (pod_key_t){POD_KEY_GLASS, 0, DEPTH[i - (KEYS - DEPTHS)]};
     i -= DEPTHS;
     return i < POD_KEY_LAMPS ? (pod_key_t){POD_KEY_GREEN, (uint8_t)i, 0} : (pod_key_t){POD_KEY_GREEN, POD_KEY_LAMPS - 1, DEPTH[i - POD_KEY_LAMPS + 1]};
 }
 
 static unsigned flat_cap(pod_key_look_t look, unsigned lamp)
 {
-    if (look == POD_KEY_GLASS) return 0x03060B;
     if (look == POD_KEY_BLACK) return 0x28282D;
     return (0x14 + lamp * 11 / (POD_KEY_LAMPS - 1)) << 16 | (0x52 + lamp * 126 / (POD_KEY_LAMPS - 1)) << 8 | (0x38 + lamp * 75 / (POD_KEY_LAMPS - 1));
 }
 
 int pod_key(ht_scene_t *s, int x, int y, pod_key_look_t look, unsigned lamp, int in)
 {
-    int depth = look == POD_KEY_GLASS ? DEPTHS - 2 : 0;
-    for (int i = depth + 1; i < DEPTHS; i++) if (abs(DEPTH[i] - in) < abs(DEPTH[depth] - in)) depth = i;
+    int depth = 0;
+    for (int i = 1; i < DEPTHS; i++) if (abs(DEPTH[i] - in) < abs(DEPTH[depth] - in)) depth = i;
     in = DEPTH[depth];
     const pod_kept_t *p = &s_key[key_index(look, lamp, depth)];
     if (s_ready && p->px) {
@@ -199,8 +189,7 @@ int pod_key(ht_scene_t *s, int x, int y, pod_key_look_t look, unsigned lamp, int
     const uint16_t cap = ht_rgb(flat_cap(look, lamp));
     ht_pro_rect_aa(s, x - WELL + 1, y - WELL + 1, POD_KEY_W + 2 * WELL - 2, POD_KEY_H + 2 * WELL - 2, RADIUS + WELL - 1, ht_rgb(0x050506));
     ht_pro_rect_aa(s, x, y + POD_KEY_DEEP, POD_KEY_W, CAP, RADIUS, ht_rgb(look == POD_KEY_GREEN ? 0x0A4A30 : 0x101114));
-    if (look == POD_KEY_GLASS) ht_pro_rect_aa_stroke(s, x, y + in, POD_KEY_W, CAP, RADIUS, ht_rgb(0x1D4D64), cap);
-    else ht_pro_rect_aa(s, x, y + in, POD_KEY_W, CAP, RADIUS, cap);
+    ht_pro_rect_aa(s, x, y + in, POD_KEY_W, CAP, RADIUS, cap);
     return in;
 }
 
