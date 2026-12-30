@@ -51,11 +51,10 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
     await sleep(700)
     return world.pro.heard.slice(since).map(({ text }) => text).join(' ')
   }
-  /** Chief begins by itself, once the last talk is a while ago. */
+  /** Chief begins by itself, once the last talk is a while ago and it sees that they are there. */
   const begins = async (): Promise<string> => {
     const since = world.pro.heard.length
-    world.later(11 * 60_000)
-    world.pro.swipe('light')
+    await world.back(11 * 60_000)
     return (await world.pro.says(since, 60_000, 'Chief to begin')).text
   }
 
@@ -73,8 +72,7 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
     const since = world.pro.heard.length
     await sleep(8_000)
     // Chief had begun that talk, and begins the next one no sooner than ten minutes later.
-    world.later(11 * 60_000)
-    world.pro.swipe('light')
+    await world.back(11 * 60_000)
     expect((await world.pro.says(since, 60_000, 'Chief to tell what came of it')).text).toMatch(/timer is done: the reminders come within two seconds now\.$/)
     world.pro.hangUp()
   }, 200_000)
@@ -88,8 +86,7 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
     expect(idea(id)).toMatchObject({ how: 'said', call: 1 })
     world.pro.hangUp()
     const since = world.pro.heard.length
-    world.later(3 * 60 * 60_000)
-    world.pro.swipe('light')
+    await world.back(3 * 60 * 60_000)
     await sleep(25_000)
     expect(world.pro.heard.slice(since).map(({ text }) => text)).toEqual([])
     expect(world.allGiven(timer)).toHaveLength(before)

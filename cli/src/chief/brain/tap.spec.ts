@@ -112,6 +112,19 @@ describe('in a place with people a tap is the yes', () => {
     await tapped()
     expect(sent()).toEqual(['Use the short title.'])
   })
+  it.each([['Docs needs the winter prices by Monday.', 'Docs needs the winter prices by Monday'], ['It would be nice if Docs had the hours as well.', 'It would be nice if Docs had the hours as well'], ['That line under the picture is crooked.', 'That line under the picture is crooked'], ['Bìa sách chói quá.', 'Bìa sách chói quá']])('what the model offers to tell of "%s": a yes only has it read back, and the tap sends it, once', async (words, own) => {
+    await people(); tap()
+    const isVi = words.startsWith('Bìa'), offer = isVi ? `Em nói với Docs: ${own} nhé?` : `Shall I tell Docs: ${own}?`
+    reply = `[curious] ${offer}`
+    expect([await say(words), sent()]).toEqual([offer, []])
+    reply = 'I see.'
+    const back = await say(isVi ? 'Ừ.' : 'Yes.')
+    expect(back).toContain(own.slice(1))
+    expect([back, sent()]).toEqual([expect.stringMatching(isVi ? /Muốn gửi thì chạm một lần\.$/u : /To send it, tap once\.$/), []])
+    await tapped()
+    tap(); tap()
+    expect(sent()).toEqual([`${own}.`])
+  })
   it('a colleague\'s words in it are heard before the tap', async () => {
     await people(); await ask('Use the short title?')
     expect(await say('Yes, but only until six.')).toMatch(/until six.*To send it, tap once\.$/)
