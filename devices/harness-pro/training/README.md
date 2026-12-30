@@ -23,7 +23,8 @@ One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asi
 1. The decisions come in on standard input. The run works on a copy in the person's folder, which only its owner can open,
    and removes it when it ends, also when it fails or is stopped. The model is on the disk, and nothing is fetched.
 2. The newest two fifths of the calls that they made without having heard Chief's pick judge it, a thousand at most, and all since the first of these is held out.
-   What they decided after they had heard Chief's pick is learned from, and judges nobody. Under 40 that judge (100 calls) it says "not enough yet" and trains nothing.
+   What they decided after they had heard Chief's pick is learned from, and judges nobody. What they decided in a way of their own, with none of the options, is
+   learned from and held out like the rest, and judges only the bar (5): no pick can be right about it. Under 40 that judge (100 calls) it says "not enough yet" and trains nothing.
 3. It trains an adapter on all of the rest, each shown once (up to three times where there are few), and asks
    for the held-out calls: that one, and recalling: Chief's own pick where it was made with past calls beside it, else the
    untrained model with the same. Beside them stands what needs no model: what the agent proposes, always the first, the most
@@ -32,10 +33,12 @@ One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asi
    then trained the same way once more, on all their calls: the newest say most of what they are like now.
 5. It finds from how sure on Chief may decide alone, on those of the held-out calls that it could ever take: its answer is what
    the agent proposes, nothing in it is final, and the reading of it is sure (`read` 0.95 or more). From the surest down, as
-   far as nine in ten were right, over 50 at least; else there is no such bar.
+   far as nine in ten holds: by the lower end of where the true share lies, nine times in ten it is no less. All of 15 right is the
+   least that says so; else there is no such bar. Where they went a way of their own its answer is a wrong one.
 6. It prints one line, "recalled 20, trained 26 of the same 40 calls (6 to 0, p 0.03): trained is used", and writes its
    numbers to `runs.jsonl`, also how it did on the held-out calls that they made after they heard Chief's pick (`seen`),
-   and on those where they went against what the agent proposed (`against`). None of their words are in either. The same decisions again are "nothing new".
+   and on those where they went against what the agent proposed (`against`), all of calls with an option; and how many of those that
+   judged the bar were in a way of their own (`own`). None of their words are in either. The same decisions again are "nothing new".
 
 One night at a time on a card, two hours and a minute more for every 40 calls, eight hours at most, one adapter a person. First comes who never
 had one, then whose last one is longest ago: nobody has more of the cards than others, however often they send. One that is cut off by a restart is begun again, once.
@@ -66,7 +69,9 @@ at least and two hours at most: that is the room a server says it has. One more 
 
 Kind, day and hour, question, options, what the agent itself proposes, facts and what Chief said, as they stood before the
 person answered. It answers with one letter, once for each order of the options, and what is likeliest over all of them is
-its answer: where an option stands says nothing. `dataset.py` lists the fields that go in, so a field added to a decision
+its answer: where an option stands says nothing. Behind the options stands one that is ours, `OWN_WAY`: "None of these: something of their own". It
+turns with the others, is the letter to learn where they went a way of their own, and is never the answer; how sure an answer is, is its share of all, this one
+among them. So a question has 25 options at most. `dataset.py` lists the fields that go in, so a field added to a decision
 later stays out until someone puts it in. Chief's `pick` stays out: shown it, the model would copy it. The tests change every
 other field and compare the prompts, and let a simple reader look for the answer in them where a coin decided it.
 
@@ -162,6 +167,30 @@ On the 507 two runs of the same training differ by up to 4. By that measure none
 - what they had said to their agents just before, beside the question (389);
 - each call learned twice, once with the end of what the agent wrote beside it (405, and 404 of the 500: 809 in place of 807);
 - and with those two thousand more of their answers, to whatever an agent wrote, as "goes along" or "wants it otherwise" (403).
+
+### What they answered in a way of their own
+
+Of the 6,493 answers of theirs that settle something 2,439 took an option. The others were left out of all that is above, and a model that never sees them believes
+that people always take one of the options. Learned from and asked with `OWN_WAY` behind the options (2026-12-31), on calls that neither had seen:
+
+| | Learned from calls with an option | From those in a way of their own as well |
+|---|---|---|
+| Of the tenth of all calls it was surest of, their call | 62 in 100 | **90 in 100** |
+| Of the calls with an option, trained | 402 of 507 | 404 of 507 |
+| Of the calls with an option, with the 16 nearest | 385 of 503 | 391 of 503 |
+
+The bar for Auto, tried on random halves of 1,446 held calls, those in a way of their own among them (500 rounds): how many of the calls that Auto then takes
+from the other half are theirs. "Nine in ten right" was the rule until then, over 50 at least.
+
+| Calls that judged it | 480 | 240 | 120 |
+|---|---|---|---|
+| As deep as nine in ten were right | 0.879 | 0.832 | 0.775 |
+| As deep as the lower end is nine in ten | **0.927** | 0.906 | 0.867 |
+| Rounds in which that finds no bar | 4 in 100 | 52 in 100 | 81 in 100 |
+
+With 480 it takes 11 in 100 of all calls. So somebody new has Auto later, and then it holds.
+
+`made_up.py --elsewhere` writes the decisions of somebody who never takes an option with one kind of thing.
 
 ## What they ask for with it
 

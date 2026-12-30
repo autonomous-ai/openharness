@@ -33,13 +33,20 @@ SYSTEM = (
     "decision. Say which option they choose. Answer with its letter and nothing else."
 )
 
+# One option more than were written, always the last, and only in what a model is shown: more than a third of what one person decided took none
+# of the options (2026-12-31), and a model that never sees that believes that people always take one. It is in no decision and is never picked.
+# The same word for word as in cli/src/chief/decide/recall.ts.
+OWN_WAY = "None of these: something of their own"
+# Each of the options has a letter, and so has OWN_WAY.
+MOST_OPTIONS = len(ascii_uppercase) - 1
+
 
 @dataclass(frozen=True)
 class Question:
     id: str
     """Only the fields of ASKED."""
     asked: dict
-    """The option the person chose."""
+    """The option the person chose; how many options there are, where they went a way of their own."""
     call: int
     """The option Chief chose before they answered; None where it chose none that is there."""
     pick: int | None
@@ -68,6 +75,11 @@ def moment(text):
 
 def is_option(value, options):
     return isinstance(value, int) and not isinstance(value, bool) and 0 <= value < len(options)
+
+
+def is_own_way(question):
+    """They took none of the options, and said what they want."""
+    return question.call == len(question.asked["options"])
 
 
 def written(record):
@@ -129,7 +141,7 @@ def read(path):
 
 
 def understood(text):
-    """The questions the person answered with one of the options, oldest answer first, and what was left aside and why."""
+    """The questions the person answered, with one of the options or in a way of their own, oldest answer first, and what was left aside and why."""
     histories, aside = {}, Counter()
     for line in text.splitlines():
         if not line.strip():
@@ -162,15 +174,16 @@ def understood(text):
             aside["an idea of Chief's"] += 1
         elif id in again:
             aside["given to another one"] += 1
-        elif call is None:
+        elif call is None and not ("call" in last and how in ("said", "typed") and clip(last.get("words"), 300)):
+            # They said nothing in its place, or nobody has said yet which option it was.
             aside["none of the options"] += 1
-        elif not is_option(call, options) or not 2 <= len(options) <= len(ascii_uppercase):
+        elif not (call is None or is_option(call, options)) or not 2 <= len(options) <= MOST_OPTIONS:
             aside["not a decision"] += 1
         else:
             questions.append(Question(
                 id=id,
                 asked={field: first.get(field) for field in ASKED},
-                call=call,
+                call=len(options) if call is None else call,
                 pick=first.get("pick") if is_option(first.get("pick"), options) else None,
                 at=moment(last.get("called") or last["t"]),
                 imported=bool(last.get("imported")),
@@ -210,9 +223,9 @@ def clip(text, length):
 
 
 def orders(question):
-    """The ways its options are laid out to train on: as asked, then turned until each has stood in each place once, so
-    that the model learns what the person chooses and not where it stood."""
-    count = len(question.asked["options"])
+    """The ways its options are laid out to train on, with OWN_WAY behind them: as asked, then turned until each has stood in
+    each place once, so that the model learns what the person chooses and not where it stood."""
+    count = len(question.asked["options"]) + 1
     return [tuple((place + turn) % count for place in range(count)) for turn in range(count)]
 
 
@@ -256,8 +269,9 @@ def told(one, zone):
     lines = [f"- {clip(asked['kind'], 40)}, {day(asked, zone)}: {clip(asked['question'], 300)}"]
     if asked["facts"]:
         lines.append(f"  Facts: {'; '.join(clip(fact, 160) for fact in asked['facts'][:5])}")
-    lines.append(f"  Options: {' / '.join(clip(option, 120) for option in asked['options'])}")
-    lines.append(f"  They chose: {clip(asked['options'][one.call], 120)}" + (f'. Their words: "{one.words}"' if one.words else ""))
+    options = [*asked["options"], OWN_WAY]
+    lines.append(f"  Options: {' / '.join(clip(option, 120) for option in options)}")
+    lines.append(f"  They chose: {clip(options[one.call], 120)}" + (f'. Their words: "{one.words}"' if one.words else ""))
     return "\n".join(lines)
 
 
@@ -268,7 +282,7 @@ NOW = "\n\nWhat they are asked now:\n\n"
 def messages(asked, zone, order=None, past=()):
     """What the model is asked. `zone` is where the person lives: a habit of a Friday is one of their Fridays. `past`: calls
     of theirs, shown with what they chose."""
-    options = asked["options"]
+    options, laid = asked["options"], [*asked["options"], OWN_WAY]
     lines = [
         f"Kind: {clip(asked['kind'], 40)}",
         f"When: {day(asked, zone)}",
@@ -283,7 +297,7 @@ def messages(asked, zone, order=None, past=()):
     if asked["spoken"]:
         lines.append(f"Chief says: {clip(asked['spoken'], 600)}")
     lines.append("Options:")
-    lines += [f"{ascii_uppercase[place]}. {clip(options[option], 200)}" for place, option in enumerate(order or range(len(options)))]
+    lines += [f"{ascii_uppercase[place]}. {clip(laid[option], 200)}" for place, option in enumerate(order or range(len(laid)))]
     before = BEFORE + "\n".join(told(one, zone) for one in past) + NOW if past else ""
     return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": before + "\n".join(lines)}]
 

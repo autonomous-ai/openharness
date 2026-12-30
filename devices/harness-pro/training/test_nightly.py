@@ -105,6 +105,44 @@ class Night(ANight):
         order = {id: place for place, id in enumerate(dict.fromkeys(line["id"] for line in lines if "call" in line))}
         self.decisions.write_text("".join(json.dumps({**line, **({"afterView": True} if "call" in line and which(order[line["id"]]) else {})}) + "\n" for line in lines))
 
+    def own(self, which, **more):
+        """They answered these in a way of their own, by their place."""
+        lines = [json.loads(line) for line in self.decisions.read_text().splitlines()]
+        order = {id: place for place, id in enumerate(dict.fromkeys(line["id"] for line in lines if "call" in line))}
+        self.decisions.write_text("".join(json.dumps({**line, **({"call": None, "words": "neither, sell it", **more} if "call" in line and which(order[line["id"]]) else {})}) + "\n" for line in lines))
+
+    def test_a_call_in_their_own_way_is_learned_from_and_judges_the_bar_alone(self):
+        """No pick can be right about it, and the number that a person sees must not fall because more is counted."""
+        made_up.write(self.decisions, count=200)
+        # Fifty to learn from, and ten among those that judge it: of the 140 with an option the newest 56 do, from place 134 on.
+        self.own(lambda place: place < 50 or 140 <= place < 150)
+        _, line = self.night(new=30, recalled=20, held=66)
+        self.assertEqual((line["answered"], line["learned"], line["held"], line["own"]), (200, 134, 56, 10))
+        # The stand-in has the first so many right: ten of these are theirs, and count for nobody.
+        self.assertEqual((line["right"]["trained"], line["right"][RECALLED]), (20, 10))
+        self.assertEqual(line["did"], "recalled 10, trained 20 of the same 56 calls (10 to 0, p 0.00)")
+        self.assertEqual([given[given.index("--newest") + 1] for name, given in self.asked if "--newest" in given], ["66", "66"])
+
+    def test_what_is_against_the_agent_and_after_a_pick_is_said_of_calls_with_an_option(self):
+        lines = [json.loads(line) for line in self.decisions.read_text().splitlines()]
+        calls = {line["id"]: line["call"] for line in lines if "call" in line}
+        self.decisions.write_text("".join(json.dumps({**line, "proposed": calls[line["id"]]}) + "\n" for line in lines))
+        self.own(lambda place: 120 <= place < 130, afterView=True)
+        self.own(lambda place: 185 <= place < 190)
+        _, line = self.night(held=89)
+        self.assertEqual((line["held"], line["seen"], line["against"], line["own"]), (74, {"of": 0, "right": 0}, {"of": 0, "right": 0}, 5))
+
+    def test_how_many_were_in_their_own_way_is_of_those_that_judge_the_bar(self):
+        self.assertEqual(self.night()[1]["own"], 0)
+        self.own(lambda place: 150 <= place < 160, read=0.8, imported=True)
+        self.own(lambda place: 160 <= place < 164, read=0.97, imported=True)
+        self.assertEqual(self.night(held=88)[1]["own"], 4)
+
+    def test_who_mostly_goes_their_own_way_has_too_few_that_judge_it(self):
+        self.own(lambda place: place % 5)
+        _, line = self.night()
+        self.assertEqual((line["did"], line["held"], line["answered"], self.asked), ("not enough yet, 16 of 40 calls held out", 16, 200, []))
+
     def test_what_they_decided_after_they_heard_a_pick_judges_nobody(self):
         """They mostly go along with it: a worse model kept its place by the calls that it had made itself."""
         made_up.write(self.decisions, count=300)

@@ -170,17 +170,22 @@ def chances(model, tokenizer, texts, size=12):
     return found
 
 
-def answers(model, tokenizer, questions, zone):
-    """The option it finds likeliest for each question, and its share of all of them. Asked once for each order of its
-    options, as Chief asks (cli/src/chief/decide/recall.ts `likeliest`): where an option stands says nothing."""
+def shares(model, tokenizer, questions, zone):
+    """For each question how likely each of its options is, and last a way of their own (OWN_WAY). Asked once for each order of
+    them, as Chief asks (cli/src/chief/decide/recall.ts `meanOf`): where an option stands says nothing."""
     ways = [(place, order) for place, question in enumerate(questions) for order in orders(question)]
-    found = [[0.0] * len(question.asked["options"]) for question in questions]
+    found = [[0.0] * len(orders(question)) for question in questions]
     for (place, order), said in zip(ways, chances(model, tokenizer, [prompt(tokenizer, questions[place].asked, zone, order) for place, order in ways])):
         letters = torch.tensor(said[: len(order)]).log_softmax(-1).tolist()
         for option, chance in zip(order, letters):
             found[place][option] += chance / len(order)
-    shares = [torch.tensor(chance).softmax(-1).tolist() for chance in found]
-    return [(max(range(len(share)), key=share.__getitem__), max(share)) for share in shares]
+    return [torch.tensor(chance).softmax(-1).tolist() for chance in found]
+
+
+def answers(model, tokenizer, questions, zone):
+    """The option it finds likeliest for each question, and its share of all, a way of their own among them: that is never picked."""
+    real = [share[:-1] for share in shares(model, tokenizer, questions, zone)]
+    return [(max(range(len(share)), key=share.__getitem__), max(share)) for share in real]
 
 
 @torch.inference_mode()

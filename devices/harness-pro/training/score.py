@@ -7,17 +7,19 @@
 import argparse
 import json
 from collections import Counter
-from itertools import groupby
+from itertools import compress, groupby
 from math import comb, floor, sqrt
 from pathlib import Path
 
-from dataset import is_option, known, messages, moment, nearest, read, split
+from dataset import is_option, is_own_way, known, messages, moment, nearest, read, split
 
 # Below this a share says nothing: 14 right of 20 may be anything from 48% to 85%.
 ENOUGH = 20
-# What Chief decides alone has to be their own call so often, on calls it has never seen, and on so many of them.
+# What Chief decides alone has to be their own call so often, and this sure of it: nine times in ten the true share is no less. Where nine in ten of 50 or more
+# were right was once enough, and it did not hold for calls it had not judged: on random halves of 1,446 of one person's, 0.88 were right where 480 had judged,
+# 0.83 with 240 and 0.78 with 120. So it is 0.93, 0.91 and 0.87, and where few judge there is mostly no bar yet (2026-12-31).
 ALONE = 0.9
-MANY = 50
+SURELY = 1.28
 # How sure the reading of an old session has to be, to judge by it. Of one person's calls that were read less surely, the model
 # had 77 of 136 right below 0.8 and 137 of 174 up to here, against 558 of 653 above: many a miss there is the reading's own.
 # With all of them the share that one night found did not hold for the calls after it (82% in place of 90%), with these it
@@ -47,7 +49,7 @@ def luck(only_one, only_other):
 
 
 def marks(held, answers):
-    """Which calls it had right, in their order: 1 or 0 for each. Two ways can be compared by it, and it holds no words."""
+    """Which calls it had right, in their order: 1 or 0 for each, and 0 where they went a way of their own, as no pick is that. Two ways can be compared by it, and it holds no words."""
     return "".join(str(int(answer == question.call)) for question, answer in zip(held, answers, strict=True))
 
 
@@ -63,7 +65,7 @@ CHIEF, PROPOSED, RECALLED = "Chief's pick", "what the agent proposes", "recalled
 
 def without_a_model(train, held):
     """The baselines: a model that does not beat each of them has learned nothing worth using."""
-    calls = Counter(question.call for question in train)
+    calls = Counter(question.call for question in train if not is_own_way(question))
 
     def commonest(question):
         return max(range(len(question.asked["options"])), key=lambda option: (calls[option], -option))
@@ -81,9 +83,12 @@ def right(held, answers):
 
 
 def table(held, picks):
-    """All of them, each beside Chief's pick, then by kind, then which calls each had right."""
+    """All of them, each beside Chief's pick, then by kind, then which calls each had right: of the calls with an option, as no
+    pick can be right about the others."""
+    theirs = [not is_own_way(question) for question in held]
     # An adapter goes by the last part of its path.
-    picks = {Path(name).name: answers for name, answers in picks.items()}
+    picks = {Path(name).name: list(compress(answers, theirs)) for name, answers in picks.items()}
+    held = list(compress(held, theirs))
     each = {name: marks(held, answers) for name, answers in picks.items()}
     wide = max(map(len, picks))
     lines = [f"{'':<{wide}} {'right':<28} only it right, to only Chief's pick"]
@@ -97,18 +102,25 @@ def table(held, picks):
     return "\n".join([*lines, "which calls each had right, oldest first:", *(f"  {name:<{wide}} {each[name]}" for name in picks)])
 
 
+def judges_the_bar(question):
+    """Its reading is sure, and they had not heard Chief's pick."""
+    return question.read >= READ and not question.seen
+
+
 def alone(held, said):
-    """How sure a model has to be for Chief to decide alone: of what it then takes, nine in ten were their call. `said`: its
+    """How sure a model has to be for Chief to decide alone: of what it then takes, nine in ten are their call, by the lower end of where the true
+    share lies: 15 of 15 are the least that say so. The deepest bar that holds is taken. `said`: its
     option for each, and how sure it was. Taken is only what the agent itself proposes, and nothing that cannot be undone.
+    Where they went a way of their own each pick is a wrong one: that is what the bar is for.
     Those that they made after they had heard Chief's pick say nothing of it. With `share`, how many of all others that is, and `right`, how many of those were theirs. None where nothing reaches it."""
-    surely = [(question, option, sure) for question, (option, sure) in zip(held, said, strict=True) if question.read >= READ and not question.seen]
+    surely = [(question, option, sure) for question, (option, sure) in zip(held, said, strict=True) if judges_the_bar(question)]
     free = [(sure, option == question.call) for question, option, sure in surely if option == question.asked["proposed"] and not question.final]
     found, taken, right = None, 0, 0
     # Those that are as sure as each other are all taken, or none.
     for sure, same in groupby(sorted(free, reverse=True), key=lambda one: one[0]):
         same = [is_theirs for _, is_theirs in same]
         taken, right = taken + len(same), right + sum(same)
-        if taken >= MANY and right >= ALONE * taken:
+        if interval(right, taken, SURELY)[0] >= ALONE:
             found = {"sure": floor(sure * 1000) / 1000, "share": round(taken / len(surely), 2), "right": round(right / taken, 2)}
     return found
 

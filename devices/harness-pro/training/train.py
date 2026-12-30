@@ -34,7 +34,8 @@ def rows(tokenizer, questions, zone, shown):
     laid = []
     for turn in range(shown):
         for place, question in enumerate(questions):
-            order = orders(question)[(turn + place) % len(question.asked["options"])]
+            ways = orders(question)
+            order = ways[(turn + place) % len(ways)]
             right = ascii_uppercase[order.index(question.call)]
             wrong = [letter for letter in ascii_uppercase[: len(order)] if letter != right]
             laid.append({"prompt": prompt(tokenizer, question.asked, zone, order), "right": right, "wrong": wrong[turn % len(wrong)]})

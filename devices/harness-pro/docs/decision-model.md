@@ -36,7 +36,7 @@ All of these, else it is brought as in Advice. Code holds them, right before the
 
 1. The mode is Auto now, the decision is open, nobody has answered, and its agent still waits for it.
 2. Their own model picked, at least as sure as the bar of the night that made it (`enough: true` on the decision, set by `brain/better.ts` as the pick
-   is made): from there up it had nine in ten right of decisions it had never seen.
+   is made): from there up nine in ten hold, on decisions it had never seen.
 3. Its pick is what the agent itself proposes. Chief says yes for them where they would; where it thinks they would not, it asks.
 4. It is a small thing that can be made the other way tomorrow (`decide/final.ts`). Not by its kind (`FINAL_KINDS`), nor by a plain word for deleting, paying,
    sending, publishing or letting in, in the question or in any option. And the model says one word on top, "free" or "ask": it holds back what no list of words
@@ -79,10 +79,17 @@ what they answer each day  --------------------------------------> guessed befor
    Share's own history (where that cannot be read, all of the last 30 days, which is as long as it keeps one). Keys and logins go at reading, before
    anything is kept or sent (`listen/redact.ts`).
 2. **Read** (`decide/read.ts`). One word of the model for each of: did the person write that, does it settle something. Where it does: the question and
-   its options, written from what stood there before they answered; then which option that was, and whether their words really say so, left out where
-   it is not sure; then which one the agent itself proposed. On 16,125 answers of one person that made 2,439 decisions.
+   its options, written from what stood there before they answered; then which option that was, and whether their words really say so; then which one
+   the agent itself proposed. Where they took none of the options for sure, it is written down what they want in place of them (`past-own`), and whether the agent
+   could have gone ahead with what it proposed: then that is their call, and else it is a decision with no option, **a way of their own** (`call: null`). The same
+   last word says whether their words really say so, and where that is not sure it is left out. A form of the agent's that was answered with one of its options is
+   taken as it stands, and one that was answered in other words is read the same way.
+   Of 16,125 answers of one person 6,493 settle something, and 2,439 of these took an option. All others were thrown away until 2026-12-31, and so were 6 of
+   29 decisions that Chief had brought itself, and 25 of 105 forms. A person read 40 that went as "fine" with the proposal: 27 had gone along with it, 8 said
+   nothing of it, 5 were against it; and 38 that did not: 26 were against it, 10 said nothing, 2 had gone along.
    Each keeps how sure the last word was (`read`, 0 to 1; 1 for a form): where it was at least 0.95 a model of theirs had 85 in 100 right, and below 0.8
    it had 57, so what is held against the unsure ones says little.
+   Where more of what they answered makes a decision than before (`LOOK` in `read.ts`), all of it is looked at once more, and what is there stays.
 3. **When.** It begins with Chief, by itself, the newest first over all their computers (`decide/past.ts`), and ends when each has
    said that there is nothing older. It begins where Chief's own record of them does, as it saw what they decided since. Claude Code deletes a session after
    30 days, so of somebody new there is a month of it, and all of Codex. Four at once while nobody talks and the model is as quick as ever, none while it is
@@ -91,11 +98,18 @@ what they answer each day  --------------------------------------> guessed befor
 4. **Train** (`decide/trainer.ts` says when, `training/` does it). From every decision there is: none is too old, or one too many. First with 300, or with
    100 where there are no more to be had; again by day each time there are half as many more than Chief knew then, however many that is; and every night, at
    three, with 20 new ones or more. The newest two fifths of those that they made without having heard Chief's pick judge it, a thousand at most, and all
-   that is older teaches it: used where it had more of them right than
+   that is older teaches it. What they decided in a way of their own is learned from and held out like the rest, but which way is used is judged by those with an
+   option alone, as no pick can be right about the others: used where it had more of them right than
    recalling, and than what needs no model. The one that is used is then trained on all of them, as what it knows goes stale: of one person's clearest
    calls it had 90 in 100 right in the week after it learned, 86 in the next, 83 after that.
 5. **The bar for Auto** is found on the calls that judged it, among those Auto could ever take (its pick is the agent's own, nothing in it is final) and
-   whose reading is sure: from the surest down, as far as nine in ten were right, over 50 at least. Else there is none, and Auto takes nothing.
+   whose reading is sure: from the surest down, as far as nine in ten holds by the lower end of where the true share lies (nine times in ten it is no less).
+   All of 15 right is the least that says so. Else there is none, and Auto takes nothing: somebody new gets it later, and then it holds. On random halves of 1,446
+   calls of one person, 0.93 of what it then took were theirs where 480 had judged, with 11 in 100 of all taken, 0.91 with 240 and 0.87 with 120; there was no bar in
+   4, 52 and 81 of 100 rounds. As far as nine in ten were right it had been 0.88, 0.83 and 0.78. Here those count that they decided in a way of their own,
+   and a pick there is a wrong one: that is what the bar is for. `"own": 41` in `runs.jsonl` is how many of those that judged it were such. On calls that it had
+   never seen, these among them: of the tenth it was surest of, Auto would have had 62 in 100 right with a model that had learned from none in a way of their own,
+   and 90 with one that had.
 6. **What they decided after they heard Chief's pick** (`afterView`) is learned from, and judges nobody: neither which way is used nor the bar for Auto. In Advice, where everybody begins,
    that is nearly every decision, so without these their model would stop learning the day they get it, and who heard the pick and chose otherwise says most of
    all. But they mostly go along with it, and a model that was judged by these would be right by its own word. Each night says how it did with them as well,
@@ -110,8 +124,13 @@ was sure, 144 of 158 and 114 of 128 of these were their call, 91 and 89 in 100; 
 
 Each decision has one (`pick`), written down before the person answers, so that each is also a test of it. It is never asked of a look, and no look sees it.
 
+Behind the options stands one more in all that a model is shown, always the last, and it turns through the orders with the others: "None of these: something of their
+own". It is in no decision, is never picked and never shown to the person. How sure the pick is, is its share of all of them: where they will most likely go a way of
+their own nothing reaches the bar, and Auto brings it to them. What is picked among the options stayed as good by it: 404 of 507 right in place of 402, and
+recalling 391 of 503 in place of 385. A question has 25 options at most.
+
 - **Their own model** (`decide/own.ts`) is asked in the words it was trained on, for one letter, once for each order of the options and all at once; the
-  mean of the logs is the pick. It has five seconds, and nobody waits for it. On 678 calls of one person that nothing had been chosen by it had 543
+  likeliest option by the mean of the logs is the pick. It has five seconds, and nobody waits for it. On 678 calls of one person that nothing had been chosen by it had 543
   right, and recalling 521 (44 to 22, p 0.009).
 - **Recalling** (`decide/recall.ts`), from the first day, and wherever their own model is not there, not trained yet or slow: Chief's own model, asked the
   same with the 16 past calls most like it beside the question, of the same kind first and then by the words they share, each with what they chose and

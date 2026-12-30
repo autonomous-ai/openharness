@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import made_up
-from dataset import ANSWERED, ASKED, LEFT_OUT, messages, orders, read, split
+from dataset import ANSWERED, ASKED, LEFT_OUT, OWN_WAY, is_own_way, messages, orders, read, split, told
 
 ZONE = "Asia/Tokyo"
 TYPES = Path(__file__).parents[3] / "cli/src/chief/types.ts"
@@ -85,8 +85,16 @@ class NothingLeaks(unittest.TestCase):
     def test_the_persons_option_stands_once_in_each_place(self):
         for call in range(3):
             [question], _ = reading([answered(options=["Now", "Later", "Never"], call=call)])
-            self.assertEqual(sorted(order.index(call) for order in orders(question)), [0, 1, 2])
-            self.assertEqual(orders(question)[0], (0, 1, 2))
+            self.assertEqual(sorted(order.index(call) for order in orders(question)), [0, 1, 2, 3])
+            self.assertEqual(orders(question)[0], (0, 1, 2, 3))
+
+    def test_a_way_of_their_own_is_the_last_option_and_turns_with_the_others(self):
+        [question], _ = reading([answered(options=["Now", "Later"], call=None, words="ask me in spring")])
+        self.assertEqual([prompt[1]["content"].split("Options:\n")[1].splitlines() for prompt in prompts(question)], [
+            ["A. Now", "B. Later", f"C. {OWN_WAY}"], ["A. Later", f"B. {OWN_WAY}", "C. Now"], [f"A. {OWN_WAY}", "B. Now", "C. Later"],
+        ])
+        self.assertEqual(messages(question.asked, ZONE), prompts(question)[0])
+        self.assertEqual((OWN_WAY, question.asked["options"]), ("None of these: something of their own", ["Now", "Later"]))
 
     def test_nothing_can_be_learned_where_there_is_nothing_to_learn(self):
         """The person flips a coin and says so in every field written after: a reader that learns which words go with
@@ -147,6 +155,31 @@ class WhatIsRead(unittest.TestCase):
         ])
         self.assertEqual({question.id for question in questions}, {"said", "typed"})
         self.assertEqual(aside, {"later": 2, "moved on": 1, "none of the options": 1, "not a decision": 3, "waiting": 1})
+
+    def test_what_they_answered_in_a_way_of_their_own_is_a_call(self):
+        for how in ("said", "typed"):
+            [question], aside = reading([answered(call=None, how=how, words="open it to ten people", proposed=0)])
+            self.assertEqual((question.call, is_own_way(question), question.words, aside), (2, True, "open it to ten people", {}))
+            self.assertIn(f"  Options: Yes / Keep it closed / {OWN_WAY}\n  They chose: {OWN_WAY}. Their words: \"open it to ten people\"", told(question, ZONE))
+        [question], _ = reading([answered()])
+        self.assertFalse(is_own_way(question))
+        self.assertIn(f"  Options: Yes / Keep it closed / {OWN_WAY}\n  They chose: Keep it closed", told(question, ZONE))
+
+    def test_with_no_words_or_where_nobody_said_which_option_it_was_it_stays_aside(self):
+        nobody = {field: value for field, value in answered("nobody", how="typed", words="open it").items() if field != "call"}
+        questions, aside = reading([answered("no words", call=None), answered("blank", call=None, words=" "), answered("a reason alone", call=None, reason="It is late"), nobody])
+        self.assertEqual((questions, aside), ([], {"none of the options": 4}))
+
+    def test_what_is_no_answer_is_none_in_a_way_of_their_own_either(self):
+        own = {"call": None, "words": "open it to ten people"}
+        questions, aside = reading([answered("a", **own, kind="idea"), answered("b", **{**own, "how": "later"}), answered("c", **{**own, "how": "moved_on"}), answered("d", **{**own, "how": "auto"})])
+        self.assertEqual((questions, aside), ([], {"an idea of Chief's": 1, "later": 1, "moved on": 1, "decided for them": 1}))
+
+    def test_a_question_has_two_options_to_twenty_five_as_ours_is_one_more(self):
+        for count, there in ((1, 0), (2, 1), (25, 1), (26, 0)):
+            for call in (0, None):
+                questions, aside = reading([answered(options=[f"Colour {place}" for place in range(count)], call=call, words="another one")])
+                self.assertEqual((len(questions), aside), (there, {} if there else {"not a decision": 1}))
 
     def test_an_idea_of_chiefs_own_is_no_call_of_theirs(self):
         questions, aside = reading([answered("d1"), answered("d2", kind="idea", order="Make it faster.", options=["Yes, do it", "No, leave it"], call=0)])
@@ -258,6 +291,23 @@ class WhatIsRead(unittest.TestCase):
     def test_a_long_decision_stays_short(self):
         [question], _ = reading([answered(question="why " * 5000, facts=["because " * 900] * 400, spoken="so " * 9000)])
         self.assertLess(len(json.dumps(prompts(question)[0])), 6000)
+
+
+class SomebodyWhoGoesTheirOwnWay(unittest.TestCase):
+    """With one kind of thing they never take an option."""
+
+    def test_it_is_with_one_kind_alone_and_always(self):
+        for seed in (1, 2, 3):
+            questions, aside = reading(made_up.decisions(300, seed, elsewhere=True))
+            kinds = {question.asked["kind"] for question in questions if is_own_way(question)}
+            self.assertEqual((len(kinds), aside), (1, {}))
+            self.assertTrue(all(is_own_way(question) == (question.asked["kind"] in kinds) for question in questions))
+            self.assertTrue(all(question.words for question in questions))
+
+    def test_without_it_nobody_does_and_the_others_are_who_they_were(self):
+        plain, own = list(made_up.decisions(120, 3)), list(made_up.decisions(120, 3, elsewhere=True))
+        self.assertFalse([record for record in plain if record.get("call", 0) is None])
+        self.assertEqual([one for one, other in zip(plain, own) if one != other], [one for one, other in zip(plain, own) if other.get("call", 0) is None])
 
 
 class WhatIsHeldOut(unittest.TestCase):
