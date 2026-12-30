@@ -43,9 +43,19 @@ describe('the question to the model', () => {
   })
   it('gives how sure it is, over all the ways it may write the word', async () => {
     says = [{ token: 'chief', logprob: Math.log(0.5) }, { token: ' Chief', logprob: Math.log(0.1) }, { token: 'room', logprob: Math.log(0.3) }, { token: 'The', logprob: Math.log(0.1) }]
-    expect(await ask()).toBeCloseTo(Math.log(0.6 / 0.3), 5)
+    expect(await ask()).toBeCloseTo(Math.log(0.6 / 0.3) + 0.5, 5)
     says = [{ token: 'room', logprob: 0 }]
-    expect(await ask()).toBe(-6)
+    expect(await ask()).toBe(-5.5)
+  })
+  it.each([[-0.3, true], [-0.7, false]])('takes words of odds %f for Chief: %s', async (odds, isChiefs) => {
+    says = [{ token: 'chief', logprob: odds - 0.1 }, { token: 'room', logprob: -0.1 }]
+    expect((await ask())! >= 0).toBe(isChiefs)
+  })
+  // This model is one of others (outward.ts).
+  it('tells no key', async () => {
+    says = [{ token: 'room', logprob: 0 }]
+    await ask({ heard: `the key is sk-ant-api03-${'Zq7'.repeat(20)}` })
+    expect(sent[0]!.body.messages[1]!.content).not.toContain('Zq7Zq7')
   })
   it('gives nothing where the model told nothing: another word, an error, no answer', async () => {
     says = [{ token: 'Hello', logprob: 0 }]

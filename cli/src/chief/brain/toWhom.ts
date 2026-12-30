@@ -2,11 +2,12 @@
  * Whom words were for that code cannot tell: Chief, or the room. Its microphone is open for twenty seconds after each answer, in an office
  * where others talk too; what a colleague said was answered thirty times in five minutes, and each answer opened it anew (2026-12-29).
  *
- * One small question to the model before the answer, and one word back, with how sure it is of that: 0.3 s. Three things go with it: what
- * code saw in the words (talk.ts), how loud the voice was against theirs, and how much of the room was heard lately. On 92 sentences that a
- * Pro had heard in an office, whom each was for known, 4 of 53 of theirs were lost and 5 of 39 of the room's answered, where all of those
- * had been.
+ * One small question to the model that holds the talk before the answer, and one word back, with how sure it is of that: 0.39 s, 0.63 at nine in ten.
+ * Three things go with it: what code saw in the words (talk.ts), how loud the voice was against theirs, and how much of the room was heard lately.
+ * On 2026-12-30 it took, by the word and the voice alone, 54 of 61 real sentences of theirs for Chief and 9 of 49 of the room's; Chief's own model before it
+ * 45 and 3 (whomCases.ts has the made-up ones).
  */
+import { redact } from '../listen/redact.js'
 import { content } from './heard.js'
 import type { LookAccess } from './reason.js'
 import { oddsOf } from './reason.js'
@@ -28,14 +29,16 @@ const PAST = 2
 
 /** Only beside what others said: told always, it made the judge a worse one where nobody else speaks (whomScore.ts, 2026-12-30). */
 const TWO_TALKS = "So two talks go on side by side: theirs, and the one with Chief. Tell by the meaning which of the two the words heard now go on with. What speaks of the same thing as Chief's last words is for Chief, however lively the room is."
-/** The log of the odds that it was for Chief: over 0, it more likely was. Undefined: the model told nothing. */
+/** From these odds on it is for Chief: this model says "room" a little too soon. */
+const EVEN = -0.5
+/** The log of the odds that it was for Chief, from [EVEN] on: over 0, it more likely was. Undefined: the model told nothing. */
 export async function toWhom(asked: Overheard, access: LookAccess, signal: AbortSignal): Promise<number | undefined> {
   const { before, past, heard } = asked, isLast = before !== undefined && past.at(-1)?.said === before.text
   const lines = past.slice(-PAST - 1).flatMap((one, i, all) => [one.heard && `They: ${one.heard}`, one.said && !(isLast && i === all.length - 1) && `Chief: ${one.said}`]).filter(Boolean)
   const last = before && `Chief spoke last, ${Math.round(before.ago / 1000)} seconds ago: "${before.text}"\n${before.text.trim().endsWith('?') ? 'It asked them that, and waits for an answer.' : 'It asked them nothing.'}`
   const others = asked.room?.length ? `\nOther people in the room said in the last minute:\n${asked.room.map((one) => `Somebody: ${one}`).join('\n')}\n${TWO_TALKS}` : ''
   const text = [lines.length ? `Before:\n${lines.join('\n')}` : '', last, others, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
-  return await oddsOf({ system: prompt('whom'), text, access, of: 'chief', against: 'room', timeoutMs: WHOM_MS, signal }).catch(() => undefined)
+  return await oddsOf({ system: prompt('whom'), text: redact(text), access, of: 'chief', against: 'room', timeoutMs: WHOM_MS, signal }).then((odds) => odds - EVEN, () => undefined)
 }
 
 /** Where nobody else was heard, words are for Chief unless the model is this sure that they are not: at home none of theirs may get silence. */

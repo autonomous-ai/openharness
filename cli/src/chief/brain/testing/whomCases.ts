@@ -3,9 +3,9 @@
  * alone (whomScore.ts): how often the ears (prompts/whom.md) tell as a person would. What another Chief says word for word (standby.ts) is told
  * by code and is not here: these are its own words to its own person, about agents that this one has not, or that are called the same.
  *
- * On 2026-12-30 Chief would answer 74 of the 81 that are theirs, 9, 1 and 0 of the 53 of others, and 37, 21 and 8 of the 52 of the other Chief,
- * at 0, 6 and 12 dB under their voice. A line about another Chief in the prompt kept more of those out (36, 12 and 1) and lost more of theirs (72;
- * on 110 sentences that a Pro had heard in an office 21 of 61, where it had been 15): so the prompt has none.
+ * On 2026-12-30, at 0, 6 and 12 dB under their voice, Chief would answer 69 of the 81 that are theirs, none of the 53 of others at any, and 5, 1 and 0 of the 52
+ * of the other Chief. Chief's own model, with the prompt that was written for it, had answered 67; 4, 0 and 0; and 28, 23 and 8. With that old prompt the talk's
+ * model lost 34 of the 81: a prompt is one model's.
  */
 export interface WhomCase {
   /** What they had said, what Chief said to that, and how many seconds ago. */
