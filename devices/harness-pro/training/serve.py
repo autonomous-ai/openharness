@@ -24,6 +24,7 @@ it, and how long a night takes, by how many calls it learns from. Nobody's folde
 import argparse
 import base64
 import contextlib
+import fcntl
 import functools
 import http.client
 import json
@@ -566,6 +567,17 @@ def on_the_card(base):
     return read
 
 
+def alone(here):
+    """Held for as long as this lives, and not by what it starts. A second one beside it would take the night that is on for one that was cut off, and remove what that
+    writes to: it cost somebody a night (2026-12-31)."""
+    lock = open(here / ".lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit(f"{here.name} runs already") from None
+    return lock
+
+
 def main():
     parser = argparse.ArgumentParser(description="Learn from each person's calls, and answer for each with their own model.")
     parser.add_argument("name", help="what this server is called in the backend's CHIEF_DECIDE_SERVERS, where the public half of its key stands")
@@ -573,6 +585,8 @@ def main():
     given = parser.parse_args()
     os.umask(0o077)
     here, learning = HERE / "servers" / given.name, learning_on(cards())
+    # Before anything there is touched, and kept: it is let go of with the last that knows it.
+    lock = alone(here)
     (here / "people").mkdir(exist_ok=True)
     people = People(here / "people", len(learning))
     # Before the card is read in, which takes a minute: it is their words.

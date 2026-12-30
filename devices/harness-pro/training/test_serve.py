@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -803,6 +804,66 @@ class OnTheCard(unittest.TestCase):
                 self.assertEqual(self.read(one, [ASKED]), one)
             self.assertEqual({*self.loaded[0].peft_config}, {"kim", "max"})
             self.assertEqual(self.read(lee, [ASKED]), lee)
+
+
+class Twice(unittest.TestCase):
+    """serve.py started by hand beside the one that runs took the night that was on for one that was cut off, and removed what it wrote to (2026-12-31)."""
+
+    # The whole of it but for the card. A night of theirs has a program of its own at work, which a kill -9 of serve.py leaves there.
+    ALONE = """import subprocess, sys, types
+sys.modules["model"] = types.SimpleNamespace(BASE="b")
+import serve
+def night(folder, *_, **__):
+    (folder / "work").mkdir()
+    (folder / "work" / "adapter").write_text("half of it")
+    subprocess.run(["sleep", "20"])
+serve.on_the_card, serve.night, serve.cards = lambda base: None, night, lambda: []
+serve.main()
+"""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        for script in Path(serve.__file__).parent.glob("*.py"):
+            shutil.copy(script, self.root)
+        (self.root / "alone.py").write_text(self.ALONE)
+        self.kim = self.root / "servers" / "gpu-9" / "people" / KIM
+        self.kim.mkdir(parents=True)
+        (self.kim / "sent.json").write_text(json.dumps({"zone": "Asia/Tokyo", "calls": calls(3)}))
+        (self.kim / "runs.jsonl").write_text(json.dumps({"at": "2026-12-30T03:20:00Z", "used": "recalled"}) + "\n")
+        subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", self.root / "servers" / "gpu-9" / "decide.key"], check=True, capture_output=True)
+
+    def start(self):
+        # In a group of its own, so that what a kill leaves of it goes with the test.
+        one = subprocess.Popen([sys.executable, "-W", "ignore", "alone.py", "gpu-9", "--backend", "http://127.0.0.1:9"], cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+
+        def end():
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(one.pid, signal.SIGKILL)
+            one.wait()
+            one.stdout.close()
+        self.addCleanup(end)
+        return one
+
+    def there(self):
+        return {str(path.relative_to(self.root)): path.read_bytes() for path in sorted((self.root / "servers").rglob("*")) if path.is_file()}
+
+    def test_a_second_one_ends_at_once_and_touches_nothing_and_after_a_kill_the_next_one_starts(self):
+        first = self.start()
+        self.assertEqual(first.stdout.readline(), "ready\n")
+        for _ in range(1000):
+            if (self.kim / "work" / "adapter").exists():
+                break
+            time.sleep(0.01)
+        before = self.there()
+        self.assertLessEqual({f"servers/gpu-9/people/{KIM}/{name}" for name in ("now.json", "work/adapter", "runs.jsonl")}, {*before})
+        second = self.start()
+        self.assertEqual((second.stdout.readline(), self.there()), ("gpu-9 runs already\n", before))
+        self.assertEqual((second.stdout.read(), second.wait(10), first.poll()), ("", 1, None))
+        os.kill(first.pid, signal.SIGKILL)
+        first.wait()
+        self.assertEqual(self.start().stdout.readline(), "ready\n")
 
 
 class Cards(unittest.TestCase):
