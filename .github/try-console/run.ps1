@@ -122,7 +122,6 @@ Dump 'after-esc'
 Keys 'draft' 'a draft not sent'
 Start-Sleep 1
 Dump 'draft-idle'
-Keys 'draft-clear' ('x' * 16) | Out-Null
 & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do type -TextFile (Join-Path $out 'keys-draft.in') -Out (Join-Path $out 'back.result') -Form back | Out-Null
 Start-Sleep 1
 Dump 'before-clear'
