@@ -2993,7 +2993,24 @@ class _TerminalPanelState extends State<TerminalPanel>
               Divider(height: _headerRule, color: AppColors.border),
             ?_modelNote(),
             ?_namedStateNote(),
-            ?_accountNote(),
+            if (_accountNote() case final note?)
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: math.max(
+                    0,
+                    paneHeight -
+                        (widget.showHeader
+                            ? terminalHeaderHeight(
+                                    compact: widget.compactHeader,
+                                  ) +
+                                  _headerRule
+                            : 0) -
+                        // The notes above it, a line each.
+                        (_notesNow() - 1) * kPaneNoteHeight,
+                  ),
+                ),
+                child: note,
+              ),
             // Reserve space for launch guidance so it cannot cover the shell
             // prompt on the first line. Stream-ownership notices below remain
             // overlays over frozen output until control is restored.

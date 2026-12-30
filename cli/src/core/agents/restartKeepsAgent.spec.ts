@@ -189,7 +189,8 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
   /** The core's own stop of what the pane runs, for a second press. [releasing]: what else happens as it lets the conversation go. */
   const stopping = (releasing = () => {}) => coreSwap(releasing).terminate
   const coreSwap = (releasing = () => {}) => createPaneSwap({ byAgent: id => registry.byAgent(id), prepareSessionResume: async () => {},
-    keepAbandonedConversation: () => {}, stopNative: async () => releasing(), askRunning: async () => null, serverOf }).paneSwapDeps(registry.byAgent(row.agentId)!, { backend, runtime: pane } as never)
+    keepAbandonedConversation: () => {}, stopNative: async () => releasing(), askRunning: async () => null, serverOf,
+    typedAgo: () => Infinity, door: () => {}, ending: () => {} }).paneSwapDeps(registry.byAgent(row.agentId)!, { backend, runtime: pane } as never)
   /** A core's one restarter, by its discovery: what it keeps between presses is its own. */
   const restarters = new Map<TerminalAgentReconciler, { run: (agentId: string, launchArgs?: string[]) => ReturnType<ReturnType<typeof createAgentRestarter>>; at: { paneSwapDeps: () => RestartAgentDeps; current: () => boolean }; announce: ReturnType<typeof vi.fn> }>()
   /** What the restart of [reconciler]'s core tells the apps. */
@@ -203,7 +204,7 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
       paneSwapDeps: () => { const { server: on, respawnRefusal } = coreSwap(); return { ...at.paneSwapDeps(), server: on, respawnRefusal } },
       relaunchOverrides: async () => ({ ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } }),
       downgradedPermission: async () => ({ bypassPermission: false, permissionMode: null }), liveBypassPermission: async () => false,
-      announceSession: vi.fn(), attach: vi.fn(), refreshGridAssignment: vi.fn() }
+      announceSession: vi.fn(), attach: vi.fn(), attachSession: async () => true, refreshGridAssignment: vi.fn() }
     if (kind === 'restart') {
       const run = createAgentRestarter({ ...shared, native: async () => ({ ok: true, launch: native }), stopJobs: new Map(), pinnedControls: new Set(),
         terminals: { backendFor: () => backend }, terminalHintMachineName: () => 'studio', restartHeld: () => null,

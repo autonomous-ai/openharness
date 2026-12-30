@@ -245,7 +245,7 @@ enum MoveWay {
   /// Each once its turn ended.
   whenIdle,
 
-  /// At once: a working one's turn is stopped.
+  /// At once: everything they run stops.
   now,
 }
 
@@ -284,6 +284,7 @@ Future<MoveWay?> askMoveAll(
     choices: working == 0
         ? const [(kMove, MoveWay.whenIdle)]
         : const [(kWhenIdle, MoveWay.whenIdle), (kNow, MoveWay.now)],
+    nowLine: working == 0 ? null : nowLine(count),
     returns: false,
   ),
 );
@@ -297,12 +298,16 @@ class MoveAllPrompt extends StatefulWidget {
     required this.lines,
     required this.line,
     required this.choices,
+    this.nowLine,
     this.returns = true,
   });
 
   final String title, line;
   final List<String> lines;
   final List<(String, MoveWay)> choices;
+
+  /// What Now costs, where it is the last of [choices].
+  final String? nowLine;
   final bool returns;
 
   @override
@@ -332,6 +337,7 @@ class _MoveAllPromptState extends State<MoveAllPrompt> {
     return TerminalPromptKeys(
       cancel: () => Navigator.pop(context),
       child: DesktopPromptSurface(
+        actionsLine: widget.nowLine,
         body: DesktopPromptScrollBody(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,

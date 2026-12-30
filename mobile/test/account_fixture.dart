@@ -154,3 +154,61 @@ void putAway(TestWidgetsFlutterBinding binding) {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   });
 }
+
+/// Where some of [now] can be pressed while some of [line], what it costs, is out of sight: at every place that the
+/// [Scrollable]s around the two stand at. [now], [line]: what takes the press, and each text of the line.
+Future<List<String>> nowWithoutItsLine(
+  WidgetTester tester, {
+  required Finder now,
+  required Finder line,
+}) async {
+  bool hits(Offset at, RenderObject target) =>
+      tester.hitTestOnBinding(at).path.any((entry) => entry.target == target);
+  final wrong = <String>[];
+  var pressed = false;
+  void look(String at) {
+    final button = tester.renderObject(now), box = tester.getRect(now);
+    final canPress = [
+      for (var y = box.top + 1; y < box.bottom; y += 2)
+        for (var x = box.left + 1; x < box.right; x += 4) Offset(x, y),
+    ].any((each) => hits(each, button));
+    pressed |= canPress;
+    if (!canPress) return;
+    for (final text in line.evaluate()) {
+      final its = tester.getRect(find.byElementPredicate((e) => e == text));
+      final words = tester.renderObject(
+        find.descendant(
+          of: find.byElementPredicate((e) => e == text),
+          matching: find.byType(RichText),
+        ),
+      );
+      final corners = its.deflate(0.5);
+      if ([
+        corners.topLeft,
+        corners.topRight,
+        corners.bottomLeft,
+        corners.bottomRight,
+      ].any((each) => !hits(each, words))) {
+        return wrong.add('$at: ${box.top.round()} to ${its.bottom.round()}');
+      }
+    }
+  }
+
+  expect(line, findsWidgets);
+  look('at rest');
+  final around = find.ancestor(of: now, matching: find.byType(Scrollable));
+  for (var i = 0; i < around.evaluate().length; i++) {
+    final position = tester.state<ScrollableState>(around.at(i)).position;
+    final before = position.pixels;
+    for (var to = 0.0; to <= position.maxScrollExtent; to += 3) {
+      position.jumpTo(to);
+      await tester.pump();
+      look('scrolled ${to.round()}');
+    }
+    position.jumpTo(before);
+    await tester.pump();
+  }
+  // Else it could be pressed nowhere, and nothing was looked at.
+  if (!pressed) wrong.add('Now can\'t be pressed');
+  return wrong;
+}

@@ -493,7 +493,8 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a pane is reached only on its own
       const pid = await pidIn(tmuxPane)
       await vi.waitFor(async () => expect(await lookupPaneEngineProcess(backend, runtime, 'claude')).toMatchObject({ ok: true, identity: { pid } }))
       const swap = createPaneSwap({ byAgent: (id) => registry.byAgent(id), serverOf: (id, on) => terminals.serverOf(id, on),
-        prepareSessionResume: async () => {}, keepAbandonedConversation() {}, stopNative: async () => {}, askRunning: async () => null })
+        prepareSessionResume: async () => {}, keepAbandonedConversation() {}, stopNative: async () => {}, askRunning: async () => null,
+        typedAgo: () => Infinity, door: () => {}, ending: () => {} })
       expect(await swap.paneSwapDeps(row, { backend, runtime }).terminate(250)).toBe(own === 'ended' ? 'gone' : 'failed')
       expect(runs(pid)).toBe(true)
       expect(await lookupPaneEngineProcess(backend, runtime, 'claude', server)).toMatchObject({ ok: false, unknown: own !== 'ended' })

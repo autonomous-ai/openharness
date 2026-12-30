@@ -35,7 +35,7 @@ import {
   AHEAD_MAX_MS, byPlace, changeAt, dealt, fields, isName, KEY, merged, numbersOf, SHARED_MAX, sharedFrom,
 } from './shared.js'
 import type {
-  Account, AccountEngine, Batch, Cooldown, Heard, LimitWindow, SharedAccount, Stop, SwitchBy, SwitchRecord, SwitchWhy, UsageWindow,
+  Account, AccountEngine, Batch, Cooldown, Cut, Heard, LimitWindow, SharedAccount, Start, Stop, SwitchBy, SwitchRecord, SwitchWhy, UsageWindow,
 } from './types.js'
 
 const ENGINES: readonly AccountEngine[] = ['claude', 'codex']
@@ -58,6 +58,10 @@ const SIGN_INS_MAX = 32
 const SIGN_INS_MS = 30 * 24 * 60 * 60_000
 /** The accounts one stop's switches may have been on: the agent's own, the first it went to, and two more (switcher.ts). */
 export const TRIED_MAX = 4
+/** How often a person's Now ends the engine of one agent on its old account (#6398). */
+export const CUTS_MAX = 3
+/** How many switches that wait for nothing go side by side (#6398). */
+export const TOGETHER_MAX = 4
 /** Of one linked computer: accounts an engine, and readings of each. */
 const HEARD_ACCOUNTS_MAX = 32
 const HEARD_WINDOWS_MAX = 8
@@ -967,11 +971,13 @@ const stateFrom = (value: Record<string, unknown>, now: number): State => ({
 /** A Move all, each of its lists to the queue's bound. A reason is a word: a later version may know another. */
 function moveFrom(entry: unknown): Batch | null {
   const { engine, moveId, to, at, now, waiting, asked, moved, stayed } = fields(entry)
-  if (!isEngine(engine) || !isId(moveId) || !isId(to) || !isTime(at, ANY_TIME) || asked !== null && !isId(asked)) return null
+  if (!isEngine(engine) || !isId(moveId) || !isId(to) || !isTime(at, ANY_TIME) || asked !== null && !isId(asked) && !Array.isArray(asked)) return null
   if (typeof now !== 'boolean') return null
   const ids = (value: unknown): string[] => items(value).filter(isId).slice(0, AGENTS_MAX)
   return {
-    engine, moveId, to, at, now, waiting: ids(waiting), asked, moved: ids(moved),
+    engine, moveId, to, at, now, waiting: ids(waiting),
+    // One alone, as it was written before #6398.
+    asked: (isId(asked) ? [asked] : ids(asked)).slice(0, TOGETHER_MAX), moved: ids(moved),
     stayed: items(stayed).flatMap((each) => {
       const { agentId, why, from } = fields(each)
       return isId(agentId) && typeof why === 'string' && /^[a-z_]{1,32}$/.test(why)
@@ -985,8 +991,18 @@ const signInsOf = (marks: readonly SignIn[], now: number): SignIn[] => marks
   .filter((each, i) => now - each.at < SIGN_INS_MS && !marks.slice(i + 1).some((later) => later.engine === each.engine && later.id === each.id))
   .slice(-SIGN_INS_MAX)
 
+const startFrom = (value: unknown): Start | null => {
+  const { from, to } = fields(value)
+  return typeof from === 'number' && typeof to === 'number' ? { from, to } : null
+}
+function cutFrom(value: unknown): Cut {
+  const { engine, start, next, conversation, home } = fields(value)
+  return { engine: String(engine), start: startFrom(start), ...(next === undefined ? {} : { next: startFrom(next) }),
+    ...(isId(conversation) ? { conversation } : {}), ...(typeof home === 'string' && isAbsolute(home) ? { home } : {}) }
+}
+
 function switchFrom(entry: unknown): SwitchRecord | null {
-  const { agentId, engine, stop, from, to, by, named, self, mayEnd, step, said, creationId, inputId, at, now, interrupted, tried } = fields(entry)
+  const { agentId, engine, stop, from, to, by, named, self, mayEnd, step, said, creationId, inputId, at, now, interrupted, tried, cuts } = fields(entry)
   if (!isId(agentId) || !isEngine(engine) || (stop !== null && !isId(stop)) || !isId(to)) return null
   // None: of an agent in a folder on no list (#6416).
   if (from !== '' && !isId(from)) return null
@@ -997,6 +1013,7 @@ function switchFrom(entry: unknown): SwitchRecord | null {
     step: step as SwitchRecord['step'], said: said === true, creationId, inputId, at,
     ...(now === true ? { now } : {}), ...(interrupted === true ? { interrupted } : {}),
     ...(Array.isArray(tried) ? { tried: tried.filter(isId).slice(0, TRIED_MAX) } : {}),
+    ...(Array.isArray(cuts) ? { cuts: cuts.slice(0, CUTS_MAX).map(cutFrom) } : {}),
   }
 }
 

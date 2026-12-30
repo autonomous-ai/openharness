@@ -204,7 +204,8 @@ export class AccountsDaemon {
     }
     const deleted = new Set<string>()
     for (const { id, sessionId, createdAt } of await this.agents()) {
-      const agent = { agentId: id, sessionId, createdAt: Date.parse(createdAt) }
+      // The pane of an engine that ended by itself is a terminal by now, in no conversation.
+      const agent = { agentId: id, sessionId: sessionId || null, createdAt: Date.parse(createdAt) }
       // One whose conversation was another a moment ago is not deleted before the core is sure of it.
       await until('the agent to be deleted', async () => {
         const { reviewId } = await done('agent_purge', { ...agent, mode: 'inspect' })

@@ -70,7 +70,7 @@ vi.mock('./bootId.js', async original => ({ ...await original<object>(), current
 vi.mock('./processLiveness.js', async original => ({ ...await original<object>(),
   processLockIdentity: () => ({ startMarker: 'fixture-start', generationMarker: 'fixture-generation' }), lockOwnerAlive: () => true,
 }))
-vi.mock('./deleteAgentFallback.js', () => ({ checkPidRuntime: vi.fn(), terminateDeletedAgent: vi.fn(async () => 'gone') }))
+vi.mock('./deleteAgentFallback.js', async original => ({ ...await original<object>(), checkPidRuntime: vi.fn(), terminateDeletedAgent: vi.fn(async () => 'gone') }))
 vi.mock('./engineLaunch.js', async original => ({ ...await original<object>(),
   buildEngineLaunchArgv: () => ['<engine>'], dropPermissionFlagIfUnsupported: vi.fn(),
 }))

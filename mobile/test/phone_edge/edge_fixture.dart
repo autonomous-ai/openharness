@@ -45,6 +45,22 @@ const Phone smallPhone = (
   keyboard: 260,
 );
 
+/// iPhone SE (1st gen), the narrowest there is.
+const Phone narrowPhone = (
+  size: Size(320, 568),
+  top: 20,
+  bottom: 0,
+  keyboard: 253,
+);
+
+/// iPhone 14, 15 and 16e.
+const Phone commonPhone = (
+  size: Size(390, 844),
+  top: 47,
+  bottom: 34,
+  keyboard: 336,
+);
+
 /// iPhone 15 Pro Max.
 const Phone largePhone = (
   size: Size(430, 932),

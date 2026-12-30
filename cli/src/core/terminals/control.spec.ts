@@ -50,6 +50,26 @@ const resolve = (target: string): RegisteredSession | undefined =>
   target === 'agent-1' || target === 'session-1' ? session : undefined
 
 describe('terminal control', () => {
+  // A restart lets what was typed be written down first (#6398, agents/swap.ts). A long message takes half a second to go in.
+  it.each<[string, (control: ReturnType<typeof createTerminalControl>) => Promise<unknown>]>([
+    ['a message', (control) => control.submitTerminalAction('agent-1', 'words')],
+    ['a key', (control) => control.keyTerminalAction('session-1', 'Enter')],
+    ['words with no Enter', (control) => control.typeTerminal('agent-1', 'words')],
+  ])('tells when %s is all in, not when it begins', async (_what, type) => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const { terminals } = backend(), landed = vi.fn(), control = createTerminalControl({ resolve, terminals, landed })
+      const slowly = async () => { await new Promise((done) => setTimeout(done, 470)); return ok }
+      for (const door of ['submitTextForLease', 'sendLegacyKeyLease', 'typeLiteralLease'] as const) vi.mocked(terminals[door]).mockImplementation(slowly)
+      const done = type(control)
+      await vi.advanceTimersByTimeAsync(469)
+      expect(landed).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await done
+      expect(landed).toHaveBeenCalledExactlyOnceWith('agent-1')
+    } finally { vi.useRealTimers() }
+  })
+
   it('a sized capture asks how the pane is drawn and gives it with the text; a plain one asks for none', async () => {
     const { fake, terminals } = backend()
     const control = createTerminalControl({ resolve, terminals })

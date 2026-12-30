@@ -4,9 +4,11 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 
 import '../shared/theme/app_theme.dart' as grid;
 import '../theme/app_theme.dart';
+import 'desktop_chrome.dart';
 
 /// One line: tall enough for an action button, and the same height with or without one, so a note
 /// that loses its action does not resize the terminal again.
@@ -22,6 +24,8 @@ class PaneNote extends StatelessWidget {
     String? tooltip,
     this.actions = const [],
     this.wraps = false,
+    this.actionsLine,
+    this.actionsLineKey,
   }) : tooltip = tooltip ?? text;
 
   final IconData icon;
@@ -31,6 +35,10 @@ class PaneNote extends StatelessWidget {
   /// Takes the lines it needs, with its actions beneath where they don't fit beside it: for one that
   /// names accounts, which a narrow pane would cut.
   final bool wraps;
+
+  /// Said quietly under [actions], which it stays with as the note [wraps].
+  final String? actionsLine;
+  final Key? actionsLineKey;
 
   @override
   Widget build(BuildContext context) {
@@ -62,7 +70,6 @@ class PaneNote extends StatelessWidget {
       child: Container(
         height: wraps ? null : kPaneNoteHeight,
         constraints: const BoxConstraints(minHeight: kPaneNoteHeight),
-        alignment: Alignment.centerLeft,
         padding: EdgeInsets.fromLTRB(14, wraps ? 2 : 0, 8, wraps ? 2 : 0),
         decoration: BoxDecoration(
           color: Color.alphaBlend(
@@ -71,14 +78,55 @@ class PaneNote extends StatelessWidget {
           ),
           border: Border(bottom: BorderSide(color: AppColors.border)),
         ),
-        child: wraps
-            ? Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [line, ...actions],
-              )
-            : line,
+        child: Align(
+          alignment: Alignment.centerLeft,
+          // No taller than it needs, in a pane that bounds it too.
+          heightFactor: 1,
+          child: switch (actionsLine) {
+            _ when !wraps => line,
+            null => Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [line, ...actions],
+            ),
+            // Taller than its room it keeps its end, and doesn't scroll: no action is there without what is said under it.
+            final said => ClipRect(
+              child: OverflowBox(
+                alignment: Alignment.bottomLeft,
+                maxHeight: double.infinity,
+                fit: OverflowBoxFit.deferToChild,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    // As far down as a button's own words.
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: line,
+                    ),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(spacing: 8, runSpacing: 4, children: actions),
+                        Padding(
+                          // Under the first button's words.
+                          padding: const EdgeInsets.fromLTRB(6, 3, 6, 4),
+                          child: Text(
+                            said,
+                            key: actionsLineKey,
+                            style: DesktopChrome.metadata(),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          },
+        ),
       ),
     );
   }

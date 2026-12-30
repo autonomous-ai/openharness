@@ -244,7 +244,7 @@ describe('the move, wired to the core', () => {
     const deps = hostMoveDeps(row, () => true, w)
     await deps.buildLaunch(row, { resumeSessionId: 's1', current: () => true, prepare: false })
     expect(await deps.relaunchOld(row)).toBe(true)
-    expect(w.paneSwapDeps).toHaveBeenCalledWith(expect.objectContaining({ resumeOnly: true }), expect.anything(), OVERRIDES, null, expect.any(Function))
+    expect(w.paneSwapDeps).toHaveBeenCalledWith(expect.objectContaining({ resumeOnly: true }), expect.anything(), OVERRIDES, null, expect.any(Function), undefined, expect.objectContaining({ resumeOnly: true }))
     expect(w.registry.confirmLaunch).toHaveBeenCalled()
   })
 
@@ -282,6 +282,15 @@ describe('the move, wired to the core', () => {
     expect(await deps.swap('a1', NEW, NEW_ID)).toEqual({ state: 'not-published' })
     deps.complete()
     expect(w.announce).not.toHaveBeenCalled()
+  })
+
+  it('marks the old pane\'s new engine in the file it opens, where the launch is in another home than its row names (#6398)', async () => {
+    const { w, row } = wiring({ buildLaunch: vi.fn(async () => ({ ...deferredLaunch(), home: { home: null, transcriptPath: '/default/s1.jsonl', resumeOnly: false } })) })
+    const deps = hostMoveDeps(row, () => true, w)
+    await deps.buildLaunch(row, { resumeSessionId: 's1', current: () => true, prepare: false })
+    expect(await deps.relaunchOld(row)).toBe(true)
+    const [recorded, , , , , into, reopens] = vi.mocked(w.paneSwapDeps).mock.calls.at(-1)!
+    expect([recorded.transcriptPath, into, reopens?.sessionId, reopens?.transcriptPath]).toEqual([row.transcriptPath, undefined, 's1', '/default/s1.jsonl'])
   })
 
   it('stops the process the row recorded when the move began, keeping its pane', async () => {

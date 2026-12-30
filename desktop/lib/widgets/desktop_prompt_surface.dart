@@ -11,6 +11,7 @@ class DesktopPromptSurface extends StatelessWidget {
     required this.body,
     required this.actions,
     this.footer,
+    this.actionsLine,
     this.width = grid.AppDesktop.formWidth,
   });
 
@@ -20,6 +21,9 @@ class DesktopPromptSurface extends StatelessWidget {
 
   /// A short status or recovery message that remains beside the actions.
   final Widget? footer;
+
+  /// What the last action costs, said quietly under it.
+  final String? actionsLine;
   final double width;
 
   @override
@@ -52,6 +56,14 @@ class DesktopPromptSurface extends StatelessWidget {
                     runSpacing: DesktopChrome.controlGap,
                     children: actions,
                   ),
+                  if (actionsLine case final said?) ...[
+                    const SizedBox(height: DesktopChrome.controlGap),
+                    Text(
+                      said,
+                      textAlign: TextAlign.end,
+                      style: DesktopChrome.metadata(),
+                    ),
+                  ],
                 ],
               ),
             ),

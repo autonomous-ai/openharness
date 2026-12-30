@@ -488,11 +488,22 @@ export function createTurnHooks({
     /** The turn's own end is read and held for its Stop, and its lead rests: an engine that dies now left no work of its
      *  own (lib/retainExitedSession.ts). One whose call or result came last, its words yet to come, was in its turn. */
     held: (sessionId: string): boolean => { const held = turns.get(sessionId)?.held; return !!held && held.on?.said !== false },
+    /** Work of its turn goes on after the end that was read: its subagents run, or its lead is yet to be told of one's end, was
+     *  just woken by it, or went on since. */
+    goesOn: (sessionId: string): boolean => {
+      const turn = turns.get(sessionId), held = turn?.held
+      return atWork(sessionId) || !!held && (turn.untold > 0 || (held.on ? !held.on.said : held.openedAt === turn.wokenAt))
+    },
     /** The turn was closed without its end (a cancel): what is held goes, unsent, its wait ends, and its subagents hold
-     *  nothing open, though those in the background may run on: a switch of its model waits on this Stop. */
-    closed: (sessionId: string): void => {
+     *  nothing open, though those in the background may run on: a switch of its model waits on this Stop. [until]: of an
+     *  engine that was replaced then, so a wait or a subagent from after it is the next one's (#6398). */
+    closed: (sessionId: string, until = Infinity): void => {
       const turn = turns.get(sessionId)
-      if (turn) { turn.held = turn.waitAt = undefined; turn.subagents.clear() }
+      if (!turn) return
+      turn.held = undefined
+      turn.untold = 0
+      if ((turn.waitAt ?? 0) <= until) turn.waitAt = undefined
+      turn.subagents.clear(until)
     },
     /** The watcher: a question closed, or the pane read clear. */
     waitOver,

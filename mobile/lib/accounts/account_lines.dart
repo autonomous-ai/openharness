@@ -215,6 +215,11 @@ const kNewOnly = 'New only',
     kMove = 'Move',
     kStop = 'Stop';
 const kWhenIdle = 'When idle', kNow = 'Now', kCancel = 'Cancel';
+
+/// What a Now costs, under its button, true whatever the agent does. [agents]: how many it moves.
+String nowLine([int agents = 1]) =>
+    'Stops everything ${agents == 1 ? 'it runs' : 'they run'}. Unsent text is lost.';
+
 const kSwitch = 'Switch', kSwitching = 'Switching…';
 const kMoveAllHere = 'Move all agents here';
 const kCommandsStop =
@@ -297,16 +302,6 @@ const kInUse = 'In use', kAllAccounts = 'All accounts';
 /// Lets its background commands stop.
 const kSwitchAnyway = 'Switch anyway';
 
-/// Stops the turn a switch waits for and switches at once, ending [commands] background commands with it: the press is the
-/// consent. Null where they can't be counted (Windows): the restart ends them all the same, so the button says so.
-String nowLabel(int? commands) => [
-  'Now',
-  if (commands == null)
-    'stops its commands'
-  else if (commands > 0)
-    'stops ${_commands(commands)}',
-].join(' · ');
-
 /// What a Now's line says of the account it switched to where that one has no name here.
 const kSwitchedAccounts = 'Switched accounts';
 
@@ -352,7 +347,10 @@ String? agentAccountLine(
   // Offered no switch there, it says the limit alone (#5982).
   if (state.show == AgentAccountShow.choice && !switchesAgents) return limit;
   if (why == SwitchWhy.unsure && state.show == AgentAccountShow.moved) {
-    return 'Switched to ${to ?? 'the next account'}. Check that it went on.';
+    return _withLeft(
+      'Switched to ${to ?? 'the next account'}. Check that it went on.',
+      state,
+    );
   }
   if (why != null) {
     final said = switchWhyLine(
@@ -366,13 +364,13 @@ String? agentAccountLine(
     );
     // Codex refused it there, and it is where it was (#5900).
     if (state.back && said != null) {
-      return '$said. Still on ${from ?? 'this account'}.';
+      return _withLeft('$said. Still on ${from ?? 'this account'}.', state);
     }
     // Also where more commands run than it had said: that one asks again.
     return state.show == AgentAccountShow.choice ||
             why == SwitchWhy.commands && state.stop != null
         ? [limit, ?said].join(' · ')
-        : said;
+        : _withLeft(said, state);
   }
   return switch (state.show) {
     AgentAccountShow.choice => [
@@ -395,13 +393,39 @@ String? agentAccountLine(
     ].join(' '),
     AgentAccountShow.moving =>
       '${['Switching', if (to != null) 'to $to'].join(' ')}…',
-    // One that went through asks nothing (#5852), a Now's too: only a command that outlived it is said (#6380).
-    AgentAccountShow.moved when state.survivors > 0 => [
+    // One that went through asks nothing (#5852), a Now's too: only a command that outlived it is said (#6380), and what
+    // waited and didn't go with it (#6398).
+    AgentAccountShow.moved when !state.isDone => [
       to == null ? kSwitchedAccounts : 'On $to',
-      "${_commands(state.survivors)} didn't stop",
+      ?_survivors(state),
+      ?_unsent(state),
     ].join(' · '),
     AgentAccountShow.moved || AgentAccountShow.refused => null,
   };
+}
+
+/// The background commands that outlived a Now.
+String? _survivors(AgentAccountState state) =>
+    state.survivors > 0 ? "${_commands(state.survivors)} didn't stop" : null;
+
+/// What waited in the engine's own queue at a Now and was not sent again (#6398).
+String? _unsent(AgentAccountState state) =>
+    state.messageLost || state.commandNotRun
+    ? [
+        if (state.messageLost) 'A waiting message was lost.',
+        if (state.commandNotRun) 'A waiting command was not run.',
+      ].join(' ')
+    : null;
+
+/// [said], or nothing, then what the Now before it left behind (#6398), each a sentence of its own.
+String? _withLeft(String? said, AgentAccountState state) {
+  final survivors = _survivors(state), unsent = _unsent(state);
+  if (survivors == null && unsent == null) return said;
+  return [
+    if (said != null) said.endsWith('.') ? said : '$said.',
+    if (survivors != null) '$survivors.',
+    ?unsent,
+  ].join(' ');
 }
 
 /// Of an agent that waits on the person: trying again won't help before they answer it.
