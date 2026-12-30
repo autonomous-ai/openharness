@@ -17,7 +17,7 @@ import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
 import { asksNow, yesSaid, yesTo, yesWords } from '../ownOffer.js'
-import { hasAll, isMore as saysMore, keyOf, limitToIdea, namesSaid, wholeSaid, type Second } from '../second.js'
+import { blindSaid, hasAll, isMore as saysMore, keyOf, limitToIdea, namesSaid, wholeSaid, type Second } from '../second.js'
 import { ideaWith } from '../withChange.js'
 import { SessionFailed } from '../session.js'
 import { asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, tellAsked, tellSaid, whatSaid } from '../speech.js'
@@ -238,18 +238,19 @@ export function openAsksBack(talk: Talking): AsksBack {
     return askWithName(turn, nameCue(isChiefs ? ['Chief'] : agents.map(talk.nameOf), talk.tongue, word === 'no'), turn.before, { ...turn.stands, byName: word, ...(reads && { reads }), ...(turn.asked && { asks: turn.asked.id }) })
   }
   /** What cannot be taken back, read back whole with whom it goes to. Their yes to that sends it. */
-  const askSecond = (turn: Answering, { key: key_, agents, words: words_, decision, option: option_, to }: Second): Promise<void> => {
+  const askSecond = (turn: Answering, { key: key_, agents, words: words_, decision, option: option_, to, blind }: Second): Promise<void> => {
     // Their "Yes." was English, and what goes is not: one question is in one language, and that is the one of what goes.
     if (decision === undefined && wrongTongue(words_, 'en')) talk.tongue = 'vi'
     const d = decision === undefined ? undefined : talk.decisions.get(decision), who = namesSaid(agents.map(talk.nameOf), talk.tongue)
-    turn.code.push('that cannot be taken back: the whole of it is read back first, and goes with their next yes')
+    turn.code.push('that needs a second yes: the whole of it is read back first, and goes with their next yes')
     const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIdea(d) ? limitToIdea(words_, ours) : undefined, isVi = talk.tongue === 'vi'
     const idea = d && isIdea(d) ? ideaWith(d.order ?? '', limit) : undefined
     if (d && isIdea(d) && !idea) return sayNotIn(turn, d)
     const read = (heard: string, option?: number): string => wholeSaid(who, { ...(d && !isIdea(d) && { d }), ...(option !== undefined && { option }), heard: idea ? [idea.order.replace(/[.!…]+$/u, ''), idea.beside].filter(Boolean).join(', ') : heard }, talk.tongue)
-    const quote = turn.stands.quote, text = quote && agents.length === 1 && agents[0] === quote.agent && words_ === yesWords(quote.words, talk.tongue) ? yesSaid(who, quote.words, talk.tongue) : read(words_, option_)
+    const quote = turn.stands.quote, back = quote && agents.length === 1 && agents[0] === quote.agent && words_ === yesWords(quote.words, talk.tongue) ? yesSaid(who, quote.words, talk.tongue) : read(words_, option_)
     // What goes is what was read back. An option says nothing of what stands beside it: "delete the ones from May" had gone as "Yes".
-    const isMore = option_ !== undefined && (d && isIdea(d) ? limit !== undefined : read(isVi ? 'Có' : 'Yes', option_) !== text), option = isMore ? undefined : option_
+    const isMore = option_ !== undefined && (d && isIdea(d) ? limit !== undefined : read(isVi ? 'Có' : 'Yes', option_) !== back), option = isMore ? undefined : option_
+    const text = blind ? blindSaid(namesSaid(blind.who.map(talk.nameOf), talk.tongue), who, option === undefined || !blind.isAll ? undefined : d?.options[option], back, talk.tongue) : back
     // "No, then let it wait" is read back as "wait with it, then let it wait": that goes, without its no.
     const said_ = isMore && !isYes(yesOrNoIn(words_) ?? '') && !hasAll(text, words_) && hasAll(text, afterYes(words_)) ? afterYes(words_) : words_
     const words = isMore && limit !== undefined ? `${isVi ? 'Có' : 'Yes'}, ${limit}` : said_, key = isMore ? keyOf(agents, words, decision) : key_
