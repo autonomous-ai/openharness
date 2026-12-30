@@ -69,7 +69,7 @@ describe('how a decision sounds', () => {
   it.each([
     ['The tents are priced. City, province, or anywhere?', ['City', 'Province', 'Anywhere']], ['The tents are priced. Where may they go?', ['City', 'Province', 'Anywhere']], ['The label is drawn. Blue or white?', ['Blue', 'White']],
     ['The tents are priced. Deliver to city, province, or anywhere?', ['City', 'Province', 'Anywhere']], ['Giá lều xong rồi. Giao tới đâu: thành phố, tỉnh hay cả nước?', ['Thành phố', 'Tỉnh', 'Cả nước']], ['The page is ready. Put it up tonight?', ['Yes', 'No, on Monday', 'No, never']],
-    ['The app is built. Free, 5, or 10 dollars?', ['Free', '5 dollars', '10 dollars']], ['The tents are priced. City, province and country, or none?', ['City', 'Province', 'Country', 'None']],
+    ['The hall is booked. For staff, guests, or press?', ['Staff', 'Guests', 'Press']], ['The hall is free. On Monday, Tuesday, or Friday?', ['Monday', 'Tuesday', 'Friday']], ['It is ready. Now, tonight, or on Monday?', ['Now', 'Tonight', 'Monday']], ['The app is built. Free, 5, or 10 dollars?', ['Free', '5 dollars', '10 dollars']], ['The tents are priced. City, province and country, or none?', ['City', 'Province', 'Country', 'None']],
     ['A part is missing. Order it for Monday or sooner?', ['Yes, for Monday', 'No, sooner', 'No, not at all']], ['Bài hát xong rồi. Bài này hay, dùng luôn nhé?', ['Có, dùng luôn', 'Không, để sau', 'Đổi bài khác']],
   ])('and says so of none that names all, or none: "%s"', (spoken, options) => { expect(stiff(spoken, { options })).toBeUndefined() })
 

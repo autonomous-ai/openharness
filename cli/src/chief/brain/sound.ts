@@ -25,11 +25,11 @@ const NO_WAY_BACK = /\b(?:for good|forever|permanent(?:ly)?|irreversibl[ey]|(?:c
 /** A sentence that says why they are asked at all: whose rights it touches, whom it could hurt, what they had said themselves. "Move them aside?" alone
  *  had left out that children were in the photos, and that nobody had agreed (2026-12-30). */
 const WEIGHS = new RegExp(`\\b(?:${[
-  'consent(?:ed)?', 'permission', 'allowed', 'agreed', 'legal(?:ly)?', 'law(?:yers?|suits?|s)?', '(?:in|to) court', 'su(?:e[ds]?|ing)', 'fine[ds]? (?:us|you)', "child(?:ren)?(?!['’]s (?!voice|face|photo|picture|name|data))", 'kids?', 'minors?', 'privacy', 'private(?:ly)? \\w+',
+  'consent(?:ed)?', 'permission', 'allowed', 'agreed to', '(?:never|not|nobody|none|no one|n[\'’]t)(?: \\w+){0,3} agreed?', 'legal(?:ly)?', 'law(?:yers?|suits?|s)?', '(?:in|to) court', 'su(?:e[ds]?|ing)', 'fine[ds]? (?:us|you)', "child(?:ren)?(?!['’]s (?!voice|face|photo|picture|name|data))", 'kids?(?! (?:menu|page|section|club|corner))', 'bab(?:y|ies)', 'allerg(?:y|ies|ic)', 'phone numbers?', 'minors?', 'privacy', 'private(?:ly)? (?:data|messages?|photos?|chats?|details?|notes?|life|numbers?)',
   'personal (?:data|details?|information|photos?|numbers?|messages?)', '(?:home|private|email) address(?:es)?', 'passwords?', 'leak(?:s|ed|ing)?', 'exposed', 'complain(?:s|ed|t|ts)?', 'injur(?:y|ed|ies)', 'unsafe', 'danger(?:ous)?', '(?:not|un|never) ?tested', '(?:no|without(?: a)?) backup',
-  "you(?:['’]ve| have| had)? (?:said|asked|told|wanted)", "you (?:did not|didn['’]t|never) (?:want|ask|agree|say)", 'your (?:word|instruction|rule)s?',
+  "you(?:['’]ve| have| had)? (?:said|asked|told|wanted)", "you (?:did not|didn['’]t|do not|don['’]t|never) (?:want|ask|agree|say)", 'your (?:word|instruction|rule)s?',
 ].join('|')})\\b|(?:^|[^\\p{L}])(?:${[
-  'đồng ý', 'cho phép', 'xin phép', 'trái luật', 'luật sư', 'phạm luật', '(?:bị|sẽ|có thể) kiện', 'kiện (?:mình|tụi|chúng|ra|tụng)', 'bị phạt', 'trẻ con', 'trẻ em', 'con nít', 'em bé', 'riêng tư', '(?:thông tin|dữ liệu|ảnh) cá nhân', 'địa chỉ nhà', 'mật khẩu',
+  'đồng ý', 'cho phép', 'xin phép', 'trái luật', 'luật cấm', 'dị ứng', 'số điện thoại', 'luật sư', 'phạm luật', '(?:bị|sẽ|có thể) kiện', 'kiện (?:mình|tụi|chúng|ra|tụng)', 'bị phạt', 'trẻ con', 'trẻ em', 'con nít', 'em bé', 'riêng tư', '(?:thông tin|dữ liệu|ảnh) cá nhân', 'địa chỉ nhà', 'mật khẩu',
   '(?:bị|làm|để) lộ', 'lộ (?:ra|mật|thông|tên|địa|số)', 'rò rỉ', 'khiếu nại', 'phàn nàn', 'nguy hiểm', 'chưa thử', 'chưa kiểm tra', 'chưa sao lưu', 'không có bản sao', '(?:anh|chị|bạn|em|mình|đã) (?:đã |có |từng )?(?:dặn|nói|bảo|kêu)',
 ].join('|')})(?=$|[^\\p{L}])`, 'iu')
 /** What a tap on a row says: they have just read its topic, and hear the question alone, with the topic before it where it names nothing ("The
@@ -132,8 +132,9 @@ const STAYS = /^(?:(?:so|and|then),? )?(?:(?:should|shall|can|may) (?:i|we|it|th
 export const asksToLeave = (spoken: string): boolean => !namesTwoWays(spoken) && STAYS.test(questionOf(spoken))
 /** How many ways a question names: "Here only, or wider?" stood for three (2026-12-30). */
 const waysOf = (question: string): number => {
-  // "For the fair, here or further?" names two, and "Free, 5, or 10 dollars?" three. In "bài này hay" nothing is chosen from.
-  const asks = question.replace(/^[^,:]*:\s*/u, '').replace(/^(?:(?:so|well|and|now|then|okay|ok|vậy|thế)\b,? |(?:for|in|at|on|with|to|cho|với|về) [^,]*, )+/iu, ''), or = / (?:or|hay|hoặc)(?! (?:quá|lắm))(?= )/iu
+  // "For the fair, here or further?" names two, "For staff, guests, or press?" and "Free, 5, or 10 dollars?" three. In "bài này hay" nothing is chosen from.
+  const bare = question.replace(/^[^,:]*:\s*/u, '').replace(/^(?:so|well|and|okay|ok|vậy|thế)\b,? /iu, ''), or = / (?:or|hay|hoặc)(?! (?:quá|lắm))(?= )/iu
+  const asks = /, (?:or|hay|hoặc) /iu.test(bare) ? bare : bare.replace(/^(?:for|in|at|on|with|to|cho|với|về) [^,]*, /iu, '')
   return namesTwoWays(question) && or.test(` ${asks}`) ? asks.split(/,(?: (?:or|hay|hoặc|and|và)(?= ))?| (?:or|hay|hoặc|and|và)(?= )/iu).filter((way) => /[\p{L}\p{N}]/u.test(way)).length : 1
 }
 /** Why nobody would say it so, or undefined when a person would. */

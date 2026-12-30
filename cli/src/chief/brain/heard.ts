@@ -211,8 +211,10 @@ export interface Choice {
 
 /** "What should happen to them?", "Giao tới đâu?": no yes or no answers it, whatever its options are called. "When it is ready, put it up?" has a word of those and
  *  is a question of yes and no. */
-const OPEN = /(?:^|[,:;–-] ?|^(?:so|and|well|then|now|okay|ok) )(?:(?:for|to|in|on|at|by|with|from|of|until|under) )?(?:(?:which|who|whom|whose)\b|what(?:['’]s\b| (?!about\b|if\b|we\b|it\b|you\b|they\b))|how (?!about\b)|(?:when|where|why)(?:['’]s\b| (?:is|are|was|were|do|does|did|should|shall|can|could|may|might|must|will|would|to|has|have|exactly)\b|\?))/iu
-const OPEN_VI = /(?:^|[^\p{L}])(?:gì|nào|đâu|sao(?! (?:lưu|chép|kê))|ai|bao nhiêu|bao giờ|bao lâu)(?=$|[^\p{L}])|(?:^| )mấy(?: \p{L}+)?\?$/iu, ENDS_VI = /(?:^|[^\p{L}])(?:nhé|nha|chứ|không|chưa|hả|chăng|à|ạ|hông)\s*\?+$/iu
+const OPEN = /(?:^|[:;–-] ?|^(?:(?:so|and|but|well|then|now|okay|ok|for|in|on|at|with|if|when|once|after|before)\b[^,]*, ?)|^(?:so|and|but|well|then|now|okay|ok|do you know|can you (?:say|tell me)|any idea|tell me) )(?:(?:for|to|in|on|at|by|with|from|of|until|under|into|onto|around|between) )?(?:(?:which|who|whom|whose)\b|what(?:['’]s\b| (?!about\b|if\b|we\b|it\b|you\b|they\b))|how (?!about\b)|(?:when|where|why)(?:['’]s\b| (?:else|is|are|was|were|do|does|did|should|shall|can|could|may|might|must|will|would|to|has|have|exactly)\b|\?))|^(?:do you know|any idea) (?:what|where|when|why)\b/iu
+const OPEN_VI = /(?:^|[^\p{L}])(?:gì|nào|đâu|(?<!(?:bản|không|ngôi|vì) )sao(?! (?:lưu|chép|kê))|ai|bao nhiêu|bao giờ|bao lâu|mấy (?:giờ|ngày|tuần|tháng|lần|người)(?! (?:này|đó|kia)))(?=$|[^\p{L}])|(?:^| )mấy(?: \p{L}+)?\?$/iu
+/** "Có gì cần đổi không anh?", "Khi nào xong thì đăng luôn?": a yes answers it. "Giao tới đâu ạ?" is only polite. */
+const ENDS_VI = /(?:^|[^\p{L}])(?:nhé|nha|chứ|không|chưa|chăng|hông|luôn)(?: (?:anh|chị|em|bạn|ạ|nhỉ|vậy|hả|à))*\s*\?+$/iu
 export const asksOpenly = (spoken: string): boolean => {
   const asks = spoken.normalize('NFC').split(/(?<=[.!?…])\s+/).findLast((sentence) => sentence.endsWith('?')) ?? ''
   return OPEN.test(asks) || (OPEN_VI.test(asks.replace(/\bAI\b/g, 'it')) && !ENDS_VI.test(asks))

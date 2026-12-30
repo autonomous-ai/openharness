@@ -536,10 +536,10 @@ describe('half an option is said back, and a short whole one is it', () => {
 })
 
 describe('asksOpenly', () => {
-  it.each(['What should happen to them?', 'Where may the tents go?', 'So, how long should it run?', 'For the fair, which colour?', 'Trial length: how long?', 'To whom should it go?', 'Nên làm gì với mấy tấm đó?', 'Giao tới đâu?', 'Xử lý thế nào?', 'Đặt mấy cái?', "What's next for it?", 'When should it start?'])('"%s" is open', (asks) => {
+  it.each(['What should happen to them?', 'Where may the tents go?', 'So, how long should it run?', 'For the fair, which colour?', 'Trial length: how long?', 'To whom should it go?', 'Nên làm gì với mấy tấm đó?', 'Giao tới đâu?', 'Xử lý thế nào?', 'Đặt mấy cái?', "What's next for it?", 'When should it start?', 'Where else can they go?', 'But what should it say?', 'Into which box?', 'Do you know where they should go?', 'Nên làm gì với mấy tấm đó ạ?', 'Giao tới đâu hả?', 'Mấy giờ mở cửa?'])('"%s" is open', (asks) => {
     expect(asksOpenly(`The page is ready. ${asks}`)).toBe(true)
   })
-  it.each(['Put it up tonight?', 'When it is ready, put it up?', 'How about blue?', 'What about tonight?', 'What if we wait?', 'Why not put it up?', 'Put it where the old one was?', 'Có gì cần đổi không?', 'Chưa ai đồng ý, xoá nhé?', 'Đưa lên tối nay nhé?', 'Do it whatever it costs?', 'Tell Shop which one it is?', 'Dùng AI cho mấy tấm này?', 'Sao lưu trước khi xoá?'])('"%s" is a yes or a no', (asks) => {
+  it.each(['Put it up tonight?', 'When it is ready, put it up?', 'How about blue?', 'What about tonight?', 'What if we wait?', 'Why not put it up?', 'Put it where the old one was?', 'Có gì cần đổi không?', 'Chưa ai đồng ý, xoá nhé?', 'Đưa lên tối nay nhé?', 'Do it whatever it costs?', 'Tell Shop which one it is?', 'Dùng AI cho mấy tấm này?', 'Sao lưu trước khi xoá?', 'Drop the label, which nobody reads?', 'Xoá bản sao cũ?', 'Có gì cần đổi không anh?', 'Khi nào xong thì đăng luôn?', 'Không sao, đăng luôn?', 'Màu nào cũng được, in luôn?'])('"%s" is a yes or a no', (asks) => {
     expect(asksOpenly(`The page is ready. ${asks}`)).toBe(false)
   })
 })

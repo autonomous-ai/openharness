@@ -1070,7 +1070,7 @@ describe('asked by two together, and their answer is for one', () => {
   }
   const sent = (): string[] => devices.sends.map((one) => reader.agents().find(({ id }) => id === one.agentId)!.name)
   // Where code is not sure of it, they are asked.
-  it.each([['Yes, only for Docs.', ['Docs']], ['Yes, go for it.', ['Shop', 'Docs']], ['Go for it.', ['Shop', 'Docs']], ['Yes, for Docs only.', []], ['Yes, for Docs.', []], ['Yes, only the first one.', []], ['Yes, for the second one.', []]])('"%s" goes to %j', async (words, whom) => {
+  it.each([['Yes, only for Docs.', ['Docs']], ['Yes, go for it.', ['Shop', 'Docs']], ['Go for it.', ['Shop', 'Docs']], ['Yes, for Docs only.', ['Docs']], ['Yes, for Docs.', []], ['Yes, only the first one.', []], ['Yes, for the second one.', []]])('"%s" goes to %j', async (words, whom) => {
     two('Shorten the docs?', ['Yes, shorten them', 'No, leave them']); await tap(); claims = 'Which one?'
     const said = await say(words)
     expect([said, sent().sort()]).toEqual([said, [...whom].sort()])
@@ -1084,7 +1084,7 @@ describe('a question that asks openly', () => {
   const WAYS: Array<[string, string[]]> = [
     ['Some photos show children, and nobody agreed to that. What should happen to them?', ['Blur the faces', 'Not yet']], ['Some photos show children. What should happen to them?', ['Move them aside', 'No change']],
     ['The tents are priced. Where may they go?', ['Inside the city', 'No limit']], ['A neighbour complains. How should we handle it?', ['Yes, write back', 'No, leave the letter']], ['The trial is built. Trial length: how long?', ['Two weeks', 'No end']],
-    ['Mấy tấm ảnh có mặt trẻ con. Nên làm gì với mấy tấm đó?', ['Cất riêng ra', 'Không đụng tới']], ['Lều có giá rồi. Giao tới đâu?', ['Trong thành phố', 'Không giới hạn']],
+    ['Mấy tấm ảnh có mặt trẻ con. Nên làm gì với mấy tấm đó?', ['Cất riêng ra', 'Không đụng tới']], ['Lều có giá rồi. Giao tới đâu?', ['Trong thành phố', 'Không giới hạn']], ['Lều có giá rồi. Giao tới đâu ạ?', ['Trong thành phố', 'Không giới hạn']], ['The tents are priced. Where else can they go?', ['The next town', 'No further']],
   ]
   it.each(WAYS.flatMap(([spoken, options]) => ['Yes.', 'Okay.', 'Go ahead.', 'Sounds good.', 'Sure.', 'No.', 'Ừ.', 'Được.', 'Không.'].map((words) => [spoken, words, options] as const)))('"%s" "%s" sends nothing', async (spoken, words, options) => {
     decisions.add({ kind: 'design', agent: site.id, message: reader.write(site, 'agent', spoken).n, question: spoken, options, facts: [], spoken, pick: 0, why: '', yes: 0, no: 1 }); await tap(); claims = 'Which of the two?'
