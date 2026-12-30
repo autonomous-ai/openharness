@@ -864,6 +864,18 @@ describe('a file nobody tells of', () => {
     await until(() => { look(); expect(words()).toEqual(expect.arrayContaining(['one', 'two', 'of another'])) })
   })
 
+  it.skipIf(!process.getuid)('is waited for by whoever asks for it, once it is this user\'s again', async () => {
+    writeFileSync(path, line('one'))
+    await follow()
+    const user = vi.spyOn(process, 'getuid').mockReturnValue(process.getuid!() + 1)
+    look()
+    await until(() => expect(logged.filter((one) => one.includes('another user'))).toHaveLength(1))
+    user.mockRestore()
+    appendFileSync(path, line('two'))
+    await files.readNow(KEY)
+    expect(words()).toEqual(['one', 'two'])
+  })
+
   it('is not told once it was left', async () => {
     writeFileSync(path, line('one'))
     await follow()
