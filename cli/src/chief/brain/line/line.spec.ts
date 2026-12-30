@@ -312,6 +312,47 @@ describe('whose words they are, on an open line', () => {
     await take({ heard: { id: 'near', text: 'Yes.', to: docs.id, loud: -21 } })
     expect(texts()).toEqual(['Yes.'])
   })
+  describe('while no model reads them', () => {
+    const hearsThere = (text: string, loud = -20): Promise<boolean> => take({ heard: { id: `u${++notes}`, text, to: docs.id, loud } })
+    beforeEach(async () => {
+      for (const loud of [-20, -21, -19]) { await press(docs); await hearsThere('Paint the fence.', loud) }
+      has(docs, 'Paint the fence.'); await writesTo(docs, 'The fence is blue.'); await begins(); await hears()
+      devices.sends.length = 0
+      says_ = () => undefined
+    })
+    it('how far off the voice is tells: from the other end of the room they go to nobody', async () => {
+      await hearsThere('Are you coming for lunch?', -36)
+      expect(texts()).toEqual([])
+      await hearsThere('The small one, maybe.', -25)
+      expect(texts()).toEqual(['The small one, maybe.'])
+    })
+    // A lamp that has an answer to each sentence of an agent's, and an agent that has one to each of the lamp's, would talk all night.
+    it('it comes to an end: after three such turns they are given no more time, and what the agent has for them is green; a press, and it is as ever', async () => {
+      const [ends, missed] = [devices.ends, devices.missed]
+      for (const n of ['one', 'two', 'three']) {
+        await hearsThere(`Number ${n}.`); has(docs, `Number ${n}.`)
+        await writesTo(docs, `That was ${n}.`); await begins()
+        expect(last()!.text).toBe(`That was ${n}.`)
+        await hears()
+      }
+      expect([devices.ends - ends, devices.missed - missed]).toEqual([3, 0])
+      await hearsThere('Number four.'); has(docs, 'Number four.')
+      await writesTo(docs, 'That was four.')
+      expect([texts().at(-1), last()!.text, devices.missed - missed]).toEqual(['Number four.', 'That was three.', 1])
+      await take({ over: 'silence' })
+      expect(green()).toEqual([docs.id])
+      await take({ touch: 'next', to: docs.id }); await begins()
+      expect(last()!.text).toBe('That was four.')
+      await hears()
+      await hearsThere('Number five.'); has(docs, 'Number five.'); await writesTo(docs, 'That was five.')
+      expect([last()!.text, devices.missed - missed]).toEqual(['That was five.', 1])
+    })
+    it('and one that is read in between begins that anew', async () => {
+      const { missed } = devices
+      for (const [n, odds] of [['one', undefined], ['two', undefined], ['three', undefined], ['four', 4], ['five', undefined], ['six', undefined], ['seven', undefined]] as const) { says_ = () => odds; await hearsThere(`Number ${n}.`) }
+      expect(devices.missed - missed).toBe(0)
+    })
+  })
   it('how loud they are is known from before as well, also from the light', async () => {
     new Book(dir).write('talk', { t: new Date().toISOString(), heard: 'How is Site?', said: 'It is up.', loud: -20 }); line.shared()
     calls(docs, 'Paint the fence.'); await writesTo(docs, 'Shall I paint the gate, too?')
