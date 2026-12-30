@@ -113,7 +113,7 @@ it('holds who stopped, who is new and who used a dial to their days', async () =
 })
 
 it('leaves out an account with sharing off, not started or deleted, also a deleted one of the team', async () => {
-  expect((await section()).outsideTeam).toEqual({ counts: [], agents: [], turns: [], lastConnected: [], newAccounts: [] })
+  expect((await section()).outsideTeam).toEqual({ counts: [], agents: [], others: [], turns: [], lastConnected: [], newAccounts: [] })
   const [off, idle, gone, staff] = [await account(), await account(), await account(), await account('gone@autonomous.ai')]
   for (const who of [...await many(5), off, idle, gone, staff]) { await dial(who, 9, 1); await row(who, 1) }
   await prisma.productUsagePreference.update({ where: { userId: off }, data: { enabled: false } })
@@ -137,6 +137,31 @@ it.each([['voice_lang_en', 'voice_lang_fr', 'voice_lang_vi'], ['voice_failed_no_
   // The smallest beside it goes too, its accounts stay. On the last day there was nothing to hide.
   expect(line(counts, less)).toEqual({ name: less, accounts: { day: 10, d7: 10, d28: 10 }, total: { day: 20, d7: 'hidden', d28: 'hidden' } })
 })
+
+it('sums the names behind the Other page, an older CLI\'s days without them', async () => {
+  for (const who of await many(6)) {
+    await dial(who, 9, 1)
+    await row(who, 1, {}, { agents: { claude: { other: 3 } }, others: { program: 2, ssh: 1 } })
+    await row(who, 6, {}, { agents: { claude: { other: 1 } } })
+  }
+  const { others, agents } = (await section()).outsideTeam
+  expect(others).toEqual([{ name: 'program', accounts: { day: 6, d7: 6, d28: 6 }, total: { day: 12, d7: 12, d28: 12 } },
+    { name: 'ssh', accounts: { day: 6, d7: 6, d28: 6 }, total: { day: 6, d7: 6, d28: 6 } }])
+  expect(line(agents, 'claude in other')).toMatchObject({ total: { day: 18, d7: 24 } })
+})
+
+// The names add up to the agents in Other, over every engine: either side's few would be the other's sum less the rest.
+it.each([['a name', { claude: { other: 20 } }, { ssh: 20 }], ['an engine in Other', { codex: { other: 20 } }, { program: 20 }]])(
+  'lets nobody take the names behind Other from the agents in it to get at %s of few', async (_, agents, others) => {
+    const people = await many(10)
+    for (const who of people) { await dial(who, 9, 1); await row(who, 1, {}, { agents: { claude: { other: 11 } }, others: { program: 9, unlisted: 2 } }) }
+    await row(people[0]!, 2, {}, { agents, others })
+    const side = (await section()).outsideTeam
+    const few = 'ssh' in others ? line(side.others, 'ssh') : line(side.agents, 'codex in other')
+    expect(few).toMatchObject({ accounts: { d7: '<5' }, total: { d7: '<5' } })
+    expect(line(side.others, 'program')).toMatchObject({ total: { day: 90 } })
+    expect(line(side.others, 'unlisted')).toEqual({ name: 'unlisted', accounts: { day: 10, d7: 10, d28: 10 }, total: { day: 20, d7: 'hidden', d28: 'hidden' } })
+  })
 
 it('says how many disconnects have no cause known, an older CLI\'s among them', async () => {
   for (const who of await many(6)) {
