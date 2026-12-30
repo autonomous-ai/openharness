@@ -359,6 +359,7 @@ Chief to devices:
 | `{"type":"chiefModel","out":true}` | The model is refused (401, 403), and is not there; `false` when it answers again, which Chief finds out itself. One that is only slow is not out. Said again as the stream opens. |
 | `{"type":"chiefTake","id":"d142-k3f"}` | `{"ok":true}`: the person's words for it are about to go, and it leaves the light of their other Pros. `{"ok":false}`: they answered it on another computer. |
 | `{"type":"chiefForget"}` | From `harness chief forget`, not from Chief: `{"ok":true,"later":["MacBook"]}` once it is so ([Forgetting](#forgetting)), `{"ok":false}` when it could not be done here. |
+| `{"type":"chiefOwnModel","mind":"talk","url":"https://…","model":"…","key":"…"}`, or `{"type":"chiefOwnModel","mind":"talk","gone":true}` | From `harness chief model set\|clear`, not from Chief: a mind to the person's own model, or back to ours ([Your own model](#your-own-model)). `{"ok":true}` once it is written here and Chief starts again on it; the other computers are given it at once. No word of it is logged. |
 | `{"type":"chiefVolume","level":8}` | `{"level":8}`: how loud Chief speaks on the Pro the person spoke to, 1 to 10, after `level` when there is one; from the next clip on, and kept for that Pro on each of their computers. 10, the loudest its power takes, until the person asks for less. `{}`: no Pro. |
 | `{"type":"chiefSend","agentId":"…","text":"…","machine":"…","decision":"d142-k3f","about":{…}}` | `{"ok":true,"held":false}` once the agent took it (the green light follows, and the row of `decision`, the one they answered, with it), `held` when it waits for the agent's turn to end, with an `id` that `sent` tells its end by; `{"ok":false,"reason":"…"}`, a sentence Chief can say, with `"unknown":true` when nobody knows whether it arrived, and `"over"` (`changed`, `closed`, `answered`) when the question it is to is not open any more ([A yes is for one question](#a-yes-is-for-one-question)). On any of the person's computers; `machine`, which one, may be left out. An agent with a question of its own on its screen is answered by words that are `about` it, and takes no others: the choice they made is `about`'s `option`, picked where it stands there, as is `text` that is just one of its choices; any other is typed whole as its answer, 1,200 bytes at most, where it takes one (Codex's does not). `text` always says what it answers, for one that is to read it as words. Never answered: a permission, several questions at once, one that takes several choices, and what its engine asks for itself. |
 
@@ -882,6 +883,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `pace.json`: how long each of the model's last calls took, 200 of a kind, and whether it is slow; no word of any | once a minute at most, and as it begins or ends | under 150 KB | replaced; calls after a day |
 | `book.json`: this folder's letters, and what is forgotten ([Forgetting](#forgetting)) | with the folder, and as the person says so | under 1 KB | kept: it says what is never taken back |
 | `share.json`: how far a Chief on another computer has thought | as that says so | 50 bytes | replaced |
+| `own-model.json`: the person's own model of each mind, its address, name and key, and which computer set it last ([Your own model](#your-own-model)) | as they set it, at any computer of theirs | under 2 KB | until they set it again; it stays through forget |
 | `run.lock`: whose the folder is, for as long as Chief runs; `book.lock`: one write at a time | by whoever has it | 200 bytes | as it is let go |
 | `claude/`: the three minds' own files | by Claude Code | 100 MB | 7 days |
 
@@ -1064,7 +1066,8 @@ so, and never before.
 
 1. **Chief ends.** The devices process stops it, and waits until it lets its folder go: it holds `run.lock` for as long as it
    runs, sessions and all. So nothing of before is in a memory that could write it again.
-2. **The folder goes, whole,** whatever part of Chief wrote in it. `book.json` alone is left, with new letters and with what is
+2. **The folder goes, whole,** whatever part of Chief wrote in it, but for the person's own model, a setting and none of their
+   words (`own-model.json`, [Your own model](#your-own-model)). `book.json` is left, with new letters and with what is
    forgotten: how many lines of each computer were there, which is exact where a clock is not, and the time, for lines that had
    not come here. None of it is ever taken from another computer again.
 3. **Chief starts over,** from the agents' last day.
@@ -1189,6 +1192,30 @@ question is made of (16 of 1 MB: 31 MB, local, 2026-12-30): what it was read as 
 9. Failure: the light stays and Chief says nothing. The computer's log says once what is missing; the server's names each
    failure of the relay. A broken answer is asked for again by Claude Code; a conversation too long begins a new one.
 10. Platforms: macOS, Linux and Windows the same. The helper is quoted for Windows' `cmd`, which no test has run yet.
+
+## Your own model
+
+Each of Talk, Ideas and Think runs on Harness's own model unless the person sets their own: an address that speaks Anthropic's
+format, the model's name there, and its key (`shared/ownModel.ts`).
+
+- **Kept** in `own-model.json` in Chief's folder of the account, 0600, written whole and renamed into place. On Windows, where
+  mode bits mean nothing, it is the person's profile whose ACL lets only them, SYSTEM and administrators read it, as for every
+  private state file. No keychain, on any system: its dialogs are a nuisance. The key is in no line of the book, no log, no
+  trace and no argument. Claude Code gets it from `harness __chief-key <mind>`, Chief's own process from memory.
+- **Set once for every computer of theirs.** It goes in Chief's exchange (One Chief, every computer), end-to-end encrypted to
+  each of the account's computers alone, in a field of its own beside the book's lines. Each mind has a version: a count, and
+  the computer that set it. The higher one stands everywhere, and between equal counts the higher computer id. Set back to ours,
+  it is kept as such, so that it goes back everywhere. A computer that is off gets it when it is back. A computer taken out of
+  the account is asked nothing more. A Chief older than the field neither gives nor takes it, and what is here stays as it is.
+  Where it changes, Chief starts again on it.
+- **A new address asks for the key again.** A key is kept with its address, and never goes to another.
+- **Its address** is https, or plain http only to this computer itself. No request of any mind follows a redirect, so a key
+  never goes on to another host.
+- **Where it fails,** that mind stops and nothing goes to ours in its place. Talk says it is their own model that does not
+  answer. Only a model of Harness's own falls back to Harness's other one.
+- **What stays on ours whatever is chosen:** whether words were for Chief, whether a yes is a yes, and which option their words
+  propose. Each is given the question, its options and what was just said, nothing else, and needs the model's odds. Hearing and
+  the voice too: they go through the Harness server on the sign-in, or a tester's key file, and read nothing of this setting.
 
 ## Heard right
 

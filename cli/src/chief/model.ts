@@ -18,6 +18,8 @@ import { backendHttpBase } from '../lib/backendHttpBase.js'
 import { baseNode } from '../harnessd/baseNode.js'
 import { errorKind } from '../lib/log.js'
 import { readPrivateStateFile } from '../lib/secureState.js'
+import { chiefFolder } from './folder.js'
+import { chosenOf, MINDS, readOwn, type Mind, type OwnModels } from './shared/ownModel.js'
 import type { Log, ModelAccess, OwnAccess, VoiceAccess } from './types.js'
 
 /** `CLAUDE_CODE_API_KEY_HELPER_TTL_MS` of Chief's sessions: well inside the 30 minutes a token lives. */
@@ -32,7 +34,7 @@ const MODEL = 'qwen/qwen4-35b-a3b'
  * more right than ours, and in 1.6 s instead of 3.1; of 82 made-up talks 81 were right, and 78. And the ideas: of 16 that ours thought of on a real
  * morning not one was worth a minute. What reads along all day stays on ours, which is there for that and costs nothing.
  */
-const DEEPSEEK = '/deepseek/anthropic', MINDS = { talk: 'deepseek-flash', ideas: 'deepseek-v4-pro' }
+const DEEPSEEK = '/deepseek/anthropic', RELAY_MINDS = { talk: 'deepseek-flash', ideas: 'deepseek-v4-pro' }
 /** Will, one of ElevenLabs' voices: young, American, at ease (2026-12-30). As loud on a Pro as the one before (cable/chiefLoud.ts). */
 const VOICE = { path: '/elevenlabs/text-to-speech/bIHbv24MWmeRgasZH58o/stream?output_format=pcm_16000', model: 'eleven_v4_turbo', settings: { speed: 1.04 } }
 /** The voice's maker keeps neither the words nor the sound, as behind the sign-in. No setting of the voice: what is kept of it here stays its own. */
@@ -60,20 +62,44 @@ export class VoiceFailed extends Error {
 const SIGNED_OUT = 'sign in to Harness on this computer (harness login)'
 const KEY_FILE_WRONG = '~/.config/harness/pro-relay.key must be {"key":"…","url":"https://…"}, yours alone (chmod 600)'
 
-/** Where Chief's model is and how its sessions get a key for it, or null after one line that says what is missing. */
-export async function modelAccess(log: Log): Promise<ModelAccess | null> {
-  return found('model', log, async () => {
+/** The person's own models as this computer has them now (shared/ownModel.ts): none with nobody signed in. */
+function ownNow(): OwnModels {
+  const folder = chiefFolder()
+  return folder ? readOwn(folder) : {}
+}
+
+/** Where Chief's model is and how its sessions get a key for it, or null after one line that says what is missing. A mind the person set
+ *  to their own ([theirs]) is there with its own key, and nothing of it goes to ours: Chief starts again when that changes (share.ts). */
+export async function modelAccess(log: Log, theirs: () => OwnModels = ownNow): Promise<ModelAccess | null> {
+  const access = await found('model', log, async (): Promise<ModelAccess> => {
     const file = keyFile()
     if (file) {
       let held = file.key
       // Refused, it is looked for again: its tester may have put another in the file.
       const key = async (refused?: string) => { if (refused === held) held = keyFile()?.key ?? held; return held }
-      return { baseUrl: `${file.url}/qwen`, model: MODEL, keyHelper: keyHelper(), key, minds: { talk: { baseUrl: `${file.url}${DEEPSEEK}`, model: MINDS.talk, isOurs: true }, ideas: { baseUrl: `${file.url}${DEEPSEEK}`, model: MINDS.ideas, isOurs: true } }, own: () => ownModel(log) }
+      return { baseUrl: `${file.url}/qwen`, model: MODEL, keyHelper: keyHelper(), key, minds: { talk: { baseUrl: `${file.url}${DEEPSEEK}`, model: RELAY_MINDS.talk, isOurs: true }, ideas: { baseUrl: `${file.url}${DEEPSEEK}`, model: RELAY_MINDS.ideas, isOurs: true } }, own: () => ownModel(log) }
     }
     const accessToken = ownSignIn()
     const first = await chiefToken(accessToken)
     return { baseUrl: `${backendHttpBase()}/api/chief`, model: first.model, keyHelper: keyHelper(), key: heldToken(accessToken, first) }
   })
+  if (!access) return null
+  const models = theirs(), minds = { ...access.minds }
+  for (const mind of MINDS) {
+    const chosen = chosenOf(models, mind)
+    if (!chosen) continue
+    // Read again as it is asked: what reaches this computer later counts, and nothing else stands in for a key that is not there.
+    const key = async () => chosenOf(theirs(), mind)?.key ?? (() => { throw new NoKey(NO_OWN_KEY[mind]) })()
+    minds[mind] = { baseUrl: chosen.url, model: chosen.model, keyHelper: keyHelper(undefined, undefined, mind), key, isTheirs: true }
+  }
+  return Object.keys(minds).length ? { ...access, minds } : access
+}
+
+/** Why a mind of theirs has no key here, in fixed words. */
+const NO_OWN_KEY: Record<Mind, string> = {
+  talk: 'your own model for talking has no key on this computer',
+  ideas: 'your own model for ideas has no key on this computer',
+  think: 'your own model for thinking has no key on this computer',
 }
 
 /** Whether the Harness server was seen to have Chief: asked before the first words, and again after words that failed. */
@@ -96,11 +122,13 @@ export async function voiceAccess(log: Log, accessToken: AccessToken): Promise<V
   })
 }
 
-/** `harness __chief-key`: the key for Chief's model on stdout, and nothing else there; or why there is none, on stderr. The
- *  exit code. */
-export async function printModelKey(): Promise<number> {
+/** `harness __chief-key [mind]`: the key for Chief's model on stdout, and nothing else there; or why there is none, on stderr. The
+ *  exit code. With a [mind] the person set to their own, that one's key, and never ours in its place. */
+export async function printModelKey(argv: readonly string[] = process.argv.slice(3), theirs: () => OwnModels = ownNow): Promise<number> {
   try {
-    const key = keyFile()?.key ?? (await chiefToken(ownSignIn())).token
+    const [mind] = argv, own = MINDS.find((one) => one === mind)
+    if (mind !== undefined && !own) throw new NoKey('no such mind')
+    const key = own ? chosenOf(theirs(), own)?.key ?? (() => { throw new NoKey(NO_OWN_KEY[own]) })() : keyFile()?.key ?? (await chiefToken(ownSignIn())).token
     process.stdout.write(`${key}\n`)
     return 0
   } catch (error) {
@@ -109,10 +137,11 @@ export async function printModelKey(): Promise<number> {
   }
 }
 
-/** The command that prints the key, as `/bin/sh` or Windows' `cmd` reads it: this process's own Node, flags and script. */
-export function keyHelper(platform = process.platform, argv: readonly string[] = [baseNode(process.execPath), ...process.execArgv, process.argv[1]!]): string {
+/** The command that prints the key, as `/bin/sh` or Windows' `cmd` reads it: this process's own Node, flags and script; for a [mind] of
+ *  the person's own, its name after it, one of three fixed words. */
+export function keyHelper(platform = process.platform, argv: readonly string[] = [baseNode(process.execPath), ...process.execArgv, process.argv[1]!], mind?: Mind): string {
   const quoted = platform === 'win32' ? (word: string) => `"${word}"` : (word: string) => `'${word.replace(/'/g, `'"'"'`)}'`
-  return [...argv.map(quoted), KEY_COMMAND].join(' ')
+  return [...argv.map(quoted), KEY_COMMAND, ...(mind ? [mind] : [])].join(' ')
 }
 
 /** `ModelAccess.key` behind the sign-in, from its [first] token on. */

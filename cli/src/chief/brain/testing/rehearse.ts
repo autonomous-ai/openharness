@@ -105,7 +105,8 @@ export async function rehearse({ kept, start, times, rules = [], model, log, ses
 /** The model as Chief itself reaches it, from the key file or the sign-in. */
 export async function rehearsalModel(): Promise<ModelAccess> {
   let missing = 'no model'
-  const model = await modelAccess((line) => { missing = line })
+  // Ours alone: a measure reads no setting of this computer's person.
+  const model = await modelAccess((line) => { missing = line }, () => ({}))
   if (!model) throw new Error(missing)
   return model
 }
@@ -113,7 +114,7 @@ export async function rehearsalModel(): Promise<ModelAccess> {
 /** Runs a command of ours. The sessions it starts ask this same script for the model's key, as they ask Chief's own process. */
 export async function command(main: () => Promise<void>): Promise<void> {
   if (process.argv[2] === KEY_COMMAND) {
-    process.exitCode = await printModelKey()
+    process.exitCode = await printModelKey([], () => ({}))
     return
   }
   await main()

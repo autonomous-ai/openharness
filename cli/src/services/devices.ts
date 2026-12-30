@@ -5575,6 +5575,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       model: (out) => chief.isOut('model', out),
       take: (id) => chiefSharing.take(id),
       forget: () => chiefSharing.forget(),
+      own: (mind, chosen) => chiefSharing.own(mind, chosen),
     }),
     // `harness eye`'s `eyeAsk` and `eyeShow`: the Eye's module is made whenever there is a listener to give them to.
     ...eye?.handlers,

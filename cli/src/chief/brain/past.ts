@@ -91,7 +91,8 @@ function theirReason(said: string, answer: string): string {
 }
 
 /** One answer as a decision. Null when there was nothing to settle, or the answer settled it another way. */
-export async function decided(answer: PastAnswer, access: LookAccess, signal: AbortSignal, behind = QUIET_MS): Promise<Decision | null> {
+/** [checks]: where which option their words propose is asked, which is ours whatever they chose (part 9). */
+export async function decided(answer: PastAnswer, access: LookAccess, signal: AbortSignal, behind = QUIET_MS, checks: LookAccess = access): Promise<Decision | null> {
   const ask = async (name: string, told: string): Promise<Record<string, unknown> | undefined> =>
     jsonIn((await reason({ system: prompt(name), text: told, access, thinking: THINKING, maxTokens: MAX_TOKENS, timeoutMs: ANSWER_MS, signal, behind })).text)
   const asked = await ask(ASK_PROMPT, before(answer))
@@ -100,7 +101,7 @@ export async function decided(answer: PastAnswer, access: LookAccess, signal: Ab
   const which = await ask(WHICH_PROMPT, `${before(answer)}\n\nThe question: ${question}\nOptions:\n${options.map((option, i) => `${i}. ${option}`).join('\n')}\n\nThe owner answered:\n${quoted(answer.words)}`)
   const call = which?.call
   if (typeof call !== 'number' || !Number.isInteger(call) || options[call] === undefined) return null
-  const why = theirReason(text(which?.reason), answer.words), proposed = await proposes({ said: answer.said, question, options }, access, signal)
+  const why = theirReason(text(which?.reason), answer.words), proposed = await proposes({ said: answer.said, question, options }, checks, signal)
   return {
     id: pastId(answer), t: answer.at, kind: DECISION_KINDS.find((kind) => kind === asked?.kind) ?? 'other', agent: answer.agent, machine: answer.machine, message: 0,
     question, options, facts: texts(asked?.facts, FACTS), spoken: text(asked?.spoken) || question,
@@ -112,11 +113,13 @@ export async function decided(answer: PastAnswer, access: LookAccess, signal: Ab
 export interface Past { close(): Promise<void> }
 
 /** Looks back where that is not done yet, and goes on where it was cut short. By the Chief that thinks. */
-export function openPast({ book, reader, decisions, access, log, trace, pace, now = Date.now, againMs = AGAIN_MS, quietMs = QUIET_MS }: {
+export function openPast({ book, reader, decisions, access, checks = access, log, trace, pace, now = Date.now, againMs = AGAIN_MS, quietMs = QUIET_MS }: {
   book: Pick<Book, 'folder' | 'me' | 'forgot'>
   reader: Pick<Reader, 'machines' | 'past'>
   decisions: Pick<Decisions, 'all' | 'past' | 'bringIn' | 'takeBack'>
   access: LookAccess
+  /** Ours, for the one word that stays ours whatever they chose: which option their words propose. */
+  checks?: LookAccess
   log: Log
   trace: Trace
   pace?: Trace['pace']
@@ -145,7 +148,7 @@ export function openPast({ book, reader, decisions, access, log, trace, pace, no
 
   const lookAt = async (answer: PastAnswer): Promise<void> => {
     try {
-      const decision = await decided(answer, access, stop.signal, quietMs)
+      const decision = await decided(answer, access, stop.signal, quietMs, checks)
       if (decision) decisions.bringIn(decision)
     } catch (error) {
       if (!(error instanceof LookFailed)) throw error

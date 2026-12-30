@@ -23,6 +23,8 @@ export const AWAY = {
   /** They had asked something: it is answered once the model is back, by itself. */
   away: { en: "[sorry] I can't think right now. I'll tell you once I'm back.", vi: '[sorry] Giờ chưa trả lời được. Có lại là báo ngay nhé.' },
   down: { en: "[sorry] I can't think right now. Ask me again in a minute.", vi: '[sorry] Giờ chưa trả lời được. Một phút nữa hỏi lại nhé.' },
+  /** Their own model for talking failed: nothing went to ours in its place (part 9). Said once; after it, `down`. */
+  theirsDown: { en: "[sorry] Your Talk model isn't responding. Check Chief models in Harness Device.", vi: '[sorry] Model nói chuyện chưa trả lời. Xem Chief models trong Harness Device nhé.' },
   /** An answer or an order that code alone could not carry out. */
   unsentAway: { en: "[sorry] That is not sent. [concerned] I can't think right now.", vi: '[sorry] Chưa gửi được. Giờ chưa nghĩ được gì.' },
 } as const satisfies Record<string, Said>

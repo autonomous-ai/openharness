@@ -14,6 +14,7 @@ import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
 import type { ChiefLine } from '../types.js'
 import { Book, empty, holding, KINDS, none, pageIn, type Forgot, type Have, type Kind, type Line, type Lines, type Page } from './book.js'
+import { newerOwn, ownIn, readOwn, setOwn, takeOwn, type Chosen, type Mind, type OwnModels } from './ownModel.js'
 
 /** After a line, for those that come with it. */
 export const SOON_MS = 300
@@ -98,6 +99,9 @@ interface Said {
   /** How far any Chief it knows of has thought. */
   to?: string
   at?: At
+  /** The person's own models, keys and all (ownModel.ts): never a line of the book. A Chief that says none, or is older than this field,
+   *  leaves what is here as it is. */
+  own?: OwnModels
 }
 
 function haveOf(value: unknown): Have {
@@ -121,12 +125,14 @@ const isAhead = (a: Have, b: Have, kinds: readonly Kind[] = KINDS): boolean => k
 
 /** Null for what no Chief says. */
 function saidIn(value: unknown): Said | null {
-  const { me, t, have, base, pack, more, page, forgot, since, to, at } = object(value), { w, have: until } = object(forgot), where = atIn(at)
+  const { me, t, have, base, pack, more, page, forgot, since, to, at, own } = object(value), { w, have: until } = object(forgot), where = atIn(at)
   const named = object(have)
   if (!isLetters(me)) return null
+  const theirs = ownIn(own)
   return {
     me, ...(isTime(t) && { t }), have: haveOf(have), kinds: KINDS.filter((kind) => (kind !== 'journal' && kind !== 'quiet') || named[kind] !== undefined), base: haveOf(base), ...(typeof pack === 'string' && { pack }), ...(more === true && { more }),
     ...(isTime(page) && { page }), ...(isTime(w) && { forgot: { w, have: haveOf(until) } }), ...(isTime(since) && { since }), ...(isTime(to) && { to }), ...(where && { at: where }),
+    ...(Object.keys(theirs).length && { own: theirs }),
   }
 }
 
@@ -552,11 +558,12 @@ export class Share {
         packed = (await pack(JSON.stringify({ ...(count && { lines: found.lines }), ...givenPage }))).toString('base64')
         if (packed.length <= PACK_BYTES || count <= 1) break
       }
-      const to = [this.to, this.farthest].filter((at) => at !== undefined).sort().at(-1)
+      const to = [this.to, this.farthest].filter((at) => at !== undefined).sort().at(-1), own = readOwn(book.folder)
       return {
         me: book.me, t: new Date(this.now()).toISOString(), have: book.have(), base: said?.have ?? none(), ...(packed !== undefined && { pack: packed }), ...(more && { more: true as const }),
         ...(page && { page: page.w }), ...(forgot && { forgot: { w: forgot.w, have: forgot.have } }), ...(this.since && { since: this.since }), ...(to !== undefined && { to }),
         ...(this.here.w && { at: this.at() }),
+        ...(Object.keys(own).length && { own }),
       }
     })
   }
@@ -572,6 +579,12 @@ export class Share {
         this.deps.log('[chief] share: the person said forget on another computer, and it is forgotten here')
       }
       if (book.forgot && said.forgot && said.forgot.w >= book.forgot.w) this.isTold(book, peer.id)
+      // A mind of theirs set at another computer: this computer's Chief starts again on it.
+      if (said.own && newerOwn(readOwn(book.folder), said.own).length) {
+        const { folder } = book, own = said.own
+        await this.deps.without(async () => { takeOwn(folder, own) })
+        this.deps.log('[chief] share: the person set their own model on another computer')
+      }
       let lines = empty(), page: Page | undefined
       if (said.pack) {
         const opened = object(JSON.parse((await unpack(Buffer.from(said.pack, 'base64'), { maxOutputLength: OPEN_BYTES })).toString('utf8')))
@@ -626,6 +639,18 @@ export class Share {
       this.deps.log(`[chief] share: what another computer gave was not taken (${errorKind(error)})`)
       return { error: 'NOT_TAKEN' }
     }
+  }
+
+  /** The person set [mind] at this computer, to their own or back to ours (null): this Chief starts again on it, and every other computer
+   *  of theirs is given it at once, or as soon as it is back. Rejects with nobody signed in. */
+  async own(mind: Mind, chosen: Chosen | null): Promise<void> {
+    await this.alone(async () => {
+      const book = this.book()
+      if (!book) throw new Error('NOT_SIGNED_IN')
+      const { folder, me } = book
+      await this.deps.without(async () => { setOwn(folder, me, mind, chosen) })
+    })
+    this.exchangeAll()
   }
 
   // ── Forgetting ────────────────────────────────────────────────────────────────────────────────────
