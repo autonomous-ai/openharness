@@ -9,6 +9,7 @@ idf_component_register(
         "app_main.c"
         "audio/audio_capture.c"
         "audio/beep_tone.c"
+        "audio/speech_power.c"
         "audio/pro_recorder.c"
         "audio/pro_voice.c"
         "audio/voice_buffer.c"

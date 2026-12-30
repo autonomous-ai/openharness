@@ -538,6 +538,23 @@ describe('a line with an agent', () => {
   }
   const its = (over: Partial<ChiefClip> = {}): ChiefClip => clip({ text: 'The page is there.', to: 'site', voice: 'AEW6JTgnyoPaoB9zlK3S', ...over })
 
+  it('goes on where Chief is to be quiet meanwhile, said at another Pro or a moment after a hold: that ends his talk alone', async () => {
+    const { lines, pro, says, setQuiet, plug } = lineOf(), other = plug()
+    other.control('talk')
+    // The microphone is theirs again at the first, for an agent.
+    pro.pro.begun('site')
+    setQuiet(true)
+    expect([pro.pro.line, pro.sentOf('chief.over')]).toEqual(['site', []])
+    says('Paint the door.')
+    expect(lines.filter((line) => 'heard' in line)).toEqual([{ heard: expect.objectContaining({ text: 'Paint the door.', to: 'site' }) }])
+    // A talk with him is over.
+    const third = plug()
+    setQuiet(false)
+    third.control('talk')
+    setQuiet(true)
+    await settled()
+    expect(third.sentOf('chief.over')).toHaveLength(1)
+  })
   it('is told to a Pro that knows lines, with whose tiles are green, and to no other', async () => {
     const { desk, plug } = deskOf()
     const [old, pro] = [plug(), plug()]

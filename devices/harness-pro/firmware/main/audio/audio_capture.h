@@ -40,8 +40,12 @@ void audio_chime(void);
 bool audio_speak(const int16_t *samples, uint32_t count, bool whole);
 void audio_speak_more(uint32_t count, bool whole);
 // How loud the next clips play, 0 to 100 (60 until told, and over 60 is taken as 60: audio_capture.c says why): the computer
-// sets it, and the chime keeps its own.
+// sets it, and the chime keeps its own. On a weak port neither is louder than it bears (speech_power.h).
 void audio_speech_volume(unsigned percent);
+// Not in the first seconds after a start, until the supply stands still. A chime is not heard before that; a clip waits.
+bool audio_speech_ready(void);
+// The supply at rest in mV, the volume that is safe by it (60: all there is; 0: none), and whether a clip took the power before this start. False: not known yet.
+bool audio_supply(unsigned *mv, unsigned *volume, bool *took_power);
 bool audio_speaking(void);
 // After audio_speaking() clears, true only if the last accepted clip finished. Chimes leave it alone.
 bool audio_played(void);

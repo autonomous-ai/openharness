@@ -33,6 +33,10 @@ void    config_save_brightness(uint8_t level);
 bool config_load_muted(void);
 bool config_save_muted(bool muted);
 
+// What the speaker knows of the port (audio/speech_power.h), as it packs it.
+uint64_t config_load_speech(void);
+void     config_save_speech(uint64_t kept);
+
 // The voice language the device captures in. The daemon PROPOSES one from the computer's locale on every
 // `welcome`; once the user has picked here, this wins — the person holding the device may well speak
 // something other than the laptop is set to.

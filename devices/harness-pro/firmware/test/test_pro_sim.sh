@@ -847,6 +847,35 @@ sim.rx(1500, [dict(t="chief.heard", hold=True)])
 sound(1500, 5000, 0)
 check(mic() and not count("voice.end") and "nothing" in ops(), f"it is of a recording before: nobody has said a word in this one: {ops()}")
 ends("a hold with no word before it")
+# The computer is quick: it tells of the first word 100 to 300 ms after it was said. The pause is counted from what the ear heard last of
+# them all the same, a low word after the first one too; with others around, what is not half as loud is theirs, not a word.
+QUIET = voices(9, 2, 60, who=2)
+def closes(name, room, told, *words):   # [words]: from, to, how loud. After how long without them it is over
+    boot(name)
+    press(1000)
+    since, clip = words[0][0], [0.0] * 32000
+    for n, (start, end, rms) in enumerate(words):
+        one = voices(20 + n, (end - start) / 1000, rms)
+        clip[(start - since) * 16:(start - since) * 16 + len(one)] = one
+    hear(1100, told, clip, since, room)
+    sim.rx(told, [dict(t="chief.heard")])
+    at = told
+    while mic() and at < 15000:
+        hear(at, at + 20, clip, since, room)
+        at += 20
+    check(count("voice.end") == 1, f"{name}: it is over by a pause")
+    ends(name)
+    return at - max(end for _, end, rms in words)
+for late in (100, 200, 300):
+    alone = closes("a quick word", QUIET, 2400 + late, (2000, 2400, 3000))
+    check(1000 <= alone <= 1250, f"a word told {late} ms after it: their whole pause, and no more: {alone}")
+    low = closes("a quick word and a low one", QUIET, 2680 + late, (2000, 2400, 3000), (2480, 2680, 900))
+    check(1000 <= low <= 1250, f"a low word after it, {late} ms before the first is told: {low}")
+# After five seconds of others around the ear knows that they are there. One of them, nearer, goes on after the words.
+OTHERS = [x * .5 + y for x, y in zip(CROWD, voices(12, 6, 1000))]
+for told, *words in ((7600, (7000, 7400, 3150)), (8080, (7000, 7400, 3150), (7480, 7680, 2200))):
+    near = closes("a quick word with others near", OTHERS, told, *words)
+    check(1000 <= near <= 1200, f"others hold nothing open: {near}")
 # Half a minute in that room, with a breath of 0.8 s every three seconds: nobody is cut off.
 boot("a long speech")
 press(1000)
@@ -2777,6 +2806,20 @@ for t in (61500, 81500, 101500):
 wait(115500, 121000)
 check(light() == "rests" and not talk() and overs()[-1] == "silence", "for a minute, and no more")
 ends("both at once")
+
+# A weak port (2026-12-30: 4.60 V in place of 4.80). In the first seconds after a start the supply sinks under all that comes on: a voice that is there waits until it stands still.
+boot("a weak port")
+sim.cmd({"at": 900, "settling": True, "supply": [4600, 44, True]})
+check(say(1000, 230, ms=600), "he has something at once")
+sim.cmd({"at": 3000})
+check(light() != "speaks" and not played() and not sent("supply"), "the start is not over: it waits, and is not lost")
+sim.cmd({"at": 3010, "settling": False})
+sim.cmd({"at": 3200})
+check(light() == "speaks", "then he says it")
+check([{k: v for k, v in m.items() if k != "seq"} for m in sent("supply")] == [dict(t="supply", mv=4600, volume=44, tookPower=True)], f"and the computer hears what the port gives, and why the Pro was gone: {sent('supply')}")
+sim.cmd({"at": 4200})
+check(played() == [(230, True)], "it was heard")
+ends("a weak port")
 
 # A talk he begins after a note: its key is seen to be as it was, then the light comes.
 boot("after-a-note", dict(t="agents.begin"), *agents, dict(t="agents.end", total=len(ids), tab="desk-1"), dict(t="chief.keys", ids=["w9"]))

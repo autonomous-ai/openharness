@@ -93,6 +93,8 @@ void pro_app_swarms(const cable_swarm_t *items, int n, const cable_swarm_members
     if (members) memcpy(&rec_members, members, sizeof rec_members);
     memcpy(rec_tiles, tiles, (size_t)tile_n * sizeof *tiles);
 }
+static struct { unsigned mv, volume; bool took; } port;   // what the speaker says of it; mv 0: it does not know yet
+bool audio_supply(unsigned *mv, unsigned *volume, bool *took_power) { *mv = port.mv; *volume = port.volume; *took_power = port.took; return port.mv != 0; }
 static char lib_app[12][16];
 static uint8_t lib_off[12];
 void pro_app_library(const pro_library_row_t *rows, int count, int offset, int total)
@@ -3339,6 +3341,47 @@ static void chief_ids_in(const char *what)   // Live's order, and the agents wit
     }
 }
 
+// What the port gives is said where it is too little for a loud voice, once and as it changes, not more than every ten seconds. Of a good one there is no word. Each session is told
+// anew, and that a clip took the power is said once to each.
+static char told_supply[128];
+static int supply_for(int ms)   // how often it is said in that time
+{
+    int n = 0;
+    for (int at = 0; at < ms; at += 100) {
+        now_us += 100000;
+        reset();
+        if (at % 5000 == 0) feed("{\"t\":\"ping\"}");
+        pro_cable_tick(NULL);
+        for (int i = 0; i < nsent; i++) if (strstr(sent[i], "\"supply\"")) { n++; snprintf(told_supply, sizeof told_supply, "%s", sent[i]); }
+    }
+    return n;
+}
+static void gives(unsigned mv, unsigned volume, bool took) { port.mv = mv; port.volume = volume; port.took = took; }
+static void a_weak_port_is_told(void)
+{
+    if (!PRO) return;
+    chief_session();
+    CHECK(!supply_for(12000));   // the speaker does not know it yet
+    gives(4790, 60, false);
+    CHECK(!supply_for(30000));
+    gives(4600, 44, true);
+    CHECK(supply_for(1000) == 1 && !strcmp(told_supply, "{\"t\":\"supply\",\"mv\":4600,\"volume\":44,\"tookPower\":true}"));
+    gives(4610, 46, true);
+    CHECK(!supply_for(30000));   // the same for them
+    gives(4550, 34, true);
+    CHECK(supply_for(1000) == 1 && !strcmp(told_supply, "{\"t\":\"supply\",\"mv\":4550,\"volume\":34}"));
+    gives(4600, 44, true);
+    CHECK(!supply_for(8000) && supply_for(3000) == 1);
+    gives(4790, 60, true);
+    CHECK(supply_for(11000) == 1 && !strcmp(told_supply, "{\"t\":\"supply\",\"mv\":4790,\"volume\":60}"));
+    CHECK(!supply_for(30000));
+    end_session();
+    chief_session();             // another one, on a good port: it is told once why the Pro was gone
+    CHECK(supply_for(1000) == 1 && strstr(told_supply, "\"tookPower\":true") && !supply_for(30000));
+    end_session();
+    gives(0, 0, false);
+}
+
 // A clip's bytes: id, offset and total ahead of them, none to 4096 at a time, each answered by how many the Pro holds.
 static void chief_audio_in(void)
 {
@@ -3518,6 +3561,7 @@ int main(void)
     chief_clock_in();
     chief_ids_in("keys");
     chief_ids_in("news");
+    a_weak_port_is_told();
     chief_audio_in();
     chief_out();
     lines_out();

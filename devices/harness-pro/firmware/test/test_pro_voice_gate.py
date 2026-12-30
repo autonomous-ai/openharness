@@ -95,6 +95,7 @@ bool audio_speaking(void) { return false; }
 bool audio_beep_active(void) { return false; }
 bool audio_played(void) { return true; }
 bool audio_speech_waits(void) { return false; }
+bool audio_speech_ready(void) { return true; }
 unsigned audio_speech_level(void) { return 0; }
 void audio_beep(void) {}
 void audio_chime(void) {}

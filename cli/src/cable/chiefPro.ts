@@ -402,9 +402,9 @@ export class ChiefDesk {
   }
 
   /** Whether Chief is to be quiet changed, here or at another computer. Quiet cuts what any Pro here says, in the middle of a word, and
-   *  nothing is said of it. */
+   *  nothing is said of it. It is Chief's: whoever is on a line of LIVE goes on with that agent. */
   quieted(): void {
-    if (this.deps.quiet.isQuiet()) for (const pro of this.pros) pro.leaves('lost')
+    if (this.deps.quiet.isQuiet()) for (const pro of this.pros) if (pro.line === undefined) pro.leaves('lost')
     this.changed()
   }
 
