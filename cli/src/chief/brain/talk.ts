@@ -877,7 +877,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isQuiet = talk.isQuiet()
     if ((!talk.mayBeHeard() && !isQuiet) || turn.forRoom || turn.signal.aborted) return false
     const words = plain(turn.whole ?? turn.heard)
-    const read = /^(?:read it to me|read it aloud|đọc đi|đọc cho nghe)$/u.test(words)
+    const read = /^(?:read it(?: to me| aloud)?|đọc đi|đọc cho nghe)$/u.test(words)
     if (!isQuiet && asksWhatWaits(turn.heard)) privacy.refresh(true)
     const covered = talk.decisions.rows().filter(isQuiet ? talk.isPrivate : talk.covered), isOffered = turn.before.endsWith('?')
     if (!covered.length && !turn.stands.reads?.length) return false
@@ -889,7 +889,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const stands: Stands = isBreach(d) ? { tells: true, replyTo: d.id } : { offer: { agent: d.agent, words: talk.tongue === 'vi' ? 'Chờ' : 'Wait', warning: d.id } }
       await talk.finish(turn, text, { ...stands, told: [isBreach(d) ? `deadline:${d.id}` : d.id] })
     }
-    if (isQuiet && isShown && !read && isYes(turn.heard)) {
+    // A named request has already been reduced to a yes by takeByName.
+    if (isQuiet && isShown && !turn.isByName && !read && isYes(turn.heard)) {
       await talk.finish(turn, turn.before, { tells: true, reads })
       return true
     }

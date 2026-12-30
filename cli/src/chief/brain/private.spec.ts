@@ -94,6 +94,37 @@ describe('what can be heard', () => {
     expect(await aloud('Read it to me.')).toContain(text)
     expect(devices.sends).toEqual([])
   })
+  describe.each(['tap', 'brief', 'news', 'warning', 'list'] as const)('a private offer from %s', via => {
+    it.each(['Read it to me, Shop.', 'Đọc đi, Shop.', 'Read it.', 'Yes.', 'Yes, Shop.'])('reads only on request: %s', async words => {
+      const detail = via === 'news' ? 'The invoice went to the buyer.' : via === 'warning' ? 'I will post the draft at 11:45.' : 'Send the sealed letter?'
+      if (via === 'news') await report(detail, true, false)
+      else {
+        await start()
+        if (via === 'warning') {
+          plan(detail)
+          await pass(25_000)
+        } else {
+          const d = row('Sealed letter', { spoken: detail })
+          if (via === 'tap') await touch(d)
+          else {
+            talk.line({ touch: 'talk' })
+            await ask(via === 'brief' ? 'Catch me up.' : 'What needs me?')
+          }
+        }
+      }
+      expect(last()).toMatch(/Want (?:to hear it|the details)\?$/)
+      expect(last()).not.toContain(detail)
+      const answer = await ask(words)
+      const expected = via === 'news' ? 'the invoice went to the buyer' : via === 'warning' ? 'I will post the draft' : detail
+      if (words === 'Read it.' || words === 'Yes.') {
+        expect(answer).toBe('To confirm, say “yes, Shop.”')
+        talk.line({ said: { id: devices.clips.at(-1)!.id!, ok: true } })
+        await pass(1_000)
+        expect(await ask('Yes, Shop.')).toContain(expected)
+      } else expect(answer).toContain(expected)
+      expect(devices.sends).toEqual([])
+    })
+  })
   it('offers a private report among others and reads it only when asked', async () => {
     const text = 'The parcel now goes to 17 Oak Lane.'
     await report(text, true, false)
