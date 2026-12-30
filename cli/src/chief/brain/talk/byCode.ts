@@ -47,7 +47,7 @@ import { asksChief, quietWish, takesBack } from '../quiet.js'
 import { takenFor } from '../unlike.js'
 import { loudness, setLoudness, type Loudness } from '../volume.js'
 import { drops, hasTime, holdsBack, passedOn, proposes } from '../words.js'
-import { asksLater, beforeDeadline, laterAt, putsOff, reminderClock, thenSaid, timeIn } from '../when.js'
+import { asksLater, beforeDeadline, laterAt, putsOff, reminderClock, remindsOf, thenSaid, timeIn } from '../when.js'
 import { whoseWork } from '../whose.js'
 import { BACK_LETTERS, STILL_MS, TABLE_MS, type Talking, type Answering, putsOwn } from './talking.js'
 
@@ -676,6 +676,13 @@ export function openByCode(talk: Talking): ByCode {
             const clock = reminderClock(at)
             return did('they name how long before the deadline to ask again', () => talk.finish(turn, tongue === 'vi' ? `Sẽ nhắc lại lúc ${clock}.` : `I’ll remind you at ${clock}.`))
           }
+        }
+        // Of something of their own there is no clock. It put off the question that was before them, and sounded as if it were set.
+        const of = remindsOf(words), waits = asked ? [asked] : talk.decisions.open()
+        // With an agent in it there may be an order beside: that is the model's to read.
+        if (of !== undefined && !mentioned(talk.reader.agents(), words).length && !(of ? waits.some((one) => namesThing(of, `${one.topic ?? ''} ${one.question} ${one.spoken} ${talk.nameOf(one.agent)}`)) : waits.length)) {
+          talk.log('talk: a reminder was asked for, and there is none')
+          return did('they want to be reminded of something of their own: there is no clock for that, and nothing is promised', () => talk.finish(turn, SAID.noReminders[tongue]))
         }
       }
       if (previous && 'said' in previous && previous.said === turn.before && !isShaky(words, turn.unsure) &&
