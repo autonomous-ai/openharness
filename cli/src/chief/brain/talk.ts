@@ -82,9 +82,9 @@ export interface Talk {
   meets(): void
   close(): Promise<void>
 }
-/** Our server reads a conversation again whole at each turn, and the person waits for that: 1.0 to 1.4 s to the first word at
- *  6,000 tokens, 1.7 s at 20,000, 3.7 s at 60,000 (measured 2026-12-29). So its session is a new one past this many. */
-export const TALK_HOLDS = 10_000
+/** Past this many tokens its session is a new one. Up to here a longer conversation is no slower to its first word, as the server keeps what it
+ *  has read: 0.7 s at 5,000 to 10,000 and at 25,000 to 30,000 alike, over six talks of 119 turns (measured 2026-12-30); at 60,000 it was 3.7 s. */
+export const TALK_HOLDS = 30_000
 /** A talk in which nothing is heard or said for so long holds the looks no longer. */
 const TALK_IDLE_MS = 60_000
 /** A call beside the Pro goes on for so long after what was last heard of it. */
