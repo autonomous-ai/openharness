@@ -164,6 +164,8 @@ export class FakeBackend {
    *  sound [wordMs] after it, sure once it was still for a third of a second, and all of them [finalMs] after the end. It hears
    *  `speech`, a part of it in each stretch where that has ` … ` between them. Null, a 404: the upload hears all of it. */
   speechStream: { wordMs: number; finalMs: number } | null = null
+  /** The words of somebody whose sound carries the number of each (harness/realPro.ts), from 1 on: a recording that has most of one hears it, whatever `speech` says. */
+  readonly numbered: string[] = ['']
   /** How many of those were opened. */
   speechOpened = 0
   /** The size of each upload `speech` answered, with its WAV header and the form around it. */
@@ -785,7 +787,23 @@ export class FakeBackend {
     /** In ms of what came: all of it, the stretch of sound that is on, and how long it has been still since. */
     let at = 0, part = -1, from = 0, until = 0, still = 0
     let isSounding = false
-    const words = (final: boolean) => later(wordMs, { type: 'partial', text: said[part] ?? '', final, start: from / 1_000, end: until / 1_000 })
+    /** In how many blocks of 10 ms each numbered word is, and in which stretch. */
+    const heard: Array<{ word: number; blocks: number; part: number }> = []
+    let rest = Buffer.alloc(0)
+    const reads = (pcm: Buffer): void => {
+      if (this.numbered.length === 1) return
+      rest = Buffer.concat([rest, pcm])
+      for (; rest.length >= 320; rest = rest.subarray(320)) {
+        let word = 0
+        for (let i = 0; i < 16; i++) word |= (rest.readInt16LE(i * 2) & 1) << i
+        if (!word || !this.numbered[word]) continue
+        const same = heard.find((one) => one.word === word)
+        if (same) same.blocks++
+        else heard.push({ word, blocks: 1, part: Math.max(0, part) })
+      }
+    }
+    const wordsOf = (stretch: number): string => heard.length ? heard.filter((one) => one.part === stretch && one.blocks > 12).map(({ word }) => this.numbered[word]).join(' ') : said[stretch] ?? ''
+    const words = (final: boolean) => later(wordMs, { type: 'partial', text: wordsOf(part), final, start: from / 1_000, end: until / 1_000 })
     later(0, { type: 'ready', model: 'e2e' }, () => { this.speechOpened++ })
     ws.on('error', () => { /* its close says so */ })
     ws.on('message', (raw, binary) => {
@@ -798,17 +816,21 @@ export class FakeBackend {
           isSounding = true
           still = 0
           until = at + ms
+          reads(pcm)
           words(false)
-        } else if (isSounding && (still += ms) >= 300) {
-          isSounding = false
-          words(true)
+        } else {
+          reads(pcm)
+          if (isSounding && (still += ms) >= 300) {
+            isSounding = false
+            words(true)
+          }
         }
         at += ms
         return
       }
       const { type } = JSON.parse(String(raw)) as { type?: string }
       if (type === 'close') ws.close(1_000)
-      else if (type === 'finalize') later(finalMs, { type: 'done', text: said.join(' ').trim(), ms: at }, () => ws.close(1_000))
+      else if (type === 'finalize') later(finalMs, { type: 'done', text: said.map((_, stretch) => wordsOf(stretch)).filter(Boolean).join(' ').trim(), ms: at }, () => ws.close(1_000))
     })
   }
 
