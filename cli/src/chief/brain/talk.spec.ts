@@ -515,6 +515,42 @@ describe('what they decided and whether they changed their mind', () => {
     decisions.called(d.id, { call: option, words: 'yes', ...(reason && { reason }), sent: [{ agent: site.id, ok: true }] })
   }
 
+  it.each(['Did I change my mind about the checkout price?', 'Have I changed my mind on checkout price?'])('answers a question about change alone: "%s"', async (words) => {
+    choice(0)
+    choice(1)
+    const other = open(docs, 'Which title?', { topic: 'Guide title', options: ['Blue', 'Green'] })
+    decisions.close(other.id, 'typed', { call: 0, words: 'Blue' })
+    hear(words)
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('You switched from Ten dollars to Twelve dollars.')
+    expect(asked).toEqual([])
+    expect(devices.sends).toEqual([])
+  })
+
+  it('answers a change alone in Vietnamese, with only the reason they gave', async () => {
+    for (const call of [0, 1]) {
+      const d = open(site, 'Mở cửa hàng không?', { topic: 'Cửa hàng', options: ['Mở', 'Để sau'] })
+      decisions.close(d.id, 'typed', { words: d.options[call]!, call })
+    }
+    hear('Mình có đổi ý về cửa hàng không?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('Đã đổi từ Mở sang Để sau.')
+    expect(asked).toEqual([])
+    expect(devices.sends).toEqual([])
+  })
+
+  it('does not invent a prior call, an answer or a reason for a question about changing their mind', async () => {
+    choice(0)
+    hear('Did I change my mind about checkout price?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe("You chose Ten dollars. That's the only decision I found.")
+    hear('Did I change my mind about taxes?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe("I couldn't find a decision on that.")
+    expect(asked).toEqual([])
+    expect(devices.sends).toEqual([])
+  })
+
   it('uses the recorded calls and their own reason, even after a restart and a later unrelated choice', async () => {
     choice(0)
     choice(1, 'The shipping cost went up')

@@ -12,15 +12,18 @@ import { holdsBack, led } from './words.js'
 /** What was sent last, and the question it answered where it was an answer. */
 export interface Gone { agents: string[]; decision?: Decision }
 
-const CHANGED = /(?:^| )(?:(?:and )?(?:did|have) (?:i|we) change(?:d)? (?:my|our) mind|(?:và )?(?:mình |tôi |anh |chị )?có đổi ý không)(?: |$)/u
+const CHANGED = /(?:^| )(?:(?:and )?(?:did|have) (?:i|we) change(?:d)? (?:my|our) mind|(?:và )?(?:mình |tôi |anh |chị )?có (?:đổi ý|thay đổi ý kiến))(?: |$)/u
+
+/** A question about a change can stand alone, without "what did I decide?". */
+export const asksChanged = (heard: string): boolean => CHANGED.test(plain(heard))
 
 const fill = (said: string, by: Record<string, string>): string => said.replace(/\{(\w+)\}/gu, (_, name: string) => by[name] ?? '')
 
 /** Compare the choices on the same question by their words. The option numbers can move. */
 export function callsSaid(heard: string, decisions: Decision[], tongue: Tongue): string | undefined {
-  if (!asksDecided(heard)) return undefined
-  const change = CHANGED.test(plain(heard))
-  const subject = content(plain(decidedOf(heard)).replace(CHANGED, ' ').replace(/^về /u, ''))
+  const change = asksChanged(heard)
+  if (!change && !asksDecided(heard)) return undefined
+  const subject = content(plain(decidedOf(heard)).replace(CHANGED, ' ').trim().replace(/^về | không$/gu, ''))
   if (!subject.length) return undefined
   const answers = decisions.filter(d => (d.how === 'said' || d.how === 'typed') && d.called)
     .sort((a, b) => a.called!.localeCompare(b.called!) || (a.w ?? '').localeCompare(b.w ?? ''))
