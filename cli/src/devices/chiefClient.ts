@@ -170,9 +170,10 @@ export function createChiefClient(dataDir: string, deps: {
     news: (ids) => newsShown.say(ids.slice(0, KEYS_MAX)),
     wrote: (to) => { void wroteShown.say(to) },
     model: (out) => { void modelShown.say(out) },
-    async take(id) {
-      const answer = await ask(dataDir, { type: 'chiefTake', id }, { timeoutMs: TAKE_WAIT_MS })
-      return !(object(answer) && answer.ok === false)
+    async take(id, forThem) {
+      const answer = await ask(dataDir, { type: 'chiefTake', id, ...(forThem && { forThem }) }, { timeoutMs: TAKE_WAIT_MS }), ok = object(answer) ? answer.ok : undefined
+      // Theirs go when no word comes, and Chief's own do not.
+      return forThem ? ok === true : ok !== false
     },
     async past(machine, { before, limit }) {
       const answer = await ask(dataDir, { type: 'chiefPast', machine, limit, ...(before !== undefined && { before }) }, { timeoutMs: PAST_WAIT_MS, maxBytes: PAST_BYTES })

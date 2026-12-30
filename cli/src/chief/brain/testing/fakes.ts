@@ -134,13 +134,16 @@ export class FakeDevices implements Devices {
   async end(renews?: true, answers?: string): Promise<void> { this.ends++; this.ended.push(answers); if (!renews) this.missed++; this.wake() }
   /** Those they answered at another computer. */
   readonly elsewhere = new Set<string>()
-  async take(id: string): Promise<boolean> { return !this.elsewhere.has(id) }
+  async take(id: string, _forThem?: true): Promise<boolean> { return !this.elsewhere.has(id) }
   wrote(): void { /* no other computer */ }
   /** That the model is out, or answers again, each time it was told. */
   readonly outs: boolean[] = []
   model(out: boolean): void { this.outs.push(out); this.wake() }
-  async send(to: { agentId: string; text: string }): Promise<{ ok: boolean; held?: boolean; unknown?: true; reason?: string }> {
+  /** Of each that was sent, whether it was to go only while its agent rests. */
+  readonly resting: Array<true | undefined> = []
+  async send(to: { agentId: string; text: string; rests?: true }): Promise<{ ok: boolean; held?: boolean; unknown?: true; reason?: string }> {
     this.sends.push({ agentId: to.agentId, text: to.text })
+    this.resting.push(to.rests)
     this.wake()
     return this.taking(to)
   }

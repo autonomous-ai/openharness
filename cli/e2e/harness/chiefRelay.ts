@@ -111,6 +111,8 @@ export class ChiefRelay {
   isKeyRefused = false
   /** How long the model takes in a conversation: to its first word, and for each few letters from there on. */
   pace = { firstMs: 0, lettersMs: 0 }
+  /** Whose voice said what: each agent has its own on LIVE. */
+  readonly voiced: Array<{ voice: string; text: string }> = []
   /** When it had written the last of an answer, ms since the epoch. */
   wroteAt = 0
   /** The voice: how long it takes, whether it works, and how many letters it says in a second. */
@@ -155,7 +157,7 @@ export class ChiefRelay {
     for (const key of keys) this.keys.add(String(key))
     if (this.isKeyRefused || !keys.length) { res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })); return }
     if (isOwn && this.trainer) return this.trainer.answer(req, res, path.slice('/own'.length), body)
-    if (path.includes('/text-to-speech/')) return this.speak(body, res)
+    if (path.includes('/text-to-speech/')) return this.speak(body, res, /\/text-to-speech\/([^/]+)/.exec(path)![1]!)
     if (path.endsWith('/count_tokens')) { res.end('{"input_tokens":100}'); return }
     if (path.endsWith('/chat/completions') && this.says) {
       const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, word = this.says(messages[0]!.content, messages.at(-1)!.content)
@@ -266,10 +268,11 @@ export class ChiefRelay {
     res.end()
   }
 
-  private async speak(body: string, res: ServerResponse): Promise<void> {
+  private async speak(body: string, res: ServerResponse, voice: string): Promise<void> {
     const text = String((JSON.parse(body) as { text?: unknown }).text ?? '')
     // A feeling in brackets is played, and not said.
     this.spoken.push(text)
+    this.voiced.push({ voice, text: text.replace(/\[[^\]]*\]\s*/g, '') })
     if (this.voice.delayMs) await new Promise((done) => setTimeout(done, this.voice.delayMs))
     if (this.voice.status !== 200) { res.writeHead(this.voice.status).end(); return }
     res.writeHead(200, { 'content-type': 'audio/pcm' }).end(soundOf(text.replace(/\[[^\]]*\]\s*/g, ''), this.voice.letters))

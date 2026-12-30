@@ -90,10 +90,10 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
     // With no sharing it is one computer.
     mayBegin: () => share?.mayBegin ?? true,
     // A fault of the sharing stops no answer of the person's.
-    take: async (id) => {
-      try { return await (await load()).take(id) } catch (error) {
+    take: async (id, forThem) => {
+      try { return await (await load()).take(id, forThem) } catch (error) {
         failed(error)
-        return true
+        return !forThem
       }
     },
     async past(machine, ask) {

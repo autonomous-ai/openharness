@@ -15,8 +15,8 @@ let asked: string[]
 let works: boolean
 let access: VoiceAccess | null
 const soundOf = (text: string): Buffer => Buffer.from(Int16Array.from({ length: 400 }, (_, i) => (text.charCodeAt(i % text.length) * 40) % 9_000).buffer)
-const service: VoiceAccess = { async *speak(text) {
-  asked.push(text)
+const service: VoiceAccess = { async *speak(text, _signal, its) {
+  asked.push(its ? `${its}: ${text}` : text)
   if (!works) throw new Error('refused')
   const sound = soundOf(text)
   yield sound.subarray(0, 300)
@@ -72,6 +72,14 @@ describe('sentences that need no voice service', () => {
     await expect(say(voice, 'And now?')).rejects.toThrow('refused')
     access = null
     await expect(say(voice, 'And now?')).rejects.toMatchObject({ code: 'NO_VOICE' })
+  })
+
+  it('are Chief\'s alone: an agent says the very same words in its own voice, and the service is asked for it', async () => {
+    const voice = kept()
+    await voice.prepare()
+    asked = []
+    for await (const _ of voice.voice.speak(SENT, new AbortController().signal, 'an agent\'s')) { /* It speaks. */ }
+    expect(asked).toEqual([`an agent's: ${SENT}`])
   })
 
   it('are made as soon as the service is seen to work, when it did not at first', async () => {

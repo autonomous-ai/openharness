@@ -23,9 +23,25 @@ describe('1. the mode is Auto, it is open, nobody has answered, and its agent wa
     ['the mode is Advice', {}, { mode: 'advice' }], ['or Ask', {}, { mode: 'ask' }],
     ['they said it', { how: 'said', call: 0 }], ['they typed it', { how: 'typed', call: 1 }], ['Chief took it already', { how: 'auto', call: 0 }], ['its agent went on without it', { how: 'moved_on' }], ['they put it off', { how: 'later', until: '2026-12-30T06:00:00.000Z' }],
     ['they answered, and nobody took it', { call: 1, words: 'dates', sent: [{ agent: 'site', ok: false }] }],
+    ['Chief sent it once, and nobody knows what came of that', { tried: true }], ['they put it off, and it is back: they wanted to be asked', { brought: 'them' }],
     ['its agent works', {}, { agent: { state: 'working' } }], ['or is closed', {}, { agent: { state: 'stopped' } }], ['or failed', {}, { agent: { state: 'failed' } }], ['or is gone', {}, { agent: null }],
     ['somebody wrote to it since', {}, { agent: { answered: 8 } }], ['this computer has not read that message', { message: 0 }],
   ])('not where %s', (_, d, around) => expect(why(d, around)).toEqual(expect.any(String)))
+})
+
+describe('what was settled before stands', () => {
+  const before = (more: Partial<Decision> = {}): Decision[] => [{ ...page, id: 'd0-abc', t: '2026-12-30T04:00:00.000Z', message: 3, how: 'said', call: 1, words: 'dates', called: '2026-12-30T04:01:00.000Z', ...more }]
+  it.each<[string, Partial<Decision>]>([
+    ['they said it', {}], ['they typed it', { how: 'typed' }], ['Chief took it, and that did not settle it', { how: 'auto', call: 0, words: undefined }], ['it was asked in other words', { question: 'On the page: topics, or dates?' }],
+  ])('a question that its agent asks again is theirs: %s', (_, more) => expect(why({}, { all: before(more) })).toEqual(expect.any(String)))
+  it('one message has one answer of Chief\'s, however many questions two computers made of it', () => {
+    expect(why({}, { all: before({ question: 'Blue or white?', options: ['Blue', 'White'], message: 7, how: 'auto', call: 0 }) })).toEqual(expect.any(String))
+  })
+  it('and nothing else does: another question, another agent, one that its agent went on without, or of the week before', () => {
+    for (const more of [{ question: 'Blue or white?', options: ['Blue', 'White'] }, { agent: 'docs' }, { how: 'moved_on', call: undefined }, { how: undefined, call: undefined }, { t: '2026-12-20T04:00:00.000Z', called: '2026-12-20T04:01:00.000Z' }] as Array<Partial<Decision>>) {
+      expect(why({}, { all: before(more) })).toBeUndefined()
+    }
+  })
 })
 
 describe('2. their own model picked, and is as sure as it has to be', () => {
@@ -46,7 +62,7 @@ describe('4. it can be taken back, and is a question to them alone', () => {
 })
 
 describe('5. three in a row for one agent, and the next is theirs', () => {
-  const took = (n: number, more: Partial<Decision> = {}): Decision[] => Array.from({ length: n }, (_, i) => ({ ...page, id: `a${i}`, how: 'auto', call: 0, called: `2026-12-30T04:3${i}:00.000Z`, ...more }))
+  const took = (n: number, more: Partial<Decision> = {}): Decision[] => Array.from({ length: n }, (_, i) => ({ ...page, id: `a${i}`, message: i + 1, question: `Which way for part ${i}?`, how: 'auto', call: 0, called: `2026-12-30T04:3${i}:00.000Z`, ...more }))
   it('counted from their own last word to it', () => {
     expect([0, 1, 2, 3, 4].map((n) => why({}, { all: took(n) }) === undefined)).toEqual([true, true, true, false, false])
     // They wrote to it after the first two.
@@ -66,9 +82,15 @@ it('what its agent gets says whose answer it is and who gave it, and no reader t
 })
 
 describe('taking it', () => {
-  let reader: FakeReader, devices: FakeDevices, decisions: Decisions, auto: Auto, agent: ChiefAgent, mode: Mode, isTalking: boolean, isHere: boolean, isSmall: boolean, waits: () => boolean
+  let at: string, reader: FakeReader, devices: FakeDevices, decisions: Decisions, auto: Auto, agent: ChiefAgent, mode: Mode, isTalking: boolean, isHere: boolean, isSmall: boolean, waits: () => boolean
   const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await Promise.resolve(); await vi.advanceTimersByTimeAsync(1) }
   const { id: _, t: __, by: ___, machine: ____, ...bare } = page
+  const start = async (): Promise<void> => {
+    decisions = await openDecisions({ book: new Book(at), reader, model: 'm', log: () => {}, weighs: (d) => auto?.weighs(d) ?? 0 })
+    auto = openAuto({ reader, decisions, devices, modes: { get: () => mode }, isHere: () => isHere, isTalking: () => isTalking, still: async () => waits(), small: async () => isSmall, trace: () => 's1', log: () => {} })
+  }
+  /** Chief ends and begins again, with what it had written. */
+  const again = async (): Promise<void> => { await auto.close(); decisions.stop(); await start() }
   /** One that opened, and what its own model picks a moment later. */
   const opens = (more: Partial<Decision> = {}, picks: Partial<Decision> | null = {}): Decision => {
     const d = decisions.add({ ...bare, agent: agent.id, message: reader.write(agent, 'agent', 'Topics or dates?').n, by: 'm', enough: undefined, sure: undefined, proposed: undefined, ...more } as Parameters<Decisions['add']>[0])
@@ -80,8 +102,8 @@ describe('taking it', () => {
     devices = new FakeDevices()
     agent = reader.add('Site')
     ;[mode, isTalking, isHere, isSmall, waits] = ['auto', false, true, true, () => true]
-    decisions = await openDecisions({ book: new Book(folder()), reader, model: 'm', log: () => {}, weighs: (d) => auto?.weighs(d) ?? 0 })
-    auto = openAuto({ reader, decisions, devices, modes: { get: () => mode }, isHere: () => isHere, isTalking: () => isTalking, still: async () => waits(), small: async () => isSmall, trace: () => 's1', log: () => {} })
+    at = folder()
+    await start()
   })
   afterEach(async () => { await auto.close(); decisions.stop(); vi.useRealTimers() })
 
@@ -98,7 +120,8 @@ describe('taking it', () => {
     expect(devices.sends).toHaveLength(1)
   })
   it('three questions of one agent, and the fourth is theirs, until they have said something to it themselves', async () => {
-    const asks = async (): Promise<string | undefined> => { const d = opens(); auto.look(d.id); await settle(); await vi.advanceTimersByTimeAsync(60_000); return decisions.get(d.id)!.how }
+    let part = 0
+    const asks = async (): Promise<string | undefined> => { const d = opens({ question: `Which way for part ${++part}?` }); auto.look(d.id); await settle(); await vi.advanceTimersByTimeAsync(60_000); return decisions.get(d.id)!.how }
     expect([await asks(), await asks(), await asks(), await asks()]).toEqual(['auto', 'auto', 'auto', undefined])
     expect(devices.sends).toHaveLength(IN_A_ROW)
     // Their word to it is a message of theirs, and what comes after that is Chief's again.
@@ -157,13 +180,45 @@ describe('taking it', () => {
     expect(devices.sends).toEqual([])
     expect(decisions.get(d.id)!.how).not.toBe('auto')
   })
-  it('one that its agent did not take is theirs, and is not sent again by itself', async () => {
-    devices.taking = async () => ({ ok: false, reason: 'no window' })
+  it.each([['did not take', { ok: false, reason: 'no window' }], ['may have taken, which nobody knows', { ok: false, unknown: true as const }]])('one that its agent %s is theirs, and is not sent again by itself, after a restart neither', async (_, answer) => {
+    devices.taking = async () => answer
     const d = opens()
     auto.look(); await settle(); auto.look(); await settle()
     expect(devices.sends).toHaveLength(1)
+    await again()
+    auto.look(); await settle()
+    expect(devices.sends).toHaveLength(1)
     expect(decisions.open().map((one) => one.id)).toEqual([d.id])
     expect(decisions.get(d.id)!.how).toBeUndefined()
+  })
+  it('is on record before the words go, so that Chief may end at any moment and sends nothing twice', async () => {
+    const d = opens()
+    let onRecord: Decision | undefined
+    devices.taking = () => { onRecord = decisions.get(d.id); return new Promise(() => {}) }
+    auto.look(); await settle()
+    expect(onRecord).toMatchObject({ tried: true })
+    expect(onRecord!.how).toBeUndefined()
+    // It ended there: the next one knows.
+    auto = { ...auto, close: async () => {} }
+    await again()
+    devices.taking = async () => ({ ok: true })
+    auto.look(); await settle()
+    expect(devices.sends).toHaveLength(1)
+    expect(decisions.open().map((one) => one.id)).toEqual([d.id])
+  })
+  it('asks the other computers as for words of its own, and those go only while its agent rests', async () => {
+    const asked: unknown[] = []
+    devices.take = async (...of) => { asked.push(of); return true }
+    const d = opens()
+    auto.look(); await settle()
+    expect(asked).toEqual([[d.id, true]])
+    expect(devices.resting).toEqual([true])
+  })
+  it('of two that two computers opened on one message answers one', async () => {
+    const d = opens(), other = decisions.add({ ...bare, agent: agent.id, message: d.message, by: 'm', enough: undefined, sure: undefined, proposed: undefined } as unknown as Parameters<Decisions['add']>[0])
+    decisions.better(other.id, { pick: 0, proposed: 0, by: 'own', sure: 0.95, enough: true })
+    auto.look(); await settle(); await settle()
+    expect(devices.sends).toHaveLength(1)
   })
 
   describe('while it is weighed', () => {

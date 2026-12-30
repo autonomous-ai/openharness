@@ -16,6 +16,7 @@ import { asking } from './brain/look.js'
 import { readsAs } from './brain/reads.js'
 import { toWhom } from './brain/toWhom.js'
 import { keyHelper, modelAccess, NoKey, printModelKey, VoiceFailed, voiceAccess, type AccessToken } from './model.js'
+import { VOICES } from './voices.js'
 
 interface Asked { path: string; headers: IncomingMessage['headers']; body: any }
 type Reply = (res: ServerResponse, asked: Asked) => unknown
@@ -315,6 +316,9 @@ describe('the voice', () => {
       path: '/elevenlabs/text-to-speech/bIHbv24MWmeRgasZH58o/stream?output_format=pcm_16000&enable_logging=false', headers: { 'xi-api-key': 'Pump_abc' },
       body: { text: '[happy] Đúng. Yes.', model_id: 'eleven_v4_turbo', voice_settings: { speed: 1.04 } },
     })
+    // An agent on LIVE has a voice of its own (voices.ts).
+    await all((await voice()).speak('Yes.', never, VOICES[0]!.id))
+    expect(relay.asked[1]!.path).toBe(`/elevenlabs/text-to-speech/${VOICES[0]!.id}/stream?output_format=pcm_16000&enable_logging=false`)
   })
 
   it('is the Harness server\'s with the sign-in it is handed, renewed when refused', async () => {
