@@ -639,6 +639,19 @@ describe('a note to Chief that the Pro ended while they still spoke', () => {
     expect(noted(all.lines)[0]!.unsure).toEqual(isMore ? ['Yes.'] : undefined)
   })
 
+  it('is one where the next word had just begun as the first was made out', async () => {
+    const all = await streamed(), begins = 3_200, before = Buffer.concat([yes, quiet(300), more.subarray(0, begins)])
+    await all.sound(before)
+    all.say({ type: 'partial', text: 'Yes.', final: true, start: 0, end: before.length / 32_000 })
+    await vi.waitFor(() => expect(all.port.of('chief.heard')).toHaveLength(1))
+    all.port.say({ t: 'chief.control', op: 'pause' })
+    all.port.pcm(more.subarray(begins))
+    all.over()
+    all.say({ type: 'done', text: 'Yes.' })
+    await vi.waitFor(() => expect(noted(all.lines)).toHaveLength(1))
+    expect(noted(all.lines)[0]!.unsure).toEqual(['Yes.'])
+  })
+
   // The Pro says that they go on only where its own ear hears them.
   it('is not one where the words of it were all made out', async () => {
     const all = await streamed(), first = Buffer.concat([yes, quiet(450)]), rest = Buffer.concat([quiet(100), more, quiet(400)])

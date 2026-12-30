@@ -12,6 +12,8 @@ const SECOND_FRAMES = 50, STEP_FRAMES = 10, LOUD_FRAMES = 10
 const SPOKEN_OVER_ROOM = 3, SPOKEN_OF_VOICE = 0.3, SPOKEN_FRAMES = 3
 /** Two syllables of one word are no further apart. */
 const GAP_FRAMES = 8
+/** A word has sounded for as long before it is made out: what began later is the next one, which nobody has made out. */
+const MADE_OUT_MS = 200
 /** Slow speech takes this long for a letter, and for a short word a while more; a digit is said as a word, and a letter of a script
  *  that is not written by its sounds as a syllable or two. Of 435 made-up answers and orders in seven voices, at 110 to 230 words a minute,
  *  none took longer, in a quiet room or in an office; "Yes," for "Yes, but not today." did each time (2026-12-30). */
@@ -126,10 +128,10 @@ export class VoiceLevel {
     return frames * 20
   }
 
-  /** A word that was just made out may still sound at [ms]: where it ends, or the last one before that. 0 where there is none. */
+  /** A word that was made out as the sound was at [ms] may still sound then: where it ends. 0 where there is none. */
   private wordEndMs(ms: number, bar: number): number {
     const isLoud = (i: number) => (this.frameRms[i] ?? 0) > bar
-    let last = Math.min(Math.ceil(ms / 20), this.frameRms.length - 1)
+    let last = Math.min(Math.ceil((ms - MADE_OUT_MS) / 20), this.frameRms.length - 1)
     while (last >= 0 && !isLoud(last)) last--
     for (let i = last + 1; last >= 0 && i <= last + GAP_FRAMES; i++) if (isLoud(i)) last = i
     return (last + 1) * 20

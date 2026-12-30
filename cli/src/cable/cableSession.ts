@@ -263,9 +263,8 @@ const VOICE_RETRY_BY_MS = VOICE_WAIT_MS - 10_000
 const CHIEF_RETRY_MS = 2_500
 /** The Pro tells of a pause 0.45 s after the last voice that its ear knew of, and the end of that word may be in the first tenth; this
  *  computer 0.9 s after the last word. Where somebody speaks in the rest of it, they were missed and cut off: more than one short sound.
- *  But a Pro takes the first word it is told of for half a second old, and tells of a pause at once: the word itself, which may still
- *  sound, is no speech in it. In 189 plain answers
- *  of seven made-up voices nobody did, in a quiet room or an office, and in 567 that were cut off somebody did each time (2026-12-30). */
+ *  The word itself is no speech in it: a Pro may take the first one it is told of for half a second old, and tell of a pause while it
+ *  still sounds. None of 149 made-up plain answers is doubted for it, in a quiet room or an office (2026-12-30). */
 const HUSH_MS = 350, CUT_OFF_MS = 60
 /** Some of what they said to Chief is not in these [words]: there is far more speech than they can take, or more of it behind the last one. */
 const isCutShort = (words: string, of: VoiceRecording): boolean => isTooFew(words, of.spokenFrom(0)) || (of.spokenAfter?.() ?? 0) > AFTER_WORDS_MS
@@ -1029,8 +1028,9 @@ type VoiceTurn = { agentId?: string; cmd?: string; lang: string; /** The dial na
   /** To Chief: its words go to Chief's process alone, never to an agent, the router, a window or a count. */
   chief?: true; /** And the talk it was begun in. */ talk?: object | null;
   /** The pause that they are in: who told of it, the Pro, or this computer as no word came for a while, and from where on nobody should speak in it. */
-  pause?: { by: 'pause' | 'over'; fromMs: number };
-  /** How far the transcriber had listened as it made out the last word of it so far. */ wordMs?: number }
+  pause?: { by: 'pause' | 'over'; fromMs: number }
+  /** How far the transcriber had listened as it made out the last word of it so far. */
+  wordMs?: number }
 
 /** Words for a draft, a question, a field, a search or Chief: use of the dial, not voice to an agent's turn (its usage counts). */
 /** The rate at which a Pro records what is said to Chief. */
