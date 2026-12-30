@@ -58,28 +58,27 @@ describe('what they ask about', () => {
 })
 
 describe('"Is the demo ready?"', () => {
-  it('tells one that is done, one that is half and one that is silent apart, and offers to ask the silent one', async () => {
+  it('tells one that is done, one that is half and one that is silent apart, and asks the silent one', async () => {
     await three(); await taps()
-    expect(await say('Is the demo ready?')).toBe("Not all of it. Docs is partly done: the guide is written, but the prices are missing. I've heard nothing from Mail yet. Site is done: the page is up. Shall I ask Mail?")
-    expect([talked, devices.sends, read.length]).toEqual([[], [], 2])
-    await say('Yes.')
+    expect(await say('Is the demo ready?')).toBe("Not all of it. Docs is partly done: the guide is written, but the prices are missing. I've heard nothing from Mail yet. Site is done: the page is up. I'm asking Mail.")
+    expect([talked, read.length]).toEqual([[], 2])
     expect(devices.sends.map((one) => [one.agentId, one.text.split('\n')[0]])).toEqual([[mail.id, 'Is the demo ready?']])
   })
-  it('the same question again is no yes to that offer', async () => {
+  it('the same question again is not sent again', async () => {
     await three(); await taps(); const first = await say('Is the demo ready?')
-    expect(await say('Is the demo ready?')).toBe(first); expect(await say('Demo xong chưa?')).toContain('Hỏi Mail nhé?')
-    expect(devices.sends).toEqual([])
+    expect(await say('Is the demo ready?')).toBe(first)
+    expect(devices.sends).toHaveLength(1)
   })
-  it('a no sends nothing', async () => {
+  it('a no after it sends nothing more', async () => {
     await three(); await taps(); await say('Is the demo ready?'); await say('No.')
-    expect(devices.sends).toEqual([])
+    expect(devices.sends).toHaveLength(1)
   })
   it('never calls it done because all that spoke are done', async () => {
     await asks(site, 'put the demo page up please'); await tells(site, 'The page is up now.'); await asks(mail, 'send the demo invitations'); await quiet(mail)
     came = [[/page is up/, { done: 'yes', said: 'the page is up' }]]
     await taps()
     const said = await say('Is the demo ready?')
-    expect(said).toBe("I can't say so yet. I've heard nothing from Mail yet. Site is done: the page is up. Shall I ask Mail?")
+    expect(said).toBe("I can't say so yet. I've heard nothing from Mail yet. Site is done: the page is up. I'm asking Mail.")
     expect(said).not.toMatch(/not done|^Yes/)
   })
   it('says yes where each has said so', async () => {
@@ -97,7 +96,7 @@ describe('"Is the demo ready?"', () => {
   it('and by the newest thing they asked for: done, and asked for anew', async () => {
     await asks(site, 'put the demo page up please'); await tells(site, 'The page is up now.'); await asks(site, 'make the demo page blue'); await quiet(site)
     await taps()
-    expect(await say('Is the demo ready?')).toBe("I've heard nothing from Site yet. Shall I ask it?")
+    expect(await say('Is the demo ready?')).toBe("I've heard nothing from Site yet. I'm asking Site.")
     expect(read).toEqual([])
   })
   it('one that is at it is no silent one, and is not asked', async () => {
@@ -118,8 +117,8 @@ describe('"Is the demo ready?"', () => {
   it('with our model away it says who was asked for what, and when', async () => {
     await three(); came = [[/./, 'never']]; await taps()
     const said = await say('Is the demo ready?', 9_000)
-    expect(said).toContain("I can't read their answers now. You asked Docs today at 2:05: write the guide for the demo. I've heard nothing from Mail yet. There is more from Site. Shall I ask Mail?")
-    expect(devices.sends).toEqual([])
+    expect(said).toContain("I can't read their answers now. You asked Docs today at 2:05: write the guide for the demo. I've heard nothing from Mail yet. There is more from Site. I'm asking Mail.")
+    expect(devices.sends.map((one) => one.agentId)).toEqual([mail.id])
   })
   it('more than three are told by number', async () => {
     for (const name of ['Shop', 'Print', 'Hall', 'Stage']) { const one = reader.add(name); await asks(one, `do the ${name.toLowerCase()} part of the demo`); await tells(one, 'All is there now.') }
@@ -134,15 +133,14 @@ describe('"Is the demo ready?"', () => {
     await taps(); expect(await say('Is the demo ready?')).toContain('Docs is done: the guide has its prices.')
     expect(read).toHaveLength(3)
   })
-  it('two that are silent are one sentence, and a yes asks both, and nobody else', async () => {
+  it('two that are silent are one sentence, and both are asked, and nobody else', async () => {
     await three(); await asks(site, 'make the demo page blue'); await quiet(site); await taps()
-    expect(await say('Is the demo ready?')).toBe("Not all of it. Docs is partly done: the guide is written, but the prices are missing. I've heard nothing from Site and Mail yet. Shall I ask them?")
-    await say('Yes.')
+    expect(await say('Is the demo ready?')).toBe("Not all of it. Docs is partly done: the guide is written, but the prices are missing. I've heard nothing from Site and Mail yet. I'm asking Site and Mail.")
     expect(devices.sends.map((one) => [one.agentId, one.text.split('\n')[0]]).sort()).toEqual([[mail.id, 'Is the demo ready?'], [site.id, 'Is the demo ready?']])
   })
   it('one that wrote only of something else is told as that', async () => {
     await asks(docs, 'write the guide for the demo'); await tells(docs, 'The menu has its colours.'); came = [[/menu/, { done: 'nothing', said: '' }]]; await taps()
-    expect(await say('Is the demo ready?')).toBe('Docs said nothing about it. Shall I ask it?')
+    expect(await say('Is the demo ready?')).toBe("Docs said nothing about it. I'm asking Docs.")
   })
   it('a "go on" after it changes nothing: it is still at it', async () => {
     await asks(mail, 'send the demo invitations'); await asks(mail, 'yes, go on'); await taps()
@@ -162,7 +160,7 @@ describe('"Is the demo ready?"', () => {
   it('in Vietnamese', async () => {
     await asks(site, 'đưa trang demo lên nhé'); await tells(site, 'Trang đã lên rồi.'); await asks(mail, 'gửi thư mời buổi demo'); await quiet(mail)
     came = [[/Trang đã lên/, { done: 'yes', said: 'trang đã lên' }]]; await taps()
-    expect(await say('Demo xong chưa?')).toBe('Chưa nói chắc được. Mail chưa báo gì. Site xong rồi: trang đã lên. Hỏi Mail nhé?')
+    expect(await say('Demo xong chưa?')).toBe('Chưa nói chắc được. Mail chưa báo gì. Site xong rồi: trang đã lên. Đang hỏi Mail.')
   })
 })
 

@@ -215,6 +215,8 @@ export interface Brief {
   line(agent: ChiefAgent): string
   /** The agent that most likely knows: the one they name, else the one whose name and last words have most of theirs. */
   near(heard: string, least?: number): ChiefAgent | undefined
+  /** It is surely this one's work that they speak of: they name it, or, where the model takes them so too ([isModels]), say two words of what it last wrote that no other has. */
+  isOf(agent: string, heard: string, isModels: boolean): boolean
   /** One current plan that their words would change. */
   plan(heard: string, tongue: Tongue): Plan | undefined
   /** The session is a new one, or did not get the last: all of it is told again. */
@@ -345,6 +347,14 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         return [{ agent: agent.id, name, n: last.n, text: last.text }]
       })
       return clash(heard, plans, tongue)
+    },
+    isOf(agent, heard, isModels) {
+      const agents = listed(), theirs = mentioned(agents, heard).filter(({ score }) => score >= NAMED)
+      if (theirs.length) return theirs.every((its) => its.agent.id === agent)
+      if (!isModels) return false
+      const words = new Set(content(heard)), shared = (its: ChiefAgent): number => new Set(content(`${its.name} ${lastWords.get(its.id)?.text ?? ''}`).filter((word) => words.has(word))).size
+      const its = agents.find(({ id }) => id === agent), most = its ? shared(its) : 0
+      return most >= 2 && agents.every((other) => other.id === agent || shared(other) < most)
     },
     near(heard, least = 1) {
       const agents = listed()

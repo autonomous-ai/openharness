@@ -4997,7 +4997,7 @@ describe('small words after an answer', () => {
     expect(asked).toEqual([])
   })
   it.each(['Say it.', 'Say that.', 'Say it, please.'])('"%s" after an offer is not that: the offer is not simply made again, and code sends nothing', async (words) => {
-    await answered('how is Docs?', 'I have not seen anything about that.')
+    await answered('how is Docs with that?', 'I have not seen anything about that.')
     expect(devices.clips.at(-1)!.text).toMatch(/Shall I ask Docs\?$/)
     mind = () => '<say>[calm] The model has read it.</say>'
     expect(await say(words)).toBe('The model has read it.')
@@ -5087,7 +5087,7 @@ describe('a yes and a no with "em" behind it', () => {
   it.each(['Nói đi em.', 'Cứ nói đi em.', 'Hỏi đi em.', 'Kể đi em.'])('"%s" asks somebody to speak, and is no yes to what Chief would pass on', async (words) => {
     await start(); talk.line({ touch: 'talk' }); await pass(50)
     mind = () => '<say>[calm] I have not seen anything about that.</say>'
-    await say('how is Docs')
+    await say('how is Docs with that')
     expect(last()).toMatch(/Shall I ask Docs\?$/)
     mind = () => '<say></say>'
     await say(words)

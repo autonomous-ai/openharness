@@ -928,9 +928,16 @@ Chief to devices:
 - **"Is the demo ready?"** (`brain/askedFor.ts`): what they asked each agent for about it in the last 14 days, typed or through Chief, the newest of
   each and six agents at most, against what that agent has written since. Our own model says of each whether it is there (5 s at most,
   `prompts/asked-for.md`), code says the answer: first what is not there, three aloud. An agent that has not said a word of it is told as that,
-  "I've heard nothing from Mail yet", never as not done, and "All of it is done" is said only where each has said so. Chief offers to ask those that
-  were silent, and none that has just answered; a yes sends their question. With the model away: whom they asked for what, and when. Nothing
+  "I've heard nothing from Mail yet", never as not done, and "All of it is done" is said only where each has said so. Chief asks those that
+  were silent, in the person's words, says so ("I'm asking Mail."), and asks none that has just answered. With the model away: whom they asked for what, and when. Nothing
   of it is stored. Where nobody was asked for it, or it is an agent's own name, it is answered as before.
+- **What they ask of an agent's own work, and nobody has said, Chief asks that agent** (`brain/asksIt.ts`), and says "I'm asking Falcon." No question
+  whether to: they have just asked it. It goes in their own words, once in ten minutes, and the agent's own question stays open. Only where it is
+  surely the person's to Chief, a plain question that has nobody do anything, and surely of that agent: they name it, they answer its question with it,
+  they had asked it for that, or the model takes them so too
+  and they say two words of its last message that no other agent's has. A wish ("can Docs paint the door red?"), what is theirs to
+  decide ("should Docs drop the table?"), anything of what cannot be taken back, a word that may be heard wrong, and any question where others are about are
+  offered as before. One that did not arrive, or that waits for the end of a turn, is told as that.
 - **"Is it ready?" with nobody named** (`brain/whose.ts`): whose work that is code decides, and no model picks one. It is of the agent that was just spoken
   of, else of the one they asked for something in the last hour, themselves or through Chief, else of the one Chief sent something to last. Where two or
   more fit they are asked, "Which one, Docs or Site?", and the name they say then is the answer to that alone: it sends nothing. With a question just

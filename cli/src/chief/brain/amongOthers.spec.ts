@@ -53,6 +53,11 @@ describe('where others are about', () => {
     await say(named, 14_000)
     expect(sent()).toEqual([goes])
   })
+  it('what they ask of an agent is asked of it only once they say so: it may be a colleague that they ask', async () => {
+    reply = '<say>Nobody has said that yet.</say>'
+    for (const sure of [0.2, 1.5]) { odds = sure; expect(await say(`How many ${sure < 1 ? 'posters' : 'cards'} does Shop have left?`)).not.toContain("I'm asking"); talk.line({ over: 'silence' }) }
+    expect(sent()).toEqual([])
+  })
   it('nor is the cue said again after somebody else spoke in between', async () => {
     await ask(POSTER); await say('Yes.')
     odds = -5; expect(await say('the printer is out of paper again')).toBe(''); odds = 4
