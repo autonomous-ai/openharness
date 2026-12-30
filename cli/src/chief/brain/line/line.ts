@@ -308,8 +308,10 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       const from = was.p ?? (ended ? was.n : Infinity), its = messages.filter((one) => one.from === 'agent' && one.n > from && one.text.trim() !== '')
       const first = was.first === undefined ? its.find((one) => !saysNothingYet(one.text)) : undefined
       const item = (one: { n: number; at: string; text: string }): New => ({ agent: agent.id, at: one.at, text: one.text, n: one.n, of: 'message' })
-      if (first) { was.first = first.n; news.answers(agent.id, first) }
+      if (first) was.first = first.n
       const newest = ended ? news.last(agent.id) : undefined, end = newest && newest.n > from && newest.n !== was.first && !saysNothingYet(newest.text) ? newest : undefined
+      // One that they are not with is read as its turn is over, with all of it at once: what it ended with is its answer, and not how it began.
+      if (first) news.answers(agent.id, end ?? first)
       // What it needs of them comes first, and what it stopped on. Else what it ends with is its answer: a word in passing that came with it is not said as well.
       const needs = agent.state === 'asking' || agent.state === 'failed' ? news.of(agent.id) : undefined, one = needs ?? (end ?? first)
       if (one) going(offer(agent.id, 'agent' in one ? one : item(one)))
