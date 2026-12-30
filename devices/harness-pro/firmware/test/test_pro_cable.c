@@ -872,12 +872,15 @@ static void test_session_machines_library_voice(void)
     feed("{\"t\":\"player.context\",\"id\":\"a\",\"machine\":\"Mac\",\"project\":\"p\",\"branch\":\"main\",\"engine\":\"claude\"}");
     CHECK(nev == 1 && evs[0].kind == EV_CONTEXT && !strcmp(evs[0].a, "Mac"));
 
-    // voice: replies for another upload are dropped; a route that needs confirming is confirmed
+    // voice: replies for another upload are dropped, but for an error on the Pro, which goes on with its id: a line of Live may have gone on to the next recording.
+    // A route that needs confirming is confirmed
     reset();
     CHECK(pro_cable_voice_begin("a", NULL, 16000, "up1", NULL, NULL) && nsent == 1 && strstr(sent[0], "\"lang\":\"en\"") && strstr(sent[0], "\"uploadId\":\"up1\""));
     feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up0\",\"agentId\":\"a\"}");
-    feed("{\"t\":\"voice.error\",\"uploadId\":\"up0\",\"message\":\"no\"}");
     CHECK(nev == 0);
+    feed("{\"t\":\"voice.error\",\"uploadId\":\"up0\",\"message\":\"no\"}");
+    CHECK(PRO ? nev == 1 && !strcmp(evs[0].id, "up0") : nev == 0);
+    nev = 0;
     feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\",\"needsConfirm\":true,\"routeId\":\"r1\"}");
     CHECK(nev == 1 && evs[0].kind == EV_VOICE && evs[0].n1 == PRO_VOICE_OK && !strcmp(evs[0].a, "a"));
     CHECK(nsent == 2 && strstr(sent[1], "voice.confirm") && strstr(sent[1], "\"routeId\":\"r1\""));
@@ -2856,11 +2859,11 @@ static void voice_reply_of_a_discarded_upload(void)
     CHECK(pro_cable_voice_begin("a", "en", 16000, "up1", NULL, NULL) && pro_cable_voice_cancel("up1"));
     reset();
     feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\",\"text\":\"x\"}");
-    feed("{\"t\":\"voice.error\",\"uploadId\":\"up1\",\"message\":\"Didn't catch that\"}");
     CHECK(nev == 0);
+    feed("{\"t\":\"voice.error\",\"uploadId\":\"up1\",\"message\":\"Didn't catch that\"}");
+    CHECK(PRO ? nev == 1 && !strcmp(evs[0].id, "up1") : nev == 0);   // pro_app knows that it was dropped
     CHECK(pro_cable_voice_begin("a", "en", 16000, "up2", NULL, NULL) && pro_cable_voice_abort("up2", "discarded"));
     reset();
-    feed("{\"t\":\"voice.error\",\"uploadId\":\"up2\",\"message\":\"Didn't catch that\"}");
     feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up2\",\"agentId\":\"a\",\"text\":\"x\"}");
     CHECK(nev == 0);
     CHECK(pro_cable_voice_begin("a", "en", 16000, "up3", NULL, NULL) && pro_cable_voice_cancel("up2"));
@@ -3213,6 +3216,7 @@ static void chief_frames_in(void)
     CHECK(nev == 8 && is_chief(6, "sent") && !chief_took[0] && is_chief(7, "over"));
     feed("{\"t\":\"chief.end\",\"to\":\"a1\",\"renews\":true}");   // of a turn on a line of Live, and whose
     CHECK(nev == 9 && is_chief(8, "end") && !strcmp(evs[8].a, "a1") && evs[8].n1);
+    nev = 8;
     feed("{\"t\":\"chief.heard\"}");
     CHECK(nev == 9 && is_chief(8, "heard"));
     feed("{\"t\":\"chief.heard\",\"over\":true}");
@@ -3441,6 +3445,10 @@ static void chief_out(void)
     pro_cable_tick(NULL);
     CHECK(nsent == 3 && !strcmp(sent[1], "{\"t\":\"chief.played\",\"id\":9,\"ok\":false}") &&
           !strcmp(sent[2], "{\"t\":\"chief.control\",\"op\":\"over\",\"by\":\"tap\"}"));   // in that order
+    chief_over.by = "silence";   // a line of Live is over, once its last recording has gone: no clip with it
+    pro_cable_tick(NULL);
+    pro_cable_tick(NULL);
+    CHECK(nsent == 4 && !strcmp(sent[3], "{\"t\":\"chief.control\",\"op\":\"over\",\"by\":\"silence\"}"));
     end_session();
     reset();
     chief_over.id = 9;
