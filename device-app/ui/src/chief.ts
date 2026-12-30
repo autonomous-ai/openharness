@@ -20,7 +20,10 @@ const RESULTS: Record<Said, string> = {
   model: 'Model not found. Check the model ID.',
   format: "This address didn't return an Anthropic Messages API response.",
   https: 'Use an HTTPS address.',
+  // A Save takes the typed key and the test with it, whether it saved or not: what to do again.
   unsaved: "Couldn't save. Try again.",
+  unsaved_key: "Couldn't save. Enter your API key and test again.",
+  unsaved_test: "Couldn't save. Test again.",
   no_answer: 'Harness didn’t respond.',
 }
 
@@ -30,7 +33,7 @@ const STATES: Record<NonNullable<Shown['state']>, string> = {
   waiting: 'Waiting for your API key on this computer.',
 }
 
-type Said = Tested | 'unsaved' | 'no_answer'
+type Said = Tested | 'unsaved' | 'unsaved_key' | 'unsaved_test' | 'no_answer'
 
 interface Values {
   url: string
@@ -312,7 +315,7 @@ export async function startChief(root: HTMLElement, ask: Ask): Promise<void> {
           forget()
           if ('saved' in answer && answer.saved) return read()
           if ('test' in answer && answer.test && answer.test !== 'passed') row.said = answer.test
-          else row.said = 'saved' in answer ? 'unsaved' : 'no_answer'
+          else row.said = !('saved' in answer) ? 'no_answer' : values.key ? 'unsaved_key' : 'unsaved_test'
         })
       },
       useHarness() {
