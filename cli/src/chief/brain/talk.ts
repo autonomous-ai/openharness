@@ -30,6 +30,7 @@ import { EXACT, handles, mentioned, NAMED, named, namedIn, yourComputer } from '
 import { asksOwn } from './plain.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
 import { isWait, hasNoTime, isBusy, isNear, newsAndSaid, openingSaid, openOpening, quietOverSaid, restMs, wantsIt } from './opening.js'
+import { whenTaken } from './microphone.js'
 import { openPause } from './pause.js'
 import { warningSaid } from './talk/warning.js'
 import { wantsTopic } from './picking.js'
@@ -194,16 +195,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   let isOver = false
   /** The watch of the computer's microphone while a talk is on, and whether another app took it in this one. */
   let unwatchMic: (() => void) | undefined, isMicTaken = false
-  /** A call, or they dictate: what they say now is for that app. The talk is over the way quiet
-   *  ends one. Whoever began one beside a call wants both: only taking it in the talk ends that. */
+  /** A call, or they dictate: the talk is over the way quiet ends one. */
   const watchesMic = (began: 'person' | 'chief'): void => {
-    let isFree = began === 'chief'
-    unwatchMic ??= watchMic((isHeld) => {
-      if (isHeld && isFree) {
-        isMicTaken = true
-        devices.over().catch((error: unknown) => talk.log(`talk: not ended for another app's microphone: ${errorKind(error)}`))
-      }
-      isFree = !isHeld
+    unwatchMic ??= whenTaken(watchMic, began === 'chief', () => {
+      isMicTaken = true
+      devices.over().catch((error: unknown) => talk.log(`talk: not ended for another app's microphone: ${errorKind(error)}`))
     })
   }
 
