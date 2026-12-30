@@ -79,7 +79,7 @@ describe.skipIf(!REAL_CLAUDE)('Said to an idea of Chief\'s own', () => {
       await world.reconnect()
       await until('Chief to be there', () => pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 60_000, 50)
       await sleep(1_500)
-      pro.setQuiet(true)
+      await world.quiets()
       for (const [at, words] of sentences.entries()) {
         const before = [world.allGiven(timer).length, world.allGiven(docs).length]
         let since = pro.heard.length
@@ -129,6 +129,8 @@ describe.skipIf(!REAL_CLAUDE)('Said to an idea of Chief\'s own', () => {
         let since = pro.heard.length
         world.later(11 * 60_000)
         pro.swipe('light')
+        // Chief begins in a pause of what they do (part 13a).
+        await world.elsewhere()
         const opening = (await pro.says(since, 60_000, 'Chief to ask for a minute')).text
         if (opening.includes('is slow')) wrong.push(`“${words}”: it was told before they gave it a minute: “${opening}”`)
         await until('it to listen', () => pro.isListening || null, 10_000, 20)
