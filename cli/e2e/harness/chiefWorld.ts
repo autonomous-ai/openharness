@@ -254,6 +254,11 @@ export class ChiefWorld {
     if (!notes) this.aside.set(desk, notes = await this.agent('notes', desk))
     await this.says(notes, 'Noted.', desk)
   }
+  /** The same once Chief has opened a decision on each of [topics]: only what they do after that is a pause it may begin at. */
+  async leaves(...topics: string[]): Promise<void> {
+    await until(`${topics.join(', ')} to be open`, () => topics.every((topic) => this.decisions().some((d) => d.topic === topic && !d.how)) || null, 30_000, 50)
+    await this.elsewhere()
+  }
   /** In the middle of a turn that `works` began, the agent says what it is at and runs its next command, as Claude Code writes that down. */
   async writes(agentId: string, text: string): Promise<void> {
     const { agents } = await this.desk.window.request<{ agents: Array<Record<string, any>> }>('agents_list', {}, 30_000), { sessionId } = agents.find(({ id }) => id === agentId)!
