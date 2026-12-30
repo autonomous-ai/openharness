@@ -209,6 +209,8 @@ export function openSays(talk: Talking): Says {
     const isTurn = came.length > 0 && !said_.includes('?') && [saidIn(turn), became, said_, came[0]!.spoken].join(' ').length <= MOST_LETTERS
     if (isTurn) talk.queue = [...talk.queue, ...cameFor.filter((id) => !talk.queue.includes(id))]
     else if (came.length) stands.cameFor = cameFor
+    // They want none of an idea of Chief's own: what an agent waits for comes after it.
+    if (turn.declined && isDecided && !talk.queue.length) talk.queue = talk.waits().slice(0, 1).map(({ id }) => id)
     let up = goesOn || (isDecided && !ends) || isTurn ? await talk.nextUp() : undefined
     // Nothing else waits: an idea of Chief's own may come now, where there is room for it.
     const bright = !up && !ends && !busy && !turn.isLast && (goesOn || isDecided) && !said_.includes('?') && !missed(turn).length && !turn.sent.some(({ ok }) => !ok) ? talk.nextIdea() : undefined
@@ -227,7 +229,7 @@ export function openSays(talk: Talking): Says {
     const rest = sayable(all, Math.max(60, MOST_LETTERS - (on?.text.length ?? 0)))
     if (rest.length < all.length - 40) turn.code.push('cut to the sentences that fit in one clip')
     const text = [saidIn(turn), rest].filter(Boolean).join(' ')
-    if (up) turn.code.push(`${cameFor.length ? 'Chief had come for this' : 'they had picked more'}: "${up.topic ?? up.question}" comes by itself`)
+    if (up) turn.code.push(`${cameFor.length ? 'Chief had come for this' : turn.declined ? 'an agent waits for this' : 'they had picked more'}: "${up.topic ?? up.question}" comes by itself`)
     // What was put to them is what they answer next.
     const named_ = stands.asks !== undefined && text.endsWith('?') ? talk.decisions.get(stands.asks) : undefined
     // One that they had put off waits for its time, and is before them all the same once it is put to them.

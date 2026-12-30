@@ -13,6 +13,7 @@ import { openWaits } from './waits.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string, agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string, voices: number, next: () => Promise<Decision | undefined>
+const MINUTE = 60_000, HOUR = 60 * MINUTE
 const ORDER = 'Make each reminder come within two seconds.', SPOKEN = 'The reminders take up to twenty seconds, and nobody is on it. Shall I have Timer end that?'
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
@@ -159,7 +160,6 @@ describe('beside a question of the same agent', () => {
 })
 
 describe('Chief brings it itself', () => {
-  const MINUTE = 60_000, HOUR = 60 * MINUTE
   it('where nothing else waits it asks for a minute for it, and then says it', async () => {
     const d = idea(); await pass(2 * MINUTE)
     expect(last()).toMatch(/idea about reminders|came to me about reminders/i)
@@ -246,6 +246,37 @@ describe('Chief brings it itself', () => {
   it('a tap on its row puts it, and says whose idea it is', async () => {
     const d = idea(); await put(d)
     expect(last()).toMatch(/^I had an idea\. The reminders take up/)
+  })
+})
+
+describe('what came of it', () => {
+  /** Its agent gets what was sent, works on it for a while, and says what it did. */
+  const does = async (said: string): Promise<void> => {
+    const { agentId, text } = devices.sends.at(-1)!, agent = agents.find((one) => one.id === agentId)!
+    reader.write(agent, 'person', text, { state: 'working' }); await pass(4 * MINUTE)
+    reader.write(agent, 'agent', said, { state: 'idle' })
+  }
+  it.each(['Yes.', 'Go ahead.', 'Yes, but only in the evening.'])('"%s": it is told by itself once its agent has done it, as with any order', async (words) => {
+    await put(idea()); await say(words); talk.line({ over: 'silence' })
+    await does('Each reminder comes within two seconds now.')
+    const n = devices.clips.length
+    await pass(5 * MINUTE)
+    expect(devices.clips).toHaveLength(n + 1)
+    expect(last()).toBe('Timer says: Each reminder comes within two seconds now.')
+  })
+  it('of whoever it was given to', async () => {
+    await put(idea()); await say('Give it to Docs instead.'); talk.line({ over: 'silence' })
+    await does('Each reminder comes within two seconds now.')
+    await pass(5 * MINUTE)
+    expect(last()).toBe('Docs says: Each reminder comes within two seconds now.')
+  })
+  it('after a no nothing is told later, and what an agent waits for comes at once', async () => {
+    const d = idea(), other = asks('Docs', 'Page order', 'Topics on the page?')
+    await put(d)
+    expect(await say('No, we have that already.')).toMatch(/^I won't bring that one up again\. .*Topics on the page\?$/)
+    expect([sent(), decisions.get(d.id)!.how, decisions.get(other.id)!.how]).toEqual([[], 'said', undefined])
+    await say('Yes.')
+    expect(sent()).toEqual([expect.stringMatching(/^Docs: /)])
   })
 })
 
