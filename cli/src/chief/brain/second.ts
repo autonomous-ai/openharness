@@ -47,6 +47,22 @@ export function limitOf(heard: string): string | undefined {
   if (isYes(head)) return said === '' || CHATTER.test(said) || stopsShort(all) ? undefined : inside(then)
   return isNo(head) && (LIMITS.test(said) || saysWhen(then)) && !/^(?:but |nhưng )?(?:not|đừng|không)(?= )/u.test(said) ? inside(then) : undefined
 }
+const LEADS_IN = /^(?:(?:and|but|only|just|yes|no|và|nhưng|mà|chỉ)(?: |$))*/u
+/** Behind these a whole sentence comes, or one of [SHORTLY]: "if possible". Behind [OF_TIME] a time or a thing may come as well: "after lunch". */
+const OF_SENTENCE = /^(?:when|whenever|if|once|unless|while|as long as|as soon as|provided|chừng nào|khi nào|khi|nếu|miễn là|miễn)(?= |$) ?/u
+const OF_TIME = /^(?:not )?(?:until|till|after|before|except|without|cho đến khi|đến khi|cho đến|tới khi|sau khi|trước khi|sau|trước|trừ khi|trừ)(?= |$) ?/u
+const SHORTLY = /^(?:possible|needed|necessary|ready|done|finished|free|able|asked|quiet|safe|open|closed|approved|tested|so|not|xong|rảnh|được|cần|tiện|kịp|ổn)$/u
+const A_THING = /^(?:(?:the|a|an|my|your|our|their|his|her|its|this|that|these|those|all|cái|con|mấy|những|các) )?\S+$/u
+/** It breaks off: "when shop" of "when Shop is done", which nobody can keep to. It had been read back, and garden did it at once (2026-12-30). [names]: the agents'. */
+export function isHalfLimit(limit: string, names: string[]): boolean {
+  const said = plain(limit).replace(LEADS_IN, ''), isName = (words: string): boolean => names.some((name) => plain(name) === words.replace(/^the /u, ''))
+  if (said === '' || /(?:^| )(?:not|for|with|from|until|till|đừng|không|cho|với|đến)$/u.test(said) || stopsShort(limit.replace(/[\s.!…,;]+$/u, ''), names)) return true
+  const rest = [OF_SENTENCE, OF_TIME].map((one) => (one.test(said) ? said.replace(one, '') : undefined))
+  if (rest[0] !== undefined) return rest[0] === '' || isName(rest[0]) || (A_THING.test(rest[0]) && !SHORTLY.test(rest[0]))
+  // "Except Docs" leaves one out, and is whole.
+  if (rest[1] !== undefined) return rest[1] === '' || (isName(rest[1]) && !/^(?:except|without|trừ) /u.test(said))
+  return /^(?:but|nhưng) /u.test(plain(limit)) && isName(said)
+}
 /** Nothing stands beside the yes in all they said ([heard]) but talk, a question, an order for another, or what they were just asked ([before]). Whoever takes
  *  a part of their words for the yes answers for the rest of them here: "Yes. The ones from Shop." was a yes and something else, and all was deleted (2026-12-30). */
 export function isYesAlone(heard: string, before: string, isForAnother: (rest: string) => boolean): boolean {
@@ -126,8 +142,6 @@ export function wholeSaid(who: string, { d, option, heard }: Whole, tongue: Tong
 }
 /** What they said behind the yes, where it is something and no mere chatter. */
 export const isMore = (rest: string): boolean => rest !== '' && !CHATTER.test(plain(rest)) && !isYesOrNo(rest) && !isQuestion(rest) && !stopsShort(rest)
-/** Their words were no yes, and what would be read back is the same as before: what they want is not in it, and a yes to it would be to something else. */
-export const notInSaid = (tongue: Tongue): string => (tongue === 'vi' ? 'Phần đó chưa có. Nói lại cả câu giúp nhé?' : "That isn't in it yet. Say the whole thing again?")
 /** They say no to it with something else than a limit, and nobody can tell what instead. */
 export const insteadSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `Chưa gửi gì cho ${who}. Vậy nói sao?` : `Nothing goes to ${who}. What should I say instead?`)
 export const keyOf = (agents: string[], words: string, decision?: string): string => `${decision ?? ''}|${[...agents].sort().join()}|${plain(words)}`

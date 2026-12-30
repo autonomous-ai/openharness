@@ -6,7 +6,7 @@
 import type { ChiefState, Decision } from '../types.js'
 import { FEELINGS } from './feeling.js'
 import { AWAY, SHORT, WENT } from '../standby.js'
-import { buildersWords, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { buildersWords, content, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
 export interface Told { who: string; ok: boolean; held?: boolean; unknown?: true; reason?: string; name?: true; resting?: true }
@@ -469,6 +469,7 @@ export function answersSaid(all: Array<{ who: string; asked: string; says?: stri
 }
 /** What is said when there is no answer to give. */
 export const SAID = {
+  notIn: { en: "That isn't in it yet. Say the whole thing again?", vi: 'Phần đó chưa có. Nói lại cả câu giúp nhé?' },
   ...AWAY, ...SHORT,
   noDecision: { en: "I couldn't find a decision on that.", vi: 'Chưa tìm thấy quyết định nào về việc đó.' },
   oneDecision: { en: "That's the only decision I found.", vi: 'Đó là quyết định duy nhất về việc này.' },
@@ -512,6 +513,17 @@ export const needlessSaid = (topic: string | undefined, tongue: Tongue): string 
 export const asksThemAgain = (said: string): boolean => [SAID.sorry, SAID.unsent, SAID.whole].some((one) => Object.values(one).some((way) => said.endsWith(questionsIn(way.replace(/^\[\w+\] /, '')))))
 /** Which one is before them, and whose it is. */
 export const thatOneSaid = (who: string, spoken: string, tongue: Tongue): string => (tongue === 'vi' ? `[calm] Của ${who}: ${spoken}` : `[calm] That's ${who}'s. ${spoken}`)
+/** Half of a limit: they hear which half. It ends as notIn does, so a yes to it sends nothing. */
+export const halfHeard = (half: string, tongue: Tongue): string => {
+  const words = half.replace(/[\s.!…,;]+$/u, ''), one = words.charAt(0).toLowerCase() + words.slice(1)
+  const [first] = /^(?:but|only|except|unless|until|if|when|nhưng|chỉ|trừ|miễn|khi|nếu)(?=\P{L}|$)/iu.exec(one) ?? [], ask = sentences(SAID.notIn[tongue]).at(-1)!
+  // Of "but only" and "but yes" nothing is worth saying back.
+  if (first && !content(one).some((word) => !HEADS.has(word))) return `${first.charAt(0).toUpperCase()}${first.slice(1)} ${tongue === 'vi' ? 'sao' : 'what'}? ${ask}`
+  return `${tongue === 'vi' ? 'Chỉ nghe được' : 'I only heard'}: ${one}. ${ask}`
+}
+const HEADS = new Set(content('but only except unless until if when yes nhưng chỉ trừ miễn khi nếu ừ'))
+/** Chief could not put all of what they said to them, and asked for it: no yes to that is one to what it had asked before. */
+export const asksHalf = (said: string): boolean => Object.values(SAID.notIn).some((one) => said.endsWith(one)) || /(?:^| )(?:(?:I only heard|Chỉ nghe được): |\p{Lu}\p{L}+ (?:what|sao)\? )/u.test(said) && asksWhole(said)
 /** Chief asked for the whole of what they said once more. */
-export const asksWhole = (said: string): boolean => [SAID.unsent, SAID.whole].flatMap((one) => Object.values(one)).some((one) => said.endsWith(sentences(one).at(-1)!))
+export const asksWhole = (said: string): boolean => [SAID.unsent, SAID.whole, SAID.notIn].flatMap((one) => Object.values(one)).some((one) => said.endsWith(sentences(one).at(-1)!))
 
