@@ -77,6 +77,9 @@ export function shouldSkipAuth(url: string): boolean {
     // (routes/chiefDecide.ts). What a person's Chief asks of it is NOT here: that takes the person's sign-in.
     path === '/api/chief/decide/work' ||
     path.startsWith('/api/chief/decide/work/') ||
+    // Chief's model, in Anthropic's own paths: Claude Code calls it with Chief's token, which every route there checks
+    // itself (routes/chief.ts). The token's own route and the speech are NOT here: they take the person's sign-in.
+    path.startsWith('/api/chief/v1/') ||
     // The connector gateway's callback (routes/connectors.ts), posted by the Autonomous web callback
     // page for an anonymous browser: its one-time `harness_` state is the ticket, and it answers no token.
     // The rest of /api/connectors stays SSO-gated.

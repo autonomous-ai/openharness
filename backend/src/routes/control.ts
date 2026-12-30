@@ -4,6 +4,7 @@ import type { JevRouteOptions } from './jevRoute.js'
 import type { ReadinessReport } from '../lib/readiness.js'
 import { cursorRoutes } from './cursor.js'
 import { voiceRoutes } from './voice.js'
+import { chiefRoutes } from './chief.js'
 import { harnessShareRoutes } from './harnessShares.js'
 import { machineShareRoutes } from './machineShares.js'
 import { harnessLinkRoutes } from './harnessLinks.js'
@@ -55,6 +56,7 @@ export async function registerControlRoutes(app: FastifyInstance, opts: {
   // The cabled dial's transcription, authenticated by the caller's SSO token rather than a shared secret.
   // Absent from the auth middleware's skip-list on purpose: that absence IS the gate.
   await app.register(voiceRoutes)
+  await app.register(chiefRoutes)      // Chief's model and voice for a computer with no key of its own (lib/chiefRelay.ts)
   await app.register(deviceAuthRoutes) // device-authorization grant: how the desktop app gets a machine key
   await app.register(storeRoutes)      // the Harness Store's ratings and reviews; the catalogue is the CLI's registry
   await app.register(harnessShareRoutes)

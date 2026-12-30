@@ -12,7 +12,7 @@ import {
 import { createSsoProfileCache, type SharedProfileStore } from './ssoProfileCache.js'
 import { createCircuitBreaker, CircuitOpenError, type CircuitBreaker } from './circuitBreaker.js'
 import { logger } from '../utils/logger.js'
-import { isHarnessAccessToken } from './harnessTokenFormat.js'
+import { isChiefToken, isHarnessAccessToken } from './harnessTokenFormat.js'
 import { scheduleGoogleSubjectFill } from './googleSubject.js'
 import type { SignInAttribution } from './signInAttribution.js'
 
@@ -264,6 +264,8 @@ export async function authenticateAccessToken(
     }
     return user
   }
+  // Chief's own token opens Chief's model alone (routes/chief.ts), and is never sent to the account service to ask.
+  if (isChiefToken(token)) throw new SsoAuthError('Invalid or expired access token', 'INVALID_TOKEN')
   const profile = await profileCache.resolve(token, autonomousEnv, () => validateWithBreaker(token, autonomousEnv))
   const metadata = accessTokenMetadata(token)
   const email = normalizeUserEmail(profile.email)
