@@ -344,9 +344,13 @@ terminal to see.
   logo needs you. Got a minute?" It asks for nothing, so it is told once, and once more as they come back where nobody had
   said a word; after a day it is no news, and so is what they have just heard as they asked about that agent. Several are
   one: "Two are done. Shelf: … Porch: …". "Good" is met with silence.
-- As they come back, what they had typed themselves is an answer, in the agent's own words, by whose it is: "Site has
-  answered. Want to hear?", "Docs, App and two more have answered." Whether it is done nobody has said. Who talked with Chief
-  since they came back has been met: no "Welcome back" then.
+- As they come back, in the first ten minutes, they are told once whose work was done meanwhile, of what they had typed themselves,
+  and then what waits: "Welcome back. Docs is done. Shop has a question about phone prices. Want to hear it?" / "Về rồi à! Docs làm
+  xong rồi. Shop hỏi về giá điện thoại. Nghe luôn không?" Two are named, from three on it is "Three tasks are done.", and "which
+  ones?" gets the names. The yes is for the question alone; "What did Docs say?" gets the agent's own words. With no question it is
+  "Welcome back. Docs is done." and no more. Done is a turn that is over with nothing open to them: who asks them something is not
+  done, and one that failed "stopped because of an error" (not at a limit of the account). Where others may hear, a private question is
+  "Shop has a question for you." with no topic. Where Chief says who it is first, that comes after it. Who talked with Chief since they came back has been met: no "Welcome back" then.
 - The sentence is the model's, held to the agent's own words by code: its numbers and names stand there, it hides nothing
   that was left undone, and it holds no file, id or builders' word. Only the model says that something is done: code knows
   that a turn is over. With no sentence in 20 s it is the agent's own about the order, "Shelf says: The new photo is up.",

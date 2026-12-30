@@ -1772,13 +1772,77 @@ describe('Chief begins', () => {
       await back(wentAt)
       reader.change(agents[0]!, { state: 'working' })
       await pass(5_000)
-      expect(last()).toBe('Welcome back. Docs has answered. Want to hear?')
+      expect(last()).toBe('Welcome back. Docs is done.')
+    })
+    const gone = () => new Date(Date.now() - 25 * 60_000).toISOString()
+    // With a question beside it a finish had been left out, and it never came again (2026-12-31).
+    it('tells of what is done beside a question, which alone a yes is for, and once', async () => {
+      const wentAt = gone(), [site, docs] = agents
+      finished(docs!)
+      const d = waits('Phone prices')
+      await back(wentAt)
+      await pass(5_000)
+      expect(last()).toBe('Welcome back. Docs is done. Site has a question about phone prices. Want to hear it?')
+      expect(await say('What did Docs say?')).toBe('Docs says: The poster is ready.')
+      expect(await say('yes')).toBe(d.spoken)
+      talk.line({ over: 'end' })
+      const before = devices.clips.length
+      await pass(3 * 60 * 60_000)
+      expect(devices.clips.slice(before).filter(({ text }) => /Docs/.test(text))).toEqual([])
+      expect(site!.id).toBe(d.agent)
+    })
+    it('names who is done to who asks, and the question still stands', async () => {
+      const wentAt = gone()
+      reader.add('Mail')
+      for (const agent of reader.agents().filter(({ name }) => name !== 'Site').slice(0, 3)) finished(agent)
+      const d = waits('Phone prices')
+      await back(wentAt)
+      await pass(5_000)
+      expect(last()).toBe('Welcome back. Three tasks are done. Site has a question about phone prices. Want to hear it?')
+      const names = await say('Which ones?')
+      expect(names).toMatch(/^\S+, \S+ and \S+\.$/)
+      expect(await say('yes')).toBe(d.spoken)
+    })
+    it('nothing more is said with what is done alone, and a thank you gets silence', async () => {
+      const wentAt = gone()
+      finished(agents[1]!)
+      await back(wentAt)
+      await pass(5_000)
+      expect(last()).toBe('Welcome back. Docs is done.')
+      expect(await say('oh nice')).toBe('')
+    })
+    it('who asks them something is not done', async () => {
+      const wentAt = gone()
+      finished(agents[0]!)
+      await pass(60_000)
+      waits('Phone prices')
+      await back(wentAt)
+      await pass(5_000)
+      expect(last()).toBe('Welcome back. Site has a question about phone prices. Want to hear it?')
+    })
+    it('what stopped on an error is not done', async () => {
+      const wentAt = gone(), docs = agents[1]!
+      reader.write(docs, 'person', 'Check the poster.', { state: 'working' })
+      reader.write(docs, 'harness', 'API Error: 500', { state: 'failed' })
+      await back(wentAt)
+      await pass(5_000)
+      expect(last()).toBe('Welcome back. Docs stopped because of an error.')
+    })
+    it('nor is it news once they have been back a while', async () => {
+      const wentAt = gone()
+      finished(agents[1]!)
+      talk.line({ pro: true, quiet: true })
+      await back(wentAt)
+      await pass(20 * 60_000)
+      talk.line({ pro: true, quiet: false })
+      await pass(5 * 60_000)
+      expect(devices.clips).toEqual([])
     })
     it.each(['end', 'restart'])('a hum at the welcome counts as heard, even after %s', async (how) => {
       const d = waits('Phone prices')
       await back(new Date(Date.now() - 25 * 60_000).toISOString())
       await pass(5_000)
-      expect(last()).toBe('Welcome back. Phone prices came up. Got a minute?')
+      expect(last()).toBe('Welcome back. Site has a question about phone prices. Want to hear it?')
       talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } })
       talk.line({ heard: { id: 'ack', text: 'Mhm.', ms: 400 } })
       await pass(50)
@@ -1844,7 +1908,7 @@ describe('Chief begins', () => {
     const at = new Date().toISOString()
     reader.goes({ there: true, since: at, lastWord: at, wentAt: new Date(Date.now() - 25 * 60_000).toISOString() })
     await pass(5_000)
-    expect(devices.clips.map((clip) => clip.text)).toEqual(['Welcome back. Phone prices came up. Got a minute?'])
+    expect(devices.clips.map((clip) => clip.text)).toEqual(['Welcome back. Site has a question about phone prices. Want to hear it?'])
     expect(await say('sure')).toBe(phone.spoken)
   })
 
@@ -2085,7 +2149,7 @@ describe('Chief reports back', () => {
     expect(devices.clips).toHaveLength(heard + 1)
   })
 
-  it('what they typed themselves is an answer as they come back, in the agent\'s own words: that it is done, nobody has said', async () => {
+  it('what they typed themselves is an answer as they come back, and its agent\'s own words are said to who asks', async () => {
     const back = async (): Promise<void> => {
       const at = new Date().toISOString()
       reader.goes({ there: true, since: at, lastWord: at, wentAt: new Date(Date.now() - 25 * 60_000).toISOString() })
@@ -2097,8 +2161,8 @@ describe('Chief reports back', () => {
     ends(site, 'I did not touch the launch photo.')
     await pass(20 * 60_000)
     await back()
-    expect(last()).toBe('Welcome back. Site has answered. Want to hear?')
-    expect(await say('yes')).toBe('Site says: I did not touch the launch photo.')
+    expect(last()).toBe('Welcome back. Site is done.')
+    expect(await say('What did it say?')).toBe('Site says: I did not touch the launch photo.')
     talk.line({ over: 'silence' })
     // Nothing in it that can be said aloud: then what it is about.
     reader.write(docs, 'person', 'Fix the title of the first page.', { state: 'working' })
@@ -2106,10 +2170,10 @@ describe('Chief reports back', () => {
     ends(docs, 'See `src/hero.ts`.')
     await pass(20 * 60_000)
     await back()
-    expect(await say('yes')).toMatch(/^Docs has answered this: Fix the title of the first page\./)
+    expect(await say('tell me more')).toMatch(/^Docs is done with this: Fix the title of the first page\./)
   })
 
-  it.each([['before', 'Welcome back. Site has answered. Want to hear?'], ['after', undefined]] as const)('and where they went %s it was done, with its question settled by its agent', async (when, said) => {
+  it.each([['before', 'There you are. Site is done.'], ['after', undefined]] as const)('and where they went %s it was done, with its question settled by its agent', async (when, said) => {
     const [d] = await there('Phone prices'), site = reader.agent(d!.agent)!
     talk.line({ over: 'silence' })
     reader.write(site, 'person', 'Fix the prices.', { state: 'working' })
@@ -2143,7 +2207,7 @@ describe('Chief reports back', () => {
     talk.line({ over: 'silence' })
     const heard = devices.clips.length
     await pass(3 * 60_000)
-    expect(devices.clips.slice(heard).map((clip) => clip.text)).toEqual(['Site and Docs have answered. Want to hear?'])
+    expect(devices.clips.slice(heard).map((clip) => clip.text)).toEqual(['Site and Docs are done.'])
   })
 
   it('and "tell it to publish it" is then for the agent it told of', async () => {

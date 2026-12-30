@@ -223,6 +223,27 @@ describe('Chief says who it is, once', () => {
       await pass(2 * 60_000)
     }
   })
+  // Who it is had come once more as they came back, and what was done meanwhile was never told (2026-12-31).
+  it.each([[false, 'Nothing needs you right now.'], [true, 'One thing needs you.']])('and what was done meanwhile comes after it, once, with a question open: %s', async (hasAsked, count) => {
+    talk.line({ touch: 'talk' }); talk.line({ nothing: true }); await pass(100)
+    talk.line({ over: 'silence' })
+    await pass(60 * 60_000)
+    const at = Date.now(), from = devices.clips.length, away = { there: false, since: new Date(at).toISOString(), lastWord: new Date(at).toISOString() } as ReturnType<typeof reader.presence>
+    reader.goes(away)
+    await pass(60_000)
+    reader.write(agents[1]!, 'agent', 'The buttons are larger now.', { state: 'idle' })
+    if (hasAsked) waits('Phone prices', 2)
+    await pass(15 * 60_000)
+    reader.goes({ ...away, there: true, since: new Date().toISOString(), wentAt: new Date(at).toISOString() } as ReturnType<typeof reader.presence>)
+    await pass(5_000)
+    expect(devices.clips.slice(from).map(({ text }) => bare(text))).toEqual([`${INTRO} ${count}`])
+    talk.line({ over: 'silence' })
+    await pass(3 * 60_000)
+    expect(devices.clips.slice(from + 1).map(({ text }) => bare(text))).toEqual([hasAsked ? 'Welcome back. Docs is done. Shop has a question about phone prices. Want to hear it?' : 'Welcome back. Docs is done.'])
+    talk.line({ over: 'silence' })
+    await pass(30 * 60_000)
+    expect(devices.clips.slice(from).filter(({ text }) => /Docs/.test(text))).toHaveLength(1)
+  })
   it('nor once more where they had answered it', async () => {
     waits('Phone prices')
     await pass(21_000)

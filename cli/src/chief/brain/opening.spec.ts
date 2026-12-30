@@ -845,22 +845,43 @@ describe('Chief begins a talk', () => {
   })
 })
 
+describe('as they come back', () => {
+  const asks = [{ id: 'a', topic: 'Phone prices', agent: 'Shop' }, { id: 'b', topic: 'Button edge', agent: 'Site' }, { id: 'c', topic: 'The logo', agent: 'Mail' }]
+  const said = (rows: number, done: string[], more: Partial<Parameters<typeof openingSaid>[1]> = {}): string => openingSaid(asks.slice(0, rows), { times: 0, isBack: true, tongue: 'en', done, ...more })
+  // "Phone prices came up" left out a finish beside it, and who asks.
+  it.each([
+    [1, ['Docs'], {}, 'Welcome back. Docs is done. Shop has a question about phone prices. Want to hear it?'],
+    [1, ['Docs'], { tongue: 'vi' }, 'Về rồi à! Docs làm xong rồi. Shop hỏi về Phone prices. Nghe luôn không?'],
+    [1, ['Docs', 'Site'], {}, 'Welcome back. Docs and Site are done. Shop has a question about phone prices. Want to hear it?'],
+    [1, ['Docs', 'Site'], { tongue: 'vi' }, 'Về rồi à! Docs và Site đều làm xong rồi. Shop hỏi về Phone prices. Nghe luôn không?'],
+    [1, ['Docs', 'Site', 'Mail'], {}, 'Welcome back. Three tasks are done. Shop has a question about phone prices. Want to hear it?'],
+    [1, ['Docs', 'Site', 'Mail'], { tongue: 'vi' }, 'Về rồi à! Xong ba việc rồi. Shop hỏi về Phone prices. Nghe luôn không?'],
+    [2, ['Docs'], {}, 'Welcome back. Docs is done. Shop has a question about phone prices, and one more thing waits. Want to hear it?'],
+    [3, [], { tongue: 'vi' }, 'Về rồi à! Shop hỏi về Phone prices, và còn hai việc nữa. Nghe luôn không?'],
+    [1, [], {}, 'Welcome back. Shop has a question about phone prices. Want to hear it?'],
+    [1, [], { times: 1 }, 'There you are. Shop has a question about phone prices. Want to hear it?'],
+    [0, ['Docs'], {}, 'Welcome back. Docs is done.'],
+    [0, ['Docs'], { tongue: 'vi' }, 'Về rồi à! Docs làm xong rồi.'],
+    [0, ['Docs', 'Site'], { isBack: false }, 'Docs and Site are done.'],
+    [0, [], { broken: ['Docs'] }, 'Welcome back. Docs stopped because of an error.'],
+    [0, [], { broken: ['Docs'], tongue: 'vi' }, 'Về rồi à! Docs gặp lỗi nên đã dừng.'],
+    [0, ['Site'], { broken: ['Docs', 'Mail'] }, 'Welcome back. Site is done. Docs and Mail stopped because of an error.'],
+    [1, [], { broken: ['Shop'] }, 'Welcome back. Shop stopped because of an error. Want to hear it?'],
+    [1, ['Docs'], { isBack: false }, 'Docs is done. Shop has a question about phone prices. Want to hear it?'],
+  ] as Array<[number, string[], Partial<Parameters<typeof openingSaid>[1]>, string]>)('%s ask, %j are done, %j: "%s"', (rows, done, more, words) => {
+    expect(said(rows, done, more)).toBe(words)
+  })
+})
+
 describe('the words it begins with', () => {
   const [one, two, three] = [1, 2, 3].map((n) => ['a', 'b', 'c'].slice(0, n).map((id) => ({ id, topic: topics[id], agent: id })))
   it('are warm and short, name what it is about, and are never the same twice in a row', () => {
     expect(openingSaid(one, { times: 0, tongue: 'en' })).toBe("Hey, got a minute? It's about phone prices.")
     expect(openingSaid(three, { times: 0, tongue: 'en' })).toBe('Got a minute? Three things, phone prices first.')
-    expect(openingSaid(two, { times: 0, isBack: true, tongue: 'en' })).toBe('Welcome back. Two things came up. Got a minute?')
-    // Whose answers they are, never only how many.
-    expect(openingSaid([], { times: 0, answered: ['Docs', 'App'], isBack: true, tongue: 'en' })).toBe('Welcome back. Docs and App have answered. Want to hear?')
-    expect(openingSaid([], { times: 0, answered: ['Docs'], tongue: 'en' })).toBe('Docs has answered. Want to hear?')
-    expect(openingSaid([], { times: 0, answered: ['Docs', 'App', 'Mail', 'Shop'], tongue: 'en' })).toBe('Docs, App and two more have answered. Want to hear?')
-    expect(openingSaid([], { times: 0, answered: ['Docs', 'App'], isBack: true, tongue: 'vi' })).toBe('Về rồi à! Docs và App đã trả lời. Nghe không?')
-    expect(openingSaid([], { times: 0, answered: ['Docs', 'App', 'Mail', 'Shop'], tongue: 'vi' })).toBe('Docs, App và hai agent khác đã trả lời. Nghe không?')
     expect(openingSaid(one, { times: 0, tongue: 'vi' })).toBe('Rảnh một phút không? Về Phone prices.')
     for (const tongue of ['en', 'vi'] as const) for (const all of [one, three]) for (const isBack of [false, true]) for (let times = 0; times < 6; times++) {
       const said = openingSaid(all, { times, isBack, tongue })
-      expect(said.length, said).toBeLessThanOrEqual(80)
+      expect(said.length, said).toBeLessThanOrEqual(isBack ? 100 : 80)
       expect(said).not.toBe(openingSaid(all, { times: times + 1, isBack, tongue }))
       expect(said).toMatch(/\?/)
     }

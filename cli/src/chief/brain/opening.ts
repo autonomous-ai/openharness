@@ -102,6 +102,8 @@ export const restMs = (times: number): number => Math.min(MOST_MS, BUSY_MS * 2 *
  *  quiet. */
 /** [isQuiet]: what waited is said as quiet ends, or as another app frees the microphone. */
 export interface Back { finished: number; isQuiet?: true }
+/** So long after they came back that is still news: later they have been at their agents, and may have seen it themselves. */
+export const JUST_BACK_MS = 10 * 60_000
 
 export interface Opening {
   /** What waits has changed. */
@@ -344,7 +346,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       return wait(Math.min(AGAIN_MS, SOON_MS * 2 ** refused++))
     }
     refused = 0
-    if (told.length === ids.length) returned = undefined
+    // Who Chief is came first, by itself: what became of their work meanwhile is still to be told.
+    if (told.length === ids.length && !(returned?.finished && told.some(isFirst))) returned = undefined
     rest()
   }
   // What waited as Chief started and was never brought is brought: to them it is news.
@@ -381,17 +384,30 @@ const MANY: Ways = {
   en: [(topic, n) => `Got a minute? ${upper(n)} things, ${topic} first.`, (topic, n) => `Hey, ${n} things came up, ${topic} first. Got a minute?`, (topic, n) => `${upper(n)} things for you, ${topic} first. Good time?`],
   vi: [(topic, n) => `Rảnh một phút không? Có ${n} việc, ${topic} trước.`, (topic, n) => `Có ${n} việc mới, ${topic} trước. Nghe chút nhé?`, (topic, n) => `${upper(n)} việc nhỏ thôi, ${topic} trước. Rảnh không?`],
 }
-const BACK: Ways = {
-  en: [(topic, n) => n === '1' ? `Welcome back. ${upper(topic)} came up. Got a minute?` : `Welcome back. ${upper(n)} things came up. Got a minute?`, (topic, n) => n === '1' ? `There you are. It's about ${topic}. Got a minute?` : `There you are. ${upper(n)} things came up, ${topic} first. Got a minute?`],
-  vi: [(topic, n) => n === '1' ? `Về rồi à! Có chuyện ${topic}. Nghe chút nhé?` : `Về rồi à! Có ${n} việc mới. Nghe chút nhé?`, (topic, n) => n === '1' ? `Mừng về lại. ${upper(topic)} có việc. Rảnh không?` : `Mừng về lại. Có ${n} việc, ${topic} trước. Rảnh không?`],
+const BACK: Record<Tongue, string[]> = { en: ['Welcome back.', 'There you are.'], vi: ['Về rồi à!', 'Mừng về lại.'] }
+const named = (names: string[], tongue: Tongue): string => names.join(tongue === 'vi' ? ' và ' : ' and ')
+/** What they had asked for is done, by whose it is: from three on only how many, and "which ones?" gets the names. */
+function doneSaid(names: string[], tongue: Tongue): string {
+  const n = names.length
+  if (!n) return ''
+  if (tongue === 'vi') return n > 2 ? `Xong ${count(n, tongue)} việc rồi.` : `${named(names, tongue)}${n > 1 ? ' đều' : ''} làm xong rồi.`
+  return n > 2 ? `${upper(count(n, tongue))} tasks are done.` : `${named(names, tongue)} ${n > 1 ? 'are' : 'is'} done.`
 }
-/** Whose answers wait: that a turn is over is all that is known of them, whether it is done only the agent's words tell. Two names at
- *  most before the rest are counted. */
-function answersSaid(names: string[], isBack: boolean | undefined, tongue: Tongue): string {
-  const vi = tongue === 'vi', shown = names.length > 3 ? [...names.slice(0, 2), vi ? `${count(names.length - 2, tongue)} agent khác` : `${count(names.length - 2, tongue)} more`] : names
-  const who = shown.length > 1 ? `${shown.slice(0, -1).join(', ')} ${vi ? 'và' : 'and'} ${shown.at(-1)}` : shown[0] ?? ''
-  if (vi) return `${isBack ? 'Về rồi à! ' : ''}${who} đã trả lời. Nghe không?`
-  return `${isBack ? 'Welcome back. ' : ''}${who} ${names.length === 1 ? 'has' : 'have'} answered. Want to hear?`
+function brokenSaid(names: string[], tongue: Tongue): string {
+  const n = names.length
+  if (!n) return ''
+  const who = n > 2 ? `${upper(count(n, tongue))} agent${tongue === 'vi' ? '' : 's'}` : named(names, tongue)
+  return tongue === 'vi' ? `${who} gặp lỗi nên đã dừng.` : `${who} stopped because of an error.`
+}
+/** What became of their work while they were away. */
+export const meanwhileSaid = (done: string[], broken: string[], tongue: Tongue): string => [doneSaid(done, tongue), brokenSaid(broken, tongue)].filter(Boolean).join(' ')
+/** Who asks, and about what: the first of [all], and how many more wait. What has no topic of its own is a question alone. */
+function asksOf(all: Waits[], broken: string[], tongue: Tongue): string {
+  const [{ agent, topic }] = all as [Waits], n = all.length - 1, isBare = !topic || topic === agent || /'s question$|^câu hỏi của /u.test(topic), about = inWords(topic, tongue)
+  const more = !n ? '' : tongue === 'vi' ? `, và còn ${count(n, tongue)} việc nữa` : `, and ${count(n, tongue)} more ${n > 1 ? 'things wait' : 'thing waits'}`
+  // That it stopped is what it has to say.
+  const asks = broken.includes(agent) ? '' : tongue === 'vi' ? `${agent} ${isBare ? 'có câu hỏi' : `hỏi về ${about}`}${more}. ` : `${agent} has a question${isBare ? '' : ` about ${about}`}${more}. `
+  return `${asks}${tongue === 'vi' ? 'Nghe luôn không?' : 'Want to hear it?'}`
 }
 /** With what they know of, and that still waits. */
 const STILL: Ways = {
@@ -399,7 +415,9 @@ const STILL: Ways = {
   vi: [(topic, n) => n === '1' ? `Vẫn còn chuyện ${topic}. Rảnh chưa?` : `Vẫn còn ${n} việc, ${topic} trước. Rảnh chưa?`, (topic, n) => n === '1' ? `Lại chuyện ${topic} đây. Nghe chút nhé?` : `${upper(n)} việc vẫn đang chờ, ${topic} trước. Nghe chút nhé?`],
 }
 /** The words it begins with. [times]: how often it has begun before, so that it is never the same twice in a row. */
-export function openingSaid(all: Waits[], { answered = [], isBack, isAgain, times, tongue, by, now = Date.now() }: { answered?: string[]; isBack?: boolean; isAgain?: boolean; times: number; tongue: Tongue; by?: number; now?: number }): string {
+export function openingSaid(all: Waits[], { done = [], broken = [], isBack, isAgain, times, tongue, by, now = Date.now() }: { /** Whose work was done while they were away, and whose stopped on an error. */ done?: string[]; broken?: string[]; isBack?: boolean; isAgain?: boolean; times: number; tongue: Tongue; by?: number; now?: number }): string {
+  const news = meanwhileSaid(done, broken, tongue), greeting = isBack ? BACK[tongue][times % BACK[tongue].length] : ''
+  if (news && by !== undefined && all.length) return [greeting, news, openingSaid(all, { times, tongue, by, now })].filter(Boolean).join(' ')
   if (by !== undefined && all.length) {
     const topic = inWords(all[0].topic, tongue), n = count(all.length, tongue)
     const when = new Date(by).toDateString() === new Date(now).toDateString() ? stamp(by).slice(-5) : stamp(by)
@@ -407,8 +425,8 @@ export function openingSaid(all: Waits[], { answered = [], isBack, isAgain, time
     return `${all.length > 1 ? `${upper(n)} things need you, ${topic} first` : `${upper(topic)} ${isMany(topic) ? 'need' : 'needs'} you`} by ${when}.`
   }
   const n = all.length
-  if (!n) return answersSaid(answered, isBack, tongue)
-  const ways = isBack ? BACK : isAgain ? STILL : n === 1 ? ONE : MANY
+  if (!n || isBack || news) return [greeting, news, n ? asksOf(all, broken, tongue) : ''].filter(Boolean).join(' ')
+  const ways = isAgain ? STILL : n === 1 ? ONE : MANY
   return ways[tongue][times % ways[tongue].length](inWords(all[0].topic, tongue), n === 1 ? '1' : count(n, tongue))
 }
 
@@ -591,6 +609,18 @@ export const isBackAgain = (words: string): boolean => IS_BACK.test(plain(words)
 /** They want to hear what Chief has begun to tell. */
 const GO_ON = only(GREETS, YES_THEN, GOES_ON)
 const RIGHT_NOW = '(?: (?:right now|now|at the moment|today|just now|for now|then|lắm|rồi|quá|lúc này|bây giờ))*', SO = '(?:so |really |very |a bit |a little |kind of |kinda |pretty |too |still )*'
+/** To "Three tasks are done.": whose they are. */
+const WHICH_ONES = /^(?:(?:and|so|ok|okay|oh) )*(?:which(?: (?:one|ones|two|three|four|five|tasks?|agents?|of them))?(?: (?:is|are|was|were) (?:it|they|that|those|done))?|who(?: is| are| s)?(?: done| they)?|what (?:tasks|are they)|(?:là )?(?:(?:những|mấy|các) )?(?:việc|cái|agent|đứa|con)(?: gì| nào)|(?:của |là )?(?:ai|những ai)(?: xong)?)(?: (?:vậy|thế|đó|đấy|nhỉ|ta))*$/u
+export const asksWhichOnes = (words: string): boolean => WHICH_ONES.test(plain(words))
+const SAID_WHAT = /^(?:(?:and|so|ok|okay|oh|thế|vậy) )*(?:what (?:did|does|has) (?:\S+ ){1,4}(?:say|said|do|done|find|found|write)|what happened(?: there)?|(?:\S+ ){1,4}(?:nói|báo|làm)(?: được)? (?:gì|những gì|sao))(?: (?:vậy|thế|đó|rồi|then|there))*$/u
+/** And what its agent said or did. */
+export const asksWhatSaid = (words: string): boolean => SAID_WHAT.test(plain(words))
+/** So many names are said, and the rest counted. */
+const MOST_NAMES = 5
+export function whoseSaid(names: string[], tongue: Tongue): string {
+  const left = names.length - MOST_NAMES, all = left > 0 ? [...names.slice(0, MOST_NAMES), tongue === 'vi' ? `${count(left, tongue)} agent nữa` : `${count(left, tongue)} more`] : names
+  return `${all.length > 1 ? `${all.slice(0, -1).join(', ')} ${tongue === 'vi' ? 'và' : 'and'} ${all.at(-1)}` : all[0] ?? ''}.`
+}
 /** They are at something else: with several things before them that is to all of it. */
 const AT_IT = [
   'not (?:right )?now', `(?:it s |this is |now s |now is )?(?:not a (?:good|great)|a bad|bad) (?:time|moment)${RIGHT_NOW}`,
