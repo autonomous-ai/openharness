@@ -66,6 +66,7 @@ static const char *TAG = "pro";
 #define LINE_PAUSE_MS 2000u         // the same two on a line of Live: they dictate there, for minutes, and stop to think
 #define LINE_WORDS_MS 10000u
 #define LINE_SETTLES_MS 3000u
+#define LINE_TOLD_MS 1500u          // from a chief.ready to the green tiles, where there are any
 #define LINE_SENT_MS 1500u          // its tile says Sent
 #define LINE_NEWS_MS 10000u         // a green tile was pressed and its agent says nothing: the microphone opens
 #define CHIEF_FIRST_WORD_MS 2500u   // from a voice to its first word made out: one that began at the very end has so long
@@ -344,6 +345,8 @@ static bool chief_awake(void) { return s_pod.model.chief.ready && glass_awake();
 // Words of the talk, to Chief or on a line of Live.
 static bool to_chief(void) { return s_pod.model.chief.recording && !s_pod.model.chief.direct[0]; }
 static bool on_line(void) { return s_pod.model.chief.talk && s_pod.model.chief.line[0]; }
+// An agent can speak to them here: they are on Live, and it has a tile to be seen on.
+static bool has_line(const char *id) { return s_pod.nav.screen == POD_LIVE && pod_has_tile(&s_pod.model, id); }
 static bool to_agent(void) { return s_pod.model.chief.recording && s_pod.model.chief.direct[0]; }
 
 // They are saying something to Chief: he does not speak over it. An open microphone that has heard nobody gives way.
@@ -397,6 +400,7 @@ static void clip_forget(void)
 // Chief has just come: what he knows of the agents follows at once, and the tiles of a Live on the glass still take their places by it.
 static uint32_t s_came_ms;
 static bool settles(void) { return ms() - s_came_ms < LINE_SETTLES_MS; }
+static uint32_t s_news_by;   // the green tiles of before are told again until then, or none is green any more; 0 they are as told
 
 bool pro_app_chief_ready(bool lines)
 {
@@ -410,6 +414,8 @@ bool pro_app_chief_ready(bool lines)
     }
     const bool quiet = c->quiet;
     c->lines = c->ready && lines;
+    s_news_by = ms() + LINE_TOLD_MS;
+    if (!s_news_by) s_news_by = 1;
     pod_ui_tell_screen(&s_pod);
     settle();
     leave();
@@ -495,6 +501,7 @@ void pro_app_chief_news(const char *const ids[], int n)
     pro_app_lock();
     const struct pod_chief *c = &s_pod.model.chief;
     const bool on_live = s_pod.nav.screen == POD_LIVE, fresh = pod_model_news(&s_pod.model, ids, n);
+    s_news_by = 0;
     if (on_live && settles() && !s_pod.down && !c->talk && !c->recording) pod_ui_live_enter(&s_pod);
     if (fresh && on_live && !c->talk && !to_agent() && chief_awake()) s_chimeq = true;
     change();
@@ -521,8 +528,8 @@ void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends, c
     const bool again = id == s_clip.id && at != CLIP_NONE;
     // What a touch asked for is said though he is gone or quiet, and under that very finger. One clip, and no talk.
     const bool asked = ends && c->asked_at && ms() - c->asked_at < CHIEF_ASKED_MS;
-    // An agent speaks on its own line and on Live alone, and nobody else does while they are on it.
-    const bool line = to[0], theirs = !c->talk || !strcmp(c->line, to), there = !line || (c->lines && s_pod.nav.screen == POD_LIVE);
+    // An agent speaks on its own line, and nobody else does while they are on it.
+    const bool line = to[0], theirs = !c->talk || !strcmp(c->line, to), there = !line || (c->lines && has_line(to));
     // The words a thinking light waits for. Else he goes on in the talk, before they say anything, or begins one, which he
     // never does over the person: not while they talk, record or touch, nor when they set him quiet. An agent only answers them.
     const bool wanted = theirs && there && (c->thinking ? answer : !answer && !talking() &&
@@ -616,7 +623,7 @@ uint32_t pro_app_chief_played(bool *ok, const char **over)
                 return 0;
             }
         }
-        const bool line = s_clip.to[0], gone = line && s_pod.nav.screen != POD_LIVE;   // they left Live before it began
+        const bool line = s_clip.to[0], gone = line && !has_line(s_clip.to);   // they left Live before it began
         if (!s_clip.cut && !talking() && !gone && audio_speak(s_clip_pcm, s_clip.held / 2, s_clip.total != 0)) {
             if (!c->talk) pod_ui_line_begins(&s_pod, s_clip.to);
             if (!c->talk && !line) pod_ui_to_light(&s_pod, ms());
@@ -1720,6 +1727,11 @@ void pro_app_tick(void)
         if (s_pod.nav.screen == POD_LIVE && !s_pod.down && !to_agent() &&
             !(s_pod.nav.team_id[0] ? s_pod.nav.members_y : s_pod.nav.live_y))
             pod_live_arrange(&s_pod.model);
+        change();
+    }
+    if (s_news_by && (int32_t)(now - s_news_by) >= 0) {
+        s_news_by = 0;
+        news_none();
         change();
     }
     if (chief->told_until && (int32_t)(now - chief->told_until) >= 0) {

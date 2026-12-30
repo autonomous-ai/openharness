@@ -367,6 +367,8 @@ int pod_home_keys(const pod_model_t *);
 void pod_live_arrange(pod_model_t *m);
 // Whether the talk is on that agent's line; and whether it has something new for them.
 bool pod_on_line(const pod_model_t *m, const char *id);
+// It has a tile on Live, in some filter: a plain terminal has none.
+bool pod_has_tile(const pod_model_t *m, const char *id);
 bool pod_has_news(const pod_model_t *m, const char *id);
 // The agents with news, whole each time. True: one of them had none before.
 bool pod_model_news(pod_model_t *m, const char *const ids[], int n);
