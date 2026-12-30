@@ -210,6 +210,11 @@ export class Events {
     const did = (what: ChiefEvent['did'][number]['what'], step: Brief, text: string, more: Partial<ChiefEvent['did'][number]> = {}): void => {
       if (text) event.did.push({ what, text, step: step.id, at: step.at, ...(step.agent ? { agent: this.known.name(step.agent) } : {}), ...more })
     }
+    const choiceOf = (decision: Decision | undefined): Pick<ChiefEvent['did'][number], 'choice'> => {
+      if (!decision?.options?.length) return {}
+      const { options, pick, why } = decision
+      return { choice: { options, ...(options[pick] !== undefined ? { pick } : {}), ...(why ? { why: say(why, false) } : {}) } }
+    }
     const isSent = steps.some((step) => step.kind === 'sent')
     for (const step of steps) {
       const isLive = this.known.isLive(step)
@@ -225,7 +230,7 @@ export class Events {
           const carried = said.find((run) => run.bring === yes >= AGREE && run.why) ?? said.find((run) => run.why)
           const text = say(carried?.why ?? step.gist ?? '', false) || (step.kind === 'talk' && step.runs?.some((run) => run.failed === undefined) ? 'It answered at once.' : '')
           const failed = !isLive && !!step.runs?.length && step.runs.every((run) => run.failed !== undefined)
-          if (text || isLive || failed) event.thoughts.push({ step: step.id, text: text || (failed ? 'No answer came.' : ''), ...(step.ms !== undefined ? { ms: step.ms } : {}), ...(said.length ? { bring: [yes, said.length] as [number, number] } : {}), ...(failed ? { failed } : {}) })
+          if (text || isLive || failed) event.thoughts.push({ step: step.id, text: text || (failed ? 'No answer came.' : ''), ...(step.ms !== undefined ? { ms: step.ms } : {}), ...(said.length ? { bring: [yes, said.length] as [number, number], votes: step.runs!.map((run) => ({ ...(run.bring !== undefined ? { yes: run.bring } : {}), why: say(run.why ?? '', false) })) } : {}), ...(failed ? { failed } : {}) })
           break
         }
         // Answered with no model asked: the rule that held is the thought.
@@ -244,7 +249,7 @@ export class Events {
         case 'decision': {
           const decision = step.decision ? this.known.decision(step.decision) : undefined
           switch (actOf(step.title)) {
-            case 'opened': case 'back': did('brought', step, decision?.spoken?.replace(/^\s*\[[a-z -]+\]\s*/i, '') || asks(step)); break
+            case 'opened': case 'back': did('brought', step, decision?.spoken?.replace(/^\s*\[[a-z -]+\]\s*/i, '') || asks(step), choiceOf(decision)); break
             case 'typed': did('closed', step, `It no longer waits for you: ${asks(step)}`); break
             case 'decided': if (!isSent) did('closed', step, `You decided: ${unquoted(after(step.title))}`); break
             case 'later': did('waits', step, `Put off: ${asks(step)}`); break
@@ -285,6 +290,7 @@ export class Events {
     }
     const reached = event.did.some((one) => ['brought', 'said', 'sent', 'failed'].includes(one.what))
     event.quiet = !(reached || act === 'typed' || (event.in.who === 'you' && !!event.now))
+    if (event.quiet) for (const thought of event.thoughts) delete thought.votes
     const last = (...kinds: Brief['kind'][]): string | undefined => steps.findLast((step) => kinds.includes(step.kind) && (step.kind !== 'decision' || ['opened', 'back'].includes(actOf(step.title))) && step.early !== 'dropped')?.id
     event.judged = last('said') ?? last('decision') ?? last('look') ?? last('talk', 'think') ?? id
     const mark = this.known.brief(event.judged)?.mark
