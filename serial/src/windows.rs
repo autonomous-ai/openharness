@@ -1,6 +1,6 @@
-//! The Windows half of harness-serial: SetupAPI and CfgMgr32 find the dial and the Eye, an overlapped COM handle
-//! moves their bytes. Every long-running command ends at end of stdin, which is how it ends with the daemon that
-//! started it, however that daemon ends (a crash, TerminateProcess, an update handoff).
+//! The Windows half of harness-serial: SetupAPI and CfgMgr32 find the dial, an overlapped COM handle moves its
+//! bytes. Every long-running command ends at end of stdin, which is how it ends with the daemon that started it,
+//! however that daemon ends (a crash, TerminateProcess, an update handoff).
 
 use std::ffi::c_void;
 use std::io::{Read, Write};
@@ -42,7 +42,7 @@ use crate::model::{self, Command, OpenFailure, Port, State};
 pub fn run(command: Command) -> i32 {
     match command {
         Command::Watch => watch(),
-        Command::Open(name, rate) => open(&name, rate),
+        Command::Open(name) => open(&name),
         Command::Probe(name) => probe(&name),
         Command::Reset(name) => reset(&name),
         Command::Version => 0,
@@ -75,9 +75,8 @@ impl Drop for DeviceInfo {
     }
 }
 
-/// Every present COM port that is the dial's serial interface, then every one that is the Eye's, each with its
-/// serial number and attachment.
-fn serial_ports() -> Result<(Vec<Port>, Vec<Port>), String> {
+/// Every present COM port that is the dial's serial interface, with its serial number and attachment.
+fn dial_ports() -> Result<Vec<Port>, String> {
     let set: HDEVINFO = unsafe {
         SetupDiGetClassDevsW(
             &GUID_DEVINTERFACE_COMPORT,
@@ -94,7 +93,6 @@ fn serial_ports() -> Result<(Vec<Port>, Vec<Port>), String> {
     }
     let set = DeviceInfo(set);
     let mut ports = Vec::new();
-    let mut eyes = Vec::new();
     let mut index = 0;
     loop {
         let mut info: SP_DEVINFO_DATA = unsafe { std::mem::zeroed() };
@@ -120,14 +118,9 @@ fn serial_ports() -> Result<(Vec<Port>, Vec<Port>), String> {
         {
             continue;
         }
-        let id = from_wide(&id);
-        let found = if model::is_dial_interface(&id) {
-            &mut ports
-        } else if model::is_eye_interface(&id) {
-            &mut eyes
-        } else {
+        if !model::is_dial_interface(&from_wide(&id)) {
             continue;
-        };
+        }
         // An arrival can be reported before usbser writes PortName; `watch` looks again 500 ms later.
         let Some(path) = port_name(set.0, &info) else {
             continue;
@@ -142,13 +135,13 @@ fn serial_ports() -> Result<(Vec<Port>, Vec<Port>), String> {
             } else {
                 (None, None)
             };
-        found.push(Port {
+        ports.push(Port {
             path,
             serial_number,
             session,
         });
     }
-    Ok((ports, eyes))
+    Ok(ports)
 }
 
 /// `Device Parameters\PortName`, as usbser wrote it: `COM3`.
@@ -295,8 +288,8 @@ fn watch() -> i32 {
             return model::EXIT_FAILED;
         }
     };
-    let (mut ports, mut eyes) = match serial_ports() {
-        Ok(found) => found,
+    let mut ports = match dial_ports() {
+        Ok(ports) => ports,
         Err(why) => {
             eprintln!("error: {why}");
             return model::EXIT_FAILED;
@@ -309,7 +302,6 @@ fn watch() -> i32 {
         let line = State {
             console: at_console(),
             ports: ports.clone(),
-            eyes: eyes.clone(),
         }
         .line();
         if printed.as_deref() != Some(line.as_str()) {
@@ -336,9 +328,9 @@ fn watch() -> i32 {
             again = None;
         }
         if changed || due || looked.elapsed() >= SAFETY_NET {
-            match serial_ports() {
+            match dial_ports() {
                 Ok(next) => {
-                    (ports, eyes) = next;
+                    ports = next;
                     looked = Instant::now();
                 }
                 Err(why) => {
@@ -404,8 +396,7 @@ fn refuse(code: u32) -> i32 {
 
 /// Raw, with DTR/RTS set together in this one call (model::DCB_RAW says why). Reads return as soon as any
 /// byte is there, or after 1 s with none, so the reader wakes once a second at most while the dial is quiet.
-/// The rate is `open`'s: the Eye's CH342 is a real UART and needs its 921600.
-fn configure(port: &ComPort, rate: Option<u32>) -> Result<(), String> {
+fn configure(port: &ComPort) -> Result<(), String> {
     let mut dcb: DCB = unsafe { std::mem::zeroed() };
     dcb.DCBlength = std::mem::size_of::<DCB>() as u32;
     if unsafe { GetCommState(port.0, &mut dcb) } == 0 {
@@ -414,8 +405,7 @@ fn configure(port: &ComPort, rate: Option<u32>) -> Result<(), String> {
             describe(unsafe { GetLastError() })
         ));
     }
-    // With no rate, the dial's: USB-Serial/JTAG ignores it; a driver that checks it gets a real one.
-    dcb.BaudRate = rate.unwrap_or(115_200);
+    dcb.BaudRate = 115_200; // USB-Serial/JTAG ignores it; a driver that checks it gets a real one
     dcb._bitfield = model::DCB_RAW;
     dcb.ByteSize = 8;
     dcb.Parity = NOPARITY;
@@ -558,12 +548,12 @@ fn pump_in(port: &ComPort, incoming: mpsc::Receiver<Vec<u8>>) {
     }
 }
 
-fn open(name: &str, rate: Option<u32>) -> i32 {
+fn open(name: &str) -> i32 {
     let port = match create(name) {
         Ok(port) => port,
         Err(code) => return refuse(code),
     };
-    if let Err(why) = configure(&port, rate) {
+    if let Err(why) = configure(&port) {
         eprintln!("error: {why}");
         return model::EXIT_CLOSED;
     }
@@ -594,7 +584,7 @@ fn reset(name: &str) -> i32 {
             };
         }
     };
-    if let Err(why) = configure(&port, None) {
+    if let Err(why) = configure(&port) {
         eprintln!("error: {why}");
         return model::EXIT_CLOSED;
     }
@@ -614,7 +604,7 @@ fn reset(name: &str) -> i32 {
 fn probe(name: &str) -> i32 {
     match create(name) {
         Ok(port) => {
-            if let Err(why) = configure(&port, None) {
+            if let Err(why) = configure(&port) {
                 eprintln!("error: {why}");
                 return model::EXIT_CLOSED;
             }

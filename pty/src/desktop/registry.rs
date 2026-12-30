@@ -12,8 +12,6 @@ use std::path::Path;
 
 use super::{DISPLAY_NAME, PUBLISHER};
 
-/// Kept: the links and every install's key carry these names, and a moved install's entry is its old one rewritten,
-/// never a second one beside it.
 pub const SCHEME: &str = "harness";
 pub const UNINSTALL_KEY: &str = r"Microsoft\Windows\CurrentVersion\Uninstall\Harness";
 
@@ -77,7 +75,7 @@ pub fn protocol_keys(scheme: &str, launcher: &Path) -> Vec<Key> {
 
 /// The Settings ▸ Apps entry for the install at [install], showing [icon].
 pub fn uninstall_keys(install: &Path, version: &str, icon: &Path) -> Vec<Key> {
-    let mut uninstall = quoted(&install.join(super::NAMES.launcher));
+    let mut uninstall = quoted(&install.join(super::LAUNCHER_EXE));
     uninstall.push(" --uninstall");
     let mut display_icon = icon.as_os_str().to_owned();
     display_icon.push(",0");
@@ -111,34 +109,31 @@ mod tests {
 
     #[test]
     fn the_harness_scheme_opens_the_launcher_with_the_link_as_one_argument() {
-        let launcher = PathBuf::from(format!("{PROFILE}/Programs/Tim/Tim.exe"));
+        let launcher = PathBuf::from(format!("{PROFILE}/Programs/Harness/Harness.exe"));
         let keys = protocol_keys(SCHEME, &launcher);
         assert_eq!(value(&keys, r"Classes\harness", "URL Protocol"), &text(""));
-        assert_eq!(value(&keys, r"Classes\harness", ""), &text("URL:Tim"));
+        assert_eq!(value(&keys, r"Classes\harness", ""), &text("URL:Harness"));
         assert_eq!(
             value(&keys, r"Classes\harness\shell\open\command", ""),
-            &text(format!("\"{PROFILE}/Programs/Tim/Tim.exe\" \"%1\""))
+            &text(format!("\"{PROFILE}/Programs/Harness/Harness.exe\" \"%1\""))
         );
     }
 
     #[test]
     fn the_uninstall_entry_has_every_value_settings_reads() {
-        let install = PathBuf::from(format!("{PROFILE}/Programs/Tim"));
-        let icon = install.join("Tim.ico");
+        let install = PathBuf::from(format!("{PROFILE}/Programs/Harness"));
+        let icon = install.join("Harness.ico");
         let keys = uninstall_keys(&install, "1.2.3", &icon);
         let at = |name| value(&keys, UNINSTALL_KEY, name);
-        // Settings ▸ Apps shows the app's name; the key keeps the name `Harness`, so a moved install's entry is the
-        // one it had, rewritten, and never a second one beside it.
-        assert_eq!(UNINSTALL_KEY, r"Microsoft\Windows\CurrentVersion\Uninstall\Harness");
-        assert_eq!(at("DisplayName"), &text("Tim"));
+        assert_eq!(at("DisplayName"), &text("Harness"));
         assert_eq!(at("DisplayVersion"), &text("1.2.3"));
         assert_eq!(at("Publisher"), &text("Autonomous"));
         assert_eq!(
             at("InstallLocation"),
-            &text(format!("{PROFILE}/Programs/Tim"))
+            &text(format!("{PROFILE}/Programs/Harness"))
         );
         assert_eq!(at("DisplayIcon"), &text(format!("{},0", icon.display())));
-        let launcher = install.join("Tim.exe");
+        let launcher = install.join("Harness.exe");
         assert_eq!(
             at("UninstallString"),
             &text(format!("\"{}\" --uninstall", launcher.display()))

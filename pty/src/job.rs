@@ -70,8 +70,7 @@ fn on_path(program: &str) -> Option<std::path::PathBuf> {
     if path.components().count() > 1 {
         return Some(path.to_path_buf());
     }
-    crate::local_path::path_entries(&std::env::var_os("PATH")?, cfg!(windows))
-        .into_iter()
+    std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|dir| dir.join(program))
         .find(|candidate| candidate.is_file())
 }

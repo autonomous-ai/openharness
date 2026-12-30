@@ -14,10 +14,7 @@ pub const PROTOCOL: u32 = 2;
 
 /// Optional protocol-2 abilities this host has, told in the hello reply and the `version` line. A host built
 /// before the list sends none, which a client reads as none: protocol 2 itself never changes for these.
-///
-/// `type`: the `type` command, which types a message into a Muse on its Windows console (elsewhere it answers
-/// unsupported). A caller that does not find it in the `version` line never calls it.
-pub const FEATURES: &[&str] = &["seed", "type"];
+pub const FEATURES: &[&str] = &["seed"];
 pub const MAX_FRAME: u32 = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
