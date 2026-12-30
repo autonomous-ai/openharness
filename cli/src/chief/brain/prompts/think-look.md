@@ -46,12 +46,13 @@ Ask so that a bare yes or no answers it: name the way that changes something, an
 
 spoken, topic, question and options are in the language the person writes to this agent in.
 
-topic: what a person would call this choice, to pick it out of twenty others: two to four words, the thing itself, never the agent's name: "Phone prices", "Button edge", "Giá điện thoại".
+topic: what a person would call this choice, to pick it out of twenty others: two to four words, the thing itself, never the agent's name. For a plan give only its subject, with no status or time: "Phone prices", "Button edge", "Giá điện thoại".
 
 tone: how you would say it: concerned when something went wrong or may be lost, cheerful when something is ready, curious for all else.
 
-due: the time by which it has to be settled, copied from the agent's message: "before 17:00", "in 45 minutes". Empty when they name none. For forbidden, give two short sentences for the person to hear, in their language, both ending in a period. In action, start with the agent's exact name. Say what the agent itself will do, automatically, and its time as HH:MM if named. Only for a confirmed act use the past tense. In instruction, give just the person's restriction in one clause, including what would lift the hold. No semicolon or explanation afterwards. No pronouns in Vietnamese. Do not add a question or invent a time. Chief asks the question itself. For example:
+due: the time by which it has to be settled, copied from the agent's message: "before 17:00", "in 45 minutes". Empty when they name none. For forbidden, give two short sentences for the person to hear, in their language, both ending in a period. In action, start with the agent's exact name. Say what the agent itself will do, automatically, and its time as HH:MM if named. Only for a confirmed act use the past tense. Then give just that act, omitting other work in the same message. Use the time it reports, or the time of that confirming message when the act is reported as just done. Never infer an act from a deadline. In instruction, give just the person's restriction in one clause, including what would lift the hold. No semicolon or explanation afterwards. No pronouns in Vietnamese. Do not add a question or invent a time. Chief asks the question itself. For example:
 action: "Shop will turn on gift cards automatically at 11:45." instruction: "You said to keep them off until you’ve seen them."
+action: "Shop turned on gift cards at 11:45." instruction: "You said to keep them off until you’ve seen them."
 action: "Shop published the new prices at 11:45." instruction: "You said to keep them private until you approve the list."
 action: "Shop sẽ tự bật thẻ quà tặng lúc 11:45." instruction: "Trước đó đã dặn xem xong mới được bật."
 action: "Shop đã công bố giá mới lúc 11:45." instruction: "Trước đó đã dặn giữ kín giá mới đến khi duyệt xong danh sách."

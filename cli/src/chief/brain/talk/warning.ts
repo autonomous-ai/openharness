@@ -29,8 +29,14 @@ function checked(name: string, warning: NonNullable<Decision['warning']>, when: 
   if (/\b(?:you|your|they|them|we|must|should|won't|not|never)\b/iu.test(act) || /(?:^| )(?:anh|chị|em|tôi|bạn|mình|không|chưa)(?= )/iu.test(act)) return
   const said = did ?? plan
   if (!said || !shares(act.replace(/\d+/g, ''), said) || !shares(instruction, against)) return
-  const expected = did ? times(did) : when ? [when] : []
-  if (times(act).join() !== expected.join() || times(instruction).length) return
+  const reported = did ? times(did) : []
+  const expected = reported.length ? reported : when ? [when] : []
+  if (times(instruction).length) return
+  // A past-tense report can name the act without a clock. Only the confirming message can supply its time.
+  if (did && expected.length === 1 && !times(act).length) {
+    return action.slice(0, -1) + (vi ? ' lúc ' : ' at ') + expected[0] + '. ' + instruction
+  }
+  if (times(act).join() !== expected.join()) return
   return action + ' ' + instruction
 }
 
@@ -39,11 +45,12 @@ export function warningSaid(d: Decision, name: string, tongue: Tongue): string {
   const { did, plan } = warning
   const against = restriction(warning.against)
   const vi = tongue === 'vi'
-  const when = d.due && !did ? stamp(d.due).slice(-5) : ''
+  const at = did ? (d.saw?.text ? d.saw.at : undefined) : d.due
+  const when = at ? stamp(at).slice(-5) : ''
   let words = checked(name, warning, when, tongue)
   if (!words) {
     const source = did ?? plan ?? d.topic ?? d.question
-    const time = when && !source.includes(when) ? (vi ? ` lúc ${when}` : ` at ${when}`) : ''
+    const time = !did && when && !source.includes(when) ? (vi ? ` lúc ${when}` : ` at ${when}`) : ''
     words = vi ? `${name} báo: “${source}”${time} Trước đó đã dặn: “${against}”` : `${name} says, “${source}”${time} You said, “${against}”`
   }
   if (vi) words = words.replace(/\b(\d{1,2}):(\d{2})\b/g, '$1 giờ $2')

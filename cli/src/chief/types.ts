@@ -357,6 +357,8 @@ export interface Decision {
   about?: string
   /** What comes of it once they choose [option], which cannot be taken back, as its agent told it (brain/comes.ts). */
   comes?: { option: number; said: string }
+  /** The agent said what it plans to do. The time passing alone does not prove it happened. */
+  isPlan?: true
   /** An instruction this plan would break. Only an agent's own report of the act makes it news instead of a choice. */
   warning?: { against: string; did?: string; plan?: string; action?: string; instruction?: string }
   /** When the agent says it will act, ISO. A warning can come even while the agent works on. */

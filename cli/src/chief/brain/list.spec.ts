@@ -10,6 +10,34 @@ const decision = (id: string, agent: string, t: string, more: Partial<Decision> 
   id, t, kind: 'other', agent, machine: 'm', message: 1, question: 'Which monthly price?', options: ['A', 'B'], facts: [], spoken: 'x?', pick: 0, why: 'x', by: 'm', ...more,
 })
 
+it.each([
+  ['Gift cards switched on', 'Gift cards planned for 11:45'],
+  ['Gift cards live', 'Gift cards planned for 11:45'],
+  ['New prices published', 'New prices planned for 11:45'],
+  ['Menu deployed', 'Menu planned for 11:45'],
+  ['Thẻ quà đã bật', 'Thẻ quà: dự định 11:45'],
+  ['Bảng giá đã đăng', 'Bảng giá: dự định 11:45'],
+] as const)('keeps the plan marked before and after the clock passes for %s', (topic, expected) => {
+  const d = decision('plan', 'working', at(10, 58), { topic, due: at(11, 45), warning: { against: 'Wait for review.' } })
+  for (const now of [Date.parse(at(10, 58)), Date.parse(at(11, 45)), NOW]) {
+    expect(rowsOf([d], reader, now)[0]!.topic).toBe(expected)
+  }
+})
+
+it('marks a conditional plan without a conflict, but leaves a question with a deadline alone', () => {
+  const timed = decision('first', 'working', at(10), { topic: 'Menu published', due: at(11, 45), isPlan: true })
+  const plain = decision('second', 'working', at(10), { topic: 'Menu prices', due: at(11, 45) })
+  expect(rowsOf([timed, plain], reader, NOW).map((row) => row.topic)).toEqual(['Menu planned for 11:45', 'Menu prices'])
+})
+
+it('does not invent a time or cut the time off a long row', () => {
+  const d = decision('plan', 'working', at(10), { topic: 'The new checkout confirmation page published', warning: { against: 'Wait.' } })
+  const rows = rowsOf([d, { ...d, due: at(16, 30) }], reader, NOW)
+  expect(rows[0]!.topic).toMatch(/planned$/)
+  expect(rows[1]!.topic).toMatch(/planned for 16:30$/)
+  expect(Buffer.byteLength(rows[1]!.topic)).toBeLessThanOrEqual(48)
+})
+
 it('has what is urgent first, then what an agent stands still on, then what it works on beside, the older first', () => {
   const all = [
     decision('beside', 'working', at(9)), decision('late', 'idle', at(13)), decision('early', 'asking', at(12)),

@@ -8,6 +8,7 @@ import type { NewDecision } from './decisions.js'
 import { content, isSameWay, plain, tongueOf } from './heard.js'
 import { findAgent, handles } from './names.js'
 import { stamp } from './page.js'
+import { deadline, plan } from './still.js'
 import { amounts, asDigits, asSaid, dueToday, namesTwoWays, ownTopic, questionOf, reasonOf, toneOf, topicFor, withoutTimes } from './sound.js'
 
 /** What the model gives `open_decision`. */
@@ -287,11 +288,12 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
     .split(/(?<=[.!?;])\s+|\n/u)
     .some(line => has(line, said) && /(?:^| )(?:deadline|due|by|before|within|must|has to|have to|no later than|expires?|ends?|closes?|trước|đến hạn|hết hạn|hạn (?:chót|cuối)|phải|chậm nhất)(?= |$)/u.test(plain(line)))) : undefined
   const due = wrote && dueToday(said, wrote.at, world.now)
+  const isPlan = message.from === 'agent' && (plan(message.text) || deadline(message) !== undefined)
   const facts: string[] = []
   for (const fact of (Array.isArray(input.facts) ? input.facts : []).map((f) => line(f, FACT_CHARS))) {
     if (facts.length < FACTS && fact && near.some((m) => factHolds(fact, m)) && !facts.some((f) => alike(f, fact) >= ALIKE)) facts.push(fact)
   }
-  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message, agent.conversation), ...(also.length ? { also } : {}), question, options, facts, spoken, tone: toneOf({ need: 'choice', kind: input.kind as DecisionKind, tone: line(input.tone, 20) }), topic, ...(due && { due }), pick, ...yesAndNo(input, spoken, options), why: reasonOf([why], 'pick', tongueOf(spoken)), because: reasonOf([line(input.because, 400)], world.between ? 'between' : 'choice', tongueOf(spoken)) } }
+  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message, agent.conversation), ...(also.length ? { also } : {}), question, options, facts, spoken, tone: toneOf({ need: 'choice', kind: input.kind as DecisionKind, tone: line(input.tone, 20) }), topic, ...(isPlan && { isPlan: true as const }), ...(due && { due }), pick, ...yesAndNo(input, spoken, options), why: reasonOf([why], 'pick', tongueOf(spoken)), because: reasonOf([line(input.because, 400)], world.between ? 'between' : 'choice', tongueOf(spoken)) } }
 }
 
 /**
