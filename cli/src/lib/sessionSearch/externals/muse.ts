@@ -10,9 +10,9 @@ import { externalReadFailed } from '../evidence.js'
  * opened a run in it; Muse's own reminder sessions sit beside the person's with the same folder and
  * never do. Times are `recorded_at`, in microseconds.
  *
- * Muse's hooks never fire and how it locks a session is not known, so only an argv that names the
- * session (`muse resume <id>`) says which process has it. A run of its own that has started and not
- * ended means a turn is running.
+ * Only an argv that names the session (`muse resume <id>`) says here which process has it. A run of
+ * its own that has started and not ended means a turn is running. (The devices read the records Muse
+ * keeps of its open sessions instead: cable/hosts/museOpen.ts.)
  */
 
 import { basename, dirname, join } from 'node:path'

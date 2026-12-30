@@ -46,7 +46,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       const { pro } = world, from = pro.talks[0]?.at ?? Date.now(), at = (ms?: number) => ms === undefined ? '' : `${((ms - from) / 1_000).toFixed(1)} s`
       console.log(`---- talks ${pro.talks.map((talk) => `${talk.by} at ${at(talk.at)}, ${talk.over ?? 'on'} ${at(talk.overAt)}`).join(' · ')}\nheard ${pro.heard.map((one) => `${at(one.began)} ${one.text}`).join(' | ')}\nrefused ${JSON.stringify(pro.refused)}\nrows ${pro.rows.map(({ topic }) => topic).join(', ')}`)
       console.log(`---- frames\n${pro.dial.messages.filter(({ t }) => /^(?:chief|voice)\./.test(String(t)) && t !== 'chief.list').slice(-24).map((m) => JSON.stringify(m).slice(0, 140)).join('\n')}`)
-      console.log(`---- what Chief did, and why\n${world.why()}`)
+      console.log(`---- what Chief did, and why\n${world.why(40)}`)
       console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /\[chief\]|chief: |chief · |\[inject\]|cable: (?:open|closed|dial )/.test(line)).slice(-50).join('\n')}`)
     }
     const mind = new StoryMind([PHONE, BUTTON, MAC].map(({ words, open }) => ({ when: words, open })), [{ when: /^yes/i, answer: decides }])
@@ -576,7 +576,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     const site = await it.agent('site')
     await it.plug()
     it.backend.speechStream = { wordMs: 20, finalMs: 700 }
-    mind.hears.unshift({ when: /orders/i, answer: ['Four came in this morning.'] })
+    mind.hears.unshift({ when: /orders/i, answer: (look) => [...(/^yes/i.test(said(look)) ? [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: 'Yes.' } }] : []), 'Four came in this morning.'] })
     const without: string[] = []
     for (const [at, after] of [0, 150, 300, 450, 600].entries()) {
       const lamp = matter(`Lamp ${at + 1}`, 'Hang it up today?')
@@ -790,7 +790,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       await it.plug()
       await it.goesOn(site, PHONE.words)
       await it.pro.light(1)
-      mind.hears.unshift({ when: /pictures/i, answer: ['Two of them are in.'] }, { when: /orders/i, answer: ['Four came in this morning.'] })
+      // Said one right behind the other they may be heard as one: both have their answer then.
+      mind.hears.unshift({ when: /pictures.*orders/i, answer: ['Two of them are in. Four came in this morning.'] }, { when: /pictures/i, answer: ['Two of them are in.'] }, { when: /orders/i, answer: ['Four came in this morning.'] })
       it.relay.mind = async (look) => {
         if (look.session === 'talk' && /orders/i.test(said(look))) await sleep(thinksMs)
         return mind.mind(look)

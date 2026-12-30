@@ -91,7 +91,7 @@ export interface Exchange {
   /** The talk ended here: nothing it asked is before them any more, on no computer. No exchange of its own; [table] is the
    *  decision it had asked last. */
   over?: true
-  /** And others spoke in it, beside this computer's Pro: that they did, and no word of theirs. */
+  /** Others spoke in this talk, beside this computer's Pro: that they did, and no word of theirs. */
   many?: true
   /** The line to them broke here: what stood before them is put once more before a bare yes is to it. */
   lost?: true
@@ -128,6 +128,8 @@ export interface Stands {
     /** The last of that agent's messages that had an answer, as it was asked: one that got another word since has gone on. */ answered?: number }
   /** It told what an agent asked, and that is before them: a yes is the answer to that agent, read back first (ownOffer.ts). */
   quote?: Quote
+  /** It asked for that word with the agent's name (byName.ts). */
+  byName?: 'yes' | 'no'
   /** It asked the decision's options back. */
   isBack?: boolean
   /** The same question a second time, as they had answered it in words that only the second reader knew (talk/standing.ts). */

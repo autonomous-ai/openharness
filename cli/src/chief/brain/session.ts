@@ -20,6 +20,7 @@ import { spawnTied } from '../../lib/tied.js'
 import { windowsProgram, type Program } from '../../lib/windows/program.js'
 import { KEY_HELPER_TTL_MS } from '../model.js'
 import type { Log, ModelAccess, Step, Trace } from '../types.js'
+import { PASS } from './door.js'
 import type { ToolAccess } from './tools.js'
 
 /** Think reads all that the agents write and keeps the notes, Talk speaks with the person, and Ideas thinks up what nobody asked for. */
@@ -32,7 +33,8 @@ export interface SessionOptions {
   system: string
   /** From `ToolServer.access(name)`: the only tools it has. */
   tools: ToolAccess
-  model: ModelAccess
+  /** [pass]: the key of its way there, where that is one of Chief's own (door.ts). */
+  model: ModelAccess & { pass?: string }
   /** Chief's own for this account; its files go in `claude/`. */
   folder: string
   log: Log
@@ -154,6 +156,7 @@ function environment({ model, tools, thinks = 0 }: SessionOptions, home: string)
     NO_PROXY: direct, no_proxy: direct,
     CLAUDE_CONFIG_DIR: home,
     ANTHROPIC_BASE_URL: model.baseUrl,
+    ...(model.pass && { ANTHROPIC_CUSTOM_HEADERS: `${PASS}: ${model.pass}` }),
     ANTHROPIC_MODEL: model.model,
     ANTHROPIC_DEFAULT_HAIKU_MODEL: model.model,
     ANTHROPIC_DEFAULT_SONNET_MODEL: model.model,

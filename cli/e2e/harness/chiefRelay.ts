@@ -229,7 +229,7 @@ export class ChiefRelay {
   private read(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, heard = /They said: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? '', token = this.reads!(heard)
     if (token === undefined) { res.writeHead(404).end('{}'); return }
-    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ logprobs: { content: [{ token, top_logprobs: [{ token, logprob: -0.02 }] }] } }] }))
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: token }, logprobs: { content: [{ token, logprob: -0.02, top_logprobs: [{ token, logprob: -0.02 }] }] } }] }))
   }
   private judge(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, heard = /Heard now: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? ''
@@ -275,7 +275,7 @@ export class ChiefRelay {
   private recall(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, laid = [...messages.at(-1)!.content.matchAll(/^([A-Z])\. (.*)$/gm)], likes = this.recalls!(laid.map(([, , option]) => option!))
     const top = laid.map(([, token, option]) => ({ token: token!, logprob: option === likes ? -0.05 : -3.5 })).sort((a, b) => b.logprob - a.logprob)
-    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ logprobs: { content: [{ ...top[0], top_logprobs: top }] } }] }))
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: top[0]!.token }, logprobs: { content: [{ ...top[0], top_logprobs: top }] } }] }))
   }
   /** One word of the model's, the first of [either] with the likelihood [is]. */
   private word(either: readonly [string, string], is: number | { status: number }, res: ServerResponse): void {

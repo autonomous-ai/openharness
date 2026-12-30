@@ -161,6 +161,24 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
     await rests()
   }, 300_000)
 
+  it('a word more is made out once their question has gone: the agent has the question once, and their next one goes as well', async () => {
+    failure()
+    const had = world.allGiven(docs).length
+    await picksUp(docs)
+    for (const [i, question] of ['How many boats came in this morning?', 'And how many went out again?'].entries()) {
+      world.backend.lastWord = i ? null : 'Would'
+      await pro.says(question)
+      await until('it to have that', () => world.allGiven(docs).slice(had).join(' ').includes(question) || null, 20_000, 10)
+      await sleep(4_000)
+      if (!i) expect(world.backend.lastWord, 'the word came').toBeNull()
+      await until('its microphone to be open', () => isOn(docs) || null, 30_000, 10)
+    }
+    const given = world.allGiven(docs).slice(had)
+    console.log(`it has: ${given.join(' | ')}`)
+    expect(given.filter((one) => one !== 'Would')).toEqual(['How many boats came in this morning?', 'And how many went out again?'])
+    await rests()
+  }, 180_000)
+
   it('a press on the tile of the open line sends what they have said at once, and that was it: its answer is green, and a press says it', async () => {
     failure()
     const had = world.allGiven(docs).length, n = pro.heard.length

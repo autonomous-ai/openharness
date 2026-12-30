@@ -61,7 +61,7 @@ import { AppFilter, type AppCounts } from './hosts/appFilter.js'
 import { agentPlace, agentPlaceName, appDisplayName } from './hosts/hostDetect.js'
 import { observedAgentId } from './hosts/observed.js'
 import type { HostEntry, HostRegistry } from './hosts/registry.js'
-import { OutsideHolds, type DeviceTell } from './outsideHolds.js'
+import { messageOf, OutsideHolds, type DeviceTell } from './outsideHolds.js'
 import type { ToastLine } from './toastLine.js'
 import { APP_LIMIT, AppRings, DialRing, appOf, pagesOf, type RingRank } from './hosts/select.js'
 import { FRONT_NONE } from './hosts/frontApp.js'
@@ -1657,7 +1657,7 @@ export class DaemonCableHost implements CableHost {
       // its source's to refuse, as with none held: Enter there would answer it, and it is never held.
       if (this.holds.has(agentId) && on.agent.state !== 'needs-you') return this.holds.hold(on, text, what, tell)
       const answered = this.wordsOut(on, what)
-      return on.source.send(on.agent, text, what)
+      return on.source.send(on.agent, text, what, ...messageOf(tell))
         .then((sent) => sent.ok ? sent : sent.busy ? this.holds.hold(on, text, what, tell)
           : { ok: false, machine: '', reason: sent.reason, message: sent.reason })
         .finally(answered)

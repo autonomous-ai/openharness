@@ -34,6 +34,8 @@ const say = async (text: string, loud = -20): Promise<string> => {
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   return devices.clips.slice(from).map((clip) => clip.text).join(' ')
 }
+/** With the agent's name, a moment after Chief's last word is out, as others are about (byName.ts). */
+const named = async (text: string): Promise<string> => { talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } }); return say(text) }
 const others = async (...all: string[]): Promise<void> => { odds = -5; for (const one of all) expect(await say(one, -21)).toBe(''); odds = 4 }
 const CHAT = ['they moved the desk over there', 'she is back on Thursday']
 const over = (ms = 0, how: 'silence' | 'end' = 'end'): void => { talk.line({ over: how }); clock += ms }
@@ -75,10 +77,8 @@ describe('what Listen reads after Chief sent a message', () => {
       const from = devices.clips.length
       talk.line({ touch: 'next', decision: one.id })
       await devices.until(() => devices.clips.length > from)
-      const yes = lang === 'vi' ? 'Có.' : 'Yes.'
-      await say(yes)
-      // Others were heard just now: it may be asked once whether that was theirs, and one more word is enough.
-      if (where !== 'alone' && devices.sends.length < count) await say(yes)
+      if (where === 'alone') await say(lang === 'vi' ? 'Có.' : 'Yes.')
+      else await named(lang === 'vi' ? 'Có, Docs.' : 'Yes, Docs.')
       expect(devices.sends).toHaveLength(count)
       const text = devices.sends[count - 1]!.text
       expect(text).toContain(one.spoken)
@@ -115,34 +115,34 @@ describe('an offer of Chief\'s with people about', () => {
   beforeEach(async () => { await people(); tap() })
 
   it.each([
-    ['en', 'that line under the picture is crooked', 'Straighten the line under the picture.', 'Yes.'],
-    ['vi', 'dòng chữ dưới hình bị lệch', 'Chỉnh lại dòng chữ dưới hình.', 'Ừ.'],
+    ['en', 'that line under the picture is crooked', 'Straighten the line under the picture.', 'Yes, Docs.'],
+    ['vi', 'dòng chữ dưới hình bị lệch', 'Chỉnh lại dòng chữ dưới hình.', 'Ừ, Docs.'],
   ])('goes with a yes that is said, once, and no sentence asks for a hand (%s)', async (_, words, order, yes) => {
     reply = `<offer to="Docs">${order}</offer>`
     const asked = await say(words)
     expect(asked).toMatch(/Docs.*\?$/)
     expect(sent()).toEqual([])
     reply = 'I see.'
-    const told = await say(yes)
+    const told = await named(yes)
     expect(sent()).toEqual([order])
     expect(`${asked} ${told}`).not.toMatch(/\btap|press|screen|chạm|màn hình/i)
-    await say(yes)
+    await named(yes)
     expect(sent()).toHaveLength(1)
   })
   it('what cannot be taken back is asked once more, and goes with the second yes', async () => {
     reply = '<offer to="Docs">Delete the old releases.</offer>'
     await say('nobody needs the old releases')
     reply = 'I see.'
-    expect(await say('Yes.')).toMatch(/\?$/)
+    expect(await named('Yes, Docs.')).toMatch(/\? To confirm, say “yes, Docs\.”$/)
     expect(sent()).toEqual([])
-    await say('Yes.')
+    await named('Yes, Docs.')
     expect(sent()).toHaveLength(1)
   })
   it('a loose "Shall I pass that on to Docs?" has their own words asked, and the yes sends those', async () => {
     reply = 'Shall I pass that on to Docs?'
     expect(await say('that line under the picture is crooked')).toBe('Should I tell Docs, ‘that line under the picture is crooked’?')
     reply = 'I see.'
-    await say('Yes.')
+    await named('Yes, Docs.')
     expect(sent()).toEqual([expect.stringMatching(/^that line under the picture is crooked/i)])
   })
   it('a no sends nothing, nor does a yes after it', async () => {

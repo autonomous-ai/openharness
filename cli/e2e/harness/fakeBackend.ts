@@ -167,6 +167,8 @@ export class FakeBackend {
    *  sound [wordMs] after it, sure once it was still for a third of a second, and all of them [finalMs] after the end. It hears
    *  `speech`, a part of it in each stretch where that has ` … ` between them. Null, a 404: the upload hears all of it. */
   speechStream: { wordMs: number; finalMs: number } | null = null
+  /** One word more than was made out until then, in the last text of the next recording with words in it. */
+  lastWord: string | null = null
   /** The words of somebody whose sound carries the number of each (harness/realPro.ts), from 1 on: a recording that has most of one hears it, whatever `speech` says. */
   readonly numbered: string[] = ['']
   /** How many of those were opened. */
@@ -869,7 +871,11 @@ export class FakeBackend {
       }
       const { type } = JSON.parse(String(raw)) as { type?: string }
       if (type === 'close') ws.close(1_000)
-      else if (type === 'finalize') later(finalMs, { type: 'done', text: said.map((_, stretch) => wordsOf(stretch)).filter(Boolean).join(' ').trim(), ms: at }, () => ws.close(1_000))
+      else if (type === 'finalize') {
+        let text = said.map((_, stretch) => wordsOf(stretch)).filter(Boolean).join(' ').trim()
+        if (text && this.lastWord) [text, this.lastWord] = [`${text} ${this.lastWord}`, null]
+        later(finalMs, { type: 'done', text, ms: at }, () => ws.close(1_000))
+      }
     })
   }
 

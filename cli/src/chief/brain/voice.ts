@@ -17,6 +17,8 @@ export interface Clip {
   isOver: boolean
   /** Its last piece is there. Until then the Pro waits for the rest of it, and takes no other. */
   isWhole: boolean
+  /** Its first sound is with the Pro: before that nobody heard any of it. */
+  hasSound?: true
   /** Resolves once it was heard to its end, or is over. */
   readonly ended: Promise<void>
 }
@@ -111,6 +113,7 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
       if ('speaks' in line) {
         const { voice, began } = line.speaks
         one.soundsSince = Date.now()
+        one.clip.hasSound = true
         return void trace({ id: one.clip.step, spent: [{ what: 'Its voice made', ms: voice }, { what: 'Sent to the Pro', ms: Math.max(0, began - voice) }] })
       }
       one.clip.isOver = true

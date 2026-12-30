@@ -1097,7 +1097,13 @@ export class ChiefPro {
    *  [tooMany]: the recording was rejected by the speech rate check, so Chief may ask again without seeing the words. */
   heard(text: string, ms?: number, known?: string, unsure: string[] = [], isLate = false, loud?: number, of: object | null = this.current, to?: string, tooMany = false): void {
     if (!tooMany && known !== undefined && isSame(text, known)) return
-    if (to !== undefined) return this.heardOn(to, text, of, { ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...loudness(loud) })
+    // The agent has what was told as it ended, and nothing takes that back: only what was made out behind it goes there too.
+    const isTail = to !== undefined && known !== undefined && !tooMany
+    if (isTail) {
+      text = behind(text, known)
+      if (!text) return
+    }
+    if (to !== undefined) return this.heardOn(to, text, of, isTail, { ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...loudness(loud) })
     // That nothing was made out in the talk before says nothing to this one: it had brought what waits over their first words.
     if (!text && this.isPast(of)) {
       if (!this.talk!.hasRecorded) this.speaks(false)
@@ -1138,8 +1144,9 @@ export class ChiefPro {
     if ((!text && !tooMany) || !told || this.desk.outSince !== undefined) this.end()
   }
 
-  /** What they said on the line of [to], in the talk [of]: it goes there whatever they are on by now, and changes nothing of that. */
-  private heardOn(to: string, text: string, of: object | null, how: { ms?: number; unsure?: string[]; loud?: number }): void {
+  /** What they said on the line of [to], in the talk [of]: it goes there whatever they are on by now, and changes nothing of that. [isTail]: words behind those that it
+   *  has of the same recording. */
+  private heardOn(to: string, text: string, of: object | null, isTail: boolean, how: { ms?: number; unsure?: string[]; loud?: number }): void {
     const { asked, talk } = this, isOn = talk !== undefined && talk === of
     if (text) {
       const id = asked && isSame(text, asked.text) ? asked.id : randomUUID()
@@ -1147,8 +1154,9 @@ export class ChiefPro {
       this.speaking = false
       this.desk.tell({ heard: { id, text, ...how, to } })
       if (isOn) {
+        // The Pro counts one end for each recording, and this one has its own: a second would be taken for that of the next.
+        if (!isTail) talk.owed.push({ id, saidAt: this.saidAt, loud: this.saidLoud })
         talk.turns++
-        talk.owed.push({ id, saidAt: this.saidAt, loud: this.saidLoud })
       }
     } else if (isOn) {
       talk.owed.push({ renews: false })
@@ -1614,6 +1622,13 @@ const isMiddle = ({ chance }: ChiefRead): boolean => chance === undefined || cha
 function isSame(a: string, b: string): boolean {
   const plain = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()
   return plain(a) === plain(b)
+}
+
+/** The words of [text] behind [known], '' where it does not begin with those. */
+function behind(text: string, known: string): string {
+  const words = text.trim().split(/\s+/)
+  for (let n = 1; n < words.length; n++) if (isSame(words.slice(0, n).join(' '), known)) return words.slice(n).join(' ')
+  return ''
 }
 
 /** `u32 id, u32 offset, u32 total`, 0 while that is not known, then the sound from [offset]. */

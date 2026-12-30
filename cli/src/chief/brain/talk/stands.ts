@@ -152,7 +152,7 @@ export function openStandsOn(talk: Talking): StandsOn {
     heed(exchange)
     if (!heardBySession) talk.unheard.push(exchange)
     try {
-      talk.lastAt = talk.book.write('talk', { ...exchange, heard: redact(exchange.heard), said: redact(exchange.said) }, talk.lastAt).w
+      talk.lastAt = talk.book.write('talk', { ...exchange, heard: redact(exchange.heard), said: redact(exchange.said), ...talk.withOthers() }, talk.lastAt).w
     } catch (error) { talk.log(`talk: an exchange was not kept: ${errorKind(error)}`) }
   }
 

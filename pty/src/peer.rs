@@ -130,6 +130,8 @@ pub fn filetime_now() -> u64 {
 
 #[cfg(windows)]
 pub use windows::ask;
+#[cfg(windows)]
+pub(crate) use windows::{file_name as image_name, same_sid, user_of};
 
 #[cfg(windows)]
 mod windows {
@@ -235,7 +237,7 @@ mod windows {
         })
     }
 
-    fn file_name(process: HANDLE) -> String {
+    pub(crate) fn file_name(process: HANDLE) -> String {
         let mut path = vec![0u16; 1024];
         let mut size = path.len() as u32;
         let ok = unsafe {
@@ -250,7 +252,7 @@ mod windows {
 
     /// The `TOKEN_USER` of [process]'s token, in `u64` words as bytes; `None` when Windows will not
     /// give it, as for another account's process.
-    fn user_of(process: HANDLE) -> Option<Vec<u8>> {
+    pub(crate) fn user_of(process: HANDLE) -> Option<Vec<u8>> {
         let mut token: HANDLE = std::ptr::null_mut();
         if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
             return None;
@@ -296,7 +298,7 @@ mod windows {
         unsafe { std::slice::from_raw_parts(sid, 8 + count * 4) }.to_vec()
     }
 
-    fn same_sid(a: &[u8], b: &[u8]) -> bool {
+    pub(crate) fn same_sid(a: &[u8], b: &[u8]) -> bool {
         let (mut a, mut b) = (aligned(a), aligned(b));
         unsafe { EqualSid(a.as_mut_ptr().cast(), b.as_mut_ptr().cast()) != 0 }
     }

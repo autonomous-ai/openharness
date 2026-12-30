@@ -416,8 +416,8 @@ describe('a Pro that greets a Harness that has just started', () => {
 
 describe('what Chief shows', () => {
   it.each([
-    ['end', 'Refund 340 to Mary', 'Private · Tap to see'],
-    ['timeout', 'Refund 340 to Mary', 'Private · Tap to see'],
+    ['end', 'Refund 340 to Mary', 'Private'],
+    ['timeout', 'Refund 340 to Mary', 'Private'],
     ['end', 'Mary · Went against instructions at 11:45', 'Private · Went against instructions at 11:45'],
     ['timeout', 'Hà · Đã làm trái lời dặn, 11:45', 'Riêng tư · Đã làm trái lời dặn, 11:45'],
   ])('a covered topic opens only here and is covered again at %s (%s)', async (how, subject, cover) => {
@@ -727,6 +727,27 @@ describe('a line with an agent', () => {
     pro.pro.begun('site')
     pro.pro.heard('Make it blue.', 900, known, [], false, undefined, talk, 'site')
     expect(heardOf(lines)).toEqual([{ id: perhapsOf(lines)[0]!.id, text: 'Make it blue.', ms: 0, to: 'site' }])
+  })
+  // Its agent has the first of them by then: told whole again, it was given the same words twice within a second (2026-12-31, beside a lamp that talks).
+  it.each([
+    ['a word made out behind them is told alone', 'Make it blue. Would', ['Make it blue.', 'Would']],
+    ['the same words read otherwise are not told again', 'Take it blue.', ['Make it blue.']],
+    ['nor are they where less was made out in the end', 'Make it', ['Make it blue.']],
+  ])('what was told as it ended is there: %s', async (_, text, told) => {
+    const { desk, lines, pro } = opened()
+    await stops(pro, 'Make it blue.')
+    const talk = pro.pro.current
+    pro.pro.recorded(true)
+    const known = pro.pro.ended()
+    pro.pro.begun('site')
+    pro.pro.heard(text, 900, known, [], false, undefined, talk, 'site')
+    expect(heardOf(lines).map((one) => one.text)).toEqual(told)
+    expect(new Set(heardOf(lines).map(({ id }) => id)).size).toBe(told.length)
+    // The Pro counts one end for each recording: whose the word behind them was is none more.
+    pro.frames.length = 0
+    for (const [i, { id }] of heardOf(lines).entries()) desk.end(i === 0 || undefined, id)
+    await settled()
+    expect(pro.sentOf('chief.end')).toEqual([{ t: 'chief.end', to: 'site', renews: true }])
   })
   it('a recording that begins by itself is no touch of theirs, nor are the room\'s words in it: their own are', async () => {
     const { deps, desk, lines, pro, says } = opened()

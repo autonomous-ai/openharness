@@ -534,7 +534,7 @@ describe('of many the first three, each as they want it', () => {
   })
   it('"Enough for now." in the middle ends it, and that is not said', async () => {
     await begun()
-    expect(await say('Enough for now.')).toBe('Seven more are waiting.')
+    expect(await say('Enough for now.')).toBe("Nothing sent. Site's question is still open. Six more are waiting.")
     talk.line({ over: 'end' })
     await pass(61 * 60_000)
     for (const { text } of devices.clips) expect(text).not.toMatch(/That covers those/)

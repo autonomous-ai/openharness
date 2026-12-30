@@ -475,6 +475,13 @@ export function leftSaid(n: number, isIt: boolean, tongue: Tongue): string {
   if (n === 1 && isIt) return tongue === 'vi' ? 'Việc đó vẫn để ngỏ nhé.' : "I'll keep that one open."
   return tongue === 'vi' ? `Còn ${countSaid(n, 'vi')} việc đang chờ.` : `${upper(countSaid(n, 'en'))} more ${n === 1 ? 'is' : 'are'} waiting.`
 }
+/** They stop at the question of [who]: whose it is, as it may have been meant for another agent, and how many [others] wait. [hasSent]: something of
+ *  theirs went a moment ago, so only what is open is said. */
+export function stillOpenSaid(who: readonly string[], others: number, hasSent: boolean, tongue: Tongue): string {
+  const vi = tongue === 'vi', names = list(who, vi ? 'và' : 'and')
+  return [hasSent ? '' : vi ? 'Chưa gửi gì.' : 'Nothing sent.', vi ? `${names} vẫn chờ câu trả lời.` : `${names}${/s$/iu.test(names) ? "'" : "'s"} question is still open.`,
+    others ? (vi ? `Còn ${countSaid(others, 'vi')} việc khác đang chờ.` : leftSaid(others, false, tongue)) : ''].filter(Boolean).join(' ')
+}
 
 /** "Ask you about the other seventeen tomorrow at 9?": said back before many are put off at once. It is the asking that is put
  *  off, and these sentences say so: "the beta launch on Friday at 9" sounded as if the launch were set. */
