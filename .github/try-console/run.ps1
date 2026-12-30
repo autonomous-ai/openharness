@@ -168,4 +168,6 @@ if ($j) { Get-Content -LiteralPath $j.FullName -Encoding UTF8 | ForEach-Object {
 foreach ($v in 'plain', 'outer') { $d = Join-Path $t "c d\$v"; Say "node hook ($v quotes): files"; Get-ChildItem -LiteralPath $d -ErrorAction SilentlyContinue | ForEach-Object { "file $($_.Name)"; Get-Content -LiteralPath $_.FullName -Raw } }
 Copy-Item -LiteralPath $wlog, (Join-Path $t 'hooks.log') -Destination $out -ErrorAction SilentlyContinue
 & taskkill /PID $script:cmdPid /T /F 2>&1 | Out-Null
+Start-Sleep 2
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$here\perm.ps1"
 Say 'end'
