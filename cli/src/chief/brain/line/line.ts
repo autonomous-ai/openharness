@@ -98,7 +98,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   /** A Pro that knows no lines: that agent answered a note, and what they say next goes to it. */
   let noted: string | undefined
   let hold: (() => void) | undefined
-  const iso = (at: number): string => new Date(at).toISOString(), nameOf = (id: string): string => handles(reader.agents()).get(id) ?? 'an agent that is gone'
+  const iso = (at: number): string => new Date(at).toISOString(), nameOf = (id: string): string => handles(reader.agents()).get(id) ?? 'an agent outside Harness'
   const tongueWith = (to: string): Tongue => spoken.get(to) ?? tongue()
 
   const read = (): void => {
@@ -192,13 +192,16 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     if (screen === 'live' && !isTalking() && (on ? on.to === to : isLately) && !await say(to, text, { upTo: item.at }) && on?.to === to) next = item
     look()
   }
+  /** Those that run in another app, as the reader knows none of them, and have said so: their words arrive, and what they answer is never read here. */
+  const outside = new Set<string>()
   /** Where it stands, in a sentence: they pressed and said nothing, or it had nothing new. */
   const stands = async (to: string, mine: number): Promise<void> => {
     const agent = reader.agent(to), its = tongueWith(to), last = news.last(to) ?? (await reader.read(to, { limit: 1, by: 'agent' })).at(-1)
     // Of one at work only what it has said of this very turn: what it was done with before is no "still at it".
     const isOld = agent?.state === 'working' && last !== undefined && last.n < Math.max(agent.person, agent.answered)
     const item = news.of(to) ?? (last && !isOld ? { agent: to, at: last.at, text: last.text, n: last.n, of: 'message' as const } : undefined)
-    const text = !agent || agent.state === 'stopped' || agent.state === 'gone' ? OWN.resting[its]
+    if (!agent) outside.add(to)
+    const text = !agent ? OWN.outside[its] : agent.state === 'stopped' || agent.state === 'gone' ? OWN.resting[its]
       : agent.state === 'asking' ? screenSaid(agent, its) || OWN.permission[its] : [agent.state === 'working' ? OWN.working[its] : '', item ? await version(to, item) : ''].filter(Boolean).join(' ') || OWN.nothing[its]
     if (on?.press === mine) await say(to, text, item && { upTo: item.at })
   }
@@ -275,6 +278,10 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       look()
       // It has spoken by now: that was the answer to what they said, and the microphone is open behind it.
       if ((spokeAt.get(to) ?? 0) > before) return
+      if (!reader.agent(to) && !outside.has(to) && (!on || on.to === to)) {
+        outside.add(to)
+        if (await say(to, OWN.outside[tongueWith(to)], { answers: id })) return
+      }
       await devices.end(true, id)
       // Or it could not yet, as they were still being answered.
       const more = next
