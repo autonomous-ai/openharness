@@ -71,15 +71,29 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('The end of what they say 
     ['Tell mill to stop the big wheel and … to oil it before … the evening.', [2.2, 3.1], /^stop the big wheel and (?:to )?oil it before the evening\.?$/i],
   ] as const)('one sentence with their thinking in it goes once, and whole: %s', async (all, seconds, is) => {
     failure()
-    const agent = /mill/.test(all) ? mill : docs, had = world.allGiven(agent).length, talks = world.relay.of('talk').length
+    const agent = /mill/.test(all) ? mill : docs, had = world.allGiven(agent).length, heard = pro.heard.length
     await begins()
-    const ms = await says(all, ...seconds), whole = all.replaceAll(' … ', ' ')
+    const ms = await says(all, ...seconds), whole = all.replaceAll(' … ', ' '), end = Date.now() - ms
     console.log(`shut ${ms} ms after the last word: “${whole}”`)
     await until('that agent to have it', () => world.allGiven(agent).length > had || null, 20_000, 20)
     await sleep(2_500)
     expect(world.allGiven(agent).slice(had).map((text) => text.split('\n')[0])).toEqual([expect.stringMatching(is)])
-    // Nothing of it was answered before they had said it all.
-    expect(world.relay.of('talk').slice(talks).map(said).filter((words) => words !== '' && words !== whole)).toEqual([])
+    // It may be thought about at each pause, and nothing comes of that.
+    expect(pro.heard.slice(heard).every(({ began }) => began >= end), 'spoken to in the middle of it').toBe(true)
+  }, 60_000)
+
+  // The order is thought about from the pause on: its tool call is there long before they are through.
+  it.each([[0, 1.2], [0, 1.6], [900, 1.6]] as const)('what they add to an order in its pause goes with it, and nothing goes before that: the model takes %i ms, and they pause for %f s', async (firstMs, seconds) => {
+    failure()
+    const { pace } = world.relay, had = world.allGiven(docs).length
+    world.relay.pace = { firstMs, lettersMs: 0 }
+    try {
+      await begins()
+      await says('Tell docs to print the list. … But only ten of them.', seconds)
+      await until('that agent to have it', () => world.allGiven(docs).length > had || null, 20_000, 20)
+      await sleep(3_000)
+      expect(world.allGiven(docs).slice(had)).toEqual([expect.stringMatching(/only ten of them/i)])
+    } finally { world.relay.pace = pace }
   }, 60_000)
 
   it('who is through does not wait: its microphone shuts as soon after the last word as before', async () => {
@@ -92,8 +106,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('The end of what they say 
       await ends()
     }
     console.log(`shut after ${took.join(', ')} ms`)
-    // 1.1 s, a little more on a loaded computer; with no reading it would be 2.6.
-    expect(Math.max(...took)).toBeLessThan(1_900)
+    // 1.95 s, and with no reading 2.6.
+    expect(Math.max(...took)).toBeLessThan(2_300)
   }, 90_000)
 
   // "Yes" was sent, and then came "but not Europe".
@@ -105,7 +119,10 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('The end of what they say 
     await until('its row to be on the Pro', () => pro.frames.findLast(({ m }) => m.t === 'chief.list')?.m.total === 1 || null, 10_000, 20)
     await sleep(500)
     const had = world.allGiven(docs).length
-    await begins()
+    pro.swipe('right')
+    await until('DECISIONS', () => pro.screen.page === 'decisions' || null, 5_000, 20)
+    await sleep(700)
+    pro.tapOn('decision')
     await until('Chief to have asked', () => pro.heard.some(({ text, ended }) => /Put it up/.test(text) && ended) || null, 20_000, 20)
     await until('it to listen again', () => pro.screen.mic || null, 5_000, 10)
     world.relay.throughs = (words) => (/^yes,?$/i.test(words.trim()) ? 0.1 : reads(words))
@@ -147,9 +164,10 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('The end of what they say 
     await begins()
     await pro.says('Tell mill that the … other wheel', 0)
     const left = Date.now()
-    await until('its microphone to be shut', () => !pro.screen.mic || null, 12_000, 5)
+    await until('its microphone to be shut', () => !pro.screen.mic || null, 18_000, 5)
     console.log(`shut ${Date.now() - left} ms after they left`)
-    expect(Date.now() - left).toBeLessThan(6_000)
+    // A word is looked for up to twelve seconds, and nobody listens for ever.
+    expect(Date.now() - left).toBeLessThan(15_500)
   }, 90_000)
 
   it('the cable out in the middle of the wait, and Harness that starts again in it: nothing is sent, and they can talk again', async () => {

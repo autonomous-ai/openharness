@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { StoryMind } from './harness/chiefMind.js'
+import { said, StoryMind } from './harness/chiefMind.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 import { RealPro, type Clip } from './harness/realPro.js'
@@ -66,7 +66,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Like a phone call', () =>
   beforeAll(async () => {
     ticks = spawn(process.execPath, ['-e', TICKS, GAPS], { stdio: 'ignore' })
     world = await ChiefWorld.start()
-    const story = new StoryMind([], [{ when: /./, answer: ['Nobody has said yet.'] }])
+    const story = new StoryMind([], [{ when: /./, answer: (look) => [/[ăâđêôơưáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ]/i.test(said(look)) ? 'Chưa ai nói gì cả.' : 'Nobody has said yet.'] }])
     world.relay.mind = story.mind
     pro = await RealPro.open(world)
     harbor = await world.agent('harbor')
@@ -81,7 +81,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Like a phone call', () =>
     await until('its first words to be over', () => (pro.heard.length > 0 && pro.screen.light !== 'speaks') || null, 40_000, 20)
     // As measured on the real ones, 30 December 2026: a last word is made out after 0.3 s, one word of the model's takes 0.35 s, its answer 1.6 s to the first word, a voice 0.35 s.
     world.backend.speechStream = { wordMs: 150, finalMs: 300 }
-    world.relay.throughs = (said) => (/[.?!]$/.test(said.trim()) ? 0.97 : 0.03)
+    world.relay.throughs = (words) => (/[.?!]$/.test(words.trim()) ? 0.97 : 0.03)
     world.relay.throughMs = 350
     world.relay.whom = (heard) => (isTheirs(heard) ? 0.97 : 0.02)
     world.relay.whomMs = 350
