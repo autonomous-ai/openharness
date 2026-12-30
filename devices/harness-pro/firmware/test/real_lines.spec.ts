@@ -208,6 +208,18 @@ flow('a microphone that they forgot shuts a minute after their last word, and wh
   await takes(world, 'a2', heard(world)[0]!.id)
 }, { isLoud: true })
 
+for (const isPressed of [false, true]) flow(`they dictate, are silent for 25 s, and then colleagues talk beside the open microphone for three minutes: ${isPressed ? 'a press sends all of it' : 'with no press only what they dictated goes'}`, async (world) => {
+  await live(world)
+  await picksUp(world, 'a2')
+  const texts: string[] = [], speak = async (count: number, pause: number): Promise<void> => { const { ms, text } = world.speak(count); texts.push(text); await world.run(ms + pause) }
+  await speak(8, 25_000)
+  world.level = 900
+  for (let i = 0; i < 13; i++) await speak(5, 12_000)
+  if (isPressed) press(world, 'a2'); else await until(world, THINKS, 66_000, 'they have gone')
+  await has(world, 1, 9_000)
+  same('what goes', went(world), [['a2', isPressed ? texts.join(' ') : texts[0]]])
+})
+
 for (const isLoud of [false, true]) flow(`one that nobody ever spoke into shuts too${isLoud ? ', in a loud office' : ''}, and nothing goes`, async (world) => {
   await live(world)
   await picksUp(world, 'a2')

@@ -565,6 +565,57 @@ describe('a line with an agent', () => {
     expect(await forgets(listened(''))).toBe(0)
   })
 
+  describe('of one that shut by itself goes what stands before the first twenty seconds without a word: after that it may be the room', () => {
+    /** What was made out by the second, as the recognizer tells it, and what goes of it. [by]: what ended it, a tap or time. */
+    const goes = (by: 'tap' | 'time' | undefined, soundMs: number, ...told: Array<[second: number, text: string]>): string | undefined => {
+      const { pro } = lineOf()
+      pro.control('talk', { to: 'site' })
+      pro.pro.begun('site')
+      pro.talks = 'chief'
+      for (const [second, text] of told) {
+        pro.words = { text, behindMs: 0, listenedMs: second * 1_000, isFinal: true, unsure: [] }
+        pro.pro.listened()
+      }
+      if (by) pro.control('last', { by })
+      return pro.pro.upTo(soundMs)
+    }
+    const ROOM: Array<[number, string]> = [[3, 'make it blue'], [4, 'Make it blue. And wide.'], [20, 'Make it blue. And wide.'], [29, 'Make it blue. And wide. did you'], [30, 'Make it blue. And wide. Did you see the game?'], [200, 'Make it blue. And wide. Did you see the game? No.']]
+
+    it.each<[string, string | undefined, Parameters<typeof goes>]>([
+      ['a minute after the last word', 'Make it blue. And wide.', ['time', 262_000, ...ROOM]],
+      ['as long as a recording may be', 'Make it blue. And wide.', [undefined, 600_000, ...ROOM]],
+      ['where nobody spoke at first', '', ['time', 262_000, [31, 'did you'], [32, 'Did you see the game?']]],
+      ['with no such time in it: all', undefined, ['time', 262_000, [3, 'make it blue'], [21, 'Make it blue. And wide.'], [40, 'Make it blue. And wide. And tall.']]],
+      ['and ten minutes of it: all', undefined, [undefined, 600_000, [3, 'make it blue'], [21, 'Make it blue. And wide.']]],
+      ['but by their own press all goes, whatever is in it', undefined, ['tap', 262_000, ...ROOM]],
+      ['and by a press on another tile', undefined, [undefined, 262_000, ...ROOM]],
+    ])('%s', (_when, text, how) => { expect(goes(...how)).toBe(text) })
+
+    it('and the next recording begins with nothing of the last', () => {
+      const { pro } = lineOf(), told = (second: number, text: string): void => { pro.words = { text, behindMs: 0, listenedMs: second * 1_000, isFinal: true, unsure: [] }; pro.pro.listened() }
+      pro.talks = 'chief'
+      for (const text of ['Make it blue.', 'And wide.']) {
+        pro.control('talk', { to: 'site' })
+        pro.pro.begun('site')
+        told(3, text)
+        told(40, `${text} Did you see the game?`)
+        pro.control('last', { by: 'time' })
+        expect(pro.pro.upTo(101_000)).toBe(text)
+      }
+      pro.control('talk', { to: 'site' })
+      pro.pro.begun('site')
+      told(3, 'Good.')
+      expect(pro.pro.upTo(64_000)).toBeUndefined()
+      // On the light nothing is cut: what is said there is judged.
+      pro.control('talk')
+      pro.pro.begun()
+      told(3, 'Yes.')
+      told(40, 'Yes. Did you see the game?')
+      pro.control('last', { by: 'time' })
+      expect(pro.pro.upTo(101_000)).toBeUndefined()
+    })
+  })
+
   it('two presses with nothing said between them are over at once, and nobody is told that they said nothing', async () => {
     const { lines, pro } = lineOf()
     pro.control('talk', { to: 'site' })

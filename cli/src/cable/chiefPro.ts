@@ -49,6 +49,10 @@ const PAUSE_MS = 450
 const WORDLESS_MS = 900
 /** A microphone that they opened on LIVE and forgot, with no word in it. */
 const FORGOT_MS = 60_000
+/** So long without a word on LIVE, and what comes after that may be the room's. */
+const GAP_MS = 20_000
+/** The Pro ends a recording by itself at ten minutes, less what its cable lost, and says no word of why. */
+const CAP_MS = 599_000
 /** A green tile thinks so long at most, and is at rest again. */
 const NEWS_MS = 10_000
 /** On LIVE they lead: Chief begins nothing at a Pro that shows it and was touched, or spoken to, so lately. */
@@ -447,6 +451,11 @@ export class ChiefPro {
   /** The agent on whose line the recording under way is, though that may be over by now. None: it is to Chief. */
   private saidTo: string | undefined
   private forgotten: NodeJS.Timeout | undefined
+  /** What is made out of it so far, and what that was before the first GAP_MS without a word in it. */
+  private soFar = ''
+  private untilGap: string | undefined
+  /** The Pro shut it by itself. */
+  private isByItself = false
   /** So many letters of the recording under way the Pro was told were made out. */
   private madeOut = 0
   /** How far the recognizer had listened as the last new word of it came, and that none came for a second after that was told. */
@@ -671,6 +680,10 @@ export class ChiefPro {
     if (!this.talk || this.talk.to !== to) this.touched({ t: 'chief.control', op: 'talk', ...(to !== undefined && { to }) })
     this.goes('they', to).hasRecorded = true
     this.saidTo = to
+    this.soFar = ''
+    this.untilGap = undefined
+    this.isByItself = false
+    this.wordAtMs = 0
     clearTimeout(this.forgotten)
     if (to !== undefined) this.forgotten = setTimeout(() => this.forgets(), FORGOT_MS).unref()
     this.paused = undefined
@@ -699,6 +712,12 @@ export class ChiefPro {
     if (this.clip?.waits) this.clip.go()
   }
 
+  /** Of a microphone on LIVE that shut by itself, for that they forgot it: what they said before the first long time without a word. What comes after may be the
+   *  room's, and nobody has said that it is theirs. Undefined: all of it goes. [soundMs]: how long it is. */
+  upTo(soundMs: number): string | undefined {
+    return this.saidTo !== undefined && (this.isByItself || soundMs >= CAP_MS) ? this.untilGap : undefined
+  }
+
   /** What it recorded was taken back, or lost. */
   dropped(): void {
     this.paused = undefined
@@ -717,6 +736,7 @@ export class ChiefPro {
     // Letters, as not every script has words apart; a mark or a capital that comes later is no more of them.
     const letters = words.text.replace(/[^\p{L}\p{N}]+/gu, '').length
     if (letters > this.madeOut) {
+      if (words.listenedMs - this.wordAtMs >= GAP_MS) this.untilGap ??= this.soFar
       this.madeOut = letters
       this.wordAtMs = words.listenedMs
       this.isWordless = false
@@ -731,6 +751,7 @@ export class ChiefPro {
       void this.port.send({ t: 'chief.heard', over: true })
       this.guess(words)
     }
+    this.soFar = words.text
     // The pause itself has none: the last word is before it. Without one that the Pro heard there may be a word on its way, and none
     // is sure: "yes" may go on "but not Europe".
     const isAllThere = this.paused !== undefined && words.behindMs <= PAUSE_MS + performance.now() - this.paused
@@ -931,6 +952,7 @@ export class ChiefPro {
         return
       case 'last':
         this.isShut = true
+        this.isByItself = by !== 'tap'
         // They want it to stop, and hear at most what answers them.
         if (by === 'tap') this.desk.tell({ touch: 'shut' })
         return

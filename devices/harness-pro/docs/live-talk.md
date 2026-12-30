@@ -19,7 +19,8 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 - A press on the tile that speaks: it stops, and the microphone is open.
 - Two presses with nothing said between them: nothing goes to anybody, and nobody says a word.
 - A stroke up throws away what they are saying. A swipe to another screen shuts the microphone; what they had said goes.
-- A microphone they forgot shuts by itself a minute after the last word, and what they had said goes.
+- A microphone they forgot shuts by itself a minute after the last word, and what they had said goes: all that stands before the first 20 seconds without a word, as what comes
+  after may be the room's. By their own press all of it goes, whatever they thought about in between.
 - They are with an agent for a minute after their last word to it, on LIVE, while they press no other tile. Later, or from any other, its answer is green.
 - Whom the words are for is the tile they pressed, always. No name in them changes it, and no model decides it.
 - Chief begins nothing while they are on LIVE and touched it or spoke in the last ten minutes. What waits stays on DECISIONS.
