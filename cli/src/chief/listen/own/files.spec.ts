@@ -567,43 +567,79 @@ describe.each([['heard of', {}], ['looked at by its size', BY_SIZE]])('a file th
 const canShut = process.platform !== 'win32' && process.getuid?.() !== 0
 
 describe.skipIf(!canShut).each([['heard of', {}], ['looked at by its size', BY_SIZE]])('a file that is %s and cannot be opened', (_, how) => {
-  it.each(['untold', 'work', 'rest'] as const)('is tried once a look, a write and an ask, and told whole when it can be, its agent %s', async (stands) => {
+  const isUnlooked = (stands: string): boolean => stands === 'rest' && 'isDeaf' in how
+  let one: Asked
+  /** Followed, then shut, with a line more in it. */
+  const shut = async (stands: 'untold' | 'work' | 'rest'): Promise<void> => {
     files = open(how)
-    const other = join(folder, 'other'), one: Asked = { calls: [], longest: 0, tries: 0 }
     writeFileSync(path, line('one'))
-    writeFileSync(other, '')
     await follow()
-    await files.follow({ key: 'b', engine: 'claude', path: other })
     files.standsAt(KEY, stands)
-    let marks = 0
-    /** Long enough for some more tries: lines of another file come and are told. */
-    const isTriedStill = async (count: number): Promise<void> => {
-      await until(() => expect(one.tries).toBe(count))
-      for (const end = marks + 6; marks < end;) {
-        appendFileSync(other, line(`mark ${++marks}`))
-        await until(() => expect(words().at(-1)).toBe(`mark ${marks}`))
-      }
-      expect(one.tries).toBe(count)
-    }
-    const isUnlooked = stands === 'rest' && 'isDeaf' in how
-    asked.set(path, one)
+    asked.set(path, one = { calls: [], longest: 0, tries: 0 })
     chmodSync(path, 0o200)
     appendFileSync(path, line('two'))
-    if (isUnlooked) look()
-    await until(() => expect(one.tries).toBeGreaterThan(0))
-    // Heard of, it is tried by the follower; the look finds it as it is, and tries it once.
-    look()
+    if (isUnlooked(stands)) look()
+  }
+  const its = (): string[] => wordsOf(told.filter(({ key }) => key === KEY).map((news) => news.line))
+
+  it.each(['untold', 'work', 'rest'] as const)('is told soon when it can be after the second try, its agent %s', async (stands) => {
+    await shut(stands)
     await until(() => expect(one.tries).toBe(2))
-    await isTriedStill(2)
+    chmodSync(path, 0o600)
+    const at = performance.now()
+    await until(() => expect(its()).toEqual(['one', 'two']))
+    expect(performance.now() - at).toBeLessThan(2_000)
+  })
+
+  it.each(['untold', 'work', 'rest'] as const)('is tried a few times as it is, then once a look and an ask, its agent %s', async (stands) => {
+    await shut(stands)
+    const other = join(folder, 'other')
+    writeFileSync(other, '')
+    await files.follow({ key: 'b', engine: 'claude', path: other })
+    let marks = 0, before = 0
+    /** How many tries more until none came for longer than there is between two: lines of another file come meanwhile. */
+    const triesMore = async (): Promise<number> => {
+      await until(() => expect(one.tries).toBeGreaterThan(before))
+      for (let from = performance.now(), last = one.tries; performance.now() - from < 800;) {
+        appendFileSync(other, line(`mark ${++marks}`))
+        await until(() => expect(words().at(-1)).toBe(`mark ${marks}`))
+        if (one.tries !== last) { from = performance.now(); last = one.tries }
+      }
+      const more = one.tries! - before
+      before = one.tries!
+      return more
+    }
+    const few = await triesMore()
+    expect(few).toBeGreaterThanOrEqual(3)
+    // The one that heard of it is the follower's.
+    expect(few).toBeLessThanOrEqual('isDeaf' in how ? 3 : 4)
+    // Heard of no more, it is watched anew, which tries it twice.
+    look()
+    expect(await triesMore()).toBeLessThanOrEqual('isDeaf' in how ? 1 : 2)
     await files.readNow(KEY)
-    await isTriedStill(3)
+    expect(await triesMore()).toBe(1)
+    // Another state of it is tried as the first was. macOS cannot watch anew what cannot be opened: a look finds this one.
     appendFileSync(path, line('three'))
-    if (isUnlooked) look()
-    await isTriedStill(4)
+    if (isUnlooked(stands) || !('isDeaf' in how)) look()
+    expect(await triesMore()).toBeLessThanOrEqual('isDeaf' in how ? 3 : 4)
     chmodSync(path, 0o600)
     look()
-    await until(() => expect(wordsOf(told.filter(({ key }) => key === KEY).map((news) => news.line))).toEqual(['one', 'two', 'three']))
+    await until(() => expect(its()).toEqual(['one', 'two', 'three']))
   }, 30_000)
+})
+
+it('is not read again and again for half a line that stands in it, looked at by its size', async () => {
+  files = open(BY_SIZE)
+  writeFileSync(path, line('one'))
+  await follow()
+  const read = vi.spyOn(files as unknown as { read(): Promise<void> }, 'read'), one: Asked = { calls: [], longest: 0, looks: 0 }
+  asked.set(path, one)
+  appendFileSync(path, line('two').slice(0, 40))
+  await until(() => expect(one.looks).toBeGreaterThan(12))
+  // It grew, and is then as it was.
+  expect(read.mock.calls.length).toBeLessThanOrEqual(3)
+  appendFileSync(path, line('two').slice(40))
+  await untilTold(['one', 'two'])
 })
 
 it('gathers nothing for a file that could not be read yet: Cursor\'s, at work, as it is written anew', async () => {
@@ -668,15 +704,10 @@ describe('files looked at by their size', () => {
     expect(said()).toEqual([])
   })
 
-  it.skipIf(!canShut)('are looked at from the first on, also one that could not be opened then', async () => {
-    writeFileSync(path, line('one'))
-    chmodSync(path, 0o200)
-    const one: Asked = { calls: [], longest: 0 }
-    asked.set(path, one)
+  it('are looked at from the first on, also one that is empty then', async () => {
+    writeFileSync(path, '')
     await follow()
-    // As it is followed, and once more by the follower itself.
-    await until(() => expect(one.tries).toBe(2))
-    chmodSync(path, 0o600)
+    appendFileSync(path, line('one'))
     await untilTold(['one'])
   })
 
