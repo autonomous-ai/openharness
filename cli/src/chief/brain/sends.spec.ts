@@ -1070,7 +1070,7 @@ describe('asked by two together, and their answer is for one', () => {
   }
   const sent = (): string[] => devices.sends.map((one) => reader.agents().find(({ id }) => id === one.agentId)!.name)
   // Where code is not sure of it, they are asked.
-  it.each([['Yes, only for Docs.', ['Docs']], ['Yes, go for it.', ['Shop', 'Docs']], ['Go for it.', ['Shop', 'Docs']], ['Yes, for Docs only.', ['Docs']], ['Yes, for Docs.', []], ['Yes, only the first one.', []], ['Yes, for the second one.', []]])('"%s" goes to %j', async (words, whom) => {
+  it.each([['Yes, only for Docs.', ['Docs']], ['Yes, go for it.', ['Shop', 'Docs']], ['Go for it.', ['Shop', 'Docs']], ['Yes, for Docs only.', ['Docs']], ['Yes, for Docs.', []], ['No, only for Docs.', []], ['Yes, only the first one.', []], ['Yes, for the second one.', []]])('"%s" goes to %j', async (words, whom) => {
     two('Shorten the docs?', ['Yes, shorten them', 'No, leave them']); await tap(); claims = 'Which one?'
     const said = await say(words)
     expect([said, sent().sort()]).toEqual([said, [...whom].sort()])

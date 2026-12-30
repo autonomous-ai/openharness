@@ -273,7 +273,7 @@ const AGAIN = 'they were asked just that, and this is what they said to it. Ask 
 /** One of them is left out. */
 const LIMIT_TO = /(?:^| )(?:not|no|never|except|but|without|trừ|không|đừng|chưa)(?= |$)/u
 /** One of them, and not which: "Dollars for the second one.", "only the first one, dollars". "Go for it." is no such thing. */
-const FOR_ONE = /(?:^| )(?:(?:for|to|in|on|with) )?(?:(?:only |just )one(?= |$)|one of (?:them|those|the two)(?= |$)|(?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent)(?= |$))|(?:^| )(?:for|to) (?:the )?(?:first|second|third|last|other|former|latter|him|her)(?= |$)|(?:^| )(?:cho )?(?:cái|con|đứa|bên|thằng) (?:đầu|thứ|kia|này|đó|sau|cuối)(?: \p{L}+)?(?= |$)|(?:^| )cho (?:một|nó)(?= |$)/u
+const FOR_ONE = /(?:^| )(?:(?:only|just) (?:for |to |in |on )?(?:one|(?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent))(?= |$)|(?:for |to |in |on )?one of (?:them|those|the two)(?= |$)|(?:for|in|on) (?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent)(?= |$)|for (?:one|(?:the )?(?:first|second|third|last|other|former|latter)|him|her)(?= |$))|(?:^| )(?:cho |chỉ )(?:(?:cái|con|đứa|bên|thằng) (?:đầu|thứ|kia|này|đó|sau|cuối)(?: \p{L}+)?|một|nó)(?= |$)/u
 export function openDelivery({ reader, decisions, devices, trace = untraced, lasts }: { reader: Reader; decisions: Decisions; devices: Devices; trace?: Trace; /** Asked where the words of it say nothing. Without it, the words alone tell. */ lasts?: Lasts }): Delivery {
   const send = async (turn: Turn, agent: string, text: string, { decision, about }: { decision?: string; about?: About } = {}): Promise<Sent> => {
     const who = handles(reader.agents()).get(agent) ?? 'an agent', since = Date.now()
@@ -485,14 +485,15 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
    *  that is in the question or its options is a part of the answer. */
   const namesOf = (turn: Turn, d: Decision): string[] | undefined => {
     if (!d.also?.length || isIdea(d)) return undefined
-    if (turn.second?.key.startsWith(`${d.id}|`)) return turn.second.agents
-    const its = plain(`${d.alone ?? d.question} ${d.options.join(' ')}`), ids = [d, ...d.also].map(({ agent }) => agent)
+    // "Just archive them for Docs.", to what was read back for both, is for the one.
+    const back = turn.second?.key.startsWith(`${d.id}|`) ? turn.second.agents : undefined
+    const its = plain(`${d.alone ?? d.question} ${d.options.join(' ')}`), ids = back ?? [d, ...d.also].map(({ agent }) => agent)
     const named = [...new Set(mentioned(reader.agents(), turn.whole ?? turn.heard).filter((one) => one.score >= NAMED && ids.includes(one.agent.id) && (!` ${its} `.includes(` ${plain(one.heard)} `) || isOnlyFor(plain(turn.whole ?? turn.heard), plain(one.heard)))).map(({ agent }) => agent.id))]
-    return named.length ? named : undefined
+    return named.length ? named : back
   }
   /** They give the answer to one of them, and do not say which. "The first one." by itself is an option. */
   const isForOne = (turn: Turn, d: Decision): boolean => {
-    if (!d.also?.length || isIdea(d) || namesOf(turn, d) || turn.second?.key.startsWith(`${d.id}|`)) return false
+    if (!d.also?.length || isIdea(d) || (namesOf(turn, d)?.length ?? 2) < 2) return false
     const said = plain(turn.whole ?? turn.heard), rest = said.replace(FOR_ONE, ' ')
     return FOR_ONE.test(said) && !d.options.some((option) => FOR_ONE.test(plain(option))) && (content(rest).length > 0 || isYesOrNo(rest.trim()))
   }
@@ -515,7 +516,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     // Its yes is to what they heard: one that joined since then waits on, and is asked for in one breath (decisions.ts).
     const asked = turn.table === d.id, heardAt = heardAtOf(turn, d), sides = sidesOf(turn, d), its = sides.map(({ agent }) => agent)
     // "Dollars, but not for Docs.", "Dollars for Docs, euros for Site.": which of it is whose is not for code to tell.
-    if (!same && !isOver && !turn.second && (isForOne(turn, d) || (namesOf(turn, d) && (LIMIT_TO.test(plain(turn.heard)) || d.options.filter((option, at) => at !== picked && content(option).some((word) => content(turn.heard).includes(word) && !content(d.options[picked ?? -1] ?? '').includes(word))).length > (picked === null ? 1 : 0))))) return no(`${d.id} is asked by more than one agent, and "${turn.heard}" does not say one answer for one of them. Nothing was sent. Ask which answer is for whom.`)
+    if (!same && !isOver && (isForOne(turn, d) || (namesOf(turn, d) && (LIMIT_TO.test(plain(turn.heard)) || d.options.filter((option, at) => at !== picked && content(option).some((word) => content(turn.heard).includes(word) && !content(d.options[picked ?? -1] ?? '').includes(word))).length > (picked === null ? 1 : 0))))) return no(`${d.id} is asked by more than one agent, and "${turn.heard}" does not say one answer for one of them. Nothing was sent. Ask which answer is for whom.`)
     // Nothing goes on trust: from now on it is the question that they are asked again.
     if (!isIdea(d) && decisions.marked(d.id)) {
       if (isOver) return no(`${d.id} is from before, and does not say which question of its agent's it is. Nothing was sent.`)

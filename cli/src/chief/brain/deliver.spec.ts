@@ -269,10 +269,22 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
       await delivery.choose(turn(words, { table: d.id }), 0)
       expect(devices.sends.map((one) => one.agentId)).toEqual([docs.id])
     })
-    it.each(['Yes.', 'Yes, shorten them.', 'Yes, shorten the docs.', 'Yes, both.', 'Yes, go for it.', 'Go for it.', 'Sure, go for it.', 'Yes, only the docs.'])('and "%s" is for both', async (words) => {
+    it.each(['Yes.', 'Yes, shorten them.', 'Yes, shorten the docs.', 'Yes, both.', 'Yes, go for it.', 'Go for it.', 'Sure, go for it.', 'Yes, only the docs.', 'Yes, the first one.', 'Yes, shorten that one.'])('and "%s" is for both', async (words) => {
       const d = joint(['Yes, shorten them', 'No, leave them'], 'Shorten the docs?'); devices.sends.length = 0
       await delivery.choose(turn(words, { table: d.id }), 0)
       expect(devices.sends).toHaveLength(2)
+    })
+    // What cannot be taken back is read back once more where it is now for one of the two only.
+    it.each([['Yes.', 0, ['docs', 'site'], undefined], ['Just archive them for Docs.', 1, ['docs'], undefined], ['Yes, for Docs.', 0, [], ['docs']], ['Yes, but not for Docs.', 0, [], undefined], ['Yes, for the second one.', 0, [], undefined]] as const)('read back for both, "%s" goes to nobody that it is not for', async (words, option, whom, next) => {
+      const d = joint(['Delete them', 'Archive them'], 'Delete them or archive them?'), nameOf = (id: string): string => (id === docs.id ? 'docs' : 'site'); devices.sends.length = 0
+      let second: Turn['second']
+      const onSecond: Turn['onSecond'] = (one) => { second = { ...one, at: Date.now() } }
+      await delivery.choose(turn('Delete them.', { table: d.id, onSecond }), 0)
+      expect([devices.sends, second?.agents.map(nameOf).sort()]).toEqual([[], ['docs', 'site']])
+      const was = second; second = undefined
+      await delivery.choose(turn(words, { table: d.id, second: was, onSecond }), option)
+      expect(devices.sends.map((one) => nameOf(one.agentId)).sort()).toEqual(whom)
+      expect(second?.agents.map(nameOf)).toEqual(next)
     })
     it('a name that is an answer says not whom it is for', async () => {
       const d = joint(['The site first', 'The docs first'], 'The site or the docs first?'); devices.sends.length = 0

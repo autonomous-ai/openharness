@@ -323,7 +323,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return { acting, maybe: ((names.length > 0 || wantsTopic(talk.waits(), heard) !== undefined) && ordersIt(heard, names)) || talk.saidOfOne(heard, asked) !== undefined }
   }
   /** Whom Chief asked about with [last], where that is which agent [order] is for. */
-  const askedWhom = (order: string, heard: string, last: Exchange | undefined): string[] | undefined => last?.stands?.which?.agents ?? last?.stands?.whom?.agents ?? whomAsked(talk.reader.agents(), order, questionsIn(last?.said ?? ''), heard)
+  /** The order was read back with whom it is for, and they say yes to that. */
+  const saysYesAlone = (heard: string, last: Exchange | undefined): boolean => (last?.stands?.offer !== undefined || last?.stands?.crowd !== undefined) && isBareYes(heard)
+  const askedWhom = (order: string, heard: string, last: Exchange | undefined): string[] | undefined => last?.stands?.which?.agents ?? last?.stands?.whom?.agents ?? (saysYesAlone(heard, last) ? undefined : whomAsked(talk.reader.agents(), order, questionsIn(last?.said ?? ''), heard))
   /** [heard] does not go on with the [order] that Chief asked back about with [last]. */
   const leavesIt = (order: string, heard: string, last: Exchange | undefined): boolean => {
     const agents = talk.reader.agents(), among = askedWhom(order, heard, last)

@@ -1396,7 +1396,8 @@ export function openByCode(talk: Talking): ByCode {
     }
     // "The docs one, use topics": none of its options, and the answer all the same, as they said the one, or its topic. By its
     // agent's name alone it goes only where it is about that very question; else they are asked.
-    const one = saidOfOne(heard, asked), reads = one && readsAsAnswer(one.words, '')
+    // What two ask together, and is for the one they name, is for the delivery to share out: said back without the name it had gone to both.
+    const one_ = saidOfOne(heard, asked), one = one_?.d.also?.length ? undefined : one_, reads = one && readsAsAnswer(one.words, '')
     if (one && (one.isIt ? reads !== undefined : reads === 'plain')) {
       if (!shaky && one.isIt) {
         const own = await talk.delivery.decide(turn, { decision: one.d.id, words: heard })
@@ -1566,7 +1567,8 @@ export function openByCode(talk: Talking): ByCode {
       talk.tongue = turn.tongueWas ?? talk.tongue
       return did(`for somebody else in the room (${turn.forRoom}): nothing is said, and they are not listened to for longer`, () => talk.listenOn())
     }
-    if (isUnnamed(turn)) return askWhom(turn, did)
+    // "The one with the bread" names none, and may still be one of them to a second reader: that only reads the order back, with the name.
+    if (isUnnamed(turn)) return (!namesAny(turn) && await talk.toStanding(turn)) || askWhom(turn, did)
     return false
   }
 

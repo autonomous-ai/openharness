@@ -373,7 +373,7 @@ const isName = (agents: ChiefAgent[], one: string): boolean => (!byPlace(one) &&
  *  they were asked about. "Docs can't" and "Docs is fine" sent the order to it, ten times of ten (2026-12-30). */
 export function saysWhom(agents: ChiefAgent[], heard: string, among: string[] = []): boolean {
   const said = plain(heard.replace(LET_ME, ' ')).replace(SAYS_IT, ' ').replace(/ +/g, ' ').trim()
-  const each = said.split(/ (?:and|và|với) /u), isNone = (one: string): boolean => TURNS_DOWN.test(one) || isNo(one) || drops(one) || letsItBe(one)
+  const each = said.split(/ (?:and|và|với) /u), isNone = (one: string): boolean => TURNS_DOWN.test(one) || (MAY_TURN_DOWN.test(one) && !agents.some(({ id, name }) => among.includes(id) && plain(name) === one)) || isNo(one) || drops(one) || letsItBe(one)
   // "For Archive." is that agent, whatever else the word may say.
   if (agents.some(({ name }) => FOR_NAME.exec(plain(heard))?.[1] === plain(name))) return true
   // "It's for the docs" says what the order is for.
@@ -395,10 +395,12 @@ const FOR_NAME = /^(?:(?:yes|yeah|no|it s|that s|ok|okay|à|ừ) )*(?:for|cho) (
 const FOR_THING = /(?:^| )for the (?!.*(?:^| )(?:one|agent)(?= |$))/u
 /** These by themselves are no name, though an agent is called "Cancel button", or "Skip": "the skip one" is. */
 const TURNS_DOWN = new RegExp(`^(?:${[
-  'cancel later never nevermind skip sorry stop wait nothing none neither nobody nope nah no not undo leave drop pause hold quit abort forget delete remove clear reset close exit end kill enough back done over off out away ignore dismiss discard revert archive reject refuse decline deny disregard scrap block hide exclude omit withdraw retract halt cease void trash dump cut erase wipe silent',
+  'cancel later never nevermind skip sorry stop wait nothing none neither nobody nope nah no not undo leave drop pause hold quit abort forget delete remove clear reset close exit end kill enough back done over off out away',
   'yes sure maybe perhaps right wrong true false good great fine nice bad same different other else another again more less next new old now today tonight tomorrow soon here there that this what why how when',
   'hello hi hey bye help mute quiet silence louder continue go start keep save change check look listen think repeat thôi bỏ không khoan dừng huỷ hủy đúng sai được tốt lại nữa khác',
 ].join(' ').split(' ').join('|')}|not now|go on|go back|để sau)$`, 'u')
+/** These may do so too, but where the question has just named an agent that is called that. */
+const MAY_TURN_DOWN = /^(?:ignore|dismiss|discard|revert|archive|reject|refuse|decline|deny|disregard|scrap|block|hide|exclude|omit|withdraw|retract|halt|cease|void|trash|dump|cut|erase|wipe|silent)$/u
 const PLEASE = '(?:(?:please|chief|ok|okay|so|and|then|now|well|can you|could you|will you|would you) )*'
 /** Whom an order is for: "Tell the docs one to wait." "I want one of them to wait." "One of them should wait." */
 const TELL = new RegExp(`^${PLEASE}(?:(?:tell|ask|have|get|let|make|remind|order|message|send|give|i (?:want|need|d like|would like)|bảo|nhắn|nói với|kêu|nhờ|dặn|yêu cầu) )(.+)$`, 'u')
