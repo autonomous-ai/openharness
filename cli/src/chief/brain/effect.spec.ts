@@ -1,10 +1,12 @@
 /** Where the words say nothing of it, the model is asked once whether what would be sent can be taken back. It only ever stops it: "I don't know" is a second question. */
+import { createServer, type Server, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import type { Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
-import type { Going } from './effect.js'
+import { effectOf, type Going, lastsBy } from './effect.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, familiarPro, folder, ordinaryDesk } from './testing/fakes.js'
@@ -86,4 +88,41 @@ it('what they say while it is asked calls it off', async () => {
   talk.line({ heard: { id: 'x2', text: 'No, wait.' } }); tell(false)
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   expect(sent()).toEqual([])
+})
+
+describe('how the model is asked', () => {
+  let server: Server, open: ServerResponse[], closed: number, wake: (() => void) | undefined
+  const answers = (response: ServerResponse, word: string): void => { response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: word, logprob: 0 }] }] } }] })) }
+  const askedFor = async (n: number): Promise<void> => { while (open.length < n) await new Promise<void>((done) => { wake = done }) }
+  const access = (more = {}) => ({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, model: 'm', key: async () => 'k', ...more })
+  const never = new AbortController().signal
+  beforeEach(async () => {
+    open = []; closed = 0
+    server = createServer((request, response) => { request.resume().on('end', () => { open.push(response); wake?.() }); response.on('close', () => { if (!response.writableFinished) { closed++; wake?.() } }) })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  })
+  afterEach(async () => { server.closeAllConnections(); await new Promise((done) => server.close(done)) })
+
+  it('one answer that is long in coming is asked for once more, and the first to come counts', async () => {
+    const odds = effectOf({ chosen: 'Sort the guests by table' }, access(), never)
+    await askedFor(2); answers(open[1]!, 'undo')
+    expect(await odds).toBeLessThan(0)
+    while (!closed) await new Promise<void>((done) => { wake = done })
+    expect([open.length, closed]).toEqual([2, 1])
+  })
+  it('one that comes soon is asked for once', async () => {
+    const odds = effectOf({ chosen: 'Sort the guests by table' }, access(), never)
+    await askedFor(1); answers(open[0]!, 'never')
+    expect([await odds! > 0, open.length]).toEqual([true, 1])
+  })
+  it('with none at all it is still nobody who could say', async () => { expect(await effectOf({ chosen: 'Sort the guests by table' }, access(), never, 900)).toBeUndefined() })
+  it('a plain order that can be undone waits for nobody', async () => {
+    const lasts = lastsBy(access())
+    expect([await lasts({ chosen: 'Skip them.' }, never), await lasts({ chosen: 'Use the short title' }, never), open.length]).toEqual([false, false, 0])
+  })
+  it('but an answer to a question does: what is skipped, the question says', async () => {
+    const says = lastsBy(access())({ d: { question: 'Pay them, or skip them?', spoken: 'Pay them, or skip them?', options: ['Pay them', 'Skip them'] }, chosen: 'Skip them' }, never)
+    await askedFor(1); answers(open[0]!, 'undo')
+    expect(await says).toBe(false)
+  })
 })
