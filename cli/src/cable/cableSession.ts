@@ -987,8 +987,7 @@ function readSettings(value: unknown): DeviceSettings | undefined {
 const PET_STALL_MS = 10_000
 /** A firmware transfer whose acked byte count has not advanced for this long is over (the dial aborts at 10 s itself). */
 const FW_STALL_MS = 30_000
-/** A dial that has accepted an image draws that first. A Pro before 0.1.6429 accepts before it has, and lost its port with the first of the image in
- *  the middle of it (usj.reset, #4851). */
+/** A Pro that has accepted an image draws that first, and lost its port with the first of the image in the middle of it (usj.reset, #4851). */
 const FW_DRAWS_MS = 300
 /** Chief waits this long at most to hear whether a Pro that greets anew gets an image: a server may never say. */
 const IMAGE_KNOWN_MS = 5_000

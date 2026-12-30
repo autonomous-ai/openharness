@@ -1736,8 +1736,8 @@ describe('cable session', () => {
     await session.stop()
   })
 
-  // A Pro on an image before 0.1.6429 accepts at once, and only then draws the whole of its update screen: the first 16 KB came in the middle of that, its
-  // port went, and it started again (usj.reset, #4851; 2026-12-30).
+  // A Pro accepts at once, and only then draws the whole of its update screen: the first 16 KB came in the middle of that, its port went, and it started
+  // again (usj.reset, #4851; 2026-12-30).
   it.each([['sends the first of an image 300 ms after it was accepted', false], ['and none of one that is over by then', true]] as const)('%s', async (_what, isOver) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     onTestFinished(() => { vi.useRealTimers() })
