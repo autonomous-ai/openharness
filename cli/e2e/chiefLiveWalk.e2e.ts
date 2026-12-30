@@ -76,7 +76,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE on a walk', () => {
       [9, async () => { const next = one(AGENTS); await breaks(`press ${next}`, () => { pro.tile(ids.get(next)!) }); if (pro.line) { isFresh = pro.thinking === null; await listens(pro.line) } }],
       [4, () => breaks('swipe away', () => { pro.swipe(one(['light', 'decisions'])) })],
       [4, () => breaks('stroke up', () => { pro.strokeUp() }, false)],
-      [1.5, async () => { await breaks('the cable is pulled', () => {}, false); await pro.lose(); await until('Chief to be there', () => pro.hasLines || null, 60_000, 20) }],
+      [1.5, async () => { await breaks('the cable is pulled', () => {}, false); await pro.lose(); await world.plug(); await until('Chief to be there', () => pro.hasLines || null, 60_000, 20) }],
       // Somebody beside the Pro: never as the first words behind a press.
       [16, async () => {
         if (!isOn() || isFresh) return
@@ -135,6 +135,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE on a walk', () => {
       await sleep(1_000)
       for (let step = 0; step < STEPS && wrong.length < 3; step++) {
         if (pro.screen !== 'live') pro.swipe('live')
+        pro.isSlow = roll() < 0.5
         let at = roll() * all
         const [, does] = steps.find(([weight]) => (at -= weight) < 0) ?? steps[0]!
         await does()
