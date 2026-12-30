@@ -4,7 +4,7 @@ import { inOrder, isUrgent, rowsOf } from './list.js'
 
 const NOW = new Date(2026, 11, 29, 14, 0).getTime()
 const at = (hours: number, minutes = 0) => new Date(2026, 11, 29, hours, minutes).toISOString()
-const agents = (['idle', 'working', 'asking', 'stopped'] as ChiefState[]).map((state): ChiefAgent => ({ id: state, machine: 'm', machineName: 'Mac', name: `the ${state} one`, engine: 'Codex', folder: '/work', state, last: 1, answered: 0, person: 0, personAt: '', at: at(13) }))
+const agents = (['idle', 'working', 'asking', 'stopped'] as ChiefState[]).map((state): ChiefAgent => ({ id: state, machine: 'm', machineName: 'Mac', name: `the ${state} one`, engine: 'Codex', engineId: 'codex', folder: '/work', state, last: 1, answered: 0, person: 0, personAt: '', at: at(13) }))
 const reader = { agents: () => agents, agent: (id: string) => agents.find((a) => a.id === id) }
 const decision = (id: string, agent: string, t: string, more: Partial<Decision> = {}): Decision => ({
   id, t, kind: 'other', agent, machine: 'm', message: 1, question: 'Which monthly price?', options: ['A', 'B'], facts: [], spoken: 'x?', pick: 0, why: 'x', by: 'm', ...more,
@@ -44,9 +44,9 @@ it('says by when, as a row of it is lit for its time', () => {
 it('is a row each, named also when nobody named it, with why it stands there', () => {
   const rows = rowsOf([decision('d3', 'idle', at(13), { topic: 'Phone prices', due: at(17) }), decision('d1', 'asking', at(12)), decision('d2', 'working', at(11), { question: 'Which one?' })], reader, NOW)
   expect(rows).toEqual([
-    { id: 'd3', topic: 'Phone prices', agent: 'the idle one', since: Date.parse(at(13)) / 1_000, urgent: 'by 17:00', why: 'its agent stands still, and it has to be settled by 29 Dec 17:00, open since 29 Dec 13:00' },
-    { id: 'd1', topic: 'Monthly price', agent: 'the asking one', since: Date.parse(at(12)) / 1_000, why: 'its agent stands still on it, open since 29 Dec 12:00' },
-    { id: 'd2', topic: 'the working one\'s question', agent: 'the working one', since: Date.parse(at(11)) / 1_000, why: 'its agent works on beside it, open since 29 Dec 11:00' },
+    { id: 'd3', topic: 'Phone prices', agent: 'the idle one', engine: 'codex', since: Date.parse(at(13)) / 1_000, urgent: 'by 17:00', why: 'its agent stands still, and it has to be settled by 29 Dec 17:00, open since 29 Dec 13:00' },
+    { id: 'd1', topic: 'Monthly price', agent: 'the asking one', engine: 'codex', since: Date.parse(at(12)) / 1_000, why: 'its agent stands still on it, open since 29 Dec 12:00' },
+    { id: 'd2', topic: 'the working one\'s question', agent: 'the working one', engine: 'codex', since: Date.parse(at(11)) / 1_000, why: 'its agent works on beside it, open since 29 Dec 11:00' },
   ])
 })
 
@@ -67,4 +67,5 @@ it("has an idea of Chief's own after all that an agent waits for, never urgent, 
   expect(isUrgent(idea, reader.agent, NOW)).toBe(false)
   expect(rowsOf([idea], reader, NOW)[0]).toMatchObject({ topic: 'Reminders', agent: 'Chief', why: expect.stringMatching(/idea of Chief's own: no agent waits/) })
   expect(rowsOf([idea], reader, NOW)[0]).not.toHaveProperty('urgent')
+  expect(rowsOf([idea], reader, NOW)[0]).not.toHaveProperty('engine')
 })

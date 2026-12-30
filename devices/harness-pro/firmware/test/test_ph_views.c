@@ -93,6 +93,7 @@ static void decisions_keep_to_their_rows(void)
             snprintf(list[i].topic, sizeof list[i].topic, "%s", words[i % 5]);
             snprintf(list[i].agent, sizeof list[i].agent, "%s%s", i % 6 ? "" : "by 18:00 \xc2\xb7 ", words[(i + 2) % 5]);
             snprintf(list[i].pick, sizeof list[i].pick, "%s", words[(i + 3) % 5]);
+            snprintf(list[i].engine, sizeof list[i].engine, "%s", i % 4 ? pod_marks[i % pod_mark_count].engine : "");
             list[i].urgent = i % 3 == 0;
             list[i].since = 1798000000 - (uint32_t)i * 4000;
         }
@@ -225,6 +226,39 @@ static void a_card_says_whose_what_and_their_pick(void)
     }
 }
 
+// The logo of the agent's engine stands before its name, for every engine there is one of. A row that names none, as an older computer
+// sends it, or one that has no logo, begins with the name; and no line moves for it.
+static void a_card_has_its_engines_logo(void)
+{
+    static const char *const none[] = {"", "nope", "devin-cloud"};
+    for (unsigned k = 0; k < pod_mark_count + 3; k++) {
+        for (int state = 0; state < 8; state++) {
+            const char *engine = k < pod_mark_count ? pod_marks[k].engine : none[k - pod_mark_count];
+            decision_t one = {.id = "d1", .topic = "Open the beta", .agent = "by 18:00 \xc2\xb7 site", .urgent = true};
+            snprintf(one.engine, sizeof one.engine, "%s", engine);
+            if (state & 1) strcpy(one.pick, "Open it now");
+            lists(&one, 1, "advice");
+            C->ready = !(state & 2);
+            if (state & 4) M.decisions.row[0].green_ms = NOW - 100;
+            render(NOW);
+            const pod_logo_t *logo = pod_logo_find(engine, 34);
+            const ht_run_t *who = said("site \xc2\xb7 "), *what = said("Open the beta");
+            CHECK(!!logo == (k < pod_mark_count) && who && what && what->x == 54 && who->x == (logo ? 54 + 34 + 12 : 54));
+            int logos = 0;
+            for (int i = 0; i < S.count; i++) {
+                const ht_run_t *r = &S.runs[i];
+                if (r->pro_kind == K_TEXT || !logo || r->bitmap.pixels != logo->px) continue;
+                logos++;
+                CHECK(r->x == 54 && r->y + 17 == who->y + who->pro_font->height / 2);
+            }
+            CHECK(logos == !!logo);
+            static int top;
+            if (!k && !state) top = who->y;
+            if (!state) CHECK(who->y == top);
+        }
+    }
+}
+
 // Urgent: the time alone is amber, behind whose it is, and stands for how long ago it is. A computer that says no time leaves the text as
 // it is, in grey. The card itself is as every other.
 static void urgent_is_the_time_alone(void)
@@ -253,7 +287,7 @@ static void long_words_leave_the_time(void)
 {
     static const char LONG[] = "The same price as in the US, with all the taxes on top of it for each";
     decision_t two[2] = {{.id = "d1", .topic = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .agent = "by 18:00 \xc2\xb7 WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .urgent = true},
-        {.id = "d2", .topic = "Send the new price list before Friday", .agent = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .since = 1798000000 - 172800}};
+        {.id = "d2", .topic = "Send the new price list before Friday", .agent = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .engine = "codex", .since = 1798000000 - 172800}};
     strcpy(two[0].pick, LONG);
     lists(two, 2, "advice");
     pod_model_wall(&M, 1798000000, NOW);
@@ -706,6 +740,7 @@ int main(void)
     decisions_say_when_none_waits();
     three_cards_stand_whole();
     a_card_says_whose_what_and_their_pick();
+    a_card_has_its_engines_logo();
     urgent_is_the_time_alone();
     long_words_leave_the_time();
     live_keeps_to_its_keys();

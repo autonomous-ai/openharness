@@ -3263,10 +3263,11 @@ static void chief_list_in(void)
     feed("{\"t\":\"chief.list\",\"total\":0,\"at\":0,\"mode\":7,\"items\":[]}");
     CHECK(nev == 3 && !strcmp(chief_mode, "-"));   // no word: none told
     reset();
-    feed("{\"t\":\"chief.list\",\"total\":14,\"at\":12,\"items\":[{\"id\":\"d142-k3f\",\"topic\":\"Open the beta\",\"agent\":\"site\",\"since\":1798000000,\"urgent\":true,\"pick\":\"Open it now\"},{\"id\":\"123456789012345678901234\",\"topic\":\"x\",\"since\":\"9m\"}]}");
+    feed("{\"t\":\"chief.list\",\"total\":14,\"at\":12,\"items\":[{\"id\":\"d142-k3f\",\"topic\":\"Open the beta\",\"agent\":\"site\",\"engine\":\"claude\",\"since\":1798000000,\"urgent\":true,\"pick\":\"Open it now\"},{\"id\":\"123456789012345678901234\",\"topic\":\"x\",\"since\":\"9m\"}]}");
     CHECK(nev == 1 && evs[0].n1 == 14 && evs[0].n2 == 12 && evs[0].n3 == 2);
     CHECK(!strcmp(chief_rows[0].id, "d142-k3f") && !strcmp(chief_rows[0].topic, "Open the beta") && !strcmp(chief_rows[0].agent, "site") && chief_rows[0].urgent && chief_rows[0].since == 1798000000);
     CHECK(!strcmp(chief_rows[0].pick, "Open it now") && !chief_rows[1].pick[0]);
+    CHECK(!strcmp(chief_rows[0].engine, "claude") && !chief_rows[1].engine[0]);   // an older computer names none
     CHECK(!strcmp(chief_rows[1].id, "123456789012345678901234") && !chief_rows[1].agent[0] && !chief_rows[1].urgent && !chief_rows[1].since);
     feed("{\"t\":\"chief.list\",\"total\":1,\"at\":0,\"items\":[{\"id\":\"v\",\"topic\":\"\u0110\u1eb7t ph\u00f2ng kh\u00e1ch s\u1ea1n \u0110\u00e0 N\u1eb5ng cho c\u1ea3 nh\u00e0\",\"agent\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}");
     CHECK(nev == 2 && strlen(chief_rows[0].topic) <= 48 && strlen(chief_rows[0].topic) >= 45 && strlen(chief_rows[0].agent) == 48);

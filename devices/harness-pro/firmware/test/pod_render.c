@@ -175,6 +175,8 @@ static void decisions(const char *screen)
         snprintf(d->id, sizeof d->id, "d%d", i);
         snprintf(d->topic, sizeof d->topic, "%s", vi ? VIET[i % 5].topic : big ? LONG[i % 5].topic : ROWS[i % 20].topic);
         snprintf(d->agent, sizeof d->agent, "%s", vi ? VIET[i % 5].agent : big ? LONG[i % 5].agent : ROWS[i % 20].agent);
+        static const char *const ENGINES[] = {"claude", "codex", "claude", "cursor", "opencode", "", "grok", "muse", "copilot", "kilo", "amp", "devin", "pi", "agy", "hermes", "commandcode"};
+        if (has(screen, ":pick")) snprintf(d->engine, sizeof d->engine, "%s", ENGINES[i % 16]);
         d->urgent = i == 0 && n > 1 && !has(screen, ":calm");
         static const char *const PICKS[] = {"Open it now", "The new one", "The same price as in the US, tax on top", "", "On Monday"},
           *const VPICKS[] = {"M\u1edf ngay b\u00e2y gi\u1edd", "Gi\u1eef nguy\u00ean gi\u00e1 nh\u01b0 \u1edf M\u1ef9, c\u1ed9ng th\u00eam thu\u1ebf", "K\u00fd", "", "\u0110\u1ec3 th\u1ee9 Hai"};
