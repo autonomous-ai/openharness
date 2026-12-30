@@ -22,6 +22,8 @@ const good = { true: true, is: 'Checkout wrote at 08:40 that it is so.', taken: 
 
 let reader: FakeReader, decisions: Decisions, dir: string, checkout: ChiefAgent
 /** [asked]: what it was told at the beginning of each round. [then]: what it was asked after it had thought. */
+/** A Pro is plugged in at one of their computers. */
+let isPlugged: boolean
 let steps: Step[], logged: string[], asked: string[], then: string[], mayLook: number[], held: string[], minds: Array<{ closed: boolean }>
 /** What the mind of its own answers; and what is said of each when it is held against what was written. */
 let thinks: (asked: string) => object[] | string | Error, says: (text: string, nth: number) => object | string | Error
@@ -30,7 +32,7 @@ const FREELY = 'Step one: think freely, from these notes alone, and write down t
 const open = async (wished?: number): Promise<IdeaMind> => {
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'qwen', log: () => {} })
   return openIdeas({
-    folder: dir, reader, decisions, notes: { page: () => '## Shop\n- It sells (30 Dec 08:00)\n', rules: () => ['Nothing goes out on a Friday'] }, log: (line) => logged.push(line), timed: false, wished,
+    folder: dir, reader, decisions, notes: { page: () => '## Shop\n- It sells (30 Dec 08:00)\n', rules: () => ['Nothing goes out on a Friday'] }, log: (line) => logged.push(line), timed: false, wished, isPlugged: () => isPlugged,
     trace: (({ id, ...more }) => { const step = steps.find((one) => one.id === id); if (step) return Object.assign(step, more).id; steps.push({ ...more as Omit<Step, 'id' | 'at'>, id: `s${steps.length + 1}`, at: '' }); return steps.at(-1)!.id }) as Trace,
     looks: (most) => mayLook.push(most),
     open: () => {
@@ -61,6 +63,7 @@ beforeEach(() => {
   // As much as one or two days of work leave behind.
   for (let i = 0; i < 40; i++) reader.write(checkout, 'person', `Please make the ${i}th part of the shop as good as the first one, ${'and tell me what the people who buy there get out of it, '.repeat(3)}`)
   reader.write(checkout, 'agent', 'The page is done. By the way, an order is lost when the card takes longer than ten seconds; I did not touch that.')
+  isPlugged = true
   steps = []; logged = []; asked = []; then = []; mayLook = []; held = []; minds = []
   thinks = () => [slow]
   says = () => good
@@ -313,6 +316,32 @@ describe('what Chief thinks up by itself', () => {
     ideas.look()
     await ideas.done()
     expect(asked).toEqual([])
+    expect(await look(ideas)).toBeDefined()
+  })
+
+  // A round is paid for by the word, and with no Pro there is nobody to say it to (design, 4 and 7).
+  it('is not thought of while no Pro is plugged in at any of their computers, also where they had asked; and is once one is', async () => {
+    const ideas = await open()
+    isPlugged = false
+    expect(await look(ideas)).toBeUndefined()
+    ideas.wish(Date.now())
+    await ideas.done()
+    expect(await look(ideas, 20 * MINUTE)).toBeUndefined()
+    expect([asked, held]).toEqual([[], []])
+    isPlugged = true
+    expect((await look(ideas))?.topic).toBe('Lost orders')
+    expect(asked).toHaveLength(1)
+  })
+
+  it('is not opened while no Pro is plugged in, where it was ready: over in a day, it would be gone before anybody heard it', async () => {
+    thinks = () => [slow, menu]
+    const ideas = await open()
+    await look(ideas)
+    answered(0)
+    isPlugged = false
+    expect(await look(ideas, 3 * HOUR)).toBeUndefined()
+    expect(asked).toHaveLength(1)
+    isPlugged = true
     expect(await look(ideas)).toBeDefined()
   })
 

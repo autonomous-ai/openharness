@@ -207,6 +207,8 @@ export type ChiefLine =
   | { said: { id: number; ok: boolean } }
   /** Whether this computer's Chief is the one that thinks. What is older than [from] was thought about elsewhere. */
   | { thinks: boolean; from?: string }
+  /** Whether a Pro is plugged in at this computer or another of theirs, asleep or awake: with none, nothing is paid for that nobody would hear. */
+  | { plugged: boolean }
   /** Another computer's lines were written in Chief's files. */
   | { shared: true }
   /** This decision is being answered on another computer. */

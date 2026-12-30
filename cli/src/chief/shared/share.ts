@@ -199,6 +199,8 @@ export class Share {
   private seenAt = -Infinity
   /** A talk is on at another computer, or none is, as Chief was told since it is there. */
   private isElsewhere: boolean | undefined
+  /** A Pro is plugged in here or at another computer, or none is, as Chief was told since it is there. */
+  private isPlugged: boolean | undefined
   private readonly taken = new Map<string, { by: string; w: string; at: number; isSure: boolean }>()
   private readonly timers = new Map<'soon' | 'here' | 'again' | 'prune' | 'first' | 'gone' | 'quiet', NodeJS.Timeout>()
   /** When this computer was last seen awake, and when old talk was last taken out (ms). */
@@ -225,7 +227,10 @@ export class Share {
   }
 
   /** The last Pro here was unplugged. */
-  proWent(): void { this.isHere('pro', false) }
+  proWent(): void {
+    this.isHere('pro', false)
+    this.plugs()
+  }
 
   /** Before it thinks here, every other computer that is on is to be heard, FIRST_MS at most: what is known of them may be
    *  old. With none it goes on as it was. */
@@ -245,6 +250,7 @@ export class Share {
     this.since = this.proAt ?? new Date(this.now()).toISOString()
     this.thinks = undefined
     this.isElsewhere = undefined
+    this.isPlugged = undefined
     // It read its files before it could be told of what came into them meanwhile.
     this.deps.tell({ shared: true })
     this.deps.changed?.()
@@ -797,9 +803,19 @@ export class Share {
       // Their next words are to what was said here: it is given now, and waits for no other line.
       void this.exchange(taker)
     }
-    if (this.isElsewhere === talks.length > 0) return
-    this.isElsewhere = talks.length > 0
-    this.deps.tell({ talks: this.isElsewhere })
+    if (this.isElsewhere !== talks.length > 0) {
+      this.isElsewhere = talks.length > 0
+      this.deps.tell({ talks: this.isElsewhere })
+    }
+    this.plugs()
+  }
+
+  /** Chief is told whether a Pro is plugged in at any of the computers, as that changes. */
+  private plugs(): void {
+    const is = this.here.pro === true || this.others().some(({ at }) => at?.pro)
+    if (!this.since || this.isPlugged === is) return
+    this.isPlugged = is
+    this.deps.tell({ plugged: is })
   }
 
   // ── Once ──────────────────────────────────────────────────────────────────────────────────────────

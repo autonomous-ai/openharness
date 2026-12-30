@@ -95,6 +95,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const ideasDoor = await openIdeasDoor(model, log)
   const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, trace, took: (is) => took(is) })
 
+  /** A Pro is plugged in at one of their computers: not before the devices have said so. */
+  let isPlugged = false
   /** Whether it thinks here: undefined until the devices have said. */
   let isMine: boolean | undefined
   let turning: Promise<void> = Promise.resolve()
@@ -131,7 +133,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         past: openPast({ book, reader, decisions, access: model, log, trace, pace: write.pace }),
         // The third mind: a Claude Code of its own for each round, on a smarter model where there is one. It waits for nobody, and nobody for it.
         ideas: openIdeas({
-          folder, reader, decisions, notes, ask: asking(model), log, trace, wished, tongues: () => talk?.tongues() ?? [],
+          folder, reader, decisions, notes, ask: asking(model), log, trace, wished, tongues: () => talk?.tongues() ?? [], isPlugged: () => isPlugged,
           looks: tools.looks,
           open: () => openSession({ name: 'ideas', system: prompt('ideas'), tools: tools.access('ideas'), model: ideasDoor.model, folder, log, thinks: IDEAS_THINKS, trace }),
         }),
@@ -194,6 +196,11 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       else if ('shared' in line) for (const part of [decisions, notes, talk!, think?.think]) part?.shared()
       else if ('taken' in line) decisions.taken(line.taken)
       else if ('talks' in line) giveWay(line.talks)
+      else if ('plugged' in line) {
+        isPlugged = line.plugged
+        // What they had asked for, or is due, waited for it.
+        if (isPlugged) think?.ideas.look()
+      }
       else talk!.line(line)
     },
     async close() {

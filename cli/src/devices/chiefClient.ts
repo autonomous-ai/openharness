@@ -52,7 +52,7 @@ function lineOf(text: string): ChiefLine | null {
   let value: unknown
   try { value = JSON.parse(text) } catch { return null }
   if (!object(value)) return null
-  const { pro, quiet, seen, locked, speaking, perhaps, heard, speaks, touch, decision, nothing, over, sent, said, thinks, from, shared, taken, talks, out, back } = value
+  const { pro, quiet, seen, locked, speaking, perhaps, heard, speaks, touch, decision, nothing, over, sent, said, thinks, from, plugged, shared, taken, talks, out, back } = value
   if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
   if (typeof speaking === 'boolean') return { speaking }
   if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...doubted(perhaps), ...loudness(perhaps) } }
@@ -69,6 +69,7 @@ function lineOf(text: string): ChiefLine | null {
   }
   if (object(said) && typeof said.id === 'number' && typeof said.ok === 'boolean') return { said: { id: said.id, ok: said.ok } }
   if (typeof thinks === 'boolean') return { thinks, ...(typeof from === 'string' && { from }) }
+  if (typeof plugged === 'boolean') return { plugged }
   if (shared === true) return { shared }
   if (typeof taken === 'string') return { taken }
   if (typeof talks === 'boolean') return { talks }

@@ -102,7 +102,18 @@ describe('they ask for an idea at a computer that does not think', () => {
   /** As another Chief keeps it with the talk, where it had none. */
   const wished = (on?: string): Promise<void> => there((book) => { book.write('talk', { t: new Date().toISOString(), heard: 'Any ideas?', said: 'Nothing good enough yet.', wished: true }) }, on)
   // As much as a day of work leaves behind.
-  beforeEach(() => { for (let i = 0; i < 40; i++) reader.write(site, 'person', `Please make the ${i}th part of the shop as good as the first one, ${'and tell me what the people who buy there get out of it, '.repeat(3)}`) })
+  beforeEach(() => { for (let i = 0; i < 40; i++) reader.write(site, 'person', `Please make the ${i}th part of the shop as good as the first one, ${'and tell me what the people who buy there get out of it, '.repeat(3)}`); brain.line({ plugged: true }) })
+
+  it('the one that thinks begins as a Pro is plugged in somewhere, where there was none', async () => {
+    brain.line({ plugged: false })
+    brain.line({ thinks: true })
+    await pass(0)
+    await wished()
+    await pass(1_000)
+    expect(rounds()).toBe(0)
+    brain.line({ plugged: true })
+    await vi.waitFor(() => expect(rounds()).toBe(1))
+  })
 
   it('the one that thinks begins at once', async () => {
     brain.line({ thinks: true })
