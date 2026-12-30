@@ -154,7 +154,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   }
   let saying = ''
   const devices: Devices = {
-    news: async () => {}, list: async () => {}, model: () => {},
+    news: async () => {}, ready: async () => {}, room: async () => {}, aside: async () => {}, list: async () => {}, model: () => {},
     say: async (piece) => {
       // An answer comes a sentence at a time: it is heard whole here.
       const words = piece.text.replace(/\[[^\]]*\]\s*/g, '')
@@ -165,7 +165,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
       setImmediate(() => talk?.line({ said: { id: clip.id, ok: true } }))
       return true
     },
-    ready: async () => {}, room: async () => {}, aside: async () => {}, through: async () => {},
+    through: async () => {},
     volume: async (level = 8) => level,
     end: async (renews) => heard(renews ? 'ended' : 'missed'), over: async () => {},
     send: async ({ agentId, text }) => { sent.push({ name: nameOf(agentId), text }); write(agentId, text); return { ok: true } },

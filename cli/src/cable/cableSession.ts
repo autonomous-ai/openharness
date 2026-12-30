@@ -284,6 +284,7 @@ const VOICE_LOST_SAY_MS = 1_000
 /** A Pro sends its sound the whole time it records Chief's words, and holds a second of it at most before it gives the recording up: this
  *  long with none, and the recording is over there. Its voice.end was lost on the cable, where the Pro's frames are not acknowledged. */
 const CHIEF_SILENT_MS = 2_000
+const LOOK_LATE_MS = 200
 /** How long an update waits for a draft to be sent or discarded, from its last recording: time to read it. */
 const DRAFT_WAIT_MS = 10 * 60_000
 /** The longest a recording's answer takes: its transcript (VOICE_RETRY_BY_MS), the window's choice of an agent
@@ -3188,6 +3189,7 @@ export class CableSession {
         return words.isFinal && isCutShort(words.text, this.voiceSegments!) ? { ...words, isFinal: false } : words
       },
       speaks: (wordMs) => this.voiceSegments?.speaks?.(wordMs) ?? false,
+      isNear: (fromMs) => this.voiceSegments?.isNear?.(fromMs) ?? true,
       loud: () => this.voiceSegments && loudnessOf(this.voiceSegments.level().loud),
       lines: msg.lines === 'v3',
       focus: (agentId) => {
@@ -3822,16 +3824,20 @@ export class CableSession {
   /** Chief's recording [turn] ends here as its voice.end would, once no sound came for CHIEF_SILENT_MS: one timer a recording, not one a
    *  frame of sound. */
   private watchChiefSound(turn: VoiceTurn): void {
+    // A computer that stood still for as long has their sound in the port, unread: only time in which it ran counts, so a look that comes late looks once more (2026-12-30: "How").
+    let due = 0, since = 0
+    const look = (ms: number): void => { due = performance.now() + ms; setTimeout(check, ms).unref() }
     const check = (): void => {
       if (this.voice !== turn) return
-      const quiet = performance.now() - Math.max(this.voiceOpenedAt, this.voiceHeardAt)
-      if (quiet < CHIEF_SILENT_MS) return void setTimeout(check, CHIEF_SILENT_MS - quiet).unref()
+      if (performance.now() - due > LOOK_LATE_MS) since = performance.now()
+      const quiet = performance.now() - Math.max(this.voiceOpenedAt, this.voiceHeardAt, since)
+      if (quiet < CHIEF_SILENT_MS) return look(CHIEF_SILENT_MS - quiet)
       this.log('cable: Chief\'s recording ended here · no sound for 2 s, its voice.end lost')
       this.chief?.recorded(undefined)
       // A throw out of a timer would end the whole devices process.
       this.finishVoice().catch((error: unknown) => this.fault(error))
     }
-    setTimeout(check, CHIEF_SILENT_MS).unref()
+    look(CHIEF_SILENT_MS)
   }
 
   /** A recording whose voice.end never came ends here, its one end said: a newer recording, an abort, a cancelled
@@ -3916,6 +3922,7 @@ export class CableSession {
       if (isNewest()) this.voiceAnswer = { frame, at: performance.now() }
       return this.send(frame)
     }
+    const theirs = note && chief?.theirs(true)
     /** A note to Chief is over on the Pro with no word of it on the glass, and what it says goes to Chief, in the order it was
      *  said: '' when nothing was made out of it, whatever the reason. [unsure]: the words of it that are doubted. */
     const toChief = async (words: string, unsure?: string[], tooMany = false): Promise<boolean> => {
@@ -3923,7 +3930,7 @@ export class CableSession {
       clearTimeout(opens)
       await note?.before?.over
       const sent = note?.isLate || await isOver()
-      if (current()) chief?.heard(words, ms, note?.known, unsure, note?.isLate, segments && loudnessOf(segments.level().loud), note?.talk, note?.to, tooMany)
+      if (current()) chief?.heard(theirs?.(words) ?? words, ms, note?.known, unsure, note?.isLate, segments && loudnessOf(segments.level().loud), note?.talk, note?.to, tooMany)
       return sent
     }
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })

@@ -144,7 +144,8 @@ The owner's words, 2026-12-29.
 
 **One talk**, begun by either side the same way:
 
-**The tap on the light** (anh Dee, 2026-12-30):
+**The tap on the light** (owner, 2026-12-30): one wakes it, for twenty seconds that each turn begins anew; one as it listens sends what they
+said; one more puts it to rest.
 
 1. A tap wakes it: it listens.
 2. They talk. Once they are through it answers, and listens again. Every turn, theirs or Chief's, begins its 20 s anew.
@@ -176,11 +177,12 @@ The owner's words, 2026-12-29.
   (`chief.heard`), and none for 4 s after one is an end, should their stream hang.
 - How long they are waited for as they stop, their words tell, and no clock. As they pause the model that holds the talk is asked whether they are through, and for as long as it
   says no it is asked again at 1.5, 3, 5, 8 and 12 s of silence, each time told how long (`brain/pause.ts`, `through.ts`, measured by `brain/testing/throughScore.ts`). Who
-  looks for a word is not cut off; what is whole is over 1.8 s after their last sound, a plain yes, no or option to Chief's question after 1.05 s, and a tap ends it at once.
+  looks for a word is not cut off; what is whole is over 1.95 s after their last sound, a plain yes, no or option to Chief's question after 1.05 s, and a tap ends it at once.
 - And the microphone stays open until Chief has what comes next, for 3 s at most: his first sentence, a tool he calls, or code that has the answer (`ready`). He thinks from the
   pause on, about orders too; nothing is sent or done before it is known that this was all, and a word more drops it: all of it is one turn.
 - Half a sentence that nothing more came of is asked for its rest, "Tell the cook to… what?", and what they say then belongs to it. What is heard softer than they are in their pause
-  is theirs where the model says so (`{aside}`): who trails off loses no word, and a colleague's stays out.
+  is theirs where the model says so (`{aside}`): who trails off loses no word, and a colleague's stays out. With no reading at all it is over
+  after 2.55 s, 5 s behind one that is overdue, and after 14 s whatever was read.
 - Two Pros, one talk: a tap on the other's light, or on a row there, takes it over, and it goes on from where it stood,
   whichever computers they are on ([One Chief, every computer](#one-chief-every-computer)).
 

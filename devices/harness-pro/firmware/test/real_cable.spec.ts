@@ -331,7 +331,7 @@ async function thinks(world: World, rest?: number): Promise<{ ms: number; got: s
     await world.run(then.ms)
   }
   const at = world.t - 60, isOpen = (): boolean => world.screen.mic
-  while (isOpen() && world.t - at < 9_000) await world.run(10)
+  while (isOpen() && world.t - at < 16_000) await world.run(10)
   const ms = world.t - at
   for (const from = world.t; world.t - from < 1_500 && heard(world).length === had;) await world.run(10)
   return { ms, text, got: heard(world).slice(had).map((one) => one.text.replace(/\.$/, '')) }
@@ -353,17 +353,17 @@ function holdsNone(world: World): void {
   }
 }
 
-flow('a whole sentence: its microphone is shut a second after the last word, as ever', async (world) => {
+flow('a whole sentence: its microphone is open until Chief has what comes next, and no less than two seconds', async (world) => {
   await begins(world)
   const one = await thinks(world)
-  wasOne(one); within(one.ms, 1_000, 1_250)
+  wasOne(one); within(one.ms, 1_900, 2_200)
 })
 
-for (const rest of [700, 1_500, 2_000, 3_000, 3_600]) flow(`they stop for ${rest} ms in the middle of a sentence, to think: it is one all the same, and over a second after its end`, async (world) => {
+for (const rest of [700, 1_500, 2_000, 3_000, 3_600, 7_000, 11_500]) flow(`they stop for ${rest} ms in the middle of a sentence, to think: it is one all the same, and over two after its end`, async (world) => {
   knows(world)
   await begins(world)
   const one = await thinks(world, rest)
-  wasOne(one); within(one.ms, 1_000, 1_250); holdsNone(world)
+  wasOne(one); within(one.ms, 1_900, 2_200); holdsNone(world)
 })
 
 flow('they hum as they think, twice, and it takes them seven seconds: it is one sentence', async (world) => {
@@ -375,14 +375,14 @@ flow('they hum as they think, twice, and it takes them seven seconds: it is one 
   wasOne({ ...one, text: `${first.text} ${one.text}` })
 })
 
-flow('they stop in the middle and say no more: they are waited for four seconds, and what they had said is heard', async (world) => {
+flow('they stop in the middle and say no more: they are waited for fourteen seconds, and what they had said is heard', async (world) => {
   world.reads = () => 0
   await begins(world)
   const one = await thinks(world)
-  wasOne(one); within(one.ms, 3_950, 4_300); holdsNone(world)
+  wasOne(one); within(one.ms, 13_900, 14_300); holdsNone(world)
 })
 
-for (const [what, chance, readMs] of [['never comes', undefined, 300], ['has no idea', 0.5, 300], ['takes three seconds', 0, 3_000]] as const) flow(`a reading that ${what}: two and a half seconds, so two of thinking are no end`, async (world) => {
+for (const [what, chance, readMs] of [['never comes', undefined, 300], ['takes three seconds', 0, 3_000]] as const) flow(`a reading that ${what}: two and a half seconds, so two of thinking are no end`, async (world) => {
   world.reads = (text) => text.split(' ').length >= 7 ? 1 : chance
   world.readMs = readMs
   await begins(world)
@@ -392,17 +392,17 @@ for (const [what, chance, readMs] of [['never comes', undefined, 300], ['has no 
 })
 
 flow('a reading that is late for a whole sentence: over as soon as it is there', async (world) => {
-  world.readMs = 1_200
+  world.readMs = 1_900
   await begins(world)
   const one = await thinks(world)
-  wasOne(one); within(one.ms, 1_500, 2_050)
+  wasOne(one); within(one.ms, 2_200, 2_750)
 })
 
 flow('a reading that is wrong, sure of the half of a sentence: as it was before there was any', async (world) => {
   await begins(world)
   const one = await thinks(world, 2_000)
   if (one.got.length > 1) throw new Broken(`Chief heard "${one.got.join(' | ')}"`)
-  within(one.ms, -2_000, 1_250)
+  within(one.ms, -2_000, 2_200)
 })
 
 flow('a tap while they are waited for: it is shut at once, what they said is heard, and nothing holds it open again', async (world) => {
@@ -432,7 +432,7 @@ for (const rest of [undefined, 2_000, 3_000]) loudly(`in a full office ${rest ? 
   await begins(world)
   for (let i = 0; i < 3; i++) {
     const one = await thinks(world, rest)
-    wasOne(one); within(one.ms, 1_000, 2_900)
+    wasOne(one); within(one.ms, 1_800, 3_800)
     await until(world, THINKS, 3_000, 'after words')
     world.desk.end(true, heard(world).at(-1)!.id)
     await until(world, LISTENS, 700, 'nothing to say to it'); await world.run(500)

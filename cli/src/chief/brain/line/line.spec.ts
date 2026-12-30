@@ -364,6 +364,12 @@ describe('whose words they are, on an open line', () => {
     expect(read).toEqual([{ heard: 'Paint the fence, then.', last: 'I eat no lunch.', before: ['Are we going for lunch?'] }])
     expect(texts()).toHaveLength(2)
   })
+  it.each([['See you at lunch.', true, true], ['Paint the door too.', true, false], ['See you at lunch.', false, false]])('their time is over, and "%s" (%s) holds the line: the room\'s ends it at its pause (%s)', async (text, late, ends) => {
+    await inTalk()
+    await take({ perhaps: { id: 'p9', text, to: docs.id, ...(late && { late: true }) } })
+    await pass(50)
+    expect(devices.rooms).toEqual(ends ? ['p9'] : [])
+  })
   it('those that are read late were said before the press that came meanwhile, and are asked about; what is said behind it is not', async () => {
     calls(docs, 'Paint the fence.'); await writesTo(docs, 'The fence is blue.')
     await take({ touch: 'next', to: docs.id }); await begins(); await hears()

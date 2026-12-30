@@ -217,6 +217,9 @@ describe('what Chief sends', () => {
     await client.end()
     await client.end(true, 'v1')
     await client.through('v1', 0.25)
+    await client.ready('v1')
+    await client.ready('v2', true)
+    await client.room('v2')
     await client.over()
     await client.keys(Array.from({ length: KEYS_MAX + 5 }, (_, i) => `a${i}`))
     expect(told.pop()).toEqual({ type: 'chiefKeys', ids: Array.from({ length: KEYS_MAX }, (_, i) => `a${i}`) })
@@ -227,7 +230,7 @@ describe('what Chief sends', () => {
       { type: 'chiefSay', id: 9, text: 'It is blue now.', to: 'a1', voice: 'v1' },
       { type: 'chiefEnd' },
       { type: 'chiefEnd', renews: true, answers: 'v1' },
-      { type: 'chiefThrough', id: 'v1', chance: 0.25 },
+      { type: 'chiefThrough', id: 'v1', chance: 0.25 }, { type: 'chiefThrough', id: 'v1', ready: true }, { type: 'chiefThrough', id: 'v2', ready: true, plain: true }, { type: 'chiefThrough', id: 'v2', room: true },
       { type: 'chiefEnd', over: true },
     ])
   })
