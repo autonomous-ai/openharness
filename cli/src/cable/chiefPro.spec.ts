@@ -274,6 +274,18 @@ describe('a Pro that says hello', () => {
     expect(deps.connected).toHaveBeenCalledTimes(2)
   })
 
+  it('rests after its week with no Pro: Chief\'s process stops, never while a Pro is here, and the next Pro starts it', () => {
+    const { desk, deps, plug, stopped } = deskOf()
+    const one = plug()
+    desk.rest()
+    expect(stopped).not.toHaveBeenCalled()
+    one.pro.close()
+    desk.rest()
+    expect(stopped).toHaveBeenCalledOnce()
+    plug()
+    expect(deps.start).toHaveBeenCalledTimes(2)
+  })
+
   it('has Chief\'s process stopped while what it kept is deleted, and starts it again: also for a Pro that came meanwhile, also when that failed', async () => {
     const { desk, deps, plug, stopped } = deskOf()
     await desk.without(async () => {})
