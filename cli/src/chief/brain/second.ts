@@ -130,7 +130,10 @@ export function repeatsLimit(heard: string, words: string): boolean {
   if (!first || !isYes(heard.slice(0, heard.length - tail.length)) || isQuestion(heard)) return false
   const rest = plain(tail), action = rest.replace(/^(?:only|just|chỉ) | (?:only|thôi)$/gu, '')
   const original = plain(first).replace(/^(?:just|only|chỉ) /u, '')
-  return action !== rest && action !== '' && (original === action || original.startsWith(action + ' '))
+  // "Draft only" is all of "draft the letter for me". Of "archive the May photos and the June ones", "archive the May photos only" is less: with
+  // a plain yes the June ones would go too.
+  const isLess = original !== action && (action.includes(' ') || /,|(?:^| )(?:and|or|plus|then|và|với|hoặc|rồi|cùng)(?= )/iu.test(first))
+  return action !== rest && action !== '' && !isLess && (original === action || original.startsWith(action + ' '))
 }
 
 /** All that would be done, and by whom, as one question. */

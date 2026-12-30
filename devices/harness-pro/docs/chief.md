@@ -203,8 +203,9 @@ biggest feature"). `brain/opening.ts`:
   The decision keeps the time after the row returns, so Chief can say what it promised. An answer ends the reminder.
 - A plan that would break an instruction can need attention even without a question. Chief checks the person's
   recent messages to that agent, their rules and their decisions for it, including any later permission. Ordinary plans
-  go on the page. A conflict comes once at the next good moment, at least fifteen minutes ahead if the person is
-  available. If they are away or busy, Chief waits for their return and checks that there is still time.
+  go on the page. A conflict comes once at the next good moment, at least fifteen minutes ahead when there is
+  time. An idle, unlocked desk can still hear it. If the computer is locked, the Pro is quiet or absent, or a
+  talk is on, Chief waits until it can speak and checks that there is still time.
   “Shop will turn on gift cards automatically at 11:45. You said to keep them off until you’ve seen them.
   Should I tell Shop to wait?” A yes tells Shop to wait on that plan, quoting the plan and the instruction
   so that Shop knows which work to hold. Chief checks the name, the act and its time. If it cannot use the
