@@ -96,6 +96,8 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
   const timers = new Set<NodeJS.Timeout>()
   let afterFall: NodeJS.Timeout[] = []
   let isClosed = false, saving: NodeJS.Timeout | undefined, saveAt = Infinity, written = ''
+  /** Which agents a decision waits on: every one until the brain says (`waitsOn`). */
+  let waits: (agentId: string) => boolean = () => true
 
   const agents = (): ChiefAgent[] => [...computers.values()].flatMap((computer) => [...computer.agents.values()].map(({ agent }) => agent))
   const machines = (): ReturnType<Reader['machines']> => [...computers.values()].map(({ id, name, isReachable }) => ({ id, name, reachable: isReachable }))
@@ -128,6 +130,7 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
   const add = (id: string, name: string): Computer => {
     const computer = new Computer(id, name, {
       where: deps.where, open: deps.open, kept, reads, roster, starterOf: deps.starterOf, ownFolder: folder, log, now: deps.now, pace: deps.pace, moved, fell,
+      matters: (agentId) => waits(agentId),
       tookBack: (was) => person.tookBack(Date.parse(was) || 0, wroteAt()),
       changed: (change) => {
         moved(change.agent.state !== 'working' || !change.messages.length)
@@ -193,6 +196,7 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
     past: async (machine, time, isWanted) => (await computers.get(machine)?.answered(time, isWanted)) ?? null,
     presence: person.now,
     followPresence(changed) { watchers.add(changed); return () => { watchers.delete(changed) } },
+    waitsOn(has) { waits = has },
     line(line) {
       if ('locked' in line) person.locked(line.locked)
       // `speaking` tells of the microphone, which opens by itself after whatever Chief says: no sign of them.

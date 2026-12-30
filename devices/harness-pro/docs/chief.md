@@ -56,7 +56,10 @@ holds it open until it has its turn.
    too many is better than one message nobody meant.
 3. A decision is opened only on a message that is there, from an agent that has had no answer since. It is closed when the
    person answers the agent themselves or the agent moves on.
-4. Chief reads the person's own agents only: never another account's in a shared tab, and never its own three minds.
+4. Chief reads the person's own agents only: never another account's in a shared tab, and never its own three minds. What a
+   guest invited with Can control typed into their agent while it held control is that agent's news, never the person's word:
+   it answers no decision and nothing is learnt from it. So is what nobody can tell they typed themselves, and the decision stays
+   open. A teammate's message (`harness send`) is an agent's word.
 5. Keys and tokens are taken out of every text before it is stored or sent to the model.
 6. Chief's pick is written down before the person answers, and told only when they ask for it.
 7. What an agent is sent makes sense to one who heard nothing of the talk: the choice in full, the question as the person
@@ -332,6 +335,15 @@ Chief to devices:
   earlier ones with them, and each one that begins so after that; shorter ones, from 40 letters on, where they come by the
   clock. Whether they are there and when they last wrote to an agent is put right with it. What Chief hands over for them
   ("That is my answer to …") is theirs however often it comes.
+- **A guest's words** (`listen/computer.ts` `settleGuests`). A guest invited with Can control types into the person's agent as
+  they do, and nothing in the conversation tells the two apart. Who held control, and when, Share keeps (`sharing/controlHistory.ts`)
+  and tells any client of the computer (`harness_share_list`). It is asked only where it matters: a decision waits on that agent,
+  or Chief looks back to learn, and on this computer only for an agent Share's own invitations file gives a Can control invitation,
+  read as it is asked. On another computer it is asked over that computer's line, which starts Share there if it is off: a few
+  times a day. A computer with no Share (a daemon from before it, or Share off there) gave nobody control: what was typed
+  there is theirs. What was typed while a guest held control, within 2 s of control changing hands, or where Share is there
+  and does not answer in 20 s, its history cannot be read or the time is unknown, is marked as words that answer nothing
+  (`program`): that agent's news, never an answer, an order or something learnt.
 - **Presence** (no model, `listen/presence.ts`). They are there for ten minutes after the last thing they did: wrote to an
   agent on any of their computers, spoke to Chief, touched a Pro, unlocked this computer; and not while it is locked. Back
   is there again after ten minutes with none of that at any of their computers: who unlocks this one and was at another all

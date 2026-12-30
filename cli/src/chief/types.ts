@@ -23,6 +23,10 @@ export interface ChiefMessage {
   cut?: true
   /** Of `agent`: told in passing, between two calls of its turn (listen/history.ts). What a turn ends with is its answer. */
   update?: true
+  /** Of `other`: words that answer nothing and are learnt from by nobody, as the agent still waits: a program's, a hook's or a
+   *  schedule's, and what a guest typed while it held control, or what nobody can tell the person typed (listen/computer.ts
+   *  `settleGuests`). */
+  program?: true
 }
 
 export type ChiefState = 'working' | 'idle' | 'asking' | 'failed' | 'stopped' | 'gone'
@@ -148,6 +152,9 @@ export interface Reader {
   followPresence(changed: (presence: Presence) => void): () => void
   /** Each line of the devices' stream, for what it says of the person (main.ts). */
   line(line: ChiefLine): void
+  /** Which agents a decision waits on, as the brain keeps them: what the person typed there is checked for a guest's
+   *  (listen/computer.ts `settleGuests`). Until it is told, every agent counts. */
+  waitsOn(has: (agentId: string) => boolean): void
   close(): Promise<void>
 }
 

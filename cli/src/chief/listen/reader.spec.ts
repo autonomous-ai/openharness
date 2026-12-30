@@ -20,6 +20,8 @@ let logs: string[]
 let deps: Partial<ReaderDeps>
 let programs: Set<string>
 let guests: Set<string>
+/** The agents Share's invitations file gives a Can control invitation, now or before. Null: the file cannot be read. */
+let controlled: Set<string> | null
 /** Null: the registry has everyone. */
 let registered: Set<string> | null
 let rosterChanged: () => void
@@ -38,6 +40,7 @@ beforeEach(() => {
   deps = {}
   programs = new Set()
   guests = new Set()
+  controlled = new Set()
   registered = null
 })
 afterEach(async () => {
@@ -55,7 +58,7 @@ async function open(): Promise<Reader> {
       return computer.open(asked)
     },
     computers: async () => listed,
-    roster: (changed) => { rosterChanged = changed; return { knows: (id) => registered?.has(id) ?? true, isGuest: (id) => guests.has(id), isProgram: (id) => programs.has(id), close: () => {} } },
+    roster: (changed) => { rosterChanged = changed; return { knows: (id) => registered?.has(id) ?? true, isGuest: (id) => guests.has(id), isProgram: (id) => programs.has(id), controlled: (id) => controlled?.has(id) ?? null, close: () => {} } },
     starterOf: () => undefined,
     now: () => Math.max(here.now, other.now) + performance.now() - started,
     pace: FAST,
@@ -725,6 +728,109 @@ describe('never another account\'s', () => {
 /** A timer's prompt, and a script's: that has other numbers in it each time, and now and then more words behind. */
 const TIMER = 'Look at the open pull requests of the shop, say which of them is stuck and why, and ask whoever holds it what is missing.'
 const watch = (i: number): string => `Watch of ${9 + i}:${10 + i}: ${i * 3 + 1} of ${40 + i} steps are done and ${i} failed. Look at those that failed, mend what you can, and write down the rest.${i % 2 ? ' The last one was slow.' : ''}`
+
+describe('a guest who may control it', () => {
+  /** What is kept of an agent: who wrote each line, and whether it answers nothing. */
+  const whose = (agent: FakeAgent): Array<[unknown, unknown]> => file(agent.id.startsWith('here') ? 'here' : 'other', agent.id).map(({ from, program }) => [from, program])
+
+  it('takes what a guest typed while it held control for the agent\'s news: it answers nothing and nobody learns from it', async () => {
+    const agent = here.agent('api')
+    controlled!.add(agent.id)
+    here.turn(agent, 'tidy the logs', 'Tidied. Shall I open the release?')
+    here.now += 60_000
+    here.shares.set(agent.id, [{ id: 'i1', permission: 'write', spans: [{ at: here.now - 20_000, until: here.now + 20_000 }] }])
+    here.turn(agent, 'Yes, open it', 'Opened.')
+    await open()
+    await until(() => expect(whose(agent)).toEqual([['person', undefined], ['agent', undefined], ['other', true], ['agent', undefined]]))
+    const said = await reader!.read(agent.id)
+    expect(said[2]).toMatchObject({ from: 'other', program: true, text: 'Yes, open it' })
+    expect(reader!.agent(agent.id)).toMatchObject({ person: said[0].n, answered: said[0].n })
+  })
+
+  it('takes it for the guest\'s while the guest still holds control, and the person\'s own words before it for theirs', async () => {
+    await open()
+    reader!.waitsOn(() => true)
+    const agent = here.agent('api')
+    controlled!.add(agent.id)
+    here.turn(agent, 'tidy the logs', 'Tidied. Shall I open the release?')
+    here.now += 60_000
+    here.shares.set(agent.id, [{ id: 'i1', permission: 'write', spans: [{ at: here.now - 20_000, until: null }] }])
+    here.turn(agent, 'Yes, open it', 'Opened.')
+    rosterChanged()
+    await until(() => expect(whose(agent)).toEqual([['person', undefined], ['agent', undefined], ['other', true], ['agent', undefined]]))
+  })
+
+  it('assumes nothing where Share does not answer: the words answer nothing', async () => {
+    const agent = here.agent('api')
+    controlled!.add(agent.id)
+    // What the daemon says of a Share that is there and silent, and of one whose process does not start (core/serviceLinks.ts).
+    here.shareRefusal = { error: 'SERVICE_UNAVAILABLE', service: 'sharing', retryable: true }
+    here.turn(agent, 'Yes, open it', 'Opened.')
+    await open()
+    await until(() => expect(whose(agent)).toEqual([['other', true], ['agent', undefined]]))
+  })
+
+  it.each([
+    // A daemon from before Share knows no such request (backendSocket.ts).
+    ['a daemon with no Share', { error: 'UNSUPPORTED' }],
+    // Off in that daemon: it did not start there, or was switched off (core/serviceHost.ts).
+    ['Share off', { error: 'SERVICE_UNAVAILABLE', service: 'sharing', retryable: false }],
+  ])('takes the words for theirs on a computer where Share is not: %s', async (_name, refusal) => {
+    await open()
+    reader!.waitsOn(() => true)
+    const far = other.agent('docs')
+    other.shareRefusal = refusal
+    other.turn(far, 'Yes, open it', 'Opened.')
+    await until(() => expect(other.asked('harness_share_list')).toHaveLength(1))
+    await until(() => expect(whose(far)).toEqual([['person', undefined], ['agent', undefined]]))
+  })
+
+  it('assumes nothing of words that came as control changed hands', async () => {
+    const agent = here.agent('api')
+    controlled!.add(agent.id)
+    here.shares.set(agent.id, [{ id: 'i1', permission: 'write', spans: [{ at: here.now + 800, until: null }] }])
+    here.turn(agent, 'Yes, open it', 'Opened.')
+    await open()
+    await until(() => expect(whose(agent)).toEqual([['other', true], ['agent', undefined]]))
+  })
+
+  it('asks only where it matters: an agent a guest may control here, or one on another computer, with a decision open on it', async () => {
+    await open()
+    const waited = new Set<string>()
+    reader!.waitsOn((id) => waited.has(id))
+    const shared = here.agent('api'), plain = here.agent('web'), far = other.agent('docs'), farWaited = other.agent('site')
+    controlled!.add(shared.id)
+    waited.add(shared.id).add(plain.id).add(farWaited.id)
+    here.shares.set(shared.id, [{ id: 'i1', permission: 'write', spans: [{ at: here.now - 120_000, until: here.now - 60_000 }] }])
+    here.turn(shared, 'Yes, open it', 'Opened.')
+    here.turn(plain, 'Yes, open it', 'Opened.')
+    other.turn(far, 'Yes, open it', 'Opened.')
+    other.turn(farWaited, 'Yes, open it', 'Opened.')
+    rosterChanged()
+    await until(() => expect([shared, plain, far, farWaited].map((agent) => whose(agent)[0])).toEqual([['person', undefined], ['person', undefined], ['person', undefined], ['person', undefined]]))
+    const lists = (computer: FakeComputer) => computer.asked('harness_share_list').filter((asked) => asked.history === undefined).map(({ agentId }) => agentId)
+    expect(lists(here)).toEqual([shared.id])
+    expect(lists(other)).toEqual([farWaited.id])
+  })
+
+  it('asks another computer over its line at the moment it matters, and takes a guest\'s words there for news', async () => {
+    await open()
+    reader!.waitsOn(() => true)
+    const far = other.agent('docs')
+    other.shares.set(far.id, [{ id: 'i9', permission: 'write', spans: [{ at: other.now - 30_000, until: null }] }])
+    other.turn(far, 'Yes, open it', 'Opened.')
+    await until(() => expect(whose(far)).toEqual([['other', true], ['agent', undefined]]))
+  })
+
+  it('reads an invitation that only lets a guest watch as none', async () => {
+    const agent = here.agent('api')
+    here.shares.set(agent.id, [{ id: 'i1', permission: 'read', spans: [] }])
+    here.turn(agent, 'Yes, open it', 'Opened.')
+    await open()
+    await until(() => expect(whose(agent)).toEqual([['person', undefined], ['agent', undefined]]))
+    expect(here.asked('harness_share_list')).toEqual([])
+  })
+})
 
 describe('who wrote it', () => {
   it('takes a schedule\'s prompt for a program\'s, whenever the call that set it was made', async () => {

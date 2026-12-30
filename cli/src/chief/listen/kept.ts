@@ -14,8 +14,6 @@ import type { ChiefMessage } from '../types.js'
 export interface KeptLine extends ChiefMessage {
   /** Not in its agent's own history: read off its screen or its row, so its history is never matched against it. */
   aside?: true
-  /** Of `other`: a program's words, a hook's or a schedule's, which answer nothing. */
-  program?: true
 }
 
 export const KEPT_DAYS = 30
@@ -74,7 +72,7 @@ export function parseLine(line: string): KeptLine | null {
 }
 
 /** A message alone, as the parts of Chief share it. */
-export const shared = ({ n, at, from, text, cut, update }: KeptLine): ChiefMessage => ({ n, at, from, text, ...(cut ? { cut } : {}), ...(update ? { update } : {}) })
+export const shared = ({ n, at, from, text, cut, update, program }: KeptLine): ChiefMessage => ({ n, at, from, text, ...(cut ? { cut } : {}), ...(update ? { update } : {}), ...(program ? { program } : {}) })
 
 export class Kept {
   readonly folder: string

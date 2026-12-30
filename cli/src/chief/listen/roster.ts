@@ -1,5 +1,5 @@
 /** What of this computer's agents only its own files say, read as they change: an agent that is new, one a guest of this
- *  computer started, one a program owns. Read only, and nothing is asked of the daemon. */
+ *  computer started, one a program owns, one a guest may control. Read only, and nothing is asked of the daemon. */
 import { readFileSync, statSync, watch, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
 import { ProgramRecords } from '../../agentClient/program.js'
@@ -14,7 +14,22 @@ export interface Roster {
   knows(agentId: string): boolean
   isGuest(agentId: string): boolean
   isProgram(agentId: string): boolean
+  /** Whether a guest has, or had, a Can control invitation to it: by Share's own invitations file, read as it is asked, which
+   *  is only when what was typed there would close a decision (computer.ts `settleGuests`). Null: that file cannot be read. */
+  controlled(agentId: string): boolean | null
   close(): void
+}
+
+/** Share's invitations (sharing/grants.ts), one an invitation a row, a removed one too. */
+const SHARES = 'harness-shares.json'
+
+/** Whether one of [path]'s invitations lets its guest control [agentId], as sharing/grants.ts `writable` says: one a person
+ *  made as write, never a shared tab's. No file: nothing was ever shared from here. */
+function controlledIn(path: string, agentId: string): boolean | null {
+  let rows: unknown
+  try { rows = JSON.parse(readFileSync(path, 'utf8')) } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? false : null }
+  if (!Array.isArray(rows)) return null
+  return rows.some((row: Record<string, unknown> | null) => row?.agentId === agentId && row.permission === 'write' && (row.tab ?? null) === null)
 }
 
 /** [changed]: an agent came or went, or began a conversation, which the daemon tells a tool only of agents it named. */
@@ -61,6 +76,7 @@ export function watchRoster(dataDir: string, changed: () => void): Roster {
     knows: (agentId) => all.has(agentId),
     isGuest: (agentId) => guests.has(agentId),
     isProgram: (agentId) => programs.get(agentId) !== null,
+    controlled: (agentId) => controlledIn(join(dataDir, SHARES), agentId),
     close: () => { isOver = true; watcher?.close(); if (timer) clearTimeout(timer) },
   }
 }
