@@ -110,7 +110,7 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
     failure()
     await isLoud()
     expect(await says(UNCLEAR[0]!)).toBe('Which one do you mean?')
-    expect(await says(UNCLEAR[1]!)).toMatch(/loud here/i)
+    expect(await says(UNCLEAR[1]!)).toMatch(/too noisy/i)
     expect(world.pro.talk).toBeNull()
     world.pro.touch()
     expect(await says('Docs needs the new logo by Friday.')).toContain('tell docs')
