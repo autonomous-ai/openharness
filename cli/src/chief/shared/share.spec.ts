@@ -293,7 +293,9 @@ describe('their own model', () => {
     const starts = laptop.starts
     await desk.share.own('talk', talk('https://models.example', KEY))
     await quiet()
-    expect([chosen(desk), chosen(laptop)]).toEqual([{ n: 1, by: 'desk', ...talk('https://models.example', KEY) }, { n: 1, by: 'desk', ...talk('https://models.example', KEY) }])
+    // [by] is the desk's own letters in its book.
+    expect(chosen(desk)).toEqual({ n: 1, by: expect.any(String), ...talk('https://models.example', KEY) })
+    expect(chosen(laptop)).toEqual(chosen(desk))
     expect(laptop.starts).toBe(starts + 1)
     expect(chosen(mini)).toBeUndefined()
     mini.isOn = true
@@ -313,7 +315,8 @@ describe('their own model', () => {
     expect([chosen(desk)?.key, chosen(laptop)?.key, chosen(old)?.key]).toEqual([NEW_KEY, NEW_KEY, KEY])
     await desk.share.own('talk', null)
     await quiet()
-    expect([chosen(desk), chosen(laptop)]).toEqual([{ n: 3, by: 'desk', gone: true }, { n: 3, by: 'desk', gone: true }])
+    expect(chosen(desk)).toEqual({ n: 3, by: expect.any(String), gone: true })
+    expect(chosen(laptop)).toEqual(chosen(desk))
     expect(chosen(old)?.key).toBe(KEY)
     expect(sent.filter(({ to, from, text }) => (to === 'old' || from === 'old') && text.includes(NEW_KEY))).toEqual([])
   })

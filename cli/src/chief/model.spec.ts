@@ -156,8 +156,8 @@ describe('with a key file', () => {
 // "Your own model" (part 9): a mind the person chose goes to their address, with their key alone, and to nobody in its place.
 describe('a mind of the person\'s own', () => {
   const THEIRS = 'https://their.example/root'
-  /** Talk and Think on their own model, Ideas taken back to ours; [key]: what this computer has of it. */
-  const theirs = (key: string | undefined = 'Theirs_1') => (): OwnModels => ({
+  /** Talk and Think on their own model, Ideas taken back to ours; [key]: what this computer has of it, null for none. */
+  const theirs = (key: string | null = 'Theirs_1') => (): OwnModels => ({
     talk: { n: 1, by: 'mac', url: THEIRS, model: 'their-talk', ...(key && { key }) },
     think: { n: 2, by: 'mac', url: THEIRS, model: 'their-think', ...(key && { key }) },
     ideas: { n: 3, by: 'mac', gone: true },
@@ -180,9 +180,9 @@ describe('a mind of the person\'s own', () => {
 
   it('with no key for it on this computer has none, says why, and is never given ours', async () => {
     keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))
-    const access = (await modelAccess(log, theirs(undefined)))!
+    const access = (await modelAccess(log, theirs(null)))!
     await expect((access.minds!.talk as { key(): Promise<string> }).key()).rejects.toThrow(new NoKey('your own model for talking has no key on this computer'))
-    expect(await printed(['talk'], theirs(undefined))).toEqual({ code: 1, out: '', err: "No key for Chief's model: your own model for talking has no key on this computer\n" })
+    expect(await printed(['talk'], theirs(null))).toEqual({ code: 1, out: '', err: "No key for Chief's model: your own model for talking has no key on this computer\n" })
   })
 
   // Hearing and the voice go through our server on their sign-in, or a tester's relay, whatever model they chose.
