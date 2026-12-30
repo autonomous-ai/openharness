@@ -8,7 +8,7 @@ import { asksApproval, asksChanged, callsSaid, changeOf, isForNext, lastOf } fro
 import { isBreach, isIdea, isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
-import { isBareYes, type Again } from '../deliver.js'
+import { isOnlyLimit, isBareYes, type Again } from '../deliver.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { freshFor, type Fresh, unknownStates } from '../fresh.js'
 import { everything, project, projectAsked, troubles } from '../going.js'
@@ -1318,6 +1318,10 @@ export function openByCode(talk: Talking): ByCode {
         talk.decisions.close(asked.id, 'later', { until: talk.iso(at) }, 'they said when')
         const asksToRemind = /^(?:remind me|nhắc)(?= |$)/u.test(plain(heard))
         return offThen(turn, !asksToRemind && whenIn(heard, talk.now()) === undefined ? SAID.later[talk.tongue] : thenSaid(at, talk.now(), talk.tongue), { goesOn: true }, 'they want it brought again then', did)
+      }
+      if (!turn.question && !turn.forRoom && !turn.stands.offer && !shaky && isOnlyLimit(asked, heard)) {
+        await talk.delivery.decide(turn, { decision: asked.id, words: heard })
+        if (turn.asking) return await asks()
       }
       if (asked.sent && isRetry(heard)) {
         const again = await talk.delivery.decide(turn, { decision: asked.id, words: heard })
