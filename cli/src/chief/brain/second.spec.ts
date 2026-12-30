@@ -86,8 +86,9 @@ describe('an answer', () => {
     const d = await ask(question)
     eager = async () => { const turn = talk.turn(); if (turn) await delivery.decide(turn, { decision: d.id, words: turn.heard, clear: true }) }
     expect(await say(words)).toContain('Docs')
-    await say(yes)
-    expect(sent()).toEqual([])
+    // Asked back, it holds what they cut it down to: a yes to the old one would send it all.
+    const back = await say(yes), part = yes.replace(/^\p{L}+, |\.$/gu, '').toLowerCase()
+    expect([back.toLowerCase(), sent()]).toEqual([expect.stringContaining(part), []])
   })
   it.each([
     ['Just draft the letter for me to review. Don’t contact the bank yet.', 'Yes, review only.'],
