@@ -36,7 +36,8 @@ const NIGHT = 3
 const HOUR_MS = 60 * 60_000
 /** As far apart as a server's clock and this one may be. */
 const CLOCKS_MS = 10 * 60_000
-/** While it learns, which takes 10 to 30 minutes, and after it could not be asked: then twice as long each time, up to [LATEST_MS]. */
+/** While it learns, which takes 10 to 30 minutes, and after it could not be asked: then twice as long each time, up to [LATEST_MS]. Where too
+ *  many send theirs at once, that or up to half of it less, each time. */
 const AGAIN_MS = 10 * 60_000, LATEST_MS = 2 * HOUR_MS
 const ASK_MS = 60_000
 /** Under what its server takes, as text and packed: 64 MB there, and 8 MB on the way. It is against a Chief that is broken, and no choice of what counts: one
@@ -192,6 +193,8 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
       const kind = errorKind(error)
       if (kind !== said) log(`[chief] their own model: it could not be asked (${kind})`)
       said = kind
+      // Too many send theirs at this moment, which is over in seconds. Each comes back at a moment of its own, or they would all meet again.
+      if ((error as { code?: unknown }).code === 'HTTP_429') return later(againMs * (1 + Math.random()) / 2)
       later(waits)
       waits = Math.min(2 * waits, LATEST_MS)
     }).finally(() => { working = undefined })

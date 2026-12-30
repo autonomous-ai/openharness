@@ -202,6 +202,22 @@ describe('at work', () => {
     await until(() => sent().length === 1)
     expect(logs.join()).not.toMatch(/colour|blue/)
   })
+  it('sends all of them again after ten minutes at most, each time at another moment, for as long as too many send theirs at once', async () => {
+    has(many(300))
+    const again = 40, waited: number[] = [], real = setTimeout, before = decide
+    let full = 6
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((what: () => void, ms: number) => { if (ms > 1 && ms < 100 * again) waited.push(ms); return real(what, ms > 1 && ms < 100 * again ? 1 : ms) }) as typeof setTimeout)
+    try {
+      trainer = openTrainer({
+        book: { folder, forgot: undefined }, decisions: { all: () => [], past: () => calls, follow: () => () => {} }, past: { isOver: () => true }, againMs: again, now: () => Date.parse('2027-01-20T03:00:00.000Z'),
+        decide: async (what, ...rest) => { if (what === 'calls' && full-- > 0) throw Object.assign(new Error('its words'), { code: 'HTTP_429' }); return before(what, ...rest) }, log: (line) => { logs.push(line) }, trace: (() => 's') as Trace,
+      })
+      while (!sent().length) await new Promise((done) => setImmediate(done))
+    } finally { vi.mocked(setTimeout).mockRestore() }
+    const waits = waited.slice(0, 6)
+    expect([waits.length, Math.min(...waits) >= again / 2, Math.max(...waits) <= again, new Set(waits).size > 1]).toEqual([6, true, true, true])
+    expect(sent()[0]!.body!.calls).toHaveLength(300)
+  })
   it('makes nothing of an answer that says not where it stands', async () => {
     has(many(300))
     state = { hello: 'there' }
