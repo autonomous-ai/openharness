@@ -51,6 +51,30 @@ describe('an agent stopped', () => {
     const [quiet] = joined([message('m', 'a1', 'All is pushed.'), look('l', 'a1', 'm', run(false, 'It asks nothing.'), run(true, 'It may.'), run(false, 'Done.'))])
     expect(quiet!.thoughts[0]).toEqual({ step: 'l', text: 'It asks nothing.', ms: 900, bring: [1, 3] })
   })
+  it('has all the votes of a look that was asked in two rounds, and says which thought brought it', () => {
+    const opened = (from: string) => ({ id: 'd', kind: 'decision' as const, title: 'Opened d1-k3f for site: Open the beta tonight?', agent: 'a1', decision: 'd1-k3f', from: [from] })
+    const again = (from: string, ...runs: Array<ReturnType<typeof run>>): Step => ({ ...look('l2', 'a1', 'm', ...runs), from: ['m', from], ms: 400 })
+    // The two differ, so a third is asked: one look, in two steps.
+    const split = [message('m', 'a1', 'Should I open it tonight?'), look('l1', 'a1', 'm', run(true, 'It stopped.'), run(false, 'It could wait.')), again('l1', run(true, 'Only the person can weigh it.'))]
+    const [event] = joined([...split, opened('l2')])
+    expect(event!.thoughts).toEqual([{ step: 'l2', text: 'It stopped.', ms: 1300, bring: [2, 3], led: true, votes: [{ yes: true, why: 'It stopped.' }, { yes: false, why: 'It could wait.' }, { yes: true, why: 'Only you can weigh it.' }] }])
+    expect(joined([...split.slice(0, 2), again('l1', run(false, 'It goes on.'))])[0]!.thoughts).toEqual([{ step: 'l2', text: 'It could wait.', ms: 1300, bring: [1, 3] }])
+    // One that gave no answer was asked again: its answer stands in its place.
+    const lost = { out: '', ms: 900, failed: 'timeout' }
+    expect(joined([split[0]!, { ...split[1]!, runs: [run(true, 'It stopped.'), lost, lost] }, again('l1', run(true, 'Yours.'), run(false, 'No.')), opened('l2')])[0]!.thoughts[0]).toMatchObject({ bring: [2, 3], votes: [{ yes: true }, { yes: true }, { yes: false }] })
+    // A second look at what was left is one of its own, and it is the one that brought it.
+    const second = joined([split[0]!, look('l1', 'a1', 'm', run(false, 'a'), run(false, 'b')), again('l1', run(true, 'It waits still.'), run(true, 'x'), run(true, 'y')), opened('l2')])[0]!
+    expect(second.thoughts.map(({ bring, led }) => [bring, led])).toEqual([[[0, 2], undefined], [[3, 3], true]])
+    // Think opened it itself, where the looks had left it.
+    const think = joined([split[0]!, look('l1', 'a1', 'm', run(false, 'a'), run(false, 'b')), { id: 't', kind: 'think', title: 'Thought about site', from: ['l1'], ms: 5, runs: [{ out: 'Site: only the person can say which goes first.', ms: 5 }] }, opened('t')])[0]!
+    expect(think.thoughts.map(({ led }) => led)).toEqual([undefined, true])
+  })
+  it('says that one was taken back, and never that it still waits', () => {
+    const brought = [message('m', 'a1', 'Should I open it tonight?'), look('l', 'a1', 'm', run(true, 'a'), run(true, 'b')), { id: 'd', kind: 'decision' as const, title: 'Opened d1-k3f: Open the beta tonight?', agent: 'a1', decision: 'd1-k3f', from: ['l'] }]
+    for (const [title, says] of [['Took d1-k3f back: it is settled already', 'Taken back: it is settled already'], ['Taken back: Open the beta tonight?', 'Taken back: Open the beta tonight?']]) {
+      expect(joined([...brought, { id: 'b', kind: 'decision', title, agent: 'a1', decision: 'd1-k3f', from: ['l'] }])[0]!.did.map((one) => [one.what, one.text])).toEqual([['brought', 'The beta is ready. Open it tonight?'], ['nothing', says]])
+    }
+  })
   it('gives the whole of a reason of 300 letters', () => {
     const why = `It reports ${'one more finished part and '.repeat(11)}asks nothing.`
     expect(why.length).toBeGreaterThan(300)

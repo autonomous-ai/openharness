@@ -93,13 +93,30 @@ describe.skipIf(!path)('the page', () => {
     append(message('long', 'agent-8', words), { id: 'long-l', at: at(), kind: 'look', title: 'Looked', agent: 'agent-8', from: ['long'], ms: 900, runs: [1, 2, 3].map(() => ({ ms: 900, out: JSON.stringify({ bring: false, why }) })) })
     await reads('long', /asks nothing\.$/, 1)
     expect((await columns('long')).map((one) => one.replace(/\s+/g, ' '))).toEqual([`pricing page ${words}`, why])
-    expect(await page.run(`[...document.querySelectorAll('${is('long')} .cell, ${is('long')} .cell *')].every((one) => one.scrollWidth <= one.clientWidth + 1 || getComputedStyle(one).display === 'inline')`)).toBe(true)
+    expect(await page.run(`[...document.querySelectorAll('${is('long')} .cell, ${is('long')} .cell *')].every((one) => (one.scrollWidth <= one.clientWidth + 1 && one.scrollHeight <= one.clientHeight + 1) || getComputedStyle(one).display === 'inline')`)).toBe(true)
     // To the end of the third column.
     expect(await page.run(`(() => { const its = document.querySelectorAll('${is('long')} > .row > .cell')[1].getBoundingClientRect(), third = document.querySelectorAll('#heads span')[3].getBoundingClientRect(); return its.right > third.left + 100 })()`)).toBe(true)
     // One that was not opened after all says why.
     append(message('same', 'agent-9', 'Shall I repaint it too?'), { id: 'same-l', at: at(), kind: 'look', title: 'Looked', agent: 'agent-9', from: ['same'], ms: 900, runs: [1, 2, 3].map(() => ({ ms: 900, out: '{"bring":true,"why":"The colour is yours."}' })) }, { id: 'same-d', at: at(), kind: 'decision', title: 'Not opened: the same is open for storage', agent: 'agent-9', from: ['same-l'] })
     await reads('same', /The colour is yours\.\s+The same is open for storage\.$/, 1)
     expect(await text('#stream')).not.toMatch(/^Nothing$/m)
+  })
+
+  it('has beside a quiet one all that was noted, in its own column, and no words where there is no reason', async () => {
+    append(news('two', 'agent-8', 'Both are done.'), { id: 'two-l', at: at(), kind: 'look', title: 'Looked', agent: 'agent-8', from: ['two'], ms: 900, runs: [1, 2, 3].map(() => ({ ms: 900, out: '{"bring":true,"why":"The colour is yours."}' })) }, { id: 'two-d', at: at(), kind: 'decision', title: 'Not opened: the same is open for storage', agent: 'agent-8', from: ['two-l'] },
+      { id: 'two-p', at: at(), kind: 'page', title: 'Wrote the page: shed', from: ['two-l'], in: 'The shed is red' }, { id: 'two-q', at: at(), kind: 'page', title: 'Wrote the page: fence', from: ['two-l'], in: 'The fence is up' }, { id: 'tapped', at: at(), kind: 'touch', title: 'Tapped the light' })
+    await reads('two', /Shed: The shed is red\s+Fence: The fence is up$/, 2)
+    expect(await page.run(`(() => { const [, thought, did] = [...document.querySelectorAll('${is('two')} > .row > .cell')].map((one) => one.getBoundingClientRect()); return did.top === thought.top && did.left >= thought.right })()`)).toBe(true)
+    await reads('tapped', /You tapped the light/)
+    expect(await text(is('tapped'))).not.toMatch(/Nothing/)
+  })
+
+  it('says on the row that one was taken back, and shows the thought that brought it', async () => {
+    const vote = (bring: boolean, why: string): object => ({ ms: 900, out: JSON.stringify({ bring, why }) })
+    append(message('back', 'agent-8', 'Shall I repaint the gate?'), { id: 'back-1', at: at(), kind: 'look', title: 'Looked', agent: 'agent-8', from: ['back'], ms: 900, runs: [vote(true, 'The colour is yours.'), vote(false, 'It could go on.')] }, { id: 'back-2', at: at(), kind: 'look', title: 'Looked', agent: 'agent-8', from: ['back', 'back-1'], ms: 900, runs: [vote(true, 'It stopped.')] },
+      { id: 'back-d', at: at(), kind: 'decision', title: 'Opened d96 for storage: Repaint the gate?', agent: 'agent-8', from: ['back-2'] }, { id: 'back-e', at: at(), kind: 'decision', title: 'Took d96 back: it is settled already', agent: 'agent-8', from: ['back-2'] })
+    await reads('back', /“Repaint the gate\?”\n+Taken back: it is settled already\n+Right\s+Wrong$/, 2)
+    expect((await columns('back'))[1]).toMatch(/^2 of 3 say you need to know · 1\.8 s\n+Yes\s+The colour is yours\.\n+No\s+It could go on\.\n+Yes\s+It stopped\.$/)
   })
 
   it('says at its top that the model is slow, or does not answer, and only while it is so', async () => {
@@ -331,10 +348,11 @@ describe.skipIf(!path)('the page', () => {
 
   it('has what runs now on top of what is newer, a talk whole, and puts it in its place as it ends', async () => {
     await top()
+    const start = Date.now(), at = (back = 0): string => new Date(start - back).toISOString()
     const first = (n: number): Promise<string> => page.run(`[...document.querySelectorAll('.event')].slice(0, ${n}).map((one) => one.dataset.id).join()`)
     append({ ...message('up', 'agent-4', 'Shall I print the French pages?'), at: at(3_000) }, { id: 'up-l', at: at(2_900), kind: 'look', title: 'Looking', agent: 'agent-4', from: ['up'], in: 'x' })
     await reads('up', /Thinking/, 1)
-    append(news('newer', 'agent-5', 'The lamps are on.'), { id: 'newer-l', at: at(), kind: 'look', title: 'Looked', agent: 'agent-5', from: ['newer'], ms: 1, runs: [{ ms: 1, out: '{"bring":false,"why":"It reports."}' }] })
+    append({ ...news('newer', 'agent-5', 'The lamps are on.'), at: at() }, { id: 'newer-l', at: at(), kind: 'look', title: 'Looked', agent: 'agent-5', from: ['newer'], ms: 1, runs: [{ ms: 1, out: '{"bring":false,"why":"It reports."}' }] })
     await reads('newer', /It reports\./, 1)
     expect(await first(2)).toBe('up,newer')
     expect(await page.run(`getComputedStyle(document.querySelector('${is('up')}')).getPropertyValue('--c').trim() === getComputedStyle(document.documentElement).getPropertyValue('--think').trim()`)).toBe(true)
@@ -482,6 +500,74 @@ describe.skipIf(!path)('the page', () => {
     await server.close()
     server = await serve(watcher, { port, secret }, 'another build')
     await page.until(`window.isOld === undefined && document.querySelector('${is(id)} .whole h3')`)
+  })
+
+  /** A loud event of its own, to press Wrong on. */
+  const loud = async (id: string): Promise<void> => {
+    append(news(id, 'agent-4', 'Shall I print it?'), { id: `${id}-l`, at: at(), kind: 'look', title: 'Looked', agent: 'agent-4', from: [id], ms: 900, runs: [] }, { id: `${id}-d`, at: at(), kind: 'decision', title: 'Opened d95 for docs links: Print it?', agent: 'agent-4', from: [`${id}-l`] })
+    await reads(id, /Print it\?/, 2)
+  }
+  const note = (id: string): Promise<string> => page.run(`document.querySelector('${is(id)} .judged input').value`)
+
+  it('says that a mark was not kept, holds it, and keeps it once the command answers again', async () => {
+    await loud('fails')
+    await page.run("(() => { window.realFetch = fetch; window.fetch = (to, how) => (/\"mark\"/.test(how?.body ?? '') ? Promise.reject(new Error('It does not answer.')) : realFetch(to, how)) })()")
+    await page.click(`${is('fails')} .button.wrong`)
+    await page.type('it was printed')
+    // Leaving the field by opening the row draws it anew at once.
+    await page.click(`${is('fails')} .time`)
+    await page.until(`/^Not kept/.test(document.querySelector('${is('fails')} .judged [role=status]').textContent)`)
+    expect(await note('fails')).toBe('it was printed')
+    await page.click(`${is('fails')} .judged .button`, 'Too late')
+    await page.run('void load()')
+    await page.until(`document.querySelector('${is('fails')} .button.wrong[aria-pressed=true]') && /^Not kept/.test(document.querySelector('${is('fails')} .judged [role=status]').textContent)`)
+    expect(readFileSync(join(made.folder, 'marks.jsonl'), 'utf8')).not.toContain('it was printed')
+    await page.run('(() => { window.fetch = realFetch; void load() })()')
+    await page.until(`document.querySelector('${is('fails')} .judged [role=status]')?.textContent === 'Kept'`)
+    expect(readFileSync(join(made.folder, 'marks.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)).at(-1)).toMatchObject({ step: 'fails-d', right: false, note: 'it was printed', cause: { what: 'late' } })
+    expect(await note('fails')).toBe('it was printed')
+    await page.key('Escape')
+  })
+
+  it('keeps a note that is being written where Escape closes the event, and where all is loaded anew', async () => {
+    await loud('esc')
+    await page.click(`${is('esc')} .time`)
+    await page.until("document.querySelector('.whole')")
+    await page.click(`${is('esc')} .button.wrong`)
+    await page.type('it was closed')
+    await page.key('Escape')
+    await page.until("!document.querySelector('.whole')")
+    await expect.poll(() => readFileSync(join(made.folder, 'marks.jsonl'), 'utf8'), { timeout: 8_000 }).toContain('it was closed')
+    expect(await note('esc')).toBe('it was closed')
+    await loud('anew')
+    await page.click(`${is('anew')} .button.wrong`)
+    await page.type('the first half ')
+    // As after the connection was away.
+    await page.run("document.querySelector('.event').dataset.old = 'yes'; load()")
+    await page.type('and the second')
+    expect(await note('anew')).toBe('the first half and the second')
+    await page.key('Enter')
+    await page.until("!document.querySelector('.event[data-old]')")
+    await page.until(`document.querySelector('${is('anew')} .judged input').value === 'the first half and the second'`)
+  })
+
+  it('leaves what is under the mouse where it is between press and release, and the keys on the button they were on', async () => {
+    append({ id: 'tp', at: at(), kind: 'conversation', title: '', began: 'person' }, { id: 'tp1', at: at(), kind: 'heard', title: '', in: 'print the card', ms: 1, talk: 'tp' }, { id: 'tp1-s', at: at(), kind: 'said', title: 'Said: Okay.', in: 'Okay.', from: ['tp1'], talk: 'tp', ms: 1 })
+    await reads('tp1', /Okay\./, 2)
+    await top()
+    const where = `(() => { const { left, top } = document.querySelector('${is('tp1')} .button.right').getBoundingClientRect(); return [Math.round(left), Math.round(top)] })()`, was = await page.run(where)
+    await page.run(`(() => { const one = document.querySelector('${is('tp1')}'); window.moves = 0; new MutationObserver((all) => { moves += all.filter((it) => [...it.removedNodes].includes(one)).length }).observe(one.parentElement, { childList: true }); one.querySelector('.button.right').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) })()`)
+    append(news('tp-other', 'agent-7', 'The icon is right.'), { id: 'tp2', at: at(-500), kind: 'heard', title: '', in: 'and the menu', ms: 1, talk: 'tp' }, { id: 'tp2-t', at: at(-500), kind: 'talk', title: 'Answering', from: ['tp2'], in: 'x', talk: 'tp' })
+    await reads('tp2', /Thinking/, 1)
+    expect([await page.run('moves'), await page.run(where)]).toEqual([0, was])
+    await page.run(`void document.querySelector('${is('tp1')} .button.right').dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))`)
+    append({ id: 'tp2-t', title: 'Answered', ms: 9, runs: [{ out: '<say>Yes.</say>', ms: 9 }] }, { id: 'tp', ended: 'goodbye', ms: 9 })
+    await page.until(`!document.querySelector('${is('tp2')}.live')`)
+    // By the keys: the news of their own mark draws the row anew.
+    await loud('keys')
+    await page.run(`(() => { document.querySelector('${is('keys')} .button.wrong').click(); document.querySelector('${is('keys')} .button.wrong').focus(); window.its = document.querySelector('${is('keys')}') })()`)
+    await page.until(`document.querySelector('${is('keys')}') !== its`)
+    expect(await page.run(`document.activeElement === document.querySelector('${is('keys')} .button.wrong')`)).toBe(true)
   })
 
   it('takes nothing from the person who writes a note on a row while that very event is thought about anew', async () => {
