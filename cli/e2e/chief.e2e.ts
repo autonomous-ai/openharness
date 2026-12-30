@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest'
 import { BETA, ChiefDay } from './harness/chiefDay.js'
 import { asked, lastWords, said, SAYS_SENT } from './harness/chiefMind.js'
 import type { Answer } from './harness/chiefRelay.js'
-import { REAL_CLAUDE, type ChiefWorld } from './harness/chiefWorld.js'
+import { asTapped, REAL_CLAUDE, type ChiefWorld } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
 it('is the Chief that this checkout\'s firmware says it has: a Pro that says another one is left dim', () => {
@@ -236,9 +236,10 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     await asks(site, 'The banner is drawn. Red or green?', { ...BETA, kind: 'design', question: 'Which banner?', options: ['Red', 'Green'], spoken: 'The banner is drawn. Red or green?' }, 1)
     await asks(docs, 'The guide is written. Publish it now?', { ...BETA, question: 'Publish the guide now?', options: ['Publish it', 'Wait'], spoken: 'The guide is written. Publish it now, or wait?' }, 2)
     await asks(shop, 'The sale can start. Today or Monday?', { ...BETA, question: 'When does the sale start?', options: ['Today', 'Monday'], spoken: 'The sale can start. Today or Monday?' }, 3)
+    // A row says its question alone, and the light all of it.
     let since = world.pro.heard.length
     world.pro.tap(2)
-    expect((await world.pro.says(since)).text).toBe('The sale can start. Today or Monday?')
+    expect((await world.pro.says(since)).text).toMatch(asTapped('The sale can start. Today or Monday?'))
     world.tell('Monday')
     expect(await world.given(shop, 'Monday')).toMatch(/^Monday/)
     await world.pro.light(2)

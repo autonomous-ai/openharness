@@ -12,7 +12,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { asked, said, SAYS_LATER, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { Answer } from './harness/chiefRelay.js'
 import { HAS_TALKS } from './harness/chiefPro.js'
-import { ChiefWorld, isMine, ONE_BY_ONE, REAL_CLAUDE, type WorldOptions } from './harness/chiefWorld.js'
+import { asTapped, ChiefWorld, isMine, ONE_BY_ONE, REAL_CLAUDE, type WorldOptions } from './harness/chiefWorld.js'
 import { CLI_ROOT, until } from './harness/daemon.js'
 import { atVersion } from './harness/release.js'
 
@@ -573,7 +573,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     const wrong: string[] = []
     for (const finalMs of [20, 300, 700, 1_400]) {
       it.backend.speechStream = { wordMs: 20, finalMs }
-      if (isPut) expect(await hears(it, () => it.pro.pick(it.pro.rows[0]!.id))).toContain(PHONE.spoken)
+      if (isPut) expect(await hears(it, () => it.pro.pick(it.pro.rows[0]!.id))).toMatch(asTapped(PHONE.spoken))
       it.pro.hangUp()
       await sleep(700)
       const since = it.pro.heard.length, given = it.allGiven(site).length
@@ -913,7 +913,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('Twenty that wait', () => {
       expect(pro.rows.map(({ id }) => id), 'the list under a finger').toEqual(seen)
       let since = pro.heard.length
       expect(lift()).toBe(fifth.id)
-      expect((await pro.says(since)).text).toBe(of(fifth.id).spoken)
+      expect((await pro.says(since)).text).toMatch(asTapped(of(fifth.id).spoken))
       expect(pro.lit).toBe(fifth.id)
       expect(pro.rows.map(({ id }) => id), 'the others stay where they are').toEqual(seen.filter((id) => id !== second.id))
 

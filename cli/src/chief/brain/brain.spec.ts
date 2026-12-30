@@ -183,6 +183,11 @@ describe('what another computer wrote', () => {
     brain.line({ taken: 'd1-bbb' })
     expect(devices.lights.at(-1)).toBe(0)
   })
+  it('is green on LIVE as it is on the list, and not with the next word of some agent', async () => {
+    const message = reader.write(site, 'agent', 'Open it?')
+    await there((book) => { book.write('decisions', { id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'ship', agent: site.id, machine: 'm1', message: 1, saw: sawOf(message), question: 'Open it?', options: ['Yes', 'No'], facts: [], spoken: 'Open it now?', pick: 0, why: 'x', by: 'm' }) })
+    expect([devices.lights.at(-1), devices.green.at(-1)]).toEqual([1, [site.id]])
+  })
 })
 
 describe('how Chief goes about them, and what it would choose', () => {

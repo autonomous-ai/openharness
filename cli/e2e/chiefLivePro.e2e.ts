@@ -93,6 +93,23 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
     await rests()
   }, 120_000)
 
+  it('they talk for two minutes, with a breath here and there: nothing ends it but their press, and all of it goes', async () => {
+    failure()
+    const had = world.allGiven(docs).length, parts = Array.from({ length: 9 }, (_, i) => `Shelf ${i + 1} goes up.`), all = parts.join(' … ')
+    await opens(docs)
+    const from = Date.now()
+    for (const [i] of parts.entries()) {
+      await pro.says(all)
+      await sleep(i % 3 ? 900 : 2_600)
+      expect([pro.screen.mic, pro.screen.line, world.allGiven(docs).length], `cut off after ${Math.round((Date.now() - from) / 1_000)} s`).toEqual([true, docs, had])
+    }
+    console.log(`they talked for ${Math.round((Date.now() - from) / 1_000)} s`)
+    press(docs)
+    await until('it to have that', () => world.allGiven(docs).length > had || null, 20_000, 10)
+    expect(world.allGiven(docs).slice(had)).toEqual([parts.join(' ')])
+    await rests()
+  }, 260_000)
+
   it('the next tile while they still speak: each has its own words', async () => {
     failure()
     const [atHarbor, atDocs] = [world.allGiven(harbor).length, world.allGiven(docs).length]

@@ -680,6 +680,20 @@ describe('what is news', () => {
     await pass()
     expect(devices.green.at(-1)).toEqual([])
   })
+  it('leave to run a command, which is a row of Chief\'s, is none at an agent that they did not call', async () => {
+    has(site, 'Count the nails.')
+    await writesTo(site, 'I count them with a command.')
+    reader.change(site, { state: 'asking', question: { id: 'q1', text: 'It waits for leave to run a command.', options: ['Yes', 'No'], isLeave: true }, at: new Date().toISOString() })
+    open = [{ id: 'd1-aaa', agent: site.id, message: 2, t: new Date().toISOString(), saw: { at: new Date().toISOString(), text: 'x' }, options: ['Yes', 'No'], spoken: 'It waits for leave to run a command.', isAtKeyboard: true } as Decision]
+    line.look()
+    await pass(5_000)
+    expect(devices.green.flat()).toEqual([])
+    // A question of its beside that waits for them.
+    open = [...open, { ...open[0]!, id: 'd2-aaa', isAtKeyboard: undefined, spoken: 'Blue nails, or red ones?' }]
+    line.look()
+    await pass()
+    expect(devices.green.at(-1)).toEqual([site.id])
+  })
   it('has its words ready before a press, those that are green of many, two at a time', async () => {
     let now = 0, most = 0
     const done: Array<() => void> = []

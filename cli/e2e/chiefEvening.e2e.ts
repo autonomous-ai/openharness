@@ -7,7 +7,7 @@
  */
 import { expect, it } from 'vitest'
 import { asked, said, SAYS_LATER, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
-import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
+import { asTapped, ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
 const OLD = process.env.CHIEF_OLD_BUILD
@@ -60,7 +60,7 @@ it.skipIf(!REAL_CLAUDE || !OLD)('an update with the Pro unplugged: what was sett
     await until('the list', () => pro.rows.length >= 3 || null, 20_000, 50)
     expect(pro.rows.map(({ topic }) => topic).sort()).toEqual(['Flag', 'Lamp', 'Poster'])
     since = pro.heard.length
-    expect(await hears(() => pro.pick(pro.rows.find((row) => row.topic === 'Poster')!.id))).toContain('The poster is drawn.')
+    expect(await hears(() => pro.pick(pro.rows.find((row) => row.topic === 'Poster')!.id))).toMatch(asTapped('The poster is drawn. Do it?'))
     expect(await hears(() => world.tell('Yes.'))).toMatch(SAYS_SENT)
     await world.given(agents[0], 'The poster is drawn.')
     await new Promise((done) => setTimeout(done, 3_000))
