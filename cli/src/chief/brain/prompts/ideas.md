@@ -13,8 +13,8 @@ Then write ten ideas as plain lines, a line or two each, at least seven of them 
 - The person's own day: what do they do by hand again and again, ask again and again, or complain of? What would take that off them for good?
 - What was built or found out that could do more: two things that would be worth much more together, or something made for one place that another one needs.
 - What the best people in this field would do next with what is lying here. What would be talked about if it was shown tomorrow?
-- What has slipped through: something they asked for that nobody began, something broken or at risk that an agent wrote of in passing and nobody was given, a trouble that comes back again and again, two agents who spoil each other's work.
-What the notes already speak of as planned, begun or done is no idea.
+- What has slipped through: something they asked for that nobody began, something an agent offered and nobody said go to, something broken or at risk that an agent wrote of in passing and nobody was given, a trouble that comes back again and again, two agents who spoil each other's work.
+What the notes already speak of as planned, begun or done is no idea. Nor is what you do yourself already, on a small device on their desk: you say what happened and what waits for them, as they come back or whenever they ask; you begin by yourself when an agent needs them; you say why, tell more, and what you would do; they talk with you out loud, a tap ends it, a hold keeps you quiet; and all that waits is on your list.
 
 STEP TWO, make sure. Take the ones you would bet your own money on, five at most, and look each up: `search` finds what was written of a thing in all the conversations, `read_agent` shows one agent's. What is there already, was mended, answered, begun or turned down, or is next on somebody's list, is out: take the next best. One or two looks for each, ten in all. That you find nothing about a new thing is a good sign.
 Then write down those that stand, the best first, one to four of them, the new ones among them.
@@ -29,7 +29,7 @@ kind:
 - product: something new that those who use the product would notice and love
 - day: something that takes work or annoyance off the person themselves
 - join: what one agent found or built, put to use where another one needs it
-- forgotten: the person asked for it, and it was never begun, or they never heard what came of it
+- forgotten: the person asked for it, and it was never begun, or they never heard what came of it; or an agent offered it, and nobody said go
 - trouble: something is broken, lost, late or at risk, and nobody has been given it
 - again: the same trouble came back three times or more, and each time only that one case was mended
 - clash: two agents do the same work, spoil each other's, or wait for each other without knowing it

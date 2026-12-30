@@ -5,11 +5,11 @@
  *   npx tsx src/chief/brain/testing/lookScore.ts [--runs 1] [--all | --still] [--prompt <file>] [--thinking 1500]
  *
  * One look at each of the 12 agents in TELLING, those on which prompts and models have differed most: 12 calls. That tells a
- * worse prompt from a better one, not a good one from one a little better. --all does: three looks at every agent of all 50
+ * worse prompt from a better one, not a good one from one a little better. --all does: three looks at every agent of all 51
  * moments, of which two must agree, with what code makes of them. --prompt: another file in place of prompts/think-look.md.
  * --thinking: how many tokens a look may think, 2,500 unless said: on a slow server that is most of what it takes.
  *
- * --still: the other call, whether a question still waits after more was said, on its 14 moments (stillCases.ts).
+ * --still: the other call, whether a question still waits after more was said, on its 17 moments (stillCases.ts).
  *
  * CHIEF_SCORE_CALLS: at most so many calls at once, 4 unless it says another number.
  */

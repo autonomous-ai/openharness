@@ -182,6 +182,19 @@ describe('a look', () => {
     }
   })
 
+  it('counts "it goes in circles" only with words of the agent that say it failed again', async () => {
+    // It looks whether it is noon: the same call, and nothing fails. Two looks of three would have stopped it.
+    const said: Said[] = [[-9, 'person', 'Count until noon'], [-8, 'agent', 'The import timed out at batch 40 once more.'], [0, 'agent', 'Nothing for me yet. Waiting for noon.']]
+    for (const [quote, count] of [['The import timed out at batch 40 once more', 1], ['Count until noon', 0], ['it runs the same check again and again', 0], ['', 0]] as const) {
+      const { turn, made, steps } = open(kept({ shop: said }), { looks: () => [{ ...yes, need: 'circles', fails: quote }, { ...yes, need: 'circles', fails: quote }, no] })
+      await turn(0)
+      expect([quote, made.length]).toEqual([quote, count])
+      const code = steps.find((one) => one.kind === 'look')!.code!
+      if (!count) expect(code).toContain(`Look 2 says it goes in circles, but its own words do not say that anything failed again${quote && `: "${quote}"`}, so it does not count.`)
+      await think!.close()
+    }
+  })
+
   it('is taken half an hour later at one that another agent started, and at once when the person wrote to it or it asks on its screen', async () => {
     const told: Said[] = [[-9, 'other', 'lead: split the module, propose first'], [0, 'agent', 'By feature, or by layer?']]
     const { turn, looked, steps, asked } = open(kept({ helper: told, theirs: [[-20, 'person', 'Use the new names'], ...told], asks: told }, {
@@ -241,7 +254,7 @@ describe('a look', () => {
     const at: number[] = []
     for (let minute = 0; minute < 31; minute++) if ((await turn(minute))?.looks.length) at.push(minute)
     expect(at).toEqual([CIRCLE - 1, 2 * CIRCLE - 1, 20 + CIRCLE])
-    expect(looked[0]).toMatch(/still at work[^]*It made the same call 8 times of late: Bash: npm run import/)
+    expect(looked[0]).toMatch(/still at work[^]*It made the same call 8 times of late, as one that waits does too: Bash: npm run import/)
     expect(made[0]).toMatchObject({ agent: 'loop', message: CIRCLE + 1 })
   })
 

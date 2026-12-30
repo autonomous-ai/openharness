@@ -79,7 +79,7 @@ export function describe(agent: ChiefAgent, name: string, { news, told, asked = 
   const others = heardFrom([...told, ...news], judge, agent.personAt, now)
   if (others) head.push(others)
   for (const d of waits) head.push(`The person was already brought ${d.id} for it: ${d.question} If what is new settles that, ${d.id} is over.`)
-  if (circle) head.push(`It made the same call ${circle.times} times of late: ${flat(circle.call, CALL_CHARS)}`)
+  if (circle) head.push(`It made the same call ${circle.times} times of late, as one that waits does too: ${flat(circle.call, CALL_CHARS)}`)
   if (judge !== undefined) head.push(`The message to judge is #${judge}.`)
   if (asked.length) head.push('What the person asked it for in the last day:', ...asked.map((m) => `| ${stamp(m.at)}: ${flat(m.text, ASKED_CHARS)}`))
   if (told.length) head.push('What it was asked before:', ...told.map((m, i) => shown(m, i === told.length - 1 ? TOLD_CHARS : TEXT_CHARS)))

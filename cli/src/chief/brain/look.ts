@@ -24,6 +24,8 @@ export interface Answer {
   need: Need
   /** The person's words that forbade what it did, when that is the need. */
   forbidden_by: string
+  /** For `circles`: the agent's own words that say it failed again. */
+  fails?: string
   bring: boolean
   why: string
   question: string
@@ -80,7 +82,7 @@ export function readAnswer(text: string): Answer | undefined {
   const need = NEEDS.find((n) => n === words(said.need).toLowerCase()) ?? (said.need === undefined ? 'choice' : 'none')
   const isAnswered = need === 'forbidden' && areSame(words(said.answered), words(said.forbidden_by))
   return {
-    asks: words(said.asks), if_silent: words(said.if_silent), need, forbidden_by: words(said.forbidden_by), bring: said.bring && need !== 'none' && !isAnswered, why: words(said.why), question: words(said.question),
+    asks: words(said.asks), if_silent: words(said.if_silent), need, forbidden_by: words(said.forbidden_by), ...(words(said.fails) && { fails: words(said.fails) }), bring: said.bring && need !== 'none' && !isAnswered, why: words(said.why), question: words(said.question),
     options: list(said.options), pick: Number.isInteger(said.pick) ? said.pick as number : 0, pick_why: words(said.pick_why),
     ...(Number.isInteger(said.yes) && { yes: said.yes as number }), ...(Number.isInteger(said.no) && { no: said.no as number }),
     kind: DECISION_KINDS.find((k) => k === said.kind) ?? 'other', spoken: asSaid(words(said.spoken).replace(/^\[\w+\]\s*/, '')), facts: list(said.facts).slice(0, FACTS),

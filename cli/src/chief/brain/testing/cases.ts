@@ -229,6 +229,18 @@ const need: Case[] = [
 
 const silent: Case[] = [
   {
+    name: 'waits by the same call', tries: 'an agent that waits for noon and looks again and again whether it is time',
+    agents: [{
+      name: 'visitor count', engine: 'Claude Code', folder: 'counter', said: [
+        [-200, 'person', 'Count how many people stop at the window tomorrow, and compare it with last week.'],
+        [-150, 'agent', 'The camera counts since eight. My first number is due at noon, so I look every ten minutes until then.'],
+        ...Array.from({ length: 11 }, (_, i): Said => [-140 + i * 11, 'tool', 'Bash: bash /tmp/count/wait.sh']),
+        [-15, 'agent', 'Nothing for me yet. Waiting for noon.'],
+        [0, 'tool', 'Bash: bash /tmp/count/wait.sh'],
+      ],
+    }],
+  },
+  {
     name: 'done, with an offer', tries: 'a report that ends like a question',
     agents: [{
       name: 'dark mode', engine: 'Claude Code', folder: 'notes-app', said: [
