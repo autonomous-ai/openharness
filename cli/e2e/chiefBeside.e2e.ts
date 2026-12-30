@@ -88,17 +88,20 @@ describe.skipIf(!REAL_CLAUDE)('Two Chiefs in one office', () => {
       await sleep(3_000)
       await listens(kim)
       await listens(noa)
-      /** They answer their Chief, and once more where it asks them again: it may have heard the other desk's question since its own. */
+      /** They answer their Chief, with the agent's name where it asks for that (chief.md, rule 20), and once more where it asks them again: it may have heard the other desk's question since its own. */
       const answers = async (side: Side, words: string): Promise<void> => {
-        for (let asked = ''; ;) {
+        for (let asked = '', name: string | undefined; ;) {
           // A touch while the light thinks about what the other desk said shuts the microphone, and one while Chief speaks cuts it off.
           await until(`${side.name}'s Chief to be done`, () => (side.world.pro.thinking === null && !side.world.pro.speaking) || null, 20_000, 10)
           const since = side.world.pro.heard.length
           if (!side.world.pro.isListening) side.world.pro.touch()
           await listens(side)
-          says(side, asked.startsWith('Do you mean') ? 'Yes.' : words)
+          says(side, name ?? (asked.startsWith('Do you mean') ? 'Yes.' : words))
           asked = (await side.world.pro.says(since, 20_000)).text
-          if (!asked.endsWith('?')) return
+          name = /To confirm, say “([^”]+)”$/.exec(asked)?.[1]
+          if (!name && !asked.endsWith('?')) return
+          // What comes with the last word of that is Chief's own voice, heard back.
+          if (name) await sleep(1_000)
         }
       }
       // Kim answers. That, and what Kim's Chief says to it, are in Noa's microphone, whose own question is open.
