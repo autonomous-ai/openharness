@@ -25,6 +25,20 @@ function Vk($label, $do) {
   & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do $do -Out $r | Out-Null
   Say "key $label ($do)"
 }
+function Files($label) {
+  Say "files under ~\.local\share\muse ($label)"
+  Get-ChildItem -Path (Join-Path $env:USERPROFILE '.local\share\muse') -Recurse -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | ForEach-Object { $_.LastWriteTime.ToString('HH:mm:ss.fff') + ' ' + $_.Length + ' ' + ($_.FullName -replace [regex]::Escape($env:USERPROFILE), '~') }
+}
+function Procs($label) {
+  Say "processes ($label): muse, its children, and its parents"
+  $all = @(Get-CimInstance Win32_Process)
+  $mine = @($all | Where-Object { $_.Name -like 'muse*' })
+  $ids = New-Object System.Collections.Generic.HashSet[int]
+  foreach ($m in $mine) { $id = $m.ProcessId; for ($i = 0; $i -lt 6 -and $id; $i++) { [void]$ids.Add($id); $q = $all | Where-Object { $_.ProcessId -eq $id }; if (-not $q -or $q.Name -eq 'Runner.Worker.exe') { break }; $id = $q.ParentProcessId } }
+  $kids = @($all | Where-Object { $ids.Contains([int]$_.ParentProcessId) })
+  foreach ($k in $kids) { [void]$ids.Add($k.ProcessId) }
+  $all | Where-Object { $ids.Contains([int]$_.ProcessId) } | Sort-Object ProcessId | ForEach-Object { "  $($_.ProcessId) <- $($_.ParentProcessId) $($_.Name) :: $($_.CommandLine -replace [regex]::Escape($env:USERPROFILE), '~')" }
+}
 function Start-Muse($label) {
   Say "start ($label)"
   $p = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList '/k', "cd /d `"$work`" && `"$muse`" --provider echo" -WorkingDirectory $work -PassThru
@@ -59,7 +73,10 @@ Dump 'sandbox-question'
 Start-Sleep 2
 & $muse sandbox windows setup 2>&1 | Select-Object -Last 1
 
+Files 'before the second start'
 Start-Muse 'second'
+Files 'just opened, trust question, no prompt'
+Procs 'just opened'
 Dump 'trust-question'
 Keys 'trust-1' '1'
 Start-Sleep 3
@@ -67,6 +84,7 @@ Dump 'theme-question'
 Vk 'theme-enter' 'enter'
 Start-Sleep 3
 Dump 'idle-empty'
+Files 'idle, no prompt yet'
 
 $data = Join-Path $env:USERPROFILE '.local\share\muse'
 $stop = Join-Path $t 'watch.stop'; $wlog = Join-Path $t 'watch.log'
@@ -88,6 +106,7 @@ New-Item -ItemType File -Force -Path (Join-Path $t 'slow.flag') | Out-Null
 Keys 'slow' 'a slow turn' -Enter
 Start-Sleep 3
 Dump 'turn-running'
+Procs 'in a turn'
 Keys 'queued' 'words while it runs' -Enter
 Start-Sleep 2
 Dump 'queued-input'
@@ -103,7 +122,21 @@ Dump 'after-esc'
 Keys 'draft' 'a draft not sent'
 Start-Sleep 1
 Dump 'draft-idle'
-Start-Sleep 2
+Keys 'draft-clear' ('x' * 16) | Out-Null
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do type -TextFile (Join-Path $out 'keys-draft.in') -Out (Join-Path $out 'back.result') -Form back | Out-Null
+Start-Sleep 1
+Dump 'before-clear'
+Say 'session.jsonl files before /clear'
+Get-ChildItem -Path $data -Recurse -Filter 'session.jsonl' | ForEach-Object { $_.LastWriteTime.ToString('HH:mm:ss.fff') + ' ' + $_.Length + ' ' + $_.Directory.Name }
+Keys 'clear' '/clear' -Enter
+Start-Sleep 5
+Dump 'after-clear'
+Say 'session.jsonl files 5 s after /clear, no prompt'
+Get-ChildItem -Path $data -Recurse -Filter 'session.jsonl' | ForEach-Object { $_.LastWriteTime.ToString('HH:mm:ss.fff') + ' ' + $_.Length + ' ' + $_.Directory.Name }
+Keys 'after-clear-prompt' 'first words after clear' -Enter
+Start-Sleep 8
+Say 'session.jsonl files after the next prompt'
+Get-ChildItem -Path $data -Recurse -Filter 'session.jsonl' | ForEach-Object { $_.LastWriteTime.ToString('HH:mm:ss.fff') + ' ' + $_.Length + ' ' + $_.Directory.Name }
 
 New-Item -ItemType File -Force -Path $stop | Out-Null
 Start-Sleep 2
