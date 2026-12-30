@@ -439,7 +439,7 @@ export function publishReply(requestId: string, msg: unknown): Promise<number> {
 
 // ── the servers that learn how each person decides (lib/decideServer.ts) ─────────────────────────
 
-// On the app-proxy's connection: a night's calls are up to 4 MB, and must not cost this pod its chats and presence.
+// On the app-proxy's connection: a night's calls are up to 11 MB, and must not cost this pod its chats and presence.
 const decideChannel = (of: string): string => `chiefdecide:${of}`
 
 export function subscribeDecideWork(server: string, cb: (msg: unknown) => void): Promise<() => void> {

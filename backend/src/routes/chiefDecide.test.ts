@@ -4,7 +4,7 @@
 // Everybody's words are marked. After each test none of them may be in anything that was logged, measured or kept.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { generateKeyPairSync, randomUUID, sign, type KeyObject } from 'node:crypto'
+import { generateKeyPairSync, randomBytes, randomUUID, sign, type KeyObject } from 'node:crypto'
 import { connect, type AddressInfo } from 'node:net'
 import { gunzipSync, gzipSync } from 'node:zlib'
 
@@ -258,13 +258,21 @@ describe('what a person\'s Chief asks', () => {
     const plain = await fetch(`${pods[0]!.url}/api/chief/decide/pick`, { method: 'POST', headers: { authorization: 'Bearer kim', 'content-type': 'application/json' }, body: '{}' })
     expect(plain.status).toBe(400)
     // Refused by the size that it says it has, before a byte of it comes.
-    for (const [what, method, most] of [['pick', 'POST', 256 * 1024], ['calls', 'PUT', 3 * 1024 * 1024]] as const) expect(await begins(what, method, most + 1)).toBe(413)
+    for (const [what, method, most] of [['pick', 'POST', 256 * 1024], ['calls', 'PUT', 8 * 1024 * 1024]] as const) expect(await begins(what, method, most + 1)).toBe(413)
     expect(fakes.told).toEqual([])
+  })
+
+  it('may be as long as many years of anybody\'s calls are', async () => {
+    expect(await begins('calls', 'PUT', 8 * 1024 * 1024 + 1)).toBe(413)
+    const work = takes(), body = randomBytes(8 * 1024 * 1024 - 1), asked = asks('calls', { method: 'PUT', body }), [one] = await work
+    expect(Buffer.from(one!.body!, 'base64').equals(body)).toBe(true)
+    await says(one!.id, 202, { learning: true })
+    expect((await asked).status).toBe(202)
   })
 
   it('is one at a time where it is their calls, and what is too much is refused before it is read', async () => {
     const work = takes(), first = asks('calls', { method: 'PUT', body: packed({ calls: WORDS }) }), [one] = await work
-    expect(await begins('calls', 'PUT', 3 * 1024 * 1024)).toBe(429)
+    expect(await begins('calls', 'PUT', 8 * 1024 * 1024)).toBe(429)
     await says(one!.id, 202, { learning: true })
     expect((await first).status).toBe(202)
     // Its place is free again, also where one was refused or left.
@@ -298,7 +306,7 @@ describe('what a person\'s Chief asks', () => {
     both.on('error', () => {})
     await vi.waitFor(async () => { expect(await begins('calls', 'PUT', 1_000_000)).toBe(429) }, { timeout: 2_000, interval: 50 })
     both.destroy()
-    const isFree = async (who: string): Promise<void> => { await vi.waitFor(async () => { expect(await begins('calls', 'PUT', 3 * 1024 * 1024 + 1, who)).toBe(413) }, { timeout: 2_000, interval: 50 }) }
+    const isFree = async (who: string): Promise<void> => { await vi.waitFor(async () => { expect(await begins('calls', 'PUT', 8 * 1024 * 1024 + 1, who)).toBe(413) }, { timeout: 2_000, interval: 50 }) }
     await isFree('kim')
     // A body that never ends: as long as it is waited for, and no longer.
     const from = Date.now(), slow = connect(Number(new URL(pods[0]!.url).port), '127.0.0.1', () => {

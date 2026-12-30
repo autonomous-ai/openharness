@@ -28,16 +28,17 @@ const NOTHING: Answer = { status: 200, said: { ready: false, learning: false } }
 /**
  * How each is asked, how long it is waited for, how often one account may, how many of one account ([mine]) and of all on this pod ([all]) may be on their way
  * at once, and what it hears that no server knows: only its calls find it one. Chief gives up a pick after 5 s and asks for one after the other, and one card
- * answers everybody's; one person's 2,439 calls are 0.9 MB packed, and they are sent once a night. A question has all its options in a few thousand letters.
- * What is on its way is held here, and goes over Redis, so four people's calls at once are enough: whoever comes then tries again after ten minutes.
+ * answers everybody's. One person's 2,592 calls are 0.8 MB packed, and all of them count, so 8 MB is seven years of the most that anybody we know decides: it
+ * is there against a Chief that is broken. A question has all its options in a few thousand letters. What is on its way is held here, and goes over Redis, so
+ * four people's calls at once are enough (8 MB each were across in half a second, 2026-12-30): whoever comes then tries again after ten minutes.
  */
 const ASKS: Record<Asked, { method: 'GET' | 'PUT' | 'POST' | 'DELETE'; most: number; waitMs: number; perHour: number; mine: number; all: number; unknown?: Answer }> = {
   state: { method: 'GET', most: 0, waitMs: 10_000, perHour: 600, mine: 4, all: 1_000, unknown: NOTHING },
-  calls: { method: 'PUT', most: 3 * 1024 * 1024, waitMs: 30_000, perHour: 12, mine: 1, all: 4 },
+  calls: { method: 'PUT', most: 8 * 1024 * 1024, waitMs: 30_000, perHour: 12, mine: 1, all: 4 },
   pick: { method: 'POST', most: 256 * 1024, waitMs: 8_000, perHour: 300, mine: 2, all: 100, unknown: { status: 409, said: { error: 'no model is used for them' } } },
   forget: { method: 'DELETE', most: 0, waitMs: 10_000, perHour: 12, mine: 1, all: 100, unknown: NOTHING },
 }
-/** Whoever is slower with a body gives its place to the next: 3 MB in it are 0.8 Mbit/s. Chief waits a minute for the whole of it. */
+/** Whoever is slower with a body gives its place to the next: 8 MB in it are 2.2 Mbit/s, and the most that anybody sends now 0.2. Chief waits a minute for the whole of it. */
 const BODY_MS = 30_000
 const ANSWER_MAX_BYTES = 64 * 1024
 const workBody = z.object({ room: z.number().int().min(0).max(1_000_000) })
