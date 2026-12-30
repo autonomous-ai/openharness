@@ -24,7 +24,7 @@ const AGAIN_MS = 5_000
 /** How long the rows of before serve while the file is broken or gone. */
 const GONE_MS = 60_000
 /** More agents than are open outside Harness on one computer. */
-const ROWS_MOST = 200
+export const ROWS_MOST = 200
 const NAME_MOST = 200
 const PATH_MOST = 4_096
 

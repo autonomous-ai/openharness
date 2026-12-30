@@ -178,10 +178,10 @@ describe('how each one stands', () => {
 describe('who is on it', () => {
   it('one that herdr lists and a hook told of is one row; one that only herdr lists is one too', async () => {
     await begun()
-    listed = [agent(1), agent(2, { state: 'working' })]
+    listed = [agent(1), agent(2, { state: 'working' }), agent(3, { app: 'terminal' })]
     hook('turn-start')
     await soon()
-    expect(rows().map(({ id, state, app }) => [id, state, app])).toEqual([[idOf(1), 'working', 'Terminal'], [idOf(2), 'working', 'Herdr']])
+    expect(rows().map(({ id, state, app }) => [id, state, app])).toEqual([[idOf(1), 'working', 'Terminal'], [idOf(2), 'working', 'iTerm2'], [idOf(3), 'idle', 'herdr']])
   })
 
   it('none of Harness\'s own, whoever lists it, and not one it takes over', async () => {
@@ -261,10 +261,12 @@ describe('who is on it', () => {
     const at = Date.now()
     listed = Array.from({ length: 230 }, (_, n) => agent(n, {
       state: n < 3 ? 'needs-you' : n < 6 ? 'working' : 'idle', lastActivityAt: at - (n < 6 ? DAY : n * 1_000) }))
+    // The dial's list has them in its own order, and this one keeps it.
+    listed.reverse()
     await begun()
     await soon(1_000)
     expect(asked).toHaveLength(230)
-    expect(rows().map(({ id }) => id)).toEqual(Array.from({ length: 200 }, (_, n) => idOf(n)))
+    expect(rows().map(({ id }) => id)).toEqual(Array.from({ length: 200 }, (_, n) => idOf(199 - n)))
   })
 })
 
@@ -277,7 +279,6 @@ describe('after a start', () => {
     const [first, second] = rows()
     await before.close()
     world.told.length = 0
-    observed.onChange(() => {})
     for (const n of [1, 2]) hook('session-end', n)
     vi.setSystemTime(Date.now() + 20_000)
     await observed.tick()
@@ -292,7 +293,7 @@ describe('after a start', () => {
     list.scanned()
     await soon()
     expect(row(1)).toEqual(first)
-    expect(row(2)).toEqual({ ...second, state: 'stopped', since: expect.any(String) })
+    expect(row(2)).toEqual({ ...second, folder: 'garden', state: 'stopped', since: expect.any(String) })
     expect(asked.filter(({ session }) => session === 'talk-2')).toHaveLength(1)
   })
 
@@ -317,8 +318,9 @@ describe('whose it is', () => {
     let now = 0, most = 0
     world.ask = async (one) => { most = Math.max(most, ++now); await new Promise((done) => setTimeout(done, 20)); now--; return words(one) }
     listed = Array.from({ length: 10 }, (_, n) => agent(n + 1))
-    await begun()
-    await soon(500)
+    const list = open()
+    list.scanned()
+    for (let i = 0; i < 20; i++) { list.changed(); await soon(30) }
     expect([rows().length, most]).toEqual([10, 1])
   })
 
@@ -479,7 +481,7 @@ describe('what fails', () => {
     list.changed()
     list.scanned()
     await soon()
-    expect(new Set(logged)).toEqual(new Set(['[device] outside list · read · RangeError']))
+    expect(logged).toEqual(['[device] outside list · read · RangeError'])
     read.mockRestore()
     hook('session-start')
     await soon()
