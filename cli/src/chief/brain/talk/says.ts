@@ -308,7 +308,7 @@ export function openSays(talk: Talking): Says {
     // A clip that ran dry while the model wrote is over: what comes after it is said by itself.
     // The Pro did not take the first of it: all of it is said, and none of it counts as heard.
     if (on && turn.taken && !await turn.taken) return void await speak({ text: behind(text), answers: turn.id, ...more }, undefined, laid)
-    const clip = on?.isOver && rest ? await speak({ text: behind(rest), ...more }, undefined, laid) : await speak({ text: behind(on ? rest : text), answers: turn.id, ...more }, on, laid)
+    await (on?.isOver && rest ? speak({ text: behind(rest), ...more }, undefined, laid) : speak({ text: behind(on ? rest : text), answers: turn.id, ...more }, on, laid))
   }
   /** A few words by code before the answer, which goes on in the same clip. No microphone opens in between. */
   const early = (turn: Answering, text: string, why: string): void => {

@@ -11,7 +11,7 @@ import { untilFree } from './reason.js'
 import { SessionFailed, type AskOptions, type Session } from './session.js'
 import type { Behind } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk
 let site: ChiefAgent, docs: ChiefAgent, dir: string
@@ -25,7 +25,7 @@ const RAW = 'just as it is: '
 const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now\.)$/, WENT_VI = /^(?:Đã chuyển lời xong!|Lời nhắn tới nơi rồi\.|Bên đó nhận được lời nhắn rồi\.)$/
 const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|Gửi cho ${who} rồi nhé!|Xong, ${who} nhận rồi\\.|${who} có rồi nhé\\.)$`)
 const session: Session = {
-  ask: async (text, options = {}) => {
+  ask: async (...given) => await obeys(() => talk, delivery, () => reader.agents(), async (text, options = {}) => {
     asked.push(text)
     const { signal } = options
     const cut = new Promise<never>((_, reject) => { signal?.addEventListener('abort', () => queueMicrotask(() => reject(new SessionFailed('cancelled', true))), { once: true }) })
@@ -36,7 +36,7 @@ const session: Session = {
     // It comes a few letters at a time, as the real one's does.
     for (let at = 9; at < out.length + 9; at += 9) options.onText?.(out.slice(0, at), false)
     return { text: out, tokens: 1, run: { out, tools: [], ms: 1, tokens: 1 } }
-  },
+  })(...given),
   close: async () => {},
 }
 /** What whoever watches is shown, each step as it stands at the end. */

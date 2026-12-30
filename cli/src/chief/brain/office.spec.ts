@@ -11,7 +11,7 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, van: ChiefAgent, note: Decision
 /** What the model does with their words, and says. */
@@ -30,14 +30,14 @@ beforeEach(async () => {
   isWriting = false
   mind = () => '<say>[calm] I see.</say>'
   const session: Session = {
-    ask: async (text, options) => {
+    ask: obeys(() => talk, delivery, () => reader.agents(), async (text, options) => {
       const heard = /They said: "([^]*?)"\s*$/m.exec(text)?.[1] ?? text
       asked.push(heard)
       const out = await mind(heard)
       // As the real one writes: bit by bit.
       if (isWriting) for (let at = 9; at < out.length + 9; at += 9) { options?.onText?.(out.slice(0, at), false); await new Promise((done) => setImmediate(done)) }
       return { text: out, tokens: 1 }
-    },
+    }),
     close: async () => {},
   }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {} })
@@ -50,9 +50,10 @@ beforeEach(async () => {
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 
-const say = async (text: string): Promise<string> => {
+/** [unsure]: words of it that the recognizer doubts, so that what would be sent of it is asked first. */
+const say = async (text: string, unsure?: string[]): Promise<string> => {
   const from = devices.clips.length, ends = devices.ends
-  talk.line({ heard: { id: `v${++voices}`, text } })
+  talk.line({ heard: { id: `v${++voices}`, text, ...(unsure && { unsure }) } })
   await devices.until(() => devices.clips.length > from || devices.ends > ends)
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   return devices.clips.slice(from).map((clip) => clip.text).join(' ')
@@ -180,11 +181,11 @@ it('says no sentence twice in one clip, whoever wrote it', async () => {
 it('a yes before a full stop is the yes to what was said back, and what comes after it is heard on', async () => {
   decisions.close(note.id, 'later', {}, 'x')
   talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
-  expect(await say('I want Shelf to stop')).toMatch(/Shelf: stop\?$/)
+  expect(await say('Tell Shelf to stop', ['stop'])).toMatch(/Shelf: stop\?$/)
   expect(await say('Yes. You know what?')).toBe('Sent to Shelf!')
   expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^Stop\./) }])
   // What is something by itself is done as well.
-  expect(await say('I want Van to stop')).toMatch(/Van: stop\?$/)
+  expect(await say('Tell Van to stop', ['stop'])).toMatch(/Van: stop\?$/)
   mind = () => '<say>[cheerful] Shelf has stopped.</say>'
   expect(await say('Yes. And what is Shelf doing?')).toMatch(/Van.*Shelf has stopped\.$/)
   expect(devices.sends).toHaveLength(2)

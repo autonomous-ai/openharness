@@ -11,12 +11,15 @@ import { asksWhichOne, chosenOf, isAnswer } from './heard.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, van: ChiefAgent, voices: number
 /** What the model does with their words, and says. */
 let mind: () => string | Promise<string>
-const session: Session = { ask: async () => ({ text: await mind(), tokens: 1 }), close: async () => {} }
+/** It does nothing but that, also where they give an order. */
+let isClumsy: boolean
+const does: Session['ask'] = async () => ({ text: await mind(), tokens: 1 })
+const session: Session = { ask: (...given) => (isClumsy ? does : obeys(() => talk, delivery, () => reader.agents(), does))(...given), close: async () => {} }
 
 const ASKS = {
   tell: { question: 'Tell the painters the date?', options: ['Yes, tell them', 'No, say nothing'], spoken: 'The painters asked about the gate. Tell them the date?' },
@@ -26,7 +29,7 @@ const ASKS = {
 
 beforeEach(async () => {
   const book = new Book(folder())
-  ;[reader, devices, voices] = [new FakeReader(), new FakeDevices(), 0]
+  ;[reader, devices, voices, isClumsy] = [new FakeReader(), new FakeDevices(), 0, false]
   mind = () => '<say>[calm] They come at nine.</say>'
   ;[van] = ['Van', 'Shelf'].map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
@@ -128,8 +131,13 @@ it.each(['Correct.', 'No.', 'Yes.', 'Do it.', 'Okay.', 'Good.', 'ừ'])('an orde
 })
 it.each(['Yes, and tell Shelf to use the short title.', 'Yes. Tell Shelf to use the short title.', 'yes and tell Shelf to use the short title', 'Tell Shelf to use the short title, and yes.'])('a yes with an order for another agent beside it: each gets its own, "%s"', async (words) => {
   await ask(ASKS.give)
-  // Whatever the model would do with it.
-  mind = async () => { await delivery.decide(talk.turn(), { decision: decisions.open()[0]?.id, option: 'Yes, give it to them', words, clear: true }); return '<say></say>' }
+  // The model hands all of it to both.
+  isClumsy = true
+  mind = async () => {
+    await delivery.decide(talk.turn(), { decision: decisions.open()[0]?.id, option: 'Yes, give it to them', words, clear: true })
+    await delivery.tell(talk.turn(), { agents: ['Shelf'], message: 'Use the short title.', words })
+    return '<say></say>'
+  }
   await say(words)
   const to = (agent: string) => devices.sends.filter(({ agentId }) => agentId.startsWith(agent)).map(({ text }) => text.split('\n')[0])
   expect(to('shelf')).toEqual(['Use the short title.'])
@@ -293,12 +301,11 @@ describe('what comes after a yes, a no or an okay is no answer for that alone', 
     await say(words)
     expect(devices.sends).toEqual([])
   })
-  it('and an order for another agent is not offered to the one that asked', async () => {
+  it('and an order for another agent is not offered to the one that asked, nor told to it', async () => {
     await asks()
-    mind = async () => '<say></say>'
     await say('Yes, have Shelf wait until tomorrow')
     expect(last()).not.toMatch(/Shall I tell Van/)
-    expect(devices.sends.filter((one) => one.agentId === van.id)).toEqual([])
+    expect(devices.sends.map((one) => [one.agentId === van.id ? 'Van' : 'Shelf', one.text.split('\n')[0]])).toEqual([['Van', 'Yes, open it'], ['Shelf', 'Wait until tomorrow.']])
   })
   it.each(['Okay but quick', 'Okay, if it is short', 'Okay, after the game', 'Yes, but only until ten', 'No, keep it closed until Friday', 'Okay, after lunch', 'Okay, keep it closed until Friday', 'Yes, tell them to wait until tomorrow', 'No, wait until the sign is up'])('but "%s" is', async (words) => {
     const d = await asks()
@@ -329,7 +336,7 @@ describe('an order for another is no part of an answer', () => {
   it.each(between.flatMap(([what, all]) => [['decide', 'tell'], ['tell', 'decide']].flatMap((order) => ['Yes, and tell Shelf to use title 2.', 'No, and tell Shelf to use title 2.', 'Yes. Tell Shelf to use title 2.'].map((words) => [words, what, order.join(' then '), all, order] as const))))('"%s" with %s in between (%s)', async (words, _, __, all, order) => {
     const d = await asks()
     for (const one of all) await say(one)
-    devices.sends.length = 0
+    ;[devices.sends.length, isClumsy] = [0, true]
     mind = doesBoth(d, 'Use title 2.', ...order as Array<'tell' | 'decide'>)
     await say(words)
     expect(goes().filter((one) => one.startsWith('van'))).toEqual([])
@@ -337,9 +344,26 @@ describe('an order for another is no part of an answer', () => {
   })
   it.each([['Yes, and tell Shelf to use title 2.', 'van: Yes, open it'], ['No, and tell Shelf to use title 2.', 'van: No, keep it closed'], ['Yes, but only until ten, and tell Shelf to use title 2.', 'van: Yes, but only until ten']])('right after the question each has its own: "%s"', async (words, its) => {
     const d = await asks()
+    isClumsy = true
     mind = doesBoth(d, 'Use title 2.', 'decide', 'tell')
     await say(words)
     expect(goes().sort()).toEqual(['shelf: Use title 2.', its])
+  })
+  // Shelf had "Later, tell Shelf to use title 2": the wait is for the question that was before them.
+  it.each([['Later. Tell Shelf to use title 2.', 'Use title 2.'], ['Not now, tell Shelf to use title 2.', 'Use title 2.'], ['Ask me again in an hour. Tell Shelf to use title 2.', 'Use title 2.'], ['Keep it closed. Tell Shelf to use title 2.', 'Use title 2.'], ['Để sau. Bảo Shelf dùng tiêu đề hai.', 'Dùng tiêu đề hai.']])('and what it had of "%s" is the order alone', async (words, message) => {
+    const d = await asks()
+    isClumsy = true
+    mind = doesBoth(d, message, 'tell')
+    await say(words)
+    expect(goes()).toEqual([`shelf: ${message}`])
+  })
+  // A time before an order that no question was put before is the order's own.
+  it('"Tomorrow, tell Shelf to use title 2" is told with its time', async () => {
+    talk.line({ touch: 'talk' })
+    isClumsy = true
+    mind = doesBoth({ id: 'none' } as Decision, 'Use title 2.', 'tell')
+    await say('Tomorrow, tell Shelf to use title 2.')
+    expect(devices.sends.map(({ text }) => text)).toEqual([expect.stringContaining('Tomorrow, tell Shelf to use title 2.')])
   })
   it.each(['why not', 'Why not?', 'keep it', 'not tonight', 'put them up tonight', 'tonight', 'go ahead', 'do it'])('"%s" names nothing of it: once something else came in between they are asked by its name, by code too', async (words) => {
     await asks()

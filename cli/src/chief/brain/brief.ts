@@ -13,7 +13,7 @@ import type { Again } from './deliver.js'
 import type { Turn } from './deliver.js'
 import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, doubts, leavesIt, wantsMore, type Advice, type Put, type Tongue } from './heard.js'
 import { asSaid } from './lead.js'
-import { letters, named, namesOf, type Name } from './names.js'
+import { named, namesOf, type Name } from './names.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
 import { sectionsOf, stamp } from './page.js'
@@ -30,6 +30,8 @@ const LAST_WORDS = 140
 const READ_AT_START = 60
 /** What they wrote to an agent last is told of so many, the newest first, and this much of it. */
 const WROTE_TO = 12, THEIR_WORDS = 100
+/** So many agents are told of by their name at least, and so many of those that do not run: the last to do anything first. */
+const MOST_NAMED = 500, MOST_STOPPED = 20
 /** What they lately decided or ordered, and what came of it. */
 const DONE_SHOWN = 6
 export const LATELY_MS = 24 * 60 * 60_000
@@ -85,7 +87,7 @@ export interface Stands {
   /** One of them that they may want another way: it goes so with their yes. */
   redo?: { id: string; option?: number }
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
-  offer?: { agent: string; words: string; decision?: string; /** What they had said beside it. */ besides?: string; /** What Chief had said that it would do, as they said them. */ advice?: string; /** What is before them comes once more after it. */ goesOn?: true }
+  offer?: { agent: string; words: string; decision?: string; /** What Chief had said that it would do, as they said them. */ advice?: string; /** What is before them comes once more after it. */ goesOn?: true }
   /** It asked the decision's options back. */
   isBack?: boolean
   /** The decision it offered to put off. */
@@ -233,13 +235,19 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
   /** Every agent that runs, as the model alone tells whom they mean: those they wrote to last and those that were at work last with a line, as far as there is
    *  room, and the others by their name. Of 125 agents it had known 25, and "100 more". */
   const everyAgent = (names: ReadonlyMap<string, Name>, isBare = false): Array<[string, string]> => {
-    const lately = theirLast(), wrote = new Set(lately.map(({ id }) => id))
+    const lately = theirLast(), wrote = new Set(lately.map(({ id }) => id)), all = [...lately, ...listed().filter(({ id }) => !wrote.has(id))]
     let left = ROOM.agents
-    return [...lately, ...listed().filter(({ id }) => !wrote.has(id))].map((agent) => {
+    const lines = all.slice(0, MOST_NAMED).map((agent): [string, string] => {
       const name = names.get(agent.id)!, line = agentLine(agent, name, isBare, wrote)
       left -= line.length + 1
       return [name.say, left >= 0 ? line : name.say]
     })
+    return all.length > lines.length ? [...lines, ['more', `And ${all.length - lines.length} more that were quiet for longer: search finds them.`]] : lines
+  }
+  /** Those that do not run: an order for one of them is for no other, and the model can know that only where it knows of them. */
+  const stopped = (names: ReadonlyMap<string, Name>): Array<[string, string]> => {
+    const off = reader.agents().filter(({ state }) => state === 'gone' || state === 'stopped').sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, MOST_STOPPED)
+    return off.length ? [['those that do not run', `Not running now, so nothing reaches them. An order for one of these is for no other, and tell says so to the person: ${off.map(({ id }) => names.get(id)!.say).join(', ')}`]] : []
   }
 
   return {
@@ -303,7 +311,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       text += told.part('done', done.map(([, key, words]) => [key, words]), 'Nothing yet.')
       text += told.part('stuck', stuck, 'No agent is stuck.')
       text += told.part('agents', [
-        ...everyAgent(names, isBare),
+        ...everyAgent(names, isBare), ...stopped(names),
         ...reader.machines().filter((machine) => !machine.reachable).map(({ name }): [string, string] => [name, `${name} cannot be reached now: its agents are as they last were.`]),
       ], 'No agent is running.')
       if (unsaid.length) text += `Nobody heard what you wrote to ${unsaid.map((one) => `"${oneLine(one, 120)}"`).join(' and to ')}.\n\n`

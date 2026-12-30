@@ -12,7 +12,7 @@ import { SessionFailed, type AskOptions, type Session } from './session.js'
 import type { Behind } from './speech.js'
 import { MOMENTS } from '../standby.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk
 let site: ChiefAgent, docs: ChiefAgent, dir: string
@@ -28,7 +28,7 @@ const LOOKS = MOMENTS.en.asked.map((one) => one.replace(/^\[\w+\] /, ''))
 const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now\.)$/, WENT_VI = /^(?:Đã chuyển lời xong!|Lời nhắn tới nơi rồi\.|Bên đó nhận được lời nhắn rồi\.)$/
 const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|Gửi cho ${who} rồi nhé!|${who} nhận được rồi\\.|${who} có rồi nhé\\.)$`)
 const session: Session = {
-  ask: async (text, options = {}) => {
+  ask: async (...given) => await obeys(() => talk, delivery, () => reader.agents(), async (text, options = {}) => {
     asked.push(text)
     const { signal } = options
     const cut = new Promise<never>((_, reject) => { signal?.addEventListener('abort', () => queueMicrotask(() => reject(new SessionFailed('cancelled', true))), { once: true }) })
@@ -39,7 +39,7 @@ const session: Session = {
     // It comes a few letters at a time, as the real one's does.
     for (let at = 9; at < out.length + 9; at += 9) options.onText?.(out.slice(0, at), false)
     return { text: out, tokens: 1, run: { out, tools: [], ms: 1, tokens: 1 } }
-  },
+  })(...given),
   close: async () => {},
 }
 /** What whoever watches is shown, each step as it stands at the end. */
@@ -381,14 +381,35 @@ describe('what the person says', () => {
     expect(asked[4]).toMatch(/<page>[^]*<rules>[^]*<waiting>[^]*<agents>[^]*<before>[^]*They: "how is it going" You: "Nothing needs you\. Fine\."/)
   })
 
-  it('has a bounded length, whatever there is to tell', async () => {
-    for (let i = 0; i < 300; i++) reader.write(reader.add(`Agent ${i}`), 'agent', `Busy with ${'work '.repeat(60)}`)
+  it('has a bounded length, whatever there is to tell, and the name of every agent that runs', async () => {
+    const called = (i: number): string => `Helper ${String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26))}x`
+    for (let i = 0; i < 300; i++) reader.write(reader.add(called(i)), 'agent', `Busy with ${'work '.repeat(60)}`)
     for (let i = 0; i < 40; i++) open(reader.add(`Asker ${i}`), `Shall we do number ${i}, ${'really '.repeat(20)}?`)
     mind = () => 'Busy.'
     await say('how is it going')
-    expect(asked[0].length).toBeLessThan(18_000)
+    expect(asked[0].length).toBeLessThan(22_000)
     expect(asked[0]).toMatch(/And \d+ more after these\./)
-    expect(asked[0]).toMatch(/And \d+ more that were quiet for longer/)
+    // Whom an order is for the model alone tells: one that it knows nothing of would get none.
+    for (const name of [called(0), called(299), 'Asker 39', 'Site']) expect(asked[0], name).toMatch(new RegExp(`\\n${name}(?: · |\\n)`))
+    talk.fresh()
+    for (let i = 300; i < 660; i++) reader.add(called(i))
+    await say('and now')
+    expect(asked[1].length).toBeLessThan(26_000)
+    expect(asked[1]).toMatch(/And \d+ more that were quiet for longer: search finds them\./)
+  })
+
+  // "Tell Site to stop", of a Site that does not run, had gone to the only one that did.
+  it('names those that do not run as well, the last to stop first, so that an order for one of them is for no other', async () => {
+    for (let i = 0; i < 30; i++) reader.add(`Shut ${i}`, { state: 'stopped', at: new Date(Date.UTC(2026, 11, 1, 0, i)).toISOString() })
+    mind = () => 'Busy.'
+    await say('how is it going')
+    const [, off = ''] = /Not running now[^:]*: ([^\n]*)\n/.exec(asked[0]) ?? []
+    expect(off.split(', ').slice(0, 2)).toEqual(['Shut 29', 'Shut 28'])
+    expect(off).not.toContain('Shut 5')
+    expect(off).not.toContain('Site')
+    reader.change(site, { state: 'stopped', at: new Date().toISOString() })
+    await say('and now')
+    expect(asked[1]).toMatch(/Not running now[^:]*: Site, Shut 29/)
   })
 
   it('cuts off the answer before it, and nothing is sent for that one any more', async () => {
@@ -1037,7 +1058,7 @@ describe('it begins to speak with its first sentence', () => {
   it('and never with what it writes beside a tool call (chiefBadModel.e2e.ts)', async () => {
     mind = async (_, { onText }) => {
       onText!('<say>Sent. Site opens it now. All is well.</say>', true)
-      await delivery.tell(talk.turn(), { agents: ['Site'], message: 'Open it.', words: 'is it really ready' })
+      await delivery.tell(talk.turn(), { agents: ['Nobody'], message: 'Open it.', words: 'is it really ready' })
       return '-'
     }
     expect((await say('is it really ready')).text).toBe('I have not seen anything about that.')
@@ -1504,9 +1525,7 @@ describe('how loud it is', () => {
     expect((await say('louder')).text).toBe('Louder now.')
     expect((await say('get louder')).text).toBe('Louder now.')
     expect(devices.level).toBe(8)
-    // "The loader" may be a thing: they are asked.
-    expect((await say('tell the loader to turn it up a bit')).text).toBe('Shall I tell Loader: turn it up a bit?')
-    expect((await say('yes')).text).toMatch(wentTo('Loader'))
+    expect((await say('tell the loader to turn it up a bit')).text).toMatch(wentTo('Loader'))
     expect(devices.sends).toMatchObject([{ agentId: loader.id, text: expect.stringMatching(/^Turn it up a bit\./) }])
     expect(devices.level).toBe(8)
   })
@@ -1632,26 +1651,6 @@ describe('what thinks gives way', () => {
       await vi.advanceTimersByTimeAsync(2_000)
       expect(untilFree()).toBeUndefined()
     } finally { vi.useRealTimers() }
-  })
-})
-
-describe('the one they mean', () => {
-  it('is not asked about when no other fits, and is asked with both names when two do', async () => {
-    const desk = reader.add('Cut back desk plants on the server')
-    const said = ['Did you mean Cut back desk plants?', '-']
-    mind = async () => {
-      if (said.length === 1) await delivery.tell(talk.turn(), { agents: ['Cut back desk plants'], message: 'Stop cleaning until tomorrow.', words: 'stop cleaning until tomorrow' })
-      return said.shift()!
-    }
-    expect((await say('the desk agent should stop cleaning until tomorrow')).text).toMatch(wentTo('Cut back desk plants'))
-    expect(asked[0]).toContain('By "desk" they mean Cut back desk plants: do not ask whether they do.')
-    expect(asked[1]).toBe('They mean Cut back desk plants: no other agent fits what they said. Call tell with it now.')
-    expect(devices.sends.map((one) => one.agentId)).toEqual([desk.id])
-    reader.add('Desk check')
-    mind = () => 'Cut back desk plants, or Desk check?'
-    expect((await say('the desk agent should go on')).text).toBe('Cut back desk plants, or Desk check?')
-    expect(asked[2]).toMatch(/"desk" could be (?:Cut back desk plants or Desk check|Desk check or Cut back desk plants): ask which, with both names\./)
-    expect(asked).toHaveLength(3)
   })
 })
 
@@ -1793,7 +1792,6 @@ describe('the name of an agent', () => {
     expect(asked[0]).not.toMatch(/2026-09|their-mac/)
     mind = async () => { await delivery.tell(talk.turn(), { agents: ['chief cable'], message: 'Wait.', words: 'chip cable should wait' }); return '-' }
     expect((await say('chip cable should wait')).text).toMatch(wentTo('chief cable'))
-    expect(asked[1]).toContain('By "chip cable" they mean chief cable: do not ask whether they do.')
     expect(devices.sends.at(-1)!.agentId).toBe(cable.id)
     expect((await say('did chip cable get it')).text).toBe('chief cable has it.')
   })

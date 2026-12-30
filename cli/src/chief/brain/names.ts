@@ -420,16 +420,6 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
     .filter((one, index, all) => !all.slice(0, index).some((other) => other.heard !== one.heard && ` ${other.heard} `.includes(` ${one.heard} `)))
 }
 
-/** Right before the name of one that something is done with: "stop Site". */
-const DONE_WITH = new Set('stop pause start restart resume wake close open for from to dừng mở tắt bật chạy cho'.split(' '))
-/** The agents that do not run and are named in [text] where a name stands, while no running one is: nothing reaches them. "Tell
- *  Site to stop" went to the only one that ran. */
-export function restingIn(agents: ChiefAgent[], text: string): ChiefAgent[] {
-  const words = tokens(text), said = words.join(' ')
-  const stands = (heard: string): boolean => { const at = said.indexOf(heard); if (at < 0) return false; const before = said.slice(0, at).trim().split(' ').filter((word) => word && !DETERMINERS.has(word)).at(-1); return before === undefined || BEFORE_A_NAME.has(before) || DONE_WITH.has(before) }
-  return mentioned(agents, text, (agent) => !runs(agent)).filter((one) => one.score >= NAMED && stands(one.heard)).map((one) => one.agent)
-}
-
 /** Those that run and are named in what Chief said itself, in that order: its names are written as they are, so nothing is matched
  *  by sound ("said" is no Site). */
 export function namedIn(agents: ChiefAgent[], text: string): ChiefAgent[] {
@@ -444,18 +434,4 @@ export function named(agents: ChiefAgent[], text: string): { one: Mention[]; eit
   // Its very name is nobody else's: "Gardener 1" beside a Gardener 4.
   const all = [...groups.values()].map((group) => group.filter((one) => one.score === group[0].score || (group[0].score < 1 && group[0].score - one.score < CLEAR)))
   return { one: all.filter((group) => group.length === 1).map(([only]) => only), either: all.filter((group) => group.length > 1) }
-}
-
-const EACH = /^(?:all|both|every one|each|all (?:of (?:them|those)|two|three|four)|both of them|cả (?:hai|ba|bốn|đám)|tất cả|hết)$/u
-const NTH: Array<[RegExp, (n: number) => number]> = [[/^(?:first|number 1|1|đầu|đầu tiên|thứ nhất)$/u, () => 0], [/^(?:second|number 2|2|thứ hai|thứ 2)$/u, () => 1], [/^(?:third|number 3|3|thứ ba|thứ 3)$/u, () => 2], [/^(?:last|cuối|cuối cùng)$/u, (n) => n - 1]]
-/** Which of [some] they say: by its place, by what only its name has, or by where it stood as Chief named them. 'each': all. Undefined: they do not say. */
-export function whichOf(agents: ChiefAgent[], some: string[], heard: string): string | 'each' | undefined {
-  const names = namesOf(agents), of = some.flatMap((id) => { const name = names.get(id); return name ? [{ id, words: tokens(name.say).filter((word) => !FUNCTION.has(word)) }] : [] })
-  const said = tokens(heard).filter((word) => !FUNCTION.has(word) && !/^(?:uh+|um+|oh|ok|okay|please|thanks|one|agent|tell|cái|con|đi|nhé|bảo)$/.test(word)).map(counted), all = said.join(' ')
-  if (EACH.test(tokens(heard).join(' '))) return 'each'
-  const nth = NTH.find(([way]) => way.test(all))?.[1](of.length)
-  if (nth !== undefined) return of[nth]?.id
-  // Nothing but its name, or a part of it that no other has.
-  const own = of.filter(({ words }) => said.length > 0 && said.every((word) => words.some((one) => counted(one) === word)) && said.some((word) => of.filter((other) => other.words.some((one) => counted(one) === word)).length === 1))
-  return own.length === 1 ? own[0]!.id : undefined
 }

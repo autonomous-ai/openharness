@@ -11,7 +11,6 @@ import { asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asks
 import { EXACT, mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
 import { OF_ITSELF_SAID } from './opening.js'
-import { order } from './plain.js'
 import { sentences } from './speech.js'
 
 /** What the talk stands on, as far as it tells whom words are for. */
@@ -95,7 +94,6 @@ export function forWhom(heard: string, { agents, waits, asked, before = '', isNe
   const against = signs.reduce((sum, { weight }) => sum + weight, 0)
 
   if (NAMES_CHIEF.test(said)) return chief('it names Chief')
-  if (order(heard, agents)) return chief('it is an order for an agent of theirs')
   // What they were just asked is answered: by a yes or a no, by a choice, in a few words, or with what it asked for.
   if (before.trim().endsWith('?')) {
     if (isYesOrNo(heard) || isHum(heard)) return chief('it answers what they were just asked')
@@ -186,6 +184,6 @@ export function withoutMachines(heard: string): string {
 const CALL = 16
 export function isCall(heard: string, { agents, waits, asked, isNear }: Stood): boolean {
   const said = plain(heard)
-  return said.split(' ').length >= CALL && !isNear && !NAMES_CHIEF.test(said) && !order(heard, agents) && !mentioned(agents, heard).some(({ score }) => score >= NAMED) && !waits.some(({ topic }) => shares(heard, topic))
+  return said.split(' ').length >= CALL && !isNear && !NAMES_CHIEF.test(said) && !mentioned(agents, heard).some(({ score }) => score >= NAMED) && !waits.some(({ topic }) => shares(heard, topic))
     && !(asked && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`))
 }
