@@ -14,8 +14,9 @@ import { sha } from './harness/release.js'
 
 const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
 const secs = (ms: number): string => (ms / 1_000).toFixed(1)
-const { PRO_SIM_OLD, PRO_SIM_NEW, PRO_IMAGE } = process.env
-const OLD = '0.1.6418', NEW = '0.1.6426'
+/** The firmware they have and the one that comes, each a program of its own (pro_sim.sh) and a version: `PRO_VERSIONS=0.1.6437-0.1.6441`. */
+const { PRO_SIM_OLD, PRO_SIM_NEW, PRO_IMAGE, PRO_VERSIONS = '0.1.6418-0.1.6426' } = process.env
+const [OLD, NEW] = PRO_VERSIONS.split('-') as [string, string]
 
 describe.skipIf(!REAL_CLAUDE || !PRO_SIM_OLD || !PRO_SIM_NEW || !PRO_IMAGE)('Chief reaches out as the Pro is plugged in', () => {
   it('(2) three things waiting, the image first', async () => {

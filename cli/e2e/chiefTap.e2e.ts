@@ -186,6 +186,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('A tap on the light, on a 
       await sleep(1_800)
       const from = Date.now()
       pro.tap()
+      // Who taps has said what there was to say.
+      pro.stops()
       await until('its microphone to be shut', () => !pro.screen.mic || null, 1_000, 2)
       console.log(`shut ${Date.now() - from} ms after the tap`)
       const heard = await until('the answer', () => pro.heard[n] ?? null, 20_000, 10)

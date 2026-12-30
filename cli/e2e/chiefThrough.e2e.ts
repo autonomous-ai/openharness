@@ -23,7 +23,11 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('The end of what they say 
     world.relay.mind = story.mind
     ;[docs, mill] = await Promise.all(['docs', 'mill'].map((name) => world.agent(name))) as [string, string]
     // An order goes to whom it names, in their words.
-    story.hears.push({ when: /^tell (docs|mill)\b/i, answer: (look) => [{ use: 'tell', input: { agents: [/^tell (\w+)/i.exec(said(look))![1]!.toLowerCase()], message: said(look), words: said(look) } }, 'Okay.'] })
+    // As the model writes an order: without whom it is for.
+    story.hears.push({ when: /^tell (docs|mill)\b/i, answer: (look) => {
+      const [, agent, first, rest] = /^tell (\w+) (?:to |that )?(.)(.*)$/i.exec(said(look))!
+      return [{ use: 'tell', input: { agents: [agent!.toLowerCase()], message: `${first!.toUpperCase()}${rest}`, words: said(look) } }, 'Okay.']
+    } })
     pro = await RealPro.open(world)
     await pro.plug()
     await until('the light', () => pro.screen.page === 'chief' || null, 60_000, 50)
