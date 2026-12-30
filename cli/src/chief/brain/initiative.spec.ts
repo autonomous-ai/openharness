@@ -264,6 +264,19 @@ describe('what came of it', () => {
     expect(devices.clips).toHaveLength(n + 1)
     expect(last()).toBe('Timer says: Each reminder comes within two seconds now.')
   })
+  it('also where its agent repeats what it was given, with the question in it', async () => {
+    await put(idea()); await say('Yes.'); talk.line({ over: 'silence' })
+    await does(`Each reminder comes within two seconds now. You had said: "${SPOKEN}"`)
+    await pass(5 * MINUTE)
+    expect(last()).toBe('Timer says: Each reminder comes within two seconds now.')
+  })
+  it('but not where it asks something of its own', async () => {
+    await put(idea()); await say('Yes.'); talk.line({ over: 'silence' })
+    await does('Each reminder comes within two seconds now. Shall I make the lamp blink too?')
+    const n = devices.clips.length
+    await pass(5 * MINUTE)
+    expect(devices.clips).toHaveLength(n)
+  })
   it('of whoever it was given to', async () => {
     await put(idea()); await say('Give it to Docs instead.'); talk.line({ over: 'silence' })
     await does('Each reminder comes within two seconds now.')
@@ -319,7 +332,7 @@ describe('they ask for one', () => {
   })
   it('with none open the next that was checked is opened and put, and with none at all it says so', async () => {
     talk.line({ touch: 'talk' }); await pass(50)
-    expect(await say('Any ideas?')).toBe('Nothing I would bring you right now. I tell you when I have one.')
+    expect(await say('Any ideas?')).toBe("Nothing good enough yet. Let me think, I'll come to you when I have one.")
     next = async () => idea()
     expect(await say('Any ideas?')).toContain(SPOKEN)
     await say('Sure, go ahead.')

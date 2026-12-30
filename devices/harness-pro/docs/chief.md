@@ -544,7 +544,7 @@ Chief to devices:
   - It comes last: under all that an agent waits for in DECISIONS, never amber, and in no "three things need you". Where nothing else waits
     Chief asks for a minute for it, once, and once more as they come back where nobody had answered. In a talk it comes when nothing else
     waits, one in a talk: "And I had an idea. …" After that it lies in DECISIONS.
-  - "Any ideas?" puts the open one, else the next that was checked, else "Nothing I would bring you right now." With an agent's question
+  - "Any ideas?" puts the open one, else the next that was checked, else "Nothing good enough yet. Let me think, I'll come to you when I have one." With an agent's question
     before them, "what would you suggest?" is of that.
 - **A talk that is over** has no question before them, on no computer: a yes in the next one is to nothing, and what was asked
   last is put to them again.

@@ -135,6 +135,9 @@ export function ownReport({ order, words, tongue }: { order: string; words: stri
   return first === undefined ? undefined : { how: 'says', what: first.replace(/[.!\s]+$/, '') }
 }
 
+/** Without the questions in what it was given, where it says them once more: "Shall I have Timer end that?" was Chief's, and they have said yes to it. */
+const unquoted = (text: string, given: string): string => (given.match(/[^.!?\n"]+\?/g) ?? []).map((one) => one.trim()).filter((one) => one.includes(' ')).reduce((left, one) => left.split(one).join(''), text)
+
 /** An order, and what its agent wrote since, the newest last. [given]: the order as the agent got it. */
 export interface Ended { who: string; heard: string; given: string; since: string[]; tongue: Tongue }
 /** What came of it, by the model or in the agent's own words. [isLater]: neither has any, and the model may have some later. */
@@ -236,7 +239,7 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
     if (!order || HALTS.test(plain(asked.text.split('\n')[0]))) return
     const since = (await reader.read(id, { before: agent.last + 1, limit: 4 * MESSAGES })).filter(({ n, from }) => n > agent.person && from === 'agent').slice(-MESSAGES), last = since.at(-1)
     if (signal.aborted || !last || now() - Date.parse(last.at) > LATELY_MS) return
-    const words = withoutOrders(last.text)
+    const words = unquoted(withoutOrders(last.text), asked.text)
     // Its own question is a decision's, and so is what it left open since.
     if (asks(words.replace(COURTESY, ' ')) || WAITS.test(words) || waits().some((d) => d.agent === id && d.message > agent.person)) return
     const isNew = now() - Date.parse(last.at) < RUNS_MS

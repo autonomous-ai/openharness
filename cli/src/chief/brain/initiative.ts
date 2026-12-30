@@ -93,7 +93,8 @@ export const ideaOpening = (topic: string, { times, isBack, tongue }: { times: n
 /** Before its own words, where they were not told yet that it is one. [isAfter]: something else was spoken of. */
 export const ideaLead = (isAfter: boolean, tongue: Tongue): string => (tongue === 'vi' ? (isAfter ? '[cheerful] Mà Chief có một ý.' : '[cheerful] Chief có một ý.') : isAfter ? '[cheerful] And I had an idea.' : '[cheerful] I had an idea.')
 export const IDEA_SAID = {
-  none: { en: '[calm] Nothing I would bring you right now. I tell you when I have one.', vi: '[calm] Giờ chưa có ý nào đáng nói. Có là nói ngay.' },
+  /** Asked for one, what thinks them up begins at once where none is ready. */
+  none: { en: "[calm] Nothing good enough yet. Let me think, I'll come to you when I have one.", vi: '[calm] Chưa có ý nào đủ hay. Để Chief nghĩ, có là báo ngay.' },
   /** Who has it, or who asked for it. */
   nobodys: { en: "[calm] Nobody has it yet: it's my own idea.", vi: '[calm] Chưa ai làm việc đó: đây là ý của Chief.' },
 } as const satisfies Record<string, Record<Tongue, string>>

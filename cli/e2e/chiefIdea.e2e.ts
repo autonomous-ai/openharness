@@ -63,7 +63,7 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
     failure()
     news = JSON.stringify({ done: 'yes', said: 'the reminders come within two seconds now' })
     const id = await opens('Reminders', 'Make each reminder come within two seconds.', 'The reminders take up to twenty seconds, and nobody is on it. Shall I have timer end that?')
-    expect(await begins()).toMatch(/idea about reminders|came to me about reminders/i)
+    expect(await begins()).toMatch(/(?:idea about|came to me about) (?:the )?reminders/i)
     expect(await says('Yes, what is it?')).toContain('Shall I have timer end that?')
     expect(await says('Yes, do it.')).toMatch(SAYS_SENT)
     const given = await world.given(timer, 'two seconds')
@@ -81,7 +81,7 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
   it('a no is told to nobody, closes it, and it does not come again', async () => {
     failure()
     const before = world.allGiven(timer).length, id = await opens('Night lamp', 'Turn the lamp off at seven.', 'The lamp burns all day, and nobody needs it. Shall I have timer turn it off?')
-    expect(await begins()).toMatch(/idea about night lamp|came to me about night lamp/i)
+    expect(await begins()).toMatch(/(?:idea about|came to me about) (?:the )?night lamp/i)
     expect(await says('Sure.')).toContain('Shall I have timer turn it off?')
     expect(await says('No, we have that already.')).toBe("I won't bring that one up again.")
     expect(idea(id)).toMatchObject({ how: 'said', call: 1 })
