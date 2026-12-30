@@ -106,8 +106,8 @@ describe.skipIf(!REAL_CLAUDE)('Somebody new to Chief', () => {
     it.pro.holdLight()
     const brought = await it.pro.says(since, 30_000, 'what still needs them')
     note(`as quiet ends, ${((brought.began - again) / 1_000).toFixed(1)} s later: “${brought.text}”`)
-    // They never had Chief's hello: it comes now and brings the poster, and says nothing "still" needs them.
-    expect(brought.text).toMatch(/^(?:Hi|Hey|Hello)\b.*poster/i)
+    // They never had Chief's hello: it comes now and gives the count, and says nothing "still" needs them.
+    expect(brought.text).toMatch(/^(?:Hi|Hey|Hello)\b.*One thing needs you\.$/)
     expect(brought.text).not.toMatch(/\bstill needs?\b/i)
     // Held in the middle of that talk, which it cuts. Whoever asks something is answered all the same.
     await hold()

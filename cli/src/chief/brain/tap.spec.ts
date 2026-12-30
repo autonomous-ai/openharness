@@ -6,6 +6,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
+import { openWaits } from './waits.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const MINUTE = 60_000
@@ -53,6 +54,66 @@ const PLAIN = 'Should I ask Docs to use the short title? To send it, tap once.'
 const ends = (after: number): void => { over(after) }
 const tapped = async (after = 1_500): Promise<void> => { ends(after); const from = devices.clips.length; tap(); if (after >= 500 && after <= 8_000) await devices.until(() => devices.clips.length > from); while (talk.turn()) await new Promise((done) => setImmediate(done)) }
 const open_ = (): string[] => decisions.open().map(({ id }) => id)
+
+describe('what Listen reads after Chief sent a message', () => {
+  const weigh = async (message: number, ...questions: Decision[]) => {
+    const ask = { still: async () => ({ text: JSON.stringify({ is: 'answered', message, option: 0 }), ms: 1 }) }
+    const waits = openWaits({ reader, decisions, ask, nameOf: (agent) => agent.name, isLooking: () => false,
+      trace: ({ id }) => id ?? 'check', log: () => {}, now, timed: false, signal: new AbortController().signal })
+    for (const d of questions) await waits.stillWaits(d.id, 1_000)
+    await waits.close()
+  }
+  const two = async (vi: boolean) => {
+    const options = vi ? ['Có', 'Không'] : ['Yes', 'No']
+    const first = await ask(vi ? 'Dùng tên ngắn không?' : 'Use the short title?', { options })
+    const second = await ask(vi ? 'Chọn bìa xanh không?' : 'Use the blue cover?', { options })
+    return [first, second] as const
+  }
+
+  it.each([
+    ['en', 'voice', 0], ['en', 'voice', 1], ['en', 'tap', 0], ['en', 'tap', 1],
+    ['vi', 'voice', 0], ['vi', 'voice', 1], ['vi', 'tap', 0], ['vi', 'tap', 1],
+  ] as const)('keeps the other question open after a %s %s answer to question %i', async (lang, by, which) => {
+    if (by === 'tap') await people()
+    const both = await two(lang === 'vi')
+    const d = both[which], other = both[1 - which]!
+    const answer = async (one: Decision, count: number) => {
+      const from = devices.clips.length
+      talk.line({ touch: 'next', decision: one.id })
+      await devices.until(() => devices.clips.length > from)
+      await say(lang === 'vi' ? 'Có.' : 'Yes.')
+      if (by === 'tap') await tapped()
+      expect(devices.sends).toHaveLength(count)
+      const text = devices.sends[count - 1]!.text
+      expect(text).toContain(one.spoken)
+      expect(decisions.get(one.id)?.how).toBe('said')
+      return reader.write(docs, 'person', text)
+    }
+    const line = await answer(d, 1)
+    await weigh(line.n, other)
+    expect(open_()).toEqual([other.id])
+    await answer(other, 2)
+    expect(open_()).toEqual([])
+  })
+
+  it('an order for neither question settles neither', async () => {
+    const both = await two(false)
+    over()
+    tap()
+    await say('Tell Docs to fix the footer.')
+    expect(devices.sends).toHaveLength(1)
+    const line = reader.write(docs, 'person', devices.sends[0]!.text)
+    await weigh(line.n, ...both)
+    expect(open_()).toEqual(both.map((d) => d.id))
+  })
+
+  it.each([false, true])('one keyboard answer to both still settles both, Vietnamese: %s', async (vi) => {
+    const both = await two(vi)
+    const line = reader.write(docs, 'person', vi ? 'Dùng tên ngắn và chọn bìa xanh nhé.' : 'Use the short title and the blue cover.')
+    await weigh(line.n, ...both)
+    expect(both.map((d) => decisions.get(d.id)?.how)).toEqual(['typed', 'typed'])
+  })
+})
 
 describe('in a place with people a tap is the yes', () => {
   it('their yes is read back whole, and goes at the tap, once', async () => {

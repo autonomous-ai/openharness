@@ -260,7 +260,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       },
       required: ['id'],
       async run(input) {
-        const checked = await checkClose(input as unknown as CloseInput, world())
+        const checked = await checkClose(input as unknown as CloseInput, { ...world(), sentByUs: decisions.sentByUs })
         if (!checked.ok) throw new Refused(checked.why)
         decisions.close(checked.id, checked.how, checked.settled)
         return 'Closed.'

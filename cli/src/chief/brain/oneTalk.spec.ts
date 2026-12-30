@@ -2989,7 +2989,7 @@ describe('the talk', () => {
       await begins(words)
       expect(await later(2_500)).toBe('')
       // Where a limit was to come they are asked for it, as a yes to the whole would leave it out.
-      expect(await later(1_500)).toMatch(/(?:but|chỉ)(?: only)?$/u.test(words) ? /^(?:But what|Chỉ sao)\? / : /, (?:yes|đúng không)\?$/)
+      expect(await later(1_500)).toMatch(/(?:but|chỉ|and)(?: only)?$/u.test(words) ? /^(?:But what|And what|Chỉ sao)\? / : /, (?:yes|đúng không)\?$/)
       expect(devices.sends).toEqual([])
     })
     it('what they add meanwhile belongs to it, and nothing is said back over that', async () => {
@@ -3017,6 +3017,47 @@ describe('the talk', () => {
       await begins('yes, but')
       expect(await later(4_000)).toMatch(/^But what\? /)
       expect(await say('not in Europe')).toMatch(/yes, but not in Europe\?$/i)
+      expect(devices.sends).toEqual([])
+    })
+    describe('with another question before them it is not carried over to that one', () => {
+      const two = async (): Promise<[Decision, Decision]> => { const [phone, edges] = await there('Phone prices', 'Button edges'); return [phone, edges] }
+      const opens = async (d: Decision): Promise<void> => { talk.line({ touch: 'next', decision: d.id }); await pass(50) }
+      it.each([['yes, but', 'until six'], ['được, nhưng', 'đến sáu giờ'], ['okay, and', 'by Friday']])('"%s" to the first, and "%s" to the second', async (half, rest) => {
+        const [first, second] = await two()
+        await opens(first)
+        expect(await say(half)).toBe('')
+        await later(4_000)
+        talk.line({ over: 'tap' })
+        await opens(second)
+        // Their own words, and nothing of what they had begun to say to the first.
+        expect(await say(rest)).not.toMatch(/(?:yes|okay|được),? (?:but|and|nhưng)/i)
+        for (const { text } of devices.sends) expect(text.split('\n')[0]).toBe(rest)
+      })
+      it('nor where they went to the other at once', async () => {
+        const [first, second] = await two()
+        await opens(first)
+        await say('yes, but')
+        await opens(second)
+        expect(await later(9_000)).not.toMatch(/But what/)
+        expect(await say('until six')).not.toMatch(/yes, but/i)
+        for (const { text } of devices.sends) expect(text.split('\n')[0]).toBe('until six')
+      })
+      it('an answer broken off to the second is asked for as that', async () => {
+        const [first, second] = await two()
+        await opens(first)
+        await say('yes, but')
+        await later(4_000)
+        talk.line({ over: 'tap' })
+        await opens(second)
+        expect(await say('okay, and')).toBe('')
+        expect(await later(4_000)).toMatch(/^And what\? /)
+        expect(devices.sends).toEqual([])
+      })
+    })
+    it.each([['yes, but', 'okay, and'], ['okay, so', 'yes, but'], ['ừ, mà', 'được, chỉ']])('"%s", and then "%s": the second try does not meet silence', async (first, second) => {
+      await begins(first)
+      await later(4_000)
+      expect(`${await say(second)}${await later(4_000)}`).toMatch(/\?$/)
       expect(devices.sends).toEqual([])
     })
     it('a touch, or another question of theirs, ends the waiting', async () => {

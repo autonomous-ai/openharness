@@ -4,6 +4,11 @@ Chief is the chief of staff of a person who runs many agents. It reads everythin
 computer they own, brings them the few decisions only they can make, and sends what they decide to the agents. They talk
 to it through a Harness Pro. It never decides for them: it records each decision, and learns from the record.
 
+**Always voice, never UI** (owner, 2026-12-30). Talking to Chief is like talking to a person, not using a device: it asks aloud, and
+what they say is the answer, a yes too, wherever they are. No sentence of Chief's asks for a tap, a button or a look at a screen. What a
+hand does is theirs to choose and is never asked for: the tap that wakes Chief or sends at once, a row or the mode of DECISIONS, a key of
+LIVE.
+
 Built for every Harness Pro, with no switch (owner, 2026-12-29). Now an internal test on `dee/harness-pro-chief`: nothing
 here is released.
 
@@ -133,7 +138,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    the question lacks ("All except the Saturday people"), nothing goes, and they are asked for the whole. Where the words say nothing of it ("Let them go?" "Yes.") Harness's own model is asked for one word, only of what would
    be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. What is too long to follow by ear does not go: it is looked at on the computer.
    In a place with people a tap is asked for too: "Tap me and say yes." (20).
-20. In a place with people the tap is the yes, and no word sends anything: not a yes, not a no to an agent, not an order that names one
+20. **This rule goes, by the owner's word (always voice, never UI): build nothing on it. It is in the code until the next push.** In a place
+   with people the tap is the yes, and no word sends anything: not a yes, not a no to an agent, not an order that names one
    (`holds` in `brain/deliver.ts`). Chief reads back whole what goes to whom, "Should I ask Docs to use the short title? To send it, tap
    once.", or, to a bare yes to what it asked last, with nothing else waiting, one line, "To send that to Docs, tap once." The talk ends with
    it, as with the microphone open the Pro tells a tap on the light from no other touch. A tap from half a second to 8 s after its last word
@@ -590,6 +596,7 @@ Chief to devices:
   options or needs no answer. A bare yes at the keyboard is for what the agent asked last, and its older question waits on.
   An answer that Chief gave names its question, and is none to another of that agent's, whatever the model says; only where they
   said that it is for both, or speak of what the other asks, does the model tell. "What else?" with that one closed as it is looked at: that is said.
+  An order that Chief sent settles none. The checks know such a message by its number, so the same words typed later can still answer a question.
   The rest is asked of the model in one call, 25 messages at a time and none left out, and no answer from it means that it
   stays. What was read and answers nothing is marked (`still`), so it is asked once. Right before Chief says a decision, this
   is asked once more when anything was written since, beside the talk that all else gives way to.
@@ -829,7 +836,8 @@ Chief to devices:
   (`VOICE` in `model.ts`, and in the backend's `chiefRelay.ts`) changes that sentence too. "Which voice is that?" is of the film where the question before
   them, or the answer, has a voice in it, and "What's new on the Pro?" is of their agents' work: theirs is "my Pro" or "this Pro", and not "our Pro".
 - **What a pause cut in the middle** ("tell Docs to") is not answered: the microphone opens with its 20 s anew, and what comes
-  within 12 s is heard as one with it. An answer that they broke off ("sure. Just", "yes, but") is not lost: with nothing behind it for three
+  within 12 s is heard as one with it. That holds in the same talk and to the same line of Chief's only: another question, another talk or Chief's own answer to it ends
+  the half, so "yes, but" to one question never joins what they say to the next. An answer that they broke off ("sure. Just", "yes, but") is not lost: with nothing behind it for three
   seconds it is said back in one go ("Open it, yes?"), and nothing goes before their yes to that.
 - **A yes with a time** ("yes, tonight", "yes, in five minutes") goes with all they said. "In five minutes", "okay, five minutes" and "yes, one
   moment" want that time first, and the question comes again after it.

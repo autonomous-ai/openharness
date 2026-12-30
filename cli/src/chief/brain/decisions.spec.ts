@@ -479,6 +479,17 @@ describe('an answer through Chief', () => {
     expect(decisions.open().map((d) => d.id)).toEqual([beta.id])
   })
 
+  it('distinguishes a later keyboard answer even when it repeats words Chief sent', async () => {
+    const beta = ask(site, 'Open the beta?', { options: ['Yes', 'No'] })
+    decisions.sending(site.id, 'Yes')
+    reader.write(site, 'person', 'Yes')
+    await settled()
+    expect(decisions.get(beta.id)?.how).toBeUndefined()
+    reader.write(site, 'person', 'Yes')
+    await settled()
+    expect(decisions.get(beta.id)).toMatchObject({ how: 'typed', call: 0 })
+  })
+
   it('still waits while no agent took it, with their call on it', () => {
     const beta = ask(site, 'Open the beta?')
     decisions.called(beta.id, { call: 0, words: 'yes', sent: [{ agent: site.id, ok: false, reason: 'It has stopped.' }] })
