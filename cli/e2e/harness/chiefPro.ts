@@ -316,13 +316,15 @@ export class ChiefPro {
     this.dial.send({ t: 'chief.control', op: 'talk', id: 0, to: agentId })
     this.open(FORGOTTEN_MS)
   }
-  /** The microphone of a line is shut, and the line is over with it: what they said goes, and with nothing said nothing does. */
+  /** The microphone of a line is shut, and what they said goes. Its own ear may have missed a low yes, so that with nothing said is for the computer to tell. The
+   *  tile thinks until that has it, and then the line is over. One that was forgotten, and that nobody ever spoke into, is thrown away. */
   private sends(by: Over): void {
-    if (this.mic?.isHeard) {
-      this.dial.send({ t: 'chief.control', op: 'last', id: 0, by: by === 'silence' ? 'time' : 'tap' })
-      this.shut('voice.end')
-    }
-    this.ends(by)
+    if (by === 'silence' && !this.mic?.isHeard) return this.ends(by)
+    this.dial.send({ t: 'chief.control', op: 'last', id: 0, by: by === 'silence' ? 'time' : 'tap' })
+    this.shut('voice.end')
+    this.shutBy = by
+    this.hasSpoken = true
+    this.thinks('voice')
   }
   /** They pressed another tile: what they were saying goes to whom they said it, and what was being said stops. Only a talk with Chief is told to be over. */
   private leaves(): void {
@@ -757,11 +759,11 @@ export class ChiefPro {
     // One of which nothing was said yet gives way to the next; one that is being said does not (firmware/main/app/pro_app.c).
     if (this.clip?.began) return refuse('already speaking')
     if (this.recording || this.mic?.isHeard) return refuse('the person is talking')
-    if (answer && !this.thinking) return refuse('an answer to nothing')
+    if (answer && !this.thinking && to === undefined) return refuse('an answer to nothing')
     if (!answer && message.ends === true && Date.now() <= this.heldUntil) {
       this.heldUntil = 0
     } else if (this.isTalker) {
-      if (!answer && this.thinking) return refuse('the light thinks, and this is no answer')
+      if (!answer && this.thinking && to === undefined) return refuse('the light thinks, and this is no answer')
       // Quiet is Chief's: an agent that they spoke to on LIVE answers.
       if (!answer && !this.talk && to === undefined && (this.quiet || this.isTouched)) return refuse(this.quiet ? 'quiet' : 'a finger is on it')
     } else if (this.quiet && !answer && this.thinking !== 'touch') return refuse('quiet')
