@@ -116,7 +116,7 @@ export interface Told { lines: string[]; wrong: number; ms: number[] }
 export interface Watched { heard: string; said: string; sent: Array<{ name: string; text: string }>; ms: number; /** To its first words. */ began?: number; steps: Array<Partial<Step>>; told: string[]; judged: Array<{ sentences: readonly string[]; borne: string[] }> }
 
 /** One conversation, from a new session, with everything as the product has it but the agents and the Pro. */
-export async function converse(one: TalkCase, model: ModelAccess, { log = () => {}, session: open = openSession, pause = PAUSE_MS, isThrough = through, watch }: { isThrough?: typeof through; log?: Log; session?: (options: SessionOptions) => Session; pause?: number; watch?: (turn: Watched) => void } = {}): Promise<Told> {
+export async function converse(one: TalkCase, model: ModelAccess, { log = () => {}, session: open = openSession, pause = PAUSE_MS, isThrough = through, isSo = unclaimed, watch }: { isThrough?: typeof through; isSo?: typeof unclaimed; log?: Log; session?: (options: SessionOptions) => Session; pause?: number; watch?: (turn: Watched) => void } = {}): Promise<Told> {
   const folder = mkdtempSync(join(tmpdir(), 'chief-talk-'))
   const now = Date.now()
   const { reader, write, add } = world(now)
@@ -181,7 +181,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, log })
   const session = open({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS })
   talk = openTalk({
-    book, reader, decisions, notes, delivery, devices, session, log, through: (asked, signal) => isThrough(asked, model, signal), whom: async (asked, signal) => { const odds = await toWhom(asked, model, signal); whose = odds === undefined ? 'no word' : odds.toFixed(1); return odds }, reads: (asked, signal) => readsAs(asked, model, signal), claims: (asked, signal) => unclaimed(asked, word, signal),
+    book, reader, decisions, notes, delivery, devices, session, log, through: (asked, signal) => isThrough(asked, model, signal), whom: async (asked, signal) => { const odds = await toWhom(asked, model, signal); whose = odds === undefined ? 'no word' : odds.toFixed(1); return odds }, reads: (asked, signal) => readsAs(asked, model, signal), claims: (asked, signal) => isSo(asked, word, signal),
     trace: ({ id, code, ...step }) => { why.push(...(code ?? [])); if (watch) whole.push({ ...step, ...(id && { id }), ...(code && { code: [...code] }) }); return id ?? String(++steps) },
     ...(watch && { bears: async (asked, signal) => { const borne = await bears(asked, model, signal); judged.push({ sentences: asked.sentences, borne }); return borne } }), limits: Object.fromEntries(Object.entries(LIMITS).map(([what, ms]) => [what, ms * PATIENCE])) as unknown as Limits,
   })
