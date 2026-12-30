@@ -81,6 +81,8 @@ export interface Answering extends Turn {
   from: number
   /** Stops the model alone. */
   over: AbortController
+  /** It is over, and what it sent has come to its end: only then is that remembered with it. */
+  ended?: Promise<void>
   abort: AbortController
   asked?: Decision
   /** Its answer was given, or there is none to give. */
@@ -253,7 +255,7 @@ export interface Given extends Required<Omit<TalkOptions, 'trace'>> {
 /** What changes as a talk goes on. */
 export interface State {
   /** The talk that is on, a block of all that happens in it for whoever watches. */
-  talking?: { step: string; at: number; isLater?: true; /** An idea of Chief's own came in it: one in a talk. */ hadIdea?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They shut the microphone with a tap: it opens again only for what Chief asks. */ isShut?: true; /** Its last answer was no more than which, or what, they meant. */ hasAsked?: true; /** What came of orders they took back, not said yet. */ canceled?: string }
+  talking?: { step: string; at: number; /** What an offer of the model's has in this talk alone (offerMark.ts). */ offerCode: string; isLater?: true; /** An idea of Chief's own came in it: one in a talk. */ hadIdea?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They shut the microphone with a tap: it opens again only for what Chief asks. */ isShut?: true; /** Its last answer was no more than which, or what, they meant. */ hasAsked?: true; /** What came of orders they took back, not said yet. */ canceled?: string }
   /** What thinks gives way while they talk, a minute past the last word at most: a talk whose end was never told holds nothing. */
   holding?: { release: () => void; idle: NodeJS.Timeout }
   endedAt: number
@@ -298,6 +300,8 @@ export interface State {
   /** Those the session has not been told of: a new one, what code answered by itself, or what was said at another computer. */
   unheard: Exchange[]
   current?: Answering
+  /** The last one that was cut off while something of it was on its way. */
+  stillSending?: Answering
   readonly feelings: Feelings
   readonly voice: Voice
   /** When what they did not hear to its end was said: that was not told. */

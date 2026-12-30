@@ -44,7 +44,7 @@ export const SHORT = {
   leave: { en: "[calm] I won't bring that one up again.", vi: '[calm] Việc đó sẽ không nhắc nữa.' },
   needless: { en: "[curious] So you don't need that one any more?", vi: '[curious] Vậy việc đó không cần nữa, đúng không?' },
   okay: { en: '[calm] Noted.', vi: '[calm] Ghi nhận rồi.' },
-  unsaid: { en: '[calm] Then nothing is sent.', vi: '[calm] Vậy sẽ không gửi gì cả.' },
+  unsaid: { en: '[calm] Nothing sent.', vi: '[calm] Chưa gửi gì cả.' },
   wait: { en: '[curious] Shall I bring it up again later?', vi: '[curious] Có cần nhắc lại sau không?' },
   underway: { en: '[calm] Your message is on its way.', vi: '[calm] Lời nhắn đang trên đường tới.' },
   settled: { en: '[happy] That one has its answer.', vi: '[happy] Việc đó có câu trả lời rồi.' },
@@ -52,7 +52,7 @@ export const SHORT = {
   busy: { en: "[calm] I won't disturb you now.", vi: '[calm] Sẽ không làm phiền lúc này.' },
   welcome: { en: '[happy] My pleasure.', vi: '[happy] Rất sẵn lòng.' },
   neither: { en: '[curious] What would you like instead?', vi: '[curious] Vậy muốn thế nào?' },
-  unsent: { en: '[sorry] That is not sent yet. Say it once more?', vi: '[sorry] Chưa gửi được gì. Nói lại giúp nhé?' },
+  unsent: { en: "[sorry] I didn't send that. Could you say the whole message again?", vi: '[sorry] Chưa gửi lời nhắn đó. Nói lại cả câu giúp nhé?' },
   /** Behind what is read back in a place with people: no word tells whose yes it is, and a touch does. */
   tap: { en: '[calm] To send it, tap once.', vi: '[calm] Muốn gửi thì chạm một lần.' },
   /** And where it can't be taken back a touch alone is not enough. */
