@@ -224,7 +224,7 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
           line(`${h}: ${o}`, computerDays(`dial_voice_host_${h}_installation_days`), sum(`dial_voice_host_${h}_${o}`)))),
       ] },
       { name: 'Tap to open', rows: [
-        ...(['ok', 'failed'] as const).flatMap(o => line(o, opened, sum(`dial_open_${o}`))),
+        ...(['ok', 'failed', 'unlisted'] as const).flatMap(o => line(o, opened, sum(`dial_open_${o}`))),
         ...DIAL_OPEN_FAILURES.flatMap(f => line(`failed: ${f}`, opened, sum(`dial_open_failed_${f}`))),
         ...DIAL_USAGE_HOSTS.flatMap(h => (['ok', 'failed'] as const).flatMap(o =>
           line(`${h}: ${o}`, computerDays(`dial_open_host_${h}_installation_days`), sum(`dial_open_host_${h}_${o}`)))),
