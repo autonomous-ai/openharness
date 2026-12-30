@@ -83,6 +83,8 @@ export interface Exchange {
   over?: true
   /** And others spoke in it, beside this computer's Pro: that they did, and no word of theirs. */
   many?: true
+  /** The line to them broke here: what stood before them is put once more before a bare yes is to it. */
+  lost?: true
   /** And they had tapped it shut. */
   by?: 'tap'
   /** What came of words that an agent did not have yet when they were sent, by their id: no exchange of its own. */
@@ -226,7 +228,7 @@ function sinceText({ news, unread }: Since, nameOf: (id: string) => string): str
     ...messages.map((m) => `  ${stamp(m.at)} ${who(m, agent)}: "${outward(m.text, { most: SINCE_LETTERS, asks: m.from === 'agent' && asksIn(m.text), flat: true })}"`)].join('\n')])
   const shown = within(ROOM.since, entries, () => ''), left = [...entries.slice(shown.length - (shown.length < entries.length ? 1 : 0)).map(([name]) => name), ...unread]
   const lines = shown.filter(([key]) => key !== 'the rest').map(([, text]) => text)
-  return `<since>\nWhat came after the page was written, the newest last. Where it differs from the page, this counts.\n${lines.join('\n')}${left.length ? `\nNot looked at yet, though they wrote since: ${left.slice(0, UNREAD_NAMED).join(', ')}${left.length > UNREAD_NAMED ? ` and ${left.length - UNREAD_NAMED} more` : ''}. Say so where it matters.` : ''}\n</since>\n\n`
+  return `<since>\nWhat came after the page was written, the newest last. Where it differs from the page, this counts.\n${lines.join('\n')}${left.length ? `\nNot looked at yet, though they wrote since: ${left.slice(0, UNREAD_NAMED).join(', ')}${left.length > UNREAD_NAMED ? ` and ${left.length - UNREAD_NAMED} more` : ''}. Say that you have not looked at them yet, and never that nothing is wrong.` : ''}\n</since>\n\n`
 }
 
 export function openBrief({ reader, decisions, notes, log, now }: { reader: Reader; decisions: Decisions; notes: Notes; log: Log; now: () => number }): Brief {

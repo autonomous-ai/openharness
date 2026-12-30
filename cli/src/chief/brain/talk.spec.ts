@@ -29,7 +29,7 @@ const RAW = 'just as it is: '
 /** That it looks something up, as they hear it. */
 const LOOKS = MOMENTS.en.asked.map((one) => one.replace(/^\[\w+\] /, ''))
 /** That an agent took it, in one of the ways there are to say so. */
-const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now\.)$/, WENT_VI = /^(?:Đã chuyển lời xong!|Lời nhắn tới nơi rồi\.|Bên đó nhận được lời nhắn rồi\.)$/
+const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.)$/
 const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|Gửi cho ${who} rồi nhé!|${who} nhận được rồi\\.|${who} có rồi nhé\\.)$`)
 const session: Session = {
   between: () => { betweens++ },
@@ -1101,8 +1101,8 @@ describe('what the person says', () => {
     expect((await say('did Site get my answer')).text).toBe('Site has it.')
     mind = () => 'Fine.'
     await say('how is Docs')
-    expect(asked[0]).toContain('They: "Yes" You: "Sent!"')
-    expect(devices.clips.filter((clip) => clip.text === 'Sent!')).toEqual([])
+    expect(asked[0]).toContain('They: "Yes" You: "Sent to Site!"')
+    expect(devices.clips.filter((clip) => clip.text === 'Sent to Site!')).toEqual([])
   })
 
   it('is asked again of a new session when the first one dies, and nothing is sent twice', async () => {
@@ -1116,7 +1116,7 @@ describe('what the person says', () => {
       talk.fresh()
       throw new SessionFailed('crashed', true)
     }
-    expect((await say('open it, and tell me about the state of the docs page')).text).toBe('Sent! Docs is fine.')
+    expect((await say('open it, and tell me about the state of the docs page')).text).toBe('Sent to Site! Docs is fine.')
     expect(asked).toHaveLength(2)
     expect(devices.sends).toHaveLength(1)
   })
@@ -1862,6 +1862,38 @@ describe('it begins to speak with its first sentence', () => {
     expect(asked).toHaveLength(1)
   })
 
+  // What they said to Chief is on the page only once Think took that talk in: before, the model answers, with the talk beside the page.
+  it('from the page only where they told Chief nothing since it took in their talk', async () => {
+    reader.write(site, 'agent', 'The export fails on big files.')
+    const page = `## Site\n- Stuck: the export fails on big files (${stamp(Date.now())})\n`
+    notes.writePage(page, takenIn(reader, page))
+    mind = () => '<say>[calm] The model said it.</say>'
+    await say('The export works again, I mended it myself.')
+    asked = []
+    expect((await say('is anything broken?')).text).toBe('The model said it.')
+    expect(asked).toHaveLength(1)
+    notes.writePage(notes.page(), { told: { [new Book(dir).me]: new Date(Date.now() + 60_000).toISOString() } })
+    asked = []
+    expect((await say('is anything broken?')).text).toMatch(/Site/)
+    expect(asked).toHaveLength(0)
+  })
+
+  // "Nothing is broken" is never from the page alone: the agents' states as they ask, and what was not looked at is said.
+  it('never tells nothing is broken from the page while an agent has failed since, and has the model say what it did not look at', async () => {
+    reader.write(site, 'agent', 'The export works.')
+    const page = `## Site\n- The export works (${stamp(Date.now())})\n`
+    notes.writePage(page, takenIn(reader, page))
+    mind = () => '<say>[calm] The model said it.</say>'
+    asked = []
+    expect((await say('is anything broken?')).text).not.toBe('The model said it.')
+    expect(asked).toHaveLength(0)
+    reader.change(site, { state: 'failed' })
+    expect((await say('is anything broken?')).text).toBe('The model said it.')
+    for (let n = 0; n < 10; n++) reader.write(reader.add(`Extra ${n}`), 'agent', 'More of the work is done.')
+    await say('is anything broken?')
+    expect(asked.at(-1)).toMatch(/Not looked at yet, though they wrote since: [^]*\. Say that you have not looked at them yet, and never that nothing is wrong\./)
+  })
+
   it('from the page alone when they ask how everything goes, and one project after it', async () => {
     const write = (project: string, points: string[], en?: string, vi?: string, ...more: string[]): void => {
       const at = Date.now()
@@ -2605,7 +2637,7 @@ describe('for whoever watches', () => {
     await settle()
     expect(story()).toEqual([
       's1 conversation: They began to talk', 's2 touch: Tapped on the list: Open the beta to the testers tonight?', 's3 said from s2: Said: Open the beta to the testers tonight?', 's4 heard from s3: They said: yes',
-      's5 sent from s4: Site took it', 's6 said from s4: Said: Sent!',
+      's5 sent from s4: Site took it', 's6 said from s4: Said: Sent to Site!',
     ])
     expect(steps.get('s3')!.code).toEqual(['its own words, written when it was opened', 'they heard it to its end'])
     // All of it is one talk.

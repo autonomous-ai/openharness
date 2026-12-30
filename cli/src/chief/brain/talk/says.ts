@@ -108,7 +108,8 @@ export function openSays(talk: Talking): Says {
       asking.set(clip.step, { clip, laid, ...(kept && { kept: kept.one, was: kept.was }) })
     }
     talk.stayOn()
-    talk.before = words.keeps ? { ...words.keeps, at: talk.now() } : { ...standsOf(heardOf(words)), ...asHeard(clip.text, words.advice), at: talk.now(), step: clip.step }
+    const comes = words.second?.comes, text = comes && clip.text.endsWith(` ${comes}`) ? clip.text.slice(0, -comes.length - 1) : clip.text
+    talk.before = words.keeps ? { ...words.keeps, at: talk.now() } : { ...standsOf(heardOf(words)), ...asHeard(text, words.advice), at: talk.now(), step: clip.step }
     if (await taken) return clip.id
     // They never heard it: a "yes" that comes next is not about this, but to what they had heard before it.
     if (talk.before?.step === clip.step) {
@@ -300,7 +301,9 @@ export function openSays(talk: Talking): Says {
     if (took) Object.assign(its, { took: took.ids, tells: true })
     const isAlone = its.asks !== undefined && !ends && [its.put, its.offer, its.again, its.isBack, its.later, its.leaves, its.crowd, its.which, its.opens].every((one) => !one)
     const advice = isAlone ? adviceTo(talk.decisions.get(its.asks!), text, (on?.text.length ?? 0) + rest.length) : undefined
-    const stands_ = advice ?? (its.asks !== undefined && its.asks === turn.asked?.id && !text.endsWith('?') ? turn.asked.advice : undefined), behind = (said: string): string => [said, took?.said, advice?.said].filter(Boolean).join(' ')
+    const stands_ = advice ?? (its.asks !== undefined && its.asks === turn.asked?.id && !text.endsWith('?') ? turn.asked.advice : undefined), comes = text.endsWith('?') ? stands.second?.comes : undefined
+    // What Chief took, what it would do and what comes of it are said behind the question, and what they answer is that question.
+    const behind = (said: string): string => [said, took?.said, advice?.said, comes].filter(Boolean).join(' ')
     if (stands_) its.advice = stands_
     // They asked about an agent, and hear of it: what came of their order to it is no news any more, though its sentence is not there yet.
     const told = text.includes('?') ? gone : [...gone, ...took?.told ?? [], ...namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)]

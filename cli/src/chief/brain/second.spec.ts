@@ -536,3 +536,53 @@ describe('a yes sends only what the question itself said', () => {
     expect(sent().at(-1)).toMatch(/^Yes/)
   })
 })
+
+// The question before it also says what comes of it, where its agent told that: settled on 2026-12-30.
+describe('what comes of it', () => {
+  const comes = { option: 0, said: 'Anyone can read it then.' }, WHOLE = 'Should I ask Docs to publish the guide?'
+  it('is said behind the question, and the yes to that is a yes', async () => {
+    const d = await ask('Publish the guide?', { comes })
+    expect(await say('Yes.')).toBe(`${WHOLE} Anyone can read it then.`)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+    expect(await say('Yes.')).toMatch(/^Sent/)
+    expect([sent().length, decisions.get(d.id)!.call]).toEqual([1, 0])
+  })
+  it('ở tiếng Việt cũng vậy', async () => {
+    await ask('Đăng hướng dẫn không?', { options: ['Có', 'Không'], comes: { option: 0, said: 'Ai cũng đọc được.' } })
+    expect(await say('Có.')).toBe('Bảo Docs đăng hướng dẫn, đúng không? Ai cũng đọc được.')
+    await say('Ừ.')
+    expect(sent()).toHaveLength(1)
+  })
+  it('is not said where its agent told none', async () => {
+    await ask('Publish the guide?')
+    expect(await say('Yes.')).toBe(WHOLE)
+  })
+  it.each(['Yes, but without the video.', 'Yes, but not today.'])('nor behind "%s": with that it may not be so', async (words) => {
+    await ask('Publish the guide?', { comes })
+    const said = await say(words)
+    expect([said.startsWith('Should I ask Docs to publish the guide, but'), said.includes('Anyone')]).toEqual([true, false])
+  })
+  it('nor of the other option, nor in another tongue than they speak', async () => {
+    await ask('Publish the guide?', { comes: { option: 1, said: 'Nobody can read it then.' } })
+    expect(await say('Yes.')).toBe(WHOLE)
+    await ask('Delete the drafts?', { comes: { option: 0, said: 'Không ai lấy lại được.' } })
+    expect(await say('Yes.')).toBe('Should I ask Docs to delete the drafts?')
+  })
+  it.each(['No.', 'Wait.', 'Not yet.', 'Hmm.', 'Really?', 'Who can?'])('and "%s" to it sends no yes', async (words) => {
+    await ask('Publish the guide?', { comes }); await say('Yes.')
+    await say(words)
+    expect(sent().filter((one) => /^(?:Yes|Publish)/.test(one))).toEqual([])
+  })
+  it('a limit after it is read back without it, and goes with that', async () => {
+    await ask('Publish the guide?', { comes }); await say('Yes.')
+    expect(await say('Yes, but only in Europe.')).toBe('Should I ask Docs to publish the guide, but only in Europe?')
+    await say('Yes.')
+    expect(sent()).toEqual([expect.stringMatching(/^Yes, but only in Europe/)])
+  })
+  it('"Yes, publish the guide." is the yes to it, and with chatter beside a yes the whole of it is asked once more', async () => {
+    await ask('Publish the guide?', { comes }); await say('Yes.')
+    expect(await say('Yes, she is on the phone.')).toBe(`${WHOLE} Anyone can read it then.`)
+    await say('Yes, publish the guide.')
+    expect(sent()).toHaveLength(1)
+  })
+})

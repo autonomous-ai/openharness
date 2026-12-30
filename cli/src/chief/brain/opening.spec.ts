@@ -532,6 +532,22 @@ describe('Chief begins a talk', () => {
       expect(said).toEqual([])
     })
 
+    it('keeps the deadline for the agent they are talking with through a second row’s hold', async () => {
+      writes('a')
+      deadlines.set('a', Date.now() + 47 * MINUTE)
+      moving.add('a')
+      opens('a')
+      await pass(22 * MINUTE)
+      around.isTalking = true
+      opens('b')
+      await pass(MINUTE)
+      around.isTalking = false
+      await pass(9 * MINUTE)
+      expect(said[0]?.ids[0]).toBe('a')
+      await pass(15 * MINUTE)
+      expect(said.filter(({ ids }) => ids.includes('a'))).toHaveLength(1)
+    })
+
     it('but a deadline it set, once, at the last useful moment', async () => {
       writes('a')
       deadlines.set('a', Date.now() + 20 * MINUTE)
@@ -597,6 +613,45 @@ describe('Chief begins a talk', () => {
       moving.add(id)
       opens(id)
     }
+
+    it('keeps its own clock when a second row waits for a pause after ten minutes without a sign', async () => {
+      due('a', 47)
+      await pass(22 * MINUTE)
+      around.isHere = false
+      opens('b')
+      open = ['b', 'a']
+      await pass(2 * MINUTE)
+      expect(said).toEqual([{ ids: ['b'] }])
+      await pass(8 * MINUTE - 1)
+      expect(said).toHaveLength(1)
+      await pass(1)
+      expect(said.at(-1)?.ids[0]).toBe('a')
+      await pass(15 * MINUTE)
+      expect(said.filter(({ ids }) => ids.includes('a'))).toHaveLength(1)
+    })
+
+    it.each(['talk', 'quiet', 'locked', 'away', 'no Pro'] as const)('keeps the warning armed through a hold for %s, even without another change of rows', async (why) => {
+      due('a', 47)
+      await pass(22 * MINUTE)
+      around.isTalking = why === 'talk'
+      around.quiet = why === 'quiet'
+      around.locked = why === 'locked'
+      around.there = why !== 'away'
+      around.pro = why !== 'no Pro'
+      opens('b')
+      await pass(2 * MINUTE)
+      expect(said).toEqual([])
+      around = { ...around, isTalking: false, quiet: false, locked: false, there: true, pro: true }
+      await pass(8 * MINUTE)
+      expect(said[0]?.ids[0]).toBe('a')
+    })
+
+    it('makes time for a deadline even inside the minute after another talk', async () => {
+      due('a', 1)
+      around.endedAt = Date.now()
+      await pass(30_000)
+      expect(said).toEqual([{ ids: ['a'] }])
+    })
 
     it('speaks once halfway through a short window, even if they return or other news comes', async () => {
       due('a')

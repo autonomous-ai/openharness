@@ -16,7 +16,7 @@ import type { Again } from '../deliver.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { freshFor, type Fresh } from '../fresh.js'
 import { everything, project, projectAsked, troubles } from '../going.js'
-import { afterYes, answersIt, isAllDoubted, asksAgain, asksBackground, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen, askedBehindYes, handsOver, leavesIt } from '../heard.js'
+import { afterYes, answersIt, isAllDoubted, isHum, asksAgain, asksBackground, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen, askedBehindYes, handsOver, leavesIt } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
 import { asksForIdea, asksWhose, giveSaid, givesTo, IDEA_SAID, ideaLater, ideaView, likesIdea, saysOfIdea, saysToIdea, seasonIn, waitBehind, wantsIdea } from '../initiative.js'
 import { lastingIn, lastingOf, lastingOfIdea } from '../lasting.js'
@@ -27,7 +27,7 @@ import { handles, type Mention, mentioned, NAMED, named, namedIn, whichOf } from
 import { stamp } from '../page.js'
 import { readRule, type Clarification } from '../rules.js'
 import { nearTo } from '../near.js'
-import { afterPutOff, asksOfItself, asksWhatsNew, busyUntil, enoughUntil, greetSaid, hasNoTime, isAtIt, isBackAgain, isGreeting, isOfItsVoice, isOfTheTalk, isWait, ofItselfSaid, quietSaid, saysItself, wantsIt, whenIn } from '../opening.js'
+import { afterPutOff, asksOfItself, asksWhatsNew, busyUntil, enoughUntil, greetSaid, hasNoTime, isAtIt, isBackAgain, isGreeting, isOfItsVoice, isOfTheTalk, isWait, leadsWithYes, ofItselfSaid, quietSaid, saysItself, wantsIt, whenIn } from '../opening.js'
 import { couldDo } from '../could.js'
 import { answeredLately, CHANGE_MS, namesOther, othersNamed, yesOrNoIn } from '../other.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stuckSaid, wantsTopic } from '../picking.js'
@@ -317,15 +317,21 @@ export function openByCode(talk: Talking): ByCode {
 
   const freshOf = (heard: string): Fresh | undefined => {
     const own = afterPutOff(heard), isAll = asksPicture(heard) || asksTrouble(own), its = isAll ? undefined : projectAsked(talk.notes.page(), own, talk.now())
-    return isAll || its ? freshFor({ agents: talk.reader.agents(), machines: talk.reader.machines(), marks: talk.notes.marks(), ...(its && { project: its }) }) : undefined
+    return isAll || its ? freshFor({ agents: talk.reader.agents(), machines: talk.reader.machines(), marks: talk.notes.marks(), past: talk.past, me: talk.book.me, ...(its && { project: its }) }) : undefined
   }
   const pageSays = (heard: string, asked: Decision | undefined): ReturnType<typeof everything> => {
     // What an agent wrote that the page has not taken in is told by the model, with the page and those messages (part 6).
     const fresh = freshOf(heard)
-    if (fresh && (fresh.news.length || !fresh.known)) return undefined
+    if (fresh && (fresh.news.length || !fresh.known || fresh.said)) return undefined
     const around = { page: talk.notes.page(), open: talk.decisions.open().filter((d) => !isIdea(d)), agentOf: (id: string) => talk.reader.agent(id), tongue: talk.tongue, now: talk.now() }, own = afterPutOff(heard)
     const said = asksPicture(heard) ? everything({ ...around, heard, behind: talk.behind(), before: talk.past.filter((one) => !talk.halfHeard.has(one.t)) })
       : asked ? undefined : asksTrouble(own) ? troubles({ ...around, behind: talk.behind() }) : project({ ...around, heard: own })
+    // "Nothing is broken" is never told from the page alone: an agent that has failed by now, of a project the answer leaves out, is
+    // for the model, which has its state (part 6).
+    if (said && !asksPicture(heard) && asksTrouble(own)) {
+      const of = talk.notes.marks().of ?? {}
+      if (talk.reader.agents().some((agent) => agent.state === 'failed' && !said.projects.some((one) => of[plain(one)]?.includes(agent.id)))) return undefined
+    }
     // A computer it does not hear from: what is there is as it last was.
     return said && fresh?.away.length ? { ...said, text: `${said.text} ${awaySaid(fresh.away, talk.tongue)}`, code: [...said.code, `Not heard from: ${fresh.away.join(', ')}.`] } : said
   }
@@ -397,6 +403,10 @@ export function openByCode(talk: Talking): ByCode {
     if (mode && !(asked && (optionOf(asked.options, heard) !== undefined || typeof understood({ ...asked, advice: undefined }, heard, turn.put, turn.before, turn.isBack) === 'object'))) return goTo(turn, mode, did)
     const isGarbled = isAllDoubted(heard, turn.unsure), { stands } = turn, asksIt = questionsIn(turn.before)
     const wasBack = turn.put?.how === 'back' || turn.isBack === true || [stands.offer, stands.crowd, stands.which, stands.again, stands.leaves].some((one) => one !== undefined)
+    // They may have heard half of it, or none, and it may be minutes ago. What they choose by its own words is as clear as ever.
+    if (turn.broke && !stands.opens && !stands.tells && (asked || wasBack || turn.second) && (isYesOrNo(heard) || isHum(heard) || agrees_(heard) || isRetry(heard) || (leadsWithYes(heard) && !shares(heard, `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`)))) {
+      return did('the line broke since they were asked: it is put to them once more, and nothing is sent', () => asked && !wasBack && !turn.second && !turn.put ? talk.bring([asked], SAID.settled[talk.tongue], { answers: turn.id, from: turn.step }) : talk.finish(turn, asksIt || turn.before, stands))
+    }
     /** "Open it. But Yes.", "the bakery one, but not today": what they choose is as good as a yes. */
     const chosen = (before: string): number | undefined => {
       const choice = asked && !isIdea(asked) && !turn.question && isAt(turn, asked) === 'said' ? understood(asked, before.replace(/[\s,;–-]+$/u, ''), turn.put, turn.before, turn.isBack) : undefined

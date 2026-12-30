@@ -103,6 +103,8 @@ export interface Answering extends Turn {
   isOurs: boolean
   /** The words themselves make sure of that: they name Chief, an agent or what waits, or answer what was just asked. Else the model is asked. */
   isSure?: boolean
+  /** The line to them broke since Chief said what stands: a bare yes or no is to it only once it was said again. */
+  broke?: true
   /** Something else came in between since they were asked what is before them: a yes, or a no, is to it no more. */
   isFar?: true
   /** They name an agent, or what waits. */
@@ -166,7 +168,7 @@ export interface Answering extends Turn {
   release: Array<() => void>
 }
 /** What Chief said last. [was]: what it had said before that, while nobody knows yet whether the Pro takes this. */
-export interface Before extends Stands { text: string; /** With what Chief would do behind it, where that was said ([advice]). */ full?: string; at: number; step: string; was?: Before }
+export interface Before extends Stands { text: string; /** With what Chief would do behind it, where that was said ([advice]). */ full?: string; at: number; step: string; was?: Before; /** The line to them broke since. */ broke?: true }
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; keeps?: Before }
 /** What of a line stands for their next words. */

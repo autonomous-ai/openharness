@@ -472,7 +472,8 @@ describe('what wants an answer, and nothing done', () => {
     'anh sẽ không gửi cho shop', 'anh không gửi cho shop', 'anh chưa gửi cho shop', 'vậy sẽ không gửi cho shop', 'mình không nhờ shop', 'có gấp không gửi cho shop', 'did shop tell docs to stop', 'who told shop to stop', 'did you ask shop to stop', 'can you see who asked shop to stop',
     'what do the people who buy there get out of the shop', 'how do i ask shop to stop', 'why did docs ask shop to stop',
   ])('and no order for an agent is heard in "%s"', (words) => { expect(ordersIt(words, ['shop'])).toBe(false) })
-  it.each(['is docs done tell shop to stop', 'is docs done ask shop to stop', 'how is it going let shop do it', 'docs sao rồi bảo shop dừng', 'mấy trang vậy gửi cho shop'])('and there is one in "%s"', (words) => { expect(ordersIt(words, ['shop'])).toBe(true) })
+  it.each(['hỏi shop đi', 'hỏi shop nhé', 'hỏi vợ khi nào về', 'để anh hỏi shop khi nào xong'])('nor where nobody of theirs is asked, or nothing: "%s"', (words) => { expect(ordersIt(words, ['shop'])).toBe(false) })
+  it.each(['is docs done tell shop to stop', 'is docs done ask shop to stop', 'how is it going let shop do it', 'docs sao rồi bảo shop dừng', 'mấy trang vậy gửi cho shop', 'hỏi shop khi nào xong', 'Hỏi Shop xem cần bao nhiêu chỗ. Đừng xoá gì cả.'])('and there is one in "%s"', (words) => { expect(ordersIt(words, ['shop'])).toBe(true) })
   it.each([
     'who can print it', 'did docs print it', 'did the new shop open the page', 'how do I open it', 'what does it cost to print it', 'why did docs delete the old ones', 'what happens when they merge it', 'is it safe to open it',
     'is the print ready', 'is the open page the new one', 'how is the build', 'what is the plan for today', 'which agents run the tests', 'did docs already open the page', 'who will docs send it to', 'is that the change they want', 'how many people use it',

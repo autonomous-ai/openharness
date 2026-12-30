@@ -38,6 +38,13 @@ describe('two pages', () => {
     for (const one of [a, b]) expect(one.page).toMatchObject({ read: { site: 7, docs: 1, api: 2 }, of: { shop: ['site'], docs: ['docs'] } })
     expect([lines(a), lines(b), a.page!.apart]).toEqual([['Cart', 'Guide'], ['Cart', 'Guide'], undefined])
   })
+  // Part 6: how far each computer's talk was taken in goes with the page, the later for each computer.
+  it('carry how far each computer\'s talk was taken in, the later of the two for each', () => {
+    const t = (s: number): string => new Date(START + s * 1_000).toISOString()
+    const a = new One('aa').write({ Shop: ['Cart'] }, START, { told: { aa: t(5), bb: t(1) } }), b = new One('bb').write({ Docs: ['Guide'] }, START + 1_000, { told: { bb: t(3) } })
+    meet(a, b, START + 10_000)
+    for (const one of [a, b]) expect(one.page?.told).toEqual({ aa: t(5), bb: t(3) })
+  })
   it('have the later form of a project that was written with the other in sight, whatever the clocks say', () => {
     const a = new One('aa').write({ Shop: ['Cart is broken'] }, START), b = new One('bb')
     b.take(a.page!, START)
