@@ -733,14 +733,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** A covered row is visible here only while this talk is on. It is not a question for a yes. */
   let showing: { id: string; until: number; w?: string } | undefined
   const readPrivate = async (turn: Answering): Promise<boolean> => {
-    if (!talk.mayBeHeard() || turn.forRoom || turn.signal.aborted) return false
+    if (!talk.mayBeHeard() || talk.isQuiet() || turn.forRoom || turn.signal.aborted) return false
     const words = plain(turn.whole ?? turn.heard)
     const read = /^(?:read it to me|read it aloud|đọc đi|đọc cho nghe)$/u.test(words)
     const row = showing && showing.until > now() ? talk.decisions.get(showing.id) : undefined
     if (read && row && row.w === showing?.w && isOpen(row) && talk.covered(row)) {
       showing = undefined
       turn.spoken = true
-      await talk.bring([row], '', { answers: turn.id, from: turn.step })
+      await talk.bring([row], '', { answers: turn.id, from: turn.step, isRead: true })
       return true
     }
     const covered = talk.decisions.open().filter(talk.covered)
@@ -749,7 +749,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (named.length === 1 && isQuestion(turn.heard)) {
       turn.spoken = true
       showing = undefined
-      await talk.bring(named, '', { answers: turn.id, from: turn.step })
+      await talk.bring(named, '', { answers: turn.id, from: turn.step, isRead: true })
       return true
     }
     if (!read && !/^(?:what (?:needs me|needs my attention|waits|is waiting|s waiting)|what do i need to (?:answer|decide)|có gì (?:đang chờ|cần tới)|việc gì (?:đang chờ|cần tới))$/u.test(words)) return false
@@ -764,7 +764,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     talkBegins('person', 'they tapped one on the list')
     const from = talk.trace({ kind: 'touch', title: d ? `Tapped on the list: ${d.topic ?? d.question}` : 'Tapped one on the list that is not there any more', ...(d && { decision: d.id }) })
     showing = undefined
-    if (d && isOpen(d) && talk.covered(d)) {
+    if (d && isOpen(d) && talk.covered(d) && !talk.isQuiet()) {
       talk.table = undefined
       showing = { id: d.id, until: now() + 60_000, w: d.w }
       await talk.speak({ text: tappedPrivate(tongueOf(d.spoken, talk.tongue)), from: [from], decision: d.id })

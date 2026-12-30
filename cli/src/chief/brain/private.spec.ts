@@ -12,12 +12,13 @@ const pro = '1234567890abcdef'
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string
 let voice = 0
-const start = async (pros = [pro]) => {
+const start = async (pros = [pro], report?: 'yes' | 'part') => {
   const book = new Book(dir)
   devices = new FakeDevices()
   talk = openTalk({
     book, reader, decisions, devices, notes: await openNotes({ book, log: () => {} }),
     delivery: openDelivery({ reader, decisions, devices }), log: () => {}, whom: async () => 4,
+    ...(report && { report: async () => ({ text: JSON.stringify({ done: report, said: 'Finn’s salary rose by $400.', isPrivate: true }) }) }),
     session: { ask: async () => ({ text: '<say></say>', tokens: 1 }), close: async () => {} },
   })
   decisions.follow(() => talk.changed())
@@ -116,6 +117,30 @@ describe('where others may hear', () => {
     expect(await ask('What needs me?')).toBe(question)
     expect(devices.sends).toEqual([])
   })
+  it('an idle tap and a request for the next question do not read the private topic', async () => {
+    await start()
+    row('Refund $340 to Mary')
+    talk.line({ touch: 'talk' })
+    talk.line({ nothing: true })
+    await pass(50)
+    expect(last()).toBe(question)
+    expect(await ask('Next.')).not.toContain('Mary')
+  })
+  it('a bare yes to a covered announcement never names the topic or sends an answer', async () => {
+    await start()
+    row('Refund $340 to Mary')
+    await pass(25_000)
+    await ask('Yes.')
+    expect(devices.clips.map(clip => clip.text).join(' ')).not.toContain('Mary')
+    expect(devices.sends).toEqual([])
+  })
+  it('a private topic stays covered when the person asks what else is waiting', async () => {
+    await start()
+    row('Refund $340 to Mary')
+    talk.line({ touch: 'talk' })
+    expect(await ask('What is waiting?')).toBe(question)
+    expect(await ask('What else is waiting?')).not.toContain('Mary')
+  })
   it('opening a row does not speak it until asked, and then only once', async () => {
     await start()
     const d = row('Refund $340 to Mary', { spoken: 'Refund $340 to Mary?' })
@@ -151,15 +176,15 @@ describe('where others may hear', () => {
     expect(last()).toBe("Đã hiện trên màn hình. Muốn Chief đọc to thì nói 'đọc đi'.")
     expect(await ask('Đọc đi.')).toBe(d.spoken)
   })
-  it.each(['yes', 'part'])('news of a private order with status %s says only what is known', async (done) => {
+  it.each(['yes', 'part'] as const)('news of a private order with status %s says only what is known', async (done) => {
     const site = reader.agents()[0]!
     const order = 'Check the salary for Finn.'
     reader.write(site, 'person', order, { state: 'working' })
     new Book(dir).write('talk', { t: new Date().toISOString(), heard: order, said: 'Sent to Shop!', sent: [{ agent: site.id, ok: true, text: order }] })
-    await start()
+    await start([pro], done)
     reader.write(site, 'agent', 'Finn’s salary rose by $400.', { state: 'idle' })
     await pass(30_000)
-    expect(last()).toBe('Shop has news. Check the screen.')
+    expect(last()).toBe(done === 'yes' ? 'Shop finished the task. Check the screen for details.' : 'Shop has news. Check the screen.')
   })
   it('quiet holds private notices too', async () => {
     await start()

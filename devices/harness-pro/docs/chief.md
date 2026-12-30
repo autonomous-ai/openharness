@@ -329,6 +329,28 @@ terminal to see.
   names over them run on to the edge of the glass, and travel under a finger.
 - Nothing else changes the screen but a swipe, or the side button, to the light.
 
+### Private rows
+
+During a Pro's first seven days here, and where others may hear, Chief covers private topics in DECISIONS. The look that
+opens a question marks it as private when it mentions a person, a customer or deal, money, health, a password or an address,
+or when it is unsure. Chief also checks for sums. The mark alone never enters training. A question is announced by agent.
+The person's own words can still be read back for confirmation.
+
+The devices process gives Chief the awake Pros' digests with the pro and quiet state. For a covered row Chief sends the
+topic and a short cover to the devices process. Only the cover goes in the list on each Pro. A tap sends the true topic on
+that Pro alone, under the usual 48-byte limit, for at most a minute or until the talk ends. The person can ask to hear the
+question by name or say “read it to me” after a tap. The list is covered again even when another Pro takes over.
+
+### Proposal for the Pro
+
+A future Pro could show the complete question in a detail view. On a tap of a covered row it would receive
+`chief.detail {id, text}` for that row alone, with the full spoken question as text. Its list would still show the cover.
+The view would use the row id to discard a late detail for a row that has gone or a different row they tapped since.
+
+The Pro would clear the detail when the person leaves it, the talk ends, the desk locks, the connection changes or a
+minute passes. A new tap would require a new detail. The question would be held only in memory, and its text would go
+only to the Pro that asked for it. Older firmware uses the temporary topic in the list.
+
 ## On the cable
 
 The Pro's hello says `"chief":"v5"`. A computer without Chief never sends `chief.ready`: the light is dim and
@@ -1042,6 +1064,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `pace.json`: how long each of the model's last calls took, 200 of a kind, and whether it is slow; no word of any | once a minute at most, and as it begins or ends | under 150 KB | replaced; calls after a day |
 | `book.json`: this folder's letters, and what is forgotten ([Forgetting](#forgetting)) | with the folder, and as the person says so | under 1 KB | kept: it says what is never taken back |
 | `share.json`: how far a Chief on another computer has thought | as that says so | 50 bytes | replaced |
+| `pro-ages.json`: first sight of each Pro here, by digest and time in milliseconds | when first seen, without words or a raw address | 64 entries at most | local to this computer, removed by `harness chief forget` |
 | `own-model.json`: the person's own model of each mind, its address, name and key, and which computer set it last ([Your own model](#your-own-model)) | as they set it, at any computer of theirs | under 2 KB | until they set it again; it stays through forget |
 | `own-model-state.json`: how each mind's own model did at its last call on this computer, `down` or `key` ([Your own model](#your-own-model)) | as that changes, and emptied as Chief starts | under 100 bytes | replaced |
 | `run.lock`: whose the folder is, for as long as Chief runs; `book.lock`: one write at a time | by whoever has it | 200 bytes | as it is let go |
