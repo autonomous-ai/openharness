@@ -13,7 +13,7 @@ import { endingIn, endsUnasked } from './ending.js'
 import type { Going, Lasts } from './effect.js'
 import { isResting, lastingIn, lastingOf, lastingOfIdea } from './lasting.js'
 import { order as orderIn } from './plain.js'
-import { hasAll, isYesAlone, keyOf, type Second } from './second.js'
+import { hasAll, isNoToIt, isYesAlone, keyOf, type Second } from './second.js'
 import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, beforeDoubt, beginsNo, chooses, clauses, content, doubts, endsAsking, forbidden, isAbout, isAllDoubted, isBare, isHalf, isNo, isPlainYes, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, ordersIt, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysThere, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
@@ -388,15 +388,17 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // All of it, with what led up to it (lead.ts).
       const said = asSaid({ heard, whole: turn.whole })
       if (isIdea(d)) return await ideaGoes(turn, d, picked, { said, words, why, same, isOver, to: to ?? (needsSecond && picked === null ? turn.second?.agents[0] : undefined) })
+      // "No, don't delete them." was taken for the no it is: its agent hears it as they said it.
+      const aloud = turn.whole !== undefined && isNo(heard) && isNoToIt(turn.whole, `${d.question} ${turn.before ?? ''}`) ? turn.whole : said
       const sent = await Promise.all(sides.map(async ({ agent, message }) => {
         const question = await onScreen(d, { agent, message }), isThere = question?.options.some((one) => plain(one) === plain(first))
-        return send(turn, agent, same?.find((one) => one.agent === agent)?.text ?? answerText(d, first, picked === null ? heard : said), { decision: d.id, ...(!asked && { name: true as const }), ...(question && { question: { id: question.id, text: question.text, ...(alone && isThere && { option: first }) } }) })
+        return send(turn, agent, same?.find((one) => one.agent === agent)?.text ?? answerText(d, first, picked === null ? heard : aloud), { decision: d.id, ...(!asked && { name: true as const }), ...(question && { question: { id: question.id, text: question.text, ...(alone && isThere && { option: first }) } }) })
       }))
       const reason = why ? theirWords(turn.heard, why) : undefined
       // "Yes, but not on Friday" goes in their own words, and is the yes all the same to who counts what they chose.
       const led = picked === null && asked && !turn.question ? [/^[^,.;!?…]+/u.exec(heard)?.[0] ?? '', /^\s*(\p{L}+)(?=[\s,.!–-])/u.exec(heard)?.[1] ?? ''] : []
       const call = picked ?? led.flatMap((words, at) => { const choice = words && (at === 0 || isYesOrNo(words)) ? understood(d, words, turn.put, turn.before, turn.isBack) : undefined; return typeof choice === 'object' && choice.sure ? [choice.option] : [] })[0] ?? null
-      decisions.called(d.id, { call, words: said, ...(reason && { reason }), sent: sent.map(({ name: _, text: __, decision: ___, id: ____, ...one }) => one) })
+      decisions.called(d.id, { call, words: aloud, ...(reason && { reason }), sent: sent.map(({ name: _, text: __, decision: ___, id: ____, ...one }) => one) })
       turn.onSent?.(words)
       return { ok: true, sent }
     } finally { release() }
