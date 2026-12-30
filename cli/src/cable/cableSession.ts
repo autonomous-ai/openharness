@@ -979,6 +979,9 @@ function readSettings(value: unknown): DeviceSettings | undefined {
 const PET_STALL_MS = 10_000
 /** A firmware transfer whose acked byte count has not advanced for this long is over (the dial aborts at 10 s itself). */
 const FW_STALL_MS = 30_000
+/** A dial that has accepted an image draws that first. A Pro before 0.1.6429 accepts before it has, and lost its port with the first of the image in
+ *  the middle of it (usj.reset, #4851). */
+const FW_DRAWS_MS = 300
 /** Chief waits this long at most to hear whether a Pro that greets anew gets an image: a server may never say. */
 const IMAGE_KNOWN_MS = 5_000
 /** After an image that failed or was refused, a Pro with Chief is offered none for so long: Chief has waited behind it. */
@@ -2990,14 +2993,17 @@ export class CableSession {
         this.report()
         return
       }
-      case 'fw.accept':
+      case 'fw.accept': {
         // The dial has erased its slot and is expecting bytes. Nothing was sent before this.
         // The window is told NOW rather than at the offer: an offer the dial refuses is nothing to
         // show, and the minute that matters — do not unplug it — starts here.
         this.report({ updating: this.offeringTo })
         this.armFwStall()
-        await this.transfer?.pump()
+        const { transfer } = this
+        await new Promise((resolve) => { setTimeout(resolve, FW_DRAWS_MS).unref() })
+        if (this.transfer === transfer) await transfer?.pump()
         return
+      }
       case 'fw.progress':
         // Not only a progress bar: this ack IS the credit that lets the next slices go.
         if (typeof msg.written === 'number') {
