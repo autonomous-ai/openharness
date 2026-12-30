@@ -57,8 +57,8 @@ export interface DialUsage {
   used(): void
   voiceEnded(end: VoiceEnd): void
   /** Words are handed to the core for that Harness agent, a voice's or not, told as they go: what it answers takes what the
-   *  core says became of them. A voice told `sent` after takes the first handed over since its send began, and ends as the core
-   *  says, not by a clock (#6372). */
+   *  core says became of them. A voice told `sent` after takes the first handed over as its send began, and ends as the core
+   *  says, not by a clock (#6372); one the window delivered was handed over there, and has its 10 s. */
   wordsGiven(agentId: string): (fate: WordsFate) => void
   opened(agentId: string, end: DialOpenEnd): void
   /** [byPerson]: its hook says the person, or the dial's words, started it; a turn whose source can't be told is not. */
@@ -169,6 +169,9 @@ const VALUE_MS = 600_000
 const VOICES_WAITING_MAX = 16
 const DELIVERED_TURNS_MAX = 16
 const GIVEN_MAX = 32
+// A voice's own words are handed over as its send begins, and its end told within the send's bound (PANE_WAIT_MS, 65 s).
+const GIVEN_AT_ONCE_MS = 1_000
+const GIVEN_KEPT_MS = 70_000
 const UNWAITED_TURNS_MAX = 16
 const ANNOUNCED_MAX = 16
 // Every open waiting and plain card is a wait of its own, up to the desk's forty, which can stay open for hours: the
@@ -396,6 +399,12 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
   const fated = (voice: Voice) => {
     const fate = voice.given?.fate
     if (!voices.includes(voice) || fate === undefined || fate === 'typed') return
+    // Its turn may have started as the core still wrote: that card came before this, and no other is due (#6458).
+    const seen = fate === 'started' || fate === 'unknown' ? startedMeanwhile(voice.agentId, voice.given!.at) : undefined
+    if (seen) {
+      unvoiced(voice)
+      return deliveredBy(seen, voice, voice.host)
+    }
     if (fate === 'started') {
       startsDue.delete(voice.agentId)
       startsDue.set(voice.agentId, now())
@@ -403,6 +412,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       return began(voice.agentId, voice)
     }
     if (fate === 'unknown') {
+      voice.stop()
       voice.stop = after(DELIVERED_MS, () => noTurn(voice))
       return
     }
@@ -450,6 +460,13 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
   const startedMeanwhile = (agentId: string, since: number) => {
     const started = unwaited.get(agentId)
     return started !== undefined && started.at >= since && now() - started.at < DELIVERED_MS ? started : undefined
+  }
+  /** The turn that start began is that voice's. */
+  const deliveredBy = (start: { at: number; announced?: number }, voice: Words & { lang?: string; seconds?: number; given?: Given }, host?: DialUsageHost) => {
+    if (voice.given) lengthOf(voice)
+    unwaited.delete(voice.agentId)
+    prompted(start.announced, start.at)
+    deliver(voice, voice.lang, host, start.at)
   }
   const draftSent = (agentId: string, since: number, dial: string | undefined, card?: true) => {
     const words: Words = { agentId, since, spoken: since, card, dial }
@@ -591,7 +608,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
         if (end.code === 'refused' && agent?.held) outcome('held', host, dial)
         else failed(end.code, host, dial)
       } else {
-        const ours = given.findIndex(words => words.agentId === end.agentId && words.at >= end.since)
+        const ours = given.findIndex(words => words.agentId === end.agentId && words.at >= end.since && words.at - end.since < GIVEN_AT_ONCE_MS)
         const words = ours < 0 ? undefined : given.splice(ours, 1)[0]
         // Of words the core answers for, the length is counted with their end, and none of refused ones: the lengths add up to
         // delivered, queued and no_turn, which the backend's review relies on (dailyAccountReview.ts).
@@ -607,18 +624,15 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
         }
         // Words the core still holds, refused or typed into a running turn began no turn.
         const started = !words || words.fate === 'typed' || words.fate === 'started' || words.fate === 'unknown' ? startedMeanwhile(end.agentId, end.since) : undefined
-        if (started) {
-          if (words) lengthOf({ seconds: end.seconds, dial })
-          unwaited.delete(end.agentId)
-          prompted(started.announced, started.at)
-          return deliver({ ...end, dial }, end.lang, host, started.at)
-        }
+        if (started) return deliveredBy(started, { ...end, dial, given: words }, host)
         if (voices.length >= VOICES_WAITING_MAX) noTurn(voices[0])
         const { agentId, since, spoken, card, lang, seconds } = end
         // Read at the send: by the 10 s end the turn the words waited behind may be over.
         const voice: Voice = { agentId, since, spoken, card, dial, lang, seconds, host, given: words, working: deps.working(agentId), stop: () => {} }
         voices.push(voice)
         if (words) {
+          // Held behind the turn under way, they are queued all the same: they answer its notices as any queued words do.
+          if (voice.working) voice.stop = after(DELIVERED_MS, () => reached(voice, true))
           words.heard = () => fated(voice)
           words.heard()
         } else voice.stop = after(DELIVERED_MS, () => noTurn(voice))
@@ -640,7 +654,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
     wordsGiven(agentId) {
       const words: Given = { agentId, at: now() }
       given.push(words)
-      if (given.length > GIVEN_MAX) given.shift()
+      while (given.length > GIVEN_MAX || words.at - given[0].at > GIVEN_KEPT_MS) given.shift()
       return fate => {
         words.fate = fate
         words.heard?.()
@@ -651,7 +665,12 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       // The turn the core said a voice's words started, told again by its own card.
       const due = startsDue.get(agentId)
       startsDue.delete(agentId)
-      if (due !== undefined && now() - due < DELIVERED_MS) return
+      if (due !== undefined && now() - due < DELIVERED_MS) {
+        // The turn before may have told its end in between: spent, as at any start.
+        ending.delete(agentId)
+        announced.delete(agentId)
+        return
+      }
       // Never of words the core has not typed yet: that turn is another input's.
       began(agentId, voices.find(v => v.agentId === agentId && (!v.given || v.given.fate !== undefined)), byPerson)
     },

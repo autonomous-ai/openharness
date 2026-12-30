@@ -631,6 +631,57 @@ describe('createDialUsage', () => {
       expect(count('dial_voice_delivered')).toBe(2)
     })
 
+    // A turn that starts as the core still writes: its card goes to the devices at once, and the core tells what became of the
+    // words once its write is over, not knowing where the turn's prompt reads otherwise than they do.
+    it.each(['started', 'unknown'] as const)('a turn whose card came before the core said the words were typed is theirs, once it says %s', (end) => {
+      const { usage, added, account, count } = rig()
+      usage.attached(true)
+      const hear = usage.wordsGiven('a')
+      usage.voiceEnded(sent())
+      vi.advanceTimersByTime(50)
+      usage.turnStarted('a')
+      vi.advanceTimersByTime(50)
+      hear('typed')
+      vi.advanceTimersByTime(50)
+      hear(end)
+      expect(ends(added)).toEqual(['dial_voice_delivered'])
+      expect(lengths(account.added)).toBe(1)
+      // No card of that turn is due any more: the next voice's is its own.
+      const next = usage.wordsGiven('a')
+      usage.voiceEnded(sent())
+      next('typed')
+      usage.turnStarted('a')
+      next('unknown')
+      vi.advanceTimersByTime(60_000)
+      expect(ends(added)).toEqual(['dial_voice_delivered', 'dial_voice_delivered'])
+      expect(count('dial_voice_failed_no_turn')).toBe(0)
+    })
+
+    it.each(['before', 'after'] as const)('held behind another input\'s turn, then started: counted once, and a voice handed over %s its own card keeps its own turn', (handed) => {
+      const { usage, added } = rig()
+      usage.attached(true)
+      const hear = usage.wordsGiven('a')
+      usage.voiceEnded(sent())
+      vi.advanceTimersByTime(50)
+      usage.turnStarted('a', true)
+      vi.advanceTimersByTime(50)
+      hear('typed')
+      hear('started')
+      const second = () => { const words = usage.wordsGiven('a'); usage.voiceEnded(sent()); return words }
+      let next = handed === 'before' ? second() : undefined
+      vi.advanceTimersByTime(50)
+      usage.turnStarted('a')
+      expect(ends(added)).toEqual(['dial_voice_delivered'])
+      vi.advanceTimersByTime(50)
+      next ??= second()
+      next('typed')
+      expect(ends(added)).toEqual(['dial_voice_delivered'])
+      usage.turnStarted('a')
+      next('started')
+      vi.advanceTimersByTime(60_000)
+      expect(ends(added)).toEqual(['dial_voice_delivered', 'dial_voice_delivered'])
+    })
+
     it('what the core said before the send returned is the voice\'s', () => {
       const { usage, added } = rig()
       usage.attached(true)
@@ -678,6 +729,50 @@ describe('createDialUsage', () => {
       hear('unknown')
       vi.advanceTimersByTime(10_000)
       expect(ends(added)).toEqual(['dial_voice_delivered', 'dial_voice_failed_no_turn'])
+    })
+
+    it('held behind the turn under way, they answer its notice\'s wait there and then, as any queued words', () => {
+      const { usage, added, working, prefixed } = rig()
+      usage.attached(true)
+      working.add('a')
+      usage.waitOpened('k', 'a', true)
+      usage.wordsGiven('a')
+      usage.voiceEnded(sent())
+      vi.advanceTimersByTime(60_000)
+      usage.waitEnded('k', 'answered')
+      vi.advanceTimersByTime(11_000)
+      expect(prefixed('dial_wait_')).toEqual(['dial_wait_dial_30s_to_2m'])
+      expect(ends(added)).toEqual([])
+    })
+
+    // The window delivers what it routes, up to a minute after the voice's send began, and gives the core nothing here.
+    it('a voice the window delivered takes no other press\'s words, and has its 10 s', () => {
+      const { usage, added } = rig()
+      usage.attached(true)
+      const since = Date.now()
+      vi.advanceTimersByTime(2_000)
+      const press = usage.wordsGiven('a')
+      vi.advanceTimersByTime(2_000)
+      usage.voiceEnded(sent({ since }))
+      press('refused')
+      expect(ends(added)).toEqual([])
+      usage.turnStarted('a')
+      expect(ends(added)).toEqual(['dial_voice_delivered'])
+    })
+
+    it('a 17th voice waiting ends the first, whatever the core says of it after', () => {
+      const { usage, added } = rig()
+      usage.attached(true)
+      const hears = Array.from({ length: 17 }, () => {
+        const hear = usage.wordsGiven('a')
+        usage.voiceEnded(sent())
+        return hear
+      })
+      expect(ends(added)).toEqual(['dial_voice_failed_no_turn'])
+      hears[0]('started')
+      expect(ends(added)).toEqual(['dial_voice_failed_no_turn'])
+      hears[16]('queued')
+      expect(ends(added)).toEqual(['dial_voice_failed_no_turn', 'dial_voice_queued'])
     })
 
     it('unanswered as the UTC day ends, they are counted once, as and when the core answers', () => {

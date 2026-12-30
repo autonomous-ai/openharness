@@ -341,6 +341,16 @@ describe('PaneDelivery.sendTold', () => {
     expect(r.timers.size).toBe(0)
   })
 
+  it('tells the counts of at most PANE_TOLD_MAX messages at once: nobody knows of the oldest', () => {
+    const r = rig()
+    const fates: string[] = []
+    for (let i = 0; i <= PANE_TOLD_MAX; i++) r.pane.sendTold('h', `words ${i}`, 'docs', undefined, (said) => { fates.push(`${i} ${said}`) })
+    expect(fates).toStrictEqual(['0 unknown'])
+    r.tell(r.id(1), 'started')
+    r.tell(r.id(2), 'started')
+    expect(fates).toStrictEqual(['0 unknown', '1 started'])
+  })
+
   it('answers ok at once and delivers the words once, under a dial: id', () => {
     const r = rig()
     const t = told()
