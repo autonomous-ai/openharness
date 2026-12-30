@@ -236,6 +236,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     await world.daemon.microphone(true)
     try {
       await asks(site, 'The rack is full. Order one more?', { ...BETA, kind: 'spend', question: 'Order one more rack?', options: ['Yes', 'Not now'], spoken: 'The rack is full. Order one more?' })
+      // They leave its agent, as they talk on: beside it Chief would say nothing of it, microphone or not.
+      await world.elsewhere()
       // Long past the twenty seconds after which it would have begun.
       await new Promise((done) => setTimeout(done, 45_000))
       expect(world.pro.heard).toHaveLength(since)
