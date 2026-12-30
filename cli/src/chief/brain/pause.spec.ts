@@ -126,7 +126,7 @@ describe('what is over in the middle of a sentence', () => {
   })
   it('one that reads as half is not, and what they say next is the rest of it', async () => {
     await says('Tell Site the red', 0.03)
-    expect([answers, devices.clips, devices.ends, devices.missed]).toEqual([0, [], 1, 0])
+    expect([devices.clips, devices.ends, devices.missed]).toEqual([[], 1, 0])
     await says('one stays on the left', 0.97)
     // The reading had all of it.
     expect(asked.at(-1)!.said).toBe('Tell Site the red one stays on the left')
@@ -135,12 +135,13 @@ describe('what is over in the middle of a sentence', () => {
   it('an order is not lost where nothing more comes: it is answered as it is after a while', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     await says('Tell Site the red', 0.03)
+    const asked_ = answers
     await vi.advanceTimersByTimeAsync(2_500)
-    expect(answers).toBe(0)
+    expect(answers).toBe(asked_)
     await vi.advanceTimersByTimeAsync(1_000)
     vi.useRealTimers()
     await settle()
-    expect(heard.join('\n')).toContain('Tell Site the red')
+    expect(heard.slice(asked_).join('\n')).toContain('Tell Site the red')
   })
   it.each([['nobody read it', undefined], ['it is as likely as not', 0.5]] as const)('where %s it is answered at once', async (_, chance) => {
     await says('Tell Site the red', chance)

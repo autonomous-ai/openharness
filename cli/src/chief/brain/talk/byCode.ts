@@ -107,6 +107,8 @@ export interface ByCode {
   /** What code can say of what they asked, when the model is late, fails, or wrote nothing to be heard: what the agent they ask
    *  about does, or did last. */
   known(turn: Answering): Promise<string | undefined>
+  /** They answer [asked] in words of their own, which go as they are. */
+  isTheirAnswer(turn: Answering, asked: Decision): boolean
   /** Whether what [d] asks is what the talk is at. Undefined: something else came in between. */
   isAt(turn: Answering, d: Decision): 'said' | 'near' | undefined
   /** The one decision they name, just put to them or not, and what they say of it. Not a question, nor an order for an agent. */
@@ -1553,5 +1555,5 @@ export function openByCode(talk: Talking): ByCode {
     await talk.speak({ text, answers: turn.id, keeps: last, from: [turn.step], decision: turn.asked?.id, code: [level === undefined ? 'the Pro did not say how loud it is' : `the volume is ${level} of 10`] })
   }
 
-  return { apart, known, isAt, saidOfOne, thenElse, pageSays, freshOf, whoWaits, byCode }
+  return { isTheirAnswer, apart, known, isAt, saidOfOne, thenElse, pageSays, freshOf, whoWaits, byCode }
 }

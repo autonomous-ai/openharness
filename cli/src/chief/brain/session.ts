@@ -74,7 +74,7 @@ export interface AskOptions {
   onText?: (soFar: string, besideTool: boolean) => void
   /** All it has thought and written so far in this answer, for someone who watches. */
   onWords?: (soFar: string) => void
-  /** It begins a message: what it calls in that, which grows. */
+  /** It begins a message, and again at each call in it: what it calls in that, which grows. */
   onCalls?: (calls: Calls) => void
 }
 
@@ -444,7 +444,10 @@ export function openSession(options: SessionOptions): Session {
     else if (block?.type === 'text' && block.text) of.wrote.push(block.text)
     else if (block?.type === 'tool_use') {
       of.calls.set(block.id, { name: toolName(block.name), in: JSON.stringify(block.input ?? {}), at: Date.now() })
-      of.message?.calls.all.push({ name: toolName(block.name), input: block.input ?? {} })
+      if (of.message) {
+        of.message.calls.all.push({ name: toolName(block.name), input: block.input ?? {} })
+        of.onCalls?.(of.message.calls)
+      }
     }
     else if (block?.type === 'tool_result') {
       const call = of.calls.get(block.tool_use_id)

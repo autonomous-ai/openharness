@@ -116,6 +116,8 @@ export interface Turn {
   signal: AbortSignal
   /** They only paused, and may go on: nothing is sent, decided or kept on it. */
   isGuess?: true
+  /** The model was asked as they paused: whether it is the one that answers them. Until that is known what it wants done waits. */
+  mayAct?: Promise<boolean>
   /** The words of [heard] that the recognizer itself doubts. */
   unsure?: string[]
   /** What the deliveries of this turn answered, in order. */

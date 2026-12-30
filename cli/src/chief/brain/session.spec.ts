@@ -180,7 +180,7 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
   // The first runs while the next is still written: of an order for two agents they heard "Sent to Site!" (2026-12-30).
   it('tells of all that it calls in one message, as that grows and once it is whole', async () => {
     open()
-    const messages: Calls[] = [], reply = session.ask('calls Site Docs', { onCalls: (calls) => { messages.push(calls) } })
+    const messages: Calls[] = [], reply = session.ask('calls Site Docs', { onCalls: (calls) => { if (!messages.includes(calls)) messages.push(calls) } })
     await vi.waitFor(() => { expect(messages[0]?.all).toEqual([{ name: 'tell', input: { agents: ['Site'] } }]) })
     await messages[0]!.whole
     expect(messages[0]!.all.map(({ input }) => input)).toEqual([{ agents: ['Site'] }, { agents: ['Docs'] }])
