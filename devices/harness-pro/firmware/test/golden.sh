@@ -32,6 +32,8 @@ cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -I"$disp" -I"$fw/main
 screens=(chief chief:listen chief:listen:low chief:listen:loud chief:listen:late chief:listen:late:talks chief:think chief:speak chief:speak:low chief:quiet chief:sent off off:no waiting
  decisions decisions:none decisions:1 decisions:3 decisions:6 decisions:49 decisions:long decisions:viet decisions:lit decisions:green decisions:drag decisions:down decisions:end
  decisions:off
+ decisions:6:advice:pick decisions:6:auto:pick decisions:6:ask:pick decisions:lit:advice:pick decisions:green:auto:pick decisions:long:advice:pick decisions:viet:auto:pick decisions:none:auto
+ decisions:off:auto:pick
  live live:2 live:1 live:note live:2:note live:1:note live:sending live:sent live:needs live:2:needs live:hundred
  live:team live:team:needs live:empty
  look:fw look:cli look:be look:web look:desk look:docs look:cur look:kilo look:be:offline look:desk:long look:fw:needs look:fw:note look:fw:sending look:fw:sent

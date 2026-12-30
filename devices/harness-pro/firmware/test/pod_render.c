@@ -5,7 +5,7 @@
 //                                             in the twenty seconds, and a voice then
 //   off[:no]                                  the light with nobody there, and the small "no" a touch on it gets
 //   waiting                                   the computer is locked and its screen is asked to wake
-//   decisions[:off][:none|:1|:3|:6|:49][:long|:viet][:calm][:lit][:green][:down|:drag|:end]   the list, 20 rows if not said, one row slid to by
+//   decisions[:off][:none|:1|:3|:6|:49][:long|:viet][:calm][:lit][:green][:down|:drag|:end][:advice|:auto|:ask][:pick]   the list, 20 rows if not said, one row slid to by
 //                                             a finger
 //   live[:2|:1][:note|:sending|:sent][:needs][:hundred][:team][:empty]   every agent, in 3, 2 or 1 columns
 //   look:<id>[:note|:sending|:sent|:needs|:offline|:long]   one agent (fw ota be cli web desk docs vault site cur notes2 kilo)
@@ -155,10 +155,14 @@ static void decisions(const char *screen)
         snprintf(d->topic, sizeof d->topic, "%s", vi ? VIET[i % 5].topic : big ? LONG[i % 5].topic : ROWS[i % 20].topic);
         snprintf(d->agent, sizeof d->agent, "%s", vi ? VIET[i % 5].agent : big ? LONG[i % 5].agent : ROWS[i % 20].agent);
         d->urgent = i == 0 && n > 1 && !has(screen, ":calm");
+        static const char *const PICKS[] = {"Open it now", "The new one", "The same price as in the US, tax on top", "", "On Monday"},
+          *const VPICKS[] = {"M\u1edf ngay b\u00e2y gi\u1edd", "Gi\u1eef nguy\u00ean gi\u00e1 nh\u01b0 \u1edf M\u1ef9, c\u1ed9ng th\u00eam thu\u1ebf", "K\u00fd", "", "\u0110\u1ec3 th\u1ee9 Hai"};
+        if (has(screen, ":pick")) snprintf(d->pick, sizeof d->pick, "%s", (vi ? VPICKS : PICKS)[i % 5]);
         d->since = EPOCH - AGES[i % 6];
     }
     l->rows = (uint8_t)n;
     l->known = true;
+    l->mode = has(screen, ":advice") ? DEC_MODE_ADVICE : has(screen, ":auto") ? DEC_MODE_AUTO : has(screen, ":ask") ? DEC_MODE_ASK : DEC_MODE_NONE;
     if (has(screen, ":lit")) snprintf(l->lit, sizeof l->lit, "d1");
     if (has(screen, ":green")) l->row[1].green_ms = 1;
     if (has(screen, ":down")) l->offset = 7 * DEC_PITCH;
@@ -304,7 +308,7 @@ static void write_spec(const char *path, const char *screen)
         }
         fputc('}', f);
     }
-    static const char *const act[] = {[POD_A_NONE] = "NONE", [POD_A_CHIEF] = "CHIEF", [POD_A_DECISION] = "DECISION", [POD_A_FOLLOW] = "FOLLOW",
+    static const char *const act[] = {[POD_A_NONE] = "NONE", [POD_A_CHIEF] = "CHIEF", [POD_A_DECISION] = "DECISION", [POD_A_MODE] = "MODE", [POD_A_FOLLOW] = "FOLLOW",
                                        [POD_A_OPEN_TAB] = "OPEN_TAB", [POD_A_PICK_APP] = "PICK_APP", [POD_A_LAYOUT] = "LAYOUT"};
     fprintf(f, "],\"hits\":[");
     for (int i = 0; i < F.hit_count; i++) {

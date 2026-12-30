@@ -31,6 +31,7 @@ from pro_sim_driver import Sim, crc16, frame
 MINUTES = float(sys.argv[1]) if len(sys.argv) > 1 else 60
 SEED = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 R = random.Random(SEED)
+MODES = "advice", "auto", "ask"
 LIGHT, PAGES = ("off", "chief", "listen", "waiting"), {"off", "chief", "listen", "waiting", "decisions", "live", "agent", "ota"}
 IDS = [f"{i:08x}-0000-4000-8000-{i:012x}" for i in range(1, 31)]
 
@@ -48,6 +49,8 @@ class Day:
         self.talk = False     # a talk is on, as the computer has it from what it heard and said
         self.list, self.green = [], set()              # the decisions that wait, and those an agent took
         self.rows_seen = set()
+        # What Chief does with them, as the computer has it and as it last said ("?" not yet), and where a tap went that it has not said too.
+        self.mode, self.mode_said, self.mode_tap, self.mode_seen = R.choice((None, *MODES)), "?", None, None
         self.late = {}        # recordings that ended, and wait for the computer's word
         self.lost = set()     # recordings the computer knows nothing of since the cable was out
         self.cut = {}         # clips the computer has let go of, whose end may be told yet
@@ -143,6 +146,11 @@ class Day:
             self.rule(s["light"] == "listens" and s["page"] == "listen", f"Chief's microphone is open, and the glass shows {s['page']}")
         self.rule(not s["mic"] or not s["note"] or s["page"] in ("live", "agent"), "a note is open where nobody sees its tile")
         self.rule(s["talk"] or s["light"] == "rests" and not s["lit"], f"no talk is on, and the light {s['light']}, lit {s['lit']}")
+        since = self.t - self.mode_tap[1] if self.mode_tap else 9999
+        if s["page"] == "decisions" and self.chief and self.mode_said != "?" and not 2900 < since < 3200:
+            want, shown = self.mode_tap[0] if since < 3000 else self.mode_said, self.mode_word(s)
+            self.rule(shown == want, f"the mode is {want}, and the glass shows {shown}: said {self.mode_said}, tapped {self.mode_tap}")
+        self.rule(self.mode_word(s) != "ask" or not [r for r in s["runs"] if r.get("text", "").startswith("Option")], "a pick in Ask")
         ids = [r["id"] for r in s["rows"]]
         self.rule(len(ids) == len(set(ids)) and len(ids) <= 57, "a row is there twice")
         self.rule(all(-49 * 126 <= r["y"] <= 57 * 126 for r in s["rows"]), "a row stands nowhere")
@@ -151,6 +159,10 @@ class Day:
         elif self.thinks_since is None:
             self.thinks_since = self.t
         self.rule(self.thinks_since is None or self.t - self.thinks_since < 130000, "it thinks for ever")   # a minute, and one more for bytes on their way
+
+    @staticmethod
+    def mode_word(s):   # what stands at the top right
+        return next((r["text"].lower() for r in s["runs"] if r.get("text", "").lower() in MODES and r["x"] > 360 and r["y"] < 84), None)
 
     def screen(self):
         s = self.sim.screen()
@@ -200,6 +212,7 @@ class Day:
         if self.clip:
             self.clip["over"] = True   # no more of it is sent
         self.session = self.welcomed = self.chief = False
+        self.mode_said, self.mode_tap = "?", None
         self.upload = self.clip = self.think = None
         self.late = {}
 
@@ -217,10 +230,19 @@ class Day:
             self.tell_list()
 
     def tell_list(self):   # DECISIONS as it is now, in pages of twelve
-        rows = self.list
-        self.rx({"t": "chief.light", "waiting": len(rows)}, *[{"t": "chief.list", "total": len(rows), "at": at, "items": [
-            dict(id=f"d{i}", topic=f"Topic {i}", agent=f"Agent {i % 30}", **({"urgent": True} if i % 7 == 0 else {})) for i in rows[at:at + 12]]}
+        rows, self.mode_said, picks = self.list, "?", self.mode in MODES[:2]
+        self.rx({"t": "chief.light", "waiting": len(rows)}, *[{"t": "chief.list", "total": len(rows), "at": at, **({"mode": self.mode} if self.mode else {}), "items": [
+            dict(id=f"d{i}", topic=f"Topic {i}", agent=f"Agent {i % 30}", **({"urgent": True} if i % 7 == 0 else {}),
+                 **({"pick": f"Option {i}" + " and some more of it" * (i % 4)} if picks and i % 3 else {})) for i in rows[at:at + 12]]}
             for at in range(0, max(1, len(rows)), 12)])
+        if self.mode_tap and (self.mode == self.mode_tap[0] or self.t - self.mode_tap[1] >= 3000):
+            self.mode_tap = None
+        self.mode_said = self.mode if self.chief else "?"
+
+    def take_mode(self, mode):
+        if self.session and self.chief:
+            self.mode = mode
+            self.tell_list()
 
     def decide(self):   # one comes, one goes, they change places
         what = R.random()
@@ -235,6 +257,8 @@ class Day:
             self.list.remove(i)
         elif what < .9:
             R.shuffle(self.list)
+        elif what < .93:   # by voice, or at another Pro
+            self.mode = R.choice((None, *MODES))
         else:
             self.list = self.list[:R.choice((0, 3, 49))] + [getattr(self, "ident_d", 0) + k + 1 for k in range(R.choice((0, 0, 5, 20)))]
             self.ident_d = max(self.list + [getattr(self, "ident_d", 0)])
@@ -430,6 +454,11 @@ class Day:
             self.talk = True
             self.think = ask = {"next": True}
             self.at(R.randint(100, 3000), self.reply, ask)
+        elif op == "mode":
+            self.rule(self.mode_seen and m["mode"] == MODES[(MODES.index(self.mode_seen) + 1) % 3], f"a tap went from {self.mode_seen} to {m['mode']}")
+            self.mode_tap = m["mode"], self.t
+            if R.random() < .9:   # else it never got there
+                self.at(R.randint(10, 1500), self.take_mode, m["mode"])
         elif op == "talk":
             self.rule(not self.talk or self.clip and self.clip.get("begun_talk"), "a talk begins in a talk")   # one of his that never sounded
             self.talk = True
@@ -526,6 +555,7 @@ class Day:
         at = self.t
         before = self.screen()
         self.rows_seen = {r["id"] for r in before["rows"]}
+        self.mode_seen = self.mode_word(before)
         x, y = points[0][1:3]
         self.cmd(at=at, touch=[[1, x, y, at]])
         if len(points) == 2 and not self.held and R.random() < .3 and self.session and self.chief:   # the list changes under it
@@ -550,6 +580,11 @@ class Day:
     def tap(self, h, ms=80):
         x, y = h["x"] + h["w"] // 2, h["y"] + h["h"] // 2
         self.touch([1, x, y, 0], [0, x, y, ms])
+
+    def corner(self):
+        if not self.held and self.screen()["page"] == "decisions":
+            self.count("modes")
+            self.tap({"x": R.randint(365, 700), "y": R.randint(2, 70), "w": 10, "h": 10})
 
     def again(self, h):
         if not self.held:
@@ -579,6 +614,9 @@ class Day:
                     self.touch([1, 300, y, 0], [1, 302, 400, 90], [1, 303, 800 - y, 170], [0, 303, 800 - y, 200])
                 elif what < .9:
                     self.swipe(610, 110)
+                elif [h for h in hits if h["action"] == "mode"]:
+                    for k in range(R.choice((1, 1, 2, 3))):   # on to the one they want
+                        self.at(k * R.choice((200, 450, 800)), self.corner)
             elif s["page"] in LIGHT:
                 if what < .5 and (hits or s["page"] == "off"):   # dim: he may come for it yet
                     h = R.choice(hits or [{"x": 0, "y": 96, "w": 720, "h": 480}])

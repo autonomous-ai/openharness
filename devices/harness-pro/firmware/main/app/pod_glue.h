@@ -25,7 +25,7 @@ typedef struct { const char *id, *name, *engine, *machine, *host; uint8_t caps_o
 typedef enum { POD_LIGHT_RESTS, POD_LIGHT_LISTENS, POD_LIGHT_THINKS, POD_LIGHT_SPEAKS } pod_light_t;
 
 enum { POD_SAW_MS = 400, POD_SPOKE_MS = 700 };   // from the eye to the finger on the glass; and from Chief's last word, as the light listens 0.3 s later
-enum { POD_TWICE_MS = 700 };   // two taps in quick succession are one
+enum { POD_TWICE_MS = 700, POD_TWICE_MODE_MS = 350 };   // two taps in quick succession are one; at the mode they read the word and tap on
 enum { POD_TILE_SENT_MS = 1800, POD_TILE_SEEN_MS = 1000 };   // a note's tile says Sent; and is seen to, before a talk begins
 
 typedef struct {

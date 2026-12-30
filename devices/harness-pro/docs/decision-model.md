@@ -84,9 +84,12 @@ the adapter and numbers.
 
 ## On the cable, and between the processes
 
-- `chief.list` also has `"mode":"advice"|"auto"|"ask"`. A Pro that is told none shows no word there.
+- `chief.list` also has `"mode":"advice"|"auto"|"ask"`, in each of its frames. A Pro that is told none, or one it does not know, shows no word there.
+- Each row may have `pick`: the option's own words, 40 letters at most, cut at a word. The Pro shows it behind the agent's name in the light's blue,
+  cut between two words where the row has no room for it. None in Ask, and none where there is no pick yet: one that comes later sends the list again.
 - `chief.control {op:"mode", mode:"auto"}` as they tap: the mode they went to, not "the next", so that two that cross do no harm. The Pro shows it at
-  once, and what the next `chief.list` says stands.
+  once, and the picks go with a tap to Ask. What the next `chief.list` says stands, but for 3 s after a tap only the mode they tapped is taken from one: a
+  list that was on its way still has the old one. Two taps within 0.35 s are one, so that nobody who taps twice by habit comes past a mode unseen.
 - `chiefList` to the devices process has `mode` too, and the tap comes to Chief as every touch does.
 - `reader.past(machine, {before, limit})` gives a page of `PastAnswer`, the newest session first, `{answers, more}`, null while that computer is out of
   reach: `{agent, machine, project, at, said, began, words, form?: {question, options: [{label, description}]}}`, `said` the last 2,500 letters.

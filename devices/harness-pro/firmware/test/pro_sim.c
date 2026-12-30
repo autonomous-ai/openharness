@@ -694,7 +694,7 @@ static void answer(void)
 // ---- screen: what the person sees ------------------------------------------------------------------------------
 
 static const char *const ACTION[] = {
-    [POD_A_NONE] = "none", [POD_A_CHIEF] = "chief", [POD_A_DECISION] = "decision", [POD_A_FOLLOW] = "follow",
+    [POD_A_NONE] = "none", [POD_A_CHIEF] = "chief", [POD_A_DECISION] = "decision", [POD_A_MODE] = "mode", [POD_A_FOLLOW] = "follow",
     [POD_A_OPEN_TAB] = "open_tab", [POD_A_PICK_APP] = "pick_app", [POD_A_LAYOUT] = "layout",
 };
 #define NAME_OF(names, v) ((unsigned)(v) < sizeof names / sizeof names[0] && names[v] ? names[v] : "?")

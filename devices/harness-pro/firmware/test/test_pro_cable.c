@@ -188,10 +188,12 @@ void pro_app_chief_heard(bool over) { chief(over ? "heard over" : "heard"); }
 void pro_app_chief_sent(const char *decision) { chief("sent"); snprintf(chief_took, sizeof chief_took, "%s", decision); }
 void pro_app_chief_over(void) { chief("over"); }
 static decision_t chief_rows[12];
+static char chief_mode[12];
 void pro_app_wall(uint32_t epoch_s) { chief("clock")->n1 = epoch_s; }
-void pro_app_chief_list(int total, int at, const decision_t *rows, int n)
+void pro_app_chief_list(int total, int at, const decision_t *rows, int n, const char *mode)
 {
     ev_t *e = chief("list"); e->n1 = total; e->n2 = at; e->n3 = n;
+    snprintf(chief_mode, sizeof chief_mode, "%s", mode ? mode : "-");
     memcpy(chief_rows, rows, (size_t)n * sizeof *rows);
 }
 void pro_app_chief_volume(int percent) { chief("volume")->n1 = percent; }
@@ -3236,13 +3238,19 @@ static void chief_list_in(void)
     if (!PRO) return;
     chief_session();
     feed("{\"t\":\"chief.list\",\"total\":0,\"at\":0,\"items\":[]}");
-    CHECK(nev == 1 && is_chief(0, "list") && !evs[0].n1 && !evs[0].n2 && !evs[0].n3);
-    feed("{\"t\":\"chief.list\",\"total\":14,\"at\":12,\"items\":[{\"id\":\"d142-k3f\",\"topic\":\"Open the beta\",\"agent\":\"site\",\"since\":1798000000,\"urgent\":true},{\"id\":\"123456789012345678901234\",\"topic\":\"x\",\"since\":\"9m\"}]}");
-    CHECK(nev == 2 && evs[1].n1 == 14 && evs[1].n2 == 12 && evs[1].n3 == 2);
+    CHECK(nev == 1 && is_chief(0, "list") && !evs[0].n1 && !evs[0].n2 && !evs[0].n3 && !strcmp(chief_mode, "-"));
+    feed("{\"t\":\"chief.list\",\"total\":0,\"at\":0,\"mode\":\"auto\",\"items\":[]}");
+    CHECK(nev == 2 && !strcmp(chief_mode, "auto"));
+    feed("{\"t\":\"chief.list\",\"total\":0,\"at\":0,\"mode\":7,\"items\":[]}");
+    CHECK(nev == 3 && !strcmp(chief_mode, "-"));   // no word: none told
+    reset();
+    feed("{\"t\":\"chief.list\",\"total\":14,\"at\":12,\"items\":[{\"id\":\"d142-k3f\",\"topic\":\"Open the beta\",\"agent\":\"site\",\"since\":1798000000,\"urgent\":true,\"pick\":\"Open it now\"},{\"id\":\"123456789012345678901234\",\"topic\":\"x\",\"since\":\"9m\"}]}");
+    CHECK(nev == 1 && evs[0].n1 == 14 && evs[0].n2 == 12 && evs[0].n3 == 2);
     CHECK(!strcmp(chief_rows[0].id, "d142-k3f") && !strcmp(chief_rows[0].topic, "Open the beta") && !strcmp(chief_rows[0].agent, "site") && chief_rows[0].urgent && chief_rows[0].since == 1798000000);
+    CHECK(!strcmp(chief_rows[0].pick, "Open it now") && !chief_rows[1].pick[0]);
     CHECK(!strcmp(chief_rows[1].id, "123456789012345678901234") && !chief_rows[1].agent[0] && !chief_rows[1].urgent && !chief_rows[1].since);
     feed("{\"t\":\"chief.list\",\"total\":1,\"at\":0,\"items\":[{\"id\":\"v\",\"topic\":\"\u0110\u1eb7t ph\u00f2ng kh\u00e1ch s\u1ea1n \u0110\u00e0 N\u1eb5ng cho c\u1ea3 nh\u00e0\",\"agent\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}");
-    CHECK(nev == 3 && strlen(chief_rows[0].topic) <= 48 && strlen(chief_rows[0].topic) >= 45 && strlen(chief_rows[0].agent) == 48);
+    CHECK(nev == 2 && strlen(chief_rows[0].topic) <= 48 && strlen(chief_rows[0].topic) >= 45 && strlen(chief_rows[0].agent) == 48);
     for (const unsigned char *p = (const unsigned char *)chief_rows[0].topic; *p; p++)   // whole letters only
         if (*p >= 0xc0) for (int more = *p >= 0xe0 ? 2 : 1; more; more--) CHECK((*++p & 0xc0) == 0x80);
     const int before = nev;
@@ -3319,8 +3327,8 @@ static void chief_out(void)
 {
     if (!PRO) return;
     chief_session();
-    CHECK(pro_cable_chief("next", "d142-k3f") && pro_cable_chief("over", "silence") && pro_cable_chief("talk", "") && pro_cable_chief("seen", NULL) && pro_cable_chief("last", "tap") && pro_cable_chief("quiet", "hold"));
-    CHECK(nsent == 6 && !strcmp(sent[5], "{\"t\":\"chief.control\",\"op\":\"quiet\",\"by\":\"hold\"}") && !strcmp(sent[4], "{\"t\":\"chief.control\",\"op\":\"last\",\"by\":\"tap\"}") && !strcmp(sent[0], "{\"t\":\"chief.control\",\"op\":\"next\",\"decision\":\"d142-k3f\"}") &&
+    CHECK(pro_cable_chief("next", "d142-k3f") && pro_cable_chief("over", "silence") && pro_cable_chief("talk", "") && pro_cable_chief("seen", NULL) && pro_cable_chief("last", "tap") && pro_cable_chief("quiet", "hold") && pro_cable_chief("mode", "auto"));
+    CHECK(nsent == 7 && !strcmp(sent[6], "{\"t\":\"chief.control\",\"op\":\"mode\",\"mode\":\"auto\"}") && !strcmp(sent[5], "{\"t\":\"chief.control\",\"op\":\"quiet\",\"by\":\"hold\"}") && !strcmp(sent[4], "{\"t\":\"chief.control\",\"op\":\"last\",\"by\":\"tap\"}") && !strcmp(sent[0], "{\"t\":\"chief.control\",\"op\":\"next\",\"decision\":\"d142-k3f\"}") &&
           !strcmp(sent[1], "{\"t\":\"chief.control\",\"op\":\"over\",\"by\":\"silence\"}") &&
           !strcmp(sent[2], "{\"t\":\"chief.control\",\"op\":\"talk\"}") && !strcmp(sent[3], "{\"t\":\"chief.control\",\"op\":\"seen\"}"));
     reset();

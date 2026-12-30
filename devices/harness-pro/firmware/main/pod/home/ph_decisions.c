@@ -1,6 +1,7 @@
-// The decisions that wait, to read at arm's length and hit with a thumb: a topic large, whose it is small under it, and at the
-// right how long ago it opened. Amber is urgent; the one that is talked about is lit in the light's own blue; a decided one turns green and goes. While Chief is gone
-// they are grey: they wait, and nobody can talk about them.
+// The decisions that wait, to read at arm's length and hit with a thumb: a topic large, small under it whose it is and what they would
+// choose, and at the right how long ago it opened. At the top right one word: what Chief does with them. Amber is urgent; the one that is
+// talked about is lit in the light's own blue; a decided one turns green and goes. While Chief is gone they are grey: they wait, and
+// nobody can talk about them.
 #include <stdio.h>
 #include <string.h>
 
@@ -10,7 +11,18 @@
 
 enum { LEFT = 24, WIDTH = 672, HEIGHT = DEC_PITCH - 12, PAD = 30, TOP = POD_LIVE_TOP, END = TOP + DEC_ROWS * DEC_PITCH };
 
-static void row(pod_out_frame_t *f, const decision_t *d, const char *ago, bool green, bool lit, bool there, int x, int y)
+// Cut between two words where it does not fit, as the computer cuts it: the last one that has room, and what stands behind it no more.
+static void fit_words(char *out, size_t cap, const char *t, const ht_pro_font_t *face, int w)
+{
+    ph_fit(out, cap, t, face, w);
+    if (!strcmp(out, t)) return;
+    size_t n = strlen(out) - strlen("\xe2\x80\xa6");
+    if (t[n] != ' ') while (n && out[n - 1] != ' ') n--;
+    while (n && strchr(" ,;:-", out[n - 1])) n--;
+    if (n) strcpy(out + n, "\xe2\x80\xa6");   // one long word is cut where it ends
+}
+
+static void row(pod_out_frame_t *f, const decision_t *d, const char *ago, bool green, bool lit, bool there, bool advice, int x, int y)
 {
     ht_scene_t *s = f->scene;
     const bool urgent = d->urgent && there;
@@ -24,8 +36,16 @@ static void row(pod_out_frame_t *f, const decision_t *d, const char *ago, bool g
     const ht_pro_font_t *face = ht_pro_width(&ph_sb_40, d->topic) <= w ? &ph_sb_40 : &ph_sb_34;
     ph_fit(line, sizeof line, d->topic, face, w);
     ph_text(s, x + PAD, y + 41, w + 2, face, there ? 0xF2F7FF : 0x7C8794, line);
-    ph_fit(line, sizeof line, d->agent, &ph_sb_26, w);
-    ph_text(s, x + PAD, y + 84, w + 2, &ph_sb_26, border > 1 ? rim : there ? PH_MUTED : 0x55606C, line);
+    // Whose it is, and behind that what they would choose. Of a long name half the line is left for it.
+    const bool pick = d->pick[0] && there && advice && !green;
+    ph_fit(line, sizeof line, d->agent, &ph_sb_26, pick ? w / 2 : w);
+    ph_text(s, x + PAD, y + 84, w + 2, &ph_sb_26, green || urgent || (lit && !pick) ? rim : there ? PH_MUTED : 0x55606C, line);
+    if (pick) {
+        char theirs[DEC_PICK_MAX + 4];
+        const int from = ht_pro_width(&ph_sb_26, line) + 26;
+        fit_words(theirs, sizeof theirs, d->pick, &ph_sb_26, w - from);
+        ph_text(s, x + PAD + from, y + 84, w - from + 2, &ph_sb_26, 0x88E7FF, theirs);
+    }
     if (ago[0]) ph_text(s, at, y + HEIGHT / 2, x + WIDTH - PAD - at + 2, &ph_sb_26, there ? PH_MUTED : 0x55606C, ago);
 }
 
@@ -51,13 +71,14 @@ void ph_decisions(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
     const int left = decisions_max(l) - l->offset;
     const struct pod_chief *c = &m->chief;
     const int no = c->refused_at ? ph_no(now - c->refused_at) * 3 / 4 : 0;   // within the glass
+    const bool advice = l->mode == DEC_MODE_ADVICE || l->mode == DEC_MODE_AUTO;   // in Ask nobody is told what they would choose
     const int end = left <= 0 ? POD_W : left >= DEC_PITCH ? END - DEC_PITCH : END - left;
     for (int i = 0; i < l->rows; i++) {
         const decision_row_t *r = &l->row[i];
         const int y = TOP + decisions_y(l, i, now), seen = TOP + decisions_y(l, i, now - DEC_SEEN_MS);
         char since[8];
         ago(since, &m->wall, &r->d, now);
-        if (y > TOP - DEC_PITCH && y < end) row(f, &r->d, since, r->green_ms, !strcmp(r->d.id, l->lit), c->ready, LEFT + (no && !strcmp(r->d.id, c->refused) ? no : 0), y);
+        if (y > TOP - DEC_PITCH && y < end) row(f, &r->d, since, r->green_ms, !strcmp(r->d.id, l->lit), c->ready, advice, LEFT + (no && !strcmp(r->d.id, c->refused) ? no : 0), y);
         const int from = seen < TOP ? TOP : seen, to = seen + HEIGHT < end ? seen + HEIGHT : end;   // what of it is in sight
         if (!r->green_ms && to - from > HEIGHT / 3) pod_hit_add_id(f, LEFT, from, WIDTH, to - from, POD_A_DECISION, i, r->d.id);
     }
@@ -73,4 +94,10 @@ void ph_decisions(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
     }
     ht_pro_rect(s, 0, 0, POD_W, TOP, 0, s->background);
     ph_text(s, LEFT + PAD, 42, WIDTH - 2 * PAD, &ph_sb_34, PH_ROOM_INK, "Decisions");
+    static const char *const MODE[] = {[DEC_MODE_NONE] = "", [DEC_MODE_ADVICE] = "Advice", [DEC_MODE_AUTO] = "Auto", [DEC_MODE_ASK] = "Ask"};
+    if (l->mode == DEC_MODE_NONE) return;
+    // In Auto he acts by himself, in the blue that says he is at it. A tap anywhere in that corner goes to the next.
+    const int wide = ht_pro_width(&ph_sb_34, MODE[l->mode]), at = LEFT + WIDTH - PAD - wide + (strcmp(c->refused, "mode") ? 0 : no);
+    ph_text(s, at, 42, wide + 2, &ph_sb_34, !c->ready ? 0x55606C : l->mode == DEC_MODE_AUTO ? 0x88E7FF : PH_MUTED, MODE[l->mode]);
+    pod_hit_add(f, POD_W / 2, 0, POD_W - POD_W / 2, TOP, POD_A_MODE, l->mode);
 }

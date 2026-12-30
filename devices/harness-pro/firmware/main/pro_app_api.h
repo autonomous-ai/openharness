@@ -137,8 +137,8 @@ bool pro_app_chief_ready(void);
 void pro_app_chief_gone(void);
 // chief.keys: Live's order, at most POD_FAMILIAR_MAX ids.
 void pro_app_chief_keys(const char *const ids[], int n);
-// chief.list: one page of DECISIONS, `at` its first row's place among `total`.
-void pro_app_chief_list(int total, int at, const decision_t *rows, int n);
+// chief.list: one page of DECISIONS, `at` its first row's place among `total`. `mode`: what Chief does with them, by its name; NULL none told.
+void pro_app_chief_list(int total, int at, const decision_t *rows, int n, const char *mode);
 // chief.say: whether the clip is taken shows in what its first bytes are answered. Once more under the same id: `ends`.
 void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends);
 // The clip's bytes as they are made. `total` is 0 until the last, which may be none. The count held of it, which is where the

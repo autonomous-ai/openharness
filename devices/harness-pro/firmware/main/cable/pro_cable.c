@@ -192,7 +192,7 @@ bool pro_cable_chief(const char *op, const char *what)
 {
     cJSON *root = msg("chief.control");
     msg_string(&root, "op", op);
-    if (what && what[0]) msg_string(&root, !strcmp(op, "next") ? "decision" : "by", what);
+    if (what && what[0]) msg_string(&root, !strcmp(op, "next") ? "decision" : !strcmp(op, "mode") ? "mode" : "by", what);
     return send_json(root);
 }
 
@@ -1251,18 +1251,19 @@ static void handle_chief_list(const cJSON *p)
     const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *row;
     int n = 0;
     cJSON_ArrayForEach(row, items) {
-        const char *id = str_of(row, "id"), *topic = str_of(row, "topic"), *agent = str_of(row, "agent");
+        const char *id = str_of(row, "id"), *topic = str_of(row, "topic"), *agent = str_of(row, "agent"), *pick = str_of(row, "pick");
         if (n == PAGE || !id || !id[0] || strlen(id) >= DEC_ID_MAX || !topic || !topic[0]) { s_bad++; return; }
         decision_t *d = &rows[n++];
         memset(d, 0, sizeof *d);
         copy_cut(d->id, sizeof d->id, id);
         copy_cut(d->topic, sizeof d->topic, topic);
         copy_cut(d->agent, sizeof d->agent, agent ? agent : "");
+        copy_cut(d->pick, sizeof d->pick, pick ? pick : "");
         d->urgent = flag(row, "urgent");
         double since;
         d->since = whole_number(row, "since", 0, UINT32_MAX, &since) ? (uint32_t)since : 0;
     }
-    pro_app_chief_list((int)total, (int)at, rows, n);
+    pro_app_chief_list((int)total, (int)at, rows, n, str_of(p, "mode"));
 }
 
 // `clock` {epochS}: what time it is at the computer. An age by a wrong one would be shown as true, so another frame changes nothing.

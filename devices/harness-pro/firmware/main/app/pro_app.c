@@ -426,7 +426,7 @@ void pro_app_chief_over(void)
 }
 
 // DECISIONS, in pages. The last one makes the list; one that does not follow the one before it ends that list.
-void pro_app_chief_list(int total, int at, const decision_t *rows, int n)
+void pro_app_chief_list(int total, int at, const decision_t *rows, int n, const char *mode)
 {
     static EXT_RAM_BSS_ATTR decision_t list[DEC_MAX];
     static int held, whole;
@@ -436,7 +436,10 @@ void pro_app_chief_list(int total, int at, const decision_t *rows, int n)
     held += n;
     if (held < total) return;
     pro_app_lock();
-    if (s_pod.model.chief.ready) decisions_set(&s_pod.model.decisions, list, total);
+    if (s_pod.model.chief.ready) {
+        decisions_set(&s_pod.model.decisions, list, total);
+        decisions_mode(&s_pod.model.decisions, mode, ms());
+    }
     change();
     pro_app_unlock();
 }

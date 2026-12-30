@@ -679,6 +679,10 @@ static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
         }
         break;
     }
+    case POD_A_MODE:   // and nothing else: a talk goes on
+        if (c->ready) say(u, "mode", decisions_mode_next(&u->model.decisions, (dec_mode_t)h->arg, now));
+        else no(u, "mode", now);
+        break;
     case POD_A_FOLLOW: {
         const pod_agent_t *a = pod_model_find(&u->model, h->id);
         if (!a) break;
@@ -801,7 +805,7 @@ void pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
     const bool dim = u->nav.screen == POD_LIGHT && !c->ready, taps = still(u, x, y) && (dim ? now_ms - u->down_ms < LIGHT_HOLD_MS : tap);
     // Many tap twice by habit. On Chief's screens the second is no tap of its own: it would end what the first began.
     if (taps && u->nav.screen != POD_LIVE) {
-        const bool twice = u->tap_ms && u->down_ms - u->tap_ms < POD_TWICE_MS;
+        const bool twice = u->tap_ms && u->down_ms - u->tap_ms < (u->hit.action == POD_A_MODE ? POD_TWICE_MODE_MS : POD_TWICE_MS);
         u->tap_ms = now_ms ? now_ms : 1;
         if (twice) return;
     }

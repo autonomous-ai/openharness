@@ -355,7 +355,8 @@ static void decide(void)   // a list as long as it may be, in pages, some of it 
             snprintf(rows[i].agent, sizeof rows[i].agent, "Agent %d", i);
             rows[i].urgent = rnd() % 5 == 0;
         }
-        if (rnd() % 20) pro_app_chief_list(total, at, rows, n);   // now and then one is lost
+        static const char *const mode[] = {"advice", "auto", "ask", NULL};
+        if (rnd() % 20) pro_app_chief_list(total, at, rows, n, mode[rnd() % 4]);   // now and then one is lost
     }
 }
 static void questions(void)
