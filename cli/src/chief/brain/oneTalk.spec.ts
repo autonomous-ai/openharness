@@ -1,10 +1,12 @@
 /** One talk, begun by either side the same way, in the owner's words of 29 December (chief.md, "A talk, and three screens"). */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { KEYS } from '../listen/testing/keys.js'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
+import { OTHERS_LETTERS } from './outward.js'
 import { stamp } from './page.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
@@ -66,6 +68,19 @@ const there = async (...topics: string[]): Promise<Decision[]> => {
   await start()
   return all
 }
+
+it('tells the model no key, no code and a few sentences of an agent\'s last words, the question of one that asks whole', async () => {
+  const [site, docs, shop] = agents
+  reader.write(site!, 'agent', `The total:\n\`\`\`ts\nconst total = items.reduce((a, b) => a + b, 0)\n\`\`\`\n${'The cart keeps what was put in it. '.repeat(20)}Shall I ship the cart?`)
+  reader.write(docs!, 'agent', `Docs are set with ${KEYS[1]![1]} now, and the menu too.`)
+  reader.write(shop!, 'agent', `The shop:\n    if (cart.isEmpty()) {\n      return null;\n    }\nIt is done.`)
+  await say('How are they all doing?')
+  const told = asked.at(-1)!
+  expect(told).not.toContain(KEYS[1]![1].slice(-12))
+  expect(told).not.toMatch(/reduce|isEmpty/)
+  expect(told).toMatch(/said: "The total: \[code left out\] The cart keeps [^"]*\[the middle is cut\] Shall I ship the cart\?"/)
+  for (const [, words] of told.matchAll(/said: "([^"]*)"/g)) expect(words!.length).toBeLessThanOrEqual(OTHERS_LETTERS)
+})
 
 it.each(['Huh?', 'Hm?', 'What?', 'Sorry?', 'Hả?', 'Hở?', 'Gì?'])('"%s" right after Chief\'s question asks for it once more, and it is said again with no model', async (words) => {
   const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)

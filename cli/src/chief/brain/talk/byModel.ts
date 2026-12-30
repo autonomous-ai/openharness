@@ -1,4 +1,5 @@
 /** What only the model can answer, held to what was done: nothing of it is said that code did not see happen. */
+import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Talked } from '../brief.js'
 import { alike } from '../check.js'
@@ -12,7 +13,7 @@ import { asksFirst, inWords, stuckSaid, wantsTopic } from '../picking.js'
 import { othersNamed } from '../other.js'
 import { SessionFailed, type Run } from '../session.js'
 import { questionOf } from '../sound.js'
-import { aloud, asksMeaning, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutAnswer, withoutClaims } from '../speech.js'
+import { aloud, asksMeaning, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, MORE, MOST_LETTERS, notPlain, offersToAsk, once, tellPromised, optionsSaid, plainest, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutAnswer, withoutClaims } from '../speech.js'
 import { speaksOfIt } from '../could.js'
 import { undoneIn, undoneSaid } from '../undone.js'
 import { loudness } from '../volume.js'
@@ -175,7 +176,7 @@ export function openByModel(talk: Talking): ByModel {
     }
     /** They may hear what it writes, and what there is of it before that. */
     let isTheirs = !early, written_: Parameters<typeof begins> | undefined
-    const ask = async (words: string, timeoutMs = DELIVERY_MS): Promise<{ text: string; claimed: boolean; isDone?: boolean; isMarked: boolean; isLost?: boolean }> => {
+    const ask = async (words: string, timeoutMs = DELIVERY_MS): Promise<{ text: string; claimed: boolean; isDone?: boolean; isMarked: boolean; isLost?: boolean; promised?: ReturnType<typeof tellPromised> }> => {
       const how = { ...heardFirst(talk.tongue, (why) => {
         turn.isWriting = false
         code.push(`${why === 'looks' ? 'it went on looking after its last look' : 'it wrote what it thought instead of an answer'}: it was stopped, and told to answer`)
@@ -190,11 +191,12 @@ export function openByModel(talk: Talking): ByModel {
           },
         })
         const heardOf = reply.run ? hearRun(turn, reply.run).said : aloud(reply.text).said
-        const said = withoutClaims(sayable(withoutAnswer(talk.feelings.words(heardOf ?? '')), 1_000), { acting: strict || turn.sent.length > 0, ordered: isStated && !turn.sent.length, sentBefore })
+        const whole = sayable(withoutAnswer(talk.feelings.words(heardOf ?? '')), 1_000), promised = turn.sent.length ? undefined : tellPromised(whole)
+        const said = withoutClaims(whole, { acting: strict || turn.sent.length > 0, ordered: isStated && !turn.sent.length, sentBefore })
         for (const claim of said.out) code.push(`took out "${claim}": ${turn.sent.length ? 'what became of it is said by code' : 'nothing was sent or done'}`)
         const text = /^[\s.–—-]*$/.test(said.text) ? '' : said.text
         // Only an empty mark says that it means to be silent: a path, a link or a thought of its own that is left out is an answer that failed.
-        return { claimed: said.claimed, isDone: said.isDone, text, isMarked: heardOf !== undefined && (text !== '' || said.claimed || talk.feelings.words(heardOf).trim() === ''), isLost: reply.run?.strayed }
+        return { claimed: said.claimed, isDone: said.isDone, text, isMarked: heardOf !== undefined && (text !== '' || said.claimed || talk.feelings.words(heardOf).trim() === ''), isLost: reply.run?.strayed, promised }
       } catch (error) {
         if (error instanceof SessionFailed) hearRun(turn, error.run)
         if (turn.over.signal.aborted && !signal.aborted && error instanceof SessionFailed && error.kind === 'cancelled') throw new SessionFailed('timeout', error.given, error.run)
@@ -297,6 +299,17 @@ export function openByModel(talk: Talking): ByModel {
     // "The desk agent" is one agent when no other fits as well: asking whether they mean it is asking twice.
     const whom = isOrder(heard) || maybe || turn.earlier ? named(talk.reader.agents(), heard) : undefined
     const only = whom?.one.length === 1 && !whom.either.length ? whom.one[0].agent : undefined
+    // "So I'll tell Cleaner to leave them alone.", to what they told: nothing went, and they would think it had (design part 5,
+    // rule 3). Where it asks nothing, the promise is the question by the agent's name, which a yes takes.
+    // After a question of theirs it is only left out: they asked nothing to be told.
+    const promise = did() || turn.spoken || turn.sent.length || !reply.promised || questionsIn(reply.text) || isQuestion(heard) ? undefined : reply.promised
+    const promisedTo = promise && mentioned(talk.reader.agents(), /^(?:it|them|him|her)$/.test(promise.who) ? `${promise.sentence} ${reply.text}` : promise.who)
+    if (promise && promisedTo?.length === 1) {
+      const said = [...sentences(reply.text).filter((one) => one !== promise.sentence), promise.before].filter(Boolean).join(' ')
+      const agent = promisedTo[0]!.agent.id, rest = few(said, FEW, turn.words)
+      code.push(`it said it would tell ${talk.nameOf(agent)}, and nothing went: they are asked whether it is told`)
+      return await talk.finish(turn, [rest, tellSaid(talk.nameOf(agent), promise.words, talk.tongue)].filter(Boolean).join(' '), { heardBySession: true, offer: { agent, words: promise.words } })
+    }
     const back = questionsIn(reply.text)
     if (!did() && only && !turn.spoken && back && mentioned(talk.reader.agents(), back).some((one) => one.agent.id === only.id)) {
       code.push(`it asked whether they mean ${talk.nameOf(only.id)}, and no other agent fits: it is told so`)
@@ -489,7 +502,7 @@ export function openByModel(talk: Talking): ByModel {
     const near = await talk.reader.read(d.agent, { before: d.message + 1, limit: 60 })
     const order = near.findLast((one) => one.from === 'person') ?? near.findLast((one) => one.from === 'other')
     const wrote = near.find((one) => one.n === d.message)
-    return { who: talk.nameOf(d.agent), ...(order && { order: oneLine(order.text, 400) }), ...(wrote && { wrote: oneLine(wrote.text, 700) }) }
+    return { who: talk.nameOf(d.agent), ...(order && { order: oneLine(order.text, 400) }), ...(wrote && { wrote: outward(wrote.text, { most: OTHERS_LETTERS, asks: asksIn(wrote.text), flat: true }) }) }
   }
 
   /** The model had nothing for them, however often it was asked: what code knows of the one they ask about, that Chief has seen nothing of it, or

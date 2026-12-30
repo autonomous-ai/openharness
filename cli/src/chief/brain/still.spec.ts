@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChiefMessage } from '../types.js'
-import { asks, readStill, settledItself, stillText } from './still.js'
+import { asks, deadline, readStill, settledItself, stillText } from './still.js'
 
 const at = (minutes: number) => new Date(2026, 11, 29, 13, minutes).toISOString()
 const said = (n: number, from: ChiefMessage['from'], text: string): ChiefMessage => ({ n, from, text, at: at(n) })
@@ -8,11 +8,71 @@ const said = (n: number, from: ChiefMessage['from'], text: string): ChiefMessage
 describe('a message that may ask the person', () => {
   it.each([
     'Want me to change the rule that way on your Pro?', 'Both are ready. Which one? (I go on with the tests.)', 'Two ways are possible. Your call.', 'Please confirm the price before Friday.', 'I am waiting for your key.',
+    'In ten minutes I take A unless you say no', 'In 15 minutes I will choose blue unless you object.',
     'Tell me which of the two you want.', '**Should it be blue?**', 'Tối nay mở cho mọi người nhé?',
   ])('is one: %s', (text) => expect(asks(text)).toBe(true))
   it.each([
+    'In ten minutes I take A.', 'In ten minutes I take A unless the tests fail.', '`In ten minutes I take A unless you say no`',
     'Running the tests now.', 'Fixed `what?` in the parser.', 'See https://example.com/a?b=c for more.', '```ts\nconst a = b ? c : d\nwhy?\n```\nThat is all.', 'The call is up. You are set.', 'I need your-app.json to exist first, so I wrote it.'.replace('your-', 'the '),
   ])('is none: %s', (text) => expect(asks(text)).toBe(false))
+})
+
+describe('a choice that will be made unless stopped', () => {
+  it.each([
+    ["I'll merge in ten minutes unless you object.", 10],
+    ["Unless you say otherwise, I'll go with A in half an hour.", 30],
+    ["If I don't hear back in an hour, I'll take the blue one.", 60],
+    ["If you don't object, I'll take A in 5 minutes.", 5],
+    ["I'll take A in ten minutes unless you tell me not to.", 10],
+    ['I plan to take A. You have ten minutes to stop me.', 10],
+    ["**I'll take A in ten minutes unless you object.**", 10],
+    ['- In ten minutes I take A unless you say no.', 10],
+    ['Mười phút nữa tôi chọn A nếu anh không nói gì.', 10],
+    ['Tôi chọn A sau 15 phút nếu anh không phản đối.', 15],
+  ] as const)('reads the choice and its own interval in %s', (text, minutes) => {
+    expect(asks(text)).toBe(true)
+    expect(deadline(said(3, 'agent', text))).toBe(Date.parse(at(3 + minutes)))
+  })
+
+  it('uses the local clock on the day of the message, including when it is already past', () => {
+    const text = "I'll go with A at 5 pm unless I hear from you."
+    const five = new Date(2026, 11, 29, 17).getTime()
+    expect(asks(text)).toBe(true)
+    expect(deadline(said(3, 'agent', text))).toBe(five)
+    expect(deadline({ ...said(3, 'agent', text), at: at(300) })).toBe(five)
+  })
+
+  it.each([
+    'I will take A unless you object.',
+    "If you don't object, I'll merge.",
+    'The build takes ten minutes. I take A unless you object.',
+    'I take A in ten or twenty minutes unless you object.',
+    'I take A in a few minutes unless you say no.',
+  ])('keeps the choice and leaves the time open in %s', (text) => {
+    expect(asks(text)).toBe(true)
+    expect(deadline(said(3, 'agent', text))).toBeUndefined()
+  })
+
+  it.each([
+    "I'll take A in ten minutes unless the tests fail.",
+    '> In ten minutes I take A unless you say no.',
+    'The log says "In ten minutes I take A unless you say no".',
+    'I waited ten minutes unless you said no.',
+    'I waited ten minutes unless you object.',
+    'I took A in ten minutes unless you tell me not to.',
+  ])('does not treat past, quoted or unrelated words as a choice in %s', (text) => {
+    expect(asks(text)).toBe(false)
+    expect(deadline(said(3, 'agent', text))).toBeUndefined()
+  })
+
+  it('counts only the interval the agent named, from that message', () => {
+    expect(deadline(said(3, 'agent', 'In ten minutes I take A unless you say no'))).toBe(Date.parse(at(13)))
+    expect(deadline(said(3, 'agent', 'In 15 minutes I will choose blue unless you object.'))).toBe(Date.parse(at(18)))
+    expect(deadline(said(3, 'agent', 'I take A unless you say no'))).toBeUndefined()
+    expect(deadline(said(3, 'agent', 'In a few minutes I take A unless you say no'))).toBeUndefined()
+    expect(deadline(said(3, 'person', 'In ten minutes I take A unless you say no'))).toBeUndefined()
+    expect(deadline(said(3, 'agent', '`In ten minutes I take A unless you say no`'))).toBeUndefined()
+  })
 })
 
 describe('whether a question still waits', () => {

@@ -29,8 +29,9 @@ import { readsAs } from './reads.js'
 import { bears } from './borne.js'
 import { toWhom } from './toWhom.js'
 import { openThink, THINKS, type Think } from './think.js'
+import { openToldChief } from './toldChief.js'
 import { openTools } from './tools.js'
-import { openTalkDoor } from './door.js'
+import { openIdeasDoor, openTalkDoor } from './door.js'
 
 /** Lines that are written together are told of together. */
 const WROTE_MS = 100
@@ -88,6 +89,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const untold = whenAsked(took)
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, writes: () => { const turn = talk?.turn(); if (turn) turn.isWriting = true }, log })
+  const ideasDoor = await openIdeasDoor(model, log)
   const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, trace, took: (is) => took(is) })
 
   /** Whether it thinks here: undefined until the devices have said. */
@@ -117,6 +119,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
           own: (d, signal) => { const theirs = model.own?.(); return theirs && ownPick(d, theirs, { signal }) },
           proposes: (asked, signal) => proposes(asked, model, signal),
           tongues: () => talk?.tongues() ?? [],
+          toldChief: openToldChief({ book, folder }),
           reached(until) {
             to = until
             book.wrote?.()
@@ -127,7 +130,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         ideas: openIdeas({
           folder, reader, decisions, notes, ask: asking(model), log, trace, wished, tongues: () => talk?.tongues() ?? [],
           looks: tools.looks,
-          open: () => openSession({ name: 'ideas', system: prompt('ideas'), tools: tools.access('ideas'), model: { ...model, ...model.minds?.ideas }, folder, log, thinks: IDEAS_THINKS, trace }),
+          open: () => openSession({ name: 'ideas', system: prompt('ideas'), tools: tools.access('ideas'), model: ideasDoor.model, folder, log, thinks: IDEAS_THINKS, trace }),
         }),
       }
     }).catch((error: unknown) => log(`think: it could not be ${on ? 'opened' : 'closed'} (${errorKind(error)})`))
@@ -199,7 +202,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       decisions.stop()
       await Promise.all([talk!.close(), turning, session.close()])
       clearTimeout(telling)
-      await Promise.all([tools.close(), door.close()])
+      await Promise.all([tools.close(), door.close(), ideasDoor.close()])
     },
   }
 }

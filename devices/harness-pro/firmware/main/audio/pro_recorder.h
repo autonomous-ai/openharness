@@ -35,6 +35,7 @@ bool pro_rec_heard(void);       // it was loud for 320 ms, as a voice is and an 
 bool pro_rec_voice(void);       // a voice was in it, by its hum: what a talk with Chief goes by
 bool pro_rec_speaking(void);  // sustained mic activity, independent of the meter's decay
 void pro_rec_word(void);      // the computer made out a word in it: from here on `speaking` is that voice, in a loud room too
+unsigned pro_rec_since(void);     // were a word made out now, how many ms ago its voice was heard last; 500 at the most
 unsigned pro_rec_loudness(void);   // 0..100, how far it is over the room: there at once, and gone within a fifth of a second
 uint32_t pro_rec_envelope(void);   // the microphone's envelope, peak to peak of 16-bit PCM: the Max's wave (#5448)
                                    // and its Talk's speech count for the silence rule (#5912)

@@ -1,10 +1,12 @@
 import { request as httpRequest } from 'node:http'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { KEYS } from '../listen/testing/keys.js'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Turn } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
+import { CODE_LEFT_OUT, CUT_END, CUT_MIDDLE, OTHERS_LETTERS } from './outward.js'
 import { openTools, type ToolServer } from './tools.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
@@ -57,6 +59,30 @@ it('shows no order to Chief in an agent\'s words, and no line of them that passe
     expect(text).not.toMatch(/NOTE TO CHIEF/)
     expect(text).not.toMatch(/(?:^|[\r\n])#(?:9|10) /)
   }
+})
+
+it('gives a model of others no key, no code, the first words of a command and a few sentences of a message, and the question of one that asks whole', async () => {
+  // Each key on a line of its own: a SendGrid key's id, which is no secret, stays, and shares letters with others.
+  const written = KEYS.map(([name, key]) => ({ name, key, n: reader.write(site, 'agent', `The cart is set with ${key} now.`).n }))
+  reader.write(site, 'other', `The cart needs this:\n\`\`\`sh\nexport CART_TOKEN=${KEYS[0]![1]}\n\`\`\``)
+  reader.write(site, 'tool', `Bash: CART_KEY=${KEYS[1]![1]} npm test -- cart ${'--seed 19 '.repeat(30)}`)
+  reader.write(site, 'agent', `The cart total:\n    const total = items.reduce((a, b) => a + b, 0);\n    return total;\n${'The cart now keeps what was put in it. '.repeat(20)}Shall I ship the cart?`)
+  tools.looks(2)
+  for (const session of ['talk', 'ideas'] as const) {
+    const read = (await use(session, 'read_agent', { agent: 'Site', limit: 60 })).text, found = (await use(session, 'search', { words: 'cart' })).text
+    for (const text of [read, found]) {
+      expect(written.filter(({ key, n }) => text.split('\n').find((line) => line.startsWith(`#${n} `))?.includes(key.slice(-12))).map(({ name }) => name)).toEqual([])
+      expect(text).not.toContain(KEYS[0]![1].slice(-12))
+      expect(text).not.toMatch(/reduce|CART_TOKEN/)
+      for (const one of text.split(/\n(?=#\d)/)) expect(one.length).toBeLessThan(OTHERS_LETTERS + 40)
+    }
+    expect(read).toContain('Shall I ship the cart?')
+    expect(read).toMatch(new RegExp(`The cart total:\\n {2}\\| \\${CODE_LEFT_OUT.slice(0, -1)}\\]\\n {2}\\| The cart now keeps`))
+    expect(read).toContain(CUT_MIDDLE)
+    expect(read).toMatch(new RegExp(`Site ran: Bash: CART_KEY=\\[secret\\] npm test -- cart (?:--seed 19 )+${CUT_END.replace(/[[\]]/g, '\\$&')}`))
+  }
+  // Think, on Harness's own model, reads it whole.
+  expect((await use('think', 'read_agent', { agent: 'Site', limit: 60 })).text).toMatch(/(?:--seed 19 ){29}[\s\S]*reduce/)
 })
 
 describe('who may use what', () => {
@@ -179,7 +205,9 @@ describe('reading', () => {
   it('finds words in every agent the person has, and says when there are none', async () => {
     reader.write(site, 'agent', `${'x '.repeat(400)} the euro prices are untested ${'y '.repeat(400)}`)
     const { text } = await use('talk', 'search', { words: 'euro untested' })
-    expect(text).toMatch(/^#1 .* Site: x x .* … .*euro prices are untested.*…$/)
+    // To a model of others, where the words stand: what it begins with too would pass a message's room.
+    expect(text).toMatch(/^#1 .* Site: … x x .*euro prices are untested.*…$/)
+    expect((await use('think', 'search', { words: 'euro untested' })).text).toMatch(/^#1 .* Site: x x .* … .*euro prices are untested.*…$/)
     expect((await use('talk', 'search', { words: 'yen' })).text).toContain('Nobody has written of: yen')
     expect(await use('talk', 'read_agent', { agent: 'Someone else' })).toMatchObject({ refused: true })
   })

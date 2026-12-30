@@ -157,6 +157,17 @@ int main(void)
     voice_activity_word(&V);
     voice_rms = 500;
     for (int i = 0, last = 0; i < 300; i++) if (block(true)) { CHECK(i - last < 80); last = i; } else CHECK(i - last < 80);
+    // How long ago their voice was heard last, were a word made out now: a low one counts there, and half a second is the most.
+    start();
+    CHECK(voice_activity_since(&V) == 500);
+    for (int i = 0; i < 200; i++) (void)block(false);
+    for (int i = 0; i < 100; i++) (void)block(true);
+    CHECK(voice_activity_since(&V) < 250);
+    const unsigned since = voice_activity_since(&V);
+    for (int i = 0; i < 20; i++) (void)block(false);
+    CHECK(voice_activity_since(&V) >= 200 && voice_activity_since(&V) <= since + 200);
+    for (int i = 0; i < 60; i++) (void)block(false);
+    CHECK(voice_activity_since(&V) == 500);
     printf("test_voice_activity: %d checks passed\n", checks);
     return 0;
 }

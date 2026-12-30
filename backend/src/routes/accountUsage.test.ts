@@ -6,7 +6,7 @@ vi.mock('../lib/accountUsage.js', () => methods)
 vi.mock('../lib/productUsage.js', () => ({ productUsageChoice: async () => ({ enabled: true, revision: 3 }), setProductUsageChoice: async () => ({ enabled: false, revision: 4 }) }))
 vi.mock('../config/env.js', () => ({ env: settings }))
 import { VOICE_LANGS } from '../lib/deepgram.js'
-import { ACCOUNT_DIAL_COUNTS, ACCOUNT_VOICE_LANGS, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS } from '../types/dialUsage.js'
+import { ACCOUNT_DIAL_COUNTS, ACCOUNT_VOICE_LANGS, DIAL_OTHER_APPS, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS } from '../types/dialUsage.js'
 import { accountDaysLimiter, ownDaysLimiter, productUsageRoutes } from './productUsage.js'
 
 let app: ReturnType<typeof Fastify>
@@ -46,7 +46,7 @@ it.each([
   ['a field of its own', { ...good, email: 'CANARY' }], ['another in a day', withDay({ folder: 'CANARY' })], ['another in a dial', withDial({ serial: 'CANARY' })],
   ['an address for an id', withDay({ dials: { 'AA:BB:CC:CANARY': dial } })], ['a text for a number', withDial({ counts: { connected: 1, rings: 'CANARY' } })],
   ['a negative number', withDial({ counts: { rings: -1 } })], ['a part', withDial({ counts: { rings: 1.5 } })], ['too large', withDial({ counts: { rings: 100_001 } })],
-  ['a flag over 1', withDial({ counts: { connected: 2 } })], ['turns past the ranges', withDay({ turns: 4 })], ['a day that is none', withDay({ day: '2026-02-30' })],
+  ['a flag over 1', withDial({ counts: { connected: 2 } })], ['a text for a name behind Other', withDay({ others: { ssh: 'CANARY' } })], ['turns past the ranges', withDay({ turns: 4 })], ['a day that is none', withDay({ day: '2026-02-30' })],
   ['five dials', withDay({ dials: Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`${i}`.padStart(16, '0'), dial])) })],
   ['fifteen days', { ...good, days: Array.from({ length: 15 }, () => day) }], ['one day twice', { ...good, days: [day, day] }],
   ['no computer', { ...good, machineId: '' }], ['no body', 'CANARY'],
@@ -71,6 +71,15 @@ it.each(['crash', 'sleep', 'power', 'restart', 'link'])('takes disconnects by th
   expect(taken()).toEqual({ ...day, dials: { [ID]: { ...dial, counts } } })
 })
 
+// #6463: before any CLI sends them, and an older one never does.
+it('takes the names behind the Other page, drops one it does not know, and leaves out what was not sent', async () => {
+  const others = { program: 3, ssh: 1, background: 2 }
+  expect((await submit(withDay({ others: { ...others, 'com.example.CANARY': 1 } }))).statusCode).toBe(200)
+  expect(taken()).toEqual({ ...day, others })
+  expect((await submit(good)).statusCode).toBe(200)
+  expect(taken()).not.toHaveProperty('others')
+})
+
 it('keeps a board, system or release outside the lists as other or unknown, never as it came', async () => {
   await submit(withDay({ system: 'CANARY', cli: '0.9.0-CANARY', dials: { [ID]: { ...dial, board: 'CANARY', firmware: 'CANARY' } } }))
   expect(taken()).toEqual({ ...day, system: 'other', cli: 'unknown', dials: { [ID]: { ...dial, board: 'other', firmware: 'unknown' } } })
@@ -79,7 +88,8 @@ it('keeps a board, system or release outside the lists as other or unknown, neve
 it('takes the fullest day there can be', async () => {
   const counts = Object.fromEntries(ACCOUNT_DIAL_COUNTS.map(name => [name, 1]))
   const full = withDay({ dials: Object.fromEntries([0, 1, 2, 3].map(i => [`${i}`.padStart(16, '0'), { ...dial, earlier: true, counts }])),
-    agents: Object.fromEntries(DIAL_USAGE_ENGINES.map(engine => [engine, Object.fromEntries(DIAL_USAGE_HOSTS.map(host => [host, 1]))])) })
+    agents: Object.fromEntries(DIAL_USAGE_ENGINES.map(engine => [engine, Object.fromEntries(DIAL_USAGE_HOSTS.map(host => [host, 1]))])),
+    others: Object.fromEntries(DIAL_OTHER_APPS.map(name => [name, 100_000])) })
   expect((await submit(full)).statusCode).toBe(200)
 })
 

@@ -324,6 +324,7 @@ bool pro_rec_recording(void) { return g_rec.recording; }
 bool pro_rec_mic_tried(void) { return g_rec.mic_tried; }
 bool pro_rec_speaking(void) { return g_rec.speaking; }
 void pro_rec_word(void) { voice_activity_word(&g_rec.activity); }
+unsigned pro_rec_since(void) { return voice_activity_since(&g_rec.activity); }
 unsigned pro_rec_loudness(void) { return g_rec.activity.loudness; }
 bool audio_capture_init(void) { return true; }
 // Only the simulated clock advances the speaker: how much of the clip there is, how far it is, and for how long it has been

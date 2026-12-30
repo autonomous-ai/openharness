@@ -43,7 +43,9 @@ One that is down stops none of the others. Reading everything costs nothing on o
 a model that is paid for by the word are given what Think has made of it. Qwen4 also does the checking beside them: whether words were
 for Chief, whether a second reader takes an answer the same way, and whether an idea is so. Where the key file's relay is not used, all
 three run on Qwen4. And where DeepSeek has no first word for Talk within 5 s, refuses, or breaks off or falls silent for 5 s in its first
-sentence, Qwen4 answers that very request and the next ones for a minute (`brain/door.ts`): the person hears nothing of it. Its first word,
+sentence, Qwen4 answers that very request and the next ones for a minute (`brain/door.ts`): the person hears nothing of it. That is only
+within Harness's own pair (`isOurs`, `model.ts`): a model the person chose stops where it fails, that mind alone, and nothing of theirs goes
+to ours in its place. Its first word,
 not its status: their service takes a request at once and holds it open until it has its turn. Its first sentence, as nothing is said before
 that is whole: until then the door gives on none of it, and tells the talk only that it is being written. What breaks off behind a whole sentence stays as they heard it.
 
@@ -387,6 +389,11 @@ Chief to devices:
   bring it any more it is taken back, so that what was mended in the prompt does not go on asking. Not what a second look, one at
   circles or Think itself had brought, as no look at its message saw that before either; not what they put off, hear just now or
   have on the agent's screen. A second look may bring again what was taken back.
+- **A choice with a deadline.** “In ten minutes I take A unless you say no” gets a look and goes on the page as it arrives,
+  even while the agent works. The ten minutes run from the agent’s message. “At 5 pm” means five on that day in the computer’s
+  local time. Once the time has passed, Chief leaves the choice closed. The page tells it as settled only if the agent wrote
+  or worked after that time. Otherwise it says what the agent promised and that nothing came from it since. The person can
+  still be asked when the time is unclear. A time for something else, such as how long a build takes, gives it no deadline.
 - **Opening a decision** (`brain/think.ts`, `brain/bring.ts`). Two of the three would bring it: it is the person's, and opens
   within seconds of the agent's stop. The check begins at the first yes, while the second look still thinks, and it opens once
   both are done, or 10 s after the second. One opens at a time, held against all that is open by then. Code opens it in the
@@ -506,6 +513,13 @@ Chief to devices:
   code does after the first, among other projects too. What a sentence hangs on ("if the test passes") is never cut off. One that names a
   day or a time that has passed is over, and lines that are written again on another day are asked for anew. And with more said than the
   page has room for, the projects that moved longest ago lose it first, so that Think can always write.
+- **What the person tells Chief** (`brain/toldChief.ts`). Once a talk is over (its end, two minutes with nothing new, or found as
+  Chief begins), Think reads what they said in it, from this computer's own lines of `talk.jsonl` by a mark: a restart loses nothing
+  and tells nothing twice, and two computers never tell one line. Only what Chief took as theirs: what was the room's, and words it
+  asked back about, are left out, and of a line that sent something only the rest is news. A round comes for it within a minute. It is
+  for the page, with when it was said; the newer word counts, and where an agent writes otherwise after it the page has both. It makes
+  no rule and goes to no agent. Where what they say goes against what an agent does now, Chief asks once whether to tell it; a sentence
+  of the model's that says it will tell an agent, with nothing sent, is that question by the agent's name (`talk/byModel.ts`).
 - **A line that is over** (`brain/holds.ts`). Think leaves a line on the page beside the very message that ended it, and Chief says it as
   how things stand: of an evening's 23 lines eight were over. So each line is held against what the agents of its project and the
   person said after it, every five minutes at most and each message once. Three quick answers name the message that ends it
@@ -766,6 +780,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `night.log`: how often recalling and the trained model had the person's call, and which is used | by `training/night.sh`, each night | 100 bytes a night | kept: it has none of their words |
 | `past.json`: from when to when Chief looks back, how many answers it looked at and of how many, and how far back each computer is done | as it goes, once ([Learning](#learning)) | 300 bytes | kept: it says that it is done |
 | `talk.jsonl`: what was said, both ways | each turn of talk | 1 KB a turn | 30 days |
+| `told-chief.json`: how far this computer's talk was told to Think, by its letters | after each round that took it | under 1 KB | replaced |
 | `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken | about 100 MB a busy day | 7 days, and the oldest first past 500 MB |
 | `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself | when they do | about 20 KB each | kept, with `decisions.jsonl` |
 | `watch.json`: the port and the secret of the page of `harness chief watch`, on the computer it is watched from | the first time it is watched | 60 bytes | when its port stays another program's |
@@ -963,6 +978,24 @@ server has it until a release.
   say by themselves, in the language they have) are made once with each voice, one after another, as a Pro comes and as soon as the voice is seen to work, and kept as
   sound on this computer. A piece of a clip that is just one of them is said from there, at once, and so it is when the service
   works.
+
+**What a model of others is given** (`brain/outward.ts`). Talk and Ideas, where Harness chose DeepSeek for them, are given no code: every
+fenced block, and every indented one whose lines read as code (an indented list or quote stays), is "[code left out]"; of what an agent
+ran, its first words. Keys are masked before anything is cut, as half a key is no key to the mask, and once more as it leaves, through a
+door of their own each (`brain/door.ts`). Of a message they get a few sentences, 500 letters at most, cut where a sentence ends and said
+to be cut ("[the rest is cut]"), or they tell half a thing as the whole. Of an agent that asks, its question is kept whole, with the
+questions just before it, and before them as much of its start as there is room for, the middle said cut ("[the middle is cut]"): what
+it asks, and what of. Only where the question fills the room is the start cut ("[the start is cut]"). Where no sentence ends late enough
+to keep two thirds of the room, it is cut at a word. "Done. [the rest is cut]" kept nothing of what was done, and an agent's line of 140
+letters that kept only its question lost what it asked of: the answers got worse by both (talkScore, 30 Dec). The person's own words and
+Chief's are not cut so. Of a search, where the words stand. Think, on Harness's own model, reads it all as it was written, masked.
+
+**Who reads their words** (`brain/helpers.ts`, held to every prompt and session by `brain/helpers.spec.ts`). On Harness's own model:
+`think` (what the person and every agent wrote, masked, to keep the page and open what needs the person), `think-look`, `think-check`,
+`think-still`, `think-say`, `think-about`, `think-unlike`, `think-passing`, `think-borne` and `whom` (one word each), `think-nears`,
+`think-ends`, `think-pick`, `think-why`, `think-proposes`, `ideas-check`, `report`, `past-ask`, `past-which`, `reads`. On a model of others
+where Harness chose it: `talk` and `ideas`, as above. `own`: the model of their own calls, at its address. `hearing` and `speaking`: the
+transcriber and the voice, through the Harness server.
 
 **What leaves the computer, where it goes, how long it is kept**
 

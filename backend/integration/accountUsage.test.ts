@@ -141,6 +141,17 @@ it('keeps at most 4 dials in a row and 32 for an account', async () => {
   expect(await prisma.accountUsageDial.count()).toBeLessThanOrEqual(32)
 })
 
+it('keeps the larger number of each name behind the Other page, beside a day of an older CLI that has none', async () => {
+  const who = await account(5)
+  await send(who, [aDay(0)])
+  expect((await usage.accountUsageOf(who.id)).days[0]).not.toHaveProperty('others')
+  await send(who, [aDay(0, { others: { program: 3, ssh: 1 } })]); await send(who, [aDay(0, { others: { program: 2, unknown: 4 } })]); await send(who, [aDay(0)])
+  const own = await usage.accountUsageOf(who.id)
+  expect(own.days).toMatchObject([{ agents: { claude: { iterm: 2 } }, others: { program: 3, ssh: 1, unknown: 4 } }])
+  await product.setProductUsageChoice(who.id, false)
+  expect(await left(who.id)).toEqual([0, 0])
+})
+
 it('keeps at most 40 pairs of an engine and an app in a row', async () => {
   const who = await account(5)
   const pairs = (engines: readonly string[]) => Object.fromEntries(engines.map(engine => [engine, Object.fromEntries(DIAL_USAGE_HOSTS.map(app => [app, 1]))]))

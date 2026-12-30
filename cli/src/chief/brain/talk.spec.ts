@@ -129,6 +129,35 @@ describe('a decision', () => {
     expect(await tap()).toMatchObject({ text: said })
   })
 
+  // "Cleaner is deleting the old pictures, so I'll tell it to leave the 2022 ones alone.": nothing went, nothing was asked, and they
+  // would think it had (design part 5, rule 3). The promise is the question by the agent's name, and a yes takes it.
+  it.each([
+    "Docs is redoing the start page, so I'll tell it to keep the old video.",
+    "Docs is redoing the start page. I'll tell Docs to keep the old video.",
+  ])('a promise to tell an agent, with nothing sent, is asked instead: "%s"', async (answer) => {
+    mind = () => `<say>${answer}</say>`
+    const said = (await say('By the way, the old video is still needed for the fair.')).text
+    expect(said).toMatch(/^Docs is redoing the start page\. Shall I tell Docs: keep the old video\?$/i)
+    expect(said).not.toMatch(/I'll tell/)
+    expect(devices.sends).toEqual([])
+    expect((await say('yes')).text).toMatch(/^(?:Sent to Docs!|Done, it is with Docs\.|It is with Docs now\.)$/)
+    expect(devices.sends.map((one) => [one.agentId, one.text.split('\n')[0]])).toEqual([[docs.id, 'Keep the old video']])
+  })
+
+  // Design part 5, rule 3: with the agent's words beside theirs the model asked in 8 of 10 where they clash, against 5 without.
+  it.each([
+    ['By the way, the old video is still needed for the fair.', 'Good to know, the fair is soon.', true],
+    ['is the old video still needed?', 'Nobody has said yet.', false],
+    ['Site did a fine job this week.', 'It did, the beta is nearly there.', false],
+  ])('has the words of an agent that works on what they tell it beside them: "%s"', async (words, answer, isBeside) => {
+    reader.write(docs, 'agent', 'I am cutting the old video out of the start page now.')
+    mind = () => answer
+    await say(words)
+    const given = asked.find((one) => one.includes('They said: "'))!
+    expect(given.includes('What they say names what Docs works on. Docs wrote at')).toBe(isBeside)
+    if (isBeside) expect(given).toContain('"I am cutting the old video out of the start page now."')
+  })
+
   it('is said in a clip that no Chief just before this one has numbered', async () => {
     const ids = new Set<number>()
     for (let i = 0; i < 20; i++) {
