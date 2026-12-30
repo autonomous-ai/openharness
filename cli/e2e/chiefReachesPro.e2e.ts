@@ -77,9 +77,9 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out', () =>
     row(sent ? `he says "${sent.text}"` : 'he says nothing to it')
   }
 
-  for (const [to, page] of [['right', 'decisions'], ['left', 'live']] as const) it(`they are on ${page.toUpperCase()}`, async () => {
+  it('they are on DECISIONS', async () => {
     await sits()
-    pro.swipe(to); await until(page, () => pro.screen.page === page || null, 3_000, 20)
+    pro.swipe('right'); await until('DECISIONS', () => pro.screen.page === 'decisions' || null, 3_000, 20)
     const at = await opens('poster')
     await begins(60_000)
     await talksOver(at, "the agent's turn")
@@ -89,25 +89,59 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out', () =>
     const more = await silent(12_000)
     row(`and he comes again: ${more.length ? more.join(' | ') : 'no'}`)
     expect(more).toEqual([])
-    expect(pro.screen.page).toBe(page)
+    expect(pro.screen.page).toBe('decisions')
   }, 360_000)
 
-  it('they record a note to an agent as it opens', async () => {
-    await sits()
+  // There they lead, and he begins nothing (devices/harness-pro/docs/live-talk.md): what waits is on DECISIONS, and its agent's tile is green.
+  const live = async (): Promise<void> => {
     pro.swipe('left'); await until('LIVE', () => pro.screen.page === 'live' && pro.screen.hits.some(({ action }) => action === 'follow') || null, 10_000, 20)
+  }
+  /** They go back to the light, and he brings what waited. */
+  const leaves = async (): Promise<void> => {
+    pro.swipe('right'); await until('the light', () => pro.screen.page !== 'live' || null, 3_000, 20)
+    const back = Date.now()
+    await begins(120_000, 'Chief to bring what waited')
+    await talksOver(back, 'they left LIVE')
+  }
+
+  it('they are on LIVE', async () => {
+    await sits()
+    await live()
+    const at = await opens('poster')
+    await until("its agent's tile to be green", () => pro.screen.news.includes(site) || null, 60_000, 50)
+    row(`its agent's tile is green ${secs(Date.now() - at)} s after the agent's turn`)
+    const said = await silent(40_000)
+    row(`and in ${secs(Date.now() - at)} s he says: ${said.length ? said.join(' | ') : 'nothing'}`)
+    expect(said).toEqual([])
+    await leaves()
+  }, 360_000)
+
+  it('they are on the line of an agent as it opens', async () => {
+    await sits()
+    await live()
     const at = await opens('poster')
     await wait(12_000)
+    // It has answered their good morning from the computer: that is news, and a press says it. With the next one they talk.
     pro.tapOn('follow', docs)
-    await until('the note', () => pro.screen.note === docs || null, 3_000, 20)
+    await until('what is new', () => pro.heard.length > 0 || null, 10_000, 20); await wait(500)
+    pro.tapOn('follow', docs)
+    await until('its line to listen', () => (pro.screen.mic && pro.screen.line === docs) || null, 3_000, 20)
     const words = 'please look at the page again and tell me what is still missing there before we show it to anybody else tomorrow in the morning at ten thank you'
-    const noted = Date.now()
+    const had = pro.heard.length, began = Date.now()
     await pro.says(words)
-    row(`while they speak the note, ${secs(Date.now() - noted)} s, to ${secs(Date.now() - at)} s after the agent's turn: ${pro.heard.length ? pro.heard.map(({ text }) => text).join(' | ') : 'he says nothing'}`)
-    pro.tapOn('follow', docs)
-    const sentAt = Date.now(), given = await world.given(docs, 'still missing', world.desk, 30_000)
-    row(`the note is with its agent: ${given.includes('at ten thank you') ? 'whole' : `"${given}"`}`)
-    await begins(90_000)
-    await talksOver(sentAt, 'the note was sent')
+    const over = pro.heard.slice(had).map(({ text }) => text)
+    row(`while they speak, ${secs(Date.now() - began)} s, to ${secs(Date.now() - at)} s after the agent's turn: ${over.length ? over.join(' | ') : 'he says nothing'}`)
+    expect(over).toEqual([])
+    await wait(100); pro.tapOn('follow', docs)
+    const given = await world.given(docs, 'still missing', world.desk, 30_000)
+    row(`their words are with its agent: ${given.includes('at ten thank you') ? 'whole' : `"${given}"`}`)
+    expect(given).toContain('at ten thank you')
+    // It answers there, and nobody else speaks.
+    await next(had); await wait(15_000)
+    row(`on the line is heard: ${pro.heard.map(({ text }) => text).join(' | ')}`)
+    expect(pro.heard.slice(had).map(({ text }) => text), 'what is heard after their words').toEqual([expect.stringMatching(/still missing/)])
+    expect(pro.heard.slice(0, had).every(({ text }) => /Good morning/.test(text)), 'and before them').toBe(true)
+    await leaves()
   }, 360_000)
 
   // As long as a real voice takes for a sentence, and as short as the stories' does: he tries two seconds after the hold.
