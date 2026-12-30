@@ -3,6 +3,8 @@
  * six lines on the page and an agent one, with its last words. "Is my cover ready?" was answered from another agent with that word in its
  * name, though the one that makes the cover had told them of it four times that night (2026-12-30).
  */
+import { redact } from '../listen/redact.js'
+import { OTHERS_LETTERS, outward } from './outward.js'
 import { nearest } from '../listen/search.js'
 import type { ChiefAgent, Reader } from '../types.js'
 import { withoutOrders } from './describe.js'
@@ -45,11 +47,14 @@ function yoursOf(heard: string): RegExp | undefined {
 /** What it came to stands at the top of an answer, and the words that they ask with may be a page below. */
 const BEGINS = 240
 /** How [text] begins, and where [words] stand nearest to one another in it, with what is around them. Not where one of them first comes
- *  up: a long report names the project at its top and its numbers a page below. */
-export function around(text: string, words: string): string {
+ *  up: a long report names the project at its top and its numbers a page below. Past [most] letters, where they stand alone. */
+export function around(text: string, words: string, most = Infinity): string {
   const flat = text.replace(/\s+/g, ' ').trim(), { from, to } = nearest(flat.toLowerCase(), words.toLowerCase().split(/\s+/).filter(Boolean))
   const at = Math.max(0, from - 120), end = Math.min(flat.length, Math.max(at + 320, Math.min(to, at + 420) + 80))
-  return `${at > BEGINS ? `${flat.slice(0, BEGINS)} … ${flat.slice(at, end)}` : flat.slice(0, end)}${flat.length > end ? '…' : ''}`
+  const shown = `${at > BEGINS ? `${flat.slice(0, BEGINS)} … ${flat.slice(at, end)}` : flat.slice(0, end)}${flat.length > end ? '…' : ''}`
+  if (shown.length <= most) return shown
+  const part = flat.slice(at, Math.min(end, at + most - 4))
+  return `${at ? '… ' : ''}${part}${at + part.length < flat.length ? '…' : ''}`
 }
 
 /** The lines of it, the oldest first: between the person and the agents they write to themselves. None where they name nothing. */
@@ -61,7 +66,8 @@ export async function beside(reader: Reader, heard: string, { nameOf, now }: { n
   const yours = isOwn ? undefined : yoursOf(heard)
   const found = await reader.search(words.join(' '), { agents, by: isOwn ? ['person'] : ['person', 'agent'], limit: SHOWN * 4, since: new Date(now - BACK_MS).toISOString(), ...(yours && { called: yours }) }), seen = new Set<string>()
   return found.filter(({ part }) => part >= LEAST).flatMap(({ agent, message }) => {
-    const text = around(message.from === 'person' ? message.text : withoutOrders(message.text), words.join(' '))
+    // For Talk, whose model is of others: no code, and no more than a message's few sentences (outward.ts).
+    const text = outward(around(redact(message.from === 'person' ? message.text : withoutOrders(message.text)), words.join(' '), OTHERS_LETTERS), { flat: true })
     if (seen.has(text)) return []
     seen.add(text)
     return [{ at: message.at, line: `${stamp(message.at)} · ${message.from === 'person' ? `they wrote to ${nameOf(agent)}` : `${nameOf(agent)} wrote to them`}: "${text}"` }]

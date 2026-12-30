@@ -12,6 +12,7 @@
  * call true and in nobody's hands is kept. The best is opened as a decision with an [order] (types.ts): on a yes its agent gets that, on a no nobody
  * hears anything. One waits at a time, and the more often they say no, the longer until the next.
  */
+import { asksIn, outward } from './outward.js'
 import { join } from 'node:path'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteJson, readState } from '../../lib/secureState.js'
@@ -182,14 +183,14 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
         if (at - Date.parse(message.at) < THEIRS_MS && message.text.split(/\s+/).length >= THEIRS_WORDS) theirs.push({ message, to: name })
       }
       const last = (await reader.read(agent.id, { limit: 20, by: 'agent' })).findLast((m) => !m.update)
-      lines.push(`- ${name} · ${STATE[agent.state] ?? agent.state}, ${since(agent.at, at)} · on ${agent.machineName}${agent.startedBy ? ` · started by ${flat(agent.startedBy, 40)}` : ''}${last ? `\n  | ${flat(withoutOrders(last.text), LINE_CHARS)}` : ''}`)
+      lines.push(`- ${name} · ${STATE[agent.state] ?? agent.state}, ${since(agent.at, at)} · on ${agent.machineName}${agent.startedBy ? ` · started by ${flat(agent.startedBy, 40)}` : ''}${last ? `\n  | ${outward(withoutOrders(last.text), { most: LINE_CHARS, asks: asksIn(last.text), flat: true })}` : ''}`)
     }
     const answer = (d: Decision): string => flat(d.words || d.options[d.call ?? -1] || 'an answer at the keyboard', 120)
     // What was kept before the mask knew a key's form still has it.
     return redact([
       today(at),
       ...(rules.length ? [`How the person wants things done, in their own words:\n${rules.map((rule) => `- ${rule}`).join('\n')}`] : []),
-      `What the person wrote to their agents in the last two days, the oldest first:\n${theirs.sort((a, b) => (a.message.at < b.message.at ? -1 : 1)).slice(-THEIRS).map(({ message, to }) => `| ${stamp(message.at)}, to ${to}: ${flat(message.text, THEIRS_CHARS)}`).join('\n') || 'nothing'}`,
+      `What the person wrote to their agents in the last two days, the oldest first:\n${theirs.sort((a, b) => (a.message.at < b.message.at ? -1 : 1)).slice(-THEIRS).map(({ message, to }) => `| ${stamp(message.at)}, to ${to}: ${outward(message.text, { most: THEIRS_CHARS, flat: true })}`).join('\n') || 'nothing'}`,
       `Where every project stands:\n${freshPage(notes.page(), at) || 'nothing yet'}`,
       `Every agent, and the beginning of what it wrote last:\n${lines.join('\n') || 'none'}`,
       `Waits for the person already:\n${all.filter(isOpen).map((d) => `- ${d.question}`).join('\n') || 'nothing'}`,

@@ -5,6 +5,7 @@
  *
  * One JSON answer to each POST, as MCP's Streamable HTTP transport allows: nothing is pushed, so there is no stream.
  */
+import { asksIn, OTHERS_LETTERS, outward, RAN_LETTERS } from './outward.js'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -70,11 +71,14 @@ const short = (words: string, most: number): string => {
 }
 
 /** One message as either session reads it: its number, when, who wrote it. */
-export function messageLine(message: ChiefMessage, agent: string, most = MESSAGE_LETTERS): string {
+export function messageLine(message: ChiefMessage, agent: string, isOthers = false): string {
   const who = { person: 'THE PERSON', agent, other: 'another agent or a program', tool: `${agent} ran`, harness: 'notice' }[message.from]
   // As a look reads it (describe.ts): no order to Chief in it, and no line of it can pass for another message.
   const said = message.from === 'person' ? message.text : withoutOrders(message.text)
-  return `#${message.n} ${stamp(message.at)} ${who}: ${short(said, most).replace(/\r\n?|[\n\u2028\u2029]/g, '\n  | ')}`
+  // A model of others reads no code, and a few sentences of a message, the question of one that asks whole (outward.ts).
+  // What an agent ran is said by its first words: that it ran the tests, not the script it gave them.
+  const shown = !isOthers ? short(said, MESSAGE_LETTERS) : outward(said, message.from === 'tool' ? { most: RAN_LETTERS, flat: true } : { asks: message.from === 'agent' && asksIn(said) })
+  return `#${message.n} ${stamp(message.at)} ${who}: ${shown.replace(/\r\n?|[\n\u2028\u2029]/g, '\n  | ')}`
 }
 
 /** So many found lines are one answer. */
@@ -115,7 +119,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const agent = agentOf(input.agent)
         const limit = count(input.limit, 1, 60, session === 'talk' ? 12 : 20)
         const before = count(input.before, 1, Number.MAX_SAFE_INTEGER, 0)
-        const lines = (await reader.read(agent.id, { limit, ...(before && { before }) })).map((message) => messageLine(message, nameOf(agent)))
+        const lines = (await reader.read(agent.id, { limit, ...(before && { before }) })).map((message) => messageLine(message, nameOf(agent), session !== 'think'))
         let letters = 0
         let from = lines.length
         while (from > 0 && letters + lines[from - 1].length <= LETTERS[session]) letters += lines[--from].length
@@ -142,8 +146,9 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const said = await reader.search(words, { ...where, by: WRITERS }), seen = new Set<string>()
         // What was written twice is told once.
         const found = (said.length ? said : await reader.search(words, where)).flatMap(({ agent, message, part }) => {
-          const shown = around(message.from === 'person' ? message.text : withoutOrders(message.text), words)
-          return seen.has(shown) ? [] : [{ part, line: messageLine({ ...message, text: (seen.add(shown), shown) }, nameOf(agent)) }]
+          // Masked before it is cut: half a key is no key to the mask.
+          const shown = around(redact(message.from === 'person' ? message.text : withoutOrders(message.text)), words, session === 'think' ? Infinity : OTHERS_LETTERS)
+          return seen.has(shown) ? [] : [{ part, line: messageLine({ ...message, text: (seen.add(shown), shown) }, nameOf(agent), session !== 'think') }]
         }).slice(0, most)
         if (!found.length) return `Nobody has written of: ${given}. Try other words.`
         const all = found.filter(({ part }) => part === 1), some = all.length < ENOUGH ? found.filter(({ part }) => part < 1) : []

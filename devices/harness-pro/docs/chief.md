@@ -978,6 +978,13 @@ server has it until a release.
   sound on this computer. A piece of a clip that is just one of them is said from there, at once, and so it is when the service
   works.
 
+**What a model of others is given** (`brain/outward.ts`). Talk and Ideas, where Harness chose DeepSeek for them, are given no code: every
+fenced block, and every indented one whose lines read as code (an indented list or quote stays), is "[code left out]"; of what an agent
+ran, its first words. Keys are masked before anything is cut, as half a key is no key to the mask, and once more as it leaves, through a
+door of their own each (`brain/door.ts`). Of a message they get a few sentences, 500 letters at most, cut where a sentence ends and said
+to be cut ("[the rest is cut]"), or they tell half a thing as the whole; of an agent that asks, the start is cut ("[the start is cut]")
+and never its question. Of a search, where the words stand. Think, on Harness's own model, reads it all as it was written, masked.
+
 **What leaves the computer, where it goes, how long it is kept**
 
 | What | Goes to | Kept |

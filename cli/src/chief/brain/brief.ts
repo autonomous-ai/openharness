@@ -3,6 +3,7 @@
  * came of it, who is stuck, a line for each agent. Only what is new since it last heard, and never more than it can read in a
  * second: each 1,000 tokens are a tenth of a second the person waits.
  */
+import { asksIn, outward } from './outward.js'
 import { errorKind } from '../../lib/log.js'
 import type { ChiefAgent, Decision, Log, Reader } from '../types.js'
 import { naming } from './beside.js'
@@ -174,10 +175,8 @@ function within(room: number, entries: Array<[string, string]>, more: (left: num
   return fits < 0 ? entries : [...entries.slice(0, fits), ['the rest', more(entries.length - fits)]]
 }
 
-export const oneLine = (text: string, most: number): string => {
-  const flat = text.replace(/```[^]*?(?:```|$)/g, ' ').replace(/\s+/g, ' ').trim()
-  return flat.length > most ? `${flat.slice(0, most).replace(/\s+\S*$/, '')}…` : flat
-}
+/** [text] on one line, as Talk's model of others may be given it (outward.ts): [asks], an agent's that asks, keeps its newest words. */
+export const oneLine = (text: string, most: number, asks = false): string => outward(text, { most, asks, flat: true })
 
 export function openBrief({ reader, decisions, notes, log, now }: { reader: Reader; decisions: Decisions; notes: Notes; log: Log; now: () => number }): Brief {
   const told = new Told()
@@ -186,7 +185,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
   const keepWords = (agent: string, messages: Array<{ from: string; text: string; at: string }>): void => {
     const last = messages.findLast((message) => message.from === 'agent' && message.text.trim())
     // What was written before Chief ran comes in behind what is new.
-    if (last && last.at >= (lastWords.get(agent)?.at ?? '')) lastWords.set(agent, { text: oneLine(last.text, LAST_WORDS), at: last.at })
+    if (last && last.at >= (lastWords.get(agent)?.at ?? '')) lastWords.set(agent, { text: oneLine(last.text, LAST_WORDS, asksIn(last.text)), at: last.at })
   }
   const listed = (): ChiefAgent[] => reader.agents().filter((agent) => agent.state !== 'gone' && agent.state !== 'stopped').sort((a, b) => (a.at < b.at ? 1 : -1))
   const sides = (d: Decision): string[] => [d.agent, ...d.also?.map((side) => side.agent) ?? []]
