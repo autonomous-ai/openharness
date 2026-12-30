@@ -43,8 +43,9 @@ The specs hold the code. A prompt or a model is judged on the real one, in `cli`
    was spoken of last; what they asked an agent for themselves in the last hour should count for more. I would ask back when two fit.
 2. **What Chief does not know of itself**: "how fast do you answer?", "which voice is that?", "what's new on my Pro?" get something vague from the model.
    Only the questions in `opening.ts` (`ITS_OWN`, `WHATS_NEW`) have a fixed answer. `WHATS_NEW` is written anew with each release.
-3. **An answer that is not said.** Each sentence is held against what the model was told (`borne.ts`), and in some runs one to four of 46 right
-   answers were taken for made up; then they hear the bare fact. Compare before you loosen it: without it, wrong ones are said as surely as right ones.
+3. **An answer that is not said, and one that should not be.** After a refused send each sentence is held against what the model was told, with their
+   question beside it (`borne.ts`). Of 68 right answers one or two are still taken for made up, and of 46 wrong ones five to nine pass: "No, once it is
+   open it stays open." did, three times. Without the question it was one to four, and 12 to 15. Compare before you loosen it (`testing/measureBorne.ts`).
 4. **A talk they tapped shut** is quiet for as long as any other. I would leave them alone for longer after that (`opening.ts`).
 5. **Ideas need the page to be good.** They see the notes alone: what Think has left out cannot become one. Read the page before you change the prompt.
 6. **DECISIONS after a long night** can get long. The order is right (`list.ts`), but nobody goes through all of it. Several of one project could be one talk.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent } from '../types.js'
-import { findAgent, handles, mentioned, NAMED, named, namesOf, shorten, SURE } from './names.js'
+import { findAgent, handles, mentioned, NAMED, named, namesOf, shorten, SURE, yourComputer } from './names.js'
 
 let count = 0
 const agent = (name: string, more: Partial<ChiefAgent> = {}): ChiefAgent => ({
@@ -59,6 +59,19 @@ describe('the name of an agent', () => {
     const names = said(...all)
     expect(new Set(names.map((name) => name.toLowerCase())).size).toBe(300)
     expect(handles(all.toReversed()).get(all[7].id)).toBe(handles(all).get(all[7].id))
+  })
+})
+
+// After "On your": a voice reads "MacBook.m2m" badly, and the part before the dot says it where no other computer of theirs has it.
+describe('a computer of theirs, said aloud', () => {
+  it.each([
+    ['MacBook.m2m', ['MacStudio.m2u'], 'MacBook'],
+    ['MacBook.m2m', ['MacBook.intel'], 'MacBook m2m'],
+    ['DESKTOP-0TFH0OJ', [], 'desktop'],
+    ['Kens-MacBook-Pro.local', [], 'Kens MacBook Pro'],
+  ])('%s, beside %j, is "%s"', (name, others, spoken) => {
+    const one = agent('Site', { machineName: name })
+    expect(yourComputer(one, [one, ...others.map((other) => agent('Docs', { machineName: other }))])).toBe(spoken)
   })
 })
 

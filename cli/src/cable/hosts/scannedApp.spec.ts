@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { DialOtherApp } from '../../lib/dialUsageContract.js'
 import type { ProcessRow } from '../../lib/processTable.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { RECORDED_HERDR } from '../../testing/recordedHerdr.js'
@@ -153,6 +154,23 @@ describe('scannedApps on macOS', () => {
       [1100, 1090, 'claude'], [1090, 1, '/Applications/Rio.app/Contents/MacOS/rio'],
     ], { '/Applications/Alacritty.app': 'org.alacritty', '/Applications/Rio.app': 'com.raphaelamorim.rio' })
     expect(await scannedApps([1000, 1100], d)).toEqual(new Map())
+  })
+
+  // The counts of the Other page (#6463): the raw id stops at the fixed list, as a hint's does.
+  it('hands back the product of the fixed list nearest above a session in no listed app, and none beside a listed one', async () => {
+    const d = deps([
+      [100, 90, 'claude'], [90, 1, '/Applications/Windsurf.app/Contents/MacOS/Electron'],
+      [200, 190, 'claude'], [190, 1, '/Applications/Made Up.app/Contents/MacOS/made-up'],
+      [300, 290, 'claude'], [290, 280, '/Applications/Windsurf.app/Contents/MacOS/Electron'], [280, 1, GHOSTTY],
+      [400, 390, 'claude'], [390, 380, '/Applications/Unread.app/Contents/MacOS/unread'],
+      [380, 1, '/Applications/Windsurf.app/Contents/MacOS/Electron'],
+    ], {
+      '/Applications/Windsurf.app': 'com.exafunction.windsurf', '/Applications/Made Up.app': 'com.example.made-up',
+      '/Applications/Ghostty.app': 'com.mitchellh.ghostty',
+    })
+    const others = new Map<number, DialOtherApp>()
+    expect(await scannedApps([100, 200, 300, 400], { ...d, others })).toEqual(new Map([[300, 'ghostty']]))
+    expect(others).toEqual(new Map([[100, 'windsurf']]))
   })
 
   it('a session under Warp Preview is in Warp', async () => {

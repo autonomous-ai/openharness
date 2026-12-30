@@ -168,10 +168,10 @@ def colour():   # the light as the eye sees it, from the pixels of its ring
     if len(lit) < 500:
         return "off"
     r, g, b = (sum(p[k] for p in lit) / len(lit) for k in range(3))
-    return "red" if r > b + 40 else "green" if g > r + 40 and g > b + 20 else "blue" if b > r + 40 else "silver"
+    return "orange" if r > b + 40 else "violet" if b > r + 20 and r > g + 10 else "green" if g > r + 40 and g > b + 20 else "blue" if b > r + 40 else "silver"
 
 
-def bright():   # how much light the ring gives. While one of the two talks it is more than twice what it is at rest
+def bright():   # how much light the ring gives. While one of the two talks it is far more than at rest
     path = os.path.join(out, "bright.png")
     sim.cmd({"png": path})
     with Image.open(path) as pic:
@@ -385,7 +385,7 @@ check([m["t"] + m.get("op", "") for m in sim.sent if m["t"] in ("chief.control",
 begin = sent("voice.begin")[0]
 check(begin["agentId"] == "@chief" and not {"focusId", "proposalId", "replyId"} & set(begin), f"the words are Chief's: {begin}")
 sim.cmd({"at": 1300})
-check(pixels() != still and colour() == "blue" and bright() > 2 * rested, f"a step brighter, and no other colour: it is theirs to speak: {rested} {bright()}")
+check(pixels() != still and colour() == "orange" and bright() > 1.5 * rested, f"brighter, and orange: it is theirs to speak: {rested} {bright()}")
 wordless("listening")
 capture("02-listening")
 sound(1310, 2100, 4000)
@@ -394,10 +394,10 @@ check(not hushes(), "a breath is no pause")
 sound(2500, 2900, 0)
 check(mic() and not count("voice.end") and hushes() == ["pause"], "a short pause is still the person's, but the computer may begin on it")
 sim.cmd({"at": 2900})
-check(colour() == "blue" and bright() < 2 * rested, f"and the light thinks already: they were heard: {bright()}")
+check(light() == "listens" and colour() == "orange", f"and the light is still theirs: {light()} {colour()}")
 sound(2900, 3400, 4000)
 check(hushes() == ["pause", "resume"], "they go on: told once")
-check(bright() > 2 * rested, f"and the light listens on: {bright()}")
+check(colour() == "orange" and bright() > 1.5 * rested, f"and the light listens on: {bright()}")
 sound(3400, 4200, 0)
 check(mic() and hushes() == ["pause", "resume", "pause"], "again")
 sound(4200, 4600, 0)
@@ -601,7 +601,7 @@ check(mic() and talk() and light() == "listens", "it listens on")
 wait(t + 400, t + 10100)
 opened = bright()
 wait(t + 10100, t + 19900)
-check(mic() and colour() == "blue" and bright() < .75 * opened, f"for twenty seconds, bright for half of them, and sinks as they run out: {opened} {bright()}")
+check(mic() and colour() == "orange" and bright() < .75 * opened, f"for twenty seconds, bright for half of them, and sinks as they run out: {opened} {bright()}")
 check(bright() > 1.4 * rested, f"but never to its rest: an open microphone does not look like one that is shut: {rested} {bright()}")
 wait(t + 19900, t + 20500)
 check(overs() == ["silence"], "from then")
@@ -1893,7 +1893,8 @@ def look(t, h):
     sim.cmd({"at": t + 700})
 look(13300, sim.hit("follow", one))
 check(page() == "agent" and "All 41 tests pass." in " ".join(texts(sim.screen())), "to read in a closer look")
-slide(14300, False)
+slide(14300, True)
+check(page() == "live", "a swipe left is back at Live")
 sim.rx(14600, [dict(t="needs", total=1, items=[dict(id="q1", agentId=two, ageS=5, kind="card", act="v", text="Ship the beta tonight?", take=True)])])
 sim.cmd({"at": 14700})
 sim.cmd({"at": 15100})
@@ -1901,8 +1902,7 @@ look(15150, sim.hit("follow", two))
 check(page() == "agent" and "Ship the beta tonight?" in " ".join(texts(sim.screen())), "a waiting tile shows its question in a closer look")
 capture("10-question-without-chief")
 slide(15900, False)
-slide(16100, False)
-off("and a swipe right is back at the light")
+off("and a swipe right is the light at once")
 check(not ops(), "with not one word to Chief")
 # Chief comes, goes, and comes back, in one session.
 sim.rx(16300, READY)
@@ -2154,16 +2154,15 @@ def tiles():
     return [tuple(h[k] for k in ("x", "y", "w", "h")) for h in sim.screen()["hits"] if h["action"] == "follow"]
 
 
-def ring(size):   # the light of an open microphone, by the size it has in a 3 x 3, 2 x 2 or 1 x 1 grid
-    return any(r["w"] == size and r["h"] == size for r in sim.screen()["runs"])
+def ring():   # the light of an open microphone, in a closer look
+    return any(r["w"] == 400 and r["h"] == 400 for r in sim.screen()["runs"])
 
 
-def crop(h, w=216, height=144):
+def ground(h):   # a tile's own, near its corner
     path = os.path.join(out, "tile.png")
     sim.cmd({"png": path})
     with Image.open(path) as pic:
-        data = pic.convert("RGB").crop((h["x"], h["y"], h["x"] + w, h["y"] + height)).tobytes()
-    return [data[i:i + 3] for i in range(0, len(data), 3)]
+        return pic.convert("RGB").getpixel((h["x"] + 20, h["y"] + 20))
 
 
 def home(what): check(page() == "chief" and light() == "rests" and not mic(), what)
@@ -2185,15 +2184,13 @@ for i, key in enumerate(["w9", "w4"]):
     h = sim.hit("follow", key)
     sim.tap(base, h)
     sim.cmd({"at": base + 200})
-    check(sent("voice.begin")[-1]["agentId"] == key and keys() == order and ring(156), "a tap opens the microphone for that agent, in place")
-    before = crop(h)
-    check(sum(b > r + 45 and b > 150 for r, g, b in before) > 3000, "the tile is the bright light")   # a blue pet alone has half of that
-    check("migration 03" in texts(sim.screen()) and not {"Cancel", "Listening", "×", "↑"} & set(texts(sim.screen())), "its name stays, with no button")
+    check(sent("voice.begin")[-1]["agentId"] == key and keys() == order and not ring(), "a tap opens the microphone for that agent, in place")
+    check(ground(h)[2] > 40 > ground(h)[0], "the tile is blue: it listens")
+    check("migration 03" in texts(sim.screen()) and "Listening" in texts(sim.screen()) and not {"Cancel", "×", "↑"} & set(texts(sim.screen())), "its name stays, with no button")
     capture("21-note")
     sound(base + 210, base + 900, 2700)
-    check(sum(a != b for a, b in zip(before, crop(h))) > 800, "the ring moves with the voice")
     sound(base + 900, base + 2120, 0)
-    check(count("voice.end") == i and ring(156), "a pause never sends a note")
+    check(count("voice.end") == i and "Listening" in texts(sim.screen()), "a pause never sends a note")
     sim.tap(base + 2130, h)
     sim.cmd({"at": base + 2300})
     check(count("voice.end") == i + 1 and "Sending" in texts(sim.screen()), "the second tap sends it, once")
@@ -2229,7 +2226,7 @@ rows = [need("u", "w2", "Continuing", take=False), need("a", "w3", "Which target
 sim.rx(9500, [dict(t="needs", total=len(rows), items=rows)])
 sim.cmd({"at": 9700})
 capture("22-questions")
-check(texts(sim.screen()).count("?") >= 2 and not {"Which target?", "Which version?"} & set(texts(sim.screen())), "a waiting tile has a ?, not its words")
+check(texts(sim.screen()).count("Needs you") >= 2 and not {"Which target?", "Which version?"} & set(texts(sim.screen())), "a waiting tile has a ?, not its words")
 check(set(keys()[:3]) == {"w3", "w4", "w2"}, f"and comes first: {keys()}")
 sim.cmd({"at": 10100})
 sim.tap(10150, sim.hit("follow", "w3"))
@@ -2569,7 +2566,7 @@ check(order[-2:] == ["chief.played", "over"], "the computer hears first that it 
 x, y = tile["x"] + 60, tile["y"] + 60
 sim.cmd({"at": 27600, "touch": [[1, x, y, 26900], [0, x, y, 27600]]})
 check(page() == "agent" and not sim.hit("chief"), "a closer look has no sign of him either")
-slide(27700, False)
+slide(27700, True)
 check(page() == "live", "and back on the grid")
 sim.tap(28000, sim.hit("follow", "w4"))
 check(mic() and sent("voice.begin")[-1]["agentId"] == "w4", "another note")
@@ -2725,7 +2722,7 @@ resize(3210, 2)
 h = sim.hit("follow", keys()[0])
 sim.tap(3510, h)
 wait(3700, 24900)
-check(mic() and ring(216), "a note stays open through any silence")
+check(mic() and "Listening" in texts(sim.screen()), "a note stays open through any silence")
 sound(25000, 25500, 2700)
 sound(25500, 27800, 0)
 check(mic() and not count("voice.end") and not count("voice.abort"), "and through any pause")
@@ -2773,10 +2770,10 @@ check(sim.hit("follow", "w9") and not {"Wait?", "Checkout migration 04"} & set(t
 capture("26-look")
 press(6100, 360, 349)
 sim.cmd({"at": 6330})
-check(mic() and ring(400), "a tap talks to it")
+check(mic() and ring(), "a tap talks to it")
 stroke_up(6530, start=694)
 check(not mic() and page() == "agent", "a stroke up discards the note")
-slide(7000, False)
+slide(7000, True)
 check(page() == "live" and "w9" in keys(), "a swipe goes back to the grid")
 ends("the look")
 

@@ -721,7 +721,7 @@ jobs:
       - *checkout
       - *checkout-cut
       - *checkout-again
-      - name: OS source, installer and update contracts
+      - name: Intern 3 setup, reset and unlock
         run: make -C os check
 
   provider-checks:

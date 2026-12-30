@@ -81,7 +81,7 @@ export function whyNot({ reason = '', unknown }: { reason?: string; unknown?: tr
 }
 /** It wants leave to do something, and is given it at the computer alone. Harness says so of its question; of a computer from before that, what an engine asks then. */
 const LEAVE = /^(?:allow|approve [^:?]{1,40}: |do you want to (?:proceed|allow|make|create|run|use)|claude (?:wants|needs)|.{0,80}permission)/iu, LEAVES = /^(?:(?:yes, (?:and |allow|don['’]t)|allow|deny|approve|reject|no, and tell)(?=\W|$)|.*don['’]t ask again)/iu
-export const wantsLeave = ({ question }: Pick<ChiefAgent, 'question'>): boolean => question !== undefined && (question.isPermission === true || LEAVE.test(question.text.trim()) || question.options.some((one) => LEAVES.test(one.trim())))
+export const wantsLeave = ({ question }: Pick<ChiefAgent, 'question'>): boolean => question !== undefined && (question.isLeave === true || LEAVE.test(question.text.trim()) || question.options.some((one) => LEAVES.test(one.trim())))
 /** What an agent asks on its screen, and the ways to answer it in a few words. */
 export function screenSaid({ question }: Pick<ChiefAgent, 'question'>, tongue: Tongue): string {
   if (!question) return ''

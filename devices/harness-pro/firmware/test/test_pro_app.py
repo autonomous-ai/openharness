@@ -563,11 +563,11 @@ static void sweep_schedule(void) {
 }
 
 enum { K_TEXT = 1, K_RECT = 2, K_RECT_AA = 4 };
-#define STACK_BYTES 16384   // the smallest stack pthreads accept everywhere (macOS refuses less)
+#define STACK_BYTES 131072   // the smallest stack pthreads accept everywhere (glibc on arm64 refuses less)
 #define CABLE_STACK_BUDGET 3584   // of the device's 12 KB: kept at its old, tighter figure (the parser alone is ~7 KB of the rest)
 static void *idle_task(void *arg) { (void)arg; return NULL; }
 // Run fn on a fresh STACK_BYTES stack painted with 0xA5; return the bytes it touched (the high-water mark).
-// The stack is mmap'd with a PROT_NONE page below it, so running past the 16 KB faults like the device's guard does.
+// The stack is mmap'd with a PROT_NONE page below it, so running past its end faults like the device's guard does.
 static size_t stack_used(void *(*fn)(void *)) {
     size_t pg = (size_t)sysconf(_SC_PAGESIZE);
     size_t guard = pg < STACK_BYTES ? STACK_BYTES : pg;

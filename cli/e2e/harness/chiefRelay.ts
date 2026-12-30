@@ -75,8 +75,9 @@ export class ChiefRelay {
   readonly looks: Look[] = []
   readonly spoken: string[] = []
   mind: Mind = () => undefined
-  /** How DeepSeek fails, where it does: it refuses, never answers, answers and then says nothing, or breaks off in the middle of the first words. */
-  elsewhere?: { status: number } | 'hangs' | 'is silent' | 'breaks'
+  /** How DeepSeek fails, where it does: it refuses, never answers, answers and then says nothing, or breaks off before its first word; or does either of
+   *  these two once it has said so much. */
+  elsewhere?: { status: number } | 'hangs' | 'is silent' | 'breaks' | { says: string; then: 'is silent' | 'breaks' }
   /** The server that teaches a model of the person's own, at `/own`: without it the relay has no such path. */
   trainer?: ChiefTrainer
   /** So often it was asked, however it took that. */
@@ -174,11 +175,17 @@ export class ChiefRelay {
     if (look.isElsewhere) {
       this.elsewhereAsked++
       if (this.elsewhere === 'hangs') return
-      if (typeof this.elsewhere === 'object') { res.writeHead(this.elsewhere.status, { 'content-type': 'application/json' }).end('{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'); return }
+      if (typeof this.elsewhere === 'object' && 'status' in this.elsewhere) { res.writeHead(this.elsewhere.status, { 'content-type': 'application/json' }).end('{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'); return }
       if (this.elsewhere) {
         res.writeHead(200, { 'content-type': 'text/event-stream' }).flushHeaders()
-        if (this.elsewhere === 'breaks') {
-          res.write(`event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { id: `msg_${++this.ids}`, type: 'message', role: 'assistant', model: look.request.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 1 } } })}\n\n`)
+        const { says, then } = typeof this.elsewhere === 'object' ? this.elsewhere : { says: undefined, then: this.elsewhere }
+        const event = (type: string, data: Record<string, unknown>) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`)
+        if (says !== undefined || then === 'breaks') event('message_start', { message: { id: `msg_${++this.ids}`, type: 'message', role: 'assistant', model: look.request.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 1 } } })
+        if (says !== undefined) {
+          event('content_block_start', { index: 0, content_block: { type: 'text', text: '' } })
+          for (const text of says.match(/[^]{1,24}/g) ?? []) event('content_block_delta', { index: 0, delta: { type: 'text_delta', text } })
+        }
+        if (then === 'breaks') {
           setTimeout(() => res.destroy(), 200)
         } else {
           // As its own service does under load, until its turn comes.

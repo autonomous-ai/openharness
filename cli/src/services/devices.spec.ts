@@ -347,7 +347,7 @@ const readers = vi.hoisted(() => ({
     // Each rollout's failed end is of one turn, as Codex names it on its task_complete.
     return failure === undefined ? null : { failure, turn: 'turn-1' }
   }),
-  apps: vi.fn(async (_pids: readonly number[], _rows?: readonly unknown[]) => new Map<number, string>()),
+  apps: vi.fn(async (..._args: Parameters<typeof import('../cable/hosts/scannedApp.js')['learnApps']>) => new Map<number, string>()),
   record: vi.fn(async (..._args: unknown[]): Promise<{ name?: string; hostSession?: string }> => ({})),
   processes: vi.fn(async (_exec?: unknown) => [] as Array<{ pid: number; ppid: number; tty?: string; executable: string }>),
   // What /bin/ps under psEnv prints (cable/hosts/tabs.ts runPs): nothing, never this machine's processes.
@@ -477,18 +477,34 @@ vi.mock('../cable/hosts/folderWatch.js', () => ({
   },
 }))
 
+// A note written in the background (lib/voiceOpen.ts), held for as long as a spec holds it: `begun` is told of a write as it is
+// asked for, with its end.
+const noteWrite = vi.hoisted(() => ({ held: undefined as Promise<void> | undefined,
+  begun: undefined as ((write: { ended: Promise<boolean> }) => void) | undefined }))
+vi.mock('../lib/secureState.js', async (real) => {
+  const state = await real<typeof import('../lib/secureState.js')>()
+  const atomicWriteFileAsync: typeof state.atomicWriteFileAsync = (...args) => {
+    const ended = Promise.resolve(noteWrite.held).then(() => state.atomicWriteFileAsync(...args))
+    noteWrite.begun?.({ ended })
+    return ended
+  }
+  return { ...state, atomicWriteFileAsync }
+})
+
 const { startDevices: startDevicesHere } = await import('./devices.js')
 /** The devices, stopped once the spec that started them ends, as the process stops them, however the spec started them.
  *  Left running on the real clock, their timers fire in later specs: the 30 s look of an agent a hook told of read the
  *  process table in the middle of another spec's count of it (#5938), and a dial left attached keeps its 60 s scan. The
- *  spec's own stop and this one are one stop. */
+ *  spec's own stop and this one are one stop. Stopped by the file's afterEach, before it deletes the folder they write into:
+ *  onTestFinished runs after it (#6367). */
+const running: DevicesPort[] = []
 const startDevices: typeof startDevicesHere = (core, ports, deps) => {
   const requests = startDevicesHere(core, ports, deps)
   const port = ports.devices!
   const stop = port.stop.bind(port)
   let stopping: Promise<void> | undefined
   port.stop = () => (stopping ??= stop())
-  onTestFinished(() => port.stop())
+  running.push(port)
   return requests
 }
 
@@ -914,11 +930,15 @@ beforeEach(() => {
   processGroups.held = false
   processGroups.land = []
 })
-afterEach(() => {
-  rmSync(dataDir, { recursive: true, force: true })
+afterEach(async () => {
   vi.restoreAllMocks()
   vi.useRealTimers()
   vi.unstubAllEnvs()
+  try {
+    for (const port of running.splice(0).reverse()) await port.stop()
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true })
+  }
 })
 
 /** What cli.js carries for Claude Code's marketplace, cut to its own file. */
@@ -1839,6 +1859,66 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
     opened({ close: async () => {} })
     await vi.advanceTimersByTimeAsync(1_000)
     expect(calls('start')).toHaveLength(1)
+  })
+
+  // Left running as their folder is deleted, they write into it meanwhile: ENOTEMPTY, in whichever spec it hit (#6367).
+  describe('a spec\'s devices, left running', () => {
+    let left: { folder: string; atStop?: boolean } | undefined
+    it('are started here', () => {
+      const ran: { folder: string; atStop?: boolean } = left = { folder: dataDir }
+      start({ listen: async () => ({ close: async () => { ran.atStop = existsSync(ran.folder) } }) })
+    })
+    it('were stopped before their folder was deleted', () => {
+      expect(left?.atStop).toBe(true)
+      expect(existsSync(left!.folder)).toBe(false)
+    })
+  })
+
+  describe('the note of an open voice message, still being written at the stop (#6367)', () => {
+    const notes = () => readdirSync(dataDir).filter((name) => name.startsWith('voice-open'))
+    const GIVEN_UP = 'cable: the voice message note was not written within 100 ms · stopping without it'
+    /** The devices, that note's write held, and their stop asked for: every step but the note's done. */
+    const stoppingMidWrite = async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const { port } = start()
+      await eventually(() => expect(calls('start')).toHaveLength(1))
+      let release!: () => void
+      noteWrite.held = new Promise((resolve) => { release = resolve })
+      const begun = new Promise<{ ended: Promise<boolean> }>((resolve) => { noteWrite.begun = resolve })
+      onTestFinished(() => { noteWrite.held = noteWrite.begun = undefined; release() })
+      ;(seen.dial as unknown as DaemonCableHost).voiceOpen({}, 5_000)
+      const write = await begun
+      let stopped = false
+      const stop = port.stop().then(() => { stopped = true })
+      await eventually(() => expect(calls('stop')).toHaveLength(1))
+      for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve))
+      return { stop, release, write, stopped: () => stopped }
+    }
+
+    it('is waited for, and nothing is written after the stop', async () => {
+      const { stop, release, stopped } = await stoppingMidWrite()
+      expect(stopped()).toBe(false)
+      release()
+      await stop
+      const left = notes()
+      ;(seen.dial as unknown as DaemonCableHost).voiceOpen({}, 5_000)
+      for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve))
+      expect([left, notes()]).toEqual([['voice-open.json'], ['voice-open.json']])
+      expect(logs).not.toContain(GIVEN_UP)
+    })
+
+    it('holds the stop no longer than its bound, and a line says so', async () => {
+      const { stop, release, write, stopped } = await stoppingMidWrite()
+      await vi.advanceTimersByTimeAsync(99)
+      expect(stopped()).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await stop
+      expect(logs.filter((line) => line === GIVEN_UP)).toHaveLength(1)
+      // Ended here, before the folder goes: that one write lands, on the disk's own time.
+      release()
+      await write.ended
+      expect(notes()).toEqual(['voice-open.json'])
+    })
   })
 
   it('a listener that cannot open is one log line, and the devices run on', async () => {
@@ -4959,7 +5039,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       expect(scanLine()[0]).toMatch(/ · 1 nested placed$/)
       expect(readers.processes).toHaveBeenCalledTimes(1)
       const [rows] = readers.processes.mock.results.map(({ value }) => value)
-      expect(readers.apps.mock.calls).toEqual([[[4242, 5242], await rows]])
+      expect(readers.apps.mock.calls.map(([pids, table]) => [pids, table])).toEqual([[[4242, 5242], await rows]])
       expect(readers.tty.mock.calls.map(([pid]) => pid).sort()).toEqual([3900, 4000, 4242])
       // The Ghostty session's tab is read as before.
       expect(tty.mock.calls).toEqual([[5242]])
@@ -15120,6 +15200,30 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             expect(stops(await counted(port))).toEqual({ [`dial_stopped_${engine}_outside`]: 1 })
           })
 
+        // Off the list and still described, for its row: where it was, nothing says (#6463).
+        it('killed while its place was looked up, it is counted nowhere', async () => {
+          let land!: (apps: Map<number, string>) => void
+          readers.apps.mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
+          const add = vi.spyOn(DialUsageFile.prototype, 'add')
+          onTestFinished(() => { add.mockRestore() })
+          const { port } = devices()
+          const prompt = () => port.observed(hook('turn-start', { transcriptPath: transcript('claude'), hostHints: {} }))
+          readers.listProcesses.mockResolvedValue(table('claude'))
+          prompt()
+          // The dial shows it as it comes, a second before the look that finds it gone.
+          await vi.advanceTimersByTimeAsync(2 * TICK_MS - 1_000)
+          await plugged([NEEDS], async () => {
+            prompt()
+            readers.listProcesses.mockResolvedValue(table('claude', [4242]))
+            readers.ended.add(4242)
+            await vi.advanceTimersByTimeAsync(1_000)
+            await eventually(() => expect(rows()).toHaveLength(1))
+            land(new Map())
+            await vi.advanceTimersByTimeAsync(5_000)
+          })
+          expect(add.mock.calls.map(([name]) => name).filter((name) => /^dial_(?:hooked|other_app|host|engine)_/.test(name))).toEqual([])
+        })
+
         it('its shell gone at a later look closes the row as place', async () => {
           const { port } = devices()
           await killed(port)
@@ -15920,14 +16024,11 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           const sent = speak(ring(listener, ASK, 's-h1'), 'h1')
           const drop = () => { for (const run of gone) run() }
           if (before) drop()
-          let stopped = false
-          const stopping = port.stop().then(() => { stopped = true })
+          const stopping = port.stop()
           if (!before) drop()
+          // The turn of the loop it takes. Then the faked clock stands still: a stop waiting SETTLE_WITHIN_MS would not end.
           await vi.advanceTimersByTimeAsync(1)
-          const atOnce = stopped
-          await vi.advanceTimersByTimeAsync(SETTLE_WITHIN_MS + 1)
           await stopping
-          expect(atOnce).toBe(true)
           expect(await sent).toEqual({ ok: false, message: 'web did not answer.' })
         })
 
@@ -28048,7 +28149,15 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     })
   })
 
+  /** The names counted from now on, as they are: an agent's place is counted once its lookups end. */
+  const adds = (): (() => string[]) => {
+    const add = vi.spyOn(DialUsageFile.prototype, 'add')
+    onTestFinished(() => { add.mockRestore() })
+    return () => add.mock.calls.map(([name]) => name)
+  }
+
   it('a hooked agent\'s first turn-start of the day counts where it is', async () => {
+    const added = adds()
     // A Harness agent that holds codex's sess-3: its row takes the outside copy's.
     const holds = [{ agentId: 'h1', registeredAt: 1, engine: 'codex', sessionId: 'sess-3' }] as RegisteredSession[]
     const { port } = start({ core: fakeCore({ dataDir, agents: { advertised: vi.fn(() => holds) } }), faults: ['fleet'] })
@@ -28063,6 +28172,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     port.observed(hook('turn-start', zed))
     // Shown under the Harness agent that holds its session: placed, on Harness's page.
     port.observed(hook('turn-start', { sessionId: 'sess-3', engine: 'codex' }))
+    await eventually(() => expect(added()).toEqual(expect.arrayContaining(['dial_hooked_claude_other', 'dial_hooked_codex_placed'])))
     expect(await counted(port)).toMatchObject({
       dial_hooked_claude_installation_days: 1, dial_hooked_claude_placed: 1, dial_hooked_claude_other: 1,
       dial_other_app_zed_installation_days: 1, dial_other_app_zed_agents: 1,
@@ -28070,9 +28180,104 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     })
   })
 
+  // Its hints name no app, so its parents are walked: counted at the prompt, it was `unknown` a moment before its page (#6463).
+  it('a hooked agent whose place is still looked up counts once it is known, once', async () => {
+    let land!: (apps: Map<number, string>) => void
+    readers.apps.mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
+    const added = adds()
+    const hooked = () => added().filter((name) => /^dial_(?:hooked|other_app)_/.test(name))
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    readers.apps.mockClear()
+    port.observed(hook('session-start', { hostHints: {} }))
+    port.observed(hook('turn-start', { hostHints: {} }))
+    port.observed(hook('turn-start', { hostHints: {} }))
+    expect(hooked()).toEqual([])
+    land(new Map([[readers.apps.mock.calls[0][0][0], 'vscode']]))
+    await eventually(() => expect(hooked()).toEqual(['dial_hooked_claude_installation_days', 'dial_hooked_claude_placed']))
+    await port.stop()
+    expect(hooked()).toHaveLength(2)
+  })
+
+  // Its host is the unknown terminal's, as its hints name none: the app its parents named is where it is (#6463).
+  it("an agent whose parents named its app counts under that app's host", async () => {
+    readers.apps.mockImplementationOnce(async (pids) => new Map([[pids[0], 'vscode']]))
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    port.observed(hook('session-start', { hostHints: {} }))
+    await new Promise((resolve) => { setImmediate(resolve) })
+    seen.host.openEnded!(ID, { outcome: 'ok' })
+    expect(await counted(port)).toMatchObject({ dial_open_host_vscode_ok: 1 })
+  })
+
+  it('a hooked agent whose parents name a product with no page counts as that product', async () => {
+    readers.apps.mockImplementationOnce(async (pids, _rows, _exec, _platform, _windows, others) => {
+      others?.set(pids[0], 'windsurf')
+      return new Map()
+    })
+    const added = adds()
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    port.observed(hook('turn-start', { hostHints: {} }))
+    await eventually(() => expect(added()).toContain('dial_other_app_windsurf_agents'))
+    expect(added()).not.toContain('dial_other_app_unknown_agents')
+    await port.stop()
+  })
+
+  it('a place that comes after the limit counts no second time', async () => {
+    let land!: (apps: Map<number, string>) => void
+    readers.apps.mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
+    const added = adds()
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    port.observed(hook('turn-start', { hostHints: {} }))
+    vi.advanceTimersByTime(5_000)
+    vi.useRealTimers()
+    land(new Map([[4242, 'vscode']]))
+    await new Promise((resolve) => { setImmediate(resolve) })
+    expect(added().filter((name) => name.startsWith('dial_hooked_'))).toEqual(['dial_hooked_claude_installation_days', 'dial_hooked_claude_other'])
+    await port.stop()
+  })
+
+  // A short run: off the list with its place still looked up, it was on no page and not on the Other one.
+  it('a hooked agent that left while its place was looked up is not counted as unknown', async () => {
+    let land!: (apps: Map<number, string>) => void
+    readers.apps.mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
+    const added = adds()
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    port.observed(hook('turn-start', { hostHints: {} }))
+    port.observed(hook('session-end', { hostHints: {} }))
+    readers.ended.add(4242)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect((await (seen.dial as unknown as DaemonCableHost).listAgentSnapshot()).agents.map(({ id }) => id)).not.toContain(ID)
+    land(new Map())
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(added().filter((name) => /^dial_(?:hooked|other_app)_/.test(name))).toEqual([])
+    vi.useRealTimers()
+    await port.stop()
+  })
+
+  it('a hooked agent whose place never comes counts at the limit, as unknown', async () => {
+    readers.apps.mockImplementationOnce(() => new Promise(() => {}))
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    port.observed(hook('turn-start', { hostHints: {} }))
+    vi.advanceTimersByTime(5_000)
+    vi.useRealTimers()
+    expect(await counted(port)).toMatchObject({ dial_hooked_claude_other: 1, dial_other_app_unknown_agents: 1 })
+  })
+
   // herdr strips the outer terminal's variables but its bundle id from its panes: Alacritty's names no page of its own,
   // and the agent is on herdr's page.
   it('a hooked agent in herdr in Alacritty counts as placed on herdr\'s page, not on the Other page', async () => {
+    const added = adds()
     madeBy('herdr')
     const { port } = start({ faults: ['fleet'], orca: { ...orca, platform: 'darwin' } })
     const inAlacritty = { hostHints: { HERDR_PANE_ID: 'w1:p2', __CFBundleIdentifier: 'org.alacritty' } }
@@ -28080,6 +28285,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     await eventually(() => expect(logs).toContain('[device] herdr client · not read · ttys'))
     await attach(port)
     port.observed(hook('turn-start', inAlacritty))
+    await eventually(() => expect(added()).toContain('dial_hooked_claude_installation_days'))
     const counts = await counted(port)
     expect(counts).toMatchObject({ dial_hooked_claude_installation_days: 1, dial_hooked_claude_placed: 1 })
     expect(Object.keys(counts).filter((name) => name === 'dial_hooked_claude_other' || name.startsWith('dial_other_app_'))).toEqual([])

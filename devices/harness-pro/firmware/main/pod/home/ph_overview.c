@@ -113,19 +113,6 @@ static void filters(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t 
     pod_hit_add(f,0,0,layout_width,POD_LIVE_TOP,POD_A_LAYOUT,0);
 }
 
-// What is new outside the glass: a short green bar at the edge that they stroke it in from.
-static void further(ht_scene_t *s, const pod_model_t *m, const pod_agent_t *const *list, int n, int first, int end)
-{
-    bool up = false, down = false;
-    for (int i = 0; m->news_count && i < n; i++) {
-        if ((i >= first && i < end) || !pod_has_news(m, list[i]->id)) continue;
-        *(i < first ? &up : &down) = true;
-    }
-    enum { W = 96, H = 5 };
-    if (up) ht_pro_rect_aa(s, (POD_W - W) / 2, POD_LIVE_TOP - 9, W, H, 2, C(PH_NEWS_RIM));
-    if (down) ht_pro_rect_aa(s, (POD_W - W) / 2, POD_W - 12, W, H, 2, C(PH_NEWS_RIM));
-}
-
 // All and every filter keep the chosen tile size.
 void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
@@ -151,74 +138,49 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
         const int x = 24 + dx * (k % cols), y = top + dy * (k / cols), w = dx - 12, h = dy - 12, cx = x + w / 2;
         const int side = cols == 1 ? 225 : cols == 2 ? 119 : 81;
         const int cy = y + (h - (cols == 1 ? 114 : cols == 2 ? 68 : 80)) / 2;
-        const bool pet = pod_pet_for(a->engine) != NULL;
         const ht_need_t *request = pod_home_request(m, a);
         const pod_state_t state = pod_model_eff(m, a);
         const bool ask = request || state == POD_ASKING;
-        const bool direct = c->recording && !strcmp(a->id,c->direct), sent = pod_told(m,a->id);
-        const bool news = pod_has_news(m,a->id);
-        if (pod_on_line(m,a->id) || (direct && !c->sending)) {
-            // The whole key becomes the light of whoever speaks. Keep the recipient and hit area fixed.
-            const int label = y + h - (cols==3 ? 31 : cols==2 ? 46 : 92);
-            const ht_pro_font_t *face = cols==3 ? &ph_sb_22 : cols==2 ? &ph_sb_26 : &ph_sb_34;
-            ht_pro_rect_aa(s,x,y,w,h,26,C(0x1D4D64));
-            ht_pro_rect_aa(s,x+2,y+2,w-4,h-4,24,s->background);
-            const int middle = y+(label-y-(cols==3 ? 4 : 22))/2;   // clear of the rim, all round
-            ph_line_light(f,m,cx,middle,cols,now_ms);
-            if (sent) {   // inside the ring, as the microphone may be open again
-                const int width=ht_pro_width(face,"Sent");
-                ph_text(s,cx-width/2,middle,width+2,face,PH_LIGHT_INK,"Sent");
-            }
-            if (cols!=3 || !live_name(s,a->name,cx,label-5,w-14)) {
-                key_name(txt,sizeof txt,a->name,w-14,face);
-                const int width=ht_pro_width(face,txt);
-                ph_text(s,cx-width/2,label,width+2,face,0xF2F7FF,txt);
-            }
-            if (!partial) pod_hit_add_id(f,x,y,w,h,POD_A_FOLLOW,(int)(a-m->agents),a->id);
-            continue;
+        const bool direct = (c->recording || c->sent_until) && !strcmp(a->id,c->direct);
+        const bool listening = direct && c->recording && !c->sending;
+        // One ground for all: a colour is a state's. "Working" says what the minutes count.
+        unsigned fill = 0x101926, ink = PH_MUTED;
+        char what[32];
+        if (direct) {
+            fill = c->sent_until ? 0x12332A : 0x0D2C3A;
+            ink = c->sent_until ? 0x7DE6B0 : 0x88E7FF;
+            snprintf(what, sizeof what, "%s", c->sent_until ? "Sent" : listening ? "Listening" : "Sending");
+        } else if (ask) {
+            fill = 0x2E2014;
+            ink = PH_NOTICE1;
+            snprintf(what, sizeof what, "Needs you");
+        } else if (state == POD_WORKING) {
+            ink = PH_PILL_WORK;
+            const int n = snprintf(what, sizeof what, "Working ");
+            pod_fmt_elapsed(what + n, sizeof what - n, pod_agent_secs(a, now_ms));
+        } else {
+            snprintf(what, sizeof what, "%s", state == POD_OFFLINE ? "Offline" :
+                     pod_model_turn_failed(m, a) ? "Failed" : ph_has_recap(a) ? "Done" : "Ready");
         }
-        unsigned tint, dark;
-        ph_engine_tint(a->engine, &tint, &dark);
-        // Green is news, and nothing else on Live is.
-        const unsigned fill = direct ? 0x211D33 : news ? PH_NEWS : ask ? 0x362516 : ph_mix(tint, 0x0E1724, state == POD_WORKING ? 10 : 4);
-        const int border = direct || news || ask ? 4 : 1;
-        const unsigned rim = direct ? 0xC5A0FF : news ? PH_NEWS_RIM : ask ? PH_NOTICE1 : fill;
-        ht_pro_rect_aa(s, x, y, w, h, 26, C(rim));
-        ht_pro_rect_aa(s, x + border, y + border, w - 2 * border, h - 2 * border, 26 - border, C(fill));
-        const bool badge = ask && !direct && !news && !sent;
-        if (badge) {
-            ht_pro_rect_aa(s, x + w - 46, y + 14, 32, 32, 16, C(PH_NOTICE1));
-            ph_text(s, x + w - 30 - ht_pro_width(&ph_sb_26, "?") / 2, y + 30, 22, &ph_sb_26, PH_LETTER_INK, "?");
-        }
-        if (pet) {
+        ht_pro_rect_aa(s, x, y, w, h, 26, C(fill));
+        if (pod_pet_for(a->engine)) {
             const int size = !strcmp(a->engine, "claude") ? side * 2 : side;
             pod_pet_draw_flat(s, cx - size / 2, cy - size / 2, size, a->engine, request ? POD_SCENE_ASK : ph_card_scene(m, a), now_ms, 0, fill, 8);
         } else {
             const int logo = side * 2 / 3;
             ph_engine_logo(s, cx - logo / 2, cy - logo / 2, logo, a->engine, fill);
         }
-        const ht_pro_font_t *face = cols == 3 ? &ph_sb_22 : cols == 1 ? &ph_sb_34 : &ph_sb_26;
-        int tw;
-        const int label_y = y+h-(cols==1 ? 115 : cols==2 ? 78 : 59) + (badge ? (cols==1 ? 30 : 18) : 0);
+        const ht_pro_font_t *face = cols == 3 ? &ph_sb_22 : cols == 1 ? &ph_sb_34 : &ph_sb_26, *small = cols == 3 ? &ph_sb_22 : &ph_sb_26;
+        const int label_y = y + h - (cols == 1 ? 115 : cols == 2 ? 78 : 59);
         if (cols != 3 || !live_name(s,a->name,cx,label_y-2,w-14)) {
             key_name(txt, sizeof txt, a->name, w - 14, face);
-            tw = ht_pro_width(face, txt);
+            const int tw = ht_pro_width(face, txt);
             ph_text(s,cx-tw/2,label_y,tw+2,face,0xF2F7FF,txt);
         }
-        if (!badge) {
-            if (sent || direct || news) snprintf(txt, sizeof txt, "%s", sent ? "Sent" : direct ? "Sending" : "New");
-            else if (state == POD_WORKING) pod_fmt_elapsed(txt, sizeof txt, pod_agent_secs(a, now_ms));
-            else snprintf(txt, sizeof txt, "%s", state == POD_OFFLINE ? "Offline" :
-                          pod_model_turn_failed(m, a) ? "Failed" : ph_has_recap(a) ? "Done" : "Ready");
-            const ht_pro_font_t *clock = cols == 3 ? &ph_sb_22 : &ph_sb_26;
-            tw = ht_pro_width(clock, txt);
-            const int clock_y = y + h - (cols == 1 ? 54 : cols==2 ? 36 : 22);
-            ph_text(s, cx - tw / 2, clock_y, tw + 2, clock,
-                    sent ? PH_LIGHT_INK : direct ? 0xC5A0FF : news ? PH_NEWS_INK : state == POD_WORKING ? 0xD3DEEA : PH_MUTED, txt);
-        }
+        const int tw = ht_pro_width(small, what);
+        ph_text(s, cx - tw / 2, y + h - (cols == 1 ? 54 : cols == 2 ? 36 : 28), tw + 2, small, ink, what);
         if (partial) continue;
         pod_hit_add_id(f, x, y, w, h, POD_A_FOLLOW, (int)(a - m->agents), a->id);
     }
     filters(f,nav,m,groups,group_count,cols);
-    further(s,m,list,n,start,start+visible);
 }

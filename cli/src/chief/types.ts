@@ -41,8 +41,8 @@ export interface ChiefAgent {
   engine: string
   folder: string
   state: ChiefState
-  /** The question open on its screen, while `asking`. [isPermission]: it wants leave to do something, which is given at the computer alone. */
-  question?: { id: string; text: string; options: string[]; isPermission?: true }
+  /** The question open on its screen, while `asking`. [isLeave]: it asks leave to run a command, which is answered on that computer and never through Chief. */
+  question?: { id: string; text: string; options: string[]; isLeave?: true }
   /** The agent that started it, by name. */
   startedBy?: string
   /** Its newest message's number, 0 for none. */
@@ -319,6 +319,9 @@ export interface Decision {
   still?: string
   /** The question on the agent's screen it is about (`ChiefAgent.question.id`): once that is gone, so is this. */
   screen?: string
+  /** Leave to run a command that its screen asks: answered on that computer alone, so Chief tells where and asks nothing, and its
+   *  row goes with that question (part 8). */
+  isAtKeyboard?: true
   /** An idea of Chief's own, which nobody asked for and nobody waits for (brain/check.ts `isIdea`): what [agent] is asked to do on a yes, as the person
    *  would write it. */
   order?: string

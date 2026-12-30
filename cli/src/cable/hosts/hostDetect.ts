@@ -234,16 +234,19 @@ const OTHER_PROGRAMS: Readonly<Record<string, DialOtherApp>> = {
 /** Every JetBrains IDE's bundle id: one per product (com.jetbrains.intellij, com.jetbrains.pycharm, …). */
 const JETBRAINS_BUNDLE = 'com.jetbrains.'
 
+/** The product of the fixed list a bundle id names, `unlisted` for any other: the raw id stops here. */
+export function bundleProduct(bundle: string): DialOtherApp {
+  if (Object.hasOwn(OTHER_BUNDLES, bundle)) return OTHER_BUNDLES[bundle]
+  return bundle.startsWith(JETBRAINS_BUNDLE) ? 'jetbrains' : 'unlisted'
+}
+
 /** The product behind the Other page, for the dial's counts: the raw bundle id or TERM_PROGRAM stops here, as either
  *  could name a person's own build, and only a name of the fixed list leaves (docs/plans/2026-11-23-dial-usage-counts-design.md).
  *  A hint is outside text: only a table's own key names a product, never one an object inherits (`constructor`). */
 export function otherProduct(hints: Readonly<Record<string, string>>): DialOtherApp {
   const bundle = Object.hasOwn(hints, '__CFBundleIdentifier') ? hints.__CFBundleIdentifier : ''
   const program = Object.hasOwn(hints, 'TERM_PROGRAM') ? hints.TERM_PROGRAM : ''
-  if (bundle) {
-    if (Object.hasOwn(OTHER_BUNDLES, bundle)) return OTHER_BUNDLES[bundle]
-    return bundle.startsWith(JETBRAINS_BUNDLE) ? 'jetbrains' : 'unlisted'
-  }
+  if (bundle) return bundleProduct(bundle)
   if (program) return Object.hasOwn(OTHER_PROGRAMS, program) ? OTHER_PROGRAMS[program] : 'unlisted'
   return 'unknown'
 }

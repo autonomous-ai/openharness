@@ -9,6 +9,7 @@ import { stamp } from './page.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { LEAVE } from '../listen/computer.js'
 
 const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now\.)/
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, talk: Talk, dir: string
@@ -321,6 +322,26 @@ describe('they begin', () => {
 })
 
 describe('Chief begins', () => {
+  // Leave to run a command is answered on its computer: Chief tells where, never the command, asks nothing and tells it once (part 8).
+  it('tells of leave to run a command after two minutes, in one sentence for each computer, and once', async () => {
+    const leave = (agent: ChiefAgent, machineName: string, screen: string): Decision => {
+      const { n } = reader.write(agent, 'agent', 'Publishing it now.', { state: 'asking', machineName, question: { id: screen, text: LEAVE, options: [], isLeave: true } })
+      return decisions.add({ kind: 'access', agent: agent.id, message: n, question: LEAVE, options: [], facts: [], spoken: 'Review it.', pick: -1, why: '', isAtKeyboard: true })
+    }
+    const [site, docs, shop] = agents
+    leave(shop!, 'MacBook.m2m', 'p1')
+    await pass(5_000)
+    leave(docs!, 'MacBook.m2m', 'p2')
+    leave(site!, 'MacStudio.m2u', 'p3')
+    await pass(114_000)
+    expect(devices.clips).toEqual([])
+    await pass(2_000)
+    expect(last()).toBe("On your MacBook, review the commands Shop and Docs want to run. On your MacStudio, review Site's request to run a command.")
+    expect(devices.clips.at(-1)).not.toHaveProperty('answers')
+    await pass(5 * 60 * 60_000)
+    expect(devices.clips).toHaveLength(1)
+  })
+
   it('as decisions open: once for all within twenty seconds, and a yes brings them one after the other', async () => {
     const phone = waits('Phone prices')
     await pass(10_000)

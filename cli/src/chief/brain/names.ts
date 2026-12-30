@@ -83,6 +83,13 @@ function computer({ machineName }: ChiefAgent): string {
   const own = WINDOWS_OWN.exec(machineName)
   return own ? `the ${own[1]?.toLowerCase() ?? 'Windows computer'}` : machineName.replace(/\.local$/i, '').replace(/[-_]+/g, ' ').trim() || 'another computer'
 }
+/** The computer of [agent] as said after "On your": the part of its name before a dot, where no other of [agents]' has that part,
+ *  and a dot read as a space where one has ("MacBook.m2m" beside "MacBook.intel"). */
+export function yourComputer(agent: ChiefAgent, agents: readonly ChiefAgent[]): string {
+  const said = computer(agent).replace(/^the /, ''), [before] = said.split('.')
+  const isOwn = !agents.some((other) => other.machineName !== agent.machineName && computer(other).replace(/^the /, '').split('.')[0] === before)
+  return isOwn && before ? before : said.replace(/\./g, ' ')
+}
 /** "This Mac", in an agent's words, is the one it runs on, and they may sit at another. */
 const THIS_ONE = /(?<![\p{L}\p{M}\p{N}])(?:(?:this|the local) (?:mac(?:book)?(?: (?:mini|studio|pro|air))?|computer|laptop|pc|machine(?! learning))|(?:cái |con )?(?:máy(?: tính)?|mac|laptop) này)(?![\p{L}\p{M}\p{N}])/giu
 export const atItsComputer = (text: string, agent: ChiefAgent): string => text.replace(THIS_ONE, (said) => {

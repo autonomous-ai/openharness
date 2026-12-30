@@ -42,9 +42,10 @@ Each is a Claude Code of its own. None speaks to another: what one has found out
 One that is down stops none of the others. Reading everything costs nothing on our own GPUs, so Think alone does that; the two on
 a model that is paid for by the word are given what Think has made of it. Qwen4 also does the checking beside them: whether words were
 for Chief, whether a second reader takes an answer the same way, and whether an idea is so. Where the key file's relay is not used, all
-three run on Qwen4. And where DeepSeek has no first word for Talk within 5 s, or refuses, Qwen4 answers that very request and the next ones
-for a minute (`brain/door.ts`): the person hears nothing of it. Its first word, not its status: their service takes a request at once and
-holds it open until it has its turn.
+three run on Qwen4. And where DeepSeek has no first word for Talk within 5 s, refuses, or breaks off or falls silent for 5 s in its first
+sentence, Qwen4 answers that very request and the next ones for a minute (`brain/door.ts`): the person hears nothing of it. Its first word,
+not its status: their service takes a request at once and holds it open until it has its turn. Its first sentence, as nothing is said before
+that is whole: until then the door gives on none of it, and tells the talk only that it is being written. What breaks off behind a whole sentence stays as they heard it.
 
 ## What code decides, never the model
 
@@ -97,7 +98,8 @@ holds it open until it has its turn.
    each has its own. `brain/pairs.spec.ts` holds each meaning before each other. What has nothing to do with the answer before it is
    answered by itself: "Later. How many orders came in?" is put off, and has the number. A yes goes by code there only where what follows
    is surely for Chief and of another agent; one that asks something first ("yes, but is it tested?") is none yet: that is answered, and
-   the question put again.
+   the question put again. A yes and another time than the question's ("Yes, tomorrow at ten." to "open it tonight?") may be
+   to somebody else in the room: in doubt it is said back first (2). To a question with no time, "yes, in five minutes" goes.
 16. An answer is to what stood before them when they stopped speaking, however late their words are made out, and to nothing once
    something else came in between, unless they name a thing of it: then they are asked, by its name. Of two recordings in a row the
    words of the second may be there first: both are answered, in the order they were said.
@@ -195,11 +197,12 @@ terminal to see.
 
 **DECISIONS | LIGHT | LIVE**, side by side, one swipe apart. The Pro starts on the light, in the middle.
 
-- LIGHT is Chief, without a word, and only a talk changes it. At rest it is thin and a dim blue, silver while quiet. Bright blue
-  it moves with the voice of whoever talks, Chief or the person, whose microphone is open as Chief ends: one light for both (the
-  owner, 2026-12-29; from firmware 0.1.6425, before it was wide and green for the person). With nobody speaking it sinks over the last
-  nine of their twenty seconds to a step above its rest, and takes that one as the microphone shuts: an open one never looks like one
-  that is shut. A white light runs round it: Chief thinks. Green is for "Sent" alone. That something waits never shows here.
+- LIGHT is Chief, without a word, and only a talk changes it. At rest it is thin and a dim blue, silver while quiet. Its colour says
+  whose turn it is: orange, the person's, whose microphone is open as Chief ends; violet, with a white light that runs round it, Chief
+  thinks; blue, he speaks. It moves with the voice that is heard. A pause in their words has the white light run already, but stays
+  orange until the recording is over. With nobody speaking the orange sinks over the last nine of their twenty seconds to a step above
+  the light's rest, and turns to that blue as the microphone shuts: an open one never looks like one that is shut. Green is for "Sent"
+  alone. That something waits never shows here.
 - A hold of the light sets Chief quiet, and the next ends that. Chief says which, at once, as the light alone told nobody what the hold
   had done or how to undo it: "I'm quiet now. Hold again and I'll speak up." and "I'll speak up again." (`holdSaid` in
   `cable/chiefPro.ts`; the sound is kept on the computer and no model is asked). These two are not Chief beginning a talk: no microphone
@@ -215,8 +218,9 @@ terminal to see.
   goes until its time. Its title is always at the top. When nothing waits it says so: "Well done", "No outstanding decisions".
   Behind the agent stands what they would choose, and at the top right what Chief does with that ([decision-model.md](decision-model.md)).
 - LIVE is the agents, and a desk phone to them: each tile is a line, a press picks it up, they talk with that agent turn by turn, in its own voice, and
-  green is news ([live-talk.md](live-talk.md)). It never talks with Chief, nor leaves LIVE. The names over the tiles run on to the edge of the glass, and
-  travel under a finger.
+  green is news ([live-talk.md](live-talk.md)). It never talks with Chief, nor leaves LIVE. A hold of half a second opens a closer look at a tile, under the finger; there
+  a tap picks up its line as on the tile, a swipe to the left is back at LIVE and one to the right at the light. The names over the tiles run on to the edge of
+  the glass, and travel under a finger.
 - Nothing else changes the screen but a swipe, or the side button, to the light.
 
 ## On the cable
@@ -391,6 +395,15 @@ Chief to devices:
   both are done, or 10 s after the second. One opens at a time, held against all that is open by then. Code opens it in the
   best of the looks' words, held to `brain/check.ts`: the agent's own message, unanswered; no number that is in no message;
   nothing that cannot be said aloud; the screen's own options where a question is open there. No session stands in the way.
+- **Leave to run a command** is answered on that computer and never through Chief: a yes misheard in a loud room would run what
+  nobody read. Its command is neither kept nor said; Listen keeps "It waits for leave to run a command." (`listen/computer.ts`,
+  also for one only its screen shows). Think opens its row by code, with no look and no model's words, and with nothing to choose
+  (`isAtKeyboard`): "On your MacBook, review Shop's request to run a command.", and for several of one computer "On your
+  MacBook, review the commands Shop and Docs want to run." The computer is said by the part of its name before a dot where no
+  other of theirs has it (`brain/names.ts` yourComputer). It is told once, two minutes after it came, with those of the same
+  moment in one sentence for each computer, and never brought again by the hour; a yes to it goes nowhere
+  (`cable/chiefSend.ts`). Its row goes as that question leaves the screen, also where the next one stands there within the same
+  second, and only a row of its own kind goes with it.
 - **How a decision sounds** (`brain/sound.ts`), in five seconds: at most 110 letters and 20 words, who or what, the one thing
   that matters, and a question of eight words at most, one that yes or no answers wherever it can be. One figure in a
   sentence, none of builders' words but those the person used, and in the language they write to that agent in. The rest is in
@@ -436,7 +449,9 @@ Chief to devices:
   the other: code refuses all else. An agent that nobody answered for half an hour is looked at once more: then all three must
   agree. The page says first how that stands which the person asked for themselves: beside an agent's news is what they asked it
   in the last day, twelve things at most. Without it the page told of test counts, and lost the one thing they had waited for
-  within the hour.
+  within the hour. For each conversation the page marks how far Think read. A message left out for lack of room keeps that
+  mark behind it, even if later words fit. With the next news or after a restart, Think starts at the first such gap. A correction
+  like “Friday, not Wednesday” can still reach it after “thanks”. A message counts as read even when Think rightly adds nothing.
 - **Ideas** (`brain/ideas.ts`). Where nobody asked anything, the third mind thinks for itself: what is new and worth beginning (for those
   who use the product, for the person's own day, or as two things that are worth more together), and what has slipped through (they asked
   for it and never heard what came of it; it is broken and in nobody's hands; the same trouble for the third time; two agents at the same
@@ -451,8 +466,12 @@ Chief to devices:
   or that its agent would be asked for more than the person hears, and it is dropped. What was dropped is told to the next round, and does not come again.
   The best is opened as a decision of kind `idea`, with the `order` that its agent gets on a yes. One waits at a time, behind all that an
   agent waits for, and never urgent. The next comes two hours later at the earliest, after each no in a row after twice as long, up to
-  a day; "any ideas?" brings the next one at once where one is ready, and has it think where none is. While it waits, or is ready, it is
+  a day; "any ideas?" brings the next one at once where one is ready, and has it think where none is: at once, or as soon as a quarter of
+  an hour has gone by since the last round, half an hour where that had no answer. While it waits, or is ready, it is
   held against what was written since each half hour, and closed once somebody took it up. After a day it is over.
+  A round is paid for: its time is kept before it begins, and what it wrote down before any of that is held. So one that a restart cuts
+  off is not begun again before the next is due, or where they had asked for it a quarter of an hour after it began, and what it had written
+  down is held before that.
 - **Talk.** Code answers what needs no model, at once: an option, a yes or no, their own words for the open question ("only for
   the US"), a row or a topic, picking and putting off (`brain/picking.ts`, `brain/when.ts`), an order with an agent's name in
   it and whether it was done (`brain/plain.ts`), "why" and "what would you do" from what Think wrote down (a reason they have
@@ -597,7 +616,7 @@ Chief to devices:
   PM: stop?". Two or more are said back with how many. A doubt, a question, how something looks, and words nobody can follow are
   never sent, whatever the model calls. Where it had tried to send something, nothing that it states after
   that is heard; only its answer to a question of theirs is, sentence by sentence, as far as what it was told bears it out
-  (`brain/borne.ts`, one word back). An answer that ends in a question mark ("Dark green?", "Go ahead?") may ask what that is: it is said
+  (`brain/borne.ts`, asked with their question, one word back). An answer that ends in a question mark ("Dark green?", "Go ahead?") may ask what that is: it is said
   back once. One that does not run gets nothing, and neither does another in its place. What ends a
   whole project ("scrap the project", "delete everything") is said back first and goes with their yes, unless the question
   before them was just that (`brain/ending.ts`).
@@ -617,8 +636,10 @@ Chief to devices:
   - It comes last: under all that an agent waits for in DECISIONS, never amber, and in no "three things need you". Where nothing else waits
     Chief asks for a minute for it, once, and once more as they come back where nobody had answered. In a talk it comes when nothing else
     waits, one in a talk: "And I had an idea. …" After that it lies in DECISIONS.
-  - "Any ideas?" puts the open one, else the next that was checked, else "Nothing good enough yet. Let me think, I'll come to you when I have one." With an agent's question
-    before them, "what would you suggest?" is of that.
+  - "Any ideas?" puts the open one, else the next that was checked, else "Nothing good enough yet. Let me think, I'll come to you when I have one." Where the last
+    round is too short a while ago it says when: "I'll think again in 12 minutes, and come to you when I have one." That they asked is kept with
+    the talk (`wished`), so the Chief that thinks begins with it wherever they said it, and so does one that comes to think only after that,
+    for two hours. With an agent's question before them, "what would you suggest?" is of that.
 - **A talk that is over** has no question before them, on no computer: a yes in the next one is to nothing, and what was asked
   last is put to them again.
 - **They come first** (`brain/reason.ts`). While they talk with Chief no look begins, one that runs is stopped and begins again
@@ -672,14 +693,20 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
   `watching/` while a page is open; Chief looks there as it asks the model, and tells the last 600 letters four times a second
   at most, in memory alone, once each has shown that it has the key. With nobody watching it asks the model as ever.
 - **Right after a talk** the page's top names it for two minutes, `You talked with Chief at 13:20: 4 turns, 2 sent.`, and a click goes to
-  its rows. Each turn ends with where the person's wait went, `heard 0.3 s · thought 2.1 s · voice 0.3 s`: `thought` is all from
-  their words made out to its first word. A part that took more than twice the middle of their last 50 answers, and 0.3 s more, stands out.
+  its rows. Each turn says where the person's wait went, as a bar and in words, `2.7 s: heard 0.3 s · thought 2.1 s · voice 0.3 s`:
+  `thought` is all from their words made out to its first word. A part that took more than twice the middle of their last 50 answers,
+  and 0.3 s more, is red and says `slower than usual`.
 - **When the model is slow** the page says so at its top, and Chief's log once as it begins and as it ends (`pace.ts`): the last ten
   calls, letter for letter, take 2.5 times the middle of that kind of call that day. It says that the model does not answer once
   three calls of two steps in a row had none. What was slow is no part of what is usual.
 - **While Chief looks back** ([Learning](#learning)) one plain line there says how far: "Looking back: 1,040 answers read".
-- **The page is one stream** in three columns: what came in, what it thought, what it did. An event with nothing for the person
-  is one quiet line; one that reached them has all three. A click opens it in place, with all that was given, thought and written.
+- **The page is one stream** in three columns: what came in, what it thought, what it did. All that matters of an event stands on
+  its row, with no click. One that reached the person has a colour at its side and its word: each vote with its reason, the
+  options with the one Chief would pick and why, and Right and Wrong. One with nothing for them is small, with its whole words and
+  reason. What runs now stands on top, with the words as they are written, and goes to its time's place as it ends. A click opens
+  an event in place, with all that was given, thought and written.
+- **What waits for the person** is one strip under the page's top: each question, whose it is and for how long. One that was put off
+  is not in it.
 - **A talk is one block.** A `conversation` step is there from its start (`began`, and why in `code`) and is added to at its
   end (`ended`, `ms`); every step in it names it as `talk`. For a decision that came while the person was there and began no
   talk, a `held` step says why in one line.
@@ -720,7 +747,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `page.md`: what matters now, a time on every line; of each project what is said aloud | by Think | 8 KB of lines, 16 KB with what is said aloud | replaced; a line after three days |
 | `read.json`: the last message of each agent that Think was told, and the agents of each project on the page | after each time | under 100 KB | replaced |
 | `looks.json`: what the three looks made of each agent's last messages | as they land, every two seconds at most | about 3 KB an agent | after a day, or as the agent is purged |
-| `ideas.json`: when Chief last thought for itself, three ideas that are ready at most, and forty it dropped, each with why | with each round, every two hours at most | under 40 KB | replaced; a dropped one after seven days |
+| `ideas.json`: when Chief last thought for itself, three ideas that are ready at most, those that are still to be held, and forty it dropped, each with why | before each round, every two hours at most, and with what comes of it | under 40 KB | replaced; a dropped one after seven days |
 | `rules.jsonl`: how the person wants things done, in their words, a line each time one is kept or dropped | when they say so | 200 bytes each | kept: the newest word on a rule stands |
 | `rules.md`: the rules that hold, for the person to read and change; `rules.was`: how Chief wrote it last | with each | 8 KB | replaced |
 | `settings.jsonl`: each Pro's loudness, by a digest of its mac | as they ask for another | 120 bytes each | kept |
@@ -758,7 +785,7 @@ each of their own computers that is on. What agents wrote is not copied: every c
 | What | How two copies join |
 |---|---|
 | `decisions.jsonl` | Every line of every computer. Of one decision's lines, what the person said to Chief stands; with none, the newest. |
-| `talk.jsonl` | Every line, by its time. The newest says what the talk stands on, or that it is over. A line may tell only what came of words that were held (`landed`). |
+| `talk.jsonl` | Every line, by its time. The newest says what the talk stands on, or that it is over. A line may tell only what came of words that were held (`landed`). One where they asked for an idea and there was none says so (`wished`): the Chief that thinks comes with one. |
 | `rules.jsonl`: a line each time a rule is kept or dropped | Every line. The newest word on a rule stands. `rules.md` is written from it, and what the person changed there by hand is taken up. |
 | `settings.jsonl`: how loud each Pro speaks, a line each time the person asks for another | Every line. The newest stands, for the Pro it is about, wherever that is plugged in. |
 | `page.md` | The newest. A Chief that thinks keeps its own. |

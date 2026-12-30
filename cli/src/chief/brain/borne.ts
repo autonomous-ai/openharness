@@ -5,12 +5,13 @@
  * answer was thrown away with the rest: "What was cleaned? 22 rooms."
  *
  * One small question for each sentence, and one word back: the one that is asked of what is said of a project (passing.ts), with the same prompt.
+ * Their question stands with it: "Yes, they went out this morning." alone was borne out by something else that did.
  */
 import { oddsOf, type LookAccess } from './reason.js'
 import { prompt } from './prompts.js'
 
-/** What Chief is about to say, sentence by sentence, and what it has that from. */
-export interface Stated { told: readonly string[]; sentences: readonly string[] }
+/** What they asked, what Chief is about to say to that, sentence by sentence, and what it has that from. */
+export interface Stated { asked: string; told: readonly string[]; sentences: readonly string[] }
 
 /** They wait for it: where the word does not come by then, code says what it knows. */
 const BORNE_MS = 2_500
@@ -18,9 +19,9 @@ const BORNE_MS = 2_500
 const SURE = 2
 
 /** Those [sentences] that are borne out by what it was [told], in their order. None where nobody could say. */
-export async function bears({ told, sentences }: Stated, access: LookAccess, signal: AbortSignal): Promise<string[]> {
+export async function bears({ asked, told, sentences }: Stated, access: LookAccess, signal: AbortSignal): Promise<string[]> {
   const notes = told.map((one) => one.trim()).filter(Boolean).join('\n\n')
   if (!notes) return []
-  const sure = await Promise.all(sentences.map((one) => oddsOf({ system: prompt('think-borne'), text: `The notes:\n${notes}\n\nThe sentence: "${one}"`, access, of: 'yes', against: 'no', timeoutMs: BORNE_MS, signal }).catch(() => -Infinity)))
+  const sure = await Promise.all(sentences.map((one) => oddsOf({ system: prompt('think-borne'), text: `The notes:\n${notes}\n\nThey asked: "${asked}"\nThe sentence: "${one}"`, access, of: 'yes', against: 'no', timeoutMs: BORNE_MS, signal }).catch(() => -Infinity)))
   return sentences.filter((_, i) => sure[i]! >= SURE)
 }

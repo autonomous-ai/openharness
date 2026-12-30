@@ -454,7 +454,7 @@ describe('what it needs of them', () => {
     expect(last()!.text).toBe('I need your permission first. That waits at the computer.')
   })
   it.each([
-    ['marked as one, whatever its words are', { text: 'Bash command: touch opened', options: ['Yes', 'No'], isPermission: true as const }],
+    ['marked as one, whatever its words are', { text: 'Bash command: touch opened', options: ['Yes', 'No'], isLeave: true as const }],
     ['from a computer that does not mark it', { text: 'Approve Bash command: touch opened', options: ['Yes', 'No'] }],
   ])('and is known for that where it is %s', async (_, question) => {
     has(site, 'Open the box.')
