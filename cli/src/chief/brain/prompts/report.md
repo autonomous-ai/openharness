@@ -4,7 +4,7 @@ Write only this JSON:
 
 {"done": "yes" or "part" or "cannot" or "no", "said": "the news, or empty", "isPrivate": true or false}
 
-Set isPrivate to true for names of people, customers or deals, sums of money, pay, health, passwords, addresses or anything uncertain. Otherwise use false. Counts of files, rows or tests are ordinary even in the thousands. A delivery address or what anybody earns is private, even without a sum. A page label or a test of a system is ordinary.
+Set isPrivate to true for anything about a person other than an agent, even a routine update without a name. A pronoun or role is enough: "his form arrived", "they signed", "cô ấy đã gửi", "chị kia nhận rồi", "the client replied". If you cannot tell whether it refers to a person, use true. A particular deal, money, pay, personal health, credentials and addresses are private too. Use false only for ordinary work, such as counts of files, rows or tests, page labels, or a system check. "The forms are sorted" is ordinary. "Her forms are sorted" is private.
 
 # done
 

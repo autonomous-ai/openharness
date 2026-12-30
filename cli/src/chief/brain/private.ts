@@ -105,6 +105,16 @@ export function openPrivacy(agents: () => ChiefAgent[], judge: ((text: string, s
     const check = checks.get(d.id)
     return !check?.public || check.text !== textOf(d)
   }
+  // News is offered at its usual time. Both readings must clear the same report before then.
+  const publicNews = new WeakSet<News>()
+  const reviewNews = (news: News, source: string, signal: AbortSignal) => {
+    if (!judge || news.isPrivate !== false || hasMoney(news.what, true) || PERSONAL.test(plain(news.what))) return
+    const until = Date.now() + 5_000
+    const bounded = AbortSignal.any([signal, stop.signal, AbortSignal.timeout(5_000)])
+    void Promise.all([judge(news.what, bounded), judge(source, bounded)]).then(answers => {
+      if (!bounded.aborted && Date.now() < until && answers.every(answer => verdictOf(answer) === 'no')) publicNews.add(news)
+    }).catch(() => {})
+  }
   // A verdict lasts for these words. A failed check is retried only while its row still needs one.
   const refresh = (asked = false) => {
     if (!judge || stop.signal.aborted) return
@@ -141,7 +151,7 @@ export function openPrivacy(agents: () => ChiefAgent[], judge: ((text: string, s
     }
     if (Number.isFinite(next)) timer = setTimeout(refresh, Math.max(0, next - Date.now()))
   }
-  return { covered, refresh, close: () => { stop.abort(); clearTimeout(timer) } }
+  return { covered, reviewNews, coveredNews: (news: News) => !publicNews.has(news), refresh, close: () => { stop.abort(); clearTimeout(timer) } }
 }
 
 export async function checkNames(d: Matter, agents: ChiefAgent[], ask: ((question: string) => Promise<string>) | undefined, disagree: boolean): Promise<Pick<Matter, 'isPrivate' | 'checkedNames'>> {

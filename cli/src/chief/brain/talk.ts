@@ -70,7 +70,7 @@ import { putsOwn, LIMITS, standsOf, type Ahead, type Answering, type Before, typ
 import { dayOf, theirWords, toldToday } from './toldChief.js'
 import { openLate } from './talk/late.js'
 import { sentByChief, wasNow, type Was } from './whereWas.js'
-import { hasMoney, openPrivacy, privateRow, screenAll, screenNews, screenQuestion, screenWarning } from './private.js'
+import { openPrivacy, privateRow, screenAll, screenNews, screenQuestion, screenWarning } from './private.js'
 
 export { LIMITS, type Limits } from './talk/talking.js'
 
@@ -1139,7 +1139,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   Object.assign(talk, openStandsOn(talk), openSays(talk), openAsksBack(talk), openByList(talk), openByCode(talk), openStanding(talk), openByModel(talk), openEarly(talk), openLost(talk), openSelf(talk), openTooks(talk), { raise, nameOf, whoHas, stayOn, iso, isNews, namesIn, looksLike, unfinished, turnOf, isSaid, run, tellAnew, go })
   talk.trace = Object.assign((step: Parameters<Trace>[0]) => talk.write({ ...(talk.talking && step.kind !== 'conversation' && { talk: talk.talking.step }), ...step }), { words: talk.write.words })
   talk.brief = openBrief({ reader: talk.reader, decisions: talk.decisions, notes: talk.notes, log: talk.log, now: talk.now })
-  talk.reports = openReports({ reader: talk.reader, waits: () => talk.decisions.open().filter((d) => !isIdea(d)), ...(talk.report && { reason: talk.report }), log: talk.log, now: talk.now, trace: talk.trace, changed: () => talk.opening.changed() })
+  talk.reports = openReports({
+    reader: talk.reader, waits: () => talk.decisions.open().filter((d) => !isIdea(d)),
+    ...(talk.report && { reason: talk.report }), log: talk.log, now: talk.now, trace: talk.trace,
+    changed: (news, source, signal) => {
+      if (talk.mayBeHeard()) privacy.reviewNews(news, source, signal)
+      talk.opening.changed()
+    },
+  })
   talk.begun = { raised: new Map(), at: 0, times: 0, until: 0, hush: 0, shutAt: 0 }
   talk.voice = openVoice({ devices: talk.devices, trace: talk.trace, feelings: talk.feelings })
 
@@ -1326,7 +1333,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         const d = talk.decisions.get(id)
         return d && talk.covered(d) ? [d] : []
       })
-      const privateNews = talk.mayBeHeard() ? told.filter(({ news }) => news.isPrivate !== false || hasMoney(news.what, true)) : []
+      const privateNews = talk.mayBeHeard() ? told.filter(({ news }) => privacy.coveredNews(news)) : []
       const hidden = privateRows.length > 0 || privateNews.length > 0
       const tongue = privateRows.length ? tongueOf(privateRows[0].spoken, talk.tongue) : talk.tongue
       const greeting = isBack ? (tongue === 'vi' ? 'Về rồi à!' : 'Welcome back.') : ''
