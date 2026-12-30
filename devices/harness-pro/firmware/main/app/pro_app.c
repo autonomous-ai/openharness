@@ -72,7 +72,6 @@ static const char *TAG = "pro";
 #define NEAR_TAIL_MS 300u           // within a word a near voice is not heard for so long
 #define NEAR_WORD_MS 1500u          // … and its last word is made out so long after it at the most
 #define NEAR_GONE_MS 6500u          // a voice as near as theirs is over for so long, and the computer does not hold it open: only the room goes on
-#define HELD_MS 2000u               // it says so every 0.25 s, or every 1.5 where somebody is heard
 #define LINE_WORD_MS 200u           // on a line no word of a recording is made out so soon after it began: it is the last one's
 #define CHIEF_FIRST_WORD_MS 2500u   // from a voice to its first word made out: one that began at the very end has so long
 #define CHIEF_WORD_MS 500u          // from a word to when the computer has made it out
@@ -380,7 +379,7 @@ static bool others(void)
     return c->theirs && c->near_at && ms() - c->near_at >= NEAR_TAIL_MS;
 }
 // What they were saying is over for so long that a voice from here on is another matter. While they think in the middle of a sentence the computer holds it, for 14 s at the most.
-static bool gone(const struct pod_chief *c, uint32_t now) { return now - c->near_at >= NEAR_GONE_MS && !(c->held_at && now - c->held_at < HELD_MS); }
+static bool gone(const struct pod_chief *c, uint32_t now) { return now - c->near_at >= NEAR_GONE_MS && !(c->held_at && now - c->held_at < LINE_PAUSE_MS); }
 static bool first(const char *line) { return line[0] ? their_turn() : talking(); }   // their words go first
 // A sound just began at the open microphone: a knock, or their first word. It is known within a second.
 static bool doubt(uint32_t now)

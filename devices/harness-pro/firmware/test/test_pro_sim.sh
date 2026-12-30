@@ -2655,6 +2655,44 @@ def they_think(where):
     ends(f"they think, {where}")
 they_think("line")
 they_think("light")
+def talks_at(where, name):   # with a computer that says when they are through, on the light too
+    if where == "line":
+        lines_on(name)
+        dial(1500, "w1")
+    else:
+        boot(name, dict(t="chief.ready", overs=True))
+        press(1500)
+def thinks_on(t, until, hold=True, level=40):
+    for at in range(t, until, 250):
+        sound(at, at + 250, level)
+        sim.rx(at + 240, [dict(t="ping")] + ([dict(t="chief.heard", hold=True)] if hold else []))
+for where in ("line", "light"):
+    talks_at(where, f"the end in a pause, {where}")
+    wait(1700, 14000)
+    sound(14000, 15000, 3000); word(15000)
+    thinks_on(15500, 22500)              # the twentieth second is at 21.6
+    sound(22500, 23500, 3000); word(23500)
+    check(mic() and light() == "listens" and not count("voice.end") and not lasts() and not overs(), f"{where}: they go on a second after the end, in the same recording")
+    thinks_on(24000, 27000)
+    thinks_on(27000, 28500, hold=False)
+    check(not count("voice.end"), f"{where}: the computer holds no more: a moment yet")
+    thinks_on(28500, 30000, hold=False)
+    check(count("voice.end") == 1 and (light() == "thinks" or where == "line") and not lasts(), f"{where}: and then that was their turn: {lasts()} {overs()}")
+    ends(f"the end in a pause, {where}")
+    talks_at(where, f"held for the room, {where}")
+    sound(1800, 2700, 3000); word(2700); sound(2700, 3300, 40); word(3300, over=True)
+    if where == "line": said(3600, "w1")
+    else:
+        heard(3500)
+        sim.rx(3600, [dict(t="chief.end", renews=True)])
+        sim.cmd({"at": 3900})
+    check(mic(), f"{where}: they are heard on")
+    for at in range(4000, 25500, 500):   # somebody farther off, whose words the computer holds open
+        sound(at, at + 500, 700)
+        sim.rx(at + 480, [dict(t="ping"), dict(t="chief.heard"), dict(t="chief.heard", hold=True)])
+        if at == 21000: check(talk() or on_line() == "w1", f"{where}: twenty seconds")
+    check(not mic() and (not talk() if where == "line" else lasts() == ["time"]), f"{where}: nobody near: over, whatever is held: {lasts()} {overs()}")
+    ends(f"held for the room, {where}")
 
 lines_on("they talk on")
 dial(1500, "w1")
