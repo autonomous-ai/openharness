@@ -121,6 +121,22 @@ describe('a yes', () => {
 
 describe('a no', () => {
   it.each([
+    ["Let's drop this idea for now.", 'We can leave it for now.'],
+    ['Tạm bỏ ý đó đi.', 'Tạm gác ý đó nhé.'],
+  ])('leaves the idea after a question without pitching it again: "%s"', async (words, expected) => {
+    const d = idea()
+    await put(d)
+    mind = () => '<say>I think it would help.</say>'
+    await say('What makes you so sure?')
+    const count = asked.length
+    mind = () => '<say>Shall I have Timer end that?</say>'
+    expect(await say(words)).toBe(expected)
+    expect(asked).toHaveLength(count)
+    expect(sent()).toEqual([])
+    expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 1 })
+    expect(decisions.open()).toEqual([])
+  })
+  it.each([
     'No.', 'Nah.', 'No, leave it.', 'Leave it.', 'Never mind.', 'Drop it.', 'Forget it.', 'Skip it.', 'We have that already.', "Somebody is on it.", 'Not interested.', "I don't want that.", 'Bad idea.', 'No need.', "That's not worth it.", "It's done already.", 'No, too expensive.', "We don't need that.", 'Not needed.', "Don't.", "No, don't do it.", 'Just leave it.',
     'Không.', 'Không em.', 'Thôi.', 'Thôi khỏi.', 'Khỏi.', 'Bỏ đi.', 'Không cần đâu.', 'Có rồi.', 'Cái đó có rồi.', 'Làm rồi.', 'Kệ đi.', 'Không đáng đâu.', 'Để đó.', 'Đừng.', 'Đừng làm em.', 'Not a priority.', 'I already asked Timer.', 'Anh nói Timer rồi.', 'Timer làm rồi mà.',
   ])('"%s" sends nothing to anybody, closes it as said, and gets one short thing', async (words) => {

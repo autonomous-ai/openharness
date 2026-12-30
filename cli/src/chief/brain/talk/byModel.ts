@@ -159,7 +159,13 @@ export function openByModel(talk: Talking): ByModel {
      *  well, or for want of anybody else in the room, nobody was asked yet, and is now, before Chief speaks into two people's talk. */
     const isMeant = async (): Promise<boolean> => {
       if (isGreeting(heard)) return false
-      if (!turn.isMine && turn.isSure) { const odds = await talk.oddsOf(turn); if (odds === undefined ? turn.isNamed : odds >= 0) turn.isMine = true }
+      // With no verdict, a question about the very work just put to them still deserves an answer.
+      const follows = asked && turn.isOurs && !turn.isOfRoom && !turn.isWhose && isQuestion(heard)
+        && shares(heard, `${asked.question} ${asked.spoken} ${asked.topic ?? ''}`)
+      if (!turn.isMine && (turn.isSure || follows)) {
+        const odds = await talk.oddsOf(turn)
+        if (odds === undefined ? turn.isNamed || follows : odds >= 0) turn.isMine = true
+      }
       return turn.isMine === true
     }
     const background = asked && asksWhatFor(heard) ? await backgroundOf(asked) : undefined

@@ -9,7 +9,7 @@ import type { Exchange, Stands } from '../brief.js'
 import { shorter } from '../bring.js'
 import { onItsScreen } from '../still.js'
 import { isIdea, isOpen, unspeakable } from '../check.js'
-import { ideaBack, ideaLead } from '../initiative.js'
+import { dropsForNow, IDEA_SAID, ideaBack, ideaLead } from '../initiative.js'
 import type { Again, Sent } from '../deliver.js'
 import { isAllDoubted, isShaky, plain, saysNot, shares, tongueOf } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
@@ -168,7 +168,7 @@ export function openSays(talk: Talking): Says {
     const names = handles(talk.reader.agents()), told = turn.sent.slice(turn.told)
     const became = told.length ? outcomeSaid(told.map((one) => ({ ...one, who: names.get(one.agent) ?? 'it' })), talk.tongue, talk.way++, isBrought)
       // An idea they want none of: nobody was told, and they hear no more of it.
-      : turn.declined ? SAID.leave[talk.tongue] : '', first = turn.unsent ?? talk.talking?.canceled
+      : turn.declined ? (dropsForNow(turn.heard) ? IDEA_SAID.dropped : SAID.leave)[talk.tongue] : '', first = turn.unsent ?? talk.talking?.canceled
     // Told once in a turn; it is off the talk once a clip with it is taken.
     if (first) turn.unsent = ''
     return [first, became].filter(Boolean).join(' ')
