@@ -299,6 +299,9 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     mind.settles.push({ when: 'The prices are settled', is: 'moot' })
     await finish('The prices are settled. I merged them already.')
     await it.pro.light(0)
+    // They see so before they go: what came of a prompt of theirs after they had gone is told as an answer.
+    await it.lock(true)
+    await it.lock(false)
     await it.back(35 * MINUTE)
     expect(begun(it)).toBe(0)
     expect(it.pro.heard).toEqual([])
@@ -330,8 +333,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       await it.pro.light(1)
       const since = it.pro.heard.length
       const shift = 6 * MINUTE
-      it.later(shift)
-      it.pro.swipe('light')
+      await it.wakes(shift)
       if (minutes === 8) {
         const clip = await it.pro.says(since, 45_000, 'the deadline inside the ten minutes')
         expect(clip.text).toMatch(/phone prices/i)
@@ -340,8 +342,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       } else {
         await until('the tap to hold the opening', () => it.why().includes('they tapped the last talk shut') || null, 45_000, 100)
         expect(begun(it)).toBe(0)
-        it.later(5 * MINUTE)
-        it.pro.swipe('light')
+        await it.wakes(5 * MINUTE)
         const clip = await it.pro.says(since, 45_000, 'a warning after the ten minutes')
         expect(clip.text).toMatch(/phone prices/i)
         expect(clip.began + shift + 5 * MINUTE - shut).toBeGreaterThanOrEqual(10 * MINUTE)
