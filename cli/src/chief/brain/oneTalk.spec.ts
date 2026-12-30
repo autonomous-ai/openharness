@@ -2,6 +2,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ChiefAnswers } from '../../cable/chiefAnswer.js'
+import { digest } from '../shared/saw.js'
 import { KEYS } from '../listen/testing/keys.js'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision, Step, Trace } from '../types.js'
@@ -1921,6 +1923,47 @@ describe('a yes to "Got a minute?" only opens', () => {
   })
 })
 
+describe('when the agent’s computer refuses an answer after the read-back', () => {
+  it.each([
+    ['book', 'Delete the old menu?', 'Publish the flyer?', 'Yes.', "Site's question changed. I didn't send your answer."],
+    ['screen', 'Delete the archive?', 'Publish the flyer?', 'Yes.', "Site's question changed. I didn't send your answer."],
+    ['book', 'Xóa bản nháp cũ nhé?', 'Đăng tờ quảng cáo nhé?', 'Đồng ý.', 'Câu hỏi của Site đã đổi. Chưa gửi câu trả lời.'],
+    ['screen', 'Xóa kho lưu cũ nhé?', 'Đăng tờ quảng cáo nhé?', 'Ừ.', 'Câu hỏi của Site đã đổi. Chưa gửi câu trả lời.'],
+  ])('says nothing went when the %s changed after "%s"', async (where, question, later, yes, expected) => {
+    const site = agents[0]!, options = yes === 'Yes.' ? ['Yes', 'No'] : ['Có', 'Không']
+    const screen = where === 'screen'
+    const { n } = reader.write(site, 'agent', question, screen ? { state: 'asking', question: { id: 's1', text: question, options } } : {})
+    const d = decisions.add({ kind: 'ship', agent: site.id, message: n, question, options, spoken: question, facts: [], pick: 0, yes: 0, no: 1, why: '', topic: question })
+    talk.line({ touch: 'next', decision: d.id })
+    await pass(50)
+    expect(await say(yes)).toMatch(/Site.*\?$/)
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } })
+    if (screen) {
+      reader.change(site, { state: 'asking', question: { id: 's2', text: later, options } })
+    } else {
+      const other = new Book(folder('bbbbbbcc')), here = new Book(dir)
+      other.write('decisions', { ...d, question: later, spoken: later })
+      other.readOn(); here.readOn()
+      const had = here.have()
+      here.take(other.after(had, 1e6).lines, had)
+      decisions.shared()
+      expect(decisions.get(d.id)?.question).toBe(later)
+    }
+    const open = screen ? { requestId: 's2', permission: false, questions: [{ key: later, q: later, options, multi: false, canText: true }] } : undefined
+    const type = vi.fn(async () => ({ ok: true as const, held: false }))
+    const gate = new ChiefAnswers({
+      file: join(dir, 'answers.json'), refresh: async () => {}, now: Date.now, log: () => {},
+      place: async () => ({ conversation: 's1', said: [{ from: 'agent', words: digest(question) }], turn: '7', rests: true }),
+      question: () => open, asked: async () => open, asksOutside: () => undefined, answer: type, words: type,
+    })
+    const take = vi.fn((to: Parameters<FakeDevices['send']>[0]) => gate.take({ ...to, id: 'answer' }))
+    devices.send = take
+    expect(await say(yes)).toBe(expected)
+    expect(take).toHaveBeenCalledTimes(1)
+    expect(type).not.toHaveBeenCalled()
+  })
+})
+
 describe('after a line that broke, a bare yes or no answers nothing by itself', () => {
   const back = (): void => { talk.line({ over: 'lost' }); talk.line({ touch: 'talk' }) }
   it.each(['Yes.', 'No.', 'Okay.', 'Yes, go ahed.', 'Yes, do it.', "That's right.", 'Ừ.'])('"%s": the question comes once more, and their answer to that goes', async (words) => {
@@ -2027,6 +2070,48 @@ describe('after a line that broke, a bare yes or no answers nothing by itself', 
     expect(devices.sends).toEqual([])
     await say('Yes.')
     expect(devices.sends).toHaveLength(1)
+  })
+  const readBack = async (question: string, yes: string) => {
+    const d = waits('Guide', { question, spoken: question, options: ['Yes', 'No'] })
+    talk.line({ touch: 'next', decision: d.id })
+    await pass(50)
+    const read = await say(yes)
+    expect(read).toMatch(/Site.*\?$/)
+    expect(devices.sends).toEqual([])
+    return { d, read, id: devices.clips.at(-1)!.id }
+  }
+  it.each([
+    ['Publish the map and the guide?', 'Yes.'],
+    ['Đăng bản đồ và hướng dẫn nhé?', 'Ừ.'],
+  ])('only the whole read-back of "%s" can be confirmed with "%s"', async (question, yes) => {
+    const { d, read, id } = await readBack(question, yes)
+    talk.line({ speaks: { id, voice: 90, began: 120 } })
+    await pass(Math.ceil(read.length * 1000 / 30))
+    talk.line({ said: { id, ok: false } })
+    await say(yes)
+    expect(devices.sends).toEqual([])
+    expect(decisions.get(d.id)?.how).toBeUndefined()
+  })
+  it('a complete read-back still takes a yes once', async () => {
+    const { d, id } = await readBack('Publish the map and the guide?', 'Yes.')
+    talk.line({ said: { id, ok: true } })
+    await say('Yes.')
+    expect(devices.sends).toMatchObject([{ agentId: d.agent }])
+  })
+  it.each([
+    ['Publish the map and the guide?', 'Yes.', 'quiet'],
+    ['Đăng bản đồ và hướng dẫn nhé?', 'Ừ.', 'quiet'],
+    ['Delete the old drawings?', 'Yes.', 'back'],
+    ['Xóa các bản vẽ cũ nhé?', 'Ừ.', 'back'],
+  ])('a read-back of "%s" cannot take "%s" after quiet starts (%s)', async (question, yes, interruption) => {
+    const { d, id } = await readBack(question, yes)
+    talk.line({ said: { id, ok: true } })
+    talk.line({ pro: true, quiet: true })
+    if (interruption === 'back') talk.line({ pro: true, quiet: false })
+    await pass(50)
+    await say(yes)
+    expect(devices.sends).toEqual([])
+    expect(decisions.get(d.id)?.how).toBeUndefined()
   })
   it('nor at another computer, where Chief began anew after it', async () => {
     const old = waits('Rose page border', { question: 'Make the border thin?', options: ['Yes', 'No'], spoken: 'The rose page has a border now. Make it thin?' })
