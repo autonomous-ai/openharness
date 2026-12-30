@@ -587,6 +587,91 @@ describe('what stands in no conversation', () => {
     expect(own.added).toEqual([])
   })
 
+  it.each([['its words are read', false], ['its messages are asked for, which fails', true]])('is not given on of one that is deleted while %s', async (_, isAsked) => {
+    const agent = computer.agent('shed', { activity: { state: 'working' } }), { answer } = computer
+    await start()
+    let go = (): void => {}
+    const isOpen = new Promise<void>((done) => { go = done })
+    if (isAsked) computer.answer = async (type, payload) => { if (type !== 'agent_messages') return answer.call(computer, type, payload); await isOpen; return { error: 'TIMEOUT' } }
+    else own.until = isOpen
+    askOnScreen(agent, 'r1', COLOUR)
+    if (isAsked) end(agent)
+    await pass(1_000)
+    registry.guests.add(agent.id)
+    registry.changed()
+    await pass(1_000)
+    expect(own.forgot).toEqual([agent.id])
+    go()
+    await pass()
+    expect(own.added).toEqual([])
+  })
+
+  it('is found where it waited since the turn before, and many were sent since', async () => {
+    const agent = computer.agent('shed', { activity: { state: 'working' } }), other = computer.agent('door')
+    await start()
+    await pass(10_000)
+    hand(agent, 'one that waited')
+    const [status] = computer.messages[0].statuses as Array<{ at: number; state: string }>
+    status.state = 'queued'
+    await pass(1_000)
+    hand(other, 'sent before that turn ended too')
+    end(agent)
+    await pass(5_000)
+    for (let i = 0; i < 24; i++) { await pass(10); hand(other, `news ${i}`) }
+    stand(agent, 'working')
+    await pass(10_000)
+    Object.assign(status, { state: 'delivered', at: Date.now() })
+    end(agent)
+    await pass()
+    expect(added(agent)).toEqual(['one that waited'])
+  })
+
+  it('is what came with a call that ran after the last ask too, asked for once that is 5 s ago', async () => {
+    const agent = computer.agent('shed', { activity: { state: 'working' } })
+    await start()
+    await pass(10_000)
+    own.tell(agent.id, { hasCalled: true })
+    await pass(3_000)
+    hand(agent, 'news')
+    own.tell(agent.id, { hasCalled: true })
+    await pass(1_900)
+    expect(added(agent)).toEqual([])
+    await pass(200)
+    expect(added(agent)).toEqual(['news'])
+    const before = asked()
+    await pass(MINUTE)
+    expect(asked()).toBe(before)
+  })
+
+  it('holds up no state for a minute after it was not answered once, and is there once it is', async () => {
+    const [shed, door] = [computer.agent('shed', { activity: { state: 'working' } }), computer.agent('door', { activity: { state: 'working' } })], { open } = computer
+    await start()
+    let isSilent = true
+    computer.open = async function (asked) {
+      const line = await open.call(this, asked), { request } = line
+      line.request = (type, payload, ms) => (isSilent && type === 'agent_messages' ? new Promise((_, fail) => { setTimeout(() => fail(new Error('TIMEOUT')), ms) }) : request.call(line, type, payload, ms))
+      return line
+    }
+    computer.drop()
+    await pass(1_100)
+    hand(shed, 'the last of it')
+    end(shed)
+    await pass(4_500)
+    expect(row(shed)!.state).toBe('working')
+    await pass(1_500)
+    expect(row(shed)!.state).toBe('idle')
+    for (const state of ['working', 'idle', 'working', 'idle']) {
+      if (state === 'idle') end(door)
+      else stand(door, state)
+      await pass(100)
+      expect(row(door)!.state).toBe(state)
+    }
+    isSilent = false
+    expect(added(shed)).toEqual([])
+    await pass(MINUTE)
+    expect(added(shed)).toEqual(['the last of it'])
+  })
+
   it('is one ask in 5 s for all that work, and one for all there are at the start', async () => {
     const all = Array.from({ length: 30 }, (_, i) => computer.agent(`a${i}`, { activity: { state: 'working' } }))
     await start()
@@ -654,8 +739,8 @@ describe('what stands in no conversation', () => {
     expect(added(agent)).toEqual(['news', LEAVE])
     expect(logged.filter((line) => /told an agent|was told/.test(line))).toHaveLength(1)
     computer.answer = answer
-    end(agent)
-    await pass()
+    // It is asked for again by itself.
+    await pass(MINUTE)
     expect(added(agent)).toEqual(['news', LEAVE, 'more news'])
   })
 
@@ -666,7 +751,7 @@ describe('what stands in no conversation', () => {
     await pass()
     registry.changed()
     await pass(500)
-    expect(own.added).toEqual([{ agent: agent.id, at: at(NOW), from: 'agent', text: LEAVE }])
+    expect(own.added).toEqual([{ agent: agent.id, at: at(NOW), from: 'agent', text: LEAVE, about: 'p1' }])
     closeOnScreen(agent, 'p1')
     askOnScreen(agent, 'r1', COLOUR)
     await pass()
@@ -700,6 +785,15 @@ describe('what stands in no conversation', () => {
     await hold(undefined)
     await hold(sentence)
     expect([held, own.added.length, own.added[0]?.from]).toEqual([1, 2, 'harness'])
+    expect(new Set(own.added.map(({ about }) => about)).size).toBe(1)
+    expect(new Set(own.added.map(({ since }) => since)).size).toBe(2)
+  })
+
+  it('is why it is held, since nobody knows when, where it was as it was met', async () => {
+    computer.agent('shed', { namedState: OPENCLAW_STATES.approval })
+    await start()
+    expect(own.added).toHaveLength(1)
+    expect(own.added[0]!.since).toBeUndefined()
   })
 })
 

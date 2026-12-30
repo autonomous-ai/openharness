@@ -907,6 +907,12 @@ describe('what is forgotten', () => {
     expect(desk.texts('laptop')).toEqual(['a2'])
   })
 
+  it('of an agent deleted before it is known which computer this is, is not taken yet', async () => {
+    const words = new Words({ folder: () => join(root, 'nobody'), self: () => '', computers: () => [], ask: async () => ({}), states: () => [], forgotten: () => undefined, changed: () => {}, turned: () => {}, log: () => {} })
+    await expect(words.forgot('laptop', 'agent-a')).rejects.toThrow()
+    words.stop()
+  })
+
   it('of an agent deleted at its computer goes at the others too, also at one that was off, once, and nothing more is given under its id', async () => {
     const [desk, laptop] = await pair()
     laptop.say('agent-a', 'a1'); laptop.say('agent-b', 'b1')

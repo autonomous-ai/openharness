@@ -442,7 +442,7 @@ describe('after a restart', () => {
 
 describe('words that stand in no conversation', () => {
   const message = (id: string, text: string, at = NOW - 1_000, more: Partial<Added> = {}): Added => ({ at: new Date(at).toISOString(), from: 'other', text: `[${id} from door · Codex · Mac]\n${text}`, ...more })
-  const onScreen = (text: string): Added => ({ at: new Date(NOW).toISOString(), from: 'agent', text })
+  const onScreen = (text: string, about = text, since?: string): Added => ({ at: new Date(NOW).toISOString(), from: 'agent', text, about, ...(since ? { since } : {}) })
 
   it('are numbered, kept and told as any other, and move no place in it', async () => {
     const path = file('shed', says('one')), source = agents([talk(path)]), first = start(source)
@@ -483,6 +483,30 @@ describe('words that stand in no conversation', () => {
     own.add('agent-a', [onScreen('Which colour?')])
     expect(wordsIn(folder).map((text) => text.slice(0, 9))).toEqual(['one', '[m0000003', '[m0000001', '[m0000002', 'Which col'])
     expect(news).toEqual([])
+  })
+
+  it('are there again as they stand for another question or a later hold, and only then', async () => {
+    const source = agents([talk(file('shed', says('one')))]), first = start(source), leave = 'It waits for leave.'
+    await first.own.settled()
+    // One that was there as it was met began nobody knows when.
+    for (const one of [onScreen(leave, 'p1'), onScreen(leave, 'p2'), message('m0000001', 'a'), onScreen(leave, 'p1'), onScreen('Held.', 'held'), onScreen('Held.', 'held', '2026-12-30T08:00:00.000Z'), message('m0000002', 'b')]) first.own.add('agent-a', [one])
+    const all = ['one', leave, leave, expect.any(String), 'Held.', 'Held.', expect.any(String)]
+    expect(wordsIn(folder)).toEqual(all)
+    await first.own.close()
+    const { own } = start(source)
+    await own.settled()
+    for (const one of [onScreen(leave, 'p2'), onScreen('Held.', 'held'), onScreen('Held.', 'held', '2026-12-30T08:00:00.000Z')]) own.add('agent-a', [one])
+    expect(wordsIn(folder)).toEqual(all)
+    // What it stands for is told to nobody, and is no id.
+    expect(JSON.stringify(first.news)).not.toMatch(/"p[12]"|"held"|about/)
+    expect(readFileSync(join(folder, 'events', 'computer-1', 'agent-a.jsonl'), 'utf8')).not.toMatch(/"p[12]"|"held/)
+  })
+
+  it('are there also where the agent wrote of one itself', async () => {
+    const { own } = start(agents([talk(file('shed', says('[m0000001 from door] is clear.')))]))
+    await own.settled()
+    own.add('agent-a', [message('m0000001', 'a')])
+    expect(wordsIn(folder)).toHaveLength(2)
   })
 
   it('are none that were told before all was forgotten, and none once it is closed', async () => {
