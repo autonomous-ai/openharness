@@ -203,6 +203,8 @@ export interface TalkOptions {
   ideas?: Ideas
   /** The model that answers them is not on our own servers (model.ts): they are told so when they ask where their words go. */
   isElsewhere?: boolean
+  /** The model that talks with them is their own ("Your own model", model.ts): where it fails, they are told it is theirs. */
+  isTheirs?: boolean
   /** They touched: it is tried now. */
   tryNow?: () => void
   /** A talk is over. */
@@ -240,6 +242,8 @@ export interface State {
   /** What thinks gives way while they talk, a minute past the last word at most: a talk whose end was never told holds nothing. */
   holding?: { release: () => void; idle: NodeJS.Timeout }
   endedAt: number
+  /** That their own model for talking failed was said: once while Chief runs on it. */
+  toldTheirs: boolean
   /** The last one ended as nobody said anything more. */
   isFaded?: boolean
   /** Since when a Pro is there. */

@@ -39,6 +39,8 @@ import { CHIEF_VOICE_FOLDER, KeptVoice } from '../cable/chiefKept.js'
 import { VoiceWatch } from '../cable/chiefVoice.js'
 import { STANDBY } from '../chief/standby.js'
 import { createChiefSend, REASONS } from '../cable/chiefSend.js'
+import { createChiefWords } from '../cable/chiefWords.js'
+import type { ChiefAnswers } from '../cable/chiefAnswer.js'
 import { createChiefSharing } from './devicesChief.js'
 import { openDaemon, whereFor } from '../agentClient/daemon.js'
 import { createDisplayWake } from '../cable/displayWake.js'
@@ -1928,7 +1930,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     ask: (machineId, payload, timeoutMs) => laneAsks(fleet)(machineId, 'notice_post', payload, timeoutMs),
     tell: (line) => chiefLines.tell(line),
     without: (body) => chief.without(body),
-    forgot: (until) => part.call('chief', () => chiefHeld.forget(Date.parse(until))),
+    forgot: (until) => {
+      part.call('chief', () => chiefHeld.forget(Date.parse(until)))
+      void chiefAnswers().then((answers) => answers.forget(Date.parse(until)), () => {})
+    },
     changed: () => part.call('dial', () => holdLane()),
     volume: (pro) => part.call('chief', () => chief.volumeHeard(pro)),
     over: () => part.call('chief', () => chief.over()),
@@ -1940,15 +1945,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     quiet: () => part.call('chief', () => chief.quieted()),
   })
   const chiefLine = createChiefLine({
-    open: deps.chief?.line ?? ((machineId) => openDaemon({ ...whereFor(undefined), dataDir: core.dataDir }, machineId)),
-    machine: (machineId) => {
-      if (machineId === core.machine.id()) return { name: core.machine.name(), off: false }
-      const known = machines.find(machineId)
-      return { name: known?.name || 'Its computer', off: known?.state === 'offline' }
-    },
-    others: () => machines.list().machines.flatMap(({ machineId, local, state }) => !local && state === 'ready' ? [machineId] : []),
-    permission: (agentId) => openQuestions.of(agentId)?.permission === true,
-    log,
+    open: deps.chief?.line ?? ((machineId, asked) => openDaemon({ ...whereFor(undefined), dataDir: core.dataDir }, machineId, undefined, asked)),
+    here: () => core.machine.id(),
+    isOff: (machineId) => machineId !== core.machine.id() && machines.find(machineId)?.state === 'offline',
   })
   // One no list places is asked of this computer, which knows its own stopped ones, and that there is none.
   const machineOf = (agentId: string): string => fleet?.machineOf(agentId) || core.machine.id()
@@ -1968,17 +1967,31 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       chief.rest()
     }),
   })
-  const chiefSend = createChiefSend({
+  // Words for an agent of this computer, from Chief here or on another of the person's: its code is read at the first of them.
+  let answering: Promise<ChiefAnswers> | undefined
+  const chiefAnswers = (): Promise<ChiefAnswers> => answering ??= import('../cable/chiefAnswer.js').then(({ ChiefAnswers, CHIEF_ANSWERS_FILE }) => new ChiefAnswers({
+    file: join(core.dataDir, CHIEF_ANSWERS_FILE),
     refresh,
+    place: (agentId, read) => chiefLine.place(agentId, read),
     question: (agentId) => openQuestions.of(agentId),
-    asked: (agentId) => openQuestions.soon(agentId),
-    answer: (agentId, answer) => chiefLine.answer(machineOf(agentId), agentId, answer),
+    asked: (agentId) => Promise.race([openQuestions.soon(agentId), chiefLine.asked(agentId)]),
+    asksOutside: (agentId) => cableHost.asksOutside(agentId),
+    answer: async (agentId, answer) => {
+      const became = await chiefLine.answer(agentId, answer)
+      // The core tells it closed a second later, and an order then would wait for it.
+      if (became?.ok) openQuestions.closed(agentId, answer.requestId)
+      return became
+    },
+    words: chiefWords,
+    now: Date.now,
+    log,
+  }))
+  const chiefWords = createChiefWords({
     // Words its app holds are told of as a dial's are, to Chief.
     outside: (agentId, text, ended, rests) => !cableHost.runsOutside(agentId) ? undefined : rests ? { ok: false, message: REASONS.busy } : cableHost.sendTurn(agentId, text, undefined, { device: 'chief', say: (line) => {
       const end = endOf(line)
       if (end) ended(end)
     } }),
-    follow: ({ agentId, text, machine }, { at, said, isOutside }) => chiefHeld.follow({ agentId, words: text, at, said, ...(!isOutside && { machine: machine ?? machineOf(agentId) }) }),
     ended: (id, end) => chiefHeld.ended(id, end),
     // As the dial's plain words to a pane (`paneSend`), but answered once it is known what became of them.
     pane: (agentId, text, rests) => {
@@ -1989,7 +2002,18 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         return became
       })
     },
-    elsewhere: ({ agentId, text, machine, rests }) => chiefLine.say(machine ?? machineOf(agentId), agentId, text, rests),
+    elsewhere: (agentId, text) => chiefLine.say(agentId, text),
+  })
+  const chiefSend = createChiefSend({
+    here: () => core.machine.id(),
+    machineOf,
+    machine: (machineId) => {
+      const known = machines.find(machineId)
+      return { name: known?.name || 'Its computer', off: known?.state === 'offline' }
+    },
+    take: async (send) => (await chiefAnswers()).take(send),
+    ask: (machineId, chief, timeoutMs) => laneAsks(fleet)(machineId, 'notice_post', { chief }, timeoutMs),
+    follow: ({ id, agentId, text, machine }, { at, said }) => chiefHeld.follow({ id, agentId, words: text, at, said, ...(!(machine === core.machine.id() && cableHost.runsOutside(agentId)) && { machine }) }),
     taken: ({ agentId, decision }) => part.call('chief', () => {
       rung((rings) => rings.acted(agentId))
       fleet?.spokeTo(agentId)
@@ -5560,6 +5584,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       take: (id, forThem) => chiefSharing.take(id, forThem),
       past: (machine, ask) => chiefSharing.past(machine, ask),
       forget: () => chiefSharing.forget(),
+      own: (mind, chosen) => chiefSharing.own(mind, chosen),
     }),
     // `harness eye`'s `eyeAsk` and `eyeShow`: the Eye's module is made whenever there is a listener to give them to.
     ...eye?.handlers,
@@ -6440,7 +6465,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // A pick names a row alone (cable/noticeFrames.ts parseNoticeAnswer).
       answered: (_from, answer) => 'pick' in answer || ROW_CARD_ID.test(answer.id)
         ? answerRow(rowPresses, replySends, answer) : answerNotice(notices, replySends, answer),
-      chief: (from, payload) => chiefSharing.heard(from, payload),
+      chief: async (from, payload) => {
+        const { ready, send, became } = (payload ?? {}) as { ready?: unknown; send?: unknown; became?: unknown }
+        return ready !== undefined || send !== undefined || became !== undefined ? (await chiefAnswers()).heard({ ready, send, became }) : chiefSharing.heard(from, payload)
+      },
       viewed: refresh,
       now: monotonic,
       log,

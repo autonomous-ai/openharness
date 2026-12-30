@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import type { Collect, PastPage } from '../chief/decide/collect.js'
 import type { Pages } from '../chief/decide/pages.js'
 import { chiefFolder } from '../chief/folder.js'
+import type { Chosen, Mind } from '../chief/shared/ownModel.js'
 import type { Share, ShareDeps } from '../chief/shared/share.js'
 import type { WatchDesk } from '../chief/watch/remote.js'
 import type { MachineListCache } from '../device/machineList.js'
@@ -43,6 +44,8 @@ export interface ChiefSharing extends Pick<Share, 'resume' | 'proCame' | 'proWen
   forget(): Promise<Forgotten>
   /** What the person answered in old sessions on that computer (chief/decide/collect.ts). Null: it does not answer now, or still reads. */
   past(machine: string, ask: Parameters<Collect['page']>[0]): Promise<PastPage | null>
+  /** The person set a mind of Chief's to their own model, or back to ours (null). */
+  own(mind: Mind, chosen: Chosen | null): Promise<void>
   /** It answers on the lane. */
   alive(machineId: string): void
   /** Whether the lane is to be held for this, with no dial here or elsewhere. */
@@ -108,6 +111,7 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
         return null
       }
     },
+    own: async (mind, chosen) => { await (await load()).own(mind, chosen) },
     async forget() {
       try {
         const listed = Promise.race([deps.machines.refresh({ maxAgeMs: LIST_FRESH_MS }), new Promise((late) => { setTimeout(late, LIST_MS).unref() })])

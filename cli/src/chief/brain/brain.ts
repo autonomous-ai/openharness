@@ -43,7 +43,7 @@ import { lastsBy } from './effect.js'
 import { openThink, THINKS, type Think } from './think.js'
 import { openToldChief } from './toldChief.js'
 import { openTools } from './tools.js'
-import { openIdeasDoor, openTalkDoor } from './door.js'
+import { accessOf, openMindDoor, openTalkDoor } from './door.js'
 import { isMicHeld } from './microphone.js'
 
 /** Lines that are written together are told of together. */
@@ -108,9 +108,11 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const untold = whenAsked(took)
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, writes: () => { const turn = talk?.turn(); if (turn) turn.isWriting = true }, log })
-  const ideasDoor = await openIdeasDoor(model, log)
+  const ideasDoor = await openMindDoor(model, 'ideas', log), thinkDoor = await openMindDoor(model, 'think', log)
   const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, trace, took: (is) => took(is) })
 
+  /** A Pro is plugged in at one of their computers: not before the devices have said so. */
+  let isPlugged = false
   /** Whether it thinks here: undefined until the devices have said. */
   let isMine: boolean | undefined
   let turning: Promise<void> = Promise.resolve()
@@ -129,13 +131,13 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         await Promise.all([was?.think.close(), was?.session.close(), was?.past.close(), was?.trainer.close(), was?.ideas.close()])
         return
       }
-      const own = openSession({ name: 'think', system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think?.think.fresh(), thinks: THINKS, waits: untilFree, trace, took: (is) => took(is) })
-      const past = openPast({ book, reader, decisions, access: model, log, trace, pace: write.pace, told: () => think?.trainer.look() })
+      const own = openSession({ name: 'think', system: prompt('think'), tools: tools.access('think'), model: thinkDoor.model, folder, log, onFresh: () => think?.think.fresh(), thinks: THINKS, waits: untilFree, trace, took: (is) => took(is) })
+      const past = openPast({ book, reader, decisions, access: accessOf(model, 'think'), checks: model, log, trace, pace: write.pace, told: () => think?.trainer.look() })
       think = {
         session: own,
         think: openThink({
-          folder, reader, decisions, notes, session: own, ask: asking(model), log, trace, from,
-          recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], model, { signal }),
+          folder, reader, decisions, notes, session: own, ask: asking(accessOf(model, 'think')), log, trace, from,
+          recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], accessOf(model, 'think'), { signal }),
           own: (d, signal) => { const access = theirs(); return access && ownPick(d, access, { signal }) },
           proposes: (asked, signal) => proposes(asked, model, signal),
           tongues: () => talk?.tongues() ?? [],
@@ -149,7 +151,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         trainer: openTrainer({ book, decisions, past, own: theirs, log, trace }),
         // The third mind: a Claude Code of its own for each round, on a smarter model where there is one. It waits for nobody, and nobody for it.
         ideas: openIdeas({
-          folder, reader, decisions, notes, ask: asking(model), log, trace, wished, tongues: () => talk?.tongues() ?? [],
+          folder, reader, decisions, notes, ask: asking(accessOf(model, 'ideas')), log, trace, wished, tongues: () => talk?.tongues() ?? [], isPlugged: () => isPlugged,
           looks: tools.looks,
           open: () => openSession({ name: 'ideas', system: prompt('ideas'), tools: tools.access('ideas'), model: ideasDoor.model, folder, log, thinks: IDEAS_THINKS, trace }),
         }),
@@ -171,16 +173,17 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       },
     },
     isElsewhere: model.minds?.talk !== undefined,
+    isTheirs: model.minds?.talk?.isTheirs === true,
     isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()),
     behind: () => think?.think.behind() ?? { agents: 0, starting: isMine !== false },
-    report: (asked) => reason({ ...asked, ...REPORT_TOKENS, access: model, timeoutMs: SENTENCE_MS, first: true }),
-    standing: (asked) => reason({ ...asked, ...ASKED_TOKENS, access: model, timeoutMs: READS_MS, first: true }),
+    report: (asked) => reason({ ...asked, ...REPORT_TOKENS, access: accessOf(model, 'talk'), timeoutMs: SENTENCE_MS, first: true }),
+    standing: (asked) => reason({ ...asked, ...ASKED_TOKENS, access: accessOf(model, 'talk'), timeoutMs: READS_MS, first: true }),
     isOut: reach.isOut,
     checkOut: reach.check,
     whom: (asked, signal) => toWhom(asked, model, signal),
     through: (asked, signal) => through(asked, { ...model, ...model.minds?.word }, signal),
     reads: (asked, signal) => readsAs(asked, model, signal),
-    bears: (asked, signal) => bears(asked, model, signal),
+    bears: (asked, signal) => bears(asked, accessOf(model, 'talk'), signal),
     tryNow: () => { void reach.tryNow() },
     isMicHeld: () => isMicHeld(),
     ended: () => auto?.look(),
@@ -236,6 +239,11 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       else if ('mode' in told) modes.set(told.mode)
       else if ('taken' in told) decisions.taken(told.taken)
       else if ('talks' in told) giveWay(told.talks)
+      else if ('plugged' in told) {
+        isPlugged = told.plugged
+        // What they had asked for, or is due, waited for it.
+        if (isPlugged) think?.ideas.look()
+      }
       else if (!line!.takes(told)) talk!.line(told)
     },
     async close() {
@@ -252,7 +260,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       decisions.stop()
       await Promise.all([talk!.close(), turning, session.close()])
       clearTimeout(telling)
-      await Promise.all([tools.close(), door.close(), ideasDoor.close()])
+      await Promise.all([tools.close(), door.close(), ideasDoor.close(), thinkDoor.close()])
     },
   }
 }

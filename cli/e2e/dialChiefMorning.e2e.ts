@@ -82,7 +82,11 @@ describe('Chief is there at once', () => {
 
   it('in the morning as in the evening: with the greeting, and what they say first is heard from its first sound on', async () => {
     await chief.list([{ id: 'd1', topic: 'Phone prices', agent: 'button edge', since: Math.round(Date.now() / 1_000) }])
+    const opened = backend.speechOpened
     await (await plug()).when('chief.ready')
+    // It is opened as the Pro is plugged in, and nobody taps in the same hundredth of a second.
+    const isOpen = async (before: number) => { await until('its stream to be open before they tap', () => backend.speechOpened > before || null, 10_000, 2) }
+    await isOpen(opened)
     await talk('What waits?', 'The phone prices.')
 
     writeFileSync(dials, '[]')
@@ -92,8 +96,9 @@ describe('Chief is there at once', () => {
     // What a computer does whose clock moved on so far is over by then.
     await new Promise((resolve) => setTimeout(resolve, 5_000))
 
-    const morning = await plug()
+    const overnight = backend.speechOpened, morning = await plug()
     const [welcome, ready, list] = [await morning.when('welcome'), await morning.when('chief.ready'), await morning.when('chief.list')]
+    await isOpen(overnight)
     const first = await talk('Good morning, what waits?', 'Still the phone prices.')
     console.log(`ready ${ready - welcome} ms after the welcome, the list ${list - welcome}; words known ${first.known} ms after the tap, answered ${first.spoke}`)
     expect(ready - welcome).toBeLessThan(500)
@@ -113,8 +118,11 @@ describe('Chief is there at once', () => {
     await pro.dial.next((m) => m.t === 'chief.ready', 20_000, 'chief.ready', since)
     console.log(`welcomed ${welcomed} ms after it was asked, Chief there after ${Math.round(performance.now() - asked)}`)
     expect(welcomed).toBeLessThan(2_000)
-    // What it heard first of Chief: that the one it knew is gone, or that a talk it may be in is over where the next is there already.
-    expect(pro.dial.messages.slice(since).map(({ t }) => String(t)).filter((t) => t.startsWith('chief.')).slice(0, 2)).toEqual([expect.stringMatching(/^chief\.(gone|over)$/), 'chief.control'])
+    const heard = pro.dial.messages.slice(since).map(({ t }) => String(t)), [last, first] = [heard.slice(0, heard.indexOf('hello')), heard.slice(heard.indexOf('hello'))].map((some) => some.filter((t) => t.startsWith('chief.')))
+    // As Harness ends it is told that Chief is gone.
+    expect(last).toEqual(['chief.gone'])
+    // What it heard first of the next: that the one it knew is gone, or that a talk it may be in is over where that is there already.
+    expect(first!.slice(0, 2)).toEqual([expect.stringMatching(/^chief\.(gone|over)$/), 'chief.control'])
     await until('its sign-in to be there', () => backend.nodeUp(MACHINE.machineId) || null, 60_000)
     await talk('And now?', 'Here I am.')
   })

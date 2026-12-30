@@ -58,7 +58,7 @@ function ofForm({ words }: PastAnswer, { question, options }: NonNullable<PastAn
 }
 
 /** What they typed. */
-async function ofWords({ said, words, began, project }: PastAnswer, access: LookAccess, signal: AbortSignal): Promise<Found | None> {
+async function ofWords({ said, words, began, project }: PastAnswer, access: LookAccess, signal: AbortSignal, checks: LookAccess): Promise<Found | None> {
   if (!said || /^[!/<]/.test(words)) return 'nothing of an agent before it'
   /** Its one word, how sure of each. It takes no place in the line, so it waits by itself while they talk. */
   const word = async (name: string, told: string, among: string[]): Promise<number[]> => { await free(signal); return chancesOf({ system: prompt(name), text: told, access, words: among, timeoutMs: WORD_MS, signal }) }
@@ -81,16 +81,17 @@ async function ofWords({ said, words, began, project }: PastAnswer, access: Look
   if (read < SAYS_SO) return 'not sure what it takes'
   const mark = typeof asked?.agent === 'number' && options[asked.agent] !== undefined ? asked.agent : undefined
   await free(signal)
-  const proposed = await proposes({ said, question, options, mark }, access, signal)
+  const proposed = await proposes({ said, question, options, mark }, checks, signal)
   return {
     question, options, facts: texts(asked?.facts).slice(0, FACTS).map((fact) => clip(fact, FACT_CHARS)), kind: DECISION_KINDS.find((kind) => kind === asked?.kind) ?? 'other',
     call, read: Math.floor(read * 1_000) / 1_000, ...(proposed !== undefined && { proposed }),
   }
 }
 
-/** One answer of theirs as a decision, or why it is none. Rejects with LookFailed where the model gives no answer now. */
-export async function read(answer: PastAnswer, access: LookAccess, signal: AbortSignal): Promise<Decision | None> {
-  const found = answer.form ? ofForm(answer, answer.form) : await ofWords(answer, access, signal)
+/** One answer of theirs as a decision, or why it is none. Rejects with LookFailed where the model gives no answer now. [checks]: where which option the agent's words
+ *  propose is asked, which is ours whatever they chose. */
+export async function read(answer: PastAnswer, access: LookAccess, signal: AbortSignal, checks: LookAccess = access): Promise<Decision | None> {
+  const found = answer.form ? ofForm(answer, answer.form) : await ofWords(answer, access, signal, checks)
   if (typeof found === 'string') return found
   return {
     id: pastId(answer), t: answer.at, agent: answer.agent, machine: answer.machine, message: 0, ...found, spoken: '',

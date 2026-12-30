@@ -14,6 +14,7 @@ import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
 import type { ChiefLine } from '../types.js'
 import { Book, empty, holding, KINDS, none, pageIn, type Forgot, type Have, type Kind, type Line, type Lines, type Page } from './book.js'
+import { newerOwn, ownIn, readOwn, setOwn, takeOwn, type Chosen, type Mind, type OwnModels } from './ownModel.js'
 
 /** After a line, for those that come with it. */
 export const SOON_MS = 300
@@ -35,10 +36,12 @@ export const RETRY_MOST_MS = 60_000
 /** The longest Chief waits, as it starts, for every other computer that is on: thinking before it has heard them, it would
  *  bring again what the person has decided there. */
 export const FIRST_MS = 10_000
-/** The person is waiting for their words to go. */
-export const TAKE_MS = 700
 /** A decision is held for the computer that answers it for this long, unless its line says sooner what became of it. */
 export const TAKEN_MS = 2 * 60_000
+/** Chief's own answer, in Auto, waits so long for each other computer. */
+export const TAKE_MS = 700
+/** [isAsking]: Chief's own, in Auto, which only asks yet: it holds up none of their own words. */
+interface Taken { by: string; w: string; at: number; isAsking?: true }
 /** A word of where they are is told again with the next exchange. */
 const MOVE_MS = 3_000
 const ASK_MS = 15_000
@@ -100,6 +103,9 @@ interface Said {
   /** How far any Chief it knows of has thought. */
   to?: string
   at?: At
+  /** The person's own models, keys and all (ownModel.ts): never a line of the book. A Chief that says none, or is older than this field,
+   *  leaves what is here as it is. */
+  own?: OwnModels
 }
 
 function haveOf(value: unknown): Have {
@@ -123,12 +129,14 @@ const isAhead = (a: Have, b: Have, kinds: readonly Kind[] = KINDS): boolean => k
 
 /** Null for what no Chief says. */
 function saidIn(value: unknown): Said | null {
-  const { me, t, have, base, pack, more, page, forgot, since, to, at } = object(value), { w, have: until } = object(forgot), where = atIn(at)
+  const { me, t, have, base, pack, more, page, forgot, since, to, at, own } = object(value), { w, have: until } = object(forgot), where = atIn(at)
   const named = object(have)
   if (!isLetters(me)) return null
+  const theirs = ownIn(own)
   return {
     me, ...(isTime(t) && { t }), have: haveOf(have), kinds: KINDS.filter((kind) => (kind !== 'journal' && kind !== 'quiet') || named[kind] !== undefined), base: haveOf(base), ...(typeof pack === 'string' && { pack }), ...(more === true && { more }),
     ...(isTime(page) && { page }), ...(isTime(w) && { forgot: { w, have: haveOf(until) } }), ...(isTime(since) && { since }), ...(isTime(to) && { to }), ...(where && { at: where }),
+    ...(Object.keys(theirs).length && { own: theirs }),
   }
 }
 
@@ -199,7 +207,9 @@ export class Share {
   private seenAt = -Infinity
   /** A talk is on at another computer, or none is, as Chief was told since it is there. */
   private isElsewhere: boolean | undefined
-  private readonly taken = new Map<string, { by: string; w: string; at: number; isSure: boolean }>()
+  /** A Pro is plugged in here or at another computer, or none is, as Chief was told since it is there. */
+  private isPlugged: boolean | undefined
+  private readonly taken = new Map<string, Taken>()
   private readonly timers = new Map<'soon' | 'here' | 'again' | 'prune' | 'first' | 'gone' | 'quiet', NodeJS.Timeout>()
   /** When this computer was last seen awake, and when old talk was last taken out (ms). */
   private tickedAt = 0
@@ -225,7 +235,10 @@ export class Share {
   }
 
   /** The last Pro here was unplugged. */
-  proWent(): void { this.isHere('pro', false) }
+  proWent(): void {
+    this.isHere('pro', false)
+    this.plugs()
+  }
 
   /** Before it thinks here, every other computer that is on is to be heard, FIRST_MS at most: what is known of them may be
    *  old. With none it goes on as it was. */
@@ -245,6 +258,7 @@ export class Share {
     this.since = this.proAt ?? new Date(this.now()).toISOString()
     this.thinks = undefined
     this.isElsewhere = undefined
+    this.isPlugged = undefined
     // It read its files before it could be told of what came into them meanwhile.
     this.deps.tell({ shared: true })
     this.deps.changed?.()
@@ -558,11 +572,12 @@ export class Share {
         packed = (await pack(JSON.stringify({ ...(count && { lines: found.lines }), ...givenPage }))).toString('base64')
         if (packed.length <= PACK_BYTES || count <= 1) break
       }
-      const to = [this.to, this.farthest].filter((at) => at !== undefined).sort().at(-1)
+      const to = [this.to, this.farthest].filter((at) => at !== undefined).sort().at(-1), own = readOwn(book.folder)
       return {
         me: book.me, t: new Date(this.now()).toISOString(), have: book.have(), base: said?.have ?? none(), ...(packed !== undefined && { pack: packed }), ...(more && { more: true as const }),
         ...(page && { page: page.w }), ...(forgot && { forgot: { w: forgot.w, have: forgot.have } }), ...(this.since && { since: this.since }), ...(to !== undefined && { to }),
         ...(this.here.w && { at: this.at() }),
+        ...(Object.keys(own).length && { own }),
       }
     })
   }
@@ -578,6 +593,12 @@ export class Share {
         this.deps.log('[chief] share: the person said forget on another computer, and it is forgotten here')
       }
       if (book.forgot && said.forgot && said.forgot.w >= book.forgot.w) this.isTold(book, peer.id)
+      // A mind of theirs set at another computer: this computer's Chief starts again on it.
+      if (said.own && newerOwn(readOwn(book.folder), said.own).length) {
+        const { folder } = book, own = said.own
+        await this.deps.without(async () => { takeOwn(folder, own) })
+        this.deps.log('[chief] share: the person set their own model on another computer')
+      }
       let lines = empty(), page: Page | undefined
       if (said.pack) {
         const opened = object(JSON.parse((await unpack(Buffer.from(said.pack, 'base64'), { maxOutputLength: OPEN_BYTES })).toString('utf8')))
@@ -617,7 +638,7 @@ export class Share {
     if (take !== undefined) {
       const { id, w, mode } = object(take)
       if (!(typeof id === 'string' && id.length <= 40 && isTime(w) && isLetters(me) && (mode === undefined || mode === '' || isTime(mode)))) return { error: 'BAD_REQUEST' }
-      return { ok: (mode === undefined || this.leavesIt(mode)) && this.giveUp(id, w, me) }
+      return { ok: (mode === undefined || this.leavesIt(mode)) && this.giveUp(id, w, me, mode !== undefined) }
     }
     const said = saidIn(payload)
     if (!said) return { error: 'BAD_REQUEST' }
@@ -633,6 +654,18 @@ export class Share {
       this.deps.log(`[chief] share: what another computer gave was not taken (${errorKind(error)})`)
       return { error: 'NOT_TAKEN' }
     }
+  }
+
+  /** The person set [mind] at this computer, to their own or back to ours (null): this Chief starts again on it, and every other computer
+   *  of theirs is given it at once, or as soon as it is back. Rejects with nobody signed in. */
+  async own(mind: Mind, chosen: Chosen | null): Promise<void> {
+    await this.alone(async () => {
+      const book = this.book()
+      if (!book) throw new Error('NOT_SIGNED_IN')
+      const { folder, me } = book
+      await this.deps.without(async () => { setOwn(folder, me, mind, chosen) })
+    })
+    this.exchangeAll()
   }
 
   // ── Forgetting ────────────────────────────────────────────────────────────────────────────────────
@@ -802,15 +835,26 @@ export class Share {
       // Their next words are to what was said here: it is given now, and waits for no other line.
       void this.exchange(taker)
     }
-    if (this.isElsewhere === talks.length > 0) return
-    this.isElsewhere = talks.length > 0
-    this.deps.tell({ talks: this.isElsewhere })
+    if (this.isElsewhere !== talks.length > 0) {
+      this.isElsewhere = talks.length > 0
+      this.deps.tell({ talks: this.isElsewhere })
+    }
+    this.plugs()
+  }
+
+  /** Chief is told whether a Pro is plugged in at any of the computers, as that changes. */
+  private plugs(): void {
+    const is = this.here.pro === true || this.others().some(({ at }) => at?.pro)
+    if (!this.since || this.isPlugged === is) return
+    this.isPlugged = is
+    this.deps.tell({ plugged: is })
   }
 
   // ── Once ──────────────────────────────────────────────────────────────────────────────────────────
 
-  /** Whether the person's words for a decision may go from here: nobody has answered it, or is answering, elsewhere. [forThem]: it is Chief that answers it, in Auto
-   *  (decide/auto.ts). Their own words wait for no computer that is silent; Chief's do, as they may be answering it there. */
+  /** The person's words for a decision are about to go: it leaves the light of every other Pro. False when they answered it at another
+   *  computer. That its agent gets an answer once, its own computer sees to (cable/chiefAnswer.ts): nobody is waited for here. [forThem]: it is Chief that
+   *  answers it, in Auto (decide/auto.ts). That waits for every computer, and one that is silent stops it: they may be answering it there. */
   async take(id: string, forThem = false): Promise<boolean> {
     const me = this.book()?.me
     if (!me) return true
@@ -818,16 +862,17 @@ export class Share {
     if (forThem) this.book()?.readOn()
     for (const [one, { at }] of this.taken) if (this.now() - at >= TAKEN_MS) this.taken.delete(one)
     const held = this.taken.get(id)
-    if (held && held.by !== me && this.now() - held.at < TAKEN_MS) return false
-    const mine = { by: me, w: new Date(this.now()).toISOString(), at: this.now(), isSure: false }
+    if (this.said.has(id) || (held && held.by !== me && (forThem || !held.isAsking))) return false
+    const mine: Taken = { by: me, w: new Date(this.now()).toISOString(), at: this.now(), ...(forThem && { isAsking: true }) }
     this.taken.set(id, mine)
-    // One that does not answer in time stops nothing of theirs.
     const asks = { me, take: { id, w: mine.w, ...(forThem && { mode: this.mode?.w ?? '' }) } }
-    const answers = await Promise.all(this.others().map((peer) => this.deps.ask(peer.id, { chief: asks }, TAKE_MS).then(({ ok }) => (forThem ? ok === true : ok !== false), () => !forThem)))
+    const answers = Promise.all(this.others().map((peer) => this.deps.ask(peer.id, { chief: asks }, forThem ? TAKE_MS : ASK_MS).then(({ ok }) => ok === true, () => false)))
+    if (!forThem) return true
+    const isFree = !(await answers).includes(false)
     if (this.taken.get(id) !== mine) return false
-    if (answers.includes(false)) { this.taken.delete(id); return false }
-    mine.isSure = true
-    return true
+    if (!isFree) this.taken.delete(id)
+    delete mine.isAsking
+    return isFree
   }
 
   /** Chief may answer for them at another computer: not while they talk with it here, nor where they went out of Auto after [w], the last that was known there. */
@@ -836,14 +881,14 @@ export class Share {
     return !this.here.talk && !(this.mode && this.mode.is !== 'auto' && this.mode.w > w)
   }
 
-  /** Another computer answers it. False when this one does: it was first, or its words are on their way. */
-  private giveUp(id: string, w: string, by: string): boolean {
+  /** Another computer answers it. False when this one does. Their own words go before Chief's, which only asks yet. */
+  private giveUp(id: string, w: string, by: string, forThem: boolean): boolean {
     // Answered here, and the other has not had the line: what was taken is forgotten in minutes, and by a restart.
     this.book()?.readOn()
     if (this.said.has(id)) return false
     const held = this.taken.get(id)
-    if (held && held.by !== by && this.now() - held.at < TAKEN_MS && (held.isSure || held.w < w || (held.w === w && held.by < by))) return false
-    this.taken.set(id, { by, w, at: this.now(), isSure: false })
+    if (held && held.by !== by && this.now() - held.at < TAKEN_MS && (forThem || !held.isAsking) && (held.by === this.book()?.me || held.w < w)) return false
+    this.taken.set(id, { by, w, at: this.now(), ...(forThem && { isAsking: true }) })
     this.deps.tell({ taken: id })
     return true
   }

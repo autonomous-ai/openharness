@@ -2,7 +2,7 @@ import { getEventListeners } from 'node:events'
 import { createServer, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AT_ONCE, holdLooks, LookFailed, reason, untilFree, type Reasoned } from './reason.js'
+import { AT_ONCE, chancesOf, holdLooks, LookFailed, oddsOf, reason, untilFree, type Reasoned } from './reason.js'
 
 /** A model that answers when it is told to. What was stopped is closed on its side too. */
 let server: Server
@@ -182,4 +182,47 @@ it('leaves nothing on a signal that lives as long as Chief', async () => {
   answer('one')
   await found
   expect(getEventListeners(chief.signal, 'abort')).toHaveLength(0)
+})
+
+// "Your own model" (part 9): a model of theirs gives no odds. The one word is asked as text, and anything but it is the safe side.
+describe('one word of a model of theirs', () => {
+  let theirs: Server, said: string, got: Array<{ path: string; body: string }>
+  beforeEach(async () => {
+    got = []; said = 'Yes.'
+    theirs = createServer((request, response) => {
+      let body = ''
+      request.on('data', (part) => { body += part }).on('end', () => {
+        got.push({ path: request.url!, body })
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ content: [{ type: 'text', text: said }] }))
+      })
+    })
+    await new Promise<void>((done) => theirs.listen(0, '127.0.0.1', done))
+  })
+  afterEach(async () => { theirs.closeAllConnections(); await new Promise((done) => theirs.close(done)) })
+  const access = () => ({ baseUrl: `http://127.0.0.1:${(theirs.address() as AddressInfo).port}`, model: 'their-think', key: async () => 'k', isTheirs: true as const })
+  const asking = { system: 'Is it so?', text: 'the notes', timeoutMs: 5_000, signal: new AbortController().signal }
+
+  it('is asked as text, and only its word counts as it: anything else is the other side, the safe one', async () => {
+    const odds: number[] = []
+    for (const one of ['Yes.', 'yes', 'No', 'Maybe.', 'Yes, but not all of it', '']) { said = one; odds.push(await oddsOf({ ...asking, access: access(), of: 'yes', against: 'no' })) }
+    expect(odds).toEqual([6, 6, -6, -6, -6, -6])
+    expect(got.every(({ path }) => path === '/v1/messages')).toBe(true)
+    // It may not think first: with 8 tokens deepseek-flash wrote only a thinking block, all 205 times (2026-12-30).
+    expect(JSON.parse(got[0]!.body)).toMatchObject({ model: 'their-think', temperature: 0, thinking: { type: 'disabled' }, messages: [{ role: 'user', content: 'the notes' }] })
+    expect(JSON.parse(got[0]!.body).system).toMatch(/^Is it so\?\n\nAnswer with one word: yes or no\.$/)
+  })
+
+  it('names one of the words, or none can be read', async () => {
+    said = 'B'
+    expect(await chancesOf({ ...asking, access: access(), words: ['a', 'b', 'c'] })).toEqual([0, 1, 0])
+    said = 'I would say B'
+    await expect(chancesOf({ ...asking, access: access(), words: ['a', 'b', 'c'] })).rejects.toThrow(new LookFailed('unreadable'))
+  })
+
+  it("takes no key of an agent's to their model, whatever is asked", async () => {
+    const key = `shop_${'a1b2c3d4'.repeat(4)}`
+    await reason({ system: 's', text: `the key is ${key}`, access: access(), thinking: 0, maxTokens: 20, timeoutMs: 5_000 })
+    await oddsOf({ ...asking, text: `the key is ${key}`, access: access(), of: 'yes', against: 'no' })
+    expect(got.map(({ body }) => body).join()).not.toContain(key)
+  })
 })

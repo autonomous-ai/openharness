@@ -4,7 +4,7 @@
  * decisions, a clip, nothing to say, Live's order, and words for an agent. Chief's process alone uses it, and nothing here
  * throws: with no devices there is no Pro, a clip is not taken, and words are not sent.
  */
-import { MODES, type ChiefClip, type ChiefLine, type ChiefRow, type Devices, type Mode, type PastAnswer, type Reader } from '../chief/types.js'
+import { MODES, type ChiefClip, type ChiefLine, type ChiefRow, type Devices, type Mode, type Over, type PastAnswer, type Reader } from '../chief/types.js'
 import { askDevices, streamDevices, tellDevices } from './listenerClient.js'
 
 /** A stream that ends or does not open is opened again 1 s later, the wait doubling to 30 s while it does not open, as the
@@ -15,18 +15,18 @@ const RETRY_MAX_MS = 30_000
 const LINE_MAX = 256 * 1024
 /** Past the devices' own bound on a delivery (services/devicesListener.ts CHIEF_SEND_MS), so its answer is the one heard. */
 export const SEND_WAIT_MS = 50_000
+const isOver = (value: unknown): value is Over => value === 'changed' || value === 'closed' || value === 'answered'
 /** Past the devices' own bound (services/devicesListener.ts CHIEF_SAY_MS) for what may begin a talk, which is answered once it sounds. */
 export const SAY_WAIT_MS = 15_000
-/** The person is waiting for their words to go: past what the devices give the other computers (chief/shared/share.ts
- *  TAKE_MS), and no more. */
+/** The person is waiting for their words to go, and nothing is waited for there. */
 export const TAKE_WAIT_MS = 1_000
 /** Past the devices' own bound on a page of old answers (services/devicesListener.ts CHIEF_PAST_MS), and what one may come to. */
 export const PAST_WAIT_MS = 85_000
 export const PAST_BYTES = 8 * 1024 * 1024
 /** The agents a Pro holds (services/devicesListener.ts CHIEF_KEYS_MAX): the devices refuse a longer list. */
 export const KEYS_MAX = 100
-/** Of a question on a screen that is answered (CHIEF_ON_SCREEN_MAX), so much of its words and of the choice. */
-export const ON_SCREEN_MAX = 1_000
+/** The choice that goes beside an answer (cable/chiefQuestion.ts OPTION_MAX). */
+export const CHOICE_MAX = 1_000
 /** The decisions a Pro holds (services/devicesListener.ts CHIEF_ROWS_MAX): the same. */
 export const ROWS_MAX = 49
 /** And the options they take with each, and so much of one (CHIEF_OPTIONS_MAX, CHIEF_OPTION_MAX). */
@@ -56,7 +56,7 @@ function lineOf(text: string): ChiefLine | null {
   let value: unknown
   try { value = JSON.parse(text) } catch { return null }
   if (!object(value)) return null
-  const { pro, quiet, seen, locked, speaking, perhaps, heard, speaks, touch, decision, mode, to, screen, note, nothing, over, sent, said, thinks, from, shared, taken, talks, out, back } = value
+  const { pro, quiet, seen, locked, speaking, perhaps, heard, speaks, touch, decision, mode, to, screen, note, nothing, over, sent, said, thinks, from, plugged, shared, taken, talks, out, back } = value
   if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
   if (typeof speaking === 'boolean') return { speaking }
   if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...doubted(perhaps), ...loudness(perhaps) } }
@@ -77,6 +77,7 @@ function lineOf(text: string): ChiefLine | null {
   }
   if (object(said) && typeof said.id === 'number' && typeof said.ok === 'boolean') return { said: { id: said.id, ok: said.ok } }
   if (typeof thinks === 'boolean') return { thinks, ...(typeof from === 'string' && { from }) }
+  if (typeof plugged === 'boolean') return { plugged }
   if (shared === true) return { shared }
   if (typeof taken === 'string') return { taken }
   if (typeof talks === 'boolean') return { talks }
@@ -204,15 +205,15 @@ export function createChiefClient(dataDir: string, deps: {
       const answer = await ask(dataDir, { type: 'chiefVolume', ...(level !== undefined && { level }) })
       return object(answer) && typeof answer.level === 'number' ? answer.level : undefined
     },
-    async send({ agentId, text, machine, decision, rests, question }) {
+    async send({ agentId, text, machine, decision, about, rests }) {
       // A choice that is cut is none: then all they said goes.
-      const at = question && { id: question.id.slice(0, ON_SCREEN_MAX), text: question.text.slice(0, ON_SCREEN_MAX), ...(question.option !== undefined && question.option.length <= ON_SCREEN_MAX && { option: question.option }) }
+      const { option, ...its } = about ?? {}, of = about && { ...its, ...(option !== undefined && option.length <= CHOICE_MAX && { option }) }
       let why: string | undefined
-      const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(rests && { rests }), ...(at && { question: at }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
+      const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(of && { about: of }), ...(rests && { rests }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
       if (!object(answer)) return { ok: false, reason: unsent(answer, why), ...(why?.startsWith('timeout') && { unknown: true }) }
       const followed = typeof answer.id === 'string' && { id: answer.id }
       if (answer.ok === true) return { ok: true, held: answer.held === true, ...followed }
-      return { ok: false, reason: typeof answer.reason === 'string' && answer.reason ? answer.reason : unsent(null, why), ...(answer.unknown === true && { unknown: true }), ...followed }
+      return { ok: false, reason: typeof answer.reason === 'string' && answer.reason ? answer.reason : unsent(null, why), ...(answer.unknown === true && { unknown: true }), ...(isOver(answer.over) && { over: answer.over }), ...followed }
     },
   }
 }

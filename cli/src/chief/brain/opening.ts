@@ -8,7 +8,7 @@
  * What came of an order of theirs (report.ts) begins one too, under the same rules and together with what else came up. It is
  * news and asks for nothing: it is told once, and once more as they come back where nobody had answered.
  */
-import { beforeNo, hadEnough, isHum, isNo, isYes, plain, type Tongue } from './heard.js'
+import { beforeNo, doubts, hadEnough, isHum, isNo, isQuestion, isYes, letsItBe, plain, saysNot, type Tongue } from './heard.js'
 import { COUNTS, SAID } from './speech.js'
 import { timeIn } from './when.js'
 import { stamp } from './page.js'
@@ -48,6 +48,8 @@ export const BACK_MS = 2_000
 const NEAR_MS = 60 * 60_000
 /** A minute in which they did nothing Chief can see is a pause, where they are here (part 13a). That they type is not known. */
 export const PAUSE_MS = 60_000
+/** Longer than this after the first that waits Chief waits for no pause, whatever came up after it. */
+const MOST_PAUSE_MS = 2 * 60_000
 /** Leave time to act. Where the agent gives less notice, use half the time it gave. */
 const NOTICE_MS = 15 * 60_000
 /** What is brought again within this of one that is due comes with it: of several, one opening, never one each. */
@@ -217,14 +219,15 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     return undefined
   }
   /** Part 13a: what Chief says by itself waits for a pause in what they do: a prompt they send, a touch, their coming back, or
-   *  a minute with nothing while they are here. Undefined: it is one now; else until when, Infinity for their coming back. What
-   *  is urgent, leave to run a command, their own time and the first words go as before, and take the rest with them. */
+   *  a minute with nothing while they are here. Undefined: it is one now; else until when, two minutes at most after the first
+   *  that waits: who sat at other work and gave no sign for ten minutes was never told. What is urgent, leave to run a command, their
+   *  own time and the first words go as before, and take the rest with them. */
   const atWork = (ids: string[], at: number): number | undefined => {
     if (returned || ids.some((id) => pressing(id) || isLeave(id) || isFirst(id) || raised(id)?.isTheirs)) return undefined
     const { isHere, didAt } = around()
-    if (!isHere) return Infinity
     const from = Math.min(...ids.map((id) => raised(id)?.due ?? came.get(id)!))
-    return didAt > from || at >= didAt + PAUSE_MS ? undefined : didAt + PAUSE_MS
+    const until = Math.min(isHere ? didAt + PAUSE_MS : Infinity, from + MOST_PAUSE_MS)
+    return didAt > from || at >= until ? undefined : until
   }
   const wait = (ms: number): void => {
     clearTimeout(timer)
@@ -271,8 +274,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     }
     const until = atWork(ids, at)
     if (until !== undefined) {
-      for (const id of ids) held(id, until === Infinity ? 'they are not here: it waits for their coming back' : 'they are at work: it waits for a pause')
-      return until === Infinity ? undefined : wait(until - at)
+      for (const id of ids) held(id, around().isHere ? 'they are at work: it waits for a pause' : 'nothing was seen of them for ten minutes: it waits for a sign of them, two minutes at most')
+      return wait(until - at)
     }
     isBeginning = true
     // Looked at once, as it would begin, and not while anything else holds it back.
@@ -582,6 +585,9 @@ export const isGreeting = (words: string): boolean => HELLO.test(plain(words))
 /** To "Got a minute?": they want to hear it. That is the one question then, so a greeting, a hum or "what is it" is the yes: to
  *  "Hi." it once said "Yes, I'm here.", and never told what it had come for (the first talk it began, 2026-12-29). */
 export const wantsIt = (words: string): boolean => isYes(words) || isHum(words) || isGreeting(words) || /^(?:hu+h|h+m+) ?\?$/iu.test(words.trim()) || (GO_ON.test(plain(words)) && !isBusy(words) && !/^[hm ]+$/u.test(plain(words)))
+/** A yes and at most three words more, misheard or misspelt ("Yes, go ahed."): to "Got a minute?" that can only open, whatever the rest was. */
+const YES_LED = /^(?:ye+s+|ye+a+h*|ye+p+|yu+p+|sure|ok|okay|oke|alright|ừ+m*|dạ|vâng|được|có|rồi)(?: \S+){1,3}$/u
+export const opensIt = (words: string): boolean => wantsIt(words) || (YES_LED.test(plain(words)) && !isQuestion(words) && !isBusy(words) && !letsItBe(words) && !saysNot(words) && !doubts(words))
 /** Or not now. "He is in a meeting" and "is Shelf busy" are none: they would have silenced Chief for an hour. */
 export const isBusy = (heard: string): boolean => {
   // The "không" of "vậy được không?" is no "not now".

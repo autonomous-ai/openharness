@@ -1,5 +1,6 @@
 // The devices (services/devices.ts): what the core tells them reaches the dial and the window bridges, what
 // they say reaches the core through its API alone, and the fleet failing costs the dial nothing.
+import { askedDigest } from '../chief/shared/saw.js'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -1487,8 +1488,8 @@ describe('Chief at the devices', () => {
     await eventually(() => expect(of('chief.keys').at(-1)).toEqual({ t: 'chief.keys', ids: ['a2', 'a1'] }))
     expect(tell('chiefVolume', { level: 4 })).toEqual({ level: 4 })
     pro.frame({ t: 'chief.control', op: 'next', decision: 'd1' })
-    // Words may follow: the way to each computer that is there is opened.
-    expect(line.mock.calls).toEqual([['m2']])
+    // Words may follow: the way to this computer's own agents is opened.
+    expect(line.mock.calls).toEqual([['machine-1']])
     // Taken, though this computer has no voice for it.
     expect(tell('chiefSay', { id: 7, text: 'The phone prices.' })).toEqual({ ok: true })
     const through = vi.spyOn(desk, 'through')
@@ -1506,7 +1507,7 @@ describe('Chief at the devices', () => {
   })
 
   it('words for an agent in a pane here light the Pro green once it took them, with the decision, and it is first on Live', async () => {
-    const { became, core, of, open, tell } = begin()
+    const { became, core, of, open, tell } = begin({ line: daemon() })
     open()
     const sent = tell('chiefSend', { agentId: 'a1', text: 'Open it.', decision: 'd1' }) as Promise<unknown>
     await eventually(() => expect(core.turns.deliver).toHaveBeenCalledWith('a1', 'Open it.', expect.any(String)))
@@ -1585,33 +1586,52 @@ describe('Chief at the devices', () => {
     await eventually(() => expect(lines.at(-1)).toEqual({ sent: { id: answer.id, agentId: 'orca-1', ok: false, reason: 'It stayed busy and never took them.' } }))
   })
 
-  it('a question of the agent\'s own is answered on its computer, and a permission is not', async () => {
-    const line = daemon([], { question_response: { ok: true } })
-    const { became, core, open, port, tell } = begin({ line })
+  const TEA = { key: 'Tea?', q: 'Tea?', options: ['Yes', 'No'], multi: false, canText: true }
+  /** Its answer, as Chief had read that question. */
+  const YES = { agentId: 'a1', text: 'yes', about: { conversation: 's1', screen: { id: 'q1', words: askedDigest('Tea?', ['Yes', 'No']) }, read: [] } }
+  it('a question of the agent\'s own is answered, by the one that was asked, and a permission is not', async () => {
+    const line = daemon([], { question_response: { ok: true }, session_get: { events: [] } })
+    const { core, open, port, tell } = begin({ line })
     open()
-    const asks = (requestId: string, more: Record<string, unknown> = {}) =>
-      port.card({ type: 'commander_question', agentId: 'a1', payload: { requestId, questions: [{ key: 'Tea?', q: 'Tea?', options: ['Yes', 'No'], multi: false, canText: true }], ...more } })
+    const asks = (requestId: string, more: Record<string, unknown> = {}) => port.card({ type: 'commander_question', agentId: 'a1', payload: { requestId, questions: [TEA], ...more } })
+    asks('q2', { questions: [{ ...TEA, key: 'Coffee?', q: 'Coffee?' }] })
+    expect(await tell('chiefSend', YES)).toEqual({ ok: false, over: 'changed', reason: 'It asks something else now.' })
+    asks('q3', { permission: true })
+    expect(await tell('chiefSend', YES)).toEqual({ ok: false, reason: 'It is asking for permission on its screen. That is answered at the keyboard.' })
     asks('q1')
-    expect(await tell('chiefSend', { agentId: 'a1', text: 'yes' })).toEqual({ ok: true, held: false })
+    expect(await tell('chiefSend', YES)).toEqual({ ok: true, held: false })
     expect(line).toHaveBeenCalledWith('machine-1')
     expect(core.turns.deliver).not.toHaveBeenCalled()
-    asks('q2', { permission: true })
-    const refused = tell('chiefSend', { agentId: 'a1', text: 'yes' })
-    await eventually(() => expect(core.turns.deliver).toHaveBeenCalledOnce())
-    became('rejected', 'permission_open')
-    expect(await refused).toEqual({ ok: false, reason: 'It is asking for permission on its screen. That is answered at the keyboard.' })
   })
 
   it('an agent of another computer is reached there, and one that is nowhere is asked for here', async () => {
-    vi.useFakeTimers()
-    const asking = begin({ line: daemon([], { agent_close: { activity: 'needs_input' }, agents_list: { agents: [{ id: 'a2', sessionId: 's2', createdAt: 'then', status: 'active' }] } }) })
-    const asked = asking.tell('chiefSend', { agentId: 'a2', text: 'yes', machine: 'm2' })
-    // The devices may hear of that question in a moment.
-    await vi.advanceTimersByTimeAsync(3_000)
-    expect(await asked).toEqual({ ok: false, reason: 'It waits for an answer on its screen.' })
-    expect(await begin({ line: daemon() }).tell('chiefSend', { agentId: 'a9', text: 'Hello?' })).toEqual({ ok: false, reason: 'It is not there any more.' })
-    const away = begin({ line: async () => { throw new Error('no way there') } })
-    expect(await away.tell('chiefSend', { agentId: 'a9', text: 'Hello?', machine: 'm2' })).toEqual({ ok: false, reason: 'Its computer cannot be reached now.' })
+    const { tell } = begin({ line: daemon() }), asked: unknown[] = []
+    seen.fleet!.answers.laneAsk = (async (machineId: string, type: string, { chief }: { chief: { ready?: true; send: unknown } }) => {
+      if (chief.ready) return { ok: true, answer: { ready: true } }
+      asked.push([machineId, type, chief.send])
+      return { ok: true, answer: { became: { ok: true, held: false } } }
+    }) as never
+    expect(await tell('chiefSend', { ...YES, agentId: 'a2', machine: 'm2' })).toEqual({ ok: true, held: false })
+    expect(asked).toEqual([['m2', 'notice_post', { ...YES, agentId: 'a2', id: expect.any(String) }]])
+    expect(await tell('chiefSend', { agentId: 'a9', text: 'Hello?' })).toEqual({ ok: false, reason: 'It is not there any more.' })
+    seen.fleet!.answers.laneAsk = (async () => ({ ok: false, error: 'NOT_CONNECTED' })) as never
+    expect(await tell('chiefSend', { agentId: 'a2', text: 'Hello?', machine: 'm2' })).toEqual({ ok: false, reason: 'Its computer cannot be reached now.' })
+  })
+
+  it('what another computer sends is typed here once, with no Pro and no dial, and told by its id', async () => {
+    const { became, core, requests } = begin({ line: daemon() })
+    vi.mocked(core.account.machines).mockResolvedValue({ status: 200, body: { success: true, data: { machines: ['machine-1', 'm2'].map((machineId) => ({ machineId, computerId: machineId, name: machineId, status: 'running' })) } } })
+    await seen.fleet!.deps.machines.refresh()
+    const from: Asker = { local: false, owner: true, accountOwner: true, connection: 'remote', machine: { machineId: 'm2', label: null } }
+    const says = (chief: Record<string, unknown>) => requests.notice_post({ chief }, from, never)
+    expect(await says({ ready: true })).toEqual({ ready: true })
+    const send = { id: 's1', agentId: 'a1', text: 'Open it.' }, both = [says({ send }), says({ send })]
+    await eventually(() => expect(core.turns.deliver).toHaveBeenCalled())
+    became('started')
+    expect(await Promise.all([...both, says({ became: 's1' })])).toEqual(Array(3).fill({ became: { ok: true, held: false } }))
+    expect(vi.mocked(core.turns.deliver).mock.calls).toEqual([['a1', 'Open it.', expect.any(String)]])
+    expect(await requests.notice_post({ chief: { send: { ...send, id: 's2' } } }, { ...from, machine: undefined } as never, never)).toMatchObject({ error: expect.any(String) })
+    expect(core.turns.deliver).toHaveBeenCalledOnce()
   })
 
   it('is off the Pro within the clip whose voice was refused, and back at the touch after which it speaks again', async () => {
@@ -1662,14 +1682,14 @@ describe('Chief at the devices', () => {
     expect(frames.map(({ t }) => t)).not.toContain('chief.gone')
   })
 
-  it('is started from its own files, and reaches another computer the way every tool of this one does', async () => {
+  it('is started from its own files, and asks this computer the way every tool of it does', async () => {
     const stop = vi.fn()
     vi.mocked(startChiefProcess).mockResolvedValue({ stop } as never)
     vi.mocked(openDaemon).mockRejectedValue(new Error('no way there'))
     const { port, tell } = begin({ faults: [] })
     await eventually(() => expect(startChiefProcess).toHaveBeenCalledWith({ log: expect.any(Function) }))
-    expect(await tell('chiefSend', { agentId: 'a9', text: 'Hello?', machine: 'm2' })).toEqual({ ok: false, reason: 'Its computer cannot be reached now.' })
-    expect(openDaemon).toHaveBeenCalledWith(expect.objectContaining({ dataDir }), 'm2')
+    expect(await tell('chiefSend', { agentId: 'a9', text: 'Hello?' })).toMatchObject({ ok: false })
+    expect(openDaemon).toHaveBeenCalledWith(expect.objectContaining({ dataDir }), 'machine-1', undefined, undefined)
     await port.stop()
     await eventually(() => expect(stop).toHaveBeenCalledOnce())
   })
@@ -1738,7 +1758,7 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
     start({ listen: listener.listen })
     expect(listener.listen).toHaveBeenCalledTimes(1)
     const [{ handlers, log }] = listener.given
-    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'limits', 'quota', 'unlock', 'lock', 'chief', 'chiefList', 'chiefSay', 'chiefThrough', 'chiefEnd', 'chiefKeys', 'chiefNews', 'chiefVolume', 'chiefSend', 'chiefWrote', 'chiefModel', 'chiefTake', 'chiefPast', 'chiefForget', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
+    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'limits', 'quota', 'unlock', 'lock', 'chief', 'chiefList', 'chiefSay', 'chiefThrough', 'chiefEnd', 'chiefKeys', 'chiefNews', 'chiefVolume', 'chiefSend', 'chiefWrote', 'chiefModel', 'chiefTake', 'chiefPast', 'chiefForget', 'chiefOwnModel', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
     // The eye module's own (cable/eye/eye.ts): one stream more than its line holds, so the module refuses the 6th itself.
     expect(handlers.eyeAsk).toMatchObject({ maxBytes: 1024, perSecond: 2, keyed: { limit: EYE_ASK_STREAMS } })
     expect(EYE_ASK_STREAMS).toBe(6)

@@ -29,7 +29,7 @@ import { DialPlainText, HEAD_BYTES, headOnce, plainHead } from './dialPlainText.
 import { VoiceSegments, realTimer, type RecordingLevel, type SegmentTranscriber, type TranscribeOptions, type Transcription, type VoiceRecording } from './voiceSegments.js'
 import { VoiceAhead } from './voiceAhead.js'
 import { loudnessOf } from './voiceGain.js'
-import { AFTER_WORDS_MS, isTooFew, lettersOf } from './voiceLevel.js'
+import { AFTER_WORDS_MS, isTooFew, isTooMany, lettersOf } from './voiceLevel.js'
 import { NO_WORD_MS, VoiceStream, type VoiceStreamDial } from './voiceStream.js'
 import { FirmwareTransfer, isP4Board, otaKeyFor } from './fwPush.js'
 import { PACK_VERSION } from './pets/pack.js'
@@ -3934,10 +3934,11 @@ export class CableSession {
     this.voice = null
     /** [words] are not all of it, by how long they spoke. */
     const isShort = (words: string | undefined) => !!words && !!segments && isCutShort(words, segments)
+    const isMadeUp = (words: string | undefined) => !!words && !!segments && isTooMany(words, segments.spokenFrom(0))
     /** They spoke on in the pause for which it was ended. */
     const isCutOff = () => turn?.pause !== undefined && (segments?.spokenFrom(turn.pause.fromMs, turn.wordMs) ?? 0) > CUT_OFF_MS
     // Words that are known already are told now, but behind those of a note before it, and not where they are not all.
-    if (note && !note.before && !isCutOff() && !isShort(segments?.soFar?.()?.text)) note.known = chief?.ended()
+    if (note && !note.before && !isCutOff() && !isShort(segments?.soFar?.()?.text) && !isMadeUp(segments?.soFar?.()?.text)) note.known = chief?.ended()
     const isVoice = note !== undefined && chief?.hasVoice === true
     const refusal = this.voiceRefusal?.generation === generation ? this.voiceRefusal : undefined
     this.voiceRefusal = undefined
@@ -4057,6 +4058,7 @@ export class CableSession {
     }
     // "Yes" may have been "Yes, but …": nobody has the rest, so Chief asks back.
     isDoubted ||= isCutOff()
+    if (note && isMadeUp(transcript)) transcript = ''
     if (!transcript) {
       // Speech with no word in the transcript is the transcriber's miss (language, noise, clipping), not a press with
       // nothing said; that one is told apart at a second, under which segments upload none (voiceSegments.ts, #6372).
