@@ -39,6 +39,7 @@ import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { readsAs } from './reads.js'
 import { bears } from './borne.js'
 import { unclaimed } from './claims.js'
+import { isDone } from './done.js'
 import { needsBy } from './needed.js'
 import { isOrdered } from './orders.js'
 import { through } from './through.js'
@@ -224,6 +225,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     aside: (asked, signal) => whose(asked, { ...model, ...model.minds?.word }, signal),
     reads: (asked, signal) => readsAs(asked, model, signal),
     bears: (asked, signal) => bears(asked, accessFor('talk'), signal),
+    isDone: (asked, signal) => isDone(asked, model, signal),
     claims: (asked, signal) => unclaimed(asked, { ...model, ...model.minds?.word }, signal),
     orders: (asked, signal) => isOrdered(asked, { ...model, ...model.minds?.word }, signal),
     tryNow: () => { void reach.tryNow() },

@@ -34,6 +34,7 @@ export const HELPERS: readonly Helper[] = [
   { name: 'think-undo', given: 'a question, the ways to answer it and the agent\'s message, whether it is a small thing that can be made the other way tomorrow (one word)', where: 'ours' },
   { name: 'ideas-check', given: 'an idea and the messages it rests on, whether it is so', where: 'ours' },
   { name: 'report', given: 'an order and what its agent did since, one sentence of news', where: 'ours' },
+  { name: 'done', given: 'what they asked an agent for and what it wrote last, masked, whether that is done (one word)', where: 'ours' },
   { name: 'asked-for', given: 'what they asked an agent for and what it wrote since, one sentence of how it stands', where: 'ours' },
   { name: 'past-ask', given: 'the last day of messages, at the first read', where: 'ours' },
   { name: 'past-which', given: 'the last day of messages, which of them need the person', where: 'ours' },

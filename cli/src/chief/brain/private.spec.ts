@@ -21,7 +21,7 @@ const start = async (report?: 'yes' | 'part' | { text: string; isPrivate: boolea
   devices = new FakeDevices()
   talk = openTalk({
     book, reader, decisions, devices, notes: await openNotes({ book, log: () => {} }),
-    delivery: openDelivery({ reader, decisions, devices }), log: () => {}, whom: async () => 4,
+    delivery: openDelivery({ reader, decisions, devices }), log: () => {}, whom: async () => 4, isDone: async () => true,
     ...(report && { report: async () => ({ text: JSON.stringify(typeof report === 'string'
       ? { done: report, said: 'Finn’s salary rose by $400.', isPrivate: true }
       : { done: 'yes', said: report.text, isPrivate: report.isPrivate }), ms: 1 }) }),

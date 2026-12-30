@@ -33,6 +33,7 @@ import type { Tooks } from './tooks.js'
 import type { Heard, Reading } from '../reads.js'
 import type { Stated } from '../borne.js'
 import type { Claimed } from '../claims.js'
+import type { Ending } from '../done.js'
 import type { MaybeOrder } from '../orders.js'
 import type { Ideas } from '../initiative.js'
 import type { HeardThere } from '../line/whose.js'
@@ -241,6 +242,8 @@ export interface TalkOptions {
   aside?: (asked: HeardThere, signal: AbortSignal) => Promise<number | undefined>
   /** Those of its sentences that are so by what it was told (borne.ts). Left out, none is taken for so. */
   bears?: (asked: Stated, signal: AbortSignal) => Promise<string[]>
+  /** Whether what they had asked an agent for is done, by its last words (done.ts). Left out, nobody could say. */
+  isDone?: (asked: Ending, signal: AbortSignal) => Promise<boolean>
   /** Those of its sentences to an order that nothing was sent of which do not sound as if it went (claims.ts). Left out, each may. */
   claims?: (asked: Claimed, signal: AbortSignal) => Promise<string[]>
   /** Whether an order for an agent is in what they said, where nothing in the words shows it (orders.ts). Left out, nobody could say. */
@@ -357,7 +360,7 @@ export interface State {
   /** What they had begun to say when a pause cut it. */
   short?: { text: string; said: string; at: number; /** The talk, and Chief's last line in it: behind another question, in another talk or once Chief has answered it, it is over. */ to: string; unsure?: string[]; loud?: number }
   /** What was finished while they were away, until they were told. */
-  finished: NewSince['finished']
+  finished: Array<NewSince['finished'][number] & { isDone?: boolean }>
   /** And what stopped on an error meanwhile. */
   broken: NewSince['broken']
   /** What they told Chief today, for a conversation begun anew (toldChief.ts): of the talk held here at once, of the whole day once read. */

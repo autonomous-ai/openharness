@@ -17,9 +17,11 @@ export interface ByList {
 }
 
 export function openByList(talk: Talking): ByList {
+  /** Those that were counted and not named, else all. */
+  const counted = (): Talking['finished'] => { const done = talk.finished.filter(({ isDone }) => isDone), stopped = talk.finished.filter(({ isDone }) => !isDone); return done.length > 2 ? stopped.length > 2 ? talk.finished : done : stopped.length > 2 ? stopped : talk.finished }
   /** What was answered while they were away, for one who wants to hear it: [of] these agents, or all. */
   const tellAnswers = (of?: ReadonlySet<string>): string => {
-    const all = talk.finished.filter(({ agent }) => !of || of.has(agent.id)).map(({ agent, asked, said }) => ({ who: talk.nameOf(agent.id), asked: oneLine(asked.text, 60).replace(/[.!?…]+$/, ''), says: ownReport({ order: asked.text.split('\n')[0], words: said.text, tongue: talk.tongue })?.what }))
+    const all = talk.finished.filter(({ agent }) => !of || of.has(agent.id)).map(({ agent, asked, said, isDone }) => ({ isDone, who: talk.nameOf(agent.id), asked: oneLine(asked.text, 60).replace(/[.!?…]+$/, ''), says: ownReport({ order: asked.text.split('\n')[0], words: said.text, tongue: talk.tongue })?.what }))
     talk.finished = of ? talk.finished.filter(({ agent }) => !of.has(agent.id)) : []
     return answersSaid(all, talk.tongue)
   }
@@ -36,7 +38,7 @@ export function openByList(talk: Talking): ByList {
     const some = (n: number): string => (n === 1 ? 'one' : String(n))
     if (turn.stands.did && talk.finished.length) {
       const { did: _, ...left } = turn.stands
-      if (asksWhichOnes(heard)) return did('they ask whose work that was', () => talk.finish(turn, whoseSaid([...new Set(talk.finished.map(({ agent }) => talk.nameOf(agent.id)))], talk.tongue), { ...left, did: true }))
+      if (asksWhichOnes(heard)) return did('they ask whose work that was', () => talk.finish(turn, whoseSaid([...new Set(counted().map(({ agent }) => talk.nameOf(agent.id)))], talk.tongue), { ...left, did: true }))
       const named = mentioned(talk.reader.agents(), heard).map(({ agent }) => agent.id), isTold = named.length > 0 && named.every((id) => talk.finished.some(({ agent }) => agent.id === id))
       // With a question beside it "what did it say?" may be of either: whose they mean, they say.
       if (asksWhatSaid(heard) ? isTold || (!named.length && !opens) : asksMore(heard) && !opens) return did('they want to hear what was answered', () => talk.finish(turn, tellAnswers(isTold ? new Set(named) : undefined), { ...left, did: true }))
