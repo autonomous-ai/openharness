@@ -24,6 +24,7 @@ typedef struct { ht_scene_t *scene; pod_hit_t hits[32]; uint8_t hit_count;
                  // Live's keys: the one under the finger, "" none, and each that is on the glass, or half on it under a stroke. What moves there: a key
                  // that changes and the light on one, the lamp of a green one, a figure at work.
                  char finger[ID_MAX];
+                 bool strokes;   // the touch goes on as a stroke or a swipe: the key it began on was not pressed
                  pod_live_key_t keys[12];
                  bool moves, blinks, works;
                } pod_out_frame_t;

@@ -453,6 +453,11 @@ static int depth(const char *id)
     const pod_hit_t *h = hit(POD_A_FOLLOW, id);
     return h ? (int)pod_key_read(&S, h->x, h->y).depth : -1;
 }
+static pod_key_depth_t depth_at(const char *id)   // the same while the grid moves
+{
+    const int i = atoi(id + 1);
+    return pod_key_read(&S, 12 + POD_KEY_W * (i % POD_LIVE_COLS), POD_LIVE_TOP + POD_LIVE_STEP * (i / POD_LIVE_COLS) - U.nav.live_y - U.nav.away).depth;
+}
 static bool moves(bool down, int x, int y)   // whether the app is to draw at once
 {
     bool changed;
@@ -476,15 +481,22 @@ static void a_key_goes_down_under_the_finger(void)
         CHECK(moves(true, x, y) && depth("a04") == POD_KEY_DOWN && depth("a03") == POD_KEY_UP);
         CHECK(!moves(true, x + POD_TAP_SLOP - 4, y) && !moves(true, x, y));   // a finger is never quite still
         bool rises = false;
+        const uint32_t pressed = now - 32;
         if (way == TAP) {
             CHECK(moves(false, x, y) && C->recording);   // whatever the press begins
             rises = true;
         }
         if (way == SIDEWAYS) {
             CHECK(moves(true, x - 40, y) && !C->recording);
-            rises = true;
         }
         if (way == STROKE) CHECK(moves(true, x, y - 60) && depth("a04") == -1 && U.nav.live_y == 60);
+        if (way == STROKE || way == SIDEWAYS) {   // it has pressed nothing: the key is on its way up in the first picture that shows so, and up 60 ms later
+            CHECK(depth_at("a04") == POD_KEY_HALF);
+            now += 60;
+            render();
+            CHECK(depth_at("a04") == POD_KEY_UP);
+            continue;
+        }
         if (way == LOST) {
             pod_ui_touch_cancel(&U);
             CHECK(pod_ui_take_changed(&U));
@@ -507,9 +519,37 @@ static void a_key_goes_down_under_the_finger(void)
             CHECK(++pictures < 10);
         }
         CHECK(half >= 1);
-        if (way == SIDEWAYS) (void)moves(true, x, y);
-        CHECK(depth("a04") == POD_KEY_UP);   // nor does it go down again as the finger comes back
+        if (way == TAP) CHECK(now - pressed >= 190 + 60);   // however short the touch was
     }
+    // A flick that is over before the next picture, and one that is drawn at each step: once the grid moves, no key is down.
+    for (int drawn_each = 0; drawn_each < 2; drawn_each++) {
+        live(125, 1);
+        const pod_hit_t *h = hit(POD_A_FOLLOW, "a04");
+        const int x = h->x + 100, y = h->y + 100;
+        CHECK(moves(true, x, y) && depth_at("a04") == POD_KEY_DOWN);
+        for (int i = 1; i <= 3; i++) {
+            (void)touch(true, x, y - 30 * i);
+            if (!drawn_each) continue;
+            render();
+            CHECK(!drawn() || depth_at("a04") != POD_KEY_DOWN);
+        }
+        (void)touch(false, x, y - 90);
+        render();
+        CHECK(drawn() == 90 && depth_at("a04") != POD_KEY_DOWN);
+        now += 60;
+        render();
+        CHECK(depth_at("a04") == POD_KEY_UP);
+    }
+    // Sideways and back again: it does not go down a second time.
+    live(20, 1);
+    const pod_hit_t *back = hit(POD_A_FOLLOW, "a04");
+    const int bx = back->x + 100, by = back->y + 100;
+    (void)moves(true, bx, by);
+    (void)moves(true, bx - 40, by);
+    (void)moves(true, bx, by);
+    now += 60;
+    render();
+    CHECK(depth("a04") == POD_KEY_UP);
     live(20, 1);   // on the line above them no key is pressed
     CHECK(!moves(true, 100, 30));
     for (int i = 0; i < 9; i++) CHECK(depth(IDS[i]) == POD_KEY_UP);

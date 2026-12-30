@@ -275,6 +275,16 @@ describe('it says when it has what comes next', () => {
     calls()
     expect([asked.length, devices.readies]).toEqual([2, [['v2', false]]])
   })
+  it('what was thought of a question that was answered meanwhile at another computer is thought about anew', async () => {
+    const d = beta()
+    await tap(d)
+    await pauses('v1', 'could you keep it closed')
+    const { mayAct } = talk.turn()!
+    decisions.close(d.id, 'typed', { words: 'Yes, open it' })
+    talk.line({ heard: { id: 'v1', text: 'could you keep it closed', ms: 100 } })
+    await settle()
+    expect([await mayAct, devices.sends]).toEqual([false, []])
+  })
   it('several sentences are one turn, and the model answers all of it', async () => {
     for (const text of ['Tell Docs to use the short title', 'Tell Docs to use the short title. Make it bold']) { await pauses(text, text); talk.line({ speaking: true }) }
     await pauses('v3', 'Tell Docs to use the short title. Make it bold. And keep the date')
