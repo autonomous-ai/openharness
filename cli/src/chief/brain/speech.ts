@@ -480,6 +480,13 @@ export const hasThemDo = (question: string): boolean => /\bask (?:\S+ ){1,4}to \
 const TO_THEM = /\s[—–-]\s|—|[,;] (?:or|hay|hoặc)(?= )|[,;] (?:(?:and|then|and then|rồi|và|còn) )?(?:tell|ask|bảo|nhắn|nói với) /iu
 /** "Do you want Docs told anything?", "có muốn bảo Docs làm gì không?": a yes to that says nothing of what. "See where it broke" does. */
 const IS_OPEN = /^(?:to )?(?:\p{L}+ )?(?:anything|something|something else|anything else)$|^(?!.*(?:^| )(?:xem|hỏi|tìm|biết|kiểm tra)(?= )).*(?:^| )(?:gì|nào|ai|đâu|sao)(?: (?:khác|thêm|nữa|cả))*$/iu
+/** A word for what was spoken of before: who was not there does not know what it is. */
+const POINTS = /(?:^| )(?:it|that|this|them|those|these|nó|đó|này|kia|ấy)(?= |$|['’])/iu
+/** "It would be good if ...", "it looks like ...", "it's time to ...": this "it" is for nothing that was spoken of. */
+const EMPTY_IT = /(?:^| )it(?:['’](?:s|d|ll)| (?:is|was|would|will|might|may))(?: (?:be|not|really|also|much|very|so|about))*(?: (?:good|nice|great|better|best|lovely|helpful|useful|important)(?: if| that| to(?! go(?: |$)))| time to)(?= )|(?:^| )it (?:looks|seems|feels|sounds) (?:like|as if|that)(?= (?!an? ))/iu
+/** "That button on the site", "cái nút đó ở trang đầu": said with where it is, which finds it. */
+const NO_THING = '(?!(?:and|or|to|up|down|off|out|away|back|over|in|on|at|now|then|again) )', NO_TIME = '(?!(?:the |a |an )?(?:it|that|this|them|once|noon|midnight|night|morning|evening|afternoon|weekend|week|month|end|meantime|minute|hour|\\p{L}+day)(?= |$)|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?= |$))'
+const PLACED = new RegExp(`(?:^| )(?:that|this|those|these)(?: ${NO_THING}\\p{L}+){1,2} (?:on|in|at|under|above|below|behind|beside|near) ${NO_TIME}\\p{L}+|(?:^| )(?:cái|con|tấm|mấy|những|các)(?: \\p{L}+){1,3}? (?:đó|này|kia|ấy) (?:ở|trên|dưới|trong|cạnh) (?!(?:đó|này|kia|đây|sáng|trưa|chiều|tối|đêm|tuần|tháng|ngày|hôm|lúc)(?= |$))\\p{L}+`, 'iu')
 /** What Chief asks to tell, and whom ([names]), of "Shall I tell Shop to add the cake?": the model's own question, which says all that would go.
  *  [isPointing]: it says so only by what was spoken of ("add it now"). Undefined where it names more than one, or nobody. */
 export function tellAsked(question: string, names: string[]): { name: string; words: string; isPointing?: true } | undefined {
@@ -498,7 +505,7 @@ export function tellAsked(question: string, names: string[]): { name: string; wo
   if (!isVi && !/^(?: to |: ?)/u.test(after)) return undefined
   const words = after.replace(/^(?: to |: ?| )/u, '').replace(/,? (?:(?:được|đúng|phải|thật) không|luôn nhé|nhé|nha|không|chứ|hả|à)$/iu, '').trim()
   if (words.split(' ').length < 2 || IS_OPEN.test(words) || /^(?:and|or|và|hay|hoặc|với) /iu.test(words)) return undefined
-  return { name, words: words.replace(/^\p{Ll}/u, (first) => first.toUpperCase()), ...(/(?:^| )(?:it|that|this|them|those|these|nó|đó|này|kia|ấy)(?= |$)/iu.test(words) && { isPointing: true as const }) }
+  return { name, words: words.replace(/^\p{Ll}/u, (first) => first.toUpperCase()), ...(POINTS.test(words.replace(EMPTY_IT, '').replace(PLACED, '')) && { isPointing: true as const }) }
 }
 export const offersToAsk = (question: string): boolean => OFFERS.test(question)
 const MEANING = /\b(?:which|(?:you|that) mean|did you say|what was that|catch (?:that|it)|(?:say|tell me) (?:it|that) (?:again|once more))\b|(?:^|[^\p{L}])(?:(?:cái|bên|con|người) nào|ý (?:là|bạn|anh|chị|em)|nói lại|(?:chưa|không) (?:nghe|rõ|hiểu)|nghe (?:chưa|không))(?=$|[^\p{L}])/iu

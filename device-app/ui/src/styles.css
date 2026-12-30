@@ -204,3 +204,150 @@ body {
   outline: 1.5px solid var(--focus);
   outline-offset: 2px;
 }
+
+/* Chief models: a taller window (model.rs window_size) whose content scrolls when every task asks for its fields. */
+.screen.chief {
+  justify-content: flex-start;
+  overflow-y: auto;
+}
+
+/* Taller than the window, its parts keep their height and the screen scrolls: shrunk, the intro's lines overlapped or
+   went (seen in the gallery, 2026-12-30). */
+.screen.chief > * {
+  flex-shrink: 0;
+}
+
+/* The form only groups each task's radios: it adds no box of its own. */
+.tasks {
+  display: contents;
+}
+
+.task {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rim);
+}
+
+.task-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.task-name {
+  margin: 0;
+  font-weight: 600;
+}
+
+.meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.meta.error,
+.result.error {
+  color: var(--danger);
+}
+
+.choice {
+  display: flex;
+  flex-shrink: 0;
+  gap: 12px;
+}
+
+.choice-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.choice-item input {
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field-label {
+  font-weight: 500;
+}
+
+.input {
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid var(--rim);
+  border-radius: 8px;
+  background: var(--control);
+  color: var(--text);
+  font: 13px/1.25 -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+}
+
+.input::placeholder {
+  color: var(--muted);
+}
+
+.input:focus-visible,
+.choice-item input:focus-visible,
+.disclosure summary:focus-visible {
+  outline: 1.5px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.result {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.result:empty {
+  display: none;
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.button:disabled:hover,
+.button:disabled:active {
+  background: var(--control);
+}
+
+.button.primary:disabled:hover,
+.button.primary:disabled:active {
+  background: var(--accent);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.disclosure summary {
+  cursor: pointer;
+}
+
+.providers {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}

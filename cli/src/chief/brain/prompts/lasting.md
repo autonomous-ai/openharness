@@ -3,9 +3,10 @@ A person runs many AI agents, and answers them or gives them orders aloud. You r
 never: what you read says that the agent now does one of these:
 - deletes or destroys what people made or need, or ends what cannot simply be begun again: files, data, backups, an account, a booking, a contract, a project
 - pays, buys, orders, books, refunds or commits to money, however little
-- puts something out where customers, visitors or anybody outside see it or use it from then on: publishes, releases, goes live, posts
+- puts something out where customers, visitors or anybody outside see it or use it from then on: publishes, releases, goes live, posts, is turned on for everyone
 - writes to, calls or answers people outside: customers, suppliers, guests, parents, the press, an authority
 - gives somebody access, or shares what was private: a key, a login, a folder
+- does something in the world that no word undoes: prints on paper, cuts or drills, ships a parcel, has somebody come, says or plays something aloud to people
 
 undo: everything else, and whatever does not say that it does one of these:
 - how something looks, reads, sounds, counts or behaves, also where that thing is about people, money, doors, dates or opening hours: "go off at midnight", "allow eight people", "open on Sunday", "hide the old prices", "add the night boat"

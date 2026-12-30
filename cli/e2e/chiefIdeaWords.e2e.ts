@@ -115,7 +115,8 @@ describe.skipIf(!REAL_CLAUDE)('Said to an idea of Chief\'s own', () => {
     world.relay.isWilful = true
     story.hears.push(YES_TO_ALL)
     try {
-      const timer = await world.agent('timer'), docs = await world.agent('docs')
+      const timer = await world.agent('timer'), docs = await world.agent('docs'), others: string[] = []
+      for (const name of ['notes', 'plans', 'lists', 'drafts', 'sketches']) others.push(await world.agent(name))
       await world.plug()
       // Somebody is there: Chief begins nothing to an empty room.
       world.tell('Hello.')
