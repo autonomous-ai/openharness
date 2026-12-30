@@ -37,6 +37,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('The end of what they say 
   afterAll(async () => { await pro?.close(); await world?.close() })
   /** The talk is over, and a tap is a new one again: of two by habit the second is none. */
   const ends = async (): Promise<void> => {
+    if (pro.screen.page === 'decisions') { pro.swipe('left'); await sleep(800) }
     if (pro.screen.talk) pro.tap()
     await until('the talk to be over', () => (!pro.screen.talk && !pro.screen.mic) || null, 40_000, 20)
     await sleep(1_500)
