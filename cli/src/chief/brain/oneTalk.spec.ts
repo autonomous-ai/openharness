@@ -2496,7 +2496,7 @@ describe('after a line that broke, a bare yes or no answers nothing by itself', 
       return await say('the first page of Docs has no logo')
     }
     it.each(['Never mind.', 'Forget it.', 'Drop it.', 'Skip it.', 'Leave it.', 'Cancel that.', 'Bỏ đi.', 'Thôi khỏi.'])('"%s" is no yes, however often they say it', async (words) => {
-      expect(await offers()).toBe('Should I ask Docs to add the logo to the first page?')
+      expect(await offers()).toBe('Should I tell Docs to add the logo to the first page?')
       back()
       mind = () => '<say></say>'
       await say(words); await say(words); await say(words)
@@ -2512,7 +2512,7 @@ describe('after a line that broke, a bare yes or no answers nothing by itself', 
     })
   })
   it('nor to a question of Chief\'s own', async () => {
-    const docs = reader.add('Docs'), asks = 'Should I ask Docs to go on with the page?'
+    const docs = reader.add('Docs'), asks = 'Should I tell Docs to go on with the page?'
     mind = () => '<say></say><offer to="Docs">Go on with the page.</offer>'
     talk.line({ touch: 'talk' })
     expect(await say('I looked at the page of Docs')).toContain(asks)
