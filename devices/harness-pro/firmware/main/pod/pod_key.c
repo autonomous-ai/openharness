@@ -222,7 +222,7 @@ static const figure_t FIGURES[] = {
     {"muse", POD_SCENE_WORK, 116, 11, true, 3038},
     {"fo", POD_SCENE_WORK, 124, 11, false, 0},
 };
-enum { ENGINES = sizeof FIGURES / sizeof FIGURES[0], REST_SIDE = 81, STEPS = 33, MIDDLE = 360, MARK = 72, LINES = 8, ACROSS = 200 };
+enum { ENGINES = sizeof FIGURES / sizeof FIGURES[0], REST_SIDE = 81, STEPS = 33, MIDDLE = 360, MARK = 72, LINES = 4, ACROSS = 200 };
 typedef struct { const char *engine; bool works; } shown_t;
 static const shown_t SHOWN[2 * ENGINES + 2] = {{"claude", false}, {"claude", true}, {"codex", false}, {"codex", true}, {"muse", false}, {"muse", true}, {"fo", false}, {"fo", true},
                                                {"", false}, {"", true}};   // the last two: a mark
@@ -232,7 +232,7 @@ typedef struct {
     uint64_t runs[STEPS];                // what it was drawn from
     uint8_t count, steps, at[STEPS];     // at: which picture a step has; 0 the resting one, then the scene's
     uint32_t step_ms;
-    bool whole;                          // there was room for all
+    bool works;                          // its scene at work is there, all of it
 } kept_figure_t;
 static EXT_RAM_BSS_ATTR kept_figure_t s_figure[ENGINES];
 
@@ -258,11 +258,11 @@ void pod_key_figure(ht_scene_t *s, int cx, int cy, const char *engine, bool work
         return;
     }
     const kept_figure_t *k = &s_figure[i];
-    if (!s_ready || !k->whole) {
+    if (!s_ready || !(works ? k->works : k->picture[0].px != NULL)) {   // not yet, or no room for it
         figure(s, cx, cy, &FIGURES[i], works, now, flat_cap(on, POD_KEY_LAMPS / 2));
         return;
     }
-    const int n = works && k->steps > 1 ? k->at[1 + now / k->step_ms % (k->steps - 1u)] : 0;
+    const int n = works ? k->at[1 + now / k->step_ms % (k->steps - 1u)] : 0;
     const ht_pro_bitmap_t picture = {k->picture[n].px, k->picture[n].alpha, k->picture[n].w, k->picture[n].h, 0, &SHOWN[2 * i + works]};
     ht_pro_image_faded(s, cx + k->from[n].x, cy + k->from[n].y, &picture, opacity);
 }
@@ -277,7 +277,7 @@ const char *pod_key_figure_of(const ht_run_t *r, bool *works)
 
 // ---- the work -----------------------------------------------------------------------------------------------
 
-static struct { int key, engine, step, row; bool done; } s_work;
+static struct { int key, engine, step, row; bool at_work, done; } s_work;   // at_work: the keys and the figures at rest are there, and the figures at work follow
 static EXT_RAM_BSS_ATTR ht_scene_t s_scene;   // the step of a figure that is worked out
 
 bool pod_key_ready(void) { return s_ready; }
@@ -303,14 +303,13 @@ static void work_key(void)
     s_work.key++;
 }
 
+enum { NO_ROOM = 255 };
+
 // The next step of a figure: the box it is drawn in, or the picture of an earlier step that is the same.
 static void begin_step(const figure_t *f, kept_figure_t *k)
 {
     const int step = s_work.step;
-    if (!step) {
-        k->whole = true;
-        k->steps = (uint8_t)(1 + pod_pet_steps(f->engine, f->works, &k->step_ms));
-    }
+    if (!step) k->steps = (uint8_t)(1 + pod_pet_steps(f->engine, f->works, &k->step_ms));
     ht_scene_clear(&s_scene, 0);
     figure(&s_scene, MIDDLE, MIDDLE, f, step > 0, step ? (uint32_t)(step - 1) * k->step_ms : 0, 0xFFFFFF);
     int x0 = HT_WIDTH, y0 = HT_HEIGHT, x1 = 0, y1 = 0;
@@ -329,11 +328,13 @@ static void begin_step(const figure_t *f, kept_figure_t *k)
     for (int i = 0; i < k->count; i++) if (k->runs[i] == runs) { k->at[step] = (uint8_t)i; s_work.step++; return; }
     if (x1 > x0 + ACROSS) x1 = x0 + ACROSS;
     pod_kept_t *p = &k->picture[k->count];
-    if (x1 <= x0 || !take(p, x1 - x0, y1 - y0)) {   // no room for all of it: none is kept
-        for (int i = 0; i < k->count; i++) { s_bytes -= (size_t)k->picture[i].w * k->picture[i].h * 3; free(k->picture[i].px); }
-        memset(k->picture, 0, sizeof k->picture);
-        k->whole = false;
-        s_work.step = k->steps;
+    if (x1 <= x0 || !take(p, x1 - x0, y1 - y0)) {   // no room for all of it: nothing of its scene is kept. The resting one is on the glass by then, and stays
+        for (int i = 1; i < k->count; i++) {
+            s_bytes -= (size_t)k->picture[i].w * k->picture[i].h * 3;
+            free(k->picture[i].px);
+            k->picture[i].px = NULL;
+        }
+        s_work.step = NO_ROOM;
         return;
     }
     k->from[k->count].x = (int16_t)(x0 - MIDDLE);
@@ -374,12 +375,19 @@ bool pod_key_work(void)
     if (s_work.engine < ENGINES) {
         kept_figure_t *k = &s_figure[s_work.engine];
         if (s_work.row) work_step(k);
-        else if (!s_work.step || s_work.step < k->steps) begin_step(&FIGURES[s_work.engine], k);
-        else { s_work.engine++; s_work.step = 0; }
+        else if (s_work.step < (s_work.at_work ? k->steps : 1)) begin_step(&FIGURES[s_work.engine], k);
+        else {
+            k->works = s_work.at_work && s_work.step == k->steps && k->steps > 1;
+            s_work.engine++;
+            s_work.step = s_work.at_work;
+        }
         return true;
     }
-    s_work.done = s_ready = true;
-    return false;
+    s_work.done = s_work.at_work;
+    s_ready = s_work.at_work = true;
+    s_work.engine = 0;
+    s_work.step = 1;
+    return !s_work.done;
 }
 
 #ifndef ESP_PLATFORM

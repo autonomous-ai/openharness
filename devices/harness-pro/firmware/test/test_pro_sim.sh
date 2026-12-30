@@ -2341,25 +2341,25 @@ check(played() == [(1, True)] and not mic() and on_line() == "" and overs() == [
 ends("a line")
 
 # A Pro in its first seconds: its keys are still being worked out, between two pictures. Until the last of them is there all are flat, and from then on none is.
-boot("cold", dict(t="agents.begin"), *agents, dict(t="agents.end", total=len(ids), tab="desk-1"), dict(t="chief.keys", ids=ids), *LINES, args=["cold"])
-slide(900, True)
+COLD = [dict(t="agents.begin"), *agents, dict(t="agents.end", total=len(ids), tab="desk-1"), dict(t="chief.keys", ids=ids), *LINES]
+boot("cold", *COLD, args=["cold"])
+slide(810, True)
 check(page() == "live" and len(keys()) == 9 and not sim.screen()["keys"] and "migration 01" in texts(sim.screen()), f"Live is there at once, with flat keys: {texts(sim.screen())}")
 capture("19-cold")
-dial(1500, "w1")
-sim.cmd({"at": 1700})
-check(mic() and on_line() == "w1", "one of them is pressed as any other")
-sound(1700, 2600, 3000)
-sound(2600, 9000, 0, 50)
-check(mic() and not sim.screen()["keys"], "while they talk none is worked out")
-dial(9010, "w1")
-sim.cmd({"at": 9200})
-has_words(9300, "w1")
 seen = []
-for t in range(9400, 15400, 100):
+for t in range(1020, 3000, 20):
     sim.cmd({"at": t})
     seen.append(len(sim.screen()["keys"]))
-check(set(seen) == {0, 9} and seen == sorted(seen) and seen.index(9) < 50, f"then all of them come at once, within five seconds: {seen}")
+check(set(seen) == {0, 9} and seen == sorted(seen), f"then all of them come at once: {seen}")
 ends("cold")
+# On the owner's Pro he spoke with them for the whole first minute (2026-12-30), and the keys had waited for the end of it. They come all the same, between the pictures of the light.
+boot("cold, and they talk", *COLD, args=["cold"])
+press(820)
+sound(930, 3900, 3000)
+check(mic() and page() == "listen", "they talk from the first moment on")
+slide(3900, True)
+check(page() == "live" and len(sim.screen()["keys"]) == 9, f"and Live has its keys when they come to it: {len(sim.screen()['keys'])}")
+ends("cold, and they talk")
 
 lines_on("two lines")
 dial(1500, "w1")

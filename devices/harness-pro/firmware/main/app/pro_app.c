@@ -1979,24 +1979,33 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
     if (frame_stats_close(&s_frames, now, &done)) frames_log(&done);
 }
 
-// Live's keys and figures are worked out ahead, a slice between two pictures, from the first picture on: some five seconds in all, and not while somebody talks or has a finger
-// on the glass. Returns when it goes on.
-static uint32_t work_ahead(void)
+// Live's keys and figures are worked out ahead, a slice between two pictures, from the first picture on: Live is ready in some two seconds, and all is there in some eight. While
+// somebody talks the light has thirty pictures a second, which come first, and a slice is begun only where there is room for it before the next, `left` ms from now. (On the owner's Pro
+// Chief spoke for the whole first minute, and the work had waited for him to end.) Not with a finger on the glass. Returns when it goes on.
+static uint32_t work_ahead(int64_t left)
 {
-    enum { PAUSE_MS = 4, LATER_MS = 200 };
+    enum { PAUSE_MS = 4, SLICE_MS = 9, LATER_MS = 200 };
     static bool done;
+    static uint32_t longest;
     if (done || !atomic_load(&s_painted)) return UINT32_MAX;
     pro_app_lock();
-    const bool busy = s_pod.down || s_pod.ota || s_pod.model.chief.talk || s_pod.model.chief.recording;
+    const bool busy = s_pod.down || s_pod.ota, talks = s_pod.model.chief.talk || s_pod.model.chief.recording;
     pro_app_unlock();
     if (busy) return LATER_MS;
-    if (pod_key_work()) return PAUSE_MS;
-    done = true;
-    ESP_LOGI(TAG, "live: keys and figures ready, %u KB", (unsigned)(pod_key_bytes() / 1024));
-    pro_app_lock();
-    change();   // Live is drawn with them from now on
-    pro_app_unlock();
-    return 1;
+    if (talks && left < SLICE_MS) return UINT32_MAX;   // after that picture
+    const bool was = pod_key_ready();
+    const int64_t began = esp_timer_get_time();
+    done = !pod_key_work();
+    const uint32_t took = (uint32_t)(esp_timer_get_time() - began);
+    if (took > longest) longest = took;
+    if (done || was != pod_key_ready())
+        ESP_LOGI(TAG, "live: %s ready, %u KB, longest slice %lu us", done ? "figures at work" : "keys and figures", (unsigned)(pod_key_bytes() / 1024), (unsigned long)longest);
+    if (was != pod_key_ready()) {
+        pro_app_lock();
+        change();   // Live is drawn with them from now on
+        pro_app_unlock();
+    }
+    return done ? UINT32_MAX : PAUSE_MS;
 }
 
 uint32_t pro_app_render_pass(void)
@@ -2053,9 +2062,9 @@ uint32_t pro_app_render_pass(void)
     if (pod_wake_hour(&awake_hour, !pro_app_asleep(), ms(), &awake_min)) ESP_LOGI(TAG, "glass: awake %u min in the last hour", awake_min);
     heartbeat(frames, raster_max_us, frame_max_us);
     // Painting used part of this frame's budget: waiting the whole interval again would halve the pet's cadence.
+    const uint32_t ahead = work_ahead((wake_at - esp_timer_get_time()) / 1000);
     const int64_t remaining = (wake_at - esp_timer_get_time() + 999) / 1000;
     wake_ms = remaining > 0 ? (uint32_t)remaining : 1;
-    const uint32_t ahead = work_ahead();
     if (ahead < wake_ms) wake_ms = ahead;
     return wake_ms > 1000 ? 1000 : wake_ms;
 }
