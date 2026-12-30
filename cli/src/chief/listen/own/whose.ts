@@ -1,17 +1,16 @@
 /**
  * Whose words they are, decided once and before a line of them is written: what a schedule, a program, a guest or another agent
  * wrote is never the person's, and where that can't be told it is not either. By files alone: the conversation's own line, what
- * is kept of the agent, and what the daemon has on this computer. It is asked for nothing.
+ * is kept of the agent, and what the daemon has on this computer. It is asked for nothing, and its files are read alone.
  */
 import { createHash } from 'node:crypto'
-import { statSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { ProgramRecords } from '../../../agentClient/program.js'
-import { probeState } from '../../../lib/secureState.js'
-import { beginningOf, comesByItself, wordOf } from '../again.js'
+import { programFilePath } from '../../../agentClient/program.js'
+import { beginningOf, timesByItself, wordOf } from '../again.js'
 import { SCHEDULED, type Said } from '../history.js'
 import type { Kept, KeptLine } from '../kept.js'
-import { programWords, shortened } from '../theirs.js'
+import { BACK_MOST, programWords, shortened } from '../theirs.js'
 
 export type Line = Omit<KeptLine, 'n'>
 
@@ -26,27 +25,35 @@ export interface Waiting {
   isMarked?: boolean
   /** Its line tells when it was written. */
   hasTime: boolean
-  /** An answer whose keys were waited for. */
+  /** It was waited for once: an answer for its keys, or anything for a file that couldn't be read. */
   isLooked?: boolean
 }
-/** One as it is to be written. [asked]: of an answer that is the person's as far as can be told yet. */
-export interface Decided { line: Line; asked?: number }
+/** What is to be written: [lines], and of [others], who had the conversation before, the numbers of lines that are not the
+ *  person's either. */
+export interface Decided { lines: Line[]; others: Array<{ agent: string; b: number[] }> }
 
 /** So much of a schedule's prompt tells it: the call's own line has 2,000 of it (history.ts `toolLine`). */
 const PROMPT_MAX = 1_800
 /** How long a `harness reply` may wait to be typed (messages/model.ts `LIMITS.expiry`), and how far two clocks' readings of
  *  one moment are apart at most: the daemon's, and the engine's in its line. */
 const REPLY_MS = 7 * 86_400_000
-/** Keys are written down once they went in: by then their answer may be in the conversation. */
+/** Keys are written down once they went in, with when they were asked for: by then their answer may be in the conversation. */
 export const PRESSED_MS = 10_000
-/** A person may have typed as control passed to a guest or back. */
-const HANDS_CHANGE_MS = 2_000
-/** How many lines that began alike are told of: the newest. All but two were put right as they came. */
-const ALIKE_MOST = 8
+/** How far off the time of one thing is in two files here: some engines keep whole seconds. So long may a person have typed as
+ *  control passed to a guest or back, and may keys seem to come after their own answer. */
+const OFF_MS = 2_000
+/** How soon a file that couldn't be read is tried again: within the time that a message waits for it. */
+const AGAIN_MS = 500
 
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 const digest = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16)
 const record = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null ? value as Record<string, unknown> : {})
+
+/** What a file has by id; throws where it isn't that. */
+function rowsOf(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) throw new Error('no rows')
+  return value as Record<string, unknown>
+}
 
 /** Whether Claude Code's own [line] marks its prompt as no person's: one it gives itself, a notification's, a script's. By the
  *  line's own fields: its words may say the same. Of the prompts that waited in its box its reader gives the person's alone. */
@@ -72,8 +79,8 @@ const isPrompt = ({ from, program }: Line): boolean => from === 'person' || prog
 /** What is looked for in the messages' files: keys pressed in an agent, and what a program had typed into it. */
 interface Given { at: number; to: string[]; words?: string }
 function givenIn(text: string): Given[] {
-  // Most of the time there is none: its 2,000 messages are not gone through for that.
-  if (!/"replied"|"keys":/.test(text)) return []
+  // Most of the time there is none: its 2,000 messages are not gone through for that, where it is there to its end.
+  if (!/"replied"|"keys":/.test(text) && /\}\s*$/.test(text)) return []
   const { history } = record(JSON.parse(text))
   return (Array.isArray(history) ? history : []).flatMap((entry) => {
     const { tabId, keys, at, to, text: words } = record(record(entry).message), isReply = tabId === 'replied'
@@ -84,38 +91,68 @@ function givenIn(text: string): Given[] {
 
 interface Span { at: number; until: number }
 
+/** What the daemon has of the agents that had a conversation: null for what can't be told, as its file can't be read. */
+export interface About {
+  /** A program owns the harness of one. */
+  isProgram: boolean | null
+  given: Given[] | null
+  /** When guests had control. */
+  spans: Span[] | null
+}
+export const canTell = ({ isProgram, given, spans }: About): boolean => isProgram !== null && given !== null && spans !== null
+
+/** Whether another agent pressed keys, of those [given], while a question stood from [asked] until [answered]: keys that were
+ *  asked for later were for the next one. */
+export const isPressed = (given: readonly Given[], asked: number, answered: number): boolean =>
+  given.some(({ at, words }) => words === undefined && at >= asked - PRESSED_MS && at <= answered + OFF_MS)
+
+/** Whether a program's `harness reply` typed it: its words were given before, and not longer than they can wait. */
+function isReply({ prompt, line }: Waiting, given: readonly Given[]): boolean {
+  if (prompt === undefined) return false
+  const words = digest(oneLine(prompt)), said = Date.parse(line.at)
+  return given.some(({ at, words: its }) => its === words && at <= said + PRESSED_MS && at >= said - REPLY_MS)
+}
+
 export class Whose {
-  private readonly programs: ProgramRecords
-  /** The messages' files as they were last read. */
-  private readonly read = new Map<string, { as: string; given: Given[] }>()
+  /** The daemon's files as they were last read; null for one that couldn't be, at that time. */
+  private readonly read = new Map<string, { as: string; value: unknown; at: number }>()
 
   /** [data]: the daemon's folder. */
-  constructor(private readonly data: string, private readonly kept: Kept, private readonly machine: string) { this.programs = new ProgramRecords(data) }
+  constructor(private readonly data: string, private readonly kept: Kept, private readonly machine: string, private readonly now: () => number) {}
 
-  /** [waiting] as it is to be written. Throws when what is kept of [agent] can't be read. */
-  decide(agent: string, waiting: readonly Waiting[]): Decided[] {
-    const all = waiting.map((one) => ({ ...one, line: { ...one.line } })), theirs = all.filter(({ line }) => line.from === 'person')
+  /** [waiting] of [agent] as it is to be written, in a conversation that [agents] had, it among them. Throws when what is kept
+   *  of one can't be read. */
+  decide(agent: string, agents: ReadonlySet<string>, waiting: readonly Waiting[]): Decided {
+    const all = waiting.map((one) => ({ ...one, line: { ...one.line } })), theirs = all.filter(({ line }) => line.from === 'person'), others = new Map<string, number[]>()
     const isTheirs = ({ line }: Waiting): boolean => line.from === 'person', notTheirs = ({ line }: Waiting): void => { line.from = 'other'; line.program = true }
-    if (theirs.length) {
-      const isProgram = this.programs.get(agent) !== null
-      for (const one of theirs) if (one.isMarked || isProgram || this.isReply(agent, one)) notTheirs(one)
-      this.settleAgain(agent, all.filter(({ prompt }) => prompt !== undefined), isTheirs, notTheirs)
-      const spans = theirs.some(isTheirs) ? this.guestSpans(agent) : []
-      for (const one of theirs) if (isTheirs(one) && isGuests(one, spans)) notTheirs(one)
-    }
-    return all.map(({ line, asked }) => {
-      if (line.from !== 'person' || asked === undefined) return { line: line.from === 'other' ? shortened(line) : line }
-      return this.isPressed(agent, asked, Date.parse(line.at)) ? { line: { ...line, from: 'other' } } : { line, asked }
+    const { isProgram, given, spans } = theirs.length ? this.about(agents) : { isProgram: false, given: [], spans: [] }
+    for (const one of theirs) if (one.isMarked || isProgram !== false || (given ? isReply(one, given) : one.prompt !== undefined)) notTheirs(one)
+    if (theirs.some(isTheirs)) this.settleAgain(agent, agents, all.filter(({ prompt }) => prompt !== undefined), isTheirs, notTheirs, others)
+    for (const one of theirs) if (isTheirs(one) && isGuests(one, spans)) notTheirs(one)
+    const lines = all.map(({ line, asked }): Line => {
+      if (line.from !== 'person' || asked === undefined) return line.from === 'other' ? shortened(line) : line
+      const answered = Date.parse(line.at)
+      if (!given || isPressed(given, asked, answered)) return { ...line, from: 'other' }
+      return this.now() - answered < PRESSED_MS ? { ...line, q: asked } : line
     })
+    return { lines, others: [...others].map(([other, b]) => ({ agent: other, b })) }
   }
 
-  /** Whether another agent pressed keys in [agent] while a question stood there from [asked] until [answered]. */
-  isPressed(agent: string, asked: number, answered: number): boolean {
-    return this.given().some(({ at, to, words }) => words === undefined && to.includes(agent) && at >= asked - PRESSED_MS && at <= answered + PRESSED_MS)
+  /** What the daemon has of [agents]. */
+  about(agents: ReadonlySet<string>): About {
+    const programs = this.in(programFilePath(this.data), (text) => rowsOf(record(JSON.parse(text)).harnesses))
+    const given = ['state.json', 'file-messages.json'].map((name) => this.in(join(this.data, 'agent-messages', name), givenIn))
+    return {
+      isProgram: programs === null ? null : [...agents].some((agent) => programs?.[agent] !== undefined),
+      given: given.includes(null) ? null : given.flatMap((its) => its ?? []).filter(({ to }) => to.some((agent) => agents.has(agent))),
+      spans: this.guestSpans(agents),
+    }
   }
 
-  /** Of [prompts], those that come again and again are a program's; the first of them tells of those that were kept before. */
-  private settleAgain(agent: string, prompts: readonly Waiting[], isTheirs: (one: Waiting) => boolean, notTheirs: (one: Waiting) => void): void {
+  /** Of [prompts], those that come again and again are a program's, and so are the ones before by which that is known: the
+   *  first tells of those, and [others] of the ones that are kept of another agent. One that begins as a program's did is a
+   *  program's too, and tells of nothing: what the person wrote may begin so. */
+  private settleAgain(agent: string, agents: ReadonlySet<string>, prompts: readonly Waiting[], isTheirs: (one: Waiting) => boolean, notTheirs: (one: Waiting) => void, others: Map<string, number[]>): void {
     const alike = new Map<string, Waiting[]>()
     for (const one of prompts) {
       const beginning = known(one.line.text)
@@ -123,48 +160,45 @@ export class Whose {
     }
     for (const [beginning, its] of alike) {
       if (!its.some(isTheirs)) continue
-      const before = this.kept.findAll(this.machine, agent, (line) => isPrompt(line) && known(line.text) === beginning, wordOf(beginning), ALIKE_MOST)
-      const isAgain = comesByItself(its[0]!.line.text, [...before, ...its.map(({ line }) => line)].map(({ at }) => Date.parse(at)))
-      const found = its.filter((one, i) => isTheirs(one) && (isAgain || [...before, ...its.slice(0, i).map(({ line }) => line)].some(({ program }) => program)))
-      if (!found.length) continue
+      const before = [...agents].flatMap((of) => this.kept.findAll(this.machine, of, (line) => isPrompt(line) && known(line.text) === beginning, wordOf(beginning), BACK_MOST).map((line) => ({ of, line })))
+      const times = new Set(timesByItself(its[0]!.line.text, [...before, ...its].map(({ line }) => Date.parse(line.at))))
+      const found = its.filter((one, i) => isTheirs(one) && (times.size > 0 || [...before, ...its.slice(0, i)].some(({ line }) => line.program)))
       for (const one of found) notTheirs(one)
-      if (before.length) found[0]!.line.b = before.map(({ n }) => n).reverse()
+      for (const of of agents) {
+        const b = before.filter((one) => one.of === of && one.line.from === 'person' && times.has(Date.parse(one.line.at))).map(({ line }) => line.n).reverse()
+        if (!b.length) continue
+        if (of === agent) found[0]!.line.b = b
+        else others.set(of, [...others.get(of) ?? [], ...b])
+      }
     }
   }
 
-  /** Whether a program's `harness reply` typed it: its words were given to [agent] before, and not longer than they can wait. */
-  private isReply(agent: string, { prompt, line }: Waiting): boolean {
-    if (prompt === undefined) return false
-    const words = digest(oneLine(prompt)), said = Date.parse(line.at)
-    return this.given().some(({ at, to, words: its }) => its === words && to.includes(agent) && at <= said + PRESSED_MS && at >= said - REPLY_MS)
+  /** What [parse] makes of [file], the daemon's: undefined where there is none, null where it can't be read now. Read again only
+   *  when it is another, or some time after that failed; and only once, as a wait here would hold up every agent. */
+  private in<T>(file: string, parse: (text: string) => T): T | null | undefined {
+    let as: string, value: T | null = null
+    try {
+      const stat = statSync(file, { bigint: true, throwIfNoEntry: false })
+      if (!stat) return undefined
+      as = `${stat.ino} ${stat.size} ${stat.mtimeNs}`
+    } catch { return null }
+    const had = this.read.get(file)
+    if (had?.as === as && (had.value !== null || Math.abs(this.now() - had.at) < AGAIN_MS)) return had.value as T | null
+    try { value = parse(readFileSync(file, 'utf8')) } catch { /* it can't be told: whoever asks has that */ }
+    this.read.set(file, { as, value, at: this.now() })
+    return value
   }
 
-  /** From the messages' files, each read again only when it is another. None from one that is broken or not there. */
-  private given(): Given[] {
-    return ['state.json', 'file-messages.json'].flatMap((name) => {
-      const path = join(this.data, 'agent-messages', name), stat = statSync(path, { bigint: true, throwIfNoEntry: false }), as = stat && `${stat.ino} ${stat.size} ${stat.mtimeNs}`
-      if (!as) return []
-      const had = this.read.get(name)
-      if (had?.as === as) return had.given
-      const found = probeState(path, givenIn)
-      if (found.state !== 'ok') return []
-      this.read.set(name, { as, given: found.value })
-      return found.value
-    })
-  }
-
-  /** When guests had control of [agent]; null when that can't be told. Of an invitation that only lets its guest look now too:
-   *  it may have let them type then. */
-  private guestSpans(agent: string): Span[] | null {
-    const shares = probeState(join(this.data, 'harness-shares.json'), (text) => JSON.parse(text) as unknown)
-    if (shares.state === 'missing') return []
-    if (shares.state !== 'ok' || !Array.isArray(shares.value)) return null
-    const invitations = shares.value.map(record).filter(({ agentId, tab }) => agentId === agent && (tab ?? null) === null)
+  /** When guests had control of one of [agents]; null when that can't be told. By the control's own history, whatever became of
+   *  the invitation since. */
+  private guestSpans(agents: ReadonlySet<string>): Span[] | null {
+    const shares = this.in(join(this.data, 'harness-shares.json'), (text) => { const all = JSON.parse(text) as unknown; if (!Array.isArray(all)) throw new Error('no list'); return all.map(record) })
+    if (!shares) return shares === null ? null : []
+    const invitations = shares.filter(({ agentId }) => agents.has(String(agentId)))
     if (!invitations.length) return []
-    const history = probeState(join(this.data, 'harness-share-control.json'), (text) => JSON.parse(text) as unknown)
-    if (history.state === 'missing') return []
-    if (history.state !== 'ok') return null
-    const held = record(record(history.value).invitations), spans: Span[] = []
+    const held = this.in(join(this.data, 'harness-share-control.json'), (text) => rowsOf(record(JSON.parse(text)).invitations))
+    if (!held) return held === null ? null : []
+    const spans: Span[] = []
     for (const { id } of invitations) {
       const its = held[String(id)]
       if (its === undefined) continue
@@ -183,5 +217,5 @@ export class Whose {
 function isGuests({ line, hasTime }: Waiting, spans: Span[] | null): boolean {
   if (!spans) return true
   const said = Date.parse(line.at)
-  return spans.length > 0 && (!hasTime || spans.some(({ at, until }) => said >= at - HANDS_CHANGE_MS && said <= until + HANDS_CHANGE_MS))
+  return spans.length > 0 && (!hasTime || spans.some(({ at, until }) => said >= at - OFF_MS && said <= until + OFF_MS))
 }

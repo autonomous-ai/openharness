@@ -832,7 +832,8 @@ export class Words {
 
   /** Takes what the other gave to [store], and tells whether this computer has more of it now. */
   private async hear(peer: Peer, said: Said, store: Store): Promise<boolean> {
-    const { isMore, isNews, tookBack } = await this.alone(async () => {
+    const tookBack: number[] = []
+    const { isMore, isNews } = await this.alone(async () => {
       if (this.isOver(store)) throw coded('CHANGED')
       peer.isHeard = true
       peer.isOld = false
@@ -844,14 +845,19 @@ export class Words {
         peer.left = undefined
       }
       await this.carry(store, said.forgotten)
-      return this.take(peer, said, store)
+      return this.take(peer, said, store, tookBack)
+    }).catch((error: unknown) => {
+      // They are right here all the same, and are not found so again when the page comes once more.
+      if (tookBack.length) this.deps.changed(peer.id, tookBack)
+      throw error
     })
     if (isNews) this.deps.changed(peer.id, tookBack.length ? tookBack : undefined)
     return isMore
   }
 
-  /** By the id the request came from: what a payload names is an agent of that computer, never of another. */
-  private async take(peer: Peer, said: Said, store: Store): Promise<{ isMore: boolean; isNews: boolean; tookBack: number[] }> {
+  /** By the id the request came from: what a payload names is an agent of that computer, never of another. The lines that were
+   *  put right are added to [tookBack] as they are, whatever fails after. */
+  private async take(peer: Peer, said: Said, store: Store, tookBack: number[]): Promise<{ isMore: boolean; isNews: boolean }> {
     const { kept } = store, now = this.now()
     const opened = said.pack === undefined ? {} : object(JSON.parse((await unpack(Buffer.from(said.pack, 'base64'), { maxOutputLength: OPEN_BYTES })).toString('utf8')))
     const words = Object.entries(object(opened.words)), gone = list(opened.gone), rows = list(opened.states)
@@ -872,7 +878,6 @@ export class Words {
       }
     }
     let came = 0, refused = 0, isFuller = false
-    const tookBack: number[] = []
     if (said.words && this.wants()) {
       const { run, from, newest } = said.words, to = Math.min(said.words.to, newest)
       // Another count than the one before; or this has more than was ever given, which it was told wrongly.
@@ -898,10 +903,9 @@ export class Words {
             isFuller ||= last === 0
             // What is there has numbers of the count before, and these would stand among them.
             if (before && last === before.n && lines[0]!.n <= last) kept.forget(peer.id, agent)
-            const fresh = kept.take(peer.id, agent, lines)
-            // Also by lines that were here: a process that was killed may not have come to this.
-            for (const line of lines) if (line.b) tookBack.push(...kept.takeBack(peer.id, agent, line))
-            return fresh
+            const taken = kept.take(peer.id, agent, lines)
+            tookBack.push(...taken.tookBack)
+            return taken.fresh
           }, 0)
           if (before) next.before!.agents.set(agent, { ...before, n: 0 })
           // Also one with nothing new: a process that was killed may not have come to this.
@@ -923,7 +927,7 @@ export class Words {
     this.came += came
     if (refused) this.deps.log(`[chief] words: ${refused} from another computer are no messages`)
     const isStanding = this.wants() && this.stand(peer, said.states, rows, gone)
-    return { isMore: isMore || isStanding, tookBack, isNews: isNews || came > 0 || tookBack.length > 0 || (isStanding && !peer.coming) }
+    return { isMore: isMore || isStanding, isNews: isNews || came > 0 || (isStanding && !peer.coming) }
   }
 
   private async save(store: Store, peer: Peer, next: Had): Promise<void> {

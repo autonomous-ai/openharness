@@ -1,13 +1,15 @@
 /**
  * How Chief's Listen reads this computer's own agents (src/chief/listen/own/), tried here: npx tsx scripts/listen-own-check.mts
  *
- * About a minute, no network and no account. Everything is made up and in a temporary folder of its own: 60 conversations,
+ * About a minute and a half, no network and no account. Everything is made up and in a temporary folder of its own: 60 conversations,
  * 10 of them written to by a process of its own, which keeps its files and databases open as the engines do (Windows tells
  * nobody of a write to a file that is held open), and three conversations in the stores of OpenCode, Hermes and Devin. It
  * prints one line of JSON: times in ms from a write to its message, lost and twice, CPU in % of a core, memory, and for each
- * thing that can happen to a file whether all of it came, once. No `sqlite3` program is needed.
+ * thing that can happen to a file whether all of it came, once. The ten are written to at two rates: without a pause, and as
+ * ten agents at work do. No `sqlite3` program is needed.
  */
 import { fork, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
 import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,13 +19,15 @@ import type { Conversation, Own, OwnNews } from '../src/chief/listen/own/own.js'
 import type { App } from '../src/chief/listen/own/testing/engineApps.js'
 
 const FILES = 60, AT_WORK = 10, EVERY_MS = 500, WORK_MS = 20_000, REST_MS = 10_000, OLD_ROWS = 300
+/** A working agent's day, counted in a busy session (2026-12-30): 22 lines a minute, about 5 KB each, in some 7 bursts of 3. */
+const BURST_MS = 8_000, ON_A_DAY_MS = 40_000, RESULT_ON_A_DAY = 12_000
 /** The longest a write is waited for: past two looks at what no watch told of. */
 const WAIT_MS = 25_000
 const HOUR = 3_600_000
 
 /** A change to a file, made by the writer. */
 type Act = { path: string; do: 'write' | 'replace' | 'halves'; text: string }
-type Job = { files: string[] } | { make: string } | { storesFor: number } | Act
+type Job = { files: string[] } | { onADay: string[] } | { make: string } | { storesFor: number } | Act
 /** A store as the writer made it, for Listen to follow a conversation of. */
 type Store = { engine: string; store: string; session: string }
 /** What the writer answers: how many it said, or the stores it made. */
@@ -31,7 +35,8 @@ type Answer = { said?: number; stores?: Store[]; failed?: true }
 
 const line = (role: 'user' | 'assistant', content: unknown, at = Date.now()): string => `${JSON.stringify({ type: role, uuid: `u${at}`, timestamp: new Date(at).toISOString(), message: { role, content } })}\n`
 const says = (text: string, at?: number): string => line('assistant', [{ type: 'text', text }], at)
-const result = (id: string, at?: number): string => line('user', [{ type: 'tool_result', tool_use_id: id, content: 'y'.repeat(4_000) }], at)
+const calls = (id: string): string => line('assistant', [{ type: 'tool_use', id, name: 'Bash', input: { command: 'ls' } }])
+const result = (id: string, at?: number, length = 4_000): string => line('user', [{ type: 'tool_result', tool_use_id: id, content: 'y'.repeat(length) }], at)
 
 /* ---- The writer's process ---- */
 
@@ -42,10 +47,22 @@ async function writeFiles(files: string[]): Promise<number> {
   for (let n = 0, end = Date.now() + WORK_MS; Date.now() < end; n++) {
     for (const [i, fd] of held.entries()) {
       const id = `t${i}-${Math.floor(n / 3)}`
-      writeSync(fd, n % 3 === 0 ? line('assistant', [{ type: 'tool_use', id, name: 'Bash', input: { command: 'ls' } }]) : n % 3 === 1 ? result(id) : says(`new ${said} at ${Date.now()} ${'word '.repeat(60)}`))
+      writeSync(fd, n % 3 === 0 ? calls(id) : n % 3 === 1 ? result(id) : says(`new ${said} at ${Date.now()} ${'word '.repeat(60)}`))
     }
     if (n % 3 === 2) said++
     await sleep(EVERY_MS)
+  }
+  for (const fd of held) closeSync(fd)
+  return said
+}
+
+/** Adds the same three lines at once to one of [files] after another, to each every 8 s. Says how many of the last each has. */
+async function writeOnADay(files: string[]): Promise<number> {
+  const held = files.map((path) => openSync(path, 'a')), started = Date.now(), said = ON_A_DAY_MS / BURST_MS
+  for (let n = 0; n < said * held.length; n++) {
+    const id = `d${n}`, fd = held[n % held.length]
+    for (const one of [calls(id), result(id, undefined, RESULT_ON_A_DAY), says(`day ${Math.floor(n / held.length)} at ${Date.now()} ${'word '.repeat(60)}`)]) writeSync(fd, one)
+    await sleep(Math.max(0, started + (n + 1) * BURST_MS / held.length - Date.now()))
   }
   for (const fd of held) closeSync(fd)
   return said
@@ -95,6 +112,7 @@ function write(): void {
   process.on('message', (job: Job) => {
     const done = async (): Promise<Answer> => {
       if ('files' in job) return { said: await writeFiles(job.files) }
+      if ('onADay' in job) return { said: await writeOnADay(job.onADay) }
       if ('make' in job) return { stores: await makeStores(job.make) }
       if ('storesFor' in job) return { said: await writeStores(job.storesFor) }
       await act(job)
@@ -120,14 +138,14 @@ async function isSoon(test: () => boolean): Promise<boolean> {
   for (const end = Date.now() + WAIT_MS; Date.now() < end; await sleep(20)) if (test()) return true
   return test()
 }
-/** Of the messages the writer numbered, `new <n> at <ms>`: how late each came, how many never did and how many came twice. */
-function count(texts: ReadonlyArray<{ text: string; heardAt: number }>, said: number): { late: number[]; lost: number; twice: number } {
+/** Of the messages the writer numbered, `<word> <n> at <ms>`: how late each came, how many never did and how many came twice. */
+function count(texts: ReadonlyArray<{ text: string; heardAt: number }>, said: number, word = 'new'): { late: number[]; lost: number; twice: number } {
   const times = new Map<string, number>(), late: number[] = []
   for (const { text, heardAt } of texts) {
-    const found = /^new (\d+) at (\d+)/.exec(text)
-    if (!found) continue
-    times.set(found[1], (times.get(found[1]) ?? 0) + 1)
-    late.push(heardAt - Number(found[2]))
+    const found = /^(\w+) (\d+) at (\d+)/.exec(text)
+    if (found?.[1] !== word) continue
+    times.set(found[2], (times.get(found[2]) ?? 0) + 1)
+    late.push(heardAt - Number(found[3]))
   }
   return { late, lost: said - times.size, twice: [...times.values()].filter((n) => n > 1).length }
 }
@@ -139,7 +157,7 @@ async function check(): Promise<void> {
   const { openOwn } = await import('../src/chief/listen/own/own.js'), { openStores } = await import('../src/chief/listen/own/stores.js'), { closeSqliteHandles } = await import('../src/lib/sqliteBuiltin.js')
   const logged: string[] = []
   for (const level of ['log', 'warn', 'error'] as const) console[level] = (...all: unknown[]) => { logged.push(all.join(' ')) }
-  const writer = fork(fileURLToPath(import.meta.url), ['write'])
+  const writer = fork(fileURLToPath(import.meta.url), ['write']), gone = once(writer, 'exit')
   const heard = new Map<string, Array<{ text: string; heardAt: number }>>()
   let all: Conversation[] = [], changed = (): void => {}
   const open = (): Own => {
@@ -167,6 +185,11 @@ async function check(): Promise<void> {
     const each = (): Array<ReturnType<typeof count>> => all.slice(0, AT_WORK).map(({ agent }) => count(heard.get(agent) ?? [], said))
     await isSoon(() => each().every(({ lost }) => lost === 0))
     const counted = each(), late = counted.flatMap((one) => one.late), memoryMB = Math.round(process.memoryUsage().rss / 1e6)
+    let saidOnADay = 0
+    const cpuOnADay = await cpuOver(asked(writer, { onADay: all.slice(0, AT_WORK).map(({ path }) => path!) }).then((done) => { saidOnADay = done.said ?? 0 }))
+    const eachOnADay = (): Array<ReturnType<typeof count>> => all.slice(0, AT_WORK).map(({ agent }) => count(heard.get(agent) ?? [], saidOnADay, 'day'))
+    await isSoon(() => eachOnADay().every(({ lost }) => lost === 0))
+    const lateOnADay = eachOnADay().flatMap((one) => one.late), both = [...each(), ...eachOnADay()]
 
     /** What can happen to a file: whether [expected] and nothing else came, and how long it took. */
     const cases: Record<string, { ok: boolean; ms: number }> = {}
@@ -226,18 +249,21 @@ async function check(): Promise<void> {
 
     const out = {
       platform: process.platform, arch: process.arch, node: process.version, files: FILES, atWork: AT_WORK, firstMs,
-      said: said * AT_WORK, lateMsMedian: median(late), lateMsMost: most(late), lost: counted.reduce((sum, { lost }) => sum + lost, 0), twice: counted.reduce((sum, { twice }) => sum + twice, 0),
-      cpuAtRest: atRest, cpuAtWork: atWork, memoryMB, cases, stores,
+      said: said * AT_WORK, lateMsMedian: median(late), lateMsMost: most(late), lost: both.reduce((sum, { lost }) => sum + lost, 0), twice: both.reduce((sum, { twice }) => sum + twice, 0),
+      saidOnADay: saidOnADay * AT_WORK, lateOnADayMsMedian: median(lateOnADay), lateOnADayMsMost: most(lateOnADay),
+      cpuAtRest: atRest, cpuAtWork: atWork, cpuOnADay, memoryMB, cases, stores,
       said_in_log: [...new Set(logged.filter((one) => one.startsWith('[chief]')))], seconds: Math.round((Date.now() - started) / 1000),
       ok: false,
     }
-    out.ok = out.lost === 0 && out.twice === 0 && Object.values(cases).every(({ ok }) => ok)
+    out.ok = said > 0 && saidOnADay > 0 && out.lost === 0 && out.twice === 0 && Object.values(cases).every(({ ok }) => ok)
     process.stdout.write(`${JSON.stringify(out)}\n`)
     process.exitCode = out.ok ? 0 : 1
   } finally {
     await own?.close()
     closeSqliteHandles()
-    writer.disconnect()
+    // Windows removes no file that another process has open.
+    if (writer.connected) writer.disconnect()
+    await gone
     rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 }

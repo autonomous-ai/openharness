@@ -1,7 +1,7 @@
 /**
  * How much is kept of words said to an agent that are not the person's: of another agent's, who sent them and how they begin;
  * of a program's, one line. What is cut is kept nowhere. And how a line is put right that was taken for the person's, which
- * each computer does alike, whoever tells it of that line (kept.ts `takeBack`).
+ * each computer does alike, by the line that tells of it (kept.ts `add`).
  */
 import { cutText } from '../../lib/cleanText.js'
 import type { KeptLine } from './kept.js'
@@ -18,7 +18,9 @@ const NOTE = /^\[Harness\] Agent Messages are on in /
 const MESSAGE = /^\[m[0-9a-z]{7} from /m
 /** What a line says that tells of an answer pressed by another agent, where that is found only after it was written. */
 export const PRESSED = '[another agent pressed that answer]'
-/** The most lines that one tells of. */
+/** The same of a program's words, where those are kept of another agent, which had the conversation before. */
+export const PROGRAMS = '[a program wrote what is told of here]'
+/** The most lines that one tells of, and so many that began alike are looked at: the newest. */
 export const BACK_MOST = 20
 
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
@@ -48,8 +50,8 @@ export function shortened<L extends Line>(line: L): L {
   return { ...line, text, ...(oneLine(text) === oneLine(line.text) ? {} : { cut: true as const }) }
 }
 
-/** [line], taken for the person's until [by] told that it is not: an answer that another agent pressed, or a program's words. */
+/** [line], taken for the person's until [by] told that it is not: an answer that another agent pressed, or a program's words.
+ *  They stay whole: that they are not the person's may be the mistake. */
 export function takenBack<L extends Line>(line: L, by: Pick<KeptLine, 'text'>): L {
-  if (line.from !== 'person') return line
-  return by.text === PRESSED ? { ...line, from: 'other' } : shortened({ ...line, from: 'other', program: true })
+  return line.from === 'person' ? { ...line, from: 'other', ...(by.text === PRESSED ? {} : { program: true }) } : line
 }
