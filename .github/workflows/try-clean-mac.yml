@@ -10,8 +10,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
-        mark: [marked, unmarked, old-state]
+        os: [macos-15]
+        mark: [old-state]
+        copy: [2, 3]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -32,6 +33,6 @@ jobs:
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: pictures-${{ matrix.os }}-${{ matrix.mark }}
+          name: pictures-${{ matrix.os }}-${{ matrix.mark }}-${{ matrix.copy }}
           path: ${{ runner.temp }}/try/pictures/
           retention-days: 7
