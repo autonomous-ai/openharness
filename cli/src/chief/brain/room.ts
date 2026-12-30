@@ -12,7 +12,7 @@ import { EXACT, mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
 import { OF_ITSELF_SAID } from './opening.js'
 import { order } from './plain.js'
-import { sentences } from './speech.js'
+import { ORDERS, sentences } from './speech.js'
 
 /** What the talk stands on, as far as it tells whom words are for. */
 export interface Stood {
@@ -86,7 +86,31 @@ function namesSomebody(heard: string, agents: ChiefAgent[]): 'surely' | 'perhaps
 export function callsSomebody(heard: string, agents: ChiefAgent[]): boolean {
   const said = heard.normalize('NFC').trim()
   const names = [...said.matchAll(/,\s*(\p{Lu}\p{Ll}+)(?=[,.!?]|$)/gu), ...said.matchAll(/(?:^|[\s,])(\p{Lu}\p{Ll}+)(?= ơi(?:[\s,.!?]|$))/gu)].map((one) => one[1]!)
-  return CALLED.test(said) || names.some((name) => !NO_PERSON.has(name.toLowerCase()) && name !== 'Chief' && !isYesOrNo(name) && !mentioned(agents, `tell ${name}`).some(({ score }) => score >= SURE))
+  return CALLED.test(said) || names.some((name) => personNamed(name, agents))
+}
+
+function personNamed(name: string, agents: ChiefAgent[]): boolean {
+  return !NO_PERSON.has(name.toLowerCase()) && name !== 'Chief' && !isYesOrNo(name) && !mentioned(agents, `tell ${name}`).some(({ score }) => score >= SURE)
+}
+
+/** An order and a second address in one breath. The ear often writes no commas.
+ *  Keep the order as spoken, including a name *inside* it ("ask Docs to call Mia"). */
+export function orderBeside(heard: string, agents: ChiefAgent[]): string | undefined {
+  const said = heard.normalize('NFC').trim()
+  // A fresh address to Chief is a boundary even when the first name sounds like an agent's.
+  const before = /^(?:[Hh]ey )?(\p{Lu}\p{Ll}+)[ ,]+.+?\s+(?:and |then |còn |rồi )?([Cc]hief[ ,]+.+)$/u.exec(said)
+  if (before && before[1] !== 'Chief' && !ORDERS.test(before[1]!) && order(before[2]!, agents)) return before[2]
+  for (const match of said.matchAll(/(?:^|[,.!?;]\s*| )(?:(and|then|but|còn|rồi|và)\s+)?(\p{Lu}\p{Ll}+)(?=,|\s)/giu)) {
+    const name = match[2]!
+    if (!match.index || !/^\p{Lu}/u.test(name) || ORDERS.test(name) || !personNamed(name, agents)) continue
+    const rest = plain(said.slice(match.index + match[0].length))
+    const called = /^(?:you|(?:can|could|would|will) you|ơi|anh|chị|em|bạn)(?: |$)/u.test(rest)
+    if (!called && !(match[1] || /[,.!?;]/u.test(match[0]))) continue
+    if (!called && !ORDERS.test(rest) && !/^(?:come|pass|bring|get|grab|look|listen|đi|đưa|cầm|lấy|ra|về|mở|đóng)(?= |$)/u.test(rest)) continue
+    const own = said.slice(0, match.index).trimEnd()
+    if (order(own, agents)) return own
+  }
+  return undefined
 }
 /** As people at home and at work call each other, between commas or at an end: "I deleted it, Mum, the photo's gone". */
 const CALLED = /(?:^|,\s*)(?:mum|mom|mummy|mommy|dad|daddy|grandad|grandpa|grandma|granny|darling|love|honey|sweetheart|dear|mate|guys)(?=[,.!?]|$)|(?:^|[\s,])(?:mẹ|má|ba|bố|con|cưng|anh|chị|em|cô|chú|bác) ơi(?=[\s,.!?]|$)/iu

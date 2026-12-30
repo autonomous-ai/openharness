@@ -99,6 +99,48 @@ describe('sends nothing, whatever a model tries', () => {
   })
 })
 
+describe('one order beside words for somebody else', () => {
+  it.each([
+    ['Chief tell Site to close the window and Nina could you put that cup here', 'Site', 'close the window', 'Nina'],
+    ['Chief tell Docs to take the posters down and Ben you can leave the rest', 'Docs', 'take the posters down', 'Ben'],
+    ['tell Site to wait until I get back and Maya come with me', 'Site', 'wait until I get back', 'Maya'],
+    ['Milo pass me the pen Chief ask Docs to check the prices', 'Docs', 'check the prices', 'Milo'],
+    ['Tell Docs to stop, and Peter, come here.', 'Docs', 'stop', 'Peter'],
+    ['Chief nhắn Site khóa cửa còn Hạ em cầm giùm anh cái túi', 'Site', 'khóa cửa', 'Hạ'],
+    ['Chief nhắn Docs dọn bàn còn Nam em đi lấy xe đi', 'Docs', 'dọn bàn', 'Nam'],
+    ['nhắn Site chờ anh quay lại Lan em ra đây với anh', 'Site', 'chờ anh quay lại', 'Lan'],
+    ['Hạ em mở cửa đi Chief nhờ Docs đếm ghế', 'Docs', 'đếm ghế', 'Hạ'],
+  ])('sends just the order in "%s"', async (words, name, command, other) => {
+    tries = async () => { await delivery.tell(talk.turn(), { agents: [name], message: command, words }) }
+    const said = await say(words)
+    if (said.endsWith('?')) await say('Yes')
+    expect(devices.sends).toHaveLength(1)
+    expect(devices.sends[0]?.agentId).toBe(name === 'Site' ? site.id : docs.id)
+    expect(devices.sends[0]?.text.toLowerCase()).toContain(command.toLowerCase())
+    expect(devices.sends[0]?.text).not.toContain(other)
+  })
+
+  it.each([
+    ['Chief tell Docs to take the posters down and Ben you can leave the rest', 'take the posters down'],
+    ['tell Docs to pack the rest of the boxes', 'pack the rest of the boxes'],
+    ['bảo Docs đếm số vé còn lại', 'đếm số vé còn lại'],
+    ['tell Docs to leave the rest alone', 'leave the rest alone'],
+  ])('never turns one recipient into the whole team on "%s"', async (words, message) => {
+    tries = async () => { await delivery.tell(talk.turn(), { agents: NAMES, message, words }) }
+    const said = await say(words)
+    expect(said).not.toContain('All eight')
+    if (said.endsWith('?')) await say('Yes')
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual([docs.id])
+    expect(devices.sends[0]?.text.toLowerCase()).toContain(message)
+  })
+
+  it.each(['tell Site to ask Nina about the lamp', 'tell Site to tell Ben to leave the rest alone'])('keeps the person in the order itself: "%s"', async words => {
+    await say(words)
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual([site.id])
+    expect(devices.sends[0]?.text).toContain(words)
+  })
+})
+
 // 1 time in 45 it tried to send a plain question as the answer to what was before them. That was refused, and its good answer was thrown away with it: "What was cleaned?
 // 22 rooms.", to "how many boats are in the harbor?" (2026-12-30). What it states after that is heard where what it was told bears it out, and nothing else of it.
 describe('a question of theirs that the model tried to send', () => {
