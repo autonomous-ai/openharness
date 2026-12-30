@@ -266,7 +266,7 @@ describe('a judge that is wrong as it can be', () => {
     if (loud === -34) expect(await say('yes', -21)).toMatch(/\?$/)
     expect(await say('yes', -21)).toMatch(/Sent to|it is with/i); expect(whose()).toHaveLength(1)
   })
-  it.each([['another Chief', "I'm passing that on. Sent!", -21], ['somebody further off', 'the soup was too hot', -34]])('N9b and with a second tap, where %s was all that it heard, nothing is: they want it to rest', async (_who, words, loud) => {
+  it.each([['another Chief', "I'm passing that on. Sent to Shop!", -21], ['somebody further off', 'the soup was too hot', -34]])('N9b and with a second tap, where %s was all that it heard, nothing is: they want it to rest', async (_who, words, loud) => {
     await known(false); odds = -4; await puts(); talk.line({ over: 'tap' }); talk.line({ touch: 'talk' })
     const from = devices.clips.length
     talk.line({ touch: 'shut' })
