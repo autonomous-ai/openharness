@@ -5,6 +5,9 @@ decide, and now and then has an idea of its own. You talk to it, it talks to you
 
 Everything is on one branch, `dee/harness-pro-chief`. It is an internal test: nothing here is released, and there is no pull request yet.
 
+From 30 December 2026 Ken and Diego own all of it: Listen, Think, Talk, Ideas, the notes, the Pro and its cable. One part stays with those who
+began it: [the model of a person's own decisions](#the-decision-model-is-not-yours).
+
 ## In the first hour: have it on your own Pro
 
 1. You need a Harness Pro on your Mac's cable, Claude Code, npm, Apple's command line tools, a firmware image (`harness_pro.bin`, or
@@ -32,7 +35,15 @@ where you need it. It is the contract: a change of behavior changes it in the sa
 | What the model is told | `cli/src/chief/brain/prompts/` | plain text, one file each |
 | The Pro | `devices/harness-pro/firmware/main/pod/` | the light, the lists, microphone and speaker |
 | The cable, voice in and out, delivery to an agent | `cli/src/cable/chief*.ts`, `cli/src/services/devices.ts` | "Sent" is said only once the agent took the words |
-| A model of a person's own decisions | `devices/harness-pro/training/` | TRL, LoRA on Qwen3.5 9B. About 600 past decisions give the full gain |
+
+Who built a part wrote down how its tests run, which are flaky and why, what is open with its cause, and what was measured and dropped, so
+that nobody tries it again. Read the page of the part you work on:
+
+- [What it knows, brings and thinks up](chief-think.md): Listen, Think, Ideas.
+- [What is said, what it means, what is sent](chief-brain.md): Talk, and what may go to an agent.
+- [The computer's end of the Pro](chief-computer.md): the cable, voice in and out, and whose words Chief takes.
+- [The firmware](chief-firmware.md): the light, the lists, the microphone, the update.
+- [The checks](chief-checks.md): the stories end to end, the walks by chance, and how to find a wrong send before a person does.
 
 One rule stands above the rest: **no agent ever gets something the person did not say.** Code holds it, not the model. In doubt Chief asks.
 
@@ -48,12 +59,27 @@ One rule stands above the rest: **no agent ever gets something the person did no
 What a real talk got wrong becomes a story or a scored case first, with made-up names and words, and then it is mended. Real sentences, names
 and keys of anybody never go into the repository.
 
+## The decision model is not yours
+
+Chief's own pick is made with what a person chose before: by their past calls beside the question, and by a model of their own that is trained on
+them ([training](../training/README.md)). That model, its training and its server stay with those who began it. The border is small. Please
+tell them before you change one of these:
+
+- `cli/src/chief/brain/own.ts` asks it as a decision opens, and `better.ts` takes its pick. Nobody waits for it: with no answer within five seconds
+  the pick by past calls (`recall.ts`) stands. It proposes, it never sends.
+- `decisions.jsonl` is what it learns from: the question, the options, the facts, what the agent proposed, what they chose and said, and what came
+  of it (`Decision` in `cli/src/chief/types.ts`). A field that changes its meaning teaches it something wrong.
+- `past.ts` and `listen/past.ts` read what the person answered their agents before Chief was there.
+
 ## What is open
+
+What is open in a part, the worst first, stands on its page. Across them:
 
 - **Before it is anybody's but ours:** the server's part ([Behind the sign-in](chief.md#behind-the-sign-in)) is written and not deployed, and has
   Qwen4 alone; a first start that asks for consent is not built; Windows is not proven; the branch has to go through a pull request.
 - **Two Pros within earshot:** one Chief can take the other's person for its own while both are in a talk at the same moment.
 - **Heard wrong:** in a loud office the transcriber makes other words of what was said. Chief asks back, and still not always the right thing.
-- **Nightly training** of the personal model runs by hand.
+- **What it says with your words:** Talk and Ideas send Chief's notes and what the person says to DeepSeek, keys taken out. Consent and the privacy
+  sentences have to say so before anybody else has it.
 
 Chief itself can tell you more: ask it. And what annoys you in the first hour is worth more than this page, so write it down.
