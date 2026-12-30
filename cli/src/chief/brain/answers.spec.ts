@@ -90,7 +90,7 @@ it('is asked for an answer with no tool to choose where it had nothing to say to
 // Who only asks something is answered with no tool to choose, so nothing can have gone out: "Is it raining there?" "Sent." (chief-check, 2026-12-30).
 describe('an answer to a question that claims to have sent or done something', () => {
   it.each([
-    ['is it raining there', 'Sent.'], ['is it really ready', 'Sent. Site opens it now.'], ['how long does an egg take', 'Done, Site has it. It takes an hour.'], ['how long does an egg take', "I'll tell Site right away. Ten minutes."],
+    ['is it raining there', 'Sent.'], ['is it really ready', 'Sent. Site opens it now.'], ['how long does an egg take', 'Done, Site has it. It takes an hour.'], ['how long does an egg take', 'I told Site to look. Ten minutes.'],
   ])('"%s": nothing of "%s" is said', async (words, claims) => {
     for (const isAfter of [false, true]) {
       await puts()
@@ -98,7 +98,7 @@ describe('an answer to a question that claims to have sent or done something', (
       const n = devices.sends.length, told = asked.length
       mind = async () => `<say>[cheerful] ${claims}</say>`
       const said = await say(words)
-      expect(said).not.toMatch(/Sent|Done|Site opens|I'll tell|Ten minutes/)
+      expect(said).not.toMatch(/Sent|Done|Site opens|I told|Ten minutes/)
       expect(devices.sends).toHaveLength(n)
       // What became of what they have just sent code may know by itself.
       if (asked.length === told) continue

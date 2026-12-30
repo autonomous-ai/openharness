@@ -167,7 +167,7 @@ export function openByModel(talk: Talking): ByModel {
       // Beside a tool, or with a decision before them, it may say what its tool then refuses: those are heard whole first.
       if (turn.spoken || turn.words || besideTool || (((asked && !turn.isPlain) || acting || maybe || turn.isRefused) && !did()) || (turn.sent.length > 0 && !turn.left)) return
       // Who only asked something has no tool behind the answer: one that claims to have sent or done something is heard to its end first, and none of it is said.
-      if (turn.isPlain && wholeSoFar(soFar).some((one) => withoutClaims(talk.feelings.words(one), { sentBefore }).claimed)) return
+      if (turn.isPlain && wholeSoFar(soFar).some((one) => withoutClaims(talk.feelings.words(one), { sentBefore }).isDone)) return
       const first = wholeSoFar(soFar).map((one) => withoutAnswer(withoutClaims(talk.feelings.words(one), { acting: strict || turn.sent.length > 0, ordered: isStated && !turn.sent.length, sentBefore }).text)).find((one) => /\p{L}/u.test(one) && !isAnswerAlone(one))
       if (!first || !mayBegin(first)) return
       turn.words = first
@@ -175,7 +175,7 @@ export function openByModel(talk: Talking): ByModel {
     }
     /** They may hear what it writes, and what there is of it before that. */
     let isTheirs = !early, written_: Parameters<typeof begins> | undefined
-    const ask = async (words: string, timeoutMs = DELIVERY_MS): Promise<{ text: string; claimed: boolean; isMarked: boolean; isLost?: boolean }> => {
+    const ask = async (words: string, timeoutMs = DELIVERY_MS): Promise<{ text: string; claimed: boolean; isDone?: boolean; isMarked: boolean; isLost?: boolean }> => {
       const how = { ...heardFirst(talk.tongue, (why) => {
         turn.isWriting = false
         code.push(`${why === 'looks' ? 'it went on looking after its last look' : 'it wrote what it thought instead of an answer'}: it was stopped, and told to answer`)
@@ -194,7 +194,7 @@ export function openByModel(talk: Talking): ByModel {
         for (const claim of said.out) code.push(`took out "${claim}": ${turn.sent.length ? 'what became of it is said by code' : 'nothing was sent or done'}`)
         const text = /^[\s.–—-]*$/.test(said.text) ? '' : said.text
         // Only an empty mark says that it means to be silent: a path, a link or a thought of its own that is left out is an answer that failed.
-        return { claimed: said.claimed, text, isMarked: heardOf !== undefined && (text !== '' || said.claimed || talk.feelings.words(heardOf).trim() === ''), isLost: reply.run?.strayed }
+        return { claimed: said.claimed, isDone: said.isDone, text, isMarked: heardOf !== undefined && (text !== '' || said.claimed || talk.feelings.words(heardOf).trim() === ''), isLost: reply.run?.strayed }
       } catch (error) {
         if (error instanceof SessionFailed) hearRun(turn, error.run)
         if (turn.over.signal.aborted && !signal.aborted && error instanceof SessionFailed && error.kind === 'cancelled') throw new SessionFailed('timeout', error.given, error.run)
@@ -253,12 +253,12 @@ export function openByModel(talk: Talking): ByModel {
     if (turn.isPlain) {
       turn.isPlain = false
       // "Sent. Site opens it now." to "is it really ready?": there was no tool to send with, so nothing of that is so. It is asked once more, and what is so stays.
-      if (reply.claimed && !did()) {
+      if (reply.isDone && !did() && !turn.isRefused) {
         if (turn.spoken || turn.words) reply = { ...reply, claimed: false, text: turn.words ?? '' }
         else {
           code.push('they only asked something, and it says that something was sent or done: nothing of that is said, and it is asked once more')
           reply = await askPlain(`Nothing was sent or done: they only asked you something, and none of that was heard. Answer what they asked, from what you were told, in one short sentence, and say nothing of sending or doing. Where you do not know it, say so. Answer ${inSay(talk.tongue)}`)
-          if (reply.claimed || !reply.text) {
+          if (reply.isDone || !reply.text) {
             code.push('it claims that again, or says nothing: they hear that there is no answer')
             reply = { ...reply, claimed: false, isMarked: true, text: SAID.noAnswer[talk.tongue] }
           }

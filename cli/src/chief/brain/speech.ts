@@ -184,11 +184,12 @@ const PROMISED = [
  * order or an answer in this turn. `ordered`: it looks like an order, and nothing went. `sentBefore`: they ask, and something was
  * sent of late, so "I told Site at ten" may be so.
  */
-export function withoutClaims(text: string, { acting = false, ordered = false, sentBefore = false }: { acting?: boolean; ordered?: boolean; sentBefore?: boolean } = {}): { text: string; claimed: boolean; out: string[] } {
+export function withoutClaims(text: string, { acting = false, ordered = false, sentBefore = false }: { acting?: boolean; ordered?: boolean; sentBefore?: boolean } = {}): { text: string; claimed: boolean; /** One of them says that it is done already, and no more that it will be. */ isDone: boolean; out: string[] } {
   const no = [...WILL, ...(sentBefore ? [] : DID), ...(acting ? ACTED : []), ...(ordered ? PROMISED : [])]
   const all = sentences(text)
   const out = all.filter((one) => !one.endsWith('?') && no.some((claimed) => claimed.test(one)))
-  return { text: all.filter((one) => !out.includes(one)).join(' '), claimed: out.length > 0, out }
+  const isDone = !sentBefore && out.some((one) => DID.some((claimed) => claimed.test(one)))
+  return { text: all.filter((one) => !out.includes(one)).join(' '), claimed: out.length > 0, isDone, out }
 }
 /** Only what [text] asks them. */
 export const questionsIn = (text: string): string => sentences(text).filter((one) => one.endsWith('?')).join(' ')
