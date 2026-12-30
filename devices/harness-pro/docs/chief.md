@@ -150,6 +150,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
      nothing, "Yes, Shop, print it." (`brain/wayOfYes.ts`). Beside the yes and the name it has only words that say nothing of their own: with a
      day, another agent, a "but" or something else to do it is an order, or somebody else's talk. "Send it to Shop." is a yes by itself where
      Chief offered to. It never goes to that agent as a message.
+   - A yes with a limit never loses it: "Yes, but not before Monday." without the name is said back whole, `Shall I tell Shop: yes, but not
+     before Monday? To confirm, say “yes, Shop.”`, and that goes.
+   - A private one is read to whoever asks to hear it by the name: "Let's hear Shop.", "What does Shop say?", "Shop nói gì đấy?".
    - What names its agent goes at once ("Tell Shop to print it"), and so does an answer in words of its own that only fits that
      question ("Yes, print it", "the short one").
    - The name is for that question alone, for 8 s after Chief's last word. What comes in between ends it, and nothing is said of that.

@@ -53,6 +53,13 @@ describe('alone, a yes is a yes', () => {
   })
 })
 
+it.each([['Yes, tomorrow.', ['Print it now', 'Wait with it']], ['Ừ, mai nhé.', ['In luôn', 'Khoan đã']]])('nor does "%s" go as a bare yes at home', async (heard, options) => {
+  const isVi = options[0] === 'In luôn'
+  await ask(isVi ? 'Xong tấm áp phích rồi. In luôn nhé?' : 'The poster is ready. Print it?', { options }); await say(heard)
+  if (!sent().length) await say(isVi ? 'Ừ.' : 'Yes.')
+  expect(sent()).toEqual([expect.stringMatching(/tomorrow|mai/)])
+})
+
 describe('where others are about', () => {
   beforeEach(people)
   it.each([['Yes.', CUE, 'Yes, Shop.', 'Print it now'], ['No.', CUE_NO, 'No, Shop.', 'Wait with it'], ['Go ahead.', CUE, 'Tell Shop yes.', 'Print it now']])('"%s" sends nothing, and goes with the name', async (bare, cue, named, goes) => {
@@ -78,6 +85,37 @@ describe('where others are about', () => {
   it.each(['Đúng rồi gửi cho shop đi', 'Ừ, để Shop làm đi em.', 'Ừ, Shop in đi.'])('"%s" is one too', async (yes) => {
     await ask('Xong tấm áp phích rồi. In luôn nhé?', VI); await say(yes)
     expect(sent()).toEqual(['In luôn'])
+  })
+  it.each([
+    ['Yes, but not before Monday.', 'Yes, Shop.'], ['Yes, Shop, but only the small one.', 'Yes, Shop.'], ['Yes, after lunch.', 'Tell Shop yes.'], ['Yes, tomorrow.', 'Yes, Shop.'], ['Yes, twice.', 'Yes, Shop.'], ['Yes, in green.', 'Yes, Shop.'], ['Yes, if the tests are green.', 'Yes, Shop.'],
+  ])('a yes with a limit, "%s", is read back with it, and the limit goes', async (heard, named) => {
+    await ask('The poster is ready. Print it?')
+    const limit = heard.replace(/^\w+, (?:Shop, )?|\.$/g, '')
+    expect([await say(heard), sent()]).toEqual([expect.stringMatching(new RegExp(`^Shall I tell Shop: .*${limit}\\?(?: To confirm, say “yes, Shop.”)?$`, 'i')), []])
+    await say(named)
+    expect(sent()).toEqual([expect.stringMatching(new RegExp(limit, 'i'))])
+  })
+  it.each(['Ừ, nhưng để thứ Hai.', 'Ừ, nhưng bảo Shop để đến thứ Hai.', 'Ừ Shop, mà chỉ in một tấm thôi.', 'Được, chiều mai nha.', 'Ừ, mai nha.'])('"%s" too', async (heard) => {
+    await ask('Xong tấm áp phích rồi. In luôn nhé?', VI)
+    const said = await say(heard), limit = heard.replace(/^\p{L}+(?: Shop)?, |(?: nha)?\.$/gu, '')
+    expect([said, sent()]).toEqual([expect.stringContaining(limit), []])
+    await say('Ừ, Shop.')
+    expect(sent()).toEqual([expect.stringContaining(limit)])
+  })
+  it('the limit counts also where the name was asked for just before', async () => {
+    await ask('The poster is ready. Print it?'); await say('Yes.')
+    expect(await say('Yes, but not before Monday.')).toContain('not before Monday')
+    await say('Yes, Shop.')
+    expect(sent()).toEqual([expect.stringContaining('not before Monday')])
+  })
+  it('and to an order of theirs that was read back', async () => {
+    await say('Tell Shop to delete the May photos.'); await say('Yes, but only the old ones.'); await say('Yes, Shop.')
+    for (const one of sent()) expect(one).toMatch(/only the old ones/)
+  })
+  it('"Yes, but Shop should wait until Monday." goes as they said it', async () => {
+    await ask('The poster is ready. Print it?'); await say('Yes, but Shop should wait until Monday.')
+    if (!sent().length) await say('Yes, Shop.')
+    expect(sent()).toEqual([expect.stringContaining('wait until Monday')])
   })
   it('it answers what was read back as well: their own words go', async () => {
     await say('Tell Shop to delete the May photos.'); await say('Yep, that one is for Shop.')

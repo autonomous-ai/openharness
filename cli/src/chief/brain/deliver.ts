@@ -17,6 +17,7 @@ import { endingIn, endsUnasked } from './ending.js'
 import type { Going, Lasts } from './effect.js'
 import { isResting, lastingIn, lastingOf, lastingOfIdea } from './lasting.js'
 import { order as orderIn, withoutWhom } from './plain.js'
+import { hasMore } from './byName.js'
 import { forgets, hasAll, holdsLimit, isNoToIt, isYesAlone, leavesOut, limitOf, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitToIdea } from './second.js'
 import { leadsWithYes } from './opening.js'
 import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, beforeDoubt, beginsNo, chooses, clauses, content, doubts, endsAsking, asSpoken, forbidden, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, ordersIt, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysThere, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
@@ -163,7 +164,7 @@ export interface Turn {
   /** A yes or a no with no name, where others are about: it sends nothing, and the name is asked for (byName.ts). */
   needsName?: true
   /** Told when it would have sent something to these. */
-  onUnnamed?: (agents: string[]) => void
+  onUnnamed?: (agents: string[], own?: { words: string; decision: string }) => void
   /** All that they said themselves in this talk, a line for each time. */
   theirs?: string
   /** What they said to this before their yes, that was more than a yes or a no. */
@@ -369,7 +370,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   const unnamed = async (turn: Turn, it: Second, isListed: boolean, going?: Going): Promise<Delivered> => {
     if (isListed) turn.onSecond?.(it)
     else { const why = going && await mayWait(turn, it, going); if (why) return no(why) }
-    if (!turn.signal.aborted) turn.onUnnamed?.(it.agents)
+    if (!turn.signal.aborted) turn.onUnnamed?.(it.agents, it.decision !== undefined && hasMore(it.words) ? { words: it.words, decision: it.decision } : undefined)
     return no('Others are about, and that yes or no named no agent. Nothing was sent: they are asked for it with the name.')
   }
   const askLimit = (turn: Turn, d: Decision): Delivered => {

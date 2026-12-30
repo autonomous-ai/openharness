@@ -49,13 +49,13 @@ describe('the name need not stand right behind the yes', () => {
   const taken = (heard: string, whom: string, text: string, isToRead = false): string | undefined => takeByName(heard, 3_000, { whom: [whom], text, over: 1_000, hasCue: false, ...(isToRead && { isToRead }) }, reader.agents())?.heard
   it.each([
     'Yep, that one is for Shop.', 'Yes, tell Shop.', 'Sure, Shop can go.', 'Yeah, go ahead with Shop.', 'Let Shop do it, yes.', "That's right, send it to Shop.", 'I agree, Shop may do that.', "Okay, that's fine for Shop.",
-    'Absolutely, please let Shop know.', 'Shop has my yes.', "Tell Shop it's a yes.", 'Yes. The Shop one.', 'Right, yes, give Shop the go-ahead.', 'You can tell Shop I said yes.', 'Yes to Shop, thanks.',
+    'Absolutely, please let Shop know.', 'Shop has my yes.', "Tell Shop it's a yes.", 'Yes. The Shop one.', 'Right, yes, give Shop the go-ahead.', 'You can tell Shop I said yes.', 'Yes to Shop, thanks.', "Shop's okay, go on.", 'For sure, Shop.', 'By all means, Shop.', "Let's do it, Shop.", 'That works, Shop.',
   ])('"%s" is a yes, behind a question and behind an offer', (heard) => {
     expect([taken(heard, shop, OFFER), taken(heard, shop, 'Shop asks: Print it?')]).toEqual(['Yes.', 'Yes.'])
   })
   it.each([
     'Đúng rồi gửi cho cau đi', 'Ừ, cái đó cho Cau.', 'Được, để Cau làm đi.', 'Ok, nói với Cau đi em.', 'Cau làm luôn đi, được đó.', 'Vâng, bảo Cau làm vậy đi.', 'Duyệt cho Cau nhé.', 'Đồng ý với Cau.', 'Ờ đúng, việc của Cau đó.', 'Ừ thì Cau cứ làm đi.',
-    'Ờ, để Cau làm đi.', 'Phải rồi, nhắn cho Cau luôn nha.', 'Cau nhé, chốt.', 'Bảo Cau là được.',
+    'Ờ, để Cau làm đi.', 'Phải rồi, nhắn cho Cau luôn nha.', 'Cau nhé, chốt.', 'Bảo Cau là được.', 'Cau thì ok rồi đó.', 'Cau thì ổn, làm đi.', 'Cau được rồi nha.', 'Oke luôn, Cau.',
   ])('"%s" is one too', (heard) => {
     expect([taken(heard, cau, OFFER_VI), taken(heard, cau, 'Cau hỏi: In luôn nhé?')]).toEqual(['Ừ.', 'Ừ.'])
   })
@@ -64,6 +64,7 @@ describe('the name need not stand right behind the yes', () => {
   })
   it.each([
     ['Yes, read me the one from Shop.', shop], ["Read Shop's, please.", shop], ['Shop, okay, let me hear it.', shop], ['Go on, read it out, Shop.', shop], ['Ờ, Nhãn, đọc đi em.', nhan], ['Đọc của Nhãn cho anh nghe đi.', nhan], ['Nhãn đọc lên đi em.', nhan], ['Ừ đọc cái của Nhãn đi.', nhan],
+    ["Yeah, let's hear Shop.", shop], ['Sure, what does Shop say?', shop], ["What's Shop asking?", shop], ['Okay, tell me what Shop wants.', shop], ['What is it, Shop?', shop], ['Ừ, đọc của Nhãn đi.', nhan], ['Có, Nhãn nói gì đấy?', nhan], ['Nhãn hỏi gì vậy em?', nhan], ['Cho nghe Nhãn cần gì đi.', nhan],
   ])('"%s" reads a private one, and is no yes to another', (heard, whom) => {
     expect(taken(heard, whom, 'This is private. Should I read it aloud?', true)).toMatch(/^(?:Yes|Ừ)\.$/)
     expect(taken(heard, whom, 'Print it?')).toBeUndefined()

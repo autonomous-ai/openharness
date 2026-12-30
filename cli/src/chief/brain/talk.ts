@@ -677,9 +677,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       turn.asking = talk.finish(turn, d.spoken, { asks: d.id, heardBySession: true })
       turn.asking.catch(() => { /* told where it is waited for */ })
     }
-    turn.onUnnamed = (agents) => {
+    turn.onUnnamed = (agents, own) => {
       if (turn.spoken || turn.asking) return
-      turn.asking = talk.askName(turn, agents)
+      turn.asking = talk.askName(turn, agents, { own })
       turn.asking.catch(() => { /* told where it is waited for */ })
     }
     turn.onSecond = (second) => {
@@ -773,7 +773,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const lacksName = async (turn: Answering, ids: string[]): Promise<boolean> => {
     if (!turn.isAmong || turn.isByName) return false
     turn.needsName = true
-    await talk.askName(turn, agentsOf(ids), ids)
+    await talk.askName(turn, agentsOf(ids), { reads: ids })
     return true
   }
   const readPrivate = async (turn: Answering): Promise<boolean> => {

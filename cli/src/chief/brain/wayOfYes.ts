@@ -2,9 +2,9 @@
  * "Yep, that one is for Shop.", "Đúng rồi, gửi cho Cau đi.": a yes with the agent's name anywhere in it. Beside the yes and the name, written as @, it has
  * only words that say nothing of their own. One that does, a day, another agent, "but", "already", makes it an order, or somebody else's talk.
  */
-const YES = 'yes|yeah|yep|yup|sure(?: thing)?|ok|okay|oke|absolutely|definitely|certainly|of course|agreed|i agree|i approve|approved?|i confirm|confirmed|correct|exactly|indeed|alright|all right|please do|do it|do that|go ahead|go for it|good to go|sounds (?:good|great|fine|right)|works for me|fine by me|why not|no problem'
+const YES = 'yes|yeah|yea|yep|yup|aye|sure(?: thing)?|for sure|by all means|let s do it|let s go|go on|that works|(?:ok|okay|oke|okie)(?: rồi)?|absolutely|definitely|certainly|of course|agreed|i agree|i approve|approved?|i confirm|confirmed|correct|exactly|indeed|alright|all right|please do|do it|do that|go ahead|go for it|good to go|sounds (?:good|great|fine|right)|works for me|fine by me|why not|no problem'
   + '|(?:that|it) (?:s|is) (?:right|correct|true|a yes|fine|ok|okay|good|it)|i m (?:fine|ok|okay|good|happy) with (?:it|that|this)|m+ ?h+m+|u+h+ h+u+h+'
-  + '|ừ+m*|ừa|vâng|dạ|có|được(?: rồi)?|đúng(?: rồi| vậy| thế)?|phải rồi|chuẩn(?: rồi)?|chính xác|đồng ý|nhất trí|duyệt|chốt|xác nhận|hợp lý|không sao|làm đi|làm luôn'
+  + '|ừ+m*|ừa|vâng|dạ|có|được(?: rồi)?|đúng(?: rồi| vậy| thế)?|phải rồi|chuẩn(?: rồi)?|chính xác|đồng ý|nhất trí|duyệt|chốt|xác nhận|hợp lý|không sao|ổn(?: rồi)?|làm đi|làm luôn'
 /** Taken for a yes where they begin with it: "Shop is good" is none. */
 const GLAD = /^(?:(?:oh|ah|à|ồ) )?(?:perfect|great|good|fine|excellent|lovely|tốt|tuyệt|tuyệt vời|hay)(?= )/u
 const EMPTY = 'please|thanks|thank|you|then|now|just|only|so|and|chief|oh|ah|well|uh|um|right|it|that|this|them|one|s|is|m|d|the|a|an|for|to|with|by|of|from|i|we|me|my|can|may|should|could|would|will|go|goes|going|gets|do|does|be|want|mean|meant|say|what|very|much|good|fine|great'
@@ -24,10 +24,11 @@ const SELF = /(?:^| )(?:let me|let s|let us|(?:i|we|he|she|they)(?: just)? (?:ll
 /** Cut off in the middle, a word of their own to that agent, or the thing that it is called after, or a question with no mark: "tell Shop to", "tell Shop thanks", "I want to shop", "can Shop do it". */
 const ELSE = /(?: (?:to|for|the|a|and|with|of|from|là|với|cho|của|để|nói))$|(?:^| )(?:(?:tell|bảo|nhắn|nói với) @ (?:thanks|thank you|cảm ơn)|(?:want|like|going) to @)(?= |$)|^(?:can|could|may|should|will|would|is|does|did) @/u
 /** To a private one: the words that open it. */
-const READ = '(?:go on|(?:let me|i want to|i d like to) hear (?:it|that|@|the @ one|the one from @)|read(?: (?:me|it|that|this|one|the|message|question|from|of|s|@|out|loud|aloud|to|for))*|(?:đọc|mở)(?: (?:nó|cái|đó|này|ấy|tin|câu|của|@|đi|lên|ra|to|nghe|xem|thử|cho|tôi|anh|em|chị|mình))*|cho (?:tôi|anh|chị|mình|em) nghe|nghe(?: (?:đi|thử|xem|luôn))*)'
+const READ = '(?:go on|(?:let me|i want to|i d like to) hear (?:it|that|@|the @ one|the one from @)|let s hear(?: (?:it|that|from|@|s|one|the))*|(?:tell me )?what(?: (?:s|is|does|did|do|was|it|that|the|one|for|from|about|to|@|say|says|saying|said|ask|asks|asking|asked|want|wants|wanted|need|needs|have|has|got|question|message))+|tell me(?: (?:it|about|@|s|the|one|that|from))*|read(?: (?:me|it|that|this|one|the|message|question|from|of|s|@|out|loud|aloud|to|for))*|(?:đọc|mở)(?: (?:nó|cái|đó|này|ấy|tin|câu|của|@|đi|lên|ra|to|nghe|xem|thử|cho|tôi|anh|em|chị|mình))*|cho (?:tôi|anh|chị|mình|em) nghe|cho nghe|nghe(?: (?:đi|thử|xem|luôn|của|cái|tin|@))*|(?:là )?(?:@ )?(?:nói|hỏi|cần|muốn|nhắn|có|kêu|báo) (?:cái )?(?:gì|chi)|(?:có )?(?:chuyện|việc|cái) gì|gì)'
 const among = (ways: string): RegExp => new RegExp(`(?:^| )(?:${ways})(?= |$)`, 'gu'), has = (ways: string): RegExp => new RegExp(`(?:^| )(?:${ways})(?= |$)`, 'u')
 const [YESES, PASSES, GIVENS, MAYS, READS] = [YES, PASS, GIVEN, MAY, READ].map(among) as [RegExp, RegExp, RegExp, RegExp, RegExp]
 const [HAS_YES, HAS_PASS, HAS_GIVEN, HAS_READ] = [YES, PASS, GIVEN, READ].map(has) as [RegExp, RegExp, RegExp, RegExp]
+export const asksToHear = (said: string): boolean => HAS_READ.test(said)
 /** "Ờ" and "cứ" are a yes where they go on to say whom for; before a name alone "ờ" is a pause for thought. */
 const HAS_LOW = /^(?:ờ|cứ)(?= )/u, IS_ROUND = /(?:^| )(?:cho|của|với) @(?= |$)/u
 const OFFERS = /(?:^| )(?:tell|ask|send|pass|let) |(?:^| )(?:gửi|nhắn|chuyển|báo|bảo|nói|hỏi) (?:cho |với )?@/u

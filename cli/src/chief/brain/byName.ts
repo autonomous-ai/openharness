@@ -8,7 +8,7 @@ import { afterYes, beginsNo, content, isGladYes, isHum, isNo, isQuestion, isYes,
 import { agrees_ } from './letgo.js'
 import { handles, mentioned, NAMED } from './names.js'
 import { namesSaid } from './second.js'
-import { isWayOfYes, WAY_WORDS } from './wayOfYes.js'
+import { asksToHear, isWayOfYes, WAY_WORDS } from './wayOfYes.js'
 
 /** The name is for the question it was said to: after 8 s of nothing it is asked for again. It takes them a second to say. */
 export const NAME_MS = 9_000
@@ -25,6 +25,13 @@ export function needsName(heard: string, asks: string, agents: ChiefAgent[]): bo
   if (rest === heard && !beginsNo(heard)) return false
   const names = new Set(content([...handles(agents).values()].join(' '))), known = new Set(content(asks).filter((word) => !names.has(word)))
   return !content(rest).some((word) => known.has(word))
+}
+
+const WHEN = /(?:^| )(?:tomorrow|tonight|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday|once|twice|half|slowly|quietly|mai|mốt|tối nay|chiều nay|sáng mai|một nửa|từ từ)(?= |$)/u
+/** "Yes, after lunch.", "Yes, but only the small one.": the yes is not all of it, and never goes without the rest. "Yes, mum." is one to somebody. */
+export function hasMore(heard: string): boolean {
+  const rest = afterYes(heard)
+  return rest !== heard && !/^\s*(?:no|nope|nah|không|thôi|chưa)(?!\p{L})/iu.test(heard) && (plain(rest).includes(' ') ? content(rest).length > 0 || WHEN.test(plain(rest)) : WHEN.test(plain(rest)))
 }
 
 const TELLS = /^(?:(?:please|just|ok|okay|hãy) )?(?:tell|bảo|nói với|nói|nhắn) (.+)$/u, MANNERS = /(?:^| )(?:please|thanks|thank you|nhé|nha|ạ|đi|luôn|the|agent|to|cho|với|and|và)(?= |$)/gu
@@ -54,7 +61,8 @@ const EVERYBODY = /(?:^| )(?:all of them|both of them|all|both|tất cả|cả h
 const nameless = (text: string, ways: string[]): string => ways.reduce((all, way) => all.replaceAll(` ${way} `, ' @ '), ` ${text} `).trim().replace(/@(?: (?:(?:and|with|và|với) )?@)+/gu, '@')
 /** "Yep, that one is for Shop.": a yes with the name anywhere in it, and nothing else asked (wayOfYes.ts). It takes the names of all of them. */
 function yesAround(heard: string, { whom, text, does, isToRead }: Asked, agents: ChiefAgent[]): boolean {
-  if (!whom.length || heard.includes('?') || isQuestion(heard)) return false
+  // To a private one "what does Shop say?" asks for just that.
+  if (!whom.length || ((heard.includes('?') || isQuestion(heard)) && !(isToRead && asksToHear(plain(heard))))) return false
   const said = plain(heard), names = handles(agents), own = whom.map((id) => plain(names.get(id) ?? ''))
   // Its name is made of the very words that a yes is.
   if (own.some((name) => !name || name.split(' ').every((word) => WAY_WORDS.has(word)))) return false
