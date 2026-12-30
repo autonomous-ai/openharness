@@ -6,6 +6,7 @@
  */
 import { randomInt } from 'node:crypto'
 import { errorKind } from '../../../lib/log.js'
+import { redact } from '../../listen/redact.js'
 import type { Book, Line as Written } from '../../shared/book.js'
 import type { ChiefChange, ChiefLine, Devices, Log, Reader, Trace } from '../../types.js'
 import { isOpen } from '../check.js'
@@ -97,7 +98,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     voices.shared()
   }
   const keep = (line: { heard: string; said: string; to: string; upTo?: string; told?: string[] }): void => {
-    try { book.write('talk', { t: iso(now()), ...line }); wrote() } catch (error) { log(`line: what was said was not kept: ${errorKind(error)}`) }
+    try { book.write('talk', { t: iso(now()), ...line, heard: redact(line.heard), said: redact(line.said) }); wrote() } catch (error) { log(`line: what was said was not kept: ${errorKind(error)}`) }
   }
   const going = (doing: Promise<unknown>): void => void doing.catch((error: unknown) => { if (!isOver) log(`line: something of it failed: ${errorKind(error)}`) })
 
@@ -194,7 +195,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     if (!isFirst && whom) {
       const odds = await whom({ heard: words, past: [], ...(its?.last && { before: { text: its.last.text, ago: now() - its.last.at } }) }, stop.signal)
       if (odds !== undefined) {
-        const sure = odds + 1 + room.lean()
+        const sure = odds + room.lean()
         room.heard(odds)
         if (sure < 0) { trace({ kind: 'heard', title: `For somebody else in the room: ${words}`, in: words, code: ['it goes to nobody'] }); return await devices.end(undefined, id) }
       }
