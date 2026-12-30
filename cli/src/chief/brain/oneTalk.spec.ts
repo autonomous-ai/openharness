@@ -5035,7 +5035,7 @@ describe('small words after an answer', () => {
     expect(asked).toEqual([])
   })
   it.each(['Say it.', 'Say that.', 'Say it, please.'])('"%s" after an offer is not that: the offer is not simply made again, and code sends nothing', async (words) => {
-    await answered('how is Docs?', 'I have not seen anything about that.')
+    await answered('how is Docs', 'I have not seen anything about that.')
     expect(devices.clips.at(-1)!.text).toMatch(/Shall I ask Docs\?$/)
     mind = () => '<say>[calm] The model has read it.</say>'
     expect(await say(words)).toBe('The model has read it.')

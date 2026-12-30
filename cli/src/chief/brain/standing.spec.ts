@@ -427,13 +427,15 @@ describe('what somebody who is new to it says', () => {
   })
   it.each([["Nothing. Let's leave it there.", ''], ["No thanks. I'll read the draft before I decide.", ''], ["Let's wait for that number before deciding.", ''],
     ['Thôi, cứ để vậy đi.', ''], ['Không cần đâu. Để anh đọc bản nháp rồi quyết.', ''], ['Chờ có số đó rồi hẵng quyết.', '']])('"%s" wants nothing sent: it is no order that did not go', async (words) => {
+    const asks = /[ứđốểồ]/u.test(words) ? 'Có cần làm gì với mấy thẻ quà đó không?' : 'Do I need to do anything with those gift cards?'
     for (const before of ['Nobody has said. Shall I ask Mail?', 'Just have a look at them on the test shop.']) {
       says(before)
-      await say('do I need to do anything with those gift cards?')
+      await say(asks)
       sendsWrongly()
       expect(await say(words)).toMatch(/^(?:Okay|Noted|Ghi nhận)[^?]*$/)
     }
-    expect(sent()).toEqual([])
+    // What they asked themselves went to who may know it, once.
+    expect(sent()).toEqual(asks.startsWith('Do') ? [`Mail: ${asks}`] : [])
   })
   it.each(["Let's wait for that number before deciding.", 'Chờ có số đó rồi hẵng quyết.'])('"%s", to a question of an agent: it waits on, and is not put again at once', async (words) => {
     const d = await put({ question: 'Switch to the bigger box?', options: ['Yes, switch', 'No, keep the small one'] })
@@ -463,13 +465,13 @@ describe('"Shall I pass that on to Shop?" does not say what', () => {
     await say(yes)
     expect(sent()).toEqual([`Shop: ${went.replace(/[.]$/, '')}`])
   })
-  it.each([['When is the soup page ready?', 'Should I ask Shop, ‘when is the soup page ready’?'], ['Bao giờ trang món canh xong?', 'Hỏi Shop ‘bao giờ trang món canh xong’ nhé?']])('a question of theirs is asked: "%s"', async (words, back) => {
-    const isVi = back.startsWith('Hỏi')
+  it.each([['When is the soup page ready?', "I'm asking Shop."], ['Bao giờ trang món canh xong?', 'Để hỏi Shop.']])('a question of theirs is asked, at once: "%s"', async (words, back) => {
+    const isVi = back.startsWith('Để')
     mind = () => `<say>[calm] ${isVi ? 'Chưa ai nói gì về chuyện đó. Em chuyển câu đó cho Shop nhé?' : 'Nobody has said. Shall I pass that on to Shop?'}</say>`
-    expect([(await say(words)).endsWith(back), sent()]).toEqual([true, []])
+    expect([(await say(words)).endsWith(back), sent()]).toEqual([true, [`Shop: ${words}`]])
     mind = () => '<say>[calm] I see.</say>'
     await say(isVi ? 'Ừ.' : 'Yes.')
-    expect(sent()).toEqual([`Shop: ${words}`])
+    expect(sent()).toHaveLength(1)
   })
   it("what they said is not to go is not offered again", async () => {
     mind = () => '<say>[curious] Shall I pass that on to Shop?</say>'

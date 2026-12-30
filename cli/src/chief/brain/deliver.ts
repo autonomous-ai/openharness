@@ -153,6 +153,8 @@ export interface Turn {
   refusals?: number
   /** The agents that they were asked about in this turn, where something would have gone: nothing more goes to those until they answer. */
   putTo?: Set<string>
+  /** Those of these agents that were asked this very question within the hour: it does not go twice. */
+  hadQuestion?(agents: string[], question: string): string[]
   /** What was looked up for the answer, and that it has taken long enough: nothing more is looked up then (looksNoMore). */
   looks?: string[]
   isLate?: boolean
@@ -258,6 +260,8 @@ export interface Delivery {
   choose(turn: Turn, option: number): Promise<Delivered>
   /** An order of theirs that [agent] had and did not do goes once more, as it was. Not where it cannot be taken back, or nobody can say so in time: they are asked. */
   remind(turn: Turn, order: { agent: string; words: string }): Promise<Delivered>
+  /** A question of theirs, as they put it, goes to who may know it. Nothing that has anything done goes so. */
+  ask(turn: Turn, question: { agents: string[]; words: string }): Promise<Delivered>
   /** They hand it to somebody: that is their answer, in their own words (hands.ts). */
   handOver(turn: Turn, decision: string): Promise<Delivered>
   /** An idea of Chief's own, and they give it to [agent]: that is their yes, and that one gets it. */
@@ -716,7 +720,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   /** What its agent has written of it. */
   const near = async (d: Decision): Promise<string> => (await reader.read(d.agent, { before: d.message + 1, limit: 6 })).map((message) => message.text.slice(0, 2_000)).join(' ')
 
-  const delivery: Omit<Delivery, 'again' | 'remind'> = {
+  const delivery: Omit<Delivery, 'again' | 'remind' | 'ask'> = {
     async whole(turn, what) {
       const needs = async (going: Goes, isNamed = false) => (lasts ? await judgeAll(isNamed ? going.map((one) => ({ ...one, isNamed })) : going, turn.signal) : { says: isNamed })
       if ('agents' in what) {
@@ -998,6 +1002,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const message = input.message.trim(), lines = said.turn.talk ?? []
       const ids = to.map((agent) => agent.id), now = aloudOf(earlier, heard), saysWhom = mentioned(reader.agents(), heard).flatMap(({ agent, score }) => (score >= NAMED ? agent.id : []))
       if (isAskedOf(said.turn, ids)) return no(WAITS_FOR_THEM)
+      const had = isQuestion(heard) && !isOrder(heard) && !isOffered ? said.turn.hadQuestion?.(ids, message) ?? [] : []
+      if (had.length) return no(`${had.map((id) => names.get(id) ?? id).join(' and ')} was asked just that within the hour, and has not answered yet. Nothing was sent. Say that, and call no tool for it again.`)
       const isElse = (isQuestion(heard) && !isOrder(heard)) || isNo(heard) || holdsBack(plain(heard)) || (beginsNo(said.turn.whole ?? heard) && !saysWhom.length), isSaidNow = isElse ? !unsaidIn(message, heard).length : !unsaidIn(message, now).length || shares(message, now)
       // "Tell the site one to wait until Friday." "Planner or painter?" "Not the painter.": with none of its words in what they say now, the order is one they gave before. That has to be
       // open still, as Chief has only asked back since and it went to nobody; or they name another now, who has not had it ("the same for Docs"). A model that was wrong had sent it
@@ -1132,6 +1138,12 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     const sent = await send(turn, agent, words)
     return sent.ok ? { ok: true, sent: [sent] } : no('It did not arrive.')
   })
+  const ask: Delivery['ask'] = async (turn, { agents, words }) => {
+    if (turn.needsName || isAskedOf(turn, agents) || !sentences(words).every((one) => one.endsWith('?')) || HAS_DONE.test(` ${plain(words)} `) || lastingOf(words, ours()) !== undefined) return no('That is no mere question. Nothing was sent.')
+    if (turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
+    const all = await Promise.all(agents.map((agent) => once(turn, `ask ${agent} ${plain(words)}`, async () => ({ ok: true, sent: [await send(turn, agent, words)] }))))
+    return { ok: true, sent: all.flatMap((one) => (one.ok ? one.sent : [])) }
+  }
   /** Marks a turn whose way out was refused, and ends that after a few times. */
   const marked = async (turn: Turn | undefined, answer: () => Promise<Delivered>): Promise<Delivered> => {
     if (turn && (turn.refusals ?? 0) >= MOST_REFUSED) return no('Refused too often. Nothing was sent, and nothing will be now: call no tool. Ask them one short question.')
@@ -1139,5 +1151,5 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     if (!given.ok && turn) { turn.isRefused = true; turn.refusals = (turn.refusals ?? 0) + 1 }
     return given
   }
-  return { again, remind, ahead: delivery.ahead, whole: delivery.whole, choose: delivery.choose, handOver: delivery.handOver, entrust: delivery.entrust, letGo: delivery.letGo, change: delivery.change, decide: (turn, input) => marked(turn, () => delivery.decide(turn && heeding(turn), input)), tell: (turn, input) => marked(turn, () => delivery.tell(turn && heeding(turn), input)) }
+  return { again, remind, ask, ahead: delivery.ahead, whole: delivery.whole, choose: delivery.choose, handOver: delivery.handOver, entrust: delivery.entrust, letGo: delivery.letGo, change: delivery.change, decide: (turn, input) => marked(turn, () => delivery.decide(turn && heeding(turn), input)), tell: (turn, input) => marked(turn, () => delivery.tell(turn && heeding(turn), input)) }
 }
