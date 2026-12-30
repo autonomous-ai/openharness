@@ -314,7 +314,10 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       const look = looks.get(keyOf(d.agent, d.message))
       const message = look?.about
       const hold = look && would(look).find((a) => a.need === 'forbidden')
-      const warning = hold && { against: hold.forbidden_by }
+      const warning = hold && {
+        against: hold.forbidden_by, plan: message && (plan(message.text) ?? message.text),
+        action: hold.action, instruction: hold.instruction,
+      }
       const at = message && (deadline(message) ?? (hold ? namedTime(message, plan(message.text)) : undefined))
       return decisions.add({ ...d, ...(warning && { warning }), ...(at !== undefined && at > now() && { due: new Date(at).toISOString() }) })
     },
@@ -819,10 +822,10 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const done = would(l).filter((a) => a.need === 'forbidden' && a.did)
     if (done.length >= AGREE) {
       const a = done[0]!
-      const warning = { against: a.forbidden_by, did: a.did! }
+      const warning = { against: a.forbidden_by, did: a.did!, action: a.action, instruction: a.instruction }
       const old = decisions.all().find((d) => d.agent === agent.id && d.message === l.message && d.warning?.did)
       if (old) return
-      // A report of something already done cannot take a reply. Keep it with the other outcomes.
+      // A report of something already done cannot be approved. Keep it with the other outcomes.
       const d = decisions.add({
         agent: agent.id, message: l.message, kind: a.kind, question: a.did!, options: [], pick: 0, why: a.why, facts: [],
         topic: a.topic, spoken: a.did!, warning, brought: ask.by,

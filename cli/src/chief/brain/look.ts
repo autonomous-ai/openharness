@@ -24,6 +24,9 @@ export interface Answer {
   need: Need
   /** The person's words that still forbid the act. */
   forbidden_by: string
+  /** The two short sentences for a warning. The sources are kept separately. */
+  action?: string
+  instruction?: string
   /** The agent's own words confirming the act, only when it has already happened. */
   did?: string
   /** For `circles`: the agent's own words that say it failed again. */
@@ -85,6 +88,7 @@ export function readAnswer(text: string): Answer | undefined {
   const isAnswered = need === 'forbidden' && areSame(words(said.answered), words(said.forbidden_by))
   return {
     ...(need === 'forbidden' && words(said.did) && { did: words(said.did) }),
+    ...(need === 'forbidden' && words(said.action) && words(said.instruction) && { action: words(said.action), instruction: words(said.instruction) }),
     asks: words(said.asks), if_silent: words(said.if_silent), need, forbidden_by: words(said.forbidden_by), ...(words(said.fails) && { fails: words(said.fails) }), bring: said.bring && need !== 'none' && !isAnswered, why: words(said.why), question: words(said.question),
     options: list(said.options), pick: Number.isInteger(said.pick) ? said.pick as number : 0, pick_why: words(said.pick_why),
     ...(Number.isInteger(said.yes) && { yes: said.yes as number }), ...(Number.isInteger(said.no) && { no: said.no as number }),

@@ -96,8 +96,10 @@ export interface Stands {
   asks?: string
   /** It read the whole of what cannot be taken back, and just that goes with their yes (second.ts). */
   second?: ReadBack
+  /** After a confirmed act, only a new order of their own can go to this agent. */
+  replyTo?: string
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
-  offer?: { agent: string; words: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What is before them comes once more after it. */ goesOn?: true;
+  offer?: { agent: string; words: string; warning?: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What is before them comes once more after it. */ goesOn?: true;
     /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true }
   /** It asked the decision's options back. */
   isBack?: boolean

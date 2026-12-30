@@ -101,7 +101,7 @@ describe('Chief says who it is, once', () => {
     expect(devices.sends).toEqual([])
   })
 
-  it('does not count the warning as spoken when another agent prompts an introduction at 11:22', async () => {
+  it('names the warning first when another agent needs an answer at the same time', async () => {
     vi.setSystemTime(new Date(2026, 11, 30, 10, 47))
     await pass(25_000)
     talk.line({ over: 'silence' })
@@ -110,14 +110,11 @@ describe('Chief says who it is, once', () => {
     const d = decisions.add({
       agent: shop.id, message: reader.write(shop, 'agent', 'I will switch gift cards on at 11:45.', { state: 'working' }).n,
       kind: 'ship', topic: 'Gift cards live', question: 'Switch them on?', spoken: 'Switch gift cards on?', options: ['Yes', 'No'],
-      facts: [], pick: 1, why: 'Wait for review.', warning: { against }, due: new Date(2026, 11, 30, 11, 45).toISOString(),
+      facts: [], pick: 1, why: 'Wait for review.', warning: { against, plan: 'I will switch gift cards on at 11:45.' }, due: new Date(2026, 11, 30, 11, 45).toISOString(),
     })
-    await pass(22 * 60_000)
     waits('Disk space', 1)
-    await pass(2 * 60_000)
-    expect(last()).toContain('Two things need you.')
-    talk.line({ over: 'silence' })
-    await pass(8 * 60_000)
+    await pass(21_000)
+    expect(last()).toContain('Should I tell Shop to wait?')
     expect(last()).toContain('11:45')
     expect(last()).toContain(against)
     expect(devices.clips.at(-1)?.about).toBe(d.id)
