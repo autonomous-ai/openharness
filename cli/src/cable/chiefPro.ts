@@ -352,8 +352,9 @@ export class ChiefDesk {
 
   changed(): void {
     const awake = this.outSince === undefined ? [...this.pros].filter((pro) => pro.isAwake) : []
-    // The record, never what a Pro shows: one held quiet when it was ended at another shows quiet still.
-    this.deps.lines.pro({ pro: awake.length > 0, quiet: awake.length > 0 && this.deps.quiet.isQuiet(), ...(awake.length && { pros: awake.map(pro => pro.its) }) })
+    // The record, never what a Pro shows: one held quiet when it was ended at another shows quiet still. It is the person's, so Chief
+    // hears it with no Pro awake here too: asked or ended at another computer meanwhile, it holds here, and its end lifts it here.
+    this.deps.lines.pro({ pro: awake.length > 0, quiet: this.deps.quiet.isQuiet(), ...(awake.length && { pros: awake.map(pro => pro.its) }) })
   }
 
   /** Whether Chief is to be quiet changed, here or at another computer. Quiet cuts what any Pro here says, in the middle of a word, and

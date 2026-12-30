@@ -337,8 +337,17 @@ describe('a Pro that says hello', () => {
     expect(ears[0]).toEqual([one.pro.its])
     expect(states).toEqual([
       { pro: true, quiet: false }, { pro: true, quiet: false }, { pro: true, quiet: true }, { pro: true, quiet: true },
-      { pro: false, quiet: false }, { pro: true, quiet: true }, { pro: true, quiet: false }, { pro: false, quiet: false },
+      { pro: false, quiet: true }, { pro: true, quiet: true }, { pro: true, quiet: false }, { pro: false, quiet: false },
     ])
+  })
+
+  // Quiet is the person's, not a Pro's: asked or ended at another computer while none is awake here, Chief here knows it all the same.
+  it('quiet set and ended at another computer reaches Chief with no Pro awake here', () => {
+    const { states, setQuiet } = deskOf()
+    setQuiet(true)
+    expect(states.at(-1)).toEqual({ pro: false, quiet: true })
+    setQuiet(false)
+    expect(states.at(-1)).toEqual({ pro: false, quiet: false })
   })
 
   // A Pro shows what was done at it alone, until a frame tells every Pro: the record is the person's, whatever one shows.
