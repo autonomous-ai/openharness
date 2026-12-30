@@ -27,10 +27,12 @@ const STOPPED = 'stopped-agents', ASIDE = 'superseded'
 /** A registry that the daemon could not load, set aside under this name before it starts an empty one (lib/registry.ts). */
 const BROKEN = 'registry.json.corrupt-'
 
+const namesIn = (path: string): string[] => readdirSync(path).map((name) => name.split('.')[0]!)
+
 /** Every agent the daemon in [dataDir] still has, running or stopped: by its file's name alone, as one that can't be read is lost
  *  and not deleted. So is one of a registry set aside, which may still run. Null where that is not known for all of them. */
 export function remainsIn(dataDir: string): Set<string> | null {
-  const folder = join(dataDir, STOPPED), namesIn = (path: string): string[] => readdirSync(path).map((name) => name.split('.')[0]!)
+  const folder = join(dataDir, STOPPED)
   const idsIn = (name: string): string[] => {
     const rows = JSON.parse(readFileSync(join(dataDir, name), 'utf8')) as unknown
     if (!Array.isArray(rows)) throw new Error('no list')
@@ -44,6 +46,26 @@ export function remainsIn(dataDir: string): Set<string> | null {
     const stopped = existsSync(folder) ? namesIn(folder) : [], aside = stopped.includes(ASIDE) ? namesIn(join(folder, ASIDE)) : []
     return new Set([...running, ...broken, ...stopped, ...aside])
   } catch { return null }
+}
+
+/** A folder's own watch may take so long to take hold, and hears nothing of before (lib/replacedFile.ts). */
+const HOLDS_MS = 1_000
+
+/** Tells [gone] of each agent whose record leaves the folder of the stopped, until the returned function is called: it was deleted
+ *  for good, set aside or started again. */
+export function watchStopped(dataDir: string, gone: (agent: string) => void): () => void {
+  const folder = join(dataDir, STOPPED)
+  let before = new Set<string>(), again: NodeJS.Timeout | undefined
+  const look = (): void => {
+    let now: Set<string>
+    try { now = new Set(namesIn(folder)) } catch { return }
+    const left = [...before].filter((id) => !now.has(id))
+    before = now
+    left.forEach(gone)
+  }
+  look()
+  const stop = watchReplaced(folder, 200, () => { look(); clearTimeout(again); again = setTimeout(look, HOLDS_MS) })
+  return () => { stop(); clearTimeout(again) }
 }
 
 /** Share's invitations (sharing/grants.ts), one an invitation a row, a removed one too. */

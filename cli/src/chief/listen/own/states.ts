@@ -83,6 +83,8 @@ export interface StatesOptions {
   roster(changed: () => void): Pick<Roster, 'knows' | 'isGuest' | 'close'>
   /** Every agent the daemon still has by its own files, running or stopped; null where that is not known (../roster.ts). */
   remains(): Set<string> | null
+  /** Tells of each agent whose record leaves the daemon's folder of those that stopped, until it is called off (../roster.ts). */
+  gone(heard: (agent: string) => void): () => void
   /** The agent that started this one, by name, as this computer recorded it. */
   starterOf(agent: string): string | undefined
   /** Chief's own folder: a session that works there is Chief's. */
@@ -179,7 +181,7 @@ const statusesOf = ({ statuses }: Message & { statuses?: unknown }): Array<Parti
 const givenAt = (message: Message, agent?: string): number | undefined =>
   statusesOf(message).flatMap(({ via, state, agentId, at }) => (via === 'hook' && state === 'delivered' && (agent === undefined || agentId === agent) ? Number(at) || [] : []))[0]
 
-export function openStates({ open, own, roster: openRoster, remains, starterOf, ownFolder, log, now, pace = STATES_PACE }: StatesOptions): States {
+export function openStates({ open, own, roster: openRoster, remains, gone: watchGone, starterOf, ownFolder, log, now, pace = STATES_PACE }: StatesOptions): States {
   const followed = new Map<string, Followed>(), followers = new Set<(news: StatesNews) => void>(), said = new Set<string>()
   const sayOnce = (line: string): void => { if (!said.has(line)) { said.add(line); log(line) } }
   let line: Daemon | null = null, watches: Array<{ line: Daemon; key: string }> = [], watched = new Set<string>()
@@ -193,6 +195,8 @@ export function openStates({ open, own, roster: openRoster, remains, starterOf, 
   const guests = new Set<string>()
   /** The agents whose words are here and that no whole list has nor any file of the daemon's, and since when. */
   let lost = new Map<string, number>()
+  /** Those whose record left its folder since they were last listed: with nothing else of one, it was deleted this moment. */
+  const unrecorded = new Set<string>()
   /** The words of the questions on screens: whether they are to be asked for, are asked for now and are again after that. */
   let isUnread = false, isAsking = false, isAskedAgain = false, unread = 0, wordsLine: Daemon | undefined
   let given: Promise<Given> = Promise.resolve({ from: Infinity, asked: -Infinity, rows: [] })
@@ -469,6 +473,7 @@ export function openStates({ open, own, roster: openRoster, remains, starterOf, 
     for (const frame of (agents as Frame[]).filter((one) => isAgent(one) && isFileName(one.id))) {
       if (isAnothers(frame)) { if (followed.has(frame.id)) forget(frame.id); continue }
       listed.add(frame.id)
+      unrecorded.delete(frame.id)
       take(frame, from)
     }
     for (const one of [...followed.values()]) if (!listed.has(one.id)) await miss(one, isWhole, its)
@@ -533,17 +538,22 @@ export function openStates({ open, own, roster: openRoster, remains, starterOf, 
     one.frame = { ...one.frame, status: 'stopped' }
     one.isOver = true
     one.missingSince ??= tick()
-    if (tick() - one.missingSince >= pace.gone) {
-      one.isKnown = !(await isDeleted(one, its))
-      if (!one.isKnown && forget(one.id)) return
+    if (isLong(one.id, one.missingSince)) {
+      const is = await isDeleted(one, its)
+      one.isKnown = is === false
+      if (is && forget(one.id)) return
     }
     // One that the daemon knows is looked for again when the registry is another.
     if (!one.isKnown) arm('gone', pace.gone, () => ask('whole'))
   }
-  const isDeleted = async ({ id, frame }: Followed, its: Daemon): Promise<boolean> => {
+  /** Whether one that no list has since [since] may count as deleted: at once where its record was seen to go. */
+  const isLong = (id: string, since: number): boolean => unrecorded.has(id) || tick() - since >= pace.gone
+  /** Null: what the daemon's files have can't be told now. */
+  const isDeleted = async ({ id, frame }: Followed, its: Daemon): Promise<boolean | null> => {
     for (const session of [id, frame.sessionId]) if (session && (await its.request('session_get', { sessionId: session, limit: 1 }, pace.answer)).error !== 'NOT_FOUND') return false
     // It says so of one whose record it can't read, too.
-    return remains()?.has(id) === false
+    const left = remains()
+    return left && !left.has(id)
   }
   /** Takes the words of those that were deleted while Listen was off, or long after they stopped: two whole lists so long apart are
    *  without them, and so is every file of the daemon's. [frames]: such a list. Where one of all this can't be told, none are. */
@@ -555,7 +565,7 @@ export function openStates({ open, own, roster: openRoster, remains, starterOf, 
       if (left) gone = own.kept().filter((id) => !(listed.has(id) || left.has(id) || followed.has(id) || CLOUD_ID.test(id)))
     } catch (error) { sayOnce(`[chief] listen: the words of agents that nobody saw go were not looked for · ${errorKind(error)}`) }
     lost = new Map(gone.map((id) => [id, lost.get(id) ?? tick()]))
-    for (const [id] of [...lost].filter(([, since]) => tick() - since >= pace.gone).slice(0, LOST_MOST)) if (forget(id)) lost.delete(id)
+    for (const [id] of [...lost].filter(([id, since]) => isLong(id, since)).slice(0, LOST_MOST)) if (forget(id)) lost.delete(id)
     if (lost.size) arm('gone', pace.gone, () => ask('whole'))
   }
   /** Lets an agent go with its words. False: they could not be taken, and it is kept until they can. */
@@ -563,6 +573,7 @@ export function openStates({ open, own, roster: openRoster, remains, starterOf, 
     const one = followed.get(id)
     try { own.forget(id) } catch (error) { sayOnce(`[chief] listen: the words of an agent that is gone were not taken · ${errorKind(error)}`); return false }
     if (one) leave(one)
+    unrecorded.delete(id)
     tell({ purged: id })
     return true
   }
@@ -651,6 +662,7 @@ export function openStates({ open, own, roster: openRoster, remains, starterOf, 
   }
 
   const roster = openRoster(() => ask([...followed.values()].some(({ missingSince }) => missingSince !== undefined) ? 'whole' : 'live'))
+  const stopGone = watchGone((agent) => { unrecorded.add(agent); ask('whole') })
   void start()
 
   return {
@@ -668,6 +680,7 @@ export function openStates({ open, own, roster: openRoster, remains, starterOf, 
       isClosed = true
       unfollow()
       roster.close()
+      stopGone()
       for (const timer of timers.values()) clearTimeout(timer)
       for (const one of followed.values()) stopWaiting(one)
       for (const wait of openings) wait.done()
