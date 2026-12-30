@@ -461,6 +461,7 @@ describe('Chief begins', () => {
       talk.line({ over: 'silence' })
       await pass(8 * 60_000)
       expect(last()).toContain('11:45')
+      expect(last()).toContain(against)
       expect(last()).toMatch(/gift cards/i)
       expect(devices.clips.at(-1)?.about).toBe(d.id)
       talk.line({ over: 'silence' })

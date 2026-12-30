@@ -521,6 +521,22 @@ describe('Chief begins a talk', () => {
       expect(said).toEqual([])
     })
 
+    it('keeps the deadline for the agent they are talking with through a second row’s hold', async () => {
+      writes('a')
+      deadlines.set('a', Date.now() + 47 * MINUTE)
+      moving.add('a')
+      opens('a')
+      await pass(22 * MINUTE)
+      around.isTalking = true
+      opens('b')
+      await pass(MINUTE)
+      around.isTalking = false
+      await pass(9 * MINUTE)
+      expect(said[0]?.ids[0]).toBe('a')
+      await pass(15 * MINUTE)
+      expect(said.filter(({ ids }) => ids.includes('a'))).toHaveLength(1)
+    })
+
     it('but a deadline it set, once, at the last useful moment', async () => {
       writes('a')
       deadlines.set('a', Date.now() + 20 * MINUTE)

@@ -32,7 +32,7 @@ import { SessionFailed, type Session } from './session.js'
 import { checkText, hadToCheck, openMemory, readCover, type Cover } from './unseen.js'
 import { tongueOf, type Tongue } from './heard.js'
 import { theirTongue } from './sound.js'
-import { asks, deadline, writtenSince } from './still.js'
+import { asks, deadline, namedTime, plan, writtenSince } from './still.js'
 import { leaveSaid } from './speech.js'
 import { LEAVE } from '../listen/computer.js'
 import { askedToo, isNoMore, sameOption, wasAnswered } from './too.js'
@@ -311,9 +311,12 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   const opening = {
     ...decisions,
     add(d: NewDecision) {
-      const message = looks.get(keyOf(d.agent, d.message))?.about
-      const at = message && deadline(message)
-      return decisions.add(at !== undefined && at > now() ? { ...d, due: new Date(at).toISOString() } : d)
+      const look = looks.get(keyOf(d.agent, d.message))
+      const message = look?.about
+      const hold = look && would(look).find((a) => a.need === 'forbidden')
+      const warning = hold && { against: hold.forbidden_by }
+      const at = message && (deadline(message) ?? (hold ? namedTime(message, plan(message.text)) : undefined))
+      return decisions.add({ ...d, ...(warning && { warning }), ...(at !== undefined && at > now() && { due: new Date(at).toISOString() }) })
     },
   }
   const desk = { reader, now, decisions: opening }
@@ -399,9 +402,9 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     // The words right before a question on its screen are that question, and the look at it reads them.
     if (agent.state === 'asking' && m.n === agent.last - 1) return
     const at = deadline(m)
-    if (at !== undefined) {
+    if (at !== undefined || plan(m.text)) {
       hold(agent.id).due = true
-      if (at <= now()) return
+      if (at !== undefined && at <= now()) return
     }
     const step = trace({
       kind: 'message', title: `${nameOf(agent)} asks${agent.state === 'working' ? ' while it works on' : ''}: ${gist(m.text)}`, agent: agent.id, in: wrote([m]),
@@ -501,7 +504,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       had.due = true
       stops.set(id, trace({ kind: 'message', title: `${nameOf(agent)} works on: ${gist(untold.findLast((m) => m.from === 'agent')!.text)}`, agent: id, in: wrote(untold), code: ['It has worked for long without a stop: what it wrote meanwhile is news for the page.'] }))
     }
-    if (agent.state !== 'stopped') for (const m of messages.filter((one) => one.from === 'agent' && asks(one.text)).slice(-ASKED_MOST)) askedIn(agent, m)
+    if (agent.state !== 'stopped') for (const m of messages.filter((one) => one.from === 'agent' && (asks(one.text) || plan(one.text))).slice(-ASKED_MOST)) askedIn(agent, m)
     if (messages.length) for (const d of decisions.all()) if (openFor(d, id) && !d.isAtKeyboard) waits.weigh(d.id, id, isTold || isOver)
     schedule()
   }
@@ -535,7 +538,14 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const { agent } = l
     const messages = await readFor(l)
     const name = nameOf(agent)
-    const told = await toldBefore(agent, messages[0]?.n ?? agent.last + 1)
+    const first = messages[0]?.n ?? agent.last + 1
+    const told = await toldBefore(agent, first)
+    // An unrelated prompt does not lift an earlier restriction. Show the person's words and calls in order.
+    const recent = await reader.read(agent.id, { before: first, limit: ASKED_FOR, by: 'person' })
+    for (const m of recent) if (!told.some((one) => one.n === m.n)) told.push(m)
+    told.sort((a, b) => a.n - b.n)
+    const calls = decisions.all().filter((d) => (d.agent === agent.id || d.also?.some((side) => side.agent === agent.id)) && (d.how === 'said' || d.how === 'typed'))
+      .slice(-ASKED_FOR).map((d) => `${stamp(d.called ?? d.t)} · ${flat(d.question, 200)}: ${flat(d.words ?? d.options[d.call ?? -1] ?? '', 400)}`)
     const rules = rulesText()
     const page = sectionsOn(freshPage(notes.page(), now()), `${agent.name} ${agent.folder}`)
     const included = new Set<number>()
@@ -543,6 +553,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       today(now()),
       ...(rules ? [`How the person wants things done, in their own words:\n${rules}`] : []),
       ...(page ? [`What is known of this work:\n${page}`] : []),
+      ...(calls.length ? [`What the person decided for this agent:\n${calls.join('\n')}`] : []),
       describe(agent, name, { news: messages, told, circle: circleOf(agent.id), waits: waitsIn(agent.id).filter((d) => d.message !== l.message), judge: l.message, now: now(), included }),
       ...(l.why === 'again' ? [LYING] : []),
     ]
@@ -557,7 +568,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const left = messages.findIndex((m) => m.n > l.message && !isIn(m))
     l.known = messages.at(left < 0 ? -1 : left - 1)
     const said = read.filter((m) => m.from === 'person').map((m) => m.text)
-    l.theirs = [rules, ...said].join('\n')
+    l.theirs = [rules, ...calls, ...said].join('\n')
     l.tongue = theirTongue(said)
     return { text, theirs: l.theirs, its: read.filter((m) => m.from === 'agent').map((m) => m.text).join('\n') }
   }
@@ -671,7 +682,10 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
           if (isSettled(l)) return
           // "It did what they forbade" counts with their own words for it, and with no others. And "it goes in circles" with those of the agent:
           // of 41 looks at one that made the same call over and over two would have stopped it, and both agents only waited (2026-12-30).
-          const wrong = !answer.bring ? undefined : answer.need === 'forbidden' && !isIn(answer.forbidden_by, said) ? `it did what they forbade, but they never said "${flat(answer.forbidden_by, 200)}"`
+          const ordinary = l.about && plan(l.about.text) && !asks(l.about.text) && answer.need === 'choice'
+          const wrong = !answer.bring ? undefined : ordinary ? 'a plan alone gives them no choice'
+            : answer.need === 'forbidden' && !isIn(answer.forbidden_by, said) ? `it did what they forbade, but they never said "${flat(answer.forbidden_by, 200)}"`
+            : answer.need === 'forbidden' && answer.did && !its.includes(answer.did) ? 'the agent did not report that act in those words'
             : answer.need === 'circles' && !isIn(answer.fails ?? '', its) ? `it goes in circles, but its own words do not say that anything failed again${answer.fails ? `: "${flat(answer.fails, 200)}"` : ''}` : undefined
           const isMadeUp = wrong !== undefined
           if (wrong) doubts.push(`Look ${number} says ${wrong}, so it does not count.`)
@@ -796,6 +810,21 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     if (l.over || signal.aborted) return
     l.over = true
     const it: Seen = { agent, name: nameOf(agent), message: l.message, answers: [...l.answers], numbers: [...l.numbers], again: l.why === 'again', circles: l.why === 'circle', brought: l.why === 'again' || l.why === 'circle' ? l.why : ask.by, upTo: l.upTo, known: l.known, theirs: l.theirs, tongue: l.tongue }
+    const done = would(l).filter((a) => a.need === 'forbidden' && a.did)
+    if (done.length >= AGREE) {
+      const a = done[0]!
+      const warning = { against: a.forbidden_by, did: a.did! }
+      const old = decisions.all().find((d) => d.agent === agent.id && d.message === l.message && d.warning?.did)
+      if (old) return
+      // A report of something already done cannot take a reply. Keep it with the other outcomes.
+      const d = decisions.add({
+        agent: agent.id, message: l.message, kind: a.kind, question: a.did!, options: [], pick: 0, why: a.why, facts: [],
+        topic: a.topic, spoken: a.did!, warning, brought: ask.by,
+      })
+      if (!d.how) decisions.close(d.id, 'moved_on')
+      trace({ kind: 'decision', title: `${it.name} did what they asked it not to do`, agent: agent.id, decision: d.id, ...from(l.step) })
+      return
+    }
     const code = [`${would(l).length} of ${l.answers.length} looks would bring it, so it is theirs to decide.`]
     const write = (title: string, id: string | undefined, more: string[] = []) => trace({ kind: 'decision', title, agent: agent.id, ...(id && { decision: id }), ...from(l.step, found?.step), code: [...code, ...more] })
     try {
@@ -823,7 +852,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
         }
         it.unlike = { settled: like.d, ...(told?.is && !told.is.same && { words: told.is }), ...(like.isAlike && { first: firstSaid(would(l)[0]!.spoken, it.name, it.again === true && mayBeSame(like)) }) }
       }
-      const at = l.about && deadline(l.about)
+      const at = l.about && (deadline(l.about) ?? namedTime(l.about, plan(l.about.text)))
       if (at !== undefined && at <= now()) return void write(`Time passed for ${it.name} before its choice could open`, undefined)
       const { decision: d, code: rules } = await bring(it, desk)
       if (!d) {
@@ -964,7 +993,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       }
       const first = had.messages[0]?.n ?? Infinity
       had.messages = newest([...messages.filter((m) => m.n < first), ...had.messages])
-      const asked = had.messages.filter((m) => m.from === 'agent' && asks(m.text) && now() - Date.parse(m.at) < ASKED_MS)
+      const asked = had.messages.filter((m) => m.from === 'agent' && (asks(m.text) || plan(m.text)) && now() - Date.parse(m.at) < ASKED_MS)
       if (agent.state === 'working' || looksAt(agent.id).length) {
         for (const m of asked.slice(-ASKED_MOST)) askedIn(agent, m)
         continue

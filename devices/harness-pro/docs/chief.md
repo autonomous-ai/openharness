@@ -194,6 +194,12 @@ biggest feature"). `brain/opening.ts`:
   Deadlines within fifteen minutes of the first go together in one sentence, with the earliest time named. Before speaking,
   Chief checks that the choice still waits and there is time left. It leaves a settled or expired choice alone, even on
   a return. An explicit request to ask again has its own time, provided the deadline has yet to pass.
+- A plan that would break an instruction can need attention even without a question. Chief checks the person's
+  recent messages to that agent, their rules and their decisions for it, including any later permission. Ordinary plans
+  go on the page. For a conflict, Chief names the instruction and the time, or speaks soon if none was named.
+  A bare clock time such as “by 14:30” means its next occurrence. “In 45 minutes” runs from the message.
+  If the agent reports that it already acted against the instruction, Chief tells them once at the first chance,
+  without asking for an answer. A promise or a clock passing is no proof of the act.
 - If a deadline passed while Chief was off or the computer slept, Chief reads what came after it. Only a question the
   agent still needs answered can begin a talk. Chief checks again before asking and says how long it has waited where
   that is known. If the agent says it chose A, Chief says so once. If the outcome is unclear, Chief says that once.

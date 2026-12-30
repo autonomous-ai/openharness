@@ -121,6 +121,7 @@ const clean = (d: Decision, its?: ChiefAgent): Decision => {
   return {
     ...d,
     question: told(d.question), ...(d.order !== undefined && { order: told(d.order) }), ...(d.topic !== undefined && { topic: told(d.topic) }), options: d.options.map(told), facts: d.facts.map(told), spoken: told(d.spoken), why: told(d.why), ...(d.because !== undefined && { because: told(d.because) }), ...(d.about !== undefined && { about: told(d.about) }),
+    ...(d.warning && { warning: { against: told(d.warning.against).slice(0, WORDS_CHARS), ...(d.warning.did && { did: told(d.warning.did).slice(0, WORDS_CHARS) }) } }),
     ...(d.words !== undefined && { words: redact(d.words).slice(0, WORDS_CHARS) }),
     ...(d.reason !== undefined && { reason: redact(d.reason).slice(0, WORDS_CHARS) }),
     ...(d.outcome !== undefined && { outcome: redact(d.outcome).slice(0, WORDS_CHARS) }),
@@ -238,11 +239,11 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     return inOrder(all.filter((d) => !sameBefore(d, all)), (id) => reader.agent(id), now()).slice(0, MOST_OPEN)
   }
 
-  const tell = (): void => {
+  const tell = (force = false): void => {
     if (stopped) return
     const list = open()
     const now = list.map((d) => d.id).join()
-    if (now === told) return
+    if (!force && now === told) return
     told = now
     for (const changed of followers) changed(list)
   }
@@ -304,10 +305,13 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       // What its agent wrote after it is another question's: "Yes" to an older one was picked for that (2026-12-30).
       ...(isIts && { screen: question.id, shows }), ...(decision.order !== undefined && { order: decision.order }),
       question: decision.question, options: decision.options, facts: decision.facts, spoken: decision.spoken,
+      ...(decision.warning && { warning: decision.warning }),
+      ...(decision.warning?.did && { how: 'moved_on' as const, called: new Date(now()).toISOString() }),
       ...(decision.tone && { tone: decision.tone }), ...(decision.topic && { topic: decision.topic }), ...(decision.due && { due: decision.due }), ...(decision.because && { because: decision.because }), ...(decision.about && { about: decision.about }),
       pick: decision.pick, ...(decision.isAtKeyboard && { isAtKeyboard: true as const }), ...(decision.yes !== undefined && { yes: decision.yes }), ...(decision.no !== undefined && { no: decision.no }), why: decision.why, by: model, ...(decision.brought && { brought: decision.brought }),
     }, why)
-    tell()
+    // News of a completed breach does not change the open list, but must wake Talk.
+    tell(!!decision.warning?.did)
     return d
   }
 

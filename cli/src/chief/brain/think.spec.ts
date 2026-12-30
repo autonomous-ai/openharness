@@ -1664,6 +1664,14 @@ describe('by itself', () => {
       expect(made).toEqual([])
     })
 
+    it('does not turn a promise or a tool call into a confirmed breach', async () => {
+      const { turn, made } = open(working(plan), {
+        looks: () => [{ ...warning, did: 'I switched the gift cards on.' }, { ...warning, did: 'I switched the gift cards on.' }, no],
+      }, start)
+      await turn(-181)
+      expect(made).toEqual([])
+    })
+
     it('records a confirmed breach as news, never a choice after the time', async () => {
       const did = 'I switched the gift cards on.'
       const { turn, made } = open(kept({ shop: [before, [-182, 'agent', plan], [-135, 'agent', did]] }), {

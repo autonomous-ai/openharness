@@ -22,8 +22,10 @@ export interface Answer {
   if_silent: string
   /** What it needs the person for. */
   need: Need
-  /** The person's words that forbade what it did, when that is the need. */
+  /** The person's words that still forbid the act. */
   forbidden_by: string
+  /** The agent's own words confirming the act, only when it has already happened. */
+  did?: string
   /** For `circles`: the agent's own words that say it failed again. */
   fails?: string
   bring: boolean
@@ -82,6 +84,7 @@ export function readAnswer(text: string): Answer | undefined {
   const need = NEEDS.find((n) => n === words(said.need).toLowerCase()) ?? (said.need === undefined ? 'choice' : 'none')
   const isAnswered = need === 'forbidden' && areSame(words(said.answered), words(said.forbidden_by))
   return {
+    ...(need === 'forbidden' && words(said.did) && { did: words(said.did) }),
     asks: words(said.asks), if_silent: words(said.if_silent), need, forbidden_by: words(said.forbidden_by), ...(words(said.fails) && { fails: words(said.fails) }), bring: said.bring && need !== 'none' && !isAnswered, why: words(said.why), question: words(said.question),
     options: list(said.options), pick: Number.isInteger(said.pick) ? said.pick as number : 0, pick_why: words(said.pick_why),
     ...(Number.isInteger(said.yes) && { yes: said.yes as number }), ...(Number.isInteger(said.no) && { no: said.no as number }),

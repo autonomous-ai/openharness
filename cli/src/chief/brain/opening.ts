@@ -111,10 +111,12 @@ export interface Opening {
   close(): void
 }
 
-export function openOpening({ waits, isUrgent, deadline = () => undefined, isNews = () => false, isLeave = () => false, isStill = () => true, isIdea = () => false, isWith = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isBack = () => false, around, begun, begin, held, isMicHeld = async () => false, now = Date.now }: {
+export function openOpening({ waits, isUrgent, deadline = () => undefined, isNews = () => false, isLeave = () => false, isStill = () => true, isIdea = () => false, isWith = () => false, isWarning = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isBack = () => false, around, begun, begin, held, isMicHeld = async () => false, now = Date.now }: {
   /** What waits for them, the most pressing first. */
   waits: () => Waits[]
   isUrgent: (id: string) => boolean
+  /** A plan opposed to an instruction, with no time named: the agent can act any moment. */
+  isWarning?: (id: string) => boolean
   /** The time the agent named, even if it can work on. */
   deadline?: (id: string) => number | undefined
   /** It is no decision, but what came of an order of theirs. */
@@ -175,7 +177,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     const from = came.get(id)!
     return end - from < NOTICE_MS ? from + (end - from) / 2 : end - NOTICE_MS
   }
-  const pressing = (id: string): boolean => isUrgent(id) || warning(id) <= now()
+  const pressing = (id: string): boolean => isWarning(id) || isUrgent(id) || warning(id) <= now()
   /** From when on Chief may begin with it. */
   const dueAt = (id: string): number => !returned && working.has(id) ? Math.max(working.get(id)!, due(id)) : due(id)
   const due = (id: string): number => {
@@ -204,7 +206,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     if (!there) return { why: 'they are away' }
     if (isTalking) return { why: 'they are talking' }
     if (notYet !== undefined) return { why: 'they have never spoken with Chief: it says who it is first, and what it found once it has read their agents', until: notYet }
-    if (at < endedAt + AFTER_MS && !ids.some((id) => warning(id) <= at)) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
+    if (at < endedAt + AFTER_MS && !ids.some((id) => isWarning(id) || warning(id) <= at)) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
     if (at < before.until) return { why: 'they said not now', until: before.until }
     const isPressing = returned !== undefined || ids.some((id) => pressing(id) || raised(id)?.isTheirs)
     const shutUntil = before.shutAt + SHUT_MS
@@ -277,9 +279,10 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       return false
     })
     // Part 5: they see it there themselves. Leaving it is a prompt to another, or going: the next look is theirs.
-    withIt = new Set(ready.filter((id) => isWith(id) && warning(id) > at && !raised(id)?.isTheirs))
+    withIt = new Set(ready.filter((id) => isWith(id) && warning(id) > at && !raised(id)?.isTheirs && !isWarning(id)))
     for (const id of withIt) held(id, 'they are talking with its agent: it waits until they leave it')
-    ready.sort((a, b) => Number(warning(b) <= at) - Number(warning(a) <= at))
+    const priority = (id: string) => isWarning(id) || warning(id) <= at
+    ready.sort((a, b) => Number(priority(b)) - Number(priority(a)))
     ids.splice(0, ids.length, ...ready.filter((id) => !withIt.has(id)))
     if (!returned?.finished && !ids.some((id) => dueAt(id) <= at)) return rest()
     const no = hold(ids)
@@ -359,7 +362,14 @@ const STILL: Ways = {
   vi: [(topic, n) => n === '1' ? `Vẫn còn chuyện ${topic}. Rảnh chưa?` : `Vẫn còn ${n} việc, ${topic} trước. Rảnh chưa?`, (topic, n) => n === '1' ? `Lại chuyện ${topic} đây. Nghe chút nhé?` : `${upper(n)} việc vẫn đang chờ, ${topic} trước. Nghe chút nhé?`],
 }
 /** The words it begins with. [times]: how often it has begun before, so that it is never the same twice in a row. */
-export function openingSaid(all: Waits[], { finished, isBack, isAgain, times, tongue, by, now = Date.now() }: { finished?: number; isBack?: boolean; isAgain?: boolean; times: number; tongue: Tongue; by?: number; now?: number }): string {
+export function openingSaid(all: Waits[], { finished, isBack, isAgain, times, tongue, by, against, now = Date.now() }: { finished?: number; isBack?: boolean; isAgain?: boolean; times: number; tongue: Tongue; by?: number; against?: string; now?: number }): string {
+  if (against && all.length) {
+    const { agent, topic } = all[0]!
+    const when = by === undefined ? '' : new Date(by).toDateString() === new Date(now).toDateString() ? stamp(by).slice(-5) : stamp(by)
+    const countOthers = all.length > 1 ? `${count(all.length, tongue)} ${tongue === 'vi' ? 'việc, ' : 'things, '}` : ''
+    if (tongue === 'vi') return `${countOthers}${agent} cần quyết định về ${topic}${when ? ` trước ${when}` : ' ngay'}. Trước đó đã dặn: “${against}”`
+    return `${countOthers}${agent} needs you on ${topic}${when ? ` by ${when}` : ' now'}. You said, “${against}”`
+  }
   if (by !== undefined && all.length) {
     const topic = inWords(all[0].topic, tongue), n = count(all.length, tongue)
     const when = new Date(by).toDateString() === new Date(now).toDateString() ? stamp(by).slice(-5) : stamp(by)

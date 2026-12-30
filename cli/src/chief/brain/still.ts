@@ -85,39 +85,60 @@ const ACTION = /\bI(?:['’]ll| will| (?:plan to|take|choose|pick|go with|merge|
 const VI_CHOICE = /tôi (?:sẽ )?(?:chọn|lấy|dùng|gộp|làm) .+ nếu (?:anh|chị|bạn|em) không (?:nói gì|phản đối|trả lời|lên tiếng)/iu
 const STOP = /^you have (.+?) to stop me\b/i
 
+function* sentences(text: string): Generator<string> {
+  for (const line of text.normalize('NFC').split('\n')) {
+    if (/^\s*>/.test(line)) continue
+    const clean = line.replace(/"[^"]*"|“[^”]*”/g, ' ').replace(/[*_]/g, '').replace(/^\s*[-•]\s+/, '')
+    for (const sentence of clean.split(/(?<=[.!?;])\s+/)) yield sentence.trim()
+  }
+}
+
 /** A choice and its condition belong together. Only a direct invitation to stop it can follow in a separate sentence. */
 function choice(text: string): string | undefined {
   if (!CONDITION.test(text) && !/to stop me|nếu/i.test(text)) return undefined
   let action = false
-  for (const line of text.normalize('NFC').split('\n')) {
-    if (/^\s*>/.test(line)) continue
-    const clean = line.replace(/"[^"]*"|“[^”]*”/g, ' ').replace(/[*_]/g, '').replace(/^\s*[-•]\s+/, '')
-    for (const sentence of clean.split(/(?<=[.!?;])\s+/)) {
-      const said = sentence.trim()
-      if (VI_CHOICE.test(said) || (ACTION.test(said) && CONDITION.test(said))) return said
-      const stop = STOP.exec(said)
-      if (action && stop) return `in ${stop[1]}`
-      action = ACTION.test(said)
-    }
+  for (const said of sentences(text)) {
+    if (VI_CHOICE.test(said) || (ACTION.test(said) && CONDITION.test(said))) return said
+    const stop = STOP.exec(said)
+    if (action && stop) return `in ${stop[1]}`
+    action = ACTION.test(said)
   }
   return undefined
 }
 
 const VI_COUNTS = 'một hai ba bốn năm sáu bảy tám chín mười'.split(' ')
-const NAMED_TIME = /\bin (half an|\d+|[a-z]+) (minutes?|hours?)\b|(?:sau )?(\d+|[\p{L}]+) (phút|giờ)(?: nữa)?|\bat (?:1[0-2]|[1-9])(?::[0-5]\d)? ?[ap]m\b/gu
+const NAMED_TIME = /\bin (half an|\d+|[a-z]+) (minutes?|hours?)\b|(?:sau )?(\d+|[\p{L}]+) (phút|giờ)(?: nữa)?|\b(?:at|by|before) (?:(?:1[0-2]|[1-9])(?::[0-5]\d)? ?[ap]m|(?:[01]?\d|2[0-3]):[0-5]\d)\b/gu
+
+/** A promise is worth a look even without a question. Only the look can tell whether it goes against their instructions. */
+export function plan(text: string): string | undefined {
+  let promise: string | undefined
+  for (const said of sentences(words(text))) {
+    const future = /\b(?:I|we)(?:['’]ll| will)\b|(?:tôi|em|mình) sẽ /iu.test(said)
+    if (!future && !ACTION.test(said)) continue
+    if (Array.from(said.toLowerCase().matchAll(NAMED_TIME)).length) return said
+    if (future) promise ??= said
+  }
+  return promise
+}
 
 /** An agent's own time for a choice it will make unless stopped. Count from its words, even on a later look. */
 export function deadline(message: ChiefMessage): number | undefined {
-  if (message.from !== 'agent') return undefined
-  const said = choice(words(message.text))?.toLowerCase()
-  if (!said) return undefined
-  const times = [...said.matchAll(NAMED_TIME)]
+  return namedTime(message, choice(words(message.text)))
+}
+
+export function namedTime(message: ChiefMessage, sentence: string | undefined): number | undefined {
+  if (message.from !== 'agent' || !sentence) return undefined
+  const times = [...sentence.toLowerCase().matchAll(NAMED_TIME)]
   if (times.length !== 1) return undefined
   const [time, count, unit, vi, viUnit] = times[0]!
   const start = Date.parse(message.at)
   if (!count && !vi) {
     const local = dueToday(time!, message.at, start)
-    return local ? Date.parse(local) : undefined
+    if (!local) return undefined
+    const at = new Date(local)
+    // An explicit am or pm belongs to that day. A bare clock time means its next occurrence.
+    if (at.getTime() < start && /:\d\d$/.test(time!)) at.setDate(at.getDate() + 1)
+    return at.getTime()
   }
   const n = vi ? Number(vi) || VI_COUNTS.indexOf(vi) + 1
     : count === 'half an' ? 0.5 : /^an?$/.test(count!) ? 1 : Number(asDigits(count!))
