@@ -161,7 +161,7 @@ const NEARS_PROMPT = 'think-nears'
 export const ENDS_PROMPT = 'think-ends'
 /** Whether an idea of Chief's own holds (ideas.ts): `prompts/ideas-check.md`. Nobody waits for it. */
 export const IDEA_PROMPT = 'ideas-check'
-const IDEA_THINKING = 2_000, IDEA_MS = 240_000
+const IDEA_THINKING = 4_000, IDEA_WORDS = 2_000, IDEA_MS = 240_000
 
 /** What Think asks the model itself, with no session. */
 export interface Asking {
@@ -208,5 +208,5 @@ export const asking = (access: LookAccess): Asking => ({
   },
   nears: (text, signal) => reason({ system: prompt(NEARS_PROMPT), text, access, thinking: 0, maxTokens: 350, timeoutMs: LOOK_MS, signal, last: true }),
   ends: (text, signal) => reason({ system: prompt(ENDS_PROMPT), text, access, thinking: ENDS_THINKING, maxTokens: ENDS_THINKING + 1_000, timeoutMs: LOOK_MS, signal, last: true }),
-  idea: (text, signal) => reason({ system: prompt(IDEA_PROMPT), text, access, thinking: IDEA_THINKING, maxTokens: IDEA_THINKING + 1_000, timeoutMs: IDEA_MS, signal, last: true }),
+  idea: (text, signal) => reason({ system: prompt(IDEA_PROMPT), text, access, thinking: IDEA_THINKING, maxTokens: IDEA_THINKING + IDEA_WORDS, timeoutMs: IDEA_MS, signal, last: true }),
 })

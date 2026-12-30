@@ -95,7 +95,7 @@ describe('what Chief thinks up by itself', () => {
   it.each([
     ['one of three finds that it is not so', (nth: number) => (nth === 2 ? { ...good, true: false, is: 'Mended at 08:55.' } : good), 'it is not so: Mended at 08:55.'],
     ['one of three finds somebody on it', (nth: number) => (nth === 3 ? { ...good, taken: true, by: 'Checkout: "I end it next."' } : good), 'it is in somebody\'s hands: Checkout: "I end it next."'],
-    ['its agent is asked for what they do not hear', (nth: number) => (nth === 1 ? { ...good, same: false, more: 'a new page for refunds' } : good), 'its agent would be asked for more than they hear: a new page for refunds'],
+    ['two of three find its agent asked for what they do not hear', (nth: number) => (nth !== 2 ? { ...good, same: false, more: 'a new page for refunds' } : good), 'its agent would be asked for more than they hear: a new page for refunds'],
   ])('is not brought where %s, and it does not think of that one again', async (_, vote, why) => {
     says = (__, nth) => vote(nth)
     const ideas = await open()
@@ -212,10 +212,22 @@ describe('what Chief thinks up by itself', () => {
     expect(asked).toHaveLength(2)
   })
 
-  it('holds one that nobody could judge for neither good nor bad', async () => {
+  it('holds one that nobody could judge for neither good nor bad, and asks again after half an hour', async () => {
     says = (_, nth) => (nth === 1 ? new LookFailed('timeout') : good)
-    expect(await look(await open())).toBeUndefined()
-    expect(kept()).toMatchObject({ ready: [], dropped: [] })
+    const ideas = await open()
+    expect(await look(ideas)).toBeUndefined()
+    expect(kept()).toMatchObject({ ready: [{ topic: 'Lost orders' }], dropped: [] })
+    expect(steps.map(({ title }) => title)).toContain('No answer: Lost orders')
+    // Not at every look, as a model that is down would be asked all day.
+    expect(await look(ideas, 25 * MINUTE)).toBeUndefined()
+    expect(held).toHaveLength(3)
+    expect(await look(ideas, 5 * MINUTE)).toMatchObject({ topic: 'Lost orders' })
+    expect([held.length, asked.length]).toEqual([6, 1])
+  })
+
+  it('is brought where one alone of three finds its agent asked for more: how near an order is to the words is a matter of taste', async () => {
+    says = (_, nth) => (nth === 1 ? { ...good, same: false, more: 'it is asked to paint the shop too' } : good)
+    expect(await look(await open())).toMatchObject({ topic: 'Lost orders' })
   })
 })
 

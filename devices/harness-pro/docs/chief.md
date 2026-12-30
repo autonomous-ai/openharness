@@ -42,8 +42,9 @@ Each is a Claude Code of its own. None speaks to another: what one has found out
 One that is down stops none of the others. Reading everything costs nothing on our own GPUs, so Think alone does that; the two on
 a model that is paid for by the word are given what Think has made of it. Qwen4 also does the checking beside them: whether words were
 for Chief, whether a second reader takes an answer the same way, and whether an idea is so. Where the key file's relay is not used, all
-three run on Qwen4. And where DeepSeek does not answer Talk within 5 s, or refuses, Qwen4 answers that very request and the next ones for
-a minute (`brain/door.ts`): the person hears nothing of it.
+three run on Qwen4. And where DeepSeek has no first word for Talk within 5 s, or refuses, Qwen4 answers that very request and the next ones
+for a minute (`brain/door.ts`): the person hears nothing of it. Its first word, not its status: their service takes a request at once and
+holds it open until it has its turn.
 
 ## What code decides, never the model
 
@@ -1098,9 +1099,9 @@ What to try first:
   said is the worst of it. `harness chief forget` has it forget everything, on all your computers.
 
 A test computer needs its own Pro, Claude Code, and its own relay key in `~/.config/harness/pro-relay.key`
-(`{"key":"…","url":"https://…"}`, 0600). `url` is the relay's root, with the voice under `/elevenlabs` and the model under
-`/qwen`; no code holds it, as this repository is public. With no such file Chief asks through the sign-in, which needs a
-server that has Chief. Without either, Chief says nothing and the log says why once. A test's relay may be `http` on
+(`{"key":"…","url":"https://…"}`, 0600). `url` is the relay's root, with the voice under `/elevenlabs`, our own model under
+`/qwen` and DeepSeek's under `/deepseek/anthropic`; no code holds it, as this repository is public. With no such file Chief asks
+through the sign-in, which needs a server that has Chief, and has Qwen4 alone. Without either, Chief says nothing and the log says why once. A test's relay may be `http` on
 127.0.0.1 alone. A model of the tester's own is in the same file, `"own": {"key":"…","url":"https://…"}`, with a key of its own
 that opens this person's and no other; it is read each time it is asked, so one that is there from today on needs no new start.
 Never commit a key or use another tester's.

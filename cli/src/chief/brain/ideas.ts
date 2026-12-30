@@ -57,8 +57,8 @@ const ROUND_MS = 20 * MINUTE
 /** What was written of an idea: the likest over some days, those of the last hours, what followed what it quotes, and what its own agent wrote. */
 const NEAR_MS = 3 * DAY, LATELY_MS = 12 * HOUR, NEAR = 12, LATELY = 6, AFTER = 3, OWN = 4, NEAR_CHARS = 700, QUOTE_LETTERS = 60
 const VOTES = 3, AT_ONCE = 3
-/** Kept for later, and so many that were dropped are named, so that they do not come again. */
-const READY = 3, DROPPED = 40
+/** Kept for later, with those that nobody could judge yet, and so many that were dropped are named, so that they do not come again. */
+const READY = 3, UNJUDGED = 5, DROPPED = 40
 const FILE = 'ideas.json'
 
 export const KINDS = ['forgotten', 'trouble', 'again', 'clash', 'product', 'day', 'join'] as const
@@ -68,8 +68,8 @@ const WAYS: Record<Tongue, [string, string]> = { en: ['Yes, do it', 'No, leave i
 
 /** One that can be brought. [agent]: by its id. */
 export interface Idea { kind: Kind; agent: string; seen: string; quotes: string[]; order: string; topic: string; spoken: string; because?: string; about?: string }
-/** Held against all that was written: how it stands. */
-interface Good extends Idea { is: string; at: string }
+/** Held against all that was written at [at]: how it stands. No [is]: the model gave no word, and it is asked again. */
+interface Good extends Idea { is?: string; at: string }
 interface Kept { /** When it last thought all over. */ at: string; /** The best first. */ ready: Good[]; dropped: Array<{ said: string; why: string; at: string }> }
 
 /** Asked to do it: "Delete the old ones", "and buy a second", "at 50 pause it". That something was paid, or is clear, asks for nothing. */
@@ -201,35 +201,42 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
     const after = seen.flatMap((one) => said.filter(({ agent, message, at }) => agent.id === one.agent.id && at > one.at && message.from !== 'other' && !message.update).slice(0, AFTER))
     const near = [...new Set([...seen, ...after, ...nearest(about, 0, said, NEAR), ...nearest(about, now() - LATELY_MS, said, LATELY), ...nearest(about, 0, said.filter(({ agent }) => agent.id === idea.agent), OWN)])].sort((a, b) => a.at - b.at)
     const asked = `${today(now())}\n\nThe idea (${idea.kind}):\nIt saw: ${idea.seen}\nIt would say: ${idea.spoken}\nAnd ask ${names.get(idea.agent) ?? 'an agent'}: ${idea.order}\n\nWhat was written about it, the oldest first:\n${near.map((one) => `| ${stamp(one.at)}, ${who(one)}: ${flat(one.message.from === 'person' ? one.message.text : withoutOrders(one.message.text), NEAR_CHARS)}`).join('\n')}`
-    const votes = await Promise.all(Array.from({ length: VOTES }, async (): Promise<Run> => {
+    const vote = async (): Promise<Run> => {
       const began = Date.now()
       try { const { text: out, ...run } = await ask.idea(asked, signal); return { ...run, out, ...(!jsonIn(out) && { failed: 'unreadable' }) } } catch (error) { return { out: '', ms: Date.now() - began, failed: failureOf(error) } }
-    }))
+    }
+    // One in eight thinks on until its room is used up, and says nothing: that one is asked once more.
+    const votes = await Promise.all(Array.from({ length: VOTES }, async () => { const first = await vote(); return first.failed === 'unreadable' && !signal.aborted ? vote() : first }))
     const answers = votes.flatMap(({ out }): Array<Record<string, unknown>> => { const one = jsonIn(out); return one ? [one] : [] })
-    if (answers.length < VOTES || signal.aborted) return undefined
+    if (signal.aborted) return undefined
+    const step = { kind: 'check' as const, ...(cause && { from: [cause] }), agent: idea.agent, in: asked, prompt: IDEA_PROMPT, runs: votes }
+    if (answers.length < VOTES) {
+      log(`[chief] ideas: one could not be held against what was written (${votes.flatMap(({ failed }) => failed ?? []).join(', ')})`)
+      trace({ ...step, title: `No answer: ${idea.topic}`, code: ['It is neither brought nor dropped, and asked again in half an hour.'] })
+      return undefined
+    }
     const not = answers.find((one) => one.true !== true), taken = answers.find((one) => one.taken !== false)
     const no = not ? `it is not so: ${flat(text(not.is), 200)}` : taken ? `it is in somebody's hands: ${flat(text(taken.by) || text(taken.is), 200)}` : undefined
-    const other = answers.find((one) => one.same === false), more = other && `its agent would be asked for more than they hear: ${flat(text(other.more), 200)}`, why = no ?? more
-    trace({
-      kind: 'check', title: why ? `Dropped: ${idea.topic}` : `Worth bringing: ${idea.topic}`, ...(cause && { from: [cause] }), agent: idea.agent, in: asked, prompt: IDEA_PROMPT, runs: votes,
-      code: [why ? `It is not brought, as ${why}` : `All ${VOTES} call it true, in nobody's hands, and what they hear the very job.`],
-    })
+    // One voice is enough that it is not so. How near the order is to the words is a matter of taste, and there most of them have it.
+    const others = answers.filter((one) => one.same !== true), more = others.length * 2 > VOTES ? `its agent would be asked for more than they hear: ${flat(text(others[0]!.more), 200)}` : undefined, why = no ?? more
+    trace({ ...step, title: why ? `Dropped: ${idea.topic}` : `Worth bringing: ${idea.topic}`, code: [why ? `It is not brought, as ${why}` : `All ${VOTES} call it true and in nobody's hands, and what they hear the very job.`] })
     return { is: flat(text(answers[0]!.is), 300), ...(no && { no }), ...(more && { more }) }
   }
 
-  /** Of [some] those that hold are ready, in the order they came. One that the model could not judge now is judged the next time. */
+  /** Of [some] those that hold are ready, in the order they came. One that the model could not judge now is judged the next time it looks. */
   const sift = async (some: Idea[], cause?: string): Promise<void> => {
-    const names = handles(reader.agents()), said = await allSaid(), good: Good[] = [], at = new Date(now()).toISOString()
+    const names = handles(reader.agents()), said = await allSaid(), good: Good[] = [], later: Good[] = [], at = new Date(now()).toISOString()
     for (let from = 0; from < some.length && good.length < READY && !signal.aborted; from += AT_ONCE) {
       const few = some.slice(from, from + AT_ONCE), answers = await Promise.all(few.map((idea) => hold(idea, said, names, cause)))
       few.forEach((idea, i) => {
         const its = answers[i], why = its?.no ?? its?.more
         if (why) kept.dropped.push({ said: idea.spoken, why, at })
         else if (its) good.push({ ...idea, is: its.is, at })
+        else later.push({ ...idea, is: undefined, at })
       })
     }
     if (signal.aborted) return
-    kept.ready = good.slice(0, READY)
+    kept.ready = [...good.slice(0, READY), ...later.slice(0, UNJUDGED)]
     save()
   }
 
@@ -272,14 +279,14 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
     // With no answer it is asked again before the two hours are over.
     if (!read) kept.at = new Date(began - EVERY_MS + AGAIN_MS).toISOString()
     await sift([...ideas, ...before], step)
-    if (!signal.aborted) log(`[chief] ideas: ${ideas.length} thought of in ${Math.round((now() - began) / 1000)} s, ${kept.ready.length} worth bringing`)
+    if (!signal.aborted) log(`[chief] ideas: ${ideas.length} thought of in ${Math.round((now() - began) / 1000)} s, ${kept.ready.filter(({ is }) => is !== undefined).length} worth bringing`)
   }
 
   /** The best that is ready is opened: from now on it waits for them as anything else does, behind what an agent waits for. */
   const open = (): Decision | undefined => {
-    const [idea, ...others] = kept.ready
+    const idea = kept.ready.find(({ is }) => is !== undefined)
     if (!idea) return undefined
-    kept.ready = others
+    kept.ready = kept.ready.filter((one) => one !== idea)
     save()
     const agent = reader.agent(idea.agent)
     if (!agent || !runs(agent)) return open()
@@ -310,11 +317,13 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
     if (waiting) return stands(waiting)
     if (!isAsked && !isAwake()) return
     const last = Math.max(0, ...decisions.ideas().map((d) => Date.parse(d.t)))
+    const isDue = isAsked || now() - last >= rest()
+    if (isDue && now() - (Date.parse(kept.at) || 0) >= (isAsked ? ASKED_MS : EVERY_MS)) await over()
     // They may ask for one at any time: those that are ready are kept true.
-    if (!isAsked && now() - last < rest()) return kept.ready.some(({ at }) => now() - Date.parse(at) >= AGAIN_MS) ? sift(kept.ready) : undefined
-    if (now() - (Date.parse(kept.at) || 0) >= (isAsked ? ASKED_MS : EVERY_MS)) await over()
+    else if (kept.ready.some(({ at }) => now() - Date.parse(at) >= AGAIN_MS)) await sift(kept.ready)
+    if (!isDue || signal.aborted) return
     isAsked = false
-    if (!signal.aborted) open()
+    open()
   }
   const look = (): void => { running ??= turn().catch((error: unknown) => { if (!signal.aborted) log(`[chief] ideas: it could not look (${errorKind(error)})`) }).finally(() => { running = undefined }) }
   const ticks = timed ? setInterval(look, TICK_MS) : undefined
