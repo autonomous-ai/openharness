@@ -124,7 +124,7 @@ describe('how the model is asked', () => {
   it('one that comes soon is asked for once', async () => {
     const odds = effectOf({ chosen: 'Sort the guests by table' }, access(), never)
     await askedFor(1); answers(open[0]!, 'never')
-    expect([await odds! > 0, open.length]).toEqual([true, 1])
+    expect([(await odds)! > 0, open.length]).toEqual([true, 1])
   })
   it('with none at all it is still nobody who could say', async () => { expect(await effectOf({ chosen: 'Sort the guests by table' }, access(), never, 900)).toBeUndefined() })
   it('a plain order that can be undone waits for nobody', async () => {
