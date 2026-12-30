@@ -437,7 +437,7 @@ export function whichSaid(names: string[], tongue: Tongue): string {
 /** The same for the second time: always with names, of many the first three. */
 export function whichAgainSaid(names: string[], tongue: Tongue): string {
   if (names.length < 4) return whichSaid(names, tongue)
-  return tongue === 'vi' ? `${names.slice(0, 3).join(', ')} hay agent khác?` : `Which one, ${names.slice(0, 3).join(', ')} or another?`
+  return tongue === 'vi' ? `${names.slice(0, 3).join(', ')} hay agent khác?` : `Do you mean ${names.slice(0, 3).join(', ')}, or another agent?`
 }
 /** An order for many, said back once with how many get it. */
 export function crowdSaid(n: number, order: string, tongue: Tongue): string {

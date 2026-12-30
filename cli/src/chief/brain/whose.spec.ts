@@ -218,7 +218,7 @@ describe('"Which one?" to an order for one of two that are called the same', () 
       await taps()
       await say(tongueOf(words, 'en') === 'vi' ? 'Bảo một con đợi tới mai.' : 'Tell one of them to wait until tomorrow.')
       const from = asked.length, isVi = tongueOf(words, 'en') === 'vi'
-      expect([words, await say(words)]).toEqual([words, expect.stringMatching(asks.includes('Docs') && !isVi ? /^Which one, Docs or Site\?$/ : /^(?:Which one, .+, .+ or another|.+, .+ hay agent khác|Docs hay Site)\?$/)])
+      expect([words, await say(words)]).toEqual([words, expect.stringMatching(asks.includes('Docs') && !isVi ? /^Which one, Docs or Site\?$/ : /^(?:Do you mean .+, .+, or another agent|.+, .+ hay agent khác|Docs hay Site)\?$/)])
       expect(await say(isVi ? 'Docs được đó, chắc vậy.' : 'Docs, I suppose.')).toBe(isVi ? 'Chưa gửi gì cả.' : 'Nothing sent.')
       await say(isVi ? 'Docs.' : 'Docs.')
       expect([devices.sends, asked.slice(from).filter((text) => text.includes('about this order of theirs'))]).toEqual([[], []])
@@ -313,7 +313,7 @@ describe('"Which one?" to an order for one of two that are called the same', () 
     up = 'Do you mean Docs?'
     await taps()
     await say(ONE)
-    expect(await say("Docs can't.")).toMatch(/^Which one, .*Docs.* or another\?$/)
+    expect(await say("Docs can't.")).toMatch(/^Do you mean .*Docs.* or another agent\?$/)
   })
   it('"Louder." is for Chief: it is louder, and asks what it had asked', async () => {
     up = 'Which one should wait?'

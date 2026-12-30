@@ -137,7 +137,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    (`brain/deliver.ts`). And a yes, of whatever it is, sends only what the question itself said: what would go
    stands in it word for word but for its frame, else it is asked with that in it. Where what they had said before that yes held something back which
    the question lacks ("All except the Saturday people"), nothing goes, and they are asked for the whole. Where the words say nothing of it ("Let them go?" "Yes.") Harness's own model is asked for one word, only of what would
-   be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. What is too long to follow by ear does not go: it is looked at on the computer.
+   be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. One slower than 0.7 s is asked for once more, and an
+   order whose every word shows that it can be undone ("skip them", "use the short title") waits for none (`isUndone`). What is too long to follow by ear does not go: it is looked at on the computer.
    In a place with people a tap is asked for too: "Tap me and say yes." (20).
 20. **This rule goes, by the owner's word (always voice, never UI): build nothing on it. It is in the code until the next push.** In a place
    with people the tap is the yes, and no word sends anything: not a yes, not a no to an agent, not an order that names one
@@ -888,8 +889,9 @@ Chief to devices:
   loud as they are, and no loudness tells the two apart, nor what the person says to a colleague. There the model is asked of
   everything but a call by name, the first words after a touch with nobody in between, and a bare yes or no while
   nobody else spoke in the last minute; and it is told what others said in that minute, four sentences at most, as "Why is that?" goes on
-  with one of two talks. What the person says again is not shown to it as somebody else's. No verdict in time while others talk is
-  silence for what code can't tell either, and without one nothing is sent. Nothing is sent there but at a tap (rule 20). Alone
+  with one of two talks. What the person says again is not shown to it as somebody else's. No verdict in time is an
+  answer in the middle of a talk, as silence says that Chief is gone; between talks, while others talk, it is silence for what code can't tell
+  either. Without one nothing is sent. Nothing is sent there but at a tap (rule 20). Alone
   in the room nothing of this holds.
   That it is such a room outlasts a weekend and a restart: the end of a talk says so in this computer's `talk.jsonl` (`many`), with no word
   of theirs. `brain/testing/roomDay.ts` plays such days with the real model, and counts.

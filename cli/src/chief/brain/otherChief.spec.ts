@@ -214,7 +214,7 @@ describe('what another Chief says beside this one', () => {
     it.each(['Noted. Sent to Anna.', 'Noted. It is with my boss now.', 'My pleasure. Sent to the printer.'])('behind a word that anybody says it is a person\'s: "%s"', (words) => { expect(withoutChiefs(words)).toBeUndefined() })
     it.each(['Sent to Docs!', 'Done, it is with Docs.', 'Gửi cho Docs rồi nhé!'])('"%s" is a Chief\'s only where one was heard there', (words) => { expect([withoutChiefs(words), isChiefs(words, true)]).toEqual([undefined, true]) })
     it.each(['Shop có rồi.', 'Cái đó có rồi nhé.', 'Anh nhận được rồi.', 'Sent to the printer.', 'It is with the lawyers.', 'It is with my boss now.', 'Sent to me.', 'Sent to Docs, yes.'])('"%s" is a person\'s there too', (words) => { expect(withoutChiefs(words, true)).toBeUndefined() })
-    it.each(['Loud and clear.', 'Nghe rõ nhé.'])('but "%s" is anybody\'s, until another Chief was heard there', (words) => { expect([withoutChiefs(words), isChiefs(words, true)]).toEqual([undefined, true]) })
+    it.each(['Loud and clear.', 'Nghe rõ nhé.', 'I can hear you.'])('but "%s" is anybody\'s, until another Chief was heard there', (words) => { expect([withoutChiefs(words), isChiefs(words, true)]).toEqual([undefined, true]) })
   })
 
   // Chief asks people to do things as well, and tells them that things take a moment. Whatever they say to that is theirs.

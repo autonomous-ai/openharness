@@ -417,7 +417,7 @@ const addressOf = (order: string): string => {
 }
 /** "Get the docs updated", "Make the docs shorter": that is done to them. "Have the docs one stop" is for one. */
 const OF_A_THING = new RegExp(`^${PLEASE}(?:have|get|let|make|i (?:want|need|d like|would like)) (?:the|my|our|this|that) (?!.*(?:^| )(?:one|agent|to)(?= |$))`, 'u')
-const WHO = /(?:^| )(?:who|whom|whose|(?:which|what) (?:one|agent|session|project|of (?:them|those|these))|which (?:do|did|should)|which$|ai|(?:agent|con|đứa|thằng|bên|cái) nào)(?= |$)/u
+const WHO = /(?:^| )(?:who|whom|whose|(?:which|what) (?:one|agent|session|project|of (?:them|those|these))|which (?:do|did|should)|which$|or another agent|hay agent khác|ai|(?:agent|con|đứa|thằng|bên|cái) nào)(?= |$)/u
 /** "Which page?" is of a thing, and "the docs page" its answer. */
 const OF_THING = /(?:^| )(?:which|what) (?!(?:one|ones|agent|session|project|of|do|did|should|is|are|was)(?= |$))\p{L}/u
 /** "To Docs or to Site?" is of a place. */
