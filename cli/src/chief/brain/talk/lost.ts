@@ -3,7 +3,6 @@ import { errorKind } from '../../../lib/log.js'
 import type { Exchange, Stands } from '../brief.js'
 import type { Again } from '../deliver.js'
 import { plain } from '../heard.js'
-import { mentioned } from '../names.js'
 import type { Waits } from '../picking.js'
 import { lostSaid } from '../speech.js'
 import type { Talking } from './talking.js'
@@ -22,17 +21,25 @@ export interface Lost {
   askAgain(ids: string[]): Promise<{ text: string; stands: Stands }>
 }
 
-/** "Never mind, don't tell Docs.": they want it no more. Not "stop the tests", which is an order. */
-const NO_MORE = /(?:^| )(?:never ?mind|forget (?:it|that|about)|cancel (?:it|that|my)|(?:don t|do not|no need to) (?:tell|send|ask|bother)|(?:đừng|khỏi|không cần) (?:nhắn|gửi|bảo|nói)|thôi khỏi|bỏ đi)(?= |$)/u
+/** "Don't tell Docs.", with nothing after it: they want it no more. */
+const NOT_TO = /^(?:(?:no|okay|ok|please|and|never ?mind|forget it|cancel that|à|ừ|thôi) )*(?:(?:don t|do not|no need to) (?:tell|ask|bother|send (?:it|that) to)|(?:đừng|khỏi|không cần) (?:nhắn|gửi|bảo|nói)(?: cho)?) (.+?)(?: (?:any ?more|then|now|please|nữa|nhé|đâu))*$/u
+/** Said alone, it is to the one thing that went last. */
+const NO_MORE = /^(?:never ?mind|forget it|cancel (?:it|that)|don t send (?:it|that)|thôi khỏi|đừng gửi nữa)(?: (?:please|then|thanks|thank you|nhé|nha))*$/u
+const pieces = (words: string): string[] => words.split(/[.!?;]+/u).map(plain).filter(Boolean)
 const order = (text: string): string => plain(text.split('\n')[0]!)
 
 export function openLost(talk: Talking): Lost {
   const since = new Map<string, number>()
   const loses = (id: string, one: Again, at: number): void => { talk.lost.set(id, one); since.set(id, at) }
-  /** An order has no question that closes: it is settled where that agent took the same since, or they want it no more. */
-  const isSettled = ([id, { agent, text }]: [string, Again]): boolean => talk.past.some((said) => Date.parse(said.t) > (since.get(id) ?? Infinity) && (
-    (said.sent?.some((one) => one.agent === agent && one.ok) && plain(said.heard).includes(order(text)))
-    || (NO_MORE.test(plain(said.heard)) && [undefined, agent].includes(mentioned(talk.reader.agents(), said.heard)[0]?.agent.id))))
+  /** An order has no question that closes: it is settled where that agent took the same since, or they took it back in so many words. In doubt they are
+   *  asked: that costs a "no", and a refusal that is never told costs the order. */
+  const isSettled = ([id, { agent, text }]: [string, Again]): boolean => talk.past.some(({ t, heard, sent }, i) => {
+    if (Date.parse(t) <= (since.get(id) ?? Infinity)) return false
+    const said = pieces(heard)
+    if (sent?.some((one) => one.agent === agent && one.ok) && said.some((one) => one.endsWith(` ${order(text)}`))) return true
+    if (said.some((one) => NOT_TO.exec(one)?.[1] === plain(talk.nameOf(agent)))) return true
+    return NO_MORE.test(plain(heard)) && talk.lost.size === 1 && !talk.past[i - 1]?.said.trim().endsWith('?')
+  })
   const lostRows = (): Waits[] => {
     for (const row of [...talk.lost]) if (!row[1].decision && isSettled(row)) talk.lost.delete(row[0])
     return [...talk.lost].filter(([, one]) => !one.decision).map(([id, one]) => ({ id, topic: talk.nameOf(one.agent), agent: talk.nameOf(one.agent) }))

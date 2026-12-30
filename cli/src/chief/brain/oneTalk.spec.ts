@@ -460,17 +460,19 @@ describe('with somebody there, nothing but what became of their word and the qui
   })
   it.each([
     ['Tell Docs to stop the tests.', 'taken'], ["Never mind, don't tell Docs.", 'refused'], ["Don't send that.", 'refused'], ["Don't tell Site.", 'asked'], ['How is Docs?', 'asked'],
+    ["Don't bother me now.", 'asked'], ['Đừng nói gì nữa.', 'asked'], ["Don't ask me again about the menu.", 'asked'], ['Cancel my reminder.', 'asked'], ['Never mind the noise, what is Docs doing?', 'asked'],
+    ["Tell Docs: don't send the letter.", 'other'], ['Tell Docs to stop the tests of the menu.', 'other'],
   ] as const)('an order that its agent refused in the quiet, then "%s": it is asked about as the quiet ends only where that is not settled (%s)', async (words, how) => {
     let isRefused = true
     devices.taking = async () => { if (!isRefused) return { ok: true }; await new Promise((done) => { setTimeout(done, 40_000) }); return { ok: false, why: 'its input is taken' } }
     talk.line({ touch: 'talk' }); await pass(50)
     void say('Tell Docs to stop the tests. I have a client here.'); await pass(5_000); talk.line({ over: 'end' }); talk.line({ pro: true, quiet: true }); await pass(60_000)
-    isRefused = how !== 'taken'
+    isRefused = how !== 'taken' && how !== 'other'
     talk.line({ touch: 'talk' }); await pass(50); void say(words); await pass(60_000); talk.line({ over: 'end' }); await pass(90_000)
     const clips = devices.clips.length
     talk.line({ pro: true, quiet: false }); talk.changed(); await pass(30_000)
-    const asks = devices.clips.slice(clips).filter(({ text }) => text.includes('did not arrive'))
-    expect(asks).toHaveLength(how === 'asked' ? 1 : 0)
+    const asks = devices.clips.slice(clips).filter(({ text }) => [lostSaid(['Docs'], false, 'en'), lostSaid(['Docs'], false, 'vi')].some((one) => one.endsWith(text)))
+    expect(asks).toHaveLength(how === 'asked' || how === 'other' ? 1 : 0)
   })
   it('a yes to what is before them, beside an order they take back and a wish for quiet, is not hidden', async () => {
     reader.write(agents[1]!, 'agent', 'May I read the folder?', { state: 'asking' })

@@ -53,4 +53,4 @@ describe('they want it brought again', () => {
   })
 })
 
-it.each(['Cut it from ten minutes to five.', 'Change the timer from 45 minutes to 20.', 'Give it 15 minutes to 8 people.', 'Move page two past three.', 'Ten to six people.'])('"%s" names no time', (words) => { expect(timeIn(words, NOW)).toBeUndefined() })
+it.each(['Cut it from ten minutes to five.', 'Change the timer from 45 minutes to 20.', 'Give it 15 minutes to 8 people.', 'Move page two past three.', 'Ten to six people.', 'Remind me five to ten times.', 'Today two to three pages.'])('"%s" names no time', (words) => { expect(timeIn(words, NOW)).toBeUndefined() })
