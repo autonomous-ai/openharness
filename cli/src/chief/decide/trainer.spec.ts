@@ -36,6 +36,17 @@ describe('when it learns', () => {
     ['and not without that', many(500, 500), last(9, 2_439), true, false],
     ['never within an hour of the last time, whatever came of that', many(600), last(0.5, 0), false, false],
   ])('%s', (_, calls, state, isAll, is) => { expect(isDue(calls, state, isAll, morning)).toBe(is) })
+
+  // As serve.py says it after a run that failed: when, and of an earlier one what it had learned from. One before today says no `failed`.
+  it.each<[string, number, object]>([['the first', 400, { calls: 0, newest: null }], ['the first, and says so', 400, { calls: 0, newest: null, failed: true }], ['a later one', 600, { calls: 300, newest: at(299), failed: true }]])('a night that failed, %s, is tried again the next night and not each hour', (_, count, last) => {
+    const calls = many(count)
+    let state: Parameters<typeof isDue>[1] = never, nights = 0
+    for (let hour = 0; hour < 24; hour++) {
+      const now = morning + hour * (HOUR + 60_000)
+      if (isDue(calls, state, true, now)) { nights++; state = { ready: false, learning: false, at: new Date(now + 10 * 60_000).toISOString(), ...last } }
+    }
+    expect(nights).toBe(2)
+  })
 })
 
 describe('what it is sent', () => {
@@ -104,6 +115,15 @@ describe('at work', () => {
     expect(steps[0]).toEqual({ kind: 'think', title: 'Your own model learned from 300 of your calls: 98 right of 120 it had not seen, 93 without it' })
     expect(logs).toEqual(['[chief] their own model: it learns from 300 calls', '[chief] their own model: it learned from 300 calls, right 98 of 120, recalling 93, in use'])
     expect(sent()).toHaveLength(1)
+  })
+  it('says of a night that failed that nothing was learned, not that it learned from none', async () => {
+    has(many(300))
+    open()
+    await until(() => sent().length === 1)
+    state = { ready: false, learning: false, at: '2027-01-20T02:59:00.000Z', calls: 0, newest: null, failed: true }
+    await until(() => steps.length === 1)
+    expect(steps[0]).toEqual({ kind: 'think', title: 'Your own model could not learn from your calls this time. It tries again tonight' })
+    expect(logs.at(-1)).toBe('[chief] their own model: a night failed, and is tried again the next one')
   })
   it('says once that it cannot be asked, tries again by itself, and sends no word of theirs into the log', async () => {
     has(many(300))
