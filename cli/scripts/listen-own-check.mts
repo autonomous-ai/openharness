@@ -143,7 +143,7 @@ async function check(): Promise<void> {
   const heard = new Map<string, Array<{ text: string; heardAt: number }>>()
   let all: Conversation[] = [], changed = (): void => {}
   const open = (): Own => {
-    const own = openOwn({ folder: data, machine: 'here', stores: openStores, now: Date.now, forgotten: () => undefined, log: (one) => logged.push(one), source: { list: async () => all, follow: (told) => { changed = told; return () => {} } } })
+    const own = openOwn({ folder: data, data: work, machine: 'here', stores: openStores, now: Date.now, forgotten: () => undefined, log: (one) => logged.push(one), source: { list: async () => all, follow: (told) => { changed = told; return () => {} } } })
     own.follow(({ agent, messages }: OwnNews) => heard.set(agent, [...heard.get(agent) ?? [], ...messages.map(({ text }) => ({ text, heardAt: Date.now() }))]))
     return own
   }

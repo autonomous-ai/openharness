@@ -20,7 +20,7 @@ import { openclawMessagesToEvents } from '../../../engines/openclaw/normalizer.j
 import { opencodeMessagesToEvents } from '../../../engines/opencode/normalizer.js'
 import type { Changed, LeftOut, StoreReader } from './storeAsk.js'
 import { messagesChanged, messagesReader } from './storeMessages.js'
-import { inHeartbeat, openclawChanged, openclawRows } from './storeOpenclaw.js'
+import { inHeartbeat, isSystems, openclawChanged, openclawRows } from './storeOpenclaw.js'
 import { DEVIN, devinRows, HERMES, hermesRows, numberedChanged, rowsReader } from './storeRows.js'
 import type { StoreConversation } from './types.js'
 
@@ -33,7 +33,7 @@ export function storeReader(one: StoreConversation, now: () => number, log: (lin
     case 'kilo': return messagesReader(one, now, left, kiloMessagesToEvents)
     case 'hermes': return { session: one.session, read: rowsReader(now, hermesRows(one, now, left), hermesMessagesToEvents) }
     case 'devin': return { session: one.session, read: rowsReader(now, devinRows(one, now, left), devinMessagesToEvents) }
-    case 'openclaw': return { session: one.session, read: rowsReader(now, openclawRows(one, now, left), openclawMessagesToEvents, inHeartbeat) }
+    case 'openclaw': return { session: one.session, read: rowsReader(now, openclawRows(one, now, left), openclawMessagesToEvents, inHeartbeat, isSystems) }
     default: return null
   }
 }

@@ -11,6 +11,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises'
 import { atomicWriteFile, secureStateDirectory } from '../../lib/secureState.js'
 import type { ChiefMessage } from '../types.js'
 import type { Place } from './own/types.js'
+import { takenBack } from './theirs.js'
 
 /** How far a conversation was read as a message of it was written, in the message's own line, so that a crash cannot part the two
  *  (own/own.ts). Letters for names: a search goes through the whole line (search.ts), and a word here would be found there. */
@@ -33,6 +34,9 @@ export interface KeptLine extends ChiefMessage {
   aside?: true
   /** Before `update`, which a search looks for at a line's end (search.ts `IS_PASSING`). */
   p?: Reached
+  /** The numbers of lines before it that were kept as the person's and are not (theirs.ts `takenBack`), `BACK_MOST` at most. It
+   *  is written before those are put right, so that a crash between the two loses nothing. */
+  b?: number[]
 }
 
 export const KEPT_DAYS = 30
@@ -220,6 +224,18 @@ export class Kept {
     this.write(machine, agent, this.findAll(machine, agent, () => true, '', Infinity).reverse().map(amend))
   }
 
+  /** Puts those lines right that [by] tells of, and tells which were not. Nothing is written where all are. */
+  takeBack(machine: string, agent: string, by: Pick<KeptLine, 'text' | 'b'>): number[] {
+    const told = new Set(by.b), least = Math.min(...told), marks: Mark[] = []
+    for (const mark of this.marks(machine, agent)) {
+      if (mark.n < least) break
+      if (told.has(mark.n)) marks.push(mark)
+    }
+    const wrong = marks.length ? this.lines(machine, agent, marks).filter(({ from }) => from === 'person').map(({ n }) => n).reverse() : []
+    if (wrong.length) this.amend(machine, agent, (line) => (wrong.includes(line.n) ? takenBack(line, by) : line))
+    return wrong
+  }
+
   private write(machine: string, agent: string, lines: readonly KeptLine[]): void {
     atomicWriteFile(this.path(machine, agent), lines.map((line) => `${JSON.stringify(line)}\n`).join(''), 'cache')
   }
@@ -365,8 +381,9 @@ export class Kept {
     const fd = openSync(this.path(machine, agent), 'r')
     try {
       return marks.flatMap(({ n, start, length }) => {
-        const bytes = readAt(fd, start, length)
-        if (headOf(bytes)?.n !== n) throw Object.assign(new Error('MOVED'), { code: 'MOVED' })
+        const bytes = readAt(fd, start, length + 1)
+        // By its end too: one that was put right begins where it did, and has another length.
+        if (headOf(bytes)?.n !== n || bytes.indexOf(NEW_LINE) !== length) throw Object.assign(new Error('MOVED'), { code: 'MOVED' })
         return parseLine(bytes.toString('utf8')) ?? []
       })
     } finally { closeSync(fd) }
