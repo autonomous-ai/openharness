@@ -913,7 +913,7 @@ const asksThroughout = (text: string, isAsked: boolean): boolean => text.split(/
     || (at < all.length - 1 && LEADS_IN.test(plain(one)) && wantsTold(all.at(-1)!)))
 })
 /** And where a transcriber sets no mark at all: "how many pages are there yes print it", "mấy trang vậy ừ in đi". "What did you tell Docs" is no order. */
-const RUNS_ON = /^\S+(?: \S+)+? (?:(?:yes|yeah|yep|ừ|được rồi|thôi|vậy thì) \S|(?:no|okay|ok) (?:wait|don t|do it|do that|go|keep|leave|print|send|đừng|làm|để)|then (?:tell|print|do|send|make|start|stop|open|go)(?= |$)|(?<!(?:you|i|we|they|he|she|to|did|who|could|can|would|should) )(?:tell|remind) \S|(?<!(?:ai|em|anh|chị|đã|chưa|có|nên|cần|phải|vừa|mới|được|docs|nó) )(?:bảo|nhắn|kêu|nhờ|nhắc|đừng|khoan) \S|(?!(?:ai|nào|giờ|mình|anh|em|nó|phải|cần|sẽ|đang|sắp|chưa|đã|về|ra|rồi|nghe) )\S+ (?:đi|luôn)$|(?:để sau|để mai|chốt|duyệt)$)/u
+const RUNS_ON = /^\S+(?: \S+)+? (?:(?:yes|yeah|yep|ừ|được rồi|thôi|vậy thì) \S|(?:no|okay|ok) (?:wait|don t|do it|do that|go|keep|leave|print|send|đừng|làm|để)|then (?:tell|print|do|send|make|start|stop|open|go)(?= |$)|(?<!(?:you|i|we|they|he|she|to|did|who|could|can|would|should) )(?:tell|remind) \S|(?<!(?:ai|em|anh|chị|đã|chưa|có|nên|cần|phải|vừa|mới|được|nó) )(?:bảo|nhắn|kêu|nhờ|nhắc|đừng|khoan) \S|(?!(?:ai|nào|giờ|mình|anh|em|nó|phải|cần|sẽ|đang|sắp|chưa|đã|về|ra|rồi|nghe) )\S+ (?:đi|luôn)$|(?:để sau|để mai|chốt|duyệt)$)/u
 /** They want to be told something, and nothing done: a question, or "tell me about the shop". [isAsked]: with a question before them, to which "what if we
  *  wait until Monday?" may be their answer. */
 export function wantsAnswer(text: string, isAsked = false): boolean {
