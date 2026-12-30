@@ -1878,6 +1878,22 @@ describe('it begins to speak with its first sentence', () => {
     expect(asked).toHaveLength(0)
   })
 
+  // "Nothing is broken" is never from the page alone: the agents' states as they ask, and what was not looked at is said.
+  it('never tells nothing is broken from the page while an agent has failed since, and has the model say what it did not look at', async () => {
+    reader.write(site, 'agent', 'The export works.')
+    const page = `## Site\n- The export works (${stamp(Date.now())})\n`
+    notes.writePage(page, takenIn(reader, page))
+    mind = () => '<say>[calm] The model said it.</say>'
+    asked = []
+    expect((await say('is anything broken?')).text).not.toBe('The model said it.')
+    expect(asked).toHaveLength(0)
+    reader.change(site, { state: 'failed' })
+    expect((await say('is anything broken?')).text).toBe('The model said it.')
+    for (let n = 0; n < 10; n++) reader.write(reader.add(`Extra ${n}`), 'agent', 'More of the work is done.')
+    await say('is anything broken?')
+    expect(asked.at(-1)).toMatch(/Not looked at yet, though they wrote since: [^]*\. Say that you have not looked at them yet, and never that nothing is wrong\./)
+  })
+
   it('from the page alone when they ask how everything goes, and one project after it', async () => {
     const write = (project: string, points: string[], en?: string, vi?: string, ...more: string[]): void => {
       const at = Date.now()

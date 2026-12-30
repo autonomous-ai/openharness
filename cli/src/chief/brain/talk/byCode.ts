@@ -322,6 +322,12 @@ export function openByCode(talk: Talking): ByCode {
     const around = { page: talk.notes.page(), open: talk.decisions.open().filter((d) => !isIdea(d)), agentOf: (id: string) => talk.reader.agent(id), tongue: talk.tongue, now: talk.now() }, own = afterPutOff(heard)
     const said = asksPicture(heard) ? everything({ ...around, heard, behind: talk.behind(), before: talk.past.filter((one) => !talk.halfHeard.has(one.t)) })
       : asked ? undefined : asksTrouble(own) ? troubles({ ...around, behind: talk.behind() }) : project({ ...around, heard: own })
+    // "Nothing is broken" is never told from the page alone: an agent that has failed by now, of a project the answer leaves out, is
+    // for the model, which has its state (part 6).
+    if (said && !asksPicture(heard) && asksTrouble(own)) {
+      const of = talk.notes.marks().of ?? {}
+      if (talk.reader.agents().some((agent) => agent.state === 'failed' && !said.projects.some((one) => of[plain(one)]?.includes(agent.id)))) return undefined
+    }
     // A computer it does not hear from: what is there is as it last was.
     return said && fresh?.away.length ? { ...said, text: `${said.text} ${awaySaid(fresh.away, talk.tongue)}`, code: [...said.code, `Not heard from: ${fresh.away.join(', ')}.`] } : said
   }
