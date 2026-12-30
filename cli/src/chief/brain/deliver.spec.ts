@@ -106,7 +106,7 @@ describe('an answer says what it is to, and its agent\'s computer holds it to th
       await old(d)
       reader.change(docs, { conversation: 's2' })
       const again: string[] = []
-      const yes = () => delivery.decide(turn('yes', { table: d.id, onOld: ({ id }) => { again.push(id) } }), { decision: d.id, option: 'Yes', words: 'yes' })
+      const yes = () => delivery.decide(turn('yes', { table: d.id, onAgain: ({ id }) => { again.push(id) } }), { decision: d.id, option: 'Yes', words: 'yes' })
       expect(await yes()).toMatchObject({ ok: false })
       expect([devices.sends, again, decisions.open().map(({ id }) => id)]).toEqual([[], [d.id], [d.id]])
       expect(await yes()).toMatchObject({ ok: true })
@@ -129,7 +129,7 @@ describe('an answer says what it is to, and its agent\'s computer holds it to th
     it('and letting go of it sends nothing, and asks nothing', async () => {
       const d = video(), again: string[] = []
       await old(d)
-      expect(await delivery.letGo(turn('Never mind.', { table: d.id, onOld: ({ id }) => { again.push(id) } }), d.id)).toMatchObject({ ok: false })
+      expect(await delivery.letGo(turn('Never mind.', { table: d.id, onAgain: ({ id }) => { again.push(id) } }), d.id)).toMatchObject({ ok: false })
       expect([devices.sends, again]).toEqual([[], []])
     })
 

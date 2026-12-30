@@ -39,7 +39,7 @@ import { loudness, setLoudness, type Loudness } from '../volume.js'
 import { drops, hasTime, holdsBack, passedOn, proposes } from '../words.js'
 import { asksLater, laterAt, putsOff, thenSaid, timeIn } from '../when.js'
 import { whoseWork } from '../whose.js'
-import { BACK_LETTERS, TABLE_MS, type Talking, type Answering } from './talking.js'
+import { BACK_LETTERS, putsOwn, TABLE_MS, type Talking, type Answering } from './talking.js'
 
 /** Two times this near are the same: "tonight at ten" to "tonight?". */
 const SAME_TIME_MS = 3 * 60 * 60_000
@@ -385,9 +385,9 @@ export function openByCode(talk: Talking): ByCode {
       return did(`${turn.forRoom}: nothing is said, and they are not listened to for longer`, () => talk.listenOn())
     }
     const isGarbled = isAllDoubted(heard, turn.unsure), { stands } = turn, asksIt = questionsIn(turn.before)
-    const wasBack = turn.put?.how === 'back' || turn.isBack === true || [stands.offer, stands.crowd, stands.which, stands.again, stands.leaves].some((one) => one !== undefined)
+    const wasBack = turn.put?.how === 'back' || turn.isBack === true || putsOwn(stands)
     // They may have heard half of it, or none, and it may be minutes ago. What they choose by its own words is as clear as ever.
-    if (turn.broke && !stands.opens && !stands.tells && (asked || wasBack || turn.second) && (isYesOrNo(heard) || isHum(heard) || agrees_(heard) || isRetry(heard) || (leadsWithYes(heard) && !shares(heard, `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`)))) {
+    if (turn.broke && !stands.opens && !stands.tells && (asked || wasBack || turn.second || asksIt) && (isYesOrNo(heard) || isHum(heard) || agrees_(heard) || isRetry(heard) || (leadsWithYes(heard) && !shares(heard, `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`)))) {
       return did('the line broke since they were asked: it is put to them once more, and nothing is sent', () => asked && !wasBack && !turn.second && !turn.put ? talk.bring([asked], SAID.settled[talk.tongue], { answers: turn.id, from: turn.step }) : talk.finish(turn, asksIt || turn.before, stands))
     }
     /** "Open it. But Yes.", "the bakery one, but not today": what they choose is as good as a yes. */

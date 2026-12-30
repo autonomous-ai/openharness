@@ -19,6 +19,7 @@ export interface StandsOn {
   onTable(): Decision | undefined
   /** A talk that is over has no question before them. */
   forget(last: { id: string; at: number } | undefined): void
+  breaks(): void
   /** Those of these that still wait, in this order. */
   openOf(ids: string[]): Decision[]
   /** The next of what they picked, while it still waits. */
@@ -63,7 +64,7 @@ export function openStandsOn(talk: Talking): StandsOn {
     }
     if (lost > (talk.lastAt ?? '')) {
       talk.lastAt = lost
-      if (talk.before) talk.before.broke = true
+      if (talk.before) breaks()
     }
     return news
   }
@@ -101,6 +102,11 @@ export function openStandsOn(talk: Talking): StandsOn {
     talk.opened = []
   }
   /** A talk that is over has no question before them. */
+  /** The line to them broke: whatever is before them they may not have heard, until it is said again. */
+  const breaks = (): void => {
+    if (talk.before) talk.before = { ...talk.before, broke: true }
+    if (talk.table) talk.table = { ...talk.table, broke: true }
+  }
   const forget = (last: { id: string; at: number } | undefined): void => {
     talk.askedLast = last
     talk.before = talk.table = talk.some = undefined
@@ -151,5 +157,5 @@ export function openStandsOn(talk: Talking): StandsOn {
   /** Those of these that still wait, in this order. */
   const openOf = (ids: string[]): Decision[] => { const open = talk.decisions.open(); return ids.flatMap((id) => open.filter((d) => d.id === id)) }
 
-  return { readOn, onTable, forget, openOf, nextUp, lay, keep, heed, waits, ideaRows, nextIdea, toldOf, recent }
+  return { readOn, onTable, forget, breaks, openOf, nextUp, lay, keep, heed, waits, ideaRows, nextIdea, toldOf, recent }
 }

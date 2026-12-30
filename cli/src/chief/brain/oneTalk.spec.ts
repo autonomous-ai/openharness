@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KEYS } from '../listen/testing/keys.js'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision, Step, Trace } from '../types.js'
+import { isOpen } from './check.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { opensIt } from './opening.js'
@@ -1274,6 +1275,38 @@ describe('after a line that broke, a bare yes or no answers nothing by itself', 
     back()
     await say(words)
     expect(devices.sends).toMatchObject([{ agentId: d.agent }])
+  })
+  it.each(['Why not?', 'Sao không?', "No, I don't want that.", 'No, not yet.', 'Never mind.', 'No need.', 'Không cần đâu.', 'Thôi khỏi.', 'Yes, but not today.', 'Yes, tomorrow.', 'Ừ, mai làm.', 'Yes, and please be careful with it.'])('nor does what says nothing of what it answers: "%s"', async (words) => {
+    const d = waits('Rose page border', { question: 'Make the border thin?', options: ['Make it thin', 'Leave it'], spoken: 'The rose page has a border now. Make it thin?' })
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    back()
+    mind = async () => { await delivery.decide(talk.turn()!, { decision: d.id, words, clear: true }); return '<say></say>' }
+    expect(await say(words)).toBe(d.spoken)
+    expect(devices.sends).toEqual([])
+    expect(isOpen(decisions.get(d.id)!)).toBe(true)
+  })
+  it('nor once something else was asked and answered in between', async () => {
+    const [phone] = await there('Phone prices')
+    talk.line({ touch: 'next', decision: phone!.id }); await pass(50)
+    back()
+    mind = () => '<say>[calm] About an hour.</say>'
+    expect(await say('How long will that take?')).toContain('About an hour.')
+    expect(await say('Yes.')).toBe(phone!.spoken)
+    expect(devices.sends).toEqual([])
+    await say('Yes.')
+    expect(devices.sends).toMatchObject([{ agentId: phone!.agent }])
+  })
+  it('nor to a question of Chief\'s own', async () => {
+    const docs = reader.add('Docs'), asks = 'Do you want Docs to go on with the page?'
+    mind = () => `<say>[curious] ${asks}</say>`
+    talk.line({ touch: 'talk' })
+    expect(await say('I looked at the page of Docs')).toContain(asks)
+    back()
+    mind = async () => { await delivery.tell(talk.turn()!, { agents: ['Docs'], message: 'Go on with the page.', words: 'Yes.' }); return '<say></say>' }
+    expect(await say('Yes.')).toBe(asks)
+    expect(devices.sends).toEqual([])
+    await say('Yes.')
+    expect(devices.sends).toMatchObject([{ agentId: docs.id }])
   })
   it('nor does it send an order that was read back to them', async () => {
     const d = waits('Guide', { question: 'Publish the guide?', options: ['Publish it now', 'Wait'], spoken: 'The guide is written. Publish it now?' })
