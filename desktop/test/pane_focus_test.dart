@@ -10,6 +10,7 @@ import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/widgets/terminal_panel.dart';
+import 'package:harness/widgets/pane_grid.dart' show PaneEdgePainter;
 
 import 'harness_activity_test.dart' show activityQuestion;
 import 'keymap_host_test.dart' show key;
@@ -87,7 +88,12 @@ void main() {
           final veil =
               tester.widget<Container>(frame(pane)).foregroundDecoration
                   as BoxDecoration;
-          expect(veil.color, clear.contains(pane) ? isNull : isNotNull);
+          // A page takes no veil: macOS gives a press over a Flutter paint to
+          // Flutter, and a veiled page went deaf (#6414).
+          expect(
+            veil.color,
+            clear.contains(pane) || pane.isWeb ? isNull : isNotNull,
+          );
         }
         for (var i = 0; i < 2; i++) {
           expect(tester.state(panel(terminals[i])), same(renderers[i]));
@@ -222,7 +228,19 @@ void main() {
       app.notifyListeners();
       await tester.pump();
       expect(foreground(0)!.color, isNotNull);
-      expect((foreground(0)!.border as Border).top.color, grid.AppPalette.warn);
+      final edge =
+          tester
+                  .widget<CustomPaint>(
+                    find
+                        .ancestor(
+                          of: frame(0),
+                          matching: find.byType(CustomPaint),
+                        )
+                        .first,
+                  )
+                  .foregroundPainter
+              as PaneEdgePainter;
+      expect(edge.color, grid.AppPalette.warn);
       expectSelected(2);
 
       // Zoom and temporary tab-strip focus preserve the selected pane's contrast.

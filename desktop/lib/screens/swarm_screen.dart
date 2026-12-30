@@ -1835,7 +1835,11 @@ class _SwarmScreenState extends State<SwarmScreen> {
       _tabStripFocus.requestFocus();
       return true;
     }
-    return app.focusedPane?.session?.focusInput() == true;
+    // A page's pane too: its page takes the keyboard back as it is focused
+    // (#6414), where the tab's shell left it with nowhere to type.
+    final pane = app.focusedPane;
+    return pane?.session?.focusInput() == true ||
+        pane?.focusViewerInput?.call() == true;
   }
 
   void _restoreEmptyFocus() {

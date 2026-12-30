@@ -4,6 +4,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show Paragraph;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -27,6 +28,7 @@ import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/widgets/agent_drag.dart';
 import 'package:harness/widgets/web_pane_panel.dart';
 import 'package:harness/widgets/native_webview_host.dart';
+import 'package:harness/widgets/pane_grid.dart' show kPaneRadius;
 import 'package:harness/widgets/pane_menu.dart';
 import 'package:harness/widgets/transient_menus.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
@@ -1870,6 +1872,119 @@ void main() {
           await tester.pump(const Duration(milliseconds: 300));
         },
       );
+
+      // macOS's engine takes what Flutter paints over a page, by each stroke's bounding box, for Flutter's: a press
+      // there and focusPage's hit test miss the page. The focused pane's edge drawn as one box left a framed page deaf.
+      testWidgets(
+        'nothing is painted over a framed page but its edge, so a press and an ask reach it',
+        (tester) async {
+          final app = await withTerminalFocused(tester);
+          final viewer = _viewers(app).single;
+          app.focusPane(viewer.id);
+          await tester.pump();
+          await tester.pump();
+
+          final frame = find.byKey(ValueKey('pane-frame:${viewer.id}'));
+          final pane = tester.renderObject<RenderBox>(
+            find.ancestor(of: frame, matching: find.byType(Stack)).first,
+          );
+          final canvas = TestRecordingCanvas();
+          final context = _PaintedAfter(canvas, tester.renderObject(page()));
+          pane.paint(context, pane.localToGlobal(Offset.zero));
+          expect(context.pageAt, isNotNull, reason: 'the page is painted');
+
+          final inside = tester.getRect(page()).deflate(kPaneRadius + 1);
+          // A painter paints from its own corner: the canvas is moved there first.
+          final over = <Symbol>[];
+          final moved = [Offset.zero];
+          for (final (index, call) in canvas.invocations.indexed) {
+            final args = call.invocation.positionalArguments;
+            switch (call.invocation.memberName) {
+              case #save || #saveLayer:
+                moved.add(moved.last);
+              case #restore:
+                moved.removeLast();
+              case #translate:
+                moved.last += Offset(args[0] as double, args[1] as double);
+              case #transform || #scale || #rotate || #skew:
+                fail('a pane is painted without turning or scaling');
+              default:
+                final bounds = _bounds(call)?.shift(moved.last);
+                if (index >= context.pageAt! &&
+                    bounds?.overlaps(inside) == true) {
+                  over.add(call.invocation.memberName);
+                }
+            }
+          }
+          expect(
+            over,
+            isEmpty,
+            reason: 'what is painted after the page reaches no further in than its corners',
+          );
+          await tester.pump(const Duration(milliseconds: 300));
+        },
+      );
+
+      testWidgets(
+        'a dialog the screen opens over a page with the keyboard gives the page the keys back as it closes',
+        (tester) async {
+          final app = await withTerminalFocused(tester, nativeTabs: true);
+          final rect = tester.getRect(page());
+          await pageKeyboard(tester, rect);
+          expect(app.focusedPaneId, _viewers(app).single.id);
+
+          await configured.native(tester, 'keymapCommand', {
+            'command': 'pane.layout',
+          });
+          await settle(tester);
+          expect(released, 1, reason: 'the dialog has the keys');
+
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await settle(tester);
+          await settle(tester);
+          expect(asked, [frame(rect)], reason: 'the page is asked again');
+          expect(keysAt(tester), frame(rect));
+          await tester.pump(const Duration(milliseconds: 300));
+        },
+      );
     });
   });
+}
+
+/// Paints like [TestRecordingPaintingContext], and marks where [page]'s own painting ended.
+class _PaintedAfter extends TestRecordingPaintingContext {
+  _PaintedAfter(TestRecordingCanvas super.canvas, this.page);
+
+  final RenderObject page;
+
+  /// How many canvas calls there were once [page] was painted.
+  int? pageAt;
+
+  @override
+  void paintChild(RenderObject child, Offset offset) {
+    super.paintChild(child, offset);
+    if (identical(child, page)) {
+      pageAt = (canvas as TestRecordingCanvas).invocations.length;
+    }
+  }
+}
+
+/// What a canvas call paints over, at most; null for a call that paints nothing.
+Rect? _bounds(RecordedInvocation call) {
+  final args = call.invocation.positionalArguments;
+  return switch (call.invocation.memberName) {
+    #drawRect || #drawOval || #drawArc => args[0] as Rect,
+    #drawRRect || #drawDRRect => (args[0] as RRect).outerRect,
+    #drawPath => (args[0] as Path).getBounds(),
+    #drawLine => Rect.fromPoints(args[0] as Offset, args[1] as Offset),
+    #drawCircle => Rect.fromCircle(
+      center: args[0] as Offset,
+      radius: args[1] as double,
+    ),
+    #drawParagraph =>
+      (args[1] as Offset) &
+          Size((args[0] as Paragraph).width, (args[0] as Paragraph).height),
+    #drawPaint || #drawColor => Rect.largest,
+    _ => null,
+  };
 }

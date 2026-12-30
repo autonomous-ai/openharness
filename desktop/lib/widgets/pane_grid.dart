@@ -2300,111 +2300,126 @@ class _PaneCell extends StatelessWidget {
     // A border that isn't the same on every side can't carry a radius, and
     // the Compact one has none to carry.
     final radius = compact ? null : BorderRadius.circular(_paneRadius);
+    // A page (a web pane, the Browser) is a native view under all Flutter
+    // paints, and macOS gives a press to Flutter wherever Flutter paints over
+    // it, by each stroke's bounding box: a veil, or an edge drawn as one box,
+    // left the page under it deaf to clicks and to its own keyboard (#6414).
+    final page = pane.isWeb || pane.isBrowser;
+    final edge = blocked
+        ? (grid.AppPalette.warn, 2.0)
+        : highlight
+        ? (AppColors.accent, 1.0)
+        : null;
     return Builder(
-      builder: (context) => Container(
-        key: ValueKey('pane-frame:${pane.id}'),
-        decoration: BoxDecoration(
-          // UNCHANGED, and deliberately: the terminal renders its own background
-          // inside this box, so a tile that stops matching the window colour
-          // shows a seam between the header strip and the terminal under it.
-          // What changes to make the gaps visible is the field BEHIND the grid
-          // (see _GridField), which is the part the gaps actually show.
-          //
-          // Over a Background: a terminal paints its own translucent fills, so
-          // the frame adds none (two would stack); a status pane has only this.
-          color: PaneOpacity.of(context) < 1 && pane.session != null
-              ? null
-              : PaneOpacity.fill(
-                  context,
-                  pane.isDevices
-                      ? grid.AppPalette.swarmWelcome
-                      : grid.AppPalette.windowBg,
-                ),
-          borderRadius: radius,
-          // The rim is always drawn — it is what gives an unfocused card its
-          // edge, now that no shared line does. Devices is a page, not a card
-          // among cards: a ring around all of it says nothing.
-          border: pane.isDevices
-              ? const Border.fromBorderSide(BorderSide.none)
-              : _paneRim(rim, compact: compact),
-        ),
-        // A neutral gray veil lifts inactive backgrounds and softens their text
-        // without changing terminal colors. Paint attention above the veil so
-        // a waiting question keeps its full-strength amber rim. Keep this
-        // decoration present even when clear: inserting/removing it would
-        // reparent the terminal and lose its input, scroll and selection state.
-        // The active pane's highlight is here too, not on the rim: painted over
-        // the pane, it can't resize anything as focus moves.
-        foregroundDecoration: BoxDecoration(
-          color: fadeSurface
-              ? const Color(0xFF9D9D9D).withValues(alpha: .30)
-              : null,
-          border: blocked
-              ? Border.all(color: grid.AppPalette.warn, width: 2)
-              : highlight
-              ? Border.all(color: AppColors.accent)
-              : null,
-          borderRadius: radius,
-        ),
-        // Keeps a terminal's constant repainting inside its own layer instead
-        // of dirtying the whole grid. No key: nothing reads this boundary, it
-        // only has to exist.
-        child: _clipContent(
-          child: RepaintBoundary(
-            child: PaneFileDrop(
-              notifier: notifier,
-              pane: pane,
-              visible: visible,
-              child: _SwapZone(
+      builder: (context) => CustomPaint(
+        // Always present, so an edge coming or going never reparents the terminal.
+        foregroundPainter: edge == null
+            ? null
+            : PaneEdgePainter(
+                color: edge.$1,
+                width: edge.$2,
+                radius: radius == null ? 0 : _paneRadius,
+              ),
+        child: Container(
+          key: ValueKey('pane-frame:${pane.id}'),
+          decoration: BoxDecoration(
+            // UNCHANGED, and deliberately: the terminal renders its own background
+            // inside this box, so a tile that stops matching the window colour
+            // shows a seam between the header strip and the terminal under it.
+            // What changes to make the gaps visible is the field BEHIND the grid
+            // (see _GridField), which is the part the gaps actually show.
+            //
+            // Over a Background: a terminal paints its own translucent fills, so
+            // the frame adds none (two would stack); a status pane has only this.
+            color: PaneOpacity.of(context) < 1 && pane.session != null
+                ? null
+                : PaneOpacity.fill(
+                    context,
+                    pane.isDevices
+                        ? grid.AppPalette.swarmWelcome
+                        : grid.AppPalette.windowBg,
+                  ),
+            borderRadius: radius,
+            // The rim is always drawn — it is what gives an unfocused card its
+            // edge, now that no shared line does. Devices is a page, not a card
+            // among cards: a ring around all of it says nothing.
+            border: pane.isDevices
+                ? const Border.fromBorderSide(BorderSide.none)
+                : _paneRim(rim, compact: compact),
+          ),
+          // A neutral gray veil lifts inactive backgrounds and softens their text
+          // without changing terminal colors; a page takes none. The edge (a
+          // waiting question's amber, the active pane's highlight) is painted
+          // above it, over the pane, so it can't resize anything as focus moves.
+          // Keep this decoration present even when clear: inserting/removing it
+          // would reparent the terminal and lose its input, scroll and selection
+          // state.
+          foregroundDecoration: BoxDecoration(
+            color: fadeSurface && !page
+                ? const Color(0xFF9D9D9D).withValues(alpha: .30)
+                : null,
+            borderRadius: radius,
+          ),
+          // Keeps a terminal's constant repainting inside its own layer instead
+          // of dirtying the whole grid. No key: nothing reads this boundary, it
+          // only has to exist.
+          child: _clipContent(
+            child: RepaintBoundary(
+              child: PaneFileDrop(
                 notifier: notifier,
-                paneId: pane.id,
-                child: _DropZone(
+                pane: pane,
+                visible: visible,
+                child: _SwapZone(
                   notifier: notifier,
                   paneId: pane.id,
-                  dragging: dragging,
-                  child: ValueListenableBuilder<PaneDragRef?>(
-                    valueListenable: paneDragging,
-                    // The tile being carried fades where it sits, so the grid shows
-                    // where it came FROM while the ghost shows where it is going.
-                    builder: (context, inFlight, child) => Opacity(
-                      opacity: inFlight?.paneId == pane.id
-                          ? 0.35
-                          : fadeContent
-                          ? _fadedContent
-                          : 1,
-                      child: child,
+                  child: _DropZone(
+                    notifier: notifier,
+                    paneId: pane.id,
+                    dragging: dragging,
+                    child: ValueListenableBuilder<PaneDragRef?>(
+                      valueListenable: paneDragging,
+                      // The tile being carried fades where it sits, so the grid shows
+                      // where it came FROM while the ghost shows where it is going.
+                      builder: (context, inFlight, child) => Opacity(
+                        opacity: inFlight?.paneId == pane.id
+                            ? 0.35
+                            : fadeContent
+                            ? _fadedContent
+                            : 1,
+                        child: child,
+                      ),
+                      child: pane.isDevices
+                          ? devicesViewer?.call(context) ??
+                                const SizedBox.shrink()
+                          : pane.isCompanion
+                          ? companionViewer?.call(context) ??
+                                const SizedBox.shrink()
+                          : pane.agentId == null &&
+                                devicesConversation != null &&
+                                notifier.swarms.any(
+                                  (tab) =>
+                                      tab.isDevices && tab.panes.contains(pane),
+                                )
+                          ? devicesConversation!(context)
+                          : pane.agentId == null &&
+                                companionConversation != null &&
+                                notifier.swarms.any(
+                                  (tab) =>
+                                      tab.isCompanions &&
+                                      tab.panes.contains(pane),
+                                )
+                          ? companionConversation!(context)
+                          : _PaneContent(
+                              notifier: notifier,
+                              pane: pane,
+                              single: _single,
+                              visible: visible,
+                              hiddenAtShownSize: hiddenAtShownSize,
+                              swarmMode: swarmMode,
+                              onOpenModels: onOpenModels,
+                              onSplitPane: onSplitPane,
+                            ),
                     ),
-                    child: pane.isDevices
-                        ? devicesViewer?.call(context) ??
-                              const SizedBox.shrink()
-                        : pane.isCompanion
-                        ? companionViewer?.call(context) ??
-                              const SizedBox.shrink()
-                        : pane.agentId == null &&
-                              devicesConversation != null &&
-                              notifier.swarms.any(
-                                (tab) =>
-                                    tab.isDevices && tab.panes.contains(pane),
-                              )
-                        ? devicesConversation!(context)
-                        : pane.agentId == null &&
-                              companionConversation != null &&
-                              notifier.swarms.any(
-                                (tab) =>
-                                    tab.isCompanions &&
-                                    tab.panes.contains(pane),
-                              )
-                        ? companionConversation!(context)
-                        : _PaneContent(
-                            notifier: notifier,
-                            pane: pane,
-                            single: _single,
-                            visible: visible,
-                            hiddenAtShownSize: hiddenAtShownSize,
-                            swarmMode: swarmMode,
-                            onOpenModels: onOpenModels,
-                            onSplitPane: onSplitPane,
-                          ),
                   ),
                 ),
               ),
@@ -2414,6 +2429,66 @@ class _PaneCell extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A pane's edge, as [Border.all] with [radius] draws it, painted as its four
+/// sides and four corners: no stroke's bounding box reaches further into the
+/// pane than a corner, so a page under it still takes a press (#6414).
+class PaneEdgePainter extends CustomPainter {
+  const PaneEdgePainter({
+    required this.color,
+    required this.width,
+    required this.radius,
+  });
+
+  final Color color;
+  final double width;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final fill = Paint()..color = color;
+    // A corner no wider than the edge is square: the top and bottom span it.
+    final round = math.min(radius, size.shortestSide / 2);
+    final r = round > width ? round : 0.0;
+    final side = math.max(r, width);
+    canvas
+      ..drawRect(Rect.fromLTRB(r, 0, size.width - r, width), fill)
+      ..drawRect(
+        Rect.fromLTRB(r, size.height - width, size.width - r, size.height),
+        fill,
+      )
+      ..drawRect(Rect.fromLTRB(0, side, width, size.height - side), fill)
+      ..drawRect(
+        Rect.fromLTRB(size.width - width, side, size.width, size.height - side),
+        fill,
+      );
+    if (r == 0) return;
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width;
+    final ring = r - width / 2;
+    for (final (centre, start) in [
+      (Offset(r, r), math.pi),
+      (Offset(size.width - r, r), -math.pi / 2),
+      (Offset(size.width - r, size.height - r), 0.0),
+      (Offset(r, size.height - r), math.pi / 2),
+    ]) {
+      canvas.drawPath(
+        Path()..addArc(
+          Rect.fromCircle(center: centre, radius: ring),
+          start,
+          math.pi / 2,
+        ),
+        stroke,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(PaneEdgePainter old) =>
+      old.color != color || old.width != width || old.radius != radius;
 }
 
 /// ⌘B's receipt (`AppNotifier.markLanding`): the selection blue washes over the pane a task just landed
