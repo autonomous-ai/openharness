@@ -632,34 +632,83 @@ describe('a yes that changes a part of what was read back: the order says which 
     ['bảo Docs xoá ảnh tháng một', 'Ừ, tháng hai, không phải tháng một.', 'Xoá ảnh tháng hai, không phải tháng một'],
   ])('it is put in its place where they name both: %s, "%s"', async (order, words, want) => { expect(await goes(order, words)).toBe(want) })
   it.each([
-    ['tell Docs to send the invitation to four customers', 'Yes, send it to forty instead.', 'Send the invitation to four customers; instead of that: send it to forty'],
-    ['tell Docs to delete the January photos', 'Yes, I mean the February photos.', 'Delete the January photos; instead of that: the February photos'],
-    ['tell Shop to publish the blue poster', 'Yes, make it the green one instead.', 'Publish the blue poster; instead of that: make it the green one'],
-    ['tell Docs to send the notice to all customers', 'Yes, sorry, I meant just the staff.', 'Send the notice to all customers; instead of that: just the staff'],
-    ['tell Docs to delete the old videos from May and June', 'Yes, delete the May videos.', 'Delete the old videos from May and June; instead of that: delete the May videos'],
-    ['tell Shop to send the invoice to Mia and Jo', 'Yes, send it to Jo.', 'Send the invoice to Mia and Jo; instead of that: send it to Jo'],
-    ['tell Docs to send the letter to all guests', 'Yes, send it to Bob.', 'Send the letter to all guests; instead of that: send it to Bob'],
-    ['tell Docs to send the notice to the customers', 'Yes, to everyone, not just the customers.', 'Send the notice to the customers; instead of that: to everyone, not just the customers'],
-    ['tell Docs to publish the price list at noon', 'Yes, but at five.', 'Publish the price list at noon; instead of that: at five'],
-    ['tell Docs to publish the report at five', 'Yes, five thirty.', 'Publish the report at five; instead of that: five thirty'],
-    ['tell Docs to publish the article on Friday', 'Yes, but on Monday.', 'Publish the article on Friday; instead of that: on Monday'],
-    ['bảo Docs xoá ảnh tháng một', 'Ừ, ý mình là ảnh tháng hai.', 'Xoá ảnh tháng một; thay vào đó: ảnh tháng hai'],
-    ['bảo Shop đăng áp phích màu xanh', 'Ừ, đổi sang cái màu vàng nhé.', 'Đăng áp phích màu xanh; thay vào đó: đổi sang cái màu vàng'],
-    ['bảo Docs gửi thông báo cho khách hàng', 'Ừ, à nhầm, chỉ gửi cho nhân viên thôi.', 'Gửi thông báo cho khách hàng; thay vào đó: chỉ gửi cho nhân viên thôi'],
-    ['bảo Docs đăng bảng giá lúc chín giờ', 'Ừ, nhưng để mười giờ nhé.', 'Đăng bảng giá lúc chín giờ; thay vào đó: để mười giờ'],
-    ['bảo Docs gửi thư cho năm khách', 'Ừ, gửi thư cho ba khách.', 'Gửi thư cho năm khách; thay vào đó: gửi thư cho ba khách'],
-  ])('and else it says what stands instead: %s, "%s"', async (order, words, want) => { expect(await goes(order, words)).toBe(want) })
+    ['tell Docs to send the invitation to four customers', 'Yes, send it to forty instead.', 'Send the invitation to forty customers'],
+    ['tell Docs to delete the January photos', 'Yes, I mean the February photos.', 'Delete the February photos'],
+    ['tell Docs to delete the January photos', 'Yep, right, delete the February ones.', 'Delete the February photos'],
+    ['tell Shop to publish the blue poster', 'Yes, make it the green one instead.', 'Publish the green poster'],
+    ['tell Docs to delete the old videos from May and June', 'Yes, delete the May videos.', 'delete the May videos'],
+    ['tell Shop to send the invoice to Mia and Jo', 'Yes, send it to Jo.', 'Send the invoice to Jo'],
+    ['tell Docs to send the letter to all guests', 'Yes, send it to Bob.', 'Send the letter to Bob'],
+    ['tell Docs to publish the price list at noon', 'Yes, but at five.', 'Publish the price list at five'],
+    ['tell Docs to publish the price list at noon', 'Right, publish it at five.', 'Publish the price list at five'],
+    ['tell Docs to publish the report at five', 'Yes, five thirty.', 'Publish the report at five thirty'],
+    ['tell Docs to publish the article on Friday', 'Yes, but on Monday.', 'Publish the article on Monday'],
+    ['tell Docs to send the letter to three customers', 'Right, send it to thirteen.', 'Send the letter to thirteen customers'],
+    ['tell Docs to send the letter to three customers', "That's right, send it to thirteen customers.", 'Send the letter to thirteen customers'],
+    ['tell Docs to send the letter to three customers', 'Okay, and make it thirteen.', 'Send the letter to thirteen customers'],
+    ['tell Docs to send the letter to three customers', "Yes, that's right, send it to Bob.", 'Send the letter to Bob'],
+    ['tell Docs to send the letter to three customers', 'Perfect, send it to all of them.', 'Send the letter to all of them'],
+    ['tell Docs to send the letter to three customers', 'Yes, to thirteen.', 'Send the letter to thirteen customers'],
+    ['tell Docs to send the letter to three customers', 'Yes, thirteen customers.', 'Send the letter to thirteen customers'],
+    ['tell Docs to send the letter to three customers', 'Yes, but to five customers and Bob.', 'Send the letter to five customers and Bob'],
+    ['tell Docs to send 50 letters from the shop to the guests', 'Yes, send them to the staff.', 'Send 50 letters from the shop to the staff'],
+    ['tell Docs to send 50 letters from the shop to the guests', 'Yes, 40 letters.', 'Send 40 letters from the shop to the guests'],
+    ['bảo Docs gửi hai bảng giá cho khách lúc ba giờ', 'Ừ, chỉ gửi cho anh Nam thôi.', 'Chỉ gửi hai bảng giá cho anh Nam lúc ba giờ'],
+    ['bảo Docs gửi hai bảng giá cho khách lúc ba giờ', 'Ừ, ba bảng giá nhé.', 'Gửi ba bảng giá cho khách lúc ba giờ'],
+    ['tell Docs to send the letter to three customers', 'Yes, change it to Bob.', 'Send the letter to Bob'],
+    ['tell Docs to publish the blue poster in the two stores at noon', 'Yes, the green one.', 'Publish the green poster in the two stores at noon'],
+    ['tell Docs to publish the blue poster in the two stores at noon', 'Yes, in three stores.', 'Publish the blue poster in the three stores at noon'],
+    ['tell Docs to publish the blue poster in the two stores at noon', 'Yes, publish it at five, not noon.', 'Publish the blue poster in the two stores at five, not noon'],
+    ['tell Docs to publish the blue poster in the two stores at noon', 'Yes, before noon.', 'Publish the blue poster in the two stores before noon'],
+    ['bảo Docs gửi thư cho ba khách hàng', 'Ừ, mười ba khách nhé.', 'Gửi thư cho mười ba khách hàng'],
+    ['bảo Docs xoá ảnh tháng một', 'Ừ, ý mình là ảnh tháng hai.', 'Xoá ảnh tháng hai'],
+    ['bảo Shop đăng áp phích màu xanh', 'Ừ, đổi sang cái màu vàng nhé.', 'Đăng áp phích màu vàng'],
+    ['bảo Docs gửi thông báo cho khách hàng', 'Ừ, à nhầm, chỉ gửi cho nhân viên thôi.', 'Chỉ gửi thông báo cho nhân viên'],
+    ['bảo Docs đăng bảng giá lúc chín giờ', 'Ừ, nhưng để mười giờ nhé.', 'Đăng bảng giá lúc mười giờ'],
+    ['bảo Docs đăng bảng giá lúc chín giờ', 'Đúng rồi, đăng lúc mười giờ nhé.', 'Đăng bảng giá lúc mười giờ'],
+    ['bảo Docs gửi thư cho năm khách', 'Ừ, gửi thư cho ba khách.', 'Gửi thư cho ba khách'],
+    ['bảo Docs gửi thư cho ba khách hàng', 'Đúng rồi, gửi cho mười ba khách nhé.', 'Gửi thư cho mười ba khách hàng'],
+    ['bảo Docs gửi thư cho ba khách hàng', 'Ừ đúng, gửi cho mười ba khách nhé.', 'Gửi thư cho mười ba khách hàng'],
+    ['bảo Docs gửi thư cho ba khách hàng', 'Chuẩn, gửi cho mười ba khách.', 'Gửi thư cho mười ba khách hàng'],
+    ['bảo Docs gửi thư cho ba khách hàng', 'Ừ, gửi mười ba khách.', 'Gửi thư cho mười ba khách hàng'],
+    ['bảo Docs gửi thư cho ba khách hàng', 'Phải rồi, gửi cho Hạnh nhé.', 'Gửi thư cho Hạnh'],
+  ])('and else the order they have now is asked back, and no word of the old one or of their yes: %s, "%s"', async (order, words, want) => { expect((await goes(order, words)).toLowerCase()).toBe(want.toLowerCase()) })
+  it.each([
+    ['tell Docs to send the notice to all customers', 'Yes, sorry, I meant just the staff.'], ['tell Docs to delete the old scans', 'Yes, have Shop do it instead.'], ['tell Docs to delete the old videos from May and June on Friday', 'Yes, delete the May videos.'],
+    ['tell Docs to publish the blue poster in the two stores at noon', 'Yes, make it three.'], ['tell Docs to publish the blue poster in the two stores', 'Yes, I mean the long one from Bob.'],
+    ['tell Docs to delete the photos from before June', 'Yes, delete the videos.'], ['tell Docs to delete the photos from before June', 'Yes, from before May.'], ['tell Docs to delete the photos from before June', 'Yes, delete the ones from May.'],
+    ['bảo Docs xoá mấy bản nháp cũ', 'Ừ, để Shop làm thay nhé.'],
+  ])('where that is not clear from their words the whole is asked for: %s, "%s"', async (order, words) => {
+    await say(order)
+    expect([await say(words), sent()]).toEqual([expect.stringMatching(/say the whole message again|Say it once more|Nói lại cả câu/), []])
+    await say(/^Ừ/u.test(words) ? 'Ừ.' : 'Yes.')
+    expect(sent()).toEqual([])
+  })
   it.each([
     ['tell Shop to delete the red and blue photos', 'Yes, not blue, just red.', 'Delete the red and blue photos, not blue, just red'],
     ['tell Docs to publish the guide tomorrow', 'Yes, tomorrow morning, not afternoon.', 'Publish the guide tomorrow, tomorrow morning, not afternoon'],
     ['tell Docs to publish the guide tomorrow', 'Yes, at nine.', 'Publish the guide tomorrow, at nine'],
-    ['tell Shop to publish the guide in Europe', 'Yes, publish it in Asia too.', 'Publish the guide in Europe, publish it in Asia too'],
+    ['tell Shop to publish the guide in Europe', 'Yes, publish it in Asia too.', 'Publish the guide in Europe, in Asia too'],
     ['tell Docs to delete the old backups', 'Yes, except the one from May.', 'Delete the old backups, except the one from May'],
-    ['tell Docs to send the letter to all guests', 'Yes, send it with a picture.', 'Send the letter to all guests, send it with a picture'],
-    ['tell Docs to send the letter to all guests', 'Yes, send the letter on Monday.', 'Send the letter to all guests, send the letter on Monday'],
+    ['tell Docs to send the letter to all guests', 'Yes, send it with a picture.', 'Send the letter to all guests, with a picture'],
+    ['tell Docs to send the letter to all guests', 'Yes, send the letter on Monday.', 'Send the letter to all guests, on Monday'],
+    ['tell Docs to send the letter to three customers', 'Yes, make it quick.', 'Send the letter to three customers, make it quick'],
+    ['tell Docs to delete the last two backups', 'Yes, only the most recent one.', 'Delete the last two backups, only the most recent one'],
+    ['bảo Shop xoá ảnh cũ và video', 'Ừ, xoá ảnh trước, để video sau.', 'Xoá ảnh cũ và video, xoá ảnh trước, để video sau'],
+    ['bảo Docs gửi thư cho Mai và Hạnh', 'Đúng, chỉ gửi Hạnh thôi.', 'Gửi thư cho Mai và Hạnh, chỉ gửi Hạnh thôi'],
+    ['bảo Docs gửi thư cho ba khách hàng', 'Ừ, nhưng thêm Hạnh nữa.', 'Gửi thư cho ba khách hàng, nhưng thêm Hạnh nữa'],
     ['tell Docs to delete the last two pages', 'Yes, two, not three.', 'Delete the last two pages, two, not three'],
-    ['bảo Docs gửi thư cho khách', 'Ừ, gửi thư kèm ảnh nhé.', 'Gửi thư cho khách, gửi thư kèm ảnh'],
+    ['bảo Docs gửi thư cho khách', 'Ừ, gửi thư kèm ảnh nhé.', 'Gửi thư cho khách, kèm ảnh'],
     ['bảo Docs xoá hết tệp cũ', 'Ừ, xoá năm tệp cũ nhất trước.', 'Xoá hết tệp cũ, xoá năm tệp cũ nhất trước'],
   ])('a limit, or something more, stands beside it as before: %s, "%s"', async (order, words, want) => { expect(await goes(order, words)).toBe(want) })
+  it.each([['tell Docs to send the letter to three customers', 'Yep, send it.'], ['bảo Docs gửi thư cho ba khách hàng', 'Đúng rồi, gửi đi.']])('the same once more is no second thing to do: %s, "%s"', async (order, words) => {
+    await say(order)
+    for (let n = 0; n < 2 && !devices.sends.length; n++) await say(n ? (/^Đ/u.test(words) ? 'Ừ.' : 'Yes.') : words)
+    expect(sent()).toEqual([expect.stringMatching(/^Docs: (?:Send the letter to three customers|Gửi thư cho ba khách hàng)\.?$/)])
+  })
+  it.each(['Right, no.', 'Right, Mia, come here.', "Right, let's eat.", 'Fine, whatever.', "Right, I'm off for lunch."])('and what follows a "right" and is no order stands in none: "%s"', async (words) => {
+    await say('tell Docs to send the letter to three customers')
+    const back = await say(words)
+    expect([back, sent()]).toEqual([expect.not.stringMatching(/customers,/), []])
+  })
 })
-

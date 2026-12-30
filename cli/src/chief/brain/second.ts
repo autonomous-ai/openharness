@@ -213,6 +213,14 @@ export function forgets(last: string, question: string, goes: string, known: str
   const asked = new Set(content(question)), has = new Set(content(`${goes} ${known}`))
   return content(last).some((word) => asked.has(word) && !has.has(word) && !MARKS.has(word))
 }
+const AGREES = /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|ừ|ừa|dạ|vâng|được|có)[\s,.!–-]+)*(?:(?:(?:(?:that['’]?s|that is) )?(?:right|correct|exactly|perfect|good|great|fine)|đúng(?: rồi| vậy)?|phải rồi|chuẩn(?: rồi)?|chính xác)\s*[,.!;–-]+\s*)+(?=\S)/iu
+/** "Right, send it to thirteen.", "Đúng rồi, gửi cho mười ba khách", to what was read back: the yes said as a yes, for it stood in the order (2026-12-30).
+ *  Undefined where nothing of an order comes behind it: "Right, thanks.", or it only points there: "right, just those two". */
+export function yesFirst(heard: string, was: string, tongue: Tongue): string | undefined {
+  const rest = heard.replace(AGREES, ''), words = `${tongue === 'vi' ? 'Ừ' : 'Yes'}, ${rest}`, said = plain(rest).replace(/^(?:(?:and|but|please|just|only|và|nhưng|chỉ) )+/u, ''), first = said.split(' ')[0]!
+  const isOfIt = first === plain(was).split(' ')[0] || ORDERS.test(said) || ACTS_VI.test(said) || saysWhen(rest) || /^(?:\d+|to|for|at|on|by|in|before|after|until|except|without|not|cho|lúc|vào|trừ|đừng|để|đổi)(?= )/u.test(said)
+  return rest === heard || isQuestion(heard) || !isOfIt || isNo(rest) || /^let s /u.test(said) || limitOf(words) === undefined ? undefined : words
+}
 /** Another act in place of the one that was read back: "Yes, actually only archive them." to "delete the old drafts". The two together would be done one after
  *  the other, and which of them they want is theirs to say (2026-12-30). */
 export function otherAct(heard: string, question: string): boolean {

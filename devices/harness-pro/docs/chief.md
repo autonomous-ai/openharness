@@ -687,9 +687,10 @@ Chief to devices:
   gửi." turn the yes round, and nothing goes: it is never read back as a limit. "Actually, keep the ones from May" is a limit, and "open the
   other one" another order. "Yes, the May ones only." and "Ừ, không phải ảnh xanh, chỉ ảnh đỏ thôi." stand in what is
   asked back. Another act in place of the one read back ("Yes, actually only archive them.", to deleting) sends neither: what to say
-  instead is asked (`otherAct` in `brain/second.ts`). Where they change a part of it, the order says
-  which one stands, and what is asked back is what goes (`brain/withChange.ts`): "Send the invoice to Mina, not Maya" where they name both,
-  and else "Send the invitation to four customers; instead of that: send it to forty" ("thay vào đó"). A limit stands beside it as before. One of
+  instead is asked (`otherAct` in `brain/second.ts`). Where they change a part of it, only the order
+  they have now is asked back and goes (`brain/withChange.ts`): "Send the invitation to forty customers", "Send the invoice to Mina, not Maya".
+  The old one never stands beside it, and where their words alone give no clear order the whole is asked for. Their yes stands in no order,
+  whichever word it is ("Đúng rồi, gửi cho mười ba khách nhé.", `yesFirst`). A limit stands beside it as before. One of
   the ways they were asked about is the answer, whatever it sounds like ("wait with it", `isOneAsked`). Words that break off ("So the one from last…") are asked for whole once, and then let be; a yes behind them
   is to nothing (`talk/standing.ts`).
 - **A limit of theirs is never lost on the way** (`forgets` in `brain/second.ts`). "Up with it, but hide the discount line." "So up it goes, with the
