@@ -1101,7 +1101,7 @@ export interface ChiefStream {
   handler: ListenerStreamHandler
   isOpen(): boolean
   /** Whether a Pro with Chief is there and awake, and set quiet: said as a stream opens and on each change. */
-  pro(state: { pro: boolean; quiet: boolean; pros?: string[] }): void
+  pro(state: { pro: boolean; quiet: boolean }): void
   /** Whether this computer's screen is locked, said so too once that is known. */
   locked(is: boolean): void
   /** False, with nothing kept, when nobody hears it: no stream is open, or it reads nothing. */
@@ -1121,7 +1121,7 @@ export function chiefStream({ log, opened, ended }: {
   /** Run once the open stream ends, for any reason: what waits for Chief's answer gets none. */
   ended(): void
 }): ChiefStream {
-  let state: { pro: boolean; quiet: boolean; pros?: string[] } = { pro: false, quiet: false }
+  let state = { pro: false, quiet: false }
   let locked: boolean | undefined
   let open: { put(line: ChiefLine): boolean } | undefined
 
@@ -1165,8 +1165,8 @@ export function chiefStream({ log, opened, ended }: {
     },
     isOpen: () => open !== undefined,
     pro: (now) => {
-      if (now.pro === state.pro && now.quiet === state.quiet && now.pros?.join() === state.pros?.join()) return
-      state = { pro: now.pro, quiet: now.quiet, ...(now.pros && { pros: now.pros }) }
+      if (now.pro === state.pro && now.quiet === state.quiet) return
+      state = { pro: now.pro, quiet: now.quiet }
       open?.put(state)
     },
     locked: (is) => {

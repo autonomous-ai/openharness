@@ -278,14 +278,6 @@ export class Book {
   /** What `page` gave last. */
   private pageRead: Page | null | undefined
   private readonly logs: Record<Kind, Log>
-  private firstHere?: string
-  private readonly firstPro = new Map<string, string>()
-
-  /** The first local evidence of this Pro, or of Chief itself, for a book made before Pro ages were kept. */
-  firstSight(pro: string): number | undefined {
-    const at = this.firstPro.get(pro) ?? this.firstHere
-    return at ? Date.parse(at) : undefined
-  }
   /** Other computers' lines, read and not asked for yet. */
   private readonly pending = each((): Line[] => [])
   private readonly mine = each(() => new Set<number>())
@@ -329,13 +321,6 @@ export class Book {
 
   private * steps(kinds: readonly Kind[] = KINDS, give: (kind: Kind, line: Line) => void = (kind, line) => { if (kind !== 'journal') this.pending[kind].push(line) }): Generator<void> {
     for (const kind of kinds) yield* this.logs[kind].read((line) => {
-      if (line.on === this.me) {
-        if (!this.firstHere || line.w < this.firstHere) this.firstHere = line.w
-        if (kind === 'settings' && typeof line.pro === 'string' && /^[0-9a-f]{16}$/.test(line.pro)) {
-          const first = this.firstPro.get(line.pro)
-          if (first ? line.w < first : this.firstPro.size < 64) this.firstPro.set(line.pro, line.w)
-        }
-      }
       if (this.eachLine) this.eachLine(kind, line)
       else if (line.on !== this.me || !this.mine[kind].has(line.n)) give(kind, line)
     })

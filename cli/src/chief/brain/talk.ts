@@ -61,7 +61,7 @@ import { putsOwn, LIMITS, standsOf, type Answering, type Before, type Talking, t
 import { dayOf, theirWords, toldToday } from './toldChief.js'
 import { openLate } from './talk/late.js'
 import { sentByChief, wasNow, type Was } from './whereWas.js'
-import { hasMoney, privateRow, proAges, screenAll, screenNews, screenQuestion, screenWarning, tappedPrivate } from './private.js'
+import { hasMoney, privateRow, screenAll, screenNews, screenQuestion, screenWarning, tappedPrivate } from './private.js'
 
 export { LIMITS, type Limits } from './talk/talking.js'
 
@@ -479,9 +479,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.isCrowded = () => room.lean() <= 0
   talk.wasOfMany = room.wasOfMany
   talk.isPlace = room.isOfMany
-  const ages = proAges(book.folder, now, log, book)
-  let newUntil = Infinity
-  talk.mayBeHeard = () => room.isOfMany() || (talk.pro?.pro === true && now() < newUntil)
+  talk.mayBeHeard = room.isOfMany
   talk.isPrivate = d => privateRow(d, reader.agents())
   talk.covered = d => talk.mayBeHeard() && talk.isPrivate(d)
   /** Somebody else is here. What Chief has just said, heard back by its own microphone, is nobody. */
@@ -1174,7 +1172,6 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           if (hush > at) for (const [id, one] of talk.begun.raised) if (one.isTheirs && one.due === hush) talk.begun.raised.set(id, { ...one, due: at })
         }
         talk.pro = { pro: line.pro, quiet: line.quiet }
-        if (!line.pro || line.pros || !talk.proAt) newUntil = line.pro ? ages(line.pros) : Infinity
         if (!line.pro || line.quiet) {
           showing = undefined
           // A tap or a yes after quiet cannot confirm what was read back before it.

@@ -9,7 +9,7 @@ import { openDelivery } from './deliver.js'
 import { effectOf, type Going, lastsBy } from './effect.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, familiarPro, folder, ordinaryDesk } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, ordinaryDesk } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, docs: ChiefAgent
 /** What the model was asked, and what it says: undefined is no answer in time. */
@@ -21,7 +21,7 @@ beforeEach(async () => {
   decisions = await ordinaryDesk({ book, reader, model: 'm', log: () => {} })
   const delivery = openDelivery({ reader, decisions, devices, lasts: (going) => { asked.push(going); return lasts(going) } })
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => ({ text: '<say>Tell me more.</say>', tokens: 1 }), close: async () => {} }, log: () => {} })
-  talk.line(familiarPro); talk.line({ locked: false })
+  talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 

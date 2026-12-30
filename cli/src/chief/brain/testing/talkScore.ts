@@ -16,7 +16,7 @@ import type { ChiefAgent, ChiefClip, ChiefMessage, Devices, Log, ModelAccess, Re
 import { bears } from '../borne.js'
 import { beside } from '../beside.js'
 import { openBrief } from '../brief.js'
-import { familiarPro, ordinaryDesk } from './fakes.js'
+import { ordinaryDesk } from './fakes.js'
 import { openDelivery } from '../deliver.js'
 import { openTalkDoor } from '../door.js'
 import { asksPicture, asksStuck, plain, wrongTongue } from '../heard.js'
@@ -181,7 +181,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
     ...(watch && { bears: async (asked, signal) => { const borne = await bears(asked, model, signal); judged.push({ sentences: asked.sentences, borne }); return borne } }), limits: Object.fromEntries(Object.entries(LIMITS).map(([what, ms]) => [what, ms * PATIENCE])) as unknown as Limits,
   })
   decisions.follow(() => talk!.changed())
-  talk.line(familiarPro)
+  talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
   // Chief runs for a while before anyone speaks: it has read what its agents said last.
   await new Promise((done) => setTimeout(done, 50))

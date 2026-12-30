@@ -8,7 +8,7 @@ import { openNotes } from './notes.js'
 import { ofItselfSaid } from './opening.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, familiarPro, folder, ordinaryDesk } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, ordinaryDesk } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk
 let site: ChiefAgent, docs: ChiefAgent
@@ -42,7 +42,7 @@ beforeEach(async () => {
   known = false
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, isOut: () => known, tryNow: () => { tries++ } })
   decisions.follow(() => talk.changed())
-  talk.line(familiarPro)
+  talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
 })
 afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
@@ -50,7 +50,7 @@ afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers()
 let known: boolean
 const went = (out: boolean): void => { if (known !== out) { known = out; talk.model(out) } }
 /** The devices, once Chief has told them. */
-const shown = (out: boolean, since: string): void => { talk.line(out ? { out: since } : { back: since }); talk.line(out ? { pro: false, quiet: false } : familiarPro) }
+const shown = (out: boolean, since: string): void => { talk.line(out ? { out: since } : { back: since }); talk.line(out ? { pro: false, quiet: false } : { pro: true, quiet: false }) }
 const say = async (text: string, ms = 50): Promise<string> => { const from = devices.clips.length; talk.line({ heard: { id: `v${++voices}`, text } }); await pass(ms); return devices.clips.slice(from).map((clip) => clip.text).join(' ') }
 const waits = (topic: string): Decision => decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', `${topic}?`).n, question: `${topic}?`, options: ['Yes', 'No'], facts: [], spoken: `The ${topic} is ready. Take it?`, pick: 0, why: 'x', topic, yes: 0, no: 1 })
 const heard = (): void => { talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } }) }

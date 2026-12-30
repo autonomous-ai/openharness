@@ -172,7 +172,7 @@ export type OpenReader = (options: { folder: string; log: Log }) => Promise<Read
 
 /** A line of the devices' stream `chief`. */
 export type ChiefLine =
-  | { pro: boolean; quiet: boolean; pros?: string[] }
+  | { pro: boolean; quiet: boolean }
   /** They touched a Pro, in any way, or were at another of their computers: once in 30 s at most. */
   | { seen: true }
   /** They went to that agent in a window of this computer's. For the count alone (opened.ts): the brain is told nothing of it. */
