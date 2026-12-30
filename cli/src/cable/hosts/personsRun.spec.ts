@@ -87,6 +87,12 @@ describe('who started it', () => {
     expect(run('copilot', '/made/copilot/bin/copilot', 'node /made/bin/copilot', SHELL, APP)).toBe(true)
   })
 
+  it('a person, in the terminal of an app that has an agent\'s name; the agent itself may be in such a bundle', () => {
+    for (const app of ['Claude', 'Codex', 'OpenCode', 'Devin']) expect(run('pi', 'pi', SHELL, `/Applications/${app}.app/Contents/MacOS/${app}`)).toBe(true)
+    expect(run('pi', 'pi', '/bin/zsh -c tidy', '/made/Claude/claude.app/Contents/MacOS/claude', '/Applications/Claude.app/Contents/MacOS/Claude')).toBe(false)
+    expect(run('pi', 'pi', '/bin/zsh -c tidy', '/Applications/Codex.app/Contents/Resources/codex app-server', '/Applications/Codex.app/Contents/MacOS/Codex')).toBe(false)
+  })
+
   it('nobody knows: right under the first process, or parents that are cut short', () => {
     expect(run('copilot', 'copilot')).toBeUndefined()
     expect(run('copilot', 'copilot', ...Array.from({ length: 18 }, () => 'zsh -c x'), 'claude')).toBeUndefined()
@@ -122,7 +128,15 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('at its screen', () => {
   it('a person\'s run is; one with `-p`, one with its words by a pipe, one in the background and a script\'s are not', async () => {
     const script = join(tmux.root, 'tidy.sh')
     writeFileSync(script, `'${process.execPath}' '${program}' -p\n`)
-    const all = [await typed('NODE'), await typed('NODE -p'), await typed('echo x | NODE'), await typed('NODE -p &'), await typed(`bash '${script}'`)]
+    // Beside it, or above it, is a program that made the terminal raw for itself.
+    const behind = join(tmux.root, 'behind.sh'), above = join(tmux.root, 'above.mjs')
+    writeFileSync(behind, `echo x | '${process.execPath}' '${program}' &\n'${process.execPath}' '${program}' >/dev/null\n`)
+    writeFileSync(above, 'import { spawn } from "node:child_process"\nprocess.stdin.setRawMode(true)\n'
+      + `spawn(process.execPath, [${JSON.stringify(program)}], { stdio: ["pipe", "inherit", "inherit"] })\nsetInterval(() => {}, 1000)\n`)
+    const all = [
+      await typed('NODE'), await typed('NODE -p'), await typed('echo x | NODE'), await typed('NODE -p &'), await typed(`bash '${script}'`),
+      await typed(`bash '${behind}'`), await typed(`'${process.execPath}' '${above}'`), await typed('echo x | NODE | less'),
+    ]
     // The shell takes its terminal back a moment after it put one in the background.
     await vi.waitFor(async () => expect(await atTheirScreen(new Map(all))).toEqual(new Set([all[0][0]])))
     // Its number is not on another's terminal.
@@ -145,13 +159,25 @@ describe('what is asked of the system', () => {
       most = Math.max(most, ++now)
       await new Promise((done) => setImmediate(done))
       now--
-      return command === 'ps' ? '1 ttys001 S+\n 2 ttys001 S\n' : 'lflags: -icanon isig\n'
+      return command === 'ps' ? '1 S+\n 2 S\n 3 S+\n' : command === 'lsof' ? 'p1\nf0\nn/dev/ttys001\np3\nf0\nn->0x1\n' : 'lflags: -icanon isig\n'
     })
     const all = new Map(Array.from({ length: 10 }, (_, n) => [n + 1, `/dev/ttys00${n < 2 ? 1 : n}`]))
-    expect(await atTheirScreen(all, exec)).toEqual(new Set([1]))
+    expect(await atTheirScreen(all, exec, 'darwin')).toEqual(new Set([1]))
     expect(most).toBe(4)
-    expect(exec.mock.calls.map(([command]) => command).filter((command) => command === 'ps')).toHaveLength(1)
-    expect(exec).toHaveBeenCalledTimes(9 + 1)
+    const calls = exec.mock.calls as unknown as Array<[string, string[]]>
+    expect(calls.map(([command]) => command)).toEqual([...Array(9).fill('stty'), 'ps', 'lsof'])
+    // The files of those alone that passed the rest.
+    expect(calls[10][1].join(' ')).toContain('-p 1,3 ')
+  })
+
+  it('on Linux its input is asked of the system itself', async () => {
+    const exec = async (command: string): Promise<string> => command === 'ps' ? '1 S+\n2 S+\n3 S+\n' : 'isig -icanon iexten\n'
+    const input = async (path: string): Promise<string> => {
+      if (path === '/proc/1/fd/0') return '/dev/pts/3'
+      if (path === '/proc/2/fd/0') return 'pipe:[7]'
+      throw new Error('gone')
+    }
+    expect(await atTheirScreen(new Map([1, 2, 3].map((pid) => [pid, '/dev/pts/3'])), exec, 'linux', input)).toEqual(new Set([1]))
   })
 
   it('one that doesn\'t answer is not known to be', async () => {

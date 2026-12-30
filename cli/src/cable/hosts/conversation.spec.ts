@@ -349,7 +349,9 @@ describe('nobody is at a run of a script\'s or another agent\'s', () => {
     expect(await ask(agent('agy', { path, folder: undefined }))).toEqual({ ...OUT, again: true })
     expect(await ask(agent('agy', { path }))).toEqual(words(path))
     put(join(paths.agyHome, 'cache', 'last_conversations.json'), { [work]: ID })
-    expect(await ask(agent('agy', { path, folder: undefined, hasTerminal: false }))).toEqual(words(path))
+    expect(await ask(agent('agy', { path, folder: undefined }))).toEqual(words(path))
+    // It stays the person's last one there while a script's run goes on with it.
+    expect(await ask(agent('agy', { path, folder: undefined, hasTerminal: false }))).toEqual(state())
     expect(await ask(agent('agy', { path, session: OTHER }))).toEqual(state())
   })
 })

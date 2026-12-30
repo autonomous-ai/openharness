@@ -46,6 +46,8 @@ const MINUTE = 60_000, DAY = 86_400_000
 const COMMAND = 'rm -rf ./made-up'
 let folder: string, logged: string[], lists: OutsideList[], asked: OutsideAgent[], observed: ObservedSource, listed: HostAgent[], harness: HostAgent[]
 let own: Array<{ engine: string; sessionId?: string }>, homes: string[], processes: RunningProcess[] | null
+/** What is running by now, where that is not what the last scan read; and how often it was read for an ask. */
+let running: RunningProcess[] | null, reads: number
 
 const source = (id: string, list: () => HostAgent[]): HostSource =>
   ({ id, list, capabilities: () => ({ status: true, voice: false, focus: false, answer: false }) })
@@ -69,6 +71,7 @@ function open(): OutsideList {
   const list = openOutsideList({
     folder, log: (line) => { logged.push(line) }, entries: () => registry.entries(), own: () => own, observed, 
     processes: async () => { if (!processes) throw new RangeError('talk-1'); return processes },
+    readProcesses: async () => { reads++; const now = running ?? processes; if (!now) throw new RangeError('talk-1'); return now },
     conversations: { places: { claude: { roots: () => homes }, codex: { roots: () => [] } }, dataDir: '/data' } as unknown as Parameters<typeof openOutsideList>[0]['conversations'],
   })
   observed.onChange(() => list.changed())
@@ -91,7 +94,7 @@ const saved = (): OutsideRow[] => (JSON.parse(text()) as { rows: OutsideRow[] })
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
   folder = mkdtempSync(join(tmpdir(), 'outside-list-'))
-  logged = []; lists = []; asked = []; listed = []; harness = []; own = []; homes = ['/homes']; processes = []
+  logged = []; lists = []; asked = []; listed = []; harness = []; own = []; homes = ['/homes']; processes = []; running = null; reads = 0
   world.ttys.clear(); world.gone.clear(); world.screens.clear(); world.told.length = 0; world.looked.length = 0; world.asked.length = 0
   world.ask = async (one) => { asked.push(one); return words(one) }
   observed = new ObservedSource({
@@ -196,6 +199,8 @@ describe('whether a person is at it, where only its process tells', () => {
   const of = (n: number): OutsideRow | undefined => rows().find(({ conversation }) => conversation === `talk-${n}`)
   const shown = (n = 1): unknown => { const one = of(n); return one && { hasTerminal: one.hasTerminal, path: one.path, from: one.from } }
   const from = (pid: number): string => new Date(STARTED + pid * 1_000).toISOString()
+  /** A hook tells of a prompt a moment after it was written. */
+  const LATE = 2_000
   const WORDS = { hasTerminal: true, path: '/homes/talk.jsonl' }, ALONE = { hasTerminal: false, path: undefined }
   beforeEach(() => {
     // As conversation.ts: with no person at it, its state alone.
@@ -249,18 +254,74 @@ describe('whether a person is at it, where only its process tells', () => {
     expect(shown(2)).toEqual({ ...WORDS, from: from(2) })
   })
 
-  it('one the last scan came before, or saw as the shell it was: not known until the next', async () => {
-    processes = [SHELL, runs(1, '-zsh')]
-    const list = await begun(), first = new Date(Date.now() - 200).toISOString()
+  it('one that begins after a scan and is over before the next has its words', async () => {
+    processes = [SHELL, runs(1, 'pi')]
+    const list = await begun()
+    await soon(10_000)
+    running = [SHELL, runs(1, 'pi'), runs(2, 'pi')]
     listed.push(pi(2))
     list.changed()
     await soon()
-    expect([shown(1), shown(2)]).toEqual([ALONE, ALONE].map((one) => ({ ...one, from: expect.any(String) })))
-    expect(of(1)!.from! >= first).toBe(true)
-    processes = [SHELL, runs(1, 'pi'), runs(2, 'pi')]
-    list.scanned()
+    expect(shown(2)).toEqual({ ...WORDS, from: from(2) })
+    world.gone.add(2)
+    listed = [listed[0]]
+    list.changed()
     await soon()
-    expect([shown(1), shown(2)]).toEqual([1, 2].map((n) => ({ ...WORDS, from: from(n) })))
+    expect(of(2)).toMatchObject({ state: 'stopped', path: WORDS.path })
+    expect(reads).toBe(1)
+  })
+
+  it('one that the last scan saw as the shell it was too', async () => {
+    processes = [SHELL, runs(1, '-zsh')]
+    const list = await begun()
+    expect(shown()).toMatchObject(ALONE)
+    running = [SHELL, runs(1, 'pi')]
+    listed[0].state = 'working'
+    await soon(10_000)
+    list.changed()
+    await soon()
+    expect(shown()).toEqual({ ...WORDS, from: from(1) })
+  })
+
+  it('the list of processes is read for those at most once in five seconds, a scan\'s own read counted, and for nobody else', async () => {
+    const list = await begun()
+    listed.push(...[3, 4, 5].map((n) => pi(n)), agent(6), pi(7), pi(8))
+    for (const n of [3, 4, 5, 6, 8]) world.ttys.set(n, `/dev/ttys00${n}`)
+    for (const n of [3, 4, 5]) world.screens.add(n)
+    // The seventh has no terminal, and the eighth is no Pi anywhere.
+    world.ttys.set(7, null)
+    running = [SHELL, runs(1, 'pi'), ...[3, 4, 5].map((n) => runs(n, 'pi')), runs(8, 'vim')]
+    list.changed()
+    await soon(1_000)
+    expect(reads).toBe(0)
+    await soon(5_000)
+    expect(reads).toBe(1)
+    expect([3, 4, 5, 7, 8].map((n) => of(n)!.hasTerminal)).toEqual([true, true, true, false, false])
+    // A turn each second of the one that is never found.
+    for (let i = 0; i < 20; i++) { listed.at(-1)!.state = i % 2 ? 'idle' : 'working'; list.changed(); await soon(1_000) }
+    expect(reads).toBeLessThanOrEqual(5)
+    const { length } = asked
+    await soon(50_000)
+    expect(asked.length - length).toBeLessThanOrEqual(1)
+  })
+
+  it('a conversation opened in a process that had another: from when it was seen there', async () => {
+    const list = await begun()
+    expect(of(1)!.from).toBe(from(1))
+    await soon(MINUTE)
+    const now = Date.now()
+    listed = [pi(2, { callerPid: 1 })]
+    list.changed()
+    await soon()
+    expect(shown(2)).toEqual({ ...WORDS, from: expect.any(String) })
+    expect(Date.parse(of(2)!.from!)).toBeGreaterThanOrEqual(now - LATE)
+    // Another process on that number had none before.
+    processes = [SHELL, runs(1, 'pi', { started: now, generation: 'ps:again' })]
+    list.scanned()
+    listed = [pi(3, { callerPid: 1, lastActivityAt: now })]
+    list.changed()
+    await soon()
+    expect(shown(3)).toEqual({ ...WORDS, from: new Date(now).toISOString() })
   })
 
   it('another process on the same number is another', async () => {
@@ -337,7 +398,7 @@ describe('whether a person is at it, where only its process tells', () => {
       listed = [pi(1)]
       list.changed()
       await soon()
-      expect(Date.parse(of(1)!.from!)).toBeGreaterThanOrEqual(now)
+      expect(Date.parse(of(1)!.from!)).toBeGreaterThanOrEqual(now - LATE)
     })
 
     it('one that ended has no process until its source names one', async () => {
@@ -375,6 +436,39 @@ describe('whether a person is at it, where only its process tells', () => {
       release()
       await soon()
       expect(shown()).toEqual({ ...WORDS, from: from(50) })
+    })
+
+    it('after a start: no words of a script\'s that had it as we stopped', async () => {
+      processes = [SHELL, runs(1, 'pi'), runs(2, 'pi -p tidy')]
+      listed = [pi(1, { callerPid: 2, state: 'working' })]
+      const before = await begun()
+      await soon(2_000)
+      await before.close()
+      const [{ since, path, from: at }] = saved()
+      expect([path, at]).toEqual([undefined, from(2)])
+      listed = [pi(1)]
+      await begun()
+      expect(shown()).toEqual({ ...WORDS, from: since })
+    })
+
+    it('after a start: one that was not there, or over, is told from when it is seen in a process that ran then, and from the start of one that did not', async () => {
+      listed = [pi(1), pi(4)]
+      processes = [SHELL, runs(1, 'pi'), runs(4, 'pi')]
+      const before = await begun()
+      listed = [pi(1)]
+      world.gone.add(4)
+      before.changed()
+      await soon()
+      await before.close()
+      await soon(MINUTE)
+      const now = Date.now()
+      for (const n of [1, 2, 5, 6]) world.screens.add(n)
+      processes = [SHELL, runs(1, 'pi'), runs(2, 'pi'), runs(5, 'pi'), runs(6, 'pi', { started: now - 1_000 })]
+      listed = [pi(1), pi(2), pi(4, { callerPid: 5 }), pi(6)]
+      await begun()
+      expect(of(1)!.from).toBe(from(1))
+      for (const n of [2, 4]) expect(Date.parse(of(n)!.from!)).toBeGreaterThanOrEqual(now - LATE)
+      expect(of(6)!.from).toBe(new Date(now - 1_000).toISOString())
     })
 
     it('with two homes that never answer', async () => {

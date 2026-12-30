@@ -39259,8 +39259,12 @@ describe('the agents outside Harness, written down while Chief listens (cable/ho
     await turned(true)
     await eventually(() => expect(readers.scans).toBeGreaterThan(0))
     const { length } = readers.listProcesses.mock.calls
-    expect(await outsideLists.open.mock.lastCall![0].processes()).toBe(table)
+    const { processes, readProcesses } = outsideLists.open.mock.lastCall![0]
+    expect(await processes()).toBe(table)
     expect(readers.listProcesses).toHaveBeenCalledTimes(length)
+    // But for one that began since.
+    expect(await readProcesses()).toBe(table)
+    expect(readers.listProcesses).toHaveBeenCalledTimes(length + 1)
   })
 
   it('a stop writes what is so, before the lists it is made of are emptied', async () => {
