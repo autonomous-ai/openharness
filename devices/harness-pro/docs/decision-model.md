@@ -20,6 +20,13 @@ begins with Advice; who has come to trust it goes to Auto.
 - **Advice** is one short sentence behind the question, never before it, and its reason only where there is one of a few words. Where the pick is not
   there yet, the question goes without. "Why?" has the reason, as today.
 - Where the advice is the question's "no", it is said as what is done ("I'd keep it."), and as the answer goes they hear which one went ("Keeping it.").
+- What may be to either is said back, and nothing goes: a "no" where Chief would not do it either, "do it" where it would not, "yes, but only for the
+  team", and a bare yes to what cannot be taken back where the question itself would have had the other. "You decide", "me too" and "good call" are
+  yeses to the advice (`understood` in `brain/heard.ts`, `decide/yesTo.ts`).
+- It counts where they heard it, and as long as the question stands, also at another computer. Cut off before it, their yes is to the question alone.
+- Their own words stand over it and go as they are. The agent is told what Chief had said, so that "until Friday" can be read.
+- The row on the Pro and the voice have the same pick (`decide/advice.ts` `pickOf`): their own model's, else the one made with their past calls, else, after
+  20 seconds, the look's.
 - In Ask they still get Chief's view when they ask for it.
 
 ### What Auto decides
@@ -30,18 +37,24 @@ All of these, else it is brought as in Advice. Code holds them, right before the
 2. Their own model picked, at least as sure as the bar of the night that made it (`enough: true` on the decision, set by `brain/better.ts` as the pick
    is made): from there up it had nine in ten right of decisions it had never seen.
 3. Its pick is what the agent itself proposes. Chief says yes for them where they would; where it thinks they would not, it asks.
-4. Nothing that cannot be taken back: no kind of `FINAL_KINDS`, and no option or question with a word of `FINAL` (`brain/heard.ts`): deletes, payments,
-   publishing, what goes out to people, access. No permission prompt of an agent either.
+4. It is a small thing that can be made the other way tomorrow (`decide/final.ts`). Not by its kind (`FINAL_KINDS`), nor by a word in the question or in any
+   option: what reaches others, costs, binds, lets in, runs for real or is gone. No list holds all of that ("Say yes to the landlord?"), so the model
+   says one word on top, and only a sure "free" goes. No question on an agent's screen either, which may be a permission prompt.
 5. Not more than three in a row to one agent with no word of the person's own to it in between: then it is brought to them.
 
-The agent gets the option in full, whose answer it is and who gave it: "Open it on Monday. My answer to "Open it now, or on Monday?", given for me by
-Chief." So no reader of old sessions takes it for the person's own words (`listen/authors.ts`).
+Never while they talk with Chief, and only by the computer that thinks (`decide/auto.ts`). In the seconds that one is weighed it waits for nobody, so the
+light does not go on for what Chief takes. One whose agent does not take it is theirs, and is not sent again by itself.
 
-They hear of it in the next talk, whoever begins it, first and in one breath: "I took two for you: site opens on Monday, docs keeps the short title."
-More than three are a number: "I took seven for you, all as your agents proposed." No talk is begun for that. "What did you decide?" has them, the newest
-first, three at a time; "no, open it now" to one of them goes to its agent as a change of mind.
+The agent gets the option in full, whose answer it is and who gave it: "Topics. My answer to "Topics, or dates?", given for me by Chief." So no reader of
+old sessions takes it for the person's own words (`listen/authors.ts`).
 
-A decision that Auto took has `call`, `how: 'auto'`. Nothing learns from it and no score counts it. What they change it to is learned like any other.
+They hear of it in the next talk (`decide/took.ts`, `brain/talk/tooks.ts`), whoever begins it, once and in one breath, before what waits or behind the first
+thing they ask: "I took two for you: Site goes with topics, and Docs keeps the short title." More than three are a number: "I took seven for you, all as
+your agents proposed." No talk is begun for that. "What did you decide?" has them, the newest first, three at a time. "No, dates" to one of them goes to
+its agent as their own answer, which stands over what Chief gave; a bare no is said back first.
+
+A decision that Auto took has `call`, `how: 'auto'`. Nothing learns from it and no score counts it. What they change it to is learned like any other, with
+`how: 'said'`.
 
 ## How it builds itself
 
