@@ -1,6 +1,6 @@
 /**
  * Has a model of the person's own learn from what they decide, and learn on (devices/harness-pro/training). It is sent every call of theirs that is known: as
- * soon as there are enough, again each time there are twice as many, and from then on every night that some are new. What it learned goes stale: of one
+ * soon as there are enough, again with half as many more, and from then on every night that some are new. What it learned goes stale: of one
  * person's calls it had 90 in 100 right in the first week after, and 83 after two (2026-12-30).
  *
  * Nobody has to do anything for it, and nothing waits for it: Chief's pick is made with what they chose before until theirs is right more often, which its
@@ -21,6 +21,8 @@ import { known } from './recall.js'
 /** With fewer it learns nothing that holds (training/nightly.py). While Chief still looks back it waits for more: of one person's 1,007 it had 789 right
  *  having learned from 150, which is what their past calls beside the question give, 793 from 300, 805 from 600 and 807 from all 2,439. */
 const LEAST = 100, FIRST = 300
+/** While Chief looks back it learns again by day, with so many times what it had learned from: three times on the way to a thousand. */
+const MORE = 1.5
 /** So many new ones are worth a night. */
 const NEW = 20
 /** Their night begins then, and what comes after counts for the next one. */
@@ -51,7 +53,7 @@ const time = (iso: string | undefined): number => (iso === undefined ? 0 : Date.
 export function isDue(calls: readonly Decision[], { at, calls: before = 0, newest }: State, isAll: boolean, now: number): boolean {
   const fresh = Math.max(calls.length - before, calls.filter(({ called }) => time(called) > time(newest)).length)
   if (calls.length < (isAll ? LEAST : FIRST) || fresh < NEW || now - time(at) < HOUR_MS) return false
-  return calls.length >= 2 * before || time(at) < lastNight(now)
+  return calls.length >= MORE * before || time(at) < lastNight(now)
 }
 
 /** What it is sent: every line of [calls] in the file, as a question reworded once they had answered is not what they were asked. The newest, where all are too much. */

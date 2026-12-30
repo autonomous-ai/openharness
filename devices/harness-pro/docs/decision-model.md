@@ -64,8 +64,8 @@ what they answer each day  --------------------------------------> guessed befor
 3. **When.** It begins with Chief, by itself, the newest first over all their computers (`decide/past.ts`), and stops at 1,000 decisions or 10,000
    answers. Four at once while nobody talks and the model is as quick as ever, none while it is slow. A restart goes on where it was, and so does another
    computer that takes the thinking over. A computer that is off is waited for, a week at most.
-4. **Train** (`decide/trainer.ts` says when, `training/` does it). First with 300 decisions, or with 100 where there are no more to be had; again at
-   twice as many; then every night, at three, with 20 new ones or more. The newest two fifths judge it: used where it had more of them right than
+4. **Train** (`decide/trainer.ts` says when, `training/` does it). First with 300 decisions, or with 100 where there are no more to be had; again with
+   half as many more; then every night, at three, with 20 new ones or more. The newest two fifths judge it: used where it had more of them right than
    recalling, and than what needs no model. The one that is used is then trained on all of them, as what it knows goes stale: of one person's clearest
    calls it had 90 in 100 right in the week after it learned, 86 in the next, 83 after that.
 5. **The bar for Auto** is found on the calls that judged it, among those Auto could ever take (its pick is the agent's own, nothing in it is final) and
