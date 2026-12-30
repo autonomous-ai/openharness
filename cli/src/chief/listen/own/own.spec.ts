@@ -101,6 +101,7 @@ describe('what an agent says', () => {
     for (const isAgain of [false, true]) {
       if (isAgain) { await own.close(); own = start(source).own; await own.settled() }
       expect(['agent-a', 'agent-b', 'agent-c', 'agent-d'].map((agent) => own.before(agent))).toEqual([[], [], ['agent-a', 'agent-b'], []])
+      expect(['talk-1', 'talk-2', 'talk-3'].map((session) => own.hadLast({ engine: 'claude', session }))).toEqual(['agent-c', 'agent-a', undefined])
     }
   })
 

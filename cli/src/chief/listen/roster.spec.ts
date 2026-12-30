@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProgramRecords } from '../../agentClient/program.js'
 import { atomicWriteFile } from '../../lib/secureState.js'
-import { isLeftAlone, remainsIn, watchRoster, watchStopped, type Roster } from './roster.js'
+import { leftAlone, remainsIn, watchRoster, watchStopped, type Roster } from './roster.js'
 import { Slots } from './slots.js'
 
 let dataDir: string
@@ -150,18 +150,19 @@ describe('the agents that remain', () => {
 })
 
 describe('one set aside, as another has its conversation now', () => {
+  const S1 = { engine: 'claude', session: 's1' }
   const stopped = (...path: string[]): string => join(dataDir, 'stopped-agents', ...path)
   const record = (session: Record<string, unknown>): string => JSON.stringify({ version: 1, session })
   beforeEach(() => {
     write([])
     mkdirSync(stopped('superseded'), { recursive: true })
-    writeFileSync(stopped('superseded', 'aside.json'), record({ agentId: 'aside', sessionId: 's1' }))
+    writeFileSync(stopped('superseded', 'aside.json'), record({ agentId: 'aside', engine: 'claude', sessionId: 's1' }))
   })
 
   it('is left alone once no agent has that', () => {
     writeFileSync(stopped('c.json'), record({ agentId: 'c', sessionId: 's9' }))
-    writeFileSync(stopped('superseded', 'b.json'), record({ agentId: 'b', sessionId: 's1' }))
-    expect(['aside', 'b', 'c', 'nobody'].map((id) => isLeftAlone(dataDir, id))).toEqual([true, true, false, false])
+    writeFileSync(stopped('superseded', 'b.json'), record({ agentId: 'b', engine: 'claude', sessionId: 's1' }))
+    expect(['aside', 'b', 'c', 'nobody'].map((id) => leftAlone(dataDir, id))).toEqual([S1, S1, null, null])
   })
 
   it.each<[string, () => void]>([
@@ -174,7 +175,7 @@ describe('one set aside, as another has its conversation now', () => {
     ['its own record names none', () => writeFileSync(stopped('superseded', 'aside.json'), record({ agentId: 'aside' }))],
   ])('is not while %s', (_, is) => {
     is()
-    expect(isLeftAlone(dataDir, 'aside')).toBe(false)
+    expect(leftAlone(dataDir, 'aside')).toBeNull()
   })
 })
 

@@ -18,8 +18,9 @@ let registry: { guests: Set<string>; unknown: Set<string>; clouds: Set<string>; 
 /** The agents the daemon's own files have, running or not; null where one of those can't be read. */
 let remains: Set<string> | null
 /** Those of registries that were set aside, and when. */
-/** Of each agent whose conversation others had before it, those; and which of them are set aside with nobody else who has it. */
-let before: Record<string, string[]>, alone: Set<string>
+/** Of each agent whose conversation others had before it, those; which of them are set aside with nobody else who has the one it had, and
+ *  who had that one last. */
+let before: Record<string, string[]>, alone: Set<string>, last: Record<string, string>
 let broken: { at: number; ids: Set<string> | null } | undefined
 /** The record of an agent that had stopped leaves the daemon's folder. */
 let recordGone: (agent: string) => void
@@ -37,6 +38,7 @@ beforeEach(() => {
   broken = undefined
   before = {}
   alone = new Set()
+  last = {}
   recordGone = () => {}
   own = { kept: [], standing: new Map(), reads: [], forgot: [], canForget: true, added: [], canAdd: true, tell: () => {} }
 })
@@ -60,9 +62,9 @@ async function start(more: Partial<StatesOptions> = {}): Promise<void> {
       add: (agent, lines) => { if (own.canAdd) own.added.push(...lines.map((one) => ({ agent, ...one }))); return own.canAdd },
       forget: (agent) => { if (!own.canForget) throw new Error('held: SECRET'); own.forgot.push(agent); own.kept = own.kept.filter((one) => one !== agent) },
       kept: () => own.kept,
-      before: (agent) => before[agent] ?? [],
+      before: (agent) => before[agent] ?? [], hadLast: ({ session }) => last[session],
     },
-    isLeftAlone: (agent) => alone.has(agent), remains: (after = -Infinity) => (!broken || broken.at < after ? remains : remains && broken.ids && new Set([...remains, ...broken.ids])), gone: (heard) => { recordGone = heard; return () => { recordGone = () => {} } },
+    leftAlone: (agent) => (alone.has(agent) ? { engine: 'claude', session: `of ${agent}` } : null), remains: (after = -Infinity) => (!broken || broken.at < after ? remains : remains && broken.ids && new Set([...remains, ...broken.ids])), gone: (heard) => { recordGone = heard; return () => { recordGone = () => {} } },
     roster: (changed) => { registry.changed = changed; return { knows: (agent) => !registry.unknown.has(agent), isGuest: (agent) => registry.guests.has(agent), clouds: () => registry.clouds, close: () => {} } },
     starterOf: () => undefined, ownFolder: '/made-up/chief', log: (line) => { logged.push(line) }, now: Date.now, ...more,
   })
@@ -1131,10 +1133,26 @@ describe('the list', () => {
     expect(row(agent)!.state).toBe('asking')
   })
 
-  it('asks for nothing while a cloud agent rests that the list has', async () => {
-    const agent = computer.agent('shed', { location: 'cloud', sessionId: undefined, engine: 'jules', cloud: { state: 'idle' }, activity: undefined })
+  it('asks ever more seldom for a cloud agent that its service\'s file has and the list lacks, until that file changes', async () => {
+    computer.agent('door')
+    registry.clouds.add('cloud_shed')
+    await start()
+    await pass(12 * HOUR)
+    expect(lists()).toBeLessThan(25)
+    const agent = computer.agent('shed', { id: 'cloud_shed', location: 'cloud', sessionId: undefined, engine: 'jules', cloud: { state: 'working' }, activity: undefined }), before = lists()
+    computer.agents.delete(agent.id)
+    registry.changed()
+    await pass(500)
+    computer.agents.set(agent.id, agent)
+    await pass(31_000)
+    expect([lists() - before, states!.rows().map(({ id }) => id)]).toEqual([2, ['computer-1-door', 'cloud_shed']])
+  })
+
+  it.each(['idle', 'needs_input', 'failed'])('asks for nothing while a cloud agent that the list has is %s', async (state) => {
+    const agent = computer.agent('shed', { location: 'cloud', sessionId: undefined, engine: 'jules', cloud: { state }, activity: undefined })
     registry.clouds.add(agent.id)
     await start()
+    await pass(MINUTE)
     const before = lists()
     await pass(HOUR)
     expect(lists()).toBe(before)
@@ -1334,11 +1352,13 @@ describe('whose agents', () => {
 
   it.each([['while Listen is on', true], ['while it was off', false]])('one set aside, as another has its conversation now, goes with that other as it is deleted %s', async (_, isOn) => {
     const [shed, door, barn] = [computer.agent('shed'), computer.agent('door'), computer.agent('barn')]
-    const [aside, runs] = ['computer-1-loft', 'computer-1-attic']
-    own.kept = [shed.id, door.id, barn.id, aside, runs]
+    const [aside, runs, barnAside] = ['computer-1-loft', 'computer-1-attic', 'computer-1-porch']
+    own.kept = [shed.id, door.id, barn.id, aside, runs, barnAside]
     for (const id of own.kept) remains!.add(id)
-    before = { [door.id]: [aside, runs] }
-    alone.add(aside)
+    before = { [door.id]: [aside, runs, barnAside] }
+    // The last was set aside for another than this one, which had a conversation of its before too.
+    for (const id of [aside, barnAside]) alone.add(id)
+    Object.assign(last, { [`of ${aside}`]: door.id, [`of ${barnAside}`]: 'computer-1-yard' })
     if (isOn) await start()
     // Another one's end says nothing of it, and nor does it that nobody names its conversation.
     computer.agents.delete(barn.id)
@@ -1353,7 +1373,7 @@ describe('whose agents', () => {
     await pass(2 * MINUTE)
     own.canForget = true
     await pass(2 * MINUTE)
-    expect([[...own.forgot].sort(), own.kept.sort()]).toEqual([[barn.id, door.id, aside].sort(), [runs, shed.id].sort()])
+    expect([[...own.forgot].sort(), own.kept.sort()]).toEqual([[barn.id, door.id, aside].sort(), [runs, shed.id, barnAside].sort()])
     expect(news.flatMap((one) => ('purged' in one ? [one.purged] : [])).sort()).toEqual([...own.forgot].sort())
   })
 
