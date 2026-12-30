@@ -7,7 +7,7 @@
  * And no key goes through it: what was kept before the mask knew a key's form still has it, and this model may not be on our own servers
  * (model.ts).
  *
- * Where that one does not answer, or breaks off in its first sentence, ours does ([instead]), and the person hears nothing of it: a talk that hangs on
+ * Where that one does not answer, or breaks off in its first sentence, ours does ([instead]) where that one is ours too, and the person hears nothing of it: a talk that hangs on
  * a service of others would be silent whenever that is.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -156,8 +156,10 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, log, now = D
   }
 }
 
-/** The door to the model that speaks with them: the one for the talk where there is one, and then ours in its place. [model]: as Talk's session has it. */
+/** The door to the model that speaks with them: the one for the talk where there is one, and then ours in its place where that one is ours
+ *  too (`isOurs`). [model]: as Talk's session has it. */
 export async function openTalkDoor(ours: ModelAccess, how: { isPlain: () => boolean; writes?: () => void; log: Log }): Promise<{ model: ModelAccess; close(): Promise<void> }> {
-  const model = { ...ours, ...ours.minds?.talk }, door = await openDoor({ ...how, baseUrl: model.baseUrl, ...(ours.minds?.talk && { instead: { baseUrl: ours.baseUrl, model: ours.model } }) })
+  const { isOurs, ...talk } = ours.minds?.talk ?? {}, model = { ...ours, ...talk }
+  const door = await openDoor({ ...how, baseUrl: model.baseUrl, ...(isOurs && { instead: { baseUrl: ours.baseUrl, model: ours.model } }) })
   return { model: { ...model, baseUrl: door.url }, close: door.close }
 }

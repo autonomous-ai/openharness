@@ -43,7 +43,9 @@ One that is down stops none of the others. Reading everything costs nothing on o
 a model that is paid for by the word are given what Think has made of it. Qwen4 also does the checking beside them: whether words were
 for Chief, whether a second reader takes an answer the same way, and whether an idea is so. Where the key file's relay is not used, all
 three run on Qwen4. And where DeepSeek has no first word for Talk within 5 s, refuses, or breaks off or falls silent for 5 s in its first
-sentence, Qwen4 answers that very request and the next ones for a minute (`brain/door.ts`): the person hears nothing of it. Its first word,
+sentence, Qwen4 answers that very request and the next ones for a minute (`brain/door.ts`): the person hears nothing of it. That is only
+within Harness's own pair (`isOurs`, `model.ts`): a model the person chose stops where it fails, that mind alone, and nothing of theirs goes
+to ours in its place. Its first word,
 not its status: their service takes a request at once and holds it open until it has its turn. Its first sentence, as nothing is said before
 that is whole: until then the door gives on none of it, and tells the talk only that it is being written. What breaks off behind a whole sentence stays as they heard it.
 
