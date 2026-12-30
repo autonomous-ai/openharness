@@ -7,7 +7,7 @@
  */
 import { ANYBODYS, STANDBY } from '../standby.js'
 import type { ChiefAgent, Decision } from '../types.js'
-import { afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
+import { afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isOrder, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
 import { EXACT, mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
 import { OF_ITSELF_SAID } from './opening.js'
@@ -209,3 +209,12 @@ export function isCall(heard: string, { agents, waits, asked, isNear }: Stood): 
   return said.split(' ').length >= CALL && !isNear && !NAMES_CHIEF.test(said) && !order(heard, agents) && !mentioned(agents, heard).some(({ score }) => score >= NAMED) && !waits.some(({ topic }) => shares(heard, topic))
     && !(asked && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`))
 }
+
+/** What stands behind their yes tells somebody in the room something, and is no part of the order: "Yes, the coffee is in the kitchen." had been read back
+ *  in it (2026-12-30). What narrows it, adds to it or names a part of it is theirs: "yes, but only the breakfast menu", "yes, the ones for breakfast". */
+export function besideYes(rest: string, agents: ChiefAgent[], before: string): boolean {
+  const said = plain(rest)
+  return TELLS.test(said) && !JOINS_IT.test(said) && !ORDERS.test(said) && !isOrder(rest) && !content(rest).some((word) => content(before).includes(word)) && forWhom(rest, { agents, waits: [] }).to === 'room'
+}
+const TELLS = has("is|are|s|re|was|were|ll|has|got|i|we|you|he|she|they|anh|chị|em|mình|ở|tới|gặp|để|kìa")
+const JOINS_IT = /^(?:but|only|just|except|unless|until|when|once|if|as long as|and|then|also|with|without|nhưng|mà|chỉ|trừ|miễn|khi|nếu|và|rồi|kèm|đừng|không|bỏ|don t|not|no)(?= )/u
