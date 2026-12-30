@@ -737,7 +737,7 @@ describe('a line with an agent', () => {
     ['the same words read otherwise are not told again', 'Take it blue.', ['Make it blue.']],
     ['nor are they where less was made out in the end', 'Make it', ['Make it blue.']],
   ])('what was told as it ended is there: %s', async (_, text, told) => {
-    const { lines, pro } = opened()
+    const { desk, lines, pro } = opened()
     await stops(pro, 'Make it blue.')
     const talk = pro.pro.current
     pro.pro.recorded(true)
@@ -746,6 +746,11 @@ describe('a line with an agent', () => {
     pro.pro.heard(text, 900, known, [], false, undefined, talk, 'site')
     expect(heardOf(lines).map((one) => one.text)).toEqual(told)
     expect(new Set(heardOf(lines).map(({ id }) => id)).size).toBe(told.length)
+    // The Pro counts one end for each recording: whose the word behind them was is none more.
+    pro.frames.length = 0
+    for (const [i, { id }] of heardOf(lines).entries()) desk.end(i === 0 || undefined, id)
+    await settled()
+    expect(pro.sentOf('chief.end')).toEqual([{ t: 'chief.end', to: 'site', renews: true }])
   })
   it('a recording that begins by itself is no touch of theirs, nor are the room\'s words in it: their own are', async () => {
     const { deps, desk, lines, pro, says } = opened()
