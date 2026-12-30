@@ -2478,4 +2478,35 @@ mod tests {
         );
         assert_eq!(logs(&effects), ["logs: export failed: Harness did not answer"]);
     }
+
+    #[test]
+    fn chief_models_opens_from_the_menu_of_a_signed_in_account() {
+        let mut app = found();
+        assert!(rows(&answer(&mut app, true)).contains(&"Chief models".to_string()));
+        let chief = shown(Screen::ChiefModels, Phase::Offer, &[]);
+        assert_eq!(shows(&app.handle(Event::Menu(MenuAction::ChiefModels))), [chief.clone()]);
+        assert_eq!(app.view(), chief);
+        // Its buttons are the window's own, through its own command: none of the other screens' does anything here.
+        for action in [Action::Retry, Action::SignIn, Action::Later, Action::Cancel] {
+            let effects = app.handle(Event::Act(action));
+            assert!(shows(&effects).is_empty(), "{action:?}");
+            assert!(!has(&effects, &Effect::RunLogin), "{action:?}");
+        }
+        // A second click brings it forward again, read afresh.
+        assert_eq!(shows(&app.handle(Event::Menu(MenuAction::ChiefModels))), [chief]);
+        // Closing it closes it, and saves nothing.
+        let closed = app.handle(Event::WindowClosed);
+        assert_eq!(shows(&closed), [None]);
+        assert!(!closed.iter().any(|effect| matches!(effect, Effect::Save(_))));
+    }
+
+    #[test]
+    fn chief_models_goes_with_the_cli() {
+        let mut app = found();
+        answer(&mut app, true);
+        app.handle(Event::Menu(MenuAction::ChiefModels));
+        let effects = app.handle(Event::Cli(false));
+        assert_eq!(shows(&effects), [None]);
+        assert!(!rows(&effects).contains(&"Chief models".to_string()));
+    }
 }

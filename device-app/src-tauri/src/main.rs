@@ -516,13 +516,15 @@ mod tests {
             About,
             Quit,
             ExportLogs,
+            ChiefModels,
         ];
         let actions: Vec<_> = actions.into_iter().chain(VoiceLang::ALL.map(Voice)).collect();
         for &action in &actions {
             assert_eq!(menu_action(menu_id(action)), Some(action));
         }
         let ids: std::collections::HashSet<_> = actions.into_iter().map(menu_id).collect();
-        assert_eq!(ids.len(), 20);
+        assert_eq!(ids.len(), 21);
+        assert_eq!(menu_id(ChiefModels), "chief_models");
         assert_eq!(menu_id(About), "about");
         assert_eq!(menu_id(ExportLogs), "export_logs");
         assert_eq!(menu_id(NotifyFull), "notify_full");

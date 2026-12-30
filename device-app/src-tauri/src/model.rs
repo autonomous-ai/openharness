@@ -237,6 +237,10 @@ mod tests {
         Action(action, label.into())
     }
 
+    fn chief() -> MenuItem {
+        act(MenuAction::ChiefModels, "Chief models")
+    }
+
     #[test]
     fn the_whole_menu() {
         assert_eq!(
@@ -247,6 +251,7 @@ mod tests {
                 starts(),
                 Separator,
                 act(MenuAction::OpenHarness, "Open Tim"),
+                chief(),
                 act(MenuAction::ExportLogs, "Export logs"),
                 act(MenuAction::About, "About"),
                 act(MenuAction::Quit, "Quit"),
@@ -387,6 +392,7 @@ mod tests {
                 starts(),
                 Separator,
                 act(MenuAction::OpenHarness, "Open Tim"),
+                chief(),
                 act(MenuAction::ExportLogs, "Export logs"),
                 act(MenuAction::About, "About"),
                 act(MenuAction::Quit, "Quit"),
@@ -439,7 +445,8 @@ mod tests {
         }
         assert_eq!(
             menu_log(&menu(&AppState { app_update: AppUpdate::Blocked("0.1.3".into()), ..state() })),
-            "Device ready | Signed in | Update 0.1.3… | Start at login ✓ | Open Tim | Export logs | About | Quit"
+            "Device ready | Signed in | Update 0.1.3… | Start at login ✓ | Open Tim | Chief models | Export logs | \
+             About | Quit"
         );
     }
 
@@ -455,6 +462,7 @@ mod tests {
                 starts(),
                 Separator,
                 act(MenuAction::OpenHarness, "Open Tim"),
+                chief(),
                 act(MenuAction::ExportLogs, "Export logs"),
                 act(MenuAction::About, "About"),
                 act(MenuAction::Quit, "Quit"),
@@ -505,6 +513,7 @@ mod tests {
                 starts(),
                 Separator,
                 act(MenuAction::OpenHarness, "Open Tim"),
+                chief(),
                 act(MenuAction::ExportLogs, "Export logs"),
                 act(MenuAction::About, "About"),
                 act(MenuAction::Quit, "Quit"),
@@ -557,7 +566,7 @@ mod tests {
         assert_eq!(
             menu_log(&items),
             "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language: English | Start at login ✓ | \
-             Open Tim | Export logs | About | Quit"
+             Open Tim | Chief models | Export logs | About | Quit"
         );
     }
 
@@ -565,10 +574,11 @@ mod tests {
     fn open_harness_needs_the_desktop_app() {
         let items = menu(&AppState { desktop_installed: false, ..state() });
         assert_eq!(
-            items[items.len() - 5..],
+            items[items.len() - 6..],
             [
                 starts(),
                 Separator,
+                chief(),
                 act(MenuAction::ExportLogs, "Export logs"),
                 act(MenuAction::About, "About"),
                 act(MenuAction::Quit, "Quit")
@@ -591,6 +601,29 @@ mod tests {
                 act(MenuAction::Quit, "Quit")
             ]
         );
+    }
+
+    /// Chief's models are the account's: offered only where the app knows the person is signed in, on a CLI here to
+    /// ask.
+    #[test]
+    fn chief_models_needs_a_signed_in_account() {
+        for state in states() {
+            let offered = state.cli == CliState::Found && state.signed_in == Some(true);
+            assert_eq!(menu(&state).contains(&chief()), offered, "{state:?}");
+        }
+        let alone = menu(&AppState { desktop_installed: false, ..state() });
+        let line = alone.iter().position(|item| *item == Separator).unwrap();
+        assert_eq!(alone[line + 1], chief());
+    }
+
+    #[test]
+    fn the_window_is_taller_for_chief_models() {
+        let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let window = &config["app"]["windows"][0];
+        let configured = (window["width"].as_f64().unwrap(), window["height"].as_f64().unwrap());
+        assert_eq!(window_size(Screen::Install), configured);
+        assert_eq!(window_size(Screen::SignIn), configured);
+        assert_eq!(window_size(Screen::ChiefModels), (420.0, 600.0));
     }
 
     #[test]
@@ -628,42 +661,43 @@ mod tests {
     fn the_menu_as_a_log_line() {
         assert_eq!(
             menu_log(&menu(&state())),
-            "Device ready | Signed in | Start at login ✓ | Open Tim | Export logs | About | Quit"
+            "Device ready | Signed in | Start at login ✓ | Open Tim | Chief models | Export logs | About | Quit"
         );
         assert_eq!(
             menu_log(&menu(&AppState { dial: Some(sound(Some(false))), ..state() })),
-            "Device ready | Signed in | Sound ✓ | Start at login ✓ | Open Tim | Export logs | About | Quit"
+            "Device ready | Signed in | Sound ✓ | Start at login ✓ | Open Tim | Chief models | Export logs | About | \
+             Quit"
         );
         assert_eq!(
             menu_log(&menu(&AppState { dial: Some(sound(Some(true))), ..state() })),
-            "Device ready | Signed in | Sound | Start at login ✓ | Open Tim | Export logs | About | Quit"
+            "Device ready | Signed in | Sound | Start at login ✓ | Open Tim | Chief models | Export logs | About | Quit"
         );
         assert_eq!(
             menu_log(&menu(&AppState { dial: Some(notifying(NotifyMode::Full)), ..state() })),
-            "Device ready | Signed in | Sound ✓ | Notifications: All | Start at login ✓ | Open Tim | Export logs | \
-             About | Quit"
+            "Device ready | Signed in | Sound ✓ | Notifications: All | Start at login ✓ | Open Tim | Chief models | \
+             Export logs | About | Quit"
         );
         assert_eq!(
             menu_log(&menu(&AppState { dial: Some(notifying(NotifyMode::You)), ..state() })),
             "Device ready | Signed in | Sound ✓ | Notifications: Needs you | Start at login ✓ | Open Tim | \
-             Export logs | About | Quit"
+             Chief models | Export logs | About | Quit"
         );
         let voiced = |lang| menu_log(&menu(&AppState { dial: Some(voicing(lang)), ..state() }));
         assert_eq!(
             voiced(Some(Some(VoiceLang::Vi))),
             "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language: Tiếng Việt | \
-             Start at login ✓ | Open Tim | Export logs | About | Quit"
+             Start at login ✓ | Open Tim | Chief models | Export logs | About | Quit"
         );
         assert_eq!(
             voiced(Some(Some(VoiceLang::Ja))),
             "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language: 日本語 | Start at login ✓ | \
-             Open Tim | Export logs | About | Quit"
+             Open Tim | Chief models | Export logs | About | Quit"
         );
         // Shown with none checked: its label alone, so a support log tells it from absent.
         assert_eq!(
             voiced(Some(None)),
             "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language | Start at login ✓ | \
-             Open Tim | Export logs | About | Quit"
+             Open Tim | Chief models | Export logs | About | Quit"
         );
     }
 
@@ -673,9 +707,9 @@ mod tests {
         menu(&AppState { logs, ..state() })
     }
 
-    /// The rows after Open Tim.
+    /// The rows after Chief models.
     fn export_rows(items: &[MenuItem]) -> Vec<MenuItem> {
-        let at = items.iter().position(|item| *item == act(MenuAction::OpenHarness, "Open Tim")).unwrap();
+        let at = items.iter().position(|item| *item == chief()).unwrap();
         items[at + 1..].to_vec()
     }
 
@@ -733,7 +767,7 @@ mod tests {
         let items = exporting(LogsExport::Saved("/Volumes/Work/harness-logs-20261118-1030.zip".into()));
         assert_eq!(
             menu_log(&items),
-            "Device ready | Signed in | Start at login ✓ | Open Tim | Export logs | Saved | About | Quit"
+            "Device ready | Signed in | Start at login ✓ | Open Tim | Chief models | Export logs | Saved | About | Quit"
         );
     }
 }
