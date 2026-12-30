@@ -10,7 +10,7 @@ import { shorter } from '../bring.js'
 import { isIdea, isOpen, unspeakable } from '../check.js'
 import { ideaBack, ideaLead } from '../initiative.js'
 import type { Again, Sent } from '../deliver.js'
-import { plain, saysNot, shares, tongueOf } from '../heard.js'
+import { isAllDoubted, isShaky, plain, saysNot, shares, tongueOf } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { leftSaid, thoseSaid } from '../picking.js'
 import { handles, mentioned, namedIn } from '../names.js'
@@ -157,8 +157,9 @@ export function openSays(talk: Talking): Says {
     // An idea they want none of: nobody was told, and they hear no more of it.
     return turn.declined ? SAID.leave[talk.tongue] : ''
   }
+  const isDoubted = ({ heard, unsure }: Answering): boolean => isShaky(heard, unsure) || isAllDoubted(heard, unsure)
   const exchange = (turn: Answering, said: string): Exchange => ({
-    t: talk.iso(turn.since), heard: turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }),
+    t: talk.iso(turn.since), heard: turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...(isDoubted(turn) && { isDoubted: true }),
     ...(turn.sent.length && { sent: turn.sent.map(({ agent, ok, held, id, text: words, decision }) => ({ agent, ok, ...(held && { held }), ...(id && { id, text: words, ...(decision && { decision }) }) })) }),
   })
 
@@ -256,7 +257,8 @@ export function openSays(talk: Talking): Says {
     const put = stands.put ?? (turn.asked && !stands.isBack && !brought && text.endsWith('?') ? talk.putIn(turn.asked, text) : undefined)
     const asks = asksThemAgain(text) ? undefined : stands.asks ?? brought?.id ?? (turn.asked && (!text.endsWith('?') || put || stands.isBack || talk.isItsQuestion(turn.asked, questionsIn(text))) ? turn.asked.id : undefined)
     // "So I leave it off?" is the option that they were told, and no offer to wait: their yes to it had put it off.
-    const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && !put && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: stands.offer ?? talk.offerIn(text, turn.heard), ...(talk.queue.length && { queue: talk.queue }) }))
+    const offer = stands.offer ?? talk.offerIn(text, turn.heard), doubt = isDoubted(turn) && { isDoubted: true as const }
+    const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && !put && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: offer && { ...offer, ...doubt }, ...(stands.which && { which: { ...stands.which, ...doubt } }), ...(talk.queue.length && { queue: talk.queue }) }))
     // They asked about an agent, and hear of it: what came of their order to it is no news any more, though its sentence is not there yet.
     const told = text.includes('?') ? gone : [...gone, ...namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)]
     talk.keep({ ...exchange(turn, text), ms: talk.now() - turn.since, ...(view && { view: true }), ...(busy && { busy: talk.iso(busy) }), ...(told.length && { told }), stands: its }, heardBySession)

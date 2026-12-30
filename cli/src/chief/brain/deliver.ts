@@ -47,6 +47,8 @@ export interface Turn {
   before: string
   /** The order of theirs that Chief had asked back about: "tell them to stop", "Which one?", and now "Site". */
   earlier?: string
+  /** One of its words may have been heard wrong. */
+  isEarlierDoubted?: true
   /** They ask whether it is ready and name nobody: whose work that is (whose.ts). */
   means?: string[]
   /** That was a question of theirs which Chief offered to ask an agent, and they said yes. */
@@ -196,9 +198,9 @@ export function answerText(d: Pick<Decision, 'spoken'> & { options?: string[] },
 /** All they said for it, over two breaths. */
 const aloudOf = (earlier: string | undefined, heard: string): string => (earlier ? `${earlier} … ${heard}` : heard)
 
-/** They were asked that a moment ago, and said neither yes nor no. */
 /** Where every word was doubted (heard.ts `isAllDoubted`). */
 const GARBLED = (heard: string): string => `Some words of "${heard}" may be missing. Nothing was sent. Ask them to say it once more.`
+/** They were asked that a moment ago, and said neither yes nor no. */
 const AGAIN = 'they were asked just that, and this is what they said to it. Ask them in other words what is to go to which agent, or do what they said before that.'
 
 export function openDelivery({ reader, decisions, devices, trace = untraced }: { reader: Reader; decisions: Decisions; devices: Devices; trace?: Trace }): Delivery {
@@ -572,8 +574,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       const own = faithful ? message : its
       // Said to many, or to what Chief had offered: those are asked again by code before this (byCode.ts).
       if ((input.isSure || isOffered) && isAllDoubted(heard, said.turn.unsure)) return no(GARBLED(heard))
-      if (!input.isSure && !isOffered && isShaky(heard, said.turn.unsure)) {
-        return no(`One of these words may have been heard wrong: "${heard}". Nothing was sent: ${said.turn.onShaky?.({ agents: to.map((agent) => agent.id), message: own, words: aloud }) === false ? AGAIN : 'they are asked first.'}`)
+      if (!input.isSure && !isOffered && (isShaky(heard, said.turn.unsure) || said.turn.isEarlierDoubted)) {
+        return no(`One of these words may have been heard wrong: "${aloud}". Nothing was sent: ${said.turn.onShaky?.({ agents: to.map((agent) => agent.id), message: own, words: aloud }) === false ? AGAIN : 'they are asked first.'}`)
       }
       const isEnding = !input.isSure && !isOffered && endsUnasked(own, undefined, named)
       if (isEnding && to.length === 1) {

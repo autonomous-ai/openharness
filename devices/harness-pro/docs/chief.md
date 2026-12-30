@@ -1083,8 +1083,10 @@ has it until a release.
   (`spokenFrom` in `cli/src/cable/voiceLevel.ts`). More than 0.4 s and 0.1 s a letter, or more than 0.4 s behind what the stream was
   sure of, and the whole recording is asked of the fallback transcriber, which hears both; nor are its words sure at a pause. Where that
   one gives nothing in 2.5 s, or too few as well, or no more letters than were known, every word is doubted and Chief asks back,
-  whatever the words are, and whatever they are said to: "do it" to an offer of its own too, and the very same said twice
-  (`isAllDoubted` in `cli/src/chief/brain/heard.ts`). After the third time in a row it asks no more, and what waits stays on the screen. Words that may be somebody
+  before any of them goes to an agent: "do it" to an offer of its own too, and the very same said twice
+  (`isAllDoubted` in `cli/src/chief/brain/heard.ts`). A clear yes, or a clear name to "Which one?", says nothing of what may be missing
+  in an order before it: that is said back first, and so is what they had said beside it. After the third time in a row in one talk it asks no
+  more, and what waits stays on the screen. Words that may be somebody
   else's are asked back each time, and not counted. Of 435 made-up answers and orders in seven
   voices none is asked again in a quiet room or with others 14 dB under the voice, and 4 with others 10 dB under it; of 50 such halves it
   finds 50, 50 and 45. Not found: a few words lost off the end of a long sentence with no pause before them, and those said far lower than the rest, or

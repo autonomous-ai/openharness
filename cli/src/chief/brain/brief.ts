@@ -45,6 +45,8 @@ export interface Exchange {
   said: string
   table?: string
   /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. */
+  /** One of their words may have been heard wrong. */
+  isDoubted?: true
   sent?: Array<{ agent: string; ok: boolean; held?: boolean; id?: string; text?: string; decision?: string }>
   ms?: number
   /** How loud their voice was, in dB of full scale, where it surely was theirs. */
@@ -77,7 +79,8 @@ export interface Stands {
   /** The decision its question is about. */
   asks?: string
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
-  offer?: { agent: string; words: string; decision?: string; /** What they had said beside it. */ besides?: string; /** What is before them comes once more after it. */ goesOn?: true }
+  offer?: { agent: string; words: string; decision?: string; /** What they had said beside it. */ besides?: string; /** What is before them comes once more after it. */ goesOn?: true;
+    /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true }
   /** It asked the decision's options back. */
   isBack?: boolean
   /** The decision it offered to put off. */
@@ -85,7 +88,7 @@ export interface Stands {
   /** An order for many, that goes with their yes. */
   crowd?: { agents: string[]; message: string; words: string }
   /** Their order fits each of these by name, and it asked which. */
-  which?: { agents: string[]; message: string; words: string; besides?: string }
+  which?: { agents: string[]; message: string; words: string; besides?: string; isDoubted?: true }
   /** They asked whether it is ready, it could be the work of each of these, and it asked whose. */
   whose?: { agents: string[]; words: string }
   /** What did not arrive, and is sent again with their yes. */
