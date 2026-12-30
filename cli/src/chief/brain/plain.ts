@@ -76,7 +76,8 @@ export function asksOwn(agents: ChiefAgent[], heard: string, ofAgents: boolean):
   const isName = (one: string): boolean => whichOf(agents, agents.map(({ id }) => id), one) !== undefined || mentioned(agents, one).some(({ heard: name, score }) => score >= NAMED && one.replace(name, '').replace(/(?<=^| )(?:the|one|agent|con|cái)(?= |$)/gu, '').trim() === '')
   const isNot = isAnd || isTag || NOT_THAT.test(said)
   // "Yes." is to what Chief asked since.
-  if (ofAgents && said) return isNot || !said.split(/ (?:and|và|với) /u).every(isName)
+  // A word on one of the agents tells whom they mean: "Docs has time", "the planner can't".
+  if (ofAgents && said) return isNot || !(said.split(/ (?:and|và|với) /u).every(isName) || (!isForChief(said) && !WANTS_NEWS.test(said) && mentioned(agents, said).some(({ score }) => score >= NAMED)))
   return mentioned(agents, said).some((one) => one.score >= NAMED) && (isNot || isForChief(said) || WANTS_NEWS.test(said))
 }
 

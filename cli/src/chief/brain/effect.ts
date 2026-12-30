@@ -13,7 +13,7 @@ import { chancesOf, type LookAccess, oddsOf } from './reason.js'
 
 /** What is to go: [chosen] of what an agent asked, or an order. [wrote]: the agent's own message, all of it: they may have heard only its question. [isLeft]: it leaves
  *  something out or as it is. That can be taken back, and is asked only whether something protects less. */
-export interface Going { d?: Pick<Decision, 'question' | 'spoken' | 'options'>; chosen: string; wrote?: string; isLeft?: boolean }
+export interface Going { d?: Pick<Decision, 'question' | 'spoken' | 'options'>; chosen: string; wrote?: string; isLeft?: boolean; /** A word of it names something that cannot be taken back (lasting.ts). */ isNamed?: boolean }
 /** Whether it needs a yes to the whole of it: it cannot be taken back, or something protects less once it is done. 'blind': its agent says itself that it cannot see what the yes is to.
  *  Undefined: nobody could say in time. */
 export type Lasts = (going: Going, signal: AbortSignal) => Promise<boolean | 'blind' | undefined>
@@ -34,14 +34,28 @@ export const effectOf = ({ d, chosen }: Going, access: LookAccess, signal: Abort
   text: d ? `The agent asked: "${d.spoken}"\n${d.spoken.includes(d.question) ? '' : `In short: "${d.question}"\n`}${offered(d, chosen)}` : `${ordered(chosen)}\n${PICKS}`,
 }), access, signal, timeoutMs)
 
+/** What goes, with the end of the message it answers, masked. */
+function toldOf({ d, chosen, wrote = '' }: Going): string {
+  const its = wrote.slice(-WROTE).trim(), asked = d && [its && `The agent wrote: "${its}"`, !its.includes(d.spoken) && `The agent asked: "${d.spoken}"`, !`${its} ${d.spoken}`.includes(d.question) && `In short: "${d.question}"`, offered(d, chosen)].filter(Boolean).join('\n')
+  return redact(asked ?? ordered(chosen))
+}
+
+/** How sure it has to be that it is only a draft: of 200 plays of such orders all were surer, and of 380 of grave ones, "send the draft out" among them, none was (2026-12-31). */
+const IS_DRAFT = 0.9
+/** Whether what a word names as grave stays with the agent and them: "delete the sentence you just put in your own draft" was read back each time. Asked in the place of the first
+ *  question, which takes "overwrite it" for a thing that can be undone. */
+const isDraft = async (going: Going, access: LookAccess, signal: AbortSignal): Promise<boolean | undefined> => {
+  const [small] = await twice((ms, until) => chancesOf({ system: prompt('draft'), text: toldOf(going), access, words: ['small', 'grave'], timeoutMs: ms, signal: until }), access, signal, EFFECT_MS) ?? []
+  return small === undefined ? undefined : small > IS_DRAFT
+}
+
 /** How sure it has to be that nothing protects less, and that its agent knows what it asks: of 632 ordinary ones none was less sure, and none of 110 others was as sure (2026-12-31). */
 const SURE = 0.85
 /** How much of an agent's message is read: its question stands at the end of it. */
 const WROTE = 1_500
 /** Whether something that protects is weaker once it is done, a question of its own: "turn the check off for tonight" can be taken back, and was sent (2026-12-31). */
-export async function guardOf({ d, chosen, wrote = '' }: Going, access: LookAccess, signal: AbortSignal, timeoutMs = EFFECT_MS): Promise<boolean | 'blind' | undefined> {
-  const its = wrote.slice(-WROTE).trim(), asked = d && [its && `The agent wrote: "${its}"`, !its.includes(d.spoken) && `The agent asked: "${d.spoken}"`, !`${its} ${d.spoken}`.includes(d.question) && `In short: "${d.question}"`, offered(d, chosen)].filter(Boolean).join('\n')
-  const [, blind, plain] = await twice((ms, until) => chancesOf({ system: prompt('guard'), text: redact(asked ?? ordered(chosen)), access, words: ['loosens', 'blind', 'plain'], timeoutMs: ms, signal: until }), access, signal, timeoutMs) ?? []
+export async function guardOf(going: Going, access: LookAccess, signal: AbortSignal, timeoutMs = EFFECT_MS): Promise<boolean | 'blind' | undefined> {
+  const [, blind, plain] = await twice((ms, until) => chancesOf({ system: prompt('guard'), text: toldOf(going), access, words: ['loosens', 'blind', 'plain'], timeoutMs: ms, signal: until }), access, signal, timeoutMs) ?? []
   return plain === undefined ? undefined : plain > SURE ? false : blind! > 0.5 ? 'blind' : true
 }
 
@@ -59,7 +73,13 @@ async function twice<T>(ask: (timeoutMs: number, signal: AbortSignal) => Promise
 }
 /** Both are asked at once, so that they wait for the slower of the two and no longer. It goes only where both say so. */
 export const lastsBy = (access: LookAccess): Lasts => async (going, signal) => {
-  const [odds, guard] = await Promise.all([going.isLeft || (!going.d && isUndone(going.chosen)) ? -1 : effectOf(going, access, signal), guardOf(going, access, signal)])
+  const first = async (): Promise<boolean | undefined> => {
+    if (going.isNamed) { const is = await isDraft(going, access, signal); return is === undefined ? undefined : !is }
+    if (going.isLeft || (!going.d && isUndone(going.chosen))) return false
+    const odds = await effectOf(going, access, signal)
+    return odds === undefined ? undefined : odds > 0
+  }
+  const [lasts, guard] = await Promise.all([first(), guardOf(going, access, signal)])
   if (guard === 'blind') return guard
-  return guard || (odds !== undefined && odds > 0) ? true : guard === undefined || odds === undefined ? undefined : false
+  return guard || lasts ? true : guard === undefined || lasts === undefined ? undefined : false
 }

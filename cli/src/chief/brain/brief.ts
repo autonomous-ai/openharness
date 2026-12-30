@@ -21,7 +21,7 @@ import type { Again } from './deliver.js'
 import type { Turn } from './deliver.js'
 import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, doubts, isQuestion, leavesIt, plain, wantsMore, type Put, type Tongue, type Advice } from './heard.js'
 import { asSaid } from './lead.js'
-import { named, namesOf, type Name } from './names.js'
+import { mentioned, NAMED, named, namesOf, type Name } from './names.js'
 import { mayName } from './saidWhom.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
@@ -66,6 +66,8 @@ export interface Exchange {
   table?: string
   /** One of their words may have been heard wrong. */
   isDoubted?: true
+  /** An order for an agent is in it, though the words alone do not show it (orders.ts). */
+  isOrder?: true
   /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. [asks]: that agent asks something first. */
   sent?: Array<{ agent: string; ok: boolean; /** Nobody knows whether it arrived. */ unknown?: true; held?: boolean; asks?: true; id?: string; text?: string; /** What it was told, the first line of it, for as long as it is asked about. */ went?: string; decision?: string; unwanted?: true }>
   ms?: number
@@ -126,6 +128,7 @@ export interface Stands {
   offer?: { agent: string; words: string; warning?: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What Chief had said that it would do, as they said them. */ advice?: string; /** What is before them comes once more after it. */ goesOn?: true;
     /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true;
     /** The model thought of it: what cannot be taken back is read back once more after their yes. */ isChiefs?: true;
+    /** What they asked Chief beside the order: it is answered once that went. */ besides?: string
     /** The last of that agent's messages that had an answer, as it was asked: one that got another word since has gone on. */ answered?: number }
   /** It told what an agent asked, and that is before them: a yes is the answer to that agent, read back first (ownOffer.ts). */
   quote?: Quote
@@ -157,6 +160,8 @@ export interface Stands {
   opens?: string[]
   /** It told what came of an order of theirs, and asked nothing. */
   tells?: true
+  /** It told whose work was done while they were away: they may ask whose, or for the words. */
+  did?: true
   /** What it had come for, where it had to ask something else first: told after that. */
   cameFor?: string[]
   /** It named what waits, these first, and asked which. */
@@ -432,7 +437,9 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (asked && doubts(turn.heard)) text += `They are not sure yet: that is no answer, so call nothing. Say the one fact that matters most for it, in a few words, and ask whether to leave it for later.\n`
       const isPast = !isBare && !background && !isWhy && (asksPast(turn.heard) || turn.followsPast || followsPast(turn.heard, turn.wish)), isStatus = !isPast && asksStatus(turn.heard), words = new Set(content(turn.heard))
       // What they tell you that names what an agent is at: its own words beside theirs, so that a clash is before your eyes (design part 5).
-      const touched = asked || isPast || isStatus || isQuestion(turn.heard) ? [] : agents.filter((agent) => content(lastWords.get(agent.id)?.text ?? '').some((word) => words.has(word))).slice(0, 2)
+      // Whom they name themselves it is about: with two others in this line it asked which of those that name was.
+      const isNamed = mentioned(agents, turn.heard).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id)
+      const touched = asked || isPast || isStatus || isQuestion(turn.heard) ? [] : agents.filter((agent) => (!isNamed.length || isNamed.includes(agent.id)) && content(lastWords.get(agent.id)?.text ?? '').some((word) => words.has(word))).slice(0, 2)
       if (touched.length) text += `What they say names what ${touched.map((agent) => nameOf(agent.id)).join(' and ')} works on. ${touched.map((agent) => `${nameOf(agent.id)} wrote at ${stamp(lastWords.get(agent.id)!.at)}: "${oneLine(lastWords.get(agent.id)!.text, 200)}"`).join(' ')} A fact alone is for the page. Do not offer or promise to tell an agent.\n`
       /** The page's lines on what they ask the state of. */
       const its = !isStatus ? undefined : projects.map(({ name, text: part }) => { const own = content(name); return { part, all: own.length, shared: own.filter((word) => words.has(word)).length, isAll: naming(turn.heard).every((word) => own.includes(word)) } })

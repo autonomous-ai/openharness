@@ -98,6 +98,27 @@ describe('where others are about', () => {
       await say('Yes, Shop.'); expect(devices.clips.at(-1)!.text).toMatch(/Raise it\?/)
     })
   })
+  // It was offered the same once more, and never read (2026-12-31).
+  it('"Go ahead, read it to me." to that invitation has the cue, and is read with the name', async () => {
+    await ask('The pay for Mina is ready. Raise it?', { isPrivate: true } as Partial<Decision>)
+    odds = 6
+    expect(await say('Go ahead, read it to me.')).toBe(CUE)
+    expect(await say('Yes, Shop.')).toMatch(/Raise it\?/)
+    expect(sent()).toEqual([])
+  })
+  it.each(['Read it, Docs.', 'Read it to Docs.', 'No, do not read it.', 'Đừng đọc.', 'No, not now.'])('keeps the offer covered even if the model repeats it after "%s"', async words => {
+    const d = await ask('The fee is 83 dollars. Use the reserved account?', { isPrivate: true })
+    reply = d.spoken
+    expect(await say(words)).not.toMatch(/83|reserved account/i)
+    expect(decisions.open()).toContainEqual(d)
+    expect(sent()).toEqual([])
+  })
+  it('still answers an unrelated question after an offer', async () => {
+    await ask('The fee is 83 dollars. Use the reserved account?', { isPrivate: true })
+    reply = 'The cover is ready.'
+    expect(await say('How is Docs doing?')).toBe(reply)
+    expect(sent()).toEqual([])
+  })
   it('nor does a no with no verdict drop an order of theirs that is read back', async () => {
     await ask(POSTER); await say('On Friday.'); const before = sent().length
     const asked = devices.clips.at(-1)!.text; expect(asked).toMatch(/^Shall I tell Shop/)

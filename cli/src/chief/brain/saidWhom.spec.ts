@@ -3,9 +3,11 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent } from '../types.js'
 import { openDecisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
+import type { MaybePick } from './picks.js'
 import { mayName } from './saidWhom.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
+let picks: (asked: MaybePick) => Promise<boolean | undefined>, judged: MaybePick[]
 let reader: FakeReader, devices: FakeDevices, delivery: Delivery, back: Array<{ agents: string[]; message: string }>, crowds: number[]
 const turn = (heard: string, more: Partial<Turn> = {}): Turn => ({
   heard, before: '', signal: new AbortController().signal, sent: [], done: new Map(), step: '', onShaky: ({ agents, message }) => { back.push({ agents: agents.map(nameOf), message }) }, onCrowd: ({ agents }) => { crowds.push(agents.length) }, ...more,
@@ -15,9 +17,10 @@ const tell = async (heard: string, agents: string[], message: string, more: { wh
 const went = (): string[] => devices.sends.map(({ agentId }) => nameOf(agentId))
 
 beforeEach(async () => {
+  judged = []; picks = async () => true
   reader = new FakeReader(); devices = new FakeDevices(); back = []; crowds = []
   for (const name of ['Mây', 'Ốc', 'Sương', 'Lamp', 'Ribbon', 'Otter']) reader.add(name)
-  delivery = openDelivery({ reader, decisions: await openDecisions({ book: new Book(folder()), reader, model: 'm', log: () => {} }), devices })
+  delivery = openDelivery({ reader, decisions: await openDecisions({ book: new Book(folder()), reader, model: 'm', log: () => {} }), devices, picks: async (asked) => { judged.push(asked); return await picks(asked) } })
 })
 
 describe('an order that names an agent goes to no other', () => {
@@ -83,7 +86,7 @@ describe('everyone is for words that say all of them', () => {
 })
 
 describe('a name that stands there as any other word may', () => {
-  it.each([['ốc dò lại bản đồ đi', '"ốc" is Ốc'], ['Mây bắt đầu lúc tám giờ.', '"mây" is Mây'], ['lamp take the smaller size', '"lamp" is Lamp']])('of "%s" the model is told whom it may be', (heard, says) => { expect(mayName(reader.agents(), heard)).toContain(says) })
+  it.each([['ốc dò lại bản đồ đi', '"ốc" is Ốc'], ['Mây bắt đầu lúc tám giờ.', '"mây" is Mây'], ['lamp take the smaller size', '"lamp" is Lamp'], ['bảo ốc dò lại bản đồ đi', '"ốc" is Ốc']])('of "%s" the model is told whom it may be', (heard, says) => { expect(mayName(reader.agents(), heard)).toContain(says) })
   it.each(['Tell Ribbon to cut the intro.', 'Make the title shorter, please.', 'dò lại bản đồ đi'])('and of "%s" nothing', (heard) => { expect(mayName(reader.agents(), heard)).toBeUndefined() })
 })
 
@@ -108,5 +111,41 @@ describe('two that they name, with something for each', () => {
   ])('and "%s" has something for one alone', async (heard, to, message) => {
     expect(await tell(heard, [to], message)).toMatchObject({ ok: true })
     expect(went()).toEqual([to])
+  })
+})
+
+// "Docs is busy", to "Which one, Docs, Shop or Site?", had sent it to Docs.
+describe('an agent that they name to "Which one?"', () => {
+  const order = 'One of them should sweep the yard.', to = async (heard: string, agent: string, before: string) => await delivery.tell(turn(heard, { earlier: order, before }), { agents: [agent], message: 'Sweep the yard.', words: heard })
+  const two = 'Which one, Ribbon or Otter?', three = 'Which one, Ribbon, Otter or Lamp?'
+  it.each(["Ribbon can't.", 'Ribbon is at something else.', 'Ribbon bận rồi.'])('gets nothing where "%s" rules it out, and of two it is the other', async (heard) => {
+    picks = async () => false
+    expect(await to(heard, 'Ribbon', two)).toMatchObject({ ok: false, why: expect.stringContaining('Otter') })
+    expect([went(), back]).toEqual([[], []])
+    expect(await to(heard, 'Otter', two)).toMatchObject({ ok: true })
+    expect(went()).toEqual(['Otter'])
+    expect(judged[0]).toEqual({ order, asked: two, heard, name: 'Ribbon' })
+  })
+  it('and where more are left they are asked among those, whoever the model takes', async () => {
+    picks = async () => false
+    for (const one of ['Ribbon', 'Otter']) expect(await to("Ribbon can't.", one, three)).toMatchObject({ ok: false, why: expect.stringMatching(/Otter.*Lamp/) })
+    expect(await to("Ribbon can't.", 'Otter', 'Which one shall do it?')).toMatchObject({ ok: false })
+    expect(went()).toEqual([])
+  })
+  it('of a plain name nobody is asked, and it goes', async () => {
+    for (const heard of ['Ribbon.', 'Ribbon', 'cho Ribbon']) { devices.sends.length = 0; expect(await to(heard, 'Ribbon', three)).toMatchObject({ ok: true }); expect(went()).toEqual(['Ribbon']) }
+    expect(judged.filter(({ heard }) => /^Ribbon\.?$/.test(heard))).toEqual([])
+  })
+  it('and it goes where they say why it is the one', async () => { expect(await to('Ribbon has time.', 'Ribbon', three)).toMatchObject({ ok: true }); expect(went()).toEqual(['Ribbon']) })
+  it('where nobody could say it is read back', async () => {
+    picks = async () => undefined
+    expect(await to('Ribbon and its broom.', 'Ribbon', three)).toMatchObject({ ok: false })
+    expect([went(), back.map(({ agents }) => agents)]).toEqual([[], [['Ribbon']]])
+  })
+  it('one that they rule out beside the one they pick stays out', async () => {
+    picks = async ({ name }) => name === 'Otter'
+    expect(await to("Ribbon can't, so Otter.", 'Ribbon', three)).toMatchObject({ ok: false })
+    expect(await to("Ribbon can't, so Otter.", 'Otter', three)).toMatchObject({ ok: true })
+    expect(went()).toEqual(['Otter'])
   })
 })

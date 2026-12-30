@@ -40,7 +40,10 @@ import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { readsAs } from './reads.js'
 import { bears } from './borne.js'
 import { unclaimed } from './claims.js'
+import { isDone } from './done.js'
 import { needsBy } from './needed.js'
+import { isOrdered } from './orders.js'
+import { picksBy } from './picks.js'
 import { through } from './through.js'
 import { whose } from './line/whose.js'
 import { toWhom } from './toWhom.js'
@@ -104,7 +107,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const accessFor = (mind: Mind) => accessOf(model, mind, heardOf(mind))
   /** What the talk asks for one word: whom words were for, whether they are through, what they answer, whether what Chief says is so, whether a message says more than they did, what cannot be taken back. On a model of theirs it is that one. */
   const word = model.minds?.word ? { ...model, ...model.minds.word } : accessFor('talk')
-  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy(word), adds: (written, signal) => saysMore(written, word, signal), needs: needsBy(word, log) })
+  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy(word), adds: (written, signal) => saysMore(written, word, signal), needs: needsBy(word, log), picks: picksBy(word) })
   let think: { think: Think; session: Session; ideas: IdeaMind } | undefined
   let learning: { past: Past; trainer: Trainer; stop: AbortController } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
@@ -226,7 +229,9 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     aside: (asked, signal) => whose(asked, word, signal),
     reads: (asked, signal) => readsAs(asked, word, signal),
     bears: (asked, signal) => bears(asked, accessFor('talk'), signal),
+    isDone: (asked, signal) => isDone(asked, word, signal),
     claims: (asked, signal) => unclaimed(asked, word, signal),
+    orders: (asked, signal) => isOrdered(asked, word, signal),
     tryNow: () => { void reach.tryNow() },
     isMicHeld: () => isMicHeld(),
     watchMic: (told) => watchMic(told, { log }),

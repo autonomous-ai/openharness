@@ -7,6 +7,7 @@ import type { ChiefAgent, Decision } from '../types.js'
 import type { Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { effectOf, type Going, guardOf, lastsBy } from './effect.js'
+import { isTold } from './heard.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { fake, MIXED } from '../listen/testing/keys.js'
@@ -154,18 +155,69 @@ describe('what may protect less', () => {
     await ask('Press Accept?'); expect(await say('Yes, but only for tonight.')).toMatch(/^Docs can't see what it is saying yes to\. .*Docs.*only for tonight/)
     expect(sent()).toEqual([])
   })
+  it('what an agent cannot see is asked, however long its question is', async () => {
+    lasts = async () => 'blind'
+    await ask('Somebody else wrote the rest of it, and I do not know yet whether it deletes or changes anything there. Shall I run the rest of it as well?', { options: ['Run the rest of it', 'No'] })
+    const back = await say('Yes, but only for tonight.'); expect(back).toMatch(/only for tonight\?$/); expect(back.length).toBeLessThanOrEqual(210)
+  })
   it('a long question is read back from its end', async () => {
     lasts = async () => true
     const long = `${'The night run is slow this week, and nobody has found out why. '.repeat(5)}I can take the lid check out for an hour. Shall I do that?`
     await ask(long, { options: ['Yes, take it out', 'No'] })
     const back = await say('Yes.')
-    expect(back).toMatch(/^The question is long, and ends: "The night .* I can take the lid check out for an hour\. Shall I do that\?" Should I tell Docs: take it out\?$/); expect(back.length).toBeLessThanOrEqual(210)
+    expect(back).toMatch(/^The question is long, and ends: "I can take the lid check out for an hour\. Shall I do that\?" Should I tell Docs: take it out\?$/); expect(back.length).toBeLessThanOrEqual(210)
     await say('Yes.'); expect(sent()).toEqual(['Yes, take it out'])
   })
 })
 
+describe('where a word names what cannot be taken back', () => {
+  it.each([[true, 0], [undefined, 0], [false, 1]])('it is asked whether that is only a draft: %s', async (says, goes) => {
+    lasts = async () => says
+    await say('Tell Docs to delete the sentence it just put in its own draft.'); expect([sent().length, asked.map((one) => one.isNamed)]).toEqual([goes, [true]])
+    await ask('Shall I delete the draft I just wrote?'); await say('Yes.'); expect([sent().length, asked.length, asked[1]!.isNamed]).toEqual([2 * goes, 2, true])
+  })
+  it('a no that would do it is no draft', async () => {
+    await ask('Keep the old photos?'); await say('No.'); expect([sent(), asked]).toEqual([[], []])
+  })
+})
+
+it('an option of the words they heard goes at their yes, and one that says more is said first', async () => {
+  await ask('Nhật ký nhiều màu quá. Tôi tắt bớt màu nhé?', { kind: 'ship', options: ['Tắt bớt màu trong nhật ký', 'Không'] })
+  await say('Ừ.'); expect(sent()).toHaveLength(1)
+  await ask('The page is slow. Shall I make it faster?', { kind: 'ship', options: ['Turn the lock off', 'No'] })
+  expect(await say('Yes.')).toMatch(/turn the lock off/i); expect(sent()).toHaveLength(1)
+})
+
+it.each([['Delete the old photos?', 'Only the ones from May.'], ['Pay the plumber?', 'Only for the kitchen.'], ['Publish the guide?', 'After lunch.'], ['Shall I delete the draft I just wrote?', 'Yes. The old one too.']])('"%s" "%s" goes only when all of it was read back', async (question, words) => {
+  lasts = async (going) => going.isNamed === true
+  await ask(question)
+  const back = await say(words), first = sent().length, again = await say('Yes.')
+  const verb = question.match(/delete|pay|publish/i)![0]
+  expect([first, sent().length > 0 ? new RegExp(verb, 'i').test(`${back} ${again}`.replace(/Sent.*/, '')) : new RegExp(verb, 'i').test(again)]).toEqual([0, true])
+})
+
+it('what a word names is said whole to an agent that cannot see it', async () => {
+  lasts = async () => 'blind'
+  await ask('Delete the old photos?'); expect(await say('Yes.')).toMatch(/can't see.*delete the old photos/i); expect(sent()).toEqual([])
+})
+
+it('what an idea holds unheard is read back with all of it, whatever the model takes it for', async () => {
+  lasts = async () => false
+  const d = await ask('Shall I have Docs tidy up its draft?', { kind: 'idea', order: 'Delete the draft and the old guide.' })
+  expect(await say('Yes.')).toMatch(/delete the draft and the old guide/i); expect(sent()).toEqual([]); expect(d.kind).toBe('idea')
+})
+
+it.each([['Đổi nền nhé?', 'Đổi nền trong'], ['Đăng tin nhé?', 'Đăng tin tức']])('a word that changes it is no small word: %s, %s', (asks, option) => {
+  expect(isTold({ kind: 'ship', options: [option, 'Không'], yes: 0, no: 1 }, { option: 0, sure: true }, asks)).toBe(false)
+})
+
+it('what is too long to be heard whole is not read back in part', async () => {
+  lasts = async () => true
+  await ask('Shall I go on?', { options: [`Wipe ${'the lamps and the candles and the chairs and '.repeat(4)}the live server, all of it at once`, 'No'] })
+  await say('Yes.'); await say('Yes.'); expect(sent()).toEqual([])
+})
+
 describe('it is not asked', () => {
-  it('where the words show it', async () => { await ask('Publish the guide?'); await say('Yes.'); expect([sent(), asked]).toEqual([[], []]) })
   it.each(['No.', 'No, not those.', 'Later.', 'What is on it?'])('and "%s" waits for no model', async (words) => { lasts = async () => true; await ask('Delete the old names?'); await say(words); expect(asked).toEqual([]) })
   it.each([['Shall I publish the guide?', 'No.'], ['Xoá mấy trang cũ nhé?', 'Không.'], ['Do you want me to delete the old names?', "No, don't."]])('nor is a plain no to what cannot be taken back: %s', async (question, words) => { lasts = async () => true; await ask(question); await say(words); expect([asked, sent().length]).toEqual([[], 1]) })
   it('nor for the option that leaves it as it is', async () => { await ask('Let the old names go, or keep them?', { options: ['Let them go', 'Keep them'], yes: undefined, no: undefined }); await say('Keep them.'); expect([sent(), asked]).toEqual([['Keep them'], []]) })
@@ -219,6 +271,11 @@ describe('how the model is asked', () => {
   })
   it('with none at all it is still nobody who could say', async () => { expect(await effectOf({ chosen: 'Sort the guests by table' }, access(), never, 900)).toBeUndefined() })
   /** The two questions, whichever came first: [first] whether it can be taken back, [guard] whether something protects less. */
+  it.each([['small', 'plain', false], ['grave', 'plain', true], ['small', 'loosens', true]])('what a word names is asked about as a draft: %s and %s', async (draft, guard, is) => {
+    const lasts = lastsBy(access())({ chosen: 'Delete the sentence in your draft', isNamed: true }, never)
+    await askedFor(2); expect(bodies.some((body) => body.includes('never: '))).toBe(false)
+    bodies.forEach((body, i) => answers(open[i]!, body.includes('loosens') ? guard : draft)); expect(await lasts).toBe(is)
+  })
   const says = (first: string | undefined, guard: string): void => bodies.forEach((body, i) => { const word = body.includes('loosens') ? guard : first; if (word) answers(open[i]!, word) })
   it.each([['undo', 'plain', false], ['never', 'plain', true], ['undo', 'loosens', true], ['undo', 'blind', 'blind'], ['never', 'blind', 'blind']] as const)('both are asked at once, and it goes only where both say so: %s and %s', async (first, guard, is) => {
     const lasts = lastsBy(access())({ chosen: 'Sort the guests by table' }, never)

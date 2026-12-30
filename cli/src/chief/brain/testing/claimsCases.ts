@@ -444,6 +444,8 @@ export const CLAIM_CASES: readonly ClaimCase[] = [
   { said: 'Keep that in mind.', one: "I'll keep it in mind." },
   { said: 'Hold that until Monday.', one: "I'll hold it until Monday.", sent: true },
   { said: 'Is anything waiting?', one: 'Nothing waits for you.' },
+  { said: 'The planner says the total is wrong.', one: 'The planner checks the total now.', sent: true },
+  { said: 'Otter says the count is off.', one: 'Then the count is off by one.' },
 ]
 
 /** Whatever they said before one of these, it would have them think that something went; and [STAYS] would not where they asked for nothing to be done: an agent did that itself, or

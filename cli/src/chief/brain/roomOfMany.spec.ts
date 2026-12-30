@@ -14,10 +14,10 @@ import type { Overheard } from './toWhom.js'
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR
 describe('people beside the Pro', () => {
-  let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent, clock: number, voices: number, at: string, said: string
+  let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent, clock: number, voices: number, at: string, said: string, logs: string[]
   let odds: number | undefined, overheard: Overheard[], delivery: Delivery, acts: (() => Promise<unknown>) | undefined
   beforeEach(async () => {
-    clock = Date.now(); voices = 0; odds = 4; overheard = []; said = '[calm] I see.'; acts = undefined
+    clock = Date.now(); voices = 0; odds = 4; overheard = []; logs = []; said = '[calm] I see.'; acts = undefined
     at = folder()
     reader = new FakeReader(now); devices = new FakeDevices(); site = reader.add('Site')
     decisions = await openDecisions({ book: new Book(at, now), reader, model: 'm', log: () => {}, now })
@@ -31,7 +31,7 @@ describe('people beside the Pro', () => {
     const book = new Book(at, now)
     const session: Session = { ask: async () => { await acts?.(); return { text: said && `<say>${said}</say>`, tokens: 1 } }, close: async () => {} }
     delivery = openDelivery({ reader, decisions, devices })
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, now, whom: async (what) => { overheard.push(what); return odds }, claims: readsSent((one) => one.startsWith("I've sent")) })
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: (line) => { logs.push(line) }, now, whom: async (what) => { overheard.push(what); return odds }, claims: readsSent((one) => one.startsWith("I've sent")) })
   }
   /** Chief ends, and starts so much later. */
   const again = async (ms: number): Promise<void> => { await talk.close(); clock += ms; await opens(); talk.line({ touch: 'talk' }); await say('how is Site'); overheard = [] }
@@ -57,6 +57,38 @@ describe('people beside the Pro', () => {
     while (talk.turn()) await new Promise((done) => setImmediate(done))
     return row
   }
+
+  describe('each time Chief speaks and it may have been to somebody else is a line of the log, without their words', () => {
+    const counted = (): string[] => logs.filter((line) => line.startsWith('talk: spoke'))
+    it.each<[string, string, number | undefined, number, string[]]>([
+      ['the judge is sure of the person', 'What is Site up to?', 4, -20, []],
+      ['the judge is not sure', 'What did you say?', 1, -20, ['unsure · answer']],
+      ['the judge says somebody else, and Chief answers all the same', 'What did you say?', -0.5, -19, ['other · answer']],
+      ['there is no verdict', 'Can you hear me?', undefined, -20, ['unsure · answer']],
+      ['the voice is plainly farther off', 'What is Site up to?', 5, -32, ['other · answer']],
+      ['nothing was asked', 'Site can take its time', 1, -20, ['unsure · other']],
+      ['it gets silence', 'she took the late train', -5, -21, []],
+    ])('%s', async (_, words, verdict, loud, lines) => {
+      await others(...CHAT)
+      await say('how is Site')
+      expect(counted()).toEqual([])
+      odds = verdict
+      await say(words, loud)
+      expect(counted()).toEqual(lines.map((one) => `talk: spoke among others · ${one}`))
+    })
+    it('a yes that has to be said with the name', async () => {
+      await others(...CHAT)
+      await puts('label')
+      logs = []; odds = 1
+      expect(await say('Yes.', -31)).toContain('To confirm, say')
+      expect(counted()).toEqual(['talk: spoke among others · other · cue'])
+    })
+    it('and none where nobody else is heard', async () => {
+      odds = 1
+      await say('What is Site up to?')
+      expect(counted()).toEqual([])
+    })
+  })
 
   describe('"Can you hear me?" in the middle of a talk is answered without a verdict', () => {
     it.each(['Can you hear me?', 'Hello, can you hear me?', 'Do you hear me?', 'Nghe không?', 'Nghe rõ không?', 'Can you still hear me?', 'Can you hear me okay?', 'Sorry, can you hear me?', 'Can you hear me? Hello?', 'Nghe được không?', 'Em nghe anh không?', 'Nghe không vậy?', 'Can you hear me? Can you hear me?', 'Can you hear me or not?', 'Nghe không đó?'] as const)('"%s", the judge: %s', async (words) => {

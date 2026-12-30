@@ -59,7 +59,7 @@ that day: no rule by names beside it, and no second model. Do not put a rule by 
 
 ## Open, the worst first
 2. **Mended: a tap on a row said all of it.** It says the question alone now (`tappedSaid` in `sound.ts`, eight words at most as `stiff` holds every
-   question), with the topic before it where it names nothing, and what stood before it on "tell me more" (`talk/byCode.ts`). An idea stays whole.
+   question), with the topic before it where it names nothing (with no topic, the sentence that says what it is about), and what stood before it on "tell me more" (`talk/byCode.ts`). An idea stays whole.
 3. **Mended in part: a yes and a time.** Where the question names a time and their yes names another, it is said back first (`strays` in
    `talk/byCode.ts`).
 6. **A name of six letters or more is still found by its letters anywhere in a sentence**: "bacon" is one called Beacon. `mentioned` in `names.ts`, wanted so.

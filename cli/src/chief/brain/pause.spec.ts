@@ -14,6 +14,8 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk
 /** What was asked, and how each is answered: when the spec says so. */
 let asked: Array<Paused & { signal: AbortSignal; is: (through: number | undefined, telling?: number) => void; fails: () => void }>
 let isOut: boolean, answers: number
+/** What the model says. */
+let reply: string
 /** By so much the clock of the talk is ahead. */
 let later: number
 /** Who an aside is taken for, and what was asked of each. */
@@ -32,11 +34,12 @@ beforeEach(async () => {
   odds = undefined
   isOut = false
   answers = later = 0
+  reply = 'It is live.'
   heard = []
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, log: () => {}, isOut: () => isOut, now: () => Date.now() + later,
-    session: { ask: async (text) => { answers++; heard.push(text); return { text: '<say>It is live.</say>', tokens: 1, run: { out: '<say>It is live.</say>', ms: 1 } } }, close: async () => {} },
+    session: { ask: async (text) => { answers++; heard.push(text); return { text: `<say>${reply}</say>`, tokens: 1, run: { out: `<say>${reply}</say>`, ms: 1 } } }, close: async () => {} },
     aside: async (one) => { asides.push(one); return odds },
     through: ({ said, silentMs, talk: before }, signal) => new Promise((is, failed) => { asked.push({ said, silentMs, talk: before, signal, is: (through, telling = 0) => is(through === undefined ? undefined : { through, telling }), fails: () => failed(new Error('no answer')) }) }),
   })
@@ -143,6 +146,24 @@ describe('what is over in the middle of a sentence', () => {
   it.each([['Tell Site the red', 'Tell Site the red… what?'], ['bảo Site là', 'Bảo Site là… gì?'], ['Okay. So the thing with the kitchen is that', 'So the thing with the kitchen is that… what?']])('they are asked for the rest: "%s"', async (words, question) => {
     await says(words, 0.03)
     expect([devices.clips.map(({ text }) => text), devices.sends]).toEqual([[question], []])
+  })
+  // "cho Docs", to "Which one?", was met with "Cho Docs… what?".
+  it.each(['cho Site', 'Site', 'to Site'])('a name to "Which one?" is all of it: "%s"', async (words) => {
+    reply = 'Which one should it be?'
+    await says('Tell one of them to sweep the yard.', 0.97)
+    const before = answers
+    reply = 'It is live.'
+    await says(words, 0.03)
+    expect(answers).toBeGreaterThan(before)
+    expect(devices.clips.map(({ text }) => text).join(' ')).not.toContain('…')
+  })
+  it('and with nothing asked, or with more begun behind it, it is half as before', async () => {
+    await says('Site', 0.03)
+    expect(devices.clips.map(({ text }) => text).join(' ')).not.toContain('It is live.')
+    reply = 'Which one should it be?'
+    await says('Tell one of them to sweep the yard.', 0.97)
+    await says('Tell Site the red', 0.03)
+    expect(devices.clips.at(-1)!.text).toBe('Tell Site the red… what?')
   })
   it('a yes to that is to nothing', async () => {
     talk.line({ touch: 'next', decision: beta().id })
