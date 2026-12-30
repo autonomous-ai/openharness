@@ -222,7 +222,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
 
   /** `acting`: these words answer what they were asked, or are an order. `maybe`: they begin as one does, and name an agent or
    *  what waits. */
-  const looksLike = (heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'isHome' | 'forRoom' | 'isDoubt' | 'isCall' | 'isChiefs' | 'mayBeCall'> => {
+  const looksLike = (heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'isOfRoom' | 'isHome' | 'forRoom' | 'isDoubt' | 'isCall' | 'isChiefs' | 'mayBeCall'> => {
     const does = doesWhat(heard, asked, earlier)
     // "Got a minute?" is no question that the weather could be the answer to.
     const stood = { agents: talk.reader.agents(), waits: talk.waits(), asked, before: talk.before?.opens ? undefined : talk.before?.text, isNear: talk.brief.near(heard) !== undefined }
@@ -264,7 +264,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const answers = (talk.before?.text.endsWith('?') === true || talk.before?.opens !== undefined) && (yesOrNoIn(heard) !== undefined || doubts(heard) || readsAsAnswer(heard, '') === 'plain' || asksIfSo(heard))
     const isDoubt = !isSure && (isNameOnly || (!isHome && whom.to === 'unsure' && !whom.isTheirs && !isForChief(heard) && !answers && hasSpoken && tongueOf(heard, talk.tongue) !== talk.tongue))
     const forRoom = (does.acting || does.maybe) && !isNameOnly ? undefined : whom.to === 'room' && !isAsked && !(isNameOnly && isSure) ? whom.why : isDoubt ? 'nothing in it says that it is for Chief' : undefined
-    return { ...does, isOurs, isSure: isSure || isHome, ...(isHome && !isSure && { isHome: true as const }), isLikely, ...(isNamed && { isNamed }), ...(forRoom && { forRoom, ...(isDoubt && { isDoubt }) }) }
+    return { ...does, isOurs, isSure: isSure || isHome, ...(isHome && !isSure && { isHome: true as const }), isLikely, ...(whom.isOfRoom && { isOfRoom: true as const }), ...(isNamed && { isNamed }), ...(forRoom && { forRoom, ...(isDoubt && { isDoubt }) }) }
   }
   /** Something in it says that it is somebody else's in the room. */
   const isRooms = (heard: string): boolean => { const looks = looksLike(heard, talk.onTable(), undefined); return looks.forRoom !== undefined && !looks.isDoubt }
@@ -414,8 +414,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const here = saidHere(), odds = await talk.oddsOf(turn)
     if (odds === undefined || turn.signal.aborted) return true
     // What code saw in it speaks for Chief, and more so where it reads as an answer or a known ask, is the first after Chief began or was
-    // stopped by a touch, comes right after it sent something, or is said for the second time.
-    const seen = (turn.isOurs ? 1 : 0) + (turn.isLikely ? 2 : 0) + (!isAcross && (!here.some((one) => one.heard !== '') || here.at(-1)?.sent?.length || turn.isAfterStop) ? 2 : 0) + (wasPassed ? 3 : 0)
+    // stopped by a touch, comes right after it sent something, or is said for the second time. The first are mostly theirs, but for "Are you
+    // coming for lunch?", to a colleague, as Chief has just asked for a minute.
+    const seen = (turn.isOurs ? 1 : 0) + (turn.isLikely ? 2 : 0) + (!isAcross && !turn.isOfRoom && (!here.some((one) => one.heard !== '') || here.at(-1)?.sent?.length || turn.isAfterStop) ? 2 : 0) + (wasPassed ? 3 : 0)
     // Where nobody else is, a near voice says who speaks and not to whom: "are we going for lunch?" to a colleague is as loud.
     const lean = room.lean(), near = lean > 0 ? Math.min(0, voice) : voice, sure = odds + seen + near + lean
     room.heard(odds + voice)

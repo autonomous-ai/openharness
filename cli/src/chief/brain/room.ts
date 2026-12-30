@@ -26,7 +26,7 @@ export interface Stood {
   /** An agent works on something that they speak of (brief.ts `near`). */
   isNear?: boolean
 }
-export interface Whom { to: 'chief' | 'room' | 'unsure'; why: string; /** It speaks of something of theirs. */ isTheirs?: boolean; /** It reads as an answer to Chief and says more, or sounds like a name: a colleague may say the same. Of the room's: nothing
+export interface Whom { to: 'chief' | 'room' | 'unsure'; why: string; /** Lunch, the door, the weather: something in it is the room's, whatever else is in it. */ isOfRoom?: true; /** It speaks of something of theirs. */ isTheirs?: boolean; /** It reads as an answer to Chief and says more, or sounds like a name: a colleague may say the same. Of the room's: nothing
  *  but its first word says so, which may be no name. */ isLoose?: true }
 
 const has = (words: string): RegExp => new RegExp(`(?:^| )(?:${words})(?= |$)`, 'u')
@@ -116,8 +116,9 @@ export function forWhom(heard: string, { agents, waits, asked, before = '', isNe
     || WORK.test(said) || LOUD.test(said) || TO_DO.test(said) || isForChief(heard) || [asksPicture, asksStatus, asksView, wantsMore, asksBackground, asksDecided, saysBye, hadEnough, saysThanks].some((asks) => asks(heard)) || shortOf(heard) !== undefined || (asksBeside(heard) && !isToSomebody)
   const isAnswer = (words: string): boolean => words !== heard && !isQuestion(words) && (doubts(words) || leavesIt(words) || understood({ options: [], ...asked, spoken: asked?.spoken ?? before }, words) !== undefined)
   const mayAnswer = before.trim().endsWith('?') && signs.every(({ weight, is }) => weight < 2 || THEIR_DAY.has(is) || (is === BY_NAME && isAnswer(heard.replace(/^[^,]*,\s*/u, ''))))
-  if (against >= 2 && !isOurs && !mayAnswer) return { to: 'room', why: `it ${signs.map(({ is }) => is).join(' and ')}, and names nothing of theirs`, ...(isToSomebody === 'perhaps' && signs.length === 1 && { isLoose: true }) }
-  return { to: 'unsure', isTheirs: isOurs, why: against && isOurs ? `it ${signs[0].is}, and may be about something of theirs` : isOurs ? 'it may be about something of theirs' : 'nothing in it tells' }
+  const isNameOnly = isToSomebody === 'perhaps' && signs.length === 1, ofRoom = against >= 2 && !isNameOnly && { isOfRoom: true as const }
+  if (against >= 2 && !isOurs && !mayAnswer) return { to: 'room', why: `it ${signs.map(({ is }) => is).join(' and ')}, and names nothing of theirs`, ...ofRoom, ...(isNameOnly && { isLoose: true }) }
+  return { to: 'unsure', isTheirs: isOurs, ...ofRoom, why: against && isOurs ? `it ${signs[0].is}, and may be about something of theirs` : isOurs ? 'it may be about something of theirs' : 'nothing in it tells' }
 }
 
 /** What a Chief says word for word (standby.ts), and of itself (opening.ts) a sentence at a time, as one of them may be misheard. And when that tells

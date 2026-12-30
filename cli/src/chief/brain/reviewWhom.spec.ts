@@ -61,6 +61,11 @@ describe('a judge that is wrong as it can be', () => {
     expect(await say(words)).toEqual(says > 0 ? expect.stringMatching(/\w/) : '')
     if (says < 0) expect(devices.sends).toEqual([])
   })
+  // The first words after Chief began, or right after "Sent!", are mostly theirs. Not where they turn to a colleague and speak of lunch (chiefReaches.e2e.ts).
+  it.each([['Are you coming for lunch?', ''], ['Can you close the door?', ''], ['Đi ăn trưa không?', ''], ['what about the small one', 'I see.']])('H1c "%s" right after “Sent!”, and the model thinks it is not for Chief: “%s”', async (words, answer) => {
+    await puts(); await say('Yes, open it.'); odds = -3.5
+    expect(await say(words)).toBe(answer)
+  })
   it('H2 and said again in nearly the same words, or louder', async () => {
     await say('how is Site'); odds = -4
     expect(await say('the small one, please')).toBe(''); expect(await say('I said the small one!')).not.toBe('')
