@@ -2442,3 +2442,30 @@ describe('they like it, and say yes', () => {
     expect([devices.sends, decisions.get(d!.id)!.how]).toEqual([[], undefined])
   })
 })
+
+// "No." got "What would you like instead?", and these nothing at all (2026-12-30).
+describe('they want none of two', () => {
+  const box = async (): Promise<Decision> => {
+    await talk.close()
+    const d = waits('Box', { question: 'Dark green or light green for the box?', options: ['Dark green', 'Light green'], spoken: 'Dark green or light green for the box?', yes: undefined, no: undefined })
+    new Book(dir).write('talk', { t: new Date().toISOString(), heard: '', said: '', over: true, began: [d.id] })
+    await start(); talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    mind = () => '<say></say>'
+    return d
+  }
+  it.each(['Neither.', 'Neither of them.', 'None of them.', 'No, neither.', "I don't like either.", 'Không cái nào.', 'Không cái nào hết em.', 'Cả hai đều không.'])('"%s": they are asked what instead', async (words) => {
+    const d = await box()
+    expect(await say(words)).toMatch(/^(?:What would you like instead\?|Vậy muốn thế nào\?)$/)
+    expect([devices.sends, decisions.get(d.id)!.how, asked]).toEqual([[], undefined, []])
+  })
+  it.each(['Thôi.', 'Thôi em.', 'Bỏ đi.'])('"%s": they are asked whether it is needed at all', async (words) => {
+    const d = await box()
+    expect(await say(words)).toMatch(/không cần nữa, đúng không\?$/)
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
+  it('"Neither." to whether something is done is no answer that code can tell', async () => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    await say('Neither.')
+    expect(devices.sends).toEqual([])
+  })
+})

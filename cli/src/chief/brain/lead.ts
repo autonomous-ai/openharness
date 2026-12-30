@@ -53,7 +53,7 @@ const HANGS = /^(?:many|so|well|and|but|or|hey|hi|hello|good|what|how|why|the|a|
 /** "Không em.", "làm đi em.", "được chưa em?": whom they say it to, as "Chief" is, and nothing that they say. */
 const TO_EM = /^(.*[^\s,])\s*,?\s+em(?:\s+(?:ơi|à|ạ|nhé|nha))*(\s*[.!?…]*)\s*$/isu
 /** Only behind a yes or a no, or behind what ends a sentence: "hỏi em", "của em" and "tuỳ em" have it in them. */
-const BEFORE_EM = /^(?:thôi|(?:thôi )?khỏi|khoan)$|\S (?:nhé|nha|đi|rồi|luôn|đâu|chứ|đã|ạ|thôi|vậy|hả|không|chưa|nào|đó|đấy|gì|sao|nữa)$/u
+const BEFORE_EM = /^(?:thôi|(?:thôi )?khỏi|khoan)$|\S (?:nhé|nha|đi|rồi|luôn|đâu|chứ|đã|ạ|thôi|vậy|hả|không|chưa|nào|đó|đấy|gì|sao|nữa|hết)$/u
 /** And this asks somebody to speak, who has come to the desk: no yes to anything. */
 const SPEAK_UP = /(?:^| )(?:nói|hỏi|kể) đi$/u
 /** Their words without that end; the same where nothing else is left, or a word that has its sense from it: "well then", "yes please". */

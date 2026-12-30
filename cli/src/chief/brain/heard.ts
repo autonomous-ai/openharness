@@ -247,6 +247,8 @@ const TELLS_OF = has(`${OF_OTHERS}|it s|it is|is|are|was|were|thought|nó đang|
  * other (both at once were asked three times over, and nothing was ever sent). "Do it", to "do this, or not?", is to do it.
  * `neither`: a no, and nothing says what instead. Undefined: for the model.
  */
+/** None of what was put to them: "neither", "không cái nào". To whether something is done it is no answer that code can tell. */
+const NEITHER = whole('(?:(?:um|oh|well|hmm?|no|sorry|không|thôi) )*(?:neither(?: one| of (?:them|those|these|the two))?|none(?: of (?:them|those|these|the two|it))?|not either(?: one)?|(?:i )?(?:don t|do not) (?:really )?(?:like|want) (?:either(?: of (?:them|those))?|any of (?:them|those))|(?:không|chẳng) (?:cái|màu|phương án) nào|(?:cả hai|hai cái)(?: đều)? không)(?: (?:please|thanks|thank you|really|actually|cả|hết|nhé))*')
 const LIKES_IT = new RegExp(`^\\s*(?:(?:that(?:['’]s| is) |sounds )?(?:${GLAD_WORDS})\\s*[,.!…]+\\s+)+(?=\\S)`, 'iu')
 export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'>, words: string, put?: Put, before = '', isBack = false): Choice | 'neither' | 'either' | undefined {
   const { options } = d
@@ -261,6 +263,7 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     if (typeof choice === 'object') return isNo(wish) && !holdsBack(plain(wish)) ? { ...choice, sure: false } : choice
   }
   const offered = offers(d.spoken)
+  if (!offered.one && NEITHER.test(plain(words))) return 'neither'
   const other = (option: number | undefined): number | undefined => (options.length === 2 && option !== undefined ? 1 - option : undefined)
   const yes = only(options, (option) => YES_OPTION.test(option)), no = only(options, (option) => NO_OPTION.test(option))
   // "Great.", "I think so.", "not really": said back.

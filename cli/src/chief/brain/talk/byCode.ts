@@ -820,8 +820,10 @@ export function openByCode(talk: Talking): ByCode {
     }
     if (short === 'nothing') {
       // "Thôi." to what was just asked is a no. It may be to all of it, so that no is said back.
-      const never = asked && isAt(turn, asked) === 'said' && /^(?:thôi|bỏ đi|cancel(?: that)?)$/u.test(plain(heard)) ? understood(asked, 'no', turn.put, turn.before, turn.isBack) : undefined
+      const isNever = asked !== undefined && isAt(turn, asked) === 'said' && /^(?:thôi|bỏ đi|cancel(?: that)?)$/u.test(plain(heard)), never = isNever ? understood(asked, 'no', turn.put, turn.before, turn.isBack) : undefined
       if (asked && typeof never === 'object') return did('that is a no to what was just asked, or to all of it: the no is said back', () => talk.sayBack(turn, asked, { ...never, sure: false }))
+      // Of two colours no such thing is a no: it met silence, and the question stood there.
+      if (isNever && !turn.put) return did('they want nothing of what was just asked: they are asked whether it is still needed', () => talk.askNeeded(turn, asked!))
       turn.spoken = true
       return did('they want nothing: nothing is said', () => talk.listenOn(true))
     }
