@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { openDoor, openIdeasDoor, openTalkDoor, type Door } from './door.js'
+import { openDoor, openMindDoor, openTalkDoor, type Door } from './door.js'
 
 let model: Server, door: Door, isPlain: boolean, answers: (request: IncomingMessage, response: ServerResponse) => void
 let got: Array<{ url: string; headers: IncomingMessage['headers']; body: string }>, logged: string[]
@@ -27,6 +27,16 @@ describe('between Talk and the model', () => {
   it('passes a request on as it came', async () => {
     expect(await (await ask()).json()).toEqual({ ok: true })
     expect(got[0]).toMatchObject({ url: '/way/v1/messages?beta=true', body: JSON.stringify(asked), headers: { 'x-api-key': 'a made-up key', 'anthropic-version': '1', host: `127.0.0.1:${(model.address() as AddressInfo).port}` } })
+  })
+
+  // fetch takes x-api-key along a redirect to another host (it drops only authorization): the key would be that host's.
+  it('follows no redirect, so its key reaches no other host', async () => {
+    const other = createServer((request, response) => { got.push({ url: `other:${request.url}`, headers: request.headers, body: '' }); response.writeHead(200).end('{}') })
+    await new Promise<void>((done) => other.listen(0, '127.0.0.1', done))
+    answers = (_, response) => { response.writeHead(307, { location: `http://127.0.0.1:${(other.address() as AddressInfo).port}/v1/messages` }).end() }
+    expect((await ask()).status).toBeGreaterThanOrEqual(500)
+    expect(got.map(({ url }) => url)).toEqual(['/way/v1/messages?beta=true'])
+    other.closeAllConnections(); await new Promise((done) => other.close(done))
   })
 
   it('gives no tool to choose where the answer is to come from what was given', async () => {
@@ -243,7 +253,7 @@ describe('between Talk and the model', () => {
   it('is a door for Ideas too, to the model for the ideas, that lets no key through and falls back to nobody', async () => {
     const at = (way: string): string => `http://127.0.0.1:${(model.address() as AddressInfo).port}${way}`, ours = { baseUrl: at('/ours'), model: 'our own', key: async () => 'k', keyHelper: 'x' }
     answers = (request, response) => { response.writeHead(request.url!.startsWith('/relay') ? 503 : 200).end('here') }
-    const ideas = await openIdeasDoor({ ...ours, minds: { ideas: { baseUrl: at('/relay'), model: 'our other', isOurs: true } } }, () => {})
+    const ideas = await openMindDoor({ ...ours, minds: { ideas: { baseUrl: at('/relay'), model: 'our other', isOurs: true } } }, 'ideas', () => {})
     expect(ideas.model.model).toBe('our other')
     const key = `shop_${'a1b2c3d4'.repeat(4)}`
     expect((await fetch(`${ideas.model.baseUrl}/v1/messages`, { method: 'POST', body: JSON.stringify({ ...asked, model: 'our other', messages: [{ role: 'user', content: `the key is ${key}` }] }) })).status).toBe(503)

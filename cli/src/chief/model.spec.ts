@@ -16,6 +16,7 @@ import { asking } from './brain/look.js'
 import { readsAs } from './brain/reads.js'
 import { toWhom } from './brain/toWhom.js'
 import { keyHelper, modelAccess, NoKey, printModelKey, VoiceFailed, voiceAccess, type AccessToken } from './model.js'
+import type { OwnModels } from './shared/ownModel.js'
 
 interface Asked { path: string; headers: IncomingMessage['headers']; body: any }
 type Reply = (res: ServerResponse, asked: Asked) => unknown
@@ -57,11 +58,11 @@ const log = (line: string) => { lines.push(line) }
 const withChief: Reply = (res, asked) => asked.path === '/api/chief/token'
   ? json(res, 200, { success: true, data: { token: `hnc_${++tokens}`, expiresIn: 1_800, model: 'the-model' } }) : json(res, 404, {})
 /** What Claude Code gets from its helper, run in this process. */
-async function printed(): Promise<{ code: number; out: string; err: string }> {
+async function printed(argv: string[] = [], theirs?: () => OwnModels): Promise<{ code: number; out: string; err: string }> {
   let out = '', err = ''
   const spies = [vi.spyOn(process.stdout, 'write').mockImplementation((text) => { out += String(text); return true }),
     vi.spyOn(process.stderr, 'write').mockImplementation((text) => { err += String(text); return true })]
-  try { return { code: await printModelKey(), out, err } } finally { for (const spy of spies) spy.mockRestore() }
+  try { return { code: await printModelKey(argv, theirs), out, err } } finally { for (const spy of spies) spy.mockRestore() }
 }
 
 beforeAll(async () => {
@@ -149,6 +150,49 @@ describe('with a key file', () => {
     expect(lines).toEqual([`[chief] no model: ${why}`, `[chief] no voice: ${why}`])
     expect(await printed()).toEqual({ code: 1, out: '', err: `No key for Chief's model: ${why}\n` })
     expect(backend.asked).toEqual([])
+  })
+})
+
+// "Your own model" (part 9): a mind the person chose goes to their address, with their key alone, and to nobody in its place.
+describe('a mind of the person\'s own', () => {
+  const THEIRS = 'https://their.example/root'
+  /** Talk and Think on their own model, Ideas taken back to ours; [key]: what this computer has of it. */
+  const theirs = (key: string | undefined = 'Theirs_1') => (): OwnModels => ({
+    talk: { n: 1, by: 'mac', url: THEIRS, model: 'their-talk', ...(key && { key }) },
+    think: { n: 2, by: 'mac', url: THEIRS, model: 'their-think', ...(key && { key }) },
+    ideas: { n: 3, by: 'mac', gone: true },
+  })
+
+  it('goes to their address, by their model and with their key, Think too; what they did not choose stays ours', async () => {
+    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))
+    const access = (await modelAccess(log, theirs()))!
+    expect(access.minds).toEqual({
+      talk: { baseUrl: THEIRS, model: 'their-talk', keyHelper: keyHelper(undefined, undefined, 'talk'), key: expect.any(Function), isTheirs: true },
+      think: { baseUrl: THEIRS, model: 'their-think', keyHelper: keyHelper(undefined, undefined, 'think'), key: expect.any(Function), isTheirs: true },
+      ideas: { baseUrl: `${relay.url}/deepseek/anthropic`, model: 'deepseek-v4-pro', isOurs: true },
+    })
+    expect([await (access.minds!.talk as { key(): Promise<string> }).key(), await access.key()]).toEqual(['Theirs_1', 'Pump_abc'])
+    expect(keyHelper(undefined, undefined, 'talk')).toMatch(/ __chief-key talk$/)
+    expect(await printed(['talk'], theirs())).toEqual({ code: 0, out: 'Theirs_1\n', err: '' })
+    expect(await printed([], theirs())).toEqual({ code: 0, out: 'Pump_abc\n', err: '' })
+    expect(lines).toEqual([])
+  })
+
+  it('with no key for it on this computer has none, says why, and is never given ours', async () => {
+    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))
+    const access = (await modelAccess(log, theirs(undefined)))!
+    await expect((access.minds!.talk as { key(): Promise<string> }).key()).rejects.toThrow(new NoKey('your own model for talking has no key on this computer'))
+    expect(await printed(['talk'], theirs(undefined))).toEqual({ code: 1, out: '', err: "No key for Chief's model: your own model for talking has no key on this computer\n" })
+  })
+
+  // Hearing and the voice go through our server on their sign-in, or a tester's relay, whatever model they chose.
+  it('leaves the voice as it was: their address and key are never asked for it', async () => {
+    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))
+    await modelAccess(log, theirs())
+    relay.reply = (res) => { res.writeHead(200, { 'content-type': 'audio/pcm' }).end(Buffer.alloc(320)) }
+    const voice = (await voiceAccess(log, async () => { throw new Error('never asked') }))!
+    for await (const _ of voice.speak('Hello.', AbortSignal.timeout(5_000))) { /* each piece */ }
+    expect(relay.asked.map(({ path, headers }) => [path.split('?')[0], headers['xi-api-key']])).toEqual([['/elevenlabs/text-to-speech/bIHbv24MWmeRgasZH58o/stream', 'Pump_abc']])
   })
 })
 

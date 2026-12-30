@@ -9,6 +9,7 @@ import type { ChiefLine } from '../types.js'
 import { openNotes } from '../brain/notes.js'
 import { stamp } from '../brain/page.js'
 import { Book, none, TALK_DAYS } from './book.js'
+import { OWN_FILE, readOwn } from './ownModel.js'
 import { AGAIN_MS, FIRST_MS, GONE_MS, HERE_MS, OVER_MS, PAGE_BYTES, RETRY_MOST_MS, Share, SOON_MS, TAKE_MS, TAKEN_MS } from './share.js'
 
 const root = mkdtempSync(join(tmpdir(), 'chief-share-'))
@@ -30,6 +31,10 @@ class Computer {
   readonly lines: string[] = []
   isOn = true
   isOld = false
+  /** Its Chief is older than the own model's field: it neither says one nor reads one. */
+  isOlder = false
+  /** Taken out of the account: no other computer lists it any more. */
+  isOut = false
   isStarting = false
   isKnown = true
   /** How far its clock is off. */
@@ -46,7 +51,7 @@ class Computer {
 
   start(): Share {
     return new Share({
-      folder: () => this.folder, computers: () => (this.isKnown ? net.filter((other) => other !== this).map(({ id, isOn }) => ({ id, isOn })) : null),
+      folder: () => this.folder, computers: () => (this.isKnown ? net.filter((other) => other !== this && !other.isOut).map(({ id, isOn }) => ({ id, isOn })) : null),
       forgot: (until) => { this.untils.push(until) },
       without: async (body) => {
         const ran = this.chief !== null
@@ -84,18 +89,23 @@ class Computer {
 
 /** One sealed request: what crosses is text, and it takes real time, or never comes back. */
 async function ask(from: Computer, to: Computer, payload: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>> {
+  const older = (said: unknown): unknown => { if (said && typeof said === 'object') delete (said as { own?: unknown }).own; return said }
+  if (from.isOlder) older(payload)
   const text = JSON.stringify(payload)
   sent.push({ from: from.id, to: to.id, bytes: text.length, text })
   if (!to.isOn || !from.isOn || cut.has(from.id + to.id) || cut.has(to.id + from.id)) {
     await new Promise((done) => setTimeout(done, timeoutMs))
     throw new Error('notice_post timed out')
   }
+  // The relay seals to the account's computers alone.
+  if (from.isOut || to.isOut) throw new Error('NOT_ALLOWED')
   if (to.isOld) throw new Error('BAD_REQUEST')
   if (to.isStarting) throw new Error('NOT_ALLOWED')
   inFlight++
   try {
     await new Promise((next) => setImmediate(next))
-    return JSON.parse(JSON.stringify(await to.share.heard(from.id, (JSON.parse(text) as { chief: unknown }).chief))) as Record<string, unknown>
+    const given = (JSON.parse(text) as { chief: unknown }).chief, answer = JSON.parse(JSON.stringify(await to.share.heard(from.id, to.isOlder ? older(given) : given))) as Record<string, unknown>
+    return to.isOlder || from.isOlder ? { ...answer, ...(answer.chief !== undefined && { chief: older(answer.chief) }) } : answer
   } finally { inFlight-- }
 }
 /** Until nothing is on its way: packing and reading take real time, the clock none. */
@@ -267,6 +277,72 @@ describe('what is written on one computer', () => {
     await pass(SOON_MS)
     expect(laptop.lines).toEqual(['[chief] share: 1 lines from another computer'])
     expect([...desk.lines, ...laptop.lines].join()).not.toMatch(/SECRET|desk|laptop/)
+  })
+})
+
+// "Your own model" (part 9): set once for every computer of theirs, its key in no line of the book and no log.
+describe('their own model', () => {
+  const KEY = 'sk-made-up-0123456789abcdef', NEW_KEY = 'sk-made-up-fedcba9876543210'
+  const talk = (url: string, key?: string) => ({ url, model: 'their-talk', ...(key && { key }) })
+  const chosen = (computer: Computer) => readOwn(computer.folder).talk
+
+  it('is on every other computer at once, on one that was off when it is back, and Chief starts again on it there', async () => {
+    const [desk, laptop, mini] = [new Computer('desk'), new Computer('laptop'), new Computer('mini')]
+    await desk.plug(); await laptop.plug()
+    mini.isOn = false
+    const starts = laptop.starts
+    await desk.share.own('talk', talk('https://models.example', KEY))
+    await quiet()
+    expect([chosen(desk), chosen(laptop)]).toEqual([{ n: 1, by: 'desk', ...talk('https://models.example', KEY) }, { n: 1, by: 'desk', ...talk('https://models.example', KEY) }])
+    expect(laptop.starts).toBe(starts + 1)
+    expect(chosen(mini)).toBeUndefined()
+    mini.isOn = true
+    desk.share.back('mini')
+    await quiet()
+    expect(chosen(mini)?.key).toBe(KEY)
+  })
+
+  it('changed or taken back on one is so on every one, and a computer taken out of the account gets no more of it', async () => {
+    const [desk, laptop, old] = [new Computer('desk'), new Computer('laptop'), new Computer('old')]
+    await desk.plug(); await laptop.plug(); await old.plug()
+    await desk.share.own('talk', talk('https://models.example', KEY))
+    await quiet()
+    old.isOut = true
+    await laptop.share.own('talk', talk('https://models.example', NEW_KEY))
+    await quiet()
+    expect([chosen(desk)?.key, chosen(laptop)?.key, chosen(old)?.key]).toEqual([NEW_KEY, NEW_KEY, KEY])
+    await desk.share.own('talk', null)
+    await quiet()
+    expect([chosen(desk), chosen(laptop)]).toEqual([{ n: 3, by: 'desk', gone: true }, { n: 3, by: 'desk', gone: true }])
+    expect(chosen(old)?.key).toBe(KEY)
+    expect(sent.filter(({ to, from, text }) => (to === 'old' || from === 'old') && text.includes(NEW_KEY))).toEqual([])
+  })
+
+  it('is left as it is by an exchange with a Chief older than it: neither taken for gone nor written back empty', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    laptop.isOlder = true
+    await desk.plug(); await laptop.plug()
+    await desk.share.own('think', { url: 'https://models.example', model: 'their-think', key: KEY })
+    await quiet()
+    laptop.write('from the older one')
+    await pass(SOON_MS)
+    expect(desk.talk).toEqual(['from the older one'])
+    expect(readOwn(desk.folder).think?.n).toBe(1)
+    expect(existsSync(join(laptop.folder, OWN_FILE))).toBe(false)
+  })
+
+  it('has its key in no line of the book, no log line and nothing but its own file', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug(); await laptop.plug()
+    await desk.share.own('ideas', { url: 'https://models.example', model: 'their-ideas', key: KEY })
+    desk.write('a line after it')
+    await pass(SOON_MS)
+    for (const computer of [desk, laptop]) {
+      const files = readdirSync(computer.folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && entry.name !== OWN_FILE)
+      expect(files.map((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf8')).join('\n')).not.toContain(KEY)
+      expect([...computer.lines, ...computer.told.map((line) => JSON.stringify(line))].join('\n')).not.toContain(KEY)
+    }
+    expect(laptop.talk).toEqual(['a line after it'])
   })
 })
 
