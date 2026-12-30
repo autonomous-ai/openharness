@@ -128,6 +128,7 @@ import {
 } from './devicesListener.js'
 import { toastText } from '../cable/toastLine.js'
 import { PANE_TOLD_MS, PANE_WAIT_MS, SETTLE_WITHIN_MS } from '../cable/paneDelivery.js'
+import { chiefFolder } from '../chief/folder.js'
 import { startChiefProcess } from '../chief/host.js'
 import { voiceAccess } from '../chief/model.js'
 import { DEVICES, STANDBY } from '../chief/standby.js'
@@ -377,6 +378,15 @@ const recorded = (says: 'idle' | 'busy'): void => {
   readers.owners.set('sess-1', { engine: 'claude', pid: 4242 })
   readers.working.set('sess-1', says === 'busy')
 }
+// The list of the agents outside Harness that Chief is told of, the real one unless a spec gives its own; and whether its code was
+// ever read.
+const outsideLists = vi.hoisted(() => ({ isRead: false, open: vi.fn<typeof import('../cable/hosts/outsideList.js')['openOutsideList']>() }))
+vi.mock('../cable/hosts/outsideList.js', async (real) => {
+  outsideLists.isRead = true
+  const actual = await real<typeof import('../cable/hosts/outsideList.js')>()
+  if (!outsideLists.open.getMockImplementation()) outsideLists.open.mockImplementation(actual.openOutsideList)
+  return { ...actual, openOutsideList: outsideLists.open }
+})
 // Chief's process and the tools' own way to a computer, where a test stands in for neither.
 vi.mock('../chief/host.js', () => ({ startChiefProcess: vi.fn() }))
 vi.mock('../agentClient/daemon.js', async (real) => ({ ...await real<object>(), openDaemon: vi.fn() }))
@@ -39174,5 +39184,147 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       // The post of its start found no dial yet, that of A's sync one, and both rows went in one.
       expect(said(p.b, '[device] row')).toEqual(['all · no dial', 'all · taken', 'stopped · taken'].map((what) => `[device] row · post · ${what}`))
     })
+  })
+})
+
+// Last in this file: until here nobody listens, whatever the devices are asked, so its code is not read.
+describe('the agents outside Harness, written down while Chief listens (cable/hosts/outsideList.ts)', () => {
+  type Turned = (isOn: boolean) => Promise<void>
+  const ID = observedAgentId('claude', 'sess-1')
+  const hook = (event: ObservedHookEvent['event'], over: Partial<ObservedHookEvent> = {}): ObservedHookEvent => ({
+    engine: 'claude', sessionId: 'sess-1', event, cwd: '/work/api', callerPid: 4242, transcriptPath: '/t/sess-1.jsonl', hostHints: {}, ...over,
+  })
+  const file = (machineId = 'machine-1') => join(chiefFolder(machineId, dataDir)!, 'outside.json')
+  const rows = (machineId?: string) => (JSON.parse(readFileSync(file(machineId), 'utf8')) as { rows: Array<Record<string, unknown>> }).rows
+  const dialList = async (port: DevicesPort) => { port.swarms(null); return (await (seen.dial as unknown as DaemonCableHost).listAgentSnapshot()).agents }
+  /** The devices with the switch that Chief's listening will be, and a dial, for which this computer is scanned. */
+  const begin = (over: Parameters<typeof start>[0] = {}) => {
+    let turned: Turned = async () => {}
+    const all = start({ faults: ['fleet'], chief: { start: () => ({ stop: () => {} }), voice: async () => null, listens: (turn) => { turned = turn } }, ...over })
+    seen.host.watching!(true)
+    return { ...all, turned: (isOn: boolean) => turned(isOn) }
+  }
+
+  /** The scan is in, and what no head was found of in five seconds is told of all the same. */
+  const headWait = async () => {
+    await eventually(() => expect(readers.scans).toBeGreaterThan(0))
+    for (let i = 0; i < 8; i++) { await vi.advanceTimersByTimeAsync(1_000); await landed() }
+  }
+
+  it('nobody listens: none of its code is read, and nothing is written', async () => {
+    vi.useFakeTimers()
+    const { port } = start({ faults: ['fleet'], listen: fakeListener().listen })
+    seen.host.watching!(true)
+    port.observed(hook('turn-start'))
+    port.observed({ engine: 'claude', sessionId: 'sess-1', event: 'asked', tool: 'Bash', summary: 'npm test', cwd: '/work/api' })
+    await eventually(() => expect(readers.scans).toBeGreaterThan(0))
+    await vi.advanceTimersByTimeAsync(180_000)
+    expect(await dialList(port)).toMatchObject([{ id: ID }])
+    expect(existsSync(join(dataDir, 'chief'))).toBe(false)
+    expect(outsideLists.isRead).toBe(false)
+  })
+
+  it('is written from the first scan on, follows each hook, and stops with Chief', async () => {
+    vi.useFakeTimers()
+    let agents: RegisteredSession[] = []
+    const { port, turned } = begin({
+      core: fakeCore({ dataDir, agents: { advertised: vi.fn(() => agents) } }),
+      // Harness's own agents, as this process hears of them: by the time the first list is made.
+      refresh: async () => { agents = [{ agentId: 'h1', registeredAt: 1, engine: 'claude', sessionId: 'sess-2' }] as RegisteredSession[] },
+    })
+    port.observed(hook('turn-start'))
+    port.observed(hook('turn-start', { sessionId: 'sess-2', callerPid: 4343 }))
+    await turned(true)
+    // The conversation is in no home here: its state alone, once the wait for its head is over.
+    await eventually(() => expect(outsideLists.open).toHaveBeenCalled())
+    await headWait()
+    await eventually(() => expect(rows()).toMatchObject([{ id: ID, state: 'working', conversation: 'sess-1' }]))
+    expect(rows()[0]).not.toHaveProperty('path')
+    port.observed({ engine: 'claude', sessionId: 'sess-1', event: 'asked', tool: 'Bash', summary: 'npm test', cwd: '/work/api' })
+    await eventually(() => expect(rows()).toMatchObject([{ state: 'asking', question: { kind: 'leave' } }]))
+    await turned(false)
+    port.observed(hook('turn-start'))
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(rows()).toMatchObject([{ state: 'asking' }])
+    expect(logs.join('\n')).not.toMatch(/sess-1|npm test|\/work\/api/)
+  })
+
+  it('a stop writes what is so, before the lists it is made of are emptied', async () => {
+    vi.useFakeTimers()
+    const { port, turned } = begin()
+    port.observed(hook('turn-start'))
+    await turned(true)
+    await headWait()
+    await eventually(() => expect(rows()).toMatchObject([{ state: 'working' }]))
+    port.observed(hook('needs-input'))
+    await port.stop()
+    expect(rows()).toHaveLength(1)
+    expect(rows()[0].state).not.toBe('stopped')
+    // Turned on by whoever did not hear of the stop.
+    outsideLists.open.mockClear()
+    await turned(true)
+    expect(outsideLists.open).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['signed out', () => ({ core: fakeCore({ dataDir, machine: { id: vi.fn(() => null) } as never }) })],
+    ['with no agents outside a pane', () => {
+      const switched = env as { HARNESS_DEVICE_OBSERVED: boolean }
+      switched.HARNESS_DEVICE_OBSERVED = false
+      onTestFinished(() => { switched.HARNESS_DEVICE_OBSERVED = true })
+      return {}
+    }],
+  ])('%s there is none', async (_, over) => {
+    outsideLists.open.mockClear()
+    const { turned } = begin(over())
+    await turned(true)
+    expect(outsideLists.open).not.toHaveBeenCalled()
+    expect(existsSync(join(dataDir, 'chief'))).toBe(false)
+  })
+
+  it('a Clarify that went is told to it', async () => {
+    const clarified = vi.fn()
+    outsideLists.open.mockReturnValueOnce({ changed: () => {}, scanned: () => {}, clarified, close: async () => {} })
+    const listener = fakeListener()
+    const { port, turned } = begin({ listen: listener.listen })
+    await turned(true)
+    port.observed(hook('session-start'))
+    const poll = port.inboxPoll({ pollId: 'p1', sessionId: 'sess-1' })
+    const { id } = listener.notice({ text: 'Waiting · Merge it?', engine: 'claude', sessionId: 'sess-1' }) as { id: string }
+    expect(await (seen.dial as unknown as DaemonCableHost).clarify(id)).toEqual({ ok: true, agentId: ID })
+    await poll
+    expect(clarified.mock.calls).toEqual([[ID]])
+  })
+
+  it.each([
+    ['its part fails at every call', { faults: ['fleet', 'outside'] }],
+    ['it can\'t be opened', {}, () => { throw new TypeError('sess-1') }],
+    ['it throws whatever it is told', {}, () => {
+      const fail = (): never => { throw new TypeError('sess-1') }
+      return { changed: fail, scanned: fail, clarified: fail, close: async () => fail() }
+    }],
+  ] as const)('the dial hears what it hears without it: %s', async (_, over, opened?: () => never) => {
+    vi.useFakeTimers()
+    const heard = async (isOn: boolean) => {
+      readers.scans = 0
+      const { port, turned } = begin(isOn && 'faults' in over ? { faults: [...over.faults] } : {})
+      await turned(isOn)
+      const lists = []
+      const at = async (event: Parameters<DevicesPort['observed']>[0]) => { port.observed(event); await vi.advanceTimersByTimeAsync(100); lists.push(await dialList(port)) }
+      await at(hook('turn-start'))
+      await eventually(() => expect(readers.scans).toBeGreaterThan(0))
+      await at({ engine: 'claude', sessionId: 'sess-1', event: 'asked', tool: 'Bash', summary: 'npm test', cwd: '/work/api' })
+      await turned(false)
+      await at(hook('turn-start'))
+      const told = seen.cable.calls.map(([name]) => name)
+      await port.stop()
+      return { lists, told }
+    }
+    const without = await heard(false)
+    expect(without.lists.map(([row]) => row.id)).toEqual([ID, ID, ID])
+    if (opened) outsideLists.open.mockImplementationOnce(opened)
+    expect(await heard(true)).toEqual(without)
+    expect(logs.some((line) => line.startsWith('[devices] outside failed · '))).toBe(true)
+    expect(logs.join('\n')).not.toMatch(/sess-1/)
   })
 })
