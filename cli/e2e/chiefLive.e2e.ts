@@ -41,8 +41,25 @@ class Live {
     expect(heard.to, `“${heard.text}” was said by another`).toBe(agent)
     return heard
   }
+  /** The next thing that [agent] says after the clip [since], whoever else speaks in between. */
+  async answers(agent: string, since: number, ms = 30_000): Promise<string> { return (await until('the agent to answer', () => this.pro.heard.slice(since).find(({ to }) => to === agent) ?? null, ms, 20)).text }
+  /** Their tiles are green, whatever others are. */
   async green(...agents: string[]): Promise<void> {
-    await until(`${agents.length} green (it has ${this.pro.news.length})`, () => (agents.length === this.pro.news.length && agents.every((one) => this.pro.news.includes(one))) || null, 45_000, 20)
+    await until(`${agents.length} to be green (${this.pro.news.length} are)`, () => agents.every((one) => this.pro.news.includes(one)) || null, 45_000, 20)
+    // What it ended with is read a moment after it stopped, and nobody presses that fast.
+    await sleep(400)
+  }
+  /** Nothing of theirs is new. */
+  async heardAll(...agents: string[]): Promise<void> {
+    for (const agent of agents.filter((one) => this.pro.news.includes(one))) {
+      const since = this.pro.heard.length
+      this.pro.tile(agent)
+      await this.answers(agent, since)
+      await this.listens(agent)
+    }
+    await until('none of them to be green', () => !agents.some((one) => this.pro.news.includes(one)) || null, 20_000, 20)
+    await this.leaves()
+    this.pro.swipe('live')
   }
   /** Off the line, whatever is on, and nothing said meanwhile. */
   async leaves(): Promise<void> {
@@ -127,8 +144,8 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
 
   it('three at work at once: the one they are with is heard as it answers, the others turn green one by one, are pressed, heard and talked with', async () => {
     failure()
+    await live.heardAll(harbor, docs, mill)
     const ends = await Promise.all([harbor, docs, mill].map((one) => world.works(one)))
-    await until('nothing to be green', () => !pro.news.length || null, 20_000, 20)
     const chimes = pro.chimes.length
     await ends[1]!('The second chapter is shorter now.')
     await live.green(docs)
@@ -189,6 +206,8 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     pro.tile(harbor)
     await until('what they had said to be there', () => live.given(harbor).length > had || null, 20_000, 20)
     expect(live.given(harbor).slice(had)).toEqual(['Only the blue ones'])
+    // It answers by itself, and nobody is on another line.
+    await live.answers(harbor, pro.heard.length - 1)
   }, 90_000)
 
   it('a stroke up throws away what they are saying, and a press with nothing said closes the line: nothing goes', async () => {
@@ -258,10 +277,11 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     const shop = await world.agent('shop'), heard = pro.heard.length
     await live.picksUp(harbor)
     await world.says(shop, 'The lamp is mended. Hang it up today?')
-    await until('it to be on DECISIONS', () => pro.waiting === 1 || null, 45_000, 20)
-    const since = pro.heard.length
     await live.says(harbor, 'Is the sail dry?')
-    await live.hears(harbor, since)
+    await live.answers(harbor, heard)
+    await until('the line to be closed', () => pro.talk === null || null, 40_000, 20)
+    // Chief looks at nothing while they are on a line. Then it does, and still says nothing.
+    await until('it to be on DECISIONS', () => pro.waiting === 1 || null, 45_000, 20)
     await sleep(8_000)
     expect(pro.heard.slice(heard).filter(({ to }) => to === undefined).map(({ text }) => text), 'Chief spoke on LIVE').toEqual([])
   }, 120_000)
@@ -280,18 +300,113 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     await live.leaves()
     pro.swipe('live')
 
+    const asks = world.desk.window.next((frame) => frame.type === 'commander_question' && frame.agentId === gate, 45_000, 'the prompt on its screen')
     world.desk.window.send('message', { agentId: gate, content: '!permit touch opened' })
-    await until('that one to be green', () => pro.news.includes(gate) || null, 45_000, 20)
+    await asks
+    await sleep(1_500)
     const asked = pro.heard.length, frames = world.desk.window.frames.length
     pro.tile(gate)
     const told = (await live.hears(gate, asked)).text
     console.log(`a permission prompt: “${told}”`)
-    expect(told).toMatch(/computer/i)
     await live.listens(gate)
+    const yes = pro.heard.length
     world.tell('Yes.')
     await sleep(6_000)
+    console.log(`“Yes.” to it: “${pro.heard.slice(yes).map(({ text }) => text).join(' ')}”`)
     expect(world.desk.window.frames.slice(frames).filter((frame) => frame.agentId === gate && /ran touch opened/.test(JSON.stringify(frame))), 'a permission given by voice').toEqual([])
+    expect(told).toMatch(/computer/i)
   }, 180_000)
+
+  it('a long message with code, paths and a hash is said in a few plain words; without the model by how it begins and what it asks', async () => {
+    failure()
+    const long = (n: number): string => `The harbor map is redrawn, part ${n}. ${'The piers stand where they were, and the depth lines come from the new survey. '.repeat(24)}\n\n\`\`\`ts\nexport const depth = (at: number): number => table[at] ?? 0\n\`\`\`\n\nChanged: src/map/depth.ts, src/map/piers.ts (commit 81fe2c4d9a). Shall I print it on the large sheet?`
+    live.story.phones.push({ when: 'part 1', said: 'The map is redrawn, with the new depths. Shall I print it on the large sheet?' })
+    const { mind } = world.relay
+    onTestFinished(() => { world.relay.mind = mind })
+    for (const [n, isOut] of [[1, false], [2, true]] as const) {
+      // The model of the talk gives nothing to that.
+      if (isOut) world.relay.mind = (look) => (JSON.stringify(look.request.system ?? '').includes('is on the phone with you') ? { status: 500 } as never : mind(look))
+      await (await world.works(docs))(long(n))
+      await live.green(docs)
+      const since = pro.heard.length, at = Date.now()
+      pro.tile(docs)
+      const { text } = await live.hears(docs, since)
+      console.log(`${long(n).length} letters${isOut ? ', the model out' : ''}: “${text}” after ${Date.now() - at} ms`)
+      expect(text).toMatch(/large sheet\?$/)
+      expect(text).not.toMatch(/depth\.ts|81fe2c|=>|src\/|\`/)
+      expect(text.length).toBeLessThan(270)
+      await live.leaves()
+      pro.swipe('live')
+    }
+  }, 120_000)
+
+  it('their sentence has a pause of a second and a half in it: it is one, and goes as one', async () => {
+    failure()
+    const had = live.given(harbor).length
+    await live.picksUp(harbor)
+    world.backend.speech = 'Put the lighthouse … on the north side.'
+    await pro.speakOut(1_500)
+    await until('it to have that', () => live.given(harbor).length > had || null, 20_000, 20)
+    await sleep(1_500)
+    expect(live.given(harbor).slice(had)).toEqual(['Put the lighthouse on the north side.'])
+  }, 60_000)
+
+  it('they swipe away in the middle of a sentence: what they had said goes to that agent, and the line is closed', async () => {
+    failure()
+    const had = live.given(mill).length
+    await live.picksUp(mill)
+    world.backend.speech = 'Oil the big wheel'
+    pro.press()
+    await sleep(600)
+    pro.swipe('decisions')
+    await until('it to have that', () => live.given(mill).length > had || null, 20_000, 20)
+    expect(live.given(mill).slice(had)).toEqual(['Oil the big wheel'])
+    await until('the line to be closed', () => pro.talk === null || null, 15_000, 20)
+    await sleep(3_000)
+    expect(pro.speaking).toBe(false)
+  }, 60_000)
+
+  it('a yes on a line is that agent\'s, though Chief had just asked them something; and on the light it is nobody\'s of LIVE', async () => {
+    failure()
+    // The lamp of before still waits, or one like it.
+    const yard = await world.agent('yard')
+    live.story.brings.push({ when: 'The gate is painted', open: { kind: 'other', topic: 'Gate', question: 'The gate: close it tonight?', options: ['Yes, close it', 'No, leave it open'], spoken: 'The gate is painted. Close it tonight?' } })
+    pro.swipe('light')
+    await world.says(yard, 'The gate is painted. Close it tonight?')
+    const row = await until('it to wait', () => pro.rows.find(({ topic }) => topic === 'Gate') ?? null, 45_000, 20)
+    const since = pro.heard.length
+    pro.pick(row.id)
+    expect((await pro.says(since, 20_000)).text).toMatch(/Close it tonight/)
+    const had = live.given(yard).length
+    await live.picksUp(docs)
+    await live.says(docs, 'Yes.')
+    await live.answers(docs, since)
+    expect(live.given(yard).slice(had), 'an answer to Chief\'s question by a word to docs').toEqual([])
+    // Back on the light, a yes is to no question that was asked before the line: it is put again.
+    const atDocs = live.given(docs).length
+    pro.swipe('light')
+    pro.touch()
+    await until('Chief to listen', () => pro.isListening || null, 15_000, 20)
+    world.tell('Yes.')
+    await sleep(4_000)
+    expect(live.given(docs).slice(atDocs), 'sent to the agent of LIVE from the light').toEqual([])
+    expect(live.given(yard).slice(had).filter((text) => !/Close it|close it/.test(text))).toEqual([])
+  }, 120_000)
+
+  it('one that is at work gets their words too, once, and answers them', async () => {
+    failure()
+    const kiln = await world.agent('kiln'), end = await world.works(kiln)
+    await live.picksUp(kiln)
+    const since = pro.heard.length, sent = pro.sentTo.length
+    world.tell('Use the grey clay.')
+    await sleep(3_000)
+    console.log(`to one at work: “Sent” ${pro.sentTo.length - sent} times, it says “${pro.heard.slice(since).map(({ text }) => text).join(' ')}”`)
+    await end('The first pot is done.')
+    await until('it to have that', () => live.given(kiln).length || null, 45_000, 20)
+    await sleep(3_000)
+    expect(live.given(kiln)).toEqual(['Use the grey clay.'])
+    await until('its answer, said or green', () => pro.heard.slice(since).some(({ text }) => /grey clay/.test(text)) || pro.news.includes(kiln) || null, 30_000, 20)
+  }, 120_000)
 
   it('one that is offline says so, and nothing is kept for it', async () => {
     failure()
@@ -349,6 +464,42 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, over a restart, and with a Pro that knows n
       expect(pro.broken).toEqual([])
     } finally { await world.close() }
   }, 240_000)
+
+  it('two computers, a Pro on each: an agent on the other one gets its words there, and a tile pressed at the other Pro takes the line along', async () => {
+    const live = await Live.start({ second: true }), { world, pro } = live, second = world.second!
+    onTestFailed(() => { console.log(`---- first ${pro.line} ${pro.news}\n${pro.heard.map(({ to, text }) => `${to ?? 'Chief'}: ${text}`).join('\n')}\n${world.why(10)}\n---- second\n${world.why(10, second)}`) })
+    try {
+      const other = await world.anotherPro(), [near, far] = await Promise.all([world.agent('near'), world.agent('far', second)])
+      await world.plug()
+      await world.plug({ pro: other, desk: second })
+      await live.lines()
+      await live.lines(other)
+      // The agent of the other computer, from here.
+      const since = pro.heard.length
+      await until('that agent to be known here', () => pro.dial.messages.some((m) => JSON.stringify(m).includes(far)) || null, 60_000, 50)
+      pro.tile(far)
+      await live.listens(far)
+      world.tell('Is the bridge up?')
+      await until('it to have that there', () => world.allGiven(far, second).length || null, 30_000, 20)
+      expect(world.allGiven(far, second)).toEqual(['Is the bridge up?'])
+      expect((await pro.says(since, 30_000)).to).toBe(far)
+      // They go to the other Pro and press a tile there: the line here is over, as it is one person, and their words go where they are.
+      await live.leaves()
+      pro.swipe('live')
+      pro.tile(near)
+      await live.listens(near)
+      other.tile(far)
+      await until('the other to listen', () => (other.isListening && other.line === far) || null, 15_000, 20)
+      await until('the line here to be over', () => pro.talk === null || null, 15_000, 20)
+      expect(pro.talks.at(-1)!.over).toBe('elsewhere')
+      world.tell('Lower the bridge.', other)
+      await until('it to have that', () => world.allGiven(far, second).length > 1 || null, 30_000, 20)
+      await sleep(2_500)
+      expect(world.allGiven(far, second)).toEqual(['Is the bridge up?', 'Lower the bridge.'])
+      expect(world.allGiven(near)).toEqual([])
+      expect([pro.broken, other.broken]).toEqual([[], []])
+    } finally { await world.close() }
+  }, 300_000)
 
   it('a Pro from before lines records a note, its agent has it, and the answer is spoken; what they say next goes to that agent', async () => {
     const live = await Live.start({ pro: { lines: null } }), { world, pro } = live
