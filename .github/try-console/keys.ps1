@@ -21,6 +21,8 @@ public static class Con {
   [StructLayout(LayoutKind.Sequential)] public struct SMALL_RECT { public short Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] public struct CSBI { public COORD dwSize; public COORD dwCursorPosition; public ushort wAttributes; public SMALL_RECT srWindow; public COORD dwMaximumWindowSize; }
   [DllImport("kernel32.dll", SetLastError=true)] public static extern bool GetConsoleScreenBufferInfo(IntPtr h, out CSBI i);
+  [StructLayout(LayoutKind.Sequential)] public struct CCI { public uint dwSize; public int bVisible; }
+  [DllImport("kernel32.dll", SetLastError=true)] public static extern bool GetConsoleCursorInfo(IntPtr h, out CCI i);
   [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] public static extern bool ReadConsoleOutputCharacterW(IntPtr h, StringBuilder b, uint n, COORD c, out uint r);
   public static IntPtr Open(string name) { return CreateFileW(name, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero); }
   // Forms: auto (a key on the layout, else a packet), A (key + SHIFT state), Ashift (A with VK_SHIFT down/up around it),
@@ -47,12 +49,14 @@ public static class Con {
     if (ok && enter) { if (enterDelayMs > 0) System.Threading.Thread.Sleep(enterDelayMs); var e = new System.Collections.Generic.List<KEY_INPUT>(); Add(e, 0x0D, '\r', 0); ok = WriteConsoleInput(h, e.ToArray(), 2, out w2); err = Marshal.GetLastWin32Error(); more = " + enter " + w2 + " after " + enterDelayMs + " ms"; }
     CloseHandle(h); FreeConsole(); return ok ? "wrote " + w + " of " + list.Count + " events" + more : "write failed " + err;
   }
+  public static string LastCodes = "";
   public static string Read(uint pid) {
     FreeConsole(); if (!AttachConsole(pid)) return "attach failed " + Marshal.GetLastWin32Error();
-    IntPtr h = Open("CONOUT$"); CSBI i; if (!GetConsoleScreenBufferInfo(h, out i)) { int e = Marshal.GetLastWin32Error(); CloseHandle(h); FreeConsole(); return "info failed " + e; }
-    var sb = new StringBuilder(); sb.AppendLine("buffer " + i.dwSize.X + "x" + i.dwSize.Y + " window " + i.srWindow.Left + "," + i.srWindow.Top + "-" + i.srWindow.Right + "," + i.srWindow.Bottom + " cursor " + i.dwCursorPosition.X + "," + i.dwCursorPosition.Y);
-    int width = i.srWindow.Right - i.srWindow.Left + 1;
-    for (short y = i.srWindow.Top; y <= i.srWindow.Bottom; y++) { var line = new StringBuilder(width); uint r; var c = new COORD(); c.X = i.srWindow.Left; c.Y = y; ReadConsoleOutputCharacterW(h, line, (uint)width, c, out r); sb.AppendLine(line.ToString(0, (int)Math.Min(r, (uint)line.Length)).TrimEnd()); }
+    IntPtr h = Open("CONOUT$"); CSBI i; CCI cci; if (!GetConsoleScreenBufferInfo(h, out i)) { int e = Marshal.GetLastWin32Error(); CloseHandle(h); FreeConsole(); return "info failed " + e; }
+    var sb = new StringBuilder(); sb.AppendLine("buffer " + i.dwSize.X + "x" + i.dwSize.Y + " window " + i.srWindow.Left + "," + i.srWindow.Top + "-" + i.srWindow.Right + "," + i.srWindow.Bottom + " cursor " + i.dwCursorPosition.X + "," + i.dwCursorPosition.Y + " visible " + (GetConsoleCursorInfo(h, out cci) ? (cci.bVisible != 0 ? "yes" : "no") : "unknown"));
+    int width = i.srWindow.Right - i.srWindow.Left + 1; var codes = new StringBuilder();
+    for (short y = i.srWindow.Top; y <= i.srWindow.Bottom; y++) { var line = new StringBuilder(width); uint r; var c = new COORD(); c.X = i.srWindow.Left; c.Y = y; ReadConsoleOutputCharacterW(h, line, (uint)width, c, out r); string row = line.ToString(0, (int)Math.Min(r, (uint)line.Length)).TrimEnd(); sb.AppendLine(row); codes.Append("row " + y + ":"); foreach (char ch in row) codes.Append(" " + ((int)ch).ToString("X4")); codes.AppendLine(); }
+    LastCodes = codes.ToString();
     CloseHandle(h); FreeConsole(); return sb.ToString();
   }
 }
@@ -60,7 +64,7 @@ public static class Con {
 $p = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue
 if (-not $p -or ($p.ProcessName -notlike 'muse*' -and $p.ProcessName -ne 'cmd')) { "refused: pid $TargetPid is not a muse process"; exit 2 }
 $utf8 = New-Object Text.UTF8Encoding $false
-if ($Do -eq 'read') { $r = [Con]::Read([uint32]$TargetPid) }
+if ($Do -eq 'read') { $r = [Con]::Read([uint32]$TargetPid); [IO.File]::WriteAllText(($Out -replace '\.txt$', '.codes.txt'), [Con]::LastCodes, $utf8) }
 else {
   $text = if ($TextFile) { [IO.File]::ReadAllText($TextFile, $utf8) } else { '' }
   $vk = switch ($Do) { 'down' { 0x28 } 'up' { 0x26 } 'esc' { 0x1B } default { 0 } }

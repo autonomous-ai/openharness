@@ -12,7 +12,7 @@ jobs:
       matrix:
         os: [windows-11-arm, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -20,3 +20,8 @@ jobs:
           persist-credentials: false
       - shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File .github/try-console/run.ps1
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens-${{ matrix.os }}
+          path: ${{ runner.temp }}/ck/out
