@@ -201,6 +201,13 @@ export function leavesOut(last: string, question: string, names: string[] = []):
     return HOLDS_BACK.test(plain(one)) && !IS_FINE.test(plain(one)) && (its.length ? its.some((word) => !has.has(word)) : !HOLDS_BACK.test(asks) && !CALLS_OFF.test(asks))
   })
 }
+/** A limit of theirs stood in [question], which they said yes to, and not in what [goes]: "Up with it, but hide the discount line." "So up it goes, with the
+ *  discount line hidden?" "Yes." had sent "Yes, put it up" (2026-12-30). [known]: what was asked before they had said it. */
+export function forgets(last: string, question: string, goes: string, known: string): boolean {
+  if (limitOf(last) === undefined && !holdsLimit(last) && !last.split(/[,.;!?…]+/).some((one) => HOLDS_BACK.test(plain(one)) && !IS_FINE.test(plain(one)))) return false
+  const asked = new Set(content(question)), has = new Set(content(`${goes} ${known}`))
+  return content(last).some((word) => asked.has(word) && !has.has(word) && !MARKS.has(word))
+}
 /** "Good idea, wrong one though": it is for somebody else, and nobody can tell for whom. */
 export const isWrongOne = (words: string): boolean => /(?:^| )(?:(?:the )?wrong (?:one|agent|person)|not the right (?:one|agent|person)|nhầm người|sai người)(?= |$)/u.test(plain(words))
 /** A limit stands somewhere in [words]. */

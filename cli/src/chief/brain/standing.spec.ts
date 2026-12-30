@@ -444,3 +444,68 @@ it.each([['tell Docs, Shop and Mail to use the short title', 'All three, use the
   expect(sent().sort()).toEqual(['Docs', 'Mail', 'Shop'].map((name) => `${name}: ${message}`))
 })
 
+describe('a limit they gave, asked back in the model\'s own words', () => {
+  // [Chief's question, its options, what they said, how the model put it, what of it has to go]
+  const LIMITED: Array<[string, string[], string, string, RegExp]> = [
+    ['Tối nay đưa trang giá mới lên nhé?', ['Có, đưa lên', 'Chưa'], 'Lên đi, nhưng mà giấu cái dòng giảm giá giùm anh.', 'Ý anh là có, đưa lên, nhưng giấu dòng giảm giá đi, đúng không?', /giấu cái dòng giảm giá/],
+    ['Put the new price page up tonight?', ['Yes, put it up', 'Not yet'], 'Up with it, but hide the discount line for me.', 'So up it goes, but with the discount line hidden, right?', /hide the discount line/],
+    ['Put the new price page up tonight?', ['Yes, put it up', 'Not yet'], 'Up with it, not before six though.', 'So up it goes, but not before six, right?', /not before six/],
+    ['Tối nay đưa trang giá mới lên nhé?', ['Có, đưa lên', 'Chưa'], 'Lên đi, đừng trước sáu giờ là được.', 'Vậy là đưa lên, nhưng không trước sáu giờ, đúng không?', /đừng trước sáu giờ/],
+    ['Which colour for the page: blue, green or red?', ['Blue', 'Green', 'Red'], 'Red, but dark red and no bright one.', 'So red, a dark red and not a bright one?', /dark red/],
+    ['Trang dùng màu nào: xanh dương, xanh lá hay đỏ?', ['Xanh dương', 'Xanh lá', 'Đỏ'], 'Đỏ, mà đỏ đô thôi chứ đừng đỏ cờ nhé.', 'Vậy là màu đỏ, đỏ đô chứ không phải đỏ cờ, đúng không?', /đỏ đô/],
+    ['Delete the old test accounts?', ['Yes, delete them', 'Keep them'], 'Out with them, only the five of our team.', 'So out go only the five of your team, right?', /only the five of our team/],
+    ['Xoá mấy tài khoản thử cũ nhé?', ['Có, xoá đi', 'Giữ lại'], 'Dọn đi, chỉ năm cái của đội mình thôi.', 'Vậy là dọn chỉ năm cái của đội mình, đúng không?', /chỉ năm cái của đội mình/],
+  ]
+  for (const reader_ of ['the model calls the option', 'the second reader is not sure'] as const) {
+    it.each(LIMITED)(`"%s" %s "%s" "%s": ${reader_}`, async (question, options, words, back, limit) => {
+      const d = await put({ question, options, no: options.length === 2 ? 1 : undefined }), yes = /[đơưăâêô]/iu.test(question) ? 'Ừ.' : 'Yes.', option = options.findIndex((one) => /^(?:red|đỏ)$/iu.test(one))
+      mind = () => `<say>${back}</say>`
+      expect(await say(words)).toBe(back)
+      if (reader_ === 'the second reader is not sure') takes[yes] = 'else'
+      mind = async () => { const turn = talk.turn()!; await delivery.decide(turn, { decision: d.id, option: options[option < 0 ? 0 : option]!, words: turn.heard }); return '<say></say>' }
+      const asked_ = await say(yes)
+      // Either it goes with the limit in it, or it is asked back with that.
+      if (!devices.sends.length) { expect(asked_).toMatch(limit); await say(yes) }
+      expect(sent()).toHaveLength(1)
+      expect(sent()[0]).toMatch(new RegExp(limit.source, 'iu'))
+    })
+  }
+  it.each([
+    ['Yes', 'tell Docs to publish the guide', 'Publish the guide.', 'Do that, but hide the last page.', 'So Docs publishes the guide, but hides the last page, right?', ['Docs'], /hide the last page/],
+    ['Yes', 'tell Docs to print the menu', 'Print the menu.', 'Do that, only two copies of it.', 'So Docs prints the menu, only two copies, right?', ['Docs'], /only two copies/],
+    ['Ừ', 'bảo Docs in thực đơn', 'In thực đơn.', 'Làm vậy đi, chỉ hai bản thôi.', 'Vậy là Docs in thực đơn, chỉ hai bản, đúng không?', ['Docs'], /chỉ hai bản/],
+    ['Yes', 'tell Docs and Shop to use the short title', 'Use the short title.', 'Fine, but not before Monday.', 'So both use the short title, but not before Monday?', ['Docs', 'Shop'], /not before Monday/],
+  ])('an order of theirs too: "%s." after "%s"', async (yes, order, message, words, back, agents, limit) => {
+    mind = () => '<say>Is that so?</say>'
+    await say(order)
+    devices.sends.length = 0
+    mind = () => `<say>${back}</say>`
+    await say(words)
+    expect(sent()).toEqual([])
+    mind = async () => { const turn = talk.turn()!; await delivery.tell(turn, { agents, message, words: turn.heard }); return '<say></say>' }
+    const asked_ = await say(`${yes}.`)
+    if (!devices.sends.length) { expect(asked_).toMatch(limit); await say(`${yes}.`) }
+    expect(sent()).toHaveLength(agents.length)
+    for (const one of sent()) expect(one).toMatch(new RegExp(limit.source, 'iu'))
+  })
+  it.each([['Yes, but let it finish what it does first.', 'So Timer does it, but finishes what it does first?', 'Yes.', /finish what it does first/], ['Được, nhưng dưới năm giây thôi.', 'Vậy là Timer làm, nhưng dưới năm giây, đúng không?', 'Ừ.', /dưới năm giây/]])('an idea of Chief\'s own too: "%s"', async (words, back, yes, limit) => {
+    const d = await put(IDEA())
+    mind = () => `<say>${back}</say>`
+    await say(words)
+    mind = async () => { const turn = talk.turn()!; await delivery.decide(turn, { decision: d.id, option: d.options[0]!, words: turn.heard }); return '<say></say>' }
+    await say(yes)
+    if (!devices.sends.length) await say(yes)
+    expect(devices.sends).toHaveLength(1)
+    expect(devices.sends[0]!.text).toMatch(limit)
+  })
+  it.each([['Sure, why not.', 'So up it goes tonight, right?'], ['Only if you like it.', 'I do like it. Up tonight, then?']])('what is no limit costs nothing more: "%s"', async (words, back) => {
+    const d = await put({ question: 'Put the new price page on screen tonight?', options: ['Yes, put it on', 'Not yet'], no: 1 })
+    mind = () => `<say>${back}</say>`
+    const first = await say(words)
+    mind = async () => { const turn = talk.turn()!; await delivery.decide(turn, { decision: d.id, option: d.options[0]!, words: turn.heard }); return '<say></say>' }
+    let n = 0
+    const heard_: string[] = []
+    while (!devices.sends.length && n < 4) { heard_.push(await say('Yes.')); n++ }
+    expect([n < 2, first, ...heard_]).toEqual([true, first, ...heard_])
+  })
+})
