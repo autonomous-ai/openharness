@@ -536,28 +536,43 @@ describe('DaemonCableHost.voiceTerms', () => {
     return host
   }
 
-  it('to Chief: what waits, with the options of what they talk about, whom they talk about, the tab in front, the computers, and the other options last', () => {
+  it('to Chief: what is said for many, the question they talk about with its options, whom they wrote to last, what else waits, the tab in front, the computers, and the other options last', () => {
     const waits: ChiefRow[] = [{ id: 'd2', topic: 'The label', agent: 'Porch', options: ['Keep the label', 'Drop it'] }, { id: 'd1', topic: 'Phone prices', agent: 'desk plants', options: ['Take them', 'The small one'] }, { id: 'd3', topic: 'A key', agent: 'Porch' }]
     expect(hostWith({ waits, order: ['h4', 'h2'] }).voiceTerms(CHIEF)).toEqual(
-      ['The label', 'Porch', 'Keep the label', 'Phone prices', 'desk plants', 'A key', 'Garden image', 'shop checkout fix', 'login', 'Shop', 'MacbookPro', 'The small one'])
-    expect(hostWith({ waits: [], order: [] }).voiceTerms(CHIEF)).toEqual(['shop checkout fix', 'login', 'Shop', 'MacbookPro'])
+      ['Shop', 'Plants', 'The label', 'Porch', 'Keep the label', 'Garden image', 'Desk plants', 'shop checkout fix', 'login', 'Phone prices', 'A key', 'MacbookPro', 'The small one'])
+    expect(hostWith({ waits: [], order: [] }).voiceTerms(CHIEF)).toEqual(['Shop', 'Plants', 'shop checkout fix', 'login', 'MacbookPro'])
   })
 
   // Somebody's first hour: thirty agents, and twenty of them have asked something.
   it('to Chief with twenty that wait, those they talk with are among them all the same', () => {
     const waits: ChiefRow[] = Array.from({ length: 20 }, (_, i) => ({ id: `d${i}`, topic: `Topic ${'abcdefghijklmnopqrst'[i]}a`, agent: `Agent ${'abcdefghijklmnopqrst'[i]}b`, options: ['Yes', `Way ${'abcdefghijklmnopqrst'[i]}c`] }))
     const terms = hostWith({ waits, order: ['h4', 'h2'] }).voiceTerms(CHIEF)
-    expect(terms.slice(0, 3)).toEqual(['Topic aa', 'Agent ab', 'Way ac'])
-    expect(terms.slice(17, 23)).toEqual(['Garden image', 'Desk plants', 'shop checkout fix', 'login', 'Shop', 'MacbookPro'])
-    expect(terms.slice(45)).toEqual(['Topic ta', 'Agent tb', 'Way bc', 'Way cc', 'Way dc'])
+    expect(terms.slice(0, 9)).toEqual(['Shop', 'Plants', 'Topic aa', 'Agent ab', 'Way ac', 'Garden image', 'Desk plants', 'shop checkout fix', 'login'])
+    expect(terms.slice(21, 26)).toEqual(['Topic ha', 'Agent hb', 'MacbookPro', 'Topic ia', 'Agent ib'])
+    expect(terms).toHaveLength(50)
+  })
+
+  // They were asked about one agent, turned to another by its project's name, and seven times nobody understood whom they meant (2026-12-30).
+  it('to Chief with a question before them, the name of a project that ten agents have in theirs stands before it, and whom they wrote to today right behind', () => {
+    const parts = ['Night Shift // PM', 'Night Shift // Builder 1', 'Night Shift // Builder 2', 'Day // PM', 'Day // Reviewer'], ids = Array.from({ length: 125 }, (_, i) => `a${i}`)
+    const nameOf = (i: number): string => i < 5 ? `gateUS // ${parts[i]}` : i < 25 ? `Harbor ${'abcdefghijklmnopqrst'[i - 5]}q map` : `Agent ${'bcdfghjklm'[i % 10]}${'aeiou'[Math.floor(i / 10) % 5]}${'nprst'[Math.floor(i / 50)]}`
+    const listed = ids.map((agentId, i) => ({ agentId, engine: 'claude', active: true, terminalAvailable: true, registeredAt: 1, cwd: `/Users/kim/work/${i < 5 ? 'gateUS' : agentId}` }))
+    const waits: ChiefRow[] = Array.from({ length: 20 }, (_, i) => ({ id: `d${i}`, topic: `Topic ${'abcdefghijklmnopqrst'[i]}a`, agent: `Harbor ${'abcdefghijklmnopqrst'[i]}q map`, options: ['Yes', `Way ${'abcdefghijklmnopqrst'[i]}c`] }))
+    const host = new DaemonCableHost(wiring({ sessions: () => listed as unknown as RegisteredSession[], displayName: ({ agentId }) => nameOf(Number(agentId.slice(1))), chief: { waits, order: ['a0', 'a3', 'a30', 'a1'] } as unknown as ChiefDesk }))
+    host.setSwarms({ active: 't2', swarms: [{ id: 't1', name: 'gateUS', agentIds: ids.slice(0, 5), panes: 5 }, { id: 't2', name: 'Harbor maps', agentIds: ids.slice(5, 25), panes: 20 }], tiles: [] })
+    const terms = host.voiceTerms(CHIEF)
+    expect(terms.slice(0, 6)).toEqual(['Harbor maps', 'gateUS', 'Night Shift', 'PM', 'Day', 'Builder'])
+    const at = terms.indexOf('Topic aa')
+    expect(terms.slice(at, at + 7)).toEqual(['Topic aa', 'Harbor aq map', 'Way ac', 'gateUS Night Shift PM', 'gateUS Day PM', 'Agent bon', 'Shift Builder 1'])
+    expect([at < 20, terms.length]).toEqual([true, 50])
   })
 
   it('to an agent its own name and its tab\'s, and to whomever the words turn out to be for, the tab in front', () => {
     const host = hostWith()
-    expect(host.voiceTerms('h2')).toEqual(['Desk plants', 'Plants'])
-    expect(host.voiceTerms('h3')).toEqual(['login', 'shop checkout fix', 'Shop'])
-    expect(host.voiceTerms('h4')).toEqual(['Garden image'])
-    expect(host.voiceTerms()).toEqual(['shop checkout fix', 'login', 'Shop'])
+    expect(host.voiceTerms('h2')).toEqual(['Plants', 'Shop', 'Desk plants'])
+    expect(host.voiceTerms('h3')).toEqual(['Shop', 'Plants', 'login', 'shop checkout fix'])
+    expect(host.voiceTerms('h4')).toEqual(['Shop', 'Plants', 'Garden image'])
+    expect(host.voiceTerms()).toEqual(['Shop', 'Plants', 'shop checkout fix', 'login'])
     host.setSwarms(null)
     expect(host.voiceTerms()).toEqual([])
     expect(host.voiceTerms('h2')).toEqual(['Desk plants'])
