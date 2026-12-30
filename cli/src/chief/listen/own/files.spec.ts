@@ -671,7 +671,11 @@ describe('files looked at by their size', () => {
   it.skipIf(!canShut)('are looked at from the first on, also one that could not be opened then', async () => {
     writeFileSync(path, line('one'))
     chmodSync(path, 0o200)
+    const one: Asked = { calls: [], longest: 0 }
+    asked.set(path, one)
     await follow()
+    // As it is followed, and once more by the follower itself.
+    await until(() => expect(one.tries).toBe(2))
     chmodSync(path, 0o600)
     await untilTold(['one'])
   })
