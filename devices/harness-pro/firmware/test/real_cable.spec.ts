@@ -55,6 +55,35 @@ async function played(seed: number, kind: ConstructorParameters<typeof World>[1]
   }
 }
 
+// ── what Chief does with the decisions ────────────────────────────────────────────────────────────────────────────
+
+flow('the mode and the picks: a tap goes to the next, by its name, the list follows, and in Ask no pick is left', async (world) => {
+  const [video, price] = ROWS as [ChiefRow, ChiefRow], picked = [{ ...video, pick: 'The new one' }, price]
+  const glass = (): string[] => world.screen.runs.flatMap(({ text }) => text ?? [])
+  const has = (when: string, ...words: string[]): void => { for (const word of words) if (!glass().includes(word)) throw new Broken(`${when} the glass has no "${word}": ${glass().join(' | ')}`) }
+  const went = (): string => all(world, (line) => 'mode' in line ? line.mode : undefined).join()
+  world.desk.list(picked, 'advice')
+  world.swipe(false)
+  await world.run(800)
+  has('at first', 'Decisions', 'Advice', video.topic, video.agent, 'The new one', price.topic)
+  world.tap(690, 20, 80)
+  await world.run(300)
+  has('after a tap', 'Auto', 'The new one')
+  world.desk.list([...picked, ROWS[2]!], 'advice')   // it was on its way
+  await world.run(400)
+  has('with an older list', 'Auto', ROWS[2]!.topic)
+  world.desk.list(picked, 'auto')
+  await world.run(400)
+  world.tap(690, 20, 80)
+  await world.run(300)
+  has('after another', 'Ask', video.agent)
+  if (glass().includes('The new one')) throw new Broken('a pick in Ask')
+  if (went() !== 'auto,ask') throw new Broken(`Chief heard of ${went()}`)
+  world.desk.list([video, price], 'ask')
+  await world.run(400)
+  has('with his list', 'Ask', video.topic)
+})
+
 // ── a tap ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 for (const early of [100, 900, 2_000]) flow(`a tap ${early} ms after the light is up, before any computer is there: the talk begins with Chief`, async (world) => {

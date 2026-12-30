@@ -25,6 +25,8 @@ export class Broken extends Error {}
 export interface Screen {
   dark: boolean; mic: boolean; talk: boolean; light: string; page: string; note: string; lit: string
   hits: Array<{ action: string; x: number; y: number; w: number; h: number; id: string }>
+  /** What is drawn, in its order; words have a text. */
+  runs: Array<{ text?: string }>
 }
 interface Answer { tx: string[]; screen?: Screen; fault: unknown }
 
@@ -93,7 +95,7 @@ export class World {
   private pro = new Firmware(this.starts)
   private zero = 0   // when this Pro started, on the world's clock
   t = 0
-  screen: Screen = { dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', lit: '', hits: [] }
+  screen: Screen = { dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', lit: '', hits: [], runs: [] }
   readonly log: string[] = []
   readonly counts: Record<string, number> = {}
   private todo: Array<{ at: number; n: number; go: () => void }> = []
