@@ -2632,6 +2632,30 @@ for where in ("line", "light"):
     check(count("voice.end") >= 1 and 900 <= ends_at - 3700 <= 3200, f"{where}: and their turn is over: {ends_at - 3700} ms after their last word")
     ends(f"others go on, {where}")
 
+# They think for seven seconds in the middle of a sentence, three times, over the end of the twenty seconds: for as long as the computer holds it, nobody hangs up on them.
+def they_think(where):
+    (lines_on if where == "line" else boot)(f"they think, {where}")
+    if where == "line": dial(1500, "w1")
+    else: press(1500)
+    t = 12000
+    wait(1700, t)
+    for k in range(4):
+        sound(t, t + 900, 3000)
+        word(t + 900)
+        t += 900
+        if k == 3: break
+        for at in range(t, t + 7000, 250):
+            sound(at, at + 250, 40)
+            sim.rx(at + 240, [dict(t="ping")] + ([dict(t="chief.heard", hold=True)] if at >= t + 500 else []))
+        t += 7000
+        check(mic() and light() == "listens" and not lasts() and not overs() and not count("voice.end"), f"{where}: they think, {t} ms: {lasts()} {overs()}")
+    sound(t, t + 1500, 40)
+    word(t + 1500, over=True)
+    check(count("voice.end") == 1 and not overs(), f"{where}: all of it is one turn")
+    ends(f"they think, {where}")
+they_think("line")
+they_think("light")
+
 lines_on("they talk on")
 dial(1500, "w1")
 turn(1800, 2900)
