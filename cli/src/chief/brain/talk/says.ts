@@ -425,7 +425,7 @@ export function openSays(talk: Talking): Says {
     const all = missed(turn)
     for (const [i, one] of all.entries()) {
       const id = one.decision ?? `lost:${turn.id}:${i}`, was = talk.begun.raised.get(id)
-      talk.lost.set(id, one)
+      talk.loses(id, one, turn.since)
       // They were asked it a moment ago, and took it for answered: it rests no longer.
       if (was) talk.begun.raised.set(id, { ...was, due: talk.now() })
     }

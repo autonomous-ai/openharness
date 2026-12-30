@@ -1,6 +1,9 @@
 /** Words of theirs that were held for a busy agent and never got there: they are asked once whether those go again. */
 import { errorKind } from '../../../lib/log.js'
 import type { Exchange, Stands } from '../brief.js'
+import type { Again } from '../deliver.js'
+import { plain } from '../heard.js'
+import { mentioned } from '../names.js'
 import type { Waits } from '../picking.js'
 import { lostSaid } from '../speech.js'
 import type { Talking } from './talking.js'
@@ -13,12 +16,27 @@ export interface Lost {
   /** They want these no more, and nobody knows whether they went: whichever computer holds one drops it. */
   unwant(ids: string[]): void
   lostRows(): Waits[]
+  /** These never got there, of what they said at [at]: they are asked about it. */
+  loses(id: string, one: Again, at: number): void
   /** Asks whether what never arrived goes again. Nothing is sent again by itself. */
   askAgain(ids: string[]): Promise<{ text: string; stands: Stands }>
 }
 
+/** "Never mind, don't tell Docs.": they want it no more. Not "stop the tests", which is an order. */
+const NO_MORE = /(?:^| )(?:never ?mind|forget (?:it|that|about)|cancel (?:it|that|my)|(?:don t|do not|no need to) (?:tell|send|ask|bother)|(?:đừng|khỏi|không cần) (?:nhắn|gửi|bảo|nói)|thôi khỏi|bỏ đi)(?= |$)/u
+const order = (text: string): string => plain(text.split('\n')[0]!)
+
 export function openLost(talk: Talking): Lost {
-  const lostRows = (): Waits[] => [...talk.lost].filter(([, one]) => !one.decision).map(([id, one]) => ({ id, topic: talk.nameOf(one.agent), agent: talk.nameOf(one.agent) }))
+  const since = new Map<string, number>()
+  const loses = (id: string, one: Again, at: number): void => { talk.lost.set(id, one); since.set(id, at) }
+  /** An order has no question that closes: it is settled where that agent took the same since, or they want it no more. */
+  const isSettled = ([id, { agent, text }]: [string, Again]): boolean => talk.past.some((said) => Date.parse(said.t) > (since.get(id) ?? Infinity) && (
+    (said.sent?.some((one) => one.agent === agent && one.ok) && plain(said.heard).includes(order(text)))
+    || (NO_MORE.test(plain(said.heard)) && [undefined, agent].includes(mentioned(talk.reader.agents(), said.heard)[0]?.agent.id))))
+  const lostRows = (): Waits[] => {
+    for (const row of [...talk.lost]) if (!row[1].decision && isSettled(row)) talk.lost.delete(row[0])
+    return [...talk.lost].filter(([, one]) => !one.decision).map(([id, one]) => ({ id, topic: talk.nameOf(one.agent), agent: talk.nameOf(one.agent) }))
+  }
   /** Asks whether what never arrived goes again. Nothing is sent again by itself. */
   const askAgain = async (ids: string[]): Promise<{ text: string; stands: Stands }> => {
     const again = ids.map((id) => talk.lost.get(id)!)
@@ -40,7 +58,7 @@ export function openLost(talk: Talking): Lost {
     // An answer that is none of theirs any more: its question is open and asked again as itself, or gone. It never goes alone.
     if (one.decision !== undefined && !d) return talk.opening.changed()
     const key = d?.id ?? `lost:${id}`
-    talk.lost.set(key, { agent: agentId, text: one.text, ...(d && { decision: d.id }) })
+    loses(key, { agent: agentId, text: one.text, ...(d && { decision: d.id }) }, talk.now())
     talk.trace({ kind: 'sent', title: `${talk.nameOf(agentId)} never got what was held for it`, agent: agentId, ...(d && { decision: d.id }), code: ['it is not sent again by itself: they are asked'] })
     // In a talk, between two turns, it is said as it is known. Else Chief begins one with it.
     if (talk.isQuiet() || !talk.talking || talk.current || talk.speaking) return talk.opening.changed()
@@ -55,5 +73,5 @@ export function openLost(talk: Talking): Lost {
     talk.keep({ t: talk.iso(talk.now()), heard: '', said: talk.feelings.words(text), stands, began: [key] }, false)
   }
 
-  return { landed, forgo: (id) => write({ landed: { id, ok: false } }), unwant: (ids) => write({ unwanted: ids }), lostRows, askAgain }
+  return { loses, landed, forgo: (id) => write({ landed: { id, ok: false } }), unwant: (ids) => write({ unwanted: ids }), lostRows, askAgain }
 }

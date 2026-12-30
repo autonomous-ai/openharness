@@ -458,6 +458,29 @@ describe('with somebody there, nothing but what became of their word and the qui
     await say('Yes.')
     expect(devices.sends).toHaveLength(sends + 1)
   })
+  it.each([
+    ['Tell Docs to stop the tests.', 'taken'], ["Never mind, don't tell Docs.", 'refused'], ["Don't send that.", 'refused'], ["Don't tell Site.", 'asked'], ['How is Docs?', 'asked'],
+  ] as const)('an order that its agent refused in the quiet, then "%s": it is asked about as the quiet ends only where that is not settled (%s)', async (words, how) => {
+    let isRefused = true
+    devices.taking = async () => { if (!isRefused) return { ok: true }; await new Promise((done) => { setTimeout(done, 40_000) }); return { ok: false, why: 'its input is taken' } }
+    talk.line({ touch: 'talk' }); await pass(50)
+    void say('Tell Docs to stop the tests. I have a client here.'); await pass(5_000); talk.line({ over: 'end' }); talk.line({ pro: true, quiet: true }); await pass(60_000)
+    isRefused = how !== 'taken'
+    talk.line({ touch: 'talk' }); await pass(50); void say(words); await pass(60_000); talk.line({ over: 'end' }); await pass(90_000)
+    const clips = devices.clips.length
+    talk.line({ pro: true, quiet: false }); talk.changed(); await pass(30_000)
+    const asks = devices.clips.slice(clips).filter(({ text }) => text.includes('did not arrive'))
+    expect(asks).toHaveLength(how === 'asked' ? 1 : 0)
+  })
+  it('a yes to what is before them, beside an order they take back and a wish for quiet, is not hidden', async () => {
+    reader.write(agents[1]!, 'agent', 'May I read the folder?', { state: 'asking' })
+    devices.taking = async () => ({ ok: true, held: true, id: 'h1', asks: true })
+    const d = waits('Gamma'); talk.line({ touch: 'talk' }); await say('Tell Docs to add the logo.')
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    const sent = devices.sends.length, said = await say("Don't tell Docs. Okay, do it. I have a client here.")
+    expect(devices.dropped).toEqual(['h1'])
+    if (devices.sends.length === sent) expect(said).toContain("The rest isn't done yet.")
+  })
   it('the quiet is said once, also where they open it again before their word is there', async () => {
     const [d] = await there('Beta')
     devices.taking = async () => { await new Promise((done) => { setTimeout(done, 40_000) }); return { ok: true } }
