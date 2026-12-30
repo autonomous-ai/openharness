@@ -57,6 +57,7 @@ Answer it in Warp.
 Answer it in Claude.
 Answer it in ChatGPT.
 Answer it in opencode.
+Open it in its app.
 Tim did not open it.
 Orca did not open it.
 herdr did not open it.
