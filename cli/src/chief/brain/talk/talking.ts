@@ -25,6 +25,7 @@ import type { Lost } from './lost.js'
 import type { Self } from './self.js'
 import type { Heard, Reading } from '../reads.js'
 import type { Stated } from '../borne.js'
+import type { Ideas } from '../initiative.js'
 import type { Overheard } from '../toWhom.js'
 
 /** The clock of a turn, in ms from the end of their words. What measures whether an answer is right gives it more (talkScore.ts). */
@@ -183,6 +184,8 @@ export interface TalkOptions {
   whom?: (asked: Overheard, signal: AbortSignal) => Promise<number | undefined>
   /** Those of its sentences that are so by what it was told (borne.ts). Left out, none is taken for so. */
   bears?: (asked: Stated, signal: AbortSignal) => Promise<string[]>
+  /** What thinks up ideas of Chief's own (ideas.ts): asked for one, where none is open. Left out, there is none. */
+  ideas?: Ideas
   /** They touched: it is tried now. */
   tryNow?: () => void
   log: Log
@@ -208,7 +211,7 @@ export interface Given extends Required<Omit<TalkOptions, 'trace'>> {
 /** What changes as a talk goes on. */
 export interface State {
   /** The talk that is on, a block of all that happens in it for whoever watches. */
-  talking?: { step: string; at: number; isLater?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They shut the microphone with a tap: it opens again only for what Chief asks. */ isShut?: true }
+  talking?: { step: string; at: number; isLater?: true; /** An idea of Chief's own came in it: one in a talk. */ hadIdea?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They shut the microphone with a tap: it opens again only for what Chief asks. */ isShut?: true }
   /** What thinks gives way while they talk, a minute past the last word at most: a talk whose end was never told holds nothing. */
   holding?: { release: () => void; idle: NodeJS.Timeout }
   endedAt: number

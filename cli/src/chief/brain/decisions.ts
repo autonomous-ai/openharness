@@ -21,8 +21,11 @@ export type NewDecision = Omit<Decision, 'id' | 't' | 'by' | 'machine' | 'screen
 export interface Decisions {
   /** Those that wait for the person, as Chief brings them: the first is the big light. */
   open(): Decision[]
-  /** Every one that Chief opened, oldest first. */
+  /** Every one that Chief opened for an agent that asked, oldest first. Its own ideas are none of these: to whoever looks at an agent, weighs what it
+   *  wrote, picks or counts, there is no idea. */
   all(): Decision[]
+  /** Chief's own ideas, oldest first: those that wait, and what became of the others. */
+  ideas(): Decision[]
   /** What they decided before Chief was there (past.ts): for the pick, and in nothing else of all that lists decisions. */
   past(): Decision[]
   /** Adds one of those. It is told to nobody. */
@@ -314,7 +317,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     const names = handles(reader.agents()), [name, other] = [next.agent, d.agent].map((id) => names.get(id) ?? 'one agent')
     const isKnown = typeof said?.call === 'number' && d.options[said.call] !== undefined && name !== other
     return add({
-      kind: d.kind, agent: next.agent, message: next.message, ...(next.saw && { saw: next.saw }), also, question: d.question, options: d.options,
+      kind: d.kind, ...(d.order !== undefined && { order: d.order }), agent: next.agent, message: next.message, ...(next.saw && { saw: next.saw }), also, question: d.question, options: d.options,
       facts: isKnown ? [`What did they say to ${other}? "${said.words || d.options[said.call!]}"`, ...d.facts].slice(0, 8) : d.facts, spoken: isKnown ? askedToo(name!, d.options[said.call!]!, d.spoken) : d.spoken,
       tone: d.tone, topic: d.topic, due: d.due, because: d.because, about: d.about, brought: d.brought, pick: d.pick, ...(isKnown ? { yes: said.call! } : { yes: d.yes, no: d.no }), why: d.why,
     }, why)
@@ -431,7 +434,8 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
 
   return {
     open,
-    all: () => [...decisions.values()].filter((d) => !d.imported),
+    all: () => [...decisions.values()].filter((d) => !d.imported && !isIdea(d)),
+    ideas: () => [...decisions.values()].filter(isIdea),
     past: () => [...decisions.values()].filter((d) => d.imported && d.how !== 'moved_on'),
     bringIn(decision) {
       const kept = here(book.write('decisions', clean({ ...decision, imported: true })))
@@ -464,6 +468,14 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       const { until: _, ...rest } = d
       const answer = { call: call ?? null, ...(words && { words }), ...(reason && { reason }) }
       const took = new Set(sent.filter((one) => one.ok).map((one) => one.agent))
+      // A no to an idea is told to nobody, and settles it. A yes is whoever's took it: "give it to Docs instead".
+      if (isIdea(d) && (took.size || (!sent.length && call === d.no))) {
+        const by = sent.find((one) => one.ok)?.agent ?? d.agent, { also: _, ...bare } = rest
+        const made = save({ ...bare, agent: by, machine: reader.agent(by)?.machine ?? d.machine, ...answer, ...(sent.length && { sent: [...d.sent ?? [], ...sent] }), how: 'said', called: new Date(now()).toISOString() })
+        answering.delete(id)
+        tell()
+        return made
+      }
       if (!took.size) return save({ ...rest, ...answer, sent: [...d.sent ?? [], ...sent] })
       const { saw: _saw, also: _also, ...bare } = rest
       const [first, ...with_] = sides(d).filter((side) => took.has(side.agent)), left = sides(d).filter((side) => !took.has(side.agent))

@@ -3,7 +3,7 @@ import { errorKind } from '../../../lib/log.js'
 import { redact } from '../../listen/redact.js'
 import type { Decision } from '../../types.js'
 import type { Exchange } from '../brief.js'
-import { isOpen } from '../check.js'
+import { isIdea, isOpen } from '../check.js'
 import { usualTongue } from '../heard.js'
 import { BUSY_MS } from '../opening.js'
 import type { Waits } from '../picking.js'
@@ -29,6 +29,10 @@ export interface StandsOn {
   heed(one: Exchange): void
   /** What waits, in the order of the list, as they call it. */
   waits(): Waits[]
+  /** Chief's own ideas that are open, for whoever speaks of one. */
+  ideaRows(): Waits[]
+  /** The idea that may come by itself now: once nothing else waits, one in a talk, and none that they were told of already. */
+  nextIdea(): Decision | undefined
   recent(): Before | undefined
 }
 
@@ -96,13 +100,16 @@ export function openStandsOn(talk: Talking): StandsOn {
   /** They have heard this one: a "yes" is about it. */
   const lay = (d: Decision): void => {
     talk.queue = talk.queue.filter((id) => id !== d.id)
+    if (isIdea(d) && talk.talking) talk.talking.hadIdea = true
     if (isUntold(d)) { talk.table = undefined; return }
     // Put off a moment ago, and before them again: their answer counts.
     talk.table = { id: d.id, at: talk.now(), ...(d.how === 'later' && { kept: '' }) }
     talk.decisions.put(d.id)
   }
-  /** What waits, in the order of the list, as they call it. */
-  const waits = (): Waits[] => talk.decisions.open().map((d) => ({ id: d.id, topic: d.topic ?? `${talk.nameOf(d.agent)}'s question`, agent: talk.nameOf(d.agent), question: d.question, options: d.options }))
+  const row = (d: Decision): Waits => ({ id: d.id, topic: d.topic ?? `${talk.nameOf(d.agent)}'s question`, agent: talk.nameOf(d.agent), question: d.question, options: d.options })
+  /** What an agent waits for, in the order of the list, as they call it. An idea of Chief's is none of it, and is not counted. */
+  const waits = (): Waits[] => talk.decisions.open().filter((d) => !isIdea(d)).map(row)
+  const ideaRows = (): Waits[] => talk.decisions.open().filter(isIdea).map(row)
 
   const keep = (exchange: Exchange, heardBySession: boolean): void => {
     talk.past = [...talk.past, exchange].slice(-PAST)
@@ -121,8 +128,10 @@ export function openStandsOn(talk: Talking): StandsOn {
     }
     return undefined
   }
+  /** The idea that may come by itself now: once nothing else waits, one in a talk, and none that they were told of already. */
+  const nextIdea = (): Decision | undefined => (talk.talking?.hadIdea || talk.waits().length || talk.begun.until > talk.now() ? undefined : talk.decisions.open().find((d) => isIdea(d) && !talk.begun.raised.has(d.id)))
   /** Those of these that still wait, in this order. */
   const openOf = (ids: string[]): Decision[] => { const open = talk.decisions.open(); return ids.flatMap((id) => open.filter((d) => d.id === id)) }
 
-  return { readOn, onTable, forget, openOf, nextUp, lay, keep, heed, waits, recent }
+  return { readOn, onTable, forget, openOf, nextUp, lay, keep, heed, waits, ideaRows, nextIdea, recent }
 }

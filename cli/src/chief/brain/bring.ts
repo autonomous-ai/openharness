@@ -4,7 +4,7 @@
  */
 import { sawOf } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
-import { alike, checkOpen, isOpen, SPOKEN_CHARS, terms, unspeakable, words, type OpenInput, yesAndNo } from './check.js'
+import { alike, checkOpen, isIdea, isOpen, SPOKEN_CHARS, terms, unspeakable, words, type OpenInput, yesAndNo } from './check.js'
 import type { Decisions } from './decisions.js'
 import { flat } from './describe.js'
 import type { Answer } from './look.js'
@@ -298,4 +298,4 @@ export async function settles(word: { agent: string; message: number }, seen: Se
 }
 
 /** One that [d] stands for already. */
-export const openFor = (d: Decision | undefined, agent: string): boolean => !!d && isOpen(d) && (d.agent === agent || !!d.also?.some((a) => a.agent === agent))
+export const openFor = (d: Decision | undefined, agent: string): boolean => !!d && isOpen(d) && !isIdea(d) && (d.agent === agent || !!d.also?.some((a) => a.agent === agent))

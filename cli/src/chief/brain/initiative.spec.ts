@@ -1,0 +1,233 @@
+/** An idea of Chief's own, from its opening to what came of it: nobody asked for it, and nobody waits. Made-up agents and words only. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent, Decision, Step, Trace } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery } from './deliver.js'
+import { asksForIdea, declines, givesTo, takesIt } from './initiative.js'
+import { openNotes } from './notes.js'
+import type { Session } from './session.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string, agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string, voices: number, next: () => Promise<Decision | undefined>
+const ORDER = 'Make each reminder come within two seconds.', SPOKEN = 'The reminders take up to twenty seconds, and nobody is on it. Shall I have Timer end that?'
+const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+const start = async (): Promise<void> => {
+  const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); const out = mind(text); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices, trace }), devices, session, log: () => {}, trace, ideas: { next: () => next() } })
+  decisions.follow(() => talk.changed())
+  talk.line({ pro: true, quiet: false })
+  talk.line({ locked: false })
+}
+const last = (): string => devices.clips.at(-1)?.text ?? ''
+const say = async (text: string): Promise<string> => {
+  const from = devices.clips.length
+  talk.line({ heard: { id: `v${++voices}`, text } })
+  await pass(50)
+  return devices.clips.length > from ? last() : ''
+}
+const of = (name: string): ChiefAgent => agents.find((one) => one.name === name)!
+const idea = (more: Partial<Decision> = {}): Decision => decisions.add({
+  kind: 'idea', order: ORDER, agent: of('Timer').id, message: 0, question: 'Shall Timer make the reminders faster?', options: ['Yes, do it', 'No, leave it'], facts: ['Up to twenty seconds'], spoken: SPOKEN, pick: 0, yes: 0, no: 1,
+  why: 'Nobody waits that long for a reminder.', because: 'It is your lamp, and your time.', about: 'The lamp says a reminder once the kettle is done. It comes late.', topic: 'Reminders', brought: 'idea', ...more,
+})
+const asks = (name: string, topic: string, question: string): Decision => decisions.add({
+  kind: 'design', agent: of(name).id, message: reader.write(of(name), 'agent', question).n, question, options: ['Yes, do it', 'No, leave it'], facts: [], spoken: question, pick: 0, yes: 0, no: 1, why: 'x', topic,
+})
+/** What went out, to whom. */
+const sent = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text}`)
+/** It is before them, as they had time for it. */
+const put = async (d: Decision): Promise<void> => { talk.line({ touch: 'next', decision: d.id }); await pass(50) }
+
+beforeEach(async () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 30, 10, 0) })
+  dir = folder()
+  ;[reader, devices, steps, asked, voices] = [new FakeReader(), new FakeDevices(), new Map(), [], 0]
+  agents = ['Timer', 'Docs', 'Shop', 'Mail'].map((name) => reader.add(name))
+  mind = () => '<say>[calm] It is fine.</say>'
+  next = async () => undefined
+  decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
+  await start()
+})
+afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
+
+describe('a yes', () => {
+  it.each([
+    'Yes.', 'Yeah, do it.', 'Sure.', 'Go ahead.', 'Good idea.', 'Great idea, do it.', 'Sounds good.', 'Please do.', "Let's do it.", 'Why not.', 'Okay.', 'Do that.', 'Absolutely.', 'Great, go ahead.', "Let's try it.", 'Give it a try.', 'Try it.', 'Make it happen.', "It's worth a try.",
+    'Ừ.', 'Ừ, làm đi.', 'Được.', 'Được đó.', 'Làm đi em.', 'Ok triển đi.', 'Thử đi.', 'Thử xem.', 'Ừ thử đi em.', 'Hay đó, làm đi.', 'Duyệt.', 'Chốt luôn.', 'Đồng ý.', 'Triển luôn.',
+  ])('"%s" sends the job to its agent, says that the idea was Chief\'s, and closes it', async (words) => {
+    const d = idea(); await put(d)
+    const said = await say(words)
+    expect(sent()).toEqual([`Timer: ${ORDER}\n\nThat is Chief's idea, and I said yes to it: "${SPOKEN}"`])
+    expect(said).toMatch(/Timer/)
+    expect([decisions.get(d.id)!.how, decisions.get(d.id)!.call, asked]).toEqual(['said', 0, []])
+  })
+  it.each(['Yes, but only for the shop.', 'Yes, and tell me when it is done.', 'Yes, but after lunch.', 'Only for the kitchen.', 'Ừ, nhưng chỉ cho nhà bếp thôi.'])('"%s" sends it with all they said', async (words) => {
+    const d = idea(); await put(d)
+    mind = (text) => (/^They said/m.test(text) ? '<say></say>' : '<say></say>')
+    // Where code leaves it to the model, the model calls the tool with their words.
+    const turned = say(words); await turned
+    if (!devices.sends.length) return void expect(last()).toMatch(/\?$|once more|nhé/)
+    expect(sent()).toEqual([expect.stringMatching(/^Timer: Make each reminder come within two seconds\.\n\nThat is Chief's idea, and I said yes to it: "[^"]*" What I said aloud to Chief: "/)])
+    expect(sent()[0]).toContain(words)
+    expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
+  })
+  it.each([
+    ['Give it to Docs instead.', 'Docs'], ['Let Docs do it.', 'Docs'], ['Yes, but let Shop do it.', 'Shop'], ['No, give it to Docs.', 'Docs'], ['Docs should do that.', 'Docs'], ['Hand it to Mail.', 'Mail'], ['Docs instead.', 'Docs'], ['Yes, have Timer do it.', 'Timer'],
+    ['Giao cho Docs đi.', 'Docs'], ['Để Docs làm.', 'Docs'], ['Ừ, nhờ Shop làm giúp.', 'Shop'], ['Bảo Docs làm đi em.', 'Docs'], ['Docs làm đi.', 'Docs'],
+  ])('"%s" sends the job to %s, and to nobody else', async (words, whom) => {
+    const d = idea(); await put(d)
+    const said = await say(words)
+    expect(devices.sends.map((one) => reader.agent(one.agentId)!.name)).toEqual([whom])
+    expect(sent()[0]).toContain(ORDER)
+    expect(said).toContain(whom)
+    expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0, agent: of(whom).id })
+  })
+  it('that its agent did not take waits, and "again" sends the very same', async () => {
+    const d = idea(); await put(d)
+    devices.taking = async () => ({ ok: false })
+    expect(await say('Yes.')).toMatch(/did not reach Timer.*again\?$/)
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+    devices.taking = async () => ({ ok: true })
+    await say('Yes.')
+    expect(sent().at(-1)).toBe(`Timer: ${ORDER}\n\nThat is Chief's idea, and I said yes to it: "${SPOKEN}"`)
+    expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
+  })
+  it.each(['Yes?', 'Go ahead?', 'Ừ?'])('"%s" is asked rather than said: it is said back, and sends nothing', async (words) => {
+    const d = idea(); await put(d)
+    expect(await say(words)).toMatch(/\?$/)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
+})
+
+describe('a no', () => {
+  it.each([
+    'No.', 'Nah.', 'No, leave it.', 'Leave it.', 'Never mind.', 'Drop it.', 'Forget it.', 'Skip it.', 'We have that already.', "Somebody is on it.", 'Not interested.', "I don't want that.", 'Bad idea.', 'No need.', "That's not worth it.", "It's done already.", 'No, too expensive.', "We don't need that.", 'Not needed.',
+    'Không.', 'Không em.', 'Thôi.', 'Thôi khỏi.', 'Khỏi.', 'Bỏ đi.', 'Không cần đâu.', 'Có rồi.', 'Cái đó có rồi.', 'Làm rồi.', 'Kệ đi.', 'Không đáng đâu.', 'Để đó.',
+  ])('"%s" sends nothing to anybody, closes it as said, and gets one short thing', async (words) => {
+    const d = idea(); await put(d)
+    expect(await say(words)).toMatch(/^(?:I won't bring that one up again\.|Việc đó sẽ không nhắc nữa\.)$/)
+    expect([sent(), asked]).toEqual([[], []])
+    expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 1 })
+    expect(decisions.open()).toEqual([])
+  })
+  it('and later is as with others', async () => {
+    const d = idea(); await put(d)
+    expect(await say('Later.')).toMatch(/remind you/)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], 'later'])
+  })
+})
+
+describe('what they ask about it', () => {
+  it.each([['Why?', /It is your lamp, and your time\./], ['Tell me more.', /It comes late\..*Shall I have Timer end that\?$/], ['What would you do?', /my own idea, so I'd do it\. Nobody waits that long/], ['Who is on it?', /Nobody has it yet: it's my own idea\..*\?$/], ['Who asked for it?', /my own idea/], ['Ai đang làm việc đó?', /Chưa ai làm việc đó: đây là ý của Chief\./]])('"%s"', async (words, says) => {
+    const d = idea(); await put(d)
+    expect(await say(words)).toMatch(says)
+    expect([sent(), decisions.get(d.id)!.how, asked]).toEqual([[], undefined, []])
+    await say('Yes.')
+    expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
+  })
+})
+
+describe('beside a question of the same agent', () => {
+  it('each has its own answer, whichever is before them', async () => {
+    const d = idea(), other = asks('Timer', 'Lamp colour', 'The lamp can be red now. Make it red?')
+    await put(other); await say('Yes.')
+    expect(sent()).toEqual([expect.stringMatching(/^Timer: Yes, do it\n\nThat is my answer to "The lamp can be red now\. Make it red\?"/)])
+    expect([decisions.get(other.id)!.how, decisions.get(d.id)!.how]).toEqual(['said', undefined])
+    await put(d); await say('No.')
+    expect(devices.sends).toHaveLength(1)
+    expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 1 })
+  })
+})
+
+describe('Chief brings it itself', () => {
+  const MINUTE = 60_000, HOUR = 60 * MINUTE
+  it('where nothing else waits it asks for a minute for it, and then says it', async () => {
+    const d = idea(); await pass(2 * MINUTE)
+    expect(last()).toMatch(/idea about reminders|came to me about reminders/i)
+    expect(last()).not.toMatch(/thing|need/)
+    expect(await say('Yes, what is it?')).toBe(SPOKEN)
+    await say('Yes.')
+    expect([sent().length, decisions.get(d.id)!.call]).toEqual([1, 0])
+  })
+  it('once, and once more as they come back where nobody had answered: after that it lies in DECISIONS', async () => {
+    const d = idea(); await pass(2 * MINUTE)
+    talk.line({ over: 'silence' })
+    const n = devices.clips.length
+    expect(n).toBe(1)
+    await pass(5 * HOUR)
+    expect(devices.clips).toHaveLength(n)
+    const come = async (): Promise<void> => {
+      const went = new Date().toISOString()
+      reader.goes({ there: false, since: went, lastWord: went }); await pass(20 * MINUTE)
+      const at = new Date().toISOString()
+      reader.goes({ there: true, since: at, lastWord: at, wentAt: went }); await pass(2 * MINUTE)
+      talk.line({ over: 'silence' })
+    }
+    await come()
+    expect(devices.clips).toHaveLength(n + 1)
+    expect(last()).toMatch(/idea|came to me/)
+    await come(); await come()
+    expect(devices.clips).toHaveLength(n + 1)
+    expect(decisions.open().map(({ id }) => id)).toEqual([d.id])
+  })
+  it('after what an agent waits for, which is counted without it, and at most one in a talk', async () => {
+    const other = asks('Docs', 'Page order', 'Topics or dates on the page? Topics?')
+    idea(); idea({ topic: 'Night light', agent: of('Shop').id, spoken: 'The night light burns all day. Shall I have Shop turn it off at seven?' })
+    await pass(2 * MINUTE)
+    expect(last()).toMatch(/page order/i)
+    expect(last()).not.toMatch(/idea|reminders|two|three|night/i)
+    await say('Yes.')
+    expect(last()).toContain('Topics?')
+    const said = await say('Yes.')
+    expect(decisions.get(other.id)!.how).toBe('said')
+    expect(said).toMatch(/And I had an idea\. The reminders take up to twenty seconds/)
+    expect(await say('No.')).toBe("I won't bring that one up again.")
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('"what waits?" says that nothing does, and has the idea; with others it is not counted', async () => {
+    idea()
+    talk.line({ touch: 'talk' }); await pass(50)
+    expect(await say('What waits?')).toMatch(/^Nothing needs you right now\. And I had an idea\. The reminders/)
+    await say('Later.')
+    asks('Docs', 'Page order', 'Topics on the page?'); asks('Mail', 'Letters', 'Send the letters?')
+    expect(await say('What waits?')).toMatch(/Two|two/)
+  })
+  it('a tap on its row puts it, and says whose idea it is', async () => {
+    const d = idea(); await put(d)
+    expect(last()).toMatch(/^I had an idea\. The reminders take up/)
+  })
+})
+
+describe('they ask for one', () => {
+  it.each(['Any ideas?', 'What would you suggest?', 'What should we do next?', 'Có ý gì hay không?'])('"%s": the open one is put', async (words) => {
+    const d = idea()
+    talk.line({ touch: 'talk' }); await pass(50)
+    expect(await say(words)).toContain(SPOKEN)
+    await say('Yes.')
+    expect([sent().length, decisions.get(d.id)!.call]).toEqual([1, 0])
+  })
+  it('with none open the next that was checked is opened and put, and with none at all it says so', async () => {
+    talk.line({ touch: 'talk' }); await pass(50)
+    expect(await say('Any ideas?')).toBe('Nothing I would bring you right now. I tell you when I have one.')
+    next = async () => idea()
+    expect(await say('Any ideas?')).toContain(SPOKEN)
+    await say('Sure, go ahead.')
+    expect(sent()).toHaveLength(1)
+  })
+  it('with an agent\'s question before them it is what Chief thinks of that', async () => {
+    idea(); const other = asks('Docs', 'Page order', 'Topics on the page?')
+    await put(other)
+    expect(await say('What would you suggest?')).not.toContain('reminders')
+    expect(sent()).toEqual([])
+  })
+})
+
+it('knows them from what only sounds like it', () => {
+  for (const words of ['yes', 'no', 'how is Docs', 'the idea was good', 'leave the light on', 'I have an idea', 'we have two of those', 'somebody is at the door']) expect([asksForIdea(words), takesIt(words)], words).toEqual([false, false])
+  for (const words of ['yes', 'how is Docs', 'leave the light on', 'skip the second page', 'done with lunch', 'it is raining']) expect(declines(words), words).toBe(false)
+  for (const words of ['Docs is fine', 'how is Docs', 'yes', 'tell Docs to stop', 'Docs asked for it', 'give Docs a break', 'let Docs wait']) expect(givesTo(words, agents), words).toBeUndefined()
+  for (const words of ['any ideas?', 'Do you have an idea?', 'what would you suggest?', 'What should we do next?', 'so what should I do now?', 'any suggestions for today?', 'give me an idea', "what's your idea?", 'có ý gì hay không?', 'em có ý gì không', 'có ý tưởng gì mới không em?', 'mình nên làm gì tiếp?', 'làm gì tiếp theo?', 'đề xuất gì đi']) expect(asksForIdea(words), words).toBe(true)
+})

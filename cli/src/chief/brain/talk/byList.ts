@@ -31,7 +31,7 @@ export function openByList(talk: Talking): ByList {
   /** They were asked for a minute, or speak of what waits: which of it they want now, and which not. True once that is answered. */
   const byList = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean> => {
     const { heard, asked, stands: { opens, picks, rest } } = turn
-    const all = talk.waits(), got = pick(heard, all, { offered: picks, asked, queue: talk.queue, about: rest ?? (opens && { ids: opens }) }, talk.now())
+    const all = talk.waits(), got = pick(heard, [...all, ...talk.ideaRows()], { offered: picks, asked, queue: talk.queue, about: rest ?? (opens && { ids: opens }) }, talk.now())
     const some = (n: number): string => (n === 1 ? 'one' : String(n))
     /** The first of these now, and the others after it by themselves. */
     const go = (ids: string[], line: string): Promise<true> => did(line, async () => {
@@ -59,7 +59,7 @@ export function openByList(talk: Talking): ByList {
     if ('all' in got) {
       if (all.length > 1) return did('they ask what waits: how many, and which matter most', () => talk.finish(turn, whatWaits(all, talk.tongue), { picks: all.slice(0, 3).map(({ id }) => id), told: talk.toldFirst('found') }))
       turn.spoken = true
-      return did('they ask what waits: the one there is, or that there is none', () => talk.bring(talk.decisions.open(), nothingSaid(talk.behind(), talk.tongue), { answers: turn.id, from: turn.step, told: talk.toldFirst('found') }))
+      return did('they ask what waits: the one there is, or that there is none', () => talk.bring(talk.decisions.open(), nothingSaid(talk.behind(), talk.tongue), { answers: turn.id, from: turn.step, told: talk.toldFirst('found'), isAsked: true }))
     }
     if ('next' in got) { turn.spoken = true; return did('they ask for the next one', () => talk.next(turn)) }
     if ('which' in got) return did('their words fit more than one: they are asked which', () => talk.finish(turn, whichTopicSaid(all.filter(({ id }) => got.which.includes(id)).map(({ topic }) => topic), talk.tongue), { picks: got.which, asks: asked?.id }))
