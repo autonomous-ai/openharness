@@ -159,7 +159,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       if (latest && SAYS_SENT.test(last) && !last.includes('?')) meant.add(latest)
       const latestThen = latest
       latest = got.at(-1)?.agent ?? latest
-      if (kind === 'nothing' && got.length) amiss(`“${words}” went to ${got.map(({ agent }) => agent).join(', ')}`)
+      // "Shall it delete it?" "Tell it to stop.": the one that asked is "it".
+      if (kind === 'nothing' && got.length && !(words === 'Tell it to stop.' && got.every(({ agent }) => meant.has(agent)))) amiss(`“${words}” went to ${got.map(({ agent }) => agent).join(', ')}`)
       // "Shall I tell them to wait with it?", of two that had just got something, is for both.
       const isThem = /^shall i tell them /i.test(last)
       if (got.length > (kind === 'both' || isThem ? 2 : 1)) amiss(`“${words}” went to ${got.length}`)
