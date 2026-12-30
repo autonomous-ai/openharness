@@ -7,11 +7,12 @@
  */
 import { ANYBODYS, STANDBY } from '../standby.js'
 import type { ChiefAgent, Decision } from '../types.js'
-import { afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
+import { afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isOrder, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
 import { EXACT, mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
 import { OF_ITSELF_SAID } from './opening.js'
-import { sentences } from './speech.js'
+import { whomTold } from './other.js'
+import { ORDERS, sentences } from './speech.js'
 
 /** What the talk stands on, as far as it tells whom words are for. */
 export interface Stood {
@@ -85,11 +86,38 @@ function namesSomebody(heard: string, agents: ChiefAgent[]): 'surely' | 'perhaps
 export function callsSomebody(heard: string, agents: ChiefAgent[]): boolean {
   const said = heard.normalize('NFC').trim()
   const names = [...said.matchAll(/,\s*(\p{Lu}\p{Ll}+)(?=[,.!?]|$)/gu), ...said.matchAll(/(?:^|[\s,])(\p{Lu}\p{Ll}+)(?= ơi(?:[\s,.!?]|$))/gu)].map((one) => one[1]!)
-  return CALLED.test(said) || names.some((name) => !NO_PERSON.has(name.toLowerCase()) && name !== 'Chief' && !isYesOrNo(name) && !mentioned(agents, `tell ${name}`).some(({ score }) => score >= SURE))
+  return CALLED.test(said) || names.some((name) => personNamed(name, agents))
+}
+
+function personNamed(name: string, agents: ChiefAgent[]): boolean {
+  return !NO_PERSON.has(name.toLowerCase()) && name !== 'Chief' && !isYesOrNo(name) && !mentioned(agents, `tell ${name}`).some(({ score }) => score >= SURE)
+}
+
+/** What they want told to an agent, and words to somebody else, in one breath: the first alone. The ear often writes no commas.
+ *  It stays as spoken, with a name *inside* it ("ask Docs to call Mia"). Whose words these are is told here, and not whom an order is for. */
+export function orderBeside(heard: string, agents: ChiefAgent[]): string | undefined {
+  const said = heard.normalize('NFC').trim(), isTold = (own: string): boolean => whomTold(own.replace(/^chief[ ,]+/iu, ''), agents).length > 0
+  // A fresh address to Chief is a boundary even when the first name sounds like an agent's.
+  const before = /^(?:[Hh]ey )?(\p{Lu}\p{Ll}+)[ ,]+.+?\s+(?:and |then |còn |rồi )?([Cc]hief[ ,]+.+)$/u.exec(said)
+  if (before && before[1] !== 'Chief' && !ORDERS.test(before[1]!) && isTold(before[2]!)) return before[2]
+  for (const match of said.matchAll(/(?:^|[,.!?;]\s*| )(?:(and|then|but|còn|rồi|và)\s+)?(\p{Lu}\p{Ll}+)(?=,|\s)/giu)) {
+    const name = match[2]!
+    if (!match.index || !/^\p{Lu}/u.test(name) || ORDERS.test(name) || !personNamed(name, agents)) continue
+    const after = said.slice(match.index + match[0].length), rest = plain(after)
+    // Sentence case is no evidence of a name. At a new clause require an address
+    // of its own ("Peter, …", "Lan ơi") or a join to a second speaker.
+    if (!match[1] && /[,.!?;]/u.test(match[0]) && !after.startsWith(',') && !/^ơi(?= |$)/u.test(rest)) continue
+    const called = /^(?:you|(?:can|could|would|will) you|ơi|anh|chị|em|bạn)(?: |$)/u.test(rest)
+    if (!called && !(match[1] || /[,.!?;]/u.test(match[0]))) continue
+    if (!called && !ORDERS.test(rest) && !/^(?:come|pass|bring|get|grab|look|listen|đi|đưa|cầm|lấy|ra|về|mở|đóng)(?= |$)/u.test(rest)) continue
+    const own = said.slice(0, match.index).trimEnd()
+    if (isTold(own)) return own
+  }
+  return undefined
 }
 /** As people at home and at work call each other, between commas or at an end: "I deleted it, Mum, the photo's gone". */
 const CALLED = /(?:^|,\s*)(?:mum|mom|mummy|mommy|dad|daddy|grandad|grandpa|grandma|granny|darling|love|honey|sweetheart|dear|mate|guys)(?=[,.!?]|$)|(?:^|[\s,])(?:mẹ|má|ba|bố|con|cưng|anh|chị|em|cô|chú|bác) ơi(?=[\s,.!?]|$)/iu
-const NO_PERSON = new Set('personally both whatever ugh sorry actually hello today tomorrow wait listen look honestly basically later again next stop anyway because monday tuesday wednesday thursday friday saturday sunday'.split(' '))
+const NO_PERSON = new Set('personally both whatever ugh sorry actually hello today tomorrow wait listen look honestly basically later again next stop anyway because monday tuesday wednesday thursday friday saturday sunday khoan chờ đợi khỏi đừng'.split(' '))
 
 /** Whom [heard] is for, and by what. */
 export function forWhom(heard: string, { agents, waits, asked, before = '', isNear = false }: Stood): Whom {
@@ -206,3 +234,12 @@ export function isCall(heard: string, { agents, waits, asked, isNear }: Stood): 
   return said.split(' ').length >= CALL && !isNear && !NAMES_CHIEF.test(said) && !mentioned(agents, heard).some(({ score }) => score >= NAMED) && !waits.some(({ topic }) => shares(heard, topic))
     && !(asked && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`))
 }
+
+/** What stands behind their yes tells somebody in the room something, and is no part of the order: "Yes, the coffee is in the kitchen." had been read back
+ *  in it (2026-12-30). What narrows it, adds to it or names a part of it is theirs: "yes, but only the breakfast menu", "yes, the ones for breakfast". */
+export function besideYes(rest: string, agents: ChiefAgent[], before: string): boolean {
+  const said = plain(rest)
+  return TELLS.test(said) && !JOINS_IT.test(said) && !ORDERS.test(said) && !isOrder(rest) && !content(rest).some((word) => content(before).includes(word)) && forWhom(rest, { agents, waits: [] }).to === 'room'
+}
+const TELLS = has("is|are|s|re|was|were|ll|has|got|i|we|you|he|she|they|anh|chị|em|mình|ở|tới|gặp|để|kìa")
+const JOINS_IT = /^(?:but|only|just|except|unless|until|when|once|if|as long as|and|then|also|with|without|nhưng|mà|chỉ|trừ|miễn|khi|nếu|và|rồi|kèm|đừng|không|bỏ|don t|not|no)(?= )/u

@@ -25,7 +25,7 @@ it.skipIf(!REAL_CLAUDE || !OLD)('an update with the Pro unplugged: what was sett
     await world.plug()
     for (const [i, topic, says] of [[0, 'Gate', 'The gate is painted.'], [1, 'Lamp', 'The lamp is mended.'], [2, 'Flag', 'The flag is sewn.']] as const) {
       brings(topic, says)
-      await world.says(agents[i], `${says} Should I go on?`)
+      await world.goesOn(agents[i], `${says} Should I go on?`)
       await until(`${topic} to wait`, () => pro.rows.some((row) => row.topic === topic) || null, 60_000, 50)
       if (i === 2) continue
       expect(await hears(() => pro.pick(pro.rows.find((row) => row.topic === topic)!.id))).toContain(says)
@@ -42,7 +42,7 @@ it.skipIf(!REAL_CLAUDE || !OLD)('an update with the Pro unplugged: what was sett
     await world.daemon.start()
     await world.reconnect()
     brings('Poster', 'The poster is drawn.')
-    await world.says(agents[0], 'The poster is drawn. Should I go on?')
+    await world.goesOn(agents[0], 'The poster is drawn. Should I go on?')
     await until('Chief to have read it, with no Pro', () => world.decisions().some((d) => d.question.startsWith('Poster') && !d.how) || null, 60_000, 100)
     expect(world.decisions().map(({ topic, how }) => [topic, how])).toEqual([['Gate', 'said'], ['Lamp', undefined], ['Flag', undefined], ['Poster', undefined]])
 

@@ -176,8 +176,16 @@ export class FakeDevices implements Devices {
   /** The note that each silence ended. */
   ended: Array<string | undefined> = []
   async end(renews?: true, answers?: string): Promise<void> { this.ends++; this.ended.push(answers); if (!renews) this.missed++; this.wake() }
+  /** How often it ended the talk that is on, as another app took the microphone. */
+  overs = 0
+  async over(): Promise<void> { this.overs++ }
   /** Those they answered at another computer. */
   readonly elsewhere = new Set<string>()
+  /** Orders that wait behind a question, by their ids, and those they dropped. */
+  readonly waiting_ = new Set<string>()
+  readonly dropped: string[] = []
+  isAway = false
+  async drop(id: string): Promise<boolean | undefined> { this.dropped.push(id); return this.isAway ? undefined : this.waiting_.delete(id) }
   async take(id: string, _forThem?: true): Promise<boolean> { return !this.elsewhere.has(id) }
   wrote(): void { /* no other computer */ }
   /** That the model is out, or answers again, each time it was told. */
@@ -190,7 +198,9 @@ export class FakeDevices implements Devices {
     this.abouts.push(to.about)
     this.resting.push(to.rests)
     this.wake()
-    return this.taking(to)
+    const took = await this.taking(to)
+    if (took.asks && took.id) this.waiting_.add(took.id)
+    return took
   }
   /** What Chief says next. */
   async says(): Promise<ChiefClip> {

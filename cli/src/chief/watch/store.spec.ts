@@ -3,11 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { Step } from '../types.js'
-import { openTrace, stepsFiles, stepsFolder } from './store.js'
+import { dropSteps, keepSteps, openTrace, stepsFiles, stepsFolder } from './store.js'
 
 const DAY = 86_400_000
 const NOON = Date.parse('2026-12-29T12:00:00Z')
-const fresh = () => mkdtempSync(join(tmpdir(), 'chief-steps-'))
+const unwatched = () => mkdtempSync(join(tmpdir(), 'chief-steps-'))
+/** Of one who watches. */
+const fresh = () => { const folder = unwatched(); keepSteps(folder); return folder }
 const lines = (folder: string, name = '2026-12-29.jsonl'): Step[] =>
   readFileSync(join(folder, 'steps', name), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Step)
 
@@ -24,6 +26,28 @@ describe('openTrace', () => {
       expect(statSync(stepsFolder(folder)).mode & 0o777).toBe(0o700)
       expect(statSync(join(folder, 'steps', '2026-12-29.jsonl')).mode & 0o777).toBe(0o600)
     }
+  })
+
+  it('writes none until somebody watches, then each from there on, and none again once they are dropped, with not a word of it in the log', async () => {
+    const folder = unwatched(), said: string[] = []
+    const trace = openTrace(folder, (line) => said.push(line), { now: () => NOON })
+    trace({ kind: 'heard', title: 'private words' })
+    // The disk is another turn's work.
+    await new Promise((done) => setTimeout(done, 50))
+    expect(readdirSync(folder)).toEqual([])
+    keepSteps(folder); keepSteps(folder)
+    trace({ kind: 'page', title: 'watched' })
+    await vi.waitFor(() => expect(lines(folder).map((step) => step.title)).toEqual(['watched']))
+    dropSteps(folder); dropSteps(folder)
+    trace({ kind: 'page', title: 'not any more' })
+    await trace.close()
+    expect([existsSync(stepsFolder(folder)), said]).toEqual([false, []])
+  })
+
+  it('makes no folder for a computer on which Chief has never been', () => {
+    const folder = join(unwatched(), 'nobody')
+    keepSteps(folder); dropSteps(folder)
+    expect(existsSync(folder)).toBe(false)
   })
 
   it('adds to a step as a second line with its id, and no second time', async () => {
@@ -47,7 +71,6 @@ describe('openTrace', () => {
 
   it('goes on after another start, past a line a crash cut off', async () => {
     const folder = fresh()
-    mkdirSync(stepsFolder(folder))
     writeFileSync(join(folder, 'steps', '2026-12-29.jsonl'), '{"id":"old","ti')
     const trace = openTrace(folder, () => {}, { now: () => NOON })
     const id = trace({ kind: 'rule', title: 'new' })
@@ -57,7 +80,6 @@ describe('openTrace', () => {
 
   it('keeps seven days, and the oldest go first past the most it may hold', async () => {
     const folder = fresh()
-    mkdirSync(stepsFolder(folder))
     for (let day = 0; day <= 9; day += 1) writeFileSync(join(folder, 'steps', `${new Date(NOON - day * DAY).toISOString().slice(0, 10)}.jsonl`), `${'x'.repeat(100)}\n`)
     writeFileSync(join(folder, 'steps', 'notes.txt'), 'not steps')
     let trace = openTrace(folder, () => {}, { now: () => NOON })
@@ -85,7 +107,7 @@ describe('openTrace', () => {
   })
 
   it('costs only the step when the disk refuses, says it once, and writes again after', async () => {
-    const folder = fresh()
+    const folder = unwatched()
     writeFileSync(stepsFolder(folder), 'a file where the folder goes')
     const said: string[] = []
     const trace = openTrace(folder, (line) => said.push(line), { now: () => NOON })
@@ -93,6 +115,7 @@ describe('openTrace', () => {
     await vi.waitFor(() => expect(said).toHaveLength(1))
     trace({ kind: 'page', title: 'lost too, or kept' })
     rmSync(stepsFolder(folder))
+    keepSteps(folder)
     trace({ kind: 'page', title: 'kept' })
     await trace.close()
     expect(said).toEqual([expect.stringMatching(/^steps are not written: E/), 'steps are written again'])

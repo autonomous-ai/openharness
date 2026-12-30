@@ -10,6 +10,8 @@ import { mentioned } from '../names.js'
 import { asksPast, dated, followsPast, missingTime, namesPast } from '../back.js'
 import { beside } from '../beside.js'
 import { nearTo } from '../near.js'
+import { isSame, mostly } from '../reads.js'
+import { isAsking } from './standing.js'
 import { isGreeting } from '../opening.js'
 import { asksFirst, inWords, stuckSaid, wantsTopic } from '../picking.js'
 import { othersNamed } from '../other.js'
@@ -46,6 +48,8 @@ const OF_IT = /(?:^| )(?:it|its|that|this|they|them|these|those|more|nó|cái đ
 /** They may ask what became of something that went out: then "I told Site at ten" is news. To "is it raining there?" it is none. */
 const OF_DONE = /(?:^| )(?:sent|send|told|tell|said|say|asked|ask|pass|passed|gone|went|go|get|got|reach|reached|know|knows|hear|heard|answer|answered|reply|replied|did|done|has|have|had|news|happened|happening|gửi|nhắn|nói|bảo|báo|hỏi|nhận|xong|chưa|biết|tới|rồi)(?= |$)/u
 const DID_YOU = /(?:^| )(?:did|have) (?:you|we)(?= |$)/u
+/** A nod or a hum at the end does not turn a mention into a question. */
+const TAG = /(?:^|[\s,]+)(?:(?:h+m+|uh+|okay|ok|à|ờ|ừ)[\s,]+)*(?:right|correct|yeah|okay|ok|(?:ừ )?nhỉ)[.?!…\s]*$/iu
 /** Something still waits for them. */
 const WAITING = /\b(?:still|all|patiently)? ?(?:waits?|waiting|pending)\b|(?:^|\s)(?:đang|còn|vẫn) (?:chờ|đợi)(?=[\s,.!?]|$)/iu
 /** From here on an answer is what they had just heard. */
@@ -98,11 +102,14 @@ export function openByModel(talk: Talking): ByModel {
         talk.begin(turn, became)
       }
       // Words nobody can follow are not sent, and what they may have been is asked at once: the model is not waited for.
-      turn.onUnclear = (d, option) => {
+      turn.onUnclear = async (d, option) => {
         if (turn.spoken) return
         code.push(option === undefined ? 'nobody can follow these words, so they are not sent' : `nobody can follow these words, so they are not sent: they may have been "${d.options[option]}"`)
-        if (isIdea(d)) return void talk.askOptions(turn, d)
-        if (option !== leaving(d) && talk.askWhole(turn, d)) return
+        if (isIdea(d)) return await talk.askOptions(turn, d)
+        const whole = option !== leaving(d) ? talk.askWhole(turn, d) : undefined
+        if (whole) return await whole
+        const more = option !== undefined ? await talk.delivery.whole(turn, { decision: d.id, option }) : undefined
+        if (more) return await talk.askSecond(turn, more)
         if (option !== undefined && tongueOf(d.options[option]) === talk.tongue && bareOption(d.options[option]).length <= BACK_LETTERS) return void talk.finish(turn, heardSaid(d.options[option], talk.tongue), { put: { option, how: 'back' }, heardBySession: true })
         const both = option === undefined && d.options.every((one) => tongueOf(one) === talk.tongue) ? d.options.length === 2 ? bothSaid(d.options, talk.tongue) : d.options.map(bareOption).join().length <= 2 * BACK_LETTERS ? optionsSaid(d.options, talk.tongue) : undefined : undefined
         if (both) return void talk.finish(turn, both, { asks: d.id, isBack: true, heardBySession: true })
@@ -145,12 +152,19 @@ export function openByModel(talk: Talking): ByModel {
     const isStated = !isQuestion(heard) && !isForChief(heard) && !asksStatus(heard) && !asksPicture(heard) && !wantsMore(heard) && !asksBackground(heard)
     const isFact = isStated && !asked && !acting && !maybe && !wishesForWork(heard)
     const sentBefore = isQuestion(heard) && (OF_DONE.test(plain(heard)) || asksStatus(heard) || asksPicture(heard) || mentioned(talk.reader.agents(), heard).length > 0) && talk.past.some((one) => took(one).length && turn.since - Date.parse(one.t) < LATELY_MS)
+    // Of two orders in one breath the first has gone by then, and is none of this.
     const did = (): boolean => turn.sent.length > 0 || turn.did === true
     /** The model had nothing to say: whether they are for Chief all the same. Where code was sure for the name of an agent, which may be a shelf as
      *  well, or for want of anybody else in the room, nobody was asked yet, and is now, before Chief speaks into two people's talk. */
     const isMeant = async (): Promise<boolean> => {
       if (isGreeting(heard)) return false
-      if (!turn.isMine && turn.isSure) { const odds = await talk.oddsOf(turn); if (odds === undefined ? turn.isNamed : odds >= 0) turn.isMine = true }
+      // With no verdict, a question about the very work just put to them still deserves an answer.
+      const follows = asked && turn.isOurs && !turn.isOfRoom && !turn.isWhose && isQuestion(heard.replace(TAG, ''))
+        && shares(heard, `${asked.question} ${asked.spoken} ${asked.topic ?? ''}`)
+      if (!turn.isMine && (turn.isSure || follows)) {
+        const odds = await talk.oddsOf(turn)
+        if (odds === undefined ? turn.isNamed || follows : odds >= 0) turn.isMine = true
+      }
       return turn.isMine === true
     }
     const background = asked && asksWhatFor(heard) ? await backgroundOf(asked) : undefined
@@ -169,7 +183,8 @@ export function openByModel(talk: Talking): ByModel {
       news: await Promise.all(fresh.news.map(async (agent) => ({ agent, messages: await talk.reader.read(agent.id, { limit: SINCE_MESSAGES }) }))),
       unread: fresh.unread.map((agent) => talk.nameOf(agent.id)),
     } : undefined
-    const talked = (): Talked => ({ asked: talk.onTable(), past: talk.past, unheard: talk.unheard, unsaid: talk.unsaid, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil, written, since })
+    const today = talk.brief.isFresh() ? talk.theirs : []
+    const talked = (): Talked => ({ asked: talk.onTable(), past: talk.past, unheard: talk.unheard, theirs: today, unsaid: talk.unsaid, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil, written, since })
     // They went on meanwhile: the session is told nothing that it would take for said.
     if (signal.aborted || early?.signal.aborted) throw new SessionFailed('cancelled', true)
     const told = talk.brief.compose(turn, talked())
@@ -430,6 +445,14 @@ export function openByModel(talk: Talking): ByModel {
       code.push(`it told them that ${undone.who} did not do what they had ordered: that is no news of an agent's${isAskedAlready ? ', and they were asked about it already' : ', so they are asked whether it is told again'}`)
       const rest = few(sentences(reply.text).filter((one) => !one.endsWith('?') && !undoneIn(one, talk.ordered())).join(' '), { sentences: 1, letters: 90 }, turn.words)
       return await talk.finish(turn, [rest, undoneSaid(undone, isAskedAlready, talk.tongue)].filter(Boolean).join(' '), { heardBySession: true, ...(isAskedAlready ? { tells: true } : { offer: { agent: undone.agent, words: undone.words } }) })
+    }
+    // It speaks as if that were done, or only puts the question again, and nothing went: what the second reader takes for their answer is said back.
+    if (asked && !turn.spoken && !did() && (reply.text || acting) && !told.view && !isAsking(heard) && !doubts(heard) && talk.isAt(turn, asked) !== undefined && !turn.stands.offer && !turn.stands.crowd) {
+      const read = await turn.reading?.(asked), is = read && mostly(read)
+      if (typeof is === 'number' && isSame(read!, is)) {
+        code.push(`a second reader takes their words for "${asked.options[is]}", and nothing went: that is said back`)
+        return isIdea(asked) && is !== asked.no ? await talk.askOptions(turn, asked) : await talk.sayBack(turn, asked, { option: is, sure: false }, true)
+      }
     }
     // Its own view is what a "do that" is to: no question comes after it that a "yes" could be to instead.
     const put = turn.sent.length ? undefined : itsView(reply.text.replace(questionsIn(reply.text), '').trim() || reply.text || turn.words)

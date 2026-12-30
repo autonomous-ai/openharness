@@ -46,7 +46,7 @@ import { openToldChief } from './toldChief.js'
 import { openTools } from './tools.js'
 import { accessOf, openMindDoor, openTalkDoor } from './door.js'
 import { openOwnState, type Heard, type Mind } from '../shared/ownModel.js'
-import { isMicHeld } from './microphone.js'
+import { isMicHeld, watchMic } from './microphone.js'
 
 /** Lines that are written together are told of together. */
 const WROTE_MS = 100
@@ -193,6 +193,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     claims: (asked, signal) => unclaimed(asked, { ...model, ...model.minds?.word }, signal),
     tryNow: () => { void reach.tryNow() },
     isMicHeld: () => isMicHeld(),
+    watchMic: (told) => watchMic(told, { log }),
     ended: () => auto?.look(),
     onLive: () => line?.isBusy() === true,
     heardThere: (agent, at) => line?.hasHeard(agent, at) === true,

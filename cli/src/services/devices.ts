@@ -886,7 +886,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  the dial is counted as allowed or denied. At most RINGS_KEPT. */
   const permissionsOpen = new Map<string, string>()
   /** What each agent has open on its screen, here and on the other computers, for Chief's answer to it. */
-  const openQuestions = new OpenQuestions()
+  const openQuestions = new OpenQuestions((agentId) => chiefHeld.closed(agentId))
   const permissionNoted = (agentId: string, requestId: string, permission: boolean): void => {
     permissionsOpen.delete(agentId)
     if (permission) permissionsOpen.set(agentId, requestId)
@@ -1955,6 +1955,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const chiefHeld = new ChiefHeld({
     file: join(core.dataDir, CHIEF_HELD_FILE), here: () => core.machine.id(),
     look: (machine, agentId, since) => chiefLine.look(machine, agentId, since), tell: (line) => chiefLines.tell(line), log,
+    send: (words, id) => { chiefSending++; return chiefSend(words, id).finally(() => { chiefSending-- }) },
   })
   /** Chief rests after seven days with no Pro here, once no sending of its is under way (chiefWeek.ts). */
   let chiefSending = 0
@@ -2014,6 +2015,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     take: async (send) => (await chiefAnswers()).take(send),
     ask: (machineId, chief, timeoutMs) => laneAsks(fleet)(machineId, 'notice_post', { chief }, timeoutMs),
     follow: ({ id, agentId, text, machine }, { at, said }) => chiefHeld.follow({ id, agentId, words: text, at, said, ...(!(machine === core.machine.id() && cableHost.runsOutside(agentId)) && { machine }) }),
+    wait: (words) => chiefHeld.wait(words),
+    waits: (agentId) => chiefHeld.waits(agentId),
     taken: ({ agentId, decision }) => part.call('chief', () => {
       rung((rings) => rings.acted(agentId))
       fleet?.spokeTo(agentId)
@@ -5571,6 +5574,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       },
       through: (id, chance) => part.call('chief', () => chief.through(id, chance)),
       end: (renews, answers) => part.call('chief', () => chief.end(renews, answers)),
+      over: () => part.call('chief', () => chief.ends()),
       keys: (ids) => part.call('chief', () => chief.keys(ids)),
       news: (ids) => part.call('chief', () => chief.news(ids)),
       volume: (level) => {
@@ -5583,6 +5587,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       model: (out) => chief.isOut('model', out),
       take: (id, forThem) => chiefSharing.take(id, forThem),
       past: (machine, ask) => chiefSharing.past(machine, ask),
+      drop: (id) => chiefHeld.drop(id),
       forget: () => chiefSharing.forget(),
       own: (mind, chosen) => chiefSharing.own(mind, chosen),
     }),

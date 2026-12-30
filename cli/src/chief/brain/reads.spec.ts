@@ -118,6 +118,29 @@ describe('in a talk', () => {
     expect(await say('yes')).toMatch(/Sent|Done|have it/)
     expect([sends(), readOf.length]).toEqual([[PRINTS], n])
   })
+  /** An idea of Chief's own, before them. */
+  const idea = async (): Promise<void> => {
+    const { id } = decisions.add({
+      kind: 'idea', order: 'Print the new menu.', agent: bakery.id, message: 0, question: 'Shall Bakery print the new menu?', options: ['Yes, do it', 'No, leave it'], facts: ['It is done'], spoken: 'Nobody is on the new menu. Shall I have Bakery print the new menu?',
+      pick: 0, yes: 0, no: 1, why: 'It waits.', because: 'It is your bakery.', about: 'The new menu is done.', topic: 'New menu', brought: 'idea',
+    })
+    talk.line({ touch: 'next', decision: id })
+    await devices.until(() => devices.clips.at(-1)!.text.includes('Shall I have Bakery'))
+  }
+  it.each([['Give it to Garden.', 'own', 0.87], ['Give it to Garden.', 0, 0.6], ['Giao cho Garden đi.', 'own', 0.99]] as const)('"%s" to an idea is a wish of their own to that reader, and the yes to it all the same: it goes to Garden', async (words, is, chance) => {
+    await idea()
+    reads = async () => reading(is, chance)
+    expect(await say(words)).toContain('Garden')
+    expect(devices.sends.map(({ agentId, text }) => `${reader.agent(agentId)!.name}: ${text.split('\n')[0]}`)).toEqual(['Garden: Print the new menu.'])
+  })
+  it.each(['else', 'later', 1] as const)('and where it reads something else in it, Chief asks whether Garden is to have it, and not Bakery: %s', async (is) => {
+    await idea()
+    reads = async () => reading(is)
+    expect(await say('Give it to Garden.')).toBe('Shall I give it to Garden?')
+    expect(sends()).toEqual([])
+    await say('yes')
+    expect(devices.sends.map(({ agentId }) => reader.agent(agentId)!.name)).toEqual(['Garden'])
+  })
   it('nor what code alone took for handing it over, or for letting go of it', async () => {
     reads = async () => reading('else')
     expect(await say("that's Mia's call")).toMatch(/^Shall I tell Bakery: that's Mia's call\?$/)

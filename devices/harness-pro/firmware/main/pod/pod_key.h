@@ -1,37 +1,36 @@
 #pragma once
-// Live's keys and the figures on them. No picture of a key is stored in the image: each is worked out from a few numbers, its shape, the light from above, the lamp behind it. That
-// takes the Pro some 40 ms a key, so every look a key can have is worked out once after a start, in slices, and kept in PSRAM (4 MB), and so is every step of the figures (1 MB).
-// Until all keys and the figures at rest are there, and where there is no room for one, it is drawn flat. The render task's alone.
+// Live's keys, the figures on them and the ring of light on one of them (docs/live-talk.md, "How it looks"). They are pictures that were made on a computer and come packed in the
+// image (scripts/gen_live_art.py). What lies in a key's glass is mixed with it as light is: a figure stands on green as it does on black, and the ring shines.
 #include "pod_types.h"
 
-// Black plastic; green plastic with a lamp behind it.
-typedef enum { POD_KEY_BLACK, POD_KEY_GREEN } pod_key_look_t;
-
 enum {
-    POD_KEY_W = 204, POD_KEY_H = 188,      // with its side: its cap stands POD_KEY_DEEP px out of the board
-    POD_KEY_DEEP = 11,                     // how far it goes in under a finger
-    POD_KEY_ROOM = 12,                     // how far its shadow and its glow reach out over the board: not as far as the next key
-    POD_KEY_LAMPS = 16,                    // the steps of the lamp behind a green one, from dim, 0, to full
+    POD_KEY_W = 232, POD_KEY_H = 210,   // a key's place. Nine of them meet, with no gap between two
+    POD_KEY_FACE = 95,                  // from its top to the middle of the key's face, which is what a key's things are measured from
+    POD_KEY_LAMPS = 16,                 // the steps of the lamp in a green one, from dim, 0, to full
 };
+typedef enum { POD_KEY_UP, POD_KEY_HALF, POD_KEY_DOWN } pod_key_depth_t;
 
-// The key in the rect (x, y, POD_KEY_W, POD_KEY_H) as it is `in` px deep. Returns how deep it is drawn, for what lies on it: the nearest of the depths that are kept.
-int pod_key(ht_scene_t *s, int x, int y, pod_key_look_t look, unsigned lamp, int in);
-
-// The figure of an engine around (cx, cy), on a key of this look. It moves while its agent works, and stands still else: that is all a key says of it. An engine without one has its
-// mark, which nods as it works. opacity: 255, or less for an agent that is not there.
-void pod_key_figure(ht_scene_t *s, int cx, int cy, const char *engine, bool works, pod_key_look_t on, unsigned opacity, uint32_t now_ms);
-
-// Works out the next slice of what is kept, 3 ms on the Pro and 8 at most. False once all is there. Live is drawn with it from `ready` on: the keys and the figures at rest, a sixth of the
-// work. The figures at work come after them, and are drawn by the player (pod_pet.h) until then.
-bool pod_key_work(void);
+// Unpacks all of it into PSRAM, once, in a task of its own as the Pro starts: half a second there. Until it is `ready` nothing of Live can be drawn.
+void pod_key_unpack(void);
 bool pod_key_ready(void);
-size_t pod_key_bytes(void);   // what they take of the PSRAM
 
-// What a run of a scene shows, for the tests: a key's look, lamp and depth; whose figure, and whether it works.
-typedef struct { pod_key_look_t look; uint8_t lamp, in; } pod_key_t;
-bool pod_key_of(const ht_run_t *, pod_key_t *);
-const char *pod_key_figure_of(const ht_run_t *, bool *works);
+// Each of these adds a fixed number of runs, empty ones where it shows nothing: so a picture in which one thing changes is drawn anew there and nowhere else (ht_damage).
+
+// The plate that the keys stand in, with nine black ones at rest: its rows from .. from + h, at y. One run.
+void pod_key_plate(ht_scene_t *s, int y, int h, int from);
+// What the place at (x, y) shows that the plate does not: a key that is pressed, or `green`, 0 .. 255 of it. Two runs. Returns how many px its face is down.
+int pod_key(ht_scene_t *s, int x, int y, pod_key_depth_t depth, unsigned green, unsigned lamp);
+// The figure of an engine around the middle of a face. It moves while its agent works, and stands still else: that is all a key says of it. An engine without one has its mark, which nods
+// as it works. much: 0 .. 255 of it. One run, but three for the mark of an engine that nobody knows.
+void pod_key_figure(ht_scene_t *s, int cx, int cy, const char *engine, bool works, bool on_green, unsigned much, uint32_t now_ms);
+// A picture of light, added to what is there at half its size: `much` of it, 0 .. 255. One run.
+void pod_key_light(ht_scene_t *s, int cx, int cy, const ht_pro_bitmap_t *picture, unsigned much);
+void pod_key_nothing(ht_scene_t *s);   // one empty run
+
+// What the key shows whose place has its corner at (x, y), read from the runs of a scene, for the tests. figure: its engine, "" for a mark, NULL for none. green, much, light: how
+// much there is of the green, of the figure and of the ring, of 255.
+typedef struct { pod_key_depth_t depth; bool works; uint8_t green, lamp, much, light; const char *figure; } pod_key_t;
+pod_key_t pod_key_read(const ht_scene_t *, int x, int y);
 #ifndef ESP_PLATFORM
-extern size_t pod_key_room;     // how much PSRAM a test leaves for them
-void pod_key_forget(void);      // as after a start
+void pod_key_forget(void);   // as before it is unpacked
 #endif

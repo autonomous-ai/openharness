@@ -4,9 +4,11 @@
  * whether that agent is told, and it goes with their yes.
  */
 import type { Decision } from '../types.js'
+import type { Exchange } from './brief.js'
+import { wasSaid } from './when.js'
 import { asksByNo, asksDecided, clauses, content, decidedOf, doubts, isAbout, isForChief, isGlad, isNo, isOrder, isQuestion, isYes, isYesOrNo, optionOf, plain, shares, understood, type Tongue } from './heard.js'
-import { yesOrNoIn } from './other.js'
-import { bareOption, SAID, sayable } from './speech.js'
+import { CHANGE_MS, yesOrNoIn } from './other.js'
+import { bareOption, SAID, sayable, sentences } from './speech.js'
 import { holdsBack, led } from './words.js'
 
 /** What was sent last, and the question it answered where it was an answer. */
@@ -14,19 +16,88 @@ export interface Gone { agents: string[]; decision?: Decision }
 
 const CHANGED = /(?:^| )(?:(?:and )?(?:did|have) (?:i|we) change(?:d)? (?:my|our) mind|(?:và )?(?:mình |tôi |anh |chị )?có (?:đổi ý|thay đổi ý kiến))(?: |$)/u
 
-/** A question about a change can stand alone, without "what did I decide?". */
-export const asksChanged = (heard: string): boolean => CHANGED.test(plain(heard))
+const TODAY = /^(?:what did (?:i|we) change (?:my|our) mind about today|hôm nay (?:mình |tôi |anh |chị )?(?:đã )?(?:có )?đổi ý (?:về )?(?:việc )?gì)$/u
+const APPROVAL = /^(?:(?:when )?did (?:i|we) approve|(?:khi nào |lúc nào )?(?:mình|tôi|anh|chị) (?:đã )?duyệt)(?= |$)/u
+/** These questions need the person's own words, even where an agent has a plan of its own. */
+export const asksChanged = (heard: string): boolean => CHANGED.test(plain(heard)) || TODAY.test(plain(heard))
+export const asksApproval = (heard: string): boolean => APPROVAL.test(plain(heard)) && isQuestion(heard)
 
 const fill = (said: string, by: Record<string, string>): string => said.replace(/\{(\w+)\}/gu, (_, name: string) => by[name] ?? '')
 
+const option = (d: Decision): string => sayable((typeof d.call === 'number' ? d.options[d.call] : d.words) ?? '', 80).replace(/[.!?…]+$/u, '')
+const sameQuestion = (a: Decision, b: Decision): boolean => a.agent === b.agent && plain(a.question) === plain(b.question) && plain(a.topic ?? '') === plain(b.topic ?? '')
+const CANCEL = /(?:^| )(?:cancel|call off|hủy|huỷ|hủy bỏ|rút lại)(?= |$)/u
+const OTHER_ACTION = /(?:^| )(?:remind|nhắc|ask again|hỏi lại)(?= |$)/u
+const REMINDER = /^(?:just |only |please |chỉ )?(?:remind (?:me|us)|nhắc (?:mình|tôi|anh|chị|em))(?= |$)/u
+
+/** An approval has a question, a positive choice and a time. An offer, a reminder and a failed send have none of these together. */
+function approvalSaid(heard: string, decisions: Decision[], answers: Decision[], past: Exchange[], now: number, tongue: Tongue): string {
+  const subject = content(plain(heard).replace(APPROVAL, '').replace(/(?:lúc|khi) nào$/u, '').replace(/ngày mai/gu, 'mai'))
+  const matches = (text: string): boolean => {
+    const words = content(text)
+    return subject.every(word => words.includes(word))
+  }
+  const plans = decisions.filter(d => matches(d.question + ' ' + (d.topic ?? '')))
+  const yes = answers.findLast(d => plans.includes(d) && typeof d.call === 'number' && d.call !== d.no && (d.yes === d.call || isYes(option(d)))
+    && !CANCEL.test(plain(d.question)) && !OTHER_ACTION.test(plain(d.question)))
+  if (!yes) {
+    const reminders = past.flatMap(one => {
+      if (one.isDoubted || !plans.some(d => one.table === d.id || one.heard === d.words)) return []
+      return sentences(one.heard).filter(line => REMINDER.test(plain(line)) && !isQuestion(line))
+    })
+    const reminder = reminders.length === 1 && sayable(reminders[0]!, 80)
+    return SAID.noApproval[tongue] + (reminder ? ' ' + fill(SAID.askedToRemind[tongue], { words: reminder }) : '')
+  }
+  const time = (at: string): string => wasSaid(Date.parse(at), now, tongue)
+  const answer = fill(SAID.approvedAt[tongue], { when: time(yes.called!) })
+  const cancelled = past.findLast(one => one.t > yes.called! && !one.isDoubted && !isQuestion(one.heard) && CANCEL.test(plain(one.heard))
+    && matches(one.heard) && one.sent?.some(to => to.ok && to.agent === yes.agent))
+  return cancelled ? answer + ' ' + fill(SAID.cancelledAt[tongue], { when: time(cancelled.t) }) : answer
+}
+
+/** The person can replace an option with words of their own, without the agent asking the question again. */
+function changedToday(answers: Decision[], past: Exchange[], now: number, tongue: Tongue): string {
+  const today = (time: string): boolean => new Date(time).toDateString() === new Date(now).toDateString()
+  let latest = '', was = '', chose = ''
+  for (const d of answers) {
+    const first = option(d)
+    if (!first) continue
+    const next = answers.find(other => other.called! > d.called! && sameQuestion(d, other))
+    if (next && today(next.called!) && next.called! > latest && option(next) && plain(option(next)) !== plain(first)) {
+      latest = next.called!
+      was = first
+      chose = option(next)
+    }
+    for (const one of past) {
+      if (one.t <= d.called! || one.t <= latest || (next && one.t >= next.called!) || !today(one.t) || one.isDoubted || isQuestion(one.heard)) continue
+      // "Change it to …" immediately after their choice is a revision even when the agent never took it.
+      const change = /(?:^| )(?:change|switch|đổi|chuyển) (?:(.+?) )?(?:to|thành|sang) (.+)$/iu.exec(sentences(one.heard)[0] ?? '')
+      if (!change) continue
+      const recent = Date.parse(one.t) - Date.parse(d.called!) < CHANGE_MS && !one.sent?.length
+        && /^(?:it|that|nó|cái đó)?$/u.test(plain(change[1] ?? ''))
+        && !answers.some(other => other.called! > d.called! && other.called! <= one.t)
+      const explicit = one.sent?.some(to => to.ok && to.agent === d.agent) && shares(one.heard, d.question + ' ' + (d.topic ?? ''))
+      if (!recent && !explicit) continue
+      const replacement = sayable(change[2]!.split(/ (?:and|và) /iu)[0] ?? '', 80).replace(/[.!?…]+$/u, '')
+      if (!replacement || plain(replacement) === plain(first)) continue
+      latest = one.t
+      was = first
+      chose = replacement
+    }
+  }
+  return latest ? fill(SAID.changedChoice[tongue], { was, option: chose }) : SAID.noChangeToday[tongue]
+}
+
 /** Compare the choices on the same question by their words. The option numbers can move. */
-export function callsSaid(heard: string, decisions: Decision[], tongue: Tongue): string | undefined {
+export function callsSaid(heard: string, decisions: Decision[], tongue: Tongue, past: Exchange[], now: number): string | undefined {
   const change = asksChanged(heard)
-  if (!change && !asksDecided(heard)) return undefined
-  const subject = content(plain(decidedOf(heard)).replace(CHANGED, ' ').trim().replace(/^về | không$/gu, ''))
-  if (!subject.length) return undefined
+  if (!change && !asksDecided(heard) && !asksApproval(heard)) return undefined
   const answers = decisions.filter(d => (d.how === 'said' || d.how === 'typed') && d.called)
     .sort((a, b) => a.called!.localeCompare(b.called!) || (a.w ?? '').localeCompare(b.w ?? ''))
+  if (asksApproval(heard)) return approvalSaid(heard, decisions, answers, past, now, tongue)
+  if (TODAY.test(plain(heard))) return changedToday(answers, past, now, tongue)
+  const subject = content(plain(decidedOf(heard)).replace(CHANGED, ' ').trim().replace(/^về | không$/gu, ''))
+  if (!subject.length) return undefined
   const names = (text: string): boolean => {
     const words = content(text)
     return subject.every(word => words.includes(word))
@@ -36,8 +107,7 @@ export function callsSaid(heard: string, decisions: Decision[], tongue: Tongue):
   const matches = named.length ? named : answers.filter(d => names(d.question))
   const last = matches.at(-1)
   if (!last) return SAID.noDecision[tongue]
-  const calls = matches.filter(d => plain(d.question) === plain(last.question) && plain(d.topic ?? '') === plain(last.topic ?? ''))
-  const option = (d: Decision): string => sayable((typeof d.call === 'number' ? d.options[d.call] : d.words) ?? '', 80).replace(/[.!?…]+$/u, '')
+  const calls = matches.filter(d => sameQuestion(d, last))
   const chose = option(last)
   if (!chose) return SAID.noDecision[tongue]
   const reason = sayable(last.reason ?? '', 90).replace(/[.!?…]+$/u, '')

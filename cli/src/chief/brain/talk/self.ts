@@ -83,8 +83,10 @@ export function openSelf(talk: Talking): Self {
   // Said to an empty room it is said once more; to who never answers it is not said a third time.
   const toldAt = (id: string): number => talk.begun.raised.get(id)?.at ?? -Infinity
   const running = (): number => talk.reader.agents().filter(({ state }) => state !== 'stopped' && state !== 'gone').length
-  const owesRest = (): boolean => !talk.isOut() && talk.now() - toldAt(HELLO) < REST_MS && toldAt(REST) < toldAt(HELLO)
-  const isNobodys = (): boolean => !talk.past.some((one) => one.heard !== '') && talk.past.filter((one) => one.began?.includes(FIRST)).length < 2
+  // The named warning is already a first word. A later count cannot stand in for it, even after a restart.
+  const warned = (): boolean => talk.past.some((one) => one.stands?.offer?.warning || one.stands?.replyTo)
+  const owesRest = (): boolean => !warned() && !talk.isOut() && talk.now() - toldAt(HELLO) < REST_MS && toldAt(REST) < toldAt(HELLO)
+  const isNobodys = (): boolean => !warned() && !talk.past.some((one) => one.heard !== '') && talk.past.filter((one) => one.began?.includes(FIRST)).length < 2
   const isFirst = (): boolean => met !== undefined && isNobodys() && !talk.isOut()
   const firstWords = (n: number, isReading: boolean): string =>
     introSaid(n, { agents: running(), isReading, tongue: talk.tongue, readsOutside: talk.reader.readsOutside })

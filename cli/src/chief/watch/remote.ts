@@ -12,7 +12,7 @@ import { gunzip, gzip } from 'node:zlib'
 import { errorKind } from '../../lib/log.js'
 import type { Log } from '../types.js'
 import { askIn, type Answer, type LiveWords, type News, type Now, type Watched } from './protocol.js'
-import { readRunning, stepsFiles, stepsFolder } from './store.js'
+import { dropSteps, keepSteps, readRunning, stepsFiles, stepsFolder } from './store.js'
 import { openWatcher, type Watcher } from './watcher.js'
 
 const pack = promisify(gzip), unpack = promisify(gunzip)
@@ -30,13 +30,14 @@ const FIND_MS = 6_000
 const AGAIN_MS = 1_000
 const AGAIN_MAX_MS = 15_000
 
-/** Whether Chief runs there, and when it last wrote a step: of two at work the one that thinks writes. */
+/** Whether Chief runs there, and when it last wrote a step, or kept a look where no steps were kept: of two at work the one that
+ *  thinks writes. */
 export interface Where { runs: boolean; wrote: number }
 
 export async function whereOf(folder: string | null): Promise<Where> {
   if (!folder || !readRunning(folder)) return { runs: false, wrote: 0 }
   const last = (await stepsFiles(stepsFolder(folder))).at(-1)
-  return { runs: true, wrote: last ? await stat(join(stepsFolder(folder), last)).then((is) => is.mtimeMs, () => 0) : 0 }
+  return { runs: true, wrote: await stat(last ? join(stepsFolder(folder), last) : join(folder, 'looks.json')).then((is) => is.mtimeMs, () => 0) }
 }
 
 type Payload = Record<string, unknown>
@@ -82,9 +83,19 @@ export function createWatchDesk(folderNow: () => string | null, log: Log): Watch
   return {
     close,
     async heard(watch) {
-      const { ask, find, since, desk: known } = (typeof watch === 'object' && watch !== null ? watch : {}) as Payload
+      const { ask, find, off, since, desk: known } = (typeof watch === 'object' && watch !== null ? watch : {}) as Payload
       const folder = folderNow()
-      if (find === true) return { ok: true, ...await whereOf(folder) }
+      if (off === true) {
+        close()
+        if (folder) dropSteps(folder)
+        return { ok: true }
+      }
+      if (find === true) {
+        const where = await whereOf(folder)
+        // Whoever looks for the Chief that thinks watches it from now on, and another computer of theirs may be the next that thinks.
+        if (folder) keepSteps(folder)
+        return { ok: true, ...where }
+      }
       if (!folder) return { ok: false, error: 'NO_CHIEF' }
       if (ask !== undefined) {
         const asked = askIn(ask)
@@ -177,6 +188,15 @@ export function watchElsewhere(there: Elsewhere, log: Log = () => {}): Watched {
 
 /** The person's other computers that are on and linked with this one, and a line to one. */
 export interface Found { computers(): Promise<Array<{ id: string; name: string }>>; open(id: string): Promise<Omit<Elsewhere, 'name'>> }
+
+/** No computer of theirs keeps Chief's steps any more. The names of those that did not say so. */
+export async function dropElsewhere(found: Found): Promise<string[]> {
+  const missed = await Promise.all((await found.computers()).map(async ({ id, name }) => {
+    const line = await found.open(id).catch(() => null)
+    try { return (await line?.ask(watching({ off: true }), FIND_MS))?.ok === true ? [] : [name] } catch { return [name] } finally { line?.close() }
+  }))
+  return missed.flat()
+}
 
 /** The computer whose Chief wrote last, among [found] and the one here; null for this one. */
 export async function findChief(here: Where, found: Found, log: Log = () => {}): Promise<Elsewhere | null> {

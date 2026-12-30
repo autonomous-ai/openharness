@@ -166,9 +166,9 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
     },
     through: async () => {},
     volume: async (level = 8) => level,
-    end: async (renews) => heard(renews ? 'ended' : 'missed'),
+    end: async (renews) => heard(renews ? 'ended' : 'missed'), over: async () => {},
     send: async ({ agentId, text }) => { sent.push({ name: nameOf(agentId), text }); write(agentId, text); return { ok: true } },
-    take: async () => true, wrote: () => {},
+    drop: async () => false, take: async () => true, wrote: () => {},
   }
   const delivery = openDelivery({ reader, decisions, devices })
   let talk: Talk | undefined
