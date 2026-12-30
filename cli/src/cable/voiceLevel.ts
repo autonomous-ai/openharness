@@ -5,6 +5,8 @@ const SPEECH_RMS = 300
 const OVER_ROOM = 2
 /** The room is the frame this far of the way up from the quietest: a short recording is mostly the word itself. */
 const ROOM_SHARE = 0.1
+/** A voice is as loud as a fifth of a second of it is, in the loudest second: a "No." is that long, and a bang or keys beside the Pro are not. */
+const SECOND_FRAMES = 50, STEP_FRAMES = 10, LOUD_FRAMES = 10
 
 /**
  * How loud one capture was: the peak and RMS of 16-bit little-endian mono PCM, in sample units (0..32768), the share of
@@ -70,16 +72,25 @@ export class VoiceLevel {
     this.samples += samples
   }
 
-  /** [clip] is per mille, to two decimals. */
-  read(): { peak: number; rms: number; clip: number; heard: boolean; speech: boolean } {
-    if (this.samples === 0) return { peak: 0, rms: 0, clip: 0, heard: false, speech: false }
+  /** [clip] is per mille, to two decimals. [loud]: how loud the voice in it was, however long nobody spoke before or after. */
+  read(): { peak: number; rms: number; clip: number; heard: boolean; speech: boolean; loud: number } {
+    if (this.samples === 0) return { peak: 0, rms: 0, clip: 0, heard: false, speech: false, loud: 0 }
     return {
       peak: this.peak,
       rms: Math.round(Math.sqrt(this.squares / this.samples)),
       clip: Math.round(this.clipped * 100_000 / this.samples) / 100,
       heard: this.heard,
       speech: this.heard || this.spoke(),
+      loud: Math.round(this.loudest()),
     }
+  }
+
+  private loudest(): number {
+    let most = 0
+    for (let from = 0; from < this.frameRms.length; from += STEP_FRAMES) {
+      most = Math.max(most, this.frameRms.slice(from, from + SECOND_FRAMES).sort((a, b) => b - a)[LOUD_FRAMES - 1] ?? 0)
+    }
+    return most
   }
 
   private endFrame(): void {

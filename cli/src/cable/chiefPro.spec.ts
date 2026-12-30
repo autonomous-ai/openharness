@@ -1552,7 +1552,7 @@ describe('how loud what they said was', () => {
   const loudness = (lines: ChiefLine[]) => lines.flatMap((line): Array<[string, number | undefined]> =>
     'perhaps' in line ? [[line.perhaps.text, line.perhaps.loud]] : 'heard' in line ? [[line.heard.text, line.heard.loud]] : [])
 
-  it('goes with its words, at a pause and at the end, the louder of the two', () => {
+  it('goes with its words, at a pause and at the end', () => {
     const { lines, plug } = deskOf()
     const pro = plug()
     const says = (text: string, atPause: number, atEnd: number) => {
@@ -1563,9 +1563,8 @@ describe('how loud what they said was', () => {
       pro.pro.recorded(true)
       pro.pro.heard(text, 300, pro.pro.ended(), [], false, atEnd)
     }
-    says('Yes.', -20.8, -23.4)
     says('Keep the label.', -25.1, -24)
-    expect(loudness(lines)).toEqual([['Yes.', -20.8], ['Yes.', -20.8], ['Keep the label.', -25.1], ['Keep the label.', -24]])
+    expect(loudness(lines)).toEqual([['Keep the label.', -25.1], ['Keep the label.', -24]])
   })
 
   it('is told of words that were sure at the pause, and is left out where it is not known or nothing was said', () => {

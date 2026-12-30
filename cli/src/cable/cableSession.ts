@@ -3118,7 +3118,7 @@ export class CableSession {
         return words && isLetter(words.text) && !this.voiceSegments!.level().heard ? { ...words, text: '' } : words
       },
       speaks: (wordMs) => this.voiceSegments?.speaks?.(wordMs) ?? false,
-      loud: () => this.voiceSegments && loudnessOf(this.voiceSegments.level().voice),
+      loud: () => this.voiceSegments && loudnessOf(this.voiceSegments.level().loud),
       asleep: this.glassOn && this.host.glassState?.() === 'sleep',
       updates: this.host.firmwareFor !== undefined,
       listens: () => this.openAhead(),
@@ -3775,7 +3775,7 @@ export class CableSession {
       clearTimeout(opens)
       await note?.before?.over
       const sent = note?.isLate || await isOver()
-      if (current()) chief?.heard(words, ms, note?.known, unsure, note?.isLate, segments && loudnessOf(segments.level().voice), note?.talk)
+      if (current()) chief?.heard(words, ms, note?.known, unsure, note?.isLate, segments && loudnessOf(segments.level().loud), note?.talk)
       return sent
     }
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
@@ -3862,7 +3862,7 @@ export class CableSession {
     const logTurn = (level: RecordingLevel, transcript: string) => this.log(`cable: voice turn agent=${turn.chief ? CHIEF : turn.agentId ?? 'none'} ` +
       `cmd=${turn.cmd || 'none'} lang=${turn.lang} sr=${turn.rate} peak=${level.peak} rms=${level.rms} ` +
       `clip=${level.clip} heard=${level.heard ? 1 : 0} speech=${level.speech ? 1 : 0} ` +
-      `voice=${level.voice} floor=${level.floor} gain=${level.gain} ` +
+      `voice=${level.voice} floor=${level.floor} ${turn.chief ? `loud=${level.loud} ` : ''}gain=${level.gain} ` +
       `sent=${segments.counts().segments > 0 ? 1 : 0} transcript=${transcript}`)
     let transcript: string
     try {

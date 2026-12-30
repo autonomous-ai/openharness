@@ -39,6 +39,38 @@ describe('VoiceLevel', () => {
   })
 })
 
+// They thought for some seconds before a short "Yes.". By the whole of the recording it was as loud as the room had been until then, and Chief took it for
+// somebody across the office (2026-12-30).
+describe('VoiceLevel loud', () => {
+  /** What is heard for [ms] as loud as [rms], one after the other. */
+  const loud = (...parts: Array<[ms: number, rms: number]>): number => {
+    const level = new VoiceLevel(16_000)
+    for (const [ms, rms] of parts) {
+      const sound = Buffer.alloc(ms * 32)
+      for (let i = 0; i < ms * 16; i++) sound.writeInt16LE(i % 2 ? rms : -rms, 2 * i)
+      level.add(sound)
+    }
+    return level.read().loud
+  }
+
+  it.each([0, 0.33, 3, 15])('is that of a short word, however long it was quiet before it: %d s', (seconds) => {
+    expect(loud([seconds * 1_000, 40], [250, 3_000], [1_050, 40])).toBe(3_000)
+  })
+
+  it('is that of the one who is louder, also where somebody further off speaks for longer', () => {
+    expect(loud([4_000, 800], [300, 3_000], [4_000, 800])).toBe(3_000)
+  })
+
+  it('is not that of a bang, nor of keys beside it', () => {
+    expect(loud([3_000, 40], [160, 20_000], [1_000, 40])).toBe(40)
+    expect(loud(...Array.from({ length: 24 }, (): Array<[number, number]> => [[220, 40], [30, 9_000]]).flat())).toBe(40)
+  })
+
+  it('is none of nothing, or of less than a word', () => {
+    expect([loud(), loud([180, 3_000])]).toEqual([0, 0])
+  })
+})
+
 // Full scale is where the dial's mic saturates: peak alone cannot tell one touched sample from a flat-topped clip.
 describe('VoiceLevel clip', () => {
   /** [n] samples of 1000, with [clipped] of them at full scale, alternating +32767 and -32768. */

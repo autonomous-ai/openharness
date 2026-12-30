@@ -33,9 +33,9 @@ export interface SegmentCounts { segments: number; early: number; retries: numbe
 /** How again() ended: the transcriber answered (words or none), failed, ran out of time or was aborted. */
 export type AgainEnd = 'answered' | 'failed' | 'timed out' | 'aborted'
 
-/** A recording's peak, RMS, clip share, whether the dial's gate heard it, whether it held speech (voiceLevel.ts), its voice
- *  and floor, and its gain in dB. */
-export interface RecordingLevel { peak: number; rms: number; clip: number; heard: boolean; speech: boolean; voice: number; floor: number; gain: number }
+/** A recording's peak, RMS, clip share, whether the dial's gate heard it, whether it held speech, how loud its loudest second was (voiceLevel.ts),
+ *  its voice and floor, and its gain in dB. */
+export interface RecordingLevel { peak: number; rms: number; clip: number; heard: boolean; speech: boolean; loud: number; voice: number; floor: number; gain: number }
 
 /** One recording on its way to text, as the cable session drives it: in segments (VoiceSegments) or streamed as it is
  *  spoken (VoiceStream, #5666). */

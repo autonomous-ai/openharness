@@ -698,8 +698,8 @@ export class ChiefPro {
   ended(): string | undefined {
     this.paused = undefined
     if (!this.perhaps?.isFinal) return undefined
-    const { text, unsure } = this.perhaps
-    this.heard(text, 0, undefined, unsure)
+    const { text, unsure, loud } = this.perhaps
+    this.heard(text, 0, undefined, unsure, false, loud)
     return text
   }
 
@@ -761,9 +761,7 @@ export class ChiefPro {
     else this.speaks(false)
     if (!isBeside) this.listens = 0
     const note = isAll ? perhaps.id : randomUUID()
-    // A room goes on after their words, and makes the whole of it lower than it was at the pause.
-    const loudest = isLate || (loud ?? -Infinity) > (perhaps?.loud ?? -Infinity) ? loud : perhaps?.loud
-    const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...(text && loudness(loudest)) } })
+    const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...(text && loudness(loud)) } })
     // Made out after their talk was over: Chief has them, and no talk begins with them that the Pro knows nothing of.
     if (text && !this.talk && of) return
     if (text) this.goes('they').turns++

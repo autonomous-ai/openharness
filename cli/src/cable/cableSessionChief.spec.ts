@@ -404,6 +404,18 @@ describe('the words a note is likely to hold', () => {
     expect(logged.filter((one) => line.test(one))).toHaveLength(2)
   })
 
+  it('are told as loud as they were said, however long it was quiet before them', async () => {
+    const { greet, lines, logged, note, notes } = await plugged({ transcribe: async () => says('Yes.') } as Partial<CableHost>)
+    await greet()
+    const word = Buffer.concat(heardClip()), loud = (): unknown[] => lines.flatMap((line) => 'heard' in line ? [line.heard.loud] : [])
+    note(word)
+    await vi.waitFor(() => expect(notes()).toHaveLength(1))
+    note(Buffer.concat([Buffer.alloc(5 * 32_000), word]))
+    await vi.waitFor(() => expect(notes()).toHaveLength(2))
+    expect(loud()).toEqual([expect.any(Number), loud()[0]])
+    expect(logged.filter((one) => /^cable: voice turn agent=@chief .* loud=[1-9]\d* /.test(one))).toHaveLength(2)
+  })
+
   it('are none of what an answer asked for once more by another transcriber doubts', async () => {
     const transcribe = vi.fn(async (_pcm: Buffer, _rate: number, _lang: string, _signal?: AbortSignal, options?: TranscribeOptions): Promise<Transcription> =>
       options?.fallback ? says('Yes.') : { transcript: '', fallback: true, unsure: ['Yes'] })
@@ -626,7 +638,7 @@ it('how loud a sentence was is told with it, as the level that its log line has'
   say({ type: 'done', text: 'Keep the label, please.' })
   await vi.waitFor(() => expect(notes()).toHaveLength(1))
   const { heard } = lines.find((line) => 'heard' in line) as { heard: { loud?: number } }
-  const voice = await vi.waitFor(() => Number(/ voice=(\d+)/.exec(logged.find((line) => line.startsWith('cable: voice turn')) ?? '')![1]))
+  const voice = await vi.waitFor(() => Number(/ loud=(\d+)/.exec(logged.find((line) => line.startsWith('cable: voice turn')) ?? '')![1]))
   expect(voice).toBeGreaterThan(1_000)
   expect(heard.loud).toBe(Math.round(200 * Math.log10(voice / 32_768)) / 10)
   expect(perhaps.loud).toBe(heard.loud)
