@@ -1041,7 +1041,7 @@ export function stopsShort(words: string, names: string[] = []): boolean {
   // "Sure. Just": they are looking for the word, or were called away.
   if (breaksOff(words) !== undefined) return true
   if (/ to$/u.test(said)) return !/(?:^| )(?:up|used|listen|listening|talk|talking|go|going|come|have|got) to$/u.test(said) && !/^(?:who|what|where) .*(?:it|that|this|you|they) /u.test(said)
-  if (STOPS.test(said)) return !/(?:^| )(?:so|think|hope|guess) i$/u.test(said) && !/^(?:yes|no|ok|okay) (?:it is|they are|i was|it was)$/u.test(said)
+  if (STOPS.test(said)) return !/(?:^| )(?:so|think|hope|guess|where was|where am) i$/u.test(said) && !/^(?:yes|no|ok|okay) (?:it is|they are|i was|it was)$/u.test(said)
   return HANGS.test(said) && !all.slice(0, -1).some((word) => GOES_TOGETHER.test(word))
 }
 const TAIL = /(?:^| )(?:but (?:not|only|just|also)|just|only|maybe|so|well|also|like|u+h*m+|u+h+|but|and|or|if|when|because|cause|unless|with|the|a|an|my|our|i|we|let s|let me|can|could|nhưng mà|nhưng|mà|và|chỉ|để|tại vì|tại|vì|nếu|khi|với|hay|hoặc|cho|thì|là)$/u

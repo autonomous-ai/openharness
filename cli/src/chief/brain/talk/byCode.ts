@@ -18,6 +18,7 @@ import { asksForIdea, asksWhose, giveSaid, givesTo, IDEA_SAID, ideaLater, ideaVi
 import { lastingIn, lastingOf, lastingOfIdea } from '../lasting.js'
 import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
+import { asksWhereWas, whereWasSaid } from '../whereWas.js'
 import { handles, type Mention, mentioned, NAMED, named, namedIn, whichOf } from '../names.js'
 import { stamp } from '../page.js'
 import { readRule, type Clarification } from '../rules.js'
@@ -1056,6 +1057,7 @@ export function openByCode(talk: Talking): ByCode {
       const view = isIdea(asked) ? ideaView(asked, talk.tongue) : viewSaid(asked, talk.tongue)
       if (view) return did(`they ask what Chief would do: its pick and why, written as it was opened. A "do that" now means "${asked.options[asked.pick]}"`, () => talk.finish(turn, view, { view: true, put: { option: asked.pick, how: 'view' }, asks: asked.id }))
     }
+    if (asksWhereWas(heard)) return did('they ask where they were before Chief broke in: from where their words were then, and how that stands now', async () => talk.finish(turn, await whereWasSaid({ reader: talk.reader, past: talk.past, open: talk.decisions.open(), now: talk.now(), tongue: talk.tongue, nameOf: talk.nameOf }), { asks: asked?.id }))
     if (asksLimits(heard)) return did('they ask whether their accounts last: from what each computer tells of them', () => talk.finish(turn, limitsSaid(talk.reader.accounts(), talk.now(), talk.tongue), { asks: asked?.id }))
     if (asksElse(heard)) {
       const others = talk.waits().filter(({ id }) => id !== asked?.id)

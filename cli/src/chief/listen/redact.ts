@@ -10,7 +10,7 @@
  */
 import { maskSecrets } from '../../lib/secretMask.js'
 
-const MASK = '[secret]'
+export const MASK = '[secret]'
 
 // Keys the CLI's mask cannot tell from a hash or a name (hex, or short), or whose parts a dot or a slash divides.
 const SHAPES = new RegExp([

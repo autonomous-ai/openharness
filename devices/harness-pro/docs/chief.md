@@ -550,6 +550,13 @@ Chief to devices:
   mended or failed a minute after the page, code had none right in three runs, the model all, its first word after 0.5 to 0.9 s
   (talkScore, 30 Dec): no sentence by code goes before it. A computer it does not hear from is named: what is there is as it
   last was. Asked about that computer by name, Chief says it cannot reach it now.
+- **"Where was I?"** (`brain/whereWas.ts`), after Chief broke in. The talk line it begins with by itself keeps where their own last
+  words to agents were, never the words: the newest within 8 hours, and a second agent's written to within 10 minutes of it. What
+  Chief sent for them is not theirs; where it broke in twice with nothing of theirs between, the first time counts. Code answers,
+  with no model, in one breath: when it broke in, the agent and their words as all it says (masked, no code, 120 letters), how that
+  agent stands now, and that what it broke in with still waits. Past 30 minutes it says how long they had written nothing. What
+  it doesn't know it says: nothing of theirs before it, words that are gone, a computer it does not hear from; "I haven't broken
+  in" only of the computers it hears from. Only what they write is known, not what they type or have in front of them.
 - **What is said of a project aloud** (`brain/passing.ts`). The page's lines are in the agents' words, which the person has never
   read: "row 6 red, bar 1". So above them stands the one thing that matters most to them now, in ten words or so, and up to two
   sentences more for when they ask for this one. They begin with `>` and `>>`, in English, and in Vietnamese once they speak that with
@@ -848,7 +855,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends; and those they made before Chief was there, once, 70 at most, `imported` | about 3.5 KB each | kept: Chief learns from it. `harness chief forget` |
 | `night.log`: how often recalling and the trained model had the person's call, and which is used | by `training/night.sh`, each night | 100 bytes a night | kept: it has none of their words |
 | `past.json`: from when to when Chief looks back, how many answers it looked at and of how many, and how far back each computer is done | as it goes, once ([Learning](#learning)) | 300 bytes | kept: it says that it is done |
-| `talk.jsonl`: what was said, both ways | each turn of talk | 1 KB a turn | 30 days; of each computer's last line its number stays, with no words |
+| `talk.jsonl`: what was said, both ways; where Chief broke in, where their last words were (an agent and a message's number) | each turn of talk | 1 KB a turn | 30 days; of each computer's last line its number stays, with no words |
 | `told-chief.json`: how far this computer's talk was told to Think, by its letters | after each round that took it | under 1 KB | replaced |
 | `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken | about 100 MB a busy day | 7 days, and the oldest first past 500 MB |
 | `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself | when they do | about 20 KB each | kept, with `decisions.jsonl` |

@@ -54,6 +54,7 @@ import { FIRST, HELLO, openSelf, REST } from './talk/self.js'
 import { openLost } from './talk/lost.js'
 import { LIMITS, standsOf, type Answering, type Before, type Talking, type TalkOptions } from './talk/talking.js'
 import { openLate } from './talk/late.js'
+import { wasNow, type Was } from './whereWas.js'
 
 export { LIMITS, type Limits } from './talk/talking.js'
 
@@ -675,6 +676,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     begun: () => talk.begun,
     isMicHeld,
     async begin(every, back) {
+      // Where they were before Chief speaks up: a line of the talk keeps where their words are (part 13 e2).
+      const was = wasNow(talk.reader, talk.past, talk.now()).catch((error: unknown) => { talk.log(`talk: where they were could not be read: ${errorKind(error)}`); return undefined })
+      const brokeIn = async (): Promise<{ was?: Was }> => { const it = await was; return it ? { was: it } : {} }
       // An idea of Chief's own comes by itself, and after all else: what an agent waits for is not told of in one breath with it.
       const ideas = every.filter(isAnIdea), all = ideas.length < every.length ? every.filter((id) => !isAnIdea(id)) : ideas.slice(0, 1)
       // What it has to say of itself comes first, by itself.
@@ -694,7 +698,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         talkBegins('chief', 'it has something to say of itself')
         talk.write({ id: clip.step, talk: talk.talking!.step })
         talk.before = { ...own.stands, text: clip.text, at: talk.now(), step: clip.step }
-        talk.keep({ t: iso(talk.now()), heard: '', said: clip.text, stands: own.stands, began: [own.id, ...own.ids] }, false)
+        talk.keep({ t: iso(talk.now()), heard: '', said: clip.text, stands: own.stands, began: [own.id, ...own.ids], ...await brokeIn() }, false)
         talk.ownTold(own.id)
         stayOn()
         return [own.id, ...own.ids]
@@ -711,7 +715,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         talk.lay(d)
         const stands = { asks: d.id }
         talk.before = { ...stands, text: clip.text, at: talk.now(), step: clip.step }
-        talk.keep({ t: iso(talk.now()), heard: '', said: clip.text, stands, began: [late] }, false)
+        talk.keep({ t: iso(talk.now()), heard: '', said: clip.text, stands, began: [late], ...await brokeIn() }, false)
         return [late]
       }
       // What did not arrive comes first, by itself.
@@ -741,7 +745,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (first) talk.queue = asks.filter((id) => id !== needs[0]!.id)
       for (const id of gone) talk.lost.delete(id)
       talk.before = { ...its, text: clip.text, at: talk.now(), step: clip.step }
-      talk.keep({ t: iso(talk.now()), heard: '', said: clip.text, stands: its, began: [...ids, ...lateNews.map((one) => one.id)] }, false)
+      talk.keep({ t: iso(talk.now()), heard: '', said: clip.text, stands: its, began: [...ids, ...lateNews.map((one) => one.id)], ...await brokeIn() }, false)
       return ids
     },
     held(id, why) {

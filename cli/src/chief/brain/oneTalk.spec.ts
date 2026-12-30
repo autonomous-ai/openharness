@@ -1,4 +1,6 @@
 /** One talk, begun by either side the same way, in the owner's words of 29 December (chief.md, "A talk, and three screens"). */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KEYS } from '../listen/testing/keys.js'
 import { Book } from '../shared/book.js'
@@ -2832,3 +2834,92 @@ describe('"cho anh hỏi" with a question before them', () => {
   })
 })
 
+
+// Part 13 e2: "Where was I?" after Chief broke in. A line of the talk keeps where their words were, never the words.
+describe('where they were', () => {
+  const REFUNDS = 'Fix the refund button: people cannot get their money back.'
+  /** Chief breaks in for [topic], and they answer it through Chief, which lands in that agent as theirs. */
+  const breaksIn = async (topic: string, answer = true): Promise<Decision> => {
+    const d = waits(topic); talk.changed(); await pass(21_000)
+    expect(last()).toMatch(/minute|time/i)
+    await say('yes')
+    if (!answer) return d
+    expect(await say('yes, do it')).toMatch(WENT)
+    reader.write(reader.agent(d.agent)!, 'person', 'Yes, do it')
+    await pass(60_000)
+    return d
+  }
+
+  it('is what they last wrote before it, in their words, how that stands now, and no model is asked', async () => {
+    const [, , shop] = agents
+    reader.write(shop!, 'person', REFUNDS, { state: 'working' })
+    await pass(5 * 60_000)
+    await breaksIn('Beta')
+    const from = asked.length
+    // What is kept is where the words are: the talk has no words of theirs before Chief says them.
+    expect(readFileSync(join(dir, 'talk.jsonl'), 'utf8')).not.toContain('refund')
+    expect(await say('where was I?')).toBe(`Before I broke in at 12:05, you were on Shop: "${REFUNDS}" Shop is still working on it.`)
+    expect(await say('mình đang làm gì vậy')).toBe(`Trước lúc xen vào (12 giờ 5), việc đang làm là Shop: "${REFUNDS}" Shop vẫn đang làm việc đó.`)
+    expect(asked).toHaveLength(from)
+  })
+
+  it('names a second agent written to just before, and what Chief broke in with where it still waits', async () => {
+    const [, docs, shop] = agents
+    reader.write(docs!, 'person', 'Put the new menu on the start page.')
+    await pass(4 * 60_000)
+    reader.write(shop!, 'person', REFUNDS, { state: 'failed' })
+    await pass(60_000)
+    await breaksIn('Beta', false)
+    const said = await say('where was I'); await pass(5_000)
+    expect(said || last()).toBe(`Before I broke in at 12:05, you were on Shop: "${REFUNDS}" Shop stopped on a failure. Just before, Docs. And what I broke in with still waits.`)
+  })
+
+  it('is the first time it broke in where nothing of theirs came between, and says how long it had been', async () => {
+    const [, , shop] = agents
+    reader.write(shop!, 'person', REFUNDS)
+    await pass(40 * 60_000)
+    await breaksIn('Beta')
+    // The talk ends; Chief begins none for an hour after it began one.
+    talk.line({ over: 'silence' })
+    await pass(61 * 60_000)
+    await breaksIn('Cover')
+    expect(await say('where was I?')).toBe(`When I broke in at 12:40, you hadn't written to an agent for 40 minutes. The last was to Shop: "${REFUNDS}" Shop has finished.`)
+  })
+
+  it('says what it does not know, and never guesses from what the agents did', async () => {
+    const [, , shop] = agents
+    reader.write(shop!, 'agent', 'The refunds are done.')
+    await breaksIn('Beta')
+    expect(await say('where was I?')).toBe("I don't know: I only see what you write to your agents, and there's nothing from you before I broke in at 12:00.")
+  })
+
+  it('where it has not broken in, says so only of the computers it hears from', async () => {
+    const [, , shop] = agents
+    reader.write(shop!, 'person', REFUNDS)
+    await pass(60_000)
+    expect(await say('where was I?')).toBe(`I haven't broken in in the last 8 hours. You last wrote to Shop at 12:00: "${REFUNDS}"`)
+    reader.away = ['Mac 1']
+    expect(await say('where was I?')).toBe(`I haven't broken in here in the last 8 hours, and I can't reach Mac 1 now. You last wrote to Shop at 12:00: "${REFUNDS}"`)
+  })
+
+  it('says their words as all it says: no key, no code', async () => {
+    const [, , shop] = agents
+    reader.write(shop!, 'person', `Use ${KEYS[1]![1]} for the cart:\n\`\`\`sh\nexport CART=1\n\`\`\``)
+    await pass(60_000)
+    await breaksIn('Beta')
+    const said = await say('where was I?')
+    expect(said).toMatch(/^Before I broke in at 12:01, you were on Shop: "Use a key for the cart: some code"/)
+    expect(said).not.toContain(KEYS[1]![1].slice(-12))
+  })
+
+  it('is the same after a restart, from the talk as it was kept', async () => {
+    const [, , shop] = agents
+    reader.write(shop!, 'person', REFUNDS, { state: 'working' })
+    await pass(60_000)
+    await breaksIn('Beta')
+    const said = await say('where was I?')
+    await talk.close()
+    await start()
+    expect(await say('where was I?')).toBe(said)
+  })
+})
