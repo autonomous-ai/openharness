@@ -28,7 +28,7 @@ int pod_line(const pod_model_t *, uint8_t rows[POD_APPS_MAX]);
 int pod_members(const pod_nav_t *, const pod_model_t *, const pod_agent_t **out);
 
 // Live's keys, three by three: where the first row begins, under the names, and how far it is from one to the next.
-enum { POD_LIVE_TOP = 70, POD_LIVE_COLS = 3, POD_LIVE_STEP = 210 };
+enum { POD_LIVE_TOP = 78, POD_LIVE_COLS = 3, POD_LIVE_STEP = 210 };
 static inline int pod_live_max(int count)
 {
     const int rows = (count + POD_LIVE_COLS - 1) / POD_LIVE_COLS;

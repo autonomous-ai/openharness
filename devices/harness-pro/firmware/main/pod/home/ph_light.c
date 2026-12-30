@@ -4,17 +4,17 @@
 #include <math.h>
 #include <string.h>
 #include "pod/home/ph.h"
-#include "pod/pod_draw.h"
+#include "pod/pod_key.h"
 #include "pod/pod_mem.h"
 #include "pro_canvas.h"
 
-enum { LARGE=400, TILE=184, NIGHT=0x03060B };
+enum { LARGE=400, KEY=288, NIGHT=0x03060B };   // KEY: the one on a key of Live, which shows it at half that
 enum { THEMES = PH_OFF + 1, STATES = PH_LIGHT_SPEAK + 1 };
 // A texture row runs from 0.5 to 1.5 radii. Each word of the polar map stores an angle in its high byte, of 256 in this half of
 // the picture, and the distance in its low byte. Outside its row's two spans, left and right of the hole, the picture is dark.
-static EXT_RAM_BSS_ATTR uint16_t full[LARGE*LARGE], tile[TILE*TILE];
+static EXT_RAM_BSS_ATTR uint16_t full[LARGE*LARGE], small[KEY*KEY];
 typedef struct { int16_t from, hole, on, to; } span_t;
-static EXT_RAM_BSS_ATTR span_t full_spans[LARGE], tile_spans[TILE];
+static EXT_RAM_BSS_ATTR span_t full_spans[LARGE], small_spans[KEY];
 // The whole light of this frame along its spokes: every layer, glint and glow. A pixel only looks it up. The odd spokes are the
 // mean of their neighbours, so a thread that swings has no steps.
 static EXT_RAM_BSS_ATTR uint16_t spun[512*256];
@@ -42,9 +42,10 @@ typedef struct {
 } ring_t;
 static ring_t the_ring;   // a scene has at most one, rasterized once outside the model lock
 
-static void light(ht_scene_t *s, int x, int y, int side, int theme, uint32_t now, ph_motion_t motion, int energy, int open)
+static void light(ht_scene_t *s, int x, int y, unsigned on_key, int theme, uint32_t now, ph_motion_t motion, int energy, int open)
 {
     ring_t *ring=&the_ring;
+    const int side=on_key ? KEY : LARGE;
     ring->pending=true;
     ring->side=side;
     if (theme!=ring->theme) {
@@ -67,25 +68,25 @@ static void light(ht_scene_t *s, int x, int y, int side, int theme, uint32_t now
     const unsigned revision = (now&0x7ffff) | ((unsigned)motion<<19) | ((unsigned)theme<<21) | ((unsigned)energy<<24);
     ring->revision=revision;
     const ht_pro_bitmap_t image = { frame, NULL, side, side, revision, NULL };
-    if (side==TILE) pod_glow(s,x-side/2,y-side/2,&image,ht_rgb(NIGHT));   // on the key's own black
+    if (on_key) pod_key_light(s,x,y,&image,on_key);
     else ht_pro_image(s,x-side/2,y-side/2,&image);
 }
 
 void ph_light(ht_scene_t *s, uint32_t now, ph_colour_t rest, ph_motion_t motion, int energy, int open)
 {
-    light(s,360,356,LARGE,rest,now,motion,energy,open);
+    light(s,360,356,0,rest,now,motion,energy,open);
 }
 
-void ph_line_light(ht_scene_t *s, int x, int y, bool key, uint32_t now, ph_motion_t motion, int energy)
+void ph_line_light(ht_scene_t *s, int x, int y, unsigned on_key, uint32_t now, ph_motion_t motion, int energy)
 {
-    light(s,x,y,key ? TILE : LARGE,PH_DIM,now,motion,energy,100);   // it stands open until their second press
+    light(s,x,y,on_key,PH_DIM,now,motion,energy,100);   // it stands open until their second press
 }
 
 // What the person decided is on its way: the light turns green and leaves by the top.
 void ph_sent_light(ht_scene_t *s, uint32_t now, uint32_t age)
 {
     const float t=age<CHIEF_SENT_HOLD_MS ? 0 : (age-CHIEF_SENT_HOLD_MS)/(float)(CHIEF_SENT_MS-CHIEF_SENT_HOLD_MS);
-    light(s,360,356-(int)(560*t*t),LARGE,PH_GREEN,now,PH_LIGHT_IDLE,0,0);
+    light(s,360,356-(int)(560*t*t),0,PH_GREEN,now,PH_LIGHT_IDLE,0,0);
 }
 
 // A touch on a light that is off is answered as a head says no: two small turns that die away, in px.
@@ -97,17 +98,16 @@ int ph_no(uint32_t age)
 
 void ph_off_light(ht_scene_t *s, uint32_t now, uint32_t age)   // nobody is there: grey and still
 {
-    light(s,360+ph_no(age),356,LARGE,PH_OFF,now,PH_LIGHT_IDLE,0,0);
+    light(s,360+ph_no(age),356,0,PH_OFF,now,PH_LIGHT_IDLE,0,0);
 }
 
 // The rim's radius at a shift of 0. The large picture has room around it, for a ring that a voice drives out and its glow.
-static float unit(int side) { return side==LARGE ? 133.6f : side*.365f; }
-static int reach(int side) { return side==LARGE ? 255 : 223; }   // how far along its spokes a picture goes
+static float unit(int side) { return side*.334f; }
+enum { LAST=255 };   // how far along its spokes a picture goes
 
 static void map_ring(uint16_t *map, span_t *spans, int side)
 {
     if (spans[side/2].to) return;
-    const int last=reach(side);
     for (int y=0; y<side; y++) {
         span_t *span=&spans[y];
         *span=(span_t){(int16_t)side,(int16_t)side,(int16_t)side,(int16_t)side};
@@ -115,7 +115,7 @@ static void map_ring(uint16_t *map, span_t *spans, int side)
         for (int x=0; x<side; x++) {
             const float dx=x+.5f-side*.5f, dy=y+.5f-side*.5f;
             const int distance = (int)(sqrtf(dx*dx+dy*dy) * (256.f/unit(side)) - 127.5f);
-            const bool in=distance>0 && distance<=last;
+            const bool in=distance>0 && distance<=LAST;
             if (in) {   // of 512 spokes the lower half of the picture has the first 256, the upper half the others
                 const int angle=(int)(atan2f(dy,dx)*(512.f/TAU)+.5f+(y<side/2 ? 256 : 0));
                 map[y*side+x]=(uint16_t)((angle<0 ? 0 : angle>255 ? 255 : angle)*256+distance);
@@ -237,10 +237,10 @@ static void shape(const ring_t *ring, const float *much)
 // A texture's row laid out from `shift` on, as far as the picture goes.
 enum { STRANDS_END = 216 };
 static inline int starts(int shift) { return shift<1 ? 1 : shift; }
-static inline int stops(int shift, int last) { return shift+STRANDS_END<last+1 ? shift+STRANDS_END : last+1; }
+static inline int stops(int shift) { return shift+STRANDS_END<LAST+1 ? shift+STRANDS_END : LAST+1; }
 
 // The light of this frame, spoke by spoke.
-static void spin(const ring_t *ring, const float *much, int last)
+static void spin(const ring_t *ring, const float *much)
 {
     // Its colours: bright blue while one of the two talks, dim at rest and while he thinks. One, or two on the way from one to the other.
     const int theme[STATES]={[PH_LIGHT_IDLE]=ring->theme,[PH_LIGHT_LISTEN]=PH_BLUE,[PH_LIGHT_THINK]=PH_DIM,[PH_LIGHT_SPEAK]=PH_BLUE};
@@ -267,17 +267,17 @@ static void spin(const ring_t *ring, const float *much, int last)
     for (int i=0; i<256; i++) {
         const spoke_t *p=&spokes[i];
         uint16_t *row=spun+i*512;
-        for (int r=0; r<=last; r++) row[r]=ground;
-        const int from=starts(p->shift), to=stops(p->shift,last);
+        for (int r=0; r<=LAST; r++) row[r]=ground;
+        const int from=starts(p->shift), to=stops(p->shift);
         if (to>from) memcpy(row+from,texture[0]+i*256+from-p->shift,(size_t)(to-from)*sizeof *row);
         for (unsigned k=1; k<textures; k++) {
             const uint16_t *t=texture[k]+i*256-p->shift;
             for (int r=from; r<to; r++) row[r]=ht_pro_over(t[r],row[r],over[k]);
         }
         for (int r=1; r<28; r++) row[r]=ht_pro_over(row[r],ground,(unsigned)r*9);   // drawn in, its inner edge would be cut
-        if (p->opacity) for (int r=p->trace>63 ? p->trace-63 : 1; r<=last && r<p->trace+64; r++)
+        if (p->opacity) for (int r=p->trace>63 ? p->trace-63 : 1; r<=LAST && r<p->trace+64; r++)
             row[r]=ht_pro_over(glint,row[r],(unsigned)p->opacity*soft_by[r>p->trace ? r-p->trace : p->trace-r]/255);
-        for (int r=last-43; r<=last; r++) row[r]=ht_pro_over(row[r],ground,ends[last-r]);
+        for (int r=LAST-43; r<=LAST; r++) row[r]=ht_pro_over(row[r],ground,ends[LAST-r]);
         row[0]=ground;
     }
 }
@@ -291,8 +291,8 @@ static void paint(ring_t *ring)
     // A colour takes a while to bake. All are, one with each frame of the light at rest, before a talk needs them.
     static int ahead;
     if (ring->motion==PH_LIGHT_IDLE && ring->painted && ahead<THEMES) bake(ahead++);
-    uint16_t *map=side==LARGE ? full : tile;
-    span_t *spans=side==LARGE ? full_spans : tile_spans;
+    uint16_t *map=side==LARGE ? full : small;
+    span_t *spans=side==LARGE ? full_spans : small_spans;
     map_ring(map,spans,side);
     if (side!=ring->painted_side) for (int i=0; i<side*side; i++) frame[i]=ht_rgb(NIGHT);   // what is outside the spans stays so
     moves(ring);
@@ -302,12 +302,11 @@ static void paint(ring_t *ring)
     for (int i=0; i<STATES; i++) all+=much[i]=ease(ring->state[i]);
     for (int i=0; i<STATES; i++) much[i]/=all;
     shape(ring,much);
-    const int last=reach(side);
-    spin(ring,much,last);
+    spin(ring,much);
     for (int i=0; i<256; i++) {
         const uint32_t *a=(const uint32_t *)(spun+i*512), *b=(const uint32_t *)(spun+((i+1)&255)*512);
         uint32_t *mean=(uint32_t *)(spun+i*512+256);
-        for (int r=0; r<=last/2; r++) mean[r]=(a[r]&b[r])+(((a[r]^b[r])&0xF7DEF7DE)>>1);   // two texels at once
+        for (int r=0; r<=LAST/2; r++) mean[r]=(a[r]&b[r])+(((a[r]^b[r])&0xF7DEF7DE)>>1);   // two texels at once
     }
     for (int y=0; y<side; y++) {
         const uint16_t *half=y<side/2 ? spun+256*256 : spun, *at=map+y*side;
