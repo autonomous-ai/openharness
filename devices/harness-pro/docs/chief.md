@@ -231,6 +231,8 @@ biggest feature"). `brain/opening.ts`:
   A bare clock time such as “by 14:30” means its next occurrence. “In 45 minutes” runs from the message.
   If the agent reports that it already acted against the instruction, Chief tells them once at the first chance,
   then asks what to tell that agent. Only the person's own order can go, with the usual checks.
+  The report replaces that plan on the screen. Tapping its row asks what to tell the agent. It stays until
+  an order reaches the agent, the person leaves it alone or that agent confirms it undid the act.
   A bare yes, an okay or silence sends nothing. A promise or a clock passing is no proof of the act.
 - If a deadline passed while Chief was off or the computer slept, Chief reads what came after it. Only a question the
   agent still needs answered can begin a talk. Chief checks again before asking and says how long it has waited where

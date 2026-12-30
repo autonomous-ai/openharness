@@ -8,8 +8,8 @@ import { redact } from '../listen/redact.js'
 import type { Book, Line } from '../shared/book.js'
 import { askedDigest, findSeen } from '../shared/saw.js'
 import type { ChiefAgent, Decision, Log, Reader, Saw } from '../types.js'
-import { isIdea, isOpen } from './check.js'
-import { plain, understood } from './heard.js'
+import { isBreach, isIdea, isOpen } from './check.js'
+import { namesThing, plain, understood } from './heard.js'
 import { inOrder } from './list.js'
 import { atItsComputer, handles } from './names.js'
 import { askedToo } from './too.js'
@@ -24,6 +24,8 @@ export type NewDecision = Omit<Decision, 'id' | 't' | 'by' | 'machine' | 'screen
 export interface Decisions {
   /** Those that wait for the person, as Chief brings them: the first is the big light. */
   open(): Decision[]
+  /** The screen also shows a reported act until the person deals with it. */
+  rows(): Decision[]
   /** Every one that Chief opened for an agent that asked, oldest first. Its own ideas are none of these: to whoever looks at an agent, weighs what it
    *  wrote, picks or counts, there is no idea. */
   all(): Decision[]
@@ -240,14 +242,20 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     return undefined
   }
 
-  const open = (): Decision[] => {
-    const all = [...decisions.values()].filter(waits)
-    return inOrder(all.filter((d) => !sameBefore(d, all)), (id) => reader.agent(id), now()).slice(0, MOST_OPEN)
+  const rows = (): Decision[] => {
+    const all = [...decisions.values()].filter((d) => waits(d) || isBreach(d))
+    const reports = [...decisions.values()].filter((d) => d.warning?.did)
+    // A report replaces the same agent's plan, including while the two lines are arriving from another computer.
+    const visible = all.filter((d) => !sameBefore(d, all) && !(d.warning && !d.warning.did && reports.some((r) =>
+      r.agent === d.agent && r.message > d.message && r.warning?.against === d.warning?.against &&
+      namesThing(d.warning?.plan ?? d.question, r.warning!.did!))))
+    return inOrder(visible, (id) => reader.agent(id), now()).slice(0, MOST_OPEN)
   }
+  const open = (): Decision[] => rows().filter(isOpen)
 
   const tell = (force = false): void => {
     if (stopped) return
-    const list = open()
+    const list = rows()
     const now = list.map((d) => d.id).join()
     if (!force && now === told) return
     told = now
@@ -286,7 +294,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   const close: Decisions['close'] = (id, how, settled = {}, why) => {
     const d = decisions.get(id)
     if (!d) return undefined
-    if (!isOpen(d)) return d.how === 'typed' && d.call === undefined && settled.call !== undefined ? save({ ...d, call: settled.call }) : undefined
+    if (!isOpen(d) && !(isBreach(d) && (settled.words || settled.outcome) && how !== 'later')) return d.how === 'typed' && d.call === undefined && settled.call !== undefined ? save({ ...d, call: settled.call }) : undefined
     const { until: _, ...rest } = d
     const until = how === 'later' ? { until: settled.until ?? new Date(now() + LATER_MS).toISOString() } : {}
     const closed = save({ ...rest, ...settled, how, called: new Date(now()).toISOString(), ...until }, why)
@@ -471,7 +479,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   const busy = (id: string, isSaid = false): boolean => answering.has(id) || (!isSaid && put?.id === id && now() - put.at < ANSWERING_MS)
 
   return {
-    open,
+    open, rows,
     all: () => [...decisions.values()].filter((d) => !d.imported && !isIdea(d)),
     ideas: () => [...decisions.values()].filter(isIdea),
     past: () => [...decisions.values()].filter((d) => d.imported && d.how !== 'moved_on'),
