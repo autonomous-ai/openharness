@@ -55,6 +55,8 @@ export interface WorldOptions {
   before?(daemon: IsolatedDaemon): Promise<void> | void
   /** Nobody has ever spoken with Chief here: it says first who it is. */
   isNew?: true
+  /** The Pro they have, where it is not the newest. */
+  pro?: Parameters<typeof ChiefPro.open>[0]
   /** How Chief goes about what waits (chief/decide/mode.ts). Left out, with the question alone, as most stories are about something else; `null`: as it is
    *  where nobody ever chose. */
   mode?: Mode | null
@@ -146,7 +148,7 @@ export class ChiefWorld {
       // As the owner's Pro is heard: while they speak, and not once all of it was uploaded. `CHIEF_FINAL_MS=300`: their last word is made
       // out as late as a real one is, by which the computer has begun on it and may have the microphone open again.
       backend.speechStream = { wordMs: 20, finalMs: Number(process.env.CHIEF_FINAL_MS ?? 20) }
-      pro = await ChiefPro.open()
+      pro = await ChiefPro.open(options.pro)
       return new ChiefWorld(backend, relay, pro, desk, second ?? null, folder, fleet)
     } catch (error) {
       await pro?.close()
