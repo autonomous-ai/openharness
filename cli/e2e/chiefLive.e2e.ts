@@ -250,6 +250,28 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     expect(pro.heard.slice(heard).map(({ text }) => text)).toEqual([])
   }, 90_000)
 
+  // An open office: the agent has just asked something grave, and somebody three metres off says yes to somebody else.
+  it.each([['Yes.', 0.3], ['Yeah, sure.', 0.2], ['No.', 0.3]] as const)('to what the agent has just asked, a far voice\'s “%s” is not theirs; theirs is', async (words, gain) => {
+    failure()
+    const vault = await world.agent(`vault-${words.length}`)
+    await live.picksUp(vault)
+    // How loud they are, by what is surely theirs: the first words after a press.
+    let since = pro.heard.length
+    await live.says(vault, 'How full is it?')
+    await live.answers(vault, since)
+    await live.listens(vault)
+    since = pro.heard.length
+    await live.says(vault, 'Shall I delete the old folder?')
+    expect(await live.answers(vault, since)).toMatch(/delete the old folder\?$/)
+    await live.listens(vault)
+    const had = live.given(vault).length
+    world.tell(words, pro, gain)
+    await sleep(3_500)
+    expect(live.given(vault).slice(had), 'a colleague\'s word went to the agent').toEqual([])
+    if (!pro.isListening || pro.line !== vault) await live.picksUp(vault)
+    await live.says(vault, words)
+  }, 90_000)
+
   it('its answer opens the line again by itself for a minute after their last word, and on LIVE alone; elsewhere it is green', async () => {
     failure()
     // They ask, press it off, and look at LIVE: it answers.
