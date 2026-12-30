@@ -63,7 +63,19 @@ $hookCmd = Join-Path $t 'hook.cmd'
 (Get-Content "$here\hook.cmd" -Raw).Replace('C:\musetest', $t) | Set-Content -LiteralPath $hookCmd -Encoding ascii
 $events = 'SessionStart','UserPromptSubmit','PreToolUse','PostToolUse','PermissionRequest','Notification','Stop','StopFailure','SubagentStop','SessionEnd'
 $hooks = [ordered]@{}
-foreach ($e in $events) { $hooks[$e] = @(@{ hooks = @(@{ type = 'command'; command = "$hookCmd $e" }) }) }
+# A node hook line with spaces in its paths, as given, and once more inside one more pair of quotes.
+$node = (Get-Command node).Source
+$ab = Join-Path $t 'a b'; New-Item -ItemType Directory -Force -Path $ab | Out-Null
+Copy-Item -LiteralPath "$here\h.mjs" -Destination (Join-Path $ab 'h.mjs')
+$plainDir = Join-Path $t 'c d\plain'; $outerDir = Join-Path $t 'c d\outer'
+$plain = '"' + $node + '" "' + (Join-Path $ab 'h.mjs') + '" --port 18473 --data-dir "' + $plainDir + '"'
+$outer = '"' + $plain + '"'
+Say "node hook line: $plain"
+foreach ($e in $events) {
+  $list = @(@{ type = 'command'; command = "$hookCmd $e" })
+  if ($e -eq 'SessionStart' -or $e -eq 'Stop') { $list += @{ type = 'command'; command = $plain; timeout = 5; async = $true }; $list += @{ type = 'command'; command = $outer; timeout = 5; async = $true } }
+  $hooks[$e] = @(@{ hooks = $list })
+}
 [IO.File]::WriteAllText("$cfg\muse\settings.json", (@{ schema_version = 1; hooks = $hooks } | ConvertTo-Json -Depth 8), $utf8)
 $env:XDG_CONFIG_HOME = $cfg
 
@@ -147,6 +159,7 @@ foreach ($f in Get-ChildItem -LiteralPath $t -Filter 'hookenv-*.txt' -ErrorActio
 Say 'session.jsonl record times and types'
 $j = Get-ChildItem -Path $data -Recurse -Filter 'session.jsonl' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
 if ($j) { Get-Content -LiteralPath $j.FullName -Encoding UTF8 | ForEach-Object { try { $r = $_ | ConvertFrom-Json; ([DateTimeOffset]::FromUnixTimeMilliseconds([long]($r.recorded_at / 1000))).ToLocalTime().ToString('HH:mm:ss.fff') + ' ' + $r.payload_type + ' ' + $r.payload.kind } catch { 'unparsed' } } }
+foreach ($v in 'plain', 'outer') { $d = Join-Path $t "c d\$v"; Say "node hook ($v quotes): files"; Get-ChildItem -LiteralPath $d -ErrorAction SilentlyContinue | ForEach-Object { "file $($_.Name)"; Get-Content -LiteralPath $_.FullName -Raw } }
 Copy-Item -LiteralPath $wlog, (Join-Path $t 'hooks.log') -Destination $out -ErrorAction SilentlyContinue
 & taskkill /PID $script:cmdPid /T /F 2>&1 | Out-Null
 Say 'end'
