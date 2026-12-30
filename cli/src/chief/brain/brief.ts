@@ -21,7 +21,7 @@ import type { Again } from './deliver.js'
 import type { Turn } from './deliver.js'
 import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, doubts, isQuestion, leavesIt, plain, wantsMore, type Put, type Tongue, type Advice } from './heard.js'
 import { asSaid } from './lead.js'
-import { named, namesOf, type Name } from './names.js'
+import { mentioned, NAMED, named, namesOf, type Name } from './names.js'
 import { mayName } from './saidWhom.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
@@ -434,7 +434,9 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (asked && doubts(turn.heard)) text += `They are not sure yet: that is no answer, so call nothing. Say the one fact that matters most for it, in a few words, and ask whether to leave it for later.\n`
       const isPast = !isBare && !background && !isWhy && (asksPast(turn.heard) || turn.followsPast || followsPast(turn.heard, turn.wish)), isStatus = !isPast && asksStatus(turn.heard), words = new Set(content(turn.heard))
       // What they tell you that names what an agent is at: its own words beside theirs, so that a clash is before your eyes (design part 5).
-      const touched = asked || isPast || isStatus || isQuestion(turn.heard) ? [] : agents.filter((agent) => content(lastWords.get(agent.id)?.text ?? '').some((word) => words.has(word))).slice(0, 2)
+      // Whom they name themselves it is about: with two others in this line it asked which of those that name was.
+      const isNamed = mentioned(agents, turn.heard).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id)
+      const touched = asked || isPast || isStatus || isQuestion(turn.heard) ? [] : agents.filter((agent) => (!isNamed.length || isNamed.includes(agent.id)) && content(lastWords.get(agent.id)?.text ?? '').some((word) => words.has(word))).slice(0, 2)
       if (touched.length) text += `What they say names what ${touched.map((agent) => nameOf(agent.id)).join(' and ')} works on. ${touched.map((agent) => `${nameOf(agent.id)} wrote at ${stamp(lastWords.get(agent.id)!.at)}: "${oneLine(lastWords.get(agent.id)!.text, 200)}"`).join(' ')} A fact alone is for the page. Do not offer or promise to tell an agent.\n`
       /** The page's lines on what they ask the state of. */
       const its = !isStatus ? undefined : projects.map(({ name, text: part }) => { const own = content(name); return { part, all: own.length, shared: own.filter((word) => words.has(word)).length, isAll: naming(turn.heard).every((word) => own.includes(word)) } })

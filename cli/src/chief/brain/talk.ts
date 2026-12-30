@@ -26,14 +26,14 @@ import { newCode } from './offerMark.js'
 import { isBareYes, type Again, type Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { handsTo } from './hands.js'
-import { asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, beginsNo, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isHum, isNo, isNoise, isNote, isOrder, isQuestion, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, type Tongue, tongueOf, usualTongue, wantsMore, wantsQuiet } from './heard.js'
+import { afterYes, asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, beginsNo, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isHum, isNo, isNoise, isNote, isOrder, isQuestion, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, type Tongue, tongueOf, usualTongue, wantsMore, wantsQuiet } from './heard.js'
 import { bareWords, callsChief, callsEm } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn, yourComputer } from './names.js'
 import { asksOwn } from './plain.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
 import { asksToHear } from './wayOfYes.js'
-import { asksOfItself, isWait, hasNoTime, isBusy, isNear, newsAndSaid, JUST_BACK_MS, meanwhileSaid, openingSaid, openOpening, quietOverSaid, restMs, wantsIt } from './opening.js'
+import { asksOfItself, isWait, hasNoTime, isBusy, isNear, leadsWithYes, newsAndSaid, JUST_BACK_MS, meanwhileSaid, openingSaid, openOpening, quietOverSaid, restMs, wantsIt } from './opening.js'
 import { whenTaken } from './microphone.js'
 import { openPause } from './pause.js'
 import { reportQuestion, warningSaid } from './talk/warning.js'
@@ -913,7 +913,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       await talk.finish(turn, turn.before, { tells: true, reads })
       return true
     }
-    if (reads && (read || (isAsked && (isYes(turn.heard) || wantsIt(turn.heard) || HEARS.test(words))))) {
+    // "Yes, Payments.", to one of which they have only heard whose it is: they have seen it, and nothing is answered before it was read to them.
+    const isOfIt = (reads ?? []).some((id) => { const d = covered.find((one) => one.id === id); return d !== undefined && leadsWithYes(turn.heard) && shares(afterYes(turn.heard), `${d.topic ?? ''} ${d.question} ${d.options.join(' ')}`) })
+    if (reads && (read || (isAsked && (isYes(turn.heard) || isOfIt || wantsIt(turn.heard) || HEARS.test(words))))) {
       if (await lacksName(turn, reads)) return true
       showing = undefined
       const news = talk.reports.rows().filter(({ id }) => reads.includes(id)), rows = reads.flatMap((id) => covered.filter((d) => d.id === id)), [first, ...rest] = rows

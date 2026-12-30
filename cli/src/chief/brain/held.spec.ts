@@ -168,6 +168,23 @@ describe('what Chief asks back is what their yes is to', () => {
     model = undefined; await say('Yes.')
     expect(sent()).toEqual([expect.stringMatching(/only for the small screens/)])
   })
+  it.each([
+    ['Use a lighter font, but only for the small screens?', /lighter font, but only for the small screens/i],
+    ['Use a lighter font, or keep it?', /only for the small screens/i],
+  ])('the model cannot say which it is, and asks "%s": with their limit in it, one yes is enough', async (asks, goes) => {
+    const d = await ask('Harbor wants to use a lighter font for the menu. Use it?', 'Use a lighter font for the menu.', 'Keep the font.')
+    doubts(d); reply = asks
+    expect([await say('yeah lose it but only for the small screens'), sent()]).toEqual([expect.stringMatching(goes), []])
+    model = undefined; await say('Yes.')
+    expect(sent()).toEqual([expect.stringMatching(goes)])
+  })
+  it('nor is a yes made of words that begin with none', async () => {
+    const d = await ask('Harbor wants to use a lighter font for the menu. Use it?', 'Use a lighter font for the menu.', 'Keep the font.')
+    doubts(d); reply = 'Which one?'
+    await say('no lose it but only for the small screens')
+    model = undefined; await say('Yes.')
+    expect(sent().filter((one) => /^Use a lighter font/.test(one))).toEqual([])
+  })
   it.each([['Sure, they only take up space.', false], ['yeah lose it but only for the small screens', true], ['Có, nhưng đừng bắt buộc phải điền.', true], ['Yes, only for members', true], ['Ừ, chỉ tốn chỗ thôi mà.', true]])('"%s" holds a limit: %s', (words, holds) => { expect(limitsIt(words)).toBe(holds) })
   it('a reason beside their yes is no limit: what is read back names all that would be done', async () => {
     const d = await ask('The copy is done. I would delete the old folder after it. Nobody has another one. Okay?', 'Delete the old folder once it is copied.')
