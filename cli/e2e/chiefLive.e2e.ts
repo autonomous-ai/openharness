@@ -73,8 +73,11 @@ class Live {
   private async orders(agent: string, order: string): Promise<void> {
     await this.picksUp(agent)
     this.world.tell(order)
-    await sleep(500)
-    this.pro.tile(agent)
+    // Where it says something already, that press is for its voice, and the next one is the end.
+    for (let presses = 0; presses < 6 && this.pro.line === agent; presses++) {
+      await sleep(500)
+      this.pro.tile(agent)
+    }
   }
   /** They have it work, by a word on LIVE, until it ends its turn with what the function is given. Its line is over by then. */
   works(agent: string): Promise<(text: string) => Promise<void>> { return this.world.works(agent, undefined, '', (order) => this.orders(agent, order)) }
