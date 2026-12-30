@@ -53,9 +53,12 @@ describe('the pick on record', () => {
   it('is told in none of these: with the question alone, for an idea of its own, and where there is nothing to choose', () => {
     expect([pickOf({ ...d, by: 'own' }, 'ask', NOW), pickOf({ ...d, order: 'Do it.' }, 'advice', NOW), pickOf({ ...d, options: ['Go on'], pick: 0 }, 'advice', NOW), pickOf({ ...d, pick: 7 }, 'advice', NOW)]).toEqual([undefined, undefined, undefined, undefined])
   })
-  it('stands on its row in the option\'s own words, forty letters at most, cut at one', () => {
-    expect(['Yes, open it', 'Monday', 'Put a primer on before the paint so that it lasts', 'Ừ, mở', `${'a'.repeat(60)}`].map(rowPick)).toEqual(['Open it', 'Monday', 'Put a primer on before the paint so that', 'Mở', `A${'a'.repeat(39)}`])
-    expect(rowPick('Keep the short one, and the photo beside it for now').length).toBeLessThanOrEqual(40)
+  it('stands on its row in the option\'s own words, forty letters at most, and cut where it is whole', () => {
+    expect(['Yes, open it', 'Monday', 'Put a primer on before the paint so that it lasts', 'Ừ, mở', `${'a'.repeat(60)}`].map(rowPick)).toEqual(['Open it', 'Monday', 'Put a primer on before the paint', 'Mở', `A${'a'.repeat(39)}`])
+    expect(['One shared paint shelf on the external wall', 'Keep the short one, and the photo beside it for now', 'Đặt chung một kệ sơn lớn ở bức tường phía ngoài'].map(rowPick))
+      .toEqual(['One shared paint shelf', 'Keep the short one, and the photo', 'Đặt chung một kệ sơn lớn'])
+    // With nothing whole before it, as much as there is room for.
+    expect(rowPick('Go with the unbelievably expensive colouring instead')).toBe('Go with the unbelievably expensive')
   })
   it('may be what a bare yes to the question takes, or not', () => {
     expect([takes(of(BETA, ['Yes, open it', 'No, keep it closed'], 0, { yes: 0, no: 1 })), takes(of('Topics, or dates?', ['Topics', 'Dates'], 0))]).toEqual([0, undefined])
