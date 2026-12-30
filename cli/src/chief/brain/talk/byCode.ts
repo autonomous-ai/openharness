@@ -10,7 +10,7 @@ import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
 import type { Again } from '../deliver.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
-import { freshFor, type Fresh } from '../fresh.js'
+import { freshFor, type Fresh, unknownStates } from '../fresh.js'
 import { everything, project, projectAsked, troubles } from '../going.js'
 import { afterYes, answersIt, isAllDoubted, isHum, asksAgain, asksBackground, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
@@ -322,12 +322,10 @@ export function openByCode(talk: Talking): ByCode {
     const around = { page: talk.notes.page(), open: talk.decisions.open().filter((d) => !isIdea(d)), agentOf: (id: string) => talk.reader.agent(id), tongue: talk.tongue, now: talk.now() }, own = afterPutOff(heard)
     const said = asksPicture(heard) ? everything({ ...around, heard, behind: talk.behind(), before: talk.past.filter((one) => !talk.halfHeard.has(one.t)) })
       : asked ? undefined : asksTrouble(own) ? troubles({ ...around, behind: talk.behind() }) : project({ ...around, heard: own })
-    // "Nothing is broken" is never told from the page alone: an agent that has failed by now, of a project the answer leaves out, is
-    // for the model, which has its state (part 6).
-    if (said && !asksPicture(heard) && asksTrouble(own)) {
-      const of = talk.notes.marks().of ?? {}
-      if (talk.reader.agents().some((agent) => agent.state === 'failed' && !said.projects.some((one) => of[plain(one)]?.includes(agent.id)))) return undefined
-    }
+    // That all is well is never told from the page alone: an agent that failed by now, or asks, where the page does not tell of it, is
+    // for the model, which has its state. Where nothing says otherwise the page's answer stands (part 6).
+    const isPicture = asksPicture(heard)
+    if (said && (isPicture || asksTrouble(own)) && unknownStates({ agents: talk.reader.agents(), page: around.page, marks: talk.notes.marks(), open: around.open, now: around.now, asking: isPicture }).length) return undefined
     // A computer it does not hear from: what is there is as it last was.
     return said && fresh?.away.length ? { ...said, text: `${said.text} ${awaySaid(fresh.away, talk.tongue)}`, code: [...said.code, `Not heard from: ${fresh.away.join(', ')}.`] } : said
   }
