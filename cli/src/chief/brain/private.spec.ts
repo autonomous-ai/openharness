@@ -82,6 +82,15 @@ describe('sums said in words', () => {
 })
 
 describe('where others may hear', () => {
+  // The same number as a yes among others (roomOfMany.spec.ts): on the fifth day it had been read out whole.
+  it.each([[5, true], [8, false]])('and so it is %s days after somebody else was heard: %s', async (days, isCovered) => {
+    new Book(dir).write('talk', { t: new Date(Date.now() - days * DAY).toISOString(), heard: '', said: '', over: true, many: true })
+    await start(undefined, true)
+    const d = row('the pay for Mina')
+    expect([talk.mayBeHeard(), !!rowsOf([d], reader, Date.now(), 'ask', talk.mayBeHeard())[0]?.cover]).toEqual([isCovered, isCovered])
+    await touch(d)
+    expect(/Mina/.test(last()!)).toBe(!isCovered)
+  })
   it.each([undefined, false])('covers a sum only in the spoken words with isPrivate=%s', async isPrivate => {
     await start()
     const d = row('Máy in', {
