@@ -185,7 +185,7 @@ void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends, c
     snprintf(chief_to, sizeof chief_to, "%s", to);
 }
 void pro_app_chief_end(bool renews) { chief("end")->n1 = renews; }
-void pro_app_chief_heard(bool over) { chief(over ? "heard over" : "heard"); }
+void pro_app_chief_heard(bool over, bool hold) { chief(over ? "heard over" : hold ? "heard hold" : "heard"); }
 void pro_app_chief_sent(const char *decision, const char *to)
 {
     chief("sent");
@@ -3192,6 +3192,9 @@ static void chief_frames_in(void)
     CHECK(nev == 8 && is_chief(6, "sent") && !chief_took[0] && is_chief(7, "over"));
     feed("{\"t\":\"chief.heard\"}");
     CHECK(nev == 9 && is_chief(8, "heard"));
+    feed("{\"t\":\"chief.heard\",\"over\":true}");
+    feed("{\"t\":\"chief.heard\",\"hold\":true}");
+    CHECK(nev == 11 && is_chief(9, "heard over") && is_chief(10, "heard hold"));
     // On a line of Live an agent speaks itself, and has their words.
     reset();
     feed("{\"t\":\"chief.ready\",\"lines\":true}");

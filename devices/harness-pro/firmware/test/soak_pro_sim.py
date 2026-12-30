@@ -527,6 +527,11 @@ class Day:
         # A pause would end the recording, and a voice after it takes back what the computer began.
         self.rule(op not in ("pause", "resume") or self.upload and self.upload.get("spoken") and not self.upload["line"], f"a {op} in mere noise, after the end or on a line")
         self.rule(op != "nothing" or not self.line or not self.talk, "nothing, on a line")
+        if op == "pause" and R.random() < .4:   # their sentence is not finished: the computer waits for the rest of it
+            self.upload["held"] = self.t + R.randint(300, 4050)
+            self.at(250, self.hold, self.upload)
+        elif op == "resume":
+            self.upload["held"] = None
         to = m.get("to")
         if op == "screen":
             page, there = self.sim.screen()["page"], {"light": LIGHT, "live": ("live", "agent"), "decisions": ("decisions",)}[m["screen"]]
@@ -632,14 +637,29 @@ class Day:
             self.count("pressed again")
         self.at(500, self.say_something)
 
+    def hold(self, u):   # it keeps the microphone open, until they go on, or for as long as it will wait
+        if self.upload is not u or not self.chief or not u["held"]:
+            return
+        self.count("holds of the microphone")
+        if self.t >= u["held"]:
+            self.rx({"t": "chief.heard", "over": True})
+            self.rule(self.upload is not u or not u.get("word"), "it has waited, and the recording is not over")
+            return
+        self.rx({"t": "chief.heard", "hold": True})
+        self.rule(not u.get("word") or self.upload is u and self.screen()["mic"] or self.screen()["dark"], "held, and the microphone is shut")
+        self.at(250, self.hold, u)
+
     def room(self, u):   # what the microphone hears, 50 ms at a time
         if self.upload is not u:
             return
         level = self.loud or self.noise or R.choice((0, 40, 90))
         if self.loud:
             self.heard_at, u["spoken"] = self.t, True
+            if u["to"] == "@chief" and not self.held and R.random() < .08:   # a word, as the computer makes it out
+                u["word"] = True
+                self.rx({"t": "chief.heard"})
         elif u["to"] == "@chief" and not self.held and R.random() < .001:   # the computer made out what the Pro did not
-            u["spoken"] = True
+            u["spoken"] = u["word"] = True
             self.rx({"t": "chief.heard"})
             if R.random() < .5:   # and no more after it
                 self.at(R.randint(300, 2400), self.rx, {"t": "chief.heard", "over": True})

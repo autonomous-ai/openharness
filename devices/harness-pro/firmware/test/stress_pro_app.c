@@ -415,7 +415,7 @@ static void *computer(void *seed)
         case 0: decide(); break;
         case 1: case 2: somebody_says(false); break;
         case 3: case 4: case 5: somebody_says(true); break;
-        case 6: if (rnd() % 2) pro_app_chief_heard(rnd() % 4 == 0); else pro_app_chief_end(rnd() % 2); break;
+        case 6: if (rnd() % 2) pro_app_chief_heard(rnd() % 4 == 0, rnd() % 3 == 0); else pro_app_chief_end(rnd() % 2); break;
         case 7: {
             char took[8];
             snprintf(took, sizeof took, "d%u", (unsigned)(rnd() % 60));
