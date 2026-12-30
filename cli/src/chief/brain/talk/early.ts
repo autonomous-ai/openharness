@@ -79,7 +79,7 @@ export function openEarly(talk: Talking): Early {
     if ((!turn.isGuess && (turn.isSure || turn.acting || turn.maybe || !wantsAnswer(turn.heard, turn.asked !== undefined))) || !asksModel(turn.heard, turn.asked, turn)) return undefined
     // First, as the other has to look for what was written of what they ask.
     if (!turn.isSure) void talk.oddsOf(turn)
-    const stop = new AbortController(), said = asSaid(turn), was = askedOf(turn)
+    const stop = new AbortController(), said = asSaid(turn), was = askedOf(turn), at = talk.onTable()?.id
     let tell!: (isTheirs: boolean) => void, isKnown = false
     const its: Unheard = { isTheirs: new Promise((done) => { tell = done }), signal: stop.signal, comes }
     turn.mayAct = its.isTheirs
@@ -92,7 +92,7 @@ export function openEarly(talk: Talking): Early {
       else if (!error.given) talk.tellAnew()
     })
     return {
-      fits: () => !isKnown && askedOf(turn) === was,
+      fits: () => !isKnown && askedOf(turn) === was && talk.onTable()?.id === at,
       stand() { isKnown = true; tell(true); return doing },
       drop() {
         if (isKnown) return
