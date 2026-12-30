@@ -54,7 +54,7 @@ def main() -> int:
     cmd = ["cc", "-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Wextra", "-Werror", "-O1", "-g",
            f"-I{disp}", f"-I{fw / 'main'}",
            "-o", str(exe), str(here / "pod_render.c"), *sorted(str(p) for p in (fw / "main" / "pod").glob("**/*.c")),
-           str(disp / "pro_canvas.c"), str(disp / "terminal.c"), str(fonts)]
+           str(disp / "pro_canvas.c"), str(disp / "terminal.c"), str(fonts), "-lm"]
     subprocess.run(cmd, check=True)
     for screen in args:
         name = screen.replace(":", "-")

@@ -18,7 +18,7 @@ python3 "$fw/scripts/gen_fonts.py" --font "$fw/fonts/LiberationSans-Regular.ttf"
 # move its time: #5086 changed only a wake time and one screen's strips went from 57 to 71 us from placement alone.
 cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O2 -falign-functions=64 -I"$disp" -I"$fw/main" \
    -o "$out/pod_render" "$here/pod_render.c" "$fw"/main/pod/*.c "$fw"/main/pod/home/*.c \
-   "$disp/pro_canvas.c" "$disp/terminal.c" "$out/pro_fonts.c"
+   "$disp/pro_canvas.c" "$disp/terminal.c" "$out/pro_fonts.c" -lm
 
 screens=(chief chief:listen:loud chief:think chief:speak off decisions decisions:49 live live:2 live:1 live:1:note live:hundred look:fw look:cli look:desk ota:62)
 runs="${PH_PERF_RUNS:-7}"
