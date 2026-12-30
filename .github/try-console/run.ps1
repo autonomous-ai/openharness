@@ -8,14 +8,14 @@ foreach ($d in "$cfg\muse", $work, $out) { New-Item -ItemType Directory -Force -
 function Say($s) { Write-Output "---- $s" }
 function Screen($label) {
   $f = Join-Path $out "screen-$label.txt"
-  & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\con.ps1" -TargetPid $script:musePid -Do read -Out $f | Out-Null
+  & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do read -Out $f | Out-Null
   Say "screen $label"; Get-Content -LiteralPath $f -Encoding UTF8 | Where-Object { $_ -ne '' }
 }
 function Keys($label, $text, [switch]$Enter) {
   $f = Join-Path $out "keys-$label.txt"; [IO.File]::WriteAllText($f, $text, (New-Object Text.UTF8Encoding $false))
   $r = Join-Path $out "keys-$label.result"
   $do = if ($Enter) { 'typeenter' } else { 'type' }
-  & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\con.ps1" -TargetPid $script:musePid -Do $do -TextFile $f -Out $r | Out-Null
+  & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do $do -TextFile $f -Out $r | Out-Null
   Say "keys $label ($($text.Length) letters, enter=$Enter): $(Get-Content -LiteralPath $r -Raw)"
 }
 

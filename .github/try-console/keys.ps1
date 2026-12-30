@@ -1,4 +1,4 @@
-# con.ps1 -TargetPid <pid> -Do type|enter|read [-TextFile <utf8 file>] -Out <file>
+# keys.ps1 -TargetPid <pid> -Do type|enter|read [-TextFile <utf8 file>] -Out <file>
 # Attaches to the console of the process with that pid (only ever the Muse this test started), writes key events
 # (WriteConsoleInput) or reads the visible screen (ReadConsoleOutputCharacter), then detaches.
 param([int]$TargetPid, [string]$Do, [string]$TextFile, [string]$Out)
