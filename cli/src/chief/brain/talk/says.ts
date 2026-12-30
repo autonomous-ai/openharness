@@ -103,6 +103,7 @@ export function openSays(talk: Talking): Says {
     // The one door of all that is said in a turn. Quiet was asked for in it: whatever this is, they hear that alone. Nor is a question that is before
     // them for aloud while it is quiet, where it is of money.
     const hush = turn?.hush
+    if (hush !== undefined) turn!.isHushTold = true
     if (hush !== undefined && words.quiet === undefined) words = { text: hushSaid(hush, talk.now(), talk.tongue), answers: words.answers, from: words.from, ends: true, quiet: talk.iso(hush) }
     else if (talk.isQuiet() && !words.isLookedAt && tellsPrivate(words.text, turn, words)) {
       words = { text: notAloud(laid ? talk.nameOf(talk.decisions.get(laid.id)?.agent ?? '') : undefined, talk.tongue), answers: words.answers, from: words.from }
@@ -234,7 +235,7 @@ export function openSays(talk: Talking): Says {
     // Words that were to go, and did not: they would take them for sent.
     const d = turn.asked && talk.decisions.get(turn.asked.id)
     const isLeft = (turn.isOwed || wouldAsk) && !turn.did && !turn.declined && d?.how === undefined && (turn.besides !== undefined || !turn.sent.length)
-    const quiet = turn.hush!, text = [turn.sent.length || turn.declined ? outcome(turn) : '', isLeft ? unsentSaid(turn.sent.length > 0, talk.tongue) : '', hushSaid(quiet, talk.now(), talk.tongue)].filter(Boolean).join(' ')
+    const quiet = turn.hush!, text = [turn.sent.length || turn.declined ? outcome(turn) : '', isLeft ? unsentSaid(turn.sent.length > 0 || turn.unsent !== undefined, talk.tongue) : '', hushSaid(quiet, talk.now(), talk.tongue)].filter(Boolean).join(' ')
     talk.keep({ ...exchange(turn, [saidIn(turn), text].filter(Boolean).join(' ')), ms: talk.now() - turn.since, busy: talk.iso(quiet), stands: {} }, true)
     // The Pro did not take what was begun: all of it is said.
     const on = turn.clip && (!turn.taken || await turn.taken) ? turn.clip : undefined
@@ -246,7 +247,9 @@ export function openSays(talk: Talking): Says {
     const id = more === undefined ? one ?? turn.asked?.agent : undefined
     return id === undefined ? undefined : talk.nameOf(id)
   }
-  const tellsPrivate = (text: string, turn: Answering | undefined, { second, offer, crowd, which }: Stands, isCodes = true): boolean => isPrivate(text, [...talk.reader.agents().map(({ name }) => name), ...(isCodes ? talk.decisions.all().map(({ topic }) => topic ?? '') : [])], turn && (second ?? offer ?? crowd ?? which) !== undefined ? `${turn.earlier ?? ''} ${turn.whole ?? turn.heard}` : '')
+  /** What waits stands on the Pro by its name: "Phone prices" is not for the screen alone, but a sum is, and "Salary of Anna". */
+  const openly = (text: string): string[] => /\p{N}/u.test(text) ? [] : talk.decisions.all().map(({ topic }) => topic ?? '').filter((topic) => !isPrivate(topic.replace(/(?<!\p{L})(?:prices?|giá)(?!\p{L})/giu, '')))
+  const tellsPrivate = (text: string, turn: Answering | undefined, { second, offer, crowd, which }: Stands): boolean => isPrivate(text, [...talk.reader.agents().map(({ name }) => name), ...openly(text)], turn && (second ?? offer ?? crowd ?? which) !== undefined ? `${turn.earlier ?? ''} ${turn.whole ?? turn.heard}` : '')
   const withoutQuestions = (text: string): string => { const asks = questionsIn(text), left = asks && text.endsWith(asks) ? text.slice(0, -asks.length).trim() : text; return left || text }
   const finish = async (turn: Answering, said_: string, { heardBySession = false, view, goesOn, told: gone = [], isTold = false, ends, busy, quiet, ...stands }: { heardBySession?: boolean; view?: boolean; goesOn?: true; told?: string[]; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; quiet?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
@@ -323,7 +326,7 @@ export function openSays(talk: Talking): Says {
       // Nor does the model offer anything behind it.
       const only = heardBySession && (isQuestion(turn.heard) || asksChief(turn.heard)) && stands.asks === undefined && stands.second === undefined && !(turn.asked && talk.isItsQuestion(turn.asked, questionsIn(text))) ? withoutQuestions(text) : text
       if (only !== text) { text = only; stands = {} }
-      if (tellsPrivate(became ? text.replace(became, '') : text, turn, { ...stands, offer: stands.offer ?? (heardBySession && stands.second === undefined ? talk.offerIn(text, turn.heard) : undefined) }, !heardBySession)) {
+      if (tellsPrivate(became ? text.replace(became, '') : text, turn, { ...stands, offer: stands.offer ?? (heardBySession && stands.second === undefined ? talk.offerIn(text, turn.heard) : undefined) })) {
         turn.code.push(`it is quiet, and this is not for aloud: ${text}`)
         text = notAloud(whereItIs(turn, text), talk.tongue)
         stands = {}

@@ -43,14 +43,17 @@ const ABOUT = /(?:^| )(?:clients?|customers?|visitors?|guests?|people|somebody|s
 const OF_THEMSELVES = new RegExp(`(?:^| )(?:me|us|i|we|please|chief|giúp|em|anh|chị|tôi|mình|suỵt)(?= |$)|(?:^| )${TIME}$|(?:^| )(?:trong )?(?:nửa|một|hai|ba|\\p{N}+) ?(?:tiếng|phút)`, 'u')
 /** These are answers to nearly anything they are asked: "What should play at the start?" "Silence." */
 const BARE = /^(?:(?:the )?(?:silence|quiet|whisper|mute)|no (?:noise|sounds?|talking|speaking)|say nothing|(?:be|keep|stay|remain) (?:quiet|silent)(?: (?:for now|then|about it))?|không nói (?:gì )?nữa)$/u
-/** "I'm with the boss." chooses only where the boss was one of the ways. */
+/** "I'm with the boss." chooses only where the boss was one of the ways they were asked to choose from. */
+const isWay = (said: string, asked: string): boolean => [...said.matchAll(ABOUT)].some(([one]) => new RegExp(`(?:^| )(?:or|hay|hoặc)(?: (?:with|the|an?|your|my|với|có))* ${stem(one!)}s?(?= |$)|(?:^| )${stem(one!)}s? (?:or|hay|hoặc)(?= |$)`, 'u').test(asked))
+  || (/(?:^| )(?:which|who|whom|ai|bên nào|người nào)(?= |$)/u.test(asked) && new Set([...asked.matchAll(ABOUT)].map(([one]) => stem(one!))).size > 1 && [...said.matchAll(ABOUT)].some(([one]) => ` ${asked} `.includes(` ${stem(one!)}`)))
 const WITH_THEM = /^(?:(?:i m|i am|we re|we are) with the .+|we (?:have|ve got|have got) (?:company|guests|visitors)|(?:đang )?có (?:khách|người)(?: rồi)?)$/u
 const stem = (word: string): string => word.trim().replace(/(?:s|ing)$/u, '')
 /** What is no yes or no. To "Shall we take them?" "I'm with the boss." is no answer. */
 const OPEN = /(?:^| )(?:what|which|who|whom|whose|where|when|how|why|or|ai|gì|nào|đâu|hay|sao|mấy)(?= |$)/u
 const isOfWork = (said: string, before: string, isAlone: boolean): boolean => {
   const asked = plain(before)
-  if (isAlone && (WITH_THEM.test(said) ? [...said.matchAll(ABOUT)].some(([one]) => ` ${asked} `.includes(stem(one!))) : OPEN.test(asked) && BARE.test(said))) return true
+  if (WITH_THEM.test(said) || NOT_ALONE.test(said)) return isAlone && isWay(said, asked)
+  if (isAlone && OPEN.test(asked) && BARE.test(said)) return true
   return asked !== '' && !OF_THEMSELVES.test(said) && [...said.matchAll(ABOUT)].some(([one]) => ` ${asked} `.includes(stem(one!)))
 }
 

@@ -519,10 +519,13 @@ export function openByCode(talk: Talking): ByCode {
       turn.code.push('they want no more of the order that waited behind a question: it goes nowhere, and the rest is heard by itself')
       turn.whole = whole
       turn.heard = unsentBefore.rest
+      if (takesBack(whole) && !isOrder(turn.heard) && order(turn.heard, talk.reader.agents()) === undefined) turn.isOwed = false
       return await byCode(turn)
     }
     if (unsent.length) return did('they want no more of the order that waited behind a question: it goes nowhere, and the question waits on', async () => {
       const said = await dropped(unsent, false)
+      // What came of it is told: nothing else of theirs is left undone.
+      turn.isOwed = false
       await talk.finish(turn, talk.talking ? '' : said, { asks: turn.asked?.id })
     })
     // A reply belongs only to the question just asked. Nothing is left to answer later.

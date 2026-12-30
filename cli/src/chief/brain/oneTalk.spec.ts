@@ -375,8 +375,10 @@ describe('with somebody there, nothing but what became of their word and the qui
     }
     it('takes it back where a question of its agent holds it', async () => {
       reader.write(agents[1]!, 'agent', 'May I read the folder?', { state: 'asking' }); await held({ asks: true })
-      ends(await say(words))
+      const said = await say(words)
+      ends(said)
       expect(devices.dropped).toEqual(['h1'])
+      expect(said).not.toContain('done yet')
       expect(last()).toContain('canceled')
     })
     it('or says that it is not done, where Chief would ask first', async () => {
@@ -397,6 +399,22 @@ describe('with somebody there, nothing but what became of their word and the qui
     const from = devices.sends.length, said = await say(words)
     expect(said).toMatch(/(?:Quiet for an hour|Im lặng trong một tiếng)\.$/)
     if (devices.sends.length === from && !devices.dropped.length) expect(said).toMatch(/isn't done yet|chưa làm/)
+  })
+  it('a question of money that they tap is on the screen, whatever its name', async () => {
+    const d = waits('Salary of Anna', { question: 'Raise it to 4,500?', options: ['Yes', 'No'], spoken: 'Raise the salary of Anna to 4,500?', topic: 'Salary of Anna' })
+    talk.line({ pro: true, quiet: true }); await pass(50)
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    expect(devices.felt.join(' ')).not.toMatch(/4,500|salary/i)
+    expect(devices.felt.at(-1)).toContain('Not out loud now.')
+  })
+  it('the quiet is said once, also where they open it again before their word is there', async () => {
+    const [d] = await there('Beta')
+    devices.taking = async () => { await new Promise((done) => { setTimeout(done, 40_000) }); return { ok: true } }
+    talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    const from = devices.felt.length
+    void say('Yes. I have a client here.'); await pass(20_000)
+    talk.line({ pro: true, quiet: true }); await pass(50); talk.line({ pro: true, quiet: false }); await pass(40_000)
+    expect(devices.felt.slice(from).join(' ').match(/Quiet for an hour/g)).toHaveLength(1)
   })
   it('"Send it." while their yes is on its way is not called undone', async () => {
     const [d] = await there('Beta')
