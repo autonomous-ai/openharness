@@ -19,7 +19,7 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, 
 let up = UP
 let site: ChiefAgent, docs: ChiefAgent, shop: ChiefAgent
 const start = async (): Promise<void> => {
-  const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); return { text: `<say>[calm] ${text.includes('Answer in Vietnamese') ? up === UP ? UP_VI : 'Nó lên rồi. Muốn xem không?' : up}</say>`, tokens: 1 } }, close: async () => {} }
+  const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); return { text: `<say>[calm] ${text.includes('Answer in Vietnamese') ? up === UP ? UP_VI : up.endsWith('nào?') ? up : 'Nó lên rồi. Muốn xem không?' : up}</say>`, tokens: 1 } }, close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {} })
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -184,6 +184,16 @@ describe('"Which one?" to an order for one of two that are called the same', () 
     await say(words)
     expect([devices.sends, asked.filter((text) => text.includes('about this order of theirs'))]).toEqual([[], []])
   })
+  it.each(['the bakery, no.', 'Not the bakery.', 'bakery? No.'])('"%s" is a no to it', async (words) => {
+    await taps()
+    await say('tell web to stop')
+    await say(words)
+    expect([devices.sends, asked.filter((text) => text.includes('about this order of theirs'))]).toEqual([[], []])
+  })
+  it.each(['Not Docs.', 'Never Docs.', 'Anyone but Docs.', 'Leave Docs alone.', 'Docs, no.', 'không phải Docs', 'đừng Docs', 'trừ Docs'])('where the model asked with no name, "%s" is a no to that one, and ends it', async (words) => {
+    const isVi = tongueOf(words, 'en') === 'vi'
+    expect(await goesOn(isVi ? 'Bảo nó dừng lại.' : 'Tell it to stop.', isVi ? 'Con nào?' : 'Which one?', words, isVi ? 'Ừ.' : 'Yes.')).toBe(false)
+  })
   const goesOn = async (order: string, asks: string, words: string, then?: string): Promise<boolean> => {
     up = asks
     await taps()
@@ -193,9 +203,9 @@ describe('"Which one?" to an order for one of two that are called the same', () 
     return asked.slice(1).some((text) => text.includes('about this order of theirs'))
   }
   it.each([
-    ['Docs', undefined], ['Docs?', 'Yes.'], ['the docs one I think', undefined], ['Say it again?', 'Docs.'], ['Let me see, Docs.', undefined], ['Docs, right?', 'Yes.'], ['Maybe Docs?', 'Yes.'], ['Docs and Site?', 'Yes.'], ['No, wait, Docs.', undefined],
+    ['Docs', undefined], ['Docs?', 'Yes.'], ['the docs one I think', undefined], ['Say it again?', 'Docs.'], ['Let me see, Docs.', undefined], ['Docs, right?', 'Yes.'], ['Maybe Docs?', 'Yes.'], ['Docs and Site?', 'Yes.'], ['No, wait, Docs.', undefined], ["It's Docs.", undefined], ['Definitely Docs.', undefined], ['Give it to Docs.', undefined], ['Docs, of course.', undefined], ['the docks one', undefined],
   ])('which agent the model asked, and "%s", "%s" says it: the order goes on', async (words, then) => { expect(await goesOn('Tell it to stop.', 'Which one do you mean, Docs or Site?', words, then)).toBe(true) })
-  it.each(['How is Docs?', 'Check on Docs.', 'Give me an update on Docs.', 'Tell me about Docs.', 'And Docs?', 'I wonder how Docs is.', 'What is new?'])('but "%s" ends it', async (words) => { expect(await goesOn('Tell it to stop.', 'Which one do you mean, Docs or Site?', words, 'Yes.')).toBe(false) })
+  it.each(['How is Docs?', 'Check on Docs.', 'Give me an update on Docs.', 'Tell me about Docs.', 'And Docs?', 'I wonder how Docs is.', 'What is new?', 'Docs, no.', 'Docs? No.', 'Not Docs.', 'Docs, not that one.'])('but "%s" ends it', async (words) => { expect(await goesOn('Tell it to stop.', 'Which one do you mean, Docs or Site?', words, 'Yes.')).toBe(false) })
   it.each([
     ['The blue one.', undefined], ['The blue one?', 'Yes.'], ['the second one, please', undefined], ['The news.', undefined], ['the one with the news', undefined], ['the status', undefined], ['I want to see the blue one.', undefined], ['by Friday', undefined], ['Friday?', 'Yes.'],
   ])('which page, and "%s", "%s" says it: the order goes on', async (words, then) => { expect(await goesOn('Tell it to use the other page.', 'Which page?', words, then)).toBe(true) })

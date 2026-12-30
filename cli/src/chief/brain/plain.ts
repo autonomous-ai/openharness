@@ -303,7 +303,9 @@ export function asksReady(heard: string): 'one' | 'many' | undefined {
 }
 
 /** What stands around a name and changes nothing of it: "Docs, I think", "no, wait, Docs", "Docs đúng không". */
-const AROUND = /(?<=^| )(?:i (?:think|guess|mean|meant|said)|let me (?:see|think)|give me|maybe|perhaps|probably|right|well|hmm+|um+|uh+|oh|ok|okay|no|yes|yeah|sorry|wait|actually|just|only|please|chắc(?: là)?|hình như|có lẽ|(?:anh|chị|tôi|mình) (?:nghĩ|nói)(?: là)?|ý (?:anh|chị|tôi|mình)(?: là)?|của (?:anh|chị|tôi|mình)|(?:đúng|phải) không|hả|à|ạ|ừ|ờ|dạ|nhé|nha|thôi|em|chief)(?= |$)/gu
+const AROUND = /(?<=^| )(?:i (?:think|guess|mean|meant|said)|let me (?:see|think)|give me|it s|it is|that s|give it to|of course|definitely|surely|maybe|perhaps|probably|right|well|hmm+|um+|uh+|oh|ok|okay|^(?:no|nope|không(?! phải))|yes|yeah|sorry|wait|actually|just|only|please|chắc(?: là)?|hình như|có lẽ|(?:anh|chị|tôi|mình) (?:nghĩ|nói)(?: là)?|ý (?:anh|chị|tôi|mình)(?: là)?|của (?:anh|chị|tôi|mình)|(?:đúng|phải) không|hả|à|ạ|ừ|ờ|dạ|nhé|nha|thôi|em|chief)(?= |$)/gu
+/** A no to the one they name, wherever it stands: "Docs, no", "anyone but Docs". */
+const NOT_THAT = /(?<=^| )(?:no|nope|not|never|don t|but|except|leave|không|đừng|trừ|khỏi)(?= |$)/u
 const aroundOff = (heard: string): string => plain(heard).replace(AROUND, ' ').replace(/ +/g, ' ').trim()
 const WANTS_NEWS = /^(?:i|we) (?:(?:want|need|d like|would like|wanna) (?:to )?(?:know|hear|see)|wonder)(?= |$)|(?:^| )(?:status|news|latest|update|tình hình|cập nhật|muốn biết|(?:ra )?sao(?: rồi)?|thế nào(?: rồi)?)(?= |$)/u
 const AND_THAT = /^(?:thế |vậy )?(?:and|but|so|then|or|còn)(?= )/u
@@ -312,9 +314,12 @@ const AND_THAT = /^(?:thế |vậy )?(?:and|but|so|then|or|còn)(?= )/u
 export function asksOwn(agents: ChiefAgent[], heard: string, ofAgents: boolean): boolean {
   const said = aroundOff(heard), isAnd = AND_THAT.test(said) && (/\?\s*$/.test(heard) || /^(?:thế |vậy )?còn /u.test(said)), isTag = /,\s*(?:is|was) (?:it|that)\s*\?\s*$/iu.test(heard)
   if (isQuestion(said) || asksReady(heard)) return true
+  // Its name alone, or what sounds like it.
+  const isName = (one: string): boolean => whichOf(agents, agents.map(({ id }) => id), one) !== undefined || mentioned(agents, one).some(({ heard: name, score }) => score >= NAMED && one.replace(name, '').replace(/(?<=^| )(?:the|one|agent|con|cái)(?= |$)/gu, '').trim() === '')
+  const isNot = isAnd || isTag || NOT_THAT.test(said)
   // "Yes." is to what Chief asked since.
-  if (ofAgents && said) return isAnd || isTag || !said.split(/ (?:and|và|với) /u).every((one) => whichOf(agents, agents.map(({ id }) => id), one) !== undefined)
-  return mentioned(agents, said).some((one) => one.score >= NAMED) && (isAnd || isTag || isForChief(said) || WANTS_NEWS.test(said))
+  if (ofAgents && said) return isNot || !said.split(/ (?:and|và|với) /u).every(isName)
+  return mentioned(agents, said).some((one) => one.score >= NAMED) && (isNot || isForChief(said) || WANTS_NEWS.test(said))
 }
 
 /** The agents whose doing they ask about: whether they have it, answered it or did it. Those they name, or else those that the
