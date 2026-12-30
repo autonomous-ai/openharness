@@ -619,6 +619,23 @@ export function openByCode(talk: Talking): ByCode {
     const manners = heard.replace(NO_LIMIT, ' ').replace(/[\s,.!…–-]+$/u, ''), endsSo = plain(asksIt || turn.before).replace(/ (?:nhé|đúng không|không)$/u, '')
     const isSaidBack = Boolean(itsLimit?.said) && ` ${plain(turn.before)} `.includes(` ${plain(itsLimit!.said)} `), isToThat = isSaidBack && (wasBack || turn.second !== undefined) && ` ${endsSo}`.endsWith(` ${plain(itsLimit!.said)}`)
     const repeated = turn.second && stands.offer?.decision && repeatsLimit(heard, stands.offer.words)
+    // "Yes, but ask Site to check first" puts a different job before the one read back.
+    // The next yes can authorize only that first job.
+    if (turn.second && stands.offer && !turn.isWhose && !isShaky(heard, turn.unsure) && !isQuestion(heard)) {
+      const rest = afterYes(heard), first = heard.slice(0, heard.length - rest.length)
+      const next = rest.replace(/^(?:but|nhưng) /iu, '')
+      if (isYes(first) && /(?:^| )(?:first|trước)(?: |$)/u.test(plain(next))) {
+        const request = order(next, talk.reader.agents())
+        const agent = request?.agents?.[0]
+        if (agent && request?.agents?.length === 1 && !request.besides && agent !== stands.offer.agent) {
+          const words = talk.tongue === 'vi' ? rest : next
+          const phrase = rest.replace(/[.!…]+$/u, '')
+          const question = talk.tongue === 'vi' ? `${phrase[0]!.toUpperCase()}${phrase.slice(1)}, đúng không?` : `Should I ${next.replace(/[.!…]+$/u, '')}?`
+          return did('they want a different agent to act first: only that request is put back to them', () =>
+            talk.finish(turn, question, { offer: { agent, words } }))
+        }
+      }
+    }
     if (!isGarbled && !turn.isWhose && !/\?\s*$/u.test(heard) && (repeated || isToThat || (manners !== heard.replace(/[\s,.!…–-]+$/u, '') && isYes(manners) && isYesOrNo(manners)))) {
       turn.whole ??= heard
       const yes = tongueOf(heard, talk.tongue) === 'vi' ? 'ừ' : 'yes'
