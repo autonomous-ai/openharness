@@ -189,10 +189,13 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   /** From when on Chief may begin with it. */
   const dueAt = (id: string): number => !returned && working.has(id) ? Math.max(working.get(id)!, due(id)) : due(id)
   const due = (id: string): number => {
-    // A warning is a single offer, including when no time was named. Only a requested reminder can bring it again.
-    if (isWarning(id) && toldOf(id) && !promised(id)) return Infinity
+    // A clip played into an empty room can still be useful on the first return, while the act can be stopped.
+    const told = toldOf(id)
+    if (isWarning(id) && told && !promised(id)) {
+      const end = deadline(id)
+      return returned && !returned.isQuiet && told.isMissed && told.times === 1 && end !== undefined && end > now() ? 0 : Infinity
+    }
     if (isNews(id)) {
-      const told = toldOf(id)
       if (told && isIdea(id) && told.isTheirs) return told.due
       if (told) return returned && told.isMissed && told.times < 2 ? 0 : Infinity
       return returned || isFirst(id) ? 0 : came.get(id)! + (isLeave(id) ? LEAVE_MS : GATHER_MS)
