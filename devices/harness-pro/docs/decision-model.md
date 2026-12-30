@@ -1,8 +1,32 @@
 # The personal decision model
 
-One model for each person, which learns what they would choose. It builds itself out of what they have told their agents so far, learns again every
-night, and Chief advises or decides with it. Two folders are this part's and nobody else's: `cli/src/chief/decide/` (on their computers) and
-`devices/harness-pro/training/` (on the card). Chief around it: [chief.md](chief.md).
+Chief can use a personal model to predict what you would choose. The code is in `cli/src/chief/decide/` on your computers and
+`devices/harness-pro/training/` on the learning server. See [chief.md](chief.md).
+
+## Learning from old sessions
+
+Learning is off by default. Run `harness chief history` to check, `harness chief history on` to enable it, or
+`harness chief history off` to stop. By voice, say “Learn from my old sessions” or “Học từ phiên cũ” and confirm.
+“Stop learning from my old sessions” or “Đừng học từ phiên cũ” stops it immediately. Where others are present, Chief
+checks who spoke as it does for a mode change. A confirmation there must name Chief.
+
+When enabled, Chief reads old Claude Code and Codex sessions across your computers. The model that reads them sees
+the relevant exchanges. Chief also sends decisions, including new ones, to the learning server described below.
+The most recent choice in `settings.jsonl` applies across your account. A computer that was offline takes it when it
+next syncs. Existing accounts keep learning if the local record shows an imported decision, a personal-model pick,
+`enough: true` or an accepted upload (`trained: true`). A key alone is insufficient. An unreadable record leaves learning off.
+
+Off stops session reads, page requests and replies, and requests to the learning server, including state checks and
+predictions. Chief drops pending pages and uploads. It still advises from decisions it observed itself. Without a new
+personal-model pick, Auto leaves the decision to you. Turning learning off does not erase data already kept.
+
+To check the default on a checkout, run this from `cli/`. The tests use temporary account folders, a made-up session,
+a stand-in model and a stand-in peer. They assert zero transcript or session-index opens, zero page requests, zero
+learning requests and no new training key.
+
+```sh
+node_modules/.bin/vitest run src/chief/brain/brain.spec.ts src/services/devicesChief.spec.ts --maxWorkers=1 -t 'history off'
+```
 
 ## Three modes
 
@@ -84,7 +108,7 @@ what they answer each day  --------------------------------------> guessed befor
    it is not sure; then which one the agent itself proposed. On 16,125 answers of one person that made 2,439 decisions.
    Each keeps how sure the last word was (`read`, 0 to 1; 1 for a form): where it was at least 0.95 a model of theirs had 85 in 100 right, and below 0.8
    it had 57, so what is held against the unsure ones says little.
-3. **When.** It begins with Chief, by itself, the newest first over all their computers (`decide/past.ts`), and stops at 1,000 decisions or 10,000
+3. **When.** With learning on, it starts with the newest answers across their computers (`decide/past.ts`), and stops at 1,000 decisions or 10,000
    answers. It begins where Chief's own record of them does, as it saw what they decided since. Claude Code deletes a session after 30 days, so of
    somebody new there is a month of it, and all of Codex. Four at once while nobody talks and the model is as quick as ever, none while it is slow. A restart goes on where it was, and so does another
    computer that takes the thinking over. A computer that is off, or that has no page to give, is waited for, a week at most, and
@@ -95,7 +119,7 @@ what they answer each day  --------------------------------------> guessed befor
    calls it had 90 in 100 right in the week after it learned, 86 in the next, 83 after that.
 5. **The bar for Auto** is found on the calls that judged it, among those Auto could ever take (its pick is the agent's own, nothing in it is final) and
    whose reading is sure: from the surest down, as far as nine in ten were right, over 50 at least. Else there is none, and Auto takes nothing.
-6. **Use** (`decide/own.ts`). Asked for each decision as it opens, before they answer, so each one is also its test.
+6. **Use** (`decide/own.ts`). With learning on, Chief asks the personal model as each decision opens, before they answer.
 
 What Auto would have taken of 1,007 calls of one person that the model had never seen, each period by the bar of the other: 45 in 100. Where the reading
 was sure, 144 of 158 and 114 of 128 of these were their call, 91 and 89 in 100; with the unsure ones counted too, 372 of 452, 82 in 100.
@@ -104,7 +128,7 @@ was sure, 144 of 158 and 114 of 128 of these were their call, 91 and 89 in 100; 
 
 Each decision has one (`pick`), written down before the person answers, so that each is also a test of it. It is never asked of a look, and no look sees it.
 
-- **Their own model** (`decide/own.ts`) is asked in the words it was trained on, for one letter, once for each order of the options and all at once; the
+- **Their own model** (`decide/own.ts`), when learning is on, is asked in the words it was trained on, for one letter, once for each order of the options and all at once; the
   mean of the logs is the pick. It has five seconds, and nobody waits for it. On 678 calls of one person that nothing had been chosen by it had 543
   right, and recalling 521 (44 to 22, p 0.009).
 - **Recalling** (`decide/recall.ts`), from the first day, and wherever their own model is not there, not trained yet or slow: Chief's own model, asked the
@@ -120,7 +144,8 @@ Each decision has one (`pick`), written down before the person answers, so that 
 `training/serve.py`. `Authorization: Bearer <their key>`: 32 bytes made by chance, once for each person (`decide/key.ts`), so that nobody types one. It is
 a line of `settings.jsonl`, which only their own computers share: each of them has the same, and of two that were made before two computers met the
 earlier one stands. The relay key says nothing of whose model it is, as several people may have the same. The first `PUT` with a new key makes that
-person. Its address is `<relay>/own`, with the relay key as `xi-api-key`, or `own.url` in the key file.
+person. Its address is `<relay>/own`, with the relay key as `xi-api-key`, unless the key file gives `own.url`.
+Setting `own: null` disables that server only. Use `harness chief history off` to stop reading old sessions too.
 
 | | |
 |---|---|
@@ -129,7 +154,7 @@ person. Its address is `<relay>/own`, with the relay key as `xi-api-key`, or `ow
 | `POST /v1/chat/completions` | one letter with its chances, and `alone`: the bar's `sure`, or null. 404 where there is none in use. |
 
 One learns at a time, on the second card where there is one; the first one answers meanwhile. Their decisions are gone from there as the learning ends;
-what stays is the adapter and numbers. Chief keeps nothing of its own about it: what the server says is where it stands.
+what stays is the adapter and numbers. Chief records that an upload was accepted. The server reports the current model state.
 
 ## On the cable, and between the processes
 
@@ -152,7 +177,7 @@ what stays is the adapter and numbers. Chief keeps nothing of its own about it: 
 | Record | Made | Size | Removed |
 |---|---|---|---|
 | `settings.jsonl`: a line `mode` each time it is changed; the newest stands, on every computer of theirs | as they change it | 60 bytes | kept |
-| `settings.jsonl`: a line `own`, the key to their own model; the earliest stands. It goes to their own computers alone, sealed as the rest of the file, and to the card's server | once | 100 bytes | kept: without it the model is nobody's, and learns anew |
+| `settings.jsonl`: the latest `history` choice, `trained: true` after an accepted upload, and `own`, the first key made for their model. Only the key goes to the learning server | on change, once for the key and upload mark | about 100 bytes each | kept |
 | `decisions.jsonl`: with those that were read out of old sessions, `imported`, 1,000 at most | once | 1.5 KB each | with the rest of it |
 | `past.json`: how far back each computer is read, and how many answers were | as it goes | 1 KB | kept: it says that it is done |
 | on the card, `people/<digest of their key>/`: the calls while it learns; the adapter, `runs.jsonl` | each night | 5 MB; 200 MB | the calls as the learning ends; an older adapter with the next |

@@ -1,7 +1,7 @@
 /**
  * What Chief remembers, in files that every computer of the person's has a copy of (devices/harness-pro/docs/chief.md,
  * "One Chief, every computer"): `decisions.jsonl`, `talk.jsonl`, `rules.jsonl`, `settings.jsonl` (how loud each Pro
- * speaks, the mode, and whether the log of its steps is kept), `quiet.jsonl` (whether Chief is to be quiet) and `journal.jsonl` (what left the page), a record a line, and `page.md`.
+ * speaks, the mode, learning from old sessions, and whether the log of its steps is kept), `quiet.jsonl` (whether Chief is to be quiet) and `journal.jsonl` (what left the page), a record a line, and `page.md`.
  *
  * A line is known by where and when it was written, which is how it begins: `on`, letters made with the folder; `n`, its
  * number there; `w`. So two copies join by adding what is missing, and a line that comes twice is one.
@@ -212,6 +212,8 @@ function isOne(kind: Kind, line: string, record: Line): boolean {
     && (record.until === undefined || (typeof record.until === 'string' && ISO.test(record.until)))
   if (kind === 'journal') return isDate(record.at) && typeof record.project === 'string' && typeof record.text === 'string'
   if (typeof record.agent === 'string' && typeof record.voice === 'string') return /^[\w-]{1,80}$/.test(record.voice)
+  if ('history' in record) return typeof record.history === 'boolean'
+  if ('trained' in record) return record.trained === true
   if (typeof record.own === 'string') return OWN_KEY.test(record.own)
   // Else a line of the settings says whether the log of Chief's steps is kept (watch/store.ts), the mode, or how loud a Pro speaks.
   return typeof record.steps === 'boolean' || (MODES as readonly unknown[]).includes(record.mode) || (typeof record.pro === 'string' && /^[0-9a-f]{16}$/.test(record.pro) && isLevel(record.volume))
@@ -351,6 +353,9 @@ export class Book {
 
   /** How many lines of [kind] could not be read. */
   broken(kind: Kind): number { return this.logs[kind].broken }
+
+  /** A torn last line may be a newer choice than any of the whole ones. */
+  incomplete(kind: Kind): boolean { return this.logs[kind].isCut || this.broken(kind) > 0 }
 
   have(): Have {
     return Object.fromEntries(KINDS.map((kind) => [kind, { ...this.logs[kind].have }])) as Have
