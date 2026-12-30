@@ -294,12 +294,17 @@ export class Files {
   }
 
   private async tailAnew(one: Followed): Promise<void> {
+    this.untail(one)
+    await this.tail(one)
+  }
+
+  private untail(one: Followed): void {
     this.byId.delete(one.id)
     void this.watcher.removeSession(one.id)
     one.id = String(++this.count)
     one.isOpen = false
+    one.isTailed = false
     this.byId.set(one.id, one)
-    await this.tail(one)
   }
 
   private take({ sessionId, text, next, stamp }: LineEvent): void {
@@ -379,10 +384,7 @@ export class Files {
   /** Has the follower read on from the last line told if this is still the file that was read to there, else from its start. */
   private async check(one: Followed, handle: FileHandle): Promise<void> {
     const info = await handle.stat({ bigint: true }), size = Number(info.size), isCursor = one.engine === 'cursor'
-    if (isAnothers(info)) {
-      this.sayOnce(`[chief] listen: a conversation of ${one.engine} is another user's · it is not read`)
-      throw new Error('CONVERSATION_ANOTHERS')
-    }
+    if (isAnothers(info)) throw new Error('CONVERSATION_ANOTHERS')
     // The one that reads looks for itself.
     const isLeft = (): boolean => this.byId.get(one.id) !== one || (one.reading !== undefined && one.reading !== handle)
     if (isCursor && one.isOpen) {
@@ -448,6 +450,12 @@ export class Files {
       if (!info || this.byKey.get(one.key) !== one) return
       // It was read since it was asked for, and may be longer by now than this says.
       if (seen !== before && why !== 'rewritten') { this.lookSoon(one); return }
+      // The follower would open it at each write, and log that it can't be read.
+      if (isAnothers(info)) {
+        this.sayOnce(`[chief] listen: a conversation of ${one.engine} is another user's · it is not read`)
+        if (one.isTailed) this.untail(one)
+        return
+      }
       if (!one.isTailed) { await this.tail(one); return }
       // Cursor may be writing it anew: `check` has it wait for the next look that is due.
       if (why === 'soon' && one.engine === 'cursor' && info.size < (seen?.size ?? 0n)) return

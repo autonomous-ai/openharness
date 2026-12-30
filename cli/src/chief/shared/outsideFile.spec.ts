@@ -6,6 +6,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { keepOutside, openOutsideFile, type OutsideFile, type OutsideKeeper, type OutsideRow } from './outsideFile.js'
 
+/** A question's id, as the file has it. */
+const ASK = '0a1b2c3d'.repeat(4)
 const COMMAND = 'rm -rf ./made-up'
 const idOf = (n: number): string => `aaaaaaaa-0000-5000-8000-${String(n).padStart(12, '0')}`
 const row = (n: number, more: Partial<OutsideRow> = {}): OutsideRow => ({
@@ -60,7 +62,7 @@ it('is told as it changes, and nothing is written of what is as it was', async (
   keeper.tell([row(1), row(2)])
   await until(() => expect(file.rows()).toEqual([row(1), row(2)]))
   expect(changes).toBe(1)
-  const asks = row(2, { state: 'asking', question: { id: 'ask-1', kind: 'leave' }, clarifiedAt: '2026-12-30T09:01:00.000Z' })
+  const asks = row(2, { state: 'asking', question: { id: ASK, kind: 'leave' }, clarifiedAt: '2026-12-30T09:01:00.000Z' })
   keeper.tell([row(1), asks])
   await until(() => expect(file.rows()).toEqual([row(1), asks]))
   const { ino, mtimeNs } = statSync(path(), { bigint: true })
@@ -86,7 +88,7 @@ it('is as it stands for a Listen that starts again, while the devices go on', as
 })
 
 it('has the last rows, none running, from the start of the devices to their first list', async () => {
-  putRows(row(1, { state: 'asking', question: { id: 'ask-1', kind: 'question' } }), row(2))
+  putRows(row(1, { state: 'asking', question: { id: ASK, kind: 'question' } }), row(2))
   const keeper = devices(), file = listen()
   await until(() => expect(file.rows()).toEqual([stopped(1), stopped(2)]))
   await vi.advanceTimersByTimeAsync(120_000)
@@ -181,7 +183,7 @@ it.each<[string, Record<string, unknown>]>([
   ['no engine of ours', { engine: 'made-up' }], ['a plain terminal', { engine: 'terminal' }], ['no conversation', { conversation: undefined }], ['a conversation in words', { conversation: 'two words' }],
   ['a path from nowhere', { path: 'talk.jsonl' }], ['a path without an end', { path: join(tmpdir(), 'p'.repeat(5_000)) }], ['a path with a line in it', { path: join(tmpdir(), 'a\nb') }], ['a path and a store', { store: join(tmpdir(), 'made-up.db') }],
   ['no name', { name: 7 }], ['no folder', { folder: null }], ['no app', { app: undefined }], ['a state there is none of', { state: 'gone' }], ['no time', { since: 'soon' }],
-  ['a question of no kind', { question: { id: 'ask-1', kind: 'other' } }], ['a question without an id', { question: { kind: 'leave' } }], ['no word of a terminal', { hasTerminal: 1 }], ['a Clarify at no time', { clarifiedAt: 7 }],
+  ['a question of no kind', { question: { id: ASK, kind: 'other' } }], ['a question without an id', { question: { kind: 'leave' } }], ['no word of a terminal', { hasTerminal: 1 }], ['a Clarify at no time', { clarifiedAt: 7 }],
 ])('passes over a row with %s, and the others stay', async (_, wrong) => {
   putRows(null, 7, [], { ...row(1), ...wrong }, row(2))
   expect(listen().rows()).toEqual([row(2)])

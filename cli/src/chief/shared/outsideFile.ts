@@ -57,8 +57,9 @@ export interface OutsideRow {
 
 /** A UUID of version 5 and nothing else: a file's name on every system, and never the id of an agent of Harness, which is of version 4. */
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-/** An engine's own id: no path and no words. */
+/** An engine's own id: no path. */
 const PLAIN = /^[\w:.-]{1,200}$/
+const DIGEST = /^[0-9a-f]{32}$/
 const oneOf = <T extends string>(all: readonly T[], value: unknown): T | undefined => all.find((one) => one === value)
 /** Masked before it is cut to its length: of a key that was cut, no pattern would know the rest. */
 const nameIn = (value: string): string => cutText(redact(cutText(value, NAME_MOST * 2)), NAME_MOST)
@@ -69,11 +70,11 @@ function timeIn(value: unknown): string | undefined {
   return time >= 0 && time < 253_402_300_800_000 ? new Date(time).toISOString() : undefined
 }
 
-/** One that is no plain id may be made of the question's words: it only has to be the same each time. */
+/** Its id may be made of the question's words: it only has to be the same each time. */
 function questionIn(value: unknown): OutsideRow['question'] {
   const { id, kind } = (value ?? {}) as Record<string, unknown>, known = oneOf(KINDS, kind)
   if (typeof id !== 'string' || !id || !known) return undefined
-  return { id: PLAIN.test(id) ? id : createHash('sha256').update(id).digest('hex').slice(0, 32), kind: known }
+  return { id: DIGEST.test(id) ? id : createHash('sha256').update(id).digest('hex').slice(0, 32), kind: known }
 }
 
 /** [value] with what a row may hold and nothing else, as it is written and as it is read. Null where any of it is wrong. */

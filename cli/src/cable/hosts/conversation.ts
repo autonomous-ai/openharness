@@ -84,7 +84,7 @@ async function inHome(path: string, homes: readonly string[]): Promise<string> {
     if (root === null || real === root || !within(root, real)) continue
     const info = await stat(root, { bigint: true })
     if (isAnothers(info)) throw new NotRead('another user\'s')
-    if (process.getuid !== undefined && mayOthersWrite(info)) throw new NotRead('in a home others write to')
+    if (process.getuid !== undefined && await mayOthersWrite(info)) throw new NotRead('in a home others write to')
     return real
   }
   throw new NotRead('outside its home')
