@@ -49,11 +49,21 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
     expect(world.allGiven(agent).slice(had)).toEqual([words])
     return Date.now() - from
   }
-  /** The next that is heard. [agent] has the line as it is said. */
-  const hears = async (agent: string, n: number): Promise<Clip> => {
-    await until('it to speak, with its tile lit', () => (pro.screen.light === 'speaks' && pro.screen.line === agent) || pro.heard.length > n || null, 30_000, 5)
-    // What it says on the way to its answer is a sentence of its own.
-    return await until('its answer', () => pro.heard.slice(n).find(({ text }) => !/^considering: /.test(text)) ?? null, 30_000, 10)
+  /** What [agent] has for them: its key is green, and nobody says a word until they press it. */
+  const hears = async (agent: string): Promise<Clip> => {
+    const n = pro.heard.length
+    await until('its key to be green', () => pro.screen.news.includes(agent) || null, 30_000, 10)
+    // What it says on the way to its answer is there a moment before that.
+    await sleep(1_500)
+    expect(pro.heard.slice(n).map(({ text }) => text), 'said by itself').toEqual([])
+    return await presses(agent)
+  }
+  /** They press its green key: it has the line as it is said. */
+  const presses = async (agent: string): Promise<Clip> => {
+    const n = pro.heard.length
+    press(agent)
+    await until('it to speak, with its key lit', () => (pro.screen.light === 'speaks' && pro.screen.line === agent) || pro.heard.length > n || null, 15_000, 5)
+    return await until('it to have said that', () => pro.heard[n] ?? null, 30_000, 10)
   }
   /** Nothing is on, and nothing opens by itself. */
   const rests = async (seconds = 2.5): Promise<void> => {
@@ -66,8 +76,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
     failure()
     const voices = world.relay.voiced.length
     for (const words of ['How far are you with the map?', 'Then do the harbor first.', 'Good, and call me when it is done.']) {
-      const n = pro.heard.length, ms = await says(harbor, words), from = Date.now(), { text, began, ok } = await hears(harbor, n)
-      console.log(`“${words}” with the agent ${ms} ms after the second press; “${text}” ${began - from} ms later`)
+      const ms = await says(harbor, words), { text, ok } = await hears(harbor)
+      console.log(`“${words}” with the agent ${ms} ms after the second press; “${text}”`)
       expect(ok, 'heard to its end').toBe(true)
       expect(text).toContain(words.replace(/[.?]$/, ''))
       await rests()
@@ -93,6 +103,23 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
     await rests()
   }, 120_000)
 
+  it('they talk for two minutes, with a breath here and there: nothing ends it but their press, and all of it goes', async () => {
+    failure()
+    const had = world.allGiven(docs).length, parts = Array.from({ length: 9 }, (_, i) => `Shelf ${i + 1} goes up.`), all = parts.join(' … ')
+    await opens(docs)
+    const from = Date.now()
+    for (const [i] of parts.entries()) {
+      await pro.says(all)
+      await sleep(i % 3 ? 900 : 2_600)
+      expect([pro.screen.mic, pro.screen.line, world.allGiven(docs).length], `cut off after ${Math.round((Date.now() - from) / 1_000)} s`).toEqual([true, docs, had])
+    }
+    console.log(`they talked for ${Math.round((Date.now() - from) / 1_000)} s`)
+    press(docs)
+    await until('it to have that', () => world.allGiven(docs).length > had || null, 20_000, 10)
+    expect(world.allGiven(docs).slice(had)).toEqual([parts.join(' ')])
+    await rests()
+  }, 260_000)
+
   it('the next tile while they still speak: each has its own words', async () => {
     failure()
     const [atHarbor, atDocs] = [world.allGiven(harbor).length, world.allGiven(docs).length]
@@ -100,23 +127,17 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
     await pro.says('Put the crane on the left and')
     press(docs)
     await until('its microphone to be open on that line', () => (pro.screen.mic && pro.screen.line === docs) || null, 20_000, 5)
-    const n = pro.heard.length
     await pro.says('Read the second chapter again.')
     await sleep(300)
     press(docs)
     await until('both to have their words', () => (world.allGiven(harbor).length > atHarbor && world.allGiven(docs).length > atDocs) || null, 20_000, 10)
     expect(world.allGiven(harbor).slice(atHarbor)).toEqual(['Put the crane on the left and'])
     expect(world.allGiven(docs).slice(atDocs)).toEqual(['Read the second chapter again.'])
-    // To its end: what it says on the way is a sentence of its own.
-    await until('docs to answer', () => pro.heard.slice(n).some(({ text }) => /^answer \d+: Read the second/.test(text)) || null, 30_000, 20)
-    expect(pro.heard.slice(n).map(({ text }) => text).join(' '), 'said while they were with another').not.toMatch(/crane/)
-    await until('the first to be green', () => pro.screen.news.includes(harbor) || null, 30_000, 20)
+    // Both are green, and each says its own.
+    expect((await hears(docs)).text).toMatch(/second chapter/)
     await rests(1)
-    // Pressed, it says what is new, and its green is gone.
-    const next = pro.heard.length, from = Date.now()
-    press(harbor)
-    const { text, began } = await hears(harbor, next)
-    console.log(`a green tile speaks ${began - from} ms after the press: “${text}”`)
+    const from = Date.now(), { text, began } = await hears(harbor)
+    console.log(`a green key speaks ${began - from - 1_500} ms after the press at the latest: “${text}”`)
     expect(text).toMatch(/crane/)
     await until('no green', () => !pro.screen.news.includes(harbor) || null, 10_000, 20)
     await rests()
@@ -148,8 +169,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
     pro.swipe('left')
     await until('LIVE', () => pro.screen.page === 'live' || null, 5_000, 20)
     await sleep(800)
-    press(mill)
-    expect((await hears(mill, n)).text).toMatch(/wheel/)
+    expect((await presses(mill)).text).toMatch(/wheel/)
     await rests()
   }, 180_000)
 

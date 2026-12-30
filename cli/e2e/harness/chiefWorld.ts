@@ -42,7 +42,7 @@ const person = (letter: string, name: string) => ({
 })
 const MACHINE = person('a', 'kim'), COLLEAGUE = person('d', 'dee')
 
-/** `CHIEF_MODE=advice`: the stories that say nothing of it go in that one, with a model of the person's own that would take the first way of everything. What they
+/** `CHIEF_MODE=advice`: the stories that say nothing of it go in that one, with a model of the person's own that would say yes to everything. What they
  *  hear is more than those stories expect; what is sent has to be the same. */
 const MODE = process.env.CHIEF_MODE as Mode | undefined
 
@@ -101,6 +101,9 @@ async function signIn(backend: FakeBackend, who: typeof MACHINE, env: DaemonOpti
 /** One of the person's computers. [dials]: the list of what is on its cable, in the person's hand. */
 export interface Desk { readonly daemon: IsolatedDaemon; readonly machineId: string; window: LocalClient; readonly dials: string }
 
+/** What a tap on a row says of [spoken]: the question alone, with the row's name before it where that names nothing. The rest is for who asks for more. */
+export const asTapped = (spoken: string): RegExp => new RegExp(`^(?:[^.?!:]+: )?${spoken.split(/(?<=[.!?]) /).at(-1)!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)
+
 export class ChiefWorld {
   private words = 0
   private readonly more: ChiefPro[] = []
@@ -117,7 +120,8 @@ export class ChiefWorld {
     const relay = await ChiefRelay.start()
     if (MODE) {
       relay.trainer = new ChiefTrainer(true)
-      relay.trainer.picks = ({ options }) => ({ option: [...options].sort()[0]!, sure: 0.8 })
+      // What a yes to the question takes, so that a bare yes is the same with its advice and without.
+      relay.trainer.picks = ({ options }) => ({ option: options.find((one) => /^(?:yes|có)\b/i.test(one)) ?? [...options].sort()[0]!, sure: 0.8 })
     }
     const clock = join(folder, 'clock')
     writeFileSync(clock, '0')
