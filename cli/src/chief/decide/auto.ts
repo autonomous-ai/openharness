@@ -15,6 +15,8 @@ import type { Modes } from './mode.js'
 export const IN_A_ROW = 3
 /** What it may take waits for nobody until its own model has said: proposing takes 2 s, and that model 5 at most (own.ts). */
 export const WEIGHS_MS = 12_000
+/** One that is on its way to its agent waits for nobody either: looked at again so often. */
+const SENDING_MS = 1_000
 /** Asked whether its agent still waits, by what was written since. */
 const STILL_MS = 5_000
 /** What was answered so lately and is asked again was not settled by that. What is asked every day is asked anew. */
@@ -97,7 +99,7 @@ export function openAuto({ reader, decisions, devices, modes, isHere, isTalking,
   now?: () => number
 }): Auto {
   const taking = new Map<string, Promise<void>>()
-  let isOver = false
+  let isOver = false, sending: string | undefined
   const why = (id: string): string | undefined => {
     const d = decisions.get(id)
     if (!d) return 'it is gone'
@@ -121,31 +123,37 @@ export function openAuto({ reader, decisions, devices, modes, isHere, isTalking,
       const text = autoText(d, d.pick), who = handles(reader.agents()).get(d.agent) ?? 'its agent', machine = reader.agent(d.agent)?.machine
       const step = trace({ kind: 'sent', title: `Chief takes it for them: ${who}`, agent: d.agent, decision: id, in: text, code: ['the mode is Auto, and their own model is as sure of it as of those that it had nine in ten right of', 'it is what the agent itself proposes, and can be taken back', `the ${inARow(reader.agent(d.agent)!, decisions.all()) + 1}. for that agent since their own last word to it`] })
       decisions.sending(d.agent, text)
+      sending = id
       decisions.tries(id)
       // Never held for an agent at work, or behind what the person types there: by the time these came they had answered it themselves.
       const answer = await devices.send({ agentId: d.agent, text, ...(machine && { machine }), decision: id, rests: true }).catch((error: unknown) => ({ ok: false, reason: errorKind(error), held: undefined }))
       trace({ id: step, title: answer.ok ? `${who} has it, as Chief took it for them` : `${who} did not take it, so it is theirs`, ...(!answer.ok && { code: [`nothing is sent again by itself${answer.reason ? `: ${answer.reason}` : ''}`] }) })
       if (answer.ok) decisions.took(id, d.pick, [{ agent: d.agent, ok: true, ...(answer.held && { held: true }) }])
-    } finally { release() }
+    } finally { sending = undefined; release() }
   }
   /** One after the other: the third in a row is counted before the fourth. */
   let work: Promise<void> = Promise.resolve()
+  const look = (id?: string): void => {
+    for (const one of id === undefined ? decisions.all().filter(isOpen).map((d) => d.id) : [id]) {
+      if (taking.has(one) || why(one)) continue
+      const run = work = work.then(() => take(one)).catch((error: unknown) => { log(`auto: one could not be taken: ${errorKind(error)}`) }).finally(() => { taking.delete(one) })
+      taking.set(one, run)
+    }
+  }
+  // It may have asked in the middle of its work, and their model had picked before it came to rest.
+  const unfollow = reader.follow(({ agent }) => { if (agent.state === 'idle') for (const d of decisions.all()) if (isOpen(d) && d.agent === agent.id) look(d.id) })
   return {
     weighs(d) {
+      if (d.id === sending) return SENDING_MS
       if (modes.get() !== 'auto' || !isOpen(d) || d.how !== undefined || d.call !== undefined || d.sent?.length || d.tried || d.brought === 'them' || isAskedAgain(d, decisions.all())) return 0
       const left = Date.parse(d.t) + WEIGHS_MS - now(), isKnown = d.by === 'own' && !(isSure(d) && isProposed(d))
       // Nothing to wait for where their model never was sure enough of one.
       return left > 0 && !isKnown && never(d) === undefined && decisions.all().some((one) => one.enough) ? left : 0
     },
-    look(id) {
-      for (const one of id === undefined ? decisions.all().filter(isOpen).map((d) => d.id) : [id]) {
-        if (taking.has(one) || why(one)) continue
-        const run = work = work.then(() => take(one)).catch((error: unknown) => { log(`auto: one could not be taken: ${errorKind(error)}`) }).finally(() => { taking.delete(one) })
-        taking.set(one, run)
-      }
-    },
+    look,
     async close() {
       isOver = true
+      unfollow()
       await work
     },
   }
