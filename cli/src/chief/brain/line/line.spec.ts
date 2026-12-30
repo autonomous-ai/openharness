@@ -489,7 +489,7 @@ it('whether they are through is read as they pause, with what the agent said las
   start({ through: async (one) => { asked_.push(one); return 0.2 } }); await take({ screen: 'live' })
   await press(docs)
   await take({ perhaps: { id: 'v1', text: 'Paint the', to: docs.id } })
-  expect([asked_, devices.read]).toEqual([[{ said: 'Paint the', isOnLine: true, talk: { past: [] } }], [['v1', 0.2]]])
+  expect([asked_, devices.read]).toEqual([[{ said: 'Paint the', silentMs: 500, isOnLine: true, talk: { past: [] } }], [['v1', 0.2]]])
   await tells(docs, 'Paint the fence.'); has(docs, 'Paint the fence.'); await writesTo(docs, 'Which one?'); await begins(); await hears()
   await take({ perhaps: { id: 'v2', text: 'The one at', to: docs.id } })
   expect(asked_.at(-1)).toMatchObject({ said: 'The one at', talk: { before: { text: 'Which one?' } } })

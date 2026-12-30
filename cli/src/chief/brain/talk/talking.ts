@@ -156,6 +156,8 @@ export interface Answering extends Turn {
   unsent?: string
   /** All they said, where a part of it is done already and [heard] is the rest. */
   whole?: string
+  /** It stopped in the middle, and nothing more came of it. */
+  isHalf?: true
   /** They have had enough after this: what they answer goes, and nothing comes after it. */
   isLast?: true
   /** It failed once, and was asked again. */

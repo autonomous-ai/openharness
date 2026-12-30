@@ -19,4 +19,6 @@ Chief said "Sent! The cook has it." "Okay." → through
 "Nói đầu bếp là" → on
 "Nói đầu bếp bớt mặn lại." → through
 
+You are told how long they have been silent. Silence alone says little: people take three, five, eight seconds to find a word or a thought, find it when they are left alone, and lose it when somebody speaks into it. So a sentence without its end, a hum, "let me think", or only the news that something is coming, a question, a thought, the first of several points, stays "on" for all that time. But where they have been silent for two seconds or more and Chief could answer the words as they stand, or do what they ask, they are through, even where a word is wrong or missing: the transcriber loses words. And nobody looks for a word for ever: after ten seconds they wait for Chief, whatever they said.
+
 Answer with one word: through, or on.

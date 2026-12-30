@@ -30,7 +30,7 @@ beforeEach(async () => {
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, log: () => {}, isOut: () => isOut,
     session: { ask: async (text) => { answers++; heard.push(text); return { text: '<say>It is live.</say>', tokens: 1, run: { out: '<say>It is live.</say>', ms: 1 } } }, close: async () => {} },
-    through: ({ said, talk: before }, signal) => new Promise((is, failed) => { asked.push({ said, talk: before, signal, is, fails: () => failed(new Error('no answer')) }) }),
+    through: ({ said, silentMs, talk: before }, signal) => new Promise((is, failed) => { asked.push({ said, silentMs, talk: before, signal, is, fails: () => failed(new Error('no answer')) }) }),
   })
 })
 afterEach(async () => { vi.useRealTimers(); await talk.close(); decisions.stop() })
@@ -67,7 +67,7 @@ it('the same words at another pause are not read again: what is known of them ho
   talk.line({ perhaps: { id: 'v3', text: 'Tell Site to' } })
   await settle()
   expect(asked).toHaveLength(1)
-  expect(devices.read).toEqual([['v1', 0.04], ['v2', 0.04], ['v3', 0.04]])
+  expect(devices.read).toEqual([['v2', 0.04], ['v3', 0.04]])
 })
 
 it.each<[string, () => void]>([
@@ -126,22 +126,26 @@ describe('what is over in the middle of a sentence', () => {
   })
   it('one that reads as half is not, and what they say next is the rest of it', async () => {
     await says('Tell Site the red', 0.03)
-    expect([devices.clips, devices.ends, devices.missed]).toEqual([[], 1, 0])
+    expect(devices.clips).toMatchObject([{ text: 'Tell Site the red… what?' }])
     await says('one stays on the left', 0.97)
     // The reading had all of it.
     expect(asked.at(-1)!.said).toBe('Tell Site the red one stays on the left')
     expect(heard.join('\n')).toContain('Tell Site the red one stays on the left')
   })
-  it('an order is not lost where nothing more comes: it is answered as it is after a while', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    await says('Tell Site the red', 0.03)
-    const asked_ = answers
-    await vi.advanceTimersByTimeAsync(2_500)
-    expect(answers).toBe(asked_)
-    await vi.advanceTimersByTimeAsync(1_000)
-    vi.useRealTimers()
-    await settle()
-    expect(heard.slice(asked_).join('\n')).toContain('Tell Site the red')
+  it.each([['Tell Site the red', 'Tell Site the red… what?'], ['bảo Site là', 'Bảo Site là… gì?'], ['Okay. So the thing with the kitchen is that', 'So the thing with the kitchen is that… what?']])('they are asked for the rest: "%s"', async (words, question) => {
+    await says(words, 0.03)
+    expect([devices.clips.map(({ text }) => text), devices.sends]).toEqual([[question], []])
+  })
+  it('a yes to that is to nothing', async () => {
+    talk.line({ touch: 'next', decision: beta().id })
+    await devices.says()
+    await says('Well the thing with the beta is that', 0.03)
+    await says('Yes.', 0.97)
+    expect(devices.sends).toEqual([])
+  })
+  it('with no more than a first word nothing is asked', async () => {
+    await says('And', 0.03)
+    expect([devices.clips, devices.ends]).toEqual([[], 1])
   })
   it.each([['nobody read it', undefined], ['it is as likely as not', 0.5]] as const)('where %s it is answered at once', async (_, chance) => {
     await says('Tell Site the red', chance)
@@ -157,6 +161,76 @@ describe('what is over in the middle of a sentence', () => {
     talk.line({ heard: { id: 't1', text: 'Tell Site the red' } })
     await settle()
     expect(answers).toBeGreaterThan(0)
+  })
+})
+
+describe('it is read again as the silence grows', () => {
+  const at = async (ms: number): Promise<void> => { await vi.advanceTimersByTimeAsync(ms - gone); gone = ms }
+  let gone = 0
+  const silences = (): number[] => asked.map(({ silentMs }) => silentMs)
+  beforeEach(() => { gone = 0; vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] }) })
+  const pauses = (more = {}): void => talk.line({ perhaps: { id: 'v1', text: 'Tell Site to', silentMs: 500, ...more } })
+  /** Each reading is answered as it comes. */
+  const half = async (ms: number): Promise<void> => { await at(ms); asked.at(-1)!.is(0.04); await vi.advanceTimersByTimeAsync(0) }
+  it('at a half, 1.5, 3, 5, 8 and 12 seconds, each told its own, for as long as it reads as half', async () => {
+    pauses()
+    for (const ms of [0, 1_000, 2_500, 4_500, 7_500, 11_500]) await half(ms)
+    await at(60_000)
+    expect(silences()).toEqual([500, 1_500, 3_000, 5_000, 8_000, 12_000])
+    expect(devices.read).toHaveLength(6)
+  })
+  it('not again once it reads as whole', async () => {
+    pauses()
+    await half(0)
+    await at(1_000)
+    asked.at(-1)!.is(0.6)
+    await at(30_000)
+    expect([silences(), devices.read]).toEqual([[500, 1_500], [['v1', 0.04], ['v1', 0.6]]])
+  })
+  it('not again once they went on, at 4.9 seconds as well', async () => {
+    pauses()
+    for (const ms of [0, 1_000, 2_500]) await half(ms)
+    await at(4_400)
+    talk.line({ speaking: true })
+    await at(30_000)
+    expect(silences()).toEqual([500, 1_500, 3_000])
+  })
+  it('one that fails is left out, and one that is late says nothing against a later one', async () => {
+    pauses()
+    asked[0]!.fails()
+    await at(1_000)
+    await at(2_500)
+    asked[2]!.is(0.7)
+    await vi.advanceTimersByTimeAsync(0)
+    asked[1]!.is(0.04)
+    await at(30_000)
+    expect([silences(), devices.read]).toEqual([[500, 1_500, 3_000], [['v1', 0.7]]])
+  })
+  it('the same words at another pause of the same silence go on where it was', async () => {
+    pauses()
+    await half(0)
+    await at(700)
+    pauses({ id: 'v2' })
+    await half(1_000)
+    expect([silences(), devices.read]).toEqual([[500, 1_500], [['v1', 0.04], ['v2', 0.04], ['v2', 0.04]]])
+  })
+  it('it counts from their last sound, and that is told', async () => {
+    pauses({ silentMs: 1_200 })
+    await at(299)
+    expect(silences()).toEqual([500])
+    await at(300)
+    expect(silences()).toEqual([500, 1_500])
+  })
+  it('after twelve seconds it is half a sentence all the same: they are asked for the rest of it', async () => {
+    pauses()
+    for (const ms of [0, 1_000, 2_500, 4_500, 7_500]) await half(ms)
+    await at(11_500)
+    asked.at(-1)!.is(0.9)
+    await vi.advanceTimersByTimeAsync(0)
+    vi.useRealTimers()
+    talk.line({ heard: { id: 'v1', text: 'Tell Site to' } })
+    expect(await devices.says()).toMatchObject({ text: 'Tell Site to… what?' })
+    expect(devices.sends).toEqual([])
   })
 })
 

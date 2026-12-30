@@ -498,7 +498,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       if ('perhaps' in line && line.perhaps.to !== undefined) {
         const { id, text, to } = line.perhaps, said = withoutMachines(text.trim()), last = lastSaid.get(to)
         if (!said) return true
-        pause.at(id, { said, isOnLine: true, talk: { past: [], ...(last !== undefined && { before: { text: last, ago: 0 } }) } })
+        pause.at(id, { said, isOnLine: true, talk: { past: [], ...(last !== undefined && { before: { text: last, ago: 0 } }) } }, line.perhaps.silentMs)
         if (!pressed.has(to)) void oddsOf(to, said)
         return true
       }

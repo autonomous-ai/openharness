@@ -11,21 +11,21 @@ beforeEach(() => {
 })
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 const access = { baseUrl: 'http://127.0.0.1:1/words', model: 'm', key: async () => 'k' }
-const ask = (said: string, before?: Paused['talk']['before']) => through({ said, talk: { past: [], ...(before && { before }) } }, access, new AbortController().signal)
+const ask = (said: string, before?: Paused['talk']['before']) => through({ said, silentMs: 500, talk: { past: [], ...(before && { before }) } }, access, new AbortController().signal)
 
 it('is told what Chief said last and what they have said until now, and answers with one word', async () => {
   expect(await ask('Tell Site that the', { text: '[calm] Site is live. Anything else?', ago: 4_000 })).toBeCloseTo(0.9)
   expect(sent[0]).toMatchObject({ url: 'http://127.0.0.1:1/words/v1/chat/completions', body: { model: 'm', max_tokens: 1 } })
-  expect(sent[0]!.body.messages[1]!.content).toBe('Chief said last: "Site is live. Anything else?"\n\nThe person, since they began: "Tell Site that the"')
+  expect(sent[0]!.body.messages[1]!.content).toBe('Chief said last: "Site is live. Anything else?"\n\nThe person, since they began: "Tell Site that the"\n\nThey have been silent for half a second.')
   await ask('How is Site?')
-  expect(sent[1]!.body.messages[1]!.content).toBe('Chief has said nothing yet.\n\nThe person, since they began: "How is Site?"')
+  expect(sent[1]!.body.messages[1]!.content).toBe('Chief has said nothing yet.\n\nThe person, since they began: "How is Site?"\n\nThey have been silent for half a second.')
 })
 // This model is one of others (outward.ts).
 it('is told no key', async () => {
   const key = `sk-ant-api03-${'Zq7'.repeat(20)}`
   await ask(`Tell Site the key is ${key} and`, { text: `It asked for ${key}.`, ago: 1_000 })
   expect(sent[0]!.body.messages[1]!.content).not.toContain('Zq7Zq7')
-  expect(sent[0]!.body.messages[1]!.content).toMatch(/Tell Site the key is .+ and"$/)
+  expect(sent[0]!.body.messages[1]!.content).toMatch(/Tell Site the key is .+ and"\n/)
 })
 it('counts only the two words it was asked for', async () => {
   says = [{ token: ' On', logprob: Math.log(0.6) }, { token: 'through', logprob: Math.log(0.2) }, { token: 'The', logprob: Math.log(0.2) }]
@@ -41,9 +41,14 @@ it('has no idea where the model tells nothing, and where it takes longer than an
 })
 
 it('on a line of LIVE the agent stands in the place of Chief', async () => {
-  await through({ said: 'Paint the', isOnLine: true, talk: { past: [], before: { text: 'Which colour is the fence?', ago: 0 } } }, access, new AbortController().signal)
-  await through({ said: 'Paint the', isOnLine: true, talk: { past: [] } }, access, new AbortController().signal)
-  expect(sent.slice(-2).map(({ body }) => body.messages[1]!.content)).toEqual(['The agent said last: "Which colour is the fence?"\n\nThe person, since they began: "Paint the"', 'The agent has said nothing yet.\n\nThe person, since they began: "Paint the"'])
+  await through({ said: 'Paint the', isOnLine: true, silentMs: 500, talk: { past: [], before: { text: 'Which colour is the fence?', ago: 0 } } }, access, new AbortController().signal)
+  await through({ said: 'Paint the', isOnLine: true, silentMs: 500, talk: { past: [] } }, access, new AbortController().signal)
+  expect(sent.slice(-2).map(({ body }) => body.messages[1]!.content)).toEqual(['The agent said last: "Which colour is the fence?"\n\nThe person, since they began: "Paint the"\n\nThey have been silent for half a second.', 'The agent has said nothing yet.\n\nThe person, since they began: "Paint the"\n\nThey have been silent for half a second.'])
   expect(sent.at(-1)!.body.messages[0]!.content).toMatch(/talks aloud to the agent/)
   expect(sent.at(-1)!.body.messages[0]!.content).not.toContain('Chief')
+})
+
+it('is told how long they have been silent', async () => {
+  for (const silentMs of [1_500, 12_000]) await through({ said: 'Paint the', silentMs, talk: { past: [] } }, access, new AbortController().signal)
+  expect(sent.map(({ body }) => body.messages[1]!.content.split('\n').at(-1))).toEqual(['They have been silent for 1.5 seconds.', 'They have been silent for 12 seconds.'])
 })
