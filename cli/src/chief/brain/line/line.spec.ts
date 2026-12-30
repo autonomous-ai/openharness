@@ -284,6 +284,19 @@ describe('whose words they are, on an open line', () => {
     expect(read).toEqual([{ heard: 'Paint the fence, then.', last: 'I eat no lunch.', before: ['Are we going for lunch?'] }])
     expect(texts()).toHaveLength(2)
   })
+  it('those that are read late were said before the press that came meanwhile, and are asked about; what is said behind it is not', async () => {
+    calls(docs, 'Paint the fence.'); await writesTo(docs, 'The fence is blue.')
+    await take({ touch: 'next', to: docs.id }); await begins(); await hears()
+    await pass(1_500)
+    await take({ over: 'tap' })
+    await pass(2_000)
+    await press(docs)
+    await pass(1_000)
+    await take({ heard: { id: 'late', text: 'Are you coming for lunch?', ms: 3_000, to: docs.id } })
+    expect([texts(), read.map(({ heard: words }) => words)]).toEqual([[], ['Are you coming for lunch?']])
+    await tells(docs, 'Paint the gate for lunch.')
+    expect([texts(), read.length]).toEqual([['Paint the gate for lunch.'], 1])
+  })
   it('those of somebody else go to nobody, begin no twenty seconds anew, and are told to no agent later', async () => {
     await inTalk()
     for (const words of ['Are you coming for lunch?', 'I take the train at five.']) await tells(docs, words)
@@ -303,14 +316,15 @@ describe('whose words they are, on an open line', () => {
     await tells(docs, 'The small one, maybe.')
     expect(texts()).toEqual(['The small one, maybe.'])
   })
-  it('a bare yes or no goes from as loud as they are, and from nobody farther off, whatever the model says', async () => {
+  it('a bare yes or no goes from them, also in a lower voice, and from nobody who is plainly farther off, whatever the model says', async () => {
     await press(docs)
     for (const loud of [-20, -21, -19]) { await press(docs); await take({ heard: { id: `p${loud}`, text: 'Paint the fence.', to: docs.id, loud } }) }
     has(docs, 'Paint the fence.'); await writesTo(docs, 'Shall I paint the gate, too?'); await begins(); await hears(); devices.sends.length = 0
     await take({ heard: { id: 'far', text: 'Yes.', to: docs.id, loud: -32 } })
     expect(texts()).toEqual([])
-    await take({ heard: { id: 'near', text: 'Yes.', to: docs.id, loud: -21 } })
-    expect(texts()).toEqual(['Yes.'])
+    // One in four of their own sentences is this much lower than most.
+    for (const loud of [-21, -25]) await take({ heard: { id: `near${loud}`, text: 'Yes.', to: docs.id, loud } })
+    expect(texts()).toEqual(['Yes.', 'Yes.'])
   })
   describe('while no model reads them', () => {
     const hearsThere = (text: string, loud = -20): Promise<boolean> => take({ heard: { id: `u${++notes}`, text, to: docs.id, loud } })
@@ -751,6 +765,46 @@ describe('what it needs of them', () => {
       await take({ speaking: true })
       await tells(site, 'The green one.')
       expect(screens()).toEqual([undefined, 'q1'])
+    })
+  })
+  // "That did not reach me." was taken for all that it had for them until then.
+  describe('that their words did not reach it is no news of anything else', () => {
+    const refuses = async (reason: string): Promise<void> => { devices.taking = async () => ({ ok: false, reason }); await press(site); await says(site, 'And the gate.', true); devices.taking = async () => ({ ok: true }) }
+    it('what it asks on its screen is said behind that, and no word before then is an answer to it', async () => {
+      await press(site)
+      await asks(site, 'Which colour?', ['Dark blue', 'Light green'])
+      await take({ over: 'tap' })
+      await refuses('It waits for an answer on its screen.')
+      await take({ touch: 'next', to: site.id }); await begins()
+      expect(last()!.text).toBe('That did not reach me. Something is open on my screen.')
+      await hears(); await begins()
+      expect(last()!.text).toBe('Which colour? Dark blue, or Light green?')
+      await hears()
+      await take({ speaking: true })
+      await tells(site, 'The green one.')
+      expect(devices.abouts.map((one) => one?.screen?.id)).toEqual([undefined, 'q1'])
+    })
+    it('nor one where they shut the line before that was said', async () => {
+      await press(site)
+      await asks(site, 'Which colour?', ['Dark blue', 'Light green'])
+      await take({ over: 'tap' })
+      await refuses('It waits for an answer on its screen.')
+      devices.takes = (clip) => !clip.text.startsWith('Which')
+      await take({ touch: 'next', to: site.id }); await begins(); await hears()
+      await take({ speaking: true })
+      await tells(site, 'The green one.')
+      expect(devices.abouts.map((one) => one?.screen?.id)).toEqual([undefined, undefined])
+    })
+    it('and what it wrote before is said, or green, also after a restart', async () => {
+      calls(site, 'Paint the door.')
+      await writesTo(site, 'The door is blue.')
+      await refuses('It is not running.')
+      expect(await hear(site)).toBe("That did not reach me. I'm offline.")
+      expect(green()).toEqual([site.id])
+      await line.close(); start(); await take({ screen: 'live' }); await pass(50)
+      expect(green()).toEqual([site.id])
+      expect(await hear(site)).toBe('The door is blue.')
+      expect(green()).toEqual([])
     })
   })
   it('one with no choices is put by nobody here, and what they say to that agent is its answer', async () => {
