@@ -116,8 +116,29 @@ function beside(heard: string, known: string): string {
 const JOINS = /^(?:and|but|then|so|và|nhưng|rồi) /iu
 const IT = /(?<=^| )(?:it|them|they|these|that|this|nó|cái đó|cái này)(?=[ ,]|$)/iu
 export const namesSaid = (names: string[], tongue: Tongue): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} ${tongue === 'vi' ? 'và' : 'and'} ${names.at(-1)}` : names[0]!)
+/** A complete instruction with a boundary of its own replaces the proposed action. */
+function instruction(heard: string): string | undefined {
+  const [first, ...more] = sentences(heard)
+  if (!first || !/^(?:just|only|chỉ) \S+/u.test(plain(first)) || !more.some(saysNot)) return undefined
+  return first
+}
+
+/** "Yes, draft only" repeats the action in "Just draft the email. Don't send it." */
+export function repeatsLimit(heard: string, words: string): boolean {
+  const first = instruction(words)
+  const tail = afterYes(heard)
+  if (!first || !isYes(heard.slice(0, heard.length - tail.length)) || isQuestion(heard)) return false
+  const rest = plain(tail), action = rest.replace(/^(?:only|just|chỉ) | (?:only|thôi)$/gu, '')
+  const original = plain(first).replace(/^(?:just|only|chỉ) /u, '')
+  return action !== rest && action !== '' && (original === action || original.startsWith(action + ' '))
+}
+
 /** All that would be done, and by whom, as one question. */
 export function wholeSaid(who: string, { d, option, heard }: Whole, tongue: Tongue): string {
+  if (d && option === undefined && instruction(heard)) {
+    const order = inside(heard)
+    return tongue === 'vi' ? `Bảo ${who} ${order}, đúng không?` : `Should I ask ${who} to ${order}?`
+  }
   const said = option === undefined || !d ? '' : inside(bareOption(d.options[option]!)), act = d && actOf(d)
   // What cannot be put as one order stands behind the question it answers: "Ask Mia", "Mia" of "who should get access?", "yes, but delete the old one first".
   const answers = (words: string): string => (tongue === 'vi' ? `Với câu "${d!.question}", nói ${who}: ${words}, đúng không?` : `To "${d!.question}" should I tell ${who}: ${words}?`)

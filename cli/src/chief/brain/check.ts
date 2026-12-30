@@ -281,7 +281,11 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   const topic = ownTopic([line(input.topic, 80), ...(input.topics ?? [])], { question, spoken }, taken, from.name)
   const said = line(input.due, 80)
   const has = (text: string, some: string) => { const all = new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []); return (some.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).every((w) => all.has(w)) }
-  const wrote = said ? near.findLast((m) => m.from !== 'tool' && has(m.text, said)) : undefined
+  // A title, a quotation or a time in a status report is not a time to decide by.
+  const wrote = said ? near.findLast((m) => m.from !== 'tool' && m.text
+    .replace(/“[^”]*”|"[^"]*"|\x60[^\x60]*\x60|^\s*>[^\n]*/gmu, ' ')
+    .split(/(?<=[.!?;])\s+|\n/u)
+    .some(line => has(line, said) && /(?:^| )(?:deadline|due|by|before|within|must|has to|have to|no later than|expires?|ends?|closes?|trước|đến hạn|hết hạn|hạn (?:chót|cuối)|phải|chậm nhất)(?= |$)/u.test(plain(line)))) : undefined
   const due = wrote && dueToday(said, wrote.at, world.now)
   const facts: string[] = []
   for (const fact of (Array.isArray(input.facts) ? input.facts : []).map((f) => line(f, FACT_CHARS))) {

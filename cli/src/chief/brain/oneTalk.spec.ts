@@ -635,6 +635,19 @@ describe('Chief begins', () => {
       expect(await say('What waits?')).toContain("The deadline was last night. I don't know if Shop has decided.")
       expect(last()).not.toContain('In ten minutes')
     })
+
+    it.each([false, true])('greets them before giving the news by name on their return, Vietnamese %s', async viWords => {
+      await prepare('unknown', false, viWords)
+      talk.line({ locked: true })
+      waits(viWords ? 'Giá mới' : 'New prices')
+      talk.line({ locked: false })
+      const at = new Date().toISOString()
+      reader.goes({ there: true, since: at, lastWord: at, wentAt: friday.toISOString() })
+      await pass(5_000)
+      expect(last()).toMatch(viWords ? /^Về rồi à! .*Shop.*Rảnh không\?$/ : /^Welcome back\. .*Shop.*Got a minute\?$/)
+      expect(last().match(/Shop/gu)).toHaveLength(1)
+      expect(last()).toContain(viWords ? 'thứ Sáu' : 'Friday')
+    })
   })
 
   // Part 13a: not while they work, and at the next prompt they send.
