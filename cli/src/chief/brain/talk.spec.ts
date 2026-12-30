@@ -14,7 +14,7 @@ import { openSession, SessionFailed, type AskOptions, type Session } from './ses
 import type { Behind } from './speech.js'
 import { MOMENTS } from '../standby.js'
 import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, takenIn } from './testing/fakes.js'
+import { coded, FakeDevices, FakeReader, folder, takenIn, written } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk
 let site: ChiefAgent, docs: ChiefAgent, dir: string
@@ -40,7 +40,7 @@ const session: Session = {
     cut.catch(() => { /* heard below, unless the mind failed first */ })
     const wrote = await Promise.race([Promise.resolve(mind(text, options)), cut])
     // What a mind here answers is what it means to be heard, unless it says that this is all it wrote.
-    const out = wrote.startsWith(RAW) ? wrote.slice(RAW.length) : wrote === '-' ? '<say></say>' : `<say>${wrote}</say>`
+    const out = wrote.startsWith(RAW) ? coded(wrote.slice(RAW.length), text) : wrote === '-' ? '<say></say>' : written(wrote, text)
     // It comes a few letters at a time, as the real one's does.
     for (let at = 9; at < out.length + 9; at += 9) options.onText?.(out.slice(0, at), false)
     return { text: out, tokens: 1, run: { out, tools: [], ms: 1, tokens: 1 } }
@@ -128,6 +128,7 @@ describe('a fact told to Chief alone', () => {
   it.each([
     ['How is Site?', 'Site is planning the demo for Wednesday. Tell Site the demo has moved to Friday?'], ['How is Site?', 'It plans the demo for Wednesday. Shall I tell Site that the demo moved to Friday?'],
     ['Thanks.', 'Of course. Shall I let Site know about Friday?'], ['Site có gì mới không?', 'Site vẫn định demo thứ tư. Báo Site là demo chuyển sang thứ sáu nhé?'],
+    ['How is Site?', 'It plans the demo for Wednesday.<offer to="Site">The demo has moved to Friday.</offer>'], ['Site có gì mới không?', '<offer to="Site">Demo chuyển sang thứ sáu.</offer>'],
   ])('and not again, later in that talk or in another: "%s"', async (words, again) => {
     reader.write(site, 'agent', old)
     await ask()
@@ -254,11 +255,11 @@ describe('a fact told to Chief alone', () => {
   })
 
   it.each([
-    ['The demo should be moved to Friday.', 'Should I ask Site to move the demo to Friday?'],
-    ['Buổi demo cần chuyển sang thứ sáu.', 'Hỏi Site chuyển buổi demo sang thứ sáu nhé?'],
-  ])('keeps a wish about the plan distinct from a change that already happened: "%s"', async (words, offer) => {
+    ['The demo should be moved to Friday.', 'Should I ask Site to move the demo to Friday?', 'Move the demo to Friday.'],
+    ['Buổi demo cần chuyển sang thứ sáu.', 'Bảo Site chuyển buổi demo sang thứ sáu nhé?', 'Chuyển buổi demo sang thứ sáu.'],
+  ])('keeps a wish about the plan distinct from a change that already happened: "%s"', async (words, offer, order) => {
     reader.write(site, 'agent', old)
-    mind = () => offer
+    mind = () => `<offer to="Site">${order}</offer>`
     expect(await ask(words)).toContain(offer)
     expect(devices.sends).toEqual([])
   })
@@ -916,7 +917,7 @@ describe('a decision', () => {
     expect(await say('let us open it then')).toMatchObject({ text: expect.stringMatching(WENT) })
     expect(asked[0]).toContain(`They were just asked ${beta.id}: "${beta.spoken}"`)
     expect(asked[0]).toContain('What is known about it: 31 of 31 checks pass.')
-    expect(asked[0]).toMatch(/They said: "let us open it then"\nAnswer in English, in one short sentence, as <say>\[feeling\] …<\/say>\.$/)
+    expect(asked[0]).toMatch(/They said: "let us open it then"\nAnswer in English, in one short sentence, as <say>\[feeling\] …<\/say>\.\nThe code of an offer in this talk: \w+$/)
   })
 
   it('never says "sent" when it was not, whatever the model says', async () => {
@@ -1482,11 +1483,11 @@ describe('the questions a chief of staff is asked', () => {
   it('are answered in the language of what was just said, every turn', async () => {
     mind = () => 'Site xong trang giá rồi.'
     expect((await say('Site tới đâu rồi')).text).toBe('Site xong trang giá rồi.')
-    expect(asked[0]).toMatch(/\nAnswer in Vietnamese, in (?:one|two) short sentences?, as <say>\[feeling\] …<\/say>\.$/)
+    expect(asked[0]).toMatch(/\nAnswer in Vietnamese, in (?:one|two) short sentences?, as <say>\[feeling\] …<\/say>\.\nThe code of an offer in this talk: \w+$/)
     const said = ['Site đã xong trang giá từ sáng nay.', 'Site finished the price page this morning.']
     mind = () => said.shift()!
     expect((await say('where is Site now')).text).toBe('Site finished the price page this morning.')
-    expect(asked[1]).toMatch(/\nAnswer in English, in one short sentence, as <say>\[feeling\] …<\/say>\.$/)
+    expect(asked[1]).toMatch(/\nAnswer in English, in one short sentence, as <say>\[feeling\] …<\/say>\.\nThe code of an offer in this talk: \w+$/)
   })
 })
 
@@ -2292,8 +2293,8 @@ describe('an answer is short', () => {
     expect((await say('how is Site')).text).toBe(`${long[0]}`)
     mind = () => 'Site is live since ten. It sells. Docs still writes. More tomorrow.'
     expect((await say('how is Site')).text).toBe('Site is live since ten. It sells.')
-    mind = () => 'All 31 passed. None was skipped. It took an hour. Shall I ask Docs?'
-    expect((await say('how many checks')).text).toBe('All 31 passed. Shall I ask Docs?')
+    mind = () => 'All 31 passed. None was skipped. It took an hour. Is that enough?'
+    expect((await say('how many checks')).text).toBe('All 31 passed. Is that enough?')
   })
 
   it('and longer when they ask for more', async () => {
@@ -2618,11 +2619,11 @@ describe('a yes is to what Chief asked last', () => {
 })
 
 it('asks an agent what nobody had seen, when they say yes to that', async () => {
-  for (const [words, offer, yes, said] of [['how many people signed up', 'Nobody has said. Shall I ask Docs?', 'yes', wentTo('Docs')], ['bao nhiêu người đăng ký rồi', 'Chưa ai nói. Hỏi Docs nhé?', 'ừ hỏi đi', wentTo('Docs')]] as const) {
+  for (const [words, offer, whole, yes, said] of [['how many people signed up', 'Nobody has said. Shall I ask Docs?', 'Nobody has said. Should I ask Docs: how many people signed up?', 'yes', wentTo('Docs')], ['bao nhiêu người đăng ký rồi', 'Chưa ai nói. Hỏi Docs nhé?', 'Chưa ai nói. Hỏi Docs: bao nhiêu người đăng ký rồi nhé?', 'ừ hỏi đi', wentTo('Docs')]] as const) {
     talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
     mind = () => offer
     // It looks for it first, and they hear that it does.
-    expect((await say(words)).text).toBe(`${devices.pieces.at(-2)!.text} ${offer}`)
+    expect((await say(words)).text).toBe(`${devices.pieces.at(-2)!.text} ${whole}`)
     const before = asked.length
     expect((await say(yes)).text).toMatch(said)
     expect(asked).toHaveLength(before)
@@ -2788,7 +2789,7 @@ describe('the one they mean', () => {
     }
     expect((await say('the desk agent should stop cleaning until tomorrow')).text).toMatch(wentTo('Cut back desk plants'))
     expect(asked[0]).toContain('By "desk" they mean Cut back desk plants: do not ask whether they do.')
-    expect(asked[1]).toBe('They mean Cut back desk plants: no other agent fits what they said. Call tell with it now.')
+    expect(asked[1]).toMatch(/^They mean Cut back desk plants: no other agent fits what they said\. Call tell with it now\.\n/)
     expect(devices.sends.map((one) => one.agentId)).toEqual([desk.id])
     reader.add('Desk check')
     mind = () => 'Cut back desk plants, or Desk check?'
@@ -2883,7 +2884,8 @@ describe('for whoever watches', () => {
     await say('tell them to go on')
     await settle()
     const step = [...steps.values()].find((one) => one.kind === 'talk')!
-    expect(step).toMatchObject({ title: 'Answered: Which one, Site or Docs?', prompt: 'talk', in: asked[0], from: ['s2'] })
+    expect(step).toMatchObject({ title: 'Answered: Which one, Site or Docs?', prompt: 'talk', in: asked[0]!.replace(/\nThe code of an offer in this talk: \w+$/, ''), from: ['s2'] })
+    expect(JSON.stringify([...steps.values()])).not.toContain(/an offer in this talk: (\w+)/.exec(asked[0]!)![1])
     expect(step.runs!.map((run) => run.out)).toEqual(["<say>I've told Site to go on. </say>", '<say>Which one, Site or Docs?</say>'])
     expect(step.code).toEqual(['they gave an answer or an order: only a tool can carry it out', 'took out "I\'ve told Site to go on.": nothing was sent or done', 'it called no tool, so nothing was done, and it is asked once more'])
   })

@@ -19,6 +19,7 @@ import { EXCHANGES, openBrief, took, type Exchange, type Stands } from './brief.
 import { halts } from './change.js'
 import { isBreach, isIdea, isOpen } from './check.js'
 import { ideaOpening } from './initiative.js'
+import { newCode } from './offerMark.js'
 import { isBareYes, type Again, type Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { handsTo } from './hands.js'
@@ -211,7 +212,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const talkBegins = (began: 'person' | 'chief', why: string, from: string[] = [], isFresh = false): void => {
     // A new talk of Chief's: what a lost one had left before them is no more, and a yes to its opening is none to that.
     if (began === 'chief' && !talk.talking) { const d = talk.onTable(); talk.forget(d ? { id: d.id, at: talk.now() } : talk.askedLast) }
-    talk.talking ??= { isFresh, step: talk.write({ kind: 'conversation', title: began === 'person' ? 'They began to talk' : 'Chief began to talk', began, code: [why], ...(from.length && { from }) }), at: talk.now() }
+    talk.talking ??= { isFresh, offerCode: newCode(), step: talk.write({ kind: 'conversation', title: began === 'person' ? 'They began to talk' : 'Chief began to talk', began, code: [why], ...(from.length && { from }) }), at: talk.now() }
     watchesMic(began)
     stayOn()
   }

@@ -474,10 +474,8 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
   it('takes a bare yes for an order only when Chief had asked', async () => {
     expect(await delivery.tell(turn('yes', { before: 'Docs is done.' }), { agents: ['Docs'], message: 'Go on.', words: 'yes' })).toMatchObject({ ok: false })
     expect(await delivery.tell(turn('yes', { before: 'Do you want Docs to go on with the video?', about: [docs.id] }), { agents: ['Docs'], message: 'Go on with the video.', words: 'yes' })).toMatchObject({ ok: false })
-    // Kept as Chief asked it, it goes; said aloud alone it is asked once more.
-    const asked: unknown[] = []
-    await delivery.tell(turn('yes', { before: 'Do you want Docs to go on with the video?', onAsked: (order) => { asked.push(order) } }), { agents: ['Docs'], message: 'Go on with the video.', words: 'yes' })
-    expect([asked, devices.sends]).toEqual([[{ agents: [docs.id], words: 'Go on with the video.' }], []])
+    // Kept as Chief asked it, it goes; said aloud alone it is nothing.
+    expect(devices.sends).toEqual([])
     expect(await delivery.tell(turn('yes', { before: 'Do you want Docs to go on with the video?', isOffered: true, earlier: 'Go on with the video.' }), { agents: [docs.id], isById: true, message: 'Go on with the video.', words: 'yes' })).toMatchObject({ ok: true })
     expect(devices.sends).toHaveLength(1)
   })

@@ -9,6 +9,7 @@ import { blockedSaid } from '../blocked.js'
 import { AWAY, SHORT } from '../standby.js'
 import { buildersWords, content, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import { MASK } from '../listen/redact.js'
+import { withoutOffers } from './offerMark.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
 export interface Told { who: string; ok: boolean; held?: boolean; asks?: true; unknown?: true; reason?: string; resting?: true; over?: Over; /** They answered a question of its. */ decision?: string }
@@ -83,7 +84,7 @@ const isSentence = (words: string): boolean => /\p{L}/u.test(words) && (/[.!?…
  * [aside]: all the rest, its own thinking, for whoever watches. It once read twelve seconds of that aloud (2026-12-29).
  */
 export function aloud(wrote: string): { said?: string; aside: string } {
-  const text = inMarks(wrote)
+  const text = inMarks(withoutOffers(wrote))
   if (isFelt(text)) return aloud(`<say>${text}</say>`)
   // Its thinking may name the marks themselves ("between <say> and </say>"): what stands between those is no sentence.
   const marked = [...text.replace(NAMES_MARKS, ' ').matchAll(SAY)].map(([, words]) => words.replace(TAG, ' ').trim()).filter((words) => words === '' || isSentence(words))
@@ -110,7 +111,7 @@ const ASIDE_LETTERS = 160
 const SAID_LETTERS = 500
 /** What it has written so far is what it thinks, and not what they hear: `before` any of that, or `after` it. */
 export function strays(wrote: string): 'before' | 'after' | undefined {
-  const text = inMarks(wrote)
+  const text = inMarks(withoutOffers(wrote))
   if (isFelt(text)) return undefined
   const its = text.replace(NAMES_MARKS, ' '), around = its.replace(SAY, (all) => (all.length > SAID_LETTERS ? all : ' ')).trim()
   return around.length <= ASIDE_LETTERS ? undefined : /<\s*say\s*>[^]*?<\s*\/\s*say\s*>/iu.test(its) ? 'after' : 'before'
@@ -118,7 +119,7 @@ export function strays(wrote: string): 'before' | 'after' | undefined {
 
 /** The sentences that stand whole between the marks while it is still writing: the last one may go on until the mark is closed. */
 export function wholeSoFar(wrote: string): string[] {
-  const text = inMarks(wrote)
+  const text = inMarks(withoutOffers(wrote))
   // With no marks it ends where the answer does.
   if (isFelt(text)) return sentences(sayable(text, 1_000)).slice(0, -1)
   const at = text.search(/<\s*say\s*>/iu)
@@ -200,17 +201,6 @@ export function withoutClaims(text: string, { acting = false, ordered = false, s
   const out = all.filter((one) => !one.endsWith('?') && no.some((claimed) => claimed.test(one)))
   const isDone = !sentBefore && out.some((one) => DID.some((claimed) => claimed.test(one)))
   return { text: all.filter((one) => !out.includes(one)).join(' '), claimed: out.length > 0, isDone, out }
-}
-const PROMISES = /(?:^|[,;:] |\b(?:[Ss]o|[Aa]nd|[Tt]hen|[Nn]ow) )(?:I|[Ww]e)(?:['’]ll| will| am going to|['’]m going to) (?:just |now |also |go ahead and )*(?:tell|ask|let) (\p{Lu}[\p{L}\p{N}'’-]*(?: \p{Lu}[\p{L}\p{N}'’-]*)*|it|them|him|her)(?: know)?(?: to| that)? (\p{L}.*?)[.!]*$/u
-/** "So I'll tell Cleaner to leave them alone.": whom it says it will tell, and what. No model sends, so where nothing went this is a
- *  promise nobody keeps (design part 5, rule 3). [who] is as written: a name, or "it". */
-export function tellPromised(text: string): { sentence: string; who: string; words: string; /** What it said before it, as a sentence. */ before: string } | undefined {
-  for (const sentence of sentences(text)) {
-    const found = !sentence.endsWith('?') && PROMISES.exec(sentence)
-    const before = found ? sentence.slice(0, found.index).replace(/[\s,;:]+$/, '') : ''
-    if (found) return { sentence, who: found[1]!, words: `${found[2]!.charAt(0).toUpperCase()}${found[2]!.slice(1)}`, before: before && `${before}.` }
-  }
-  return undefined
 }
 /** Only what [text] asks them. */
 export const questionsIn = (text: string): string => sentences(text).filter((one) => one.endsWith('?')).join(' ')
@@ -468,7 +458,19 @@ function goesOut(words: string, tongue: Tongue, isWhole = false): string {
 /** Whether they want that told to [who], in their own words. [isWhole]: the words are not theirs, and all of them are said: "the rest as you said it" is
  *  so of nothing that they never said. */
 export const tellSaid = (who: string, words: string, tongue: Tongue, isWhole = false): string => { const what = goesOut(partOf(words, who), tongue, isWhole); return tongue === 'vi' ? `[curious] Nói ${who}: ${what} nhé?` : `[curious] Shall I tell ${who}: ${what}?` }
-export const ORDERS = /^(?:add|allow|ask|begin|book|bring|build|buy|change|check|clean|clear|close|continue|copy|cut|delay|delete|deploy|do|double|drop|empty|finish|fix|get|give|go|hold|keep|leave|let|make|merge|move|open|order|pause|pay|pick|play|post|publish|pull|push|put|raise|release|remove|rename|replace|restart|run|save|send|set|share|ship|show|sign|skip|start|stay|stop|swap|switch|take|tell|test|throw|try|turn|use|wipe|wait|write)(?= |$)/i
+/** What the model hands over, as code asks it: always with the name, and with all that goes (offerMark.ts). [asks]: it is a question to that agent. */
+export function offerSaid(who: string, words: string, tongue: Tongue, asks = words.trim().endsWith('?')): string {
+  const what = goesOut(partOf(words, who), tongue, true), isOne = sentences(words).length < 2
+  if (asks) return tongue === 'vi' ? `[curious] Hỏi ${who}: ${what} nhé?` : `[curious] Should I ask ${who}: ${what}?`
+  if (tongue === 'vi') return `[curious] ${isOne ? `Bảo ${who} ` : `Nói ${who}: `}${what} nhé?`
+  return isOne && ORDERS.test(plain(words)) ? `[curious] Should I ask ${who} to ${what}?` : `[curious] Should I tell ${who}: ${what}?`
+}
+const TOLD = /^[^?]*?(?<!\p{L})(?:asks|asked|said|says|wrote|writes|hỏi|nói|viết)\s*:\s*/iu
+/** What an agent asks, told with its name. */
+export const asksSaid = (who: string, question: string, tongue: Tongue): string => `[curious] ${who} ${tongue === 'vi' ? 'hỏi' : 'asks'}: ${question.replace(TOLD, '').replace(INSIDE, (first) => first.toLowerCase())}`
+/** The model would tell [who] something, and handed over nothing that a yes could be to. */
+export const whatSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `[curious] Cần nói gì với ${who}?` : `[curious] What should ${who} hear?`
+export const ORDERS = /^(?:add|allow|ask|begin|book|bring|build|buy|cancel|change|check|clean|clear|close|continue|copy|cut|delay|delete|deploy|do|double|drop|empty|finish|fix|get|give|go|hold|keep|leave|let|look|make|merge|move|open|order|pause|pay|pick|play|post|publish|pull|push|put|raise|release|remove|rename|replace|restart|run|save|send|set|share|ship|show|sign|skip|start|stay|stop|swap|switch|take|tell|test|throw|try|turn|use|wipe|wait|write)(?= |$)/i
 /** Chief's own view, by code: what it would pick, and why. Both were written as the decision was opened. Undefined when they are in
  *  another language than theirs. */
 export function viewSaid(d: { options: string[]; pick: number; why: string }, tongue: Tongue): string | undefined {
@@ -627,6 +629,7 @@ export const SAID = {
   changed: { en: '[calm] One of them has changed since. I sent nothing, and will ask you again.', vi: '[calm] Có một agent vừa đổi rồi. Chief chưa gửi gì, và sẽ hỏi lại.' },
   isNew: { en: '[cheerful] The new version is on.', vi: '[cheerful] Bản mới chạy rồi.' },
   isReady: { en: 'Ready when you are.', vi: 'Sẵn sàng nhé.' },
+  whom: { en: '[curious] What should I pass on, and to whom?', vi: '[curious] Cần nhắn gì, và cho ai?' },
   closed: { en: '[concerned] That agent is closed now. Nothing was sent.', vi: '[concerned] Agent đó đã đóng rồi. Chưa gửi gì cả.' },
   missing: { en: '[concerned] I need Claude Code on this computer to answer.', vi: '[concerned] Máy này cần có Claude Code thì mới trả lời được.' },
 } as const satisfies Record<string, Record<Tongue, string>>
