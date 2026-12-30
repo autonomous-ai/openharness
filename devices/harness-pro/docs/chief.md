@@ -201,6 +201,7 @@ biggest feature"). `brain/opening.ts`:
 - A plan that would break an instruction can need attention even without a question. Chief checks the person's
   recent messages to that agent, their rules and their decisions for it, including any later permission. Ordinary plans
   go on the page. For a conflict, Chief names the instruction and the time, or speaks soon if none was named.
+  A greeting gives a count only. It never counts as telling someone about the warning, even if they did not answer.
   A bare clock time such as “by 14:30” means its next occurrence. “In 45 minutes” runs from the message.
   If the agent reports that it already acted against the instruction, Chief tells them once at the first chance,
   without asking for an answer. A promise or a clock passing is no proof of the act.
