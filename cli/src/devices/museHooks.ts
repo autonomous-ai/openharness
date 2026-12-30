@@ -6,13 +6,14 @@
 // They live in the person's own settings.json, so they go in and out of its text and every other byte stays. A file Muse
 // does not read itself, or that cannot be read, is left alone. Measured on Muse Code 1.5.5: it reads no settings file
 // without `"schema_version": 1`, none with a comment, and none after a byte order mark.
-import { lstatSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { env } from '../config/env.js'
 import { failure, type HookFileRemoval } from '../engines/kit/hookRemovalOutcome.js'
 import { HookPreparationHeld, inspectHookFile, runHookPreparation } from '../engines/kit/nativeHookFiles.js'
-import { hookArgv, missingHookScript, quoteHookCommand } from '../engines/kit/notifyHooks.js'
+import { HOOK_SCRIPT, hookArgv, missingHookScript, quoteHookCommand } from '../engines/kit/notifyHooks.js'
 import { hostPlatform } from '../engines/kit/windowsFiles.js'
+import { baseNode } from '../harnessd/baseNode.js'
 import { errorKind } from '../lib/log.js'
 import { atomicWriteFile } from '../lib/secureState.js'
 import { museHookFile, museHookLine, museHookRun } from './museHookFile.js'
@@ -53,11 +54,22 @@ function viaFile(argv: readonly string[]): string {
 
 const readOr = (file: string): string | null => { try { return readFileSync(file, 'utf8') } catch { return null } }
 
+/** The notify.mjs the hooks run: the installed CLI's, else a checkout's own. A release's devices run from the lean bundle in
+ *  the data folder (harnessd/leanBundle.ts), with none beside them. */
+function hookScript(): string {
+  const installed = join(env.ADAPTER_CLI_DIR, 'notify.mjs')
+  if (existsSync(installed)) return installed
+  if (missingHookScript()) throw new HookPreparationHeld('notify.mjs is missing')
+  return HOOK_SCRIPT
+}
+
 /** Harness's hooks into Muse's settings, for the daemon on [port]. Whether the file changed. */
 export async function installMuseHooks(port: number, platform = hostPlatform(), file = museSettingsFile()): Promise<boolean> {
-  if (missingHookScript()) throw new HookPreparationHeld('notify.mjs is missing')
-  // Claude Code's line names no engine: the rest of the arguments are the same for every engine.
-  const argv = [...hookArgv(port, 'claude'), '--engine', 'muse']
+  const script = hookScript()
+  // Claude Code's line names no engine: the rest of the arguments are the same for every engine. The devices run under a
+  // name of their own (harnessd/processName.ts), and a hook that names no `node` is not known as ours again.
+  const [node, , ...rest] = hookArgv(port, 'claude')
+  const argv = [baseNode(node), script, ...rest, '--engine', 'muse']
   const command = platform === 'win32' ? viaFile(argv) : quoteHookCommand('bash', argv) as string
   // Beside the turn (`async`): Muse waits for any other hook before it goes on.
   const hook: SettingsHook = { type: 'command', command, timeout: TIMEOUT_S, async: true }

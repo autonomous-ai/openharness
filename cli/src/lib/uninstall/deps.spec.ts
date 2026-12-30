@@ -186,6 +186,8 @@ it('takes Muse Code\'s hooks out with the others, and says nothing of Muse where
   const own = '{\r\n  "schema_version": 1,\r\n  "theme": "dark"\r\n}\r\n'
   mkdirSync(dirname(settings), { recursive: true })
   writeFileSync(settings, own)
+  // The daemon's own folder, there before any hook of its is: on Windows a file in it holds the line's arguments.
+  mkdirSync(at('data'), { recursive: true })
   vi.resetModules()
   const { uninstallDeps } = await import('./deps.js')
   const { installMuseHooks } = await import('../../devices/museHooks.js')

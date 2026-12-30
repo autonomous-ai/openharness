@@ -6,7 +6,7 @@
  * its row takes no voice.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, expect, it, onTestFailed } from 'vitest'
 import { heardClip } from '../src/cable/__fixtures__/heardClip.js'
@@ -47,6 +47,10 @@ it('a Muse Code in a plain terminal is listed as it opens, works, is done with i
   const cwd = join(d.projectsDir, 'shop')
   for (const folder of [records, dirname(settings), cwd]) mkdirSync(folder, { recursive: true })
   writeFileSync(settings, OWN)
+  // As the installer leaves it: a release's devices run from the lean bundle, with no notify.mjs beside it.
+  const installed = join(d.env.HOME!, '.harness', 'cli')
+  mkdirSync(installed, { recursive: true })
+  copyFileSync(new URL('../hook/notify.mjs', import.meta.url), join(installed, 'notify.mjs'))
   onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-200).join('\n')}`) })
   await d.start()
   const dial = await desk.plug('E2E-A', 'e2:e0:00:00:00:0a')

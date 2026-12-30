@@ -14,9 +14,13 @@ const hookFile = () => join(root, 'harness', 'harness-muse-hook.cmd')
 const run = () => WINDOWS ? readFileSync(hookFile(), 'utf8') : text()
 const said: string[] = []
 
-/** The devices' setup and the uninstall's remover over this test's own folders. */
-async function load(platform?: NodeJS.Platform) {
+/** The devices' setup and the uninstall's remover over this test's own folders; [lean] as a release's devices run: from
+ *  the lean bundle in the data folder, which has no notify.mjs beside it. */
+async function load(platform?: NodeJS.Platform, lean = false) {
   vi.resetModules()
+  if (lean) vi.doMock('../engines/kit/notifyHooks.js', async (real) => ({ ...await real<object>(), missingHookScript: () => '/none/notify.mjs' }))
+  else vi.doUnmock('../engines/kit/notifyHooks.js')
+  vi.stubEnv('ADAPTER_CLI_DIR', join(root, 'cli'))
   vi.stubEnv('XDG_CONFIG_HOME', join(root, 'config'))
   vi.stubEnv('XDG_DATA_HOME', join(root, 'data'))
   vi.stubEnv('ADAPTER_DATA_DIR', join(root, 'harness'))
@@ -164,7 +168,54 @@ describe("Muse's hooks, from the devices", () => {
     expect(existsSync(join(root, 'config'))).toBe(false)
   })
 
-  it('writes through a link, which stays a link', async () => {
+  it("runs the installed CLI's notify.mjs where a release's devices have none beside them, and none that is not there", async () => {
+    write(THEIRS['one line'])
+    const muse = await load(undefined, true)
+    await muse.install()
+    expect([text(), said]).toEqual([THEIRS['one line'], ['[device] muse hooks · not installed · notify.mjs is missing']])
+    const script = join(root, 'cli', 'notify.mjs')
+    mkdirSync(join(root, 'cli'))
+    writeFileSync(script, '')
+    await muse.install()
+    expect(run()).toContain(script)
+    expect(run().match(/notify\.mjs/g)).toHaveLength(WINDOWS ? 1 : EVENTS.length)
+    await muse.remove()
+    expect(text()).toBe(THEIRS['one line'])
+  })
+
+  it("runs the installed CLI's notify.mjs before one a checkout has", async () => {
+    write(THEIRS['one line'])
+    const script = join(root, 'cli', 'notify.mjs')
+    mkdirSync(join(root, 'cli'))
+    writeFileSync(script, '')
+    const muse = await load()
+    await muse.install()
+    expect(run()).toContain(script)
+  })
+
+  // The devices run under a name of their own (harnessd/processName.ts), and hooks that name it are not known as ours: each
+  // scan added five more.
+  it('adds its hooks once where the devices run on their own Node, whatever name it was started by', async () => {
+    write(THEIRS['one line'])
+    vi.stubEnv('ADAPTER_RUNTIME_DIR', join(root, 'runtime'))
+    const { execPath } = process
+    process.execPath = join(root, 'node', 'libexec', 'harnessd', 'harnessd-devices')
+    try {
+      const muse = await load()
+      await muse.install()
+      const once = text()
+      expect(run()).toContain(join(root, 'node', 'bin', 'node'))
+      await muse.install()
+      expect(text()).toBe(once)
+      await muse.remove()
+      expect(text()).toBe(THEIRS['one line'])
+    } finally {
+      process.execPath = execPath
+    }
+  })
+
+  // On Windows no engine's settings are followed through a link (nativePaths.ts walkWindows): left alone, and said.
+  it('writes through a link, which stays a link, and on Windows leaves its file alone', async () => {
     const real = join(root, 'dotfiles.json')
     writeFileSync(real, THEIRS['one line'])
     mkdirSync(join(root, 'config', 'muse'), { recursive: true })
@@ -172,7 +223,8 @@ describe("Muse's hooks, from the devices", () => {
     const muse = await load()
     await muse.install()
     expect(lstatSync(file).isSymbolicLink()).toBe(true)
-    expect(readFileSync(real, 'utf8')).toContain(LINE)
+    if (WINDOWS) expect([readFileSync(real, 'utf8'), said]).toEqual([THEIRS['one line'], [expect.stringContaining('not installed')]])
+    else expect(readFileSync(real, 'utf8')).toContain(LINE)
     await muse.remove()
     expect(lstatSync(file).isSymbolicLink()).toBe(true)
     expect(readFileSync(real, 'utf8')).toBe(THEIRS['one line'])

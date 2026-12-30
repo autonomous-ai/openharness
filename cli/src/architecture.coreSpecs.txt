@@ -276,6 +276,7 @@ devices/listenerClient.spec.ts
 devices/listenerPath.spec.ts
 devices/listenerPipe.spec.ts
 devices/listenerPipe.windows.real.spec.ts
+devices/museHooks.spec.ts
 dsh/builtins.spec.ts
 dsh/catalog.spec.ts
 dsh/command.spec.ts
