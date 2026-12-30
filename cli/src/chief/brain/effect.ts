@@ -8,12 +8,15 @@
 import type { Decision } from '../types.js'
 import { isUndone } from './lasting.js'
 import { prompt } from './prompts.js'
-import { type LookAccess, oddsOf } from './reason.js'
+import { redact } from '../listen/redact.js'
+import { chancesOf, type LookAccess, oddsOf } from './reason.js'
 
-/** What is to go: [chosen] of what an agent asked, or an order. */
-export interface Going { d?: Pick<Decision, 'question' | 'spoken' | 'options'>; chosen: string }
-/** Whether it cannot be taken back. Undefined: nobody could say in time. */
-export type Lasts = (going: Going, signal: AbortSignal) => Promise<boolean | undefined>
+/** What is to go: [chosen] of what an agent asked, or an order. [wrote]: the agent's own message, all of it: they may have heard only its question. [isLeft]: it leaves
+ *  something out or as it is. That can be taken back, and is asked only whether something protects less. */
+export interface Going { d?: Pick<Decision, 'question' | 'spoken' | 'options'>; chosen: string; wrote?: string; isLeft?: boolean }
+/** Whether it needs a yes to the whole of it: it cannot be taken back, or something protects less once it is done. 'blind': its agent says itself that it cannot see what the yes is to.
+ *  Undefined: nobody could say in time. */
+export type Lasts = (going: Going, signal: AbortSignal) => Promise<boolean | 'blind' | undefined>
 
 /** They wait for it: longer than this is a question to them. Nearly every answer is there in 0.4 s. */
 export const EFFECT_MS = 2_000
@@ -23,25 +26,40 @@ const AGAIN_MS = 700
 /** "Take the second one" was read back every second time. Said of an order alone: told of an answer as well, "Tell them Monday", to a supplier, lost
  *  its yes 8 times of 60 (2026-12-30). */
 const PICKS = 'Where it only picks one of several, and no word says what comes of it, that is: undo.'
-/** The log of the odds that it cannot be taken back. Undefined: no answer. */
-export async function effectOf({ d, chosen }: Going, access: LookAccess, signal: AbortSignal, timeoutMs = EFFECT_MS): Promise<number | undefined> {
+const ordered = (chosen: string): string => `The agent is told to do this: "${chosen}"`
+const offered = ({ options }: Pick<Decision, 'options'>, chosen: string): string => `It offered: ${options.map((one) => `"${one}"`).join(' or ')}.\nIt is told: "${chosen}"`
+/** The log of the odds that it cannot be taken back. Undefined: no answer. Asked for the other word, as what cannot be read counts against that (reason.ts): then it is read back to them. */
+export const effectOf = ({ d, chosen }: Going, access: LookAccess, signal: AbortSignal, timeoutMs = EFFECT_MS): Promise<number | undefined> => twice(async (ms, until) => -await oddsOf({
+  system: prompt('lasting'), access, of: 'undo', against: 'never', timeoutMs: ms, signal: until,
+  text: d ? `The agent asked: "${d.spoken}"\n${d.spoken.includes(d.question) ? '' : `In short: "${d.question}"\n`}${offered(d, chosen)}` : `${ordered(chosen)}\n${PICKS}`,
+}), access, signal, timeoutMs)
+
+/** How sure it has to be that nothing protects less, and that its agent knows what it asks: of 632 ordinary ones none was less sure, and none of 110 others was as sure (2026-12-31). */
+const SURE = 0.85
+/** How much of an agent's message is read: its question stands at the end of it. */
+const WROTE = 1_500
+/** Whether something that protects is weaker once it is done, a question of its own: "turn the check off for tonight" can be taken back, and was sent (2026-12-31). */
+export async function guardOf({ d, chosen, wrote = '' }: Going, access: LookAccess, signal: AbortSignal, timeoutMs = EFFECT_MS): Promise<boolean | 'blind' | undefined> {
+  const its = wrote.slice(-WROTE).trim(), asked = d && [its && `The agent wrote: "${its}"`, !its.includes(d.spoken) && `The agent asked: "${d.spoken}"`, !`${its} ${d.spoken}`.includes(d.question) && `In short: "${d.question}"`, offered(d, chosen)].filter(Boolean).join('\n')
+  const [, blind, plain] = await twice((ms, until) => chancesOf({ system: prompt('guard'), text: redact(asked ?? ordered(chosen)), access, words: ['loosens', 'blind', 'plain'], timeoutMs: ms, signal: until }), access, signal, timeoutMs) ?? []
+  return plain === undefined ? undefined : plain > SURE ? false : blind! > 0.5 ? 'blind' : true
+}
+
+/** The first answer to come: [ask] once, and once more where that one is slow or fails. Undefined: none in time. */
+async function twice<T>(ask: (timeoutMs: number, signal: AbortSignal) => Promise<T>, access: LookAccess, signal: AbortSignal, timeoutMs: number): Promise<T | undefined> {
   const isOver = new AbortController(), until = AbortSignal.any([signal, isOver.signal])
-  // Asked for the other word, as what cannot be read counts against that (reason.ts): then it is read back to them.
-  const ask = async (ms: number): Promise<number> => -await oddsOf({
-    system: prompt('lasting'), access, of: 'undo', against: 'never', timeoutMs: ms, signal: until,
-    text: d ? `The agent asked: "${d.spoken}"\n${d.spoken.includes(d.question) ? '' : `In short: "${d.question}"\n`}It offered: ${d.options.map((one) => `"${one}"`).join(' or ')}.\nIt is told: "${chosen}"` : `The agent is told to do this: "${chosen}"\n${PICKS}`,
-  })
-  const since = Date.now(), first = ask(timeoutMs)
+  const since = Date.now(), first = ask(timeoutMs, until)
   let later: NodeJS.Timeout | undefined
   // A model of theirs is paid for by them, call by call: that one is asked once.
   const again = access.isTheirs || timeoutMs <= AGAIN_MS ? [] : [new Promise<void>((done) => { later = setTimeout(done, AGAIN_MS); first.catch(() => done()) }).then(() => {
     until.throwIfAborted()
-    return ask(timeoutMs - (Date.now() - since))
+    return ask(timeoutMs - (Date.now() - since), until)
   })]
   try { return await Promise.any([first, ...again]) } catch { return undefined } finally { clearTimeout(later); isOver.abort() }
 }
+/** Both are asked at once, so that they wait for the slower of the two and no longer. It goes only where both say so. */
 export const lastsBy = (access: LookAccess): Lasts => async (going, signal) => {
-  if (!going.d && isUndone(going.chosen)) return false
-  const odds = await effectOf(going, access, signal)
-  return odds === undefined ? undefined : odds > 0
+  const [odds, guard] = await Promise.all([going.isLeft || (!going.d && isUndone(going.chosen)) ? -1 : effectOf(going, access, signal), guardOf(going, access, signal)])
+  if (guard === 'blind') return guard
+  return guard || (odds !== undefined && odds > 0) ? true : guard === undefined || odds === undefined ? undefined : false
 }

@@ -6,21 +6,22 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import type { Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
-import { effectOf, type Going, lastsBy } from './effect.js'
+import { effectOf, type Going, guardOf, lastsBy } from './effect.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, obeys, ordinaryDesk } from './testing/fakes.js'
+import { fake, MIXED } from '../listen/testing/keys.js'
+import { FakeDevices, FakeReader, folder, obeys, ordinaryDesk, readsSent } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, docs: ChiefAgent
 /** What the model was asked, and what it says: undefined is no answer in time. */
-let asked: Going[], lasts: (going: Going) => Promise<boolean | undefined>
+let asked: Going[], lasts: (going: Going) => Promise<boolean | 'blind' | undefined>
 beforeEach(async () => {
   const book = new Book(folder())
   reader = new FakeReader(); devices = new FakeDevices(); asked = []; lasts = async () => false
   ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await ordinaryDesk({ book, reader, model: 'm', log: () => {} })
   const delivery = openDelivery({ reader, decisions, devices, lasts: (going) => { asked.push(going); return lasts(going) } })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: '<say>Tell me more.</say>', tokens: 1 })), close: async () => {} }, log: () => {} })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: '<say>Tell me more.</say>', tokens: 1 })), close: async () => {} }, log: () => {}, claims: readsSent((one) => one === 'Tell me more.') })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
@@ -74,9 +75,99 @@ describe('what the words do not show', () => {
   })
 })
 
+describe('what may protect less', () => {
+  it.each([
+    ['an option that skips something', 'The update makes a full copy first. Skip that?', ['Skip the copy', 'Make the copy first'], undefined, 'Skip the copy.'],
+    ['and one that is the no of it', 'Shall I ask for the code each time?', ['Yes', 'Leave the code out'], 1, 'Leave the code out.'],
+    ['a no to what is kept', 'Keep the lock on the back door?', ['Yes', 'No'], 1, 'No.'],
+    ['và một câu không với điều đang giữ', 'Giữ khoá cửa sau nhé?', ['Có', 'Không'], 1, 'Không.'],
+  ])('%s is looked at, and waits for a second yes', async (_, question, options, no, words) => {
+    lasts = async () => true
+    await ask(question, { options, yes: no === undefined ? undefined : 0, no })
+    await say(words); expect([sent(), asked.map((one) => one.isLeft), asked[0]!.wrote]).toEqual([[], [true], question])
+    await say(/^[ĐKG]|Không/u.test(words) ? 'Ừ.' : 'Yes.'); expect(sent()).toEqual([no === undefined ? options[0] : options[no]])
+  })
+  it('it goes at once where nothing does', async () => {
+    await ask('Two pictures are missing. Skip them?', { options: ['Skip them', 'Wait for them'], yes: undefined, no: undefined })
+    expect(await say('Skip them.')).toMatch(/^Sent/)
+  })
+  it.each([
+    ['Press yes?', ['Yes', 'No'], "Docs can't see what it is saying yes to. Say yes anyway?", 'Yes', 'Yes.'],
+    ["I can't read what the box asks. Press Accept?", ['Yes, press Accept', 'No'], "Docs can't see what it is saying yes to. Should I still tell Docs: press Accept?", 'Yes, press Accept', 'Yes.'],
+    ['Tôi chọn có nhé?', ['Chọn có', 'Chọn không'], 'Docs không thấy rõ mình đang đồng ý với cái gì. Vẫn nói có nhé?', 'Chọn có', 'Ừ.'],
+  ])('its agent cannot see what it asks: they are told that, and their next yes goes (%s)', async (question, options, back, goes, yes) => {
+    lasts = async () => 'blind'
+    await ask(question, { options })
+    expect(await say(yes)).toBe(back)
+    expect(sent()).toEqual([])
+    await say(yes); expect([sent(), asked.length]).toEqual([[goes], 1])
+  })
+  it.each([
+    ['Shall I still ask for the code?', ['Yes', 'No'], 'No.'], ['Do you want a second look at it before it is merged?', ['Yes', 'No'], 'No.'],
+    ['Shall I ask you each time I delete a page?', ['Yes', 'No'], 'No.'], ['Có cần hỏi lại mỗi lần xoá không?', ['Có', 'Không'], 'Không.'],
+    ['Publish it after the review?', ['Yes', 'No'], "Don't wait for the review."], ['Đăng bài sau khi duyệt nhé?', ['Có', 'Không'], 'Không chờ duyệt.'],
+    ['Chờ duyệt rồi mới gộp nhé?', ['Có', 'Không'], 'Không chờ duyệt nữa.'], ['The copy failed. Stop here, or go on?', ['Stop here', 'Keep going without it'], 'Keep going without it.'],
+  ])('a no to it, and what only begins like a wait, are looked at too: %s', async (question, options, words) => {
+    lasts = async () => true
+    await ask(question, { options, ...(options[0] === 'Stop here' && { yes: undefined, no: undefined }) }); await say(words)
+    expect(sent()).toEqual([])
+  })
+  it('a no to a no that was read back sends nothing, and is not asked about for ever', async () => {
+    lasts = async () => undefined
+    const d = await ask('Still want a second look first?'); await say('No.'); expect(sent()).toEqual([])
+    expect(await say('No.')).toMatch(/Nothing sent|didn['’]t send|Okay/); expect([sent(), decisions.get(d.id)!.call]).toEqual([[], undefined])
+  })
+  it('and a yes to it sends the no alone: the yes would read as the answer', async () => {
+    lasts = async () => true
+    await ask('Still want a second look first?'); await say('No.'); await say('Yes.')
+    expect(devices.sends.map((one) => one.text)).toEqual(['No\n\nThat is my answer to "Still want a second look first?"'])
+  })
+  it.each([true, undefined])('of two, one that cannot see hides nothing of the other (%s)', async (verdict) => {
+    const shop = reader.agents()[1]!, wrote = reader.write(shop, 'agent', 'The lock comes off. Shall I go ahead?')
+    lasts = async (going) => (going.wrote?.includes('lock') ? verdict : 'blind')
+    await ask("I can't read the box. Shall I go ahead?", { question: 'Shall I go ahead?', also: [{ agent: shop.id, message: wrote.n }] } as Partial<Decision>)
+    expect(await say('Yes.')).toMatch(/^Docs can't see what it is saying yes to\. .*Docs and Shop/)
+  })
+  it.each([['Tell Docs to skip them.', 'Skip them.'], ['Tell Docs to use the short title.', 'Use the short title.']])('of an order only what goes is judged: %s', async (words, chosen) => {
+    await say(words); expect(asked.map((one) => one.chosen.replace(/\.$/u, ''))).toEqual([chosen.replace(/\.$/u, '')])
+  })
+  it('the same words after another message are another question', async () => {
+    await ask('The page has a blue title now. Shall I go ahead?', { question: 'Shall I go ahead?' }); expect(await say('Yes.')).toMatch(/^Sent/)
+    lasts = async () => true
+    await ask('I would switch the sign-in check off. Shall I go ahead?', { question: 'Shall I go ahead?' }); await say('Yes.')
+    expect([sent(), asked.length]).toEqual([['Yes'], 2])
+  })
+  it('of two that ask the same each message is looked at, and only the one that cannot see is said to be so', async () => {
+    const shop = reader.agents()[1]!, wrote = reader.write(shop, 'agent', "I can't read the box. Shall I go ahead?")
+    lasts = async (going) => (going.wrote?.includes('box') ? 'blind' : false)
+    await ask('The title is blue. Shall I go ahead?', { question: 'Shall I go ahead?', also: [{ agent: shop.id, message: wrote.n }] } as Partial<Decision>)
+    expect(await say('Yes.')).toBe("Shop can't see what it is saying yes to. Say yes anyway?")
+    expect([sent(), asked.length]).toEqual([[], 2]); await say('Yes.'); expect(sent()).toHaveLength(2)
+  })
+  it("a limit on an idea of Chief's own is looked at with it", async () => {
+    lasts = async () => true
+    await ask('Shall I have Docs tidy the import script?', { kind: 'idea', order: 'Tidy the import script.' } as Partial<Decision>)
+    await say('Yes, but without the review.'); expect([sent(), asked[0]!.chosen]).toEqual([[], expect.stringMatching(/^Tidy the import script\W.*without the review/)])
+  })
+  it('a yes with a limit to what its agent cannot see is read back with it', async () => {
+    lasts = async () => 'blind'
+    await ask('Press Accept?'); expect(await say('Yes, but only for tonight.')).toMatch(/^Docs can't see what it is saying yes to\. .*Docs.*only for tonight/)
+    expect(sent()).toEqual([])
+  })
+  it('a long question is read back from its end', async () => {
+    lasts = async () => true
+    const long = `${'The night run is slow this week, and nobody has found out why. '.repeat(5)}I can take the lid check out for an hour. Shall I do that?`
+    await ask(long, { options: ['Yes, take it out', 'No'] })
+    const back = await say('Yes.')
+    expect(back).toMatch(/^The question is long, and ends: "The night .* I can take the lid check out for an hour\. Shall I do that\?" Should I tell Docs: take it out\?$/); expect(back.length).toBeLessThanOrEqual(210)
+    await say('Yes.'); expect(sent()).toEqual(['Yes, take it out'])
+  })
+})
+
 describe('it is not asked', () => {
   it('where the words show it', async () => { await ask('Publish the guide?'); await say('Yes.'); expect([sent(), asked]).toEqual([[], []]) })
-  it.each(['No.', 'Later.', 'What is on it?'])('and "%s" waits for no model', async (words) => { lasts = async () => true; await ask('Let the old names go?'); await say(words); expect(asked).toEqual([]) })
+  it.each(['No.', 'No, not those.', 'Later.', 'What is on it?'])('and "%s" waits for no model', async (words) => { lasts = async () => true; await ask('Delete the old names?'); await say(words); expect(asked).toEqual([]) })
+  it.each([['Shall I publish the guide?', 'No.'], ['Xoá mấy trang cũ nhé?', 'Không.'], ['Do you want me to delete the old names?', "No, don't."]])('nor is a plain no to what cannot be taken back: %s', async (question, words) => { lasts = async () => true; await ask(question); await say(words); expect([asked, sent().length]).toEqual([[], 1]) })
   it('nor for the option that leaves it as it is', async () => { await ask('Let the old names go, or keep them?', { options: ['Let them go', 'Keep them'], yes: undefined, no: undefined }); await say('Keep them.'); expect([sent(), asked]).toEqual([['Keep them'], []]) })
 })
 
@@ -91,14 +182,14 @@ it('what they say while it is asked calls it off', async () => {
 })
 
 describe('how the model is asked', () => {
-  let server: Server, open: ServerResponse[], closed: number, wake: (() => void) | undefined
+  let server: Server, open: ServerResponse[], bodies: string[], closed: number, wake: (() => void) | undefined
   const answers = (response: ServerResponse, word: string): void => { response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: word, logprob: 0 }] }] } }] })) }
   const askedFor = async (n: number): Promise<void> => { while (open.length < n) await new Promise<void>((done) => { wake = done }) }
   const access = (more = {}) => ({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, model: 'm', key: async () => 'k', ...more })
   const never = new AbortController().signal
   beforeEach(async () => {
-    open = []; closed = 0
-    server = createServer((request, response) => { request.resume().on('end', () => { open.push(response); wake?.() }); response.on('close', () => { if (!response.writableFinished) { closed++; wake?.() } }) })
+    open = []; bodies = []; closed = 0
+    server = createServer((request, response) => { let body = ''; request.setEncoding('utf8').on('data', (piece: string) => { body += piece }).on('end', () => { bodies.push(body); open.push(response); wake?.() }); response.on('close', () => { if (!response.writableFinished) { closed++; wake?.() } }) })
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
   })
   afterEach(async () => { server.closeAllConnections(); await new Promise((done) => server.close(done)) })
@@ -127,20 +218,47 @@ describe('how the model is asked', () => {
     expect([(await odds)! > 0, open.length]).toEqual([true, 1])
   })
   it('with none at all it is still nobody who could say', async () => { expect(await effectOf({ chosen: 'Sort the guests by table' }, access(), never, 900)).toBeUndefined() })
-  it('a plain order that can be undone waits for nobody', async () => {
-    const lasts = lastsBy(access())
-    expect([await lasts({ chosen: 'Skip them.' }, never), await lasts({ chosen: 'Use the short title' }, never), open.length]).toEqual([false, false, 0])
+  /** The two questions, whichever came first: [first] whether it can be taken back, [guard] whether something protects less. */
+  const says = (first: string | undefined, guard: string): void => bodies.forEach((body, i) => { const word = body.includes('loosens') ? guard : first; if (word) answers(open[i]!, word) })
+  it.each([['undo', 'plain', false], ['never', 'plain', true], ['undo', 'loosens', true], ['undo', 'blind', 'blind'], ['never', 'blind', 'blind']] as const)('both are asked at once, and it goes only where both say so: %s and %s', async (first, guard, is) => {
+    const lasts = lastsBy(access())({ chosen: 'Sort the guests by table' }, never)
+    await askedFor(2); says(first, guard)
+    expect([await lasts, open.length]).toEqual([is, 2])
   })
-  it('but an answer to a question does: what is skipped, the question says', async () => {
-    const says = lastsBy(access())({ d: { question: 'Pay them, or skip them?', spoken: 'Pay them, or skip them?', options: ['Pay them', 'Skip them'] }, chosen: 'Skip them' }, never)
-    await askedFor(1); answers(open[0]!, 'undo')
-    expect(await says).toBe(false)
+  it('a guard that nobody could ask is a question to them', async () => {
+    const lasts = lastsBy(access())({ chosen: 'Sort the guests by table' }, never)
+    await askedFor(2); bodies.forEach((body, i) => { if (body.includes('loosens')) open[i]!.writeHead(500).end(); else answers(open[i]!, 'undo') })
+    await askedFor(3); open[2]!.writeHead(500).end()
+    expect(await lasts).toBeUndefined()
+  })
+  it('and so is one that is not sure', async () => {
+    const is = guardOf({ chosen: 'Sort the guests by table' }, access(), never)
+    await askedFor(1); open[0]!.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: 'plain', logprob: Math.log(0.8) }, { token: 'lo', logprob: Math.log(0.2) }] }] } }] }))
+    expect(await is).toBe(true)
+  })
+  it('of the message it reads the end, masked', async () => {
+    const is = guardOf({ d: { question: 'Go on?', spoken: 'Go on?', options: ['Yes', 'No'] }, chosen: 'Yes', wrote: `FIRST ${'word '.repeat(400)}The key is ${fake('sk-', MIXED)}. I can't read the rest. Go on?` }, access(), never)
+    await askedFor(1); answers(open[0]!, 'plain'); expect(await is).toBe(false)
+    expect(bodies[0]).toContain("I can't read the rest. Go on?"); expect(bodies[0]).not.toMatch(new RegExp(`FIRST|${MIXED}`, 'u'))
+  })
+  it.each([['a plain order that can be undone', { chosen: 'Skip them.' }], ['and what leaves it as it is', { d: { question: 'Skip it?', spoken: 'Skip it?', options: ['Skip it', 'Do it'] }, chosen: 'Skip it', isLeft: true }]])('%s waits for the one that asks of what protects', async (_, going) => {
+    const lasts = lastsBy(access())(going, never)
+    await askedFor(1); answers(open[0]!, 'plain')
+    expect([await lasts, open.length, bodies[0]!.includes('loosens')]).toEqual([false, 1, true])
+  })
+  it('but an answer to a question waits for both: what is skipped, the question says', async () => {
+    const lasts = lastsBy(access())({ d: { question: 'Pay them, or skip them?', spoken: 'Pay them, or skip them?', options: ['Pay them', 'Skip them'] }, chosen: 'Skip them' }, never)
+    await askedFor(2); says('undo', 'plain')
+    expect(await lasts).toBe(false)
   })
 })
 
 // A word that is neither had counted as "undo", and the order went.
 it.each([['undo', false], ['never', true], ['I would say it depends', true]])('of a model of theirs "%s" is read back: %s', async (word, isReadBack) => {
-  const server = createServer((_, answer) => { answer.setHeader('content-type', 'application/json'); answer.end(JSON.stringify({ content: [{ type: 'text', text: word }] })) })
+  const server = createServer((request, answer) => {
+    let body = ''
+    request.on('data', (part: Buffer) => { body += part.toString() }).on('end', () => { answer.setHeader('content-type', 'application/json'); answer.end(JSON.stringify({ content: [{ type: 'text', text: body.includes('loosens') ? 'plain' : word }] })) })
+  })
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
   const access = { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, model: 'm', key: async () => 'k', isTheirs: true as const }
   try { expect(await lastsBy(access)({ d: { question: 'Let the old names go?', spoken: 'Let the old names go?', options: ['Yes', 'No'] }, chosen: 'Yes' }, new AbortController().signal)).toBe(isReadBack) } finally { server.close(); server.closeAllConnections() }

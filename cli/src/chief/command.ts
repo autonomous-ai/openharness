@@ -13,6 +13,7 @@ import { wakeDevices } from '../devices/notice.js'
 import { readLinkedMachines } from '../lib/accountDial.js'
 import { helpAsked } from '../lib/helpAsked.js'
 import { chiefFolder } from './folder.js'
+import { openHistory } from './decide/history.js'
 import { Book, holding } from './shared/book.js'
 import { MODEL_USAGE, runModelCommand } from './modelCommand.js'
 import { runWatch, WATCH_USAGE } from './watch/command.js'
@@ -20,13 +21,17 @@ import { runWatch, WATCH_USAGE } from './watch/command.js'
 const USAGE = `Usage: harness chief watch [off]
        harness chief forget
        harness chief model
+       harness chief history [on|off]
 
 watch opens a page that shows how Chief thinks: what went in, what it thought, what it decided.
 
 forget deletes what Chief has kept for your account on each of your computers: your agents' messages, its page, your rules
 and your decisions. It starts over from your agents' last 24 hours. Keeps your Chief model settings and saved API keys.
 
-model shows or sets your own model for each part of Chief, as Harness Device's Chief models does.`
+model shows or sets your own model for each part of Chief, as Harness Device's Chief models does.
+
+history shows or changes whether Chief reads your old sessions and sends decisions to the learning server.
+The choice applies to all your computers.`
 
 /** Past the devices' own bound (services/devicesListener.ts CHIEF_FORGET_MS), so its answer is the one heard. */
 const FORGET_MS = 65_000
@@ -65,6 +70,21 @@ export async function runChiefCommand(args: string[], given: Partial<ChiefComman
   if (helpAsked(args)) { out(args[0] === 'watch' ? WATCH_USAGE : args[0] === 'model' ? MODEL_USAGE : USAGE); return 0 }
   if (args[0] === 'watch') return runWatch(args.slice(1), { folder: deps.folder, out, tell: async () => !deps.hasOthers() || await asked('chiefWrote', deps) !== 'none' })
   if (args[0] === 'model') return runModelCommand(args.slice(1), { folder: deps.folder, out })
+  if (args[0] === 'history' && (args.length === 1 || (args.length === 2 && ['on', 'off'].includes(args[1]!)))) {
+    const at = deps.folder()
+    if (!at) { out('Not signed in. Run `harness login`.'); return 1 }
+    const history = openHistory(new Book(at))
+    if (args.length === 2) {
+      history.set(args[1] === 'on')
+      if (history.get() !== (args[1] === 'on')) { out('Chief could not change the setting. Check your account files.'); return 1 }
+      if (await asked('chiefWrote', deps) === 'none' && deps.hasOthers()) {
+        out('Saved here. Start Harness to share this choice with your other computers.')
+        return 1
+      }
+    }
+    out(history.get() ? 'Learning from old sessions is on.' : 'Learning from old sessions is off.')
+    return 0
+  }
   if (args[0] === 'counts') return (await import('./counts.js')).runCounts(args.slice(1), deps)
   if (args[0] === 'forget' && args.length === 1) return forget(deps)
   out(USAGE)

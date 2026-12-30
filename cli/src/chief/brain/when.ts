@@ -96,9 +96,9 @@ export function timeIn(text: string, now: number): number | undefined {
   if (says(said, 'in a couple of hours|vài tiếng nữa|một hai tiếng nữa')) return now + 2 * HOUR
   if (says(said, 'in a few hours')) return now + 3 * HOUR
   if (says(said, 'in a couple of (?:days)|vài (?:ngày|hôm) nữa')) return now + 48 * HOUR
-  const span = says(said, `in (?:about )?${N} (minutes?|mins?|hours?|days?|weeks?)`) ?? says(said, `${N} (phút|tiếng|giờ|ngày|tuần) nữa`)
+  const span = says(said, `in (?:about )?${N} (minutes?|mins?|hours?|days?|weeks?)`) ?? says(said, `${N} (phút|tiếng|giờ|ngày|tuần) nữa`) ?? says(said, `sau ${N} (phút|tiếng)`)
   if (span) return now + (number(span[1]) ?? 1) * (/^(?:min|phút)/.test(span[2]) ? MINUTE : /^(?:hour|tiếng|giờ)/.test(span[2]) ? HOUR : /^(?:day|ngày)/.test(span[2]) ? 24 * HOUR : 7 * 24 * HOUR)
-  if (says(said, 'in half an hour|nửa tiếng nữa')) return now + 30 * MINUTE
+  if (says(said, 'in half an hour|nửa tiếng nữa|sau nửa tiếng')) return now + 30 * MINUTE
   if (says(said, 'in a (?:few minutes|moment|minute)|vài phút nữa')) return now + 10 * MINUTE
   if (says(said, 'in a (?:bit|while|little)|a bit later|later today|lát nữa|chút nữa|tí nữa')) return now + HOUR
 
@@ -196,7 +196,7 @@ export function beforeDeadline(text: string, due: string | undefined, now: numbe
 export const reminderClock = (time: number): string => new Date(time).toTimeString().slice(0, 5)
 
 /** They ask for it again some time, or say later. */
-export const asksLater = (text: string): boolean => ASKED_LATER.test(plain(text))
+export const asksLater = (text: string): boolean => ASKED_LATER.test(plain(text)) || (THEN_AGAIN.test(plain(text)) && timeIn(text, 0) !== undefined)
 /** They want it brought to them again, at a time of theirs or in a while; undefined: they do not. [isOffered]: Chief had just
  *  offered to wait, so that a time alone says when. */
 export function laterAt(text: string, now: number, aWhile: number, isOffered = false): number | undefined {
@@ -241,4 +241,26 @@ export function whenSaid(time: number, now: number, tongue: Tongue): string {
   if (days === 1) return hour >= 18 ? `tomorrow night at ${clock}` : `tomorrow at ${clock}`
   const day = DAYS[then.getDay()]
   return days < 7 ? `on ${day[0].toUpperCase()}${day.slice(1)} at ${clock}` : `on ${then.toLocaleDateString('en-US', { month: 'long', day: 'numeric', ...(days > 180 && { year: 'numeric' }) })}`
+}
+
+/** What may stand around a wish to be reminded: a time, and small words. */
+const AROUND = '(?:after (?:breakfast|lunch|dinner|work)|sau (?:khi ăn|bữa|giờ)(?: (?:sáng|trưa|tối|làm))?|please|chief|ok|okay|hey|and|also|just|can|could|will|would|you|i|need|want|to|at|in|on|by|for|around|about|half|past|quarter|an?|the|this|next|later|minutes?|hours?|days?|weeks?|morning|afternoon|evening|noon|midnight|night|today|tonight|tomorrow|am|pm|o|clock|(?:sun|mon|tues|wednes|thurs|fri|satur)days?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|\\d+'
+  + '|nhớ|nhé|nha|nhá|đi|với|giúp|giùm|dùm|cái|ơi|em|dạ|à|ờ|ừ|nửa|phút|giờ|tiếng|ngày|tuần|nữa|sau|sáng|trưa|chiều|tối|đêm|khuya|mai|mốt|hôm|nay|kia|thứ|chủ|nhật|lát|tí|chút|xíu|đến|tới|khi|lúc|vào|tầm|khoảng|đúng|rưỡi|kém|một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín|mười|mươi|lăm)'
+/** "Một tiếng nữa nhắc anh nhé", "at two ask me again": the time first, and nothing named that it is of. */
+const THEN_AGAIN = new RegExp(`^(?:${AROUND} )+(?:remind (?:me|us)(?: again)?|ask (?:me )?again|(?:nhắc|hỏi)(?: lại)?(?: (?:anh|chị|mình|tôi|em|tui))?(?: lại)?)(?: ${AROUND})*$`, 'u')
+const REMINDS = new RegExp(`^(?<before>(?:${AROUND} )*)(?:(?:remind|wake) (?:me|us)(?: up)?|(?:set|give|need|want) (?:me |up )*(?:an?|another) (?<clock>reminder|alarm|timer)|(?:nhắc|nhắc nhở) (?:lại )?(?:cho )?(?:anh|chị|mình|tôi|em|tui)|(?<wakes>gọi (?:anh|chị|mình|tôi|em|tui) dậy|đánh thức (?:anh|chị|mình|tôi|em|tui)|(?:đặt|hẹn) (?:cái )?(?:báo thức|nhắc hẹn|hẹn giờ)))(?= |$)(?<rest>.*)$`, 'u')
+const ONLY_AROUND = new RegExp(`^(?:${AROUND}(?: |$))*$`, 'u')
+/** They want to be reminded of something: of what, and '' where they say only when. "Remind me what Docs did", "remind me about the lamp" and "remind me when
+ *  Docs is done" want to be told. */
+export function remindsOf(text: string): string | undefined {
+  // "Remind me at two. I have a client here.": the second is why, and not of what.
+  const parts = text.split(/[.!?;…]+\s+/u).map(plain), said = parts.find((one) => !ONLY_AROUND.test(one)) ?? parts.join(' '), { before = '', clock, wakes, rest = '' } = REMINDS.exec(said)?.groups ?? {}
+  if (!REMINDS.test(said) || /^ (?:what|who|whose|how|why|where|which|whether|when|if|of|xem|nghe|biết|về việc gì|khi (?!nào))(?= |$)/u.test(rest)) return undefined
+  // A timer on a page is work of an agent's.
+  if ((clock || wakes) && /^ (?:on|onto|into|of|from|with|trên|ở|trong|của|vào|cho (?!anh|chị|mình|tôi|em))/u.test(rest)) return undefined
+  if (clock || wakes || /(?:^| )wake (?:me|us)(?= |$)/u.test(said)) return clock ?? wakes ?? 'wake'
+  const left = rest.replace(new RegExp(`(?<= |^)${AROUND}(?= |$)`, 'gu'), ' ').replace(/(?:^| )(?:again|it|this|that|lại|nó|việc đó|việc này)(?= |$)/gu, ' ').replace(/\s+/gu, ' ').trim()
+  // "Remind me about the lamp", with no time, is a wish to hear of it.
+  if (left && !before.trim() && /^ (?:about|về|vụ|chuyện|cái|lại)(?= )/u.test(rest) && !new RegExp(` (?:at|in|on|tomorrow|tonight|lúc|sau|mai|nữa)(?= |$)`, 'u').test(rest)) return undefined
+  return left
 }

@@ -5,10 +5,10 @@ import type { Decision } from '../types.js'
 import { afterYes, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue } from './heard.js'
 import { lastingOf } from './lasting.js'
 import { otherThing } from './otherThing.js'
-import { bareOption, INSIDE, ORDERS, sentences, SAID, sendingSaid, partOf } from './speech.js'
+import { bareOption, INSIDE, MOST_LETTERS, ORDERS, sentences, SAID, sendingSaid, partOf } from './speech.js'
 
 /** What waits for that yes. [key]: just this, to just these. */
-export interface Second { key: string; agents: string[]; /** In their words, or Chief's own order. */ words: string; decision?: string; option?: number; /** Whom they gave an idea to. */ to?: string; }
+export interface Second { key: string; agents: string[]; /** In their words, or Chief's own order. */ words: string; decision?: string; option?: number; /** Whom they gave an idea to. */ to?: string; /** Those of [agents] that say themselves that they cannot see what the yes is to. [isAll]: nothing else has to be said of it. */ blind?: { who: string[]; isAll: boolean }; }
 /** What was read back to them, with whom it goes to. [at]: when they had heard the question it answers. */
 export interface ReadBack { key: string; agents: string[]; at?: number; /** What comes of it, said behind the question (comes.ts): what they answer is the question. */ comes?: string }
 export interface Whole { d?: Pick<Decision, 'question' | 'spoken' | 'options' | 'yes'>; option?: number; heard: string }
@@ -167,7 +167,15 @@ export function wholeSaid(who: string, { d, option, heard: all }: Whole, tongue:
   }
   const said = option === undefined || !d ? '' : inside(bareOption(d.options[option]!)), act = d && actOf(d)
   // What cannot be put as one order stands behind the question it answers: "Ask Mia", "Mia" of "who should get access?", "yes, but delete the old one first".
-  const answers = (words: string): string => (tongue === 'vi' ? `Với câu "${d!.question}", nói ${who}: ${words}, đúng không?` : `To "${d!.question}" should I tell ${who}: ${words}?`)
+  const answers = (words: string): string => {
+    const all = tongue === 'vi' ? `Với câu "${d!.question}", nói ${who}: ${words}, đúng không?` : `To "${d!.question}" should I tell ${who}: ${words}?`
+    if (all.length <= MOST_LETTERS) return all
+    // "Could you shorten it?" is nothing they can do about an agent's words: they hear that it is long, and how it ends.
+    const ends = (question: string): string => (tongue === 'vi' ? `Câu hỏi dài, đoạn cuối là: "${question}" Bảo ${who}: ${words}, đúng không?` : `The question is long, and ends: "${question}" Should I tell ${who}: ${words}?`)
+    const its = sentences(d!.question).slice(1)
+    while (its.length > 1 && ends(its.join(' ')).length > MOST_LETTERS) its.shift()
+    return its.length ? ends(its.join(' ')) : all
+  }
   if (d && option === undefined && !lastingOf(heard) && limitOf(heard) === undefined && afterYes(heard) === heard) return answers(inside(heard))
   // "No, not today.", "No, wait with it.": what goes with a no never stands behind the order.
   if (d && option === undefined && /^(?:no|nope|nah|không|thôi)(?!\p{L})/iu.test(heard.trim())) return answers(inside(heard))
@@ -188,6 +196,12 @@ export function wholeSaid(who: string, { d, option, heard: all }: Whole, tongue:
   const before = sentences(d.spoken).filter((one) => !one.trim().endsWith('?')).join(' ').trim(), about = /^(?:what|how) about (.+?)\?*$/iu.exec(d.question.trim())?.[1]
   const first = asked.replace(/^\p{Lu}/u, (one) => one.toLowerCase())
   return before ? `${before} ${asked}` : own && act && !IT.test(act) ? `${act.replace(/^\p{Ll}/u, (one) => one.toUpperCase())}: ${first}` : about ? `About ${about}: ${first}` : asked
+}
+/** [blind] cannot see what they ask, and say so: what a yes would do nobody knows, and they are told just that. [option]: the one that goes to [who]; without it [back], all of it as ever. */
+export const blindSaid = (blind: string, who: string, option: string | undefined, back: string, tongue: Tongue): string => {
+  const said = option === undefined ? '' : inside(bareOption(option)), isVi = tongue === 'vi'
+  const asks = !said ? back : isYes(said) && isYesOrNo(said) ? (isVi ? 'Vẫn nói có nhé?' : 'Say yes anyway?') : isVi ? `Vẫn bảo ${who}: ${said}, đúng không?` : `Should I still tell ${who}: ${said}?`
+  return `${blind} ${isVi ? 'không thấy rõ mình đang đồng ý với cái gì.' : "can't see what it is saying yes to."} ${asks}`
 }
 /** What they said behind the yes, where it is something and no mere chatter. */
 export const isMore = (rest: string): boolean => rest !== '' && !CHATTER.test(plain(rest)) && !isYesOrNo(rest) && !isQuestion(rest) && !stopsShort(rest)

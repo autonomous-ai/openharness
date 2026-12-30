@@ -1,6 +1,7 @@
 /** What the parts of a talk share: a turn as it is answered, what changes as the talk goes on, and each other. */
 import type { Book } from '../../shared/book.js'
 import type { Advised } from '../../decide/advice.js'
+import type { History } from '../../decide/history.js'
 import type { Modes } from '../../decide/mode.js'
 import type { ChiefMessage, Decision, Devices, Log, NewSince, Reader, Trace } from '../../types.js'
 import type { Brief, Exchange, Stands } from '../brief.js'
@@ -206,9 +207,9 @@ export interface Before extends Stands { text: string; /** With what Chief would
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; quiet?: string; /** It was looked at for what is not for aloud (finish). */ isLookedAt?: true; keeps?: Before }
 /** It put something of its own to them: a yes is to that, and not to the question before it. */
-export const putsOwn = ({ offer, crowd, things, again, leaves, mode }: Stands = {}): boolean => [offer, crowd, things, again, leaves, mode].some((one) => one !== undefined)
+export const putsOwn = ({ offer, crowd, things, again, leaves, mode, history }: Stands = {}): boolean => [offer, crowd, things, again, leaves, mode, history].some((one) => one !== undefined)
 /** What of a line stands for their next words. */
-export const standsOf = ({ put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, reads, replyTo, byName, mode }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, reads, replyTo, byName, mode }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, reads, replyTo, byName, mode, history }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, reads, replyTo, byName, mode, history }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {
@@ -243,6 +244,7 @@ export interface TalkOptions {
   claims?: (asked: Claimed, signal: AbortSignal) => Promise<string[]>
   /** How Chief goes about what waits for them (decide/mode.ts). Left out, with the question alone. */
   modes?: Pick<Modes, 'get' | 'set'>
+  history?: Pick<History, 'get' | 'set'>
   /** What thinks up ideas of Chief's own (ideas.ts): asked for one, where none is open. Left out, there is none. */
   ideas?: Ideas
   /** The model that answers them is not on our own servers (model.ts): they are told so when they ask where their words go. */

@@ -96,7 +96,7 @@ export function openSays(talk: Talking): Says {
     if (news && !talk.before?.tookLeft && heard < Math.min(text.length, TOOK_LETTERS)) talk.untold(news)
     const question = questionsIn(text), at = question ? text.lastIndexOf(question) : -1
     const before = talk.before?.step === step ? talk.before : undefined
-    const needsWhole = before?.second !== undefined || before?.offer?.fact !== undefined
+    const needsWhole = before?.second !== undefined || before?.offer?.fact !== undefined || before?.history === true
     if (at < 0 || heard >= at + question.length / (needsWhole ? 1 : 2)) {
       // What Chief would do counts where they heard it. How many letters that was is known to a second.
       const last = talk.before, { advice } = last?.step === step && last.full ? last : {}, from = advice ? text.length - advice.said.length : 0

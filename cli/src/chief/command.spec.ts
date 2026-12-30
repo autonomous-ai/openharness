@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { runChiefCommand, type ChiefCommandDeps } from './command.js'
+import { Book } from './shared/book.js'
 
 let root: string
 let said: string[]
@@ -18,6 +19,17 @@ const keep = (...names: string[]) => {
 const left = (name: string) => readdirSync(join(root, 'chief', name)).filter((file) => file !== 'book.json')
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'chief-forget-')); said = [] })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+it('sets one history choice by command and tells the devices', async () => {
+  const ask = vi.fn<ChiefCommandDeps['ask']>(async () => ({ ok: true }))
+  expect(await run(['history', 'on'], { ask })).toBe(0)
+  expect(await run(['history', 'off'], { ask })).toBe(0)
+  const choices: unknown[] = []
+  new Book(join(root, 'chief', 'a')).news('settings', line => choices.push(line.history))
+  expect(choices).toEqual([true, false])
+  expect(ask.mock.calls).toEqual([['chiefWrote'], ['chiefWrote']])
+  expect(await run(['history', 'maybe'])).toBe(2)
+})
 
 it('asks the devices, says it once it is done, and names a computer that is told later', async () => {
   keep('a')

@@ -21,6 +21,7 @@ import { pickedIn } from '../decide/advice.js'
 import { openAuto, type Auto } from '../decide/auto.js'
 import { isSmall } from '../decide/final.js'
 import { openOwnKey } from '../decide/key.js'
+import { openHistory } from '../decide/history.js'
 import { openMode } from '../decide/mode.js'
 import { openPast, type Past } from '../decide/past.js'
 import { openTrainer, type Trainer } from '../decide/trainer.js'
@@ -39,6 +40,7 @@ import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { readsAs } from './reads.js'
 import { bears } from './borne.js'
 import { unclaimed } from './claims.js'
+import { needsBy } from './needed.js'
 import { through } from './through.js'
 import { whose } from './line/whose.js'
 import { toWhom } from './toWhom.js'
@@ -86,8 +88,13 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   // What a guest may have typed is asked of Share only where a decision waits (listen/computer.ts `settleGuests`). An idea of
   // Chief's own waits on nobody's words.
   reader.waitsOn((agent) => decisions.all().some((d) => isOpen(d) && !isIdea(d) && (d.agent === agent || !!d.also?.some((side) => side.agent === agent))))
-  const notes = await openNotes({ book, log }), modes = openMode(book), ownKey = openOwnKey(book)
-  const theirs = (): OwnAccess | undefined => { const at = model.own?.(); return at && { ...at, key: ownKey() } }
+  const notes = await openNotes({ book, log }), modes = openMode(book), history = openHistory(book)
+  let ownKey: ReturnType<typeof openOwnKey> | undefined
+  const theirs = (): OwnAccess | undefined => {
+    if (!history.get()) return
+    const at = model.own?.()
+    if (at) return { ...at, key: (ownKey ??= openOwnKey(book))() }
+  }
   let talk: Talk | undefined
   /** What is sent and kept in a talk is part of it. */
   const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
@@ -95,10 +102,11 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const states = openOwnState(folder, log), heardOf = (mind: Mind) => (how: Heard): void => { states.heard(mind, how) }
   const isTheirs = (mind: Mind): boolean => model.minds?.[mind]?.isTheirs === true
   const accessFor = (mind: Mind) => accessOf(model, mind, heardOf(mind))
-  /** What the talk asks for one word: whom words were for, whether they are through, what they answer, whether what Chief says is so, whether a message says more than they did. On a model of theirs it is that one. */
+  /** What the talk asks for one word: whom words were for, whether they are through, what they answer, whether what Chief says is so, whether a message says more than they did, what cannot be taken back. On a model of theirs it is that one. */
   const word = model.minds?.word ? { ...model, ...model.minds.word } : accessFor('talk')
-  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy(word), adds: (written, signal) => saysMore(written, word, signal) })
-  let think: { think: Think; session: Session; past: Past; trainer: Trainer; ideas: IdeaMind } | undefined
+  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy(word), adds: (written, signal) => saysMore(written, word, signal), needs: needsBy(word, log) })
+  let think: { think: Think; session: Session; ideas: IdeaMind } | undefined
+  let learning: { past: Past; trainer: Trainer; stop: AbortController } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
   let wished: number | undefined
   const reach = openReach({
@@ -127,6 +135,21 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let isMine: boolean | undefined
   let turning: Promise<void> = Promise.resolve()
   let isOver = false
+  // A change of mind takes effect in this talk, without restarting Think or waiting for a page on another computer.
+  const learn = (): Promise<void> | undefined => {
+    if (think && isMine && history.get()) {
+      if (learning) return
+      const past = openPast({ book, reader, decisions, access: accessFor('think'), checks: model, log, trace, pace: write.pace, told: () => learning?.trainer.look() })
+      learning = { past, trainer: openTrainer({ book, decisions, past, own: theirs, accepted: history.accepted, log, trace }), stop: new AbortController() }
+      return
+    }
+    if (!learning) return
+    const { past, trainer, stop } = learning
+    learning = undefined
+    stop.abort()
+    return Promise.all([past.close(), trainer.close()]).then(() => {})
+  }
+  const unfollowHistory = history.follow(() => { void learn(); auto?.look() })
   /** Of the person's computers with Chief at work one thinks. The others show what it finds, and talk with the person. */
   const thinks = (on: boolean, from?: string): void => {
     clearTimeout(alone)
@@ -138,17 +161,25 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       if (!on) {
         const was = think
         think = undefined
-        await Promise.all([was?.think.close(), was?.session.close(), was?.past.close(), was?.trainer.close(), was?.ideas.close()])
+        await Promise.all([was?.think.close(), was?.session.close(), learn(), was?.ideas.close()])
         return
       }
       const own = openSession({ name: 'think', system: prompt('think'), tools: tools.access('think'), model: thinkDoor.model, folder, log, onFresh: () => think?.think.fresh(), thinks: THINKS, waits: untilFree, trace, took: (is) => { if (!isTheirs('think')) took(is) } })
-      const past = openPast({ book, reader, decisions, access: accessFor('think'), checks: model, log, trace, pace: write.pace, told: () => think?.trainer.look() })
       think = {
         session: own,
         think: openThink({
           folder, reader, decisions, notes, session: own, ask: asking(accessFor('think')), log, trace, from,
-          recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], accessFor('think'), { signal }),
-          own: (d, signal) => { const access = theirs(); return access && ownPick(d, access, { signal }) },
+          recall: async (d, all, signal) => {
+            const stop = learning?.stop.signal
+            if (!stop) return pickBeside(d, all, accessFor('think'), { signal })
+            const found = await pickBeside(d, [...decisions.past(), ...all], accessFor('think'), { signal: AbortSignal.any([signal, stop]) })
+            if (!stop.aborted) return found
+          },
+          own: (d, signal) => {
+            const stop = learning?.stop.signal, access = stop && theirs()
+            if (!stop || !access) return
+            return ownPick(d, access, { signal: AbortSignal.any([signal, stop]) }).then((found) => stop.aborted ? undefined : found)
+          },
           proposes: (asked, signal) => proposes(asked, model, signal),
           tongues: () => talk?.tongues() ?? [],
           toldChief: openToldChief({ book, folder }),
@@ -157,8 +188,6 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
             book.wrote?.()
           },
         }),
-        past,
-        trainer: openTrainer({ book, decisions, past, own: theirs, log, trace }),
         // The third mind: a Claude Code of its own for each round, on a smarter model where there is one. It waits for nobody, and nobody for it.
         ideas: openIdeas({
           folder, reader, decisions, notes, ask: asking(accessFor('ideas')), log, trace, wished, tongues: () => talk?.tongues() ?? [], isPlugged: () => isPlugged,
@@ -166,12 +195,13 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
           open: () => openSession({ name: 'ideas', system: prompt('ideas'), tools: tools.access('ideas'), model: ideasDoor.model, folder, log, thinks: IDEAS_THINKS, trace }),
         }),
       }
+      void learn()
     }).catch((error: unknown) => log(`think: it could not be ${on ? 'opened' : 'closed'} (${errorKind(error)})`))
   }
   const alone = setTimeout(() => thinks(true), ALONE_MS)
 
   talk = openTalk({
-    book, reader, decisions, notes, delivery, devices, session, log, trace, modes, about: last,
+    book, reader, decisions, notes, delivery, devices, session, log, trace, modes, history, about: last,
     // No agent asked for an idea of Chief's own, so nothing that is said to one answers it: it is held against what was written by itself (ideas.ts).
     still: (id, ms) => { const d = decisions.get(id); return (d && isIdea(d) ? undefined : think?.think.stillWaits(id, ms)) ?? Promise.resolve(true) },
     ideas: {
@@ -237,7 +267,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   }
   auto = openAuto({
     reader, decisions, devices, modes, log, trace,
-    isHere: () => isMine === true && think !== undefined, isTalking: () => talk!.talking() !== undefined || given !== undefined || line!.isBusy(),
+    isHere: () => isMine === true && think !== undefined && history.get(), isTalking: () => talk!.talking() !== undefined || given !== undefined || line!.isBusy(),
     still: (id, ms) => think?.think.stillWaits(id, ms) ?? Promise.resolve(false),
     small: async (d) => isSmall(d, (await reader.read(d.agent, { before: d.message + 1, limit: 1 })).find(({ n }) => n === d.message), model, new AbortController().signal),
   })
@@ -250,7 +280,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   return {
     line(told) {
       if ('thinks' in told) thinks(told.thinks, told.from)
-      else if ('shared' in told) { for (const part of [modes, decisions, notes, talk!, think?.think]) part?.shared(); line!.shared(); show() }
+      else if ('shared' in told) { for (const part of [history, modes, decisions, notes, talk!, think?.think]) part?.shared(); line!.shared(); show() }
       // As they tapped it at the Pro: nothing is said to it.
       else if ('mode' in told) modes.set(told.mode)
       else if ('taken' in told) decisions.taken(told.taken)
@@ -265,6 +295,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     async close() {
       unfollow()
       unfollowMode()
+      unfollowHistory()
       isOver = true
       thinks(false)
       giveWay(false)

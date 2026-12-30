@@ -97,8 +97,9 @@ describe('a judge that is wrong as it can be', () => {
   it('T3 who stops Chief in the middle wants to speak: in a full office a doubt is for them', async () => {
     await say('how is Site'); odds = -5
     for (const words of ['they sat there for an hour', 'the soup was too hot', 'she took the train', 'he never called me back']) await say(words)
-    talk.line({ touch: 'stop' }); odds = -0.4
-    expect(await say('no no, the small one')).not.toBe('')
+    // The judge is told of the touch, and weighs it itself.
+    talk.line({ touch: 'stop' }); odds = 1.6
+    expect(await say('no no, the small one')).not.toBe(''); expect(overheard.at(-1)).toMatchObject({ isTouched: true })
   })
   it('T4 but what is plainly the room\'s is not: they had wanted it to stop', async () => {
     await say('how is Site'); odds = -5

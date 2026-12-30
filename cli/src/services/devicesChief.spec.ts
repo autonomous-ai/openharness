@@ -45,7 +45,36 @@ describe('what they answered in old sessions', () => {
     return () => ({ claude: [projects], codex: [] })
   }
 
+  it('history off opens no session and asks no computer', async () => {
+    const places = vi.fn(lie()), { sharing, asked } = setup({ places })
+    const opened = vi.spyOn(await import('../engines/kit/transcriptOpen.js'), 'openTranscript')
+    const index = vi.spyOn((await import('../lib/sessionSearch/store.js')).SessionSearchStore, 'openReader')
+    expect(await sharing.past('here', { limit: 5 })).toBeNull()
+    expect(await sharing.past('b', { limit: 5 })).toBeNull()
+    expect(await sharing.heard('b', { past: { limit: 5 } })).not.toHaveProperty('gz')
+    expect([places.mock.calls.length, opened.mock.calls.length, index.mock.calls.length, asked.length]).toEqual([0, 0, 0, 0])
+    sharing.stop()
+  })
+
+  it('drops a pending page on opt-out, even if the other computer answers later', async () => {
+    const book = new Book(copy())
+    book.write('settings', { history: true })
+    let reply!: (answer: { ok: boolean }) => void
+    const answer = new Promise<{ ok: boolean }>((resolve) => { reply = resolve })
+    const ask = vi.fn(async () => ({ ok: false })).mockImplementationOnce(() => answer)
+    const { sharing } = setup({ ask })
+    const pending = sharing.past('b', { limit: 5 })
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledOnce())
+    book.write('settings', { history: false })
+    sharing.wrote()
+    reply({ ok: true })
+    expect(await pending).toBeNull()
+    expect(ask).toHaveBeenCalledOnce()
+    sharing.stop()
+  })
+
   it('is read here, asked of the computer it lies on, and told to one that asks, with none of the engine read for it', async () => {
+    new Book(copy()).write('settings', { history: true })
     const heard = vi.spyOn(Share.prototype, 'heard'), { sharing, asked } = setup({ places: lie() })
     const one = { agent: '0b1c2d3e-0000-4000-8000-000000000001', machine: 'here', project: 'garden', at: '2026-11-20T09:01:00.000Z', said: 'Paint it red?', began: '', words: 'yes, red' }
     expect(await sharing.past('here', { limit: 5 })).toEqual({ answers: [one], more: false })
@@ -58,6 +87,7 @@ describe('what they answered in old sessions', () => {
   })
 
   it('waits while a talk is on here', async () => {
+    new Book(copy()).write('settings', { history: true })
     const collect = vi.spyOn(await import('../chief/decide/collect.js'), 'openCollect'), { sharing, logged } = setup({ places: lie() })
     sharing.talks(true)
     await sharing.past('b', { limit: 5 })
@@ -71,6 +101,7 @@ describe('what they answered in old sessions', () => {
   })
 
   it('that cannot be read is said by its kind alone', async () => {
+    new Book(copy()).write('settings', { history: true })
     const { sharing, logged } = setup({ places: () => { throw Object.assign(new Error('SECRET'), { code: 'EIO' }) } })
     expect(await sharing.past('here', { limit: 5 })).toBeNull()
     expect(logged).toEqual(['[chief] past: not read · EIO'])
