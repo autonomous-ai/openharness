@@ -13,7 +13,7 @@ import { onItsScreen } from '../still.js'
 import { isIdea, isOpen, unsayable, unspeakable } from '../check.js'
 import { dropsForNow, IDEA_SAID, ideaBack, ideaLead } from '../initiative.js'
 import type { Again, Sent } from '../deliver.js'
-import { clauses, content, isAllDoubted, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice } from '../heard.js'
+import { asksPicture, clauses, content, isAllDoubted, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { whomTold } from '../other.js'
 import { asksChief, hasNumber, hushSaid, isPrivate, notAloud, unsentSaid } from '../quiet.js'
@@ -300,6 +300,15 @@ export function openSays(talk: Talking): Says {
   const ofWhat = (text: string, d?: Decision): string => (d && hasNumber(text) ? `${text} ${d.topic ?? ''} ${d.spoken}` : text)
   const tellsPrivate = (text: string, turn: Answering | undefined, { second, offer, crowd }: Stands): boolean => isPrivate(text, [...talk.reader.agents().map(({ name }) => name), ...openly(text)], turn && (second ?? offer ?? crowd) !== undefined ? `${turn.earlier ?? ''} ${turn.whole ?? turn.heard} ${turn.before ?? ''}` : '')
   const withoutQuestions = (text: string): string => { const asks = questionsIn(text), left = asks && text.endsWith(asks) ? text.slice(0, -asks.length).trim() : text; return left || text }
+  /** What was finished while they were away and is in this answer is no news for the welcome. The whole picture names no agent as a rule, so there half the words of
+   *  their order, or of what its agent wrote, are enough. What is not known again comes in the welcome: twice is better than never. */
+  const forget = ({ heard, stands }: Answering, text: string): void => {
+    if (stands?.did || !(talk.finished.length + talk.broken.length)) return
+    const named = new Set(namedIn(talk.reader.agents(), text).map(({ id }) => id)), words = new Set(asksPicture(heard) ? content(text) : [])
+    const isIn = (one: string): boolean => { const own = [...new Set(content(one))], shared = own.filter((word) => words.has(word)).length; return shared > 0 && shared * 2 >= own.length }
+    talk.finished = talk.finished.filter(({ agent, asked, said }) => !named.has(agent.id) && !isIn(asked.text) && !isIn(said.text))
+    talk.broken = talk.broken.filter(({ agent }) => !named.has(agent.id))
+  }
   const finish = async (turn: Answering, said_: string, { heardBySession = false, isModels = false, mark, view, goesOn, told: gone = [], isTold = false, ends, busy, quiet, ...stands }: { heardBySession?: boolean; isModels?: boolean; mark?: Marked; view?: boolean; goesOn?: true; told?: string[]; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; quiet?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
     // "Then put it up in the kitchen.", to a colleague, right after a question of Chief's: "What should I tell Shop?" (2026-12-31)
@@ -441,6 +450,7 @@ export function openSays(talk: Talking): Says {
     if (stands_) its.advice = stands_
     // They asked about an agent, and hear of it: what came of their order to it is no news any more, though its sentence is not there yet.
     const told = text.includes('?') ? gone : [...gone, ...took?.told ?? [], ...namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)]
+    if (!text.includes('?')) forget(turn, text)
     talk.keep({ ...exchange(turn, behind(text)), ms: talk.now() - turn.since, ...(view && { view: true }), ...(busy && { busy: talk.iso(busy) }), ...(after !== undefined && { hush: true }), ...(told.length && { told }), stands: its }, heardBySession)
     // It was for Chief, and there is nothing to say to it: they are listened to anew.
     if (!text && !bye && !on) return await talk.listenOn(true)
