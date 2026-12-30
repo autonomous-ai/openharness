@@ -5,6 +5,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { rowsOf } from './list.js'
 import { openNotes } from './notes.js'
+import { hasMoney } from './private.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
@@ -66,7 +67,32 @@ beforeEach(async () => {
 })
 afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
 
+describe('sums said in words', () => {
+  beforeEach(() => start())
+  it.each([
+    'six million', 'forty dollars', 'one euro', 'twenty-five pounds', 'two hundred and ten cents',
+    'sáu triệu', 'bốn trăm nghìn', 'ba chục đô', 'mười lăm đô la', 'hai tỷ', 'một trăm đồng',
+    'SÁU TRIỆU'.normalize('NFD'),
+  ])('recognizes %s', words => {
+    expect(hasMoney(words)).toBe(true)
+  })
+  it.each(['two columns', 'hai trang', 'five minutes', 'mười giờ', 'million views', 'dollars or euros?', 'một trang', 'đô la hay đồng?'])('leaves %s ordinary', words => {
+    expect(hasMoney(words)).toBe(false)
+  })
+})
+
 describe('where others may hear', () => {
+  it.each([undefined, false])('covers a sum only in the spoken words with isPrivate=%s', async isPrivate => {
+    await start()
+    const d = row('Máy in', {
+      question: 'Ghi vào danh sách nhé?', spoken: 'Cái máy in giá sáu triệu. Tôi ghi vào danh sách nhé?', isPrivate,
+    })
+    talk.line({ touch: 'talk' })
+    const said = await ask('Có gì cần tôi không?')
+    expect(said).not.toContain('sáu triệu')
+    expect(said).toBe('Shop có câu hỏi. Nghe luôn nhé?')
+    expect(rowsOf([d], reader, Date.now(), talk.mayBeHeard())[0]?.cover).toBeDefined()
+  })
   it('from its first minute a Pro that heard nobody else speaks as to one alone', async () => {
     await start(undefined, true)
     const d = row('Refund $340 to Mary')
