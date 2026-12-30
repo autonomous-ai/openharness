@@ -74,6 +74,17 @@ it('knows the cloud agents that go on, by their service\'s own file, and says wh
   expect(roster.clouds()).toEqual(new Set(['cloud_1']))
 })
 
+it('says nothing again and again where there never was a cloud agent', async () => {
+  write([])
+  const changed = vi.fn()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    roster = watchRoster(dataDir, changed)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(changed).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
 describe('the agents that remain', () => {
   const stopped = (...path: string[]): string => join(dataDir, 'stopped-agents', ...path)
 
