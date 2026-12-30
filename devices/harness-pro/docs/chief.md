@@ -1301,10 +1301,10 @@ What to try first:
 - `harness chief watch` shows what it heard, did and said, and why. Mark there what was wrong: an agent that got what you never
   said is the worst of it. `harness chief forget` has it forget everything, on all your computers.
 
-A test computer needs its own Pro, Claude Code, and its own relay key in `~/.config/harness/pro-relay.key`
+A test computer needs its own Pro, Claude Code, and a relay key in `~/.config/harness/pro-relay.key`
 (`{"key":"…","url":"https://…"}`, 0600). `url` is the relay's root, with the voice under `/elevenlabs`, our own model under
 `/qwen` and DeepSeek's under `/deepseek/anthropic`; no code holds it, as this repository is public. With no such file Chief asks
 through the sign-in, which needs a server that has Chief, and has Qwen4 alone. Without either, Chief says nothing and the log says why once. A test's relay may be `http` on
 127.0.0.1 alone. Where a model of the tester's own is not at the relay
 (`/own`), the same file says where, `"own": {"url":"https://…"}`; it is read each time it is asked, so one that is there from today on needs no new start.
-Never commit a key or use another tester's.
+Never commit a key.
