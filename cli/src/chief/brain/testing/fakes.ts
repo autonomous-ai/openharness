@@ -187,6 +187,9 @@ export class FakeDevices implements Devices {
     this.wake()
     return true
   }
+  /** What its voice was to make before it was said, and undefined where that was thrown away. */
+  readonly made: Array<string | undefined> = []
+  async makes(text?: string): Promise<void> { this.made.push(text); this.wake() }
   /** How likely it was that they were through, by the pause it was read of. */
   readonly read: Array<[id: string, chance: number]> = []
   async through(id: string, chance: number): Promise<void> { this.read.push([id, chance]); this.wake() }

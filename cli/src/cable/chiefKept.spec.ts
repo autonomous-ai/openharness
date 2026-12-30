@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { VoiceAccess } from '../chief/types.js'
+import { Ahead } from './chiefAhead.js'
 import { KeptVoice } from './chiefKept.js'
 
 const SENT = '[cheerful] Sent!', OUT = "I can't think right now."
@@ -51,6 +52,17 @@ describe('sentences that need no voice service', () => {
     // The person's own folder, as all of Chief's are.
     expect([statSync(folder).mode & 0o777, ...readdirSync(folder).map((name) => statSync(join(folder, name)).mode & 0o777)]).toEqual([0o700, 0o600, 0o600])
     expect(logs).toEqual(['[chief] kept sentences · 2 of 2'])
+  })
+
+  it('are not asked for either where they are made ahead', async () => {
+    const voice = kept()
+    await voice.prepare()
+    asked = []
+    const ahead = new Ahead(async () => voice.voice)
+    ahead.makes(SENT)
+    const parts: Buffer[] = []
+    for await (const part of ahead.over(voice.voice).speak(SENT, new AbortController().signal)) parts.push(part)
+    expect([Buffer.concat(parts).equals(soundOf(SENT)), asked]).toEqual([true, []])
   })
 
   // Chief starts by itself where one was there lately (services/devices.ts), so each greeting is a sign of its own.
