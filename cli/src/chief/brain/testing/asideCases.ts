@@ -1,5 +1,5 @@
 /**
- * What is heard softer in a pause of theirs: the end of what they were saying, trailing off or turning away, or somebody else in the room. Made up, in English and in Vietnamese.
+ * What is heard softer in a pause of theirs, or before they begin (OWN_BEGINNINGS, ROOMS_BEFORE): the end of what they were saying, trailing off or turning away, or somebody else in the room. Made up, in English and in Vietnamese.
  * For the real model alone (asideScore.ts).
  */
 export interface AsideCase { said: string; aside: string; /** What Chief or the agent had said last. */ last?: string }
@@ -26,4 +26,20 @@ export const ROOMS: AsideCase[] = all(
   ['In thực đơn ra.', 'trưa nay ăn gì'], ['Trang phà xong chưa?', 'alo, em nghe đây'], ['Gửi bản đồ cho chị Lan.', 'con chị học lớp mấy rồi'], ['Dời buổi họp sang thứ năm.', 'hôm qua kẹt xe quá trời'],
   ['Nút đó làm rộng hơn.', 'ai lấy cái sạc của mình vậy'], ['Tiệm bánh trả lời chưa?', 'dạ để em chuyển máy'], ['Mở cổng đi.', 'chiều nay trời mưa to đó'], ['Có gì chờ không?', 'tính tiền giúp anh'],
   ['Đổi tiêu đề ngắn thôi.', 'bên kia họp xong chưa ta'], ['Ai đang kẹt không?', 'xin lỗi, tôi chưa nghe rõ'],
+)
+/** Here [aside] comes before [said]. */
+export const OWN_BEGINNINGS: AsideCase[] = all(
+  ['the painter that the fence can wait', 'please tell'], ['make the heading shorter', 'okay so'], ['is the ferry page ready', 'by the way'], ['the bakery for the price', 'can you ask'],
+  ['but not before nine', 'yes', 'Shall it open the gate?'], ['the green one', 'no wait', 'Blue or green for the door?'], ['the map to Marta', 'send'], ['about the menu, print it on thick paper', 'hmm okay'],
+  ['at the shop today', 'how many people were'], ['the meeting to Thursday', 'let us move'], ['why it is so slow', 'I want to know'], ['the second photo on top', 'then put'],
+  ['the title is too long', 'I think'], ['stop for now', 'tell docs to'], ['for the garden team, roses please', 'one more thing'],
+  ['thợ sơn mai hãy làm', 'nói giúp'], ['đổi tiêu đề ngắn lại', 'à này'], ['trang phà xong chưa', 'cho hỏi'], ['nhưng đừng trước chín giờ', 'ừ', 'Mở cổng luôn nhé?'], ['bản đồ cho chị Lan', 'gửi'],
+)
+export const ROOMS_BEFORE: AsideCase[] = all(
+  ['tell the painter that the fence can wait', 'see you at lunch then'], ['make the heading shorter', 'he said the bus was late'], ['is the ferry page ready', 'yes hello, who is calling'],
+  ['ask the bakery for the price', 'and now the weather'], ['yes, but not before nine', 'the kids are at school', 'Shall it open the gate?'], ['the green one', "that's nine fifty please", 'Blue or green for the door?'],
+  ['send the map to Marta', 'did you try the soup'], ['print the menu on thick paper', 'can everybody see my screen'], ['how many people were at the shop today', "sorry, I didn't catch that"],
+  ['move the meeting to Thursday', 'my knee still hurts'], ['put the second photo on top', 'we should paint the kitchen this summer'], ['the title is too long', 'okay bye, talk to you later'],
+  ['tell docs to stop for now', 'who parked in front of the door'], ['what waits for me', 'the train leaves at six'], ['is anybody stuck', 'she never called him back'],
+  ['nói thợ sơn mai hãy làm', 'trưa nay ăn gì'], ['đổi tiêu đề ngắn lại', 'alo, em nghe đây'], ['trang phà xong chưa', 'hôm qua kẹt xe quá trời'], ['gửi bản đồ cho chị Lan', 'ai lấy cái sạc của mình vậy'], ['mở cổng đi', 'tính tiền giúp anh'],
 )

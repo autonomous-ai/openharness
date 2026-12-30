@@ -251,6 +251,16 @@ describe('something softer in their pause', () => {
     expect(asides).toMatchObject([{ heard: 'it can wait', behind: 'Tell Site that' }, { heard: 'who wants coffee', behind: 'Tell Site that' }])
     expect(devices.asides).toEqual([['v1', 1, true], ['v1', 2, false]])
   })
+  it('and what was heard before they began is asked about as that; a hum there stays in what they said', async () => {
+    talk.line({ perhaps: { id: 'v1', text: 'the painter it can wait' } })
+    odds = 2
+    talk.line({ aside: { id: 'v1', n: 1, text: 'please tell', isBefore: true } })
+    talk.line({ aside: { id: 'v1', n: 2, text: 'uh', isBefore: true } })
+    await settle()
+    expect(asides).toEqual([expect.objectContaining({ heard: 'please tell', ahead: 'the painter it can wait' })])
+    expect(asides[0]).not.toHaveProperty('behind')
+    expect(devices.asides).toEqual([['v1', 1, true]])
+  })
   it('a hum is not, and nothing is told where the model tells nothing, or the pause is over', async () => {
     talk.line({ perhaps: { id: 'v1', text: 'Tell Site that' } })
     await hears(1, 'uh')
