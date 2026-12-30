@@ -1337,11 +1337,17 @@ export function openByCode(talk: Talking): ByCode {
         await talk.sayBack(turn, asked, { option: other, sure: false }, true)
         return true
       }
-      // The list is long to listen to: it is read only when they ask for it.
-      const short = asked.options.map(bareOption).join()
-      if (asksOptions(heard) && short.length <= 2 * BACK_LETTERS && tongueOf(short) === talk.tongue) return did('they ask what they can choose from', () => talk.finish(turn, optionsSaid(asked.options, talk.tongue)))
     }
     const named = mentioned(talk.reader.agents(), heard)
+    // The list is long to listen to: it is read only when they ask for it, and then all of it, of the one that they name. "What are the
+    // choices for Shop?" had got those of the one before them, and "Here only, or wider?" for three.
+    if (asksOptions(heard) || asksOptions(turn.whole ?? heard)) {
+      const waits = talk.decisions.open().filter((d) => !isIdea(d)), topic = wantsTopic(talk.waits().filter(({ id }) => waits.some((d) => d.id === id)), heard) ?? nearTo(waits, heard, 2)[0]?.id, theirs = waits.filter((d) => named.some(({ agent }) => agent.id === d.agent))
+      const of = theirs.length ? (theirs.length === 1 ? theirs[0] : theirs.find((d) => d.id === asked?.id || d.id === topic)) : waits.find((d) => d.id === topic) ?? asked
+      const all = of && of.options.length > 1 && !isUntold(of) && tongueOf(of.options.map(bareOption).join()) === talk.tongue ? optionsSaid(of.options, talk.tongue) : ''
+      const text = all && of && of.id !== asked?.id ? thatOneSaid(talk.nameOf(of.agent), all, talk.tongue) : all
+      if (of && text && text.length <= MOST_LETTERS) return did('they ask what they can choose from', () => talk.finish(turn, text, { asks: of.id }))
+    }
     // "The Bakery one could ask Mia": nobody was told to, and it is what they would like.
     const could = couldDo(heard, talk.reader.agents())
     if (could && !isTwice(could.agent, could.words)) {

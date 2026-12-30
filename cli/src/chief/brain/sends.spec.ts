@@ -1061,3 +1061,46 @@ describe('words that were all doubted go to nobody before they were said back', 
     expect(await doubt('Yes.')).toBe('Open it, yes?')
   })
 })
+
+describe('all that there is to choose from is said when it is asked for', () => {
+  const add = (name: string, question: string, options: string[], more: Partial<Decision> = {}): Decision => {
+    const agent = reader.agents().find((one) => one.name === name)!
+    return decisions.add({ kind: 'design', agent: agent.id, message: reader.write(agent, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, why: '', ...more })
+  }
+  const where = (): Decision => add('Shop', 'Where may gift cards be sold?', ['Only in our country', 'In the whole EU', 'Everywhere'], { topic: 'Gift cards', spoken: 'Shop asks where gift cards may be sold. Here only, or wider?' })
+  const subject = (): Decision => add('Mail', 'Which subject line for the January newsletter?', ['Yes, "Winter glaze is here"', 'No, "A bowl for the cold days"'], { topic: 'Subject line', spoken: 'The January newsletter is ready. Go with "Winter glaze is here"?', yes: 0, no: 1 })
+  const ways = ['Only in our country', 'In the whole EU', 'Everywhere']
+  beforeEach(() => { claims = 'Gift cards are off, as you said. Shop asks where they may be sold. Here only, or wider?' })
+
+  it.each(['What are the choices for Shop?', 'What are the choices?', 'What can I choose for Shop?', 'Read me all three.', 'Give me all the options.', 'What does Shop let me pick from?', 'Tell me every option.'])('of the one before them: "%s"', async (words) => {
+    where(); await tap()
+    const said = await say(words)
+    for (const way of ways) expect(said.toLowerCase()).toContain(way.toLowerCase())
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['What are the choices for Shop?', 'What are the options on the gift cards?'])('of one that they name, whatever is before them: "%s"', async (words) => {
+    subject(); await tap(); where()
+    const said = await say(words)
+    for (const way of ways) expect(said.toLowerCase()).toContain(way.toLowerCase())
+    // A yes after that is to none of them, and not to the one before.
+    await say('Yes')
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['Read me both subject lines again.', 'Read me both.', 'What are the two?', 'Say both again.', 'Both subject lines, please.'])('of two, where a yes takes one: "%s"', async (words) => {
+    subject(); await tap(); claims = 'Subject line: go with "Winter glaze is here"?'
+    const said = await say(words)
+    expect(said).toContain('Winter glaze is here'); expect(said).toContain('A bowl for the cold days')
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['Shop cho chọn những gì?', 'Có những lựa chọn nào?', 'Đọc cả ba đi.', 'Đọc hết các lựa chọn cho nghe.'])('in Vietnamese: "%s"', async (words) => {
+    add('Shop', 'Thẻ quà tặng bán ở đâu?', ['Chỉ trong nước', 'Cả châu Âu', 'Khắp nơi'], { topic: 'Thẻ quà tặng', spoken: 'Thẻ quà tặng bán ở đâu? Trong nước, hay rộng hơn?' }); await tap()
+    claims = 'Trong nước thôi, hay rộng hơn?'
+    const said = await say(words)
+    for (const way of ['trong nước', 'châu Âu', 'khắp nơi']) expect(said.toLowerCase()).toContain(way.toLowerCase())
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['Both.', 'Do both.', 'Use both subject lines.', 'All three.'])('and an answer is none of that: "%s"', async (words) => {
+    subject(); await tap(); claims = 'Which one first?'
+    expect(await say(words)).not.toMatch(/"Winter glaze is here",? or "A bowl/)
+  })
+})
