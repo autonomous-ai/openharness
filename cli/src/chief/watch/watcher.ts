@@ -458,10 +458,10 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   }
   /** As the Pro has them, then those it was not sent. */
   function waiting(): Now['waiting'] {
-    const rows = new Map(list?.rows.map((row, i) => [row.id, { topic: row.topic, i }] as const))
-    const at = (id: string): number => rows.get(id)?.i ?? Infinity
+    const rows = new Map(list?.rows.map((row, i) => [row.id, i] as const))
+    const at = (id: string): number => rows.get(id) ?? Infinity
     return [...decisions.values()].filter(isOpen).sort((a, b) => (at(a.id) === at(b.id) ? a.t.localeCompare(b.t) : at(a.id) - at(b.id)))
-      .map(({ id, question, t, until, agent }) => ({ id, question, t, agent: nameOf(agent), ...(until ? { until } : {}), ...(rows.has(id) ? { topic: rows.get(id)!.topic } : {}) }))
+      .map(({ id, question, t, until, agent }) => ({ id, question, t, agent: nameOf(agent), ...(until ? { until } : {}) }))
   }
 
   function now(): Now {

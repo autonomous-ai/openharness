@@ -71,7 +71,7 @@ describe('an agent stopped', () => {
   })
   it('says that one was taken back, and never that it still waits', () => {
     const brought = [message('m', 'a1', 'Should I open it tonight?'), look('l', 'a1', 'm', run(true, 'a'), run(true, 'b')), { id: 'd', kind: 'decision' as const, title: 'Opened d1-k3f: Open the beta tonight?', agent: 'a1', decision: 'd1-k3f', from: ['l'] }]
-    for (const [title, says] of [['Took d1-k3f back: it is settled already', 'Taken back: it is settled already'], ['Taken back: Open the beta tonight?', 'Taken back: Open the beta tonight?']]) {
+    for (const [title, says] of [['Took d1-k3f back: it is settled already', 'Taken back: It is settled already.'], ['Taken back: Open the beta tonight?', 'Taken back: Open the beta tonight?']]) {
       expect(joined([...brought, { id: 'b', kind: 'decision', title, agent: 'a1', decision: 'd1-k3f', from: ['l'] }])[0]!.did.map((one) => [one.what, one.text])).toEqual([['brought', 'The beta is ready. Open it tonight?'], ['nothing', says]])
     }
   })

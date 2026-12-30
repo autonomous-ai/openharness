@@ -53,8 +53,8 @@ export interface ChiefEvent {
   in: { who: 'agent' | 'you' | 'pro' | 'chief' | 'news'; agent?: string; name?: string; text: string; more?: number }
   /** [bring]: how many of how many would bring it to the person. Without a [text] it has none yet: it is being thought. */
   /** [more]: how many agents more it wrote of, for one that was told of several. [votes]: each of those with its reason, of an
-   *  event that is not quiet; without a [yes] no answer came. A Chief of an older Harness tells none. */
-  thoughts: Array<{ step: string; text: string; more?: number; ms?: number; bring?: [number, number]; votes?: Array<{ yes?: boolean; why: string }>; failed?: boolean }>
+   *  event that is not quiet; without a [yes] no answer came. [led]: it is what brought a decision to them. A Chief of an older Harness tells neither. */
+  thoughts: Array<{ step: string; text: string; more?: number; ms?: number; bring?: [number, number]; votes?: Array<{ yes?: boolean; why: string }>; led?: true; failed?: boolean }>
   did: Array<{
     what: 'brought' | 'said' | 'sent' | 'closed' | 'noted' | 'nothing' | 'waits' | 'failed'
     text: string; step: string; at: string; agent?: string
@@ -110,7 +110,7 @@ export interface Now {
   /** The steps under way this moment, the oldest first. */
   doing: Brief[]
   /** Each decision that waits, in the Pro's order where that is known, and else the oldest first. */
-  waiting: Array<{ id: string; question: string; t: string; agent?: string; until?: string; topic?: string }>
+  waiting: Array<{ id: string; question: string; t: string; agent?: string; until?: string }>
   /** The person's talk with Chief that is on, or was over two minutes ago at most: when it began, how often they spoke, and
    *  how many messages went to agents. */
   talk?: { id: string; at: string; turns: number; sent: number }

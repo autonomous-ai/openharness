@@ -24,7 +24,7 @@ button, input { font: inherit; color: inherit; }
 button { cursor: default; }
 :focus-visible { outline: 2px solid var(--said); outline-offset: 2px; border-radius: 4px; }
 h1, h2, h3, h4, p, ul, ol, dl, dd { margin: 0; padding: 0; }
-.soft { color: var(--soft); } .faint { color: var(--faint); }
+.soft { color: var(--soft); }
 .link { background: none; border: 0; padding: 0; color: var(--said); text-align: inherit; }
 .link:hover { text-decoration: underline; text-underline-offset: 3px; }
 

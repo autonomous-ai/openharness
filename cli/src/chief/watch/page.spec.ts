@@ -105,7 +105,7 @@ describe.skipIf(!path)('the page', () => {
   it('has beside a quiet one all that was noted, in its own column, and no words where there is no reason', async () => {
     append(news('two', 'agent-8', 'Both are done.'), { id: 'two-l', at: at(), kind: 'look', title: 'Looked', agent: 'agent-8', from: ['two'], ms: 900, runs: [1, 2, 3].map(() => ({ ms: 900, out: '{"bring":true,"why":"The colour is yours."}' })) }, { id: 'two-d', at: at(), kind: 'decision', title: 'Not opened: the same is open for storage', agent: 'agent-8', from: ['two-l'] },
       { id: 'two-p', at: at(), kind: 'page', title: 'Wrote the page: shed', from: ['two-l'], in: 'The shed is red' }, { id: 'two-q', at: at(), kind: 'page', title: 'Wrote the page: fence', from: ['two-l'], in: 'The fence is up' }, { id: 'tapped', at: at(), kind: 'touch', title: 'Tapped the light' })
-    await reads('two', /Shed: The shed is red\s+Fence: The fence is up$/, 2)
+    await reads('two', /Shed: The shed is red\.\s+Fence: The fence is up\.$/, 2)
     expect(await page.run(`(() => { const [, thought, did] = [...document.querySelectorAll('${is('two')} > .row > .cell')].map((one) => one.getBoundingClientRect()); return did.top === thought.top && did.left >= thought.right })()`)).toBe(true)
     await reads('tapped', /You tapped the light/)
     expect(await text(is('tapped'))).not.toMatch(/Nothing/)
@@ -115,7 +115,7 @@ describe.skipIf(!path)('the page', () => {
     const vote = (bring: boolean, why: string): object => ({ ms: 900, out: JSON.stringify({ bring, why }) })
     append(message('back', 'agent-8', 'Shall I repaint the gate?'), { id: 'back-1', at: at(), kind: 'look', title: 'Looked', agent: 'agent-8', from: ['back'], ms: 900, runs: [vote(true, 'The colour is yours.'), vote(false, 'It could go on.')] }, { id: 'back-2', at: at(), kind: 'look', title: 'Looked', agent: 'agent-8', from: ['back', 'back-1'], ms: 900, runs: [vote(true, 'It stopped.')] },
       { id: 'back-d', at: at(), kind: 'decision', title: 'Opened d96 for storage: Repaint the gate?', agent: 'agent-8', from: ['back-2'] }, { id: 'back-e', at: at(), kind: 'decision', title: 'Took d96 back: it is settled already', agent: 'agent-8', from: ['back-2'] })
-    await reads('back', /“Repaint the gate\?”\n+Taken back: it is settled already\n+Right\s+Wrong$/, 2)
+    await reads('back', /“Repaint the gate\?”\n+Taken back: It is settled already\.\n+Right\s+Wrong$/, 2)
     expect((await columns('back'))[1]).toMatch(/^2 of 3 say you need to know · 1\.8 s\n+Yes\s+The colour is yours\.\n+No\s+It could go on\.\n+Yes\s+It stopped\.$/)
   })
 
@@ -524,7 +524,7 @@ describe.skipIf(!path)('the page', () => {
     expect(readFileSync(join(made.folder, 'marks.jsonl'), 'utf8')).not.toContain('it was printed')
     await page.run('(() => { window.fetch = realFetch; void load() })()')
     await page.until(`document.querySelector('${is('fails')} .judged [role=status]')?.textContent === 'Kept'`)
-    expect(readFileSync(join(made.folder, 'marks.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)).at(-1)).toMatchObject({ step: 'fails-d', right: false, note: 'it was printed', cause: { what: 'late' } })
+    expect(readFileSync(join(made.folder, 'marks.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)).at(-1)).toMatchObject({ step: 'fails-d', right: false, note: 'it was printed', cause: { what: 'late' } })
     expect(await note('fails')).toBe('it was printed')
     await page.key('Escape')
   })

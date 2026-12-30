@@ -19,7 +19,7 @@ const AGREE = 2
 type Act = 'opened' | 'typed' | 'decided' | 'later' | 'back' | 'closed' | 'refused' | 'outcome' | 'stays'
 const ACTS: Array<[RegExp, Act]> = [
   [/^(?:Opened|An idea of its own)\b/, 'opened'], [/^They answered .* at the keyboard:/s, 'typed'], [/^They decided for\b/, 'decided'], [/^Put off\b/, 'later'], [/^Back after\b/, 'back'],
-  [/^(?:No longer waits|Closed|Answered:)/, 'closed'], [/^(?:Not opened|Held back|Taken back)\b/, 'refused'], [/^What came of\b/, 'outcome'],
+  [/^(?:No longer waits|Closed|Answered:)/, 'closed'], [/^(?:Not opened|Held back|Taken back|Took \S+ back)\b/, 'refused'], [/^What came of\b/, 'outcome'],
 ]
 export const actOf = (title: string): Act => ACTS.find(([shape]) => shape.test(title))?.[1] ?? 'stays'
 const after = (title: string): string => title.slice(title.indexOf(':') + 1).trim()
@@ -215,6 +215,9 @@ export class Events {
       const { options, pick, why } = decision
       return { choice: { options, ...(options[pick] !== undefined ? { pick } : {}), ...(why ? { why: say(why, false) } : {}) } }
     }
+    /** What each look has so far: where two of it differ it asks the rest in a step of its own, which comes from the one before. */
+    const rounds = new Map<string, { step: Brief; runs: NonNullable<Brief['runs']>; ms: number }>()
+    const isOpen = ({ step, runs }: { step: Brief; runs: NonNullable<Brief['runs']> }): boolean => !step.title.startsWith('Stopped') && [true, false].every((bring) => runs.filter((run) => run.bring === bring).length < AGREE)
     const isSent = steps.some((step) => step.kind === 'sent')
     for (const step of steps) {
       const isLive = this.known.isLive(step)
@@ -226,11 +229,15 @@ export class Events {
             event.thoughts.push({ step: step.id, text: one ? [one, two].filter(Boolean).map((line) => say(line!, false)).join(' ') : 'Nothing new for you in this.', ...(rest.length ? { more: rest.length } : {}), ...(step.ms !== undefined ? { ms: step.ms } : {}), ...(step.runs?.every((run) => run.failed !== undefined) ? { failed: true } : {}) })
             break
           }
-          const said = step.runs?.filter((run) => run.bring !== undefined) ?? [], yes = said.filter((run) => run.bring).length
+          const before = step.kind === 'look' ? step.from?.map((id) => rounds.get(id)).find((one) => one && isOpen(one)) : undefined
+          const runs = [...before?.runs.filter((run) => run.bring !== undefined) ?? [], ...step.runs ?? []], ms = step.ms === undefined ? undefined : step.ms + (before?.ms ?? 0)
+          if (step.kind === 'look') rounds.set(step.id, { step, runs, ms: ms ?? 0 })
+          if (before) event.thoughts = event.thoughts.filter((one) => one.step !== before.step.id)
+          const said = runs.filter((run) => run.bring !== undefined), yes = said.filter((run) => run.bring).length
           const carried = said.find((run) => run.bring === yes >= AGREE && run.why) ?? said.find((run) => run.why)
           const text = say(carried?.why ?? step.gist ?? '', false) || (step.kind === 'talk' && step.runs?.some((run) => run.failed === undefined) ? 'It answered at once.' : '')
           const failed = !isLive && !!step.runs?.length && step.runs.every((run) => run.failed !== undefined)
-          if (text || isLive || failed) event.thoughts.push({ step: step.id, text: text || (failed ? 'No answer came.' : ''), ...(step.ms !== undefined ? { ms: step.ms } : {}), ...(said.length ? { bring: [yes, said.length] as [number, number], votes: step.runs!.map((run) => ({ ...(run.bring !== undefined ? { yes: run.bring } : {}), why: say(run.why ?? '', false) })) } : {}), ...(failed ? { failed } : {}) })
+          if (text || isLive || failed) event.thoughts.push({ step: step.id, text: text || (failed ? 'No answer came.' : ''), ...(ms !== undefined ? { ms } : {}), ...(said.length ? { bring: [yes, said.length] as [number, number], votes: runs.map((run) => ({ ...(run.bring !== undefined ? { yes: run.bring } : {}), why: say(run.why ?? '', false) })) } : {}), ...(failed ? { failed } : {}) })
           break
         }
         // Answered with no model asked: the rule that held is the thought.
@@ -254,7 +261,7 @@ export class Events {
             case 'decided': if (!isSent) did('closed', step, `You decided: ${unquoted(after(step.title))}`); break
             case 'later': did('waits', step, `Put off: ${asks(step)}`); break
             case 'closed': did('closed', step, `It no longer waits for you: ${asks(step)}`); break
-            case 'refused': did('nothing', step, say(after(step.title).replace(/^./, (letter) => letter.toUpperCase()))); break
+            case 'refused': did('nothing', step, /^T/.test(step.title) ? `Taken back: ${say(after(step.title))}` : say(after(step.title).replace(/^./, (letter) => letter.toUpperCase()))); break
             case 'outcome': did('noted', step, say(after(step.title))); break
             case 'stays': did('waits', step, `It still waits for you: ${asks(step)}`); break
           }
@@ -262,6 +269,9 @@ export class Events {
       }
       if (step.mark) event.mark = step.mark
     }
+    const opening = steps.find((step) => step.kind === 'decision' && actOf(step.title) === 'opened')
+    const led = opening && event.thoughts.findLast((one) => opening.from?.includes(one.step) && this.known.brief(one.step)?.kind !== 'check')
+    if (led) led.led = true
     const live = steps.filter((step) => this.known.isLive(step))
     event.now = live.some((step) => step.kind === 'said') ? 'speaking' : live.some((step) => step.kind === 'sent') ? 'sending' : live.some((step) => step.kind !== 'heard') ? 'thinking'
       : live.length || (root.kind === 'message' && steps.length === 1 && /looked at (?:on its own )?now|is looked at on its own/.test(root.code ?? '') && this.known.now() - Date.parse(root.at) < READING_MS) ? 'reading' : undefined
