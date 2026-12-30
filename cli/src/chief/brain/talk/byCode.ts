@@ -401,7 +401,7 @@ export function openByCode(talk: Talking): ByCode {
   }
   /** Their orders that wait, and those of them that they spoke of just now: said in the last exchange, or asked about in it. None where something of another is before them. */
   const waitingNow = ({ asked, stands, before, unnamed }: Answering): { waiting: Array<[string, NonNullable<Exchange['sent']>[number]]>; now: string[]; isOther: boolean } => {
-    const waiting = [...talk.underWay].filter(([, one]) => one.asks), isOther = Boolean(stands.offer || stands.crowd || stands.which || stands.whom || stands.again || unnamed)
+    const waiting = [...talk.underWay].filter(([, one]) => one.asks), isOther = Boolean(stands.offer || stands.crowd || stands.which || stands.whom || stands.things || stands.again || unnamed)
     const now = waiting.filter(([id, { agent }]) => talk.past.at(-1)?.sent?.some((one) => one.id === id) || saysWaits(before, talk.nameOf(agent), talk.reader.agents().map(({ id }) => talk.nameOf(id))))
     return { waiting, now: !isOther && now.some(([, one]) => asked === undefined || asked.agent === one.agent) ? now.map(([id]) => id) : [], isOther }
   }

@@ -134,7 +134,7 @@ export const asksToLeave = (spoken: string): boolean => !namesTwoWays(spoken) &&
 const waysOf = (question: string): number => {
   // "For the fair, here or further?" names two, "For staff, guests, or press?" and "Free, 5, or 10 dollars?" three. In "bài này hay" nothing is chosen from.
   const bare = question.replace(/^[^,:]*:\s*/u, '').replace(/^(?:so|well|and|okay|ok|vậy|thế)\b,? /iu, ''), or = / (?:or|hay|hoặc)(?! (?:quá|lắm))(?= )/iu
-  const asks = /, (?:or|hay|hoặc) /iu.test(bare) ? bare : bare.replace(/^(?:for|in|at|on|with|to|cho|với|về) [^,]*, /iu, '')
+  const asks = /, (?:or|hay|hoặc) /iu.test(bare) ? bare : bare.replace(/^(?:for|in|at|on|with|to) (?:the|this|that|our|your|my) [^,]*, /iu, '')
   return namesTwoWays(question) && or.test(` ${asks}`) ? asks.split(/,(?: (?:or|hay|hoặc|and|và)(?= ))?| (?:or|hay|hoặc|and|và)(?= )/iu).filter((way) => /[\p{L}\p{N}]/u.test(way)).length : 1
 }
 /** Why nobody would say it so, or undefined when a person would. */
