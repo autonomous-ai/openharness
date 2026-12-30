@@ -585,7 +585,7 @@ describe('Chief begins', () => {
     // They work on something else at their desk.
     reader.goes({ there: false, since: at, lastWord: new Date(Date.now() + 90 * 60_000).toISOString() })
     await pass(2 * 60 * 60_000 + 60_000)
-    // With no sign of them for ten minutes a minute's quiet is no pause: it waits for the next thing they do (part 13a).
+    // With no sign of them for ten minutes a minute's quiet is no pause: it waits for the next thing they do, two minutes at most (part 13a).
     expect(devices.clips).toHaveLength(2)
     const now = new Date().toISOString()
     reader.goes({ there: true, since: now, lastWord: now })
