@@ -59,6 +59,7 @@ export const openStores: OpenStores = (deps) => {
       byKey.set(one.key, store)
       store.follow(one)
     },
+    caughtUp: async (key) => { await byKey.get(key)?.caughtUp() },
     leave,
     close: async () => {
       const all = [...stores.values()]
@@ -123,6 +124,11 @@ class Store {
     for (const key of [...this.followed.keys()]) this.leave(key)
     for (const timer of [this.soon, this.later, this.retry]) if (timer) clearTimeout(timer)
     this.unwatch()
+  }
+
+  async caughtUp(): Promise<void> {
+    this.look()
+    while (this.isLooking) await this.looking
   }
 
   private ask(): void {

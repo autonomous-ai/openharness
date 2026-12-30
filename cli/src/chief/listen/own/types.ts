@@ -9,6 +9,12 @@ export interface StoreConversation { key: string; engine: string; store: string;
  *  [isMarked]: its engine marks its prompt as no person's. */
 export interface StoreNews { key: string; rows: Array<{ said: Said[]; at: string; place: Place; hasCalled?: true; scheduled?: string[]; isMarked?: true }>; standing?: import('../history.js').Standing }
 
-export interface Stores { follow(one: StoreConversation): void; leave(key: string): void; close(): Promise<void> }
+export interface Stores {
+  follow(one: StoreConversation): void
+  /** Resolves once all that its conversation has by now is told, or can't be read now. */
+  caughtUp(key: string): Promise<void>
+  leave(key: string): void
+  close(): Promise<void>
+}
 
 export type OpenStores = (deps: { told(news: StoreNews): void; log(line: string): void; now(): number; bySize?: boolean }) => Stores

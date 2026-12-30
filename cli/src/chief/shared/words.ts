@@ -105,7 +105,7 @@ function timeIn(value: unknown, most = Infinity): string | null {
 }
 
 /** One of a computer's agents, as the others know it. */
-export interface AgentRow extends Pick<ChiefAgent, 'id' | 'name' | 'engine' | 'folder' | 'state' | 'question' | 'startedBy' | 'at'> {
+export interface AgentRow extends Pick<ChiefAgent, 'id' | 'name' | 'engine' | 'folder' | 'state' | 'question' | 'startedBy' | 'at' | 'conversation'> {
   /** Commands that still run once its turn is over. `waits`: it goes on when they end. */
   background?: { count: number; waits?: true }
 }
@@ -114,9 +114,12 @@ export interface AgentRow extends Pick<ChiefAgent, 'id' | 'name' | 'engine' | 'f
  *  listen/computer.ts): it is given as a digest, which is a plain one itself. */
 const questionId = (id: string): string => (/^[\w:.-]{1,200}$/.test(id) ? id : createHash('sha256').update(id).digest('hex').slice(0, 32))
 
+/** An engine's own id of a conversation: no path and no words. */
+const isConversation = (value: unknown): value is string => typeof value === 'string' && /^[\w:.-]{1,200}$/.test(value)
+
 /** [value] with what an agent's row may hold and nothing else: before it is sent, and as it comes. */
-function rowIn(value: unknown, now: number): AgentRow | null {
-  const { id, name, engine, folder, state, question, startedBy, at, background } = object(value), time = timeIn(at, now)
+export function rowIn(value: unknown, now: number): AgentRow | null {
+  const { id, name, engine, folder, state, question, startedBy, at, background, conversation } = object(value), time = timeIn(at, now)
   if (typeof id !== 'string' || !isFileName(id) || !STATES.has(state) || time === null) return null
   const text = (one: unknown, most = NAME_MOST): string => (typeof one === 'string' ? cutText(redact(cutText(one, most * 2)), most) : '')
   const asked = object(question), { count, waits } = object(background)
@@ -125,9 +128,10 @@ function rowIn(value: unknown, now: number): AgentRow | null {
     // Its name alone: a path never leaves its computer.
     folder: text(typeof folder === 'string' ? folder.split(/[\\/]/).filter(Boolean).at(-1) : ''),
     state: state as ChiefState, at: time,
-    ...(typeof asked.id === 'string' && typeof asked.text === 'string' && { question: { id: questionId(asked.id), text: text(asked.text, MESSAGE_MAX), options: list(asked.options).slice(0, OPTIONS_MOST).map((one) => text(one, OPTION_MOST)) } }),
+    ...(typeof asked.id === 'string' && typeof asked.text === 'string' && { question: { id: questionId(asked.id), text: text(asked.text, MESSAGE_MAX), options: list(asked.options).slice(0, OPTIONS_MOST).map((one) => text(one, OPTION_MOST)), ...(asked.isLeave === true && { isLeave: true as const }) } }),
     ...(typeof startedBy === 'string' && { startedBy: text(startedBy) }),
     ...(isCount(count) && count > 0 && { background: { count, ...(waits === true && { waits }) } }),
+    ...(isConversation(conversation) && { conversation }),
   }
 }
 

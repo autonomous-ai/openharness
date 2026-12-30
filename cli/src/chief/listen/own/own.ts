@@ -28,13 +28,20 @@ export interface Source {
   follow(changed: () => void): () => void
 }
 
+/** What an agent's turn stands at. Never the call itself: a command it may still ask leave for is told to nobody. */
+export type OwnStanding = Omit<Standing, 'call'>
+/** How an agent stands, for how often its file is looked at: `untold` where nothing tells of a change. */
+export type Stands = 'work' | 'rest' | 'untold'
+
 /** News of an agent. `standing`: what it stands at now. `hasCalled`: a command of it ran. `tookBack`: the numbers of lines that
  *  were told as the person's and are not. */
-export interface OwnNews { agent: string; messages: ChiefMessage[]; standing?: Standing; hasCalled?: true; tookBack?: number[] }
+export interface OwnNews { agent: string; messages: ChiefMessage[]; standing?: OwnStanding; hasCalled?: true; tookBack?: number[] }
 
 export interface Own {
   follow(told: (news: OwnNews) => void): () => void
-  standing(agent: string): Standing | undefined
+  standing(agent: string): OwnStanding | undefined
+  /** [agent] stands so now. Resolves once all that its conversation has by now is written and told, as far as it can be. */
+  stands(agent: string, how: Stands): Promise<void>
   /** Takes its words. What it said until now is not written once this returns, read already or not. */
   forget(agent: string): void
   /** Resolves once all that the source has is read to its end. */
@@ -128,9 +135,11 @@ interface Reading extends Conversation {
   waiting: Waiting[]
   /** While something waits before it is told whose it is: ends that. */
   stopHolding?: () => void
+  /** Called once nothing waits so. */
+  released: Array<() => void>
   /** When the question that stands, or the first of several, was asked, in ms. */
   asked?: number
-  standing?: Standing
+  standing?: OwnStanding
   hasCalled: boolean
   isDue: boolean
 }
@@ -183,7 +192,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
   let count = Math.max(kept.highest((error) => sayOnce(`[chief] listen: an agent's words could not be read · ${errorKind(error)}`)), saved.n, Math.floor(now() / 1000))
   const readings = new Map<string, Reading>(), byKey = new Map<string, Reading>(), followers = new Set<(news: OwnNews) => void>()
   /** What its followers know each agent to stand at. */
-  const toldOf = new Map<string, Standing>()
+  const toldOf = new Map<string, OwnStanding>()
   /** One an agent at most: it is read on once these are written. */
   const debts = new Map<string, Debt>()
   /** Answers that are the person's as far as is known, by their numbers, and are looked at once more. */
@@ -211,7 +220,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     save()
   }
   /** What it stands at is not known before all is read, nor told before what waits is: until then it is what it was. */
-  const standingOf = (one: Reading): Standing | undefined => (one.catchingUp || one.stopHolding ? toldOf.get(one.agent) : one.standing)
+  const standingOf = (one: Reading): OwnStanding | undefined => (one.catchingUp || one.stopHolding ? toldOf.get(one.agent) : one.standing)
   const tell = (agent: string, one: Reading | undefined, messages: KeptLine[], tookBack: number[] = []): void => {
     const standing = one && standingOf(one), hasCalled = one?.hasCalled
     if (!messages.length && !hasCalled && !tookBack.length && isSame(standing, toldOf.get(agent))) return
@@ -290,7 +299,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
   }
   /** What one read of the disk gave is written at once: the lines of it all come before anything else runs. */
   const due = (one: Reading, standing: Standing | undefined): void => {
-    one.standing = standing
+    one.standing = standing && { id: standing.id, ...(standing.asked ? { asked: standing.asked } : {}) }
     if (one.isDue) return
     one.isDue = true
     queueMicrotask(() => { one.isDue = false; if (byKey.get(one.key) === one) flush(one) })
@@ -314,7 +323,22 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     // All that waits by then was waited for: each for a time of its own would add up.
     one.stopHolding ??= after(KEYS_MS, () => { one.stopHolding = undefined; for (const waiting of one.waiting) waiting.isLooked = true; flush(one) })
   }
-  const release = (one: Reading): void => { one.stopHolding?.(); one.stopHolding = undefined }
+  const release = (one: Reading): void => {
+    one.stopHolding?.()
+    one.stopHolding = undefined
+    for (const done of one.released.splice(0)) done()
+  }
+  /** Reads what [agent]'s conversation has by now. How it stands is for the follower of its file, once that goes by it. */
+  const readNow = async (agent: string, _how: Stands): Promise<void> => {
+    let one = readings.get(agent)
+    // Its conversation is only being begun, or is to be.
+    if (!one || one.catchingUp) { await settled(); one = readings.get(agent) }
+    if (!one) return
+    await (one.path === undefined ? stores : files).caughtUp(one.key)
+    // What the last read gave is written in the turn after.
+    await Promise.resolve()
+    if (one.stopHolding) await new Promise<void>((done) => { one.released.push(done) })
+  }
   /** Puts [answer] right, which was written as the person's, where another agent pressed it. */
   const lookAt = (agent: string, answer: KeptLine): void => {
     // What could not be written yet is first; and while the keys can't be read, that is seen later still.
@@ -578,7 +602,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     remember([...wanted.values()])
     for (const { agent, engine, session, path, store } of wanted.values()) {
       if (readings.has(agent) || debts.has(agent)) continue
-      const one: Reading = { agent, engine, session, ...(path ? { path } : { store }), key: `k${++keys}`, talk: talkOf({ agent, engine, session }), at: '', isUncut: false, isMet: false, catchingUp: 0, passingOver: 0, waiting: [], hasCalled: false, isDue: false }
+      const one: Reading = { agent, engine, session, ...(path ? { path } : { store }), key: `k${++keys}`, talk: talkOf({ agent, engine, session }), at: '', isUncut: false, isMet: false, catchingUp: 0, passingOver: 0, waiting: [], released: [], hasCalled: false, isDue: false }
       readings.set(agent, one)
       byKey.set(one.key, one)
       let end = (): void => {}
@@ -612,6 +636,11 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       if (!isClosed) again('', refresh)
     })
   }
+  const settled = async (): Promise<void> => {
+    for (let seen: Promise<void> | undefined; seen !== work;) { seen = work; await seen }
+    // What the last read gave is written in the turn after.
+    await Promise.resolve()
+  }
   const unfollow = source.follow(refresh)
   refresh()
   const prune = (): void => {
@@ -637,11 +666,8 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       const read = readings.get(agent)
       if (read && isTimeless(read)) void passOver(read, files.caughtUp(read.key)).catch((error: unknown) => unread(read, error))
     },
-    async settled() {
-      for (let seen: Promise<void> | undefined; seen !== work;) { seen = work; await seen }
-      // What the last read gave is written in the turn after.
-      await Promise.resolve()
-    },
+    stands: readNow,
+    settled,
     async close() {
       if (isClosed) return
       isClosed = true
