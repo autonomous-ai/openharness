@@ -17,7 +17,6 @@ import { asksPicture, clauses, content, isAllDoubted, isQuestion, isShaky, plain
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { whomTold } from '../other.js'
 import { asksChief, hasNumber, hushSaid, isPrivate, notAloud, unsentSaid } from '../quiet.js'
-import { screenQuestion } from '../private.js'
 import { leftSaid, thoseSaid } from '../picking.js'
 import { handles, mentioned, namedIn } from '../names.js'
 import { asksToLeave, tappedSaid } from '../sound.js'
@@ -384,7 +383,7 @@ export function openSays(talk: Talking): Says {
     if (bright && [saidIn(turn), became, said_, asIdea(bright)].join(' ').length <= MOST_LETTERS) up = bright
     if (turn.signal.aborted) return
     if (up && talk.covered(up)) {
-      said_ = [said_, screenQuestion(talk.nameOf(up.agent), talk.tongue)].filter(Boolean).join(' ')
+      said_ = [said_, talk.offerSaid(up)].filter(Boolean).join(' ')
       stands.reads = [up.id]
       up = undefined
     }
@@ -548,7 +547,7 @@ export function openSays(talk: Talking): Says {
     let d: Decision | undefined
     for (const one of all) if (!d && await talk.still(one.id, STILL_MS)) d = one
     if (d && talk.covered(d) && !isRead && !talk.isQuiet()) {
-      const text = screenQuestion(talk.nameOf(d.agent), talk.tongue)
+      const text = talk.offerSaid(d)
       talk.table = undefined
       talk.keep({ t: talk.iso(talk.now()), heard, said: text, stands: { tells: true, reads: [d.id] } }, false)
       await speak({ text, answers, from: [from], decision: d.id, tells: true, reads: [d.id] })

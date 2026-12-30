@@ -160,12 +160,14 @@ export async function checkNames(d: Matter, agents: ChiefAgent[], ask: ((questio
 
 /** Never "check the screen": what is private is offered aloud, and a yes hears it (owner, 2026-12-30: always voice, never UI). */
 const HEAR: Record<Tongue, string> = { en: 'Want to hear it?', vi: 'Nghe luôn nhé?' }, DETAILS: Record<Tongue, string> = { en: 'Want the details?', vi: 'Nghe chi tiết nhé?' }
-export const screenQuestion = (who: string, tongue: Tongue): string => tongue === 'vi'
-  ? who + ' có câu hỏi. ' + HEAR.vi
-  : who + ' has a question for you. ' + HEAR.en
+const NEWS: Record<Tongue, string> = { en: HEAR.en, vi: 'Nghe luôn không?' }
+/** [isTold]: its agent asked nothing, and that it is theirs to decide Chief found: then it has no question. */
+export const screenQuestion = (who: string, tongue: Tongue, isTold = false): string => isTold ? who + (tongue === 'vi' ? ' có chuyện muốn báo. ' : ' has something for you. ') + NEWS[tongue]
+  : tongue === 'vi' ? who + ' có câu hỏi. ' + HEAR.vi
+    : who + ' has a question for you. ' + HEAR.en
 /** Several of them in one breath, with one question behind them. */
 export const screenAll = (notices: string[], tongue: Tongue): string => notices.length < 2 ? notices.join('')
-  : [...notices.map(one => [HEAR[tongue], DETAILS[tongue]].reduce((said, ask) => said.endsWith(ask) ? said.slice(0, -ask.length).trim() : said, one)), HEAR[tongue]].join(' ')
+  : [...notices.map(one => [HEAR[tongue], NEWS[tongue], DETAILS[tongue]].reduce((said, ask) => said.endsWith(ask) ? said.slice(0, -ask.length).trim() : said, one)), HEAR[tongue]].join(' ')
 
 export function screenWarning(d: Decision, who: string, tongue: Tongue): string {
   const did = d.warning?.did

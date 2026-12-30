@@ -359,7 +359,7 @@ terminal to see.
   word came, it is "Docs has stopped." / "Docs đã dừng." To an order to go on, which names no end, any finished piece is
   done. Where the agent asked nothing and Chief found that it is theirs to decide, it is "Shop has news about phone prices." / "Shop có tin về giá điện thoại." Who asks them something is not done, and one that failed "stopped because of
   an error" (not at a limit of the account). Where others may hear, a private question is
-  "Shop has a question for you." with no topic. Where Chief says who it is first, that comes after it. Who talked with Chief since they came back has been met: no "Welcome back" then, and
+  "Shop has a question for you." with no topic, and one whose agent asked nothing "Shop has something for you." / "Shop có chuyện muốn báo.", there and wherever a private one is offered. Where Chief says who it is first, that comes after it. Who talked with Chief since they came back has been met: no "Welcome back" then, and
   what they heard as they asked ("What did I miss?", "How is Docs?") is not told again.
 - The sentence is the model's, held to the agent's own words by code: its numbers and names stand there, it hides nothing
   that was left undone, and it holds no file, id or builders' word. Only the model says that something is done: code knows

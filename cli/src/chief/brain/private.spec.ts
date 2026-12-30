@@ -143,6 +143,34 @@ describe('what can be heard', () => {
     expect(last()).toBe('Welcome back. Docs is done. ' + question)
     expect(await aloud('Yes.')).toContain('tenant')
   })
+  // Its agent asked nothing, so it has no question (2026-12-31).
+  describe.each([['The tenant has signed the letter.', 'Shop has something for you. Want to hear it?', 'What needs me?'], ['Bên thuê ký thư rồi.', 'Shop có chuyện muốn báo. Nghe luôn không?', 'Có gì đang chờ?'], ['The tenant has signed. Shall I file it?', question, 'What needs me?']])('a private one whose agent wrote "%s"', (wrote, words, asks) => {
+    const isVi = asks !== 'What needs me?'
+    const opens = async (): Promise<Decision> => {
+      if (isVi) new Book(dir).write('talk', { t: new Date().toISOString(), heard: 'Có gì mới không?', said: 'Dạ.' })
+      await start()
+      const d = row('The letter', { message: reader.write(reader.agents()[0]!, 'agent', wrote).n, spoken: isVi ? 'Cất thư đi nhé?' : 'File the letter?' })
+      await pass(50)
+      return d
+    }
+    it('is offered so by itself, and read on a yes', async () => {
+      await opens()
+      await pass(25_000)
+      expect(last()).toBe(words)
+      expect(await aloud(isVi ? 'Ừ.' : 'Yes.')).toMatch(/letter|thư/)
+      expect(devices.sends).toEqual([])
+    })
+    it('by a tap', async () => { await touch(await opens()); expect(last()).toBe(words) })
+    it('as they ask what waits', async () => { await opens(); talk.line({ touch: 'talk' }); expect(await ask(asks)).toBe(words) })
+    it('and as they come back', async () => {
+      const wentAt = new Date(Date.now() - 25 * 60_000).toISOString()
+      await opens()
+      const at = new Date().toISOString()
+      reader.goes({ there: true, since: at, lastWord: at, wentAt })
+      await pass(5_000)
+      expect(last()).toBe(`${isVi ? 'Về rồi à!' : 'Welcome back.'} ${words}`)
+    })
+  })
   it('offers the marked question in a shared room', async () => {
     await start()
     row('The draft', { spoken: 'Send the letter to the tenant?' })

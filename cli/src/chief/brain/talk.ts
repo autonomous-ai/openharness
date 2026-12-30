@@ -528,6 +528,19 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.isPrivate = d => privateRow(d, reader.agents())
   const privacy = openPrivacy(() => reader.agents(), ordinary, () => talk.mayBeHeard() ? decisions.rows() : [])
   talk.covered = d => talk.mayBeHeard() && privacy.covered(d)
+  /** Of what is open, the ids whose agent asked nothing in the message that it is about: Chief found that it is theirs to decide. Read once for each message. */
+  let wrote = new Map<string, { message: number; isTold: Promise<boolean> }>()
+  const onlyTold = new Set<string>()
+  const readAsks = async (): Promise<void> => {
+    const were = wrote
+    wrote = new Map(talk.decisions.open().filter((d) => !d.screen && d.message > 0).map((d) => {
+      const had = were.get(d.id)
+      return [d.id, had?.message === d.message ? had : { message: d.message, isTold: talk.reader.read(d.agent, { before: d.message + 1, limit: 1 }).then(([one]) => one?.n === d.message && !mayAsk(one.text), () => false) }]
+    }))
+    for (const id of onlyTold) if (!wrote.has(id)) onlyTold.delete(id)
+    await Promise.all([...wrote].map(async ([id, { isTold }]) => { if (await isTold) onlyTold.add(id); else onlyTold.delete(id) }))
+  }
+  talk.offerSaid = (d, tongue = talk.tongue) => screenQuestion(talk.nameOf(d.agent), tongue, onlyTold.has(d.id))
 
   /** Somebody else is here. What Chief has just said, heard back by its own microphone, is nobody. */
   const notesOther = (heard: string): void => {
@@ -929,7 +942,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       showing = undefined
       const news = talk.reports.rows().filter(({ id }) => reads.includes(id)), rows = reads.flatMap((id) => covered.filter((d) => d.id === id)), [first, ...rest] = rows
       turn.code.push('they want to hear what was only offered, as it is private: it is read to them, and goes to nobody')
-      if (news.length) await talk.finish(turn, [reportSaid(news, handles(talk.reader.agents()), talk.tongue), first ? screenQuestion(talk.nameOf(first.agent), talk.tongue) : ''].filter(Boolean).join(' '), { tells: true, ...(first && { reads: rows.map(({ id }) => id) }) })
+      if (news.length) await talk.finish(turn, [reportSaid(news, handles(talk.reader.agents()), talk.tongue), first ? talk.offerSaid(first) : ''].filter(Boolean).join(' '), { tells: true, ...(first && { reads: rows.map(({ id }) => id) }) })
       else if (first?.warning) await sayWarning(first)
       else {
         turn.spoken = true
@@ -965,7 +978,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const notices = new Set<string>(), told: string[] = [], offered: string[] = []
     for (const d of covered) {
       const who = talk.nameOf(d.agent)
-      const text = d.warning ? screenWarning(d, who, talk.tongue) : screenQuestion(who, talk.tongue)
+      const text = d.warning ? screenWarning(d, who, talk.tongue) : talk.offerSaid(d)
       if (notices.size === 3 && !notices.has(text)) continue
       notices.add(text)
       offered.push(d.id)
@@ -997,7 +1010,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       talk.table = undefined
       const selected = showing = { id: d.id, until: now() + 60_000, w: d.w }
       const tongue = tongueOf(d.spoken, talk.tongue), name = talk.nameOf(d.agent)
-      const text = d.warning ? screenWarning(d, name, tongue) : screenQuestion(name, tongue)
+      const text = d.warning ? screenWarning(d, name, tongue) : talk.offerSaid(d, tongue)
       const stands: Stands = { tells: true, reads: [d.id] }
       if (await talk.speak({ ...stands, text, from: [from], decision: d.id }) !== undefined) {
         talk.keep({ t: iso(talk.now()), heard: '', said: text, stands, told: [d.id] }, false)
@@ -1132,6 +1145,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
 
   talk.readOn()
   privacy.refresh()
+  void readAsks()
   readTheirs()
   // Harness started again in between: that broke it as well.
   if (talk.before) talk.breaks()
@@ -1252,7 +1266,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         const { d } = waiting
         const hidden = talk.covered(d)
         const who = talk.nameOf(d.agent), tongue = talk.tongue
-        const text = hidden ? d.warning ? screenWarning(d, who, tongue) : screenQuestion(who, tongue) : waiting.text
+        const text = hidden ? d.warning ? screenWarning(d, who, tongue) : talk.offerSaid(d, tongue) : waiting.text
         const { clip, taken } = talk.voice.say({ text, from: [], decision: d.id })
         if (!await taken) return undefined
         const done = d.warning?.did !== undefined
@@ -1291,11 +1305,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       // As quiet ends, its sentence asks the first question itself: what they say to it is to that question.
       const first = isQuietOver && needs[0] ? talk.decisions.get(needs[0].id)?.spoken : undefined
       // The agent may have resumed while the welcome waited for a pause or the microphone.
-      const firstOf = isBack && needs[0] ? talk.decisions.get(needs[0].id) : undefined
-      if (firstOf && !firstOf.screen && firstOf.message > 0) {
-        const [wrote] = await talk.reader.read(firstOf.agent, { before: firstOf.message + 1, limit: 1 })
-        if (wrote?.n === firstOf.message && !mayAsk(wrote.text)) needs[0] = { ...needs[0], isTold: true }
-      }
+      if (needs.length) await readAsks()
+      if (needs[0] && onlyTold.has(needs[0].id)) needs[0] = { ...needs[0], isTold: true }
       if (back?.finished) {
         // Asked as they came, it is there by now or a moment later; who speaks up meanwhile is not spoken over.
         await Promise.race([judging, new Promise((done) => { setTimeout(done, DONE_HOLDS_MS).unref() })])
@@ -1321,7 +1332,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const greeting = isBack ? (tongue === 'vi' ? 'Về rồi à!' : 'Welcome back.') : ''
       const notices = hidden ? [
         ...privateNews.map(({ agent, news }) => screenNews(talk.nameOf(agent), news, tongue)),
-        ...new Set(privateRows.map(d => d.warning ? screenWarning(d, talk.nameOf(d.agent), tongue) : screenQuestion(talk.nameOf(d.agent), tongue))),
+        ...new Set(privateRows.map(d => d.warning ? screenWarning(d, talk.nameOf(d.agent), tongue) : talk.offerSaid(d, tongue))),
       ].slice(0, 3) : []
       const publicNews = hidden ? told.filter(one => !privateNews.includes(one)) : []
       const publicRows = hidden ? needs.filter(({ id }) => !privateRows.some(d => d.id === id)) : []
@@ -1580,7 +1591,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     mayBeHeard: talk.mayBeHeard,
     covered: talk.covered,
     talking: () => talk.talking?.step,
-    changed() { privacy.refresh(); talk.opening.changed() },
+    changed() { privacy.refresh(); void readAsks(); talk.opening.changed() },
     model: talk.model,
     isNew: talk.isNew,
     meets: talk.meets,

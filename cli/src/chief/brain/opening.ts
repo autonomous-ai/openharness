@@ -415,7 +415,7 @@ function asksOf(all: Waits[], broken: string[], tongue: Tongue): string {
   const [{ agent, topic, isTold }] = all as [Waits], n = all.length - 1, isBare = !topic || topic === agent || /'s question$|^câu hỏi của /u.test(topic), about = inWords(topic, tongue)
   const more = !n ? '' : tongue === 'vi' ? `, và còn ${count(n, tongue)} việc nữa` : `, and ${count(n, tongue)} more ${n > 1 ? 'things wait' : 'thing waits'}`
   // That it stopped is what it has to say.
-  const asks = broken.includes(agent) ? '' : isTold ? tongue === 'vi' ? `${agent} có tin ${isBare ? 'mới' : `về ${about}`}${more}. ` : `${agent} has news ${isBare ? 'for you' : `about ${about}`}${more}. ` : tongue === 'vi' ? `${agent} ${isBare ? 'có câu hỏi' : `hỏi về ${about}`}${more}. ` : `${agent} has a question${isBare ? '' : ` about ${about}`}${more}. `
+  const asks = broken.includes(agent) ? '' : isTold ? tongue === 'vi' ? `${agent} ${isBare ? 'có chuyện muốn báo' : `có tin về ${about}`}${more}. ` : `${agent} has ${isBare ? 'something for you' : `news about ${about}`}${more}. ` : tongue === 'vi' ? `${agent} ${isBare ? 'có câu hỏi' : `hỏi về ${about}`}${more}. ` : `${agent} has a question${isBare ? '' : ` about ${about}`}${more}. `
   return `${asks}${tongue === 'vi' ? 'Nghe luôn không?' : 'Want to hear it?'}`
 }
 /** With what they know of, and that still waits. */
