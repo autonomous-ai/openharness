@@ -37,6 +37,7 @@ import { chained, decisionStep, untraced } from './steps.js'
 import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { readsAs } from './reads.js'
 import { bears } from './borne.js'
+import { unclaimed } from './claims.js'
 import { through } from './through.js'
 import { toWhom } from './toWhom.js'
 import { lastsBy } from './effect.js'
@@ -189,6 +190,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     through: (asked, signal) => through(asked, { ...model, ...model.minds?.word }, signal),
     reads: (asked, signal) => readsAs(asked, model, signal),
     bears: (asked, signal) => bears(asked, accessFor('talk'), signal),
+    claims: (asked, signal) => unclaimed(asked, { ...model, ...model.minds?.word }, signal),
     tryNow: () => { void reach.tryNow() },
     isMicHeld: () => isMicHeld(),
     ended: () => auto?.look(),

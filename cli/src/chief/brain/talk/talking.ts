@@ -29,6 +29,7 @@ import type { Self } from './self.js'
 import type { Tooks } from './tooks.js'
 import type { Heard, Reading } from '../reads.js'
 import type { Stated } from '../borne.js'
+import type { Claimed } from '../claims.js'
 import type { Ideas } from '../initiative.js'
 import type { Paused } from '../pause.js'
 import type { Overheard } from '../toWhom.js'
@@ -199,6 +200,8 @@ export interface TalkOptions {
   through?: (asked: Paused, signal: AbortSignal) => Promise<number | undefined>
   /** Those of its sentences that are so by what it was told (borne.ts). Left out, none is taken for so. */
   bears?: (asked: Stated, signal: AbortSignal) => Promise<string[]>
+  /** Those of its sentences to an order that nothing was sent of which do not sound as if it went (claims.ts). Left out, each may. */
+  claims?: (asked: Claimed, signal: AbortSignal) => Promise<string[]>
   /** How Chief goes about what waits for them (decide/mode.ts). Left out, with the question alone. */
   modes?: Pick<Modes, 'get' | 'set'>
   /** What thinks up ideas of Chief's own (ideas.ts): asked for one, where none is open. Left out, there is none. */

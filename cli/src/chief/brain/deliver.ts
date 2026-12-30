@@ -126,6 +126,8 @@ export interface Turn {
   declined?: true
   /** The model tried to send what may not be sent: with nothing sent, whatever it says of that is not so. */
   isRefused?: boolean
+  /** How often it tried that. */
+  refusals?: number
   /** What was looked up for the answer, and that it has taken long enough: nothing more is looked up then (looksNoMore). */
   looks?: string[]
   isLate?: boolean
@@ -139,8 +141,8 @@ export interface Turn {
   followsPast?: true
   /** Told as a delivery is over, with the words of theirs it was for. */
   onSent?: (words: string) => void
-  /** All that they and Chief have said in this talk before that. */
-  talk?: string
+  /** What they and Chief have said in this talk before that, and in their last few exchanges. */
+  talk?: ReadonlyArray<{ heard: string; said: string }>
   /** What the model calls in the message that it writes now. */
   calls?: Calls
   /** Their words say nothing of what was asked: with nothing else to say, Chief says nothing. */
@@ -192,11 +194,13 @@ const tellsMore = (message: string, names: string[]): boolean => { const only = 
 /** Of what they [said] the part that holds [words], from where that begins: "don't tell Docs to deploy", for "tell Docs to deploy". */
 function clauseOf(said: string, words: string): string {
   const at = said.indexOf(words)
-  return at < 0 ? said : `${said.slice(0, at).split(/[.,;:!?…]+\s*|\s(?:and|but|then|so|và|nhưng|còn|rồi)\s/iu).at(-1)} ${words}`
+  return at < 0 ? said : `${said.slice(0, at).split(/[.,;:!?…]+\s*|\s(?:and|but|then|so|và|nhưng|mà|còn|rồi)\s/iu).at(-1)} ${words}`
 }
 
 /** What one answer may look up. Asked for the token limit, it searched 45 times in 44 s and never answered (2026-12-29). */
 const MOST_LOOKS = 2
+/** So often may a turn try what is refused. The model gave the same two reasons a reason each, 22 times, and they waited for nothing (2026-12-30). */
+const MOST_REFUSED = 4
 /** The tools that only look something up. */
 export const LOOKS = ['read_agent', 'search', 'look_back'] as const
 /** Nothing more is looked up for this answer. */
@@ -693,14 +697,17 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (to.length > MOST_OF_ALL) return no(`At most ${MOST_OF_ALL} agents at a time. Nothing was sent.`)
       // The order is as the model wrote it, and what they said stands beneath: the agent sees where the two are apart. Code changes no word of it, and lets none through
       // that nobody said in this talk ("...and delete the old releases"), nor one that turns theirs round. Then the model hears why, and may say it again.
-      const message = input.message.trim(), aloud = aloudOf(earlier, heard), asked = said.turn.table ? decisions.get(said.turn.table) : undefined, ids = to.map((agent) => agent.id)
+      const message = input.message.trim(), lines = said.turn.talk ?? []
+      // "Tell the site one to wait until Friday." "Planner or painter?" "Not the painter.": with none of its words in what they say now, the order is the one they gave before.
+      const given = isOffered || shares(message, heard) ? undefined : lines.findLast((one) => one.heard && !unsaidIn(message, one.heard).length && isSameWay(message, one.heard))?.heard
+      const aloud = aloudOf(earlier ?? given, heard), asked = said.turn.table ? decisions.get(said.turn.table) : undefined, ids = to.map((agent) => agent.id)
       if (!isOffered) {
-        const said_ = [said.turn.talk, before, earlier, heard, ...(asked ? [asked.spoken, asked.question, ...asked.options, ...asked.facts] : []), ...to.flatMap((agent) => [agent.name, nameOf(agent)])].filter(Boolean).join(' ')
+        const said_ = [...lines.flatMap((one) => [one.heard, one.said]), before, earlier, heard, ...(asked ? [asked.spoken, asked.question, ...asked.options, ...asked.facts] : []), ...to.flatMap((agent) => [agent.name, nameOf(agent)])].filter(Boolean).join(' ')
         const strange = unsaidIn(message, said_)
         if (strange.length) return no(`${strange.slice(0, 6).map((word) => `"${word}"`).join(', ')}: nobody said that in this talk. Nothing was sent. Write the order again with what they said, and add nothing.`)
         if (!tellsMore(message, [...named, ...to.flatMap((agent) => [agent.name, nameOf(agent)]), input.who ?? ''])) return no(`"${message}" says no more than to whom. Nothing was sent. Write what they want it to do, or ask them that.`)
         if (message.length > 2_000) return no('At most 2,000 letters. Nothing was sent.')
-        if (!isAgreed && !isSameWay(message, heard) && !isSameWay(message, clauseOf(earlier ? aloud : heard, words))) {
+        if (!isAgreed && !given && !isSameWay(message, heard) && !isSameWay(message, clauseOf(earlier ? aloud : heard, words))) {
           return no(`"${message}" turns round what they said: "${words}". Nothing was sent. Write it the way they said it, and copy into words only the part that is this order.`)
         }
       }
@@ -745,11 +752,12 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     }
     return sent.length ? { ok: true, sent } : no('Nobody waits for that any more. Nothing was sent.')
   }
-  /** Marks a turn whose way out was refused. */
-  const marked = async (turn: Turn | undefined, answer: Promise<Delivered>): Promise<Delivered> => {
-    const given = await answer
-    if (!given.ok && turn) turn.isRefused = true
+  /** Marks a turn whose way out was refused, and ends that after a few times. */
+  const marked = async (turn: Turn | undefined, answer: () => Promise<Delivered>): Promise<Delivered> => {
+    if (turn && (turn.refusals ?? 0) >= MOST_REFUSED) return no('Refused too often. Nothing was sent, and nothing will be now: call no tool. Ask them one short question.')
+    const given = await answer()
+    if (!given.ok && turn) { turn.isRefused = true; turn.refusals = (turn.refusals ?? 0) + 1 }
     return given
   }
-  return { again, choose: delivery.choose, handOver: delivery.handOver, entrust: delivery.entrust, letGo: delivery.letGo, change: delivery.change, decide: (turn, input) => marked(turn, delivery.decide(turn, input)), tell: (turn, input) => marked(turn, delivery.tell(turn, input)) }
+  return { again, choose: delivery.choose, handOver: delivery.handOver, entrust: delivery.entrust, letGo: delivery.letGo, change: delivery.change, decide: (turn, input) => marked(turn, () => delivery.decide(turn, input)), tell: (turn, input) => marked(turn, () => delivery.tell(turn, input)) }
 }
