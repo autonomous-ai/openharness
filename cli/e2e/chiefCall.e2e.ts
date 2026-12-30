@@ -83,7 +83,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Like a phone call', () =>
     world.backend.speechStream = { wordMs: 150, finalMs: 300 }
     world.relay.throughs = (words) => (/[.?!]$/.test(words.trim()) ? 0.97 : 0.03)
     world.relay.throughMs = 350
-    world.relay.whom = (heard) => (isTheirs(heard) ? 0.97 : 0.02)
+    // A word that others say too is the person's where they are just saying it.
+    world.relay.whom = (heard) => (isTheirs(heard) || (wordsOf(heard).length > 0 && wordsOf(heard).every((word) => wordsOf(world.backend.speech ?? '').includes(word))) ? 0.97 : 0.02)
     world.relay.whomMs = 350
     world.relay.pace = { firstMs: 1_600, lettersMs: 15 }
     world.relay.voice = { delayMs: 350, status: 200 }
@@ -156,14 +157,16 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Like a phone call', () =>
       pro.sounds(ROOMS[room])
       await opens(screen)
       // How loud they are is learned from a turn before.
+      const first = reached(screen).length
       await pro.says('Is the harbor map there?')
+      await until('that to be heard', () => reached(screen).length > first || null, 25_000, 20)
       await settled(screen)
       await opens(screen)
       const had = reached(screen).length
       await pro.says(words, undefined, { last, to })
       await until('it to be heard', () => reached(screen).length > had || null, 25_000, 20)
       await settled(screen)
-      const got = reached(screen).slice(had).join(' '), { lost } = compared(wordsOf(words), wordsOf(got)), others = wordsOf(got).length - wordsOf(withoutOthers(got)).length
+      const got = reached(screen).slice(had).join(' '), { lost, twice } = compared(wordsOf(words), wordsOf(got)), others = twice.length
       return { row: { lost: lost.length, others }, ...((lost.length > 0 || others > 0) && { amiss: `lost “${lost.join(' ')}”, ${others} of the room's, as “${got}”` }) }
     })
     expect(wrong.splice(0)).toEqual([])
@@ -182,6 +185,32 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Like a phone call', () =>
       const into = voices.filter(({ began }) => began > from && began < end).length, first = voices.find(({ began }) => began >= end), isHeld = pause <= HOLDS[screen][where]
       const isAmiss = into > 0 && (isHeld || screen === 'live') || lost.length > 0 && (isHeld || screen === 'live') || twice.length > 0 || (isHeld && got.length !== 1)
       return { row: { turns: got.length, into, lost: lost.length, twice: twice.length, wait: first ? first.began - end : null }, ...(isAmiss && { amiss: `${into} voices into it, lost “${lost.join(' ')}”, twice “${twice.join(' ')}”, as ${JSON.stringify(got)}` }) }
+    })
+    expect(wrong.splice(0)).toEqual([])
+  }, 3_600_000)
+
+  // Twenty seconds behind the last voice of the other pass while they look for a word, and they go on [after] that.
+  const passing = SCREENS.flatMap((screen) => [-1_500, 300, 1_000, 3_000].map((after) => ({ screen, after })))
+  it.skipIf(!TABLE.includes('A'))('the twenty seconds pass in the middle of what they say, and cut nothing', async () => {
+    for (const { screen, after } of mine(passing)) await measured({ table: 'T', screen, after }, async () => {
+      await goes(screen)
+      await opens(screen)
+      const before = clips().length
+      await pro.says('Is the harbor map there?')
+      const asked = Date.now()
+      await until('its answer', () => clips().slice(before).some(({ began }) => began > asked) || null, 25_000, 10)
+      await settled(screen)
+      const last = clips().at(-1)!.ended, had = reached(screen).length, heard = clips().length
+      await sleep(last + 12_000 - Date.now())
+      const from = Date.now()
+      await pro.says('I mean the … red boat with the yellow sail.', 0)
+      await sleep(last + 20_000 + after - Date.now())
+      await pro.says('I mean the … red boat with the yellow sail.', 1)
+      const end = Date.now()
+      await until('a voice behind that', () => clips().slice(heard).some(({ began }) => began > end) || null, 25_000, 10).catch(() => {})
+      await settled(screen)
+      const got = reached(screen).slice(had).join(' '), { lost } = compared(wordsOf('I mean the red boat with the yellow sail.'), wordsOf(got)), into = clips().slice(heard).filter(({ began }) => began > from && began < end).length
+      return { row: { lost: lost.length, into }, ...((lost.length > 0 || into > 0) && { amiss: `${into} voices into it, lost “${lost.join(' ')}”, as “${got}”` }) }
     })
     expect(wrong.splice(0)).toEqual([])
   }, 3_600_000)
