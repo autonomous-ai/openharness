@@ -1321,6 +1321,59 @@ describe('the talk', () => {
     expect(devices.sends).toHaveLength(1)
   })
 
+  it.each([['tap', [false, true], 10], ['silence', [false], 1]] as const)('over by a %s, after Chief started again too (%s), Chief begins none for %d minutes', async (over, starting, minutes) => {
+    const [phone] = await there('Phone prices')
+    for (const starts of starting) {
+      talk.line({ touch: 'next', decision: phone!.id }); await pass(50)
+      talk.line({ over })
+      if (starts) { await talk.close(); await start() }
+      const from = devices.clips.length
+      waits('Button edges'); talk.changed()
+      await pass((minutes - 1) * 60_000 + 30_000)
+      expect(devices.clips).toHaveLength(from)
+      await pass(2 * 60_000)
+      expect(devices.clips.length).toBeGreaterThan(from)
+      talk.line({ over: 'silence' })
+      for (const d of decisions.open()) if (d.id !== phone!.id) decisions.close(d.id, 'moved_on')
+      await pass(11 * 60_000)
+    }
+  })
+
+  it('tapped shut, is begun anew at the time they had said in it, and not again for ten minutes where they tap that one shut', async () => {
+    const [phone] = await there('Phone prices')
+    talk.line({ touch: 'next', decision: phone!.id }); await pass(50)
+    await say('Ask me again in three minutes.')
+    expect(decisions.get(phone!.id)!.how).toBe('later')
+    talk.line({ over: 'tap' })
+    const from = devices.clips.length
+    await pass(2.5 * 60_000)
+    expect(devices.clips).toHaveLength(from)
+    await pass(2 * 60_000)
+    expect(devices.clips.length).toBeGreaterThan(from)
+    talk.line({ over: 'tap' })
+    const then = devices.clips.length
+    await pass(9 * 60_000)
+    expect(devices.clips).toHaveLength(then)
+  })
+
+  it.each([['before', 1], ['after', 10]] as const)('tapped shut at another computer %s a talk ended by itself here, and heard of late: Chief begins none for %d minutes', async (when, minutes) => {
+    const [phone] = await there('Phone prices')
+    const here = new Book(dir), other = new Book(folder('bbbbbbbb')), over = { t: '', heard: '', said: '', over: true, by: 'tap' }
+    const taps = (): void => { other.write('talk', { ...over, t: new Date().toISOString() }) }
+    if (when === 'before') { taps(); await pass(60_000) }
+    talk.line({ touch: 'next', decision: phone!.id }); await pass(50)
+    talk.line({ over: 'silence' })
+    if (when === 'after') { await pass(1_000); taps() }
+    other.readOn(); here.readOn(); const had = here.have(); here.take(other.after(had, 1e6).lines, had)
+    talk.shared()
+    const from = devices.clips.length
+    waits('Button edges'); talk.changed()
+    await pass((minutes - 1) * 60_000 + 30_000)
+    expect(devices.clips).toHaveLength(from)
+    await pass(2 * 60_000)
+    expect(devices.clips.length).toBeGreaterThan(from)
+  })
+
   it('goes on at another computer, or after Chief started again: a yes there is to what was asked here', async () => {
     const [phone, button] = await there('Phone prices', 'Button edges')
     talk.line({ touch: 'talk' })

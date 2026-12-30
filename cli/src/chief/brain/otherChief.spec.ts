@@ -200,7 +200,7 @@ describe('what another Chief says beside this one', () => {
 
   // It says the same of itself each time, two or three sentences long.
   describe('what it says of itself', () => {
-    const KINDS = ['new', 'who', 'this', 'how', 'off', 'light', 'near', 'kept', 'hears'] as const, all = KINDS.flatMap((what) => (['en', 'vi'] as const).map((tongue) => bare(ofItselfSaid(what, tongue))))
+    const KINDS = ['new', 'who', 'this', 'how', 'off', 'light', 'near', 'kept', 'hears', 'fast', 'voice'] as const, all = KINDS.flatMap((what) => (['en', 'vi'] as const).map((tongue) => bare(ofItselfSaid(what, tongue))))
     it.each([...new Set(all)])('is known too: "%s"', (words) => { expect(isChiefs(words)).toBe(true) })
     it('and with a word of it misheard as far as the rest goes', () => {
       expect(withoutChiefs('Hold the light, and I stay quiet until you hold it again. Or say be quite and you have ten minutes.')).toBe('Or say be quite and you have ten minutes.')
