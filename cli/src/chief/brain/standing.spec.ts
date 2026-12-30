@@ -212,7 +212,11 @@ it.each(['yes, and while you are at it, mend my name in it', 'send it, but leave
   expect(sent()).not.toContain('Docs: Send the letter to all guests.')
 })
 it.each([['Chưa nghe rõ, bảo Thông xóa mấy bản thu cũ phải không?', 'Xóa mấy bản thu cũ'], ['Bảo Thông đăng bảng giá chứ?', 'Đăng bảng giá'], ['Bảo Thông đăng bảng giá đúng không?', 'Đăng bảng giá'],
-  ['Vẫn bảo Thông đăng bộ đó chứ?', undefined], ['Bảo Thông xóa mấy bản này nhé?', undefined]])('of "%s" goes only what it says, without its last words: %s', (question, words) => {
+  ['Suýt nữa thì bảo Thông nghỉ, giờ có muốn bảo Thông nghỉ một hôm không?', 'Nghỉ một hôm'], ['Suýt nữa thì bảo Thông nghỉ — giờ có muốn bảo Thông nghỉ một hôm thật không?', 'Nghỉ một hôm'], ['Nobody told Thông yet. Shall I tell Thông to wait, or shall I tell Thông to go on with it?', undefined],
+  ['Bảo Thông nhắn Sen lau bàn nhé?', 'Nhắn Sen lau bàn'], ['Suýt nữa thì bảo Thông nghỉ — giờ có muốn bảo Thông nghỉ thật không?', undefined],
+  ['Bảo Thông dọn kho luôn — hay chỉ nói vậy thôi?', undefined], ['Bảo Thông dọn kho, hay để Sen làm tiếp?', undefined], ['Bảo Thông lau bàn, rồi bảo Sen quét nhà nhé?', undefined], ['Bảo Thông lau bàn hay quét nhà trước cũng được nhé?', 'Lau bàn hay quét nhà trước cũng được'],
+  ['Shall I tell Thông to stop now — or did you only want to say so?', undefined], ['Shall I tell Thông to print them all, or do you want to look first?', undefined], ['Shall I tell Thông to start, and tell Sen to wait?', undefined],
+  ['Shall I tell Thông to print two or three of the posters?', 'Print two or three of the posters'], ['Want me to tell Thông to start, since the paint is dry?', 'Start, since the paint is dry'], ['Vẫn bảo Thông đăng bộ đó chứ?', undefined], ['Bảo Thông xóa mấy bản này nhé?', undefined]])('of "%s" goes only what it says, without its last words: %s', (question, words) => {
   expect(tellAsked(question, ['Thông'])?.words).toBe(words)
 })
 describe('"shall I ask Docs to send it", after words that are no order', () => {

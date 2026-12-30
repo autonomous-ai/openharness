@@ -85,6 +85,15 @@ describe('two orders in one breath', () => {
     expect(await say('Yes.')).toEqual({ said: 'Sent to Site! Should I ask Docs to wrap the cups?', sent: ['Site: Wrap the cards.'] })
     expect((await say('Yes.')).sent).toEqual(['Docs: Wrap the cups.'])
   })
+  it.each([
+    ['Site put the box outside before four', 'Site: Put the box outside before four.'], ['not Docs, Site should move the tray', 'Site: Move the tray.'], ['not Docs Site should move the tray', 'Site: Move the tray.'], ['không phải Docs, Site mới là người lau bàn', 'Site: Lau bàn.'],
+    ['tell Docs, no wait, tell Site to wind the clock', 'Site: Wind the clock.'], ['à không phải Docs, mà Site mới là người lau cái hộp', 'Site: Lau cái hộp.'],
+  ])('one that was read back whole, in their own words, needs no other yes than that: "%s"', async (words, goes) => {
+    isLasting = true
+    const first = await say(words)
+    expect(first.sent).toEqual([])
+    expect((await say(/[ạ-ỹđươ]/iu.test(words) ? 'Ừ.' : 'Yes.')).sent).toEqual([goes])
+  })
   it.each(['No.', 'No, leave it.'])('and after a no as well: "%s"', async (no) => {
     isLasting = true
     await say('tell Site to wrap the cards and tell Docs to wrap the cups')

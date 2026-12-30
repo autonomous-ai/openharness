@@ -457,6 +457,8 @@ export const offersLater = (question: string): boolean => LATER.test(question) &
 const TELLS_WHOM = /(?:\b(?:(?:shall|should|can|could|may) I|(?:do you )?want me to|(?:would|do) you like me to) (?:tell|ask) |(?:^|[^\p{L}])(?:bảo|nói với|nhắn) )(.+?)\?$/iu
 /** [question] has an agent do something. Where it does not say what ("shall I ask Docs to send it?"), no words of theirs from before stand for that. */
 export const hasThemDo = (question: string): boolean => /\bask (?:\S+ ){1,4}to \S/iu.test(question)
+/** Behind a dash, and in "or do you want to look first?" or "and tell Docs to wait", Chief speaks to the person: no order of theirs, and an agent had it. */
+const TO_THEM = /\s[—–-]\s|—|[,;] (?:or|hay|hoặc)(?= )|[,;] (?:(?:and|then|and then|rồi|và|còn) )?(?:tell|ask|bảo|nhắn|nói với) /iu
 /** What Chief asks to tell, and whom ([names]), of "Shall I tell Shop to add the cake?": the model's own question, which says all that would go.
  *  Undefined where it does not say what ("add it now"), or names more than one, or nobody. */
 export function tellAsked(question: string, names: string[]): { name: string; words: string } | undefined {
@@ -464,10 +466,14 @@ export function tellAsked(question: string, names: string[]): { name: string; wo
   if (rest === undefined) return undefined
   const name = names.filter((one) => rest.toLowerCase().startsWith(`${one.toLowerCase()} `) || rest.toLowerCase().startsWith(`${one.toLowerCase()}:`)).sort((a, b) => b.length - a.length)[0]
   if (name === undefined) return undefined
+  // "I almost told Shop to rest: do you want Shop told to rest?" In two clauses of one agent only the last one asks.
+  const last = /[,;:—–-]\s+(?!.*[,;:—–-]\s)(.+)$/u.exec(question)?.[1], asked = last === undefined ? undefined : tellAsked(last, names)
+  if (asked?.name === name) return asked
+  if (TO_THEM.test(rest)) return undefined
   const isVi = !/ (?:tell|ask) /iu.test(question), after = rest.slice(name.length)
   // "Shall I ask Mail about the demo?" asks something of it, in their words (offersToAsk).
   if (!isVi && !/^(?: to |: ?)/u.test(after)) return undefined
-  const words = after.replace(/^(?: to |: ?| )/u, '').replace(/,? (?:(?:được|đúng|phải) không|luôn nhé|nhé|nha|không|chứ|hả)$/iu, '').trim()
+  const words = after.replace(/^(?: to |: ?| )/u, '').replace(/,? (?:(?:được|đúng|phải|thật) không|luôn nhé|nhé|nha|không|chứ|hả)$/iu, '').trim()
   if (words.split(' ').length < 2 || /^(?:and|or|và|hay|hoặc|với) /iu.test(words) || /(?:^| )(?:it|that|this|them|those|these|nó|đó|này|kia|ấy)(?= |$)/iu.test(words)) return undefined
   return { name, words: words.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) }
 }
